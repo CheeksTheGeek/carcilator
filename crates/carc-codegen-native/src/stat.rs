@@ -5851,7 +5851,10 @@ fn wide_candidates(d: &Design, top_def: carc_ir::DefId) -> std::collections::Has
     use carc_ir::{Resolution, VarKind};
     let mut out = std::collections::HashSet::new();
     for (vid, var) in d.defs[top_def].vars.iter_enumerated() {
-        if var.init.is_some() || crate::fast::is_excluded(top_def.index(), vid.index()) {
+        // a scalar's declaration initialiser is stored by the dynamic initialisers (`ubw`); an
+        // initialised array is not a native field
+        let init_arr = var.init.is_some() && matches!(d.types.get(var.ty), carc_ir::Type::Unpacked { .. });
+        if init_arr || crate::fast::is_excluded(top_def.index(), vid.index()) {
             continue;
         }
         match &var.kind {

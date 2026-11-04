@@ -1669,9 +1669,9 @@ fn emit_init<'a>(
         Rt::Bits { w, four, .. } if j.native.is_some() => {
             let _ = writeln!(
                 init_calls,
-                "    {{ let v = {name}(w, k); w.sd.v{} = ub(&ops::fit(v, {w}, {four})) as {}; }}",
+                "    {{ let v = {name}(w, k); w.sd.v{} = {}; }}",
                 j.native.map_or(0, |x| x.0),
-                crate::fast::ty(w)
+                crate::fast::ub_to(w, &format!("&ops::fit(v, {w}, {four})"))
             );
         }
         Rt::Bits { w, four, .. } => {

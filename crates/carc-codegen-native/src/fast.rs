@@ -3609,7 +3609,14 @@ impl<'a> Fast<'a> {
         }
         text.push_str(&self.out);
         if text.contains(WIDE_MISUSE) {
-            return unsup("wide value reached an integer-only path");
+            // the first statement that reached it, for `CARC_NATIVE_LOG`
+            let at = text
+                .lines()
+                .find(|l| l.contains(WIDE_MISUSE))
+                .map_or(String::new(), |l| {
+                    l.trim().chars().take(240).collect::<String>()
+                });
+            return unsup(format!("wide value reached an integer-only path: {at}"));
         }
         text.push_str("}\n\n");
         // Small units are inlined into their callers (the per-call overhead dominates them);

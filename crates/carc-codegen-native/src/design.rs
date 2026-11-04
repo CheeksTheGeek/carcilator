@@ -1340,8 +1340,8 @@ fn emit_with(
                 if native(i) {
                     let _ = writeln!(
                         init_calls,
-                        "    {{ let v = init{i}(&mut w, &mut k); w.sd.v{i} = ub(&ops::fit(v, {w}, {four})) as {}; }}",
-                        crate::fast::ty(w)
+                        "    {{ let v = init{i}(&mut w, &mut k); w.sd.v{i} = {}; }}",
+                        crate::fast::ub_to(w, &format!("&ops::fit(v, {w}, {four})"))
                     );
                 } else {
                     let _ = writeln!(

@@ -123,3 +123,133 @@ endmodule
         "the 256-bit scalar and the array of 192-bit elements are native fields:\n{src}"
     );
 }
+
+/// A wide (> 128 bit) output port of a child connected through a concatenation lvalue
+/// (`alert_handler`'s `mubi4_t [64:0]` shape): the connection unit splits the wide value, and it
+/// must be emitted statically (no "wide value reached an integer-only path").
+#[test]
+fn wide_output_port_into_a_concatenation_lvalue_is_static() {
+    let (out, _src) = check(
+        "wt_concat_out",
+        r#"module top;
+  bit clk = 0;
+  always #5 clk = ~clk;
+  bit [199:0] r;
+  always_ff @(posedge clk) r <= (r == 0) ? 200'h1 : {r[198:0], r[199]} ^ 200'd5;
+  wire [199:0] q = r;
+  bit [99:0] hi;
+  bit [99:0] lo;
+  assign {hi, lo} = q;
+  bit [99:0] x;
+  always_ff @(posedge clk) x <= hi ^ lo;
+  initial begin
+    repeat (8) @(posedge clk);
+    #1 $display("hi=%h lo=%h x=%h", hi, lo, x);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.contains("hi="), "{out}");
+}
+
+/// A static flop enabled by a bit of a wide variable a testbench thread toggles, a dynamic index
+/// into an array of wide elements in a thread, `$display` and `$readmemh` of wide natives,
+/// a wide declaration initialiser, and a thread that waits for a change of a wide value a static
+/// unit computes.
+#[test]
+fn static_trigger_on_wide_bit_dynamic_index_init_and_readmem() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("wide_thread");
+    std::fs::create_dir_all(&dir).unwrap();
+    let hex = dir.join("wt_mem.hex");
+    std::fs::write(
+        &hex,
+        "0123456789abcdef0123456789abcdef0123456789abcdef\nfedcba9876543210fedcba9876543210fedcba9876543210\n0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\n",
+    )
+    .unwrap();
+    let src = format!(
+        r#"module top;
+  bit clk = 0;
+  always #5 clk = ~clk;
+  bit [255:0] sel = 256'hffff_0000_ffff_0000_ffff_0000_ffff_0000_ffff_0000_ffff_0000_ffff_0000_ffff_0000;
+  bit [191:0] mem [0:3];
+  bit [191:0] got;
+  bit [255:0] big = {{4{{64'hdeadbeefcafef00d}}}};
+  integer n = 0;
+  always_ff @(posedge clk) if (sel[200]) n <= n + 1;
+  bit [255:0] acc;
+  always_ff @(posedge clk) acc <= {{acc[254:0], ^acc}} + big;
+  bit [255:0] tracked;
+  always @(acc) tracked = acc ^ big;
+  initial begin
+    $readmemh("{hex}", mem);
+    for (int i = 0; i < 3; i++) begin
+      got = mem[i];
+      #1 $display("mem[%0d]=%h", i, got);
+    end
+    repeat (3) begin
+      sel[200] = ~sel[200];
+      #4;
+    end
+    repeat (4) @(posedge clk);
+    $display("n=%0d acc=%h tracked=%h", n, acc, tracked);
+    $finish;
+  end
+endmodule
+"#,
+        hex = hex.display()
+    );
+    let (out, src_gen) = check("wt_trig", &src);
+    assert!(out.contains("n="), "{out}");
+    assert!(
+        src_gen.contains(": [u64; 4],"),
+        "the 256-bit variables are native fields:\n{src_gen}"
+    );
+}
+
+/// `alert_handler_reg_wrap`'s `{hw2reg.a.d, hw2reg.b.d, ..} = value`: a concatenation lvalue whose
+/// parts are fields of a wide (> 128 bit) packed struct, assigned a narrow value. The unit is
+/// static (it was refused with "wide value reached an integer-only path").
+#[test]
+fn concatenation_lvalue_of_fields_of_a_wide_struct_is_static() {
+    let (out, src) = check(
+        "wt_concat_fields",
+        r#"typedef struct packed { logic [31:0] d; logic de; } r32_t;
+typedef struct packed { logic [2:0] d; logic de; } r3_t;
+typedef struct packed {
+  r32_t classa_cnt; r32_t classb_cnt; r32_t classc_cnt; r32_t classd_cnt;
+  r3_t classa_st; r3_t classb_st; r3_t classc_st; r3_t classd_st;
+  logic [31:0] tail;
+} hw2reg_t;
+typedef struct packed {
+  logic [3:0][31:0] class_accum_cnt;
+  logic [3:0][2:0] class_esc_state;
+  logic [3:0] class_esc_trig;
+  logic [99:0] pad;
+} wrap_t;
+module top;
+  bit clk = 0;
+  always #5 clk = ~clk;
+  hw2reg_t hw2reg;
+  wrap_t hw2reg_wrap;
+  bit [3:0] en = 4'b1010;
+  always_ff @(posedge clk) hw2reg_wrap <= hw2reg_wrap + 1'b1 + {1'b1, 200'd0};
+  assign { hw2reg.classd_cnt.d, hw2reg.classc_cnt.d, hw2reg.classb_cnt.d, hw2reg.classa_cnt.d } = hw2reg_wrap.class_accum_cnt;
+  assign { hw2reg.classd_st.d, hw2reg.classc_st.d, hw2reg.classb_st.d, hw2reg.classa_st.d } = hw2reg_wrap.class_esc_state;
+  assign { hw2reg.classd_cnt.de, hw2reg.classc_cnt.de, hw2reg.classb_cnt.de, hw2reg.classa_cnt.de } = hw2reg_wrap.class_esc_trig & en;
+  assign { hw2reg.classd_st.de, hw2reg.classc_st.de } = '0;
+  initial begin
+    repeat (5) @(posedge clk);
+    #1 $display("%h", hw2reg);
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(!out.is_empty(), "{out}");
+    assert!(
+        last_static_units() >= 5,
+        "the concatenation-lvalue units are static ({} static units):\n{src}",
+        last_static_units()
+    );
+}

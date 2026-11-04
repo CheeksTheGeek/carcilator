@@ -35,7 +35,16 @@ their order.
 | schedule dynamic units | 5 669 (20 forced) | **33 (13 schedule + 20 forced)** of 705 621 |
 | dynamic Conflict | 5 639 | 3 |
 | generation (gen only) | 427 s | 600 s (contended host) |
-NVDLA_RUN_PLACEHOLDER
+
+**Full NVDLA build/run: not measured.** Three full builds (30 min to 2 h each) were killed by the shared
+memory slice (`n_c60`, 15-18 GB) or, in the first, by a rustc that did not finish: with the RAM units
+static the trigger list grew by one entry per RAM bit and `static_eval` got `moved = a || b || ...` as ONE
+1.4 MB expression (and `if !(g0 | g1 | ...)` of 122 KB); rustc spent over two hours on it. Fixed in
+`stat.rs`: both chains are chunked into functions beyond 96 terms (`round_moved`, `a |= ..` blocks; test
+`many_derived_clocks_are_chunked`). The last build (b4, with the fix) reached `n_c60` and was OOM-killed at
+11 GB after 20 min. Reference Verilator hello: 3.28 s task-clock, 12.1 G instructions (cal2: 2.7 s).
+cal2's 32.5 s with 5 636 dynamic units is therefore not re-measured; the cut-down reproducer
+(`arrlane.rs`) runs with 0 lane-writer units dynamic and equals the interpreter.
 
 ## 2. Caliptra: forced aggregates
 
@@ -129,14 +138,24 @@ Filter: scheduling filter plus `t_(timescale|timeformat|time_|inst|hier|urandom|
 release|deposit|array|arr_|mem|unpack|wide|var_|struct|dyn)` (1 215 tests with a baseline, `-j 2`, CPUs
 28-31), `t_fork_finish` excluded.
 
-REGRESS_PLACEHOLDER
+| mode | baseline | pass (base -> now) | pass -> fail |
+|---|---|---|---|
+| native-only (docs/regress-status-native.tsv) | 678 | 681 | 0 |
+| hybrid (hierstat s-hybrid, 508 common) | 136 | 136 | 0 |
+| interp (docs/regress-status-v2.tsv) | 640 | 640 | 0 |
+Against cal2's r1 files (868 common): native 488/488, hybrid 174/174, interp 458/458, no change. The first
+native run had one pass->fail, `t_force_port_inline` (an inlined port variable forced whole then released
+returned to the stale forced value): fixed by not taking continuously driven variables, test added.
 
 Crate tests (`cargo test --release -p carc-codegen-native -p carc-schedule -p carc-analyze -p carc-ir --
 --test-threads 1`): 62 test binaries, 476 passed, 0 failed. New: `arrlane.rs` (5), `forcenat.rs` (8);
 `analyses.rs` expectations of two hazard tests follow `CARC_LOOP_WRITES`.
 
 ## 5. OpenTitan hello and the four A/B designs
-OT_PLACEHOLDER
+Gen+build 496 s, 7.6 GB. Schedule `6 472 of 228 274 dynamic, 94 forced` (identical with this lane's switches
+off: OpenTitan has no `force` and no run-time-indexed lane writers, so nothing changes). Hello: 18.5 s
+task-clock, 145.6 G instructions, `threads=6521 activations=30 389 431 static_evals=311 250`, stdout equal to
+`vl.out` (ignoring `- ` lines).
 
 A/B (`ab.sh`, one run each, stdout md5 equal to the v28 builds and to Verilator's where the earlier lanes
 compared): instructions in G (Verilator / v28 / now): C906 memcpy 14.33 / 11.21 / 11.29, E902 cmark 16.27 /

@@ -688,10 +688,7 @@ fn plan_with(
                         unit.writes
                             .iter()
                             .take(3)
-                            .map(|a| d.defs[def].vars[carc_ir::VarId::new(a.slot.index())]
-                                .name
-                                .as_str()
-                                .to_string())
+                            .map(|a| an.defs[def].slots.name(d, def, a.slot))
                             .collect::<Vec<_>>()
                     );
                 }

@@ -212,6 +212,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub this: Option<(LocalId, TypeId)>,
     /// The class whose method or initialiser is being lowered.
     pub cur_class: Option<carc_ir::ClassId>,
+    /// While a default argument of a method call is lowered: the receiver, which is the `this`
+    /// of the callee's scope the expression was written in.
+    pub this_override: Option<ValueId>,
     /// The slang symbol of `cur_class` (randomization needs its members).
     pub cur_class_sym: Option<Symbol<'d>>,
     /// While the inline constraints of `obj.randomize() with {...}` are translated: the
@@ -279,6 +282,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             this: None,
             cur_class: None,
             cur_class_sym: None,
+            this_override: None,
             rand_recv: None,
             pending_inits: None,
             cont_delay: None,
@@ -1917,6 +1921,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     #[inline(never)]
+    /// An arm of `?:` of target type `ty`: a `null` becomes the null handle of that type.
+    fn arm_value(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        if e.expr_type().is_some_and(|t| t.canonical().is_null())
+            && matches!(self.b.types().get(ty), carc_ir::Type::Class(_))
+        {
+            return self.null_literal(ty);
+        }
+        self.expr(e)
+    }
+
     fn null_literal(&mut self, ty: TypeId) -> ValueId {
         let c = zero_const(self.b.types(), ty);
         let c = if matches!(c, Const::Bits(_)) {
@@ -2510,9 +2524,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let is_zero = self.b.bin(BinOp::CaseEq, c, zero);
             self.b.branch(is_zero, eb, xb);
             self.b.switch_to(xb);
-            let va = self.expr(a);
+            let va = self.arm_value(a, ty);
             let va = self.fit(va, ty);
-            let vb = self.expr(b);
+            let vb = self.arm_value(b, ty);
             let vb = self.fit(vb, ty);
             self.set_loc(sp);
             let m = self.b.mux(c, va, vb);
@@ -2526,7 +2540,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             (eb, b, crate::codecov::SiteKind::CondElse),
         ] {
             self.b.switch_to(blk);
-            let v = self.expr(arm);
+            let v = self.arm_value(arm, ty);
             let v = self.fit(v, ty);
             self.b.write(Place::Local(l), v, WriteKind::Blocking);
             self.cov_site(kind, sp, 0);
@@ -3609,6 +3623,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Callee::Pkg(p, f)
         } else if let Some(&m) = self.cx.classes.method.get(&sub.id()) {
             if m.is_static {
+                // `obj.static_method(x)`: the object expression is no argument
+                if actuals.len() > formals.len() && e.call_this_class().is_some() {
+                    actuals.remove(0);
+                }
                 Callee::Static(m.class, m.func)
             } else {
                 let explicit = e.call_this_class();
@@ -3670,12 +3688,27 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let _ = recv;
         let mut args = Vec::new();
         let mut copy_back = Vec::new();
+        let n_explicit = self.explicit_arg_count(e);
         for (i, a) in actuals.iter().enumerate() {
             let dir = formals.get(i).map_or(sv_lang::ArgumentDirection::In, |f| {
                 f.formal_argument_direction()
             });
             if dir == sv_lang::ArgumentDirection::In {
+                // A default argument is written in the callee's class scope: `this` there is
+                // the receiver, not the caller's `this`.
+                let is_default = recv.is_some()
+                    && n_explicit.as_ref().is_some_and(|(n, names)| {
+                        i >= *n
+                            && !formals
+                                .get(i)
+                                .is_some_and(|f| names.iter().any(|x| x == f.name()))
+                    });
+                let saved = self.this_override;
+                if is_default {
+                    self.this_override = recv;
+                }
                 let v = self.expr(*a);
+                self.this_override = saved;
                 args.push(Arg::Val(v));
             } else {
                 match self.place(*a) {
@@ -3731,6 +3764,101 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// The CIR type of formal `f` when it is real and the actual's type `actual` is integral or
     /// the reverse (`None`: the types agree on that, or the formal's type is not known).
+    /// The number of arguments written in the call `e` (the rest were filled in from the
+    /// formals' defaults), counted in its source text; `None` when the text is not available.
+    fn explicit_arg_count(&self, e: Expression<'d>) -> Option<(usize, Vec<String>)> {
+        let text = self
+            .cx
+            .design
+            .syntax_trees()
+            .iter()
+            .find_map(|t| e.syntax(t).map(|n| strip_comments(&n.text())))?;
+        // blank out string literals (they may hold brackets and commas)
+        let mut blanked = String::with_capacity(text.len());
+        let mut in_str = false;
+        let mut esc = false;
+        for c in text.chars() {
+            if in_str {
+                if esc {
+                    esc = false;
+                    blanked.push('_');
+                } else if c == '\\' {
+                    esc = true;
+                    blanked.push('_');
+                } else if c == '"' {
+                    in_str = false;
+                    blanked.push('"');
+                } else {
+                    blanked.push('_');
+                }
+            } else {
+                if c == '"' {
+                    in_str = true;
+                }
+                blanked.push(c);
+            }
+        }
+        let t = blanked.trim_end();
+        if !t.ends_with(')') {
+            return Some((0, Vec::new()));
+        }
+        // the argument list is the parenthesis group that ends the text
+        let bytes: Vec<char> = t.chars().collect();
+        let mut depth = 0i32;
+        let mut start = None;
+        for i in (0..bytes.len()).rev() {
+            match bytes[i] {
+                ')' | ']' | '}' => depth += 1,
+                '(' | '[' | '{' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        start = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let inner: String = bytes[start? + 1..bytes.len() - 1].iter().collect();
+        if inner.trim().is_empty() {
+            return Some((0, Vec::new()));
+        }
+        // split at the commas of depth zero; `.name(expr)` is a named argument
+        let mut parts: Vec<String> = vec![String::new()];
+        let mut d = 0i32;
+        let mut in_str = false;
+        for c in inner.chars() {
+            match c {
+                '"' => in_str = !in_str,
+                '(' | '[' | '{' if !in_str => d += 1,
+                ')' | ']' | '}' if !in_str => d -= 1,
+                ',' if !in_str && d == 0 => {
+                    parts.push(String::new());
+                    continue;
+                }
+                _ => {}
+            }
+            if let Some(last) = parts.last_mut() {
+                last.push(c);
+            }
+        }
+        let mut npos = 0;
+        let mut names = Vec::new();
+        for p in &parts {
+            let p = p.trim();
+            if let Some(r) = p.strip_prefix('.') {
+                let n: String = r
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
+                    .collect();
+                names.push(n);
+            } else {
+                npos += 1;
+            }
+        }
+        Some((npos, names))
+    }
+
     fn real_mismatch(&mut self, f: Option<Symbol<'d>>, actual: TypeId) -> Option<TypeId> {
         let ft = f?.declared_type()?;
         let fty = self.lty(&ft).ok()?;

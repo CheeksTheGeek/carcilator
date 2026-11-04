@@ -903,8 +903,21 @@ impl Scope<'_> {
                     }
                     _ => None,
                 };
-                if matches!(callee, Callee::Virtual(..)) && class_target.is_none() {
-                    e("virtual call: receiver is not a class handle with that vtable slot".into());
+                if let Callee::Virtual(h, slot) = callee
+                    && class_target.is_none()
+                {
+                    let what = match body.values.get(*h).map(|v| types.get(v.ty)) {
+                        Some(Type::Class(c)) => format!(
+                            "class {} has {} vtable slots",
+                            self.d.classes.get(*c).map_or("?", |k| k.name.as_str()),
+                            self.d.classes.get(*c).map_or(0, |k| k.vtable.len())
+                        ),
+                        Some(t) => format!("receiver type {t:?}"),
+                        None => "no receiver value".into(),
+                    };
+                    e(format!(
+                        "virtual call: receiver is not a class handle with vtable slot {slot} ({what})"
+                    ));
                 }
                 if let Some((c, f)) = class_target {
                     match self

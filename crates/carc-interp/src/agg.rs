@@ -117,7 +117,12 @@ impl<'d> Interp<'d> {
         let ety = self
             .elem_ty(cty)
             .ok_or_else(|| "aggregate method on a non-array place".to_string())?;
-        let cur = self.get_loc(&loc);
+        // A queue element of an associative array that does not exist yet starts out empty
+        // (`all[k].push_back(x)` creates the entry).
+        let cur = match self.get_loc(&loc) {
+            Value::Void => unknown_value(types, cty),
+            v => v,
+        };
         let is_assoc = matches!(types.get(cty), Type::Assoc { .. });
         let key_signed = match types.get(cty) {
             Type::Assoc { key: Some(k), .. } => types.bits_info(*k).is_some_and(|i| i.signed),

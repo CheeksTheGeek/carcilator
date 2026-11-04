@@ -626,6 +626,14 @@ pub(crate) fn build_class<'d>(
         cov: None,
     };
     for (fi, ms) in ci.methods.iter().enumerate() {
+        if std::env::var_os("CARC_DBG_BODIES").is_some() {
+            eprintln!(
+                "BODY {} body{} = {}",
+                ci.sym.name(),
+                fi,
+                ms.map_or("<ctor>".to_string(), |m| m.name().to_string())
+            );
+        }
         let mcx = MethodCx {
             info: ci,
             is_ctor: fi == 0,
@@ -779,6 +787,9 @@ pub(crate) fn starts_with_super_new(st: Statement<'_>) -> bool {
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// The current `this` handle.
     pub(crate) fn this_value(&mut self, span: sv_lang::SourceSpan) -> Option<carc_ir::ValueId> {
+        if let Some(v) = self.this_override {
+            return Some(v);
+        }
         let Some((l, t)) = self.this else {
             self.unsup(span, "class member outside a method");
             return None;

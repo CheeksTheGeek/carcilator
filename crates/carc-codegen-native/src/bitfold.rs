@@ -241,10 +241,7 @@ fn try_fold(
         }
     };
     let (outer_lsb, outer_w, _) = *chain.first()?;
-    if outer_w != 1
-        || affine(body, &inner, &ivread, outer_lsb)? != 1
-        || !wide_chain(types, body, &inner, &ivread, outer_lsb)
-    {
+    if outer_w != 1 || !wide_chain(types, body, &inner, &ivread, outer_lsb) {
         return None;
     }
     for (lsb, _, _) in chain.iter().skip(1) {
@@ -259,7 +256,7 @@ fn try_fold(
     };
     // the lane expression
     let mut loads: Vec<(ValueId, ValueId)> = Vec::new();
-    let lane = build_lane(types, body, &inner, &ivread, *value, &mut loads)?;
+    let lane = build_lane(types, body, &inner, &ivread, *value, None, &mut loads)?;
     if loads.is_empty() {
         return None;
     }
@@ -298,131 +295,154 @@ fn try_fold(
     if reads_var && matches!(root, Place::Var(_)) {
         return None;
     }
+    // the iterations split where a select of an offset (`z == 0 ? 63 : z - 1`) changes its arm:
+    // each piece has unit-stride offsets
+    let mut cuts: Vec<u64> = vec![l.k, l.k + l.n];
+    breakpoints(body, &inner, &ivread, outer_lsb, &mut cuts);
+    for (_, lsb) in &loads {
+        breakpoints(body, &inner, &ivread, *lsb, &mut cuts);
+    }
+    cuts.retain(|c| *c >= l.k && *c <= l.k + l.n);
+    cuts.sort_unstable();
+    cuts.dedup();
+    if cuts.len() > 5 {
+        return None;
+    }
     // build on a copy
     let mut nb = body.clone();
-    let n = l.n as u32;
     let bit_ty = body.values[*value].ty;
     let cond_ty = body.values[match &body.blocks[BlockId::new(l.h)].term {
         Terminator::Branch { cond, .. } => *cond,
         _ => return None,
     }]
     .ty;
-    let nty = types.bits(n, false, false);
     let loc = body.values[store].loc;
     let void_ty = body.values[store].ty;
+    let iv_w = types.bits_info(l.iv_ty)?.width;
     let mut gops: Vec<ValueId> = Vec::new();
     let mut fops: Vec<ValueId> = Vec::new();
-    let mut cx = Cloner {
-        body: &mut nb,
-        inner: &inner,
-        ivread: &ivread,
-        iv_w: types.bits_info(l.iv_ty)?.width,
-        k: l.k,
-        memo: HashMap::new(),
-        out: Vec::new(),
-    };
-    // the destination place with every offset taken at iv = K
-    let mut guards: Vec<(ValueId, u32, u32)> = Vec::new(); // (lsb value, parent width, width)
-    let mut new_chain: Vec<(ValueId, u32, SliceDir)> = Vec::new();
-    for (i, (lsb, w, dir)) in chain.iter().enumerate() {
-        let lsb0 = cx.clone_val(*lsb)?;
-        let parent_w = if i + 1 < chain.len() {
-            chain[i + 1].1
-        } else {
-            root_w
-        };
-        let width = if i == 0 { n } else { *w };
-        if parent_w < width {
-            return None;
-        }
-        guards.push((lsb0, parent_w, width));
-        new_chain.push((lsb0, width, *dir));
-    }
-    // the loads at iv = K
-    let mut load_ids: HashMap<(ValueId, ValueId), (ValueId, ValueId)> = HashMap::new();
-    for (s, lsb) in &loads {
-        let s0 = cx.clone_val(*s)?;
-        let lsb0 = cx.clone_val(*lsb)?;
-        let sw = two_state(types, cx.body.values[s0].ty)?;
-        if sw < n {
-            return None;
-        }
-        guards.push((lsb0, sw, n));
-        load_ids.insert((*s, *lsb), (s0, lsb0));
-    }
-    gops.append(&mut cx.out);
-    // the invariant bits of the lane
-    let mut inv_ids: HashMap<ValueId, ValueId> = HashMap::new();
-    let mut invs: Vec<ValueId> = Vec::new();
-    lane_invariants(&lane, &mut invs);
-    for v in invs {
-        let c = cx.clone_val(v)?;
-        inv_ids.insert(v, c);
-    }
-    gops.append(&mut cx.out);
-    // the guard
     let mut gcond: Option<ValueId> = None;
-    for (lsb0, pw, w) in guards {
-        let lty = cx.body.values[lsb0].ty;
-        let li = types.bits_info(lty)?;
-        if li.four_state || li.width < 32 || u64::from(pw) >= (1u64 << (li.width - 1).min(62)) {
+    for seg in cuts.windows(2) {
+        let (s0, e0) = (seg[0], seg[1]);
+        let n = (e0 - s0) as u32;
+        let nty = types.bits(n, false, false);
+        // the offsets of this piece must be unit-stride
+        let mut seg_loads: Vec<(ValueId, ValueId)> = Vec::new();
+        if n >= 2 && affine(body, &inner, &ivread, outer_lsb, s0 as i64)? != 1 {
             return None;
         }
-        let uty = types.bits(li.width, false, false);
-        let u = if li.signed {
-            push(cx.body, uty, Op::Cast(lsb0), loc, &mut gops)
-        } else {
-            lsb0
+        let seg_lane = build_lane(
+            types,
+            body,
+            &inner,
+            &ivread,
+            *value,
+            (n >= 2).then_some(s0 as i64),
+            &mut seg_loads,
+        )?;
+        let mut cx = Cloner {
+            body: &mut nb,
+            inner: &inner,
+            ivread: &ivread,
+            iv_w,
+            k: s0,
+            memo: HashMap::new(),
+            out: Vec::new(),
         };
-        let lim = push(
+        // the destination place with every offset taken at iv = first of the piece
+        let mut guards: Vec<(ValueId, u32, u32)> = Vec::new(); // (lsb value, parent width, width)
+        let mut new_chain: Vec<(ValueId, u32, SliceDir)> = Vec::new();
+        for (i, (lsb, w, dir)) in chain.iter().enumerate() {
+            let lsb0 = cx.clone_val(*lsb)?;
+            let parent_w = if i + 1 < chain.len() {
+                chain[i + 1].1
+            } else {
+                root_w
+            };
+            let width = if i == 0 { n } else { *w };
+            if parent_w < width {
+                return None;
+            }
+            guards.push((lsb0, parent_w, width));
+            new_chain.push((lsb0, width, *dir));
+        }
+        let mut load_ids: HashMap<(ValueId, ValueId), (ValueId, ValueId)> = HashMap::new();
+        for (s, lsb) in &seg_loads {
+            let sv = cx.clone_val(*s)?;
+            let lsb0 = cx.clone_val(*lsb)?;
+            let sw = two_state(types, cx.body.values[sv].ty)?;
+            if sw < n {
+                return None;
+            }
+            guards.push((lsb0, sw, n));
+            load_ids.insert((*s, *lsb), (sv, lsb0));
+        }
+        let mut inv_ids: HashMap<ValueId, ValueId> = HashMap::new();
+        let mut invs: Vec<ValueId> = Vec::new();
+        lane_invariants(&seg_lane, &mut invs);
+        for v in invs {
+            let c = cx.clone_val(v)?;
+            inv_ids.insert(v, c);
+        }
+        gops.append(&mut cx.out);
+        for (lsb0, pw, w) in guards {
+            let lty = cx.body.values[lsb0].ty;
+            let li = types.bits_info(lty)?;
+            if li.four_state || li.width < 32 || u64::from(pw) >= (1u64 << (li.width - 1).min(62)) {
+                return None;
+            }
+            let uty = types.bits(li.width, false, false);
+            let u = if li.signed {
+                push(cx.body, uty, Op::Cast(lsb0), loc, &mut gops)
+            } else {
+                lsb0
+            };
+            let lim = push(
+                cx.body,
+                uty,
+                Op::Const(Const::Bits(ConstBits::from_u64(
+                    li.width,
+                    u64::from(pw - w),
+                ))),
+                loc,
+                &mut gops,
+            );
+            let c = push(cx.body, cond_ty, Op::Bin(BinOp::Le, u, lim), loc, &mut gops);
+            gcond = Some(match gcond {
+                None => c,
+                Some(g) => push(cx.body, cond_ty, Op::Bin(BinOp::And, g, c), loc, &mut gops),
+            });
+        }
+        // the word write of this piece
+        let nv = emit_lane(
+            cx.body, &seg_lane, &load_ids, &inv_ids, n, nty, bit_ty, loc, &mut fops,
+        )?;
+        let mut place = root.clone();
+        for (lsb0, w, dir) in new_chain.iter().rev() {
+            place = Place::Slice(Box::new(place), *lsb0, *w, *dir);
+        }
+        push(
             cx.body,
-            uty,
-            Op::Const(Const::Bits(ConstBits::from_u64(
-                li.width,
-                u64::from(pw - w),
-            ))),
+            void_ty,
+            Op::Write {
+                place,
+                value: nv,
+                kind: WriteKind::Blocking,
+            },
             loc,
-            &mut gops,
+            &mut fops,
         );
-        let c = push(cx.body, cond_ty, Op::Bin(BinOp::Le, u, lim), loc, &mut gops);
-        gcond = Some(match gcond {
-            None => c,
-            Some(g) => push(cx.body, cond_ty, Op::Bin(BinOp::And, g, c), loc, &mut gops),
-        });
     }
     let gcond = gcond?;
-    // the word write
-    let nv = emit_lane(
-        cx.body, &lane, &load_ids, &inv_ids, n, nty, bit_ty, loc, &mut fops,
-    )?;
-    let mut place = root.clone();
-    for (lsb0, w, dir) in new_chain.iter().rev() {
-        place = Place::Slice(Box::new(place), *lsb0, *w, *dir);
-    }
-    let w = push(
-        cx.body,
-        void_ty,
-        Op::Write {
-            place,
-            value: nv,
-            kind: WriteKind::Blocking,
-        },
-        loc,
-        &mut fops,
-    );
-    let _ = w;
     let fin = push(
-        cx.body,
+        &mut nb,
         l.iv_ty,
-        Op::Const(Const::Bits(ConstBits::from_u64(
-            types.bits_info(l.iv_ty)?.width,
-            l.k + l.n,
-        ))),
+        Op::Const(Const::Bits(ConstBits::from_u64(iv_w, l.k + l.n))),
         loc,
         &mut fops,
     );
     push(
-        cx.body,
+        &mut nb,
         void_ty,
         Op::Write {
             place: Place::Local(l.iv),
@@ -507,6 +527,7 @@ fn affine(
     inner: &HashSet<ValueId>,
     ivread: &HashSet<ValueId>,
     v: ValueId,
+    z0: i64,
 ) -> Option<i64> {
     if !depends(body, inner, ivread, v) {
         return Some(0);
@@ -514,26 +535,86 @@ fn affine(
     if ivread.contains(&v) {
         return Some(1);
     }
+    let rec = |x: ValueId| affine(body, inner, ivread, x, z0);
     match &body.values[v].op {
-        Op::ZExt(a) | Op::SExt(a) | Op::Cast(a) => affine(body, inner, ivread, *a),
-        Op::Bin(BinOp::Add, a, b) => {
-            Some(affine(body, inner, ivread, *a)? + affine(body, inner, ivread, *b)?)
-        }
-        Op::Bin(BinOp::Sub, a, b) => {
-            Some(affine(body, inner, ivread, *a)? - affine(body, inner, ivread, *b)?)
-        }
+        Op::ZExt(a) | Op::SExt(a) | Op::Cast(a) => rec(*a),
+        Op::Bin(BinOp::Add, a, b) => Some(rec(*a)? + rec(*b)?),
+        Op::Bin(BinOp::Sub, a, b) => Some(rec(*a)? - rec(*b)?),
         Op::Bin(BinOp::Mul, a, b) => {
-            let (ca, cb) = (
-                affine(body, inner, ivread, *a)?,
-                affine(body, inner, ivread, *b)?,
-            );
+            let (ca, cb) = (rec(*a)?, rec(*b)?);
             match (ca, cb) {
                 (0, c) => Some(c * i64::try_from(body.const_value(*a)?).ok()?),
                 (c, 0) => Some(c * i64::try_from(body.const_value(*b)?).ok()?),
                 _ => None,
             }
         }
+        Op::Mux(c, a, b) => {
+            if cond_at(body, inner, ivread, *c, z0)? {
+                rec(*a)
+            } else {
+                rec(*b)
+            }
+        }
         _ => None,
+    }
+}
+
+/// `iv <op> const` evaluated at `iv = z0` (the only select conditions the pieces are cut at).
+fn cond_at(
+    body: &Body,
+    inner: &HashSet<ValueId>,
+    ivread: &HashSet<ValueId>,
+    c: ValueId,
+    z0: i64,
+) -> Option<bool> {
+    if depends(body, inner, ivread, c) {
+        let Op::Bin(op, a, b) = &body.values[c].op else {
+            return None;
+        };
+        if !ivread.contains(a) {
+            return None;
+        }
+        let k = i64::try_from(body.const_value(*b)?).ok()?;
+        return match op {
+            BinOp::Eq => Some(z0 == k),
+            BinOp::Ne => Some(z0 != k),
+            BinOp::Lt => Some(z0 < k),
+            BinOp::Le => Some(z0 <= k),
+            BinOp::Gt => Some(z0 > k),
+            BinOp::Ge => Some(z0 >= k),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Iterations at which a select of the offset `v` may change its arm.
+fn breakpoints(
+    body: &Body,
+    inner: &HashSet<ValueId>,
+    ivread: &HashSet<ValueId>,
+    v: ValueId,
+    out: &mut Vec<u64>,
+) {
+    if !depends(body, inner, ivread, v) {
+        return;
+    }
+    if let Op::Mux(c, ..) = &body.values[v].op
+        && let Op::Bin(op, a, b) = &body.values[*c].op
+        && ivread.contains(a)
+        && let Some(k) = body.const_value(*b)
+    {
+        match op {
+            BinOp::Eq | BinOp::Ne => out.extend([k, k + 1]),
+            BinOp::Lt | BinOp::Ge => out.push(k),
+            BinOp::Le | BinOp::Gt => out.push(k + 1),
+            _ => {}
+        }
+    }
+    let mut args = Vec::new();
+    body.values[v].op.operands(&mut |x| args.push(x));
+    for x in args {
+        breakpoints(body, inner, ivread, x, out);
     }
 }
 
@@ -543,6 +624,7 @@ fn build_lane(
     inner: &HashSet<ValueId>,
     ivread: &HashSet<ValueId>,
     v: ValueId,
+    z0: Option<i64>,
     loads: &mut Vec<(ValueId, ValueId)>,
 ) -> Option<Lane> {
     let info = types.bits_info(body.values[v].ty)?;
@@ -558,7 +640,9 @@ fn build_lane(
             lsb,
             width: 1,
         } => {
-            if depends(body, inner, ivread, *value) || affine(body, inner, ivread, *lsb)? != 1 {
+            if depends(body, inner, ivread, *value)
+                || z0.is_some_and(|z0| affine(body, inner, ivread, *lsb, z0) != Some(1))
+            {
                 return None;
             }
             // every step of the offset must be wide enough not to wrap
@@ -572,12 +656,12 @@ fn build_lane(
             })
         }
         Op::Un(UnOp::Not, a) => Some(Lane::Not(Box::new(build_lane(
-            types, body, inner, ivread, *a, loads,
+            types, body, inner, ivread, *a, z0, loads,
         )?))),
         Op::Bin(op @ (BinOp::And | BinOp::Or | BinOp::Xor | BinOp::Xnor), a, b) => Some(Lane::Bin(
             *op,
-            Box::new(build_lane(types, body, inner, ivread, *a, loads)?),
-            Box::new(build_lane(types, body, inner, ivread, *b, loads)?),
+            Box::new(build_lane(types, body, inner, ivread, *a, z0, loads)?),
+            Box::new(build_lane(types, body, inner, ivread, *b, z0, loads)?),
         )),
         _ => None,
     }
@@ -601,9 +685,15 @@ fn wide_chain(
         return false;
     }
     let mut ok = true;
-    body.values[v]
-        .op
-        .operands(&mut |x| ok = ok && wide_chain(types, body, inner, ivread, x));
+    let mut visit = |x: ValueId| ok = ok && wide_chain(types, body, inner, ivread, x);
+    match &body.values[v].op {
+        // the condition of a select is a bit: only its arms are offsets
+        Op::Mux(_, a, b) => {
+            visit(*a);
+            visit(*b);
+        }
+        op => op.operands(&mut visit),
+    }
     ok
 }
 

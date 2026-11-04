@@ -214,3 +214,41 @@ endmodule
     let (_t, folded) = check_cfg("ul_count", copy, "", 32);
     assert_eq!(folded, 0, "--unroll-count 32 is below the 64 iterations");
 }
+
+/// Keccak theta's `D[x][z] = C[x-1][z] ^ C[x+1][z-1]`: the rotation `z == 0 ? W-1 : z-1` cuts
+/// the 64 iterations into two unit-stride pieces; the parameter-table row indices are invariant.
+#[test]
+fn a_rotated_load_cuts_the_loop_into_pieces() {
+    let src = r#"
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  localparam int W = 64;
+  typedef logic [4:0][W-1:0] plane_t;
+  localparam int ThetaIndexX1 [5] = '{4, 0, 1, 2, 3};
+  localparam int ThetaIndexX2 [5] = '{1, 2, 3, 4, 0};
+  function automatic plane_t dcol(plane_t c);
+    plane_t d;
+    for (int x = 0 ; x < 5 ; x++) begin
+      for (int z = 0 ; z < W ; z++) begin
+        int index_z;
+        index_z = (z == 0) ? W-1 : z-1;
+        d[x][z] = c[ThetaIndexX1[x]][z] ^ c[ThetaIndexX2[x]][index_z];
+      end
+    end
+    return d;
+  endfunction
+  plane_t a, d;
+  int n = 0;
+  initial #165 $finish;
+  always @(posedge clk) begin
+    n <= n + 1;
+    for (int i = 0; i < 5; i++) a[i] <= (64'(n) + 64'(i)) * 64'h9e3779b97f4a7c15;
+  end
+  assign d = dcol(a);
+  always @(posedge clk) if (n > 0) $display("%h", d);
+endmodule
+"#;
+    let (_t, folded) = check("ul_theta", src, "");
+    assert_eq!(folded, 1);
+}

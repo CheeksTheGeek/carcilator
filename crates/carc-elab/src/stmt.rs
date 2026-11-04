@@ -1027,6 +1027,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if self.locals.contains_key(&id) {
                     return true;
                 }
+                // An instance property needs `this`, which a separate condition body lacks.
+                if self.this.is_some()
+                    && std::env::var_os("CARC_NO_WAIT_THIS").is_none()
+                    && sym.kind() == YK::ClassProperty
+                    && self.cx.classes.field.contains_key(&id)
+                {
+                    return true;
+                }
                 let global = self.cx.info().var_of.contains_key(&id)
                     || self.cx.pkgs.vars.contains_key(&id)
                     || self.cx.pkgs.bad.contains(&id)
@@ -1056,9 +1064,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let c = self.cond_bit(v);
         let mut places: Vec<Place> = Vec::new();
         for vd in self.b.body().values.iter().skip(first) {
-            if let carc_ir::Op::Read(p) = &vd.op
-                && !places.contains(p)
-            {
+            // `q.size()` reads the container through a method, not a plain read.
+            let (carc_ir::Op::Read(p) | carc_ir::Op::Agg { target: p, .. }) = &vd.op else {
+                continue;
+            };
+            if !places.contains(p) {
                 places.push(p.clone());
             }
         }
@@ -1084,7 +1094,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let terms: Vec<carc_ir::EventTerm> = places
             .into_iter()
             .filter(|p| match p.root() {
-                Some(Place::Local(_)) => written.iter().any(|w| w.root() == p.root()),
+                Some(Place::Local(l)) => {
+                    // `this`: the object's properties can change under the waiting thread.
+                    self.this.is_some_and(|(t, _)| t == *l)
+                        || written.iter().any(|w| w.root() == p.root())
+                }
                 _ => true,
             })
             .map(|place| carc_ir::EventTerm {
@@ -1148,6 +1162,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Type::Unpacked { elem, range } => (*elem, Ok(*range)),
             Type::Dynamic { elem } | Type::Queue { elem, .. } => (*elem, Err(None)),
             Type::Assoc { elem, key } => (*elem, Err(Some(*key))),
+            // A string's indices run over its characters (LRM 12.7.3).
+            Type::String => (self.b.types().bits(8, true, false), Err(None)),
             _ if packed && dim.range().is_some() => {
                 let r = dim.range().unwrap_or_else(|| unreachable!());
                 (
@@ -1224,15 +1240,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.bin(op, cur, r)
             }
             Err(None) => {
-                let size = self.b.emit(
-                    int,
-                    Op::Agg {
-                        op: AggOp::Size,
-                        target: base.clone(),
-                        args: vec![],
-                        with: None,
-                    },
-                );
+                let size = if matches!(cty, Type::String) {
+                    let sv = self.b.read(base.clone(), bty);
+                    self.b.emit(int, Op::Str(carc_ir::StrOp::Len, vec![sv]))
+                } else {
+                    self.b.emit(
+                        int,
+                        Op::Agg {
+                            op: AggOp::Size,
+                            target: base.clone(),
+                            args: vec![],
+                            with: None,
+                        },
+                    )
+                };
                 self.b.bin(BinOp::Lt, cur, size)
             }
             Err(Some(_)) => {

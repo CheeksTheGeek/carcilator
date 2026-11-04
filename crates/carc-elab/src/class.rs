@@ -57,6 +57,9 @@ pub(crate) struct ClassTable {
     pub own: HashMap<(ClassId, String), SymbolId>,
     /// Built-in `std::mailbox` / `std::semaphore` specializations (see `stdclass.rs`).
     pub std: HashMap<ClassId, crate::stdclass::StdInfo>,
+    /// The hidden `__Vm_rng` property (the per-object RNG state string, IEEE 1800-2023 18.14.3)
+    /// of a base-most class; derived classes inherit it.
+    pub rng: HashMap<ClassId, FieldId>,
     /// Embedded covergroup type to the synthesised `sample` method that evaluates its
     /// coverpoints with `this` (see `covergroup.rs`).
     pub cov: HashMap<SymbolId, (ClassId, FuncId)>,
@@ -74,6 +77,14 @@ impl ClassTable {
             }
             None => Err(format!("class type '{}'", t.to_sv_string())),
         }
+    }
+
+    /// The hidden RNG property of the base-most class above `c`.
+    pub(crate) fn rng_field(&self, mut c: ClassId) -> Option<FieldId> {
+        while let Some(b) = self.base[c.index()] {
+            c = b;
+        }
+        self.rng.get(&c).copied()
     }
 
     pub(crate) fn class_of(&self, t: &Type<'_>) -> Option<ClassId> {
@@ -194,6 +205,15 @@ impl<'d> ClassSet<'d> {
                     self.declare_scope(out, m);
                 }
                 YK::StatementBlock | YK::GenerateBlock => self.declare_scope(out, m),
+                // An `extern` method's locals live in the out-of-block definition.
+                YK::MethodPrototype => {
+                    if let Some(d) = m.method_prototype_subroutine() {
+                        if let Some(t) = d.declared_type() {
+                            self.declare_type(out, &t);
+                        }
+                        self.declare_scope(out, d);
+                    }
+                }
                 _ => {}
             }
         }
@@ -253,6 +273,31 @@ impl<'d> ClassSet<'d> {
         let mut stats = Vec::new();
         let mut next_field = first_field;
         self.declare_scope(out, sym);
+        // A specialization named only inside a method body or a property initialiser
+        // (`uvm_object_registry#(T)::get()`, `Cb#(A,B)::f()`) is introduced by its calls.
+        if std::env::var_os("CARC_NO_CLASS_BODY_CALLS").is_none() {
+            for m in sym.members() {
+                match m.kind() {
+                    YK::Subroutine | YK::MethodPrototype => {
+                        // An `extern` method's body is the out-of-block definition.
+                        let def = if m.kind() == YK::MethodPrototype {
+                            m.method_prototype_subroutine()
+                        } else {
+                            Some(m)
+                        };
+                        if let Some(b) = def.and_then(|d| d.body()) {
+                            self.declare_calls(out, b.as_sem_node());
+                        }
+                    }
+                    YK::ClassProperty => {
+                        if let Some(i) = m.initializer() {
+                            self.declare_calls(out, i.as_sem_node());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         for m in sym.members() {
             match m.kind() {
                 YK::ClassProperty => {
@@ -286,7 +331,15 @@ impl<'d> ClassSet<'d> {
                 // `pure virtual` (a stub) and `extern` (the body is the out-of-block definition,
                 // `method_prototype_subroutine`) prototypes are methods of this class.
                 YK::MethodPrototype => {
-                    methods.push(Some(m));
+                    // `extern function new(...)`: the out-of-block definition is the constructor.
+                    if m.method_prototype_flags()
+                        .contains(MethodFlags::CONSTRUCTOR)
+                        && std::env::var_os("CARC_NO_EXTERN_CTOR").is_none()
+                    {
+                        methods[0] = Some(m);
+                    } else {
+                        methods.push(Some(m));
+                    }
                 }
                 YK::Subroutine => {
                     let flags = m.subroutine_flags();
@@ -323,6 +376,17 @@ impl<'d> ClassSet<'d> {
                 next_field += 1;
             }
             self.table.std.insert(cid, info);
+        }
+        // The per-object RNG (`srandom`, `get_randstate`, `set_randstate`): one hidden string
+        // property of every base-most class. `CARC_NO_CLASS_RNG=1` leaves it out.
+        if base.is_none()
+            && !self.table.std.contains_key(&cid)
+            && std::env::var_os("CARC_NO_CLASS_RNG").is_none()
+        {
+            let f = FieldId::new(next_field as usize);
+            next_field += 1;
+            fields.push((Symbol::new("__Vm_rng"), out.types.string()));
+            self.table.rng.insert(cid, f);
         }
         self.nfields[cid.index()] = next_field;
         let mut vtable = base.map_or_else(Vec::new, |b| out.classes[b].vtable.clone());
@@ -603,15 +667,49 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// Implicit `super.new(...)` (or the base constructor's defaults) and the property
     /// initialisers, at the start of a constructor without an explicit `super.new`.
     pub(crate) fn ctor_prologue(&mut self, ci: &ClassInfo<'d>) {
-        let args = ci
+        let mut args = ci
             .sym
             .as_type()
             .and_then(|t| t.class_base_constructor_call())
             .and_then(|e| e.new_class_constructor_call())
             .map(|c| c.operands())
             .unwrap_or_default();
+        self.pad_extern_ctor_defaults(ci.sym, &mut args);
         let _ = self.base_ctor_call(ci.id, &args, sv_lang::SourceSpan::default());
         self.emit_inits(&ci.props);
+    }
+
+    /// The implicit `super.new()` of a class without a constructor lists no arguments when the
+    /// base constructor is `extern` (slang binds the call before the out-of-block definition
+    /// supplies the formals): append the declared default of each missing formal.
+    fn pad_extern_ctor_defaults(&self, class: SSym<'d>, args: &mut Vec<Expression<'d>>) {
+        if std::env::var_os("CARC_NO_EXTERN_CTOR").is_some() {
+            return;
+        }
+        let Some(base) = class
+            .as_type()
+            .and_then(|t| t.class_base())
+            .map(|b| b.canonical().as_symbol())
+        else {
+            return;
+        };
+        let Some(proto) = base.members().find(|m| {
+            m.kind() == YK::MethodPrototype
+                && m.method_prototype_flags()
+                    .contains(MethodFlags::CONSTRUCTOR)
+        }) else {
+            return;
+        };
+        let n = proto.method_prototype_argument_count() as usize;
+        for i in args.len()..n {
+            let Some(d) = proto
+                .method_prototype_argument(i as u32)
+                .and_then(|a| a.formal_argument_default_value())
+            else {
+                return;
+            };
+            args.push(d);
+        }
     }
 
     /// Call the base class constructor on `this`.
@@ -710,6 +808,65 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// The place of the class property `f` of the object `h` (`None`: not a property).
+    /// `srandom(seed)`, `get_randstate()` and `set_randstate(s)` of a class object (IEEE 1800-2023
+    /// 18.13.3-18.13.5): they act on the hidden RNG property of the object's base-most class.
+    pub(crate) fn rng_method(
+        &mut self,
+        e: Expression<'d>,
+        sub: SSym<'d>,
+        ty: TypeId,
+    ) -> Option<carc_ir::ValueId> {
+        use carc_ir::{Arg, SysFn, WriteKind};
+        let name = sub.name();
+        if !matches!(name, "srandom" | "get_randstate" | "set_randstate") {
+            return None;
+        }
+        let sp = e.source_range();
+        let formals = sub.subroutine_arguments().count();
+        let mut args = e.operands();
+        let recv = match e.call_this_class() {
+            Some(te) => {
+                if args.len() > formals {
+                    args.remove(0);
+                }
+                self.expr(te)
+            }
+            None => self.this_value(sp)?,
+        };
+        let rty = self.b.ty(recv);
+        let cid = match self.b.types().get(rty) {
+            carc_ir::Type::Class(c) => *c,
+            _ => return None,
+        };
+        let fid = self.cx.classes.rng_field(cid)?;
+        let st = self.b.types().string();
+        let place = Place::ClassField(recv, fid);
+        self.set_loc(sp);
+        let v = match name {
+            "get_randstate" => {
+                let cur = self.b.read(place.clone(), st);
+                let s = self.sys_emit(st, SysFn::RngEnsure, vec![Arg::Val(cur)]);
+                self.b.write(place, s, WriteKind::Blocking);
+                s
+            }
+            "set_randstate" => {
+                let cur = self.b.read(place.clone(), st);
+                let new = self.expr(*args.first()?);
+                let s = self.sys_emit(st, SysFn::RngSet, vec![Arg::Val(cur), Arg::Val(new)]);
+                self.b.write(place, s, WriteKind::Blocking);
+                return Some(self.b.uint(1, 0));
+            }
+            _ => {
+                let seed = self.expr(*args.first()?);
+                let s = self.sys_emit(st, SysFn::RngSeed, vec![Arg::Val(seed)]);
+                self.b.write(place, s, WriteKind::Blocking);
+                return Some(self.b.uint(1, 0));
+            }
+        };
+        let _ = ty;
+        Some(v)
+    }
+
     pub(crate) fn property_place(
         &mut self,
         h: Option<carc_ir::ValueId>,

@@ -173,6 +173,57 @@ impl Context {
         self.thread_rng().rand64()
     }
 
+    /// The per-object RNG of a class instance (IEEE 1800-2023 18.14.3), kept in the object as
+    /// its `get_randstate` string; the empty string is "not seeded yet". Verilator seeds it
+    /// from the creating thread's RNG at construction (`VlRNG()`); here the first use does it
+    /// (two draws of the thread RNG), which only moves where those draws fall.
+    pub fn rng_ensure(&mut self, state: &[u8]) -> Vec<u8> {
+        if !state.is_empty() {
+            return state.to_vec();
+        }
+        let r = VlRng::from_parent(self.thread_rng());
+        r.get_randstate().into_bytes()
+    }
+
+    /// `process::get_randstate`: the thread RNG's state string.
+    pub fn proc_randstate(&mut self) -> Vec<u8> {
+        self.thread_rng().get_randstate().into_bytes()
+    }
+
+    /// `process::set_randstate`: replaces the thread RNG's state (a warning, no change, for a
+    /// string that did not come from `get_randstate`).
+    pub fn proc_set_randstate(&mut self, new: &[u8]) {
+        if !std::str::from_utf8(new).is_ok_and(|t| self.thread_rng().set_randstate(t)) {
+            self.print(b"%Warning: set_randstate ignored as state string not from get_randstate\n");
+        }
+    }
+
+    /// `process::srandom(seed)` (a signed `int`, sign-extended to 64 bits).
+    pub fn proc_srandom(&mut self, seed: i32) {
+        self.thread_rng().srandom(i64::from(seed) as u64);
+    }
+
+    /// `obj.srandom(seed)`: the state string of `VlRNG::srandom` (the seed is a signed `int`,
+    /// sign-extended to 64 bits).
+    pub fn rng_seed(seed: i32) -> Vec<u8> {
+        VlRng::new(i64::from(seed) as u64)
+            .get_randstate()
+            .into_bytes()
+    }
+
+    /// `obj.set_randstate(new)` on an object whose state string is `old`: the canonical form of
+    /// `new`, or `old` (and Verilator's warning) when `new` did not come from `get_randstate`.
+    pub fn rng_set(&mut self, old: &[u8], new: &[u8]) -> Vec<u8> {
+        let mut r = VlRng::new(0);
+        let ok = std::str::from_utf8(new).is_ok_and(|t| r.set_randstate(t));
+        if ok {
+            r.get_randstate().into_bytes()
+        } else {
+            self.print(b"%Warning: set_randstate ignored as state string not from get_randstate\n");
+            old.to_vec()
+        }
+    }
+
     /// `VL_RANDOM_I`: low 32 bits of `vl_rand64()`.
     #[inline]
     pub fn random_i(&mut self) -> u32 {

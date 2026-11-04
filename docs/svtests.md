@@ -71,6 +71,38 @@ Native-only and interpreter: 970 each, up from 852 (Verilator: 962). No test wen
 aborts. 25 of the 77 should-pass preprocessing tests print nothing because they only define macros (Verilator: 31
 of 77), so those verdicts are real now (before, `-P -E` printed nothing for any test).
 
+## Re-measured on integ/v35, and after lane v8-svt (2026-11-04)
+
+The tables above were measured by v8-lrm1 (970). Re-run on integ/v35 (`tools/svtests/run_suite.py`, fresh log
+dirs, `-j 4`, native-only and interpreter agree on all 1028 verdicts, both before and after):
+
+| | tests | Verilator | v35 before | v8-svt after |
+|---|---|---|---|---|
+| TOTAL | 1028 | 962 | 982 | **983** |
+| simulation (should pass) | 294 | 252 | 251 | **252** |
+| simulation (should_fail) | 53 | 47 | 50 | 50 |
+| lint/elab/parse (should pass) | 578 | 560 | 578 | 578 |
+| lint/elab/parse (should_fail) | 13 | 13 | 13 | 13 |
+| preprocessing | 90 | 90 | 90 | 90 |
+| chapter-18 | 134 | 134 | 134 | 134 |
+| chapter-16 | 52 | 24 | 25 | 25 |
+| chapter-20 | 47 | 46 | 46 | 47 |
+| testbenches | 11 | 1 | 0 | 0 |
+
+Chapter 18 is complete (the 12 `randsequence` tests were fixed by sv-lang rev ef2df4364; 109 of the 134 are
+elaboration-only and none of the 25 simulation ones calls `randomize`). Every remaining chapter-16 failure is a
+`-uvm` simulation test. The one gained test is 20.14 (`$coverage_*`). Simulation should-pass is now level with
+Verilator (252), not ahead.
+
+45 tests fail. Verilator passes 5 of them, we fail those: 16.9 `sequence-past-uvm` and `sequence-stable-uvm` and
+`testbenches/uvm_test_run_test` (UVM must elaborate and run, see `docs/spikes/v8-svt.md`), 7 associative array
+`'{default: "hello"}` (the default value is a property of the container), and 16.10 `sequence-local-var-fail`
+(a should-fail simulation test that fails at run time as intended; the stock `parseLog` rejects the printed
+failing assert). The other 40 fail in Verilator too: 34 UVM simulation tests, two LRM 6.5 should-fail tests
+(multiple or mixed assignments to a variable: slang's `MultipleContAssigns`/`MixedVarAssigns` are dropped for
+Verilator parity), two tagged-union tests, 11.4.14.4 dynamic streaming, and 7 `unpacked_multidim_array`
+(signed/unsigned mismatch in the printed assert, unsatisfiable under `parseLog`).
+
 ## What changed (by cause)
 
 | tests | cause | fix |

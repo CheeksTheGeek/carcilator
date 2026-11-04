@@ -179,4 +179,33 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         Some(v)
     }
+
+    /// `s[i] = c` on a string: `s.putc(i, c)` (IEEE 1800-2023 6.16: no change for an index out
+    /// of range or a 0 byte). The assignment's value is the stored byte.
+    pub(crate) fn string_elem_assign(
+        &mut self,
+        lhs: Expression<'d>,
+        rhs: Expression<'d>,
+    ) -> Option<ValueId> {
+        if lhs.kind() != sv_lang_kinds::ExpressionKind::ElementSelect {
+            return None;
+        }
+        let base = lhs.select_value()?;
+        if !base.expr_type()?.canonical().is_string() {
+            return None;
+        }
+        let sel = lhs.selector()?;
+        let sp = lhs.source_range();
+        let (p, pty) = self.place(base)?;
+        let s = self.b.read(p.clone(), pty);
+        let i = self.expr(sel);
+        let byte = self.b.types().bits(8, true, false);
+        let c = self.expr(rhs);
+        let c = self.fit(c, byte);
+        self.set_loc(sp);
+        let st = self.b.types().string();
+        let new = self.b.emit(st, Op::Str(StrOp::Putc, vec![s, i, c]));
+        self.b.write(p, new, WriteKind::Blocking);
+        Some(c)
+    }
 }

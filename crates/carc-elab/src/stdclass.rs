@@ -179,6 +179,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 Some(self.fit(v, ty))
             }
             "kill" => Some(sys(self, SysFn::ProcKill, void)),
+            "get_randstate" => {
+                let st = self.b.types().string();
+                Some(sys(self, SysFn::ProcRandstate, st))
+            }
+            "set_randstate" | "srandom" => {
+                let nformals = sub.subroutine_arguments().count();
+                let mut args = e.operands();
+                if args.len() > nformals {
+                    args.remove(0);
+                }
+                let x = self.expr(*args.first()?);
+                let h = self.b.read(Place::Local(hl), cty);
+                let f = if name == "srandom" {
+                    SysFn::ProcSrandom
+                } else {
+                    SysFn::ProcSetRandstate
+                };
+                Some(
+                    self.b
+                        .emit(void, Op::SysCall(f, vec![Arg::Val(h), Arg::Val(x)])),
+                )
+            }
             "await" => {
                 let (check, wait, done) =
                     (self.b.new_block(), self.b.new_block(), self.b.new_block());

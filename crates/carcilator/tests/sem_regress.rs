@@ -148,3 +148,53 @@ fn comb_array_elems_stay_sensitive() {
 fn string_element_select_reads_a_byte() {
     check("string_index.sv");
 }
+
+#[test]
+fn wait_over_class_properties_inside_a_method() {
+    check("class_wait_prop.sv");
+}
+
+#[test]
+fn class_specialization_named_only_in_a_method_body() {
+    check("class_spec_in_body.sv");
+}
+
+#[test]
+fn foreach_over_a_string_and_string_element_assignment() {
+    check("string_foreach_putc.sv");
+}
+
+#[test]
+fn per_object_rng_srandom_get_and_set_randstate() {
+    check("class_randstate.sv");
+}
+
+#[test]
+fn process_srandom_get_and_set_randstate_replay_urandom() {
+    check("process_randstate.sv");
+}
+
+#[test]
+fn sort_and_rsort_with_a_key_expression() {
+    check("sort_with.sv");
+}
+
+#[test]
+fn inside_over_string_values() {
+    check("string_inside.sv");
+}
+
+#[test]
+fn unique_and_unique_index_with_a_key_expression() {
+    check("unique_with.sv");
+}
+
+#[test]
+fn coverage_database_routines_report_no_coverage() {
+    check("coverage_routines.sv");
+}
+
+#[test]
+fn extern_constructor_is_the_class_constructor() {
+    check("class_extern_ctor.sv");
+}

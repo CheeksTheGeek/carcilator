@@ -96,6 +96,20 @@ pub(crate) fn force_native_candidate(d: &Design, def: DefId, v: VarId) -> bool {
     if !matches!(var.kind, VarKind::Variable { .. }) || var.init.is_some() || var.attrs.forceable {
         return false;
     }
+    // A variable a continuous assignment drives (an `assign`, a port connection of a flattened
+    // hierarchy) goes back to the driver's value on `release`: the kernel cell tracks that
+    // (`carc-interp` `NetInfo`), a force mask does not.
+    let df = &d.defs[def];
+    let cont_driven = df.procs.iter().any(|p| {
+        p.kind == carc_ir::ProcKind::ContAssign
+            && df.bodies[p.body].values.iter().any(|vd| {
+                matches!(&vd.op, Op::Write { place, .. }
+                    if place.root().is_some_and(|r| matches!(r, Place::Var(x) | Place::Hier(_, x) if *x == v)))
+            })
+    });
+    if cont_driven {
+        return false;
+    }
     match d.types.bits_info(var.ty) {
         Some(i) => !i.four_state && (1..=MAX_WIDE).contains(&i.width),
         None => false,

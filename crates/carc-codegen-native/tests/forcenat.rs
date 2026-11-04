@@ -269,3 +269,40 @@ endmodule
         want.1, got.1
     );
 }
+
+/// A variable a continuous assignment drives (an inlined port) goes back to the driver's value on
+/// `release`: it keeps its kernel cell, a force mask would keep the forced value.
+#[test]
+fn continuously_driven_variable_reverts_on_release() {
+    let d = elaborate_src(
+        "fn_cont",
+        r#"
+module sub(input wire [7:0] i, output wire [7:0] o);
+  assign o = i;
+endmodule
+module top;
+  logic clk = 0; always #5 clk = ~clk;
+  reg [7:0] a = 8'h01; wire [7:0] b;
+  sub s(.i(a), .o(b));
+  always @(posedge clk) $display("%0t a=%h i=%h b=%h", $time, a, s.i, b);
+  initial begin
+    #12 force s.i = 8'h02;
+    #20 release s.i;
+    #3 $display("after release i=%h b=%h", s.i, b);
+    #10 force s.i[7] = 1'b1; force s.i[3:2] = 2'b11;
+    #10 $display("forced bits i=%h b=%h", s.i, b);
+    #10 release s.i[7]; release s.i[3:2];
+    #3 $display("released i=%h b=%h", s.i, b);
+    #30 $finish;
+  end
+endmodule
+"#,
+    );
+    let want = interp(&d);
+    let got = run_generated(&d, "fn_cont");
+    assert_eq!(
+        want, got,
+        "native differs from the interpreter\n{}\n---native\n{}",
+        want.1, got.1
+    );
+}

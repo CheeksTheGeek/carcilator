@@ -166,3 +166,58 @@ endmodule
     );
     check("al_loops", &src, "q=", 2);
 }
+
+/// Counted loops and `foreach` over descending and ascending packed ranges, a flop block that
+/// feeds values back into the struct the loops write (the soc_ifc_reg / soc_ifc_top shape).
+#[test]
+fn loops_over_ranges_with_a_register_block_feedback() {
+    let src = format!(
+        r#"
+typedef struct packed {{ logic swwel; logic we; logic [3:0] next; }} f_in_t;
+typedef struct packed {{ logic [3:0] value; logic done; }} f_out_t;
+typedef struct packed {{ f_in_t [11:0] dsc; f_in_t [0:5] asc; f_in_t one; logic rst; }} in_t;
+typedef struct packed {{ f_out_t [11:0] dsc; f_out_t [0:5] asc; f_out_t one; }} out_t;
+module blk(input logic clk, input in_t hwif_in, output out_t hwif_out);
+  logic [3:0] st_dsc [12]; logic [3:0] st_asc [6]; logic [3:0] st_one;
+  always_ff @(posedge clk) begin
+    for (int i = 0; i < 12; i++) if (hwif_in.dsc[i].we && !hwif_in.dsc[i].swwel) st_dsc[i] <= hwif_in.dsc[i].next;
+    for (int i = 0; i < 6; i++) if (hwif_in.asc[i].we && !hwif_in.asc[i].swwel) st_asc[i] <= hwif_in.asc[i].next;
+    if (hwif_in.one.we) st_one <= hwif_in.one.next;
+  end
+  always_comb begin
+    for (int i = 0; i < 12; i++) begin hwif_out.dsc[i].value = st_dsc[i]; hwif_out.dsc[i].done = hwif_in.dsc[i].we; end
+    for (int i = 0; i < 6; i++) begin hwif_out.asc[i].value = st_asc[i]; hwif_out.asc[i].done = 1'b0; end
+    hwif_out.one.value = st_one; hwif_out.one.done = hwif_in.one.we;
+  end
+endmodule
+module top;
+  {TB}
+  in_t hwif_in; out_t hwif_out; logic [3:0] n = 0; logic [7:0] cnt;
+  always @(posedge clk) n <= n + 1;
+  blk b(.clk(clk), .hwif_in(hwif_in), .hwif_out(hwif_out));
+  always_comb begin
+    for (int i = 0; i < 12; i++) begin
+      hwif_in.dsc[i].swwel = hwif_out.dsc[(i + 1) % 12].value[0];
+      hwif_in.dsc[i].we = n[0] ^ i[0];
+      hwif_in.dsc[i].next = n + 4'(i);
+    end
+    foreach (hwif_in.asc[i]) begin
+      hwif_in.asc[i].swwel = hwif_out.asc[i].value[3];
+      hwif_in.asc[i].we = n[1] | i[2];
+      hwif_in.asc[i].next = hwif_out.asc[(i + 1) % 6].value + 4'd3;
+    end
+  end
+  always_comb begin hwif_in.one.swwel = 1'b0; hwif_in.one.we = n[2]; hwif_in.one.next = hwif_out.dsc[3].value ^ n; end
+  always_comb hwif_in.rst = ~n[3];
+  always_comb begin
+    cnt = '0;
+    for (int i = 0; i < 12; i++) cnt += 8'(hwif_out.dsc[i].value);
+    for (int i = 0; i < 6; i++) cnt += 8'(hwif_out.asc[i].value);
+  end
+  assign q = cnt;
+endmodule
+"#
+    );
+    // the testbench's `q` is a wire: it is assigned above
+    check("al_blk", &src, "q=", 2);
+}

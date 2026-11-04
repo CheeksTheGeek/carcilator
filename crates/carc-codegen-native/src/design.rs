@@ -28,6 +28,8 @@ pub(crate) struct Emitted {
     pub static_ops: usize,
     /// Why the static partition was not taken (None: taken, or nothing static to run).
     pub static_why: Option<String>,
+    /// Units the emitter could not express, kept on the event kernel.
+    pub forced_dynamic: usize,
     pub max_fn_ops: usize,
     /// The generated code calls DPI imports (needs the `carcilator-dpi` dependency).
     pub uses_dpi: bool,
@@ -1607,6 +1609,7 @@ fn main() {{
         static_units: plan.as_ref().map_or(0, |p| p.units),
         static_ops: plan.as_ref().map_or(0, |p| p.ops),
         static_why: None,
+        forced_dynamic: plan.as_ref().map_or(0, |p| p.forced),
         max_fn_ops: plan.as_ref().map_or(0, |p| p.max_fn_ops),
         uses_dpi,
     })

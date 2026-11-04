@@ -1146,17 +1146,98 @@ fn proven_acyclic_loop_runs_as_dirty_driven_steps() {
 }
 
 /// A chain through the elements of one unpacked wire array (the C906 PLIC read-data chains) is a
-/// proven loop at bit level, but an array write marks no reader before the writer: it stays one
-/// iterated settle loop, and equals the interpreter. Red first: expanded into dirty-driven steps the
-/// chain written against the data flow settled in the wrong order.
+/// proven loop at bit level, written against the data flow: its members run as dirty-driven steps
+/// (no settle-loop function), a store to element k marking the readers of element k whether they
+/// sit before or after the writer, and the result equals the interpreter. Red first: the loop was
+/// one iterated settle loop (`dc<N>_loop<M>`).
 #[test]
-fn proven_loop_through_an_array_keeps_its_settle_loop() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_chain_loop.sv");
+fn proven_loop_through_an_array_runs_dirty_driven() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_dyn_loop.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
-    let got = run_generated(&d, "array_chain_loop");
+    let got = run_generated(&d, "array_dyn_loop");
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(
+        dirty_settle_loops(&last_source()) == 0,
+        "the array loop is still one settle step"
+    );
+}
+
+/// Same loop with `CARC_ARRAY_LOOP_SETTLE=1` (generation time): the old whole-loop settle step is
+/// back and the result is unchanged.
+#[test]
+fn array_loop_settle_switch_restores_the_settle_step() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_dyn_loop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    // SAFETY: tests of this binary run with --test-threads 1 (static_path), as documented
+    unsafe { std::env::set_var("CARC_ARRAY_LOOP_SETTLE", "1") };
+    let got = run_generated(&d, "settle_switch_arrloop");
+    unsafe { std::env::remove_var("CARC_ARRAY_LOOP_SETTLE") };
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        dirty_settle_loops(&last_source()) >= 1,
+        "the switch did not restore the settle step"
+    );
+}
+
+/// Loops through arrays of every shape the expansion has to mark: a 2-D array chained against the
+/// data flow, a dynamic-index store and a dynamic-index read inside one loop, wide elements, and a
+/// loop that has to run three passes. Equal to the interpreter.
+#[test]
+fn array_loops_with_dynamic_indices_and_wide_elements_equal_the_interpreter() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_loop_shapes.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "array_loop_shapes");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+}
+
+/// The same loops with one step per dirty cluster (`CARC_CLUSTER=1`, generation time) and with two:
+/// every element mark crosses clusters, in both directions, and the result equals the interpreter.
+#[test]
+fn array_loop_element_marks_cross_clusters() {
+    for (file, name) in [
+        ("array_dyn_loop", "arrloop_c_dyn"),
+        ("array_loop_shapes", "arrloop_c_shapes"),
+    ] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{file}.sv"));
+        let d = elaborate_file(&path);
+        let want = interp(&d);
+        for cl in ["1", "2", "3"] {
+            // SAFETY: tests of this binary run with --test-threads 1 (static_path)
+            unsafe { std::env::set_var("CARC_CLUSTER", cl) };
+            let got = run_generated(&d, &format!("{name}{cl}"));
+            unsafe { std::env::remove_var("CARC_CLUSTER") };
+            assert_eq!(want, got, "{file} with {cl} steps per cluster");
+            assert!(got.1.contains("sum="), "{}", got.1);
+            if file == "array_dyn_loop" {
+                assert!(
+                    dirty_settle_loops(&last_source()) == 0,
+                    "{file}: a settle loop is left"
+                );
+            }
+        }
+    }
+}
+
+/// A loop through an array that never settles (`a[0] = ~b[0]`, `b[0] = a[0]`, expanded with
+/// `CARC_EXPAND_LOOPS=1`) ends in an error exit (DIDNOTCONVERGE naming the loop), not in a hang.
+#[test]
+fn oscillating_array_loop_reports_didnotconverge() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_osc_loop.sv");
+    let d = elaborate_file(&path);
+    // SAFETY: tests of this binary run with --test-threads 1 (static_path)
+    unsafe { std::env::set_var("CARC_EXPAND_LOOPS", "1") };
+    let got = run_generated(&d, "arrloop_osc");
+    unsafe { std::env::remove_var("CARC_EXPAND_LOOPS") };
+    assert!(!got.1.contains("not reached"), "{}", got.1);
+    assert_ne!(got.0, 0, "no error exit: {}", got.1);
+    let src = last_source();
+    assert_eq!(dirty_settle_loops(&src), 0);
+    assert!(src.contains("fn dirty_fail("), "no bounded pass loop");
 }
 
 /// A loop whose members run as separate steps in one cluster has a backward edge there (a reader of
@@ -1242,6 +1323,64 @@ fn state_holding_loop_stays_a_settle_loop() {
         "the latch went dynamic: {} static units",
         last_static_units()
     );
+}
+
+/// A NOR latch and an `always_latch` fed by comb logic are static by the settle rule
+/// (`CombStep::Loop::settled`, `docs/spikes/v8-settle.md`): the loop's members run as dirty-driven
+/// steps (no settle-loop function), equal to the interpreter. Red first: with `CARC_NO_SETTLE=1`
+/// the latch and the two loop members are event-driven (6 static units, 9 with the rule).
+#[test]
+fn settled_loop_and_latch_run_as_dirty_driven_steps() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/settle_loop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "settle_loop");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    eprintln!("static units: {}", last_static_units());
+    assert!(
+        last_static_units() >= 9,
+        "the latch or the loop went dynamic: {} static units",
+        last_static_units()
+    );
+    assert!(
+        dirty_settle_loops(&last_source()) == 0,
+        "the settled loop is still a settle-loop function"
+    );
+}
+
+/// A latch enabled by comb logic of a clock and a flop (`clk & en_f`) is open at the rising edge
+/// while the NBA region has not yet committed `en_f` (IEEE 1800-2023 4.5: the Active region
+/// drains first): the static evaluation runs the input-dependent comb logic before the clocked
+/// groups, so the settle rule keeps that instant. Equal to the interpreter, static by the rule.
+/// A guard, not red first: a schedule that evaluated comb logic only after the commit would fail it.
+#[test]
+fn settled_latch_sees_the_pre_nba_clock_instant() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/settle_pre_nba.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "settle_pre_nba");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("lat=10"), "{}", got.1);
+    assert!(
+        last_static_units() >= 3,
+        "the latch went dynamic: {} static units",
+        last_static_units()
+    );
+}
+
+/// A settled loop has no uniqueness proof, so it can oscillate: the dirty-driven passes stop at the
+/// converge limit with DIDNOTCONVERGE (Verilator's wording) instead of spinning.
+#[test]
+fn oscillating_settled_loop_reports_didnotconverge() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/settle_ring.sv");
+    let d = elaborate_file(&path);
+    // (the harness keeps stdout only: the message `%Error-CARC-INTERP: DIDNOTCONVERGE: ...
+    // (settled loops: 2 units at t.a)` goes to stderr; the run must end with an error status
+    // before `$finish` prints)
+    let got = run_generated(&d, "settle_ring");
+    assert_eq!(got.0, 1, "{got:?}");
+    assert!(!got.1.contains("a="), "{got:?}");
 }
 
 /// A `case` that names every value of a two-state selector has no path that skips the

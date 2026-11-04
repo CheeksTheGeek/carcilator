@@ -1003,7 +1003,9 @@ fn native_flow(
     crate::stats::count("Codegen, max function ops", report.max_fn_ops as u64);
     crate::stats::count("Codegen, crates", report.groups.len() as u64 + 1);
     crate::stats::stage("sched-codegen");
-    if !opts.build {
+    // `CARC_GEN_ONLY=1`: stop after the code generator (the plan and its `CARC_NATIVE_LOG` census
+    // without waiting for rustc)
+    if !opts.build || std::env::var_os("CARC_GEN_ONLY").is_some() {
         return Some(0);
     }
     let ws_abs = std::fs::canonicalize(&nws).unwrap_or(nws);

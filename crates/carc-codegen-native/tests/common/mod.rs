@@ -24,6 +24,12 @@ pub fn last_static_units() -> usize {
     native_run::LAST_STATIC.with(|c| c.get())
 }
 
+/// Units the static planner had to keep on the event kernel because the emitter could not
+/// express them (`Incomplete`) in the most recent `run_generated` on this thread.
+pub fn last_forced_dynamic() -> usize {
+    native_run::LAST_FORCED.with(|c| c.get())
+}
+
 /// The generated Rust source (every `.rs` file of the workspace except the runtime's) of the most
 /// recent `run_generated` on this thread.
 pub fn last_source() -> String {
@@ -81,6 +87,7 @@ mod native_run {
     thread_local! {
         pub static LAST_STATIC: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static LAST_GROUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub static LAST_FORCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static MAX_OPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static TRACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub static NO_INLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -199,6 +206,7 @@ mod native_run {
                 );
             }
             LAST_STATIC.with(|c| c.set(rep.static_units));
+            LAST_FORCED.with(|c| c.set(rep.forced_dynamic));
             LAST_SRC.with(|c| {
                 let mut src = String::new();
                 // The workspace is shared by every test of the binary (one crate set per
@@ -213,6 +221,12 @@ mod native_run {
                         }
                     }
                     Err(_) => read_sources(&rep.workspace, &mut src),
+                }
+                // `CARC_TEST_DUMP_SRC=<dir>` keeps every design's source as `<dir>/<name>.rs`
+                if let Some(dd) = std::env::var_os("CARC_TEST_DUMP_SRC") {
+                    let _ = std::fs::create_dir_all(&dd);
+                    let _ =
+                        std::fs::write(std::path::Path::new(&dd).join(format!("{name}.rs")), &src);
                 }
                 *c.borrow_mut() = src;
             });

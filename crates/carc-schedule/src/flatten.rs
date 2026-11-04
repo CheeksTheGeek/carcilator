@@ -26,7 +26,7 @@
 //! * `%m` in a hoisted body is rewritten to `%m.<path of the instance below the top>`, which
 //!   prints what the interpreter prints for the original instance whatever the model-name prefix.
 //! * Unsupported (the caller keeps the original error): `program` instances, `context` DPI imports
-//!   and DPI exports outside the top, definitions with different time units or value domains,
+//!   and DPI exports outside the top, definitions with different value domains,
 //!   hierarchical references that do not resolve, aliased variables of different types or with
 //!   two initialisers.
 
@@ -128,15 +128,9 @@ impl<'a> Flattener<'a> {
             if df.kind == DefKind::Program {
                 return Err("a program instance".into());
             }
-            // A definition under another `timescale` flattens as long as nothing in it depends on
-            // the unit: its delays are in its own unit (`Cx::enter` scales them per instance, a
-            // flat body has the top's), and `$time`/`%t` print in it. NVDLA's standard cells are
-            // `10ps/1ps` under a `1ns/1ns` top and carry no timing; C910 mixes two units the same way.
-            if (df.time_unit != tdef.time_unit || df.time_precision != tdef.time_precision)
-                && uses_time(df)
-            {
-                return Err(format!("instances with different time units ({})", df.name));
-            }
+            // A definition under another `timescale` flattens: each copied body keeps its
+            // instance's unit (`Body::time_unit`), which scales its delays and prints its
+            // `$time`/`%t` as the hierarchy does.
             if df.four_state != tdef.four_state {
                 return Err("instances with different value domains".into());
             }
@@ -628,6 +622,7 @@ impl<'a> Flattener<'a> {
                 locals: IndexVec::new(),
                 entry: BlockId::new(0),
                 params: vec![],
+                time_unit: None,
             },
         );
         let suffix = self.path[&at].clone();
@@ -672,6 +667,19 @@ impl<'a> Flattener<'a> {
                         SysFn::Cov { op: 68, text } if !suffix.is_empty() => {
                             *text = suffix.clone();
                         }
+                        // `$printtimescale` names its own module and unit, not the flat one's.
+                        SysFn::PrintTimescale => {
+                            *f = SysFn::Display {
+                                kind: DisplayKind::Display,
+                                fmt: format!(
+                                    "Time scale of {} is {} / {}",
+                                    self.def(at).name.as_str(),
+                                    scale_str(i32::from(self.def(at).time_unit.0)),
+                                    scale_str(i32::from(self.d.timescale.precision.0)),
+                                ),
+                                fd: false,
+                            };
+                        }
                         _ => {}
                     }
                     for a in args {
@@ -701,59 +709,28 @@ impl<'a> Flattener<'a> {
                 _ => {}
             }
         }
+        // The copy keeps the unit of the instance it came from (the flat Definition has the top's).
+        let (unit, top_unit) = (
+            self.def(at).time_unit,
+            self.d.defs[self.d.insts[self.top].def].time_unit,
+        );
+        if unit != top_unit {
+            body.time_unit = Some(unit);
+        }
         self.fd.bodies[nb] = body;
         Ok(())
     }
 }
 
+/// `1ns` style text of a time exponent (the interpreter's `scale_str`).
+fn scale_str(e: i32) -> String {
+    let k = e.div_euclid(3).clamp(-5, 0);
+    let mag = 10i64.pow((e - 3 * k).clamp(0, 2) as u32);
+    let u = ["fs", "ps", "ns", "us", "ms", "s"][(k + 5) as usize];
+    format!("{mag}{u}")
+}
+
 /// Highest named-block scope number used by `df`, plus one.
-/// Does anything of `df` depend on its time unit: a delay (`#n`, an intra-assignment delay) or a
-/// time function or `%t`?
-fn uses_time(df: &Definition) -> bool {
-    df.bodies.iter().any(|b| {
-        b.blocks
-            .iter()
-            .any(|bl| matches!(bl.term, Terminator::Delay { .. }))
-            || b.values.iter().any(|v| match &v.op {
-                Op::Write {
-                    kind: WriteKind::NonBlocking { delay: Some(_) },
-                    ..
-                } => true,
-                Op::SysCall(f, _) => match f {
-                    SysFn::Time
-                    | SysFn::STime
-                    | SysFn::RealTime
-                    | SysFn::Timeformat
-                    | SysFn::PrintTimescale => true,
-                    SysFn::Display { fmt, .. }
-                    | SysFn::SFormatF { fmt }
-                    | SysFn::Severity { fmt, .. } => has_time_spec(fmt),
-                    _ => false,
-                },
-                _ => false,
-            })
-    })
-}
-
-/// Does a format string contain `%t` / `%T` (any flags or width between)?
-fn has_time_spec(fmt: &str) -> bool {
-    let b = fmt.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' {
-            i += 1;
-            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'-' || b[i] == b'.') {
-                i += 1;
-            }
-            if i < b.len() && (b[i] == b't' || b[i] == b'T') {
-                return true;
-            }
-        }
-        i += 1;
-    }
-    false
-}
-
 fn scope_count(df: &Definition) -> u32 {
     let mut n = 0u32;
     for b in df.bodies.iter() {

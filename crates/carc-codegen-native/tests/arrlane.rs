@@ -225,3 +225,44 @@ endmodule
     // the testbench's `q` is a wire: it is assigned above
     check("al_blk", &src, "q=", 2);
 }
+
+/// Hundreds of derived clocks (one trigger source each, written by static comb logic): the round
+/// check and the "any clocked unit ready" flag are chunked into functions instead of one expression
+/// of hundreds of `||` terms (NVDLA's RAM models have one trigger per data bit; rustc spent two hours
+/// on the single 1.4 MB expression).
+#[test]
+fn many_derived_clocks_are_chunked() {
+    let n = 130;
+    let mut s = String::from(
+        "module top;\n  logic clk = 0; always #5 clk = ~clk;\n  logic [7:0] cnt = 0;\n",
+    );
+    s.push_str("  always @(posedge clk) cnt <= cnt + 1;\n");
+    s.push_str(&format!(
+        "  logic [{}:0] gclk; logic [{}:0][3:0] q;\n",
+        n - 1,
+        n - 1
+    ));
+    for i in 0..n {
+        s.push_str(&format!(
+            "  assign gclk[{i}] = clk & cnt[{}];\n  always @(posedge gclk[{i}]) q[{i}] <= q[{i}] + 4'd{};\n",
+            i % 4,
+            1 + i % 7
+        ));
+    }
+    s.push_str("  logic [31:0] sum; always_comb begin sum = 0; for (int i = 0; i < ");
+    s.push_str(&format!("{n}; i++) sum += 32'(q[i]); end\n"));
+    s.push_str("  initial begin #2000 $display(\"sum=%0d\", sum); $finish; end\nendmodule\n");
+    let d = elaborate_src("al_many_clk", &s);
+    let want = interp(&d);
+    let got = run_generated(&d, "al_many_clk");
+    assert_eq!(
+        want, got,
+        "native differs from the interpreter\n{}\n{}",
+        want.1, got.1
+    );
+    assert!(last_static_units() > 0);
+    assert!(
+        last_source().contains("fn round_moved") || last_source().contains("a |= "),
+        "the long trigger chains were not chunked"
+    );
+}

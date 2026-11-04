@@ -5197,6 +5197,14 @@ fn plan_with(
     }
     let any_expr = if any.is_empty() {
         "false".to_string()
+    } else if any.len() > 96 {
+        // thousands of terms in one expression: rustc time is far more than linear (NVDLA)
+        let mut e = String::from("{ let mut a = false; ");
+        for chunk in any.chunks(64) {
+            let _ = write!(e, "a |= {}; ", chunk.join(" | "));
+        }
+        e.push_str("a }");
+        e
     } else {
         any.join(" | ")
     };
@@ -5484,6 +5492,27 @@ fn plan_with(
         "false".to_string()
     } else if std::env::var_os("CARC_OLD_ROUNDS").is_some() {
         "true".to_string()
+    } else if round_checks.len() > 96 {
+        // A `||` chain of thousands of terms in one expression (NVDLA: one trigger per RAM bit)
+        // took rustc more than two hours; chunked into functions it is linear.
+        for (ci, chunk) in round_checks.chunks(64).enumerate() {
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn rmv{ci}(s: &D{tdi}) -> bool {{\n    {}\n}}\n\n",
+                chunk.join(" || ")
+            );
+            functions += 1;
+        }
+        let calls: Vec<String> = (0..round_checks.len().div_ceil(64))
+            .map(|ci| format!("rmv{ci}(s)"))
+            .collect();
+        let _ = write!(
+            code,
+            "#[inline(never)]\nfn round_moved(s: &D{tdi}) -> bool {{\n    {}\n}}\n\n",
+            calls.join(" || ")
+        );
+        functions += 1;
+        "round_moved(s)".to_string()
     } else {
         round_checks.join(" || ")
     };

@@ -477,6 +477,29 @@ impl Fast<'_> {
                         ),
                     ),
                     Off::Never => (zero(rw), zero(rw)),
+                    // the bit position is known at run time (`w_ins` clips to the element)
+                    Off::Dyn(e) if std::env::var_os("CARC_NO_DYN_PART_NBA").is_none() => {
+                        let ins = |a: String, wd: u32| {
+                            format!(
+                                "{{ let mut x = [0u64; {k}]; w_ins(&mut x, {rw}, lb, {wd}, &{a}); x }}"
+                            )
+                        };
+                        let xv = ins(as_arr(&nv, l.w), l.w);
+                        let mv = ins(
+                            format!("w_mask([!0u64; {}], {})", kw(l.w), l.w),
+                            l.w,
+                        );
+                        let ent =
+                            |p: &str| format!("{pre}.q{v}.push(({p}, {xv}, {mv}));\n");
+                        let body = match lin {
+                            Off::Never => String::new(),
+                            Off::Const(p) => ent(&format!("{p}usize")),
+                            Off::Dyn(le) => {
+                                format!("if let Some(p) = {le} {{ {} }}\n", ent("p as usize"))
+                            }
+                        };
+                        return Ok(format!("if let Some(lb) = {e} {{ {body} }}\n"));
+                    }
                     _ => return unsup("non-blocking write to a dynamic part of an array element"),
                 };
                 let ent = |p: &str| format!("{pre}.q{v}.push(({p}, {xv}, {mv}));\n");

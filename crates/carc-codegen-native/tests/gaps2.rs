@@ -51,3 +51,11 @@ fn reg_rdata_case_over_wide_hit_vector_is_static() {
     let out = static_equals_interp("reg_rdata_wide_hit", 3);
     assert!(out.contains("ffffffff"), "{out}");
 }
+
+/// Non-blocking writes to a run-time part of an element of an array of wide elements, in a loop,
+/// clipped at the element's edge (red first: "non-blocking write to a dynamic part of an array
+/// element").
+#[test]
+fn nba_to_dynamic_part_of_wide_array_element_is_static() {
+    static_equals_interp("nba_dyn_part_wide", 1);
+}

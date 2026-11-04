@@ -193,3 +193,8 @@ fn unique_and_unique_index_with_a_key_expression() {
 fn coverage_database_routines_report_no_coverage() {
     check("coverage_routines.sv");
 }
+
+#[test]
+fn extern_constructor_is_the_class_constructor() {
+    check("class_extern_ctor.sv");
+}

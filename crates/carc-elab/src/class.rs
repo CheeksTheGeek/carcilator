@@ -331,7 +331,14 @@ impl<'d> ClassSet<'d> {
                 // `pure virtual` (a stub) and `extern` (the body is the out-of-block definition,
                 // `method_prototype_subroutine`) prototypes are methods of this class.
                 YK::MethodPrototype => {
-                    methods.push(Some(m));
+                    // `extern function new(...)`: the out-of-block definition is the constructor.
+                    if m.method_prototype_flags().contains(MethodFlags::CONSTRUCTOR)
+                        && std::env::var_os("CARC_NO_EXTERN_CTOR").is_none()
+                    {
+                        methods[0] = Some(m);
+                    } else {
+                        methods.push(Some(m));
+                    }
                 }
                 YK::Subroutine => {
                     let flags = m.subroutine_flags();

@@ -215,3 +215,38 @@ endmodule
         "fnarr ",
     );
 }
+
+/// Rows chosen at run time, some of them out of range: a write to a missing row is dropped and a
+/// read of one gives the default value (two-state elements), in blocking and queued copies.
+#[test]
+fn rows_at_run_time_indices_out_of_range_behave() {
+    check(
+        "inc_rows_oob",
+        r#"
+module top;
+  logic clk = 0;
+  bit [3:0] a [3][2];
+  bit [3:0] b [2];
+  bit [3:0] c [2];
+  bit [3:0] d [3][2];
+  int k = 0;
+  int n = 0;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin
+    n <= n + 1;
+    k <= (n % 5) - 1;               // -1, 0, 1, 2, 3
+    a[k] <= '{default: 4'(n)};      // rows -1 and 3 do not exist
+    d[k] <= c;
+    c <= b;
+  end
+  always_comb b = a[k];
+  initial begin
+    #130 $display("oob %0d | %0d %0d | %0d %0d | %0d %0d | %0d %0d | %0d %0d | %0d", k,
+      a[0][0], a[0][1], a[1][0], a[1][1], a[2][0], a[2][1], b[0], b[1], d[1][0], d[2][1], c[1]);
+    $finish;
+  end
+endmodule
+"#,
+        "oob ",
+    );
+}

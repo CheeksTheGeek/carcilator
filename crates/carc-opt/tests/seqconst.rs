@@ -377,3 +377,112 @@ fn a_design_with_a_public_or_input_variable_is_left_alone() {
     let names: Vec<String> = consts(&d).into_iter().map(|(n, _)| n).collect();
     assert!(!names.contains(&"qa".to_string()), "{names:?}");
 }
+
+/// A four-state (`logic`) design: a flop enabled by a wire tied to 0. With X as the initial value
+/// (`Design::x_initial`) neither is constant: the wire and the flop start as X, and X is not the
+/// 0 they are written with. With 0 as the initial value both are. Written after the code (not red
+/// first).
+fn four_state(x_initial: bool) -> Design {
+    let mut d = module(|d, def| {
+        let t1 = d.types.bits(1, false, true);
+        let t8 = d.types.bits(8, false, true);
+        let clk = def.vars.push(var("clk", t1));
+        let dd = def.vars.push(var("d", t8));
+        let tie = def.vars.push(var("tie", t1));
+        let q = def.vars.push(var("q", t8));
+        let v = |x: VarId| Place::Var(x);
+        {
+            let mut b = BodyBuilder::new(&mut d.types);
+            let b0 = b.entry();
+            let five = b.uint(32, 5);
+            let one = b.uint(1, 1);
+            let c = b.read(v(clk), t1);
+            let n = b.bin(BinOp::Xor, c, one);
+            b.assign(v(clk), n);
+            b.delay(five, b0);
+            proc_of(def, ProcKind::Initial, Sensitivity::None, b.finish());
+        }
+        {
+            let mut b = BodyBuilder::new(&mut d.types);
+            let (b1, b2) = (b.new_block(), b.new_block());
+            let one = b.uint(32, 1);
+            b.delay(one, b1);
+            b.switch_to(b1);
+            let x = b.uint(8, 0xa5);
+            b.assign(v(dd), x);
+            let wait = b.uint(32, 5);
+            b.delay(wait, b2);
+            b.switch_to(b2);
+            let y = b.uint(8, 0x3c);
+            b.assign(v(dd), y);
+            b.ret(None);
+            proc_of(def, ProcKind::Initial, Sensitivity::None, b.finish());
+        }
+        {
+            let mut b = BodyBuilder::new(&mut d.types);
+            let z = b.uint(1, 0);
+            b.assign(v(tie), z);
+            b.ret(None);
+            proc_of(def, ProcKind::ContAssign, Sensitivity::Implicit, b.finish());
+        }
+        {
+            let mut b = BodyBuilder::new(&mut d.types);
+            let (t, e) = (b.new_block(), b.new_block());
+            let c = b.read(v(tie), t1);
+            b.branch(c, t, e);
+            b.switch_to(t);
+            let x = b.read(v(dd), t8);
+            b.nba(v(q), x);
+            b.jump(e);
+            b.switch_to(e);
+            b.ret(None);
+            proc_of(
+                def,
+                ProcKind::AlwaysFF,
+                Sensitivity::Explicit(EventExpr {
+                    terms: vec![EventTerm {
+                        edge: Edge::Pos,
+                        place: v(clk),
+                        iff: None,
+                    }],
+                }),
+                b.finish(),
+            );
+        }
+        {
+            let mut b = BodyBuilder::new(&mut d.types);
+            let b1 = b.new_block();
+            let t = b.uint(32, 60);
+            b.delay(t, b1);
+            b.switch_to(b1);
+            let x = b.read(v(q), t8);
+            let y = b.read(v(tie), t1);
+            b.display(DisplayKind::Display, "%b %b", &[x, y]);
+            b.sys_finish();
+            b.ret(None);
+            proc_of(def, ProcKind::Initial, Sensitivity::None, b.finish());
+        }
+    });
+    d.x_initial = x_initial;
+    d
+}
+
+#[test]
+fn four_state_values_fold_only_when_the_initial_value_is_known() {
+    // X initial: nothing is constant (an X is not the 0 the wire is written with)
+    let d = four_state(true);
+    assert!(seqconst(&d, &Options::default()).is_none());
+    // 0 initial: the wire and the flop are, and the rewritten design behaves the same
+    let d = four_state(false);
+    let o = seqconst(&d, &Options::default()).expect("constant under a zero initial value");
+    let mut names: Vec<_> = o.report.names.iter().map(|n| n.0.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["q", "tie"]);
+    for (design, x) in [(&d, XInitial::Zero)] {
+        assert_eq!(run(design, x), run(&o.design, x));
+    }
+    // the same design with X start-up values prints X and does not fold
+    let dx = four_state(true);
+    let (_, out) = run(&dx, XInitial::X);
+    assert!(out.contains('x'), "{out}");
+}

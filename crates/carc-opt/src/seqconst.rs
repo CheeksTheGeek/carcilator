@@ -539,6 +539,7 @@ fn effectless(b: &Body) -> bool {
 
 /// Run the pass on a single-instance design. `None`: not applicable or nothing found.
 pub fn run(d: &Design, opts: &Options) -> Option<Out> {
+    let t0 = std::time::Instant::now();
     if d.insts.len() != 1
         || d.defs.len() != 1
         || d.tops.len() != 1
@@ -815,7 +816,7 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
     }
     if opts.log {
         eprintln!(
-            "carc-seqconst: vars {}, eligible {} (left out: partial/other writes {}, kind {}, init {}, x/z {}), proved constant {} (F {}, K {}), {} body evals in {} batches",
+            "carc-seqconst: vars {}, eligible {} (left out: partial/other writes {}, kind {}, init {}, x/z {}), proved constant {} (F {}, K {}), {} body evals in {} batches, {:.2} s",
             rep.vars,
             rep.eligible,
             rep.skipped_bad,
@@ -826,7 +827,8 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
             rep.f_const,
             rep.k_const,
             rep.body_evals,
-            rep.batches
+            rep.batches,
+            t0.elapsed().as_secs_f64()
         );
     }
     if consts.is_empty() {
@@ -958,8 +960,11 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
     rep.procs_removed = removed.iter().filter(|r| **r).count();
     if opts.log {
         eprintln!(
-            "carc-seqconst: {} writes removed, {} reads replaced, {} processes removed",
-            rep.writes_removed, rep.reads_substituted, rep.procs_removed
+            "carc-seqconst: {} writes removed, {} reads replaced, {} processes removed, {:.2} s in all",
+            rep.writes_removed,
+            rep.reads_substituted,
+            rep.procs_removed,
+            t0.elapsed().as_secs_f64()
         );
     }
     Some(Out {

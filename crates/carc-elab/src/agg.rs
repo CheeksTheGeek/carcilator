@@ -46,6 +46,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             if let Some(v) = self.locator_loop(name, e, we, target.clone(), bty, ty) {
                 return Some(v);
             }
+            if matches!(name, "sort" | "rsort")
+                && let Some(v) = self.sort_with_loop(name == "rsort", e, we, target.clone(), bty)
+            {
+                return Some(v);
+            }
             self.unsup(sp, &format!("'{name}' with a 'with' clause"));
             return Some(self.poison(ty));
         }
@@ -441,6 +446,213 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         self.b.switch_to(exit);
         Some(self.b.read(Place::Local(acc_l), ty))
+    }
+
+    /// `arr.sort with (key)` / `arr.rsort with (key)` (7.12.2) in place: the key of every element
+    /// is computed once into a temporary queue (`item` is the element), then the elements are
+    /// ordered by it with a stable insertion sort, swapping the keys along. Dynamic arrays,
+    /// queues and fixed-size arrays; `None` for associative arrays (they have no order to
+    /// permute).
+    fn sort_with_loop(
+        &mut self,
+        descending: bool,
+        call: Expression<'d>,
+        we: Expression<'d>,
+        base: carc_ir::Place,
+        bty: TypeId,
+    ) -> Option<ValueId> {
+        use carc_ir::Place;
+        let iter = call.iterator_var()?;
+        let sp = call.source_range();
+        let cty = self.b.types().get(bty).clone();
+        let int = self.b.types().bits(32, true, false);
+        let void = self.b.types().void();
+        let (elem, range) = match &cty {
+            Type::Unpacked { elem, range } => (*elem, Some(*range)),
+            Type::Dynamic { elem } | Type::Queue { elem, .. } => (*elem, None),
+            _ => return None,
+        };
+        let kty = self.lty(&we.expr_type()?).ok()?;
+        let kq = self.b.types().intern(Type::Queue {
+            elem: kty,
+            bound: None,
+        });
+        let is_str = matches!(self.b.types().get(kty), Type::String);
+        let (item_l, idx_l) = (self.b.local("item", elem), self.b.local("index", int));
+        let (keys_l, i_l, j_l) = (
+            self.b.local("keys", kq),
+            self.b.local("i", int),
+            self.b.local("j", int),
+        );
+        let (tmp_e, tmp_k) = (self.b.local("tmp_e", elem), self.b.local("tmp_k", kty));
+        let keys = Place::Local(keys_l);
+        // The n-th position of the array (0-based) as a place.
+        let pos = |this: &mut Self, k: ValueId| -> Place {
+            let at = match &range {
+                Some(r) => {
+                    let d = if r.left >= r.right { -1 } else { 1 };
+                    let (dv, l) = (this.b.sint(32, d), this.b.sint(32, r.left as i64));
+                    let m = this.b.bin(BinOp::Mul, k, dv);
+                    let a = this.b.bin(BinOp::Add, l, m);
+                    this.fit(a, int)
+                }
+                None => k,
+            };
+            carc_ir::BodyBuilder::index(base.clone(), at)
+        };
+        let size = |this: &mut Self| -> ValueId {
+            match &range {
+                Some(r) => this.b.sint(32, r.len() as i64),
+                None => this.b.emit(
+                    int,
+                    Op::Agg {
+                        op: AggOp::Size,
+                        target: base.clone(),
+                        args: vec![],
+                        with: None,
+                    },
+                ),
+            }
+        };
+        self.set_loc(sp);
+        self.b.emit(
+            void,
+            Op::Agg {
+                op: AggOp::DeleteAll,
+                target: keys.clone(),
+                args: vec![],
+                with: None,
+            },
+        );
+        let z = self.b.sint(32, 0);
+        self.b.write(Place::Local(i_l), z, WriteKind::Blocking);
+        let (c1, b1, s1, ex1) = (
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+        );
+        self.b.jump(c1);
+        self.b.switch_to(c1);
+        let i = self.b.read(Place::Local(i_l), int);
+        let n = size(self);
+        let c = self.b.bin(BinOp::Lt, i, n);
+        self.b.branch(c, b1, ex1);
+        // Keys.
+        self.b.switch_to(b1);
+        let i = self.b.read(Place::Local(i_l), int);
+        let ev_p = pos(self, i);
+        let ev = self.b.read(ev_p, elem);
+        self.b.write(Place::Local(item_l), ev, WriteKind::Blocking);
+        self.b.write(Place::Local(idx_l), i, WriteKind::Blocking);
+        let saved = (
+            self.locals.insert(iter.id(), (item_l, elem)),
+            self.with_index.replace((idx_l, int)),
+        );
+        let w = self.expr(we);
+        match saved.0 {
+            Some(old) => self.locals.insert(iter.id(), old),
+            None => self.locals.remove(&iter.id()),
+        };
+        self.with_index = saved.1;
+        let w = self.fit(w, kty);
+        self.b.emit(
+            void,
+            Op::Agg {
+                op: AggOp::PushBack,
+                target: keys.clone(),
+                args: vec![w],
+                with: None,
+            },
+        );
+        self.b.jump(s1);
+        self.b.switch_to(s1);
+        let i = self.b.read(Place::Local(i_l), int);
+        let one = self.b.sint(32, 1);
+        let n1 = self.b.bin(BinOp::Add, i, one);
+        let n1 = self.fit(n1, int);
+        self.b.write(Place::Local(i_l), n1, WriteKind::Blocking);
+        self.b.jump(c1);
+        self.b.switch_to(ex1);
+        // Stable insertion sort.
+        let one = self.b.sint(32, 1);
+        self.b.write(Place::Local(i_l), one, WriteKind::Blocking);
+        let (oc, ob, oc2, cmp, swp, os, ex2) = (
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+        );
+        self.b.jump(oc);
+        self.b.switch_to(oc);
+        let i = self.b.read(Place::Local(i_l), int);
+        let n = size(self);
+        let c = self.b.bin(BinOp::Lt, i, n);
+        self.b.branch(c, ob, ex2);
+        self.b.switch_to(ob);
+        let i = self.b.read(Place::Local(i_l), int);
+        self.b.write(Place::Local(j_l), i, WriteKind::Blocking);
+        self.b.jump(oc2);
+        // while (j > 0 && out_of_order(keys[j-1], keys[j]))
+        self.b.switch_to(oc2);
+        let j = self.b.read(Place::Local(j_l), int);
+        let z = self.b.sint(32, 0);
+        let c = self.b.bin(BinOp::Gt, j, z);
+        self.b.branch(c, cmp, os);
+        self.b.switch_to(cmp);
+        let j = self.b.read(Place::Local(j_l), int);
+        let one = self.b.sint(32, 1);
+        let jm = self.b.bin(BinOp::Sub, j, one);
+        let jm = self.fit(jm, int);
+        let a = self.b.read(carc_ir::BodyBuilder::index(keys.clone(), jm), kty);
+        let b = self.b.read(carc_ir::BodyBuilder::index(keys.clone(), j), kty);
+        // sort: swap when a > b; rsort: when a < b (equal keys keep their order).
+        let out_of_order = if is_str {
+            let bit = self.b.types().bits(1, false, false);
+            let op = if descending { StrOp::Lt } else { StrOp::Gt };
+            self.b.emit(bit, Op::Str(op, vec![a, b]))
+        } else {
+            let op = if descending { BinOp::Lt } else { BinOp::Gt };
+            let c = self.b.bin(op, a, b);
+            self.cond_bit(c)
+        };
+        self.b.branch(out_of_order, swp, os);
+        self.b.switch_to(swp);
+        let j = self.b.read(Place::Local(j_l), int);
+        let one = self.b.sint(32, 1);
+        let jm = self.b.bin(BinOp::Sub, j, one);
+        let jm = self.fit(jm, int);
+        let (pa, pb) = (pos(self, jm), pos(self, j));
+        let (ka, kb) = (
+            carc_ir::BodyBuilder::index(keys.clone(), jm),
+            carc_ir::BodyBuilder::index(keys.clone(), j),
+        );
+        let t = self.b.read(pa.clone(), elem);
+        self.b.write(Place::Local(tmp_e), t, WriteKind::Blocking);
+        let v = self.b.read(pb.clone(), elem);
+        self.b.write(pa, v, WriteKind::Blocking);
+        let t = self.b.read(Place::Local(tmp_e), elem);
+        self.b.write(pb, t, WriteKind::Blocking);
+        let t = self.b.read(ka.clone(), kty);
+        self.b.write(Place::Local(tmp_k), t, WriteKind::Blocking);
+        let v = self.b.read(kb.clone(), kty);
+        self.b.write(ka, v, WriteKind::Blocking);
+        let t = self.b.read(Place::Local(tmp_k), kty);
+        self.b.write(kb, t, WriteKind::Blocking);
+        self.b.write(Place::Local(j_l), jm, WriteKind::Blocking);
+        self.b.jump(oc2);
+        self.b.switch_to(os);
+        let i = self.b.read(Place::Local(i_l), int);
+        let one = self.b.sint(32, 1);
+        let n1 = self.b.bin(BinOp::Add, i, one);
+        let n1 = self.fit(n1, int);
+        self.b.write(Place::Local(i_l), n1, WriteKind::Blocking);
+        self.b.jump(oc);
+        self.b.switch_to(ex2);
+        Some(self.b.uint(1, 0))
     }
 
     /// `$size/$left/$right/$low/$high/$increment` of a dynamic array or queue (first dimension;

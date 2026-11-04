@@ -173,3 +173,8 @@ fn per_object_rng_srandom_get_and_set_randstate() {
 fn process_srandom_get_and_set_randstate_replay_urandom() {
     check("process_randstate.sv");
 }
+
+#[test]
+fn sort_and_rsort_with_a_key_expression() {
+    check("sort_with.sv");
+}

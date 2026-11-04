@@ -77,3 +77,10 @@ fn parameter_array_of_wide_structs_is_static() {
     let out = static_equals_interp("param_array_wide", 2);
     assert!(out.contains("cafe0001"), "{out}");
 }
+
+/// A conditional between two unpacked arrays of 256-bit elements goes through a local array of wide
+/// elements (aes_cipher_core `key_full_d`): red first "local unpacked array of this element type".
+#[test]
+fn local_array_of_wide_elements_is_static() {
+    static_equals_interp("local_array_wide", 3);
+}

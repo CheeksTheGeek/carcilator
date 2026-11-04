@@ -2876,7 +2876,7 @@ impl<'a> Fast<'a> {
                     if let Some(lits) = self.aggc.get(v) {
                         // a constant array (a parameter folded to its value)
                         let (ew, n) = local_array(self.d, self.body.values[*v].ty)?;
-                        if lits.len() != n || lits.iter().any(|x| !x.ends_with(ty(ew))) {
+                        if lits.len() != n || ew > 128 || lits.iter().any(|x| !x.ends_with(ty(ew))) {
                             return unsup("constant array argument of another shape");
                         }
                         call_args.push(format!("&[{}]", lits.join(", ")));
@@ -2894,7 +2894,7 @@ impl<'a> Fast<'a> {
                     let _ = writeln!(
                         self.out,
                         "let {t}: [{}; {}] = ({base}[{s0}..{s0} + {}]).try_into().unwrap();",
-                        ty(a.ew),
+                        tyd(a.ew),
                         a.n,
                         a.n
                     );
@@ -3856,7 +3856,7 @@ impl<'a> Fast<'a> {
                 if *w == 0 {
                     let lt = body.locals[carc_ir::LocalId::new(*l)].ty;
                     let (ew, n) = local_array(self.d, lt)?;
-                    let _ = write!(extra, ", a{l}: &[{}; {n}]", ty(ew));
+                    let _ = write!(extra, ", a{l}: &[{}; {n}]", tyd(ew));
                 } else if *dir == ArgDir::Input {
                     let _ = write!(extra, ", a{l}: {}", tyd(*w));
                 } else {
@@ -3898,7 +3898,7 @@ impl<'a> Fast<'a> {
                     text,
                     "let mut l{}: [{}; {n}] = [{}; {n}];",
                     id.index(),
-                    ty(ew),
+                    tyd(ew),
                     zero(ew)
                 );
                 continue;
@@ -4802,8 +4802,15 @@ fn local_array(d: &Design, t: carc_ir::TypeId) -> Res<(u32, usize)> {
         n = n.saturating_mul(range.len() as usize);
         leaf = *elem;
     }
+    // elements wider than 128 bits are `[u64; K]` limbs (`CARC_NO_WIDE_LARR=1`, generation time,
+    // refuses them for an A/B run)
+    let wide_ok = std::env::var_os("CARC_NO_WIDE_LARR").is_none();
     match d.types.bits_info(leaf) {
-        Some(i) if !i.four_state && (1..=128).contains(&i.width) && n <= 1 << 16 => {
+        Some(i)
+            if !i.four_state
+                && ((1..=128).contains(&i.width) || (wide_ok && i.width <= MAX_WIDE))
+                && n <= 1 << 16 =>
+        {
             Ok((i.width, n))
         }
         _ => unsup("local unpacked array of this element type"),

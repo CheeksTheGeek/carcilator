@@ -396,6 +396,14 @@ impl Fast<'_> {
                 ),
             },
             Root::Local(n) => n.clone(),
+            Root::LArr(n, off) => match off {
+                Off::Never => zero(rw),
+                Off::Const(i) => format!("{n}[{i}]"),
+                Off::Dyn(e) => format!(
+                    "(match {e} {{ Some(p) => {n}[p as usize], None => {} }})",
+                    zero(rw)
+                ),
+            },
             Root::PArr(decl, off) => match off {
                 Off::Never => zero(rw),
                 Off::Const(i) => format!("{{ {decl} A[{i}] }}"),
@@ -466,7 +474,7 @@ impl Fast<'_> {
         if matches!(l.root, Root::Const(_)) {
             return unsup("write to a wide parameter");
         }
-        if nba && matches!(l.root, Root::Local(_)) {
+        if nba && matches!(l.root, Root::Local(_) | Root::LArr(..)) {
             return unsup("non-blocking write to a local");
         }
         if nba && self.fsig.is_some() {
@@ -480,6 +488,16 @@ impl Fast<'_> {
             return unsup("narrow root written from a wide value");
         }
         let nv = conv(val, vw, l.w);
+        if let Root::LArr(name, lin) = &l.root {
+            return Ok(match lin {
+                Off::Never => String::new(),
+                Off::Const(i) => bits_stmt_w(&format!("{name}[{i}]"), &l.off, l.w, rw, &nv, false),
+                Off::Dyn(e) => format!(
+                    "if let Some(p) = {e} {{ let ex = &mut {name}[p as usize];\n{} }}\n",
+                    bits_stmt_w("(*ex)", &l.off, l.w, rw, &nv, false)
+                ),
+            });
+        }
         if let Root::Arr(pre, v, o, lin) = &l.root {
             if nba {
                 // queued as (position, value, mask) limb arrays, applied by the commit pass

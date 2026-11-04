@@ -657,7 +657,7 @@ pub(crate) struct Fast<'a> {
     assoc: AssocMode,
 }
 
-use carc_analyze::footprint::static_locals_fresh;
+use carc_analyze::footprint::static_locals_fresh_in;
 
 /// Is the value a constant vector wider than any native type (a string literal)?
 fn is_wide_const(d: &Design, vd: &ValueDef) -> bool {
@@ -2035,7 +2035,7 @@ impl<'a> Fast<'a> {
             }
             params.push((p.index(), dir, wl_of(d, l.ty)?.0));
         }
-        if func.lifetime == Lifetime::Static && !static_locals_fresh(&d.types, cbody) {
+        if func.lifetime == Lifetime::Static && !static_locals_fresh_in(d, self.def, pkg, cbody) {
             return unsup("static function keeps a local between calls");
         }
         // A function that prints, draws random numbers or calls one that does takes the context
@@ -2582,6 +2582,40 @@ impl<'a> Fast<'a> {
                 );
             }
             SysFn::Ignored(_) => {}
+            SysFn::Fopen if in_unit => {
+                // The static evaluation keeps its descriptors in the `Context` table (`Context::fopen`,
+                // the table `$fwrite`/`$fclose` of static code use), the event kernel's in its own:
+                // a descriptor made here must stay with static code, so the result may only be
+                // stored to a local of the body (`fp = $fopen(..)` in a task).
+                let local_only = self.body.values.iter().all(|u| match &u.op {
+                    Op::Write { value, place, .. } if *value == vid => {
+                        matches!(place, Place::Local(_))
+                    }
+                    op => {
+                        let mut used = false;
+                        op.operands(&mut |x| used |= x == vid);
+                        !used
+                    }
+                });
+                if !local_only {
+                    return unsup("$fopen descriptor stored outside a local");
+                }
+                let Some(name) = vals.first().and_then(|v| self.const_text(*v)) else {
+                    return unsup("$fopen with a non-constant name");
+                };
+                let mode = match vals.get(1) {
+                    Some(m) => match self.const_text(*m) {
+                        Some(m) => m,
+                        None => return unsup("$fopen with a non-constant mode"),
+                    },
+                    None => return unsup("multi-channel $fopen in static code"),
+                };
+                let (w, _) = w_of(self.d, vd.ty)?;
+                self.set(
+                    vid,
+                    &conv(&format!("u64::from({cx}.fopen({name:?}, {mode:?}))"), 64, w),
+                );
+            }
             SysFn::Fflush | SysFn::Fclose => {
                 // No operand: every open stream (`$fflush;`).
                 let m = if matches!(f, SysFn::Fclose) {

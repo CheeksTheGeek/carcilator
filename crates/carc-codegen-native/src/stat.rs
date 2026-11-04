@@ -1572,6 +1572,9 @@ fn plan_with(
                 .with_warn(warn_ok)
                 .with_funcs(fsink.clone())
                 .with_direct(direct);
+            if clocked_units.contains(&(di, ui)) {
+                f = f.with_assoc(crate::fast::AssocMode::Static);
+            }
             // (the same forwarding as the first emission: the copy may be gone)
             if def == top_def && !cfwd.map.is_empty() {
                 f = f.with_fwd(cfwd.map.clone());

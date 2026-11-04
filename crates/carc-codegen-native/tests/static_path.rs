@@ -1519,6 +1519,25 @@ fn associative_array_memory_is_read_and_written_by_static_units() {
     );
 }
 
+/// A static task whose locals are all assigned before they are read on every path (a `for` initialiser, a
+/// branch, an output argument) is called from static code, `$fopen`/`$fwrite`/`$fclose` included: nothing can
+/// observe the value the locals keep between calls (LRM 13.3.1). Red before: "static function keeps a local
+/// between calls" (the entry-block rule saw only the locals assigned up front) and `$fopen` was refused.
+#[test]
+fn static_task_with_flow_initialised_locals_and_file_io_runs_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/static_task_locals.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "static_task_locals");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        got.1.contains("fp_ok=1") && got.1.contains("total="),
+        "{}",
+        got.1
+    );
+    assert_eq!(last_static_units(), 1, "the calling body is not static");
+}
+
 /// The continuation writes a variable the prefix also writes: no exact static form (the NBA of
 /// the continuation would land after the static commit), the unit stays event-driven.
 #[test]

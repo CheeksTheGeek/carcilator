@@ -165,7 +165,17 @@ down to feedback groups and, where every member is idempotent, settled): **47 21
 What is left of `LatchGlitch` there are 5 feedback groups of 6 780 units with 241 members that read what they write (group of
 4 969 units, 81 such members, roots 35 438 of the dynamic units).
 
-SELFREAD_PLACEHOLDER
+**After the merge with v8-arrloop** (integ/v29: dirty-driven array loops, `Sched::through_array` no longer blocks the cut-down;
+per-store idempotence, commit `fd598ef`): all groups of the flat plan are settled except one: the 4 969-unit group (root of
+35 438 dynamic units) has 3 members that read what they write by the analysis' account: `flash_mp_data_region_sel`'s
+`region_end[i] = base + size; ... < region_end[i]` (an array element written and read back in one counted-loop iteration,
+twice: software and hardware region select, plus the eflash region select) and `dm_csrs` `a_abstractcs = '0; ...
+a_abstractcs.cmderr` (a struct assigned whole first and read later). Both are temporaries in the source; `private_temps`
+does not see them (module-level array element / packed struct, `write_deps` is `None` for them). Teaching
+`must::temps` these two shapes would make the group idempotent and turn the 4 969 units and their closure static. Not done
+(section 7). The 2 one-unit loops `u_prim_present_{enc,dec}.round_key` read their own 256-bit output (`assign round_key = f(round_key)`
+style), a real self-dependency, and stay event-driven.
+
 
 
 ## 4. Interface with the code generator (v8-arrloop)
@@ -193,3 +203,52 @@ worktree had no `docs/spikes/v8-arrloop.md` while I worked, so this is the propo
 * Env switches (generation time): `CARC_NO_SETTLE=1` restores the old rule exactly, `CARC_SETTLE_ARRAYS=1` (above),
   `CARC_NO_LATCH_RULE=1` (experiment of section 1.3: no latch/loop is ever made dynamic by `LatchGlitch`), `CARC_SCHED_DEBUG=1`
   prints `SCHED-SETTLED latch|group|loop` and `SCHED-SETTLED kept-latch|kept-group|kept-loop|kept-loop-array` census lines.
+
+## 5. Measurements (OpenTitan hello, flat, CPUs 12-13, machine load 20-30, base and lane runs side by side)
+
+Base = f2ee584 as built by v8-incomplete (`/mnt/bulk/carc-tmp/v8-incomplete/ot/base`). stdout (footer `- ...` lines excluded) is
+identical to Verilator's in every row.
+
+| model | dynamic units | threads | activations | wall | static-eval samples (`CARC_RT_PROF`) |
+|---|---|---|---|---|---|
+| base | 57 285 | 57 258 | 125.66 M | 177.2 s / 149.7 s / 143.2 s (three side-by-side runs, load varies) | 8 783 |
+| settle rule, arrays off (`new`, commit 4f51956) | 56 393 | 56 442 | 121.30 M | 176.9 s (against base 177.2 s, same time) | 10 571 |
+| settle rule + `CARC_SETTLE_ARRAYS=1`, old generator (`arr`) | 47 214 | 47 263 | 87.44 M | 175.4 s (base 149.7 s) | **63 761** (array loops as snapshot settle loops) |
+| **merged with integ/v29 (arrloop), default** | **47 104** | 47 153 | **87.40 M** | **109.3 s** (base 143.2 s side by side: -24 %) | 7 115 |
+
+`CARC_RT_PROF` of the merged model: kernel 6.3 k, notify 37.8 k, nba-write 2.3 k, static-eval 7.1 k (base 8.9 / 55.6 / 2.9 /
+8.8). Arrloop alone reports 48 073 dynamic units: the settle rule is worth 969 more units; the large remainder (the 4 969 group)
+needs section 3's analysis fix. Without the dirty-driven array step the schedule half is a loss (row 3), which is why
+`Sched::through_array` blocked it and why this lane's work waited for arrloop.
+
+RTLMeter outputs and cycles: RTMETER_PLACEHOLDER
+
+## 6. Verification
+
+* `carc-schedule`: all suites green (shape 30, random_differential 700 cases with 57 settled designs, equiv, hier, flatten ...).
+  New/changed shape tests: `latch_with_glitch_free_condition_is_static_latch_on_comb_condition_is_not` (l3 now Comb + settled),
+  `stateful_member_on_a_feedback_path_is_a_settled_loop`, `unit_level_loop_with_a_real_bit_cycle_is_a_settled_loop`,
+  `cross_coupled_nor_latch_is_settled_not_proven`, `part_select...` (red first: all five fail with `CARC_NO_SETTLE=1`), and the guards
+  `latch_that_reads_what_it_writes_stays_dynamic_on_comb_input`, `feedback_member_that_reads_what_it_writes_stays_dynamic` (fail
+  when `idempotent` is mutated to `true`).
+* `carc-codegen-native` `static_path` (`--test-threads 1`): `settled_loop_and_latch_run_as_dirty_driven_steps` (native == interpreter; 6
+  static units with `CARC_NO_SETTLE=1`, 9 with the rule), `settled_latch_sees_the_pre_nba_clock_instant` (kind 2 guard),
+  `oscillating_settled_loop_reports_didnotconverge` (red first: spun for ever). The rest of the crate's suites: TESTS_PLACEHOLDER.
+* Regress (726 tests: scheduling filter plus `x_|four|wide|func|wait|hier|vpi|assoc|unopt|fork` without `t_fork_finish`):
+  native-only 462 = baseline 462, hybrid-allowed 462 = 462, interp 426 = 426, **no pass -> fail and no fail -> pass** in all three,
+  both with the first commits (rule only) and after the merge with arrloop. With `CARC_NO_LATCH_RULE=1` too (section 1.3).
+
+## 7. Not done
+
+* The 3 non-idempotent members of the 4 969-unit OpenTitan group (section 3): `private_temps` for a module-level array element
+  written and read back in one counted-loop iteration, and for a packed struct assigned whole first. With them the last big seed
+  (35 k dynamic units) goes static; I did not find why `private_temps` returns empty for `region_end[i]` in a small reproducer
+  (no `TEMPS` debug output at all) and stopped there.
+* The Incomplete units (v8-incomplete) and wide fields (v8-wide) are untouched; settled loops that contain a unit the generator
+  cannot emit stay one iterated settle step.
+* Interp/native difference classes: only seed 403 of the random differential (a time-0 race, section 2.2).
+
+## 8. Edits outside the owned crates
+
+`crates/carc-codegen-native/src/stat.rs` (expansion of `settled` loops through arrivals of arrloop's step, naming/bounding for non-array
+settled loops), tests `crates/carc-codegen-native/tests/static_path.rs` and `tests/sv/settle_*.sv`; `docs/divergences.md` (one row).

@@ -1319,8 +1319,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let moved = if self.is_bits(vty) {
                     self.b.bin(BinOp::Ne, next, cur)
                 } else {
-                    self.b
-                        .emit(bit, Op::Str(carc_ir::StrOp::Ne, vec![next, cur]))
+                    if matches!(self.b.types().get(vty), carc_ir::Type::Class(_)) {
+                        self.handle_compare(next, cur, true, bit)
+                    } else {
+                        self.b
+                            .emit(bit, Op::Str(carc_ir::StrOp::Ne, vec![next, cur]))
+                    }
                 };
                 self.b.write(var, next, WriteKind::Blocking);
                 self.b.branch(moved, cond_blk, exit);

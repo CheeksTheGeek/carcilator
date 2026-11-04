@@ -130,7 +130,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.b.bin(BinOp::Ne, new, cur)
                 } else {
                     let bit = self.b.types().bits(1, false, false);
-                    self.b.emit(bit, Op::Str(StrOp::Ne, vec![new, cur]))
+                    if matches!(self.b.types().get(kt), carc_ir::Type::Class(_)) {
+                        self.handle_compare(new, cur, true, bit)
+                    } else {
+                        self.b.emit(bit, Op::Str(StrOp::Ne, vec![new, cur]))
+                    }
                 };
                 self.convert(found, ty)
             }
@@ -444,7 +448,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let moved = if self.is_bits(vty) {
                     self.b.bin(BinOp::Ne, next, cur)
                 } else {
-                    self.b.emit(bit, Op::Str(StrOp::Ne, vec![next, cur]))
+                    if matches!(self.b.types().get(vty), carc_ir::Type::Class(_)) {
+                        self.handle_compare(next, cur, true, bit)
+                    } else {
+                        self.b.emit(bit, Op::Str(StrOp::Ne, vec![next, cur]))
+                    }
                 };
                 self.b.write(var, next, WriteKind::Blocking);
                 self.b.branch(moved, cond_blk, exit);

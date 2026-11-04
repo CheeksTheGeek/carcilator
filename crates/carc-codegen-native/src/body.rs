@@ -2457,7 +2457,10 @@ impl<'a, 'b> Em<'a, 'b> {
             match self.rtv(self.body.values[a].ty)? {
                 Rt::Str => Ok(format!("{n}.clone()")),
                 Rt::Bits { .. } => Ok(format!("{H}::bits_to_string(&{n})")),
-                _ => unsup("string operation on a non-string argument"),
+                other => unsup(format!(
+                    "string operation {op:?} on a non-string argument ({other:?} of {:?})",
+                    self.body.values[a].ty
+                )),
             }
         };
         let iarg = |i: usize| -> Res<String> {
@@ -3803,8 +3806,7 @@ impl<'a, 'b> Em<'a, 'b> {
             (Pty::T(t), _) if matches!(self.types().get(t), Type::Real(_)) => Ok(format!(
                 "carcilator_rt::native::scanio::real_from_text({conv}, {text})"
             )),
-            (_, true) => unsup(format!("{what} into a composite value")),
-            (pty, false) => match self.pty_bits(pty) {
+            (pty, _) => match self.pty_bits(pty) {
                 Some(i) => Ok(format!(
                     "carcilator_rt::native::scanio::bits_from_text({}, {conv}, {text})",
                     i.width

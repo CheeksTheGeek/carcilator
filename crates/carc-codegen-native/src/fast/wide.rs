@@ -451,7 +451,9 @@ impl Fast<'_> {
         if wv <= 128 || !(ssa || stable) {
             return;
         }
-        let Some(off) = Self::off_opt(off) else { return };
+        let Some(off) = Self::off_opt(off) else {
+            return;
+        };
         self.selinfo.insert(
             vid,
             SelInfo {
@@ -476,7 +478,9 @@ impl Fast<'_> {
         {
             return;
         }
-        let Some(off) = Self::off_opt(&l.off) else { return };
+        let Some(off) = Self::off_opt(&l.off) else {
+            return;
+        };
         self.selinfo.insert(
             vid,
             SelInfo {
@@ -982,15 +986,23 @@ mod tests {
     #[test]
     fn the_shifts_move_limbs_instead_of_gathering_windows() {
         let at = PRELUDE_WIDE.find("pub fn w_shl<").unwrap();
-        assert!(!PRELUDE_WIDE[at..].contains("w_sel"), "w_shl/w_shr still use w_sel");
+        assert!(
+            !PRELUDE_WIDE[at..].contains("w_sel"),
+            "w_shl/w_shr still use w_sel"
+        );
     }
 
     #[test]
     fn the_old_shifts_are_kept_for_the_ab_switch() {
         // (the env var is process-wide: only read here, never set)
-        let old = format!("{}{}", &PRELUDE_WIDE[..PRELUDE_WIDE.find("#[inline(always)]\npub fn w_shl<").unwrap()], OLD_SHIFTS);
+        let old = format!(
+            "{}{}",
+            &PRELUDE_WIDE[..PRELUDE_WIDE
+                .find("#[inline(always)]\npub fn w_shl<")
+                .unwrap()],
+            OLD_SHIFTS
+        );
         assert!(old.contains("w_sel::<N>(a, w, -(amt as i64), w)"));
         assert!(old.ends_with("}\n"));
     }
 }
-

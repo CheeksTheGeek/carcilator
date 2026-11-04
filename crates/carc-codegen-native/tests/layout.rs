@@ -33,11 +33,19 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
 fn check(name: &str, src: &str, expect: &str) {
     let d = elaborate_src(name, src);
     let want = interp(&d);
-    assert!(want.1.contains(expect), "{name}: interpreter output: {}", want.1);
+    assert!(
+        want.1.contains(expect),
+        "{name}: interpreter output: {}",
+        want.1
+    );
     let got = run_generated(&d, name);
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert!(last_static_units() > 0, "{name}: nothing static");
-    assert_eq!(last_forced_dynamic(), 0, "{name}: a unit stayed on the event kernel");
+    assert_eq!(
+        last_forced_dynamic(),
+        0,
+        "{name}: a unit stayed on the event kernel"
+    );
 }
 
 /// Wide shifts by a run-time amount (the `w_shl`/`w_shr` helpers): amounts below, at and above the
@@ -145,7 +153,10 @@ endmodule
     check("ly_chain", src, "");
     let text = last_source();
     if std::env::var_os("CARC_NO_SEL_FUSE").is_none() {
-        assert!(text.contains("&& matches!("), "the chain of selects was not fused");
+        assert!(
+            text.contains("&& matches!("),
+            "the chain of selects was not fused"
+        );
     }
 }
 

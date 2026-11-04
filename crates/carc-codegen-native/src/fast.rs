@@ -2233,7 +2233,7 @@ impl<'a> Fast<'a> {
 
     /// The select of bits `[off +: w]` of `value` fused with the select that made `value`, when
     /// `value` is one (`selinfo`); records the result as a select of the same base.
-    pub(super) fn fuse_select(
+    fn fuse_select(
         &mut self,
         vid: ValueId,
         value: ValueId,

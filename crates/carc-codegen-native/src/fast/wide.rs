@@ -421,7 +421,12 @@ impl Fast<'_> {
             let mut sh = tot;
             for (q, w, root_w) in parts {
                 sh -= w;
-                let part = sel_expr_w("cv", tot, &Off::Const(i64::from(sh)), w);
+                // (a part as wide as the whole concatenation would select `cv` itself, an array)
+                let part = if w <= 128 {
+                    format!("(w_get(&cv, {tot}, {sh}, {w}) as {})", ty(w))
+                } else {
+                    sel_expr_w("cv", tot, &Off::Const(i64::from(sh)), w)
+                };
                 if root_w > 128 {
                     out.push_str(&self.store_w(q, &part, w, nba)?);
                 } else {

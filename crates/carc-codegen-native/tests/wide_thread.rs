@@ -238,6 +238,8 @@ module top;
   assign { hw2reg.classd_st.d, hw2reg.classc_st.d, hw2reg.classb_st.d, hw2reg.classa_st.d } = hw2reg_wrap.class_esc_state;
   assign { hw2reg.classd_cnt.de, hw2reg.classc_cnt.de, hw2reg.classb_cnt.de, hw2reg.classa_cnt.de } = hw2reg_wrap.class_esc_trig & en;
   assign { hw2reg.classd_st.de, hw2reg.classc_st.de } = '0;
+  assign { hw2reg.classa_st.de } = en[0] ^ en[3];
+  assign { hw2reg.tail } = hw2reg_wrap.pad[31:0];
   initial begin
     repeat (5) @(posedge clk);
     #1 $display("%h", hw2reg);

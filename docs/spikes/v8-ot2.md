@@ -132,7 +132,20 @@ the named processes at generation).
 
 ## 6. Verification
 
-(see the end of this file)
+Final binary = `f81b240` (the later commits only add env-gated logging and this note). Regress over the scheduling filter plus
+`t_(x_|four|wide|func|dpi|flag_|hier|lib_|vpi|class|assoc)` (1 132 tests), `-j 2`, frozen binary:
+
+| run | pass | baseline pass on the same tests | pass -> fail | fail -> pass |
+|---|---|---|---|---|
+| interp (`carcilator-interp`) vs `regress-status-v2.tsv` | 654 | 651 | none | `t_flag_timescale`, `_override`, `_override2` (v8-size3) |
+| native-only vs `regress-status-native.tsv` | 718 | 715 | none | the same three |
+| native (hybrid allowed) vs `regress-status-native.tsv` | 719 | 715 | none | the same three, `t_dpi_accessors` |
+
+RTLMeter, native, full stdout minus the `- ...` footer, against Verilator's: **identical** for EL2 dhry (58 lines), E902 cmark
+(23), C906 memcpy (10); OpenTitan hello identical (section 5). Crate tests of `carc-codegen-native` (lib + 29 integration
+suites, `static_path` with `--test-threads 1`: 65 pass) and the `carcilator` tests `array_elem_sensitivity`,
+`comb_partial_write`, `initial_order`, `timescale_option`, `ibex_static_start`: all pass except the one failure that is
+already on lane/v8-el2 (section 8). `cargo fmt --check` and `cargo clippy -D warnings` (both crates, all targets): clean.
 
 ## 7. Edits outside the owned area
 

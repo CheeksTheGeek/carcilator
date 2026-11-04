@@ -826,6 +826,7 @@ pub fn run(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
     crate::rust_run::count_opt(&opt_stats);
     crate::rust_run::count_design(&d, "Design, ops after opt");
     crate::stats::stage("opt");
+    carc_codegen_native::fold_bit_loops(&mut d, &crate::rust_run::bitfold_config(opts));
     // `--protect-lib`: the names inside the library are keyed hashes (the ports keep theirs: they
     // are the interface).
     let mut d = if opts.flag("protect-ids") {

@@ -34,7 +34,18 @@ pub(crate) fn x_init() -> bool {
 
 /// Report a construct the native generator does not emit yet.
 pub(crate) fn unsup<T>(msg: impl Into<String>) -> Res<T> {
-    Err(GenError::Unsupported(msg.into()))
+    let msg = msg.into();
+    // `CARC_UNSUP_BT=<text>`: print the call stack of every refusal whose message holds the text
+    // (a debugging aid: which emitter path refused a construct)
+    if let Some(pat) = std::env::var_os("CARC_UNSUP_BT")
+        && msg.contains(&*pat.to_string_lossy())
+    {
+        eprintln!(
+            "unsupported: {msg}\n{}",
+            std::backtrace::Backtrace::force_capture()
+        );
+    }
+    Err(GenError::Unsupported(msg))
 }
 
 /// How a value of a CIR type is represented in generated code.

@@ -1022,6 +1022,90 @@ fn acyclic_units_are_labelled_blocks() {
     );
 }
 
+/// A static unit with loops is emitted as `loop`s and labelled blocks (a backward jump is a
+/// `continue 'L<h>`), not as a `loop { match blk }` dispatch, so the dispatch no longer runs on
+/// every block of every iteration. Native equals the interpreter. Red first: with `CARC_OLD_CFG=1`
+/// the source has the dispatch and no `continue 'L`.
+#[test]
+fn units_with_loops_are_structured_loops() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/cfg_loops.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "cfg_loops");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    let src = last_source();
+    assert!(
+        src.contains("continue 'L"),
+        "no loop is emitted as a structured loop"
+    );
+    // `for (j) if (idx == j) ra = wide[j]` starts at the match (`fast/scan.rs`)
+    assert!(
+        src.matches("let xs = (").count() >= 4,
+        "the guarded scans still run every iteration: {} start statements",
+        src.matches("let xs = (").count()
+    );
+    // the 992-bit register file is read in place, not copied into a `[u64; 16]` local per read
+    assert!(
+        !src.lines()
+            .any(|l| l.starts_with("let v") && l.contains(": [u64; 16] = s.")),
+        "a whole wide variable is copied into a local at every read"
+    );
+}
+
+/// A Keccak round written as functions over a 1,600-bit packed value (OpenTitan's `box_t`): wide
+/// parameters, locals and results in static functions. Native equals the interpreter and the
+/// units run in the static evaluation.
+#[test]
+fn wide_functions_run_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/wide_funcs.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "wide_funcs");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("digest="), "{}", got.1);
+    let n = last_static_units();
+    eprintln!("static units: {n}");
+    assert!(
+        n >= 2,
+        "{n} static units: the Keccak round stayed event-driven"
+    );
+}
+
+/// Variable and constant part-selects of 1..=128 bits of a 300-bit register (`w_get`: at most three
+/// limbs, no intermediate array). Native equals the interpreter.
+#[test]
+fn wide_part_selects_match_the_interpreter() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/wide_selects.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "wide_selects");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("acc="), "{}", got.1);
+    let src = last_source();
+    assert!(src.contains("w_get(&"), "the selects do not use w_get");
+    assert!(src.contains("w_put(&mut"), "the inserts do not use w_put");
+}
+
+/// Whole unpacked arrays of bits (wide and narrow elements) copied as values by a continuous assignment,
+/// a port connection and a non-blocking assignment run in the static evaluation (`emit_agg`) and equal
+/// the interpreter. Red first: before, every unit that read a whole unpacked array stayed event-driven.
+#[test]
+fn whole_unpacked_array_copies_run_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/agg_copy.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "agg_copy");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("c="), "{}", got.1);
+    let n = last_static_units();
+    eprintln!("static units: {n}");
+    assert!(
+        n >= 4,
+        "{n} static units: the array copies stayed event-driven"
+    );
+}
+
 /// The dirty marks of a comb cluster's outputs and of the clocked commits are branch-free (a
 /// changed flag as a mask ORed into the dirty word), not one data-dependent branch per output.
 /// Native equals the interpreter. Red first: with `CARC_OLD_MARKS=1` the source branches.

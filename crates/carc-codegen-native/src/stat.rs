@@ -3153,7 +3153,7 @@ fn plan_with(
         let fuse_ops: usize = std::env::var("CARC_FUSE_OPS")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(40);
+            .unwrap_or(120);
         let tdef = top_def.index();
         // the units whose text is inlined
         for (i, st) in dsteps.iter().enumerate() {

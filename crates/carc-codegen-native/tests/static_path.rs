@@ -1327,8 +1327,9 @@ fn four_state_nets_read_by_static_units_are_native_two_plane_fields() {
 }
 
 /// Static units of `quad_static.sv` when its four-state nets are native: every process but the
-/// clock generator and the stimulus (2 static units without, 14 with).
-const Q4_STATIC_MIN_UNITS: usize = 14;
+/// clock generator and the stimulus (2 static units without, 14 with), less the one unit nothing
+/// reads, which dead-logic pruning removes (14 with `CARC_NO_DEAD=1`).
+const Q4_STATIC_MIN_UNITS: usize = 13;
 
 /// A chain of derived clocks (flop outputs clocking the next stage, a gated clock, an XOR clock)
 /// takes one more sampling round exactly while a trigger source moved: the evaluation loop ends

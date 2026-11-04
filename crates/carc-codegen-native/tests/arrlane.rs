@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Writers of different bit lanes of a run-time-indexed unpacked array (lane v8-cal3). NVDLA's RAM
+//! models (`RAMDP_*`) write one data bit per process, `array[addr][idx] <= din[idx]`: the run-time
+//! `addr` used to widen every write to the whole array, so the W writers of a RAM overlapped and the
+//! schedule made all of them dynamic (`Conflict`). Each write touches one lane (bit `idx` of every
+//! element); different lanes are disjoint, so the units stay static.
+mod common;
+use common::*;
+use std::path::PathBuf;
+
+fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
+    let dir = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("carc-cn-arrlane");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.sv"));
+    std::fs::write(&path, src).unwrap();
+    let opts = carc_options::options::Options::parse(&[
+        "--binary".to_string(),
+        "-Wno-fatal".to_string(),
+        "--timing".to_string(),
+        path.display().to_string(),
+    ])
+    .expect("options");
+    let mut diag = carc_util::Diag::new_buffered();
+    let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    let mut d = carc_elab::elaborate(&sd, &mut diag);
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    carc_ir::verify(&d).expect("verifies");
+    d
+}
+
+/// Native equals the interpreter; at most `max_dyn` units stay dynamic (the clock generator and the
+/// stimulus, never a lane writer).
+fn check(name: &str, src: &str, expect: &str, max_dyn: usize) {
+    let d = elaborate_src(name, src);
+    let want = interp(&d);
+    assert!(want.1.contains(expect), "{name}: interpreter: {}", want.1);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(last_static_units() > 0, "{name}: nothing static");
+    assert!(
+        last_dynamic_units() <= max_dyn,
+        "{name}: {} dynamic units (want <= {max_dyn})",
+        last_dynamic_units()
+    );
+}
+
+const TB: &str = r#"
+  logic clk = 0; always #5 clk = ~clk;
+  logic [1:0] wa, ra; logic [7:0] wd; wire [7:0] q;
+  integer i;
+  initial begin
+    wa = 0; ra = 0; wd = 8'h5a;
+    for (i = 0; i < 9; i = i + 1) begin
+      @(negedge clk); wa = i[1:0]; wd = wd + 8'h13; ra = wa - 1;
+      @(posedge clk); #1 $display("%0t wa=%0d ra=%0d q=%h", $time, wa, ra, q);
+    end
+    $finish;
+  end
+"#;
+
+/// The NVDLA shape: one level-sensitive process per data bit.
+#[test]
+fn per_bit_writers_of_a_ram_stay_static() {
+    let src = format!(
+        r#"
+module ram #(parameter W=8, N=4, A=2)(input w0_clk, input [A-1:0] w0_addr, input [W-1:0] w0_din,
+                                       input [A-1:0] r0_addr, output [W-1:0] dout);
+  reg [W-1:0] array[0:N-1];
+  wire [W-1:0] bitclk = {{W{{w0_clk}}}};
+  genvar idx;
+  generate for (idx=0; idx<W; idx=idx+1) begin : write
+    always @(bitclk[idx] or w0_clk or w0_addr or w0_din[idx])
+      if (bitclk[idx] && w0_clk) array[w0_addr][idx] <= w0_din[idx];
+  end endgenerate
+  assign dout = array[r0_addr];
+endmodule
+module top;
+  {TB}
+  ram r(.w0_clk(clk), .w0_addr(wa), .w0_din(wd), .r0_addr(ra), .dout(q));
+endmodule
+"#
+    );
+    check("al_ram", &src, "q=", 2);
+}
+
+/// The same lanes in one module, clocked writers (blocking and non-blocking), bit and part selects.
+#[test]
+fn lane_writers_in_one_module() {
+    let src = format!(
+        r#"
+module top;
+  {TB}
+  logic [7:0] array[4];
+  always @(posedge clk) array[wa][0] <= wd[0];
+  always @(posedge clk) array[wa][2] <= wd[2];
+  always @(posedge clk) array[wa][4+:2] <= wd[5:4];
+  always @(posedge clk) array[wa][7] <= wd[7] ^ wd[1];
+  assign q = array[ra];
+endmodule
+"#
+    );
+    check("al_one", &src, "q=", 2);
+}
+
+/// Two writers of the SAME lane are still a conflict (still correct: both run, in unit order).
+#[test]
+fn same_lane_writers_keep_their_order() {
+    let src = format!(
+        r#"
+module top;
+  {TB}
+  logic [7:0] array[4];
+  always @(posedge clk) array[wa][1] <= wd[1];
+  always @(posedge clk) array[wa][1] <= ~wd[1];
+  always @(posedge clk) array[wa][3] <= wd[3];
+  assign q = array[ra];
+endmodule
+"#
+    );
+    let d = elaborate_src("al_same", &src);
+    let want = interp(&d);
+    let got = run_generated(&d, "al_same");
+    assert_eq!(want, got);
+}

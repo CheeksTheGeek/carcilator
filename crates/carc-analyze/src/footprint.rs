@@ -433,6 +433,11 @@ struct Loc {
     size: u64,
     ty: LTy,
     exact: bool,
+    /// `count` copies of `[lo, lo+size)`, `stride` bits apart: the elements a run-time index of an
+    /// unpacked array may name, narrowed by the constant selects that follow (write lanes).
+    /// `count == 1` is an ordinary location. Never exact.
+    stride: u64,
+    count: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -454,6 +459,18 @@ struct Scan<'a> {
     /// Everything the called functions read or write, when every call can be followed: a counted
     /// loop may then contain calls that do not touch its counter (`must_writes`).
     callee: Option<&'a AccessSet>,
+    /// Record a constant select of a run-time-indexed unpacked array element as one lane per
+    /// element (`place_into_lanes`) instead of the whole array.
+    lanes: std::cell::Cell<bool>,
+}
+
+/// Longest unpacked array whose run-time index is expanded into one interval per element.
+const LANE_MAX: u32 = 4096;
+
+/// `CARC_NO_ARR_LANES=1`: a constant select behind a run-time array index widens to the whole
+/// array again (the behaviour before v8-cal3).
+fn arr_lanes() -> bool {
+    std::env::var_os("CARC_NO_ARR_LANES").is_none()
 }
 
 impl<'a> Scan<'a> {
@@ -464,6 +481,7 @@ impl<'a> Scan<'a> {
             body,
             subst: std::cell::RefCell::new(Vec::new()),
             callee: None,
+            lanes: std::cell::Cell::new(false),
         }
     }
 
@@ -705,9 +723,16 @@ impl<'a> Scan<'a> {
                     size: info.bits,
                     ty: ty.map_or(LTy::Opaque, LTy::Ty),
                     exact: !matches!(root, Place::ClassField(..)),
+                    stride: 0,
+                    count: 1,
                 });
             }
         }
+    }
+
+    /// May a constant select narrow `l`: an exact location, or the elements of a run-time index.
+    fn narrowable(l: &Loc) -> bool {
+        l.exact || l.count > 1
     }
 
     fn hull(l: Loc) -> Loc {
@@ -735,7 +760,7 @@ impl<'a> Scan<'a> {
                 self.locs(b, &mut base);
                 let c = self.cval(*lsb, 0);
                 for l in base {
-                    if !l.exact || !matches!(l.ty, LTy::Ty(_) | LTy::Raw) {
+                    if !Self::narrowable(&l) || !matches!(l.ty, LTy::Ty(_) | LTy::Raw) {
                         out.push(l);
                         continue;
                     }
@@ -780,7 +805,7 @@ impl<'a> Scan<'a> {
         let lay = self.env.layout;
         let LTy::Ty(t) = l.ty else {
             return match (l.ty, c) {
-                (LTy::Raw, Some(i)) if l.exact => (i >= 0 && (i as u64) < l.size).then(|| Loc {
+                (LTy::Raw, Some(i)) if Self::narrowable(&l) => (i >= 0 && (i as u64) < l.size).then(|| Loc {
                     lo: l.lo + i as u64,
                     size: 1,
                     ..l
@@ -789,13 +814,28 @@ impl<'a> Scan<'a> {
                 _ => Some(Self::hull(l)),
             };
         };
-        if !l.exact {
+        if !Self::narrowable(&l) {
             return Some(l);
         }
         match types.get(t) {
             Type::Unpacked { elem, range } => {
                 let es = lay.bits(*elem);
                 match c {
+                    None if l.exact
+                        && self.lanes.get()
+                        && range.len() <= LANE_MAX
+                        && range.len() > 1
+                        && es > 0 =>
+                    {
+                        Some(Loc {
+                            size: es,
+                            ty: LTy::Ty(*elem),
+                            exact: false,
+                            stride: es,
+                            count: range.len(),
+                            ..l
+                        })
+                    }
                     Some(i) => {
                         let pos = range.position(i)?;
                         Some(Loc {
@@ -844,7 +884,7 @@ impl<'a> Scan<'a> {
         let LTy::Ty(t) = l.ty else {
             return Self::hull(l);
         };
-        if !l.exact {
+        if !Self::narrowable(&l) {
             return l;
         }
         match types.get(t) {
@@ -879,13 +919,35 @@ impl<'a> Scan<'a> {
         let mut v = Vec::new();
         self.locs(p, &mut v);
         for l in v {
+            if l.count > 1 && l.size < l.stride {
+                for k in 0..u64::from(l.count) {
+                    let lo = l.lo + k * l.stride;
+                    buf.push(Access {
+                        slot: l.slot,
+                        lo,
+                        hi: lo + l.size,
+                        exact: false,
+                    });
+                }
+                continue;
+            }
+            let n = if l.count > 1 { u64::from(l.count) } else { 1 };
             buf.push(Access {
                 slot: l.slot,
                 lo: l.lo,
-                hi: l.lo + l.size,
+                hi: l.lo + l.size * n,
                 exact: l.exact,
             });
         }
+    }
+
+    /// `place_into` for a write: a constant select behind a run-time array index is recorded as
+    /// the lane of each element it can name (`array[addr][5]`: bit 5 of every element), so two
+    /// writers of different lanes do not overlap.
+    fn place_into_w(&self, p: &Place, buf: &mut AccessBuf) {
+        let was = self.lanes.replace(arr_lanes());
+        self.place_into(p, buf);
+        self.lanes.set(was);
     }
 
     fn place_set(&self, p: &Place) -> AccessSet {
@@ -1220,8 +1282,8 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                 }
             }
             Op::Write { place, kind, .. } => match kind {
-                WriteKind::Blocking => sc.place_into(place, &mut bufs.writes_b),
-                WriteKind::NonBlocking { .. } => sc.place_into(place, &mut bufs.writes_n),
+                WriteKind::Blocking => sc.place_into_w(place, &mut bufs.writes_b),
+                WriteKind::NonBlocking { .. } => sc.place_into_w(place, &mut bufs.writes_n),
                 _ => {
                     fp.flags.forces = true;
                     sc.place_into(place, &mut bufs.forced);

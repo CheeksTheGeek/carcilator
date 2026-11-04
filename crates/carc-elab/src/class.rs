@@ -269,8 +269,14 @@ impl<'d> ClassSet<'d> {
         if std::env::var_os("CARC_NO_CLASS_BODY_CALLS").is_none() {
             for m in sym.members() {
                 match m.kind() {
-                    YK::Subroutine => {
-                        if let Some(b) = m.body() {
+                    YK::Subroutine | YK::MethodPrototype => {
+                        // An `extern` method's body is the out-of-block definition.
+                        let def = if m.kind() == YK::MethodPrototype {
+                            m.method_prototype_subroutine()
+                        } else {
+                            Some(m)
+                        };
+                        if let Some(b) = def.and_then(|d| d.body()) {
                             self.declare_calls(out, b.as_sem_node());
                         }
                     }

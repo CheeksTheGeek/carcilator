@@ -903,48 +903,63 @@ fn a_group_without_skippable_units_is_straight_beside_dispatched_groups() {
     );
 }
 
-/// Consecutive clocked units of one group share a bit of the dispatch word (`CARC_CLCLK=<n>`, off
-/// by default: measured no gain on E902): `crun` runs the whole cluster when any member is dirty and
-/// `ccm` commits all their targets. The test runs itself in a child process with the switch on
-/// (the switch is read at generation time) and there checks that native equals the interpreter and
-/// that a dispatch arm runs several units. Red first: with `CARC_CLCLK=1` every unit has its arm.
+/// Consecutive clocked units of one group share a bit of the dispatch word (`CARC_CLCLK=<n>`, 4 by
+/// default; 1 keeps a bit per unit): `crun` runs the whole cluster when any member is dirty and
+/// `ccm` commits all their targets. Native equals the interpreter and a dispatch arm runs several
+/// units. Red first: with `CARC_CLCLK=1` (a child process: the switch is read at generation time)
+/// every unit has its arm.
 #[test]
 fn clocked_units_of_a_group_share_a_dispatch_bit() {
-    if std::env::var("CARC_CLCLK").as_deref() != Ok("8") {
-        let exe = std::env::current_exe().expect("test binary");
-        let out = std::process::Command::new(exe)
-            .args([
-                "--exact",
-                "clocked_units_of_a_group_share_a_dispatch_bit",
-                "--nocapture",
-            ])
-            .env("CARC_CLCLK", "8")
-            .output()
-            .expect("run the test binary");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clk_cluster.sv");
+    let arm_runs_several = |src: &str| {
+        let crun = src
+            .split("fn crun0(")
+            .nth(1)
+            .and_then(|t| t.split("fn ccm0(").next())
+            .expect("crun0 in the source");
+        crun.lines()
+            .any(|l| l.contains("=> {") && l.matches("u0_").count() >= 2)
+    };
+    if std::env::var("CARC_CLCLK").as_deref() == Ok("1") {
+        let d = elaborate_file(&path);
+        let want = interp(&d);
+        let got = run_generated(&d, "clk_cluster_off");
+        assert_eq!(
+            want, got,
+            "native (switch off) differs from the interpreter"
+        );
         assert!(
-            out.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            !arm_runs_several(&last_source()),
+            "CARC_CLCLK=1 still shares dispatch bits"
         );
         return;
     }
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clk_cluster.sv");
+    let exe = std::env::current_exe().expect("test binary");
+    let out = std::process::Command::new(exe)
+        .args([
+            "--exact",
+            "clocked_units_of_a_group_share_a_dispatch_bit",
+            "--nocapture",
+        ])
+        .env("CARC_CLCLK", "1")
+        .output()
+        .expect("run the test binary");
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     let d = elaborate_file(&path);
     let want = interp(&d);
     let got = run_generated(&d, "clk_cluster");
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("sum="), "{}", got.1);
     let src = last_source();
-    let crun = src
-        .split("fn crun0(")
-        .nth(1)
-        .and_then(|t| t.split("fn ccm0(").next())
-        .expect("crun0 in the source");
-    let shared = crun
-        .lines()
-        .any(|l| l.contains("=> {") && l.matches("u0_").count() >= 2);
-    assert!(shared, "no dispatch arm runs more than one unit:\n{crun}");
+    assert!(
+        arm_runs_several(&src),
+        "no dispatch arm runs more than one unit"
+    );
 }
 
 /// A round samples only the trigger sources whose value changed (`CARC_TG=1`, off by default:
@@ -1602,5 +1617,100 @@ fn cluster_outputs_are_compared_as_blocks() {
     assert!(
         src.contains("#[repr(C)]") && src.contains("pub rs0: [u8; 0],"),
         "state struct layout"
+    );
+}
+
+/// Triggers on bits that are copies of the root clock (gate cells driving elements of an array of
+/// vectors, a replication, a flop taking one bit) are samples of the root: the flops form one
+/// clocked group, and the really gated clock stays its own. Red first: `CARC_NO_BIT_COPIES=1`
+/// leaves a trigger and a group per copy.
+#[test]
+fn clock_bit_copies_share_the_root_trigger() {
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/bit_copy_clock.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let groups = |src: &str| {
+        src.lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("let g") && l.contains(" = "))
+            .count()
+    };
+    // SAFETY: serialised by ENV.
+    unsafe { std::env::remove_var("CARC_NO_BIT_COPIES") };
+    let got = run_generated(&d, "bit_copy_clock");
+    let on = groups(&last_source());
+    unsafe { std::env::set_var("CARC_NO_BIT_COPIES", "1") };
+    let got_off = run_generated(&d, "bit_copy_clock_off");
+    let off = groups(&last_source());
+    unsafe { std::env::remove_var("CARC_NO_BIT_COPIES") };
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "native (switch off) differs from the interpreter"
+    );
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(
+        on <= 4,
+        "{on} clocked groups with bit copies (expected the root's, the gated clock's)"
+    );
+    assert!(off > on + 4, "{off} groups without, {on} with");
+}
+
+/// A clocked unit that is the only writer and the only clocked reader of an array commits its
+/// queue at the end of its own dispatch arm: the array leaves the second pass (`ccm`). An array
+/// another clocked unit reads, or two units write, keeps it. Red first: with
+/// `CARC_NO_INLINE_ARR=1` every queue is drained in `ccm`.
+#[test]
+fn array_commit_moves_into_the_writers_arm_when_nothing_else_reads_it() {
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_inline_commit.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    // drains inside the `ccm` functions of the generated source
+    let in_ccm = |src: &str| {
+        let mut n = 0;
+        let mut inside = false;
+        for l in src.lines() {
+            if l.starts_with("pub(crate) fn ccm") || l.starts_with("fn ccm") {
+                inside = true;
+            } else if l.starts_with("}") {
+                inside = false;
+            }
+            if inside && l.contains(".drain(..)") {
+                n += 1;
+            }
+        }
+        n
+    };
+    let total = |src: &str| src.matches(".drain(..)").count();
+    // SAFETY: serialised by ENV.
+    unsafe { std::env::remove_var("CARC_NO_INLINE_ARR") };
+    let got = run_generated(&d, "array_inline");
+    let (on, on_total) = (in_ccm(&last_source()), total(&last_source()));
+    unsafe { std::env::set_var("CARC_NO_INLINE_ARR", "1") };
+    let got_off = run_generated(&d, "array_inline_off");
+    let (off, off_total) = (in_ccm(&last_source()), total(&last_source()));
+    unsafe { std::env::remove_var("CARC_NO_INLINE_ARR") };
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "native (switch off) differs from the interpreter"
+    );
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert_eq!(on_total, off_total, "same queues either way");
+    assert!(
+        off >= 2,
+        "{off} drains in ccm without the switch (ram and shared)"
+    );
+    assert!(
+        on < off,
+        "{on} drains in ccm with, {off} without: the RAM did not move"
+    );
+    assert!(
+        on >= 1,
+        "`shared` must keep the second pass: {on} drains in ccm"
     );
 }

@@ -145,6 +145,7 @@
 //!   event-driven code is not produced (precondition 2 and check F cover observers).
 #![forbid(unsafe_code)]
 
+pub mod bitfwd;
 mod build;
 pub mod dead;
 pub mod flatten;

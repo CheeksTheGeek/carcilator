@@ -1251,6 +1251,119 @@ fn plan_with(
             trig_cur.push(raw);
         }
     }
+    // Triggers on a bit that is a copy of a one-bit source (the gate cells and replications of a
+    // clock network, `carc_schedule::bitfwd`) sample the source: same value at every sampling
+    // point, so the same edges, and the clocked groups they start merge with the source's.
+    let mut bit_alias_n = 0usize;
+    let mut bit_units: HashMap<UnitRef, usize> = HashMap::new();
+    if insts.len() == 1
+        && carc_schedule::bitfwd::enabled()
+        && std::env::var_os("CARC_NO_DIRTY").is_none()
+        && !all_dynamic
+    {
+        let bcs = carc_schedule::bitfwd::bit_copies(&sch, d, &an);
+        let log = std::env::var_os("CARC_TRIG_LOG").is_some();
+        if log {
+            eprintln!("BITCOPY links {}", bcs.len());
+        }
+        if !bcs.is_empty() {
+            bit_units = bcs.units();
+            let tdef = &d.defs[top_def];
+            for (ti, t) in sch.triggers.iter().enumerate() {
+                if !matches!(t.edge, Edge::Pos | Edge::Neg) {
+                    continue;
+                }
+                let inst = &insts[&t.unit.inst];
+                let Some(body) = (match an.defs[inst.def].units[t.unit.unit].origin {
+                    UnitOrigin::Proc(p) => {
+                        Some(&d.defs[inst.def].bodies[d.defs[inst.def].procs[p].body])
+                    }
+                    UnitOrigin::Conn { .. } => None,
+                }) else {
+                    continue;
+                };
+                if log && trig_cur[ti] != "s.v0" && bit_alias_n < 12 {
+                    eprintln!("BITTRY t{ti} {} place {:?}", trig_cur[ti], t.place);
+                }
+                let (v, bit) = match &t.place {
+                    Place::Var(v) if bcs.var_bits(v.index()) == Some(1) => (v.index(), 0u64),
+                    Place::Slice(b, i, 1, _) | Place::Index(b, i) => {
+                        let Place::Var(v) = &**b else { continue };
+                        let plain = matches!(
+                            d.types.get(tdef.vars[*v].ty),
+                            carc_ir::Type::Bits { view: None, .. }
+                        );
+                        let Some(c) = carc_schedule::bitfwd::const_value(d, inst.def, body, *i)
+                        else {
+                            continue;
+                        };
+                        if !plain || c < 0 || bcs.var_bits(v.index()).is_none_or(|w| c as u64 >= w)
+                        {
+                            continue;
+                        }
+                        (v.index(), c as u64)
+                    }
+                    _ => continue,
+                };
+                let Some(r) = bcs.resolve(v, bit) else {
+                    if log && trig_cur[ti] != "s.v0" && bit_alias_n < 12 {
+                        eprintln!("BITMISS t{ti} {} var {v} bit {bit}", trig_cur[ti]);
+                    }
+                    continue;
+                };
+                if log && bcs.var_bits(r.var) != Some(1) && bit_alias_n < 12 {
+                    eprintln!(
+                        "BITWIDE t{ti} var {v} -> var {} bit {} bits {:?} chain {}",
+                        r.var,
+                        r.bit,
+                        bcs.var_bits(r.var),
+                        r.units.len()
+                    );
+                }
+                if bcs.var_bits(r.var) != Some(1)
+                    || r.vars
+                        .iter()
+                        .any(|x| quad_w(d, top_def, carc_ir::VarId::new(*x)).is_some())
+                {
+                    continue;
+                }
+                let new = canon(&format!("s.v{}", r.var));
+                if new != trig_cur[ti] {
+                    if log && bit_alias_n < 8 {
+                        eprintln!("BITALIAS t{ti} {} -> {new}", trig_cur[ti]);
+                    }
+                    trig_cur[ti] = new;
+                    bit_alias_n += 1;
+                }
+            }
+        }
+        if log {
+            eprintln!("BITCOPY triggers aliased {bit_alias_n}");
+        }
+    }
+    if std::env::var_os("CARC_TRIG_LOG").is_some() {
+        for (ti, t) in sch.triggers.iter().enumerate() {
+            let inst = &insts[&t.unit.inst];
+            let root = t.place.root().and_then(|r| match r {
+                Place::Var(v) | Place::Hier(_, v) => Some(v.index()),
+                _ => None,
+            });
+            let name = root.map_or("?".to_string(), |v| {
+                d.defs[inst.def].vars[carc_ir::VarId::new(v)]
+                    .name
+                    .as_str()
+                    .to_string()
+            });
+            eprintln!(
+                "TRIG t{ti} {:?} cur {} src {}.{} def {}",
+                t.edge,
+                trig_cur[ti],
+                inst.path,
+                name,
+                d.defs[inst.def].name.as_str()
+            );
+        }
+    }
     // Clocked groups whose triggers are the same after aliasing run under one flag (`mgroups`, in
     // the order they run). The trigger aliases are decided first because the bits of the units
     // below follow this order.
@@ -1623,6 +1736,71 @@ fn plan_with(
                 lazy.insert(v, canon(src));
                 dead.insert(*u);
             }
+        }
+    }
+    // Bit copies (`carc_schedule::bitfwd`): the clock-network units whose destination nothing
+    // reads any more once the triggers sample the source. A variable dies when no static unit
+    // that stays reads it, no trigger samples it, no event-driven code touches it and every
+    // static writer of it is a bit copy; its copy units then stop reading their sources, which
+    // can free the next link of the chain. Nothing observes a dropped variable (the tracing and
+    // VPI planners keep every unit: `OBSERVE_ALL`).
+    if !bit_units.is_empty() && !OBSERVE_ALL.with(|c| c.get()) && bit_alias_n > 0 {
+        let key = |u: &UnitRef| (u.inst.index(), u.unit.index());
+        let mut by_dst: BTreeMap<usize, Vec<UnitRef>> = BTreeMap::new();
+        for (u, v) in &bit_units {
+            by_dst.entry(*v).or_default().push(*u);
+        }
+        // readers per variable among the units that stay
+        let reads_of = |u: &UnitRef| -> BTreeSet<String> {
+            let i = &insts[&u.inst];
+            fn_io
+                .get(&(i.def.index(), u.unit.index()))
+                .map(|(rd, _)| rd.iter().map(|(pre, v, _)| fullp(i, pre, *v)).collect())
+                .unwrap_or_default()
+        };
+        let mut rd_cnt: HashMap<String, usize> = HashMap::new();
+        for u in &statics {
+            if dead.contains(&key(u)) {
+                continue;
+            }
+            for p in reads_of(u) {
+                *rd_cnt.entry(p).or_default() += 1;
+            }
+        }
+        let mut changed = true;
+        let mut killed = 0usize;
+        while changed {
+            changed = false;
+            for (v, us) in &by_dst {
+                let w = format!("s.v{v}");
+                if us.iter().all(|u| dead.contains(&key(u)))
+                    || rd_cnt.get(&w).copied().unwrap_or(0) > 0
+                    || nwriters.get(&w).copied().unwrap_or(0) != us.len()
+                    || trig_cur
+                        .iter()
+                        .any(|t| *t == w || (!is_plain(t) && mentions(t, &w)))
+                    || dyn_refs.contains(v)
+                    || dyn_evt.contains(v)
+                    || dyn_writes.contains(v)
+                    || init_refs.contains(v)
+                {
+                    continue;
+                }
+                for u in us {
+                    if dead.insert(key(u)) {
+                        killed += 1;
+                        for p in reads_of(u) {
+                            if let Some(c) = rd_cnt.get_mut(&p) {
+                                *c = c.saturating_sub(1);
+                            }
+                        }
+                    }
+                }
+                changed = true;
+            }
+        }
+        if std::env::var_os("CARC_TRIG_LOG").is_some() {
+            eprintln!("BITCOPY dead copy units {killed} of {}", bit_units.len());
         }
     }
     let live = |st: &&CombStep| !matches!(st, CombStep::Unit(u) if dead.contains(&(u.inst.index(), u.unit.index())));
@@ -2422,7 +2600,7 @@ fn plan_with(
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|v: &usize| *v >= 1)
-        .unwrap_or(1);
+        .unwrap_or(4);
     if dirty_ok && std::env::var_os("CARC_NO_SKIP").is_none() {
         let mut writers: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
         for u in &statics {
@@ -2516,9 +2694,12 @@ fn plan_with(
                 .collect()
         };
         // Consecutive units of one group that run on the same terms (skippable, or all always)
-        // share a bit of `cm`: one dispatch for `CARC_CLCLK` units (1 keeps one bit per unit).
-        // Running a clean unit again is a no-op (it is skippable because nothing it reads moved),
-        // so the cluster runs whenever any member is dirty. A split unit keeps its own bit.
+        // share a bit of `cm`: one dispatch for `CARC_CLCLK` units (default 4; 1 keeps one bit per
+        // unit). Running a clean unit again is a no-op (it is skippable because nothing it reads
+        // moved), so the cluster runs whenever any member is dirty. A split unit keeps its own bit.
+        // Measured (docs/skipping.md 5b): C906 memcpy 10.2 -> 6.2 G cycles (the dispatch `match` is
+        // the mispredicted indirect jump; one arm per cluster halves the branch misses), E906 -10%,
+        // E902 -5%, EL2 -1%; 8 and 16 are within noise of 4 except on E906, where 16 loses.
         let mut open: Option<(usize, bool, usize, usize)> = None;
         let dbg_g: Option<usize> = std::env::var("CARC_CLCLK_G")
             .ok()
@@ -3820,6 +4001,70 @@ fn plan_with(
     let clk_words_n = clk_words;
     let mut arm_run: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     let mut arm_commit: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
+    // Array targets committed by the end of their writer's own dispatch arm instead of the second
+    // pass (`ccm`): the array has one writer unit, which is the only clocked unit reading it, and
+    // no event-driven code writes it. The queue still holds the writes until the unit returns, so
+    // its own reads see the old contents; no other clocked unit runs between the unit and the
+    // pass, and comb logic runs after both, so nothing can tell the commit moved. The marks the
+    // commit sets (the unit's own bit, the comb readers) are only consumed after the run phase.
+    // `CARC_NO_INLINE_ARR=1` (generation time) keeps the pass, for an A/B run.
+    let mut inline_arr: BTreeSet<((usize, usize), usize)> = BTreeSet::new();
+    if use_disp && std::env::var_os("CARC_NO_INLINE_ARR").is_none() {
+        let mut in_groups: HashMap<(usize, usize), usize> = HashMap::new();
+        for (_, us) in &mgroups {
+            for u in us {
+                *in_groups
+                    .entry((insts[&u.inst].def.index(), u.unit.index()))
+                    .or_default() += 1;
+            }
+        }
+        let mut wr_u: HashMap<String, BTreeSet<(usize, usize)>> = HashMap::new();
+        let mut rd_u: HashMap<String, BTreeSet<(usize, usize)>> = HashMap::new();
+        for u in &statics {
+            let i = &insts[&u.inst];
+            let key = (i.def.index(), u.unit.index());
+            let Some((rd, wr)) = fn_io.get(&key) else {
+                continue;
+            };
+            for (pre, v, _, _, _) in wr {
+                wr_u.entry(fullp(i, pre, *v)).or_default().insert(key);
+            }
+            if clocked_units.contains(&key) {
+                for (pre, v, _) in rd {
+                    rd_u.entry(fullp(i, pre, *v)).or_default().insert(key);
+                }
+            }
+        }
+        for (_, us) in &mgroups {
+            for u in us {
+                let i = &insts[&u.inst];
+                let key = (i.def.index(), u.unit.index());
+                let Some((_, wr)) = fn_io.get(&key) else {
+                    continue;
+                };
+                for (pre, v, owner, nba, _) in wr {
+                    if !*nba
+                        || nat_array(d, *owner, carc_ir::VarId::new(*v)).is_none()
+                        || in_groups.get(&key) != Some(&1)
+                        || (pre == "s" && *owner == top_def && dyn_writes.contains(v))
+                    {
+                        continue;
+                    }
+                    let full = fullp(i, pre, *v);
+                    let only_me = |m: Option<&BTreeSet<(usize, usize)>>| {
+                        m.is_none_or(|m| m.iter().all(|k| *k == key))
+                    };
+                    if wr_u
+                        .get(&full)
+                        .is_some_and(|w| w.len() == 1 && w.contains(&key))
+                        && only_me(rd_u.get(&full))
+                    {
+                        inline_arr.insert((key, *v));
+                    }
+                }
+            }
+        }
+    }
     for (gi, (gtrigs, gunits)) in mgroups.iter().enumerate() {
         let mut cond: Vec<String> = gtrigs
             .iter()
@@ -3941,7 +4186,14 @@ fn plan_with(
                     ""
                 };
                 let cnt = if prof_gen { "s.pcnt[0] += 1; " } else { "" };
-                pending_arm = Some((b, format!("{cdecl}{cnt}"), inner.clone()));
+                // `CARC_PROF_UNITS=1`: a counter per dispatch bit (dumped at exit as `UFIRE`)
+                let ucnt = if std::env::var_os("CARC_PROF_UNITS").is_some() {
+                    eprintln!("UBIT {b} u{}_{} g{gi}", ukey.0, ukey.1);
+                    format!("unsafe {{ UFIRE[{b}] += 1; }} ")
+                } else {
+                    String::new()
+                };
+                pending_arm = Some((b, format!("{cdecl}{cnt}{ucnt}"), inner.clone()));
                 gbits.push(b);
             } else {
                 match clk_bit.get(&ukey) {
@@ -3964,6 +4216,7 @@ fn plan_with(
             }
             // the commit of the unit's non-blocking targets (use_disp: run for the units that ran)
             let mut ucommit = String::new();
+            let mut uinline = String::new();
             let mut ucopy = String::new();
             let mut unit_seen: BTreeSet<String> = BTreeSet::new();
             if let Some((_, wr)) = fn_io.get(&ukey) {
@@ -3978,7 +4231,15 @@ fn plan_with(
                         };
                         if first {
                             let m = marks_for(*v, None);
-                            let out = if gd { &mut ucommit } else { &mut gcommit };
+                            let out = if gd {
+                                if inline_arr.contains(&(ukey, *v)) {
+                                    &mut uinline
+                                } else {
+                                    &mut ucommit
+                                }
+                            } else {
+                                &mut gcommit
+                            };
                             if let Some(na) = nat_array(d, *owner, carc_ir::VarId::new(*v)) {
                                 let upd = if na.ew > 128 {
                                     "for k in 0..e.len() { e[k] = (e[k] & !m[k]) | (x[k] & m[k]); }"
@@ -4028,7 +4289,7 @@ fn plan_with(
                 }
             }
             if let Some((b, pre, inner)) = pending_arm.take() {
-                arm_run[b / 64].push((b % 64, format!("{{ {pre}{ucopy}{inner} }}")));
+                arm_run[b / 64].push((b % 64, format!("{{ {pre}{ucopy}{inner}{uinline} }}")));
             }
             if gd && !ucommit.is_empty() {
                 let b = clk_bit[&ukey];
@@ -4117,6 +4378,13 @@ fn plan_with(
                 .iter()
                 .map(|(b, t)| format!("            {b} => {{ {t} }}\n"))
                 .collect();
+            // only the units with a commit left for the second pass leave a bit for it
+            let rn_mask = arm_commit[w].iter().fold(0u64, |m, (b, _)| m | (1u64 << b));
+            let rn_line = if rn_mask != 0 {
+                format!("        s.rn[{w}] |= bit & {rn_mask:#x}u64;\n")
+            } else {
+                String::new()
+            };
             let or_always = if always[w] != 0 {
                 format!("    s.cm[{w}] |= {:#x}u64;\n", always[w])
             } else {
@@ -4124,7 +4392,7 @@ fn plan_with(
             };
             let _ = write!(
                 code,
-                "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n        s.rn[{w}] |= bit;\n        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
+                "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n{rn_line}        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
             );
             functions += 1;
             let arms: String = merge_arms(&arm_commit[w])
@@ -4519,6 +4787,15 @@ fn plan_with(
         }
         None => (sample, gflags, copyin, run, commit, any_expr),
     };
+    let ufire_reg = if std::env::var_os("CARC_PROF_UNITS").is_some() {
+        code.push_str(&format!(
+            "pub static mut UFIRE: [u64; {n}] = [0; {n}];\nunsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\nextern \"C\" fn ufire_dump() {{ unsafe {{ for i in 0..{n}usize {{ if UFIRE[i] > 0 {{ eprintln!(\"UFIRE {{}} {{}}\", i, UFIRE[i]); }} }} }} }}\n",
+            n = clk_nbits.max(1)
+        ));
+        "        unsafe { atexit(ufire_dump); }\n"
+    } else {
+        ""
+    };
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
@@ -4529,7 +4806,7 @@ fn plan_with(
             trig_pre(s);
         }}
         trig_post(s);
-    }}
+{ufire_reg}    }}
 {p5}{entry}{p6}{phase1}    let mut iter = 0u32;
     while moved {{
         moved = false;

@@ -281,6 +281,9 @@ pub enum Con {
 pub struct Block {
     pub en: Option<Node>,
     pub cons: Vec<Con>,
+    /// What an unsatisfiable system says about this block (`file:line: Unsatisfied constraint:
+    /// 'text'`); `None`: never reported.
+    pub label: Option<String>,
 }
 
 /// A random variable (or state, when inactive).
@@ -457,6 +460,10 @@ impl Prog {
         }
         w.n(self.blocks.len() as i128);
         for b in &self.blocks {
+            match &b.label {
+                Some(l) => w.t(&format!("L{}", l.replace(['\n', '\t', ' '], "\u{1}"))),
+                None => w.t("-"),
+            }
             w.opt(&b.en);
             w.n(b.cons.len() as i128);
             for c in &b.cons {
@@ -542,6 +549,10 @@ impl Prog {
         }
         let nb = r.num()? as usize;
         for _ in 0..nb {
+            let label = match r.word()? {
+                "-" => None,
+                l => Some(l[1..].replace('\u{1}', " ")),
+            };
             let en = r.opt()?;
             let nc = r.num()? as usize;
             let mut cons = Vec::new();
@@ -584,7 +595,7 @@ impl Prog {
                 };
                 cons.push(c);
             }
-            p.blocks.push(Block { en, cons });
+            p.blocks.push(Block { en, cons, label });
         }
         Ok(p)
     }
@@ -1977,6 +1988,8 @@ pub struct Outcome {
     pub wide: Vec<usize>,
     /// The new randc history of each variable (`(var, used values)`).
     pub randc: Vec<(u32, Vec<u64>)>,
+    /// Failure: the labelled blocks (numbered across the programs) of an unsatisfiable core.
+    pub core: Vec<usize>,
 }
 
 /// Everything the solver needs besides the program.
@@ -1988,6 +2001,8 @@ pub struct Input<'a> {
     pub randc: &'a [(u32, Vec<u64>)],
     /// Extra variables (declared by the later programs) are numbered after the earlier ones.
     pub nvars: usize,
+    /// Blocks (numbered across the programs) to leave out.
+    pub skip: &'a [bool],
 }
 
 impl Prob {
@@ -2031,9 +2046,14 @@ impl Prob {
         let mut dists: Vec<DistInfo> = Vec::new();
         let mut orders: Vec<(Vec<u32>, Vec<u32>)> = Vec::new();
         let mut prio = 0u32;
+        let mut bi = 0usize;
         for (pi, p) in inp.progs.iter().enumerate() {
             let args = &inp.args[pi];
             for blk in &p.blocks {
+                bi += 1;
+                if inp.skip.get(bi - 1).copied().unwrap_or(false) {
+                    continue;
+                }
                 if let Some(en) = &blk.en {
                     let e = resolve(en, args);
                     if matches!(e.k, K::Const(0)) {
@@ -2078,8 +2098,13 @@ impl Prob {
                                 let lo = resolve(&it.lo, args);
                                 let hi = it.hi.as_ref().map(|h| resolve(h, args));
                                 let w = resolve(&it.weight, args);
-                                let (K::Const(lov), K::Const(wv)) = (&lo.k, &w.k) else {
+                                let K::Const(lov) = &lo.k else {
                                     continue;
+                                };
+                                // a weight that is itself random is taken as 1
+                                let wv = &match &w.k {
+                                    K::Const(v) => *v,
+                                    _ => 1,
                                 };
                                 let hiv = match &hi {
                                     Some(h) => match h.k {
@@ -2497,6 +2522,7 @@ pub fn randomize(inp: &Input<'_>, rng: &mut dyn Rng64) -> Outcome {
         vals,
         wide,
         randc,
+        core: Vec::new(),
     }
 }
 
@@ -2518,7 +2544,44 @@ fn failed(inp: &Input<'_>, n: usize) -> Outcome {
         vals,
         wide: Vec::new(),
         randc: inp.randc.to_vec(),
+        core: unsat_core(inp),
     }
+}
+
+/// A minimal set of labelled blocks that is unsatisfiable together with the unlabelled ones
+/// (deletion based: a block whose removal makes the system satisfiable is in the core).
+fn unsat_core(inp: &Input<'_>) -> Vec<usize> {
+    let labelled: Vec<usize> = inp
+        .progs
+        .iter()
+        .flat_map(|p| p.blocks.iter())
+        .enumerate()
+        .filter(|(_, b)| b.label.is_some() && !b.cons.is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    let total: usize = inp.progs.iter().map(|p| p.blocks.len()).sum();
+    let feasible = |skip: &[bool]| -> bool {
+        let sub = Input {
+            progs: inp.progs,
+            args: inp.args,
+            randc: &[],
+            nvars: inp.nvars,
+            skip,
+        };
+        match Prob::build(&sub) {
+            Err(Unsat) => false,
+            Ok(p) => solve_prob(&p, &[], &HashMap::new(), &mut Fixed(0x9e3779b97f4a7c15)).is_some(),
+        }
+    };
+    let mut skip = vec![false; total];
+    // try the last blocks first: the earlier ones stay in the core
+    for &i in labelled.iter().rev() {
+        skip[i] = true;
+        if feasible(&skip) {
+            skip[i] = false;
+        }
+    }
+    labelled.into_iter().filter(|&i| !skip[i]).collect()
 }
 
 /// A parse cache keyed by program text.
@@ -2560,7 +2623,11 @@ mod tests {
                     mode: None,
                 })
                 .collect(),
-            blocks: vec![Block { en: None, cons }],
+            blocks: vec![Block {
+                en: None,
+                cons,
+                label: None,
+            }],
             only: None,
         }
     }
@@ -2573,6 +2640,7 @@ mod tests {
                 args: &args,
                 randc,
                 nvars: 0,
+                skip: &[],
             },
             &mut r,
         )

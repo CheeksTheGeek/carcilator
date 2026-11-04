@@ -136,6 +136,7 @@ pub struct Context {
     pub(crate) rng: VlRng,
     pub(crate) rng_valid: bool,
     pub(crate) prog_cache: crate::solve::ProgCache,
+    pub(crate) no_unsatconstr: bool,
     start: std::time::Instant,
 }
 
@@ -180,6 +181,7 @@ impl Context {
             rng: VlRng::new(0),
             rng_valid: false,
             prog_cache: Default::default(),
+            no_unsatconstr: false,
             start: std::time::Instant::now(),
         }
     }
@@ -551,9 +553,10 @@ impl Context {
             || arg.starts_with("+verilator+log+file+")
             || arg.starts_with("+verilator+prof+")
             || arg.starts_with("+verilator+solver+file+")
-            || arg.starts_with("+verilator+wno+unsatconstr+")
         {
             // Accepted, handled by later milestones.
+        } else if let Some(v) = arg.strip_prefix("+verilator+wno+unsatconstr+") {
+            self.no_unsatconstr = v != "0";
         } else if let Some(lib) = arg.strip_prefix("+verilator+vpi+") {
             crate::native::vpi::command_arg(self, arg, lib);
         } else if arg == "+verilator+V" || arg == "+verilator+version" || arg == "+verilator+help" {

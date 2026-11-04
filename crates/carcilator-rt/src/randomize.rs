@@ -149,6 +149,7 @@ impl Context {
             args: &vals_unpacked,
             randc: &hist,
             nvars: 0,
+            skip: &[],
         };
         let obj_rng = if rng.is_empty() {
             None
@@ -164,6 +165,17 @@ impl Context {
             Some(r) => crate::solve::randomize(&input, r),
             None => crate::solve::randomize(&input, &mut CtxRng(self)),
         };
+        if !outcome.ok && !self.no_unsatconstr {
+            let labels: Vec<&str> = progs
+                .iter()
+                .flat_map(|p| p.blocks.iter())
+                .map(|b| b.label.as_deref().unwrap_or(""))
+                .collect();
+            for &i in &outcome.core {
+                let msg = format!("%Warning-UNSATCONSTR: {}\n", labels[i]);
+                self.print(msg.as_bytes());
+            }
+        }
         // values, class variables first
         let mut vals_bytes: Vec<u8> = Vec::new();
         let mut k = 0;

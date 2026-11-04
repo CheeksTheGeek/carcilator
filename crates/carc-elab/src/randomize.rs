@@ -103,6 +103,10 @@ pub(crate) struct VarTab<'d> {
     pub prop_syms: Vec<SSym<'d>>,
     /// Properties declared `rand` whose type the solver does not handle.
     pub unsupported: Vec<String>,
+    /// `rand` class-handle properties: their objects are randomized after this one.
+    pub subs: Vec<SSym<'d>>,
+    /// The members of an enum-typed property (a random enum takes only these values).
+    pub enums: HashMap<SymbolId, Vec<i128>>,
 }
 
 fn dim_len(r: (i32, i32)) -> u32 {
@@ -166,6 +170,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     continue;
                 }
                 let pidx = tab.prop_syms.len();
+                if t.canonical().is_class() {
+                    tab.prop_syms.push(m);
+                    tab.subs.push(m);
+                    continue;
+                }
                 let Some((dims, el)) = fixed_dims(&t) else {
                     tab.prop_syms.push(m);
                     tab.unsupported
@@ -185,6 +194,29 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     continue;
                 }
                 tab.prop_syms.push(m);
+                if el.canonical().is_enum() {
+                    let vals: Vec<i128> = el
+                        .canonical()
+                        .enum_members()
+                        .filter_map(|em| em.constant_value())
+                        .filter_map(|cv| {
+                            let sv = cv.as_integer()?;
+                            if sv.has_unknown() {
+                                return None;
+                            }
+                            let c = crate::types::svint_bits(&sv);
+                            if c.width > 126 {
+                                return None;
+                            }
+                            let mut v = u128::from(c.value[0]);
+                            if c.width > 64 {
+                                v |= u128::from(c.value.get(1).copied().unwrap_or(0)) << 64;
+                            }
+                            Some(carcilator_rt::solve::wrap(v as i128, c.width, c.signed))
+                        })
+                        .collect();
+                    tab.enums.insert(m.id(), vals);
+                }
                 let first = tab.vars.len() as u32;
                 for flat in 0..total {
                     let mut path = Vec::new();
@@ -254,6 +286,45 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         (out.into_iter().flatten().collect(), names)
     }
 
+    /// `file:line: Unsatisfied constraint: 'text'` for a constraint block symbol.
+    fn block_label(&self, blk: SSym<'d>, tree: Option<SemNode<'d>>) -> Option<String> {
+        let text = self
+            .cx
+            .design
+            .syntax_trees()
+            .iter()
+            .find_map(|t| blk.syntax(t).map(|n| n.text()))?;
+        let text = collapse_ws(&strip_comments(&text));
+        // the line of the first constraint expression stands for the block's line
+        fn first_expr<'d>(n: SemNode<'d>) -> Option<Expression<'d>> {
+            if let Some(e) = n.as_expression() {
+                return Some(e);
+            }
+            n.children().into_iter().find_map(first_expr)
+        }
+        let sp = first_expr(tree?)?.source_range();
+        let l = self.cx.design.session().resolve_location(sp.start)?;
+        Some(format!(
+            "{}:{}: Unsatisfied constraint: '{}'",
+            carc_front::compile::display_name(&l.file),
+            l.line,
+            text
+        ))
+    }
+
+    /// The label of an inline `with {...}` block: the source line of the call.
+    fn line_label(&self, sp: SourceSpan) -> Option<String> {
+        let l = self.cx.design.session().resolve_location(sp.start)?;
+        let src = std::fs::read_to_string(&l.file).ok()?;
+        let line = src.lines().nth((l.line as usize).checked_sub(1)?)?;
+        Some(format!(
+            "{}:{}: Unsatisfied constraint: '{}'",
+            carc_front::compile::display_name(&l.file),
+            l.line,
+            collapse_ws(line)
+        ))
+    }
+
     fn con_text(&self, c: Constraint<'d>) -> String {
         self.cx
             .design
@@ -263,6 +334,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             .map(|t| strip_comments(&t))
             .unwrap_or_default()
     }
+}
+
+fn collapse_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// `src` without comments, trimmed.
@@ -1049,11 +1124,34 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let text = self.con_text(con);
         // `foreach ( a [ i , j ] )`: the loop variable names (empty: not iterated)
-        let names: Vec<String> = text
-            .split_once('[')
-            .and_then(|(_, r)| r.rsplit_once(']'))
-            .map(|(l, _)| l.split(',').map(|s| s.trim().to_string()).collect())
-            .unwrap_or_default();
+        let names: Vec<String> = {
+            let mut out = Vec::new();
+            if let Some(start) = text.find('[') {
+                let mut depth = 0i32;
+                let mut cur = String::new();
+                for ch in text[start..].chars() {
+                    match ch {
+                        '[' => {
+                            depth += 1;
+                            if depth > 1 {
+                                cur.push(ch);
+                            }
+                        }
+                        ']' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                            cur.push(ch);
+                        }
+                        ',' if depth == 1 => out.push(std::mem::take(&mut cur).trim().to_string()),
+                        _ => cur.push(ch),
+                    }
+                }
+                out.push(cur.trim().to_string());
+            }
+            out
+        };
         let Some(id) = self.rand_ref(pb, arr) else {
             self.unsup(arr.source_range(), "randomize: foreach over this array");
             pb.bad = true;
@@ -1270,6 +1368,40 @@ pub(crate) fn rand_method<'d>(
             mode: Some(mode_idx),
         });
     }
+    // a random enum takes only its members
+    {
+        let mut cons = Vec::new();
+        for i in 0..nvars {
+            let (pid, w, sg) = {
+                let v = &pb.tab.vars[i];
+                (v.prop.id(), v.w, v.signed)
+            };
+            let Some(vals) = pb.tab.enums.get(&pid) else {
+                continue;
+            };
+            let Some(mode) = pb.prog.vars.get(i).and_then(|d| d.mode) else {
+                continue;
+            };
+            let items = vals
+                .iter()
+                .map(|v| Item::Val(Node::konst(w, sg, *v)))
+                .collect();
+            let member = Node::new(
+                1,
+                false,
+                K::Inside(Box::new(Node::new(w, sg, K::Var(i as u32))), items),
+            );
+            let on = Node::new(1, false, K::Arg(mode));
+            cons.push(Con::Hard(Node::bin(Bin::Impl, 1, false, on, member)));
+        }
+        if !cons.is_empty() {
+            pb.prog.blocks.push(Block {
+                en: None,
+                cons,
+                label: None,
+            });
+        }
+    }
     // constraint blocks
     for blk in &blocks {
         let en = match cm_f {
@@ -1291,7 +1423,8 @@ pub(crate) fn rand_method<'d>(
         };
         let mut cons = Vec::new();
         lw.rcon(&mut pb, tree, &None, &mut cons);
-        pb.prog.blocks.push(Block { en, cons });
+        let label = lw.block_label(blk.sym, Some(tree));
+        pb.prog.blocks.push(Block { en, cons, label });
     }
     let text = pb.prog.to_text();
     let args = lw.pack(&pb.args);
@@ -1361,9 +1494,49 @@ pub(crate) fn rand_method<'d>(
         let v = lw.convert(v, ety);
         lw.b.write(place, v, WriteKind::Blocking);
     }
-    lw.rand_hook(ci.id, "post_randomize", this);
+    // the `rand` objects below this one are randomized with it
+    let okl = lw.b.local("$ok", int_t);
     let one = lw.b.sint(32, 1);
-    lw.b.ret(Some(one));
+    lw.b.write(Place::Local(okl), one, WriteKind::Blocking);
+    let subs: Vec<SSym<'d>> = pb.tab.subs.clone();
+    for sub in subs {
+        let Some((_, fid, fty)) = lw.cx.classes.field.get(&sub.id()).copied() else {
+            continue;
+        };
+        let Some(scid) = (match lw.b.types().get(fty) {
+            carc_ir::Type::Class(c) => Some(*c),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Some(slot) = lw.cx.classes.rand_slot.get(&scid).copied() else {
+            continue;
+        };
+        let h = lw.this_read(this, fid, fty);
+        let null = lw.b.konst(fty, Const::Null);
+        let bt1 = lw.b.types().bits(1, false, false);
+        let isnull = lw.handle_compare(h, null, false, bt1);
+        let (callb, nextb) = (lw.b.new_block(), lw.b.new_block());
+        lw.b.branch(isnull, nextb, callb);
+        lw.b.switch_to(callb);
+        let empty = lw.b.konst(st, Const::Str(String::new()));
+        let r = lw.b.emit(
+            int_t,
+            Op::Call {
+                callee: Callee::Virtual(h, slot),
+                args: vec![Arg::Val(empty), Arg::Val(empty)],
+            },
+        );
+        let cur = lw.b.read(Place::Local(okl), int_t);
+        let nz = lw.b.bin(carc_ir::BinOp::LogAnd, cur, r);
+        let nz = lw.convert(nz, int_t);
+        lw.b.write(Place::Local(okl), nz, WriteKind::Blocking);
+        lw.b.jump(nextb);
+        lw.b.switch_to(nextb);
+    }
+    lw.rand_hook(ci.id, "post_randomize", this);
+    let okv = lw.b.read(Place::Local(okl), int_t);
+    lw.b.ret(Some(okv));
     let _ = int_t;
     let body = lw.b.finish();
     (
@@ -1500,7 +1673,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if pb.bad {
             return self.poison(ty);
         }
-        pb.prog.blocks.push(Block { en: None, cons });
+        let label = e
+            .randomize_inline_constraints()
+            .and_then(|_| self.line_label(sp));
+        pb.prog.blocks.push(Block {
+            en: None,
+            cons,
+            label,
+        });
         let has_inline =
             pb.prog.only.is_some() || pb.prog.blocks.iter().any(|b| !b.cons.is_empty());
         let st = self.str_ty();
@@ -1617,7 +1797,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if pb.bad {
             return self.poison(ty);
         }
-        pb.prog.blocks.push(Block { en: None, cons });
+        let label = e
+            .randomize_inline_constraints()
+            .and_then(|_| self.line_label(sp));
+        pb.prog.blocks.push(Block {
+            en: None,
+            cons,
+            label,
+        });
         let text = pb.prog.to_text();
         let st = self.str_ty();
         let args = std::mem::take(&mut pb.args);

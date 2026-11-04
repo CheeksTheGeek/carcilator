@@ -1684,6 +1684,7 @@ impl<'a> Fast<'a> {
                 }
                 let ew = dst.ew;
                 let n = dst.n;
+                let z = zero(ew);
                 if dst.local.is_none() {
                     self.wr
                         .push((dst.pre.clone(), dst.v, dst.owner, nba, false));
@@ -1715,17 +1716,17 @@ impl<'a> Fast<'a> {
                     };
                     let _ = writeln!(
                         code,
-                        "{{ let s0 = {sexp}; for k in 0..{n}usize {{ let e = match s0 {{ Some(s0) => {sbase}[s0 + k], None => Default::default() }}; {dpre}.q{dv}.push(({d0} + k, e, {m})); }} }}"
+                        "{{ let s0 = {sexp}; for k in 0..{n}usize {{ let e = match s0 {{ Some(s0) => {sbase}[s0 + k], None => {z} }}; {dpre}.q{dv}.push(({d0} + k, e, {m})); }} }}"
                     );
                 } else if sbase == dbase {
                     let _ = writeln!(
                         code,
-                        "match {sexp} {{ Some(s0) => {dbase}.copy_within(s0..s0 + {n}, {d0}), None => {dbase}[{d0}..{d0} + {n}].fill(Default::default()) }}"
+                        "match {sexp} {{ Some(s0) => {dbase}.copy_within(s0..s0 + {n}, {d0}), None => {dbase}[{d0}..{d0} + {n}].fill({z}) }}"
                     );
                 } else {
                     let _ = writeln!(
                         code,
-                        "match {sexp} {{ Some(s0) => {dbase}[{d0}..{d0} + {n}].copy_from_slice(&{sbase}[s0..s0 + {n}]), None => {dbase}[{d0}..{d0} + {n}].fill(Default::default()) }}"
+                        "match {sexp} {{ Some(s0) => {dbase}[{d0}..{d0} + {n}].copy_from_slice(&{sbase}[s0..s0 + {n}]), None => {dbase}[{d0}..{d0} + {n}].fill({z}) }}"
                     );
                 }
                 let _ = write!(self.out, "{dopen}{code}{dclose}");
@@ -2853,7 +2854,9 @@ impl<'a> Fast<'a> {
                     if let Some(lits) = self.aggc.get(v) {
                         // a constant array (a parameter folded to its value)
                         let (ew, n) = local_array(self.d, self.body.values[*v].ty)?;
-                        if lits.len() != n || lits.iter().any(|x| !x.ends_with(ty(ew))) {
+                        if lits.len() != n
+                            || (ew <= 128 && lits.iter().any(|x| !x.ends_with(ty(ew))))
+                        {
                             return unsup("constant array argument of another shape");
                         }
                         call_args.push(format!("&[{}]", lits.join(", ")));
@@ -2871,7 +2874,7 @@ impl<'a> Fast<'a> {
                     let _ = writeln!(
                         self.out,
                         "let {t}: [{}; {}] = ({base}[{s0}..{s0} + {}]).try_into().unwrap();",
-                        ty(a.ew),
+                        tyd(a.ew),
                         a.n,
                         a.n
                     );
@@ -3825,7 +3828,7 @@ impl<'a> Fast<'a> {
                 if *w == 0 {
                     let lt = body.locals[carc_ir::LocalId::new(*l)].ty;
                     let (ew, n) = local_array(self.d, lt)?;
-                    let _ = write!(extra, ", a{l}: &[{}; {n}]", ty(ew));
+                    let _ = write!(extra, ", a{l}: &[{}; {n}]", tyd(ew));
                 } else if *dir == ArgDir::Input {
                     let _ = write!(extra, ", a{l}: {}", tyd(*w));
                 } else {
@@ -3867,7 +3870,7 @@ impl<'a> Fast<'a> {
                     text,
                     "let mut l{}: [{}; {n}] = [{}; {n}];",
                     id.index(),
-                    ty(ew),
+                    tyd(ew),
                     zero(ew)
                 );
                 continue;
@@ -4759,8 +4762,8 @@ fn upos(idx: Off, r: &carc_ir::Range) -> Off {
     }
 }
 
-/// A local unpacked array of two-state elements of at most 128 bits: (element width, number of
-/// elements).
+/// A local unpacked array of two-state elements of at most [`MAX_WIDE`] bits (a `uN` or a `[u64; K]`
+/// per element, see [`tyd`]): (element width, number of elements).
 fn local_array(d: &Design, t: carc_ir::TypeId) -> Res<(u32, usize)> {
     let mut n = 1usize;
     let mut leaf = t;
@@ -4769,7 +4772,7 @@ fn local_array(d: &Design, t: carc_ir::TypeId) -> Res<(u32, usize)> {
         leaf = *elem;
     }
     match d.types.bits_info(leaf) {
-        Some(i) if !i.four_state && (1..=128).contains(&i.width) && n <= 1 << 16 => {
+        Some(i) if !i.four_state && (1..=MAX_WIDE).contains(&i.width) && n <= 1 << 16 => {
             Ok((i.width, n))
         }
         _ => unsup("local unpacked array of this element type"),
@@ -4941,6 +4944,21 @@ fn ub(b: &BitVec) -> u128 {
         r &= !m;
     }
     r
+}
+/// A whole native unpacked array as a `Value::Array` of `BitVec` elements (`f` converts one).
+fn natv<T>(a: &[T], f: impl Fn(&T) -> BitVec) -> Value {
+    Value::Array(a.iter().map(|x| Value::Bits(f(x))).collect())
+}
+/// Store the elements of the `Value::Array` `v` into the native array `a` (`f` converts one; the
+/// array keeps its length, extra or missing elements are ignored).
+fn nats<T>(a: &mut [T], v: &Value, f: impl Fn(&BitVec) -> T) {
+    if let Value::Array(xs) = v {
+        for (d, s) in a.iter_mut().zip(xs) {
+            if let Value::Bits(b) = s {
+                *d = f(b);
+            }
+        }
+    }
 }
 /// The `BitVec` of a wide native field (`[u64; K]`, two-state, high bits zero).
 #[inline(always)]

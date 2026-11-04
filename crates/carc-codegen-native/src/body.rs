@@ -1006,15 +1006,6 @@ impl<'a, 'b> Em<'a, 'b> {
                     }
                     b => self.resolve(b)?,
                 };
-                if r.narr
-                    && matches!(r.pty, Pty::T(t) if matches!(types.get(t), Type::Unpacked { .. }))
-                    && !r.elems.is_empty()
-                {
-                    return unsup(format!(
-                        "event kernel access to a multi-dimensional native array (NATARR:{})",
-                        r.native.map_or(0, |n| n.0)
-                    ));
-                }
                 if let Pty::T(t) = r.pty
                     && let Type::Assoc { elem, key } = types.get(t)
                 {
@@ -1046,6 +1037,17 @@ impl<'a, 'b> Em<'a, 'b> {
                         }
                         Type::Unpacked { elem, range } => {
                             let pos = format!("ops::upos({idx}, {}, {})", range.left, range.right);
+                            if r.narr && !r.elems.is_empty() {
+                                // the next dimension of a multi-dimensional native array: the
+                                // storage is flat, the position is `outer * len + inner`
+                                let outer = r.elems.pop().unwrap_or_default();
+                                r.elems.push(format!(
+                                    "{outer}.zip({pos}).map(|(a, b)| a * {} + b)",
+                                    range.len()
+                                ));
+                                r.pty = Pty::T(*elem);
+                                return Ok(r);
+                            }
                             if r.val {
                                 r.dsteps.push(format!("{pos}.map(Step::Elem)"));
                             } else {
@@ -1114,6 +1116,38 @@ impl<'a, 'b> Em<'a, 'b> {
         })
     }
 
+    /// The place `p` as a whole one-dimensional native unpacked array of the current instance:
+    /// (variable, element width, number of elements, kernel cell). Event-driven code reads such
+    /// an array as a `Value::Array` of `BitVec` elements and stores one back element by element
+    /// (`natv` / `nats` of the top crate), then tells the static side (`dirty_in`) and the
+    /// waiters (`arr_sync`) as a store of one element does.
+    fn whole_native(&self, p: &Place) -> Option<(usize, u32, usize, u32)> {
+        let v = match p {
+            Place::Var(v) if !matches!(self.cx.own, Own::Pkg(_)) => v.index(),
+            Place::Hier(path, v) if self.cx.walk(self.cx.cur, path) == Some(self.cx.cur) => {
+                v.index()
+            }
+            _ => return None,
+        };
+        if !self.cx.native_arr.contains(&v) || !self.cx.typed {
+            return None;
+        }
+        let types = self.types();
+        let decl = &self.cx.d.defs[self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def].vars
+            [carc_ir::VarId::new(v)];
+        let Type::Unpacked { elem, range } = types.get(decl.ty) else {
+            return None;
+        };
+        let ew = types.bits_info(*elem)?.width;
+        let loc = self.cx.var_loc(self.cx.cur, v);
+        (loc.net.is_none() && (1..=crate::fast::MAX_WIDE).contains(&ew)).then_some((
+            v,
+            ew,
+            range.len() as usize,
+            loc.cell,
+        ))
+    }
+
     /// The place of a native unpacked array `v` (`w.sd.v<v>`) before its element is selected. The
     /// elements are two-state integers of at most 128 bits; anything else keeps the failure that
     /// replans the array out of the native fields.
@@ -1121,8 +1155,15 @@ impl<'a, 'b> Em<'a, 'b> {
         let types = self.types();
         let decl = &self.cx.d.defs[self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def].vars
             [carc_ir::VarId::new(v)];
+        // the element under every unpacked dimension (the storage is flat)
         let ew = match types.get(decl.ty) {
-            Type::Unpacked { elem, .. } => types.bits_info(*elem).map(|i| i.width),
+            Type::Unpacked { elem, .. } => {
+                let mut leaf = *elem;
+                while let Type::Unpacked { elem, .. } = types.get(leaf) {
+                    leaf = *elem;
+                }
+                types.bits_info(leaf).map(|i| i.width)
+            }
             _ => None,
         };
         let loc = self.cx.var_loc(self.cx.cur, v);
@@ -1210,6 +1251,15 @@ impl<'a, 'b> Em<'a, 'b> {
     }
 
     fn read_expr(&mut self, p: &Place, ty: carc_ir::TypeId) -> Res<String> {
+        if let Some((v, ew, _, _)) = self.whole_native(p) {
+            // a whole native array as a value
+            let el = if ew > 128 {
+                format!("bvw({ew}, x)")
+            } else {
+                format!("bv({ew}, *x as u128)")
+            };
+            return Ok(format!("natv(&w.sd.v{v}, |x| {el})"));
+        }
         let pr = self.resolve(p)?;
         let r = self.rtv(ty)?;
         if pr.narr {
@@ -1544,9 +1594,12 @@ impl<'a, 'b> Em<'a, 'b> {
             {
                 let l = format!("p{}", self.next_label());
                 let lines = pr.resolve_lines(&l);
-                return Ok(Some(format!(
-                    "'{l}: {{ {lines} terms.push(term_nelem({c}, {edge}, e0 as u32, {ew}, w.sd.v{i}[e0] as u128)); }}\n"
-                )));
+                let term = if ew > 128 {
+                    format!("term_nelem_big({c}, {edge}, e0 as u32, bvw({ew}, &w.sd.v{i}[e0]))")
+                } else {
+                    format!("term_nelem({c}, {edge}, e0 as u32, {ew}, w.sd.v{i}[e0] as u128)")
+                };
+                return Ok(Some(format!("'{l}: {{ {lines} terms.push({term}); }}\n")));
             }
             return unsup(format!(
                 "event control on a native array element (NATARR:{})",
@@ -2960,6 +3013,42 @@ impl<'a, 'b> Em<'a, 'b> {
         }
         if let Place::Concat(parts) = place {
             return self.emit_concat_store(parts, valexpr, kind);
+        }
+        if let Some((v, ew, _, cell)) = self.whole_native(place)
+            && matches!(
+                kind,
+                WriteKind::Blocking
+                    | WriteKind::ProcAssign
+                    | WriteKind::NonBlocking { delay: None }
+            )
+        {
+            // a whole native array stored element by element
+            let set = crate::fast::ub_to(ew, "b");
+            let dirty = if self.cx.dirty.contains(&(cell as usize)) {
+                format!(" k.dirty_in({cell});")
+            } else {
+                String::new()
+            };
+            let sync = if crate::fast::arr_synced(
+                self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                    .def
+                    .index(),
+                v,
+            ) {
+                format!(" arr_sync{v}(&mut w.sd, k);")
+            } else {
+                String::new()
+            };
+            let core = format!("nats(&mut w.sd.v{v}, &nv, |b| {set});{dirty}{sync}");
+            if matches!(kind, WriteKind::NonBlocking { .. }) {
+                let _ = writeln!(
+                    self.out,
+                    "{{ let nv = {valexpr}.clone(); k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {core} }})); }}"
+                );
+            } else {
+                let _ = writeln!(self.out, "{{ let nv = {valexpr}.clone(); {core} }}");
+            }
+            return Ok(());
         }
         let mut pr = self.resolve(place)?;
         let l = format!("p{}", self.next_label());

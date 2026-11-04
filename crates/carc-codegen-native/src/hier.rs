@@ -153,6 +153,9 @@ struct Rw {
     narr: BTreeMap<u32, NatRead>,
     /// Functions already visited: (owner kind, owner index, instance, function).
     seen: BTreeSet<(u8, usize, usize, usize)>,
+    /// Only `writes` is used (the self-trigger check of an explicitly sensitive block): a read
+    /// of a native array nothing waits on is not an error then, no subscription is made.
+    writes_only: bool,
 }
 
 impl Rw {
@@ -163,6 +166,7 @@ impl Rw {
             writes: BTreeSet::new(),
             narr: BTreeMap::new(),
             seen: BTreeSet::new(),
+            writes_only: false,
         }
     }
 }
@@ -309,6 +313,14 @@ fn rw_terms(rw: &Rw) -> String {
             continue;
         }
         for p in &n.pos {
+            if n.ew > 128 {
+                let _ = writeln!(
+                    terms,
+                    "terms.push(term_nelem_big({c}, KEdge::Change, {p}, bvw({}, &w.sd.v{}[{p}])));",
+                    n.ew, n.var
+                );
+                continue;
+            }
             let _ = writeln!(
                 terms,
                 "terms.push(term_nelem({c}, KEdge::Change, {p}, {}, w.sd.v{}[{p}] as u128));",
@@ -345,8 +357,19 @@ fn collect_rw(cx: &Cx, inst: usize, own: Own, body: &Body, rw: &mut Rw) -> Res<(
                     // A waited-on array (`stat.rs` gives it `arr_sync<v>`) is watched per
                     // element or whole; any other native array leaves the native fields.
                     let Some((c, ew, pos)) = nat_wait(cx, body, pl, v) else {
+                        if rw.writes_only {
+                            continue;
+                        }
+                        let why = if crate::fast::arr_synced(
+                            cx.d.insts[InstId::new(cx.cur)].def.index(),
+                            v,
+                        ) {
+                            "synced, unsupported place"
+                        } else {
+                            "no arr_sync (not a waited-on array of the plan)"
+                        };
                         return unsup(format!(
-                            "event kernel subscription to a native unpacked array (NATARR:{v})"
+                            "event kernel subscription to a native unpacked array: {why} (NATARR:{v})"
                         ));
                     };
                     let e = rw.narr.entry(c).or_insert_with(|| NatRead {
@@ -500,6 +523,7 @@ fn emit_proc<'a>(
         && !body.may_suspend()
     {
         let mut rw = Rw::new();
+        rw.writes_only = true;
         collect_rw(cx, inst, cx.own, body, &mut rw)?;
         let mut em = Em::new(cx, body, None);
         em.term_init = true;
@@ -1264,7 +1288,7 @@ pub(crate) fn emit_planned(
                             .into_iter()
                             .filter(|v| cx.native_arr.remove(v))
                             .count();
-                        array_hits.push(m);
+                        array_hits.push(format!("{m} [proc {}]", pid.index()));
                         tries += 1;
                         if fresh == 0
                             || tries > 256

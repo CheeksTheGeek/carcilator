@@ -30,6 +30,16 @@ pub fn last_forced_dynamic() -> usize {
     native_run::LAST_FORCED.with(|c| c.get())
 }
 
+/// Event-driven units of the static plan of the most recent `run_generated` on this thread.
+pub fn last_dynamic_units() -> usize {
+    carc_codegen_native::last_dynamic_units()
+}
+
+/// Arrays the most recent `run_generated` on this thread took out of the native fields.
+pub fn last_excluded_arrays() -> usize {
+    carc_codegen_native::last_excluded_arrays()
+}
+
 /// The generated Rust source (every `.rs` file of the workspace except the runtime's) of the most
 /// recent `run_generated` on this thread.
 pub fn last_source() -> String {

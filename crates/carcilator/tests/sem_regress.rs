@@ -178,3 +178,13 @@ fn process_srandom_get_and_set_randstate_replay_urandom() {
 fn sort_and_rsort_with_a_key_expression() {
     check("sort_with.sv");
 }
+
+#[test]
+fn inside_over_string_values() {
+    check("string_inside.sv");
+}
+
+#[test]
+fn unique_and_unique_index_with_a_key_expression() {
+    check("unique_with.sv");
+}

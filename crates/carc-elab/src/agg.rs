@@ -46,6 +46,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             if let Some(v) = self.locator_loop(name, e, we, target.clone(), bty, ty) {
                 return Some(v);
             }
+            if matches!(name, "unique" | "unique_index")
+                && let Some(v) =
+                    self.unique_with_loop(name == "unique_index", e, we, target.clone(), bty, ty)
+            {
+                return Some(v);
+            }
             if matches!(name, "sort" | "rsort")
                 && let Some(v) = self.sort_with_loop(name == "rsort", e, we, target.clone(), bty)
             {
@@ -445,6 +451,194 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
         self.b.switch_to(exit);
+        Some(self.b.read(Place::Local(acc_l), ty))
+    }
+
+    /// `arr.unique with (key)` / `arr.unique_index with (key)` (7.12.1): the first element (or
+    /// its index) of each distinct key value, in index order. The keys seen so far are kept in a
+    /// temporary queue that every new key is compared against.
+    fn unique_with_loop(
+        &mut self,
+        index: bool,
+        call: Expression<'d>,
+        we: Expression<'d>,
+        base: carc_ir::Place,
+        bty: TypeId,
+        ty: TypeId,
+    ) -> Option<ValueId> {
+        use carc_ir::Place;
+        let iter = call.iterator_var()?;
+        let sp = call.source_range();
+        let cty = self.b.types().get(bty).clone();
+        let int = self.b.types().bits(32, true, false);
+        let bit = self.b.types().bits(1, false, false);
+        let void = self.b.types().void();
+        let (elem, range) = match &cty {
+            Type::Unpacked { elem, range } => (*elem, Some(*range)),
+            Type::Dynamic { elem } | Type::Queue { elem, .. } => (*elem, None),
+            _ => return None,
+        };
+        let res_elem = match self.b.types().get(ty).clone() {
+            Type::Queue { elem, .. } | Type::Dynamic { elem } => elem,
+            _ => return None,
+        };
+        let kty = self.lty(&we.expr_type()?).ok()?;
+        let kq = self.b.types().intern(Type::Queue {
+            elem: kty,
+            bound: None,
+        });
+        let is_str = matches!(self.b.types().get(kty), Type::String);
+        let item_l = self.b.local("item", elem);
+        let (i_l, j_l) = (self.b.local("i", int), self.b.local("j", int));
+        let (keys_l, acc_l) = (self.b.local("keys", kq), self.b.local("acc", ty));
+        let key_l = self.b.local("key", kty);
+        let keys = Place::Local(keys_l);
+        for t in [&keys, &Place::Local(acc_l)] {
+            self.set_loc(sp);
+            self.b.emit(
+                void,
+                Op::Agg {
+                    op: AggOp::DeleteAll,
+                    target: t.clone(),
+                    args: vec![],
+                    with: None,
+                },
+            );
+        }
+        let n_of = |this: &mut Self| -> ValueId {
+            match &range {
+                Some(r) => this.b.sint(32, r.len() as i64),
+                None => this.b.emit(
+                    int,
+                    Op::Agg {
+                        op: AggOp::Size,
+                        target: base.clone(),
+                        args: vec![],
+                        with: None,
+                    },
+                ),
+            }
+        };
+        let z = self.b.sint(32, 0);
+        self.b.write(Place::Local(i_l), z, WriteKind::Blocking);
+        let (oc, ob, ic, icb, hit, add, os, ex) = (
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+        );
+        self.b.jump(oc);
+        self.b.switch_to(oc);
+        let i = self.b.read(Place::Local(i_l), int);
+        let n = n_of(self);
+        let c = self.b.bin(BinOp::Lt, i, n);
+        self.b.branch(c, ob, ex);
+        self.b.switch_to(ob);
+        let i = self.b.read(Place::Local(i_l), int);
+        let at = match &range {
+            Some(r) => {
+                let d = if r.left >= r.right { -1 } else { 1 };
+                let (dv, l) = (self.b.sint(32, d), self.b.sint(32, r.left as i64));
+                let m = self.b.bin(BinOp::Mul, i, dv);
+                let a = self.b.bin(BinOp::Add, l, m);
+                self.fit(a, int)
+            }
+            None => i,
+        };
+        let ev = self
+            .b
+            .read(carc_ir::BodyBuilder::index(base.clone(), at), elem);
+        self.b.write(Place::Local(item_l), ev, WriteKind::Blocking);
+        let saved = (
+            self.locals.insert(iter.id(), (item_l, elem)),
+            self.with_index.replace((i_l, int)),
+        );
+        let w = self.expr(we);
+        match saved.0 {
+            Some(old) => self.locals.insert(iter.id(), old),
+            None => self.locals.remove(&iter.id()),
+        };
+        self.with_index = saved.1;
+        let w = self.fit(w, kty);
+        self.b.write(Place::Local(key_l), w, WriteKind::Blocking);
+        let z = self.b.sint(32, 0);
+        self.b.write(Place::Local(j_l), z, WriteKind::Blocking);
+        self.b.jump(ic);
+        // for (j = 0; j < keys.size(); j++) if (keys[j] == key) skip
+        self.b.switch_to(ic);
+        let j = self.b.read(Place::Local(j_l), int);
+        let ks = self.b.emit(
+            int,
+            Op::Agg {
+                op: AggOp::Size,
+                target: keys.clone(),
+                args: vec![],
+                with: None,
+            },
+        );
+        let c = self.b.bin(BinOp::Lt, j, ks);
+        self.b.branch(c, icb, add);
+        self.b.switch_to(icb);
+        let j = self.b.read(Place::Local(j_l), int);
+        let kj = self.b.read(carc_ir::BodyBuilder::index(keys.clone(), j), kty);
+        let key = self.b.read(Place::Local(key_l), kty);
+        let same = if is_str {
+            self.b.emit(bit, Op::Str(StrOp::Eq, vec![kj, key]))
+        } else {
+            let c = self.b.bin(BinOp::Eq, kj, key);
+            self.cond_bit(c)
+        };
+        let nxt = self.b.new_block();
+        self.b.branch(same, os, nxt);
+        self.b.switch_to(nxt);
+        let j = self.b.read(Place::Local(j_l), int);
+        let one = self.b.sint(32, 1);
+        let j1 = self.b.bin(BinOp::Add, j, one);
+        let j1 = self.fit(j1, int);
+        self.b.write(Place::Local(j_l), j1, WriteKind::Blocking);
+        self.b.jump(ic);
+        // A new key: remember it and keep the element (or its index).
+        self.b.switch_to(add);
+        let key = self.b.read(Place::Local(key_l), kty);
+        self.b.emit(
+            void,
+            Op::Agg {
+                op: AggOp::PushBack,
+                target: keys.clone(),
+                args: vec![key],
+                with: None,
+            },
+        );
+        let kept = if index {
+            let i = self.b.read(Place::Local(i_l), int);
+            self.fit(i, res_elem)
+        } else {
+            let it = self.b.read(Place::Local(item_l), elem);
+            self.fit(it, res_elem)
+        };
+        self.b.emit(
+            void,
+            Op::Agg {
+                op: AggOp::PushBack,
+                target: Place::Local(acc_l),
+                args: vec![kept],
+                with: None,
+            },
+        );
+        self.b.jump(os);
+        let _ = hit;
+        self.b.switch_to(os);
+        let i = self.b.read(Place::Local(i_l), int);
+        let one = self.b.sint(32, 1);
+        let i1 = self.b.bin(BinOp::Add, i, one);
+        let i1 = self.fit(i1, int);
+        self.b.write(Place::Local(i_l), i1, WriteKind::Blocking);
+        self.b.jump(oc);
+        self.b.switch_to(ex);
         Some(self.b.read(Place::Local(acc_l), ty))
     }
 

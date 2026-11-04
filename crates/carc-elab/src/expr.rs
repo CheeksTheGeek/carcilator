@@ -2917,6 +2917,26 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.bin(bop, a, b)
     }
 
+    /// `s inside {"a", "b"}` on a string: true when `s` equals one of the items (IEEE 1800-2023
+    /// 11.4.13; a string has no ranges, so only value items are accepted).
+    fn inside_string(&mut self, e: Expression<'d>, lv: ValueId, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let bit = self.b.types().bits(1, false, false);
+        let mut acc = self.b.uint(1, 0);
+        for it in e.inside_range_list() {
+            if it.kind() == EK::ValueRange {
+                self.unsup(it.source_range(), "range item in a string `inside`");
+                return self.poison(ty);
+            }
+            let v = self.expr(it);
+            let v = self.as_string_value(v);
+            self.set_loc(sp);
+            let eq = self.b.emit(bit, Op::Str(StrOp::Eq, vec![lv, v]));
+            acc = self.b.bin(BinOp::LogOr, acc, eq);
+        }
+        self.fit(acc, ty)
+    }
+
     fn inside(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
         let Some(l) = e.inside_left() else {
@@ -2925,6 +2945,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let lv = self.expr(l);
         let li = self.bi(lv);
         let Some(li) = li else {
+            let lt = self.b.ty(lv);
+            if matches!(self.b.types().get(lt), carc_ir::Type::String) {
+                return self.inside_string(e, lv, ty);
+            }
             self.unsup(sp, "inside on a non-integral value");
             return self.poison(ty);
         };

@@ -2313,6 +2313,17 @@ fn plan_with(
             && !top_written.contains(&c)
         {
             trig_top.insert(c);
+        } else if !is_plain(cur) && std::env::var_os("CARC_NO_SELECT_WATCH").is_none() {
+            // A trigger on a part of a variable (`posedge sel[20]`, a computed source): the
+            // top-level variables its expression names are trigger sources too. Without them in
+            // the watch set a store by event-driven code never asks the static part to sample.
+            for c in top_vars_named(cur) {
+                if !top_written.contains(&c)
+                    && nat_array(d, top_def, carc_ir::VarId::new(c)).is_none()
+                {
+                    trig_top.insert(c);
+                }
+            }
         }
     }
     let watch: BTreeSet<usize> = comb_in.union(&trig_top).copied().collect();
@@ -5941,6 +5952,24 @@ fn unused(_: u32) -> usize {
 }
 
 /// Does the generated expression `e` mention the field path `k` (as a whole token)?
+/// The top-level variables (`s.v<N>`) an emitted expression names.
+fn top_vars_named(e: &str) -> Vec<usize> {
+    let b = e.as_bytes();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = e[from..].find("s.v") {
+        let at = from + i;
+        from = at + 3;
+        let own = at == 0
+            || !(b[at - 1].is_ascii_alphanumeric() || b[at - 1] == b'_' || b[at - 1] == b'.');
+        let digits: String = e[from..].chars().take_while(char::is_ascii_digit).collect();
+        if own && let Ok(n) = digits.parse::<usize>() {
+            out.push(n);
+        }
+    }
+    out
+}
+
 fn mentions(e: &str, k: &str) -> bool {
     let b = e.as_bytes();
     let mut from = 0;

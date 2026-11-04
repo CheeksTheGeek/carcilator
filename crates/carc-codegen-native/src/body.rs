@@ -4725,6 +4725,31 @@ impl<'a, 'b> Em<'a, 'b> {
     /// `reads`, the reads of module and package variables too (`prefill_reads`): the handle of a
     /// term through a class field.
     pub fn const_defs(&mut self, reads: bool) -> Res<String> {
+        self.const_defs_for(reads, None)
+    }
+
+    /// The values the places of `ev` compute their addresses from (an index `v[ix]`), with every
+    /// value those depend on: what arming the wait has to know. A run-time index is read when the
+    /// thread arms, as `prefill_reads` does in the interpreter.
+    pub fn term_address_values(&self, ev: &EventExpr) -> Vec<bool> {
+        let body = self.body;
+        let mut need = vec![false; body.values.len()];
+        let mut work: Vec<ValueId> = Vec::new();
+        for t in &ev.terms {
+            t.place.values(&mut |v| work.push(v));
+        }
+        while let Some(v) = work.pop() {
+            if std::mem::replace(&mut need[v.index()], true) {
+                continue;
+            }
+            body.values[v].op.operands(&mut |o| work.push(o));
+        }
+        need
+    }
+
+    /// [`Self::const_defs`], where a `Read` is emitted only for the values marked in `reads_of`
+    /// (and every read when `reads`).
+    pub fn const_defs_for(&mut self, reads: bool, reads_of: Option<&[bool]>) -> Res<String> {
         let body = self.body;
         let saved = std::mem::take(&mut self.out);
         // As `prefill_consts` in the interpreter: constants, and the pure operations whose
@@ -4734,7 +4759,8 @@ impl<'a, 'b> Em<'a, 'b> {
             let ok = match &vd.op {
                 Op::Const(_) => true,
                 Op::Read(p) => {
-                    reads && matches!(p, Place::Var(_) | Place::Hier(..) | Place::Pkg(..))
+                    (reads || reads_of.is_some_and(|n| n[id.index()]))
+                        && matches!(p, Place::Var(_) | Place::Hier(..) | Place::Pkg(..))
                 }
                 Op::Un(_, a) | Op::ZExt(a) | Op::SExt(a) | Op::Trunc(a) | Op::Cast(a) => {
                     known[a.index()]

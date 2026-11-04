@@ -29,7 +29,7 @@ pub fn bit(s: &[u8], i: u64) -> bool {
 /// Append one bit.
 pub fn push_bit(s: &mut Vec<u8>, b: bool) {
     let n = len(s);
-    if n % 8 == 0 {
+    if n.is_multiple_of(8) {
         s.push(0);
     }
     if b {

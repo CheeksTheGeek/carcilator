@@ -290,8 +290,8 @@ pub enum Con {
     },
     /// `solve a before b`.
     Order(Vec<u32>, Vec<u32>),
-    /// `disable soft x`.
-    DisableSoft(u32),
+    /// `[guard ->] disable soft x`.
+    DisableSoft(u32, Option<Node>),
     /// `foreach (arr[i]) body` over a dynamic array or queue (`slot` holds `i`).
     Foreach { arr: u32, slot: u32, body: Vec<Con> },
     /// `unique {arr}`: the elements are pairwise different.
@@ -525,9 +525,10 @@ impl Wr {
                     self.n(*x as i128);
                 }
             }
-            Con::DisableSoft(v) => {
+            Con::DisableSoft(v, g) => {
                 self.t("X");
                 self.n(*v as i128);
+                self.opt(g);
             }
             Con::Foreach { arr, slot, body } => {
                 self.t("F");
@@ -721,7 +722,10 @@ impl Rd<'_> {
                 }
                 Con::Order(a, b)
             }
-            "X" => Con::DisableSoft(r.num()? as u32),
+            "X" => {
+                let v = r.num()? as u32;
+                Con::DisableSoft(v, r.opt()?)
+            }
             "F" => {
                 let arr = r.num()? as u32;
                 let slot = r.num()? as u32;
@@ -868,7 +872,7 @@ fn apply_un(op: Un, a: Val, aw: u32, n: &Node) -> Val {
     } else {
         (1u128 << aw) - 1
     };
-    let r = match op {
+    match op {
         Un::Neg => wrap(a.wrapping_neg(), n.w, n.s),
         Un::BNot => wrap(!a, n.w, n.s),
         Un::LNot => Val::from(a == 0),
@@ -878,8 +882,7 @@ fn apply_un(op: Un, a: Val, aw: u32, n: &Node) -> Val {
         Un::RNand => Val::from(ub != full),
         Un::RNor => Val::from(ub == 0),
         Un::RXnor => Val::from(ub.count_ones() & 1 == 0),
-    };
-    r
+    }
 }
 
 fn apply_bin(op: Bin, a: Val, b: Val, aw: u32, as_: bool, n: &Node) -> Val {
@@ -1254,7 +1257,7 @@ fn peel_var(n: &Node, doms: &[Dom]) -> Option<usize> {
 }
 
 fn fwd(n: &Node, doms: &[Dom]) -> Iv {
-    let r = match &n.k {
+    match &n.k {
         K::Const(v) => (*v, *v),
         K::Var(i) => {
             let d = &doms[*i as usize];
@@ -1419,8 +1422,7 @@ fn fwd(n: &Node, doms: &[Dom]) -> Iv {
                 _ => (0, 1),
             }
         }
-    };
-    r
+    }
 }
 
 fn cast_iv(iv: Iv, n: &Node) -> Iv {
@@ -1764,8 +1766,6 @@ fn bwd_truth(n: &Node, truth: bool, rv: &mut Rev) -> Result<(), ()> {
         bwd(n, 1, hi, rv)
     } else if hi == 0 {
         bwd(n, lo, -1, rv)
-    } else if lo > 0 || hi < 0 {
-        Ok(())
     } else {
         Ok(())
     }
@@ -2185,7 +2185,8 @@ fn con_mentions_arr(c: &Con) -> bool {
                         || mentions_arr(&i.weight)
                 })
         }
-        Con::Order(..) | Con::DisableSoft(_) => false,
+        Con::DisableSoft(_, g) => g.as_ref().is_some_and(mentions_arr),
+        Con::Order(..) => false,
         Con::Foreach { .. } | Con::UniqueArr(_) => true,
     }
 }
@@ -2207,7 +2208,7 @@ fn con_vars(c: &Con, out: &mut Vec<u32>) {
             out.extend(a);
             out.extend(b);
         }
-        Con::DisableSoft(v) => out.push(*v),
+        Con::DisableSoft(v, _) => out.push(*v),
         Con::Foreach { body, .. } => body.iter().for_each(|b| con_vars(b, out)),
         Con::UniqueArr(_) => {}
     }
@@ -2416,8 +2417,14 @@ impl Cons {
                 }
                 Ok(())
             }
-            Con::DisableSoft(v) => {
+            Con::DisableSoft(v, g) => {
                 self.prio += 1;
+                // a guard that is false once the arguments are known leaves the softs alone
+                if let Some(g) = g
+                    && matches!(self.node(g, args, ex, loops).k, K::Const(0))
+                {
+                    return Ok(());
+                }
                 let v = *v;
                 self.softs.retain(|(_, n)| {
                     let mut vs = Vec::new();
@@ -2468,6 +2475,10 @@ impl Cons {
                         Node::konst(x.w, x.s, *lov),
                         Node::konst(x.w, x.s, hiv),
                     ));
+                }
+                // no positive weight at all: the dist leaves the variable unconstrained
+                if ditems.is_empty() && !items.is_empty() {
+                    return Ok(());
                 }
                 let member = Node::new(1, false, K::Inside(Box::new(x.clone()), inside));
                 let cons = match &guard {
@@ -2745,9 +2756,9 @@ impl Search<'_> {
         let mut inq = vec![false; n];
         match changed {
             None => {
-                for c in 0..n {
+                for (c, q) in inq.iter_mut().enumerate() {
                     queue.push(c);
-                    inq[c] = true;
+                    *q = true;
                 }
             }
             Some(ch) => {

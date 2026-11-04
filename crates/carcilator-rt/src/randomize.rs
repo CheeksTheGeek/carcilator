@@ -41,12 +41,10 @@ fn val_from_bytes(b: &[u8], w: u32, s: bool) -> Val {
 fn val_to_bytes(v: Val, w: u32, out: &mut Vec<u8>) {
     let bytes = (v as u128).to_le_bytes();
     for i in 0..nbytes(w) {
-        out.push(if i < 16 {
-            bytes[i]
-        } else if v < 0 {
-            0xff
-        } else {
-            0
+        out.push(match bytes.get(i) {
+            Some(b) => *b,
+            None if v < 0 => 0xff,
+            None => 0,
         });
     }
 }

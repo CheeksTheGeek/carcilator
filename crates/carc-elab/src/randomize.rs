@@ -140,7 +140,7 @@ fn enum_values(el: &sv_lang::Type<'_>) -> Vec<i128> {
             if sv.has_unknown() {
                 return None;
             }
-            let c = crate::types::svint_bits(&sv);
+            let c = crate::types::svint_bits(sv);
             if c.width > 126 {
                 return None;
             }
@@ -385,7 +385,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     fn line_label(&self, sp: SourceSpan) -> Option<String> {
         let l = self.cx.design.session().resolve_location(sp.start)?;
         let src = std::fs::read_to_string(&l.file).ok()?;
-        let line = src.lines().nth((l.line as usize).checked_sub(1)?)?;
+        let line = src.lines().nth(l.line.checked_sub(1)?)?;
         Some(format!(
             "{}:{}: Unsatisfied constraint: '{}'",
             carc_front::compile::display_name(&l.file),
@@ -447,6 +447,9 @@ pub(crate) struct Pb<'d> {
     pub next_slot: u32,
     /// The iterator variable of an array reduction `with (...)`: symbol to (array, slot).
     pub items: HashMap<SymbolId, (u32, u32)>,
+    /// The variable the receiver of `recv.randomize() with {...}` names: slang binds `this.x`
+    /// in the block as `recv.x`.
+    pub recv_sym: Option<SymbolId>,
 }
 
 impl<'d> Pb<'d> {
@@ -463,6 +466,7 @@ impl<'d> Pb<'d> {
             loop_slots: HashMap::new(),
             next_slot: 0,
             items: HashMap::new(),
+            recv_sym: None,
         }
     }
 }
@@ -473,7 +477,7 @@ fn const_of(e: Expression<'_>) -> Option<i128> {
     if sv.has_unknown() {
         return None;
     }
-    let c = crate::types::svint_bits(&sv);
+    let c = crate::types::svint_bits(sv);
     if c.width > 126 {
         return None;
     }
@@ -549,7 +553,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             EK::MemberAccess => {
                 let base = e.operands().first().copied().or_else(|| e.operand())?;
                 let is_this = base.kind() == EK::NamedValue
-                    && base.referenced_symbol().is_some_and(|s| s.name() == "this");
+                    && base.referenced_symbol().is_some_and(|s| {
+                        s.name() == "this" || pb.recv_sym.as_ref().is_some_and(|r| *r == s.id())
+                    });
                 let f = e.member_symbol()?;
                 (is_this && pb.tab.props.contains_key(&f.id())).then(|| f.id())
             }
@@ -1021,23 +1027,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `n` as a boolean (`!= 0` unless it already is one).
     fn boolify(n: Node) -> Node {
         match &n.k {
-            K::Bin(op, ..)
-                if matches!(
-                    op,
-                    Bin::Eq
-                        | Bin::Ne
-                        | Bin::Lt
-                        | Bin::Le
-                        | Bin::Gt
-                        | Bin::Ge
-                        | Bin::LAnd
-                        | Bin::LOr
-                        | Bin::Impl
-                        | Bin::Equiv
-                ) =>
-            {
-                n
-            }
+            K::Bin(
+                Bin::Eq
+                | Bin::Ne
+                | Bin::Lt
+                | Bin::Le
+                | Bin::Gt
+                | Bin::Ge
+                | Bin::LAnd
+                | Bin::LOr
+                | Bin::Impl
+                | Bin::Equiv,
+                ..,
+            ) => n,
             K::Un(Un::LNot, _) | K::Inside(..) => n,
             _ => {
                 let z = Node::konst(n.w, n.s, 0);
@@ -1151,7 +1153,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if let Some(e) = con.children().into_iter().find_map(|c| c.as_expression())
                     && let Some((v, ..)) = self.var_of_expr(pb, e)
                 {
-                    out.push(Con::DisableSoft(v));
+                    out.push(Con::DisableSoft(v, guard.clone()));
                 }
             }
             CK::SolveBefore => {
@@ -1707,8 +1709,6 @@ pub(crate) fn rand_method<'d>(
             // the block cannot be solved: leave it out and say so when the class is randomized
             pb.bad = false;
             let why = pb.msgs.drain(..).collect::<Vec<_>>().join("; ");
-            let (okb, rest) = (lw.b.new_block(), lw.b.new_block());
-            let _ = (okb, rest);
             warn_msgs.push(format!(
                 "randomize(): constraint '{}' ignored: unsupported {why}",
                 blk.sym.name()
@@ -1719,8 +1719,6 @@ pub(crate) fn rand_method<'d>(
         pb.prog.blocks.push(Block { en, cons, label });
     }
     for m in &warn_msgs {
-        let sp = ci.sym.as_type().map(|_| ()).and(lw.last_span);
-        let _ = sp;
         let st = lw.b.types().string();
         let text = lw.b.konst(st, Const::Str(format!("%Warning: {m}\n")));
         let void = lw.b.types().void();
@@ -1781,12 +1779,12 @@ pub(crate) fn rand_method<'d>(
         lw.b.write(Place::ClassField(this, f), n, WriteKind::Blocking);
     }
     let mut off = 0u32;
-    for i in 0..nvars {
+    for (i, vf) in var_fields.iter().enumerate() {
         let (w, path, is_size) = {
             let v = &pb.tab.vars[i];
             (v.w, v.path.clone(), v.size_of.is_some())
         };
-        let Some((fid, fty)) = var_fields[i] else {
+        let Some((fid, fty)) = *vf else {
             continue;
         };
         if is_size {
@@ -1977,6 +1975,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             );
         }
         let mut pb = Pb::new(tab);
+        pb.recv_sym = recv
+            .filter(|r| r.kind() == EK::NamedValue)
+            .and_then(|r| r.referenced_symbol())
+            .map(|s| s.id());
         // `randomize(a, b)`: only these are random; `randomize(null)`: none (a check)
         if !rest.is_empty() {
             let mut only: Vec<u32> = Vec::new();
@@ -2036,6 +2038,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         self.set_loc(sp);
         let int_t = self.b.types().bits(32, true, false);
+        // `null.randomize()` fails (returns 0) instead of dereferencing
+        let (res_l, join) = (self.b.local("$rand_ok", int_t), self.b.new_block());
+        let call_blk = self.b.new_block();
+        if recv.is_some() && !matches!(self.b.types().get(hty), carc_ir::Type::Null) {
+            let null = self.b.konst(hty, Const::Null);
+            let bt1 = self.b.types().bits(1, false, false);
+            let isnull = self.handle_compare(h, null, false, bt1);
+            let nullb = self.b.new_block();
+            self.b.branch(isnull, nullb, call_blk);
+            self.b.switch_to(nullb);
+            let zero = self.b.sint(32, 0);
+            self.b.write(Place::Local(res_l), zero, WriteKind::Blocking);
+            self.b.jump(join);
+        } else {
+            self.b.jump(call_blk);
+        }
+        self.b.switch_to(call_blk);
         let r = match self.cx.classes.rand_slot.get(&cid).copied() {
             Some(slot) => self.b.emit(
                 int_t,
@@ -2065,6 +2084,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.convert(ok, int_t)
             }
         };
+        self.b.write(Place::Local(res_l), r, WriteKind::Blocking);
+        self.b.jump(join);
+        self.b.switch_to(join);
+        let r = self.b.read(Place::Local(res_l), int_t);
         self.fit(r, ty)
     }
 
@@ -2200,25 +2223,42 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "rand_mode without a receiver");
             return self.poison(ty);
         };
-        let formals_given = ops.len() > 1;
-        let val = ops.get(1).copied();
         // the object, and the property / constraint it names (None: the whole object)
-        let (obj_e, target): (Option<Expression<'d>>, Option<SSym<'d>>) =
-            if first.expr_type().is_some_and(|t| t.canonical().is_class()) {
-                (Some(first), None)
-            } else if first.kind() == EK::MemberAccess {
-                let base = first
+        let sym_target = |me: &Self, f: Expression<'d>| -> Option<SSym<'d>> {
+            let _ = me;
+            match f.kind() {
+                EK::ArbitrarySymbol => f.arbitrary_symbol(),
+                EK::NamedValue => f.referenced_symbol(),
+                EK::MemberAccess => f.member_symbol(),
+                _ => None,
+            }
+            .filter(|s| matches!(s.kind(), YK::ClassProperty | YK::ConstraintBlock))
+        };
+        let (obj_e, target, val): (
+            Option<Expression<'d>>,
+            Option<SSym<'d>>,
+            Option<Expression<'d>>,
+        ) = if first.expr_type().is_some_and(|t| t.canonical().is_class()) {
+            (Some(first), None, ops.get(1).copied())
+        } else if let Some(t) = sym_target(self, first) {
+            let base = if first.kind() == EK::MemberAccess {
+                first
                     .operands()
                     .first()
                     .copied()
-                    .or_else(|| first.operand());
-                (base, first.member_symbol())
-            } else if first.kind() == EK::NamedValue {
-                (None, first.referenced_symbol())
+                    .or_else(|| first.operand())
             } else {
-                self.unsup(sp, "rand_mode: receiver form");
-                return self.poison(ty);
+                None
             };
+            (base, Some(t), ops.get(1).copied())
+        } else if ops.len() == 1 {
+            // `rand_mode(1)` inside a class: no receiver, the argument alone
+            (None, None, Some(first))
+        } else {
+            self.unsup(sp, &format!("rand_mode: receiver form {:?}", first.kind()));
+            return self.poison(ty);
+        };
+        let formals_given = val.is_some();
         let h = match obj_e {
             Some(o) => self.expr(o),
             None => match self.this_value(sp) {

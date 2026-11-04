@@ -2421,27 +2421,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return true;
             }
         }
-        match self.b.types().get(pty).clone() {
-            _ => {
-                let Some(i) = self.b.types().bits_info(pty) else {
-                    return false;
-                };
-                self.set_loc(sp);
-                let bt = self.b.types().bits(i.width, false, false);
-                let v = self.sys_emit(
-                    bt,
-                    carc_ir::SysFn::StreamTake {
-                        off: *off,
-                        w: i.width,
-                    },
-                    vec![carc_ir::Arg::Val(*s)],
-                );
-                *off += i.width;
-                let v = self.convert(v, pty);
-                self.b.write(place, v, WriteKind::Blocking);
-                true
-            }
-        }
+        let Some(i) = self.b.types().bits_info(pty) else {
+            return false;
+        };
+        self.set_loc(sp);
+        let bt = self.b.types().bits(i.width, false, false);
+        let v = self.sys_emit(
+            bt,
+            carc_ir::SysFn::StreamTake {
+                off: *off,
+                w: i.width,
+            },
+            vec![carc_ir::Arg::Val(*s)],
+        );
+        *off += i.width;
+        let v = self.convert(v, pty);
+        self.b.write(place, v, WriteKind::Blocking);
+        true
     }
 
     /// `{>>{a, b}}` / `{<< n {a, b}}` on integral operands. The operands concatenate left to

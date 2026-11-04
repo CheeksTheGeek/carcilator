@@ -1,6 +1,5 @@
 module top;
-  int q[$] = '{1, 2};
-  initial begin
-    $display("%0d", int'({<<{q}}));
-  end
+  typedef union tagged { int Valid; void Invalid; } u_t;
+  u_t u;
+  initial u = tagged Valid(42);
 endmodule

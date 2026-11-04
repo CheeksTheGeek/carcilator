@@ -603,30 +603,49 @@ pub(crate) fn param_array(d: &Design, def: DefId, v: VarId) -> Option<String> {
         any = true;
     }
     let i = d.types.bits_info(t)?;
-    if !any || i.four_state || !(1..=128).contains(&i.width) || len > 1 << 16 {
+    // elements wider than 128 bits are `[u64; K]` limbs (`CARC_NO_WIDE_PARAM_ARRAY=1`, generation
+    // time, keeps them out for an A/B run)
+    let wide_ok = i.width > 128
+        && i.width <= MAX_WIDE
+        && std::env::var_os("CARC_NO_WIDE_PARAM_ARRAY").is_none();
+    if !any || i.four_state || !((1..=128).contains(&i.width) || wide_ok) || len > 1 << 16 {
         return None;
     }
-    fn flat(c: &Const, out: &mut Vec<u128>, w: u32) -> Option<()> {
+    fn flat(c: &Const, out: &mut Vec<String>, w: u32) -> Option<()> {
         match c {
             Const::Aggregate(items) => items.iter().try_for_each(|x| flat(x, out, w)),
             Const::Bits(b) if b.unknown.iter().all(|u| *u == 0) => {
-                out.push(mask_u128(const_u128(&b.value), w));
+                if w <= 128 {
+                    out.push(lit(mask_u128(const_u128(&b.value), w), w));
+                } else {
+                    let n = kw(w) as usize;
+                    let mut limbs: Vec<u64> = (0..n)
+                        .map(|k| b.value.get(k).copied().unwrap_or(0))
+                        .collect();
+                    if !w.is_multiple_of(64)
+                        && let Some(top) = limbs.last_mut()
+                    {
+                        *top &= (1u64 << (w % 64)) - 1;
+                    }
+                    let l: Vec<String> = limbs.iter().map(|x| format!("{x:#x}u64")).collect();
+                    out.push(format!("[{}]", l.join(", ")));
+                }
                 Some(())
             }
             _ => None,
         }
     }
-    let mut vals = Vec::with_capacity(len);
-    flat(value, &mut vals, i.width)?;
-    if vals.len() != len {
+    let mut el = Vec::with_capacity(len);
+    flat(value, &mut el, i.width)?;
+    if el.len() != len {
         return None;
     }
-    let el: Vec<String> = vals.iter().map(|x| lit(*x, i.width)).collect();
-    Some(format!(
-        "const A: [{}; {len}] = [{}];",
-        ty(i.width),
-        el.join(", ")
-    ))
+    let et = if i.width > 128 {
+        format!("[u64; {}]", kw(i.width))
+    } else {
+        ty(i.width).to_string()
+    };
+    Some(format!("const A: [{et}; {len}] = [{}];", el.join(", ")))
 }
 
 /// Value of a bit-typed parameter.
@@ -1516,6 +1535,7 @@ impl<'a> Fast<'a> {
             Root::Arr(pre, v, owner, lin) => (pre, *v, *owner, lin, None),
             Root::LArr(name, lin) => (name, usize::MAX, self.def, lin, Some(name.clone())),
             // a parameter array: the elements of a `const`, read only
+            Root::PArr(..) if l.root_w > 128 => return None,
             Root::PArr(decl, lin) => (
                 decl,
                 usize::MAX,
@@ -2545,6 +2565,10 @@ impl<'a> Fast<'a> {
         if self.emit_agg(vid, vd)? {
             return Ok(());
         }
+        if self.known_wide_src(vid).is_some() {
+            // no local: `quad.rs` selects its parts from the two-state source
+            return Ok(());
+        }
         if self.q_involved(vid, vd) {
             return self.emit_op_q(vid, vd);
         }
@@ -3507,14 +3531,19 @@ impl<'a> Fast<'a> {
     /// item matches nothing (`carcilator_rt::native::bitvec`: `case_eq`, `casez_match`,
     /// `casex_match`, `wild_eq`).
     fn case_cond(&self, value: ValueId, it: &CaseItem, mode: CaseMode) -> Res<String> {
-        let (wv, sv) = self.vw(value)?;
+        let (wv, sv) = self.vwd(value)?;
+        // `CARC_NO_WIDE_CASE=1` (generation time): a case or `inside` over a wide value stays
+        // refused, for an A/B run
+        if wv > 128 && std::env::var_os("CARC_NO_WIDE_CASE").is_some() {
+            return unsup(format!("value of width {wv} in the static path"));
+        }
         let xv = self.vn(value);
         match it {
             CaseItem::Value(i) => {
                 let (val, unk, wi) = match self.wild.get(i) {
                     Some(&(v, u, w)) => (v, u, w),
                     None => {
-                        let (wi, _) = self.vw(*i)?;
+                        let (wi, _) = self.vwd(*i)?;
                         let _ = wi;
                         return Ok(format!(
                             "{} == {}",
@@ -3523,6 +3552,9 @@ impl<'a> Fast<'a> {
                         ));
                     }
                 };
+                if wv.max(wi) > 128 {
+                    return unsup("case item with unknown bits on a wide value");
+                }
                 let m = wv.max(wi);
                 let full = mask_u128(!0, m);
                 let zbits = val & unk;
@@ -3546,9 +3578,23 @@ impl<'a> Fast<'a> {
                 ))
             }
             CaseItem::Range(lo, hi) => {
-                let (wl, _) = self.vw(*lo)?;
-                let (wh, _) = self.vw(*hi)?;
+                let (wl, sl) = self.vwd(*lo)?;
+                let (wh, sh) = self.vwd(*hi)?;
                 let m = wv.max(wl).max(wh);
+                if m > 128 {
+                    // an unsigned range of wide values: limb-wise order
+                    if sv || sl || sh {
+                        return unsup("signed range on wide values");
+                    }
+                    let (v, l, h) = (
+                        conv(&xv, wv, m),
+                        conv(&self.vn(*lo), wl, m),
+                        conv(&self.vn(*hi), wh, m),
+                    );
+                    return Ok(format!(
+                        "(w_cmp(&{v}, &{l}) != std::cmp::Ordering::Less && w_cmp(&{v}, &{h}) != std::cmp::Ordering::Greater)"
+                    ));
+                }
                 let ext = |x: &str, wx: u32| -> String {
                     if sv {
                         sx(&extend_to(x, wx, m, true), m, m)
@@ -3977,7 +4023,10 @@ impl<'a> Fast<'a> {
         }
         if self.multi {
             for (id, vd) in body.values.iter_enumerated() {
-                if matches!(vd.op, Op::Write { .. }) || self.alias.contains_key(&id) {
+                if matches!(vd.op, Op::Write { .. })
+                    || self.alias.contains_key(&id)
+                    || self.known_wide_src(id).is_some()
+                {
                     continue;
                 }
                 // System tasks have no value; string constants are used by name.

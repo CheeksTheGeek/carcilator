@@ -855,6 +855,35 @@ impl<'a> Sched<'a> {
         Some((refined, rowner))
     }
 
+    /// Do the units of a loop read and write one unpacked array? The code generator keeps such a
+    /// loop one settle step (an array write marks only the readers after the writer, so a backward
+    /// edge through an array is not iterated by dirty-driven steps, `stat.rs through_array`): a
+    /// cut-down loop of thousands of static members would then run all of them, twice, on every
+    /// evaluation that touches one, which costs more than the event kernel did (OpenTitan: three
+    /// loops of about 6000 units through the OTBN register file, +50 s). Such a loop stays
+    /// dynamic as a whole.
+    fn through_array(&self, members: &[UnitId]) -> bool {
+        let mut written: HashSet<CellId> = HashSet::new();
+        for m in members {
+            for a in self.unit(m.index()).writes.iter() {
+                written.insert(a.slot);
+            }
+        }
+        members.iter().any(|m| {
+            self.unit(m.index()).reads.iter().any(|a| {
+                written.contains(&a.slot)
+                    && matches!(
+                        self.g.cells[a.slot].kind,
+                        CellKind::Var(inst, v)
+                            if matches!(
+                                self.d.types.get(self.d.defs[self.d.insts[inst].def].vars[v].ty),
+                                Type::Unpacked { .. }
+                            )
+                    )
+            })
+        })
+    }
+
     /// The members of `members` that lie on a bit-level cycle, grouped: the strongly connected
     /// components of the dependence graph of [`Sched::loop_nodes`] (conservative nodes), with the
     /// units of one component, and the units sharing a component through different stores, in
@@ -945,6 +974,65 @@ impl<'a> Sched<'a> {
         for (i, s) in succ.iter().enumerate() {
             if s.contains(&(i as u32)) {
                 cyclic[comp[i] as usize] = true;
+            }
+        }
+        // `CARC_SCHED_DEBUG`: one shortest cycle through the first node of each large component
+        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+            let mut shown = vec![false; ncomp as usize];
+            for start in 0..n {
+                let c = comp[start] as usize;
+                if !cyclic[c] || size[c] < 100 || shown[c] {
+                    continue;
+                }
+                shown[c] = true;
+                // BFS inside the component from `start` back to `start`
+                let mut prev = vec![u32::MAX; n];
+                let mut q = std::collections::VecDeque::new();
+                q.push_back(start as u32);
+                let mut found = None;
+                'bfs: while let Some(v) = q.pop_front() {
+                    for &w in &succ[v as usize] {
+                        if comp[w as usize] as usize != c {
+                            continue;
+                        }
+                        if w as usize == start {
+                            found = Some(v);
+                            break 'bfs;
+                        }
+                        if prev[w as usize] == u32::MAX {
+                            prev[w as usize] = v;
+                            q.push_back(w);
+                        }
+                    }
+                }
+                let Some(mut v) = found else { continue };
+                let mut path = vec![v];
+                while v as usize != start {
+                    v = prev[v as usize];
+                    path.push(v);
+                }
+                path.reverse();
+                eprintln!("SCHED-CYCLE component of {} nodes, shortest cycle {} nodes:", size[c], path.len());
+                for v in path.iter().take(40) {
+                    let nm = |s: &AccessSet| -> String {
+                        s.iter()
+                            .take(3)
+                            .map(|a| {
+                                format!(
+                                    "{}[{}..{}]{}",
+                                    self.cell_name(CellId::new(a.slot.index())),
+                                    a.lo,
+                                    a.hi,
+                                    if a.exact { "" } else { "~" }
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    };
+                    let (w, r) = &nodes[*v as usize];
+                    let m = members[owner[*v as usize]];
+                    eprintln!("SCHED-CYCLE   unit {} writes [{}] reads [{}]", m.index(), nm(w), nm(r));
+                }
             }
         }
         // units that share a cyclic component are one group
@@ -1579,7 +1667,10 @@ impl<'a> Sched<'a> {
                     }
                     // Only the units on a bit-level feedback path can hold the loop's state: the
                     // rest are ordinary combinational units whose own latch rule has been applied.
-                    let groups = if loop_split_enabled() && c.units.len() >= 2 {
+                    let groups = if loop_split_enabled()
+                        && c.units.len() >= 2
+                        && !self.through_array(&c.units)
+                    {
                         self.loop_groups(&c.units)
                     } else {
                         None

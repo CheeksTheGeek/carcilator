@@ -526,6 +526,8 @@ pub struct Kernel<W> {
     /// `CARC_RT_STATS`: counters over the whole run (thread activations, notifications, waiters
     /// examined, waiters sorted, static evaluations).
     stats: [u64; 5],
+    /// `CARC_RT_STATS=cells`: per cell, notifications, waiter checks and waiters that fired.
+    cell_stats: Vec<[u64; 3]>,
     /// Counters the generated code bumps (`CARC_PROF_GEN=1`): comb steps run, clocked unit calls.
     pub counts: [u64; 16],
     /// Zero-delay loop guard (0 = 50 million).
@@ -756,6 +758,27 @@ impl<W> Drop for Kernel<W> {
                 s[3],
                 s[4]
             );
+            if !self.cell_stats.is_empty() {
+                let mut v: Vec<(usize, [u64; 3])> = self
+                    .cell_stats
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|(_, c)| c[0] != 0)
+                    .collect();
+                v.sort_by_key(|x| std::cmp::Reverse(x.1[1]));
+                let total: u64 = v.iter().map(|x| x.1[1]).sum();
+                eprintln!("CARC_RT_STATS cells with notifications {} checks {total}", v.len());
+                for (c, st) in v.iter().take(40) {
+                    eprintln!(
+                        "CARC_RT_STATS cell {c} notifies={} checks={} fires={} waiters_now={}",
+                        st[0],
+                        st[1],
+                        st[2],
+                        self.cell_waiters[*c].len()
+                    );
+                }
+            }
             if self.counts.iter().any(|c| *c != 0) {
                 eprintln!(
                     "CARC_RT_STATS counts comb_steps_run={} run_dirty_passes={} evals_with_fire={} groups_fired={} again_entries={} ph1_entries={} loop_iters={}",
@@ -818,6 +841,11 @@ impl<W> Kernel<W> {
             running: 0,
             activations: 0,
             stats: [0; 5],
+            cell_stats: if std::env::var("CARC_RT_STATS").is_ok_and(|v| v == "cells") {
+                vec![[0; 3]; ncells + 1]
+            } else {
+                Vec::new()
+            },
             counts: [0; 16],
             max_activations: std::env::var("CARC_RT_MAXACT")
                 .ok()
@@ -1458,6 +1486,11 @@ impl<W> Kernel<W> {
         self.stats[1] += 1;
         self.stats[2] += self.cell_waiters[cell as usize].len() as u64;
         let n = self.cell_waiters[cell as usize].len();
+        if !self.cell_stats.is_empty() {
+            let c = &mut self.cell_stats[cell as usize];
+            c[0] += 1;
+            c[1] += n as u64;
+        }
         if n > 1 {
             self.stats[3] += n as u64;
         }
@@ -1660,6 +1693,9 @@ impl<W> Kernel<W> {
         if fire {
             if self.quiet {
                 return;
+            }
+            if !self.cell_stats.is_empty() {
+                self.cell_stats[cell as usize][2] += 1;
             }
             let thread = w.thread;
             if self.th[thread as usize].persist {

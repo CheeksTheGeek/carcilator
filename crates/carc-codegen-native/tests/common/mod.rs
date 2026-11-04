@@ -222,6 +222,12 @@ mod native_run {
                     }
                     Err(_) => read_sources(&rep.workspace, &mut src),
                 }
+                // `CARC_TEST_DUMP_SRC=<dir>` keeps every design's source as `<dir>/<name>.rs`
+                if let Some(dd) = std::env::var_os("CARC_TEST_DUMP_SRC") {
+                    let _ = std::fs::create_dir_all(&dd);
+                    let _ =
+                        std::fs::write(std::path::Path::new(&dd).join(format!("{name}.rs")), &src);
+                }
                 *c.borrow_mut() = src;
             });
             LAST_GROUPS.with(|c| c.set(rep.groups.len()));

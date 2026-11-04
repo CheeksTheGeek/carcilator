@@ -1146,17 +1146,98 @@ fn proven_acyclic_loop_runs_as_dirty_driven_steps() {
 }
 
 /// A chain through the elements of one unpacked wire array (the C906 PLIC read-data chains) is a
-/// proven loop at bit level, but an array write marks no reader before the writer: it stays one
-/// iterated settle loop, and equals the interpreter. Red first: expanded into dirty-driven steps the
-/// chain written against the data flow settled in the wrong order.
+/// proven loop at bit level, written against the data flow: its members run as dirty-driven steps
+/// (no settle-loop function), a store to element k marking the readers of element k whether they
+/// sit before or after the writer, and the result equals the interpreter. Red first: the loop was
+/// one iterated settle loop (`dc<N>_loop<M>`).
 #[test]
-fn proven_loop_through_an_array_keeps_its_settle_loop() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_chain_loop.sv");
+fn proven_loop_through_an_array_runs_dirty_driven() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_dyn_loop.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
-    let got = run_generated(&d, "array_chain_loop");
+    let got = run_generated(&d, "array_dyn_loop");
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(
+        dirty_settle_loops(&last_source()) == 0,
+        "the array loop is still one settle step"
+    );
+}
+
+/// Same loop with `CARC_ARRAY_LOOP_SETTLE=1` (generation time): the old whole-loop settle step is
+/// back and the result is unchanged.
+#[test]
+fn array_loop_settle_switch_restores_the_settle_step() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_dyn_loop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    // SAFETY: tests of this binary run with --test-threads 1 (static_path), as documented
+    unsafe { std::env::set_var("CARC_ARRAY_LOOP_SETTLE", "1") };
+    let got = run_generated(&d, "settle_switch_arrloop");
+    unsafe { std::env::remove_var("CARC_ARRAY_LOOP_SETTLE") };
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        dirty_settle_loops(&last_source()) >= 1,
+        "the switch did not restore the settle step"
+    );
+}
+
+/// Loops through arrays of every shape the expansion has to mark: a 2-D array chained against the
+/// data flow, a dynamic-index store and a dynamic-index read inside one loop, wide elements, and a
+/// loop that has to run three passes. Equal to the interpreter.
+#[test]
+fn array_loops_with_dynamic_indices_and_wide_elements_equal_the_interpreter() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_loop_shapes.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "array_loop_shapes");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+}
+
+/// The same loops with one step per dirty cluster (`CARC_CLUSTER=1`, generation time) and with two:
+/// every element mark crosses clusters, in both directions, and the result equals the interpreter.
+#[test]
+fn array_loop_element_marks_cross_clusters() {
+    for (file, name) in [
+        ("array_dyn_loop", "arrloop_c_dyn"),
+        ("array_loop_shapes", "arrloop_c_shapes"),
+    ] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{file}.sv"));
+        let d = elaborate_file(&path);
+        let want = interp(&d);
+        for cl in ["1", "2", "3"] {
+            // SAFETY: tests of this binary run with --test-threads 1 (static_path)
+            unsafe { std::env::set_var("CARC_CLUSTER", cl) };
+            let got = run_generated(&d, &format!("{name}{cl}"));
+            unsafe { std::env::remove_var("CARC_CLUSTER") };
+            assert_eq!(want, got, "{file} with {cl} steps per cluster");
+            assert!(got.1.contains("sum="), "{}", got.1);
+            if file == "array_dyn_loop" {
+                assert!(
+                    dirty_settle_loops(&last_source()) == 0,
+                    "{file}: a settle loop is left"
+                );
+            }
+        }
+    }
+}
+
+/// A loop through an array that never settles (`a[0] = ~b[0]`, `b[0] = a[0]`, expanded with
+/// `CARC_EXPAND_LOOPS=1`) ends in an error exit (DIDNOTCONVERGE naming the loop), not in a hang.
+#[test]
+fn oscillating_array_loop_reports_didnotconverge() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_osc_loop.sv");
+    let d = elaborate_file(&path);
+    // SAFETY: tests of this binary run with --test-threads 1 (static_path)
+    unsafe { std::env::set_var("CARC_EXPAND_LOOPS", "1") };
+    let got = run_generated(&d, "arrloop_osc");
+    unsafe { std::env::remove_var("CARC_EXPAND_LOOPS") };
+    assert!(!got.1.contains("not reached"), "{}", got.1);
+    assert_ne!(got.0, 0, "no error exit: {}", got.1);
+    let src = last_source();
+    assert_eq!(dirty_settle_loops(&src), 0);
+    assert!(src.contains("fn dirty_fail("), "no bounded pass loop");
 }
 
 /// A loop whose members run as separate steps in one cluster has a backward edge there (a reader of

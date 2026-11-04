@@ -2774,10 +2774,14 @@ fn plan_with(
     // until no mark is left, and a proven loop cannot oscillate, so neither the iteration limit
     // nor the snapshot comparison of the settle loop is needed. An unproved loop stays one step.
     // `CARC_NO_PROVEN_LOOPS=1` (generation time) keeps every loop as a settle loop for an A/B run.
-    // A loop through an unpacked array stays a settle loop: an array write marks only the readers
-    // after the writer (a reader before it would be marked for ever by units that touch other
-    // elements), so a backward edge through an array would not be iterated.
-    let through_array = |units: &[UnitRef]| -> bool {
+    // A proven loop through a native unpacked array is expanded too (`array_loops`): the arrays
+    // its members both read and write are compared per element when a cluster that writes them
+    // ends, and a changed element marks the readers that can read it, before or after the writer
+    // (see the marks of `dc<N>`). `CARC_ARRAY_LOOP_SETTLE=1` (generation time) keeps such a loop
+    // one settle step, as does `CARC_OLD_MARKS=1` (the branchy marks have no element compare).
+    let array_loop_settle = std::env::var_os("CARC_ARRAY_LOOP_SETTLE").is_some()
+        || std::env::var_os("CARC_OLD_MARKS").is_some();
+    let loop_arrays_of = |units: &[UnitRef]| -> BTreeSet<usize> {
         let (mut rd, mut wr): (BTreeSet<usize>, BTreeSet<usize>) = Default::default();
         for u in units {
             let (r, w) = step_io(&CombStep::Unit(*u));
@@ -2786,8 +2790,11 @@ fn plan_with(
             wr.extend(w.iter().filter_map(var));
         }
         rd.intersection(&wr)
-            .any(|v| nat_array(d, top_def, carc_ir::VarId::new(*v)).is_some())
+            .copied()
+            .filter(|v| nat_array(d, top_def, carc_ir::VarId::new(*v)).is_some())
+            .collect()
     };
+    let through_array = |units: &[UnitRef]| -> bool { !loop_arrays_of(units).is_empty() };
     let dbg_min: usize = std::env::var("CARC_PROVEN_MIN")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -2799,7 +2806,7 @@ fn plan_with(
     if std::env::var_os("CARC_LOOP_LOG").is_some() {
         for st in &both {
             if let CombStep::Loop { units, proven } = st
-                && units.len() >= 8
+                && units.len() >= 2
             {
                 eprintln!(
                     "LOOP size {} proven {proven} through_array {}",
@@ -2809,22 +2816,61 @@ fn plan_with(
             }
         }
     }
-    let dsteps_owned: Vec<CombStep> = both
-        .iter()
-        .flat_map(|st| match st {
-            CombStep::Loop {
-                units,
-                proven: true,
-            } if dirty_ok
-                && !through_array(units)
-                && units.len() >= dbg_min
-                && units.len() <= dbg_max =>
+    // the arrays the expanded loops iterate through, and a name for each expanded array loop
+    // (its first member's first written variable) with its members
+    // `CARC_EXPAND_LOOPS=1` (generation time, test knob): unproven loops through arrays are
+    // expanded as well (iterated to quiescence under the converge limit).
+    let expand_unproven = std::env::var_os("CARC_EXPAND_LOOPS").is_some();
+    let mut loop_arrays: BTreeSet<usize> = BTreeSet::new();
+    let mut array_loop_names: Vec<(String, BTreeSet<(usize, usize)>)> = Vec::new();
+    let mut dsteps_owned: Vec<CombStep> = Vec::new();
+    for st in &both {
+        match st {
+            CombStep::Loop { units, proven }
+                if (*proven || expand_unproven)
+                    && dirty_ok
+                    && units.len() >= dbg_min
+                    && units.len() <= dbg_max =>
             {
-                units.iter().map(|u| CombStep::Unit(*u)).collect()
+                let la = loop_arrays_of(units);
+                if !*proven && la.is_empty() {
+                    dsteps_owned.push((*st).clone());
+                    continue;
+                }
+                if !la.is_empty() {
+                    if array_loop_settle {
+                        dsteps_owned.push((*st).clone());
+                        continue;
+                    }
+                    let name = units
+                        .iter()
+                        .find_map(|u| {
+                            let i = &insts[&u.inst];
+                            fn_io
+                                .get(&(i.def.index(), u.unit.index()))
+                                .and_then(|(_, wr)| wr.first())
+                                .map(|(_, v, o, _, _)| {
+                                    d.defs[*o].vars[carc_ir::VarId::new(*v)]
+                                        .name
+                                        .as_str()
+                                        .to_string()
+                                })
+                        })
+                        .unwrap_or_default();
+                    array_loop_names.push((
+                        format!("{} units through {name}", units.len()),
+                        units
+                            .iter()
+                            .map(|u| (u.inst.index(), u.unit.index()))
+                            .collect(),
+                    ));
+                    loop_arrays.extend(la);
+                }
+                dsteps_owned.extend(units.iter().map(|u| CombStep::Unit(*u)));
             }
-            st => vec![(*st).clone()],
-        })
-        .collect();
+            st => dsteps_owned.push((*st).clone()),
+        }
+    }
     // Cluster fusion keeps a wire a local only when its readers sit in its writer's cluster:
     // the steps are put in another topological order, one that keeps every pair that shares a
     // variable in the order it had (so the evaluation is the same) and places the cone of
@@ -3337,6 +3383,124 @@ fn plan_with(
         out
     };
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
+    // ---- loop arrays: which readers a changed element wakes ------------------------------------
+    // For every array a proven loop iterates through (`loop_arrays`): per element the dirty bits
+    // of the readers that can read it (the access intervals of the units, in elements), and the
+    // marks every change sets (readers of the whole array, clocked readers, watched outputs).
+    // Arrays of more than 65536 elements, and readers whose reads are not found, mark as a whole.
+    struct LoopArr {
+        len: usize,
+        ty: String,
+        zero: String,
+        /// offsets into `ents` per element (`len + 1`)
+        offs: Vec<u32>,
+        ents: Vec<(u32, u64)>,
+        /// marks of every change: (array name, word, mask)
+        common: Vec<(&'static str, usize, u64)>,
+    }
+    let mut loop_arr: BTreeMap<usize, LoopArr> = BTreeMap::new();
+    for &v in &loop_arrays {
+        let info = nat_array(d, top_def, carc_ir::VarId::new(v)).expect("native array");
+        let len = info.len;
+        let slot_bits = an.defs[top_def].slots.slots[carc_analyze::access::SlotId::new(v)].bits;
+        let ewl = if len > 0 && slot_bits.is_multiple_of(len as u64) {
+            slot_bits / len as u64
+        } else {
+            0
+        };
+        let mut per_elem: Vec<BTreeMap<usize, u64>> = if len <= 65536 && ewl > 0 {
+            vec![BTreeMap::new(); len]
+        } else {
+            Vec::new()
+        };
+        let mut common: BTreeMap<(&'static str, usize), u64> = BTreeMap::new();
+        let mut budget = 500_000usize;
+        for &r in dirty_readers
+            .as_ref()
+            .and_then(|m| m.get(&v))
+            .into_iter()
+            .flatten()
+        {
+            let (w, m) = ((r / cs) / 64, 1u64 << ((r / cs) % 64));
+            // the element interval the step can read, None when unknown
+            let mut hull: Option<(u64, u64)> = None;
+            let mut found = false;
+            for u in dsteps[r].units() {
+                let da = &an.defs[insts[&u.inst].def];
+                let un = &da.units[u.unit];
+                for acc in un.reads.iter().chain(un.trigger.iter()) {
+                    if let carc_analyze::slots::SlotKind::Var(vv) = &da.slots.slots[acc.slot].kind
+                        && vv.index() == v
+                    {
+                        found = true;
+                        hull = Some(match hull {
+                            None => (acc.lo, acc.hi),
+                            Some((l, h)) => (l.min(acc.lo), h.max(acc.hi)),
+                        });
+                    }
+                }
+            }
+            let range = match (found, hull) {
+                (true, Some((lo, hi))) if !per_elem.is_empty() => {
+                    let e0 = (lo / ewl) as usize;
+                    let e1 = (hi.div_ceil(ewl) as usize).min(len);
+                    (e0 < e1 && e1 - e0 < len && e1 - e0 <= budget).then_some((e0, e1))
+                }
+                _ => None,
+            };
+            match range {
+                Some((e0, e1)) => {
+                    budget -= e1 - e0;
+                    for pe in &mut per_elem[e0..e1] {
+                        *pe.entry(w).or_default() |= m;
+                    }
+                }
+                None => *common.entry(("dm", w)).or_default() |= m,
+            }
+        }
+        // clocked readers, watched outputs and triggers wake on every change
+        for ((k, w), m) in marks_parts(v, None) {
+            if k != "dm" {
+                *common.entry((k, w)).or_default() |= m;
+            }
+        }
+        let mut offs = Vec::with_capacity(len + 1);
+        let mut ents: Vec<(u32, u64)> = Vec::new();
+        for e in 0..len {
+            offs.push(ents.len() as u32);
+            if let Some(pe) = per_elem.get(e) {
+                ents.extend(pe.iter().map(|(w, m)| (*w as u32, *m)));
+            }
+        }
+        offs.push(ents.len() as u32);
+        loop_arr.insert(
+            v,
+            LoopArr {
+                len,
+                ty: tyd(info.ew),
+                zero: zero(info.ew),
+                offs,
+                ents,
+                common: common.into_iter().map(|((k, w), m)| (k, w, m)).collect(),
+            },
+        );
+    }
+    for (v, la) in &loop_arr {
+        let offs: Vec<String> = la.offs.iter().map(u32::to_string).collect();
+        let ents: Vec<String> = la
+            .ents
+            .iter()
+            .map(|(w, m)| format!("({w}, {m:#x})"))
+            .collect();
+        let _ = writeln!(
+            code,
+            "static LAO{v}: [u32; {}] = [{}];\nstatic LAE{v}: [(u32, u64); {}] = [{}];",
+            la.offs.len(),
+            offs.join(", "),
+            la.ents.len(),
+            ents.join(", ")
+        );
+    }
     // ---- contiguous output blocks (`region.rs`): the cluster compares one block of bytes instead
     // of a scalar snapshot per output. `CARC_NO_REGION=1` (generation time) keeps the scalars.
     let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> = if dirty_readers.is_some() {
@@ -3414,6 +3578,21 @@ fn plan_with(
             *src = src.replacen(
                 "            init_done: false,",
                 &format!("            dm: [0; {dirty_nw}],\n            init_done: false,"),
+                1,
+            );
+        }
+        for (v, la) in &loop_arr {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("    pub sn{v}: Vec<{}>,\n    pub init_done: bool,", la.ty),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!(
+                    "            sn{v}: vec![{}; {}],\n            init_done: false,",
+                    la.zero, la.len
+                ),
                 1,
             );
         }
@@ -3722,7 +3901,14 @@ fn plan_with(
             let outs: Vec<usize> = written
                 .iter()
                 .copied()
+                .filter(|v| !loop_arr.contains_key(v))
                 .filter(|v| !marks_for(*v, Some(c)).is_empty() || self_remark(*v))
+                .collect();
+            // the loop arrays this cluster writes: snapshot at entry, element compare at the end
+            let la_c: Vec<usize> = written
+                .iter()
+                .copied()
+                .filter(|v| loop_arr.contains_key(v))
                 .collect();
             // `CARC_SKIP_MASKS=<file>` (measurement only, docs/skipping.md): one line per cluster
             // with the bit intervals of every variable its units read (`v<var>:<lo>-<hi>`, a `*`
@@ -3765,6 +3951,9 @@ fn plan_with(
                 }
             }
             let mut a = String::new();
+            for v in &la_c {
+                let _ = write!(a, "s.sn{v}.copy_from_slice(&s.v{v}); ");
+            }
             // Late snapshots (cluster fusion): the value before the first writer of an output is
             // the value at the cluster's entry, so the snapshot is taken right before that step and
             // compared right after the last writer into a flag of the output's mark group: no
@@ -3939,6 +4128,38 @@ fn plan_with(
                     let _ = write!(a, "f{gi} |= (rm{k} & {bits:#x}u64) != 0; ");
                 }
             }
+            if !la_c.is_empty() {
+                // A loop array: a changed element wakes the readers that can read it (before or
+                // after this cluster), the cluster itself only when one of its steps reads the
+                // array before the last step that writes it (the bit is cleared when this
+                // function is entered, so restoring it undoes the readers' marks of this cluster).
+                let (cw, cbit) = (c / 64, 1u64 << (c % 64));
+                let _ = write!(
+                    a,
+                    "let own = s.dm[{cw}] & {cbit:#x}u64; let mut again = false; "
+                );
+                for v in &la_c {
+                    let la = &loop_arr[v];
+                    let key = format!("s.v{v}");
+                    let lw = (lo..hi).rev().find(|i| ios[*i].1.contains(&key));
+                    let self_needs = lw.is_some_and(|lw| (lo..lw).any(|i| ios[i].0.contains(&key)));
+                    let mut ch = String::new();
+                    for (k, w, m) in &la.common {
+                        let _ = write!(ch, "s.{k}[{w}] |= {m:#x}u64; ");
+                    }
+                    if self_needs {
+                        ch.push_str("again = true; ");
+                    }
+                    let _ = write!(
+                        a,
+                        "{{ let mut ch = false; for (e, (x, y)) in s.v{v}.iter().zip(s.sn{v}.iter()).enumerate() {{ if x != y {{ ch = true; for &(w, m) in &LAE{v}[LAO{v}[e] as usize..LAO{v}[e + 1] as usize] {{ s.dm[w as usize] |= m; }} }} }} if ch {{ {ch}}} }} "
+                    );
+                }
+                let _ = write!(
+                    a,
+                    "s.dm[{cw}] = (s.dm[{cw}] & !{cbit:#x}u64) | own; if again {{ s.dm[{cw}] |= {cbit:#x}u64; }} "
+                );
+            }
             if cl_bf {
                 // Branch-free marks: the changed flags of the cluster's outputs are masks, and
                 // every dirty word the cluster can set is updated by one OR (no data-dependent
@@ -4044,6 +4265,36 @@ fn plan_with(
         // (what a scan over the 64 bits did, without testing the clear ones). `CARC_OLD_DW=1`
         // (generation time) keeps the scan for an A/B run.
         let old_dw = std::env::var_os("CARC_OLD_DW").is_some();
+        // Loops through arrays iterate to quiescence: a bounded number of passes (the
+        // `--converge-limit`), then DIDNOTCONVERGE naming the loop (`dirty_fail`).
+        let bounded = !array_loop_names.is_empty();
+        let lim = sch.options.converge_limit;
+        if bounded {
+            let mut unit_loop: HashMap<(usize, usize), usize> = HashMap::new();
+            for (li, (_, us)) in array_loop_names.iter().enumerate() {
+                for u in us {
+                    unit_loop.insert(*u, li);
+                }
+            }
+            let mut by_cluster: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+            for (i, st) in dsteps.iter().enumerate() {
+                if let CombStep::Unit(u) = st
+                    && let Some(li) = unit_loop.get(&(u.inst.index(), u.unit.index()))
+                {
+                    by_cluster.entry(i / cs).or_default().insert(*li);
+                }
+            }
+            let mut arms = String::new();
+            for (c, lis) in &by_cluster {
+                let li = lis.iter().next().expect("one loop");
+                let _ = writeln!(arms, "        {c} => {:?},", array_loop_names[*li].0);
+            }
+            let _ = writeln!(
+                code,
+                "#[cold]\n#[inline(never)]\nfn dirty_fail(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut what = \"\";\n    'f: for w in 0..{dirty_nw} {{\n        for b in 0..64usize {{\n            if s.dm[w] >> b & 1 != 0 {{\n                what = match w * 64 + b {{\n{arms}        _ => \"\",\n                }};\n                if !what.is_empty() {{ break 'f; }}\n            }}\n        }}\n    }}\n    s.dm = [0; {dirty_nw}];\n    k.fail(format!(\"DIDNOTCONVERGE: combinational logic ({{what}}) did not converge after '--converge-limit' of {lim} tries\"));\n}}\n"
+            );
+            functions += 1;
+        }
         for (w, chunk) in cl_calls.chunks(64).enumerate() {
             if old_dw {
                 let _ = writeln!(
@@ -4055,9 +4306,19 @@ fn plan_with(
                 let arms: String = (0..chunk.len())
                     .map(|b| format!("        {b} => dc{}(s, k),\n", w * 64 + b))
                     .collect();
+                let (bd, bc) = if bounded {
+                    (
+                        "    let mut np = 0u32;\n",
+                        format!(
+                            "        np += 1;\n        if np > {lim} {{ dirty_fail(s, k); return; }}\n"
+                        ),
+                    )
+                } else {
+                    ("", String::new())
+                };
                 let _ = writeln!(
                     code,
-                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    while s.dm[{w}] != 0 {{\n        let mut pos = 0u32;\n        loop {{\n            let m = s.dm[{w}] & (u64::MAX << pos);\n            if m == 0 {{\n                break;\n            }}\n            let b = m.trailing_zeros();\n            s.dm[{w}] &= !(1u64 << b);\n            match b {{\n{arms}                _ => {{}}\n            }}\n            if b == 63 {{\n                break;\n            }}\n            pos = b + 1;\n        }}\n    }}\n}}\n"
+                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{bd}    while s.dm[{w}] != 0 {{\n{bc}        let mut pos = 0u32;\n        loop {{\n            let m = s.dm[{w}] & (u64::MAX << pos);\n            if m == 0 {{\n                break;\n            }}\n            let b = m.trailing_zeros();\n            s.dm[{w}] &= !(1u64 << b);\n            match b {{\n{arms}                _ => {{}}\n            }}\n            if b == 63 {{\n                break;\n            }}\n            pos = b + 1;\n        }}\n    }}\n}}\n"
                 );
             }
             functions += 1;
@@ -4074,9 +4335,17 @@ fn plan_with(
                 "        if s.dm[{w}] != 0 {{ any = true; dw{w}(s, k); }}"
             );
         }
+        let (rd, rc) = if bounded {
+            (
+                "    let mut np = 0u32;\n",
+                format!("        np += 1;\n        if np > {lim} {{ dirty_fail(s, k); break; }}\n"),
+            )
+        } else {
+            ("", String::new())
+        };
         let _ = writeln!(
             code,
-            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}    loop {{\n        #[allow(unused_mut)] let mut any = false;\n{pass}        if !any {{ break; }}\n    }}\n}}\n"
+            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}{rd}    loop {{\n        #[allow(unused_mut)] let mut any = false;\n{pass}        if !any {{ break; }}\n{rc}    }}\n}}\n"
         );
         functions += 1;
         let _ = writeln!(

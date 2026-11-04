@@ -205,6 +205,15 @@ impl<'d> ClassSet<'d> {
                     self.declare_scope(out, m);
                 }
                 YK::StatementBlock | YK::GenerateBlock => self.declare_scope(out, m),
+                // An `extern` method's locals live in the out-of-block definition.
+                YK::MethodPrototype => {
+                    if let Some(d) = m.method_prototype_subroutine() {
+                        if let Some(t) = d.declared_type() {
+                            self.declare_type(out, &t);
+                        }
+                        self.declare_scope(out, d);
+                    }
+                }
                 _ => {}
             }
         }

@@ -23,7 +23,11 @@ endclass
 function int User::viaExtern();
   begin
     It#(longint) it2 = new(7);
-    return int'(it2.first()) + Reg#(real, "r")::twice(1);
+    if (1) begin
+      It#(shortint) it3;     // only named, never called
+      it3 = null;
+      return int'(it2.first()) + Reg#(real, "r")::twice(1) + (it3 == null ? 0 : 5);
+    end
   end
 endfunction
 module t;

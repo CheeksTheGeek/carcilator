@@ -221,7 +221,10 @@ identical to Verilator's in every row.
 needs section 3's analysis fix. Without the dirty-driven array step the schedule half is a loss (row 3), which is why
 `Sched::through_array` blocked it and why this lane's work waited for arrloop.
 
-RTLMeter outputs and cycles: RTMETER_PLACEHOLDER
+RTLMeter outputs and cycles: final binary against the v28 builds (`prof4/v28-*`), interleaved `perf stat`, 3 rounds, CPU 15 under load: output md5 identical
+to base for VeeR-EL2 dhry, XuanTie-E902 cmark, E906 cmark, C906 memcpy; mean cycles new/base: EL2 1.470/1.477 G, E902 4.570/4.586 G,
+C906 5.739/5.871 G, E906 15.59/15.26 G (+2 %, inside the spread of the rounds: 15.2-18.2 G; instructions +0.4 %). The settle rule
+changes their plans by 3 (E902) and 2 (E906) units; EL2 and C906 have none.
 
 ## 6. Verification
 
@@ -233,7 +236,7 @@ RTLMeter outputs and cycles: RTMETER_PLACEHOLDER
   when `idempotent` is mutated to `true`).
 * `carc-codegen-native` `static_path` (`--test-threads 1`): `settled_loop_and_latch_run_as_dirty_driven_steps` (native == interpreter; 6
   static units with `CARC_NO_SETTLE=1`, 9 with the rule), `settled_latch_sees_the_pre_nba_clock_instant` (kind 2 guard),
-  `oscillating_settled_loop_reports_didnotconverge` (red first: spun for ever). The rest of the crate's suites: TESTS_PLACEHOLDER.
+  `oscillating_settled_loop_reports_didnotconverge` (red first: spun for ever). Whole crate (`--test-threads 1`, 32 suites, merged code): no failure (the known `four_state_nets_read_by_static_units...` one passes at this base).
 * Regress (726 tests: scheduling filter plus `x_|four|wide|func|wait|hier|vpi|assoc|unopt|fork` without `t_fork_finish`):
   native-only 462 = baseline 462, hybrid-allowed 462 = 462, interp 426 = 426, **no pass -> fail and no fail -> pass** in all three,
   both with the first commits (rule only) and after the merge with arrloop. With `CARC_NO_LATCH_RULE=1` too (section 1.3).

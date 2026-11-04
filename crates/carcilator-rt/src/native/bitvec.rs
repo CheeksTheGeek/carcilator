@@ -46,11 +46,57 @@ impl Bit {
 }
 
 /// A four-state vector. See the module docs.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(PartialEq, Eq, Hash, Debug)]
 pub struct BitVec {
     w: u32,
     val: Limbs,
     unk: Limbs,
+}
+
+/// A copy of limb storage. The derived path (`SmallVec::from(&[u64])`, a `Cloned` iterator
+/// extended into the vector) was a fifth of the time of OpenTitan's event-driven code; up to the
+/// inline capacity the limbs are pushed directly.
+#[inline(always)]
+fn clone_limbs(l: &Limbs) -> Limbs {
+    match l.as_slice() {
+        [] => Limbs::new(),
+        [a] => {
+            let mut s = Limbs::new();
+            s.push(*a);
+            s
+        }
+        [a, b] => {
+            let mut s = Limbs::new();
+            s.push(*a);
+            s.push(*b);
+            s
+        }
+        o => {
+            let mut s = Limbs::new();
+            s.extend_from_slice(o);
+            s
+        }
+    }
+}
+
+impl Clone for BitVec {
+    #[inline]
+    fn clone(&self) -> Self {
+        BitVec {
+            w: self.w,
+            val: clone_limbs(&self.val),
+            unk: clone_limbs(&self.unk),
+        }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, o: &Self) {
+        self.w = o.w;
+        self.val.clear();
+        self.val.extend_from_slice(&o.val);
+        self.unk.clear();
+        self.unk.extend_from_slice(&o.unk);
+    }
 }
 
 /// Limb storage: up to 128 bits live inline (no allocation per value).

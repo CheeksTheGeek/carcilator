@@ -1501,7 +1501,14 @@ fn fwd_bin(op: Bin, a: Iv, b: Iv, an: &Node, n: &Node) -> Iv {
         }
         Bin::AShr => {
             if b.0 >= 0 && b.1 < 127 && (an.s || a.0 >= 0) {
-                (a.0 >> b.1.min(126), a.1 >> b.0)
+                // a negative value moves towards -1 as the shift grows: take the corners
+                let c = [
+                    a.0 >> b.0,
+                    a.0 >> b.1.min(126),
+                    a.1 >> b.0,
+                    a.1 >> b.1.min(126),
+                ];
+                (*c.iter().min().unwrap(), *c.iter().max().unwrap())
             } else {
                 nb
             }
@@ -3507,6 +3514,194 @@ mod tests {
             let o = run(&p, seed, &[]);
             assert!(o.ok && o.vals[0] != o.vals[1]);
         }
+    }
+
+    /// Random systems over three 4-bit variables: the solver finds a solution exactly when brute
+    /// force does, and every solution it returns satisfies every constraint (propagation is sound).
+    #[test]
+    fn random_systems_agree_with_brute_force() {
+        struct G(u64);
+        impl G {
+            fn next(&mut self) -> u64 {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                self.0
+            }
+            fn below(&mut self, n: u64) -> u64 {
+                self.next() % n
+            }
+        }
+        fn gen_expr(g: &mut G, depth: u32, w: u32, s: bool, vars: &[(u32, bool)]) -> Node {
+            // an expression of type (w, s)
+            let leaf = depth == 0 || g.below(4) == 0;
+            if leaf {
+                if g.below(2) == 0 {
+                    let i = g.below(vars.len() as u64) as usize;
+                    let v = Node::new(vars[i].0, vars[i].1, K::Var(i as u32));
+                    return if (vars[i].0, vars[i].1) == (w, s) {
+                        v
+                    } else {
+                        Node::new(w, s, K::Cast(Box::new(v)))
+                    };
+                }
+                return Node::konst(w, s, g.below(16) as i128 - 4);
+            }
+            match g.below(12) {
+                0..=3 => {
+                    let op = [Bin::Add, Bin::Sub, Bin::Mul, Bin::And, Bin::Or, Bin::Xor]
+                        [g.below(6) as usize];
+                    let a = gen_expr(g, depth - 1, w, s, vars);
+                    let b = gen_expr(g, depth - 1, w, s, vars);
+                    Node::bin(op, w, s, a, b)
+                }
+                4 => {
+                    let a = gen_expr(g, depth - 1, w, s, vars);
+                    let b = gen_expr(g, depth - 1, 3, false, vars);
+                    let op = [Bin::Shl, Bin::Shr, Bin::AShr][g.below(3) as usize];
+                    Node::bin(op, w, s, a, b)
+                }
+                5 => {
+                    let c = gen_bool(g, depth - 1, vars);
+                    let a = gen_expr(g, depth - 1, w, s, vars);
+                    let b = gen_expr(g, depth - 1, w, s, vars);
+                    Node::new(w, s, K::Cond(Box::new(c), Box::new(a), Box::new(b)))
+                }
+                6 => {
+                    let a = gen_expr(g, depth - 1, w, s, vars);
+                    Node::new(
+                        w,
+                        s,
+                        K::Un([Un::Neg, Un::BNot][g.below(2) as usize], Box::new(a)),
+                    )
+                }
+                7 => {
+                    let a = gen_expr(g, depth - 1, 8, false, vars);
+                    Node::new(
+                        w,
+                        s,
+                        K::Sel(
+                            Box::new(a),
+                            Box::new(Node::konst(32, false, g.below(5) as i128)),
+                        ),
+                    )
+                }
+                8 => {
+                    let a = gen_expr(g, depth - 1, w, s, vars);
+                    let b = gen_expr(g, depth - 1, w, s, vars);
+                    Node::bin([Bin::Div, Bin::Mod][g.below(2) as usize], w, s, a, b)
+                }
+                9 => {
+                    let a = gen_expr(g, depth - 1, 2, false, vars);
+                    let b = gen_expr(g, depth - 1, 3, false, vars);
+                    let cat = Node::new(5, false, K::Cat(vec![a, b]));
+                    Node::new(w, s, K::Cast(Box::new(cat)))
+                }
+                10 => {
+                    let a = gen_expr(g, depth - 1, 4, false, vars);
+                    let f = [Fun::CountOnes, Fun::OneHot, Fun::OneHot0][g.below(3) as usize];
+                    let n = Node::new(4, false, K::Fun(f, Box::new(a)));
+                    Node::new(w, s, K::Cast(Box::new(n)))
+                }
+                _ => {
+                    let a = gen_expr(g, depth - 1, 4, true, vars);
+                    Node::new(w, s, K::Cast(Box::new(a)))
+                }
+            }
+        }
+        fn gen_bool(g: &mut G, depth: u32, vars: &[(u32, bool)]) -> Node {
+            let w = [4u32, 6][g.below(2) as usize];
+            let s = g.below(2) == 0;
+            match g.below(6) {
+                0..=2 => {
+                    let op =
+                        [Bin::Eq, Bin::Ne, Bin::Lt, Bin::Le, Bin::Gt, Bin::Ge][g.below(6) as usize];
+                    let a = gen_expr(g, depth.min(2), w, s, vars);
+                    let b = gen_expr(g, depth.min(2), w, s, vars);
+                    Node::bin(op, 1, false, a, b)
+                }
+                3 => {
+                    let a = gen_bool(g, depth.saturating_sub(1), vars);
+                    let b = gen_bool(g, depth.saturating_sub(1), vars);
+                    let op = [Bin::LAnd, Bin::LOr, Bin::Impl][g.below(3) as usize];
+                    Node::bin(op, 1, false, a, b)
+                }
+                4 => {
+                    let x = gen_expr(g, 1, w, s, vars);
+                    let items = (0..1 + g.below(3))
+                        .map(|_| {
+                            if g.below(2) == 0 {
+                                Item::Val(Node::konst(w, s, g.below(8) as i128))
+                            } else {
+                                let lo = g.below(6) as i128;
+                                Item::Range(
+                                    Node::konst(w, s, lo),
+                                    Node::konst(w, s, lo + g.below(5) as i128),
+                                )
+                            }
+                        })
+                        .collect();
+                    Node::new(1, false, K::Inside(Box::new(x), items))
+                }
+                _ => {
+                    let a = gen_expr(g, depth.min(2), w, s, vars);
+                    Node::lnot(a)
+                }
+            }
+        }
+        let seed = std::env::var("SOLVE_FUZZ_SEED")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0x1234_5678_9abc_def1);
+        let mut g = G(seed | 1);
+        let mut agree = 0;
+        let mut solved = 0;
+        for case in 0..6000 {
+            let vars: Vec<(u32, bool)> = (0..3).map(|_| (4u32, g.below(2) == 0)).collect();
+            let ncons = 1 + g.below(3) as usize;
+            let cons: Vec<Node> = (0..ncons).map(|_| gen_bool(&mut g, 3, &vars)).collect();
+            // brute force
+            let mut any = false;
+            'outer: for a in 0..16i128 {
+                for b in 0..16i128 {
+                    for c in 0..16i128 {
+                        let v = [
+                            wrap(a, 4, vars[0].1),
+                            wrap(b, 4, vars[1].1),
+                            wrap(c, 4, vars[2].1),
+                        ];
+                        if cons.iter().all(|n| eval(n, &v) != 0) {
+                            any = true;
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+            let p = prog(
+                &vars.iter().map(|&(w, s)| (w, s, false)).collect::<Vec<_>>(),
+                cons.iter().cloned().map(Con::Hard).collect(),
+            );
+            let o = run(&p, 100 + case as u64, &[]);
+            if o.ok {
+                solved += 1;
+                assert!(
+                    cons.iter().all(|n| eval(n, &o.vals) != 0),
+                    "case {case}: returned values violate a constraint: {:?} {:?}",
+                    o.vals,
+                    cons
+                );
+            }
+            assert_eq!(
+                o.ok, any,
+                "case {case}: solver ok={} brute force={any}: {cons:?}",
+                o.ok
+            );
+            agree += 1;
+        }
+        assert!(
+            solved > 100,
+            "too few satisfiable systems: {solved} of {agree}"
+        );
     }
 
     #[test]

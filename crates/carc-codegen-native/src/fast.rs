@@ -222,10 +222,28 @@ pub(crate) struct AssocInfo {
     pub ew: u32,
 }
 
+thread_local! {
+    /// Associative arrays an event control or `wait` depends on (all of them when `.0`): static code
+    /// stores to the kernel cell without telling waiters, so these stay out of static reach.
+    static ASSOC_WATCHED: std::cell::RefCell<(bool, std::collections::HashSet<(usize, usize)>)> =
+        std::cell::RefCell::new(Default::default());
+}
+
+/// Record the watched associative arrays of the plan being made (`stat.rs`).
+pub(crate) fn set_assoc_watched(w: (bool, std::collections::HashSet<(usize, usize)>)) {
+    ASSOC_WATCHED.with(|c| *c.borrow_mut() = w);
+}
+
 /// [`AssocInfo`] of a variable; `CARC_NO_ASSOC=1` switches the support off (A/B runs).
 pub(crate) fn nat_assoc(d: &Design, def: DefId, v: VarId) -> Option<AssocInfo> {
     let var = &d.defs[def].vars[v];
     if matches!(var.kind, VarKind::Param { .. }) || std::env::var_os("CARC_NO_ASSOC").is_some() {
+        return None;
+    }
+    if ASSOC_WATCHED.with(|c| {
+        let c = c.borrow();
+        c.0 || c.1.contains(&(def.index(), v.index()))
+    }) {
         return None;
     }
     let Type::Assoc { elem, key: Some(k) } = d.types.get(var.ty) else {

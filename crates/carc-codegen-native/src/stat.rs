@@ -373,6 +373,52 @@ pub(crate) fn plan(
     }
 }
 
+/// Associative arrays an event control or a `wait (..)` depends on: `(true, _)` when one reaches an
+/// array through a path the scan does not follow (everything stays opaque), else the `(Definition,
+/// variable)` pairs. Static stores go straight to the kernel cell with no notification, so a waiter
+/// on the array would never wake; such an array keeps the kernel's own access.
+fn assoc_watched(d: &Design) -> (bool, std::collections::HashSet<(usize, usize)>) {
+    use carc_ir::Terminator;
+    let mut set: std::collections::HashSet<(usize, usize)> = Default::default();
+    let mut all = false;
+    for (di, def) in d.defs.iter_enumerated() {
+        let mut roots =
+            |p: &Place, set: &mut std::collections::HashSet<(usize, usize)>| match p.root() {
+                Some(Place::Var(v)) => {
+                    set.insert((di.index(), v.index()));
+                }
+                _ => all = true,
+            };
+        for b in def.bodies.iter() {
+            for blk in b.blocks.iter() {
+                match &blk.term {
+                    Terminator::Wait { event, .. } => {
+                        for t in &event.terms {
+                            roots(&t.place, &mut set);
+                        }
+                    }
+                    Terminator::WaitCond { cond_body, .. } => {
+                        for v in def.bodies[*cond_body].values.iter() {
+                            if let Op::Read(p) = &v.op {
+                                roots(p, &mut set);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for pr in def.procs.iter() {
+            if let carc_ir::Sensitivity::Explicit(ev) = &pr.sens {
+                for t in &ev.terms {
+                    roots(&t.place, &mut set);
+                }
+            }
+        }
+    }
+    (all, set)
+}
+
 /// The static units that call function `fid` of Definition `di` (directly or through other
 /// functions of the Definition) when anything that is not a static unit also calls it: an
 /// event-driven process, a variable initialiser, a hierarchical call. Empty when every caller is
@@ -480,6 +526,7 @@ fn plan_with(
     // The event-driven side reads and writes the native fields of the top state directly
     // (`inputs`, `sync_out` below): a variable without a native field cannot cross that boundary.
     let mut opaque: std::collections::HashSet<(usize, usize)> = Default::default();
+    crate::fast::set_assoc_watched(assoc_watched(d));
     for (di, def) in d.defs.iter_enumerated() {
         for (vid, _) in def.vars.iter_enumerated() {
             if nat_width(d, di, vid).is_none()

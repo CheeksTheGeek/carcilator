@@ -1554,6 +1554,31 @@ fn static_task_locals_kept_between_calls_live_in_the_static_state() {
     assert!(src.contains(".sl"), "no kept local in the static state");
 }
 
+/// A combinational process that reads an associative-array element stays event-driven (only clocked bodies
+/// reach the `Value` cell from static code), so it must hear of a store a static clocked body makes: native
+/// equals the interpreter (an `always_comb`/`assign` that never woke would print stale values).
+#[test]
+fn event_driven_reader_of_an_associative_array_wakes_on_a_static_store() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/assoc_watch.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "assoc_watch");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("cyc=9 y="), "{}", got.1);
+}
+
+/// A `wait (mem[k] == v)` on an associative array hears of no store static code makes through the kernel cell, so
+/// the array stays out of static reach (it is opaque to the schedule): native equals the interpreter.
+#[test]
+fn associative_array_with_a_waiter_is_not_written_by_static_code() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/assoc_wait.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "assoc_wait");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("woke at"), "{}", got.1);
+}
+
 /// A net written by a clocked body and by a start-up `initial` block alone (the `output reg` ports of a bus
 /// model) stays a native field: the clocked bodies run in the static evaluation. With a further event-driven
 /// writer it keeps the kernel's access. Native equals the interpreter in both; `CARC_NO_NET_STIM=1` is red on

@@ -395,15 +395,15 @@ impl Fast<'_> {
                     zero(rw)
                 ),
             },
-            Root::Local(n) => n.clone(),
-            Root::LArr(n, off) => match off {
+            Root::LArr(name, off) => match off {
                 Off::Never => zero(rw),
-                Off::Const(i) => format!("{n}[{i}]"),
+                Off::Const(i) => format!("{name}[{i}]"),
                 Off::Dyn(e) => format!(
-                    "(match {e} {{ Some(p) => {n}[p as usize], None => {} }})",
+                    "(match {e} {{ Some(p) => {name}[p as usize], None => {} }})",
                     zero(rw)
                 ),
             },
+            Root::Local(n) => n.clone(),
             Root::PArr(decl, off) => match off {
                 Off::Never => zero(rw),
                 Off::Const(i) => format!("{{ {decl} A[{i}] }}"),
@@ -521,16 +521,17 @@ impl Fast<'_> {
                         ),
                     ),
                     Off::Never => (zero(rw), zero(rw)),
-                    // the bit position is known at run time (`w_ins` clips to the element)
-                    Off::Dyn(e) if std::env::var_os("CARC_NO_DYN_PART_NBA").is_none() => {
-                        let ins = |a: String, wd: u32| {
+                    // The bit position is known at run time (`q[s][i*32 +: 32] <= ..`): the value
+                    // and the mask are built where it is, `w_ins` clips what falls outside.
+                    Off::Dyn(e) => {
+                        let (e, kv) = (e.clone(), kw(l.w));
+                        let ent = |p: &str| {
                             format!(
-                                "{{ let mut x = [0u64; {k}]; w_ins(&mut x, {rw}, lb, {wd}, &{a}); x }}"
+                                "{{ let mut xv = [0u64; {k}]; w_ins(&mut xv, {rw}, lb, {w}, &{nva}); let mut mv = [0u64; {k}]; w_ins(&mut mv, {rw}, lb, {w}, &w_mask([!0u64; {kv}], {w})); {pre}.q{v}.push(({p}, xv, mv)); }}\n",
+                                w = l.w,
+                                nva = as_arr(&nv, l.w)
                             )
                         };
-                        let xv = ins(as_arr(&nv, l.w), l.w);
-                        let mv = ins(format!("w_mask([!0u64; {}], {})", kw(l.w), l.w), l.w);
-                        let ent = |p: &str| format!("{pre}.q{v}.push(({p}, {xv}, {mv}));\n");
                         let body = match lin {
                             Off::Never => String::new(),
                             Off::Const(p) => ent(&format!("{p}usize")),

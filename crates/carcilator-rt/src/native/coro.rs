@@ -161,6 +161,8 @@ pub struct Coro {
     /// `process` object of each thread (`process::self()`), once asked for.
     proc_obj: Vec<Option<Value>>,
     killed: Vec<bool>,
+    /// A fork branch that executed `$finish`: it ends without counting for its `join`/`join_any`.
+    finished_in_fork: Vec<bool>,
 }
 
 impl Coro {
@@ -174,6 +176,7 @@ impl Coro {
             self.wait_fork.resize(n, false);
             self.proc_obj.resize(n, None);
             self.killed.resize(n, false);
+            self.finished_in_fork.resize(n, false);
             self.scopes.resize_with(n, Vec::new);
             self.anc.resize_with(n, Vec::new);
             self.unwind.resize(n, None);
@@ -273,6 +276,16 @@ impl<W: 'static> Kernel<W> {
     /// A branch ended (finished or killed): count it and wake a waiting parent
     /// (`sched.rs` `child_finished`).
     fn child_done(&mut self, tid: u32) {
+        // `$finish` in a fork branch ends the branch without its `done()`: the joining parent is
+        // never resumed (Verilator `AstFinishFork`: `co_return` past the branch's `sync.done()`).
+        if self
+            .co
+            .finished_in_fork
+            .get_mut(tid as usize)
+            .is_some_and(std::mem::take)
+        {
+            return;
+        }
         // A parent in `wait fork` goes on when its last child ends.
         let p = self.co.parent.get(tid as usize).copied().unwrap_or(NONE);
         if p != NONE
@@ -301,6 +314,15 @@ impl<W: 'static> Kernel<W> {
         }
         if wake {
             self.wake_joined(parent);
+        }
+    }
+
+    /// `$finish` executed by the thread `tid`: a fork branch then ends without waking its parent.
+    pub fn finish_in_fork(&mut self, tid: u32) {
+        self.co.slot(tid);
+        if self.co.group[tid as usize] != NONE && std::env::var_os("CARC_NO_FORK_FINISH").is_none()
+        {
+            self.co.finished_in_fork[tid as usize] = true;
         }
     }
 

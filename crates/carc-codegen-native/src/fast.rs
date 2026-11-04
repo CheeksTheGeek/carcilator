@@ -506,6 +506,28 @@ thread_local! {
         std::cell::RefCell::new(Default::default());
 }
 
+thread_local! {
+    /// Native scalars `(Definition, variable)` that a static unit writes and that event-driven
+    /// code watches: the static part keeps the last value it told the kernel (`np<var>`,
+    /// `stat.rs` `sync_out`), so a store by event-driven code, which tells the kernel itself, must
+    /// move that copy too (otherwise the next static store back to the old value is not reported).
+    static NP_SYNC: std::cell::RefCell<std::collections::HashSet<(usize, usize)>> =
+        std::cell::RefCell::new(Default::default());
+}
+
+/// Replace the set of told-copy variables; returns the previous set.
+pub(crate) fn set_np_sync(
+    s: std::collections::HashSet<(usize, usize)>,
+) -> std::collections::HashSet<(usize, usize)> {
+    NP_SYNC.with(|c| std::mem::replace(&mut *c.borrow_mut(), s))
+}
+
+/// Does the native scalar `(def, v)` have a told copy `np<v>` in the static state?
+pub(crate) fn np_synced(def: usize, v: usize) -> bool {
+    std::env::var_os("CARC_NO_NP_SYNC").is_none()
+        && NP_SYNC.with(|c| c.borrow().contains(&(def, v)))
+}
+
 /// Replace the set of waited-on native arrays; returns the previous set.
 pub(crate) fn set_sync_arrays(
     s: std::collections::HashSet<(usize, usize)>,
@@ -1704,6 +1726,7 @@ impl<'a> Fast<'a> {
                 }
                 let ew = dst.ew;
                 let n = dst.n;
+                let z = zero(ew);
                 if dst.local.is_none() {
                     self.wr
                         .push((dst.pre.clone(), dst.v, dst.owner, nba, false));
@@ -1735,17 +1758,17 @@ impl<'a> Fast<'a> {
                     };
                     let _ = writeln!(
                         code,
-                        "{{ let s0 = {sexp}; for k in 0..{n}usize {{ let e = match s0 {{ Some(s0) => {sbase}[s0 + k], None => Default::default() }}; {dpre}.q{dv}.push(({d0} + k, e, {m})); }} }}"
+                        "{{ let s0 = {sexp}; for k in 0..{n}usize {{ let e = match s0 {{ Some(s0) => {sbase}[s0 + k], None => {z} }}; {dpre}.q{dv}.push(({d0} + k, e, {m})); }} }}"
                     );
                 } else if sbase == dbase {
                     let _ = writeln!(
                         code,
-                        "match {sexp} {{ Some(s0) => {dbase}.copy_within(s0..s0 + {n}, {d0}), None => {dbase}[{d0}..{d0} + {n}].fill(Default::default()) }}"
+                        "match {sexp} {{ Some(s0) => {dbase}.copy_within(s0..s0 + {n}, {d0}), None => {dbase}[{d0}..{d0} + {n}].fill({z}) }}"
                     );
                 } else {
                     let _ = writeln!(
                         code,
-                        "match {sexp} {{ Some(s0) => {dbase}[{d0}..{d0} + {n}].copy_from_slice(&{sbase}[s0..s0 + {n}]), None => {dbase}[{d0}..{d0} + {n}].fill(Default::default()) }}"
+                        "match {sexp} {{ Some(s0) => {dbase}[{d0}..{d0} + {n}].copy_from_slice(&{sbase}[s0..s0 + {n}]), None => {dbase}[{d0}..{d0} + {n}].fill({z}) }}"
                     );
                 }
                 let _ = write!(self.out, "{dopen}{code}{dclose}");
@@ -2330,7 +2353,7 @@ impl<'a> Fast<'a> {
         let nv = conv(val, vw, l.w);
         let mut after = String::new();
         if let Some(cfg) = &self.proc
-            && let Root::Field(pre, v, _) = &l.root
+            && let Root::Field(pre, v, o) = &l.root
         {
             if *pre != self.st {
                 return unsup("child-instance write by a dynamic process");
@@ -2339,6 +2362,9 @@ impl<'a> Fast<'a> {
                 after,
                 "if k.watched({v}) {{ k.notify_u({v}, {rw}, {x} as u128); }}"
             );
+            if np_synced(o.index(), *v) {
+                let _ = writeln!(after, "{pre}.np{v} = {pre}.v{v};");
+            }
             if cfg.dirty.contains(v) {
                 let _ = writeln!(after, "k.dirty_in({v});");
             }
@@ -2877,7 +2903,8 @@ impl<'a> Fast<'a> {
                     if let Some(lits) = self.aggc.get(v) {
                         // a constant array (a parameter folded to its value)
                         let (ew, n) = local_array(self.d, self.body.values[*v].ty)?;
-                        if lits.len() != n || ew > 128 || lits.iter().any(|x| !x.ends_with(ty(ew)))
+                        if lits.len() != n
+                            || (ew <= 128 && lits.iter().any(|x| !x.ends_with(ty(ew))))
                         {
                             return unsup("constant array argument of another shape");
                         }
@@ -4809,8 +4836,8 @@ fn upos(idx: Off, r: &carc_ir::Range) -> Off {
     }
 }
 
-/// A local unpacked array of two-state elements of at most 128 bits: (element width, number of
-/// elements).
+/// A local unpacked array of two-state elements of at most [`MAX_WIDE`] bits (a `uN` or a `[u64; K]`
+/// per element, see [`tyd`]): (element width, number of elements).
 fn local_array(d: &Design, t: carc_ir::TypeId) -> Res<(u32, usize)> {
     let mut n = 1usize;
     let mut leaf = t;
@@ -4818,15 +4845,8 @@ fn local_array(d: &Design, t: carc_ir::TypeId) -> Res<(u32, usize)> {
         n = n.saturating_mul(range.len() as usize);
         leaf = *elem;
     }
-    // elements wider than 128 bits are `[u64; K]` limbs (`CARC_NO_WIDE_LARR=1`, generation time,
-    // refuses them for an A/B run)
-    let wide_ok = std::env::var_os("CARC_NO_WIDE_LARR").is_none();
     match d.types.bits_info(leaf) {
-        Some(i)
-            if !i.four_state
-                && ((1..=128).contains(&i.width) || (wide_ok && i.width <= MAX_WIDE))
-                && n <= 1 << 16 =>
-        {
+        Some(i) if !i.four_state && (1..=MAX_WIDE).contains(&i.width) && n <= 1 << 16 => {
             Ok((i.width, n))
         }
         _ => unsup("local unpacked array of this element type"),
@@ -4998,6 +5018,21 @@ fn ub(b: &BitVec) -> u128 {
         r &= !m;
     }
     r
+}
+/// A whole native unpacked array as a `Value::Array` of `BitVec` elements (`f` converts one).
+fn natv<T>(a: &[T], f: impl Fn(&T) -> BitVec) -> Value {
+    Value::Array(a.iter().map(|x| Value::Bits(f(x))).collect())
+}
+/// Store the elements of the `Value::Array` `v` into the native array `a` (`f` converts one; the
+/// array keeps its length, extra or missing elements are ignored).
+fn nats<T>(a: &mut [T], v: &Value, f: impl Fn(&BitVec) -> T) {
+    if let Value::Array(xs) = v {
+        for (d, s) in a.iter_mut().zip(xs) {
+            if let Value::Bits(b) = s {
+                *d = f(b);
+            }
+        }
+    }
 }
 /// The `BitVec` of a wide native field (`[u64; K]`, two-state, high bits zero).
 #[inline(always)]

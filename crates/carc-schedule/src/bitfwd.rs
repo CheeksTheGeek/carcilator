@@ -195,7 +195,7 @@ pub fn const_value(d: &Design, def: DefId, body: &Body, v: ValueId) -> Option<i6
 /// Is the whole body `dst[0..n] = src[k..k+n]` or `dst[0..n] = {n{src[k]}}` of a read value of `rw`
 /// bits? Everything that is not on the data path must be a constant. Returns `(k, replicated)`,
 /// with `k` relative to the read footprint: when the analysis narrowed the read of a constant
-/// select to the selected bits (`CARC_NO_NARROW_READS`), the footprint already starts at `k`.
+/// select to the selected bits (`CARC_NARROW_READS=1`), the footprint already starts at `k`.
 fn pure_copy(d: &Design, def: DefId, body: &Body, n: u64, rw: u64) -> Option<(u64, bool)> {
     if body.blocks.len() != 1 {
         return None;

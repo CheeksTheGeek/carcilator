@@ -196,6 +196,81 @@ pub(crate) fn design_has_force(d: &Design) -> bool {
         || d.classes.iter().any(|c| c.bodies.iter().any(force))
 }
 
+/// The variables of the single instance of `d` that a `force`/`release` names (their root
+/// variable: `force v[3:0]` names `v`), as `(Definition, variable)`. `None` when the design is not
+/// one instance, a `force` names something that is no variable of it (a package variable, a class
+/// field, a concatenation of those), or a variable is `forceable` (the VPI/`--public-flat-rw`
+/// force controls reach it from outside). Such a variable lives in a kernel cell, never in a
+/// native field of the static partition: every unit that touches it runs on the event kernel,
+/// whose stores consult the force state.
+pub(crate) fn forced_vars(d: &Design) -> Option<std::collections::HashSet<(usize, usize)>> {
+    if d.insts.len() != 1 || d.tops.len() != 1 {
+        return None;
+    }
+    let def = d.insts[d.tops[0]].def;
+    let df = &d.defs[def];
+    if df.vars.iter().any(|v| v.attrs.forceable) {
+        return None;
+    }
+    // Package and class bodies may force a variable of the instance through a hierarchical path.
+    let other = d.packages.iter().any(|p| {
+        p.bodies.iter().any(|b| {
+            b.values.iter().any(|vd| {
+                matches!(
+                    vd.op,
+                    Op::Write {
+                        kind: WriteKind::Force | WriteKind::Release,
+                        ..
+                    }
+                )
+            })
+        })
+    }) || d.classes.iter().any(|c| {
+        c.bodies.iter().any(|b| {
+            b.values.iter().any(|vd| {
+                matches!(
+                    vd.op,
+                    Op::Write {
+                        kind: WriteKind::Force | WriteKind::Release,
+                        ..
+                    }
+                )
+            })
+        })
+    });
+    if other {
+        return None;
+    }
+    fn roots(p: &Place, def: usize, out: &mut std::collections::HashSet<(usize, usize)>) -> bool {
+        match p {
+            Place::Var(v) | Place::Hier(_, v) => {
+                out.insert((def, v.index()));
+                true
+            }
+            // a local: forcing it is an ordinary store
+            Place::Local(_) => true,
+            Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => roots(b, def, out),
+            Place::Concat(ps) => ps.iter().all(|q| roots(q, def, out)),
+            Place::Pkg(..) | Place::ClassField(..) | Place::ClassStatic(..) => false,
+        }
+    }
+    let mut out = std::collections::HashSet::new();
+    for b in df.bodies.iter() {
+        for vd in b.values.iter() {
+            if let Op::Write {
+                place,
+                kind: WriteKind::Force | WriteKind::Release,
+                ..
+            } = &vd.op
+                && !roots(place, def.index(), &mut out)
+            {
+                return None;
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Where a variable lives in the hierarchical emitter, after following port aliases.
 pub(crate) struct VarLoc {
     /// Instance owning the storage.
@@ -544,6 +619,9 @@ pub(crate) struct Em<'a, 'b> {
     cur_block: usize,
     /// The block being emitted can reach itself (a `$finish` there ends a process at once).
     on_cycle: bool,
+    /// The block being emitted is inside a fork branch (before the join block): a `$finish` there
+    /// ends the branch without its `done()` (Verilator `AstFinishFork`).
+    in_fork: bool,
     /// The body is generated as an async machine (`asyn.rs`): SSA values live in `vs`, the
     /// locals behind `lcr`, suspension is `await`.
     pub asyn: bool,
@@ -587,6 +665,7 @@ impl<'a, 'b> Em<'a, 'b> {
             mode: Mode::Process,
             cur_block: 0,
             on_cycle: false,
+            in_fork: false,
             asyn: false,
             mid: String::new(),
             term_init: false,
@@ -931,15 +1010,6 @@ impl<'a, 'b> Em<'a, 'b> {
                     }
                     b => self.resolve(b)?,
                 };
-                if r.narr
-                    && matches!(r.pty, Pty::T(t) if matches!(types.get(t), Type::Unpacked { .. }))
-                    && !r.elems.is_empty()
-                {
-                    return unsup(format!(
-                        "event kernel access to a multi-dimensional native array (NATARR:{})",
-                        r.native.map_or(0, |n| n.0)
-                    ));
-                }
                 if let Pty::T(t) = r.pty
                     && let Type::Assoc { elem, key } = types.get(t)
                 {
@@ -971,6 +1041,17 @@ impl<'a, 'b> Em<'a, 'b> {
                         }
                         Type::Unpacked { elem, range } => {
                             let pos = format!("ops::upos({idx}, {}, {})", range.left, range.right);
+                            if r.narr && !r.elems.is_empty() {
+                                // the next dimension of a multi-dimensional native array: the
+                                // storage is flat, the position is `outer * len + inner`
+                                let outer = r.elems.pop().unwrap_or_default();
+                                r.elems.push(format!(
+                                    "{outer}.zip({pos}).map(|(a, b)| a * {} + b)",
+                                    range.len()
+                                ));
+                                r.pty = Pty::T(*elem);
+                                return Ok(r);
+                            }
                             if r.val {
                                 r.dsteps.push(format!("{pos}.map(Step::Elem)"));
                             } else {
@@ -1039,6 +1120,38 @@ impl<'a, 'b> Em<'a, 'b> {
         })
     }
 
+    /// The place `p` as a whole one-dimensional native unpacked array of the current instance:
+    /// (variable, element width, number of elements, kernel cell). Event-driven code reads such
+    /// an array as a `Value::Array` of `BitVec` elements and stores one back element by element
+    /// (`natv` / `nats` of the top crate), then tells the static side (`dirty_in`) and the
+    /// waiters (`arr_sync`) as a store of one element does.
+    fn whole_native(&self, p: &Place) -> Option<(usize, u32, usize, u32)> {
+        let v = match p {
+            Place::Var(v) if !matches!(self.cx.own, Own::Pkg(_)) => v.index(),
+            Place::Hier(path, v) if self.cx.walk(self.cx.cur, path) == Some(self.cx.cur) => {
+                v.index()
+            }
+            _ => return None,
+        };
+        if !self.cx.native_arr.contains(&v) || !self.cx.typed {
+            return None;
+        }
+        let types = self.types();
+        let decl = &self.cx.d.defs[self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def].vars
+            [carc_ir::VarId::new(v)];
+        let Type::Unpacked { elem, range } = types.get(decl.ty) else {
+            return None;
+        };
+        let ew = types.bits_info(*elem)?.width;
+        let loc = self.cx.var_loc(self.cx.cur, v);
+        (loc.net.is_none() && (1..=crate::fast::MAX_WIDE).contains(&ew)).then_some((
+            v,
+            ew,
+            range.len() as usize,
+            loc.cell,
+        ))
+    }
+
     /// The place of a native unpacked array `v` (`w.sd.v<v>`) before its element is selected. The
     /// elements are two-state integers of at most 128 bits; anything else keeps the failure that
     /// replans the array out of the native fields.
@@ -1046,8 +1159,15 @@ impl<'a, 'b> Em<'a, 'b> {
         let types = self.types();
         let decl = &self.cx.d.defs[self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def].vars
             [carc_ir::VarId::new(v)];
+        // the element under every unpacked dimension (the storage is flat)
         let ew = match types.get(decl.ty) {
-            Type::Unpacked { elem, .. } => types.bits_info(*elem).map(|i| i.width),
+            Type::Unpacked { elem, .. } => {
+                let mut leaf = *elem;
+                while let Type::Unpacked { elem, .. } = types.get(leaf) {
+                    leaf = *elem;
+                }
+                types.bits_info(leaf).map(|i| i.width)
+            }
             _ => None,
         };
         let loc = self.cx.var_loc(self.cx.cur, v);
@@ -1135,6 +1255,15 @@ impl<'a, 'b> Em<'a, 'b> {
     }
 
     fn read_expr(&mut self, p: &Place, ty: carc_ir::TypeId) -> Res<String> {
+        if let Some((v, ew, _, _)) = self.whole_native(p) {
+            // a whole native array as a value
+            let el = if ew > 128 {
+                format!("bvw({ew}, x)")
+            } else {
+                format!("bv({ew}, *x as u128)")
+            };
+            return Ok(format!("natv(&w.sd.v{v}, |x| {el})"));
+        }
         let pr = self.resolve(p)?;
         let r = self.rtv(ty)?;
         if pr.narr {
@@ -1409,6 +1538,17 @@ impl<'a, 'b> Em<'a, 'b> {
             } else {
                 let _ = writeln!(s, "if k.watched({c}) {{ k.notify({c}, &{cell}); }}");
             }
+            if let Some((i, _)) = pr.native
+                && !pr.narr
+                && crate::fast::np_synced(
+                    self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                        .def
+                        .index(),
+                    i,
+                )
+            {
+                let _ = writeln!(s, "w.sd.np{i} = w.sd.v{i};");
+            }
             if self.cx.dirty.contains(&(c as usize)) {
                 let _ = writeln!(s, "k.dirty_in({c});");
             }
@@ -1469,9 +1609,12 @@ impl<'a, 'b> Em<'a, 'b> {
             {
                 let l = format!("p{}", self.next_label());
                 let lines = pr.resolve_lines(&l);
-                return Ok(Some(format!(
-                    "'{l}: {{ {lines} terms.push(term_nelem({c}, {edge}, e0 as u32, {ew}, w.sd.v{i}[e0] as u128)); }}\n"
-                )));
+                let term = if ew > 128 {
+                    format!("term_nelem_big({c}, {edge}, e0 as u32, bvw({ew}, &w.sd.v{i}[e0]))")
+                } else {
+                    format!("term_nelem({c}, {edge}, e0 as u32, {ew}, w.sd.v{i}[e0] as u128)")
+                };
+                return Ok(Some(format!("'{l}: {{ {lines} terms.push({term}); }}\n")));
             }
             return unsup(format!(
                 "event control on a native array element (NATARR:{})",
@@ -2886,6 +3029,42 @@ impl<'a, 'b> Em<'a, 'b> {
         if let Place::Concat(parts) = place {
             return self.emit_concat_store(parts, valexpr, kind);
         }
+        if let Some((v, ew, _, cell)) = self.whole_native(place)
+            && matches!(
+                kind,
+                WriteKind::Blocking
+                    | WriteKind::ProcAssign
+                    | WriteKind::NonBlocking { delay: None }
+            )
+        {
+            // a whole native array stored element by element
+            let set = crate::fast::ub_to(ew, "b");
+            let dirty = if self.cx.dirty.contains(&(cell as usize)) {
+                format!(" k.dirty_in({cell});")
+            } else {
+                String::new()
+            };
+            let sync = if crate::fast::arr_synced(
+                self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                    .def
+                    .index(),
+                v,
+            ) {
+                format!(" arr_sync{v}(&mut w.sd, k);")
+            } else {
+                String::new()
+            };
+            let core = format!("nats(&mut w.sd.v{v}, &nv, |b| {set});{dirty}{sync}");
+            if matches!(kind, WriteKind::NonBlocking { .. }) {
+                let _ = writeln!(
+                    self.out,
+                    "{{ let nv = {valexpr}.clone(); k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {core} }})); }}"
+                );
+            } else {
+                let _ = writeln!(self.out, "{{ let nv = {valexpr}.clone(); {core} }}");
+            }
+            return Ok(());
+        }
         let mut pr = self.resolve(place)?;
         let l = format!("p{}", self.next_label());
         let lines = pr.resolve_lines(&l);
@@ -3997,7 +4176,20 @@ impl<'a, 'b> Em<'a, 'b> {
                 let stop = matches!(f, SysFn::Stop { .. });
                 // In a loop Verilator leaves the loop (it tests `gotFinish`), so the process
                 // ends at once; elsewhere the straight-line code after `$finish` still runs.
-                if self.on_cycle && matches!(self.mode, Mode::Process) {
+                if self.asyn
+                    && self.in_fork
+                    && !stop
+                    && matches!(self.mode, Mode::Process)
+                    && std::env::var_os("CARC_NO_FORK_FINISH").is_none()
+                {
+                    // the branch ends here and does not count for its `join`
+                    let _ = writeln!(
+                        self.out,
+                        "k.finish({}, {line}, false); k.finish_in_fork(tc.tid); k.end(tc.tid); {}",
+                        rust_str(&file),
+                        self.bail()
+                    );
+                } else if self.on_cycle && matches!(self.mode, Mode::Process) {
                     let _ = writeln!(
                         self.out,
                         "if k.finish({}, {line}, {stop}) {{ k.end(tc.tid); return; }}",
@@ -4507,7 +4699,11 @@ impl<'a, 'b> Em<'a, 'b> {
                 let _ = writeln!(self.out, "k.finish({}, {l}, {stop});", rust_str(&f));
                 if self.asyn {
                     // The thread ends here, wherever in the call chain it is (callers test it).
-                    let _ = writeln!(self.out, "k.end(tc.tid); {}", self.bail());
+                    let _ = writeln!(
+                        self.out,
+                        "k.finish_in_fork(tc.tid); k.end(tc.tid); {}",
+                        self.bail()
+                    );
                     return Ok(());
                 }
                 match mode {
@@ -4724,7 +4920,28 @@ impl<'a, 'b> Em<'a, 'b> {
     /// Statements assigning every constant value of the body (for arming event lists). With
     /// `reads`, the reads of module and package variables too (`prefill_reads`): the handle of a
     /// term through a class field.
-    pub fn const_defs(&mut self, reads: bool) -> Res<String> {
+    /// The values the places of `ev` compute their addresses from (an index `v[ix]`), with every
+    /// value those depend on: what arming the wait has to know. A run-time index is read when the
+    /// thread arms, as `prefill_reads` does in the interpreter.
+    pub fn term_address_values(&self, ev: &EventExpr) -> Vec<bool> {
+        let body = self.body;
+        let mut need = vec![false; body.values.len()];
+        let mut work: Vec<ValueId> = Vec::new();
+        for t in &ev.terms {
+            t.place.values(&mut |v| work.push(v));
+        }
+        while let Some(v) = work.pop() {
+            if std::mem::replace(&mut need[v.index()], true) {
+                continue;
+            }
+            body.values[v].op.operands(&mut |o| work.push(o));
+        }
+        need
+    }
+
+    /// [`Self::const_defs`], where a `Read` is emitted only for the values marked in `reads_of`
+    /// (and every read when `reads`).
+    pub fn const_defs_for(&mut self, reads: bool, reads_of: Option<&[bool]>) -> Res<String> {
         let body = self.body;
         let saved = std::mem::take(&mut self.out);
         // As `prefill_consts` in the interpreter: constants, and the pure operations whose
@@ -4734,7 +4951,8 @@ impl<'a, 'b> Em<'a, 'b> {
             let ok = match &vd.op {
                 Op::Const(_) => true,
                 Op::Read(p) => {
-                    reads && matches!(p, Place::Var(_) | Place::Hier(..) | Place::Pkg(..))
+                    (reads || reads_of.is_some_and(|n| n[id.index()]))
+                        && matches!(p, Place::Var(_) | Place::Hier(..) | Place::Pkg(..))
                 }
                 Op::Un(_, a) | Op::ZExt(a) | Op::SExt(a) | Op::Trunc(a) | Op::Cast(a) => {
                     known[a.index()]
@@ -4755,6 +4973,7 @@ impl<'a, 'b> Em<'a, 'b> {
         self.mode = mode;
         let body = self.body;
         self.out.push_str(start);
+        let fork_set = fork_branch_blocks(body);
         if self.asyn {
             let _ = write!(
                 self.out,
@@ -4768,6 +4987,7 @@ impl<'a, 'b> Em<'a, 'b> {
         for (bid, blk) in body.blocks.iter_enumerated() {
             let _ = writeln!(self.out, "{} => {{", bid.index());
             self.on_cycle = block_on_cycle(body, bid);
+            self.in_fork = fork_set[bid.index()];
             for v in &blk.ops {
                 let vd = &body.values[*v];
                 self.emit_op(*v, vd)?;
@@ -4823,6 +5043,28 @@ fn elem_of(t: &carc_ir::TypeTable, ty: carc_ir::TypeId) -> Option<carc_ir::TypeI
         Type::Queue { elem, .. } | Type::Dynamic { elem } => Some(*elem),
         _ => None,
     }
+}
+
+/// The blocks inside a fork branch: reachable from a branch start without passing the fork's
+/// join block (`resume`).
+fn fork_branch_blocks(body: &carc_ir::Body) -> Vec<bool> {
+    let mut inside = vec![false; body.blocks.len()];
+    for (_, blk) in body.blocks.iter_enumerated() {
+        let carc_ir::Terminator::Fork {
+            branches, resume, ..
+        } = &blk.term
+        else {
+            continue;
+        };
+        let mut stack: Vec<carc_ir::BlockId> = branches.clone();
+        while let Some(b) = stack.pop() {
+            if b == *resume || std::mem::replace(&mut inside[b.index()], true) {
+                continue;
+            }
+            stack.extend(body.successors(b));
+        }
+    }
+    inside
 }
 
 /// True when `start` can reach itself through the control-flow graph of `body`

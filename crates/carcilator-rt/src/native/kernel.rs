@@ -251,6 +251,25 @@ pub fn term_nelem(cell: u32, edge: Edge, idx: u32, width: u32, now: u128) -> Ter
     }
 }
 
+/// [`term_nelem`] for an element of more than 128 bits, currently `now`.
+pub fn term_nelem_big(cell: u32, edge: Edge, idx: u32, now: BitVec) -> Term {
+    Term {
+        cell,
+        lsb: 0,
+        width: 0,
+        edge,
+        last: now,
+        fast: false,
+        lv: 0,
+        n4: false,
+        lu: 0,
+        nw: 0,
+        lval: None,
+        steps: Some(vec![Step::Elem(idx as usize)]),
+        get: None,
+    }
+}
+
 /// A watched natively held unpacked array as a whole (a read at a run-time index, a whole-array
 /// read): it fires when any element changes ([`Kernel::notify_elem`] is called for changes only).
 pub fn term_narr(cell: u32) -> Term {
@@ -568,6 +587,8 @@ enum Now<'a> {
     Small(u32, u128),
     /// One element of a natively held unpacked array changed: (index, width, new value).
     Elem(u32, u32, u128),
+    /// As `Elem` for an element wider than 128 bits: (index, new value).
+    ElemBig(u32, &'a BitVec),
 }
 
 impl Now<'_> {
@@ -575,6 +596,7 @@ impl Now<'_> {
         match *self {
             Now::Big(b) => std::borrow::Cow::Borrowed(b),
             Now::Val(_) => unreachable!("a value notification reached a bit term"),
+            Now::ElemBig(_, b) => std::borrow::Cow::Borrowed(b),
             Now::Small(w, v) | Now::Elem(_, w, v) => std::borrow::Cow::Owned(if w <= 64 {
                 BitVec::from_u64(w, v as u64)
             } else {
@@ -590,6 +612,7 @@ enum Pending {
     Val(Value),
     Small(u32, u128),
     Elem(u32, u32, u128),
+    ElemBig(u32, BitVec),
 }
 
 /// How the run ended.
@@ -1677,6 +1700,12 @@ impl<W> Kernel<W> {
         self.notify_now(cell, Now::Elem(idx, width, now));
     }
 
+    /// [`Kernel::notify_elem`] for an element of more than 128 bits.
+    #[inline]
+    pub fn notify_elem_big(&mut self, cell: u32, idx: u32, now: &BitVec) {
+        self.notify_now(cell, Now::ElemBig(idx, now));
+    }
+
     /// A net the time-0 settle moved from `pre` to `post` before any waiter existed: the waiters
     /// that subscribed since (with `post`) are taken back to `pre` and then told the change, so an
     /// edge of the settle fires them as it fires Verilator's triggers, whose previous values are
@@ -1703,10 +1732,15 @@ impl<W> Kernel<W> {
                 Now::Val(v) => Pending::Val(v.clone()),
                 Now::Small(w, v) => Pending::Small(w, v),
                 Now::Elem(i, w, v) => Pending::Elem(i, w, v),
+                Now::ElemBig(i, b) => Pending::ElemBig(i, b.clone()),
             };
             let same = |e: &(u32, Pending)| match (&e.1, &p) {
-                (Pending::Elem(a, ..), Pending::Elem(b, ..)) => e.0 == cell && a == b,
-                (Pending::Elem(..), _) | (_, Pending::Elem(..)) => false,
+                (
+                    Pending::Elem(a, ..) | Pending::ElemBig(a, _),
+                    Pending::Elem(b, ..) | Pending::ElemBig(b, _),
+                ) => e.0 == cell && a == b,
+                (Pending::Elem(..) | Pending::ElemBig(..), _)
+                | (_, Pending::Elem(..) | Pending::ElemBig(..)) => false,
                 _ => e.0 == cell,
             };
             match self.pending.iter_mut().find(|e| same(e)) {
@@ -1858,19 +1892,19 @@ impl<W> Kernel<W> {
             if t.cell != cell {
                 continue;
             }
-            if let Now::Elem(i, w, v) = now {
+            if matches!(now, Now::Elem(..) | Now::ElemBig(..)) {
                 // A natively held array: the notified element against the term's element, or any
                 // element for a whole-array term
+                let i = match now {
+                    Now::Elem(i, ..) | Now::ElemBig(i, _) => i,
+                    _ => unreachable!(),
+                };
                 match t.steps.as_deref() {
                     Some([Step::Elem(e)]) => {
                         if *e != i as usize {
                             continue;
                         }
-                        let cur = if w <= 64 {
-                            BitVec::from_u64(w, v as u64)
-                        } else {
-                            BitVec::from_planes(w, &[v as u64, (v >> 64) as u64], &[0, 0])
-                        };
+                        let cur = now.big().into_owned();
                         if t.last == cur {
                             continue;
                         }
@@ -1937,7 +1971,7 @@ impl<W> Kernel<W> {
             if t.fast {
                 let n = match now {
                     Now::Small(_, v) => v,
-                    Now::Val(_) | Now::Elem(..) => unreachable!(),
+                    Now::Val(_) | Now::Elem(..) | Now::ElemBig(..) => unreachable!(),
                     Now::Big(b) => {
                         let p = b.val_plane();
                         u128::from(p[0]) | p.get(1).map_or(0, |h| u128::from(*h) << 64)
@@ -2329,6 +2363,7 @@ impl<W> Kernel<W> {
                 Pending::Val(v) => self.notify_now(*cell, Now::Val(v)),
                 Pending::Small(w, v) => self.notify_now(*cell, Now::Small(*w, *v)),
                 Pending::Elem(i, w, v) => self.notify_now(*cell, Now::Elem(*i, *w, *v)),
+                Pending::ElemBig(i, b) => self.notify_now(*cell, Now::ElemBig(*i, b)),
             }
         }
         pend.clear();

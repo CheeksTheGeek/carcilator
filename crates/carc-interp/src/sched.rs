@@ -170,6 +170,27 @@ impl<'d> Interp<'d> {
         let old = (!self.cells[c].waiters.is_empty()).then(|| self.cells[c].value.clone());
         let cell = &mut self.cells[c];
         if cell.forced && cell.force_mask.is_none() {
+            // A net driver's value is still kept (the forced value stays): a release re-resolves
+            // to what the drivers drove meanwhile (Verilator `__VforceRd`).
+            if let (Some(drv), Some(net), Value::Bits(cur)) =
+                (driver, cell.net.as_mut(), &cell.value)
+                && !matches!(net.resolution, Resolution::User(_))
+                && steps.iter().all(|s| matches!(s, Step::Bits(..)))
+            {
+                let w = cur.width();
+                let pos = match net.drivers.iter().position(|d| d.0 == drv) {
+                    Some(p) => p,
+                    None => {
+                        net.drivers.push((drv, BitVec::all_z(w)));
+                        net.drivers.len() - 1
+                    }
+                };
+                let mut sv = Value::Bits(net.drivers[pos].1.clone());
+                set_steps(&mut sv, steps, v.clone());
+                if let Value::Bits(b) = sv {
+                    net.drivers[pos].1 = b;
+                }
+            }
             let cur = cell.value.clone();
             set_steps(cell.shadow.get_or_insert(cur), steps, v);
             return;
@@ -797,7 +818,11 @@ impl<'d> Interp<'d> {
         if self.meta[tid].group.is_some() {
             self.meta[tid].alive = false;
             self.proc_ended(tid);
-            self.child_finished(tid);
+            // `$finish` in a fork branch ends it without its `done()`: the joining parent is
+            // never resumed (Verilator `AstFinishFork`).
+            if !std::mem::take(&mut self.meta[tid].finished_in_fork) {
+                self.child_finished(tid);
+            }
             return Ok(());
         }
         let Some(pi) = self.meta[tid].proc_info.clone() else {
@@ -839,6 +864,9 @@ impl<'d> Interp<'d> {
             Err(_) => {
                 // A term through a class handle (`always @ec.e`) needs the handle read first.
                 self.prefill_reads(&mut fr);
+                // pure arithmetic on what was just read (`@(posedge v[ix])`: the index is a cast
+                // of the variable `ix`)
+                self.prefill_consts(&mut fr);
                 match self.event_terms(&fr.env(), ev, Owner::Def(pi.def)) {
                     Ok(t) => t,
                     Err(e) if e.contains("null object") => {
@@ -989,6 +1017,9 @@ impl<'d> Interp<'d> {
                 // `$finish` outside a loop lets the rest of the straight-line code run, but in a
                 // loop Verilator leaves it (the loop tests `gotFinish`; t_while_finish,
                 // t_timing_finish2), so a thread that finishes inside a cycle ends at once.
+                if !had_finish && self.finish.is_some() && self.meta[tid].finished_in_fork {
+                    return Ok(Outcome::Done(Value::Void));
+                }
                 if !had_finish
                     && tid != 0
                     && !self.finish_at_entry
@@ -1160,6 +1191,7 @@ impl<'d> Interp<'d> {
                     }
                 }
                 Terminator::Finish(k) => {
+                    self.finish_in_fork(tid, &frames[top]);
                     match k {
                         FinishKind::Finish(l) => self.do_finish(loc, *l, false),
                         FinishKind::Stop(l) => self.do_finish(loc, *l, true),

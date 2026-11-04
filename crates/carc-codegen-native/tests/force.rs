@@ -33,6 +33,12 @@ fn same(name: &str, src: &str) {
     let got = run_generated_hier(&d, name);
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert_eq!(last_static_units(), 0, "{name}: expected the event kernel");
+    // the plain generator (static partition for what the force does not touch)
+    let got = run_generated(&d, &format!("{name}_s"));
+    assert_eq!(
+        want, got,
+        "{name}: static partition differs from the interpreter"
+    );
 }
 
 #[test]
@@ -201,4 +207,80 @@ endmodule
         p = f.display()
     );
     same("force_writemem", &src);
+}
+
+/// Like [`same`], with the plain generator (hierarchy inlining on): a design that uses `force`
+/// keeps the units that touch no forced variable in the static partition.
+fn same_static(name: &str, src: &str) {
+    let d = elaborate_src(name, src);
+    let want = interp(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(
+        last_static_units() > 0,
+        "{name}: a design with `force` ran entirely on the event kernel"
+    );
+}
+
+#[test]
+fn force_keeps_unrelated_logic_static() {
+    same_static(
+        "force_static_flat",
+        r#"
+module top;
+  logic clk = 0;
+  logic [7:0] cnt = 0;
+  logic [7:0] acc = 0;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin cnt <= cnt + 1; acc <= acc + cnt; end
+  wire [3:0] w = cnt[3:0];
+  logic [3:0] y;
+  always_comb y = w ^ 4'h5;
+  initial begin
+    #22 $display("a %0d %0d %h %h", cnt, acc, w, y);
+    force w = 4'hC;
+    #10 $display("b %0d %0d %h %h", cnt, acc, w, y);
+    release w;
+    #1 $display("c %0d %0d %h %h", cnt, acc, w, y);
+    #20 $display("d %0d %0d %h %h", cnt, acc, w, y);
+    $finish;
+  end
+endmodule
+"#,
+    );
+}
+
+#[test]
+fn force_in_a_hierarchy_flattens_to_the_static_path() {
+    same_static(
+        "force_static_hier",
+        r#"
+module cnt(input logic clk, output logic [7:0] q);
+  logic [7:0] r = 0;
+  always @(posedge clk) r <= r + 1;
+  wire [7:0] n = r;
+  assign q = n;
+endmodule
+module top;
+  logic clk = 0;
+  wire [7:0] q0, q1;
+  always #5 clk = ~clk;
+  cnt c0(.clk(clk), .q(q0));
+  cnt c1(.clk(clk), .q(q1));
+  wire [7:0] s = q0 + q1;
+  initial begin
+    #22 $display("a %0d %0d %0d", q0, q1, s);
+    force c0.n = 8'h40;
+    #10 $display("b %0d %0d %0d", q0, q1, s);
+    release c0.n;
+    #1 $display("c %0d %0d %0d", q0, q1, s);
+    force c1.q = 8'h99;
+    #10 $display("d %0d %0d %0d", q0, q1, s);
+    release c1.q;
+    #10 $display("e %0d %0d %0d", q0, q1, s);
+    $finish;
+  end
+endmodule
+"#,
+    );
 }

@@ -1390,12 +1390,13 @@ fn struct_assigned_whole_then_field_read_is_a_temporary() {
     let (d, def) = m.finish();
     let da = analyze(&d, def);
     let u = &da.units[unit(&da, p)];
-    assert_eq!(names(&da, &d, &u.reads), vec![n("t", 4, 6), n("d", 0, 4)]);
+    // the whole-struct write covers the field read (`Unit::covered`), with or without
+    // `CARC_NARROW_READS`
     assert!(
-        !u.reads.subtract(&u.temps).overlaps(&u.writes),
-        "reads {:?} temps {:?}",
+        !u.reads.subtract(&u.covered).overlaps(&u.writes),
+        "reads {:?} covered {:?}",
         names(&da, &d, &u.reads),
-        names(&da, &d, &u.temps)
+        names(&da, &d, &u.covered)
     );
 }
 

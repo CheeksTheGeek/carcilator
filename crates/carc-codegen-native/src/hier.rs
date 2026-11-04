@@ -261,10 +261,17 @@ fn nat_wait(cx: &Cx, body: &Body, pl: &Place, v: usize) -> Option<(u32, u32, Opt
     let carc_ir::Type::Unpacked { elem, range } = cx.d.types.get(ty) else {
         return None;
     };
-    let ew = cx.d.types.bits_info(*elem)?.width;
+    // the element type under every unpacked dimension; constant positions only for one dimension
+    let mut leaf = *elem;
+    let mut one_dim = true;
+    while let carc_ir::Type::Unpacked { elem, .. } = cx.d.types.get(leaf) {
+        leaf = *elem;
+        one_dim = false;
+    }
+    let ew = cx.d.types.bits_info(leaf)?.width;
     let cell = cx.var_loc(cx.cur, v).cell;
     let pos = match pl {
-        Place::Index(b, iv) if matches!(&**b, Place::Var(_)) => {
+        Place::Index(b, iv) if one_dim && matches!(&**b, Place::Var(_)) => {
             body.const_value(*iv)
                 .and_then(|k| i64::try_from(k).ok())
                 .and_then(|k| {

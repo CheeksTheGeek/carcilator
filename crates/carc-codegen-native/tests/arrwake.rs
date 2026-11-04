@@ -267,3 +267,103 @@ endmodule
         1,
     );
 }
+
+/// A two-dimensional array with wide (100 bit) elements: a static clocked unit writes it, the
+/// event-driven readers watch the whole array (a two-dimensional read is watched whole) and one
+/// run-time element.
+#[test]
+fn two_dimensional_wide_element_arrays_wake_their_waiters() {
+    check(
+        "aw_2d",
+        r#"
+module top;
+  logic clk = 0;
+  logic [99:0] m [2][3];
+  logic [99:0] w1 [3];
+  int cnt = 0;
+  int na = 0, nb = 0;
+  always #5 clk = ~clk;
+  always_ff @(posedge clk) begin
+    m[cnt[0]][cnt % 3] <= {cnt[3:0], 96'h1} + 100'(cnt);
+    w1[cnt % 3] <= 100'(cnt) << 70;
+    cnt <= cnt + 1;
+  end
+  always @* begin na++; if (m[1][2] == 100'd77) $display("never"); end
+  always @* begin nb++; if (w1[cnt % 3] == 100'd5) $display("never"); end
+  initial begin
+    for (int i = 0; i < 2; i++) for (int j = 0; j < 3; j++) m[i][j] = 0;
+    for (int j = 0; j < 3; j++) w1[j] = 0;
+    #100 $display("done na=%0d nb=%0d m12=%h", na, nb, m[1][2]);
+    $finish;
+  end
+endmodule
+"#,
+        "done na=",
+        1,
+    );
+}
+
+/// The event-driven side writes the array too (non-blocking, at a run-time index) while static
+/// combinational units and event-driven code read it; the array stays native.
+#[test]
+fn event_driven_writers_and_waiters_on_one_array() {
+    check(
+        "aw_dynwr2",
+        r#"
+module top;
+  logic clk = 0;
+  logic [7:0] arr [4];
+  logic [7:0] s0, s1;
+  int cnt = 0;
+  int n3 = 0, nr = 0;
+  always #5 clk = ~clk;
+  assign s0 = arr[0] + arr[1];
+  assign s1 = s0 ^ arr[3];
+  always @(posedge clk) begin
+    arr[cnt[1:0]] <= 8'(cnt * 11);
+    cnt <= cnt + 1;
+    if (cnt == 1000) $display("never");
+  end
+  always @(arr[3]) begin n3++; $display("a3=%0d s1=%0d t=%0t", arr[3], s1, $time); end
+  always @(s1) begin nr++; end
+  initial begin
+    for (int i = 0; i < 4; i++) arr[i] = 0;
+    #120 $display("done n3=%0d nr=%0d s1=%0d", n3, nr, s1);
+    $finish;
+  end
+endmodule
+"#,
+        "done n3=",
+        2,
+    );
+}
+
+/// A whole-array assignment by event-driven code is not expressible against the native fields:
+/// the array leaves them (as before this lane) and the design still runs as the interpreter does.
+#[test]
+fn whole_array_use_by_event_driven_code_falls_back_correctly() {
+    check(
+        "aw_whole",
+        r#"
+module top;
+  logic clk = 0;
+  logic [7:0] arr [4];
+  int cnt = 0, n = 0;
+  always #5 clk = ~clk;
+  always_ff @(posedge clk) begin
+    arr[cnt[1:0]] <= 8'(cnt + 1);
+    cnt <= cnt + 1;
+  end
+  always @(arr[2]) begin n++; $display("a2=%0d t=%0t", arr[2], $time); end
+  initial begin
+    arr = '{default: 8'd0};
+    #70 arr = '{8'd1, 8'd2, 8'd3, 8'd4};
+    #50 $display("done n=%0d", n);
+    $finish;
+  end
+endmodule
+"#,
+        "done n=",
+        0,
+    );
+}

@@ -1270,6 +1270,66 @@ fn counted_loop_temporaries_are_private() {
     assert_eq!(names(&da, &d, &u.temps), vec![n("t", 0, 32), n("i", 0, 32)]);
 }
 
+/// `region_end[i] = base + size; match[i] = f(x) & addr < region_end[i];` (flash_mp_data_region_sel):
+/// a pure call in the counted loop must not stop the loop from being run through, or `t` looks
+/// like a variable the unit reads before it writes.
+#[test]
+fn counted_loop_temporary_with_a_pure_call_is_private() {
+    let mut m = module("t");
+    let t8 = m.ty(8);
+    let ta = m.d.types.unpacked(t8, Range { left: 0, right: 3 });
+    let a = m.var_of("a", ta);
+    let t = m.var_of("t", ta);
+    let ti = m.d.types.bits(32, true, true);
+    let i = m.var_of("i", ti);
+    let (x, _) = m.var("x", 8);
+    let (g, _) = m.var("g", 8);
+    let f = with_funcs(&mut m, g, t8);
+    let p = m.comb(|bb| {
+        counted_loop(bb, i, ti, (0, BinOp::Lt, 4, 1), |bb| {
+            let iv = rd(bb, i, ti);
+            let v = rd(bb, x, t8);
+            bb.assign(BodyBuilder::index(Place::Var(t), iv), v);
+            let iv = rd(bb, i, ti);
+            let r = bb.read(BodyBuilder::index(Place::Var(t), iv), t8);
+            let c = call(bb, f, t8, vec![Arg::Val(r)]);
+            let iv = rd(bb, i, ti);
+            bb.assign(BodyBuilder::index(Place::Var(a), iv), c);
+        });
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(names(&da, &d, &u.temps), vec![n("t", 0, 32), n("i", 0, 32)]);
+}
+
+/// The same loop, but the called function reads `t` itself (`g` is `t`'s storage): the callee sees
+/// the variable, so it is not a private temporary.
+#[test]
+fn counted_loop_temporary_the_callee_reads_is_not_private() {
+    let mut m = module("t");
+    let t8 = m.ty(8);
+    let ti = m.d.types.bits(32, true, true);
+    let i = m.var_of("i", ti);
+    let (t, _) = m.var("t", 8);
+    let (x, _) = m.var("x", 8);
+    let (y, _) = m.var("y", 8);
+    let f = with_funcs(&mut m, t, t8);
+    let p = m.comb(|bb| {
+        counted_loop(bb, i, ti, (0, BinOp::Lt, 4, 1), |bb| {
+            let v = rd(bb, x, t8);
+            bb.assign(Place::Var(t), v);
+            let r = rd(bb, t, t8);
+            let c = call(bb, f, t8, vec![Arg::Val(r)]);
+            bb.assign(Place::Var(y), c);
+        });
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(names(&da, &d, &u.temps), vec![n("i", 0, 32)]);
+}
+
 #[test]
 fn counted_loop_reading_before_writing_is_not_private() {
     // for (i = 0; i < 4; i++) begin a[i] = t[i]; t[i] = x; end : the read sees the last activation

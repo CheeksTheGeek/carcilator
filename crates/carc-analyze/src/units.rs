@@ -259,6 +259,7 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
         Ctx::Def,
         body,
         &fp.reads_fn.union(&fp.reads_task).union(&fp.writes_callee),
+        !fp.flags.opaque_calls,
     );
     let class = if class == UnitClass::Level
         && waits_only_at_entry

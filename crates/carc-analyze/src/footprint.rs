@@ -994,9 +994,20 @@ pub struct CombDeps {
 /// read or write, `Footprint::reads_fn | reads_task | writes_callee`) does not touch the
 /// candidate: the callee then neither sees nor changes the temporary, so the call cannot make it
 /// observable. Empty when the body contains anything the analysis does not follow (a DPI call,
-/// aggregates, suspension, `output`-style arguments).
-pub fn private_temps(env: Env<'_>, ctx: Ctx, body: &Body, callee: &AccessSet) -> AccessSet {
-    let sc = Scan::new(env, ctx, body);
+/// aggregates, suspension, `output`-style arguments). `calls_followed`: no call of the body is
+/// opaque (`Flags::opaque_calls` clear), so `callee` is everything the calls touch.
+pub fn private_temps(
+    env: Env<'_>,
+    ctx: Ctx,
+    body: &Body,
+    callee: &AccessSet,
+    calls_followed: bool,
+) -> AccessSet {
+    let mut sc = Scan::new(env, ctx, body);
+    // with every call resolved, a counted loop may contain calls with input-only arguments that
+    // do not touch the counter (`region_match[i] = ... f(cfg[i])`): they stay in the loop
+    // instead of making it an ordinary cycle that contributes no must-write
+    sc.callee = calls_followed.then_some(callee);
     for vd in body.values.iter() {
         match &vd.op {
             Op::Call { args, .. } if args.iter().any(|a| matches!(a, Arg::Place(_))) => {

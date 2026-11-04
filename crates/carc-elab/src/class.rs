@@ -666,15 +666,45 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// Implicit `super.new(...)` (or the base constructor's defaults) and the property
     /// initialisers, at the start of a constructor without an explicit `super.new`.
     pub(crate) fn ctor_prologue(&mut self, ci: &ClassInfo<'d>) {
-        let args = ci
+        let mut args = ci
             .sym
             .as_type()
             .and_then(|t| t.class_base_constructor_call())
             .and_then(|e| e.new_class_constructor_call())
             .map(|c| c.operands())
             .unwrap_or_default();
+        self.pad_extern_ctor_defaults(ci.sym, &mut args);
         let _ = self.base_ctor_call(ci.id, &args, sv_lang::SourceSpan::default());
         self.emit_inits(&ci.props);
+    }
+
+    /// The implicit `super.new()` of a class without a constructor lists no arguments when the
+    /// base constructor is `extern` (slang binds the call before the out-of-block definition
+    /// supplies the formals): append the declared default of each missing formal.
+    fn pad_extern_ctor_defaults(&self, class: SSym<'d>, args: &mut Vec<Expression<'d>>) {
+        let Some(base) = class
+            .as_type()
+            .and_then(|t| t.class_base())
+            .map(|b| b.canonical().as_symbol())
+        else {
+            return;
+        };
+        let Some(proto) = base.members().find(|m| {
+            m.kind() == YK::MethodPrototype
+                && m.method_prototype_flags().contains(MethodFlags::CONSTRUCTOR)
+        }) else {
+            return;
+        };
+        let n = proto.method_prototype_argument_count() as usize;
+        for i in args.len()..n {
+            let Some(d) = proto
+                .method_prototype_argument(i as u32)
+                .and_then(|a| a.formal_argument_default_value())
+            else {
+                return;
+            };
+            args.push(d);
+        }
     }
 
     /// Call the base class constructor on `this`.

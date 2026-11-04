@@ -372,6 +372,7 @@ fn seqconst_apply(design: &Design, testbench: Option<&str>, lay: &Layout) -> Opt
     if !seqconst_enabled()
         || testbench.is_some()
         || lay.cxx_main
+        || lay.needs_model
         || lay.vpi
         || lay.trace.is_some()
         || crate::body::design_has_force(design)

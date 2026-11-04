@@ -168,6 +168,16 @@ fn unit_failed(key: (usize, usize), why: &str) {
     UNIT_FAILED.with(|c| c.borrow_mut().push(key));
 }
 
+/// Per static unit `(Definition, unit)`: the native variables it reads (prefix, variable, owner)
+/// and writes (prefix, variable, owner, non-blocking, partial).
+type UnitIo = BTreeMap<
+    (usize, usize),
+    (
+        Vec<(String, usize, carc_ir::DefId)>,
+        Vec<(String, usize, carc_ir::DefId, bool, bool)>,
+    ),
+>;
+
 /// Do the dynamic and the static writers of top variable `v` write disjoint bits, so that the
 /// two sides can share its native field? Every dynamic writer needs a unit with exact bit
 /// footprints (`dyn_units` as long as `ndyn`: writers without a unit, such as DPI exports and
@@ -184,13 +194,7 @@ fn bit_disjoint_writers(
     ndyn: usize,
     statics: &[UnitRef],
     top: InstId,
-    fn_io: &BTreeMap<
-        (usize, usize),
-        (
-            Vec<(String, usize, carc_ir::DefId)>,
-            Vec<(String, usize, carc_ir::DefId, bool, bool)>,
-        ),
-    >,
+    fn_io: &UnitIo,
 ) -> bool {
     if std::env::var_os("CARC_NO_DISJOINT_WRITERS").is_some() {
         return false;

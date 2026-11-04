@@ -481,12 +481,42 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
     // `force`/`release` need every store to go through the kernel's force state: no static
     // partition (its stores are unguarded). One instance runs on the plain kernel layout, a
     // hierarchy on the hierarchical emitter.
+    // A design with `force` keeps the static partition for everything that touches no forced
+    // variable: forced variables stay in kernel cells (never native fields), so the units that
+    // read or write one run on the event kernel, whose stores consult the force state.
+    // `CARC_NO_FORCE_STATIC=1` keeps the whole design on the kernel (A/B switch).
     if crate::body::design_has_force(design) {
-        return if design.insts.len() == 1 {
-            emit_with(design, None, testbench, lay)
-        } else {
-            crate::hier::emit(design, testbench, lay)
-        };
+        let enabled = std::env::var_os("CARC_NO_FORCE_STATIC").is_none()
+            && testbench.is_none()
+            && !lay.vpi
+            && lay.inline_hier;
+        let mut planned_forced = false;
+        if enabled && design.insts.len() > 1 {
+            // The hierarchy inlined into one instance names its forced variables; a hierarchy
+            // that does not flatten, or whose flat model has no static unit, runs on the kernel.
+            if let Ok(f) = carc_schedule::flatten::flatten(design)
+                && let Ok(em) = emit_planned(&f.design, testbench, lay)
+                && has_model(&em, lay)
+                && em.static_units > 0
+            {
+                return Ok(em);
+            }
+        } else if enabled
+            && design.insts.len() == 1
+            && let Some(forced) = crate::body::forced_vars(design)
+        {
+            let mut ex = crate::fast::excluded_arrays();
+            ex.extend(forced);
+            crate::fast::set_excluded_arrays(ex);
+            planned_forced = true;
+        }
+        if !planned_forced {
+            return if design.insts.len() == 1 {
+                emit_with(design, None, testbench, lay)
+            } else {
+                crate::hier::emit(design, testbench, lay)
+            };
+        }
     }
     // The static partition first; a single-instance design the planner cannot take runs entirely
     // on the event kernel as before.

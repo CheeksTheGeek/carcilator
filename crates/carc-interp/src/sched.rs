@@ -172,7 +172,8 @@ impl<'d> Interp<'d> {
         if cell.forced && cell.force_mask.is_none() {
             // A net driver's value is still kept (the forced value stays): a release re-resolves
             // to what the drivers drove meanwhile (Verilator `__VforceRd`).
-            if let (Some(drv), Some(net), Value::Bits(cur)) = (driver, cell.net.as_mut(), &cell.value)
+            if let (Some(drv), Some(net), Value::Bits(cur)) =
+                (driver, cell.net.as_mut(), &cell.value)
                 && !matches!(net.resolution, Resolution::User(_))
                 && steps.iter().all(|s| matches!(s, Step::Bits(..)))
             {

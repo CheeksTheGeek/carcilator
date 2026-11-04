@@ -196,6 +196,81 @@ pub(crate) fn design_has_force(d: &Design) -> bool {
         || d.classes.iter().any(|c| c.bodies.iter().any(force))
 }
 
+/// The variables of the single instance of `d` that a `force`/`release` names (their root
+/// variable: `force v[3:0]` names `v`), as `(Definition, variable)`. `None` when the design is not
+/// one instance, a `force` names something that is no variable of it (a package variable, a class
+/// field, a concatenation of those), or a variable is `forceable` (the VPI/`--public-flat-rw`
+/// force controls reach it from outside). Such a variable lives in a kernel cell, never in a
+/// native field of the static partition: every unit that touches it runs on the event kernel,
+/// whose stores consult the force state.
+pub(crate) fn forced_vars(d: &Design) -> Option<std::collections::HashSet<(usize, usize)>> {
+    if d.insts.len() != 1 || d.tops.len() != 1 {
+        return None;
+    }
+    let def = d.insts[d.tops[0]].def;
+    let df = &d.defs[def];
+    if df.vars.iter().any(|v| v.attrs.forceable) {
+        return None;
+    }
+    // Package and class bodies may force a variable of the instance through a hierarchical path.
+    let other = d.packages.iter().any(|p| {
+        p.bodies.iter().any(|b| {
+            b.values.iter().any(|vd| {
+                matches!(
+                    vd.op,
+                    Op::Write {
+                        kind: WriteKind::Force | WriteKind::Release,
+                        ..
+                    }
+                )
+            })
+        })
+    }) || d.classes.iter().any(|c| {
+        c.bodies.iter().any(|b| {
+            b.values.iter().any(|vd| {
+                matches!(
+                    vd.op,
+                    Op::Write {
+                        kind: WriteKind::Force | WriteKind::Release,
+                        ..
+                    }
+                )
+            })
+        })
+    });
+    if other {
+        return None;
+    }
+    fn roots(p: &Place, def: usize, out: &mut std::collections::HashSet<(usize, usize)>) -> bool {
+        match p {
+            Place::Var(v) | Place::Hier(_, v) => {
+                out.insert((def, v.index()));
+                true
+            }
+            // a local: forcing it is an ordinary store
+            Place::Local(_) => true,
+            Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => roots(b, def, out),
+            Place::Concat(ps) => ps.iter().all(|q| roots(q, def, out)),
+            Place::Pkg(..) | Place::ClassField(..) | Place::ClassStatic(..) => false,
+        }
+    }
+    let mut out = std::collections::HashSet::new();
+    for b in df.bodies.iter() {
+        for vd in b.values.iter() {
+            if let Op::Write {
+                place,
+                kind: WriteKind::Force | WriteKind::Release,
+                ..
+            } = &vd.op
+                && !roots(place, def.index(), &mut out)
+            {
+                return None;
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Where a variable lives in the hierarchical emitter, after following port aliases.
 pub(crate) struct VarLoc {
     /// Instance owning the storage.

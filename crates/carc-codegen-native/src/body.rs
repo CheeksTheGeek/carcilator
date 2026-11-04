@@ -3055,10 +3055,23 @@ impl<'a, 'b> Em<'a, 'b> {
             return Ok(false);
         }
         let sink = self.cx.pure_fns.clone();
-        let Ok(pf) =
-            crate::fast::pure_function(d, def, pkg, carc_ir::FuncId::new(fi), args.len(), &sink)
-        else {
-            return Ok(false);
+        let pf = match crate::fast::pure_function(
+            d,
+            def,
+            pkg,
+            carc_ir::FuncId::new(fi),
+            args.len(),
+            &sink,
+        ) {
+            Ok(pf) => pf,
+            Err(e) => {
+                if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                    eprintln!(
+                        "carc-native: function f{fi} of {own:?} (instance {inst}) is not called typed from event-driven code: {e}"
+                    );
+                }
+                return Ok(false);
+            }
         };
         let wide = |w: u32| w > 128;
         let mut call = Vec::new();

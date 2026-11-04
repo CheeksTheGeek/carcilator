@@ -9,8 +9,14 @@ endpackage
 module top;
   logic clk = 0;
   always #5 clk = ~clk;
+  // unpacked array parameters read by functions, with a dynamic index and a descending range
+  localparam int Idx1 [5] = '{4, 0, 1, 2, 3};
+  localparam int Pi [5][5] = '{'{0, 3, 1, 4, 2}, '{1, 4, 2, 0, 3}, '{2, 0, 3, 1, 4}, '{3, 1, 4, 2, 0}, '{4, 2, 0, 3, 1}};
+  localparam logic [63:0] Rc [3:0] = '{64'h8000000080008008, 64'h0000000080000001, 64'h800000000000808a, 64'h0000000000008082};
   logic [7:0] cnt = 0;
   always @(posedge clk) cnt <= cnt + 8'd3;
+  logic [7:0] pc = 0;
+  always @(posedge clk) pc <= pc + 8'(Idx1[cnt % 5]) + 8'(Pi[cnt % 5][pc % 5]);
 
   function automatic logic [255:0] smear(logic [255:0] a);
     logic [255:0] r;
@@ -27,6 +33,11 @@ module top;
     logic [7:0] r;
     r = 0;
     for (int i = 0; i < 32; i++) r ^= a[i*8 +: 8];
+    return r;
+  endfunction
+  function automatic logic [255:0] lanes(logic [255:0] a);
+    logic [255:0] r;
+    for (int x = 0; x < 4; x++) r[x*64 +: 64] = a[Idx1[x] * 8 +: 64] ^ Rc[x] ^ 64'(Pi[x][x + 1]);
     return r;
   endfunction
   function automatic signed [15:0] sgn(logic signed [11:0] a, logic signed [11:0] b);
@@ -46,8 +57,9 @@ module top;
       #3;
       x = mix(x, x << 7 ^ 256'(k));
       y = pk::rot(y, k + 3);
+      x = lanes(x);
       f = fold(x);
-      $display("%0t k=%0d x=%h y=%h f=%h sgn=%0d cnt=%0d", $time, k, x, y, f, sgn(s0, s1), cnt);
+      $display("%0t k=%0d x=%h y=%h f=%h sgn=%0d cnt=%0d pc=%0d", $time, k, x, y, f, sgn(s0, s1), cnt, pc);
       s0 = s0 + 12'sd5;
     end
     $finish;

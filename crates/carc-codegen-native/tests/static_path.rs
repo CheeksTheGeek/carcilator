@@ -1718,6 +1718,10 @@ fn pure_functions_called_from_event_driven_threads_run_typed() {
         src.contains("pf::f") && src.contains("pub mod pf"),
         "the threads did not call the typed functions"
     );
+    assert!(
+        src.contains("const A: ["),
+        "unpacked array parameters are not constants of the typed code"
+    );
 }
 
 /// The replan loop is bounded (`MAX_REPLAN_ROUNDS`); a cascade of arrays longer than it is

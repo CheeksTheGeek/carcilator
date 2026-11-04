@@ -424,6 +424,49 @@ pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
     (any && len <= MAX_ARR && !i.four_state && ok_w).then_some(ArrInfo { ew: i.width, len })
 }
 
+/// The `const` item (named `A`) of an unpacked array parameter of two-state elements of at most
+/// 128 bits (`localparam int Idx [5] = '{4, 0, 1, 2, 3}`), the elements in storage order (position
+/// 0 is the `left` element of the outermost dimension, the innermost dimension varies fastest).
+pub(crate) fn param_array(d: &Design, def: DefId, v: VarId) -> Option<String> {
+    let var = &d.defs[def].vars[v];
+    let VarKind::Param { value } = &var.kind else {
+        return None;
+    };
+    let mut t = var.ty;
+    let mut len = 1usize;
+    let mut any = false;
+    while let Type::Unpacked { elem, range } = d.types.get(t) {
+        len = len.checked_mul(range.len() as usize)?;
+        t = *elem;
+        any = true;
+    }
+    let i = d.types.bits_info(t)?;
+    if !any || i.four_state || !(1..=128).contains(&i.width) || len > 1 << 16 {
+        return None;
+    }
+    fn flat(c: &Const, out: &mut Vec<u128>, w: u32) -> Option<()> {
+        match c {
+            Const::Aggregate(items) => items.iter().try_for_each(|x| flat(x, out, w)),
+            Const::Bits(b) if b.unknown.iter().all(|u| *u == 0) => {
+                out.push(mask_u128(const_u128(&b.value), w));
+                Some(())
+            }
+            _ => None,
+        }
+    }
+    let mut vals = Vec::with_capacity(len);
+    flat(value, &mut vals, i.width)?;
+    if vals.len() != len {
+        return None;
+    }
+    let el: Vec<String> = vals.iter().map(|x| lit(*x, i.width)).collect();
+    Some(format!(
+        "const A: [{}; {len}] = [{}];",
+        ty(i.width),
+        el.join(", ")
+    ))
+}
+
 /// Value of a bit-typed parameter.
 pub(crate) fn param_value(d: &Design, def: DefId, v: VarId) -> Option<u128> {
     let var = &d.defs[def].vars[v];
@@ -552,6 +595,9 @@ enum Root {
     /// far. While the location's type is still unpacked the whole (sub)array is meant; once it
     /// is an element type, `root_w` is the element width and the position is the element.
     Arr(String, usize, DefId, Off),
+    /// An unpacked array parameter: the `const` item of its elements in storage order (named `A`)
+    /// and the linear position selected so far, as for [`Root::Arr`]. Read only, no state.
+    PArr(String, Off),
     /// A `Q` expression of a kernel cell (four-state body, read only).
     Cell(String),
     /// A native two-plane variable `<prefix>.v<var>` (shadow `<prefix>.n<var>`): `root_w` is its
@@ -1359,6 +1405,20 @@ impl<'a> Fast<'a> {
                     }
                     Pty::T(t) => match types.get(t) {
                         Type::Unpacked { elem, range } => {
+                            if let Root::PArr(decl, lin) = l.root.clone() {
+                                let lin = lin_off(lin, i64::from(range.len()), upos(idx, range));
+                                match types.get(*elem) {
+                                    Type::Unpacked { .. } => l.w = 0,
+                                    _ => {
+                                        let ew = types.bits_info(*elem).map_or(1, |i| i.width);
+                                        l.root_w = ew;
+                                        l.w = ew;
+                                    }
+                                }
+                                l.root = Root::PArr(decl, lin);
+                                l.pty = Pty::T(*elem);
+                                return Ok(l);
+                            }
                             let Root::Arr(pre, v, o, lin) = l.root else {
                                 return unsup("index into an unpacked non-array");
                             };
@@ -1442,6 +1502,15 @@ impl<'a> Fast<'a> {
                 root_w: w,
                 off: Off::Const(0),
                 w,
+                pty: Pty::T(var.ty),
+            });
+        }
+        if let Some(decl) = param_array(self.d, def, v) {
+            return Ok(Loc {
+                root: Root::PArr(decl, Off::Const(0)),
+                root_w: 0,
+                off: Off::Const(0),
+                w: 0,
                 pty: Pty::T(var.ty),
             });
         }
@@ -1573,12 +1642,19 @@ impl<'a> Fast<'a> {
                     format!("(match {e} {{ Some(p) => {p}.v{v}[p as usize], None => 0 }})")
                 }
             },
+            Root::PArr(decl, off) => match off {
+                Off::Never => "0".to_string(),
+                Off::Const(i) => format!("{{ {decl} A[{i}] }}"),
+                Off::Dyn(e) => {
+                    format!("(match {e} {{ Some(p) => {{ {decl} A[p as usize] }}, None => 0 }})")
+                }
+            },
         }
     }
 
     /// Is the location a whole (sub)array rather than an element or bits of one?
     fn whole_array(&self, l: &Loc) -> bool {
-        matches!(l.root, Root::Arr(..))
+        matches!(l.root, Root::Arr(..) | Root::PArr(..))
             && matches!(l.pty, Pty::T(t) if matches!(self.d.types.get(t), Type::Unpacked { .. }))
     }
 
@@ -2082,9 +2158,12 @@ impl<'a> Fast<'a> {
                 params: params.clone(),
                 ret: ret_w,
             });
-            let (text, _, rd, wr) = cf.function_io(&name, FMode::Func, ret_w)?;
+            let r = cf.function_io(&name, FMode::Func, ret_w);
+            // a refused function is not "active": a later caller gets the same refusal, not a
+            // false recursion
+            sink.borrow_mut().active.remove(&key);
+            let (text, _, rd, wr) = r?;
             let mut s = sink.borrow_mut();
-            s.active.remove(&key);
             s.done.insert(key, FuncOut { text, rd, wr });
         }
         let out = sink.borrow().done[&key].clone();

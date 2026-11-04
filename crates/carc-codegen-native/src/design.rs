@@ -360,10 +360,12 @@ fn emit_inner(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emi
     }
 }
 
-/// `CARC_SEQCONST=1` turns the sequential constant pass on (`CARC_NO_SEQCONST=1` forces it off);
-/// `CARC_SEQCONST_LOG=1` prints its census, `CARC_SEQCONST_DUMP=<file>` lists the constant variables.
+/// The sequential constant pass (lane v8-seqconst, `docs/spikes/v8-seqconst.md`) is on by default:
+/// it never lost on instructions or cycles on EL2, E902, C906, E906 or OpenTitan. `CARC_NO_SEQCONST=1`
+/// turns it off (same-binary A/B), `CARC_SEQCONST_LOG=1` prints its census and
+/// `CARC_SEQCONST_DUMP=<file>` lists the constant variables.
 fn seqconst_enabled() -> bool {
-    std::env::var_os("CARC_SEQCONST").is_some() && std::env::var_os("CARC_NO_SEQCONST").is_none()
+    std::env::var_os("CARC_NO_SEQCONST").is_none()
 }
 
 /// The design with its constant variables removed, for a single-instance design nothing outside

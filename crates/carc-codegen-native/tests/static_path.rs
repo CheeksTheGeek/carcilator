@@ -1983,31 +1983,28 @@ fn wake_domain_clusters_keep_the_result() {
     }
 }
 
-/// `CARC_SEQCONST` (lane v8-seqconst): flops that never leave their initial value and wires tied
-/// to constants are folded away; the result equals the interpreter's and the static part is
-/// smaller. The reset-1 register `ones` (initial 0, reset 1) is not constant, so `o0` and `o1`
-/// still print 1 after the reset.
+/// The sequential constant pass (lane v8-seqconst, on by default, `CARC_NO_SEQCONST=1` off): flops that
+/// never leave their initial value and wires tied to constants are folded away; the result equals the
+/// interpreter's and the static part is smaller. The reset-1 register `ones` (initial 0, reset 1) is not
+/// constant, so `o0` and `o1` still print 1 after the reset.
 #[test]
 fn sequential_constants_keep_the_result() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/seqconst.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
     // the pass works on a single instance: the planner's per-Definition hierarchy is flattened
-    unsafe { std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1") };
+    unsafe {
+        std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1");
+        std::env::set_var("CARC_NO_SEQCONST", "1");
+    }
     let off = run_generated(&d, "seqconst_off");
     let units_off = last_static_units();
-    unsafe { std::env::set_var("CARC_SEQCONST", "1") };
+    unsafe { std::env::remove_var("CARC_NO_SEQCONST") };
     let on = run_generated(&d, "seqconst_on");
     let units_on = last_static_units();
-    unsafe {
-        std::env::remove_var("CARC_SEQCONST");
-        std::env::remove_var("CARCILATOR_FORCE_FLATTEN");
-    }
+    unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
     assert_eq!(want, off, "native (off) differs from the interpreter");
-    assert_eq!(
-        want, on,
-        "native (CARC_SEQCONST=1) differs from the interpreter"
-    );
+    assert_eq!(want, on, "native (on) differs from the interpreter");
     assert!(
         on.1.contains("01"),
         "the reset-1 register reaches 1: {}",

@@ -209,6 +209,33 @@ fn is_comb_proc(p: &Process) -> bool {
     matches!(p.kind, ProcKind::ContAssign | ProcKind::AlwaysComb)
 }
 
+/// Only plain writes, no locals, and nothing read that the body also writes.
+fn stateless(b: &Body, reads: &[usize]) -> bool {
+    if !b.locals.is_empty() {
+        return false;
+    }
+    let mut written: Vec<usize> = Vec::new();
+    for blk in b.blocks.iter() {
+        for &v in &blk.ops {
+            match &b.values[v].op {
+                Op::Write { place, .. } => place_vars(place, &mut |x| written.push(x.index())),
+                op if op.has_effect() => return false,
+                _ => {}
+            }
+        }
+    }
+    !reads.iter().any(|r| written.contains(r))
+}
+
+/// A placed read of storage that is not a body local: what an implicit sensitivity list is made of.
+fn has_nonlocal_read(b: &Body) -> bool {
+    b.blocks.iter().any(|blk| {
+        blk.ops.iter().any(|v| {
+            matches!(&b.values[*v].op, Op::Read(p) if !matches!(p.root(), Some(Place::Local(_))))
+        })
+    })
+}
+
 fn scan(def: &Definition) -> Scan {
     let nv = def.vars.len();
     let nb = def.bodies.len();
@@ -331,6 +358,13 @@ fn scan(def: &Definition) -> Scan {
             continue;
         }
         s.body_implicit[p.body.index()] = true;
+        // A body that is a pure function of its reads (no effect but plain writes, no local
+        // state, no variable both read and written) computes the same thing if it runs once
+        // more, so the settle's change of a K variable it reads (an extra run in the original)
+        // is unobservable: such a body does not exclude its K inputs.
+        if stateless(&def.bodies[p.body], &s.body_reads[p.body.index()]) {
+            continue;
+        }
         let mut seen = vec![false; nb];
         let mut stack = vec![p.body.index()];
         while let Some(b) = stack.pop() {
@@ -906,7 +940,26 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
                     rm += before - blk.ops.len();
                 }
                 let n = if sc.body_implicit[bi] {
-                    0
+                    // an `always @*` keeps a non-empty event list: with every read folded away
+                    // it would never run (LRM 9.4.2.2), where it ran at time 0
+                    let mut k = 0;
+                    if !pinned[bi] {
+                        let mut trial = body.clone();
+                        let n = subst_reads(&mut trial, types, def, &val);
+                        if n > 0 {
+                            let o = OptOptions {
+                                parallel: false,
+                                dead_storage: false,
+                                ..OptOptions::default()
+                            };
+                            optimize_body(&mut trial, types, &infos[bi], &o, &passes);
+                            if has_nonlocal_read(&trial) {
+                                *body = trial;
+                                k = n;
+                            }
+                        }
+                    }
+                    k
                 } else {
                     subst_reads(body, types, def, &val)
                 };

@@ -26,9 +26,11 @@ const QG: usize = 15;
 const QH: usize = 16;
 const AO: usize = 17;
 const HI2: usize = 18;
-const NAMES: [&str; 19] = [
+const ST: usize = 19;
+const HI3: usize = 20;
+const NAMES: [&str; 21] = [
     "clk", "rst", "d", "tie0", "hi", "qa", "qb", "qc", "qd", "qe", "qf", "pe", "ne", "pc", "nc",
-    "qg", "qh", "ao", "hi2",
+    "qg", "qh", "ao", "hi2", "st", "hi3",
 ];
 
 fn proc_of(def: &mut Definition, kind: ProcKind, sens: Sensitivity, b: Body) {
@@ -57,7 +59,7 @@ fn dut() -> Design {
         let t1 = d.types.bits(1, false, false);
         let t8 = d.types.bits(8, false, false);
         for (i, n) in NAMES.iter().enumerate() {
-            let ty = if matches!(i, CLK | RST | TIE0 | HI | PE | NE | HI2) {
+            let ty = if matches!(i, CLK | RST | TIE0 | HI | PE | NE | HI2 | HI3) {
                 t1
             } else {
                 t8
@@ -103,7 +105,7 @@ fn dut() -> Design {
             proc_of(def, ProcKind::Initial, Sensitivity::None, b.finish());
         }
         // assign tie0 = 0; assign hi = 1; assign pe = 1; assign ne = 1
-        for (var_, val) in [(TIE0, 0u64), (HI, 1), (PE, 1), (NE, 1), (HI2, 1)] {
+        for (var_, val) in [(TIE0, 0u64), (HI, 1), (PE, 1), (NE, 1), (HI2, 1), (HI3, 1)] {
             let mut b = BodyBuilder::new(&mut d.types);
             let c = b.uint(1, val);
             b.assign(v(var_), c);
@@ -235,6 +237,18 @@ fn dut() -> Design {
             b.ret(None);
             proc_of(def, ProcKind::Always, Sensitivity::Implicit, b.finish());
         }
+        // always @* st = st | hi3: reads what it writes (an accumulator): a run more than the
+        // original makes is not unobservable, so `hi3` stays a variable
+        {
+            let mut b = BodyBuilder::new(&mut d.types);
+            let c = b.read(v(HI3), t1);
+            let z = b.zext(c, 8);
+            let x = b.read(v(ST), t8);
+            let o = b.bin(BinOp::Or, x, z);
+            b.assign(v(ST), o);
+            b.ret(None);
+            proc_of(def, ProcKind::Always, Sensitivity::Implicit, b.finish());
+        }
         // #100: print everything, finish
         {
             let mut b = BodyBuilder::new(&mut d.types);
@@ -244,7 +258,7 @@ fn dut() -> Design {
             b.switch_to(b1);
             let vals: Vec<ValueId> = (0..NAMES.len())
                 .map(|i| {
-                    let ty = if matches!(i, CLK | RST | TIE0 | HI | PE | NE | HI2) {
+                    let ty = if matches!(i, CLK | RST | TIE0 | HI | PE | NE | HI2 | HI3) {
                         t1
                     } else {
                         t8
@@ -279,8 +293,10 @@ fn classifies_the_flops_and_wires() {
     // tie0 settles to 0 = its initial value: constant from the start (F); hi settles 1 (K);
     // pe goes 0 -> 1 under a posedge watcher (kept); ne goes 0 -> 1 under a negedge watcher (K)
     assert!(names.contains(&"tie0"), "{c:?}");
-    // read by an `always @*`, whose time-0 run is the settle's change of `hi`: left alone
-    assert!(!names.contains(&"hi"), "{c:?}");
+    // read by a stateless `always @*` (a re-run is harmless): still a constant
+    assert!(names.contains(&"hi"), "{c:?}");
+    // read by an `always @*` that reads what it writes: its extra run at the settle would show
+    assert!(!names.contains(&"hi3"), "{c:?}");
     assert!(names.contains(&"hi2"), "{c:?}");
     assert!(!names.contains(&"pe"), "posedge sees the settle: {c:?}");
     assert!(names.contains(&"ne"), "negedge does not: {c:?}");
@@ -336,13 +352,17 @@ fn removes_the_writes_and_folds_the_readers() {
             }
         }
     }
-    for gone in [QA, QE, TIE0, NE, QG, HI2] {
+    for gone in [QA, QE, TIE0, NE, QG, HI2, HI] {
         assert!(!writes.contains(&gone), "{} is still written", NAMES[gone]);
     }
     for kept in [QB, QC, QD, QF, PE, CLK, RST, D, QH] {
         assert!(writes.contains(&kept), "{} lost its writer", NAMES[kept]);
     }
     assert!(reads.contains(&HI), "the `always @*` keeps its sensitivity");
+    assert!(
+        reads.contains(&HI3),
+        "the stateful `always @*` reads it still"
+    );
     assert!(!reads.contains(&HI2), "reads of hi2 are folded to 1");
     assert!(!reads.contains(&TIE0), "reads of tie0 are folded");
     assert!(o.report.procs_removed >= 4, "{:?}", o.report);

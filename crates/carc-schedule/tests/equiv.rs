@@ -756,6 +756,37 @@ fn designs() -> Vec<(&'static str, Spec)> {
         tb(&mut s, None, &sets, 73);
         out.push(("nor_latch_loop", s));
     }
+    {
+        // a unit-level loop that is a bit-level chain, with a stateful member off the feedback
+        // paths (`shape.rs`): the cut-down loop is static; `sel` clear keeps the old `u`
+        let mut s = Spec::new();
+        let y = s.var("y");
+        let x = s.net("x");
+        s.proc_(P::Cont(x, inc(v(y))));
+        let sel = s.var("sel");
+        let t = s.var("t");
+        let u = s.var("u");
+        s.proc_(P::Star(vec![St::Blk(t, v(u))]));
+        s.proc_(P::Comb(vec![St::If(
+            v(sel),
+            vec![St::Slc(u, 0, 4, v(x)), St::Slc(u, 4, 4, v(t))],
+            vec![],
+        )]));
+        let sets = [
+            (1, sel, 1),
+            (2, y, 3),
+            (11, y, 9),
+            (22, sel, 0),
+            (24, y, 5),
+            (31, y, 7),
+            (41, sel, 1),
+            (52, y, 12),
+            (61, sel, 0),
+            (62, y, 1),
+        ];
+        tb(&mut s, None, &sets, 73);
+        out.push(("stateful_member_off_feedback", s));
+    }
     out
 }
 

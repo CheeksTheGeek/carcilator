@@ -134,6 +134,9 @@ endmodule
 /// them (and everything reading the struct) was dynamic (`Conflict(SingleWriterViolation)`).
 #[test]
 fn counted_loops_write_their_own_fields_of_a_struct() {
+    // opt-in (`CARC_LOOP_WRITES=1`): see docs/spikes/v8-cal3.md section 4 (the tests of this binary
+    // run one at a time, `--test-threads 1`)
+    unsafe { std::env::set_var("CARC_LOOP_WRITES", "1") };
     let src = format!(
         r#"
 typedef struct packed {{ logic we; logic [7:0] next; logic hclr; }} fld_t;
@@ -165,6 +168,7 @@ endmodule
 "#
     );
     check("al_loops", &src, "q=", 2);
+    unsafe { std::env::remove_var("CARC_LOOP_WRITES") };
 }
 
 /// Counted loops and `foreach` over descending and ascending packed ranges, a flop block that

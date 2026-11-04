@@ -401,7 +401,9 @@ pub(super) fn run(sc: &Scan<'_>) -> AccessSet {
 /// longest static prefix). Returns the values of the blocking and non-blocking stores covered
 /// (the caller skips their hull) and the bits they write, never exact (a store may be guarded).
 /// A loop nest that is not counted, has too many trips or runs out of the budget is left to the
-/// hull. `CARC_NO_LOOP_WRITES=1` keeps the hull everywhere (A/B switch).
+/// hull. Opt-in (`CARC_LOOP_WRITES=1`): with it Caliptra's `soc_ifc_top` comb blocks that write
+/// `soc_ifc_reg_hwif_in` in counted loops stop conflicting, become static, and the hello test no
+/// longer finishes (docs/spikes/v8-cal3.md section 4).
 pub(super) struct LoopWrites {
     pub covered: Vec<bool>,
     pub blocking: AccessSet,
@@ -409,7 +411,7 @@ pub(super) struct LoopWrites {
 }
 
 pub(super) fn loop_may_writes(sc: &Scan<'_>) -> Option<LoopWrites> {
-    if std::env::var_os("CARC_NO_LOOP_WRITES").is_some() {
+    if std::env::var_os("CARC_LOOP_WRITES").is_none() {
         return None;
     }
     let m = setup(sc);
@@ -487,6 +489,26 @@ pub(super) fn loop_may_writes(sc: &Scan<'_>) -> Option<LoopWrites> {
     any.then_some(out)
 }
 
+/// `CARC_LOOP_WRITES_VAR=<n>,<n>..`: only stores whose root variable has one of these indices are
+/// expanded (bisecting).
+fn var_wanted(place: &Place) -> bool {
+    let Some(only) = std::env::var_os("CARC_LOOP_WRITES_VAR") else {
+        return true;
+    };
+    let v = match place.root() {
+        Some(Place::Var(v) | Place::Hier(_, v)) => v.index(),
+        _ => return std::env::var("CARC_LOOP_WRITES_VAR").is_ok_and(|t| t.starts_with('!')),
+    };
+    let text = only.to_string_lossy();
+    let (not, list) = match text.strip_prefix('!') {
+        Some(rest) => (true, rest),
+        None => (false, &*text),
+    };
+    list.split(',')
+        .any(|x| x.trim().parse::<usize>().ok() == Some(v))
+        != not
+}
+
 impl Must<'_, '_> {
     /// The stores of the blocks `owner` assigns to loop `head`, for every value of its counter,
     /// recursing into the counted loops nested in it. False when a trip count is not constant
@@ -527,7 +549,9 @@ impl Must<'_, '_> {
             let mut ok = true;
             for b in &own {
                 for v in &body.blocks[*b].ops {
-                    if let Op::Write { place, kind, .. } = &body.values[*v].op {
+                    if let Op::Write { place, kind, .. } = &body.values[*v].op
+                        && var_wanted(place)
+                    {
                         match kind {
                             WriteKind::Blocking => self.sc.place_into_w(place, &mut out.0),
                             WriteKind::NonBlocking { .. } => {
@@ -551,9 +575,11 @@ impl Must<'_, '_> {
         for b in &own {
             for v in &body.blocks[*b].ops {
                 if let Op::Write {
+                    place,
                     kind: WriteKind::Blocking | WriteKind::NonBlocking { .. },
                     ..
                 } = &body.values[*v].op
+                    && var_wanted(place)
                 {
                     out.2.push(*v);
                 }

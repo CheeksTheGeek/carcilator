@@ -2697,17 +2697,42 @@ fn plan_with(
             }
         }
     }
+    // A *settled* loop (`CombStep::Loop::settled`: static by the legal-order argument of
+    // `docs/spikes/v8-settle.md`, no uniqueness proof) is expanded the same way: every member runs
+    // only when something it reads changed, which is a triggered evaluation of a legal event
+    // execution. What the proof would have bought, termination, is covered by the pass bound of
+    // `run_dirty`; `loop_names` names the loops it can be.
+    let mut loop_names: Vec<String> = Vec::new();
     let dsteps_owned: Vec<CombStep> = both
         .iter()
         .flat_map(|st| match st {
             CombStep::Loop {
                 units,
-                proven: true,
-            } if dirty_ok
+                proven,
+                settled,
+            } if (*proven || *settled)
+                && dirty_ok
                 && !through_array(units)
                 && units.len() >= dbg_min
                 && units.len() <= dbg_max =>
             {
+                if *settled && loop_names.len() < 8 {
+                    let first = units.iter().find_map(|u| {
+                        let i = &insts[&u.inst];
+                        let (_, wr) = fn_io.get(&(i.def.index(), u.unit.index()))?;
+                        let (_, v, _, _, _) = wr.first()?;
+                        Some(format!(
+                            "{}.{}",
+                            d.insts[u.inst].name,
+                            d.defs[i.def].vars[carc_ir::VarId::new(*v)].name
+                        ))
+                    });
+                    loop_names.push(format!(
+                        "{} units at {}",
+                        units.len(),
+                        first.unwrap_or_default()
+                    ));
+                }
                 units.iter().map(|u| CombStep::Unit(*u)).collect()
             }
             st => vec![(*st).clone()],
@@ -3932,11 +3957,19 @@ fn plan_with(
         // (what a scan over the 64 bits did, without testing the clear ones). `CARC_OLD_DW=1`
         // (generation time) keeps the scan for an A/B run.
         let old_dw = std::env::var_os("CARC_OLD_DW").is_some();
+        // The passes repeat while a mark points backwards in the order (a loop member re-marks its
+        // cluster, or an earlier one): a settled loop that oscillates does it for ever. Bounded like
+        // Verilator's settle loop (`--converge-limit`, DIDNOTCONVERGE), here and in `run_dirty`.
+        let conv_lim = sch.options.converge_limit;
+        let conv_names = loop_names.join(", ").replace('"', "'");
+        let conv_fail = format!(
+            "k.fail(\"DIDNOTCONVERGE: combinational logic did not converge after '--converge-limit' of {conv_lim} tries (settled loops: {conv_names})\".to_string());"
+        );
         for (w, chunk) in cl_calls.chunks(64).enumerate() {
             if old_dw {
                 let _ = writeln!(
                     code,
-                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  while s.dm[{w}] != 0 {{\n{}\n  }}\n}}\n",
+                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  let mut r = 0u32;\n  while s.dm[{w}] != 0 {{\n{}\n    r += 1;\n    if r >= {conv_lim} {{ {conv_fail} s.dm[{w}] = 0; break; }}\n  }}\n}}\n",
                     chunk.join("\n")
                 );
             } else {
@@ -3945,7 +3978,7 @@ fn plan_with(
                     .collect();
                 let _ = writeln!(
                     code,
-                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    while s.dm[{w}] != 0 {{\n        let mut pos = 0u32;\n        loop {{\n            let m = s.dm[{w}] & (u64::MAX << pos);\n            if m == 0 {{\n                break;\n            }}\n            let b = m.trailing_zeros();\n            s.dm[{w}] &= !(1u64 << b);\n            match b {{\n{arms}                _ => {{}}\n            }}\n            if b == 63 {{\n                break;\n            }}\n            pos = b + 1;\n        }}\n    }}\n}}\n"
+                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut r = 0u32;\n    while s.dm[{w}] != 0 {{\n        r += 1;\n        if r >= {conv_lim} {{\n            {conv_fail}\n            s.dm[{w}] = 0;\n            break;\n        }}\n        let mut pos = 0u32;\n        loop {{\n            let m = s.dm[{w}] & (u64::MAX << pos);\n            if m == 0 {{\n                break;\n            }}\n            let b = m.trailing_zeros();\n            s.dm[{w}] &= !(1u64 << b);\n            match b {{\n{arms}                _ => {{}}\n            }}\n            if b == 63 {{\n                break;\n            }}\n            pos = b + 1;\n        }}\n    }}\n}}\n"
                 );
             }
             functions += 1;
@@ -3962,9 +3995,11 @@ fn plan_with(
                 "        if s.dm[{w}] != 0 {{ any = true; dw{w}(s, k); }}"
             );
         }
+        // A pass repeats only while a mark points backwards in the order, which a settled loop
+        // that oscillates does for ever: bounded like Verilator's settle loop (`--converge-limit`).
         let _ = writeln!(
             code,
-            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}    loop {{\n        #[allow(unused_mut)] let mut any = false;\n{pass}        if !any {{ break; }}\n    }}\n}}\n"
+            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}    let mut r = 0u32;\n    loop {{\n        #[allow(unused_mut)] let mut any = false;\n{pass}        if !any {{ break; }}\n        r += 1;\n        if r >= {conv_lim} {{\n            {conv_fail}\n            for w in s.dm.iter_mut() {{ *w = 0; }}\n            break;\n        }}\n    }}\n}}\n"
         );
         functions += 1;
         let _ = writeln!(

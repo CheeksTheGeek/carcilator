@@ -1244,6 +1244,44 @@ fn state_holding_loop_stays_a_settle_loop() {
     );
 }
 
+/// A NOR latch and an `always_latch` fed by comb logic are static by the settle rule
+/// (`CombStep::Loop::settled`, `docs/spikes/v8-settle.md`): the loop's members run as dirty-driven
+/// steps (no settle-loop function), equal to the interpreter. Red first: with `CARC_NO_SETTLE=1`
+/// the latch and the two loop members are event-driven (6 static units, 9 with the rule).
+#[test]
+fn settled_loop_and_latch_run_as_dirty_driven_steps() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/settle_loop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "settle_loop");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    eprintln!("static units: {}", last_static_units());
+    assert!(
+        last_static_units() >= 9,
+        "the latch or the loop went dynamic: {} static units",
+        last_static_units()
+    );
+    assert!(
+        dirty_settle_loops(&last_source()) == 0,
+        "the settled loop is still a settle-loop function"
+    );
+}
+
+/// A settled loop has no uniqueness proof, so it can oscillate: the dirty-driven passes stop at the
+/// converge limit with DIDNOTCONVERGE (Verilator's wording) instead of spinning.
+#[test]
+fn oscillating_settled_loop_reports_didnotconverge() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/settle_ring.sv");
+    let d = elaborate_file(&path);
+    // (the harness keeps stdout only: the message `%Error-CARC-INTERP: DIDNOTCONVERGE: ...
+    // (settled loops: 2 units at t.a)` goes to stderr; the run must end with an error status
+    // before `$finish` prints)
+    let got = run_generated(&d, "settle_ring");
+    assert_eq!(got.0, 1, "{got:?}");
+    assert!(!got.1.contains("a="), "{got:?}");
+}
+
 /// A `case` that names every value of a two-state selector has no path that skips the
 /// assignment: the level-sensitive block is not a latch and stays static (`docs/perf-dynamic.md`
 /// section 28).

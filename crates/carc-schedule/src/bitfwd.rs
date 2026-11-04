@@ -193,7 +193,9 @@ pub fn const_value(d: &Design, def: DefId, body: &Body, v: ValueId) -> Option<i6
 }
 
 /// Is the whole body `dst[0..n] = src[k..k+n]` or `dst[0..n] = {n{src[k]}}` of a read value of `rw`
-/// bits? Everything that is not on the data path must be a constant. Returns `(k, replicated)`.
+/// bits? Everything that is not on the data path must be a constant. Returns `(k, replicated)`,
+/// with `k` relative to the read footprint: when the analysis narrowed the read of a constant
+/// select to the selected bits (`CARC_NO_NARROW_READS`), the footprint already starts at `k`.
 fn pure_copy(d: &Design, def: DefId, body: &Body, n: u64, rw: u64) -> Option<(u64, bool)> {
     if body.blocks.len() != 1 {
         return None;
@@ -267,14 +269,19 @@ fn pure_copy(d: &Design, def: DefId, body: &Body, n: u64, rw: u64) -> Option<(u6
         }
     }
     let read_id = read_id?;
-    // the read value is the whole footprint range
-    if width(read_id)? != rw {
+    // the bits copied: the extract's width, or the whole value
+    let full = width(read_id)?;
+    let w = ew.unwrap_or(full);
+    if k + w > full {
         return None;
     }
-    // the bits copied: the extract's width, or the whole value
-    let w = ew.unwrap_or(rw);
-    if k + w > rw {
-        return None;
+    // the read footprint is the whole read value, or (a narrowed constant select) exactly the
+    // extracted bits, which then start the footprint
+    if full != rw {
+        if ew != Some(rw) {
+            return None;
+        }
+        k = 0;
     }
     // a replication copies one bit (of a one-bit value) to every bit of the destination range;
     // else the copy has the destination's width; no extension or truncation anywhere

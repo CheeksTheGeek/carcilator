@@ -3128,12 +3128,26 @@ impl<'a> Fast<'a> {
         };
         let (n, ew) = (ai.len, ai.ew);
         let nl = ew.div_ceil(64) as usize;
-        let getv = if nl == 1 {
+        // Elements wider than 128 bits are `[u64; nl]` (least significant word first), the row
+        // layout the reader uses: copy word by word, masking the top word on the way back.
+        let top = if ew % 64 == 0 {
+            u64::MAX
+        } else {
+            (1u64 << (ew % 64)) - 1
+        };
+        let getv = if ew > 128 {
+            format!("m[r * {nl}..r * {nl} + {nl}].copy_from_slice(&{pre}.v{v}[p]);")
+        } else if nl == 1 {
             format!("m[r * 1] = {pre}.v{v}[p] as u64;")
         } else {
             format!("m[r * 2] = {pre}.v{v}[p] as u64; m[r * 2 + 1] = ({pre}.v{v}[p] >> 64) as u64;")
         };
-        let setv = if nl == 1 {
+        let setv = if ew > 128 {
+            format!(
+                "{pre}.v{v}[p].copy_from_slice(&m[r * {nl}..r * {nl} + {nl}]); {pre}.v{v}[p][{}] &= {top:#x}u64;",
+                nl - 1
+            )
+        } else if nl == 1 {
             format!(
                 "{pre}.v{v}[p] = (m[r] as {}) & {};",
                 ty(ew),

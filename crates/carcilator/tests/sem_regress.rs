@@ -168,3 +168,8 @@ fn foreach_over_a_string_and_string_element_assignment() {
 fn per_object_rng_srandom_get_and_set_randstate() {
     check("class_randstate.sv");
 }
+
+#[test]
+fn process_srandom_get_and_set_randstate_replay_urandom() {
+    check("process_randstate.sv");
+}

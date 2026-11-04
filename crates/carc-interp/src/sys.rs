@@ -245,6 +245,17 @@ impl<'d> Interp<'d> {
                     self.ctx.rng_set(&bytes(0), &bytes(1))
                 })
             }
+            SysFn::ProcRandstate => Value::Str(self.ctx.proc_randstate()),
+            SysFn::ProcSetRandstate => {
+                if let Some(Value::Str(b)) = ids.get(1).map(|v| &fr.vals[v.index()]) {
+                    self.ctx.proc_set_randstate(&b.clone());
+                }
+                Value::Void
+            }
+            SysFn::ProcSrandom => {
+                self.ctx.proc_srandom(int_arg(1).unwrap_or(0) as u32 as i32);
+                Value::Void
+            }
             SysFn::RngSeed => Value::Str(carcilator_rt::Context::rng_seed(
                 int_arg(0).unwrap_or(0) as u32 as i32,
             )),

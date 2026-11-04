@@ -185,6 +185,24 @@ impl Context {
         r.get_randstate().into_bytes()
     }
 
+    /// `process::get_randstate`: the thread RNG's state string.
+    pub fn proc_randstate(&mut self) -> Vec<u8> {
+        self.thread_rng().get_randstate().into_bytes()
+    }
+
+    /// `process::set_randstate`: replaces the thread RNG's state (a warning, no change, for a
+    /// string that did not come from `get_randstate`).
+    pub fn proc_set_randstate(&mut self, new: &[u8]) {
+        if !std::str::from_utf8(new).is_ok_and(|t| self.thread_rng().set_randstate(t)) {
+            self.print(b"%Warning: set_randstate ignored as state string not from get_randstate\n");
+        }
+    }
+
+    /// `process::srandom(seed)` (a signed `int`, sign-extended to 64 bits).
+    pub fn proc_srandom(&mut self, seed: i32) {
+        self.thread_rng().srandom(i64::from(seed) as u64);
+    }
+
     /// `obj.srandom(seed)`: the state string of `VlRNG::srandom` (the seed is a signed `int`,
     /// sign-extended to 64 bits).
     pub fn rng_seed(seed: i32) -> Vec<u8> {

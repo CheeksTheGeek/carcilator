@@ -472,6 +472,13 @@ pub enum SysFn {
     RngEnsure,
     RngSeed,
     RngSet,
+    /// `p.get_randstate()`, `p.set_randstate(s)` and `p.srandom(seed)` of a `process`
+    /// (IEEE 1800-2023 18.13.3-18.13.5): operands `(handle[, state | seed])`. All processes
+    /// share the one thread RNG here, so these read, replace and reseed it (a documented
+    /// divergence: `docs/divergences.md`).
+    ProcRandstate,
+    ProcSetRandstate,
+    ProcSrandom,
     /// `$countbits(v, ctrl...)` (20.9): the number of bits of `v` equal to a control value.
     /// `set` has bit 0 for `'0`, bit 1 for `'1`, bit 2 for `'x`, bit 3 for `'z`.
     CountBits {

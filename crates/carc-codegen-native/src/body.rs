@@ -4162,6 +4162,24 @@ impl<'a, 'b> Em<'a, 'b> {
                 let (a, b) = (self.str_bytes(*a)?, self.str_bytes(*b)?);
                 self.assign(vid, &format!("k.ctx.rng_set(&{a}, &{b})"));
             }
+            SysFn::ProcRandstate => self.assign(vid, "k.ctx.proc_randstate()"),
+            SysFn::ProcSetRandstate => {
+                let Some(a) = vals.get(1) else {
+                    return unsup("set_randstate without a state");
+                };
+                let a = self.str_bytes(*a)?;
+                let _ = writeln!(self.out, "k.ctx.proc_set_randstate(&{a});");
+            }
+            SysFn::ProcSrandom => {
+                let Some(a) = vals.get(1) else {
+                    return unsup("srandom without a seed");
+                };
+                let _ = writeln!(
+                    self.out,
+                    "k.ctx.proc_srandom({}.to_u64().unwrap_or(0) as u32 as i32);",
+                    self.vn(*a)
+                );
+            }
             SysFn::RngSeed => {
                 let Some(a) = vals.first() else {
                     return unsup("rng_seed without a seed");

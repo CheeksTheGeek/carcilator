@@ -43,7 +43,7 @@ Plan census (CARC_GEN_ONLY, flat OpenTitan): forced dynamic 2 035 -> 185 (integ/
 57 209 -> 54 848; the lockstep shadow core has no dynamic unit left except 4 `ReadsDynamic` through the main
 core's loop. Merged with v8-arrloop (integ/v29): 1 533 forced, of which 1 341 are the OTBN wide-array muxes.
 
-Hello (CPU 22, load ~25, wall includes noise): base 184.7 s / 125.66 M activations / 57 258 threads; v28+lane
+Merged tree (m1: integ/v29 + this lane): 107.4 s / 76.07 M activations / 44 868 threads, stdout identical to Verilator. Hello (CPU 22, load ~25, wall includes noise): base 184.7 s / 125.66 M activations / 57 258 threads; v28+lane
 (r2) 110.6 s / 110.58 M / 54 897 threads; stdout identical to Verilator's. E902 cmark, C906 memcpy, EL2 dhry,
 E906 cmark: instructions equal to 0.05 %, stdout md5 identical to the base build.
 

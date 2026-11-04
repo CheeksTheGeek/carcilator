@@ -94,6 +94,11 @@ pub struct Report {
     pub skipped_kind: usize,
     /// Initial value not a constant.
     pub skipped_init: usize,
+    /// Not constant, but every write stores either one constant different from the initial value
+    /// (a reset value) or the variable's own value: it holds its initial value until the first
+    /// such write and one other constant after (census of what a "constant after reset" variant
+    /// could fold; this pass does not).
+    pub two_valued: usize,
     /// Writes deleted.
     pub writes_removed: usize,
     /// Reads replaced by constants.
@@ -153,6 +158,8 @@ struct WriteRec {
     delayed: bool,
     /// A constant part select `(lsb, width)`; `None`: the whole variable.
     part: Option<(u32, u32)>,
+    /// The value written is the variable's own current value (`q <= q`).
+    hold: bool,
 }
 
 /// Bits `[off +: w]` of `c`.
@@ -419,11 +426,14 @@ fn eval_body(
                         _ => None,
                     };
                     let delayed = matches!(kind, WriteKind::NonBlocking { delay: Some(_) });
+                    let hold = part.is_none()
+                        && matches!(&body.values[*value].op, Op::Read(Place::Var(x)) if *x == v);
                     ev.writes.push(WriteRec {
                         var: v.index(),
                         val: c,
                         delayed,
                         part,
+                        hold,
                     });
                 }
                 op => {
@@ -807,6 +817,36 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
             ));
         }
     }
+    for v in 0..nv {
+        if !cand[v] || val[v].is_some() || sc.writers[v].is_empty() {
+            continue;
+        }
+        let mut consts: Vec<&Cv> = Vec::new();
+        let mut ok = true;
+        for &b in &sc.writers[v] {
+            for w in contrib[b]
+                .as_ref()
+                .into_iter()
+                .flat_map(|e| e.writes.iter())
+            {
+                if w.var != v {
+                    continue;
+                }
+                match &w.val {
+                    Some(c) if w.part.is_none() => {
+                        if !consts.contains(&c) {
+                            consts.push(c)
+                        }
+                    }
+                    None if w.hold => {}
+                    _ => ok = false,
+                }
+            }
+        }
+        if ok && consts.len() == 1 && Some(consts[0]) != init[v].as_ref() {
+            rep.two_valued += 1;
+        }
+    }
     if let Some(path) = &opts.dump {
         let mut s = String::new();
         for (n, k, v) in &rep.names {
@@ -816,7 +856,7 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
     }
     if opts.log {
         eprintln!(
-            "carc-seqconst: vars {}, eligible {} (left out: partial/other writes {}, kind {}, init {}, x/z {}), proved constant {} (F {}, K {}), {} body evals in {} batches, {:.2} s",
+            "carc-seqconst: vars {}, eligible {} (left out: partial/other writes {}, kind {}, init {}, x/z {}), proved constant {} (F {}, K {}), reset-valued but not constant {}, {} body evals in {} batches, {:.2} s",
             rep.vars,
             rep.eligible,
             rep.skipped_bad,
@@ -826,6 +866,7 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
             consts.len(),
             rep.f_const,
             rep.k_const,
+            rep.two_valued,
             rep.body_evals,
             rep.batches,
             t0.elapsed().as_secs_f64()

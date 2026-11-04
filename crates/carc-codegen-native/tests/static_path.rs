@@ -1480,6 +1480,25 @@ fn clocked_body_with_a_rare_delay_runs_its_prefix_static() {
     assert_eq!(last_static_units(), 2, "the delaying body is not static");
 }
 
+/// `always @(negedge clk or a or b)` with mid-body edge waits (the RTLMeter EL2 testbench's bus-error
+/// injector): an edge-plus-level sensitivity is a clocked unit whose triggers include change terms,
+/// split into a static prefix and a kernel continuation. Native equals the interpreter, and the unit
+/// runs static (red before: the Hybrid class was hard-dynamic, only the plain clocked body was static).
+#[test]
+fn hybrid_sensitivity_with_mid_body_waits_runs_as_prefix_plus_continuation() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_hybrid.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "split_hybrid");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("done runs="), "{}", got.1);
+    assert_eq!(
+        last_static_units(),
+        3,
+        "the hybrid body, the plain clocked body and the `both` wire are all static"
+    );
+}
+
 /// The continuation writes a variable the prefix also writes: no exact static form (the NBA of
 /// the continuation would land after the static commit), the unit stays event-driven.
 #[test]

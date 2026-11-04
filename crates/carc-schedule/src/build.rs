@@ -523,6 +523,10 @@ impl<'a> Sched<'a> {
         if wa.acc == wb.acc {
             return true;
         }
+        // A/B switch: the previous rule compared the cells themselves
+        if std::env::var_os("CARC_NO_EDGE_ROOTS").is_some() {
+            return false;
+        }
         let root = |s: &AccessSet| {
             let mut v: Vec<(usize, u64, u64)> = s
                 .iter()

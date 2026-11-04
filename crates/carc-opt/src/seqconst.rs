@@ -705,8 +705,8 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
     }
     // bodies that write a candidate
     let mut writer_body = vec![false; nb];
-    for i in 0..nv {
-        if cand[i] {
+    for (i, c) in cand.iter().enumerate() {
+        if *c {
             for &b in &sc.writers[i] {
                 writer_body[b] = true;
             }

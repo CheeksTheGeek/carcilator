@@ -498,9 +498,7 @@ fn four_state_values_fold_only_when_the_initial_value_is_known() {
     let mut names: Vec<_> = o.report.names.iter().map(|n| n.0.as_str()).collect();
     names.sort();
     assert_eq!(names, ["q", "tie"]);
-    for (design, x) in [(&d, XInitial::Zero)] {
-        assert_eq!(run(design, x), run(&o.design, x));
-    }
+    assert_eq!(run(&d, XInitial::Zero), run(&o.design, XInitial::Zero));
     // the same design with X start-up values prints X and does not fold
     let dx = four_state(true);
     let (_, out) = run(&dx, XInitial::X);

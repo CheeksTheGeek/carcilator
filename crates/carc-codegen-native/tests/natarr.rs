@@ -511,9 +511,15 @@ endmodule
 /// `[u64; K]`), then a clocked unit reads it.
 #[test]
 fn readmem_into_wide_array_elements_still_works() {
-    let dir = std::env::var_os("TMPDIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let dir = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
     let f = dir.join("na_rm.hex");
-    std::fs::write(&f, "1234567890abcdef1234567890abcdef1234567890abcdef12\n0f\n").unwrap();
+    std::fs::write(
+        &f,
+        "1234567890abcdef1234567890abcdef1234567890abcdef12\n0f\n",
+    )
+    .unwrap();
     let src = format!(
         r#"
 module top;

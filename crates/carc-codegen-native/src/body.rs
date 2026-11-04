@@ -1065,8 +1065,12 @@ impl<'a, 'b> Em<'a, 'b> {
         };
         let ew = types.bits_info(*elem)?.width;
         let loc = self.cx.var_loc(self.cx.cur, v);
-        (loc.net.is_none() && (1..=crate::fast::MAX_WIDE).contains(&ew))
-            .then_some((v, ew, range.len() as usize, loc.cell))
+        (loc.net.is_none() && (1..=crate::fast::MAX_WIDE).contains(&ew)).then_some((
+            v,
+            ew,
+            range.len() as usize,
+            loc.cell,
+        ))
     }
 
     /// The place of a native unpacked array `v` (`w.sd.v<v>`) before its element is selected. The
@@ -1516,9 +1520,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 let l = format!("p{}", self.next_label());
                 let lines = pr.resolve_lines(&l);
                 let term = if ew > 128 {
-                    format!(
-                        "term_nelem_big({c}, {edge}, e0 as u32, bvw({ew}, &w.sd.v{i}[e0]))"
-                    )
+                    format!("term_nelem_big({c}, {edge}, e0 as u32, bvw({ew}, &w.sd.v{i}[e0]))")
                 } else {
                     format!("term_nelem({c}, {edge}, e0 as u32, {ew}, w.sd.v{i}[e0] as u128)")
                 };

@@ -2854,7 +2854,9 @@ impl<'a> Fast<'a> {
                     if let Some(lits) = self.aggc.get(v) {
                         // a constant array (a parameter folded to its value)
                         let (ew, n) = local_array(self.d, self.body.values[*v].ty)?;
-                        if lits.len() != n || (ew <= 128 && lits.iter().any(|x| !x.ends_with(ty(ew)))) {
+                        if lits.len() != n
+                            || (ew <= 128 && lits.iter().any(|x| !x.ends_with(ty(ew))))
+                        {
                             return unsup("constant array argument of another shape");
                         }
                         call_args.push(format!("&[{}]", lits.join(", ")));

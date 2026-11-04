@@ -3047,6 +3047,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         if e.assignment_op().is_none()
             && e.is_nonblocking() != Some(true)
+            && let Some(v) = self.string_elem_assign(lhs, rhs)
+        {
+            return v;
+        }
+        if e.assignment_op().is_none()
+            && e.is_nonblocking() != Some(true)
             && let Some(v) = self.unpacked_slice_assign(lhs, rhs)
         {
             return v;

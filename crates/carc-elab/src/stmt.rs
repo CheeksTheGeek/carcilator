@@ -1161,6 +1161,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Type::Unpacked { elem, range } => (*elem, Ok(*range)),
             Type::Dynamic { elem } | Type::Queue { elem, .. } => (*elem, Err(None)),
             Type::Assoc { elem, key } => (*elem, Err(Some(*key))),
+            // A string's indices run over its characters (LRM 12.7.3).
+            Type::String => (self.b.types().bits(8, true, false), Err(None)),
             _ if packed && dim.range().is_some() => {
                 let r = dim.range().unwrap_or_else(|| unreachable!());
                 (
@@ -1237,15 +1239,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.bin(op, cur, r)
             }
             Err(None) => {
-                let size = self.b.emit(
-                    int,
-                    Op::Agg {
-                        op: AggOp::Size,
-                        target: base.clone(),
-                        args: vec![],
-                        with: None,
-                    },
-                );
+                let size = if matches!(cty, Type::String) {
+                    let sv = self.b.read(base.clone(), bty);
+                    self.b.emit(int, Op::Str(carc_ir::StrOp::Len, vec![sv]))
+                } else {
+                    self.b.emit(
+                        int,
+                        Op::Agg {
+                            op: AggOp::Size,
+                            target: base.clone(),
+                            args: vec![],
+                            with: None,
+                        },
+                    )
+                };
                 self.b.bin(BinOp::Lt, cur, size)
             }
             Err(Some(_)) => {

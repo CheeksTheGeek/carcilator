@@ -53,8 +53,7 @@ struct Must<'s, 'a> {
     /// The budget ran out: a forward result may be missing iterations.
     overflow: Cell<bool>,
     /// The values that use each value as an operand, and the values a terminator uses.
-    uses: Vec<Vec<ValueId>>,
-    term_used: Vec<bool>,
+    users: (Vec<Vec<ValueId>>, Vec<bool>),
 }
 
 /// What the forward pass found out about reads and writes.
@@ -378,21 +377,13 @@ fn setup<'s, 'a>(sc: &'s Scan<'a>) -> Must<'s, 'a> {
         }
     }
     let canon = (0..n).map(|i| sc.detect(BlockId::new(i), &preds)).collect();
-    let mut uses: Vec<Vec<ValueId>> = vec![Vec::new(); body.values.len()];
-    for (id, vd) in body.values.iter_enumerated() {
-        vd.op.operands(&mut |o| uses[o.index()].push(id));
-    }
-    let mut term_used = vec![false; body.values.len()];
-    for b in body.blocks.iter() {
-        b.term.operands(&mut |o| term_used[o.index()] = true);
-    }
+    let users = value_users(body);
     Must {
         sc,
         canon,
         budget: Cell::new(BUDGET),
         overflow: Cell::new(false),
-        uses,
-        term_used,
+        users,
     }
 }
 
@@ -404,7 +395,7 @@ pub(super) fn run(sc: &Scan<'_>) -> AccessSet {
 }
 
 /// See [`super::private_temps`] (the caller has excluded calls and suspension).
-pub(super) fn temps(sc: &Scan<'_>) -> AccessSet {
+pub(super) fn temps(sc: &Scan<'_>) -> (AccessSet, AccessSet) {
     let m = setup(sc);
     let body = sc.body;
     let all: Vec<BlockId> = (0..body.blocks.len()).map(BlockId::new).collect();
@@ -412,7 +403,7 @@ pub(super) fn temps(sc: &Scan<'_>) -> AccessSet {
     // the fixed point first with throw-away collectors, then one pass over the settled states
     m.fsolve(&all, body.entry, AccessSet::new(), &mut col, true);
     if m.overflow.get() {
-        return AccessSet::new();
+        return (AccessSet::new(), AccessSet::new());
     }
     // only bits the body really uses (reads back after assigning) are temporaries; a variable
     // that is just written is a signal whoever else looks at it
@@ -422,7 +413,14 @@ pub(super) fn temps(sc: &Scan<'_>) -> AccessSet {
     if std::env::var_os("CARC_TEMPS_DEBUG").is_some() {
         eprintln!("TEMPS wrote {:?}\n used {:?}\n bad {:?}", w, u, bad);
     }
-    w.subtract(&w.subtract(&u)).subtract(&bad)
+    let temps = w.subtract(&w.subtract(&u)).subtract(&bad);
+    // every bit the body writes whose reads (if there are any) are all preceded by a write
+    let covered = if std::env::var_os("CARC_NO_COVERED").is_some() {
+        temps.clone()
+    } else {
+        w.subtract(&bad)
+    };
+    (temps, covered)
 }
 
 impl Must<'_, '_> {
@@ -474,36 +472,9 @@ impl Must<'_, '_> {
         cur
     }
 
-    /// The part of the bits read by `v` that its users look at: `read x; extract x, c, w` with a
-    /// constant (or counter-determined) `c` needs only those bits, which is how a bit select of
-    /// a whole vector is lowered.
+    /// See [`needed_bits`].
     fn needed(&self, v: ValueId, acc: AccessSet) -> AccessSet {
-        let (body, uses) = (self.sc.body, &self.uses[v.index()]);
-        if self.term_used[v.index()] || uses.is_empty() {
-            return acc;
-        }
-        let mut buf = AccessBuf::default();
-        for u in uses {
-            let Op::Extract { value, lsb, width } = &body.values[*u].op else {
-                return acc;
-            };
-            let Some(c) = self.sc.cval(*lsb, 0).filter(|c| *value == v && *c >= 0) else {
-                return acc;
-            };
-            let (lo, hi) = (c as u64, c as u64 + u64::from(*width));
-            for a in acc.iter() {
-                buf.push(if a.exact {
-                    Access {
-                        lo: a.lo + lo.min(a.hi - a.lo),
-                        hi: a.lo + hi.min(a.hi - a.lo),
-                        ..*a
-                    }
-                } else {
-                    *a
-                });
-            }
-        }
-        buf.finish()
+        needed_bits(self.sc, &self.users, v, acc)
     }
 
     /// A counted loop run through: iteration by iteration with the counter fixed, then the

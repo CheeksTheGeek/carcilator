@@ -994,36 +994,49 @@ pub struct CombDeps {
 /// read or write, `Footprint::reads_fn | reads_task | writes_callee`) does not touch the
 /// candidate: the callee then neither sees nor changes the temporary, so the call cannot make it
 /// observable. Empty when the body contains anything the analysis does not follow (a DPI call,
-/// aggregates, suspension, `output`-style arguments).
-pub fn private_temps(env: Env<'_>, ctx: Ctx, body: &Body, callee: &AccessSet) -> AccessSet {
-    let sc = Scan::new(env, ctx, body);
+/// aggregates, suspension, `output`-style arguments). The second set is the unit's `covered` bits
+/// (see `Unit::covered`). `calls_followed`: no call of the body is
+/// opaque (`Flags::opaque_calls` clear), so `callee` is everything the calls touch.
+pub fn private_temps(
+    env: Env<'_>,
+    ctx: Ctx,
+    body: &Body,
+    callee: &AccessSet,
+    calls_followed: bool,
+) -> (AccessSet, AccessSet) {
+    let mut sc = Scan::new(env, ctx, body);
+    // with every call resolved, a counted loop may contain calls with input-only arguments that
+    // do not touch the counter (`region_match[i] = ... f(cfg[i])`): they stay in the loop
+    // instead of making it an ordinary cycle that contributes no must-write
+    sc.callee =
+        (calls_followed && std::env::var_os("CARC_NO_TEMPS_CALLS").is_none()).then_some(callee);
     for vd in body.values.iter() {
         match &vd.op {
             Op::Call { args, .. } if args.iter().any(|a| matches!(a, Arg::Place(_))) => {
-                return AccessSet::new();
+                return (AccessSet::new(), AccessSet::new());
             }
             Op::DpiCall { .. } | Op::Dpi(..) | Op::Agg { .. } => {
-                return AccessSet::new();
+                return (AccessSet::new(), AccessSet::new());
             }
             Op::SysCall(_, args) if args.iter().any(|a| matches!(a, Arg::Place(_))) => {
-                return AccessSet::new();
+                return (AccessSet::new(), AccessSet::new());
             }
             Op::Write { kind, .. }
                 if !matches!(kind, WriteKind::Blocking | WriteKind::NonBlocking { .. }) =>
             {
-                return AccessSet::new();
+                return (AccessSet::new(), AccessSet::new());
             }
             _ => {}
         }
     }
     if body.may_suspend() {
-        return AccessSet::new();
+        return (AccessSet::new(), AccessSet::new());
     }
-    let t = must::temps(&sc);
+    let (t, c) = must::temps(&sc);
     if callee.is_empty() {
-        t
+        (t, c)
     } else {
-        t.subtract(callee)
+        (t.subtract(callee), c.subtract(callee))
     }
 }
 
@@ -1106,6 +1119,63 @@ pub fn write_deps(env: Env<'_>, ctx: Ctx, body: &Body) -> Option<CombDeps> {
     must::deps(&Scan::new(env, ctx, body))
 }
 
+/// For each value, the values that use it as an operand, and whether a terminator uses it.
+fn value_users(body: &Body) -> (Vec<Vec<ValueId>>, Vec<bool>) {
+    let mut uses: Vec<Vec<ValueId>> = vec![Vec::new(); body.values.len()];
+    for (id, vd) in body.values.iter_enumerated() {
+        vd.op.operands(&mut |o| uses[o.index()].push(id));
+    }
+    let mut term_used = vec![false; body.values.len()];
+    for b in body.blocks.iter() {
+        b.term.operands(&mut |o| term_used[o.index()] = true);
+    }
+    (uses, term_used)
+}
+
+/// The part of the bits `acc` read by `v` that its users look at: `read x; extract x, c, w` with a
+/// constant `c` needs only those bits, which is how a bit or field select of a whole vector or
+/// packed struct is lowered. All users must be such extracts of `v` (else the whole `acc`).
+fn needed_bits(
+    sc: &Scan<'_>,
+    users: &(Vec<Vec<ValueId>>, Vec<bool>),
+    v: ValueId,
+    acc: AccessSet,
+) -> AccessSet {
+    let (uses, term_used) = users;
+    let uses = &uses[v.index()];
+    if term_used[v.index()] || uses.is_empty() {
+        return acc;
+    }
+    let mut buf = AccessBuf::default();
+    for u in uses {
+        let Op::Extract { value, lsb, width } = &sc.body.values[*u].op else {
+            return acc;
+        };
+        let Some(c) = sc.cval(*lsb, 0).filter(|c| *value == v && *c >= 0) else {
+            return acc;
+        };
+        let (lo, hi) = (c as u64, c as u64 + u64::from(*width));
+        for a in acc.iter() {
+            buf.push(if a.exact {
+                Access {
+                    lo: a.lo + lo.min(a.hi - a.lo),
+                    hi: a.lo + hi.min(a.hi - a.lo),
+                    ..*a
+                }
+            } else {
+                *a
+            });
+        }
+    }
+    buf.finish()
+}
+
+/// `CARC_NO_NARROW_READS=1`: record a constant field select of a variable as a read of the whole
+/// variable (the behaviour before v8-temps).
+fn narrow_reads() -> bool {
+    std::env::var_os("CARC_NO_NARROW_READS").is_none()
+}
+
 pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footprint {
     let sc = Scan::new(env, ctx, body);
     let mut bufs = Bufs::default();
@@ -1118,6 +1188,12 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
         .blocks
         .iter()
         .any(|b| matches!(b.term, Terminator::Delay { .. } | Terminator::Wait { .. }));
+    let narrow = narrow_reads();
+    let users = if narrow {
+        value_users(body)
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let need = if timing {
         timing_needed(body)
     } else {
@@ -1129,7 +1205,13 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
             Op::Read(p) => {
                 let mut tmp = AccessBuf::default();
                 sc.place_into(p, &mut tmp);
-                let set = tmp.finish();
+                let mut set = tmp.finish();
+                if narrow {
+                    // a constant field/bit select reads only those bits (`a_abstractcs.cmderr`)
+                    if sc.place_plain(p) && set.iter().count() == 1 {
+                        set = needed_bits(&sc, &users, id, set);
+                    }
+                }
                 bufs.reads_direct.extend_set(&set);
                 if !timing || need[id.index()] {
                     bufs.reads_trig.extend_set(&set);

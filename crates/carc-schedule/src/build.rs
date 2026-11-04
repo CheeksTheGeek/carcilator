@@ -614,11 +614,40 @@ impl<'a> Sched<'a> {
         let closed = u
             .write_deps
             .as_ref()
-            .and_then(|v| carc_analyze::footprint::inputs_through_temps(v, &u.temps));
+            .and_then(|v| carc_analyze::footprint::inputs_through_temps(v, &u.covered));
         if closed.is_some_and(|v| v.iter().all(|(_, r, _)| !r.overlaps(&u.writes))) {
             return true;
         }
-        !u.reads.subtract(&u.temps).overlaps(&u.writes)
+        let r = !u.reads.subtract(&u.covered).overlaps(&u.writes);
+        if !r && std::env::var_os("CARC_IDEM_DEBUG").is_some() {
+            let exposed = u.reads.subtract(&u.covered);
+            let names: Vec<String> = exposed
+                .iter()
+                .filter(|a| u.writes.overlaps_access(a))
+                .take(4)
+                .map(|a| {
+                    format!(
+                        "{}[{}..{}{}]",
+                        self.cell_name(a.slot),
+                        a.lo,
+                        a.hi,
+                        if a.exact { "" } else { "~" }
+                    )
+                })
+                .collect();
+            let tn: Vec<String> = u
+                .temps
+                .iter()
+                .take(6)
+                .map(|a| format!("{}[{}..{}]", self.cell_name(a.slot), a.lo, a.hi))
+                .collect();
+            eprintln!(
+                "IDEM-NO unit {i} {:?} reads-own {names:?} temps {tn:?} wd {}",
+                u.origin,
+                u.write_deps.is_some()
+            );
+        }
+        r
     }
 
     /// Does `a` only change when its clock source changes, never glitch on the way to its settled
@@ -743,7 +772,7 @@ impl<'a> Sched<'a> {
         let selfread = members.iter().filter(|m| !self.idempotent(**m)).count();
         for m in members.iter().filter(|m| !self.idempotent(**m)).take(3) {
             let u = self.unit(*m);
-            let exposed = u.reads.subtract(&u.temps);
+            let exposed = u.reads.subtract(&u.covered);
             let names: Vec<String> = exposed
                 .iter()
                 .filter(|a| u.writes.overlaps_access(a))
@@ -794,7 +823,7 @@ impl<'a> Sched<'a> {
             let def = self.d.insts[r.inst].def;
             let (_, rr) = self.local(m.index());
             let hazard = self.facts[def.index()].hazard[r.unit.index()];
-            let selfread = u.reads.subtract(&u.temps).overlaps(&u.writes);
+            let selfread = u.reads.subtract(&u.covered).overlaps(&u.writes);
             let kind = if hazard {
                 "hazard"
             } else if selfread {
@@ -958,7 +987,7 @@ impl<'a> Sched<'a> {
             let closed = u
                 .write_deps
                 .as_ref()
-                .and_then(|v| carc_analyze::footprint::inputs_through_temps(v, &u.temps));
+                .and_then(|v| carc_analyze::footprint::inputs_through_temps(v, &u.covered));
             match closed {
                 Some(v) if v.iter().all(|(_, r, _)| !r.overlaps(&u.writes)) => {
                     for (w, r, d) in v {
@@ -970,7 +999,7 @@ impl<'a> Sched<'a> {
                 // a unit that reads what it also writes may read the previous activation's value
                 // (`h2 = g2; g2 = f2;`): its result depends on history, not on the inputs alone
                 _ => {
-                    let exposed = u.reads.subtract(&u.temps);
+                    let exposed = u.reads.subtract(&u.covered);
                     if exposed.overlaps(&u.writes) && !conservative {
                         if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
                             let w: Vec<String> = u
@@ -2211,6 +2240,13 @@ impl<'a> Sched<'a> {
             }
         }
 
+        if std::env::var_os("CARC_IDEM_DEBUG").is_some() {
+            for i in 0..self.g.units.len() {
+                if matches!(self.unit(i).class, UnitClass::Comb | UnitClass::Level) {
+                    self.idempotent(i);
+                }
+            }
+        }
         if let Some(t) = reads_dyn_tally.take() {
             let mut v: Vec<(CellId, usize)> = t.into_iter().collect();
             v.sort_by_key(|x| std::cmp::Reverse(x.1));
@@ -2412,7 +2448,7 @@ impl<'a> Sched<'a> {
                     let u = &units[*m];
                     match u.class {
                         UnitClass::Comb => true,
-                        UnitClass::Level => !u.reads.subtract(&u.temps).overlaps(&u.writes),
+                        UnitClass::Level => !u.reads.subtract(&u.covered).overlaps(&u.writes),
                         _ => false,
                     }
                 };

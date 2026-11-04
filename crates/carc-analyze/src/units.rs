@@ -102,6 +102,12 @@ pub struct Unit {
     /// suspension): their value is never seen by another activation or another unit that also
     /// treats them as temporaries. See [`private_temps`].
     pub temps: AccessSet,
+    /// Bits every read of which (if any) follows a blocking write of the same bits in the same
+    /// activation: `temps` plus the bits only written, and bits the footprint reads only because it
+    /// cannot tell which element of a counted loop reads them. Whether a bit is a signal others look
+    /// at is not decided here, so use `temps` for that; use this one for "does the unit read what it
+    /// writes".
+    pub covered: AccessSet,
     /// Per store dependencies of a combinational unit made of plain bit-vector operations;
     /// `None` when only the unit-level sets are known (or the unit is not combinational).
     pub write_deps: Option<Vec<WriteDep>>,
@@ -139,6 +145,7 @@ impl Unit {
             writes_nba: self.writes_nba.map_slots(f),
             must_writes: self.must_writes.map_slots(f),
             temps: self.temps.map_slots(f),
+            covered: self.covered.map_slots(f),
             control_reads: self.control_reads.as_ref().map(|c| c.map_slots(f)),
             write_deps: self.write_deps.as_ref().map(|v| {
                 v.iter()
@@ -254,11 +261,12 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
     };
     // Bits the body only uses as private temporaries (a loop counter `for (ii = 0; ..)`): its
     // blocking writes to them are not observable, so they do not make the block combinational.
-    let temps = private_temps(
+    let (temps, covered) = private_temps(
         env,
         Ctx::Def,
         body,
         &fp.reads_fn.union(&fp.reads_task).union(&fp.writes_callee),
+        !fp.flags.opaque_calls,
     );
     let class = if class == UnitClass::Level
         && waits_only_at_entry
@@ -306,6 +314,7 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
     );
     unit.must_writes = must;
     unit.temps = temps;
+    unit.covered = covered;
     if class.is_comb_like() {
         set_deps(&mut unit, write_deps(env, Ctx::Def, body));
     }
@@ -381,6 +390,7 @@ fn finish_unit(
         writes_nba: fp.writes_n.clone(),
         must_writes: AccessSet::new(),
         temps: AccessSet::new(),
+        covered: AccessSet::new(),
         write_deps: None,
         control_reads: None,
         forced: fp.forced.clone(),

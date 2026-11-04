@@ -59,9 +59,10 @@ generation time.
 Wide census (flat design, 1 137 wide candidates): 226 become native, 911 stay kernel values because event-driven units
 touch them; the biggest: `otbn rf` (20 032 event-driven procs touch it), `ispr_rdata_no_intg_mux_in` (1 285),
 `logical_res_mux_in` (1 028), `ispr_rdata_intg_mux_in` (939), kmac `prng_data` (801), `rv_plic.reg2hw` (757).
-Why those procs are event-driven: 49 295 of 228 274 units are dynamic in the first plan (`CARC_SCHED_WHY`): 43 433
-`LatchGlitch` seeds (a latch-like `always_comb` fed by comb-written values), closed over by `ReadsDynamic` (51 503) and
-`FeedsDynamic` (12 339); 2 `Timed`, 2 `Suspends`.
+Why those procs are event-driven: 49 295 of 228 274 units are dynamic in the first plan. `CARC_SCHED_WHY` over one run
+(the lines of all its plans together, so read the ratios, not the counts): `LatchGlitch` (a latch-like `always_comb` fed by
+comb-written values) 43 433, closed over by `ReadsDynamic` 51 503 and `FeedsDynamic` 12 339; `Timed` 2, `Suspends` 2,
+`Conflict` 10, `BlockingRace` 4.
 
 The largest cause (a wide variable that is written by static units and read by event-driven code) needs a wide native
 boundary (`bv`/`ub` for `[u64; K]`, `sync_out` for wide scalars and arrays): not done. The only cause class fixed here is the
@@ -124,8 +125,8 @@ Top threads of the final profile (thread -> process -> what it writes):
 | 288 / 274 | p220906 / p221260 | ContAssign | `u_xbar_main.u_sm1_*.gen_arb_ppc.u_reqarb.data_i` |
 
 The profile is flat: no thread above 1 %, 57 331 threads, 127 M activations each waking ~9 waiters (1.1 G waiter checks, 37 %
-of the time in `notify`). The remaining cost is the number of event-driven units (57 285 of 228 274, 43 k of them from the
-schedule's `LatchGlitch` rule and its closure) and their wake-up traffic, not any single computation. The generated crates
+of the time in `notify`). The remaining cost is the number of event-driven units (57 285 of 228 274, mostly the schedule's
+`LatchGlitch` rule and its closure) and their wake-up traffic, not any single computation. The generated crates
 carry no debug info, so symbol-level SV attribution is by process (`CARC_NATIVE_PROCS=<ids>` prints the written variables of
 the named processes at generation).
 

@@ -867,7 +867,10 @@ impl<W> Drop for Kernel<W> {
                     .collect();
                 v.sort_by_key(|x| std::cmp::Reverse(x.1[1]));
                 let total: u64 = v.iter().map(|x| x.1[1]).sum();
-                eprintln!("CARC_RT_STATS cells with notifications {} checks {total}", v.len());
+                eprintln!(
+                    "CARC_RT_STATS cells with notifications {} checks {total}",
+                    v.len()
+                );
                 for (c, st) in v.iter().take(40) {
                     eprintln!(
                         "CARC_RT_STATS cell {c} notifies={} checks={} fires={} waiters_now={}",
@@ -2777,7 +2780,10 @@ mod list_tests {
         let mut cur = 0u64;
         for i in 0..48u32 {
             let t = k.new_thread(nop, 0, false);
-            k.subscribe_persistent(t, smallvec::smallvec![term_bits(0, Edge::Change, &bv(48, cur), i64::from(i), 1)]);
+            k.subscribe_persistent(
+                t,
+                smallvec::smallvec![term_bits(0, Edge::Change, &bv(48, cur), i64::from(i), 1)],
+            );
             ts.push(t);
         }
         let mut rng = 0x9e3779b97f4a7c15u64;
@@ -2793,7 +2799,10 @@ mod list_tests {
             k.notify(0, &bv(48, next));
             for (i, t) in ts.iter().enumerate() {
                 let want = (cur ^ next) >> i & 1 == 1;
-                assert_eq!(k.th[*t as usize].queued, want, "bit {i} {cur:#x} -> {next:#x}");
+                assert_eq!(
+                    k.th[*t as usize].queued, want,
+                    "bit {i} {cur:#x} -> {next:#x}"
+                );
             }
             cur = next;
         }
@@ -2862,15 +2871,24 @@ mod list_tests {
         let mut k: Kernel<()> = Kernel::new(Context::new(), 2);
         let a = k.new_thread(nop, 0, false);
         let b = k.new_thread(nop, 0, false);
-        k.subscribe(a, smallvec::smallvec![term_cell(0, Edge::Change, &bv(8, 0))]);
+        k.subscribe(
+            a,
+            smallvec::smallvec![term_cell(0, Edge::Change, &bv(8, 0))],
+        );
         k.notify(0, &bv(8, 1)); // a fires, its slot is vacated
         assert!(k.th[a as usize].queued);
         k.th[a as usize].queued = false;
         k.active.clear();
         // the slot is reused by a waiter on cell 1
-        k.subscribe(b, smallvec::smallvec![term_cell(1, Edge::Change, &bv(8, 0))]);
+        k.subscribe(
+            b,
+            smallvec::smallvec![term_cell(1, Edge::Change, &bv(8, 0))],
+        );
         k.notify(0, &bv(8, 2));
-        assert!(!k.th[b as usize].queued, "stale entry woke the waiter of another cell");
+        assert!(
+            !k.th[b as usize].queued,
+            "stale entry woke the waiter of another cell"
+        );
         assert!(!k.th[a as usize].queued, "a fired once and is gone");
         k.notify(1, &bv(8, 3));
         assert!(k.th[b as usize].queued);
@@ -2914,11 +2932,17 @@ mod level_tests {
     /// within a level; threads without a level keep wake-up order (level 0 runs first).
     #[test]
     fn comb_threads_run_shallowest_first() {
-        assert_eq!(order(&[Some(2), Some(1), Some(1), Some(3), Some(0)], &[]), [4, 1, 2, 0, 3]);
+        assert_eq!(
+            order(&[Some(2), Some(1), Some(1), Some(3), Some(0)], &[]),
+            [4, 1, 2, 0, 3]
+        );
         assert_eq!(order(&[None, None, None], &[]), [0, 1, 2]);
         // the late combinational region (`always_comb` kept on the kernel) runs after the others,
         // levelized among itself
-        assert_eq!(order(&[Some(5), Some(2), Some(3), Some(1)], &[0, 3]), [1, 2, 3, 0]);
+        assert_eq!(
+            order(&[Some(5), Some(2), Some(3), Some(1)], &[0, 3]),
+            [1, 2, 3, 0]
+        );
     }
 
     /// A thread woken at a shallower level while a deeper one is queued runs first.

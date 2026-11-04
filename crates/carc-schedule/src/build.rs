@@ -217,6 +217,9 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis, split: bool) -> DefFacts<'d> {
     }
 }
 
+/// The dependence nodes of a loop (writes, reads) and the index in the member list of each node's unit.
+type LoopNodes = (Vec<(AccessSet, AccessSet)>, Vec<usize>);
+
 /// `CARC_NO_LOOP_SPLIT=1` makes a glitching loop that cannot be proven dynamic as a whole (A/B runs).
 fn loop_split_enabled() -> bool {
     std::env::var_os("CARC_NO_LOOP_SPLIT").is_none()
@@ -602,7 +605,10 @@ impl<'a> Sched<'a> {
         let mut v: Vec<_> = by.into_iter().collect();
         v.sort_by_key(|x| std::cmp::Reverse(x.1.0));
         for ((_, _, kind), (n, ex)) in v.into_iter().take(12) {
-            eprintln!("SCHED-LOOPCENSUS {what} size {} {kind} x{n}: {ex}", members.len());
+            eprintln!(
+                "SCHED-LOOPCENSUS {what} size {} {kind} x{n}: {ex}",
+                members.len()
+            );
         }
     }
 
@@ -701,11 +707,7 @@ impl<'a> Sched<'a> {
     /// writes, is one node of its writes and its exposed reads (a self-edge where they overlap)
     /// instead of ending the analysis: the loop's bit-level feedback is then found by
     /// [`Sched::loop_groups`], and the member's state is the business of the latch rule.
-    fn loop_nodes(
-        &self,
-        members: &[UnitId],
-        conservative: bool,
-    ) -> Option<(Vec<(AccessSet, AccessSet)>, Vec<usize>)> {
+    fn loop_nodes(&self, members: &[UnitId], conservative: bool) -> Option<LoopNodes> {
         let mut nodes: Vec<(AccessSet, AccessSet)> = Vec::new();
         let mut meta: Vec<Option<carc_analyze::footprint::WriteDep>> = Vec::new();
         let mut owner: Vec<usize> = Vec::new();
@@ -1012,7 +1014,11 @@ impl<'a> Sched<'a> {
                     path.push(v);
                 }
                 path.reverse();
-                eprintln!("SCHED-CYCLE component of {} nodes, shortest cycle {} nodes:", size[c], path.len());
+                eprintln!(
+                    "SCHED-CYCLE component of {} nodes, shortest cycle {} nodes:",
+                    size[c],
+                    path.len()
+                );
                 for v in path.iter().take(40) {
                     let nm = |s: &AccessSet| -> String {
                         s.iter()
@@ -1031,7 +1037,12 @@ impl<'a> Sched<'a> {
                     };
                     let (w, r) = &nodes[*v as usize];
                     let m = members[owner[*v as usize]];
-                    eprintln!("SCHED-CYCLE   unit {} writes [{}] reads [{}]", m.index(), nm(w), nm(r));
+                    eprintln!(
+                        "SCHED-CYCLE   unit {} writes [{}] reads [{}]",
+                        m.index(),
+                        nm(w),
+                        nm(r)
+                    );
                 }
             }
         }
@@ -1780,7 +1791,9 @@ impl<'a> Sched<'a> {
         let mut deferred: HashMap<usize, usize> = HashMap::new();
         // `CARC_SCHED_DEBUG`: the cells through which `ReadsDynamic` spreads (they cannot cross)
         let mut reads_dyn_tally: Option<HashMap<CellId, usize>> =
-            std::env::var_os("CARC_SCHED_DEBUG").is_some().then(HashMap::new);
+            std::env::var_os("CARC_SCHED_DEBUG")
+                .is_some()
+                .then(HashMap::new);
         while let Some(i) = queue.pop() {
             if relaxed && !self.timed_only(i) {
                 for a in units[UnitId::new(i)].writes.iter() {
@@ -2076,9 +2089,9 @@ impl<'a> Sched<'a> {
                             // a cut-down loop: the members off every feedback path run like
                             // acyclic units; a feedback group must be proved
                             members.iter().all(stateless)
-                                && members
-                                    .iter()
-                                    .all(|m| sp.group_of.get(&m.index()).is_none_or(|gi| sp.proved[*gi]))
+                                && members.iter().all(|m| {
+                                    sp.group_of.get(&m.index()).is_none_or(|gi| sp.proved[*gi])
+                                })
                         } else {
                             members.len() == cyc.units.len()
                                 && members.iter().all(stateless)

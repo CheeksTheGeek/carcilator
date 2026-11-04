@@ -189,6 +189,155 @@ pub(crate) fn nat_width(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     nat_width_2s(d, def, v)
 }
 
+/// A function generated for event-driven callers (see [`pure_function`]).
+pub(crate) struct PureFn {
+    /// Rust name (inside the module [`pure_module`] builds).
+    pub name: String,
+    /// Parameters (local, direction, width).
+    pub params: Vec<(usize, ArgDir, u32)>,
+    /// Width of the returned value (`None`: void).
+    pub ret: Option<u32>,
+}
+
+/// Generate function `fid` of `def` (of package `pkg` when given) as typed Rust (`uN` / `[u64; K]`
+/// values, the static emitter's code) for a caller that runs on the event kernel. Only a function
+/// that names no module variable qualifies (reading or writing one needs the kernel's cells), and
+/// no system task: the result is a plain function of its arguments. `sink` collects the generated
+/// functions (the callees too); [`pure_module`] renders them.
+pub(crate) fn pure_function(
+    d: &Design,
+    def: DefId,
+    pkg: Option<carc_ir::PkgId>,
+    fid: carc_ir::FuncId,
+    nargs: usize,
+    sink: &Funcs,
+) -> Res<PureFn> {
+    let kids = ChildMap::new();
+    let cbody = match pkg {
+        None => &d.defs[def].bodies[d.defs[def].funcs[fid].body],
+        Some(p) => &d.packages[p].bodies[d.packages[p].funcs[fid].body],
+    };
+    let mut f = Fast::new(d, def, &kids, cbody, "s");
+    f.funcs = Some(sink.clone());
+    f.pure_state = true;
+    let (name, params, ret, _) = f.ensure_func(sink, pkg, fid, Some(nargs))?;
+    let key = (
+        pkg.map_or(def.index(), |p| PKG_KEY + p.index()),
+        fid.index(),
+    );
+    let out = sink.borrow().done[&key].clone();
+    if !out.rd.is_empty() || !out.wr.is_empty() {
+        return unsup("function names a module variable");
+    }
+    Ok(PureFn { name, params, ret })
+}
+
+/// The module `pf` holding the functions of [`pure_function`] that name no state (empty when
+/// there is none). It sits in the crate beside the integer helpers of the typed thread bodies
+/// (`use super::*`).
+pub(crate) fn pure_module(sink: &Funcs) -> String {
+    let s = sink.borrow();
+    let mut body = String::new();
+    for out in s.done.values() {
+        if out.rd.is_empty() && out.wr.is_empty() {
+            body.push_str(&out.text);
+            body.push('\n');
+        }
+    }
+    if body.is_empty() {
+        return String::new();
+    }
+    format!(
+        "#[allow(dead_code, unused, non_snake_case, clippy::all)]\npub mod pf {{\nuse super::*;\n{PRELUDE_WIDE}\n{body}}}\n"
+    )
+}
+
+/// Why `v` has no native field, as a short tag (`CARC_NATIVE_LOG` counts the tags): the cause
+/// classes of the "variable is not a native field" refusals (docs/spikes/v8-ot2.md).
+pub(crate) fn not_native_cause(d: &Design, def: DefId, v: VarId) -> String {
+    let var = &d.defs[def].vars[v];
+    if matches!(var.kind, VarKind::Param { .. }) {
+        return "cause: parameter".into();
+    }
+    if is_excluded(def.index(), v.index()) {
+        return "cause: kept out of the native fields (resolved net or array)".into();
+    }
+    let Some(i) = d.types.bits_info(var.ty) else {
+        let mut t = var.ty;
+        let mut len = 1usize;
+        let mut any = false;
+        while let Type::Unpacked { elem, range } = d.types.get(t) {
+            len = len.saturating_mul(range.len() as usize);
+            t = *elem;
+            any = true;
+        }
+        if !any {
+            return "cause: not a bit vector (real, string, struct, class, queue, ...)".into();
+        }
+        let Some(e) = d.types.bits_info(t) else {
+            return "cause: unpacked array of elements that are not bit vectors".into();
+        };
+        if e.four_state {
+            return format!(
+                "cause: unpacked array of four-state elements ({} bits)",
+                e.width
+            );
+        }
+        if len > MAX_ARR {
+            return "cause: unpacked array over the element limit".into();
+        }
+        if e.width > MAX_WIDE {
+            return format!(
+                "cause: unpacked array of {}-bit elements, wider than {MAX_WIDE}",
+                e.width
+            );
+        }
+        if e.width > 128 {
+            let why = if var.init.is_some() {
+                "has a declaration initialiser"
+            } else if !matches!(var.kind, VarKind::Variable { .. } | VarKind::Net { .. }) {
+                "port or other kind"
+            } else if matches!(var.kind, VarKind::Net { resolution, .. } if resolution != carc_ir::Resolution::Wire)
+            {
+                "resolved net"
+            } else {
+                "event-driven code or a hierarchy keeps it a kernel value"
+            };
+            return format!(
+                "cause: unpacked array of wide ({} bits) elements, {why}",
+                e.width
+            );
+        }
+        return format!(
+            "cause: unpacked array of {}-bit elements (not native)",
+            e.width
+        );
+    };
+    if i.four_state {
+        return format!(
+            "cause: four-state, {} bits, not in the two-plane set",
+            i.width
+        );
+    }
+    if i.width > MAX_WIDE {
+        return format!("cause: {} bits, wider than {MAX_WIDE}", i.width);
+    }
+    if i.width > 128 {
+        let why = if var.init.is_some() {
+            "has a declaration initialiser"
+        } else if !matches!(var.kind, VarKind::Variable { .. } | VarKind::Net { .. }) {
+            "port or other kind"
+        } else if matches!(var.kind, VarKind::Net { resolution, .. } if resolution != carc_ir::Resolution::Wire)
+        {
+            "resolved net"
+        } else {
+            "event-driven code or a hierarchy keeps it a kernel value"
+        };
+        return format!("cause: wide ({} bits) {why}", i.width);
+    }
+    "cause: other".into()
+}
+
 /// [`nat_width`] of a two-state variable (a two-plane one is not one).
 pub(crate) fn nat_width_2s(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     let var = &d.defs[def].vars[v];
@@ -606,6 +755,9 @@ pub(crate) struct Fast<'a> {
     quad: bool,
     /// Non-native variables of the emitted instance a quad body may read.
     cells: std::rc::Rc<HashMap<usize, CellInfo>>,
+    /// Functions generated for event-driven callers (`pure_function`): they name no state, so
+    /// every one is generic over it.
+    pure_state: bool,
 }
 
 use carc_analyze::footprint::static_locals_fresh;
@@ -760,6 +912,7 @@ impl<'a> Fast<'a> {
             pkg: None,
             quad: false,
             cells: Default::default(),
+            pure_state: false,
         }
     }
 
@@ -1321,8 +1474,9 @@ impl<'a> Fast<'a> {
                 return Ok(l);
             }
             return unsup(format!(
-                "variable `{}` is not a native field",
-                var.name.as_str()
+                "variable `{}` is not a native field ({})",
+                var.name.as_str(),
+                not_native_cause(self.d, def, v)
             ));
         };
         Ok(Loc {
@@ -1920,6 +2074,7 @@ impl<'a> Fast<'a> {
             let mut cf = Fast::new(d, self.def, self.kids, cbody, self.st.clone());
             cf.funcs = Some(sink.clone());
             cf.pkg = pkg;
+            cf.pure_state = self.pure_state;
             if ctx {
                 cf.sys = self.sys.clone();
             }
@@ -2873,6 +3028,7 @@ impl<'a> Fast<'a> {
         // a package function names no state: generic, so that every Definition can call it
         let (generic, state_ty) = match self.pkg {
             Some(_) => ("<S>".to_string(), "S".to_string()),
+            None if self.pure_state => ("<S>".to_string(), "S".to_string()),
             None => (String::new(), format!("D{}", self.def.index())),
         };
         let _ = writeln!(

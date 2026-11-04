@@ -4962,6 +4962,9 @@ fn wide_native_set(
         )
     };
     let mut touched: BTreeSet<usize> = BTreeSet::new();
+    // `CARC_NATIVE_LOG`: which event-driven units keep each wide candidate a kernel value
+    let log = std::env::var_os("CARC_NATIVE_LOG").is_some();
+    let mut why: std::collections::BTreeMap<usize, (usize, String)> = Default::default();
     let scan = |body: &carc_ir::Body, touched: &mut BTreeSet<usize>| {
         let (mut w, mut ev) = (BTreeSet::new(), BTreeSet::new());
         scan_refs(
@@ -4994,6 +4997,24 @@ fn wide_native_set(
                 }
             }
         }
+        if log {
+            let mut mine = BTreeSet::new();
+            scan(&dd.bodies[p.body], &mut mine);
+            for c in mine.intersection(&cand) {
+                let e = why.entry(*c).or_insert_with(|| {
+                    (
+                        0,
+                        format!(
+                            "first: proc {} ({:?}, unit {:?})",
+                            pid.index(),
+                            p.kind,
+                            unit
+                        ),
+                    )
+                });
+                e.0 += 1;
+            }
+        }
     }
     for var in dd.vars.iter() {
         if let Some(b) = var.init {
@@ -5010,6 +5031,22 @@ fn wide_native_set(
     for v in cand {
         if !touched.contains(&v) {
             out.insert((top_def.index(), v));
+        }
+    }
+    if log {
+        let mut rows: Vec<_> = why.iter().collect();
+        rows.sort_by_key(|(_, (n, _))| std::cmp::Reverse(*n));
+        eprintln!(
+            "carc-native: wide candidates {}, native {}, kept as kernel values by event-driven units {}",
+            out.len() + rows.len(),
+            out.len(),
+            rows.len()
+        );
+        for (c, (n, first)) in rows.iter().take(25) {
+            eprintln!(
+                "carc-native:   wide `{}` touched by {n} event-driven procs, {first}",
+                dd.vars[carc_ir::VarId::new(**c)].name.as_str()
+            );
         }
     }
     out
@@ -5086,6 +5123,9 @@ fn quad_native_set(
         )
     };
     let mut touched: BTreeSet<usize> = BTreeSet::new();
+    // `CARC_NATIVE_LOG`: which event-driven units keep each wide candidate a kernel value
+    let log = std::env::var_os("CARC_NATIVE_LOG").is_some();
+    let mut why: std::collections::BTreeMap<usize, (usize, String)> = Default::default();
     let scan = |body: &carc_ir::Body, touched: &mut BTreeSet<usize>| {
         let (mut w, mut ev) = (BTreeSet::new(), BTreeSet::new());
         scan_refs(
@@ -5116,6 +5156,24 @@ fn quad_native_set(
                 if let Some(c) = var_cell(&t.place) {
                     touched.insert(c);
                 }
+            }
+        }
+        if log {
+            let mut mine = BTreeSet::new();
+            scan(&dd.bodies[p.body], &mut mine);
+            for c in mine.intersection(&cand) {
+                let e = why.entry(*c).or_insert_with(|| {
+                    (
+                        0,
+                        format!(
+                            "first: proc {} ({:?}, unit {:?})",
+                            pid.index(),
+                            p.kind,
+                            unit
+                        ),
+                    )
+                });
+                e.0 += 1;
             }
         }
     }

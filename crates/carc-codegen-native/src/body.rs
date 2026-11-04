@@ -135,6 +135,9 @@ pub(crate) struct Cx<'a> {
     /// `BitVec` (lane v8-typed). Off for the hierarchical emitter (no `bv`/`ub` helpers there) and
     /// with `CARC_TYPED=0`.
     pub typed: bool,
+    /// Functions of the module `pf` (`fast::pure_function`): state-free functions an event-driven
+    /// body calls as typed Rust (`CARC_NO_PUREFN=1` keeps the `BitVec` code).
+    pub pure_fns: crate::fast::Funcs,
 }
 
 /// Does the design have scoped blocks or `disable` of a block or task? Also the tasks that
@@ -277,6 +280,7 @@ impl<'a> Cx<'a> {
             async_memo: HashMap::new(),
             heap_terms: crate::asyn::watches_heap(d),
             typed: false,
+            pure_fns: Default::default(),
         }
     }
 
@@ -3021,6 +3025,97 @@ impl<'a, 'b> Em<'a, 'b> {
         self.after_call()
     }
 
+    /// A call of a function that names no module variable and no system task, with input
+    /// arguments only, as a call of the typed function the static emitter generates for it
+    /// (`fast::pure_function`): the arguments become `uN` / `[u64; K]` values once, the body runs
+    /// on them and the result comes back as one value, where the `BitVec` function code works on
+    /// heap values bit by bit (the 1,600-bit Keccak round of OpenTitan took 5 ms per call). The
+    /// function is generated exactly as for a static unit, so its result is the static path's.
+    /// `false`: not applicable, the caller emits the general call.
+    fn try_pure_call(
+        &mut self,
+        vid: ValueId,
+        vd: Option<&ValueDef>,
+        inst: usize,
+        own: Own,
+        fi: usize,
+        args: &[Arg],
+    ) -> Res<bool> {
+        use crate::fast::{conv, kw, ty as tyn};
+        if !self.cx.typed || std::env::var_os("CARC_NO_PUREFN").is_some() {
+            return Ok(false);
+        }
+        let d = self.cx.d;
+        let (def, pkg) = match own {
+            Own::Def => (d.insts[carc_ir::InstId::new(inst)].def, None),
+            Own::Pkg(p) => (d.insts[d.tops[0]].def, Some(carc_ir::PkgId::new(p))),
+            Own::Class(_) => return Ok(false),
+        };
+        if args.iter().any(|a| !matches!(a, Arg::Val(_))) {
+            return Ok(false);
+        }
+        let sink = self.cx.pure_fns.clone();
+        let Ok(pf) =
+            crate::fast::pure_function(d, def, pkg, carc_ir::FuncId::new(fi), args.len(), &sink)
+        else {
+            return Ok(false);
+        };
+        let wide = |w: u32| w > 128;
+        let mut call = Vec::new();
+        for (a, (_, dir, pw)) in args.iter().zip(&pf.params) {
+            let (Arg::Val(v), ArgDir::Input) = (a, dir) else {
+                return Ok(false);
+            };
+            let pw = *pw;
+            let e = match self.tv(*v) {
+                Some((wv, _)) => conv(&self.fld(*v), wv, pw),
+                None => {
+                    if !matches!(self.rtv(self.body.values[*v].ty)?, Rt::Bits { .. }) {
+                        return Ok(false);
+                    }
+                    let fitted = format!("ops::fit({}.clone(), {pw}, false)", self.vn(*v));
+                    if wide(pw) {
+                        format!(
+                            "{{ let t = {fitted}; let mut a = [0u64; {}]; a.copy_from_slice(t.val_plane()); a }}",
+                            kw(pw)
+                        )
+                    } else {
+                        format!("(ub(&{fitted}) as {})", tyn(pw))
+                    }
+                }
+            };
+            call.push(e);
+        }
+        let name = &pf.name;
+        let argl = if call.is_empty() {
+            String::new()
+        } else {
+            format!(", {}", call.join(", "))
+        };
+        let (Some(vd), Some(rw)) = (vd, pf.ret) else {
+            let _ = writeln!(self.out, "pf::{name}(&mut (){argl});");
+            return Ok(true);
+        };
+        let rbits = if wide(rw) {
+            format!("BitVec::from_planes({rw}, &r, &[0u64; {}])", kw(rw))
+        } else {
+            format!("bv({rw}, r as u128)")
+        };
+        let _ = writeln!(self.out, "{{ let r = pf::{name}(&mut (){argl});");
+        match (self.rtv(vd.ty)?, self.tv(vid)) {
+            (Rt::Bits { .. }, Some((vw, _))) => {
+                let e = conv("r", rw, vw);
+                self.assign_t(vid, &e);
+            }
+            (Rt::Bits { w, four, .. }, None) => {
+                self.assign(vid, &format!("ops::fit({rbits}, {w}, {four})"));
+            }
+            _ => return unsup("result of a typed function used as another representation"),
+        }
+        self.out.push_str("}\n");
+        Ok(true)
+    }
+
     /// After a call: stop the running function when the callee ended the run with an error
     /// (the interpreter propagates the `Err`).
     fn after_call(&mut self) -> Res<()> {
@@ -3050,6 +3145,9 @@ impl<'a, 'b> Em<'a, 'b> {
         let is_async = self.cx.func_async(key);
         if is_async && !self.asyn {
             return unsup(format!("task `{}` that suspends", func.name.as_str()));
+        }
+        if !is_async && this.is_none() && self.try_pure_call(vid, vd, inst, own, fi, args)? {
+            return Ok(());
         }
         if self.cx.seen.insert(key) {
             self.cx.need.push(key);

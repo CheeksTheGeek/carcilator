@@ -1462,6 +1462,7 @@ fn emit_with(
             (Vec::new(), None)
         }
     };
+    s.push_str(&crate::fast::pure_module(&cx.pure_fns));
     let (static_init, static_hook) = match &plan {
         Some(_) => (
             "    static_init(&mut w);\n",

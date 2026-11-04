@@ -1701,3 +1701,21 @@ fn array_replan_chain_converges_and_stays_static() {
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(last_static_units() > 0, "replan gave up: nothing static");
 }
+
+/// Event-driven threads call functions that name no module variable as the static emitter's typed
+/// functions (`pf::`), and the output equals the interpreter's. `CARC_NO_PUREFN=1` gives the
+/// general `BitVec` call back (the A/B switch), with the same output.
+#[test]
+fn pure_functions_called_from_event_driven_threads_run_typed() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/pure_fn_call.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(want.1.contains("k=5"), "interpreter output: {}", want.1);
+    let got = run_generated(&d, "pure_fn_call");
+    assert_eq!(want, got, "native differs from the interpreter");
+    let src = last_source();
+    assert!(
+        src.contains("pf::f") && src.contains("pub mod pf"),
+        "the threads did not call the typed functions"
+    );
+}

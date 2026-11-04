@@ -1397,8 +1397,11 @@ pub(crate) fn emit_planned(
     let sd_field = plan.map_or(String::new(), |p| format!("    pub sd: D{},\n", p.top_def));
     let _ = write!(
         s,
-        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub strn: Vec<(usize, u8, u8)>,\n    pub time0: Vec<u32>,\n{sd_field}{frame_fields}{st_fields}}}\n\n{new_fn}{init_fns}{}\n{fn_structs}\n{}{}\n{inst_structs}{start_fns}",
-        out.frames, out.funcs, cx.extra_funcs
+        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub strn: Vec<(usize, u8, u8)>,\n    pub time0: Vec<u32>,\n{sd_field}{frame_fields}{st_fields}}}\n\n{new_fn}{init_fns}{}\n{fn_structs}\n{}{}\n{}{inst_structs}{start_fns}",
+        out.frames,
+        out.funcs,
+        cx.extra_funcs,
+        crate::fast::pure_module(&cx.pure_fns)
     );
     let uses_dpi = !cx.imports.is_empty() || (lay.cxx_main && !design.exports.is_empty());
     if uses_dpi {

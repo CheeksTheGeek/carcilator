@@ -277,6 +277,13 @@ impl<'d> Interp<'d> {
                     *w,
                 )
             }
+            SysFn::ArrEq => {
+                let eq = match (ids.first(), ids.get(1)) {
+                    (Some(a), Some(b)) => fr.vals[a.index()] == fr.vals[b.index()],
+                    _ => false,
+                };
+                Value::u(out_w, u64::from(eq))
+            }
             SysFn::StreamStr => {
                 let s = match ids.first().map(|v| &fr.vals[v.index()]) {
                     Some(Value::Str(b)) => b.clone(),

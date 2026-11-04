@@ -478,6 +478,7 @@ impl Printer<'_> {
             SysFn::RandSolve { class } => format!("rand_solve({})", class.len()),
             SysFn::RandPack => "rand_pack".into(),
             SysFn::StreamStr => "stream_str".into(),
+            SysFn::ArrEq => "arr_eq".into(),
             SysFn::StreamPack { slice } => format!("stream_pack({slice})"),
             SysFn::StreamReorder { slice } => format!("stream_reorder({slice})"),
             SysFn::StreamTake { off, w } => format!("stream_take({off}, {w})"),

@@ -526,6 +526,9 @@ pub enum SysFn {
         w: u32,
         dims: Vec<u32>,
     },
+    /// `ArrEq(a, b) -> bit`: two queues or dynamic arrays of the same type hold equal sizes and
+    /// elements (`==`, `===`).
+    ArrEq,
     /// `StreamStr(stream) -> string`: the whole bytes of the stream as a string (a stream
     /// assigned to a `string`).
     StreamStr,

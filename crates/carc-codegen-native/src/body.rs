@@ -4218,6 +4218,17 @@ impl<'a, 'b> Em<'a, 'b> {
                     ),
                 );
             }
+            SysFn::ArrEq => {
+                let (Some(a), Some(b)) = (vals.first(), vals.get(1)) else {
+                    return unsup("arr_eq operands");
+                };
+                let e = format!(
+                    "BitVec::from_u64({out_w}, u64::from({} == {}))",
+                    self.vn(*a),
+                    self.vn(*b)
+                );
+                self.assign(vid, &e);
+            }
             SysFn::StreamStr => {
                 let Some(a) = vals.first() else {
                     return unsup("stream_str operand");

@@ -374,6 +374,10 @@ pub(crate) struct Pb<'d> {
     pub bad: bool,
     /// The solver variables of a `std::randomize` call: variable symbol to solver variable.
     pub locals: HashMap<SymbolId, (u32, u32, bool)>,
+    /// A construct the solver cannot take drops its block (with a run-time warning) instead of
+    /// failing the build: used for the constraints of a class, which nothing may call.
+    pub degrade: bool,
+    pub msgs: Vec<String>,
 }
 
 impl<'d> Pb<'d> {
@@ -385,6 +389,8 @@ impl<'d> Pb<'d> {
             loops: HashMap::new(),
             bad: false,
             locals: HashMap::new(),
+            degrade: false,
+            msgs: Vec::new(),
         }
     }
 }
@@ -409,8 +415,22 @@ fn const_of(e: Expression<'_>) -> Option<i128> {
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     fn rbad(&mut self, pb: &mut Pb<'d>, sp: SourceSpan, what: &str) -> Option<Node> {
         pb.bad = true;
-        self.unsup(sp, &format!("randomize: {what}"));
+        if pb.degrade {
+            pb.msgs.push(what.to_string());
+        } else {
+            self.unsup(sp, &format!("randomize: {what}"));
+        }
         None
+    }
+
+    /// Report a construct the solver cannot take (see [`Pb::degrade`]).
+    fn rnote(&mut self, pb: &mut Pb<'d>, sp: SourceSpan, what: &str) {
+        pb.bad = true;
+        if pb.degrade {
+            pb.msgs.push(what.to_string());
+        } else {
+            self.unsup(sp, &format!("randomize: {what}"));
+        }
     }
 
     /// A state value (no random variable in it) as a solver argument.
@@ -1026,9 +1046,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             CK::Foreach => self.rforeach(pb, con, guard, out),
             _ => {
                 if let Some(sp) = self.last_span {
-                    self.unsup(sp, "randomize: constraint of this kind");
+                    self.rnote(pb, sp, "constraint of this kind");
                 }
-                pb.bad = true;
             }
         }
     }
@@ -1158,8 +1177,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             out
         };
         let Some(id) = self.rand_ref(pb, arr) else {
-            self.unsup(arr.source_range(), "randomize: foreach over this array");
-            pb.bad = true;
+            self.rnote(pb, arr.source_range(), "foreach over this array");
             return;
         };
         let dims = pb
@@ -1315,6 +1333,7 @@ pub(crate) fn rand_method<'d>(
     let tab = lw.var_table(ci.sym);
     let (blocks, _names) = lw.class_blocks(ci.sym);
     let mut pb = Pb::new(tab);
+    pb.degrade = true;
     // variables and their state arguments
     let nvars = pb.tab.vars.len();
     let mut cur_args: Vec<u32> = Vec::new();
@@ -1408,6 +1427,7 @@ pub(crate) fn rand_method<'d>(
         }
     }
     // constraint blocks
+    let mut warn_msgs: Vec<String> = Vec::new();
     for blk in &blocks {
         let en = match cm_f {
             Some(f) => {
@@ -1428,8 +1448,36 @@ pub(crate) fn rand_method<'d>(
         };
         let mut cons = Vec::new();
         lw.rcon(&mut pb, tree, &None, &mut cons);
+        if pb.bad {
+            // the block cannot be solved: leave it out and say so when the class is randomized
+            pb.bad = false;
+            let why = pb.msgs.drain(..).collect::<Vec<_>>().join("; ");
+            let (okb, rest) = (lw.b.new_block(), lw.b.new_block());
+            let _ = (okb, rest);
+            warn_msgs.push(format!(
+                "randomize(): constraint '{}' ignored: unsupported {why}",
+                blk.sym.name()
+            ));
+            continue;
+        }
         let label = lw.block_label(blk.sym, Some(tree));
         pb.prog.blocks.push(Block { en, cons, label });
+    }
+    for m in &warn_msgs {
+        let sp = ci.sym.as_type().map(|_| ()).and(lw.last_span);
+        let _ = sp;
+        let st = lw.b.types().string();
+        let text = lw.b.konst(st, Const::Str(format!("%Warning: {m}\n")));
+        let void = lw.b.types().void();
+        lw.sys_emit(
+            void,
+            SysFn::Display {
+                kind: carc_ir::DisplayKind::Write,
+                fmt: "%s".into(),
+                fd: false,
+            },
+            vec![Arg::Val(text)],
+        );
     }
     let text = pb.prog.to_text();
     let args = lw.pack(&pb.args);
@@ -1635,11 +1683,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let tab = self.var_table(sym);
         if !tab.unsupported.is_empty() {
             let what = tab.unsupported.join(", ");
-            self.unsup(
-                sp,
-                &format!("randomize of a class with rand member(s) {what}"),
+            let st = self.str_ty();
+            let text = self.b.konst(
+                st,
+                Const::Str(format!(
+                    "%Warning: randomize(): rand member(s) {what} are not randomized (unsupported type)\n"
+                )),
             );
-            return self.poison(ty);
+            let void = self.b.types().void();
+            self.sys_emit(
+                void,
+                SysFn::Display {
+                    kind: carc_ir::DisplayKind::Write,
+                    fmt: "%s".into(),
+                    fd: false,
+                },
+                vec![Arg::Val(text)],
+            );
         }
         let mut pb = Pb::new(tab);
         // `randomize(a, b)`: only these are random; `randomize(null)`: none (a check)

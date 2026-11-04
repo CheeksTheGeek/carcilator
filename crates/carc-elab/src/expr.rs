@@ -570,6 +570,27 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         ty: TypeId,
     ) -> Option<ValueId> {
         let (at, bt) = (self.b.ty(a), self.b.ty(b));
+        let (ta, tb) = (
+            self.b.types().get(at).clone(),
+            self.b.types().get(bt).clone(),
+        );
+        // queues and dynamic arrays: equal sizes and elements, at run time
+        if matches!(
+            (&ta, &tb),
+            (
+                carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. },
+                carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
+            )
+        ) {
+            let bit = self.b.types().bits(1, false, false);
+            let eq = self.sys_emit(
+                bit,
+                carc_ir::SysFn::ArrEq,
+                vec![carc_ir::Arg::Val(a), carc_ir::Arg::Val(b)],
+            );
+            let r = if ne { self.b.un(UnOp::LogNot, eq) } else { eq };
+            return Some(self.convert(r, ty));
+        }
         let (
             carc_ir::Type::Unpacked {
                 elem: ea,
@@ -579,10 +600,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 elem: eb,
                 range: rb,
             },
-        ) = (
-            self.b.types().get(at).clone(),
-            self.b.types().get(bt).clone(),
-        )
+        ) = (ta, tb)
         else {
             return None;
         };
@@ -3062,15 +3080,30 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if let Some(v) = self.string_binary(op, a, b, ty) {
             return v;
         }
-        if matches!(op, BinaryOp::Equality | BinaryOp::Inequality)
-            && let Some(v) = self.unpacked_compare(a, b, op == BinaryOp::Inequality, ty)
-        {
+        if matches!(
+            op,
+            BinaryOp::Equality
+                | BinaryOp::Inequality
+                | BinaryOp::CaseEquality
+                | BinaryOp::CaseInequality
+        ) && let Some(v) = self.unpacked_compare(
+            a,
+            b,
+            matches!(op, BinaryOp::Inequality | BinaryOp::CaseInequality),
+            ty,
+        ) {
             return v;
         }
         if !self.is_bits(at) || !self.is_bits(bt) {
+            let (lt, rt) = (
+                l.expr_type().map(|t| t.to_sv_string()).unwrap_or_default(),
+                r.expr_type().map(|t| t.to_sv_string()).unwrap_or_default(),
+            );
             self.unsup(
                 sp,
-                "binary operator on non-integral operands (strings, aggregates)",
+                &format!(
+                    "binary operator {op:?} on non-integral operands (strings, aggregates): {lt} and {rt}"
+                ),
             );
             return self.poison(ty);
         }

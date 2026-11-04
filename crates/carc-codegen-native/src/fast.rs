@@ -489,6 +489,16 @@ impl AggLoc {
     }
 }
 
+/// Is the native array a fixed `[T; N]` field of the state (no pointer load, a constant bound),
+/// not a `Vec`? Small arrays only (`CARC_ARR_VEC=1` keeps every array a `Vec`, at generation time).
+pub(crate) fn inline_array(a: &ArrInfo) -> bool {
+    let eb = tbits(a.ew.max(1)) as usize / 8;
+    a.len.saturating_mul(eb) <= INLINE_ARR_BYTES && std::env::var_os("CARC_ARR_VEC").is_none()
+}
+
+/// Largest native array (bytes) held inline in the state.
+const INLINE_ARR_BYTES: usize = 4096;
+
 /// Largest number of elements of a native array.
 const MAX_ARR: usize = 1 << 26;
 

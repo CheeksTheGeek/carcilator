@@ -122,7 +122,8 @@ endmodule
     );
     assert!(out.contains("edges="), "{out}");
     assert!(
-        src.contains(": [u64; 4],") && src.contains(": Vec<[u64; 3]>,"),
+        src.contains(": [u64; 4],")
+            && (src.contains(": Vec<[u64; 3]>,") || src.contains(": [[u64; 3]; 4],")),
         "the 256-bit scalar and the array of 192-bit elements are native fields:\n{src}"
     );
 }

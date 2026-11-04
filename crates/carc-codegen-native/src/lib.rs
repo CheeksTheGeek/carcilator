@@ -19,6 +19,7 @@
 //! silently producing something different.
 
 mod asyn;
+mod bitfold;
 mod body;
 mod crates;
 mod design;
@@ -31,6 +32,7 @@ mod fuse;
 mod gate;
 mod hier;
 pub mod inline_rust;
+pub use bitfold::{Config as BitFoldConfig, fold_bit_loops};
 mod model;
 mod modsplit;
 mod region;

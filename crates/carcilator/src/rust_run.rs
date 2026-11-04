@@ -155,6 +155,14 @@ pub fn native_driver(opts: &Options) -> bool {
 
 /// `CARCILATOR_CODEGEN`: `Some(false)` for `native` (unsupported designs fall back to the
 /// hybrid), `Some(true)` for `native-only` (they fail), `None` otherwise.
+/// `--unroll-count` / `--unroll-stmts` bound the loops that are folded, like Verilator's unroller.
+pub(crate) fn bitfold_config(opts: &Options) -> carc_codegen_native::BitFoldConfig {
+    carc_codegen_native::BitFoldConfig {
+        count: opts.int("unroll-count").max(0) as u64,
+        stmts: opts.int("unroll-stmts").max(0) as u64,
+    }
+}
+
 fn codegen_env() -> Option<bool> {
     match std::env::var("CARCILATOR_CODEGEN").as_deref() {
         Ok("native") => Some(false),
@@ -454,6 +462,11 @@ fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) ->
     count_opt(&opt_stats);
     count_design(&d, "Design, ops after opt");
     crate::stats::stage("opt");
+    // The native generator runs the bit loops (`y[a+i] = f(x[b+i])`) as word operations.
+    if codegen_env().is_some() {
+        let n = carc_codegen_native::fold_bit_loops(&mut d, &bitfold_config(opts));
+        crate::stats::count("Codegen, bit loops folded to words", n as u64);
+    }
 
     let prefix = if opts.prefix.is_empty() {
         crate::default_prefix(opts)

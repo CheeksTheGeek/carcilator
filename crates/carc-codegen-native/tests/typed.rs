@@ -291,8 +291,20 @@ module t;
 endmodule
 "#;
 
+/// Native `u32` array fields of the state: `pub v<N>: Vec<u32>,` or, for a small array, the inline
+/// `pub v<N>: [u32; K],`.
 fn native_array_fields(src: &str) -> usize {
-    src.matches(": Vec<u32>,").count() - src.matches("pub time0: Vec<u32>,").count()
+    src.lines()
+        .map(str::trim)
+        .filter(|l| {
+            l.strip_prefix("pub v").is_some_and(|r| {
+                r.split_once(": ").is_some_and(|(n, t)| {
+                    n.bytes().all(|b| b.is_ascii_digit())
+                        && (t == "Vec<u32>," || (t.starts_with("[u32; ") && t.ends_with("],")))
+                })
+            })
+        })
+        .count()
 }
 
 #[test]

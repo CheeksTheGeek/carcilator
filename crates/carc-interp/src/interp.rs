@@ -201,6 +201,8 @@ pub(crate) struct Meta<'d> {
     pub proc_obj: Option<Value>,
     /// Ended by `kill` / `disable fork` rather than by finishing.
     pub killed: bool,
+    /// A fork branch that executed `$finish`: it ends without counting for its `join`.
+    pub finished_in_fork: bool,
 }
 
 pub(crate) struct Group {

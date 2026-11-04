@@ -818,7 +818,11 @@ impl<'d> Interp<'d> {
         if self.meta[tid].group.is_some() {
             self.meta[tid].alive = false;
             self.proc_ended(tid);
-            self.child_finished(tid);
+            // `$finish` in a fork branch ends it without its `done()`: the joining parent is
+            // never resumed (Verilator `AstFinishFork`).
+            if !std::mem::take(&mut self.meta[tid].finished_in_fork) {
+                self.child_finished(tid);
+            }
             return Ok(());
         }
         let Some(pi) = self.meta[tid].proc_info.clone() else {
@@ -860,6 +864,9 @@ impl<'d> Interp<'d> {
             Err(_) => {
                 // A term through a class handle (`always @ec.e`) needs the handle read first.
                 self.prefill_reads(&mut fr);
+                // pure arithmetic on what was just read (`@(posedge v[ix])`: the index is a cast
+                // of the variable `ix`)
+                self.prefill_consts(&mut fr);
                 match self.event_terms(&fr.env(), ev, Owner::Def(pi.def)) {
                     Ok(t) => t,
                     Err(e) if e.contains("null object") => {
@@ -1010,6 +1017,9 @@ impl<'d> Interp<'d> {
                 // `$finish` outside a loop lets the rest of the straight-line code run, but in a
                 // loop Verilator leaves it (the loop tests `gotFinish`; t_while_finish,
                 // t_timing_finish2), so a thread that finishes inside a cycle ends at once.
+                if !had_finish && self.finish.is_some() && self.meta[tid].finished_in_fork {
+                    return Ok(Outcome::Done(Value::Void));
+                }
                 if !had_finish
                     && tid != 0
                     && !self.finish_at_entry
@@ -1181,6 +1191,7 @@ impl<'d> Interp<'d> {
                     }
                 }
                 Terminator::Finish(k) => {
+                    self.finish_in_fork(tid, &frames[top]);
                     match k {
                         FinishKind::Finish(l) => self.do_finish(loc, *l, false),
                         FinishKind::Stop(l) => self.do_finish(loc, *l, true),

@@ -15,6 +15,17 @@ impl<'d> Interp<'d> {
         (self.d.files.file_name(loc).to_string(), loc.line as i32)
     }
 
+    /// `$finish` in a fork branch (Verilator `AstFinishFork`): the branch ends at once, without
+    /// its `done()`, so the joining parent is never resumed (`t_fork_finish`).
+    pub(crate) fn finish_in_fork(&mut self, tid: usize, fr: &Frame<'d>) {
+        if fr.fork_resume.is_some()
+            && self.meta[tid].group.is_some()
+            && std::env::var_os("CARC_NO_FORK_FINISH").is_none()
+        {
+            self.meta[tid].finished_in_fork = true;
+        }
+    }
+
     pub(crate) fn do_finish(&mut self, loc: SrcLoc, _level: u8, stop: bool) {
         let (f, l) = self.fileline(loc);
         if stop {
@@ -248,6 +259,7 @@ impl<'d> Interp<'d> {
             }
             SysFn::Finish { level } => {
                 self.do_finish(vd.loc, *level, false);
+                self.finish_in_fork(_tid, fr);
                 Value::Void
             }
             SysFn::Stop { level } => {

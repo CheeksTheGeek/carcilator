@@ -790,7 +790,10 @@ fn emit_proc<'a>(
             "fn t{tag}{n}(w: &mut World, k: &mut Kernel<World>) -> Result<Terms, Terms> {{\nlet _ = &k;\n"
         );
         let slots = em.slots()?;
-        let consts = em.const_defs(Em::terms_use_handle(ev))?;
+        // (a run-time index of a select, `@(posedge v[ix])`, is read when the thread arms)
+        let need =
+            (std::env::var_os("CARC_NO_ARM_READS").is_none()).then(|| em.term_address_values(ev));
+        let consts = em.const_defs_for(Em::terms_use_handle(ev), need.as_deref())?;
         let terms_code = em.terms_code(ev)?;
         // Only what the terms read: the whole body's values and constants were declared here (a
         // 2 500-arm ROM `case` made this function 363 KB for two terms).

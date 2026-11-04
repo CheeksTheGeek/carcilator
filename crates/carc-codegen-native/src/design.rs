@@ -1288,7 +1288,10 @@ fn emit_with(
             for (name, t, init) in em.slots()? {
                 let _ = writeln!(a, "let mut {name}: {t} = {init};");
             }
-            let consts = em.const_defs(false)?;
+            // (a run-time index of a select, `@(posedge v[ix])`, is read now)
+            let need = (std::env::var_os("CARC_NO_ARM_READS").is_none())
+                .then(|| em.term_address_values(ev));
+            let consts = em.const_defs_for(false, need.as_deref())?;
             a.push_str(&consts);
             a.push_str(&em.terms_code(ev)?);
             a.push_str("terms\n}\n\n");

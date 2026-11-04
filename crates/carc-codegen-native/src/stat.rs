@@ -458,6 +458,8 @@ pub(crate) fn plan(
     // stays on the event kernel instead of failing the whole plan: it is reported by
     // `UNIT_FAILED`, scheduled dynamic, and the plan is made again.
     let mut dynamic: std::collections::HashSet<(usize, usize)> = Default::default();
+    // (the told copies belong to the plan being made; a plan that does not get that far has none)
+    crate::fast::set_np_sync(Default::default());
     loop {
         UNIT_FAILED.with(|c| c.borrow_mut().clear());
         let r = plan_with(design, lazy_ok, keep_empty, all_dynamic, max_ops, &dynamic);
@@ -2314,6 +2316,15 @@ fn plan_with(
             && !top_written.contains(&c)
         {
             trig_top.insert(c);
+        } else if !is_plain(cur) && std::env::var_os("CARC_NO_SELECT_WATCH").is_none() {
+            // A trigger on a part of a variable (`posedge sel[20]`, a computed source): the
+            // top-level variables its expression names are trigger sources too. Without them in
+            // the watch set a store by event-driven code never asks the static part to sample.
+            for c in top_vars_named(cur) {
+                if !top_written.contains(&c) {
+                    trig_top.insert(c);
+                }
+            }
         }
     }
     let watch: BTreeSet<usize> = comb_in.union(&trig_top).copied().collect();
@@ -2469,6 +2480,7 @@ fn plan_with(
             }
         }
     }
+    crate::fast::set_np_sync(np_vars.iter().map(|v| (top_def.index(), *v)).collect());
     let mut nat_top: HashMap<usize, u32> = HashMap::new();
     let mut nat_arr: HashMap<usize, u32> = HashMap::new();
     for &di in &defs_seen {
@@ -5947,6 +5959,24 @@ fn unused(_: u32) -> usize {
 }
 
 /// Does the generated expression `e` mention the field path `k` (as a whole token)?
+/// The top-level variables (`s.v<N>`) an emitted expression names.
+fn top_vars_named(e: &str) -> Vec<usize> {
+    let b = e.as_bytes();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = e[from..].find("s.v") {
+        let at = from + i;
+        from = at + 3;
+        let own = at == 0
+            || !(b[at - 1].is_ascii_alphanumeric() || b[at - 1] == b'_' || b[at - 1] == b'.');
+        let digits: String = e[from..].chars().take_while(char::is_ascii_digit).collect();
+        if own && let Ok(n) = digits.parse::<usize>() {
+            out.push(n);
+        }
+    }
+    out
+}
+
 fn mentions(e: &str, k: &str) -> bool {
     let b = e.as_bytes();
     let mut from = 0;

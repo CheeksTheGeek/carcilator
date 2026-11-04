@@ -618,7 +618,36 @@ impl<'a> Sched<'a> {
         if closed.is_some_and(|v| v.iter().all(|(_, r, _)| !r.overlaps(&u.writes))) {
             return true;
         }
-        !u.reads.subtract(&u.temps).overlaps(&u.writes)
+        let r = !u.reads.subtract(&u.temps).overlaps(&u.writes);
+        if !r && std::env::var_os("CARC_IDEM_DEBUG").is_some() {
+            let exposed = u.reads.subtract(&u.temps);
+            let names: Vec<String> = exposed
+                .iter()
+                .filter(|a| u.writes.overlaps_access(a))
+                .take(4)
+                .map(|a| {
+                    format!(
+                        "{}[{}..{}{}]",
+                        self.cell_name(a.slot),
+                        a.lo,
+                        a.hi,
+                        if a.exact { "" } else { "~" }
+                    )
+                })
+                .collect();
+            let tn: Vec<String> = u
+                .temps
+                .iter()
+                .take(6)
+                .map(|a| format!("{}[{}..{}]", self.cell_name(a.slot), a.lo, a.hi))
+                .collect();
+            eprintln!(
+                "IDEM-NO unit {i} {:?} reads-own {names:?} temps {tn:?} wd {}",
+                u.origin,
+                u.write_deps.is_some()
+            );
+        }
+        r
     }
 
     /// Does `a` only change when its clock source changes, never glitch on the way to its settled
@@ -2211,6 +2240,13 @@ impl<'a> Sched<'a> {
             }
         }
 
+        if std::env::var_os("CARC_IDEM_DEBUG").is_some() {
+            for i in 0..self.g.units.len() {
+                if matches!(self.unit(i).class, UnitClass::Comb | UnitClass::Level) {
+                    self.idempotent(i);
+                }
+            }
+        }
         if let Some(t) = reads_dyn_tally.take() {
             let mut v: Vec<(CellId, usize)> = t.into_iter().collect();
             v.sort_by_key(|x| std::cmp::Reverse(x.1));

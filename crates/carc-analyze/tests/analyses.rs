@@ -1330,6 +1330,99 @@ fn counted_loop_temporary_the_callee_reads_is_not_private() {
     assert_eq!(names(&da, &d, &u.temps), vec![n("i", 0, 32)]);
 }
 
+/// Which part of `t` (8 bits) the unit reads: `field(cover)` is the shape of dm_csrs
+/// `a_abstractcs = '0; a_abstractcs.datacount = d; err = a_abstractcs.cmderr != 0`. `cover` writes
+/// `t` first (`0`: nothing, `1`: whole, `2`: only `t[4]`, `3`: whole but under a condition),
+/// then the unit reads the field `t[5:4]` through `read t; extract t, 4, 2`.
+fn field_read_unit(cover: u8) -> (Mod, ProcId, VarId) {
+    let mut m = module("t");
+    let (t, t8) = m.var("t", 8);
+    let (y, _) = m.var("y", 2);
+    let (dd, td) = m.var("d", 4);
+    let (c, tc) = m.var("c", 1);
+    let ty2 = m.ty(2);
+    let p = m.comb(|bb| {
+        match cover {
+            1 => {
+                let z = bb.uint(8, 0);
+                bb.assign(Place::Var(t), z);
+            }
+            2 => {
+                let k = bb.uint(32, 4);
+                let dv = rd(bb, c, tc);
+                bb.assign(BodyBuilder::slice(Place::Var(t), k, 1, SliceDir::Up), dv);
+            }
+            3 => {
+                let (yes, join) = (bb.new_block(), bb.new_block());
+                let cv = rd(bb, c, tc);
+                bb.branch(cv, yes, join);
+                bb.switch_to(yes);
+                let z = bb.uint(8, 0);
+                bb.assign(Place::Var(t), z);
+                bb.jump(join);
+                bb.switch_to(join);
+            }
+            _ => {}
+        }
+        // another field is set, then the one of interest is read, then it is set again
+        let k = bb.uint(32, 0);
+        let dv = rd(bb, dd, td);
+        bb.assign(BodyBuilder::slice(Place::Var(t), k, 4, SliceDir::Up), dv);
+        let whole = bb.read(Place::Var(t), t8);
+        let lsb = bb.uint(32, 4);
+        let f = bb.extract(whole, lsb, 2);
+        let _ = ty2;
+        bb.assign(Place::Var(y), f);
+        let k = bb.uint(32, 4);
+        let dv = rd(bb, dd, td);
+        bb.assign(BodyBuilder::slice(Place::Var(t), k, 4, SliceDir::Up), dv);
+    });
+    (m, p, t)
+}
+
+/// `a_abstractcs = '0; a_abstractcs.datacount = d; err = a_abstractcs.cmderr`: the unit reads
+/// only the field bits, all assigned first, so the struct is a temporary and the unit does not
+/// read what it writes. Red before: the footprint recorded the read as the whole struct, of which
+/// only the bits `used` were temporaries, so `reads - temps` still overlapped the writes.
+#[test]
+fn struct_assigned_whole_then_field_read_is_a_temporary() {
+    let (m, p, _) = field_read_unit(1);
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    let u = &da.units[unit(&da, p)];
+    assert_eq!(names(&da, &d, &u.reads), vec![n("t", 4, 6), n("d", 0, 4)]);
+    assert!(
+        !u.reads.subtract(&u.temps).overlaps(&u.writes),
+        "reads {:?} temps {:?}",
+        names(&da, &d, &u.reads),
+        names(&da, &d, &u.temps)
+    );
+}
+
+/// Counter-examples: the field is read without any write before it, after a write of other bits
+/// only, or after a write under a condition. The unit reads what it writes.
+#[test]
+fn field_read_not_covered_by_a_write_before_it_is_not_a_temporary() {
+    for cover in [0u8, 2, 3] {
+        let (m, p, _) = field_read_unit(cover);
+        let (d, def) = m.finish();
+        let da = analyze(&d, def);
+        let u = &da.units[unit(&da, p)];
+        assert!(
+            u.reads.subtract(&u.temps).overlaps(&u.writes),
+            "cover {cover}: reads {:?} temps {:?} writes {:?}",
+            names(&da, &d, &u.reads),
+            names(&da, &d, &u.temps),
+            names(&da, &d, &u.writes)
+        );
+        assert!(
+            !names(&da, &d, &u.temps).contains(&n("t", 4, 6)),
+            "cover {cover}: the field is a temporary: {:?}",
+            names(&da, &d, &u.temps)
+        );
+    }
+}
+
 #[test]
 fn counted_loop_reading_before_writing_is_not_private() {
     // for (i = 0; i < 4; i++) begin a[i] = t[i]; t[i] = x; end : the read sees the last activation

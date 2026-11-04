@@ -53,8 +53,7 @@ struct Must<'s, 'a> {
     /// The budget ran out: a forward result may be missing iterations.
     overflow: Cell<bool>,
     /// The values that use each value as an operand, and the values a terminator uses.
-    uses: Vec<Vec<ValueId>>,
-    term_used: Vec<bool>,
+    users: (Vec<Vec<ValueId>>, Vec<bool>),
 }
 
 /// What the forward pass found out about reads and writes.
@@ -378,21 +377,13 @@ fn setup<'s, 'a>(sc: &'s Scan<'a>) -> Must<'s, 'a> {
         }
     }
     let canon = (0..n).map(|i| sc.detect(BlockId::new(i), &preds)).collect();
-    let mut uses: Vec<Vec<ValueId>> = vec![Vec::new(); body.values.len()];
-    for (id, vd) in body.values.iter_enumerated() {
-        vd.op.operands(&mut |o| uses[o.index()].push(id));
-    }
-    let mut term_used = vec![false; body.values.len()];
-    for b in body.blocks.iter() {
-        b.term.operands(&mut |o| term_used[o.index()] = true);
-    }
+    let users = value_users(body);
     Must {
         sc,
         canon,
         budget: Cell::new(BUDGET),
         overflow: Cell::new(false),
-        uses,
-        term_used,
+        users,
     }
 }
 
@@ -474,36 +465,9 @@ impl Must<'_, '_> {
         cur
     }
 
-    /// The part of the bits read by `v` that its users look at: `read x; extract x, c, w` with a
-    /// constant (or counter-determined) `c` needs only those bits, which is how a bit select of
-    /// a whole vector is lowered.
+    /// See [`needed_bits`].
     fn needed(&self, v: ValueId, acc: AccessSet) -> AccessSet {
-        let (body, uses) = (self.sc.body, &self.uses[v.index()]);
-        if self.term_used[v.index()] || uses.is_empty() {
-            return acc;
-        }
-        let mut buf = AccessBuf::default();
-        for u in uses {
-            let Op::Extract { value, lsb, width } = &body.values[*u].op else {
-                return acc;
-            };
-            let Some(c) = self.sc.cval(*lsb, 0).filter(|c| *value == v && *c >= 0) else {
-                return acc;
-            };
-            let (lo, hi) = (c as u64, c as u64 + u64::from(*width));
-            for a in acc.iter() {
-                buf.push(if a.exact {
-                    Access {
-                        lo: a.lo + lo.min(a.hi - a.lo),
-                        hi: a.lo + hi.min(a.hi - a.lo),
-                        ..*a
-                    }
-                } else {
-                    *a
-                });
-            }
-        }
-        buf.finish()
+        needed_bits(self.sc, &self.users, v, acc)
     }
 
     /// A counted loop run through: iteration by iteration with the counter fixed, then the

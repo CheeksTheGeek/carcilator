@@ -60,6 +60,10 @@ impl Default for AssertState {
 }
 
 /// `assertOnMask`: the directive bits at each selected type's group.
+///
+/// `#[inline]` with `get` and `assert_ctl_get`: generated code passes constants, which then fold to one mask
+/// test (an assertion in a clocked unit asks every cycle: 7 % of BlackParrot cmark before).
+#[inline]
 pub fn assert_mask(types: u32, directives: u32) -> u32 {
     (0..8)
         .filter(|i| types >> i & 1 == 1)
@@ -86,6 +90,7 @@ impl AssertState {
     }
 
     /// `assertCtlGet<types, directives>(query)`.
+    #[inline]
     pub fn get(&self, query: AssertQuery, types: u32, directives: u32) -> u32 {
         let mask = assert_mask(types, directives);
         if query == AssertQuery::AnyOn {
@@ -155,6 +160,7 @@ impl Context {
     }
 
     /// `VerilatedContext::assertCtlGet`.
+    #[inline]
     pub fn assert_ctl_get(&self, query: AssertQuery, types: u32, directives: u32) -> u32 {
         self.assert.get(query, types, directives)
     }

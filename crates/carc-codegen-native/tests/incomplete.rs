@@ -124,3 +124,53 @@ endmodule
         "bitnba ",
     );
 }
+
+/// `ibex_alu`/`ibex_ex_block`: an unpacked array port assigned an assignment pattern of
+/// non-constant elements (`imd_val_d_o = '{a, 32'h0}`), in a continuous assignment and in an
+/// `always_comb`, and a local array of a function built element by element.
+#[test]
+fn assignment_patterns_of_expressions_build_arrays_statically() {
+    check(
+        "inc_pattern",
+        r#"
+module top;
+  logic clk = 0;
+  logic [33:0] imd_q [2];
+  logic [31:0] alu_q [2];
+  logic [31:0] alu_d [2];
+  logic [31:0] sel_d [2];
+  logic [2:0] mode;
+  assign alu_q = '{imd_q[0][31:0], imd_q[1][31:0]};
+  always_comb begin
+    case (mode)
+      3'd0: alu_d = '{alu_q[1], 32'h0};
+      3'd1: alu_d = '{alu_q[0] ^ alu_q[1], alu_q[0]};
+      3'd2: alu_d = '{default: '0};
+      default: alu_d = '{alu_q[1], alu_q[0] + 32'd7};
+    endcase
+    sel_d = alu_d;
+  end
+  function automatic logic [31:0] mix(input logic [31:0] a, input logic [31:0] b);
+    logic [31:0] t [3];
+    t = '{a, b, a ^ b};
+    return t[0] + t[1] * 3 + t[2];
+  endfunction
+  int n = 0;
+  logic [31:0] m;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin
+    n <= n + 1;
+    mode <= 3'(n);
+    imd_q[0] <= 34'(n * 7 + 1);
+    imd_q[1] <= 34'(n * 3 + 2);
+    m <= mix(32'(n), 32'(n + 5));
+  end
+  initial begin
+    #190 $display("pattern %0d %0d | %0d %0d | %0d %0d | %0d", alu_q[0], alu_q[1], alu_d[0], alu_d[1], sel_d[0], sel_d[1], m);
+    $finish;
+  end
+endmodule
+"#,
+        "pattern ",
+    );
+}

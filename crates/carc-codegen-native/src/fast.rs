@@ -453,6 +453,20 @@ struct AggLoc {
     owner: DefId,
     start: Off,
     n: usize,
+    /// Element width.
+    ew: u32,
+    /// The array is a local of the body (`[T; N]` named so), not a native variable.
+    local: Option<String>,
+}
+
+impl AggLoc {
+    /// The Rust expression of the element storage.
+    fn base(&self) -> String {
+        match &self.local {
+            Some(n) => n.clone(),
+            None => format!("{}.v{}", self.pre, self.v),
+        }
+    }
 }
 
 /// Largest number of elements of a native array.
@@ -685,6 +699,9 @@ enum Root {
     /// An unpacked array parameter: the `const` item of its elements in storage order (named `A`)
     /// and the linear position selected so far, as for [`Root::Arr`]. Read only, no state.
     PArr(String, Off),
+    /// A local unpacked array of the body (`let mut l<n>: [T; N]`, the elements in storage order)
+    /// and the linear position selected so far, as for [`Root::Arr`]. Blocking writes only.
+    LArr(String, Off),
     /// A `Q` expression of a kernel cell (four-state body, read only).
     Cell(String),
     /// A native two-plane variable `<prefix>.v<var>` (shadow `<prefix>.n<var>`): `root_w` is its
@@ -1348,11 +1365,72 @@ impl<'a> Fast<'a> {
         Some(written)
     }
 
+    /// A read of an unpacked array (`vid`, `base` the storage expression of its array) is the
+    /// array in place (`emit_agg`): the value is still the array's content at every use when each
+    /// use is a write of the value in the same block and no write to that array, call or system
+    /// task lies between the read and that write.
+    fn array_value_is_fresh(&mut self, vid: ValueId, base: &str) -> bool {
+        let body = self.body;
+        let Some((blk, at)) = body
+            .blocks
+            .iter()
+            .find_map(|b| b.ops.iter().position(|o| *o == vid).map(|i| (b, i)))
+        else {
+            return false;
+        };
+        let mut uses = 0;
+        for (id, vd) in body.values.iter_enumerated() {
+            let mut used = false;
+            vd.op.operands(&mut |x| used |= x == vid);
+            if !used {
+                continue;
+            }
+            uses += 1;
+            let ok = matches!(&vd.op, Op::Write { value, .. } if *value == vid);
+            let Some(j) = blk.ops.iter().position(|o| *o == id) else {
+                return false;
+            };
+            if !ok || j <= at {
+                return false;
+            }
+            for o in &blk.ops[at + 1..j] {
+                match &body.values[*o].op {
+                    Op::Write { place, .. } => {
+                        let mut ps = vec![place];
+                        while let Some(p) = ps.pop() {
+                            if let Place::Concat(qs) = p {
+                                ps.extend(qs.iter());
+                                continue;
+                            }
+                            match self.resolve(p) {
+                                Ok(Loc {
+                                    root: Root::Arr(pre, v, _, _),
+                                    ..
+                                }) if format!("{pre}.v{v}") == base => return false,
+                                Ok(Loc {
+                                    root: Root::LArr(name, _),
+                                    ..
+                                }) if name == base => return false,
+                                Ok(_) => {}
+                                Err(_) => return false,
+                            }
+                        }
+                    }
+                    Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. } => return false,
+                    _ => {}
+                }
+            }
+        }
+        uses > 0
+    }
+
     /// The array a location names as a value: a whole native array variable or one row of a
     /// multi-dimensional one (`q[i]` of `q [A][B]`), with the flat position of its first element.
     fn agg_loc(&self, l: &Loc) -> Option<AggLoc> {
-        let Root::Arr(pre, v, owner, lin) = &l.root else {
-            return None;
+        let (pre, v, owner, lin, local) = match &l.root {
+            Root::Arr(pre, v, owner, lin) => (pre, *v, *owner, lin, None),
+            Root::LArr(name, lin) => (name, usize::MAX, self.def, lin, Some(name.clone())),
+            _ => return None,
         };
         let Pty::T(t) = l.pty else { return None };
         let mut n = 1usize;
@@ -1371,12 +1449,15 @@ impl<'a> Fast<'a> {
             Off::Const(c) => Off::Const(c.checked_mul(i64::try_from(n).ok()?)?),
             Off::Dyn(e) => Off::Dyn(format!("{e}.map(|p| p * {n}i64)")),
         };
+        let ew = self.d.types.bits_info(ty)?.width;
         Some(AggLoc {
             pre: pre.clone(),
-            v: *v,
-            owner: *owner,
+            v,
+            owner,
             start,
             n,
+            ew,
+            local,
         })
     }
 
@@ -1396,17 +1477,22 @@ impl<'a> Fast<'a> {
                     return unsup("read of a part of an unpacked array");
                 };
                 if !matches!(l.pty, Pty::T(t) if t == vd.ty)
-                    || nat_array(self.d, a.owner, VarId::new(a.v)).is_none()
+                    || (a.local.is_none() && nat_array(self.d, a.owner, VarId::new(a.v)).is_none())
                 {
                     return unsup("read of an unpacked array that is not a native array");
                 }
-                let Some(w) = self.written_blocking() else {
-                    return unsup("unpacked array read in a body with an unplaceable write");
-                };
-                if w.contains(&(a.pre.clone(), a.v)) {
+                // a native array nothing writes blockingly keeps its value; otherwise the value
+                // must be used before the next write (`array_value_is_fresh`)
+                let unwritten = a.local.is_none()
+                    && self
+                        .written_blocking()
+                        .is_some_and(|w| !w.contains(&(a.pre.clone(), a.v)));
+                if !unwritten && !self.array_value_is_fresh(vid, &a.base()) {
                     return unsup("unpacked array read and written in one body");
                 }
-                self.rd.push((a.pre.clone(), a.v, a.owner));
+                if a.local.is_none() {
+                    self.rd.push((a.pre.clone(), a.v, a.owner));
+                }
                 self.aggs.insert(vid, a);
                 Ok(true)
             }
@@ -1462,23 +1548,32 @@ impl<'a> Fast<'a> {
                 let Some(dst) = self.agg_loc(&l) else {
                     return unsup("write of an aggregate constant to a part of an array");
                 };
-                let ok = nat_array(self.d, dst.owner, VarId::new(dst.v))
-                    .is_some_and(|a| dst.n == lits.len() && a.len >= dst.n);
+                let ok = dst.n == lits.len()
+                    && (dst.local.is_some()
+                        || nat_array(self.d, dst.owner, VarId::new(dst.v))
+                            .is_some_and(|a| a.len >= dst.n));
                 if !ok || !matches!(l.pty, Pty::T(t) if t == self.body.values[*value].ty) {
                     return unsup("aggregate constant of another shape than the array");
                 }
                 if (self.fsig.is_some() && nba) || lits.len() > 4096 {
                     return unsup("aggregate constant store this emitter does not take");
                 }
+                if nba && dst.local.is_some() {
+                    return unsup("non-blocking write to a local");
+                }
+                let dbase = dst.base();
                 let AggLoc {
                     pre: dpre,
                     v: dv,
                     owner: dd,
                     start,
                     n,
+                    ew,
+                    local,
                 } = dst;
-                self.wr.push((dpre.clone(), dv, dd, nba, false));
-                let ew = nat_array(self.d, dd, VarId::new(dv)).map_or(1, |a| a.ew);
+                if local.is_none() {
+                    self.wr.push((dpre.clone(), dv, dd, nba, false));
+                }
                 let m = if ew > 128 {
                     format!("w_mask([!0u64; {}], {ew})", kw(ew))
                 } else {
@@ -1495,14 +1590,14 @@ impl<'a> Fast<'a> {
                     ),
                 };
                 if !nba && lits.windows(2).all(|w| w[0] == w[1]) {
-                    let _ = writeln!(code, "{dpre}.v{dv}[{s0}..{s0} + {n}].fill({});", lits[0]);
+                    let _ = writeln!(code, "{dbase}[{s0}..{s0} + {n}].fill({});", lits[0]);
                 } else {
                     for (i, x) in lits.iter().enumerate() {
                         if nba {
                             let _ =
                                 writeln!(code, "{dpre}.q{dv}.push(({s0} + {i}usize, {x}, {m}));");
                         } else {
-                            let _ = writeln!(code, "{dpre}.v{dv}[{s0} + {i}] = {x};");
+                            let _ = writeln!(code, "{dbase}[{s0} + {i}] = {x};");
                         }
                     }
                 }
@@ -1520,22 +1615,26 @@ impl<'a> Fast<'a> {
                 let Some(dst) = self.agg_loc(&l) else {
                     return unsup("write of an unpacked array to a part of an array");
                 };
-                let (si, di) = (
-                    nat_array(self.d, src.owner, VarId::new(src.v)),
-                    nat_array(self.d, dst.owner, VarId::new(dst.v)),
-                );
-                let ok = matches!((&si, &di), (Some(a), Some(b)) if a.ew == b.ew) && src.n == dst.n;
+                let native = |a: &AggLoc| {
+                    a.local.is_some() || nat_array(self.d, a.owner, VarId::new(a.v)).is_some()
+                };
+                let ok = native(&src) && native(&dst) && src.ew == dst.ew && src.n == dst.n;
                 if !ok || !matches!(l.pty, Pty::T(t) if t == self.body.values[*value].ty) {
                     return unsup("copy between unpacked arrays of different shapes");
                 }
                 if self.fsig.is_some() && nba {
                     return unsup("non-blocking write in a called function");
                 }
-                let ew = di.expect("checked").ew;
+                if nba && dst.local.is_some() {
+                    return unsup("non-blocking write to a local");
+                }
+                let ew = dst.ew;
                 let n = dst.n;
-                self.wr
-                    .push((dst.pre.clone(), dst.v, dst.owner, nba, false));
-                let (spre, sv) = (&src.pre, src.v);
+                if dst.local.is_none() {
+                    self.wr
+                        .push((dst.pre.clone(), dst.v, dst.owner, nba, false));
+                }
+                let (sbase, dbase) = (src.base(), dst.base());
                 let (dpre, dv) = (&dst.pre, dst.v);
                 // Positions are `Option<i64>`: a source row out of range reads as the default
                 // value, a destination row out of range drops the write.
@@ -1562,17 +1661,17 @@ impl<'a> Fast<'a> {
                     };
                     let _ = writeln!(
                         code,
-                        "{{ let s0 = {sexp}; for k in 0..{n}usize {{ let e = match s0 {{ Some(s0) => {spre}.v{sv}[s0 + k], None => Default::default() }}; {dpre}.q{dv}.push(({d0} + k, e, {m})); }} }}"
+                        "{{ let s0 = {sexp}; for k in 0..{n}usize {{ let e = match s0 {{ Some(s0) => {sbase}[s0 + k], None => Default::default() }}; {dpre}.q{dv}.push(({d0} + k, e, {m})); }} }}"
                     );
-                } else if (spre.as_str(), sv) == (dpre.as_str(), dv) {
+                } else if sbase == dbase {
                     let _ = writeln!(
                         code,
-                        "match {sexp} {{ Some(s0) => {dpre}.v{dv}.copy_within(s0..s0 + {n}, {d0}), None => {dpre}.v{dv}[{d0}..{d0} + {n}].fill(Default::default()) }}"
+                        "match {sexp} {{ Some(s0) => {dbase}.copy_within(s0..s0 + {n}, {d0}), None => {dbase}[{d0}..{d0} + {n}].fill(Default::default()) }}"
                     );
                 } else {
                     let _ = writeln!(
                         code,
-                        "match {sexp} {{ Some(s0) => {dpre}.v{dv}[{d0}..{d0} + {n}].copy_from_slice(&{spre}.v{sv}[s0..s0 + {n}]), None => {dpre}.v{dv}[{d0}..{d0} + {n}].fill(Default::default()) }}"
+                        "match {sexp} {{ Some(s0) => {dbase}[{d0}..{d0} + {n}].copy_from_slice(&{sbase}[s0..s0 + {n}]), None => {dbase}[{d0}..{d0} + {n}].fill(Default::default()) }}"
                     );
                 }
                 let _ = write!(self.out, "{dopen}{code}{dclose}");
@@ -1666,6 +1765,16 @@ impl<'a> Fast<'a> {
             }
             Place::Local(l) => {
                 let t = self.body.locals[*l].ty;
+                if matches!(self.d.types.get(t), Type::Unpacked { .. }) {
+                    local_array(self.d, t)?;
+                    return Ok(Loc {
+                        root: Root::LArr(format!("l{}", l.index()), Off::Const(0)),
+                        root_w: 0,
+                        off: Off::Const(0),
+                        w: 0,
+                        pty: Pty::T(t),
+                    });
+                }
                 let (w, _) = wl_of(self.d, t)?;
                 Loc {
                     root: Root::Local(format!("l{}", l.index())),
@@ -1697,6 +1806,20 @@ impl<'a> Fast<'a> {
                                     }
                                 }
                                 l.root = Root::PArr(decl, lin);
+                                l.pty = Pty::T(*elem);
+                                return Ok(l);
+                            }
+                            if let Root::LArr(name, lin) = l.root.clone() {
+                                let lin = lin_off(lin, i64::from(range.len()), upos(idx, range));
+                                match types.get(*elem) {
+                                    Type::Unpacked { .. } => l.w = 0,
+                                    _ => {
+                                        let ew = types.bits_info(*elem).map_or(1, |i| i.width);
+                                        l.root_w = ew;
+                                        l.w = ew;
+                                    }
+                                }
+                                l.root = Root::LArr(name, lin);
                                 l.pty = Pty::T(*elem);
                                 return Ok(l);
                             }
@@ -1970,6 +2093,11 @@ impl<'a> Fast<'a> {
                     format!("(match {e} {{ Some(p) => {p}.v{v}[p as usize], None => 0 }})")
                 }
             },
+            Root::LArr(n, off) => match off {
+                Off::Never => "0".to_string(),
+                Off::Const(i) => format!("{n}[{i}]"),
+                Off::Dyn(e) => format!("(match {e} {{ Some(p) => {n}[p as usize], None => 0 }})"),
+            },
             Root::PArr(decl, off) => match off {
                 Off::Never => "0".to_string(),
                 Off::Const(i) => format!("{{ {decl} A[{i}] }}"),
@@ -1982,7 +2110,7 @@ impl<'a> Fast<'a> {
 
     /// Is the location a whole (sub)array rather than an element or bits of one?
     fn whole_array(&self, l: &Loc) -> bool {
-        matches!(l.root, Root::Arr(..) | Root::PArr(..))
+        matches!(l.root, Root::Arr(..) | Root::PArr(..) | Root::LArr(..))
             && matches!(l.pty, Pty::T(t) if matches!(self.d.types.get(t), Type::Unpacked { .. }))
     }
 
@@ -2082,7 +2210,7 @@ impl<'a> Fast<'a> {
         if matches!(l.root, Root::Const(_)) {
             return unsup("write to a parameter");
         }
-        if nba && matches!(l.root, Root::Local(_)) {
+        if nba && matches!(l.root, Root::Local(_) | Root::LArr(..)) {
             return unsup("non-blocking write to a local");
         }
         if nba && self.fsig.is_some() {
@@ -2093,6 +2221,17 @@ impl<'a> Fast<'a> {
         }
         if let Root::Arr(pre, v, o, lin) = &l.root {
             return self.store_arr((pre, *v, *o, lin), &l, val, vw, nba);
+        }
+        if let Root::LArr(name, lin) = &l.root {
+            let (rw, nv) = (l.root_w, conv(val, vw, l.w));
+            return Ok(match lin {
+                Off::Never => String::new(),
+                Off::Const(p) => bits_stmt(&format!("{name}[{p}]"), &l.off, l.w, rw, &nv, false),
+                Off::Dyn(e) => format!(
+                    "if let Some(p) = {e} {{ let ex = &mut {name}[p as usize];\n{} }}\n",
+                    bits_stmt("(*ex)", &l.off, l.w, rw, &nv, false)
+                ),
+            });
         }
         let is_direct = nba
             && matches!(&l.root, Root::Field(pre, v, _)
@@ -3605,6 +3744,20 @@ impl<'a> Fast<'a> {
         }
         self.fname = name.to_string();
         for (id, l) in body.locals.iter_enumerated() {
+            if matches!(self.d.types.get(l.ty), Type::Unpacked { .. }) {
+                if self.persist.contains(&id.index()) {
+                    return unsup("a static function keeping a local array");
+                }
+                let (ew, n) = local_array(self.d, l.ty)?;
+                let _ = writeln!(
+                    text,
+                    "let mut l{}: [{}; {n}] = [{}; {n}];",
+                    id.index(),
+                    ty(ew),
+                    zero(ew)
+                );
+                continue;
+            }
             let (w, _) = wl_of(self.d, l.ty)?;
             if self.persist.contains(&id.index()) {
                 let _ = writeln!(
@@ -4478,6 +4631,23 @@ fn upos(idx: Off, r: &carc_ir::Range) -> Off {
                 r.len()
             ))
         }
+    }
+}
+
+/// A local unpacked array of two-state elements of at most 128 bits: (element width, number of
+/// elements).
+fn local_array(d: &Design, t: carc_ir::TypeId) -> Res<(u32, usize)> {
+    let mut n = 1usize;
+    let mut leaf = t;
+    while let Type::Unpacked { elem, range } = d.types.get(leaf) {
+        n = n.saturating_mul(range.len() as usize);
+        leaf = *elem;
+    }
+    match d.types.bits_info(leaf) {
+        Some(i) if !i.four_state && (1..=128).contains(&i.width) && n <= 1 << 16 => {
+            Ok((i.width, n))
+        }
+        _ => unsup("local unpacked array of this element type"),
     }
 }
 

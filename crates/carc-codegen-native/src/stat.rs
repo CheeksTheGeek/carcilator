@@ -791,6 +791,16 @@ fn plan_with(
             sch.clocked.len(),
             dynamic.len()
         );
+        // the schedule's own dynamic units by their first reason
+        let mut hist: BTreeMap<String, usize> = BTreeMap::new();
+        for u in &sch.dynamic {
+            let r = u.reasons.first().map_or("none".to_string(), |r| {
+                let t = format!("{r:?}");
+                t.split(['(', ' ', '{']).next().unwrap_or("").to_string()
+            });
+            *hist.entry(r).or_default() += 1;
+        }
+        eprintln!("carc-native: schedule dynamic by first reason: {hist:?}");
     }
     if statics.is_empty() && !keep_empty {
         return Ok(None);

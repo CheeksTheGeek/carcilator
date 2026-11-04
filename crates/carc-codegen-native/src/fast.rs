@@ -1005,7 +1005,10 @@ pub(crate) fn only_random(
             return false;
         }
         body.values.iter().all(|v| match &v.op {
-            Op::SysCall(f, _) => matches!(f, carc_ir::SysFn::Random | carc_ir::SysFn::Urandom),
+            Op::SysCall(f, _) => matches!(
+                f,
+                carc_ir::SysFn::Random | carc_ir::SysFn::Urandom | carc_ir::SysFn::UrandomRange
+            ),
             Op::Call { callee, .. } => {
                 let (p, f) = match (callee, pkg) {
                     (Callee::Func(f), None) => (None, f),
@@ -3349,6 +3352,21 @@ impl<'a> Fast<'a> {
                 // system task, so the dirty-bit skipping never elides a run).
                 let (w, _) = w_of(self.d, vd.ty)?;
                 self.set(vid, &conv(&format!("u64::from({cx}.random_i())"), 64, w));
+            }
+            SysFn::UrandomRange => {
+                // `$urandom_range(hi, lo)`: one draw, the same helper as the event-driven body.
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let arg = |i: usize| {
+                    vals.get(i)
+                        .map_or("0u32".to_string(), |v| format!("({} as u32)", self.vn(*v)))
+                };
+                let e = format!("u64::from({cx}.urandom_range_i({}, {}))", arg(0), arg(1));
+                self.set(vid, &conv(&e, 64, w));
+            }
+            // A two-state value has no X/Z (the quad emitter keeps refusing this).
+            SysFn::IsUnknown if !self.quad => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                self.set(vid, &conv("0u64", 64, w));
             }
             SysFn::RandReset {
                 scope,

@@ -1007,7 +1007,8 @@ pub fn private_temps(
     // with every call resolved, a counted loop may contain calls with input-only arguments that
     // do not touch the counter (`region_match[i] = ... f(cfg[i])`): they stay in the loop
     // instead of making it an ordinary cycle that contributes no must-write
-    sc.callee = calls_followed.then_some(callee);
+    sc.callee =
+        (calls_followed && std::env::var_os("CARC_NO_TEMPS_CALLS").is_none()).then_some(callee);
     for vd in body.values.iter() {
         match &vd.op {
             Op::Call { args, .. } if args.iter().any(|a| matches!(a, Arg::Place(_))) => {

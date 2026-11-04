@@ -1349,6 +1349,27 @@ fn settled_loop_and_latch_run_as_dirty_driven_steps() {
     );
 }
 
+/// The two halves of a cross-coupled latch use private temporaries (a packed struct assigned `'0`
+/// and set by field; a module-level array written and read back in a counted loop next to a pure
+/// function call). Both are temporaries, so both are idempotent and the loop is settled and static.
+/// Red first: with `CARC_NO_NARROW_READS=1` / `CARC_NO_TEMPS_CALLS=1` (the old analysis) the
+/// members look like they read what they write and stay event-driven. Equal to the interpreter.
+#[test]
+fn loop_members_with_private_temporaries_are_settled_and_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/settle_temps.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "settle_temps");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    eprintln!("static units: {}", last_static_units());
+    assert!(
+        last_static_units() >= 5,
+        "a loop member went dynamic: {} static units",
+        last_static_units()
+    );
+}
+
 /// A latch enabled by comb logic of a clock and a flop (`clk & en_f`) is open at the rising edge
 /// while the NBA region has not yet committed `en_f` (IEEE 1800-2023 4.5: the Active region
 /// drains first): the static evaluation runs the input-dependent comb logic before the clocked

@@ -288,3 +288,30 @@ endmodule
     );
     assert!(text.contains(": Vec<u8>,"), "the large array is not a Vec");
 }
+
+/// A loop in a process that stores to a module variable and reads another one is left alone (ports
+/// may alias storage, so the order of the bit stores could be observable); the result is the
+/// interpreter's.
+#[test]
+fn module_variable_loops_stay_loops() {
+    let src = r#"
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  logic [47:0] x, y;
+  int n = 0;
+  initial #85 $finish;
+  always @(posedge clk) begin
+    n <= n + 1;
+    x <= 48'(n) * 48'h9e3779b97f4a;
+  end
+  always_comb begin
+    y = '0;
+    for (int i = 0; i < 24; i++) y[i + 8] = x[i] ^ x[i + 3];
+  end
+  always @(posedge clk) if (n > 0) $display("%h", y);
+endmodule
+"#;
+    let (_t, folded) = check("ul_modvar", src, "");
+    assert_eq!(folded, 0);
+}

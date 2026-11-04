@@ -73,3 +73,42 @@ endmodule
         "1",
     );
 }
+
+/// Keccak-style rows: a whole wide element of an unpacked array at a constant position, cut into
+/// lanes by a unit that never writes the array, is read in place (no `[u64; K]` copy, which
+/// became a `memcpy` call per row), and the lanes still equal the interpreter's.
+#[test]
+fn constant_rows_of_a_wide_array_are_read_in_place() {
+    let src = r#"
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  logic [319:0] st [3];
+  logic [319:0] th [3];
+  logic [63:0] lane [3];
+  int n = 0;
+  initial #315 $finish;
+  always @(posedge clk) begin
+    n <= n + 1;
+    for (int r = 0; r < 3; r++) st[r] <= {5{64'(n * 64'h9e3779b97f4a7c15 + r)}} ^ {r[7:0], 312'(n)};
+  end
+  always_comb begin
+    for (int r = 0; r < 3; r++) th[r] = {st[r][63:0] ^ st[r][255:192], st[r][319:64]};
+  end
+  assign lane[0] = th[0][127:64] ^ th[1][63:0];
+  assign lane[1] = th[1][319:256] ^ th[2][191:128];
+  assign lane[2] = th[2][63:0] + th[0][255:192];
+  always @(posedge clk) if (n > 0) $display("%h %h %h", lane[0], lane[1], lane[2]);
+endmodule
+"#;
+    check("ly_rows", src, "");
+    // the copy of a 320-bit row to a local (`let vN: [u64; 5] = s.<field>.v<array>[<i>];`)
+    let text = last_source();
+    let copies = text
+        .lines()
+        .filter(|l| l.starts_with("let v") && l.contains(": [u64; "))
+        .filter_map(|l| l.split_once(" = s."))
+        .filter(|(_, rhs)| rhs.ends_with("];") && rhs.matches('[').count() == 1)
+        .count();
+    assert_eq!(copies, 0, "wide array rows are still copied to locals");
+}

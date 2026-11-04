@@ -165,7 +165,15 @@ impl Fast<'_> {
                 let e = self.read_place_w(p, w)?;
                 // a read taken in place (`plan_alias`) has no local: its uses name the field
                 if !self.alias.contains_key(&vid) {
-                    self.set(vid, &e);
+                    match self.arr_row_alias(p, w) {
+                        // a whole wide element of an array the body never writes (the Keccak
+                        // state rows, 320..1600 bits): every use reads it in place, no copy (the
+                        // copy of a row was a `memcpy` call)
+                        Some(place) => {
+                            self.alias.insert(vid, place);
+                        }
+                        None => self.set(vid, &e),
+                    }
                 }
             }
             Op::Write { place, value, kind } => {
@@ -388,6 +396,26 @@ impl Fast<'_> {
             Root::Local(n) => n.clone(),
             _ => return unsup("wide parameter"),
         })
+    }
+
+    /// The storage expression of a read of a whole wide array element at a constant position, when
+    /// the body writes nothing of that array (`alias_written`, see `plan_alias`).
+    fn arr_row_alias(&mut self, p: &Place, vw: u32) -> Option<String> {
+        self.alias_written.as_ref()?;
+        let l = self.resolve(p).ok()?;
+        let written = self.alias_written.as_ref()?;
+        match (&l.root, &l.off) {
+            (Root::Arr(pre, v, _, Off::Const(i)), Off::Const(0))
+                if l.w == l.root_w
+                    && l.root_w > 128
+                    && l.w == vw
+                    && !self.whole_array(&l)
+                    && !written.contains(&(pre.clone(), *v)) =>
+            {
+                Some(format!("{pre}.v{v}[{i}]"))
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn read_place_w(&mut self, p: &Place, vw: u32) -> Res<String> {

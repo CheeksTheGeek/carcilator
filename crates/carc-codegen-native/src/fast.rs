@@ -933,6 +933,9 @@ pub(crate) struct Fast<'a> {
     cur_pos: usize,
     /// Values read in place (`plan_alias`).
     alias: HashMap<ValueId, String>,
+    /// The variables a plain body writes (set by `plan_alias`): a whole wide element of any other
+    /// array, at a position that is a constant when the read is emitted, is read in place.
+    alias_written: Option<std::collections::HashSet<(String, usize)>>,
     /// Whole unpacked arrays read by the body and not written in it: value -> (prefix, variable,
     /// owner). A write of such a value copies the array (`emit_agg`).
     aggs: HashMap<ValueId, AggLoc>,
@@ -1170,6 +1173,7 @@ impl<'a> Fast<'a> {
             lbl: None,
             cur_pos: 0,
             alias: HashMap::new(),
+            alias_written: None,
             scans: Vec::new(),
             aggs: HashMap::new(),
             aggc: HashMap::new(),
@@ -1794,6 +1798,10 @@ impl<'a> Fast<'a> {
         let Some(written) = self.plan_written() else {
             return;
         };
+        // `CARC_NO_ARR_ALIAS=1` (generation time) keeps the copy of an array element
+        if std::env::var_os("CARC_NO_ARR_ALIAS").is_none() {
+            self.alias_written = Some(written.clone());
+        }
         for (id, vd) in body.values.iter_enumerated() {
             let Op::Read(p) = &vd.op else { continue };
             let wide = self

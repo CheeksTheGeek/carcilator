@@ -3291,7 +3291,7 @@ fn plan_with(
         let info = nat_array(d, top_def, carc_ir::VarId::new(v)).expect("native array");
         let len = info.len;
         let slot_bits = an.defs[top_def].slots.slots[carc_analyze::access::SlotId::new(v)].bits;
-        let ewl = if len > 0 && slot_bits % len as u64 == 0 {
+        let ewl = if len > 0 && slot_bits.is_multiple_of(len as u64) {
             slot_bits / len as u64
         } else {
             0
@@ -3302,7 +3302,7 @@ fn plan_with(
             Vec::new()
         };
         let mut common: BTreeMap<(&'static str, usize), u64> = BTreeMap::new();
-        let mut budget = 4_000_000usize;
+        let mut budget = 500_000usize;
         for &r in dirty_readers
             .as_ref()
             .and_then(|m| m.get(&v))

@@ -20,8 +20,8 @@
 //! so a pulse shorter than one time step is not seen by the static part, as in Verilator.
 
 use crate::fast::{
-    ChildMap, FMode, Fast, Funcs, TRIG_ARR, nat_array, nat_width, needs_ctx, quad_w, tbits, ttyd,
-    ty, tyd, tzero, zero,
+    ChildMap, FMode, Fast, Funcs, TRIG_ARR, inline_array, nat_array, nat_width, needs_ctx, quad_w,
+    tbits, ttyd, ty, tyd, tzero, zero,
 };
 use crate::ty::{Res, unsup};
 use carc_analyze::units::UnitOrigin;
@@ -2525,8 +2525,13 @@ fn plan_with(
                 if var.init.is_some() {
                     return unsup("initialised unpacked array in the static path");
                 }
-                let _ = writeln!(fields, "    pub v{i}: Vec<{}>,", tyd(a.ew));
-                let _ = writeln!(inits, "            v{i}: vec![{}; {}],", zero(a.ew), a.len);
+                if inline_array(&a) {
+                    let _ = writeln!(fields, "    pub v{i}: [{}; {}],", tyd(a.ew), a.len);
+                    let _ = writeln!(inits, "            v{i}: [{}; {}],", zero(a.ew), a.len);
+                } else {
+                    let _ = writeln!(fields, "    pub v{i}: Vec<{}>,", tyd(a.ew));
+                    let _ = writeln!(inits, "            v{i}: vec![{}; {}],", zero(a.ew), a.len);
+                }
                 if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
                     // wide elements queue (position, value, mask) as limb arrays
                     let t = tyd(a.ew);

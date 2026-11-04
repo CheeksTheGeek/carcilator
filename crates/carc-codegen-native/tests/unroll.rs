@@ -252,3 +252,39 @@ endmodule
     let (_t, folded) = check("ul_theta", src, "");
     assert_eq!(folded, 1);
 }
+
+/// A small unpacked array is a `[T; N]` field of the state (no `Vec` pointer, constant bound); a
+/// large one stays a `Vec`. Dynamic reads and writes, a wide element and an out-of-range index
+/// keep the interpreter's results.
+#[test]
+fn small_unpacked_arrays_are_inline_fields() {
+    let src = r#"
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  logic [31:0] sm [8];
+  logic [99:0] wd [4];
+  logic [7:0] bg [1048576];
+  int n = 0;
+  logic [31:0] q, r;
+  logic [99:0] w;
+  initial #205 $finish;
+  always @(posedge clk) begin
+    n <= n + 1;
+    sm[n % 8] <= 32'(n) * 32'h9e3779b9;
+    wd[n % 4] <= {3{33'(n)}} + 100'(n);
+    bg[(n * 4099) % 1048576] <= 8'(n);
+    q <= sm[(n + 3) % 8] + sm[n % 11];
+    w <= wd[(n + 1) % 4] ^ wd[n % 5];
+    r <= {24'b0, bg[(n * 4099 - 4099) % 1048576]};
+  end
+  always @(posedge clk) if (n > 0) $display("%h %h %h", q, w, r);
+endmodule
+"#;
+    let (text, _) = check("ul_arrays", src, "");
+    assert!(
+        text.contains(": [u32; 8],") && text.contains(": [u128; 4],"),
+        "the small arrays are not inline fields"
+    );
+    assert!(text.contains(": Vec<u8>,"), "the large array is not a Vec");
+}

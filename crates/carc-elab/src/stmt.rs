@@ -1029,6 +1029,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 // An instance property needs `this`, which a separate condition body lacks.
                 if self.this.is_some()
+                    && std::env::var_os("CARC_NO_WAIT_THIS").is_none()
                     && sym.kind() == YK::ClassProperty
                     && self.cx.classes.field.contains_key(&id)
                 {

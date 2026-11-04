@@ -683,6 +683,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// base constructor is `extern` (slang binds the call before the out-of-block definition
     /// supplies the formals): append the declared default of each missing formal.
     fn pad_extern_ctor_defaults(&self, class: SSym<'d>, args: &mut Vec<Expression<'d>>) {
+        if std::env::var_os("CARC_NO_EXTERN_CTOR").is_some() {
+            return;
+        }
         let Some(base) = class
             .as_type()
             .and_then(|t| t.class_base())

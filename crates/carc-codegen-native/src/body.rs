@@ -2935,6 +2935,17 @@ impl<'a, 'b> Em<'a, 'b> {
             // the generic store handles a bit of an element queued for the NBA region
             return Ok(false);
         }
+        // a forced native variable takes the generic store, which puts the forced bits back
+        if let Some((i, _)) = pr.native
+            && crate::fast::is_forced_native(
+                self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                    .def
+                    .index(),
+                i,
+            )
+        {
+            return Ok(false);
+        }
         let Some((i, nw)) = pr.native else {
             // A plain bit-vector cell: the generic store of a `BitVec` built from the integer.
             let Some(bi) = self.pty_bits(pr.pty) else {

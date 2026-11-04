@@ -166,3 +166,106 @@ endmodule
         2,
     );
 }
+
+/// A forced register: the clocked process that drives it writes non-blockingly (the static path
+/// refuses that store, the unit runs on the event kernel) while a static reader looks at it.
+#[test]
+fn forced_register_with_a_nonblocking_driver() {
+    let d = elaborate_src(
+        "fn_nba",
+        r#"
+module top;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [3:0] n = 0;
+  logic [15:0] r; logic [7:0] q;
+  always @(posedge clk) begin n <= n + 1; r <= {12'h0, n} * 16'h111; end
+  always_comb q = r[15:8] ^ r[7:0];
+  always @(posedge clk) $display("%0t n=%0d r=%h q=%h", $time, n, r, q);
+  initial begin
+    #12 force r[7:4] = 4'hA;
+    #30 release r[7:4];
+    #3 $display("after release r=%h", r);
+    #30 force r = 16'hFFFF;
+    #20 release r;
+    #40 $finish;
+  end
+endmodule
+"#,
+    );
+    let want = interp(&d);
+    let got = run_generated(&d, "fn_nba");
+    assert_eq!(
+        want, got,
+        "native differs from the interpreter\n{}\n---native\n{}",
+        want.1, got.1
+    );
+}
+
+/// Dynamic code waits on a forced variable that static code drives.
+#[test]
+fn forced_variable_with_a_dynamic_waiter() {
+    let d = elaborate_src(
+        "fn_wait",
+        r#"
+module top;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [3:0] n = 0;
+  logic [31:0] v;
+  always_comb begin v = '0; v[7:0] = {4'h1, n}; v[31:24] = ~{4'h0, n}; end
+  always @(posedge clk) n <= n + 1;
+  always @(v) if ($time > 0) $display("%0t v changed to %h", $time, v);
+  initial begin
+    #12 force v[7:0] = 8'h5C;
+    #30 force v[31:24] = 8'hC3;
+    #30 release v[7:0];
+    #30 release v[31:24];
+    #40 $finish;
+  end
+endmodule
+"#,
+    );
+    let want = interp(&d);
+    let got = run_generated(&d, "fn_wait");
+    assert_eq!(
+        want, got,
+        "native differs from the interpreter\n{}\n---native\n{}",
+        want.1, got.1
+    );
+}
+
+/// A forced wide register (non-blocking driver) and a forced narrow variable that a process with
+/// delays writes blockingly while it is forced: both writes to forced bits are discarded.
+#[test]
+fn forced_wide_register_and_dynamic_blocking_writes() {
+    let d = elaborate_src(
+        "fn_wide_nba",
+        r#"
+module top;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [3:0] n = 0;
+  logic [159:0] r; logic [7:0] b; logic [7:0] q;
+  always @(posedge clk) begin n <= n + 1; r <= {20{4'hF}} ^ {40{n}}; end
+  always_comb q = r[7:0] ^ r[159:152];
+  always @(posedge clk) $display("%0t n=%0d r=%h b=%h q=%h", $time, n, r, b, q);
+  initial begin
+    b = 8'h11;
+    #12 force r[155:150] = 6'h2A; force b[3:0] = 4'h9;
+    #6 b = 8'hEE;
+    #20 $display("b=%h", b);
+    #20 release b[3:0]; release r[155:150];
+    #6 b = 8'h33;
+    #4 force r = {5{32'hDEADBEEF}};
+    #20 release r;
+    #40 $finish;
+  end
+endmodule
+"#,
+    );
+    let want = interp(&d);
+    let got = run_generated(&d, "fn_wide_nba");
+    assert_eq!(
+        want, got,
+        "native differs from the interpreter\n{}\n---native\n{}",
+        want.1, got.1
+    );
+}

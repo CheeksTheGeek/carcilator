@@ -396,6 +396,14 @@ impl Fast<'_> {
                 ),
             },
             Root::Local(n) => n.clone(),
+            Root::PArr(decl, off) => match off {
+                Off::Never => zero(rw),
+                Off::Const(i) => format!("{{ {decl} A[{i}] }}"),
+                Off::Dyn(e) => format!(
+                    "(match {e} {{ Some(p) => {{ {decl} A[p as usize] }}, None => {} }})",
+                    zero(rw)
+                ),
+            },
             _ => return unsup("wide parameter"),
         })
     }

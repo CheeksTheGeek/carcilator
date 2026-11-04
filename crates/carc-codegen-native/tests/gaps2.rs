@@ -68,3 +68,12 @@ fn case_and_inside_over_wide_values_are_static() {
     let out = static_equals_interp("wide_case_inside", 3);
     assert!(out.contains(" 1 "), "{out}");
 }
+
+/// A parameter array of 357-bit packed structs read with a run-time index, whole and by field
+/// (kmac `AppCfg`): a `const` table of limb arrays (red first: "is not a native field (cause:
+/// parameter)").
+#[test]
+fn parameter_array_of_wide_structs_is_static() {
+    let out = static_equals_interp("param_array_wide", 2);
+    assert!(out.contains("cafe0001"), "{out}");
+}

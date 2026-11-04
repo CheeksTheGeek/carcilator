@@ -581,30 +581,48 @@ pub(crate) fn param_array(d: &Design, def: DefId, v: VarId) -> Option<String> {
         any = true;
     }
     let i = d.types.bits_info(t)?;
-    if !any || i.four_state || !(1..=128).contains(&i.width) || len > 1 << 16 {
+    // elements wider than 128 bits are `[u64; K]` limbs (`CARC_NO_WIDE_PARAM_ARRAY=1`, generation
+    // time, keeps them out for an A/B run)
+    let wide_ok = i.width > 128
+        && i.width <= MAX_WIDE
+        && std::env::var_os("CARC_NO_WIDE_PARAM_ARRAY").is_none();
+    if !any || i.four_state || !((1..=128).contains(&i.width) || wide_ok) || len > 1 << 16 {
         return None;
     }
-    fn flat(c: &Const, out: &mut Vec<u128>, w: u32) -> Option<()> {
+    fn flat(c: &Const, out: &mut Vec<String>, w: u32) -> Option<()> {
         match c {
             Const::Aggregate(items) => items.iter().try_for_each(|x| flat(x, out, w)),
             Const::Bits(b) if b.unknown.iter().all(|u| *u == 0) => {
-                out.push(mask_u128(const_u128(&b.value), w));
+                if w <= 128 {
+                    out.push(lit(mask_u128(const_u128(&b.value), w), w));
+                } else {
+                    let n = kw(w) as usize;
+                    let mut limbs: Vec<u64> =
+                        (0..n).map(|k| b.value.get(k).copied().unwrap_or(0)).collect();
+                    if w % 64 != 0
+                        && let Some(top) = limbs.last_mut()
+                    {
+                        *top &= (1u64 << (w % 64)) - 1;
+                    }
+                    let l: Vec<String> = limbs.iter().map(|x| format!("{x:#x}u64")).collect();
+                    out.push(format!("[{}]", l.join(", ")));
+                }
                 Some(())
             }
             _ => None,
         }
     }
-    let mut vals = Vec::with_capacity(len);
-    flat(value, &mut vals, i.width)?;
-    if vals.len() != len {
+    let mut el = Vec::with_capacity(len);
+    flat(value, &mut el, i.width)?;
+    if el.len() != len {
         return None;
     }
-    let el: Vec<String> = vals.iter().map(|x| lit(*x, i.width)).collect();
-    Some(format!(
-        "const A: [{}; {len}] = [{}];",
-        ty(i.width),
-        el.join(", ")
-    ))
+    let et = if i.width > 128 {
+        format!("[u64; {}]", kw(i.width))
+    } else {
+        ty(i.width).to_string()
+    };
+    Some(format!("const A: [{et}; {len}] = [{}];", el.join(", ")))
 }
 
 /// Value of a bit-typed parameter.
@@ -1477,6 +1495,7 @@ impl<'a> Fast<'a> {
             Root::Arr(pre, v, owner, lin) => (pre, *v, *owner, lin, None),
             Root::LArr(name, lin) => (name, usize::MAX, self.def, lin, Some(name.clone())),
             // a parameter array: the elements of a `const`, read only
+            Root::PArr(..) if l.root_w > 128 => return None,
             Root::PArr(decl, lin) => (
                 decl,
                 usize::MAX,

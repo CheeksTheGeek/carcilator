@@ -256,9 +256,9 @@ impl<'d> Interp<'d> {
                 self.ctx.proc_srandom(int_arg(1).unwrap_or(0) as u32 as i32);
                 Value::Void
             }
-            SysFn::RngSeed => Value::Str(carcilator_rt::Context::rng_seed(
-                int_arg(0).unwrap_or(0) as u32 as i32,
-            )),
+            SysFn::RngSeed => Value::Str(carcilator_rt::Context::rng_seed(int_arg(0).unwrap_or(0)
+                as u32
+                as i32)),
             SysFn::RandReset {
                 scope,
                 salt,

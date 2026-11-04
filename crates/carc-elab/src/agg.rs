@@ -584,7 +584,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.branch(c, icb, add);
         self.b.switch_to(icb);
         let j = self.b.read(Place::Local(j_l), int);
-        let kj = self.b.read(carc_ir::BodyBuilder::index(keys.clone(), j), kty);
+        let kj = self
+            .b
+            .read(carc_ir::BodyBuilder::index(keys.clone(), j), kty);
         let key = self.b.read(Place::Local(key_l), kty);
         let same = if is_str {
             self.b.emit(bit, Op::Str(StrOp::Eq, vec![kj, key]))
@@ -801,8 +803,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let one = self.b.sint(32, 1);
         let jm = self.b.bin(BinOp::Sub, j, one);
         let jm = self.fit(jm, int);
-        let a = self.b.read(carc_ir::BodyBuilder::index(keys.clone(), jm), kty);
-        let b = self.b.read(carc_ir::BodyBuilder::index(keys.clone(), j), kty);
+        let a = self
+            .b
+            .read(carc_ir::BodyBuilder::index(keys.clone(), jm), kty);
+        let b = self
+            .b
+            .read(carc_ir::BodyBuilder::index(keys.clone(), j), kty);
         // sort: swap when a > b; rsort: when a < b (equal keys keep their order).
         let out_of_order = if is_str {
             let bit = self.b.types().bits(1, false, false);

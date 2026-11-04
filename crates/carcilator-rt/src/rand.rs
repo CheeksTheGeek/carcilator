@@ -206,7 +206,9 @@ impl Context {
     /// `obj.srandom(seed)`: the state string of `VlRNG::srandom` (the seed is a signed `int`,
     /// sign-extended to 64 bits).
     pub fn rng_seed(seed: i32) -> Vec<u8> {
-        VlRng::new(i64::from(seed) as u64).get_randstate().into_bytes()
+        VlRng::new(i64::from(seed) as u64)
+            .get_randstate()
+            .into_bytes()
     }
 
     /// `obj.set_randstate(new)` on an object whose state string is `old`: the canonical form of

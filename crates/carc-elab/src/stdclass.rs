@@ -196,7 +196,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 } else {
                     SysFn::ProcSetRandstate
                 };
-                Some(self.b.emit(void, Op::SysCall(f, vec![Arg::Val(h), Arg::Val(x)])))
+                Some(
+                    self.b
+                        .emit(void, Op::SysCall(f, vec![Arg::Val(h), Arg::Val(x)])),
+                )
             }
             "await" => {
                 let (check, wait, done) =

@@ -1687,6 +1687,9 @@ impl<'a> Sched<'a> {
             }
         }
         let mut deferred: HashMap<usize, usize> = HashMap::new();
+        // `CARC_SCHED_DEBUG`: the cells through which `ReadsDynamic` spreads (they cannot cross)
+        let mut reads_dyn_tally: Option<HashMap<CellId, usize>> =
+            std::env::var_os("CARC_SCHED_DEBUG").is_some().then(HashMap::new);
         while let Some(i) = queue.pop() {
             if relaxed && !self.timed_only(i) {
                 for a in units[UnitId::new(i)].writes.iter() {
@@ -1758,6 +1761,9 @@ impl<'a> Sched<'a> {
                             )
                             && overlaps(a, ra)
                         {
+                            if let Some(t) = reads_dyn_tally.as_mut() {
+                                *t.entry(a.slot).or_default() += 1;
+                            }
                             self.add(*r, DynReason::ReadsDynamic);
                             parent[*r] = i;
                             queue.push(*r);
@@ -1810,6 +1816,29 @@ impl<'a> Sched<'a> {
             }
         }
 
+        if let Some(t) = reads_dyn_tally.take() {
+            let mut v: Vec<(CellId, usize)> = t.into_iter().collect();
+            v.sort_by_key(|x| std::cmp::Reverse(x.1));
+            let total: usize = v.iter().map(|x| x.1).sum();
+            eprintln!("SCHED-READSDYN total {total} over {} cells", v.len());
+            for (c, n) in v.into_iter().take(25) {
+                let info = &self.g.cells[c];
+                let why = match (&info.kind, &info.var_kind) {
+                    (CellKind::Var(inst, vid), vk) => {
+                        let def = self.d.insts[*inst].def;
+                        if self.o.opaque.contains(&(def.index(), vid.index())) {
+                            "opaque".to_string()
+                        } else if matches!(vk, Some(VarKind::Net { .. })) {
+                            format!("net/{} drivers", self.g.drivers.of_slot(c).len())
+                        } else {
+                            "?".to_string()
+                        }
+                    }
+                    _ => "other".to_string(),
+                };
+                eprintln!("SCHED-READSDYN {n} {} [{why}]", self.cell_name(c));
+            }
+        }
         if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
             // which seed (a unit dynamic for an intrinsic reason) drags in how many units
             let root = |mut i: usize| {

@@ -261,22 +261,6 @@ pub(crate) fn schedule_design(d: &Design, a: &Analysis, o: &SchedOptions) -> Sch
     sb.run(pkg_inits)
 }
 
-/// Two clocked bodies that wait on the opposite edges of the same bits: they never run in the same
-/// time step, so neither the order of their side effects nor a blocking write one makes and the
-/// other reads is observable (Verilator orders `act`-region triggers by edge, never both at once).
-fn opposite_edges(a: &Unit, b: &Unit) -> bool {
-    if a.class != UnitClass::Clocked || b.class != UnitClass::Clocked {
-        return false;
-    }
-    let ([wa], [wb]) = (a.watches.as_slice(), b.watches.as_slice()) else {
-        return false;
-    };
-    matches!(
-        (wa.edge, wb.edge),
-        (Edge::Pos, Edge::Neg) | (Edge::Neg, Edge::Pos)
-    ) && wa.acc == wb.acc
-}
-
 fn roots<'p>(p: &'p Place, out: &mut Vec<&'p Place>) {
     match p {
         Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => roots(b, out),
@@ -459,6 +443,102 @@ impl<'a> Sched<'a> {
             .filter(|e| self.unit(e.unit.index()).class.is_comb_like())
             .map(|e| e.unit.index())
             .collect()
+    }
+
+    /// The bit a chain of plain one-bit copies starts from (a port connection or `assign a = b;`
+    /// between two cells; the copy is exact: LRM 10.3 continuous assignment, 23.3.3 port
+    /// connection with matching one-bit nets/variables). A bit with no single plain-copy driver
+    /// is its own root.
+    fn copy_root_bit(&self, a: &Access) -> Access {
+        let mut a = *a;
+        for _ in 0..32 {
+            if a.hi - a.lo != 1 {
+                break;
+            }
+            let step = {
+                let mut ws = self.g.drivers.writers(&a);
+                match (ws.next(), ws.next()) {
+                    (Some(w), None) if w.acc.lo <= a.lo && a.hi <= w.acc.hi => {
+                        self.plain_copy_source(w.unit.index())
+                    }
+                    _ => None,
+                }
+            };
+            match step {
+                Some(src) => a = src,
+                None => break,
+            }
+        }
+        a
+    }
+
+    /// The source bit of a unit that is exactly `dst = src` on one bit each (a variable or a
+    /// hierarchical reference on either side), with nothing else in its body.
+    fn plain_copy_source(&self, i: usize) -> Option<Access> {
+        let u = self.unit(i);
+        if !u.class.is_comb_like() || u.writes.iter().count() != 1 || u.reads.iter().count() != 1 {
+            return None;
+        }
+        let (src, dst) = (u.reads.iter().next()?, u.writes.iter().next()?);
+        if src.hi - src.lo != 1 || dst.hi - dst.lo != 1 || !src.exact || !dst.exact {
+            return None;
+        }
+        let body = self.unit_body(i)?;
+        let (mut reads, mut writes) = (0, 0);
+        for v in body.values.iter() {
+            match &v.op {
+                Op::Read(Place::Var(_) | Place::Hier(..)) => reads += 1,
+                // both ends are whole one-bit footprints, so a width change is the identity
+                Op::ZExt(_) | Op::SExt(_) | Op::Trunc(_) | Op::Cast(_) => {}
+                Op::Write {
+                    place: Place::Var(_) | Place::Hier(..),
+                    kind: WriteKind::Blocking,
+                    ..
+                } => writes += 1,
+                _ => return None,
+            }
+        }
+        (reads == 1 && writes == 1).then_some(*src)
+    }
+
+    /// Two clocked bodies that wait on the opposite edges of the same bits: they never run in the
+    /// same time step, so neither the order of their side effects nor a blocking write one makes
+    /// and the other reads is observable (Verilator orders `act`-region triggers by edge, never
+    /// both at once). "The same bits" is decided on the roots of the plain-copy chains the
+    /// watched bits are driven through: a clock passed down a port is a different cell with
+    /// exactly the root's edges.
+    fn opposite_edges(&self, a: &Unit, b: &Unit) -> bool {
+        if a.class != UnitClass::Clocked || b.class != UnitClass::Clocked {
+            return false;
+        }
+        let ([wa], [wb]) = (a.watches.as_slice(), b.watches.as_slice()) else {
+            return false;
+        };
+        if !matches!(
+            (wa.edge, wb.edge),
+            (Edge::Pos, Edge::Neg) | (Edge::Neg, Edge::Pos)
+        ) {
+            return false;
+        }
+        if wa.acc == wb.acc {
+            return true;
+        }
+        // A/B switch: the previous rule compared the cells themselves
+        if std::env::var_os("CARC_NO_EDGE_ROOTS").is_some() {
+            return false;
+        }
+        let root = |s: &AccessSet| {
+            let mut v: Vec<(usize, u64, u64)> = s
+                .iter()
+                .map(|x| {
+                    let r = self.copy_root_bit(x);
+                    (r.slot.index(), r.lo, r.hi)
+                })
+                .collect();
+            v.sort_unstable();
+            v
+        };
+        root(&wa.acc) == root(&wb.acc)
     }
 
     /// The cell a chain of plain copies starts from.
@@ -1189,7 +1269,7 @@ impl<'a> Sched<'a> {
                         for (i, w) in list {
                             if *i != vid.index()
                                 && overlaps(w, a)
-                                && !opposite_edges(&units[UnitId::new(*i)], v)
+                                && !self.opposite_edges(&units[UnitId::new(*i)], v)
                             {
                                 hits.push((*i, vid.index()));
                             }

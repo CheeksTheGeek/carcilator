@@ -393,7 +393,8 @@ pub fn exports_static_ok(env: Env<'_>, keys: &[FKey]) -> bool {
                 .values
                 .iter()
                 .any(|v| matches!(v.op, Op::SysCall(..) | Op::DpiCall { .. }))
-            && (f.lifetime != Lifetime::Static || static_locals_fresh(&env.d.types, body))
+            && (f.lifetime != Lifetime::Static
+                || static_locals_fresh_in(env.d, env.def, None, body))
     })
 }
 
@@ -1507,4 +1508,148 @@ pub fn value_cone_reads(
         op.operands(&mut |o| work.push(o));
     }
     buf.finish()
+}
+
+/// [`static_locals_fresh`] for a body in a design, with a data-flow fallback: every non-input
+/// local is definitely assigned (whole) on every path before any read of it, so the value a static
+/// function keeps between calls (LRM 13.3.1) is never observed. The entry-block rule above covers
+/// straight-line code; this one covers locals assigned inside `for` initialisers and branches
+/// (`for (i = a; ..)`, `if (..) begin bit [38:0] data; data = ..`) and by output arguments of
+/// calls. A call argument whose direction is not known counts as a read.
+/// `CARC_NO_STATIC_FLOW=1` switches the fallback off (A/B runs).
+pub fn static_locals_fresh_in(d: &Design, def: DefId, pkg: Option<PkgId>, body: &Body) -> bool {
+    if static_locals_fresh(&d.types, body) {
+        return true;
+    }
+    if std::env::var_os("CARC_NO_STATIC_FLOW").is_some() {
+        return false;
+    }
+    let n = body.locals.len();
+    let local_of = |p: &Place| match p.root() {
+        Some(Place::Local(l)) => Some(l.index()),
+        _ => None,
+    };
+    // locals that need a definite assignment before their first read
+    let needs: Vec<bool> = body
+        .locals
+        .iter_enumerated()
+        .map(|(id, l)| match l.dir {
+            Some(ArgDir::Input | ArgDir::Inout) => false,
+            None => !body.params.contains(&id),
+            _ => true,
+        })
+        .collect();
+    let callee_dirs = |callee: &Callee| -> Option<Vec<Option<ArgDir>>> {
+        let (p, f) = match (callee, pkg) {
+            (Callee::Func(f), None) => (None, f),
+            (Callee::Func(f), Some(p)) => (Some(p), f),
+            (Callee::Pkg(p, f), _) => (Some(*p), f),
+            _ => return None,
+        };
+        let (func, bodies) = match p {
+            None => (&d.defs[def].funcs[*f], &d.defs[def].bodies),
+            Some(p) => (&d.packages[p].funcs[*f], &d.packages[p].bodies),
+        };
+        let cb = &bodies[func.body];
+        Some(cb.params.iter().map(|p| cb.locals[*p].dir).collect())
+    };
+    // one block: apply its ops to `set`; false if a needing local is read before assigned
+    let step = |b: &Block, set: &mut Vec<bool>, check: bool| -> bool {
+        for v in &b.ops {
+            match &body.values[*v].op {
+                Op::Write {
+                    place: Place::Local(l),
+                    kind: WriteKind::Blocking,
+                    ..
+                } => set[l.index()] = true,
+                Op::Read(p) => {
+                    if let Some(l) = local_of(p)
+                        && check
+                        && needs[l]
+                        && !set[l]
+                    {
+                        return false;
+                    }
+                }
+                Op::Call { callee, args } => {
+                    let dirs = callee_dirs(callee);
+                    for (k, a) in args.iter().enumerate() {
+                        let Arg::Place(p) = a else { continue };
+                        let Some(l) = local_of(p) else { continue };
+                        let dir = dirs.as_ref().and_then(|ds| ds.get(k).copied().flatten());
+                        match (dir, p) {
+                            (Some(ArgDir::Output), Place::Local(_)) => set[l] = true,
+                            _ => {
+                                if check && needs[l] && !set[l] {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+                Op::DpiCall { args, .. } => {
+                    for a in args {
+                        if let Arg::Place(p) = a
+                            && let Some(l) = local_of(p)
+                            && check
+                            && needs[l]
+                            && !set[l]
+                        {
+                            return false;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    };
+    // must-assigned sets at block entry: the intersection over the predecessors
+    let nb = body.blocks.len();
+    let mut inn: Vec<Option<Vec<bool>>> = vec![None; nb];
+    inn[body.entry.index()] = Some(vec![false; n]);
+    let mut work = vec![body.entry];
+    while let Some(b) = work.pop() {
+        let mut out = inn[b.index()].clone().expect("entry set");
+        step(&body.blocks[b], &mut out, false);
+        for s in body.blocks[b].term.successors() {
+            let changed = match &mut inn[s.index()] {
+                slot @ None => {
+                    *slot = Some(out.clone());
+                    true
+                }
+                Some(cur) => {
+                    let mut ch = false;
+                    for (c, o) in cur.iter_mut().zip(&out) {
+                        if *c && !*o {
+                            *c = false;
+                            ch = true;
+                        }
+                    }
+                    ch
+                }
+            };
+            if changed {
+                work.push(s);
+            }
+        }
+    }
+    for (b, set) in inn.iter().enumerate() {
+        let Some(set) = set else { continue };
+        let blk = &body.blocks[BlockId::new(b)];
+        let mut cur = set.clone();
+        if !step(blk, &mut cur, true) {
+            return false;
+        }
+        // outputs are copied out at every return
+        if matches!(blk.term, Terminator::Return(_))
+            && body
+                .locals
+                .iter_enumerated()
+                .any(|(id, l)| matches!(l.dir, Some(ArgDir::Output)) && !cur[id.index()])
+        {
+            return false;
+        }
+    }
+    true
 }

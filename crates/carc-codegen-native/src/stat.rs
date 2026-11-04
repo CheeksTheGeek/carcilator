@@ -71,6 +71,9 @@ pub(crate) struct Plan {
     /// continuation, by process index. They are not in `skip`: their thread exists but is never
     /// armed.
     pub splits: BTreeMap<usize, SplitProc>,
+    /// Associative arrays the static code reaches: (state path, instance, variable). The code
+    /// generator of the `World` writes `assoc_ptrs`, which points the state at their cells.
+    pub assoc_vars: Vec<(String, usize, usize)>,
 }
 
 /// A static unit whose body suspends (`always @(negedge clk) begin A; #d; B end`): the prefix runs
@@ -370,6 +373,118 @@ pub(crate) fn plan(
     }
 }
 
+/// Associative arrays an event control or a `wait (..)` depends on: `(true, _)` when one reaches an
+/// array through a path the scan does not follow (everything stays opaque), else the `(Definition,
+/// variable)` pairs. Static stores go straight to the kernel cell with no notification, so a waiter
+/// on the array would never wake; such an array keeps the kernel's own access.
+fn assoc_watched(d: &Design) -> (bool, std::collections::HashSet<(usize, usize)>) {
+    use carc_ir::Terminator;
+    let mut set: std::collections::HashSet<(usize, usize)> = Default::default();
+    let mut all = false;
+    for (di, def) in d.defs.iter_enumerated() {
+        let mut roots =
+            |p: &Place, set: &mut std::collections::HashSet<(usize, usize)>| match p.root() {
+                Some(Place::Var(v)) => {
+                    set.insert((di.index(), v.index()));
+                }
+                _ => all = true,
+            };
+        for b in def.bodies.iter() {
+            for blk in b.blocks.iter() {
+                match &blk.term {
+                    Terminator::Wait { event, .. } => {
+                        for t in &event.terms {
+                            roots(&t.place, &mut set);
+                        }
+                    }
+                    Terminator::WaitCond { cond_body, .. } => {
+                        for v in def.bodies[*cond_body].values.iter() {
+                            if let Op::Read(p) = &v.op {
+                                roots(p, &mut set);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for pr in def.procs.iter() {
+            if let carc_ir::Sensitivity::Explicit(ev) = &pr.sens {
+                for t in &ev.terms {
+                    roots(&t.place, &mut set);
+                }
+            }
+        }
+    }
+    (all, set)
+}
+
+/// The static units that call function `fid` of Definition `di` (directly or through other
+/// functions of the Definition) when anything that is not a static unit also calls it: an
+/// event-driven process, a variable initialiser, a hierarchical call. Empty when every caller is
+/// static. The kept locals of such a function are state of the static code only.
+fn persist_callers_not_static(
+    d: &Design,
+    an: &carc_analyze::Analysis,
+    di: usize,
+    fid: usize,
+    statics: &BTreeSet<(usize, usize)>,
+) -> Vec<(usize, usize)> {
+    use carc_ir::{Callee, FuncId};
+    let def = carc_ir::DefId::new(di);
+    let dd = &d.defs[def];
+    let calls = |b: &carc_ir::Body, set: &BTreeSet<usize>| {
+        b.values.iter().any(|v| {
+            matches!(&v.op, Op::Call { callee: Callee::Func(f), .. } if set.contains(&f.index()))
+        })
+    };
+    // the function and the functions of the Definition that call it
+    let mut fs: BTreeSet<usize> = BTreeSet::from([fid]);
+    loop {
+        let before = fs.len();
+        for (f, func) in dd.funcs.iter_enumerated() {
+            if calls(&dd.bodies[func.body], &fs) {
+                fs.insert(f.index());
+            }
+        }
+        if fs.len() == before {
+            break;
+        }
+    }
+    // a call through a hierarchical path from anywhere resolves to some Definition: refuse
+    let hier_call = d.defs.iter().any(|x| {
+        x.bodies.iter().any(|b| {
+            b.values.iter().any(|v| {
+                matches!(&v.op, Op::Call { callee: Callee::Hier(_, f), .. } if fs.contains(&f.index()))
+            })
+        })
+    });
+    let func_body = |b: carc_ir::BodyId| dd.funcs.iter().any(|f| f.body == b);
+    let mut users: Vec<(usize, usize)> = Vec::new();
+    let mut outside = hier_call;
+    for (bid, b) in dd.bodies.iter_enumerated() {
+        if !calls(b, &fs) {
+            continue;
+        }
+        if func_body(bid) {
+            continue;
+        }
+        let unit = an.defs[def]
+            .units
+            .iter_enumerated()
+            .find(|(_, u)| match u.origin {
+                UnitOrigin::Proc(p) => dd.procs[p].body == bid,
+                UnitOrigin::Conn { body, .. } => body == bid,
+            });
+        match unit {
+            Some((u, _)) if statics.contains(&(di, u.index())) => users.push((di, u.index())),
+            _ => outside = true,
+        }
+    }
+    let _: Option<FuncId> = None;
+    if outside { users } else { Vec::new() }
+}
+
 /// A setting of a unit's emitter (split, system tasks) applied again to the two-plane emitter.
 type UnitCfg<'a> = Box<dyn Fn(Fast<'a>) -> Fast<'a> + 'a>;
 
@@ -400,6 +515,11 @@ fn plan_with(
     dynamic: &std::collections::HashSet<(usize, usize)>,
 ) -> Res<Option<Plan>> {
     let d = design;
+    // `CARC_DUMP_CIR=<file>`: the design the plan is made over, in the textual form (for mapping the
+    // variable and unit numbers of the generated code back to SystemVerilog names).
+    if let Some(path) = std::env::var_os("CARC_DUMP_CIR") {
+        let _ = std::fs::write(path, carc_ir::print::print(d));
+    }
     crate::fast::set_wide_native(Default::default());
     if d.tops.len() != 1 {
         return unsup("more than one top");
@@ -411,9 +531,13 @@ fn plan_with(
     // The event-driven side reads and writes the native fields of the top state directly
     // (`inputs`, `sync_out` below): a variable without a native field cannot cross that boundary.
     let mut opaque: std::collections::HashSet<(usize, usize)> = Default::default();
+    crate::fast::set_assoc_watched(assoc_watched(d));
     for (di, def) in d.defs.iter_enumerated() {
         for (vid, _) in def.vars.iter_enumerated() {
-            if nat_width(d, di, vid).is_none() && nat_array(d, di, vid).is_none() {
+            if nat_width(d, di, vid).is_none()
+                && nat_array(d, di, vid).is_none()
+                && crate::fast::nat_assoc(d, di, vid).is_none()
+            {
                 opaque.insert((di.index(), vid.index()));
             }
         }
@@ -454,6 +578,26 @@ fn plan_with(
     let mut kids: ChildMap = HashMap::new();
     walk(d, top, "s".into(), &mut insts, &mut kids)?;
     let top_def = d.insts[top].def;
+    // The pointers of the static state to the `Value` cells of associative arrays (kernel storage,
+    // see `fast::AssocMode::Static`), set on entry to every static evaluation: the `World` may
+    // have moved since it was built.
+    let mut assoc_vars: Vec<(String, usize, usize)> = Vec::new();
+    {
+        let mut order: Vec<(&InstId, &Inst)> = insts.iter().collect();
+        order.sort_by_key(|(i, _)| i.index());
+        for (iid, inst) in order {
+            for (vid, _) in d.defs[inst.def].vars.iter_enumerated() {
+                if crate::fast::nat_assoc(d, inst.def, vid).is_some() {
+                    assoc_vars.push((inst.path.clone(), iid.index(), vid.index()));
+                }
+            }
+        }
+    }
+    let assoc_init = if assoc_vars.is_empty() {
+        ""
+    } else {
+        "    assoc_ptrs(w);\n"
+    };
     crate::fast::set_wide_native(wide_native_set(d, &an, &sch, top, top_def, &kids));
     crate::fast::set_quad_native(quad_native_set(d, &an, &sch, top, top_def, &kids));
 
@@ -608,6 +752,11 @@ fn plan_with(
             let mut f = Fast::new(d, def, &kids, body, "s")
                 .with_warn(warn_ok)
                 .with_funcs(fsink.clone());
+            // An associative array is reached through a pointer to its kernel cell, which no
+            // dirty bit covers: only a unit that runs on its own trigger (a clocked body) reads it.
+            if clocked_units.contains(&(di, ui)) {
+                f = f.with_assoc(crate::fast::AssocMode::Static);
+            }
             if def == top_def && !cfwd.map.is_empty() {
                 f = f.with_fwd(cfwd.map.clone());
             }
@@ -688,10 +837,7 @@ fn plan_with(
                         unit.writes
                             .iter()
                             .take(3)
-                            .map(|a| d.defs[def].vars[carc_ir::VarId::new(a.slot.index())]
-                                .name
-                                .as_str()
-                                .to_string())
+                            .map(|a| an.defs[def].slots.name(d, def, a.slot))
                             .collect::<Vec<_>>()
                     );
                 }
@@ -1657,6 +1803,9 @@ fn plan_with(
                 .with_warn(warn_ok)
                 .with_funcs(fsink.clone())
                 .with_direct(direct);
+            if clocked_units.contains(&(di, ui)) {
+                f = f.with_assoc(crate::fast::AssocMode::Static);
+            }
             // (the same forwarding as the first emission: the copy may be gone)
             if def == top_def && !cfwd.map.is_empty() {
                 f = f.with_fwd(cfwd.map.clone());
@@ -2044,6 +2193,28 @@ fn plan_with(
         }
     }
 
+    // ---- static functions that keep locals ---------------------------------------------------
+    // The kept locals live in the state of the static code: every call of the function must be
+    // static, or the event-driven side would use a second copy. Else the static callers go to the
+    // event kernel (replan).
+    {
+        let mut bad: Vec<(usize, usize)> = Vec::new();
+        for ((fdi, fid), out) in fsink.borrow().done.iter() {
+            if out.persist.is_empty() || *fdi >= crate::fast::PKG_KEY {
+                continue;
+            }
+            bad.extend(persist_callers_not_static(d, &an, *fdi, *fid, &uniq));
+        }
+        if !bad.is_empty() {
+            for k in bad {
+                UNIT_FAILED.with(|c| c.borrow_mut().push(k));
+            }
+            return unsup(
+                "a static function with kept locals is also called by event-driven code (replanned)",
+            );
+        }
+    }
+
     // ---- state structs ------------------------------------------------------------------------
     let mut defs_seen: BTreeSet<usize> = BTreeSet::new();
     for i in insts.values() {
@@ -2138,6 +2309,23 @@ fn plan_with(
                 if def == top_def {
                     nat_top.insert(i, w);
                 }
+            }
+        }
+        // locals of static functions that keep their value between calls
+        for ((fdi, _), out) in &fsink.borrow().done {
+            if *fdi != di {
+                continue;
+            }
+            for (name, w) in &out.persist {
+                let _ = writeln!(fields, "    pub {name}: {},", tyd(*w));
+                let _ = writeln!(inits, "            {name}: {},", zero(*w));
+            }
+        }
+        for (vid, _) in d.defs[def].vars.iter_enumerated() {
+            if crate::fast::nat_assoc(d, def, vid).is_some() {
+                let i = vid.index();
+                let _ = writeln!(fields, "    pub am{i}: *mut Value,");
+                let _ = writeln!(inits, "            am{i}: std::ptr::null_mut(),");
             }
         }
         if let Some((fl, il)) = level_fields.get(&di) {
@@ -2538,7 +2726,7 @@ fn plan_with(
     let settle_body = steps(&settle_rest, "set", &mut code, &mut functions);
     let _ = write!(
         code,
-        "#[inline(never)]\npub fn static_settle(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n{settle_const_body}\n    trig_pre(s);\n{settle_body}\n}}\n\n"
+        "#[inline(never)]\npub fn static_settle(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n{settle_const_body}\n    trig_pre(s);\n{settle_body}\n}}\n\n"
     );
     functions += 1;
     let post_list = closure(&both, &clocked_w);
@@ -4475,11 +4663,19 @@ fn plan_with(
         // A resolved net that dynamic code drives is the kernel's: the event-driven stores
         // resolve the drivers, which a native field cannot. It leaves the native fields; what
         // static code touches it then goes to the event kernel (replan).
+        // Procedural writes of a net share one driver (last write wins, `PROC_DRIVER`), so a wire
+        // that static clocked code writes and only stimulus-like dynamic code (an `initial` body
+        // that runs once before any edge) also writes behaves as a variable does: the native field
+        // takes both. (`output reg` ports of a flattened bus model: `arready = 1` at time zero,
+        // `arready <= ..` on the clock.) `CARC_NO_NET_STIM=1` restores the old rule.
+        let net_stim = written.contains(w)
+            && !dyn_writes_excl.contains(w)
+            && std::env::var_os("CARC_NO_NET_STIM").is_none();
         let nd = matches!(
             dd.vars[carc_ir::VarId::new(*w)].kind,
             carc_ir::VarKind::Net { resolution, .. }
-                if !(!written.contains(w)
-                    && dyn_writers.get(w).copied().unwrap_or(0) <= 1
+                if !((!written.contains(w) || net_stim)
+                    && (dyn_writers.get(w).copied().unwrap_or(0) <= 1 || net_stim)
                     && resolution == carc_ir::Resolution::Wire)
         );
         if nd && nat_top.contains_key(w) {
@@ -4493,7 +4689,8 @@ fn plan_with(
             continue;
         }
         // A net with one dynamic driver and no static one resolves to that driver's value.
-        let single = !written.contains(w) && dyn_writers.get(w).copied().unwrap_or(0) <= 1;
+        let single =
+            (!written.contains(w) && dyn_writers.get(w).copied().unwrap_or(0) <= 1) || net_stim;
         if matches!(
             dd.vars[carc_ir::VarId::new(*w)].kind,
             carc_ir::VarKind::Net { resolution, .. }
@@ -4726,13 +4923,13 @@ fn plan_with(
         );
         let _ = write!(
             code,
-            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    dirty_scan(s, k);\n{rd_call}{resync}{notify_c}}}\n\n"
+            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    dirty_scan(s, k);\n{rd_call}{resync}{notify_c}}}\n\n"
         );
         functions += 1;
     } else {
         let _ = write!(
             code,
-            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}{arr_arms}            _ => {{}}\n        }}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
+            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}{arr_arms}            _ => {{}}\n        }}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
         );
     }
     functions += 1;
@@ -4799,7 +4996,7 @@ fn plan_with(
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
-    let s = &mut w.sd;
+{assoc_init}    let s = &mut w.sd;
 {pre}    if !s.init_done {{
         s.init_done = true;
         if !s.tp_pre {{
@@ -4874,6 +5071,7 @@ fn plan_with(
         dpi_imports: fsink.borrow().dpi.clone(),
         dpi_exports: fsink.borrow().exports.clone(),
         splits,
+        assoc_vars,
     }))
 }
 

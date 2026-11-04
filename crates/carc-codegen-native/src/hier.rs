@@ -1448,6 +1448,9 @@ pub(crate) fn emit_planned(
         cx.extra_funcs,
         crate::fast::pure_module(&cx.pure_fns)
     );
+    if let Some(p) = plan {
+        s.push_str(&cx.assoc_ptrs_fn(p));
+    }
     let uses_dpi = !cx.imports.is_empty() || (lay.cxx_main && !design.exports.is_empty());
     if uses_dpi {
         s.push_str(&crate::dpi::prelude_hier(design, lay.dpi_rust));

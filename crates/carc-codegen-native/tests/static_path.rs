@@ -1496,6 +1496,128 @@ fn clocked_body_with_a_rare_delay_runs_its_prefix_static() {
     assert_eq!(last_static_units(), 2, "the delaying body is not static");
 }
 
+/// `always @(negedge clk or a or b)` with mid-body edge waits (the RTLMeter EL2 testbench's bus-error
+/// injector): an edge-plus-level sensitivity is a clocked unit whose triggers include change terms,
+/// split into a static prefix and a kernel continuation. Native equals the interpreter, and the unit
+/// runs static (red before: the Hybrid class was hard-dynamic, only the plain clocked body was static).
+#[test]
+fn hybrid_sensitivity_with_mid_body_waits_runs_as_prefix_plus_continuation() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_hybrid.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "split_hybrid");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("done runs="), "{}", got.1);
+    assert_eq!(
+        last_static_units(),
+        3,
+        "the hybrid body, the plain clocked body and the `both` wire are all static"
+    );
+}
+
+/// An associative-array memory (`bit [7:0] mem[bit [31:0]]`) read and written by clocked bodies runs in the
+/// static evaluation: the `Value::Map` stays in its kernel cell (event-driven code sees it unchanged) and
+/// the static code reaches it through a pointer set at every evaluation. Red before: "variable `mem` is not a
+/// native field" kept every unit that touched the array on the event kernel.
+#[test]
+fn associative_array_memory_is_read_and_written_by_static_units() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/assoc_static.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "assoc_static");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("mem[10]=5a"), "{}", got.1);
+    assert_eq!(last_static_units(), 2, "both memory bodies are static");
+    let src = last_source();
+    assert!(
+        src.contains("assoc_get(") && src.contains("assoc_set("),
+        "no typed array access"
+    );
+}
+
+/// A static task whose locals are all assigned before they are read on every path (a `for` initialiser, a
+/// branch, an output argument) is called from static code, `$fopen`/`$fwrite`/`$fclose` included: nothing can
+/// observe the value the locals keep between calls (LRM 13.3.1). Red before: "static function keeps a local
+/// between calls" (the entry-block rule saw only the locals assigned up front) and `$fopen` was refused.
+#[test]
+fn static_task_with_flow_initialised_locals_and_file_io_runs_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/static_task_locals.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "static_task_locals");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        got.1.contains("fp_ok=1") && got.1.contains("total="),
+        "{}",
+        got.1
+    );
+    assert_eq!(last_static_units(), 1, "the calling body is not static");
+}
+
+/// Static tasks that read a local before assigning it keep it between calls, in the state of the static code
+/// (LRM 13.3.1). `bump` is only called from clocked bodies and runs static; `shared_task` is also called by an
+/// `initial` block, so its callers stay event-driven (one copy of the locals). Native equals the interpreter.
+/// Red before: both tasks were refused ("static function keeps a local between calls").
+#[test]
+fn static_task_locals_kept_between_calls_live_in_the_static_state() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/static_state.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "static_state");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("neg bump="), "{}", got.1);
+    let src = last_source();
+    assert!(src.contains(".sl"), "no kept local in the static state");
+}
+
+/// A combinational process that reads an associative-array element stays event-driven (only clocked bodies
+/// reach the `Value` cell from static code), so it must hear of a store a static clocked body makes: native
+/// equals the interpreter (an `always_comb`/`assign` that never woke would print stale values).
+#[test]
+fn event_driven_reader_of_an_associative_array_wakes_on_a_static_store() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/assoc_watch.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "assoc_watch");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("cyc=9 y="), "{}", got.1);
+}
+
+/// A `wait (mem[k] == v)` on an associative array hears of no store static code makes through the kernel cell, so
+/// the array stays out of static reach (it is opaque to the schedule): native equals the interpreter.
+#[test]
+fn associative_array_with_a_waiter_is_not_written_by_static_code() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/assoc_wait.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "assoc_wait");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("woke at"), "{}", got.1);
+}
+
+/// A net written by a clocked body and by a start-up `initial` block alone (the `output reg` ports of a bus
+/// model) stays a native field: the clocked bodies run in the static evaluation. With a further event-driven
+/// writer it keeps the kernel's access. Native equals the interpreter in both; `CARC_NO_NET_STIM=1` is red on
+/// the static count of the first.
+#[test]
+fn net_written_by_static_clocked_code_and_a_startup_block_stays_native() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv");
+    let d = elaborate_file(&dir.join("net_stim.sv"));
+    let want = interp(&d);
+    let got = run_generated(&d, "net_stim");
+    assert_eq!(want, got, "net_stim: native differs from the interpreter");
+    assert!(got.1.contains("cyc=10 req="), "{}", got.1);
+    let stim = last_static_units();
+    assert!(
+        stim >= 3,
+        "net_stim: {stim} static units (the slave's clocked body is event-driven)"
+    );
+    let d = elaborate_file(&dir.join("net_dyn.sv"));
+    let want = interp(&d);
+    let got = run_generated(&d, "net_dyn");
+    assert_eq!(want, got, "net_dyn: native differs from the interpreter");
+}
+
 /// The continuation writes a variable the prefix also writes: no exact static form (the NBA of
 /// the continuation would land after the static commit), the unit stays event-driven.
 #[test]
@@ -1909,4 +2031,18 @@ fn one_thread_reaching_many_arrays_is_replanned_in_one_round() {
     let got = run_generated(&d, "natarr_many");
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(last_static_units() > 0, "replan gave up: nothing static");
+}
+
+/// A static function that keeps a local between calls, called from an event-driven thread, names
+/// no module variable but keeps state: it is not one of the state-free typed functions of
+/// event-driven callers (`pf`), whose text cannot reach the state fields. Native equals the
+/// interpreter (n = 2, 4, 6).
+#[test]
+fn kept_local_function_called_from_a_thread_is_not_state_free() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/pure_fn_kept_local.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(want.1.contains("n=6"), "interpreter output: {}", want.1);
+    let got = run_generated(&d, "pure_fn_kept_local");
+    assert_eq!(want, got, "native differs from the interpreter");
 }

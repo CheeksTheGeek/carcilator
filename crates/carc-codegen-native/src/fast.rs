@@ -239,7 +239,7 @@ pub(crate) fn pure_module(sink: &Funcs) -> String {
     let s = sink.borrow();
     let mut body = String::new();
     for out in s.done.values() {
-        if out.rd.is_empty() && out.wr.is_empty() {
+        if out.rd.is_empty() && out.wr.is_empty() && !out.stateful {
             body.push_str(&out.text);
             body.push('\n');
         }
@@ -356,6 +356,55 @@ pub(crate) fn nat_width_2s(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     } else {
         (i.width > 128 && i.width <= MAX_WIDE && is_wide_native(def, v)).then_some(i.width)
     }
+}
+
+/// An associative array with a two-state integral key of at most 64 bits and a two-state element of
+/// at most 64 bits (`bit [7:0] mem[bit [31:0]]`): the static code reaches it, as a `Value::Map`, in its
+/// kernel cell.
+#[derive(Clone, Copy)]
+pub(crate) struct AssocInfo {
+    /// Key width.
+    pub kw: u32,
+    /// The key type is signed (the order of the entries).
+    pub ks: bool,
+    /// Element width.
+    pub ew: u32,
+}
+
+thread_local! {
+    /// Associative arrays an event control or `wait` depends on (all of them when `.0`): static code
+    /// stores to the kernel cell without telling waiters, so these stay out of static reach.
+    static ASSOC_WATCHED: std::cell::RefCell<(bool, std::collections::HashSet<(usize, usize)>)> =
+        std::cell::RefCell::new(Default::default());
+}
+
+/// Record the watched associative arrays of the plan being made (`stat.rs`).
+pub(crate) fn set_assoc_watched(w: (bool, std::collections::HashSet<(usize, usize)>)) {
+    ASSOC_WATCHED.with(|c| *c.borrow_mut() = w);
+}
+
+/// [`AssocInfo`] of a variable; `CARC_NO_ASSOC=1` switches the support off (A/B runs).
+pub(crate) fn nat_assoc(d: &Design, def: DefId, v: VarId) -> Option<AssocInfo> {
+    let var = &d.defs[def].vars[v];
+    if matches!(var.kind, VarKind::Param { .. }) || std::env::var_os("CARC_NO_ASSOC").is_some() {
+        return None;
+    }
+    if ASSOC_WATCHED.with(|c| {
+        let c = c.borrow();
+        c.0 || c.1.contains(&(def.index(), v.index()))
+    }) {
+        return None;
+    }
+    let Type::Assoc { elem, key: Some(k) } = d.types.get(var.ty) else {
+        return None;
+    };
+    let (ki, ei) = (d.types.bits_info(*k)?, d.types.bits_info(*elem)?);
+    let ok = |w: u32| (1..=64).contains(&w);
+    (!ki.four_state && !ei.four_state && ok(ki.width) && ok(ei.width)).then_some(AssocInfo {
+        kw: ki.width,
+        ks: ki.signed,
+        ew: ei.width,
+    })
 }
 
 /// A fixed-size unpacked array of two-state packed elements of at most 128 bits, stored as a
@@ -604,6 +653,20 @@ enum Root {
     /// logical width, the field packs the value plane in the low `root_w` bits and the unknown
     /// plane above them (see [`nat_width`]). Read as a `Q`, written whole as a `Q`.
     QF(String, usize, DefId),
+    /// An associative array: the pointer expression of its `Value` cell, its shape and, once
+    /// indexed, the key expression (`u64`, already of the key width).
+    Assoc(String, AssocInfo, Option<String>),
+}
+
+/// How a body reaches the `Value` cell of an associative array.
+#[derive(Clone, Default)]
+pub(crate) enum AssocMode {
+    /// Not at all (the array is not a native field).
+    #[default]
+    Off,
+    /// A static unit or a function it calls: the pointer field `<prefix>.am<var>` that the static
+    /// evaluation sets from the kernel cell on entry.
+    Static,
 }
 
 /// A bit offset.
@@ -671,6 +734,12 @@ pub(crate) struct FuncSink {
 #[derive(Clone)]
 pub(crate) struct FuncOut {
     pub text: String,
+    /// Locals of a static function that live in the state between calls (LRM 13.3.1): the state
+    /// field `sl<function>_<local>` and the width of each.
+    pub persist: Vec<(String, u32)>,
+    /// The function or one it calls keeps locals in the state (`persist`): it cannot be one of
+    /// the state-free functions of event-driven callers (`pure_function`).
+    pub stateful: bool,
     pub rd: Vec<(String, usize, DefId)>,
     pub wr: Vec<(String, usize, DefId, bool, bool)>,
 }
@@ -804,9 +873,19 @@ pub(crate) struct Fast<'a> {
     /// Functions generated for event-driven callers (`pure_function`): they name no state, so
     /// every one is generic over it.
     pure_state: bool,
+    /// How associative arrays are reached.
+    assoc: AssocMode,
+    /// Locals of the function being generated that keep their value between calls: they are loaded
+    /// from the state fields `s.sl<function>_<local>` on entry and stored back at every return.
+    persist: Vec<usize>,
+    /// Name of the function being generated.
+    fname: String,
+    /// Set when a called function keeps locals in the state (`FuncOut::stateful`); shared with
+    /// the caller that generates this function.
+    stateful: Rc<std::cell::Cell<bool>>,
 }
 
-use carc_analyze::footprint::static_locals_fresh;
+use carc_analyze::footprint::static_locals_fresh_in;
 
 /// Is the value a constant vector wider than any native type (a string literal)?
 fn is_wide_const(d: &Design, vd: &ValueDef) -> bool {
@@ -959,7 +1038,17 @@ impl<'a> Fast<'a> {
             quad: false,
             cells: Default::default(),
             pure_state: false,
+            assoc: AssocMode::Off,
+            persist: Vec::new(),
+            fname: String::new(),
+            stateful: Default::default(),
         }
+    }
+
+    /// Reach associative arrays through the pointer fields of the static state.
+    pub fn with_assoc(mut self, m: AssocMode) -> Self {
+        self.assoc = m;
+        self
     }
 
     /// Hold four-state values as `Q`s; `cells` are the kernel cells the body may read.
@@ -1446,6 +1535,16 @@ impl<'a> Fast<'a> {
                             l.w = ew;
                             l.pty = Pty::T(*elem);
                         }
+                        Type::Assoc { elem, .. } => {
+                            let Root::Assoc(ptr, a, None) = l.root.clone() else {
+                                return unsup("index into an associative array element");
+                            };
+                            let (kw, _) = self.key_of(*i, &a)?;
+                            l.root = Root::Assoc(ptr, a, Some(kw));
+                            l.root_w = a.ew;
+                            l.w = a.ew;
+                            l.pty = Pty::T(*elem);
+                        }
                         Type::Bits { .. } => {
                             l.off = l.off.add(idx);
                             l.w = 1;
@@ -1523,6 +1622,19 @@ impl<'a> Fast<'a> {
                 pty: Pty::T(var.ty),
             });
         }
+        if let Some(a) = nat_assoc(self.d, def, v) {
+            let ptr = match &self.assoc {
+                AssocMode::Static => format!("{st}.am{}", v.index()),
+                _ => return unsup("associative array in this emitter"),
+            };
+            return Ok(Loc {
+                root: Root::Assoc(ptr, a, None),
+                root_w: 0,
+                off: Off::Const(0),
+                w: 0,
+                pty: Pty::T(var.ty),
+            });
+        }
         if let Some(qw) = quad_w(self.d, def, v) {
             if !self.quad {
                 return unsup("four-state value in the static path");
@@ -1555,6 +1667,29 @@ impl<'a> Fast<'a> {
             w,
             pty: Pty::T(var.ty),
         })
+    }
+
+    /// The key of an associative-array element: a `u64` expression of the key width.
+    fn key_of(&mut self, v: ValueId, a: &AssocInfo) -> Res<(String, ())> {
+        if self.is_q(v) {
+            return unsup("four-state associative-array key");
+        }
+        let (w, signed) = self.vw(v)?;
+        if signed && w < a.kw {
+            return unsup("narrow signed associative-array key");
+        }
+        let n = self.vn(v);
+        let mask = if a.kw >= 64 {
+            "u64::MAX".to_string()
+        } else {
+            format!("{:#x}u64", (1u64 << a.kw) - 1)
+        };
+        Ok((format!("((({n}) as u64) & {mask})"), ()))
+    }
+
+    /// The function index of the generated function's name (`f<def>_<function>`).
+    fn fid_of_name(&self) -> &str {
+        self.fname.rsplit('_').next().unwrap_or("0")
     }
 
     /// Index operand as an offset (a constant when known).
@@ -1627,6 +1762,7 @@ impl<'a> Fast<'a> {
             }
             Root::Local(n) => n.clone(),
             Root::Cell(_) => "CELL_MISUSE".to_string(),
+            Root::Assoc(..) => "ASSOC_MISUSE".to_string(),
             Root::QF(p, v, _) => {
                 if shadow {
                     format!("{p}.n{v}")
@@ -1671,6 +1807,21 @@ impl<'a> Fast<'a> {
         if self.whole_array(&l) {
             return unsup("whole unpacked array read");
         }
+        if let Root::Assoc(ptr, a, key) = &l.root {
+            let Some(key) = key else {
+                return unsup("whole associative array read");
+            };
+            if l.w != a.ew || !matches!(l.off, Off::Const(0)) {
+                return unsup("part select of an associative-array element");
+            }
+            let e = format!(
+                "(dynv::assoc_get(unsafe {{ &*{ptr} }}, {key}, {}, {}) as {})",
+                a.kw,
+                a.ks,
+                ty(a.ew)
+            );
+            return Ok(conv(&e, a.ew, vw));
+        }
         if matches!(l.root, Root::Cell(_) | Root::QF(..)) {
             let e = self.place_q(&l, vw, false)?;
             return Ok(format!("(({e}).to_int({vw}) as {})", ty(vw)));
@@ -1714,6 +1865,22 @@ impl<'a> Fast<'a> {
             return Ok(out);
         }
         let l = self.resolve(p)?;
+        if let Root::Assoc(ptr, a, key) = &l.root {
+            let Some(key) = key else {
+                return unsup("whole associative array write");
+            };
+            if nba {
+                return unsup("non-blocking write to an associative array");
+            }
+            if l.w != a.ew || !matches!(l.off, Off::Const(0)) {
+                return unsup("part select write of an associative-array element");
+            }
+            let nv = conv(val, vw, a.ew);
+            return Ok(format!(
+                "unsafe {{ dynv::assoc_set(&mut *{ptr}, {key}, {}, {}, ({nv}) as u64, {}); }}\n",
+                a.kw, a.ks, a.ew
+            ));
+        }
         if matches!(l.root, Root::Cell(_)) {
             return unsup("write to a kernel cell");
         }
@@ -2132,8 +2299,18 @@ impl<'a> Fast<'a> {
             }
             params.push((p.index(), dir, wl_of(d, l.ty)?.0));
         }
-        if func.lifetime == Lifetime::Static && !static_locals_fresh(&d.types, cbody) {
-            return unsup("static function keeps a local between calls");
+        // A static function whose locals may be read before they are assigned keeps them in the
+        // state of the instance (LRM 13.3.1). `CARC_NO_STATIC_STATE=1` refuses it as before.
+        let mut persist: Vec<usize> = Vec::new();
+        if func.lifetime == Lifetime::Static && !static_locals_fresh_in(d, self.def, pkg, cbody) {
+            if pkg.is_some() || std::env::var_os("CARC_NO_STATIC_STATE").is_some() {
+                return unsup("static function keeps a local between calls");
+            }
+            for (id, l) in cbody.locals.iter_enumerated() {
+                if l.dir.is_none() && !cbody.params.contains(&id) {
+                    persist.push(id.index());
+                }
+            }
         }
         // A function that prints, draws random numbers or calls one that does takes the context
         // as an extra argument; only a static unit that has the context can call it, and a
@@ -2151,6 +2328,8 @@ impl<'a> Fast<'a> {
             cf.funcs = Some(sink.clone());
             cf.pkg = pkg;
             cf.pure_state = self.pure_state;
+            cf.assoc = self.assoc.clone();
+            cf.persist = persist.clone();
             if ctx {
                 cf.sys = self.sys.clone();
             }
@@ -2158,15 +2337,37 @@ impl<'a> Fast<'a> {
                 params: params.clone(),
                 ret: ret_w,
             });
+            let callee_stateful = Rc::new(std::cell::Cell::new(false));
+            cf.stateful = callee_stateful.clone();
             let r = cf.function_io(&name, FMode::Func, ret_w);
             // a refused function is not "active": a later caller gets the same refusal, not a
             // false recursion
             sink.borrow_mut().active.remove(&key);
             let (text, _, rd, wr) = r?;
             let mut s = sink.borrow_mut();
-            s.done.insert(key, FuncOut { text, rd, wr });
+            let mut fields = Vec::new();
+            for l in &persist {
+                let (w, _) = wl_of(d, cbody.locals[carc_ir::LocalId::new(*l)].ty)?;
+                fields.push((format!("sl{}_{l}", key.1), w));
+            }
+            s.done.insert(
+                key,
+                FuncOut {
+                    text,
+                    stateful: !fields.is_empty() || callee_stateful.get(),
+                    persist: fields,
+                    rd,
+                    wr,
+                },
+            );
         }
         let out = sink.borrow().done[&key].clone();
+        if out.stateful {
+            if self.pure_state {
+                return unsup("function keeps a local between calls (state of the instance)");
+            }
+            self.stateful.set(true);
+        }
         self.rd.extend(out.rd);
         self.wr.extend(
             out.wr
@@ -2682,6 +2883,40 @@ impl<'a> Fast<'a> {
                 );
             }
             SysFn::Ignored(_) => {}
+            SysFn::Fopen if in_unit => {
+                // The static evaluation keeps its descriptors in the `Context` table (`Context::fopen`,
+                // the table `$fwrite`/`$fclose` of static code use), the event kernel's in its own:
+                // a descriptor made here must stay with static code, so the result may only be
+                // stored to a local of the body (`fp = $fopen(..)` in a task).
+                let local_only = self.body.values.iter().all(|u| match &u.op {
+                    Op::Write { value, place, .. } if *value == vid => {
+                        matches!(place, Place::Local(_))
+                    }
+                    op => {
+                        let mut used = false;
+                        op.operands(&mut |x| used |= x == vid);
+                        !used
+                    }
+                });
+                if !local_only {
+                    return unsup("$fopen descriptor stored outside a local");
+                }
+                let Some(name) = vals.first().and_then(|v| self.const_text(*v)) else {
+                    return unsup("$fopen with a non-constant name");
+                };
+                let mode = match vals.get(1) {
+                    Some(m) => match self.const_text(*m) {
+                        Some(m) => m,
+                        None => return unsup("$fopen with a non-constant mode"),
+                    },
+                    None => return unsup("multi-channel $fopen in static code"),
+                };
+                let (w, _) = w_of(self.d, vd.ty)?;
+                self.set(
+                    vid,
+                    &conv(&format!("u64::from({cx}.fopen({name:?}, {mode:?}))"), 64, w),
+                );
+            }
             SysFn::Fflush | SysFn::Fclose => {
                 // No operand: every open stream (`$fflush;`).
                 let m = if matches!(f, SysFn::Fclose) {
@@ -3002,6 +3237,10 @@ impl<'a> Fast<'a> {
                     for l in outs {
                         let _ = writeln!(self.out, "*o{l} = l{l};");
                     }
+                    let fid = self.fid_of_name().to_string();
+                    for l in self.persist.clone() {
+                        let _ = writeln!(self.out, "{}.sl{fid}_{l} = l{l};", self.st);
+                    }
                     match (ret, v) {
                         (Some(rw), Some(v)) => {
                             let (wv, _) = self.vwd(*v)?;
@@ -3127,8 +3366,21 @@ impl<'a> Fast<'a> {
         if !self.multi {
             self.plan_sink(&body.blocks[entry].ops);
         }
+        self.fname = name.to_string();
         for (id, l) in body.locals.iter_enumerated() {
             let (w, _) = wl_of(self.d, l.ty)?;
+            if self.persist.contains(&id.index()) {
+                let _ = writeln!(
+                    text,
+                    "let mut l{}: {} = {}.sl{}_{};",
+                    id.index(),
+                    tyd(w),
+                    self.st,
+                    self.fid_of_name(),
+                    id.index()
+                );
+                continue;
+            }
             let _ = writeln!(text, "let mut l{}: {} = {};", id.index(), tyd(w), zero(w));
         }
         if let Some(sig) = &self.fsig {

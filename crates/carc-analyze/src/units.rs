@@ -167,6 +167,11 @@ impl Unit {
     }
 }
 
+/// `CARC_NO_HYBRID_CLOCKED=1` keeps edge-plus-level processes in the `Hybrid` class (A/B runs).
+fn hybrid_clocked_enabled() -> bool {
+    std::env::var_os("CARC_NO_HYBRID_CLOCKED").is_none()
+}
+
 fn classify_event(ws: &[Watch]) -> UnitClass {
     if ws.is_empty() || ws.iter().any(|w| w.edge == Edge::Event) {
         return UnitClass::Timed;
@@ -261,6 +266,19 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
         && fp.writes_b.subtract(&temps).is_empty()
         && fp.forced.is_empty()
     {
+        UnitClass::Clocked
+    } else if class == UnitClass::Hybrid
+        && hybrid_clocked_enabled()
+        && !fp.writes_n.is_empty()
+        && fp.writes_b.subtract(&temps).is_empty()
+        && fp.forced.is_empty()
+    {
+        // `always @(negedge clk or a or b)` that only writes non-blocking: edges and value changes
+        // are all triggers of one clocked process (LRM 9.4.2: the event expression is an `or` of
+        // its terms), as for the level-only form above. Its suspensions, if any, are judged by
+        // the scheduler (`carc-schedule` `def_facts`): the same prefix-plus-continuation split as
+        // an edge-only body, in which the level terms re-trigger the process only while it is at
+        // its top wait.
         UnitClass::Clocked
     } else {
         class

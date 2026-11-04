@@ -3781,7 +3781,8 @@ fn plan_with(
                 len,
                 ty: tyd(info.ew),
                 zero: zero(info.ew),
-                inline: crate::fast::inline_array(&info) && std::env::var_os("CARC_SN_VEC").is_none(),
+                inline: crate::fast::inline_array(&info)
+                    && std::env::var_os("CARC_SN_VEC").is_none(),
                 offs,
                 ents,
                 common: common.into_iter().map(|((k, w), m)| (k, w, m)).collect(),

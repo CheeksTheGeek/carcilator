@@ -1206,14 +1206,20 @@ fn loop_array_snapshot_is_an_inline_array() {
     let got = run_generated(&d, "sn_inline");
     let src = last_source();
     assert_eq!(want, got, "native (inline snapshot) differs");
-    assert!(!src.contains(".copy_from_slice(&s.v"), "a Vec snapshot is left");
+    assert!(
+        !src.contains(".copy_from_slice(&s.v"),
+        "a Vec snapshot is left"
+    );
     assert!(src.contains(".sn"), "no loop array snapshot at all");
     unsafe { std::env::set_var("CARC_SN_VEC", "1") };
     let got = run_generated(&d, "sn_vec");
     let src = last_source();
     unsafe { std::env::remove_var("CARC_SN_VEC") };
     assert_eq!(want, got, "native (Vec snapshot) differs");
-    assert!(src.contains(".copy_from_slice(&s.v"), "CARC_SN_VEC keeps the Vec");
+    assert!(
+        src.contains(".copy_from_slice(&s.v"),
+        "CARC_SN_VEC keeps the Vec"
+    );
 }
 
 /// The same loops with one step per dirty cluster (`CARC_CLUSTER=1`, generation time) and with two:
@@ -2029,7 +2035,10 @@ fn dirty_word_table_dispatch_keeps_the_result() {
             std::env::remove_var("CARC_DOM_MIN");
             std::env::remove_var("CARC_DOM_MAX");
         }
-        assert_eq!(want, got, "native with CARC_DW_TABLE=1 (domain {dom}) differs");
+        assert_eq!(
+            want, got,
+            "native with CARC_DW_TABLE=1 (domain {dom}) differs"
+        );
         assert!(src.contains("static DT0:"), "the dispatch table is emitted");
     }
 }

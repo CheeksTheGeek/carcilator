@@ -440,6 +440,9 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     base
 }
 
+/// Most rounds of the replan that takes arrays the event kernel reaches out of the native fields.
+const MAX_REPLAN_ROUNDS: usize = 64;
+
 fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     if design.tops.len() != 1 {
         return unsup("more than one top");
@@ -535,10 +538,16 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
                 if !hits.is_empty() && std::env::var_os("CARC_NATIVE_LOG").is_some() {
                     eprintln!("carc-native: native array left the fields: {m}");
                 }
-                if !hits.is_empty() && excluded_rounds < 8 {
+                // Each round can only move arrays out of the native fields, so the loop ends: it
+                // stops when a round names no array that is still native. A cascade (an excluded
+                // array sends the static units that touch it to the event kernel, which then
+                // reach further arrays) needs as many rounds as it is long; flat OpenTitan needs
+                // a dozen. `MAX_REPLAN_ROUNDS` only bounds a pathological design.
+                let mut ex = crate::fast::excluded_arrays();
+                let before = ex.len();
+                ex.extend(hits.into_iter().map(|v| (p.top_def, v)));
+                if ex.len() > before && excluded_rounds < MAX_REPLAN_ROUNDS {
                     excluded_rounds += 1;
-                    let mut ex = crate::fast::excluded_arrays();
-                    ex.extend(hits.into_iter().map(|v| (p.top_def, v)));
                     crate::fast::set_excluded_arrays(ex);
                     continue;
                 }

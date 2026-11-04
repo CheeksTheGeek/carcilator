@@ -1688,3 +1688,16 @@ fn cluster_outputs_are_compared_as_blocks() {
         "state struct layout"
     );
 }
+
+/// A chain of 14 whole-array copies that all leave the native fields one replan round at a time
+/// (OpenTitan needs a dozen rounds): the replan must converge instead of giving the design up.
+#[test]
+fn array_replan_chain_converges_and_stays_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/natarr_chain.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(want.1.contains("1 4 "), "interpreter output: {}", want.1);
+    let got = run_generated(&d, "natarr_chain");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "replan gave up: nothing static");
+}

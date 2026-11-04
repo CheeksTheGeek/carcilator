@@ -66,6 +66,7 @@ pub mod gate;
 pub mod gvn;
 pub mod kb;
 pub mod mem2reg;
+pub mod seqconst;
 pub mod simplify_cfg;
 pub mod util;
 

@@ -3546,6 +3546,28 @@ impl<'a> Fast<'a> {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 self.set(vid, &conv("0u64", 64, w));
             }
+            // Population counts of a two-state operand (narrow: one `u128`, wide: its limbs); a
+            // four-state operand keeps the kernel's `BitVec` form (red first: BlackParrot's
+            // `assert($countones(..) <= 1)` forced 18 clocked units dynamic).
+            SysFn::CountOnes | SysFn::OneHot | SysFn::OneHot0 if !self.quad => {
+                let Some(v) = vals.first() else {
+                    return unsup("system function without an argument");
+                };
+                let (wa, _) = self.vwd(*v)?;
+                let a = self.vn(*v);
+                let ones = if wa > 128 {
+                    format!("{a}.iter().map(|l| l.count_ones()).sum::<u32>()")
+                } else {
+                    format!("{a}.count_ones()")
+                };
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let e = match f {
+                    SysFn::CountOnes => format!("u64::from({ones})"),
+                    SysFn::OneHot => format!("u64::from({ones} == 1)"),
+                    _ => format!("u64::from({ones} <= 1)"),
+                };
+                self.set(vid, &conv(&e, 64, w));
+            }
             SysFn::RandReset {
                 scope,
                 salt,

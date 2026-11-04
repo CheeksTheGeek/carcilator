@@ -350,12 +350,14 @@ impl Fast<'_> {
                 return Ok(());
             }
             B::Shl | B::Shr | B::AShr => {
-                if wa <= 128 || wb > 128 || (matches!(op, B::AShr) && sa) {
+                if wa <= 128 || wb > 128 {
                     return unsup("shift of unsupported operands");
                 }
                 let amt = format!("({xb} as u128)");
                 let f = if matches!(op, B::Shl) {
                     "w_shl"
+                } else if matches!(op, B::AShr) && sa {
+                    "w_ashr"
                 } else {
                     "w_shr"
                 };
@@ -929,6 +931,13 @@ pub fn w_ins(dst: &mut [u64], wv: u32, l: i64, w: u32, src: &[u64]) {
         dst[q] = (dst[q] & !(m << b)) | ((v & m) << b);
         p += i64::from(n);
     }
+}
+/// `>>>` of a signed value: ones shift in when the top bit (bit `w - 1`) is set.
+#[inline(always)]
+pub fn w_ashr<const N: usize>(a: &[u64; N], amt: u128, w: u32) -> [u64; N] {
+    let neg = (a[((w - 1) >> 6) as usize] >> ((w - 1) & 63)) & 1 != 0;
+    if !neg { return w_shr(a, amt, w); }
+    w_mask(w_not(&w_shr(&w_mask(w_not(a), w), amt, w)), w)
 }
 #[inline(always)]
 pub fn w_shl<const N: usize>(a: &[u64; N], amt: u128, w: u32) -> [u64; N] {

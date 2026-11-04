@@ -99,4 +99,22 @@ objects in `uvm_mem_mam`) is dropped with a run-time warning instead of failing 
 
 ## Results
 
-(filled in below)
+Verilator regress (fake `z3` on PATH so the 172 solver tests run), filter
+`^t_(constraint|randomize|randc|std_randomize|rand_|randstate|stream|cast_stream|assoc_array_constraints)` (282 tests):
+semantic_sim pass 13 -> 131 of 219 interpreter, 131 native-only, 132 hybrid (`CARCILATOR_CODEGEN=native`); no
+pass->fail except `t_randomize_bbox` (it expects the lint to fail, see divergences). The scheduling filter plus the class
+filter (1012 tests, interpreter): 644 pass, one pass->fail (`t_randomize_bbox`), 134 gained. Native-only over
+`t_(class_|order_|latch|queue|assoc|wait_)` (343): no pass->fail.
+
+sv-tests: see `docs/svtests.md` (interpreter 1014 of 1028, was 983).
+
+Not done: unpacked struct members, associative arrays and class-handle arrays as `rand`; function calls over random
+variables; global constraints (joint solving across `rand` sub-objects); `with` slices in streams; `rand` real; the
+verbatim LRM order of `pre_randomize` of sub-objects; bit-level reasoning beyond selects (`$countones` of 33 bits,
+shifts by a random amount over wide values rely on retries and can report an unsatisfiable system); sv-tests
+native-only UVM runs exceed the runner's 300 s build limit.
+
+OpenTitan hello (CARC_GEN_ONLY census identical, full run): control (base commit efda6ef) and this lane both 188780 static units,
+94 of 228274 dynamic, 82 forced dynamic, threads 143, activations 435403, static evals 307759, 38.15 G instructions,
+task-clock 4.39 s / 4.40 s, stdout identical to Verilator's `vl.out`. EL2 dhry, E902 cmark, C906 memcpy and E906 cmark native
+outputs are identical to Verilator's (report lines ignored); instructions 4.48 G vs 4.30 G (Verilator), 13.1 vs 16.3, 11.3 vs 14.3, 37.8 vs 42.5.

@@ -39,6 +39,22 @@ pub(crate) fn order_mode() -> u32 {
         .unwrap_or(0)
 }
 
+/// `CARC_DOMAIN=1` (generation time): clusters by wake domain, variable size (`domain_order`).
+pub(crate) fn domain_clusters() -> bool {
+    std::env::var("CARC_DOMAIN").is_ok_and(|v| v != "0")
+}
+
+/// (`CARC_DOM_MIN`, `CARC_DOM_MAX`): the cluster size bounds of `domain_order`.
+pub(crate) fn domain_bounds() -> (usize, usize) {
+    let g = |k: &str, d: usize| {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(d)
+    };
+    (g("CARC_DOM_MIN", 8), g("CARC_DOM_MAX", 64))
+}
+
 /// A topological order of the steps that keeps the relative order of every two steps that share
 /// a variable (one writes what the other reads or writes, in the original order: RAW, WAR, WAW),
 /// and places the producers of a step (depth first over the dependences) right before it, so a
@@ -114,7 +130,12 @@ fn step_preds(rw: &[(Vec<usize>, Vec<usize>)], nvars: usize) -> Vec<Vec<usize>> 
 /// first unit names it; the wake count is how often the step's cluster ran in a profiling build
 /// with `CARC_CLUSTER=1 CARC_PROF_CL=<map>`, joined by `tools/pgo_profile.py`).
 pub(crate) fn pgo_profile() -> Option<HashMap<(usize, usize), u64>> {
-    let path = std::env::var_os("CARC_PGO")?;
+    pgo_profile_env("CARC_PGO")
+}
+
+/// A profile file named by the environment variable `var` (see [`pgo_profile`]).
+pub(crate) fn pgo_profile_env(var: &str) -> Option<HashMap<(usize, usize), u64>> {
+    let path = std::env::var_os(var)?;
     let text = std::fs::read_to_string(&path).ok()?;
     let mut m = HashMap::new();
     for l in text.lines() {
@@ -200,6 +221,231 @@ pub(crate) fn activity_order(
         }
     }
     out
+}
+
+/// Wake domain of a step: the set of roots (variables no step writes: inputs, clocked and dynamic
+/// outputs) whose change can reach it, as a 2048-bit hashed set (union = OR); [`domain_weight`] estimates how many roots it holds.
+pub(crate) const DOM_WORDS: usize = 32;
+pub(crate) type Domain = [u64; DOM_WORDS];
+
+/// The wake domain of every step of `rw` (see [`Domain`]): a root is a variable no step writes
+/// and sets the bit its hash picks; a written variable's domain is the union over its writers,
+/// a step's the union over what it reads (iterated for backward edges).
+pub(crate) fn wake_domains(rw: &[(Vec<usize>, Vec<usize>)], nvars: usize) -> Vec<Domain> {
+    let mut written = vec![false; nvars];
+    for (_, w) in rw {
+        for &v in w {
+            written[v] = true;
+        }
+    }
+    let bit = |v: usize| -> Domain {
+        let mut x = (v as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^= x >> 31;
+        let b = (x % (64 * DOM_WORDS as u64)) as usize;
+        let mut d = [0u64; DOM_WORDS];
+        d[b / 64] = 1 << (b % 64);
+        d
+    };
+    let mut dv: Vec<Domain> = (0..nvars)
+        .map(|v| if written[v] { [0; DOM_WORDS] } else { bit(v) })
+        .collect();
+    let mut sd: Vec<Domain> = vec![[0; DOM_WORDS]; rw.len()];
+    for _ in 0..8 {
+        let mut changed = false;
+        for (i, (r, w)) in rw.iter().enumerate() {
+            let mut d = [0u64; DOM_WORDS];
+            for &v in r {
+                for k in 0..DOM_WORDS {
+                    d[k] |= dv[v][k];
+                }
+            }
+            sd[i] = d;
+            for &v in w {
+                for k in 0..DOM_WORDS {
+                    let n = dv[v][k] | d[k];
+                    changed |= n != dv[v][k];
+                    dv[v][k] = n;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    sd
+}
+
+/// The domain of a name's instance path: the first `depth` components of the hierarchical name
+/// (split at `.`), hashed to one bit.
+pub(crate) fn path_domain(name: &str, depth: usize) -> Domain {
+    let mut parts: Vec<&str> = name.split('.').collect();
+    parts.pop();
+    parts.truncate(depth);
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for p in parts
+        .iter()
+        .flat_map(|p| p.bytes().chain(std::iter::once(b'.')))
+    {
+        h = (h ^ u64::from(p)).wrapping_mul(0x100_0000_01b3);
+    }
+    let b = (h % (64 * DOM_WORDS as u64)) as usize;
+    let mut d = [0u64; DOM_WORDS];
+    d[b / 64] = 1 << (b % 64);
+    d
+}
+
+/// Cluster boundaries over the given step order (no reordering, so cone locality and the wires
+/// that stay local are untouched): the cut points minimising the sum over clusters of
+/// `(fixed + size) * P(wake)`, with `P(wake) = 1 - exp(-lambda * roots)` of the union of the
+/// members' domains (a cluster runs when any root of any member changes; the cost of a run is
+/// its fixed bookkeeping plus its steps). Clusters of at most `max` steps, `starts[c]..starts[c+1]`.
+pub(crate) fn segment_by_domain(dom: &[Domain], fixed: f64, lambda: f64, max: usize) -> Vec<usize> {
+    let n = dom.len();
+    let w = |d: &Domain| 1.0 - (-lambda * domain_weight(d)).exp();
+    let mut best = vec![f64::INFINITY; n + 1];
+    let mut from = vec![0usize; n + 1];
+    best[0] = 0.0;
+    for j in 1..=n {
+        let mut u = [0u64; DOM_WORDS];
+        for i in (j.saturating_sub(max)..j).rev() {
+            for k in 0..DOM_WORDS {
+                u[k] |= dom[i][k];
+            }
+            let c = best[i] + (fixed + (j - i) as f64) * w(&u);
+            if c < best[j] {
+                best[j] = c;
+                from[j] = i;
+            }
+        }
+    }
+    let mut starts = vec![n];
+    let mut j = n;
+    while j > 0 {
+        j = from[j];
+        starts.push(j);
+    }
+    starts.reverse();
+    starts
+}
+
+/// Estimated number of roots in a domain (linear counting over the hashed set).
+pub(crate) fn domain_weight(d: &Domain) -> f64 {
+    let m = (64 * DOM_WORDS) as f64;
+    let set: u32 = d.iter().map(|w| w.count_ones()).sum();
+    let free = (m - f64::from(set)).max(0.5);
+    -m * (free / m).ln()
+}
+
+/// The step's wake-frequency class: half-powers of two of its root count (a step many roots
+/// can wake is woken more often than one that waits for a single root).
+pub(crate) fn domain_class(d: &Domain) -> u32 {
+    (2.0 * (domain_weight(d) + 1.0).log2()).round() as u32
+}
+
+/// Another topological order of the steps (same dependences as [`cone_order`]) and the cluster
+/// boundaries: cluster `c` is `out[starts[c]..starts[c + 1]]`. A list scheduler: a cluster is
+/// started by the ready step that comes first in the original order and takes the ready steps of
+/// its wake domain (the same set of roots, so they wake together) up to `max`; when none is left
+/// it takes the nearest domain (fewest differing roots) until it holds `min` steps, else it is cut.
+pub(crate) fn domain_order(
+    rw: &[(Vec<usize>, Vec<usize>)],
+    nvars: usize,
+    dom: &[Domain],
+    min: usize,
+    max: usize,
+    classes: bool,
+) -> (Vec<usize>, Vec<usize>) {
+    use std::collections::BTreeSet;
+    let n = rw.len();
+    let preds = step_preds(rw, nvars);
+    let mut succs: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut missing: Vec<usize> = preds.iter().map(Vec::len).collect();
+    for (i, ps) in preds.iter().enumerate() {
+        for &p in ps {
+            succs[p].push(i);
+        }
+    }
+    let mut ids: HashMap<Domain, usize> = HashMap::new();
+    let mut doms: Vec<Domain> = Vec::new();
+    let did: Vec<usize> = dom
+        .iter()
+        .map(|d| {
+            *ids.entry(*d).or_insert_with(|| {
+                doms.push(*d);
+                doms.len() - 1
+            })
+        })
+        .collect();
+    let dcl: Vec<u32> = doms.iter().map(domain_class).collect();
+    let dclass_on = classes;
+    let mut ready: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); doms.len()];
+    // domains with a ready step
+    let mut live: BTreeSet<usize> = BTreeSet::new();
+    let mut first_ready: BTreeSet<usize> = BTreeSet::new();
+    for (i, m) in missing.iter().enumerate() {
+        if *m == 0 {
+            ready[did[i]].insert(i);
+            live.insert(did[i]);
+            first_ready.insert(i);
+        }
+    }
+    let dist = |a: usize, b: usize| -> u32 {
+        (0..DOM_WORDS)
+            .map(|k| (doms[a][k] ^ doms[b][k]).count_ones())
+            .sum()
+    };
+    let mut out = Vec::with_capacity(n);
+    let mut starts = vec![0usize];
+    while out.len() < n {
+        let Some(&head) = first_ready.iter().next() else {
+            break;
+        };
+        let want = did[head];
+        let begin = out.len();
+        while out.len() - begin < max.max(1) {
+            let cls = if live.contains(&want) {
+                want
+            } else if let Some(c) = (dclass_on)
+                .then(|| {
+                    live.iter()
+                        .filter(|c| dcl[**c] == dcl[want])
+                        .min_by_key(|c| (dist(**c, want), **c))
+                })
+                .flatten()
+            {
+                *c
+            } else if out.len() - begin < min {
+                match live
+                    .iter()
+                    .min_by_key(|c| (dcl[**c].abs_diff(dcl[want]), dist(**c, want), **c))
+                {
+                    Some(c) => *c,
+                    None => break,
+                }
+            } else {
+                break;
+            };
+            let i = *ready[cls].iter().next().expect("a live domain has a step");
+            ready[cls].remove(&i);
+            if ready[cls].is_empty() {
+                live.remove(&cls);
+            }
+            first_ready.remove(&i);
+            out.push(i);
+            for &s in &succs[i] {
+                missing[s] -= 1;
+                if missing[s] == 0 {
+                    ready[did[s]].insert(s);
+                    live.insert(did[s]);
+                    first_ready.insert(s);
+                }
+            }
+        }
+        starts.push(out.len());
+    }
+    (out, starts)
 }
 
 thread_local! {
@@ -521,6 +767,80 @@ mod tests {
         // the original order interleaves them
         let o0 = cone_order(&rw, 8);
         assert!(!o0[..4].iter().all(|i| class[*i] == class[o0[0]]));
+    }
+
+    #[test]
+    fn wake_domain_follows_the_roots_through_the_graph() {
+        // vars: 0,1 roots (never written); step0: a=f(0); step1: b=f(1); step2: c=f(a,b); step3: d=f(a)
+        let rw = vec![
+            (vec![0], vec![2]),
+            (vec![1], vec![3]),
+            (vec![2, 3], vec![4]),
+            (vec![2], vec![5]),
+        ];
+        let d = wake_domains(&rw, 6);
+        assert_ne!(d[0], d[1]);
+        assert_eq!(d[3], d[0], "a reader of a only wakes with a's root");
+        for k in 0..DOM_WORDS {
+            assert_eq!(
+                d[2][k],
+                d[0][k] | d[1][k],
+                "a reader of both wakes with either"
+            );
+        }
+    }
+
+    #[test]
+    fn domain_order_cuts_clusters_at_domain_changes() {
+        // interleaved chains of two domains: even steps read root 0, odd steps read root 1,
+        // each a chain on its own previous step; clusters must be pure, of variable size
+        let rw: Vec<_> = (0..10usize).map(|i| (vec![i], vec![2 + i])).collect();
+        let dom = wake_domains(&rw, 12);
+        let (o, starts) = domain_order(&rw, 12, &dom, 1, 64, false);
+        assert_eq!(o.len(), 10);
+        assert_eq!(*starts.first().unwrap(), 0);
+        assert_eq!(*starts.last().unwrap(), 10);
+        let at = |x: usize| o.iter().position(|y| *y == x).unwrap();
+        for i in 2..10 {
+            assert!(at(i - 2) < at(i));
+        }
+        assert_eq!(starts.len(), 3, "two clusters of five: {starts:?} {o:?}");
+        for w in starts.windows(2) {
+            let c = &o[w[0]..w[1]];
+            assert!(c.iter().all(|i| i % 2 == c[0] % 2), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn domain_order_respects_the_size_bounds() {
+        // one domain, 10 independent steps: max 4 -> clusters of 4, 4, 2
+        let rw: Vec<_> = (0..10usize).map(|i| (vec![0], vec![1 + i])).collect();
+        let dom = wake_domains(&rw, 11);
+        let (_, starts) = domain_order(&rw, 11, &dom, 1, 4, true);
+        assert_eq!(starts, vec![0, 4, 8, 10]);
+    }
+
+    #[test]
+    fn segmentation_cuts_between_unrelated_domains() {
+        // two runs of four steps with disjoint domains: with a high fixed cost one cluster per
+        // run, never a cluster across the change
+        let rw: Vec<_> = (0..8usize)
+            .map(|i| (vec![if i < 4 { 0 } else { 1 }], vec![2 + i]))
+            .collect();
+        let dom = wake_domains(&rw, 10);
+        let starts = segment_by_domain(&dom, 4.0, 0.9, 64);
+        assert_eq!(starts, vec![0, 4, 8]);
+        // the clusters never exceed the bound
+        let starts = segment_by_domain(&dom, 4.0, 0.9, 2);
+        assert!(starts.windows(2).all(|w| w[1] - w[0] <= 2), "{starts:?}");
+        assert_eq!((starts[0], *starts.last().unwrap()), (0, 8));
+    }
+
+    #[test]
+    fn path_domain_is_the_instance_prefix() {
+        assert_eq!(path_domain("a.b.c.x", 2), path_domain("a.b.d.y", 2));
+        assert_ne!(path_domain("a.b.c.x", 3), path_domain("a.b.d.y", 3));
+        assert_eq!(path_domain("top_wire", 4), path_domain("other_wire", 4));
     }
 
     #[test]

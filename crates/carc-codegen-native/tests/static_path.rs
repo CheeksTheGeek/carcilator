@@ -1958,6 +1958,31 @@ fn profile_guided_step_order_keeps_the_result() {
     }
 }
 
+/// `CARC_DOMAIN` (clusters by wake domain, variable size): every mode keeps the result, with
+/// clusters of one to three steps so the boundaries are not the fixed 32.
+#[test]
+fn wake_domain_clusters_keep_the_result() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    for mode in ["1", "2", "3", "4"] {
+        unsafe {
+            std::env::set_var("CARC_DOMAIN", mode);
+            std::env::set_var("CARC_DOM_MIN", "1");
+            std::env::set_var("CARC_DOM_MAX", "3");
+        }
+        let got = run_generated(&d, &format!("domain_{mode}"));
+        let clusters = last_source().matches("fn dc").count();
+        unsafe {
+            std::env::remove_var("CARC_DOMAIN");
+            std::env::remove_var("CARC_DOM_MIN");
+            std::env::remove_var("CARC_DOM_MAX");
+        }
+        assert_eq!(want, got, "native with CARC_DOMAIN={mode} differs");
+        assert!(clusters >= 2, "mode {mode}: {clusters} cluster functions");
+    }
+}
+
 /// A wire a clocked process prints (`$display` argument) keeps its storage and its marks: the
 /// design of `cluster_internal_wires_are_locals` with `w2` printed has one local fewer.
 #[test]

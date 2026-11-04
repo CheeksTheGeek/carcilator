@@ -24,9 +24,11 @@ const PC: usize = 13;
 const NC: usize = 14;
 const QG: usize = 15;
 const QH: usize = 16;
-const NAMES: [&str; 17] = [
+const AO: usize = 17;
+const HI2: usize = 18;
+const NAMES: [&str; 19] = [
     "clk", "rst", "d", "tie0", "hi", "qa", "qb", "qc", "qd", "qe", "qf", "pe", "ne", "pc", "nc",
-    "qg", "qh",
+    "qg", "qh", "ao", "hi2",
 ];
 
 fn proc_of(def: &mut Definition, kind: ProcKind, sens: Sensitivity, b: Body) {
@@ -55,7 +57,7 @@ fn dut() -> Design {
         let t1 = d.types.bits(1, false, false);
         let t8 = d.types.bits(8, false, false);
         for (i, n) in NAMES.iter().enumerate() {
-            let ty = if matches!(i, CLK | RST | TIE0 | HI | PE | NE) {
+            let ty = if matches!(i, CLK | RST | TIE0 | HI | PE | NE | HI2) {
                 t1
             } else {
                 t8
@@ -101,7 +103,7 @@ fn dut() -> Design {
             proc_of(def, ProcKind::Initial, Sensitivity::None, b.finish());
         }
         // assign tie0 = 0; assign hi = 1; assign pe = 1; assign ne = 1
-        for (var_, val) in [(TIE0, 0u64), (HI, 1), (PE, 1), (NE, 1)] {
+        for (var_, val) in [(TIE0, 0u64), (HI, 1), (PE, 1), (NE, 1), (HI2, 1)] {
             let mut b = BodyBuilder::new(&mut d.types);
             let c = b.uint(1, val);
             b.assign(v(var_), c);
@@ -183,11 +185,11 @@ fn dut() -> Design {
             b.ret(None);
             proc_of(def, ProcKind::AlwaysFF, edge(Edge::Pos, CLK), b.finish());
         }
-        // qf: if (hi) qf <= d
+        // qf: if (hi2) qf <= d
         {
             let mut b = BodyBuilder::new(&mut d.types);
             let (t, e) = (b.new_block(), b.new_block());
-            let c = b.read(v(HI), t1);
+            let c = b.read(v(HI2), t1);
             b.branch(c, t, e);
             b.switch_to(t);
             let x = b.read(v(D), t8);
@@ -221,6 +223,18 @@ fn dut() -> Design {
             b.ret(None);
             proc_of(def, ProcKind::AlwaysFF, edge(Edge::Pos, CLK), b.finish());
         }
+        // always @* ao = hi ? 8'h5a : 0: `hi` settles 0 -> 1 at time 0, which is the event that
+        // runs it (an `always @*` does not run before its first event)
+        {
+            let mut b = BodyBuilder::new(&mut d.types);
+            let c = b.read(v(HI), t1);
+            let x = b.uint(8, 0x5a);
+            let z = b.uint(8, 0);
+            let m = b.mux(c, x, z);
+            b.assign(v(AO), m);
+            b.ret(None);
+            proc_of(def, ProcKind::Always, Sensitivity::Implicit, b.finish());
+        }
         // #100: print everything, finish
         {
             let mut b = BodyBuilder::new(&mut d.types);
@@ -230,7 +244,7 @@ fn dut() -> Design {
             b.switch_to(b1);
             let vals: Vec<ValueId> = (0..NAMES.len())
                 .map(|i| {
-                    let ty = if matches!(i, CLK | RST | TIE0 | HI | PE | NE) {
+                    let ty = if matches!(i, CLK | RST | TIE0 | HI | PE | NE | HI2) {
                         t1
                     } else {
                         t8
@@ -265,7 +279,9 @@ fn classifies_the_flops_and_wires() {
     // tie0 settles to 0 = its initial value: constant from the start (F); hi settles 1 (K);
     // pe goes 0 -> 1 under a posedge watcher (kept); ne goes 0 -> 1 under a negedge watcher (K)
     assert!(names.contains(&"tie0"), "{c:?}");
-    assert!(names.contains(&"hi"), "{c:?}");
+    // read by an `always @*`, whose time-0 run is the settle's change of `hi`: left alone
+    assert!(!names.contains(&"hi"), "{c:?}");
+    assert!(names.contains(&"hi2"), "{c:?}");
     assert!(!names.contains(&"pe"), "posedge sees the settle: {c:?}");
     assert!(names.contains(&"ne"), "negedge does not: {c:?}");
     // qa never changes (its enable is the tied-off wire); qe holds 0 through reset 0 and enable 0
@@ -281,7 +297,7 @@ fn classifies_the_flops_and_wires() {
         assert!(!names.contains(&n), "{n} must not be constant: {c:?}");
     }
     let kinds: std::collections::HashMap<_, _> = c.iter().cloned().collect();
-    assert_eq!(kinds["hi"], 'K');
+    assert_eq!(kinds["ne"], 'K');
     assert_eq!(kinds["qa"], 'F');
 }
 
@@ -320,17 +336,18 @@ fn removes_the_writes_and_folds_the_readers() {
             }
         }
     }
-    for gone in [QA, QE, TIE0, HI, NE, QG] {
+    for gone in [QA, QE, TIE0, NE, QG, HI2] {
         assert!(!writes.contains(&gone), "{} is still written", NAMES[gone]);
     }
     for kept in [QB, QC, QD, QF, PE, CLK, RST, D, QH] {
         assert!(writes.contains(&kept), "{} lost its writer", NAMES[kept]);
     }
-    assert!(!reads.contains(&HI), "reads of hi are folded");
+    assert!(reads.contains(&HI), "the `always @*` keeps its sensitivity");
+    assert!(!reads.contains(&HI2), "reads of hi2 are folded to 1");
     assert!(!reads.contains(&TIE0), "reads of tie0 are folded");
     assert!(o.report.procs_removed >= 4, "{:?}", o.report);
     // K variables get their value as the initialiser (the settle value from time 0 on)
-    assert!(def.vars[VarId::new(HI)].init.is_some());
+    assert!(def.vars[VarId::new(NE)].init.is_some());
 }
 
 #[test]

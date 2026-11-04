@@ -186,8 +186,14 @@ struct Scan {
     watched_other: Vec<bool>,
     /// Body is exactly the body of one combinational process and nothing else uses it.
     body_comb: Vec<bool>,
-    /// Bodies that write some variable (filled later).
+    /// Reads of each body (any place rooted at the variable).
     body_reads: Vec<Vec<usize>>,
+    /// The body of an `always @*` (implicit sensitivity, runs only when a read changes): its
+    /// reads are its sensitivity, so they are never folded away.
+    body_implicit: Vec<bool>,
+    /// Read by an `always @*`, directly or through the functions it calls. If a call cannot be
+    /// followed every variable is.
+    implicit_read: Vec<bool>,
 }
 
 fn is_comb_proc(p: &Process) -> bool {
@@ -209,6 +215,8 @@ fn scan(def: &Definition) -> Scan {
         watched_other: vec![false; nv],
         body_comb: vec![false; nb],
         body_reads: vec![Vec::new(); nb],
+        body_implicit: vec![false; nb],
+        implicit_read: vec![false; nv],
     };
     // users of each body
     let mut users = vec![0u32; nb];
@@ -308,6 +316,36 @@ fn scan(def: &Definition) -> Scan {
     for p in def.procs.iter() {
         if is_comb_proc(p) && users[p.body.index()] == 1 {
             s.body_comb[p.body.index()] = true;
+        }
+    }
+    // `always @*`: reads through the body and the functions it calls
+    for p in def.procs.iter() {
+        if p.kind != ProcKind::Always || !matches!(p.sens, Sensitivity::Implicit) {
+            continue;
+        }
+        s.body_implicit[p.body.index()] = true;
+        let mut seen = vec![false; nb];
+        let mut stack = vec![p.body.index()];
+        while let Some(b) = stack.pop() {
+            if std::mem::replace(&mut seen[b], true) {
+                continue;
+            }
+            for &v in &s.body_reads[b].clone() {
+                s.implicit_read[v] = true;
+            }
+            let body = &def.bodies[BodyId::new(b)];
+            for blk in body.blocks.iter() {
+                for &vid in &blk.ops {
+                    match &body.values[vid].op {
+                        Op::Call {
+                            callee: Callee::Func(f),
+                            ..
+                        } => stack.push(def.funcs[*f].body.index()),
+                        Op::Call { .. } => s.implicit_read.iter_mut().for_each(|x| *x = true),
+                        _ => {}
+                    }
+                }
+            }
         }
     }
     s
@@ -594,6 +632,7 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
                 && sc.writers[i].iter().all(|&b| sc.body_comb[b])
                 && !sc.partial[i]
                 && !sc.watched_other[i]
+                && !sc.implicit_read[i]
         })
         .collect();
     {
@@ -823,7 +862,11 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
                     });
                     rm += before - blk.ops.len();
                 }
-                let n = subst_reads(body, types, def, &val);
+                let n = if sc.body_implicit[bi] {
+                    0
+                } else {
+                    subst_reads(body, types, def, &val)
+                };
                 let changed = rm > 0 || n > 0;
                 if changed && !pinned[bi] {
                     let o = OptOptions {

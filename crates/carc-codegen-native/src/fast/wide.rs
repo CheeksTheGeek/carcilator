@@ -529,12 +529,8 @@ impl Fast<'_> {
                             )
                         };
                         let xv = ins(as_arr(&nv, l.w), l.w);
-                        let mv = ins(
-                            format!("w_mask([!0u64; {}], {})", kw(l.w), l.w),
-                            l.w,
-                        );
-                        let ent =
-                            |p: &str| format!("{pre}.q{v}.push(({p}, {xv}, {mv}));\n");
+                        let mv = ins(format!("w_mask([!0u64; {}], {})", kw(l.w), l.w), l.w);
+                        let ent = |p: &str| format!("{pre}.q{v}.push(({p}, {xv}, {mv}));\n");
                         let body = match lin {
                             Off::Never => String::new(),
                             Off::Const(p) => ent(&format!("{p}usize")),

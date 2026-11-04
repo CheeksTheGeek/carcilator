@@ -597,8 +597,9 @@ pub(crate) fn param_array(d: &Design, def: DefId, v: VarId) -> Option<String> {
                     out.push(lit(mask_u128(const_u128(&b.value), w), w));
                 } else {
                     let n = kw(w) as usize;
-                    let mut limbs: Vec<u64> =
-                        (0..n).map(|k| b.value.get(k).copied().unwrap_or(0)).collect();
+                    let mut limbs: Vec<u64> = (0..n)
+                        .map(|k| b.value.get(k).copied().unwrap_or(0))
+                        .collect();
                     if w % 64 != 0
                         && let Some(top) = limbs.last_mut()
                     {
@@ -2876,7 +2877,8 @@ impl<'a> Fast<'a> {
                     if let Some(lits) = self.aggc.get(v) {
                         // a constant array (a parameter folded to its value)
                         let (ew, n) = local_array(self.d, self.body.values[*v].ty)?;
-                        if lits.len() != n || ew > 128 || lits.iter().any(|x| !x.ends_with(ty(ew))) {
+                        if lits.len() != n || ew > 128 || lits.iter().any(|x| !x.ends_with(ty(ew)))
+                        {
                             return unsup("constant array argument of another shape");
                         }
                         call_args.push(format!("&[{}]", lits.join(", ")));

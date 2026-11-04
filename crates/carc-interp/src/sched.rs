@@ -839,6 +839,9 @@ impl<'d> Interp<'d> {
             Err(_) => {
                 // A term through a class handle (`always @ec.e`) needs the handle read first.
                 self.prefill_reads(&mut fr);
+                // pure arithmetic on what was just read (`@(posedge v[ix])`: the index is a cast
+                // of the variable `ix`)
+                self.prefill_consts(&mut fr);
                 match self.event_terms(&fr.env(), ev, Owner::Def(pi.def)) {
                     Ok(t) => t,
                     Err(e) if e.contains("null object") => {

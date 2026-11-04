@@ -472,8 +472,6 @@ pub(crate) enum AssocMode {
     /// A static unit or a function it calls: the pointer field `<prefix>.am<var>` that the static
     /// evaluation sets from the kernel cell on entry.
     Static,
-    /// An event-driven process: the `World` field of the cell of each array variable.
-    Cells(std::rc::Rc<HashMap<usize, String>>),
 }
 
 /// A bit offset.
@@ -841,7 +839,7 @@ impl<'a> Fast<'a> {
         }
     }
 
-    /// Reach associative arrays through the pointer fields of the static state, or the cells.
+    /// Reach associative arrays through the pointer fields of the static state.
     pub fn with_assoc(mut self, m: AssocMode) -> Self {
         self.assoc = m;
         self
@@ -1398,10 +1396,6 @@ impl<'a> Fast<'a> {
         if let Some(a) = nat_assoc(self.d, def, v) {
             let ptr = match &self.assoc {
                 AssocMode::Static => format!("{st}.am{}", v.index()),
-                AssocMode::Cells(m) if def == self.def => match m.get(&v.index()) {
-                    Some(f) => format!("std::ptr::addr_of_mut!(w.{f})"),
-                    None => return unsup("associative array without a kernel cell"),
-                },
                 _ => return unsup("associative array in this emitter"),
             };
             return Ok(Loc {

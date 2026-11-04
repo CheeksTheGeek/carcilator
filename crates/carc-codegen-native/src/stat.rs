@@ -2728,8 +2728,8 @@ fn plan_with(
                     dsteps_owned.push((*st).clone());
                     continue;
                 }
-                if !la.is_empty() {
-                    if array_loop_settle {
+                if !la.is_empty() || *settled {
+                    if array_loop_settle && !la.is_empty() {
                         dsteps_owned.push((*st).clone());
                         continue;
                     }
@@ -2749,7 +2749,15 @@ fn plan_with(
                         })
                         .unwrap_or_default();
                     array_loop_names.push((
-                        format!("{} units through {name}", units.len()),
+                        format!(
+                            "{} units {} {name}",
+                            units.len(),
+                            if la.is_empty() {
+                                "settled at"
+                            } else {
+                                "through"
+                            }
+                        ),
                         units
                             .iter()
                             .map(|u| (u.inst.index(), u.unit.index()))

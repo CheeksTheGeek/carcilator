@@ -1183,3 +1183,38 @@ endmodule
 "#,
     );
 }
+
+/// Read-only methods of an associative array (`exists`, `size`, `first`/`next`) must look at the
+/// stored array in place: a copy of the whole array per call made a memory model with
+/// `logic [7:0] mem [int]` (BlackParrot's DRAM) clone its image every cycle.
+#[test]
+fn read_only_assoc_methods_do_not_copy_the_array() {
+    let name = "hier_assoc_peek";
+    let src = r#"
+module top;
+  logic [7:0] mem [int];
+  int k;
+  int n;
+  initial begin
+    mem[3] = 8'h11; mem[9] = 8'h22; mem[40] = 8'h33;
+    n = 0;
+    if (mem.exists(9)) n += 1;
+    if (!mem.exists(10)) n += 10;
+    n += mem.size() * 100;
+    if (mem.first(k)) n += k * 1000;
+    if (mem.next(k)) n += k * 100000;
+    $display("%0d %0d %p", n, k, mem.exists(40));
+    $finish;
+  end
+endmodule
+"#;
+    let d = elaborate_src(name, src);
+    let want = interp(&d);
+    let got = run_generated_hier(&d, name);
+    assert_eq!(want, got, "native differs from the interpreter");
+    let s = last_source();
+    assert!(
+        s.contains("peek_steps"),
+        "read-only aggregate methods should peek at the array in place"
+    );
+}

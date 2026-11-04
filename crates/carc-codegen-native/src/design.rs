@@ -1401,6 +1401,9 @@ fn emit_with(
         s,
         "{group_defs}pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n{frame_fields}{st_fields}{sd_field}}}\n\n{new_fn}{init_fns}{frames}\n{fn_structs}\n{funcs}"
     );
+    if let Some(p) = &plan {
+        s.push_str(&cx.assoc_ptrs_fn(p));
+    }
     let uses_dpi = !cx.imports.is_empty() || (lay.cxx_main && !design.exports.is_empty());
     // The scope name is the model name `top` and the instance path (the elaborator already put
     // the model name in front when the run named one).

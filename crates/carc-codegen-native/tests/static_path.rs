@@ -1499,6 +1499,26 @@ fn hybrid_sensitivity_with_mid_body_waits_runs_as_prefix_plus_continuation() {
     );
 }
 
+/// An associative-array memory (`bit [7:0] mem[bit [31:0]]`) read and written by clocked bodies runs in the
+/// static evaluation: the `Value::Map` stays in its kernel cell (event-driven code sees it unchanged) and
+/// the static code reaches it through a pointer set at every evaluation. Red before: "variable `mem` is not a
+/// native field" kept every unit that touched the array on the event kernel.
+#[test]
+fn associative_array_memory_is_read_and_written_by_static_units() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/assoc_static.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "assoc_static");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("mem[10]=5a"), "{}", got.1);
+    assert_eq!(last_static_units(), 2, "both memory bodies are static");
+    let src = last_source();
+    assert!(
+        src.contains("assoc_get(") && src.contains("assoc_set("),
+        "no typed array access"
+    );
+}
+
 /// The continuation writes a variable the prefix also writes: no exact static form (the NBA of
 /// the continuation would land after the static commit), the unit stays event-driven.
 #[test]

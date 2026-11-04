@@ -209,6 +209,37 @@ pub(crate) fn nat_width_2s(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     }
 }
 
+/// An associative array with a two-state integral key of at most 64 bits and a two-state element of
+/// at most 64 bits (`bit [7:0] mem[bit [31:0]]`): the static code reaches it, as a `Value::Map`, in its
+/// kernel cell.
+#[derive(Clone, Copy)]
+pub(crate) struct AssocInfo {
+    /// Key width.
+    pub kw: u32,
+    /// The key type is signed (the order of the entries).
+    pub ks: bool,
+    /// Element width.
+    pub ew: u32,
+}
+
+/// [`AssocInfo`] of a variable; `CARC_NO_ASSOC=1` switches the support off (A/B runs).
+pub(crate) fn nat_assoc(d: &Design, def: DefId, v: VarId) -> Option<AssocInfo> {
+    let var = &d.defs[def].vars[v];
+    if matches!(var.kind, VarKind::Param { .. }) || std::env::var_os("CARC_NO_ASSOC").is_some() {
+        return None;
+    }
+    let Type::Assoc { elem, key: Some(k) } = d.types.get(var.ty) else {
+        return None;
+    };
+    let (ki, ei) = (d.types.bits_info(*k)?, d.types.bits_info(*elem)?);
+    let ok = |w: u32| (1..=64).contains(&w);
+    (!ki.four_state && !ei.four_state && ok(ki.width) && ok(ei.width)).then_some(AssocInfo {
+        kw: ki.width,
+        ks: ki.signed,
+        ew: ei.width,
+    })
+}
+
 /// A fixed-size unpacked array of two-state packed elements of at most 128 bits, stored as a
 /// native `Vec` field in position order (position 0 is the `left` element of the outermost
 /// dimension, the innermost dimension varies fastest).
@@ -409,6 +440,22 @@ enum Root {
     /// logical width, the field packs the value plane in the low `root_w` bits and the unknown
     /// plane above them (see [`nat_width`]). Read as a `Q`, written whole as a `Q`.
     QF(String, usize, DefId),
+    /// An associative array: the pointer expression of its `Value` cell, its shape and, once
+    /// indexed, the key expression (`u64`, already of the key width).
+    Assoc(String, AssocInfo, Option<String>),
+}
+
+/// How a body reaches the `Value` cell of an associative array.
+#[derive(Clone, Default)]
+pub(crate) enum AssocMode {
+    /// Not at all (the array is not a native field).
+    #[default]
+    Off,
+    /// A static unit or a function it calls: the pointer field `<prefix>.am<var>` that the static
+    /// evaluation sets from the kernel cell on entry.
+    Static,
+    /// An event-driven process: the `World` field of the cell of each array variable.
+    Cells(std::rc::Rc<HashMap<usize, String>>),
 }
 
 /// A bit offset.
@@ -606,6 +653,8 @@ pub(crate) struct Fast<'a> {
     quad: bool,
     /// Non-native variables of the emitted instance a quad body may read.
     cells: std::rc::Rc<HashMap<usize, CellInfo>>,
+    /// How associative arrays are reached.
+    assoc: AssocMode,
 }
 
 use carc_analyze::footprint::static_locals_fresh;
@@ -760,7 +809,14 @@ impl<'a> Fast<'a> {
             pkg: None,
             quad: false,
             cells: Default::default(),
+            assoc: AssocMode::Off,
         }
+    }
+
+    /// Reach associative arrays through the pointer fields of the static state, or the cells.
+    pub fn with_assoc(mut self, m: AssocMode) -> Self {
+        self.assoc = m;
+        self
     }
 
     /// Hold four-state values as `Q`s; `cells` are the kernel cells the body may read.
@@ -1233,6 +1289,16 @@ impl<'a> Fast<'a> {
                             l.w = ew;
                             l.pty = Pty::T(*elem);
                         }
+                        Type::Assoc { elem, .. } => {
+                            let Root::Assoc(ptr, a, None) = l.root.clone() else {
+                                return unsup("index into an associative array element");
+                            };
+                            let (kw, _) = self.key_of(*i, &a)?;
+                            l.root = Root::Assoc(ptr, a, Some(kw));
+                            l.root_w = a.ew;
+                            l.w = a.ew;
+                            l.pty = Pty::T(*elem);
+                        }
                         Type::Bits { .. } => {
                             l.off = l.off.add(idx);
                             l.w = 1;
@@ -1301,6 +1367,23 @@ impl<'a> Fast<'a> {
                 pty: Pty::T(var.ty),
             });
         }
+        if let Some(a) = nat_assoc(self.d, def, v) {
+            let ptr = match &self.assoc {
+                AssocMode::Static => format!("{st}.am{}", v.index()),
+                AssocMode::Cells(m) if def == self.def => match m.get(&v.index()) {
+                    Some(f) => format!("std::ptr::addr_of_mut!(w.{f})"),
+                    None => return unsup("associative array without a kernel cell"),
+                },
+                _ => return unsup("associative array in this emitter"),
+            };
+            return Ok(Loc {
+                root: Root::Assoc(ptr, a, None),
+                root_w: 0,
+                off: Off::Const(0),
+                w: 0,
+                pty: Pty::T(var.ty),
+            });
+        }
         if let Some(qw) = quad_w(self.d, def, v) {
             if !self.quad {
                 return unsup("four-state value in the static path");
@@ -1332,6 +1415,24 @@ impl<'a> Fast<'a> {
             w,
             pty: Pty::T(var.ty),
         })
+    }
+
+    /// The key of an associative-array element: a `u64` expression of the key width.
+    fn key_of(&mut self, v: ValueId, a: &AssocInfo) -> Res<(String, ())> {
+        if self.is_q(v) {
+            return unsup("four-state associative-array key");
+        }
+        let (w, signed) = self.vw(v)?;
+        if signed && w < a.kw {
+            return unsup("narrow signed associative-array key");
+        }
+        let n = self.vn(v);
+        let mask = if a.kw >= 64 {
+            "u64::MAX".to_string()
+        } else {
+            format!("{:#x}u64", (1u64 << a.kw) - 1)
+        };
+        Ok((format!("((({n}) as u64) & {mask})"), ()))
     }
 
     /// Index operand as an offset (a constant when known).
@@ -1404,6 +1505,7 @@ impl<'a> Fast<'a> {
             }
             Root::Local(n) => n.clone(),
             Root::Cell(_) => "CELL_MISUSE".to_string(),
+            Root::Assoc(..) => "ASSOC_MISUSE".to_string(),
             Root::QF(p, v, _) => {
                 if shadow {
                     format!("{p}.n{v}")
@@ -1440,6 +1542,21 @@ impl<'a> Fast<'a> {
         }
         if self.whole_array(&l) {
             return unsup("whole unpacked array read");
+        }
+        if let Root::Assoc(ptr, a, key) = &l.root {
+            let Some(key) = key else {
+                return unsup("whole associative array read");
+            };
+            if l.w != a.ew || !matches!(l.off, Off::Const(0)) {
+                return unsup("part select of an associative-array element");
+            }
+            let e = format!(
+                "(dynv::assoc_get(unsafe {{ &*{ptr} }}, {key}, {}, {}) as {})",
+                a.kw,
+                a.ks,
+                ty(a.ew)
+            );
+            return Ok(conv(&e, a.ew, vw));
         }
         if matches!(l.root, Root::Cell(_) | Root::QF(..)) {
             let e = self.place_q(&l, vw, false)?;
@@ -1484,6 +1601,22 @@ impl<'a> Fast<'a> {
             return Ok(out);
         }
         let l = self.resolve(p)?;
+        if let Root::Assoc(ptr, a, key) = &l.root {
+            let Some(key) = key else {
+                return unsup("whole associative array write");
+            };
+            if nba {
+                return unsup("non-blocking write to an associative array");
+            }
+            if l.w != a.ew || !matches!(l.off, Off::Const(0)) {
+                return unsup("part select write of an associative-array element");
+            }
+            let nv = conv(val, vw, a.ew);
+            return Ok(format!(
+                "unsafe {{ dynv::assoc_set(&mut *{ptr}, {key}, {}, {}, ({nv}) as u64, {}); }}\n",
+                a.kw, a.ks, a.ew
+            ));
+        }
         if matches!(l.root, Root::Cell(_)) {
             return unsup("write to a kernel cell");
         }
@@ -1920,6 +2053,7 @@ impl<'a> Fast<'a> {
             let mut cf = Fast::new(d, self.def, self.kids, cbody, self.st.clone());
             cf.funcs = Some(sink.clone());
             cf.pkg = pkg;
+            cf.assoc = self.assoc.clone();
             if ctx {
                 cf.sys = self.sys.clone();
             }

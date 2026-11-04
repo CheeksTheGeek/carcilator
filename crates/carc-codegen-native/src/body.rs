@@ -245,6 +245,22 @@ pub(crate) struct Hier {
 }
 
 impl<'a> Cx<'a> {
+    /// `assoc_ptrs(w)`: sets the pointers of the static state to the kernel cells of the associative
+    /// arrays it reaches (`fast::AssocMode::Static`); empty without any.
+    pub(crate) fn assoc_ptrs_fn(&self, p: &crate::stat::Plan) -> String {
+        if p.assoc_vars.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from("#[inline(never)]\npub fn assoc_ptrs(w: &mut World) {\n");
+        for (path, inst, v) in &p.assoc_vars {
+            let f = self.var_loc(*inst, *v).field;
+            let sp = path.strip_prefix('s').unwrap_or(path);
+            let _ = writeln!(out, "    w.sd{sp}.am{v} = std::ptr::addr_of_mut!(w.{f});");
+        }
+        out.push_str("}\n\n");
+        out
+    }
+
     pub fn new(d: &'a Design, scope: String, unit: i32, tf: u64) -> Self {
         let (unwinds, disabled_funcs) = scan_disables(d);
         Cx {

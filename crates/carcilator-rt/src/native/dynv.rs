@@ -268,6 +268,38 @@ pub fn map_find(m: &[(Value, Value)], key: &Value, signed: bool) -> Result<usize
     m.binary_search_by(|(k, _)| cmp_keys(k, key, signed))
 }
 
+/// Read the element of an associative array with an integral key of at most 64 bits and a
+/// two-state element of at most 64 bits (the typed static path, `[7:0] mem[bit [31:0]]` models):
+/// the value of the entry `key`, or zero when there is none (LRM 7.9.6, the default of a
+/// two-state element). Equals `get_steps` with a `Step::Key`, with no `Rc` and no clone.
+pub fn assoc_get(m: &Value, key: u64, kw: u32, signed: bool) -> u64 {
+    let Value::Map(entries) = m else {
+        return 0;
+    };
+    let k = Value::Bits(BitVec::from_u64(kw, key));
+    match map_find(entries, &k, signed) {
+        Ok(i) => match &entries[i].1 {
+            Value::Bits(b) => b.low_u64(),
+            _ => 0,
+        },
+        Err(_) => 0,
+    }
+}
+
+/// Write the element `key` of an associative array (see [`assoc_get`]), creating the entry in key
+/// order as `set_steps` does.
+pub fn assoc_set(m: &mut Value, key: u64, kw: u32, signed: bool, val: u64, ew: u32) {
+    let Value::Map(entries) = m else {
+        return;
+    };
+    let k = Value::Bits(BitVec::from_u64(kw, key));
+    let v = Value::Bits(BitVec::from_u64(ew, val));
+    match map_find(entries, &k, signed) {
+        Ok(i) => entries[i].1 = v,
+        Err(i) => entries.insert(i, (k, v)),
+    }
+}
+
 /// One step into a composite.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {

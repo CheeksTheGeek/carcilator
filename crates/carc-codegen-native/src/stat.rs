@@ -71,6 +71,9 @@ pub(crate) struct Plan {
     /// continuation, by process index. They are not in `skip`: their thread exists but is never
     /// armed.
     pub splits: BTreeMap<usize, SplitProc>,
+    /// Associative arrays the static code reaches: (state path, instance, variable). The code
+    /// generator of the `World` writes `assoc_ptrs`, which points the state at their cells.
+    pub assoc_vars: Vec<(String, usize, usize)>,
 }
 
 /// A static unit whose body suspends (`always @(negedge clk) begin A; #d; B end`): the prefix runs
@@ -413,7 +416,10 @@ fn plan_with(
     let mut opaque: std::collections::HashSet<(usize, usize)> = Default::default();
     for (di, def) in d.defs.iter_enumerated() {
         for (vid, _) in def.vars.iter_enumerated() {
-            if nat_width(d, di, vid).is_none() && nat_array(d, di, vid).is_none() {
+            if nat_width(d, di, vid).is_none()
+                && nat_array(d, di, vid).is_none()
+                && crate::fast::nat_assoc(d, di, vid).is_none()
+            {
                 opaque.insert((di.index(), vid.index()));
             }
         }
@@ -454,6 +460,26 @@ fn plan_with(
     let mut kids: ChildMap = HashMap::new();
     walk(d, top, "s".into(), &mut insts, &mut kids)?;
     let top_def = d.insts[top].def;
+    // The pointers of the static state to the `Value` cells of associative arrays (kernel storage,
+    // see `fast::AssocMode::Static`), set on entry to every static evaluation: the `World` may
+    // have moved since it was built.
+    let mut assoc_vars: Vec<(String, usize, usize)> = Vec::new();
+    {
+        let mut order: Vec<(&InstId, &Inst)> = insts.iter().collect();
+        order.sort_by_key(|(i, _)| i.index());
+        for (iid, inst) in order {
+            for (vid, _) in d.defs[inst.def].vars.iter_enumerated() {
+                if crate::fast::nat_assoc(d, inst.def, vid).is_some() {
+                    assoc_vars.push((inst.path.clone(), iid.index(), vid.index()));
+                }
+            }
+        }
+    }
+    let assoc_init = if assoc_vars.is_empty() {
+        ""
+    } else {
+        "    assoc_ptrs(w);\n"
+    };
     crate::fast::set_wide_native(wide_native_set(d, &an, &sch, top, top_def, &kids));
     crate::fast::set_quad_native(quad_native_set(d, &an, &sch, top, top_def, &kids));
 
@@ -608,6 +634,11 @@ fn plan_with(
             let mut f = Fast::new(d, def, &kids, body, "s")
                 .with_warn(warn_ok)
                 .with_funcs(fsink.clone());
+            // An associative array is reached through a pointer to its kernel cell, which no
+            // dirty bit covers: only a unit that runs on its own trigger (a clocked body) reads it.
+            if clocked_units.contains(&(di, ui)) {
+                f = f.with_assoc(crate::fast::AssocMode::Static);
+            }
             if def == top_def && !cfwd.map.is_empty() {
                 f = f.with_fwd(cfwd.map.clone());
             }
@@ -1959,6 +1990,13 @@ fn plan_with(
                 }
             }
         }
+        for (vid, _) in d.defs[def].vars.iter_enumerated() {
+            if crate::fast::nat_assoc(d, def, vid).is_some() {
+                let i = vid.index();
+                let _ = writeln!(fields, "    pub am{i}: *mut Value,");
+                let _ = writeln!(inits, "            am{i}: std::ptr::null_mut(),");
+            }
+        }
         if let Some((fl, il)) = level_fields.get(&di) {
             fields.push_str(fl);
             inits.push_str(il);
@@ -2357,7 +2395,7 @@ fn plan_with(
     let settle_body = steps(&settle_rest, "set", &mut code, &mut functions);
     let _ = write!(
         code,
-        "#[inline(never)]\npub fn static_settle(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n{settle_const_body}\n    trig_pre(s);\n{settle_body}\n}}\n\n"
+        "#[inline(never)]\npub fn static_settle(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n{settle_const_body}\n    trig_pre(s);\n{settle_body}\n}}\n\n"
     );
     functions += 1;
     let post_list = closure(&both, &clocked_w);
@@ -4455,13 +4493,13 @@ fn plan_with(
         );
         let _ = write!(
             code,
-            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    dirty_scan(s, k);\n{rd_call}{resync}{notify_c}}}\n\n"
+            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    dirty_scan(s, k);\n{rd_call}{resync}{notify_c}}}\n\n"
         );
         functions += 1;
     } else {
         let _ = write!(
             code,
-            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}{arr_arms}            _ => {{}}\n        }}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
+            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}{arr_arms}            _ => {{}}\n        }}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
         );
     }
     functions += 1;
@@ -4519,7 +4557,7 @@ fn plan_with(
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
-    let s = &mut w.sd;
+{assoc_init}    let s = &mut w.sd;
 {pre}    if !s.init_done {{
         s.init_done = true;
         if !s.tp_pre {{
@@ -4594,6 +4632,7 @@ fn plan_with(
         dpi_imports: fsink.borrow().dpi.clone(),
         dpi_exports: fsink.borrow().exports.clone(),
         splits,
+        assoc_vars,
     }))
 }
 

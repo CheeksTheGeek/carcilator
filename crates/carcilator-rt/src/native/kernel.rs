@@ -24,7 +24,7 @@
 //! event `iff` guards.
 
 use super::bitvec::{Bit, BitVec};
-use super::dynv::Value;
+use super::dynv::{Step, Value};
 use crate::context::Context;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, VecDeque};
@@ -457,8 +457,11 @@ struct Ent {
     wid: u32,
     /// The entry belongs to the waiter in slot `wid` while `wgen[wid]` equals this.
     wver: u32,
+    /// Element (kind 3).
+    idx: u32,
     /// 0: no filter; 1: a whole two-state variable of at most 128 bits (`Term::fast`); 2: a
-    /// narrow select (`Term::n4`).
+    /// narrow select (`Term::n4`); 3: one element of an array variable, a two-state value of at
+    /// most 128 bits (`a`, `b` as for kind 1).
     kind: u8,
     /// Select (kind 2): offset and width.
     lsb: u8,
@@ -473,6 +476,7 @@ impl Ent {
             b: 0,
             wid,
             wver,
+            idx: 0,
             kind: 0,
             lsb: 0,
             nw: 0,
@@ -1470,6 +1474,22 @@ impl<W> Kernel<W> {
                     e.b = t.lu;
                 }
             }
+            // one element of an array variable (`always @*` reading `a[3]`)
+            if e.kind == 0
+                && terms.iter().filter(|u| u.cell == t.cell).count() == 1
+                && t.lval.is_none()
+                && let Some([Step::Elem(i)]) = t.steps.as_deref()
+                && t.get.is_none()
+                && t.last.width() <= 128
+                && !t.last.has_unknown()
+                && u32::try_from(*i).is_ok()
+            {
+                let p = t.last.val_plane();
+                e.kind = 3;
+                e.idx = *i as u32;
+                e.a = p[0];
+                e.b = p.get(1).copied().unwrap_or(0);
+            }
             let wg = &self.wgen;
             let l = &mut self.cell_waiters[t.cell as usize];
             let pos = l.partition_point(|x| x.key < key);
@@ -1673,6 +1693,20 @@ impl<W> Kernel<W> {
                         refresh = Some((nv, nu));
                     }
                 }
+                (3, Now::Val(Value::Array(arr))) => match arr.get(e.idx as usize) {
+                    // out of range: the term sees no change (`peek_steps` is `None`)
+                    None => continue,
+                    Some(Value::Bits(cur)) if cur.width() <= 128 && !cur.has_unknown() => {
+                        let p = cur.val_plane();
+                        let x = (p[0], p.get(1).copied().unwrap_or(0));
+                        if x == (e.a, e.b) {
+                            continue;
+                        }
+                        refresh = Some(x);
+                    }
+                    // unknown bits or another shape: the waiter's own comparison from now on
+                    _ => self.cell_waiters[cell as usize][i].kind = 0,
+                },
                 _ => {}
             }
             if self.check_waiter(e.wid, cell, now) {
@@ -2760,6 +2794,62 @@ mod list_tests {
             for (i, t) in ts.iter().enumerate() {
                 let want = (cur ^ next) >> i & 1 == 1;
                 assert_eq!(k.th[*t as usize].queued, want, "bit {i} {cur:#x} -> {next:#x}");
+            }
+            cur = next;
+        }
+    }
+
+    /// Waiters on the elements of one array variable, one each: a store that changes one element
+    /// wakes only the waiter of that element, as when every waiter is compared (an element that
+    /// holds an unknown bit falls back to the general comparison and still wakes correctly).
+    #[test]
+    fn element_waiters_on_one_array_wake_only_their_element() {
+        let arr = |v: &[u64]| Value::Array(v.iter().map(|x| Value::Bits(bv(70, *x))).collect());
+        let mut k: Kernel<()> = Kernel::new(Context::new(), 2);
+        let mut cur = vec![0u64; 6];
+        let mut ts = Vec::new();
+        for i in 0..6usize {
+            let t = k.new_thread(nop, 0, false);
+            let term = term_member(0, Edge::Change, &arr(&cur), vec![Step::Elem(i)]);
+            k.subscribe_persistent(t, smallvec::smallvec![term]);
+            ts.push(t);
+        }
+        let mut rng = 0x2545f4914f6cdd1du64;
+        for round in 0..300 {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            let mut next = cur.clone();
+            next[(rng % 6) as usize] = (rng >> 8) % 4;
+            if round % 50 == 49 {
+                next = cur.clone(); // nothing changes
+            }
+            for t in &ts {
+                k.th[*t as usize].queued = false;
+            }
+            k.active.clear();
+            let mut now = arr(&next);
+            if round == 120 {
+                // an unknown bit in element 2
+                if let Value::Array(a) = &mut now {
+                    a[2] = Value::Bits(BitVec::from_planes(70, &[1], &[2]));
+                }
+            }
+            k.notify_val(0, &now);
+            for (i, t) in ts.iter().enumerate() {
+                let want = cur[i] != next[i] || (round == 120 && i == 2);
+                assert_eq!(k.th[*t as usize].queued, want, "round {round} element {i}");
+            }
+            if round == 120 {
+                // return to the two-state value: element 2 changes back from X
+                cur = next.clone();
+                for t in &ts {
+                    k.th[*t as usize].queued = false;
+                }
+                k.active.clear();
+                k.notify_val(0, &arr(&cur));
+                assert!(k.th[ts[2] as usize].queued);
+                continue;
             }
             cur = next;
         }

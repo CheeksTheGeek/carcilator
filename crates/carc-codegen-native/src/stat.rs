@@ -74,6 +74,8 @@ pub(crate) struct Plan {
     /// Associative arrays the static code reaches: (state path, instance, variable). The code
     /// generator of the `World` writes `assoc_ptrs`, which points the state at their cells.
     pub assoc_vars: Vec<(String, usize, usize)>,
+    /// Units the emitter could not express, kept on the event kernel (`DynReason::Incomplete`).
+    pub forced: usize,
 }
 
 /// A static unit whose body suspends (`always @(negedge clk) begin A; #d; B end`): the prefix runs
@@ -154,15 +156,27 @@ fn var_cells(p: &Place, out: &mut Vec<usize>) {
     }
 }
 
+/// A static unit that cannot run statically: it stays on the event kernel (replanned).
+/// `CARC_NATIVE_LOG` names it with the reason (the census of the `Incomplete` units).
+fn unit_failed(key: (usize, usize), why: &str) {
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        eprintln!(
+            "carc-native: unit u{}_{} forced dynamic: {why}",
+            key.0, key.1
+        );
+    }
+    UNIT_FAILED.with(|c| c.borrow_mut().push(key));
+}
+
 /// Record the units of the clocked groups that wait on trigger `ti` as unable to run statically.
 fn fail_trigger_users(sch: &Schedule, ti: usize, insts: &HashMap<InstId, Inst>) {
     for g in &sch.clocked {
         if g.triggers.iter().any(|t| t.index() == ti) {
             for u in &g.units {
-                UNIT_FAILED.with(|c| {
-                    c.borrow_mut()
-                        .push((insts[&u.inst].def.index(), u.unit.index()))
-                });
+                unit_failed(
+                    (insts[&u.inst].def.index(), u.unit.index()),
+                    "waits on a trigger the static evaluation cannot sample",
+                );
             }
         }
     }
@@ -697,7 +711,10 @@ fn plan_with(
                         && ds.units[uid].trigger.is_empty()
                     {
                         // this unit stays on the event kernel (replanned)
-                        UNIT_FAILED.with(|c| c.borrow_mut().push((inst.def.index(), uid.index())));
+                        unit_failed(
+                            (inst.def.index(), uid.index()),
+                            "`always @*` with an empty event list",
+                        );
                         pre_failed = true;
                     }
                 }
@@ -831,7 +848,7 @@ fn plan_with(
         let split_n = split_units.len();
         if let Some(p) = split_pid {
             if di != top_def.index() || !clocked_units.contains(&(di, ui)) {
-                UNIT_FAILED.with(|c| c.borrow_mut().push((di, ui)));
+                unit_failed((di, ui), "split unit outside the top clocked groups");
                 failed_units = true;
                 continue;
             }
@@ -851,7 +868,7 @@ fn plan_with(
         if needs_ctx(d, def, None, body) {
             if !warn_ok {
                 // the unit stays on the event kernel (replanned)
-                UNIT_FAILED.with(|c| c.borrow_mut().push((di, ui)));
+                unit_failed((di, ui), "system task context without a warning scope");
                 failed_units = true;
                 continue;
             }
@@ -931,7 +948,7 @@ fn plan_with(
                             t.err().or(e.err())
                         );
                     }
-                    UNIT_FAILED.with(|c| c.borrow_mut().push((di, ui)));
+                    unit_failed((di, ui), "split unit stays event-driven");
                     failed_units = true;
                     continue;
                 }
@@ -956,7 +973,7 @@ fn plan_with(
             // instance: the fields live in the Definition's struct). Verilator: V3Sched turns
             // the terms into change triggers on `__Vtrigprevexpr_*`.
             if sys_units.contains(&(di, ui)) {
-                UNIT_FAILED.with(|c| c.borrow_mut().push((di, ui)));
+                unit_failed((di, ui), "level-sensitive unit with a system task");
                 failed_units = true;
                 continue;
             }
@@ -2038,7 +2055,7 @@ fn plan_with(
             mixed = true;
             for (key, (_, wr)) in &fn_io {
                 if wr.iter().any(|x| x.2.index() == *o && both.contains(&x.1)) {
-                    UNIT_FAILED.with(|c| c.borrow_mut().push(*key));
+                    unit_failed(*key, "variable written blocking and non-blocking");
                 }
             }
         }
@@ -2229,7 +2246,7 @@ fn plan_with(
                             .is_ok_and(|w| w <= 128)
                 });
                 if !ok {
-                    UNIT_FAILED.with(|c| c.borrow_mut().push(key));
+                    unit_failed(key, "split unit the static evaluation cannot re-arm");
                     bad = true;
                 }
                 split_trigs.insert(key, lead);
@@ -2237,7 +2254,7 @@ fn plan_with(
         }
         if bad || !use_disp_ok {
             for key in split_units.keys() {
-                UNIT_FAILED.with(|c| c.borrow_mut().push(*key));
+                unit_failed(*key, "split unit the static evaluation cannot re-arm");
             }
             return unsup("a split unit the static evaluation cannot re-arm (replanned)");
         }
@@ -2257,7 +2274,7 @@ fn plan_with(
         }
         if !bad.is_empty() {
             for k in bad {
-                UNIT_FAILED.with(|c| c.borrow_mut().push(k));
+                unit_failed(k, "caller of a static function with kept locals");
             }
             return unsup(
                 "a static function with kept locals is also called by event-driven code (replanned)",
@@ -4704,7 +4721,13 @@ fn plan_with(
                             wr.iter().any(|x| x.0 == "s" && x.1 == *w && x.2 == top_def)
                         })
                 {
-                    UNIT_FAILED.with(|c| c.borrow_mut().push((top_def.index(), u.unit.index())));
+                    unit_failed(
+                        (top_def.index(), u.unit.index()),
+                        &format!(
+                            "writes `{}`, which dynamic code also writes",
+                            dd.vars[carc_ir::VarId::new(*w)].name.as_str()
+                        ),
+                    );
                 }
             }
             both_written = true;
@@ -5122,6 +5145,7 @@ fn plan_with(
         dpi_exports: fsink.borrow().exports.clone(),
         splits,
         assoc_vars,
+        forced: dynamic.len(),
     }))
 }
 

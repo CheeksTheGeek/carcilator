@@ -444,6 +444,17 @@ pub(crate) struct ArrInfo {
     pub len: usize,
 }
 
+/// A whole unpacked array, or one row of a multi-dimensional one, as a value (`emit_agg`): the
+/// storage `<pre>.v<var>`, the flat position of its first element and its number of elements.
+#[derive(Clone)]
+struct AggLoc {
+    pre: String,
+    v: usize,
+    owner: DefId,
+    start: Off,
+    n: usize,
+}
+
 /// Largest number of elements of a native array.
 const MAX_ARR: usize = 1 << 26;
 
@@ -845,7 +856,7 @@ pub(crate) struct Fast<'a> {
     alias: HashMap<ValueId, String>,
     /// Whole unpacked arrays read by the body and not written in it: value -> (prefix, variable,
     /// owner). A write of such a value copies the array (`emit_agg`).
-    aggs: HashMap<ValueId, (String, usize, DefId)>,
+    aggs: HashMap<ValueId, AggLoc>,
     /// Constant aggregates (`'{default: 0}`): value -> the literal of every element in storage order.
     aggc: HashMap<ValueId, Vec<String>>,
     /// Variables (prefix, variable) the body writes, any part of them (`plan_written`).
@@ -999,7 +1010,48 @@ fn w_of(d: &Design, t: carc_ir::TypeId) -> Res<(u32, bool)> {
         Some(i) if !i.four_state && (1..=128).contains(&i.width) => Ok((i.width, i.signed)),
         Some(i) if i.four_state => unsup("four-state value in the static path"),
         Some(i) => unsup(format!("value of width {} in the static path", i.width)),
-        None => unsup("non-bit value in the static path"),
+        None => unsup(format!(
+            "non-bit value in the static path ({})",
+            non_bit_kind(d, t)
+        )),
+    }
+}
+
+/// A short name for a type that is not a bit vector (the census of `CARC_NATIVE_LOG`).
+fn non_bit_kind(d: &Design, t: carc_ir::TypeId) -> String {
+    match d.types.get(t) {
+        Type::Real(_) => "real".into(),
+        Type::String => "string".into(),
+        Type::Struct { .. } => "unpacked struct".into(),
+        Type::Union { .. } => "unpacked union".into(),
+        Type::Unpacked { .. } => {
+            let (mut leaf, mut dims) = (t, 0);
+            while let Type::Unpacked { elem, .. } = d.types.get(leaf) {
+                leaf = *elem;
+                dims += 1;
+            }
+            match d.types.bits_info(leaf) {
+                Some(i) => format!(
+                    "{dims}-dimensional unpacked array of {}-bit {} elements",
+                    i.width,
+                    if i.four_state {
+                        "four-state"
+                    } else {
+                        "two-state"
+                    }
+                ),
+                None => format!(
+                    "{dims}-dimensional unpacked array of {}",
+                    non_bit_kind(d, leaf)
+                ),
+            }
+        }
+        Type::Dynamic { .. } => "dynamic array".into(),
+        Type::Queue { .. } => "queue".into(),
+        Type::Assoc { .. } => "associative array".into(),
+        Type::Class(_) => "class handle".into(),
+        Type::Chandle | Type::Event => "chandle or event".into(),
+        _ => "other".into(),
     }
 }
 
@@ -1262,6 +1314,72 @@ impl<'a> Fast<'a> {
         Some(written)
     }
 
+    /// The variables the body writes other than by a queued non-blocking write (any part of
+    /// them), computed once; `None` when a write cannot be placed. A whole-array value read in
+    /// place (`emit_agg`) stays valid while the array is only queued to.
+    fn written_blocking(&mut self) -> Option<std::collections::HashSet<(String, usize)>> {
+        let body = self.body;
+        let mut written: std::collections::HashSet<(String, usize)> = Default::default();
+        for vd in body.values.iter() {
+            let Op::Write { place, kind, .. } = &vd.op else {
+                continue;
+            };
+            let queued = matches!(kind, WriteKind::NonBlocking { delay: None });
+            let mut ps = vec![place];
+            while let Some(p) = ps.pop() {
+                match p {
+                    Place::Concat(qs) => ps.extend(qs.iter()),
+                    p => match self.resolve(p) {
+                        Ok(Loc {
+                            root:
+                                Root::Field(pre, v, _) | Root::QF(pre, v, _) | Root::Arr(pre, v, _, _),
+                            ..
+                        }) => {
+                            if !queued {
+                                written.insert((pre, v));
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(_) => return None,
+                    },
+                }
+            }
+        }
+        Some(written)
+    }
+
+    /// The array a location names as a value: a whole native array variable or one row of a
+    /// multi-dimensional one (`q[i]` of `q [A][B]`), with the flat position of its first element.
+    fn agg_loc(&self, l: &Loc) -> Option<AggLoc> {
+        let Root::Arr(pre, v, owner, lin) = &l.root else {
+            return None;
+        };
+        let Pty::T(t) = l.pty else { return None };
+        let mut n = 1usize;
+        let mut ty = t;
+        let mut any = false;
+        while let Type::Unpacked { elem, range } = self.d.types.get(ty) {
+            n = n.checked_mul(range.len() as usize)?;
+            ty = *elem;
+            any = true;
+        }
+        if !any {
+            return None;
+        }
+        let start = match lin {
+            Off::Never => Off::Never,
+            Off::Const(c) => Off::Const(c.checked_mul(i64::try_from(n).ok()?)?),
+            Off::Dyn(e) => Off::Dyn(format!("{e}.map(|p| p * {n}i64)")),
+        };
+        Some(AggLoc {
+            pre: pre.clone(),
+            v: *v,
+            owner: *owner,
+            start,
+            n,
+        })
+    }
+
     /// Whole unpacked arrays of bits as values (a port or `assign` copy `a = b`, `state_o =
     /// storage`): a read names the array in place when the body never writes it, and a write of
     /// that value copies element for element (a blocking write at once, a non-blocking one as one
@@ -1274,22 +1392,22 @@ impl<'a> Fast<'a> {
         match &vd.op {
             Op::Read(p) if matches!(self.d.types.get(vd.ty), Type::Unpacked { .. }) => {
                 let l = self.resolve(p)?;
-                let Root::Arr(pre, v, o, Off::Const(0)) = l.root.clone() else {
+                let Some(a) = self.agg_loc(&l) else {
                     return unsup("read of a part of an unpacked array");
                 };
                 if !matches!(l.pty, Pty::T(t) if t == vd.ty)
-                    || nat_array(self.d, o, VarId::new(v)).is_none()
+                    || nat_array(self.d, a.owner, VarId::new(a.v)).is_none()
                 {
                     return unsup("read of an unpacked array that is not a native array");
                 }
-                let Some(w) = self.plan_written() else {
+                let Some(w) = self.written_blocking() else {
                     return unsup("unpacked array read in a body with an unplaceable write");
                 };
-                if w.contains(&(pre.clone(), v)) {
+                if w.contains(&(a.pre.clone(), a.v)) {
                     return unsup("unpacked array read and written in one body");
                 }
-                self.rd.push((pre.clone(), v, o));
-                self.aggs.insert(vid, (pre, v, o));
+                self.rd.push((a.pre.clone(), a.v, a.owner));
+                self.aggs.insert(vid, a);
                 Ok(true)
             }
             Op::Const(Const::Aggregate(items))
@@ -1341,16 +1459,24 @@ impl<'a> Fast<'a> {
                 };
                 let lits = self.aggc[value].clone();
                 let l = self.resolve(place)?;
-                let Root::Arr(dpre, dv, dd, Off::Const(0)) = l.root.clone() else {
+                let Some(dst) = self.agg_loc(&l) else {
                     return unsup("write of an aggregate constant to a part of an array");
                 };
-                let ok = nat_array(self.d, dd, VarId::new(dv)).is_some_and(|a| a.len == lits.len());
+                let ok = nat_array(self.d, dst.owner, VarId::new(dst.v))
+                    .is_some_and(|a| dst.n == lits.len() && a.len >= dst.n);
                 if !ok || !matches!(l.pty, Pty::T(t) if t == self.body.values[*value].ty) {
                     return unsup("aggregate constant of another shape than the array");
                 }
                 if (self.fsig.is_some() && nba) || lits.len() > 4096 {
                     return unsup("aggregate constant store this emitter does not take");
                 }
+                let AggLoc {
+                    pre: dpre,
+                    v: dv,
+                    owner: dd,
+                    start,
+                    n,
+                } = dst;
                 self.wr.push((dpre.clone(), dv, dd, nba, false));
                 let ew = nat_array(self.d, dd, VarId::new(dv)).map_or(1, |a| a.ew);
                 let m = if ew > 128 {
@@ -1358,17 +1484,29 @@ impl<'a> Fast<'a> {
                 } else {
                     lit(mask_u128(!0, ew), ew)
                 };
+                let mut code = String::new();
+                let (open, s0, close) = match &start {
+                    Off::Never => return Ok(true),
+                    Off::Const(c) => (String::new(), format!("{c}usize"), String::new()),
+                    Off::Dyn(e) => (
+                        format!("if let Some(s0) = {e} {{ let s0 = s0 as usize;\n"),
+                        "s0".to_string(),
+                        "}\n".to_string(),
+                    ),
+                };
                 if !nba && lits.windows(2).all(|w| w[0] == w[1]) {
-                    let _ = writeln!(self.out, "{dpre}.v{dv}.fill({});", lits[0]);
+                    let _ = writeln!(code, "{dpre}.v{dv}[{s0}..{s0} + {n}].fill({});", lits[0]);
                 } else {
                     for (i, x) in lits.iter().enumerate() {
                         if nba {
-                            let _ = writeln!(self.out, "{dpre}.q{dv}.push(({i}usize, {x}, {m}));");
+                            let _ =
+                                writeln!(code, "{dpre}.q{dv}.push(({s0} + {i}usize, {x}, {m}));");
                         } else {
-                            let _ = writeln!(self.out, "{dpre}.v{dv}[{i}] = {x};");
+                            let _ = writeln!(code, "{dpre}.v{dv}[{s0} + {i}] = {x};");
                         }
                     }
                 }
+                let _ = write!(self.out, "{open}{code}{close}");
                 Ok(true)
             }
             Op::Write { place, value, kind } if self.aggs.contains_key(value) => {
@@ -1377,16 +1515,16 @@ impl<'a> Fast<'a> {
                     WriteKind::NonBlocking { delay: None } => true,
                     _ => return unsup("delayed non-blocking write, force or deassign"),
                 };
-                let (spre, sv, so) = self.aggs[value].clone();
+                let src = self.aggs[value].clone();
                 let l = self.resolve(place)?;
-                let Root::Arr(dpre, dv, dd, Off::Const(0)) = l.root.clone() else {
+                let Some(dst) = self.agg_loc(&l) else {
                     return unsup("write of an unpacked array to a part of an array");
                 };
                 let (si, di) = (
-                    nat_array(self.d, so, VarId::new(sv)),
-                    nat_array(self.d, dd, VarId::new(dv)),
+                    nat_array(self.d, src.owner, VarId::new(src.v)),
+                    nat_array(self.d, dst.owner, VarId::new(dst.v)),
                 );
-                let ok = matches!((&si, &di), (Some(a), Some(b)) if a.ew == b.ew && a.len == b.len);
+                let ok = matches!((&si, &di), (Some(a), Some(b)) if a.ew == b.ew) && src.n == dst.n;
                 if !ok || !matches!(l.pty, Pty::T(t) if t == self.body.values[*value].ty) {
                     return unsup("copy between unpacked arrays of different shapes");
                 }
@@ -1394,23 +1532,50 @@ impl<'a> Fast<'a> {
                     return unsup("non-blocking write in a called function");
                 }
                 let ew = di.expect("checked").ew;
-                self.wr.push((dpre.clone(), dv, dd, nba, false));
+                let n = dst.n;
+                self.wr
+                    .push((dst.pre.clone(), dst.v, dst.owner, nba, false));
+                let (spre, sv) = (&src.pre, src.v);
+                let (dpre, dv) = (&dst.pre, dst.v);
+                // Positions are `Option<i64>`: a source row out of range reads as the default
+                // value, a destination row out of range drops the write.
+                let sexp = match &src.start {
+                    Off::Never => "None::<usize>".to_string(),
+                    Off::Const(c) => format!("Some({c}usize)"),
+                    Off::Dyn(e) => format!("{e}.map(|p| p as usize)"),
+                };
+                let (dopen, d0, dclose) = match &dst.start {
+                    Off::Never => return Ok(true),
+                    Off::Const(c) => (String::new(), format!("{c}usize"), String::new()),
+                    Off::Dyn(e) => (
+                        format!("if let Some(d0) = {e} {{ let d0 = d0 as usize;\n"),
+                        "d0".to_string(),
+                        "}\n".to_string(),
+                    ),
+                };
+                let mut code = String::new();
                 if nba {
-                    let (x, m) = if ew > 128 {
-                        (
-                            "*e".to_string(),
-                            format!("w_mask([!0u64; {}], {ew})", kw(ew)),
-                        )
+                    let m = if ew > 128 {
+                        format!("w_mask([!0u64; {}], {ew})", kw(ew))
                     } else {
-                        ("*e".to_string(), lit(mask_u128(!0, ew), ew))
+                        lit(mask_u128(!0, ew), ew)
                     };
                     let _ = writeln!(
-                        self.out,
-                        "for (i, e) in {spre}.v{sv}.iter().enumerate() {{ {dpre}.q{dv}.push((i, {x}, {m})); }}"
+                        code,
+                        "{{ let s0 = {sexp}; for k in 0..{n}usize {{ let e = match s0 {{ Some(s0) => {spre}.v{sv}[s0 + k], None => Default::default() }}; {dpre}.q{dv}.push(({d0} + k, e, {m})); }} }}"
                     );
-                } else if (spre.as_str(), sv) != (dpre.as_str(), dv) {
-                    let _ = writeln!(self.out, "{dpre}.v{dv}.copy_from_slice(&{spre}.v{sv});");
+                } else if (spre.as_str(), sv) == (dpre.as_str(), dv) {
+                    let _ = writeln!(
+                        code,
+                        "match {sexp} {{ Some(s0) => {dpre}.v{dv}.copy_within(s0..s0 + {n}, {d0}), None => {dpre}.v{dv}[{d0}..{d0} + {n}].fill(Default::default()) }}"
+                    );
+                } else {
+                    let _ = writeln!(
+                        code,
+                        "match {sexp} {{ Some(s0) => {dpre}.v{dv}[{d0}..{d0} + {n}].copy_from_slice(&{spre}.v{sv}[s0..s0 + {n}]), None => {dpre}.v{dv}[{d0}..{d0} + {n}].fill(Default::default()) }}"
+                    );
                 }
+                let _ = write!(self.out, "{dopen}{code}{dclose}");
                 Ok(true)
             }
             _ => Ok(false),
@@ -2027,6 +2192,32 @@ impl<'a> Fast<'a> {
                     format!("(({nv} as {}) << {c})", ty(rw)),
                 ),
                 Off::Never => (0, nv),
+                Off::Dyn(e) if rw <= 128 => {
+                    // the bit position is known only at run time: the closure computes the
+                    // shifted value and mask when the kernel runs the queue
+                    let e = e.clone();
+                    let one = |p: &str| {
+                        format!(
+                            "{{ let nvv = {nv} as u128; k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ let nv = setb(0, {rw}, lb, {bw}, nvv) as {t}; let m = setb(0, {rw}, lb, {bw}, {mk}) as {t}; let ex = &mut {pre}.v{v}[{p}]; *ex = (*ex & !m) | (nv & m);\n{after}let _ = &k; }})); }}\n",
+                            bw = l.w,
+                            mk = mask_u128(!0, l.w),
+                            t = ty(rw)
+                        )
+                    };
+                    return Ok(match &lin {
+                        Off::Never => String::new(),
+                        Off::Const(p) => {
+                            format!(
+                                "if let Some(lb) = {e} {{ {} }}\n",
+                                one(&format!("{p}usize"))
+                            )
+                        }
+                        Off::Dyn(le) => format!(
+                            "if let (Some(lb), Some(p)) = ({e}, {le}) {{ let p = p as usize; {} }}\n",
+                            one("p")
+                        ),
+                    });
+                }
                 _ => return unsup("non-blocking write to a dynamic part of an array element"),
             };
             let closure = |p: &str| {
@@ -2053,6 +2244,25 @@ impl<'a> Fast<'a> {
                     format!("(({nv} as {}) << {c})", ty(rw)),
                 ),
                 Off::Never => (0, nv),
+                Off::Dyn(e) if rw <= 128 => {
+                    let e = e.clone();
+                    let ent = |p: &str| {
+                        format!(
+                            "{pre}.q{v}.push(({p}, setb(0, {rw}, lb, {bw}, {nv} as u128) as {t}, setb(0, {rw}, lb, {bw}, {mk}) as {t}));\n",
+                            bw = l.w,
+                            mk = mask_u128(!0, l.w),
+                            t = ty(rw)
+                        )
+                    };
+                    let body = match lin {
+                        Off::Never => String::new(),
+                        Off::Const(p) => ent(&format!("{p}usize")),
+                        Off::Dyn(le) => {
+                            format!("if let Some(p) = {le} {{ {} }}\n", ent("p as usize"))
+                        }
+                    };
+                    return Ok(format!("if let Some(lb) = {e} {{ {body} }}\n{after}"));
+                }
                 _ => return unsup("non-blocking write to a dynamic part of an array element"),
             };
             let ent = |p: &str| format!("{pre}.q{v}.push(({p}, {nv}, {}));\n", lit(mask, rw));

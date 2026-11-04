@@ -150,6 +150,8 @@ pub struct GenReport {
     /// Why the static partition was not taken for a single-instance design that fell back to the
     /// event kernel (`None`: it was taken, or there was nothing static to run).
     pub static_why: Option<String>,
+    /// Units the emitter could not express, which stay on the event kernel (`Incomplete`).
+    pub forced_dynamic: usize,
     /// Ops of the largest generated unit function. `docs/spikes/s1-build-time.md` caps a
     /// function at 20000 ops (LLVM time grows superlinearly above that); a single unit above it
     /// is not split yet (straight-line chunks of the eval functions are, at 400 statements).
@@ -475,6 +477,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         static_ops: em.static_ops,
         files_written: files,
         static_why: em.static_why,
+        forced_dynamic: em.forced_dynamic,
         max_fn_ops: em.max_fn_ops,
     })
 }

@@ -1579,6 +1579,7 @@ fn main() {{
         static_why: plan
             .is_none()
             .then(|| "hierarchy on the event kernel".to_string()),
+        forced_dynamic: plan.map_or(0, |p| p.forced),
         max_fn_ops: plan.map_or(0, |p| p.max_fn_ops),
         uses_dpi,
     })

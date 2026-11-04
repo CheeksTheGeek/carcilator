@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Shapes the static emitter used to refuse (the unit stayed on the event kernel as `Incomplete`,
+//! dragging its readers and writers along): each design must now run entirely in the static
+//! schedule (`last_forced_dynamic() == 0`) and print what the interpreter prints.
+mod common;
+use common::*;
+use std::path::PathBuf;
+
+fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
+    let dir = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("carc-cn-incomplete");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.sv"));
+    std::fs::write(&path, src).unwrap();
+    let opts = carc_options::options::Options::parse(&[
+        "--binary".to_string(),
+        "-Wno-fatal".to_string(),
+        path.display().to_string(),
+    ])
+    .expect("options");
+    let mut diag = carc_util::Diag::new_buffered();
+    let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    let mut d = carc_elab::elaborate(&sd, &mut diag);
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    carc_ir::verify(&d).expect("verifies");
+    d
+}
+
+/// Native equals the interpreter, the static path is taken and nothing is forced dynamic.
+fn check(name: &str, src: &str, expect: &str) {
+    let d = elaborate_src(name, src);
+    let want = interp(&d);
+    assert!(
+        want.1.contains(expect),
+        "{name}: interpreter output: {}",
+        want.1
+    );
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(last_static_units() > 0, "{name}: nothing static");
+    assert_eq!(
+        last_forced_dynamic(),
+        0,
+        "{name}: units the emitter could not express stayed on the event kernel"
+    );
+}
+
+/// The ibex lockstep shadow registers: a row of a two-dimensional unpacked array assigned an
+/// aggregate constant, assigned the previous row, assigned a one-dimensional array port, and read
+/// whole by a continuous assignment.
+#[test]
+fn rows_of_a_two_dimensional_array_are_copied_and_cleared_statically() {
+    check(
+        "inc_rows",
+        r#"
+module top;
+  localparam A = 3, B = 3;
+  logic clk = 0, rst_n = 0;
+  logic [3:0] q [A][B];
+  logic [3:0] inp [B];
+  logic [3:0] outp [B];
+  assign outp = q[0];
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      for (int unsigned i = 0; i < A; i++) q[i] <= '{default: 0};
+    end else begin
+      for (int unsigned i = 0; i < A - 1; i++) q[i] <= q[i+1];
+      q[A-1] <= inp;
+    end
+  end
+  always #5 clk = ~clk;
+  int n = 0;
+  always @(posedge clk) begin
+    n <= n + 1;
+    inp[0] <= 4'(n); inp[1] <= 4'(n + 1); inp[2] <= 4'(n + 2);
+  end
+  initial begin
+    #12 rst_n = 1;
+    #100 $display("rows %0d %0d %0d | %0d %0d %0d | %0d", q[0][0], q[0][1], q[0][2], outp[0], outp[1], outp[2], q[2][1]);
+    $finish;
+  end
+endmodule
+"#,
+        "rows ",
+    );
+}
+
+/// The generic `prim_ram_1p`: a non-blocking write of single bits of an array element at a run
+/// time bit position, `mem[addr][i] <= wdata[i]` under a bit mask.
+#[test]
+fn nonblocking_bit_writes_into_array_elements_run_statically() {
+    check(
+        "inc_bitnba",
+        r#"
+module top;
+  logic clk = 0;
+  logic [7:0] mem [0:3];
+  logic [7:0] rdata;
+  logic [1:0] addr;
+  logic [7:0] wdata, wmask;
+  int n = 0;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin
+    n <= n + 1;
+    addr <= 2'(n);
+    wdata <= 8'(n * 37 + 5);
+    wmask <= 8'(n * 91 + 3);
+  end
+  always @(posedge clk) begin
+    for (int i = 0; i < 8; i++) if (wmask[i]) mem[addr][i] <= wdata[i];
+    rdata <= mem[addr];
+  end
+  initial begin
+    for (int j = 0; j < 4; j++) mem[j] = 8'h5a;
+    #200 $display("bitnba %h %h %h %h %h", mem[0], mem[1], mem[2], mem[3], rdata);
+    $finish;
+  end
+endmodule
+"#,
+        "bitnba ",
+    );
+}

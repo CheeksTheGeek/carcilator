@@ -135,3 +135,33 @@ saw `lq == c4 == 0` and stored `c1 = ~0`; the schedule runs `c4` first, so `lq !
 the LRM allows (4.5, 4.7, 9.2.2.2: every always_comb starts at time 0 in no stated order). The random differential therefore
 compares the scheduled run with the interpreter only for designs without settled units (`Schedule::settled`), and checks that
 the scheduled run finishes for the others (56 of the 57 designs with settled units agree with the interpreter anyway).
+
+## 3. Census (OpenTitan, flat plan)
+
+CENSUS_PLACEHOLDER
+
+## 4. Interface with the code generator (v8-arrloop)
+
+What `carc-schedule` hands over and what it expects (the lane brief asks for this to be agreed with v8-arrloop; their
+worktree had no `docs/spikes/v8-arrloop.md` while I worked, so this is the proposal as implemented and tested):
+
+* `CombStep::Loop { units, proven, settled }`. `proven` is unchanged (stateless, one fixed point). **`settled`** (new):
+  not proven, but static by the settle rule; every member is stateless or an idempotent latch (`Sched::idempotent`: does not
+  read what it writes), `units` is in `settle_order`. It is never set together with `proven`. A generator that does not know
+  the flag may keep running the loop as an iterated settle loop (snapshot compare of the written variables until nothing
+  changes): that is still a legal execution, only slower for big loops.
+* `stat.rs` (this lane, commit `58b0af0`): `proven || settled` loops of a flat design are expanded into per-unit steps of the
+  dirty-driven evaluation (the `proven` expansion that existed), so a member runs only when something it reads changed. The
+  repetition is bounded: the dirty pass loops `run_dirty`, `dw<N>` count their passes and stop at `--converge-limit` with
+  `DIDNOTCONVERGE: ... (settled loops: <n> units at <instance>.<first written variable>, ...)` (up to 8 loops named; the
+  cluster mark that a backward edge sets inside one cluster is bounded by the same counter). Test
+  `oscillating_settled_loop_reports_didnotconverge` (red first: the generated simulator spun for ever).
+* Loops through an unpacked array: `stat.rs through_array` still keeps them one iterated settle step (an array write marks
+  only the readers after the writer), and `Sched::through_array` keeps them event-driven unless `CARC_SETTLE_ARRAYS=1`. When
+  v8-arrloop makes array edges dirty-driven it should (a) drop the `through_array` guard in `stat.rs` for `settled` loops and
+  (b) drop `settle_arrays()` (one function in `build.rs`) so the schedule applies the rule to array loops by default. With
+  `CARC_SETTLE_ARRAYS=1` the schedule already cuts such loops down to feedback groups.
+* `Schedule::settled`: the units that are static only because of the rule (for tests, census).
+* Env switches (generation time): `CARC_NO_SETTLE=1` restores the old rule exactly, `CARC_SETTLE_ARRAYS=1` (above),
+  `CARC_NO_LATCH_RULE=1` (experiment of section 1.3: no latch/loop is ever made dynamic by `LatchGlitch`), `CARC_SCHED_DEBUG=1`
+  prints `SCHED-SETTLED latch|group|loop` and `SCHED-SETTLED kept-latch|kept-group|kept-loop|kept-loop-array` census lines.

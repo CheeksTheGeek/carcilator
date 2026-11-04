@@ -1268,6 +1268,26 @@ fn settled_loop_and_latch_run_as_dirty_driven_steps() {
     );
 }
 
+/// A latch enabled by comb logic of a clock and a flop (`clk & en_f`) is open at the rising edge
+/// while the NBA region has not yet committed `en_f` (IEEE 1800-2023 4.5: the Active region
+/// drains first): the static evaluation runs the input-dependent comb logic before the clocked
+/// groups, so the settle rule keeps that instant. Equal to the interpreter, static by the rule.
+/// A guard, not red first: a schedule that evaluated comb logic only after the commit would fail it.
+#[test]
+fn settled_latch_sees_the_pre_nba_clock_instant() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/settle_pre_nba.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "settle_pre_nba");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("lat=10"), "{}", got.1);
+    assert!(
+        last_static_units() >= 3,
+        "the latch went dynamic: {} static units",
+        last_static_units()
+    );
+}
+
 /// A settled loop has no uniqueness proof, so it can oscillate: the dirty-driven passes stop at the
 /// converge limit with DIDNOTCONVERGE (Verilator's wording) instead of spinning.
 #[test]

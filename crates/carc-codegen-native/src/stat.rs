@@ -3962,14 +3962,29 @@ fn plan_with(
         // Verilator's settle loop (`--converge-limit`, DIDNOTCONVERGE), here and in `run_dirty`.
         let conv_lim = sch.options.converge_limit;
         let conv_names = loop_names.join(", ").replace('"', "'");
+        // only designs with a settled loop pay for the counters: a proven loop cannot oscillate
+        let bounded = !loop_names.is_empty();
         let conv_fail = format!(
             "k.fail(\"DIDNOTCONVERGE: combinational logic did not converge after '--converge-limit' of {conv_lim} tries (settled loops: {conv_names})\".to_string());"
         );
+        let bdecl = if bounded { "let mut r = 0u32;" } else { "" };
+        let bchk_run = if bounded {
+            format!(
+                "r += 1; if r >= {conv_lim} {{ {conv_fail} for w in s.dm.iter_mut() {{ *w = 0; }} break; }}"
+            )
+        } else {
+            String::new()
+        };
         for (w, chunk) in cl_calls.chunks(64).enumerate() {
+            let bchk_w = if bounded {
+                format!("r += 1; if r >= {conv_lim} {{ {conv_fail} s.dm[{w}] = 0; break; }}")
+            } else {
+                String::new()
+            };
             if old_dw {
                 let _ = writeln!(
                     code,
-                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  let mut r = 0u32;\n  while s.dm[{w}] != 0 {{\n{}\n    r += 1;\n    if r >= {conv_lim} {{ {conv_fail} s.dm[{w}] = 0; break; }}\n  }}\n}}\n",
+                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  {bdecl}\n  while s.dm[{w}] != 0 {{\n{}\n    {bchk_w}\n  }}\n}}\n",
                     chunk.join("\n")
                 );
             } else {
@@ -3978,7 +3993,7 @@ fn plan_with(
                     .collect();
                 let _ = writeln!(
                     code,
-                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut r = 0u32;\n    while s.dm[{w}] != 0 {{\n        r += 1;\n        if r >= {conv_lim} {{\n            {conv_fail}\n            s.dm[{w}] = 0;\n            break;\n        }}\n        let mut pos = 0u32;\n        loop {{\n            let m = s.dm[{w}] & (u64::MAX << pos);\n            if m == 0 {{\n                break;\n            }}\n            let b = m.trailing_zeros();\n            s.dm[{w}] &= !(1u64 << b);\n            match b {{\n{arms}                _ => {{}}\n            }}\n            if b == 63 {{\n                break;\n            }}\n            pos = b + 1;\n        }}\n    }}\n}}\n"
+                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    {bdecl}\n    while s.dm[{w}] != 0 {{\n        {bchk_w}\n        let mut pos = 0u32;\n        loop {{\n            let m = s.dm[{w}] & (u64::MAX << pos);\n            if m == 0 {{\n                break;\n            }}\n            let b = m.trailing_zeros();\n            s.dm[{w}] &= !(1u64 << b);\n            match b {{\n{arms}                _ => {{}}\n            }}\n            if b == 63 {{\n                break;\n            }}\n            pos = b + 1;\n        }}\n    }}\n}}\n"
                 );
             }
             functions += 1;
@@ -3999,7 +4014,7 @@ fn plan_with(
         // that oscillates does for ever: bounded like Verilator's settle loop (`--converge-limit`).
         let _ = writeln!(
             code,
-            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}    let mut r = 0u32;\n    loop {{\n        #[allow(unused_mut)] let mut any = false;\n{pass}        if !any {{ break; }}\n        r += 1;\n        if r >= {conv_lim} {{\n            {conv_fail}\n            for w in s.dm.iter_mut() {{ *w = 0; }}\n            break;\n        }}\n    }}\n}}\n"
+            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}    {bdecl}\n    loop {{\n        #[allow(unused_mut)] let mut any = false;\n{pass}        if !any {{ break; }}\n        {bchk_run}\n    }}\n}}\n"
         );
         functions += 1;
         let _ = writeln!(

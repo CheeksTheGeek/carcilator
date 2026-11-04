@@ -2502,6 +2502,10 @@ impl<'a> Fast<'a> {
         if self.emit_agg(vid, vd)? {
             return Ok(());
         }
+        if self.known_wide_src(vid).is_some() {
+            // no local: `quad.rs` selects its parts from the two-state source
+            return Ok(());
+        }
         if self.q_involved(vid, vd) {
             return self.emit_op_q(vid, vd);
         }
@@ -3903,7 +3907,10 @@ impl<'a> Fast<'a> {
         }
         if self.multi {
             for (id, vd) in body.values.iter_enumerated() {
-                if matches!(vd.op, Op::Write { .. }) || self.alias.contains_key(&id) {
+                if matches!(vd.op, Op::Write { .. })
+                    || self.alias.contains_key(&id)
+                    || self.known_wide_src(id).is_some()
+                {
                     continue;
                 }
                 // System tasks have no value; string constants are used by name.

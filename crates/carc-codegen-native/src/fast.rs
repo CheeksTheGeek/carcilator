@@ -936,6 +936,23 @@ pub(crate) struct SplitCfg {
     pub tf: u64,
 }
 
+/// A value that is bits `[off +: w]` of `base`, a wide SSA local that stays as it is: a select of
+/// a select of a select (`in[x][y][z]` of a 1 600-bit Keccak state) is one select of the base
+/// (`CARC_NO_SEL_FUSE=1` at generation time keeps the chain).
+#[derive(Clone)]
+pub(super) struct SelInfo {
+    pub base: String,
+    pub rw: u32,
+    /// `Option<i64>` expression of the position in `base`.
+    pub off: String,
+    pub w: u32,
+    /// Boolean expression: every select of the chain was inside its source (otherwise the chain
+    /// is evaluated as written).
+    pub guard: String,
+    /// The value as an expression of `base` alone.
+    pub unf: String,
+}
+
 pub(crate) struct Fast<'a> {
     d: &'a Design,
     def: DefId,
@@ -952,6 +969,8 @@ pub(crate) struct Fast<'a> {
     cur_pos: usize,
     /// Values read in place (`plan_alias`).
     alias: HashMap<ValueId, String>,
+    /// Values that are a select of a stable wide base (`SelInfo`), for fusing a chain of selects.
+    selinfo: HashMap<ValueId, SelInfo>,
     /// The variables a plain body writes (set by `plan_alias`): a whole wide element of any other
     /// array, at a position that is a constant when the read is emitted, is read in place.
     alias_written: Option<std::collections::HashSet<(String, usize)>>,
@@ -1195,6 +1214,7 @@ impl<'a> Fast<'a> {
             lbl: None,
             cur_pos: 0,
             alias: HashMap::new(),
+            selinfo: HashMap::new(),
             alias_written: None,
             scans: Vec::new(),
             aggs: HashMap::new(),
@@ -2164,6 +2184,58 @@ impl<'a> Fast<'a> {
     }
 
     /// Expression (type for `l.w`) reading the selected bits; out-of-range bits read 0.
+    /// `Option<i64>` expression of an offset (`None` for a position outside every value).
+    fn off_opt(off: &Off) -> Option<String> {
+        match off {
+            Off::Never => None,
+            Off::Const(c) => Some(format!("Some({c}i64)")),
+            Off::Dyn(e) => Some(e.clone()),
+        }
+    }
+
+    /// The select of bits `[off +: w]` of `value` fused with the select that made `value`, when
+    /// `value` is one (`selinfo`); records the result as a select of the same base.
+    pub(super) fn fuse_select(
+        &mut self,
+        vid: ValueId,
+        value: ValueId,
+        off2: &Off,
+        w2: u32,
+    ) -> Option<String> {
+        if std::env::var_os("CARC_NO_SEL_FUSE").is_some() {
+            return None;
+        }
+        let i = self.selinfo.get(&value)?.clone();
+        let e2 = Self::off_opt(off2)?;
+        let guard = format!(
+            "({}) && matches!({e2}, Some(l2) if l2 >= 0 && l2 + {w2} <= {})",
+            i.guard, i.w
+        );
+        let off = format!("ops::addo({}, {e2})", i.off);
+        let at = |base: &str, rw: u32, o: &Off| {
+            if rw > 128 {
+                wide::sel_expr_w(base, rw, o, w2)
+            } else {
+                self.sel_expr(base, rw, o, w2)
+            }
+        };
+        let fast = at(&i.base, i.rw, &Off::Dyn(off.clone()));
+        let unf = at(&format!("{{ {} }}", i.unf), i.w, off2);
+        let e = format!("(if {guard} {{ {fast} }} else {{ {unf} }})");
+        self.selinfo.insert(
+            vid,
+            SelInfo {
+                base: i.base,
+                rw: i.rw,
+                off,
+                w: w2,
+                guard,
+                unf,
+            },
+        );
+        Some(e)
+    }
+
     fn sel_expr(&self, base: &str, root_w: u32, off: &Off, w: u32) -> String {
         match off {
             Off::Never => format!("0{}", ty(w)),
@@ -2701,7 +2773,10 @@ impl<'a> Fast<'a> {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 let (wv, _) = self.vw(*value)?;
                 let off = self.index_of(*lsb)?;
-                let e = self.sel_expr(&self.vn(*value), wv, &off, *width);
+                let e = match self.fuse_select(vid, *value, &off, *width) {
+                    Some(e) => e,
+                    None => self.sel_expr(&self.vn(*value), wv, &off, *width),
+                };
                 self.set(vid, &conv(&e, *width, w));
             }
             Op::ZExt(a) | Op::Trunc(a) | Op::Cast(a) => {

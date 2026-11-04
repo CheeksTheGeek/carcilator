@@ -164,6 +164,7 @@ impl Fast<'_> {
                 let (w, _) = self.vwd(vid)?;
                 let e = self.read_place_w(p, w)?;
                 // a read taken in place (`plan_alias`) has no local: its uses name the field
+                self.note_select(vid, p, &e);
                 if !self.alias.contains_key(&vid) {
                     match self.arr_row_alias(p, w) {
                         // a whole wide element of an array the body never writes (the Keccak
@@ -258,7 +259,14 @@ impl Fast<'_> {
                     conv(&self.vn(*value), wv, wv.max(129))
                 };
                 let rw = wv.max(129);
-                let e = sel_expr_w(&base, rw, &off, *width);
+                let e = match self.fuse_select(vid, *value, &off, *width) {
+                    Some(e) => e,
+                    None => {
+                        let e = sel_expr_w(&base, rw, &off, *width);
+                        self.note_extract(vid, &base, wv, &off, *width, &e);
+                        e
+                    }
+                };
                 self.set(vid, &conv(&e, *width, w));
             }
             Op::ZExt(a) | Op::Trunc(a) | Op::Cast(a) => {
@@ -422,6 +430,54 @@ impl Fast<'_> {
             },
             _ => return unsup("wide parameter"),
         })
+    }
+
+    /// Remember a select of a wide SSA value `base` (`v<n>`) for `fuse_select`.
+    fn note_extract(&mut self, vid: ValueId, base: &str, wv: u32, off: &Off, w: u32, e: &str) {
+        if wv <= 128
+            || base.len() < 2
+            || !base.starts_with('v')
+            || !base[1..].bytes().all(|b| b.is_ascii_digit())
+        {
+            return;
+        }
+        let Some(off) = Self::off_opt(off) else { return };
+        self.selinfo.insert(
+            vid,
+            SelInfo {
+                base: base.to_string(),
+                rw: wv,
+                off,
+                w,
+                guard: "true".to_string(),
+                unf: e.to_string(),
+            },
+        );
+    }
+
+    /// Remember a read of bits of a wide SSA local (`v<n>`) as a select, for `fuse_select`.
+    fn note_select(&mut self, vid: ValueId, p: &Place, e: &str) {
+        let Ok(l) = self.resolve(p) else { return };
+        let Root::Local(name) = &l.root else { return };
+        if l.root_w <= 128
+            || name.len() < 2
+            || !name.starts_with('v')
+            || !name[1..].bytes().all(|b| b.is_ascii_digit())
+        {
+            return;
+        }
+        let Some(off) = Self::off_opt(&l.off) else { return };
+        self.selinfo.insert(
+            vid,
+            SelInfo {
+                base: name.clone(),
+                rw: l.root_w,
+                off,
+                w: l.w,
+                guard: "true".to_string(),
+                unf: e.to_string(),
+            },
+        );
     }
 
     /// The storage expression of a read of a whole wide array element at a constant position, when

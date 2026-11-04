@@ -112,3 +112,40 @@ endmodule
         .count();
     assert_eq!(copies, 0, "wide array rows are still copied to locals");
 }
+
+/// `in[x][y][z]` of a 1 600-bit packed `[4:0][4:0][63:0]` value, bit by bit in loops (the Keccak
+/// state transposition of OpenTitan's `keccak_round`): the chain of selects is one select of the
+/// base, and the bits still equal the interpreter's (the loop also reads positions outside).
+#[test]
+fn a_chain_of_selects_of_a_wide_value_is_one_select() {
+    let src = r#"
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  typedef logic [4:0][4:0][63:0] st_t;
+  function automatic st_t xpose(st_t a);
+    st_t r;
+    for (int x = 0; x < 5; x++)
+      for (int y = 0; y < 5; y++)
+        for (int z = 0; z < 64; z++)
+          r[y][x][(z + 3 * x + y) % 64] = a[x][y][z];
+    return r;
+  endfunction
+  st_t a, b;
+  int n = 0;
+  initial #205 $finish;
+  always @(posedge clk) begin
+    n <= n + 1;
+    for (int i = 0; i < 25; i++) a[i / 5][i % 5] <= {64{1'b0}} | (64'(n) * 64'h9e3779b97f4a7c15 + 64'(i));
+  end
+  assign b = xpose(a);
+  always @(posedge clk) if (n > 0) $display("%h", b[3][2] ^ b[0][4] ^ b[4][4]);
+endmodule
+"#;
+    check("ly_chain", src, "");
+    let text = last_source();
+    std::fs::write(std::env::temp_dir().join("ly_chain.rs"), &text).unwrap();
+    if std::env::var_os("CARC_NO_SEL_FUSE").is_none() {
+        assert!(text.contains("&& matches!("), "the chain of selects was not fused");
+    }
+}

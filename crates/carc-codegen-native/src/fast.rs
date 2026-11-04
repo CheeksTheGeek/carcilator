@@ -622,7 +622,7 @@ pub(crate) fn param_array(d: &Design, def: DefId, v: VarId) -> Option<String> {
                     let mut limbs: Vec<u64> = (0..n)
                         .map(|k| b.value.get(k).copied().unwrap_or(0))
                         .collect();
-                    if w % 64 != 0
+                    if !w.is_multiple_of(64)
                         && let Some(top) = limbs.last_mut()
                     {
                         *top &= (1u64 << (w % 64)) - 1;

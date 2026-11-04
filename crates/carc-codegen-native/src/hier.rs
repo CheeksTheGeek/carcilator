@@ -1125,30 +1125,75 @@ pub(crate) fn emit_planned(
                 next_driver += 1;
                 next_driver | PROC_DRIVER
             };
-            let code = match emit_proc(
-                &mut cx,
-                &mut out,
-                i,
-                pid.index(),
-                body,
-                spawn_kind(p),
-                &p.sens,
-                p.kind == ProcKind::AlwaysComb,
-                driver,
-                p.kind,
-                plan.and_then(|pl| {
-                    (iid == design.tops[0])
-                        .then(|| pl.splits.get(&pid.index()))
-                        .flatten()
-                }),
-            ) {
-                Ok(c) => c,
-                // collect every array the event kernel reaches; the caller replans without them
-                Err(crate::GenError::Unsupported(m)) if m.contains("NATARR:") => {
-                    array_hits.push(m);
-                    continue;
+            // `CARC_NATIVE_PROCS=148296,...`: where these processes are (a profile names threads
+            // by their process number)
+            if std::env::var("CARC_NATIVE_PROCS").is_ok_and(|l| {
+                l.split(',')
+                    .any(|x| x.trim().parse::<usize>().is_ok_and(|n| n == pid.index()))
+            }) {
+                let mut names: Vec<String> = Vec::new();
+                for vd in body.values.iter() {
+                    if let carc_ir::Op::Write { place, .. } = &vd.op {
+                        crate::design::written_cells(place, &mut |c| {
+                            let n = def.vars[carc_ir::VarId::new(c)].name.as_str().to_string();
+                            if !names.contains(&n) && names.len() < 4 {
+                                names.push(n);
+                            }
+                        });
+                    }
                 }
-                Err(e) => return Err(e),
+                eprintln!(
+                    "carc-native: proc p{} {:?} writes {names:?}",
+                    pid.index(),
+                    p.kind
+                );
+            }
+            // A process names the first array it cannot reach and stops: with that array out of
+            // the native fields in this emission it is emitted again, which names the next one.
+            // The caller replans without all of them (one plan per array of a pipeline of forty
+            // `rvfi_stage_*` arrays otherwise: a plan of flat OpenTitan takes a minute and a half).
+            let mut tries = 0;
+            let code = loop {
+                match emit_proc(
+                    &mut cx,
+                    &mut out,
+                    i,
+                    pid.index(),
+                    body,
+                    spawn_kind(p),
+                    &p.sens,
+                    p.kind == ProcKind::AlwaysComb,
+                    driver,
+                    p.kind,
+                    plan.and_then(|pl| {
+                        (iid == design.tops[0])
+                            .then(|| pl.splits.get(&pid.index()))
+                            .flatten()
+                    }),
+                ) {
+                    Ok(c) => break Some(c),
+                    // collect every array the event kernel reaches; the caller replans without them
+                    Err(crate::GenError::Unsupported(m)) if m.contains("NATARR:") => {
+                        let fresh = crate::design::natarr_hits(&m)
+                            .into_iter()
+                            .filter(|v| cx.native_arr.remove(v))
+                            .count();
+                        array_hits.push(m);
+                        tries += 1;
+                        if fresh == 0
+                            || tries > 256
+                            || std::env::var_os("CARC_NO_ARRAY_RETRY").is_some()
+                        {
+                            break None;
+                        }
+                    }
+                    // an array already out of the fields in this emission: the replan decides
+                    Err(_) if tries > 0 => break None,
+                    Err(e) => return Err(e),
+                }
+            };
+            let Some(code) = code else {
+                continue;
             };
             out.spawns.push(SpawnStmt {
                 pass,
@@ -1397,8 +1442,11 @@ pub(crate) fn emit_planned(
     let sd_field = plan.map_or(String::new(), |p| format!("    pub sd: D{},\n", p.top_def));
     let _ = write!(
         s,
-        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub strn: Vec<(usize, u8, u8)>,\n    pub time0: Vec<u32>,\n{sd_field}{frame_fields}{st_fields}}}\n\n{new_fn}{init_fns}{}\n{fn_structs}\n{}{}\n{inst_structs}{start_fns}",
-        out.frames, out.funcs, cx.extra_funcs
+        "pub struct World {{\n{fields}    pub k: Vec<BitVec>,\n    pub drv: usize,\n    pub strn: Vec<(usize, u8, u8)>,\n    pub time0: Vec<u32>,\n{sd_field}{frame_fields}{st_fields}}}\n\n{new_fn}{init_fns}{}\n{fn_structs}\n{}{}\n{}{inst_structs}{start_fns}",
+        out.frames,
+        out.funcs,
+        cx.extra_funcs,
+        crate::fast::pure_module(&cx.pure_fns)
     );
     let uses_dpi = !cx.imports.is_empty() || (lay.cxx_main && !design.exports.is_empty());
     if uses_dpi {

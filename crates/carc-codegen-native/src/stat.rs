@@ -5188,6 +5188,72 @@ fn mentions(e: &str, k: &str) -> bool {
     false
 }
 
+/// The arrays the replan of `design.rs` takes out of the native fields after `ex` (the arrays
+/// event-driven code reached), without another plan: a unit that touches an excluded array cannot
+/// be emitted statically (`variable is not a native field`) and runs on the event kernel; an
+/// implicitly sensitive unit there (`assign`, `always_comb`) subscribes to every array it reads,
+/// and a native array has no cell to subscribe to, so those leave the native fields too, and the
+/// units touching them in turn. Flat OpenTitan has chains of hundreds of such arrays, one per
+/// plan (a plan takes a minute and a half) when only the failed emission names them. The result
+/// only anticipates what the emission reports, so it cannot exclude an array the replan would
+/// keep native: the units it concerns are the ones the plan would send to the kernel anyway.
+pub(crate) fn array_cascade(
+    d: &Design,
+    top_def: carc_ir::DefId,
+    ex: &mut std::collections::HashSet<(usize, usize)>,
+) -> usize {
+    let dd = &d.defs[top_def];
+    let is_arr = |v: usize| {
+        matches!(
+            d.types.get(dd.vars[carc_ir::VarId::new(v)].ty),
+            carc_ir::Type::Unpacked { .. }
+        )
+    };
+    // per implicitly sensitive process: the arrays it reads and the arrays it touches
+    let mut procs: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
+    for p in dd.procs.iter() {
+        if !matches!(p.sens, carc_ir::Sensitivity::Implicit) {
+            continue;
+        }
+        let (mut r, mut w, mut ev) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        scan_refs(
+            d,
+            top_def,
+            &dd.bodies[p.body],
+            None,
+            &mut r,
+            &mut w,
+            &mut ev,
+            &mut BTreeSet::new(),
+        );
+        let reads: Vec<usize> = r.iter().copied().filter(|v| is_arr(*v)).collect();
+        let touch: Vec<usize> = r
+            .iter()
+            .chain(w.iter())
+            .copied()
+            .filter(|v| is_arr(*v))
+            .collect();
+        if !reads.is_empty() {
+            procs.push((reads, touch));
+        }
+    }
+    let before = ex.len();
+    loop {
+        let mut changed = false;
+        for (reads, touch) in &procs {
+            if touch.iter().any(|v| ex.contains(&(top_def.index(), *v))) {
+                for v in reads {
+                    changed |= ex.insert((top_def.index(), *v));
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    ex.len() - before
+}
+
 /// Wide (more than 128 bits) variables of the top Definition that become native `[u64; K]`
 /// fields: no code outside the static units touches them, so no kernel interface is needed.
 /// They stay in the schedule's `opaque` set (the closure rules still apply to a wide variable a
@@ -5239,6 +5305,9 @@ fn wide_native_set(
         )
     };
     let mut touched: BTreeSet<usize> = BTreeSet::new();
+    // `CARC_NATIVE_LOG`: which event-driven units keep each wide candidate a kernel value
+    let log = std::env::var_os("CARC_NATIVE_LOG").is_some();
+    let mut why: std::collections::BTreeMap<usize, (usize, String)> = Default::default();
     let scan = |body: &carc_ir::Body, touched: &mut BTreeSet<usize>| {
         let (mut w, mut ev) = (BTreeSet::new(), BTreeSet::new());
         scan_refs(
@@ -5271,6 +5340,24 @@ fn wide_native_set(
                 }
             }
         }
+        if log {
+            let mut mine = BTreeSet::new();
+            scan(&dd.bodies[p.body], &mut mine);
+            for c in mine.intersection(&cand) {
+                let e = why.entry(*c).or_insert_with(|| {
+                    (
+                        0,
+                        format!(
+                            "first: proc {} ({:?}, unit {:?})",
+                            pid.index(),
+                            p.kind,
+                            unit
+                        ),
+                    )
+                });
+                e.0 += 1;
+            }
+        }
     }
     for var in dd.vars.iter() {
         if let Some(b) = var.init {
@@ -5287,6 +5374,22 @@ fn wide_native_set(
     for v in cand {
         if !touched.contains(&v) {
             out.insert((top_def.index(), v));
+        }
+    }
+    if log {
+        let mut rows: Vec<_> = why.iter().collect();
+        rows.sort_by_key(|(_, (n, _))| std::cmp::Reverse(*n));
+        eprintln!(
+            "carc-native: wide candidates {}, native {}, kept as kernel values by event-driven units {}",
+            out.len() + rows.len(),
+            out.len(),
+            rows.len()
+        );
+        for (c, (n, first)) in rows.iter().take(25) {
+            eprintln!(
+                "carc-native:   wide `{}` touched by {n} event-driven procs, {first}",
+                dd.vars[carc_ir::VarId::new(**c)].name.as_str()
+            );
         }
     }
     out
@@ -5363,6 +5466,9 @@ fn quad_native_set(
         )
     };
     let mut touched: BTreeSet<usize> = BTreeSet::new();
+    // `CARC_NATIVE_LOG`: which event-driven units keep each wide candidate a kernel value
+    let log = std::env::var_os("CARC_NATIVE_LOG").is_some();
+    let mut why: std::collections::BTreeMap<usize, (usize, String)> = Default::default();
     let scan = |body: &carc_ir::Body, touched: &mut BTreeSet<usize>| {
         let (mut w, mut ev) = (BTreeSet::new(), BTreeSet::new());
         scan_refs(
@@ -5393,6 +5499,24 @@ fn quad_native_set(
                 if let Some(c) = var_cell(&t.place) {
                     touched.insert(c);
                 }
+            }
+        }
+        if log {
+            let mut mine = BTreeSet::new();
+            scan(&dd.bodies[p.body], &mut mine);
+            for c in mine.intersection(&cand) {
+                let e = why.entry(*c).or_insert_with(|| {
+                    (
+                        0,
+                        format!(
+                            "first: proc {} ({:?}, unit {:?})",
+                            pid.index(),
+                            p.kind,
+                            unit
+                        ),
+                    )
+                });
+                e.0 += 1;
             }
         }
     }

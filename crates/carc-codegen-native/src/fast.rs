@@ -189,6 +189,155 @@ pub(crate) fn nat_width(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     nat_width_2s(d, def, v)
 }
 
+/// A function generated for event-driven callers (see [`pure_function`]).
+pub(crate) struct PureFn {
+    /// Rust name (inside the module [`pure_module`] builds).
+    pub name: String,
+    /// Parameters (local, direction, width).
+    pub params: Vec<(usize, ArgDir, u32)>,
+    /// Width of the returned value (`None`: void).
+    pub ret: Option<u32>,
+}
+
+/// Generate function `fid` of `def` (of package `pkg` when given) as typed Rust (`uN` / `[u64; K]`
+/// values, the static emitter's code) for a caller that runs on the event kernel. Only a function
+/// that names no module variable qualifies (reading or writing one needs the kernel's cells), and
+/// no system task: the result is a plain function of its arguments. `sink` collects the generated
+/// functions (the callees too); [`pure_module`] renders them.
+pub(crate) fn pure_function(
+    d: &Design,
+    def: DefId,
+    pkg: Option<carc_ir::PkgId>,
+    fid: carc_ir::FuncId,
+    nargs: usize,
+    sink: &Funcs,
+) -> Res<PureFn> {
+    let kids = ChildMap::new();
+    let cbody = match pkg {
+        None => &d.defs[def].bodies[d.defs[def].funcs[fid].body],
+        Some(p) => &d.packages[p].bodies[d.packages[p].funcs[fid].body],
+    };
+    let mut f = Fast::new(d, def, &kids, cbody, "s");
+    f.funcs = Some(sink.clone());
+    f.pure_state = true;
+    let (name, params, ret, _) = f.ensure_func(sink, pkg, fid, Some(nargs))?;
+    let key = (
+        pkg.map_or(def.index(), |p| PKG_KEY + p.index()),
+        fid.index(),
+    );
+    let out = sink.borrow().done[&key].clone();
+    if !out.rd.is_empty() || !out.wr.is_empty() {
+        return unsup("function names a module variable");
+    }
+    Ok(PureFn { name, params, ret })
+}
+
+/// The module `pf` holding the functions of [`pure_function`] that name no state (empty when
+/// there is none). It sits in the crate beside the integer helpers of the typed thread bodies
+/// (`use super::*`).
+pub(crate) fn pure_module(sink: &Funcs) -> String {
+    let s = sink.borrow();
+    let mut body = String::new();
+    for out in s.done.values() {
+        if out.rd.is_empty() && out.wr.is_empty() {
+            body.push_str(&out.text);
+            body.push('\n');
+        }
+    }
+    if body.is_empty() {
+        return String::new();
+    }
+    format!(
+        "#[allow(dead_code, unused, non_snake_case, clippy::all)]\npub mod pf {{\nuse super::*;\n{PRELUDE_WIDE}\n{body}}}\n"
+    )
+}
+
+/// Why `v` has no native field, as a short tag (`CARC_NATIVE_LOG` counts the tags): the cause
+/// classes of the "variable is not a native field" refusals (docs/spikes/v8-ot2.md).
+pub(crate) fn not_native_cause(d: &Design, def: DefId, v: VarId) -> String {
+    let var = &d.defs[def].vars[v];
+    if matches!(var.kind, VarKind::Param { .. }) {
+        return "cause: parameter".into();
+    }
+    if is_excluded(def.index(), v.index()) {
+        return "cause: kept out of the native fields (resolved net or array)".into();
+    }
+    let Some(i) = d.types.bits_info(var.ty) else {
+        let mut t = var.ty;
+        let mut len = 1usize;
+        let mut any = false;
+        while let Type::Unpacked { elem, range } = d.types.get(t) {
+            len = len.saturating_mul(range.len() as usize);
+            t = *elem;
+            any = true;
+        }
+        if !any {
+            return "cause: not a bit vector (real, string, struct, class, queue, ...)".into();
+        }
+        let Some(e) = d.types.bits_info(t) else {
+            return "cause: unpacked array of elements that are not bit vectors".into();
+        };
+        if e.four_state {
+            return format!(
+                "cause: unpacked array of four-state elements ({} bits)",
+                e.width
+            );
+        }
+        if len > MAX_ARR {
+            return "cause: unpacked array over the element limit".into();
+        }
+        if e.width > MAX_WIDE {
+            return format!(
+                "cause: unpacked array of {}-bit elements, wider than {MAX_WIDE}",
+                e.width
+            );
+        }
+        if e.width > 128 {
+            let why = if var.init.is_some() {
+                "has a declaration initialiser"
+            } else if !matches!(var.kind, VarKind::Variable { .. } | VarKind::Net { .. }) {
+                "port or other kind"
+            } else if matches!(var.kind, VarKind::Net { resolution, .. } if resolution != carc_ir::Resolution::Wire)
+            {
+                "resolved net"
+            } else {
+                "event-driven code or a hierarchy keeps it a kernel value"
+            };
+            return format!(
+                "cause: unpacked array of wide ({} bits) elements, {why}",
+                e.width
+            );
+        }
+        return format!(
+            "cause: unpacked array of {}-bit elements (not native)",
+            e.width
+        );
+    };
+    if i.four_state {
+        return format!(
+            "cause: four-state, {} bits, not in the two-plane set",
+            i.width
+        );
+    }
+    if i.width > MAX_WIDE {
+        return format!("cause: {} bits, wider than {MAX_WIDE}", i.width);
+    }
+    if i.width > 128 {
+        let why = if var.init.is_some() {
+            "has a declaration initialiser"
+        } else if !matches!(var.kind, VarKind::Variable { .. } | VarKind::Net { .. }) {
+            "port or other kind"
+        } else if matches!(var.kind, VarKind::Net { resolution, .. } if resolution != carc_ir::Resolution::Wire)
+        {
+            "resolved net"
+        } else {
+            "event-driven code or a hierarchy keeps it a kernel value"
+        };
+        return format!("cause: wide ({} bits) {why}", i.width);
+    }
+    "cause: other".into()
+}
+
 /// [`nat_width`] of a two-state variable (a two-plane one is not one).
 pub(crate) fn nat_width_2s(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     let var = &d.defs[def].vars[v];
@@ -273,6 +422,49 @@ pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
     let ok_w = (1..=128).contains(&i.width)
         || (i.width > 128 && i.width <= MAX_WIDE && is_wide_native(def, v));
     (any && len <= MAX_ARR && !i.four_state && ok_w).then_some(ArrInfo { ew: i.width, len })
+}
+
+/// The `const` item (named `A`) of an unpacked array parameter of two-state elements of at most
+/// 128 bits (`localparam int Idx [5] = '{4, 0, 1, 2, 3}`), the elements in storage order (position
+/// 0 is the `left` element of the outermost dimension, the innermost dimension varies fastest).
+pub(crate) fn param_array(d: &Design, def: DefId, v: VarId) -> Option<String> {
+    let var = &d.defs[def].vars[v];
+    let VarKind::Param { value } = &var.kind else {
+        return None;
+    };
+    let mut t = var.ty;
+    let mut len = 1usize;
+    let mut any = false;
+    while let Type::Unpacked { elem, range } = d.types.get(t) {
+        len = len.checked_mul(range.len() as usize)?;
+        t = *elem;
+        any = true;
+    }
+    let i = d.types.bits_info(t)?;
+    if !any || i.four_state || !(1..=128).contains(&i.width) || len > 1 << 16 {
+        return None;
+    }
+    fn flat(c: &Const, out: &mut Vec<u128>, w: u32) -> Option<()> {
+        match c {
+            Const::Aggregate(items) => items.iter().try_for_each(|x| flat(x, out, w)),
+            Const::Bits(b) if b.unknown.iter().all(|u| *u == 0) => {
+                out.push(mask_u128(const_u128(&b.value), w));
+                Some(())
+            }
+            _ => None,
+        }
+    }
+    let mut vals = Vec::with_capacity(len);
+    flat(value, &mut vals, i.width)?;
+    if vals.len() != len {
+        return None;
+    }
+    let el: Vec<String> = vals.iter().map(|x| lit(*x, i.width)).collect();
+    Some(format!(
+        "const A: [{}; {len}] = [{}];",
+        ty(i.width),
+        el.join(", ")
+    ))
 }
 
 /// Value of a bit-typed parameter.
@@ -403,6 +595,9 @@ enum Root {
     /// far. While the location's type is still unpacked the whole (sub)array is meant; once it
     /// is an element type, `root_w` is the element width and the position is the element.
     Arr(String, usize, DefId, Off),
+    /// An unpacked array parameter: the `const` item of its elements in storage order (named `A`)
+    /// and the linear position selected so far, as for [`Root::Arr`]. Read only, no state.
+    PArr(String, Off),
     /// A `Q` expression of a kernel cell (four-state body, read only).
     Cell(String),
     /// A native two-plane variable `<prefix>.v<var>` (shadow `<prefix>.n<var>`): `root_w` is its
@@ -606,6 +801,9 @@ pub(crate) struct Fast<'a> {
     quad: bool,
     /// Non-native variables of the emitted instance a quad body may read.
     cells: std::rc::Rc<HashMap<usize, CellInfo>>,
+    /// Functions generated for event-driven callers (`pure_function`): they name no state, so
+    /// every one is generic over it.
+    pure_state: bool,
 }
 
 use carc_analyze::footprint::static_locals_fresh;
@@ -760,6 +958,7 @@ impl<'a> Fast<'a> {
             pkg: None,
             quad: false,
             cells: Default::default(),
+            pure_state: false,
         }
     }
 
@@ -1206,6 +1405,20 @@ impl<'a> Fast<'a> {
                     }
                     Pty::T(t) => match types.get(t) {
                         Type::Unpacked { elem, range } => {
+                            if let Root::PArr(decl, lin) = l.root.clone() {
+                                let lin = lin_off(lin, i64::from(range.len()), upos(idx, range));
+                                match types.get(*elem) {
+                                    Type::Unpacked { .. } => l.w = 0,
+                                    _ => {
+                                        let ew = types.bits_info(*elem).map_or(1, |i| i.width);
+                                        l.root_w = ew;
+                                        l.w = ew;
+                                    }
+                                }
+                                l.root = Root::PArr(decl, lin);
+                                l.pty = Pty::T(*elem);
+                                return Ok(l);
+                            }
                             let Root::Arr(pre, v, o, lin) = l.root else {
                                 return unsup("index into an unpacked non-array");
                             };
@@ -1292,6 +1505,15 @@ impl<'a> Fast<'a> {
                 pty: Pty::T(var.ty),
             });
         }
+        if let Some(decl) = param_array(self.d, def, v) {
+            return Ok(Loc {
+                root: Root::PArr(decl, Off::Const(0)),
+                root_w: 0,
+                off: Off::Const(0),
+                w: 0,
+                pty: Pty::T(var.ty),
+            });
+        }
         if nat_array(self.d, def, v).is_some() {
             return Ok(Loc {
                 root: Root::Arr(st.to_string(), v.index(), def, Off::Const(0)),
@@ -1321,8 +1543,9 @@ impl<'a> Fast<'a> {
                 return Ok(l);
             }
             return unsup(format!(
-                "variable `{}` is not a native field",
-                var.name.as_str()
+                "variable `{}` is not a native field ({})",
+                var.name.as_str(),
+                not_native_cause(self.d, def, v)
             ));
         };
         Ok(Loc {
@@ -1419,12 +1642,19 @@ impl<'a> Fast<'a> {
                     format!("(match {e} {{ Some(p) => {p}.v{v}[p as usize], None => 0 }})")
                 }
             },
+            Root::PArr(decl, off) => match off {
+                Off::Never => "0".to_string(),
+                Off::Const(i) => format!("{{ {decl} A[{i}] }}"),
+                Off::Dyn(e) => {
+                    format!("(match {e} {{ Some(p) => {{ {decl} A[p as usize] }}, None => 0 }})")
+                }
+            },
         }
     }
 
     /// Is the location a whole (sub)array rather than an element or bits of one?
     fn whole_array(&self, l: &Loc) -> bool {
-        matches!(l.root, Root::Arr(..))
+        matches!(l.root, Root::Arr(..) | Root::PArr(..))
             && matches!(l.pty, Pty::T(t) if matches!(self.d.types.get(t), Type::Unpacked { .. }))
     }
 
@@ -1920,6 +2150,7 @@ impl<'a> Fast<'a> {
             let mut cf = Fast::new(d, self.def, self.kids, cbody, self.st.clone());
             cf.funcs = Some(sink.clone());
             cf.pkg = pkg;
+            cf.pure_state = self.pure_state;
             if ctx {
                 cf.sys = self.sys.clone();
             }
@@ -1927,9 +2158,12 @@ impl<'a> Fast<'a> {
                 params: params.clone(),
                 ret: ret_w,
             });
-            let (text, _, rd, wr) = cf.function_io(&name, FMode::Func, ret_w)?;
+            let r = cf.function_io(&name, FMode::Func, ret_w);
+            // a refused function is not "active": a later caller gets the same refusal, not a
+            // false recursion
+            sink.borrow_mut().active.remove(&key);
+            let (text, _, rd, wr) = r?;
             let mut s = sink.borrow_mut();
-            s.active.remove(&key);
             s.done.insert(key, FuncOut { text, rd, wr });
         }
         let out = sink.borrow().done[&key].clone();
@@ -2873,6 +3107,7 @@ impl<'a> Fast<'a> {
         // a package function names no state: generic, so that every Definition can call it
         let (generic, state_ty) = match self.pkg {
             Some(_) => ("<S>".to_string(), "S".to_string()),
+            None if self.pure_state => ("<S>".to_string(), "S".to_string()),
             None => (String::new(), format!("D{}", self.def.index())),
         };
         let _ = writeln!(

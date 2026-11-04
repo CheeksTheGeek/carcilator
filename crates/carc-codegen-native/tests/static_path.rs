@@ -1799,3 +1799,114 @@ fn array_commit_moves_into_the_writers_arm_when_nothing_else_reads_it() {
         "`shared` must keep the second pass: {on} drains in ccm"
     );
 }
+
+/// A chain of 14 whole-array copies that all leave the native fields one replan round at a time
+/// (OpenTitan needs a dozen rounds): the replan must converge instead of giving the design up.
+#[test]
+fn array_replan_chain_converges_and_stays_static() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/natarr_chain.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(want.1.contains("1 4 "), "interpreter output: {}", want.1);
+    let got = run_generated(&d, "natarr_chain");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "replan gave up: nothing static");
+}
+
+/// Event-driven threads call functions that name no module variable as the static emitter's typed
+/// functions (`pf::`), and the output equals the interpreter's. `CARC_NO_PUREFN=1` gives the
+/// general `BitVec` call back (the A/B switch), with the same output.
+#[test]
+fn pure_functions_called_from_event_driven_threads_run_typed() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/pure_fn_call.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(want.1.contains("k=5"), "interpreter output: {}", want.1);
+    let got = run_generated(&d, "pure_fn_call");
+    assert_eq!(want, got, "native differs from the interpreter");
+    let src = last_source();
+    assert!(
+        src.contains("pf::f") && src.contains("pub mod pf"),
+        "the threads did not call the typed functions"
+    );
+    assert!(
+        src.contains("const A: ["),
+        "unpacked array parameters are not constants of the typed code"
+    );
+}
+
+/// The replan loop is bounded (`MAX_REPLAN_ROUNDS`); a cascade of arrays longer than it is
+/// excluded in one step (`stat::array_cascade`). Stage k is an `assign` of one scalar reading
+/// elements of arrays k-1 and k: the timed initial takes array 0 out of the native fields, the
+/// `assign` that touches it then runs on the kernel and subscribes to array 1, and so on.
+#[test]
+fn array_replan_cascade_longer_than_the_round_limit_stays_static() {
+    let n = 90;
+    let mut sv = String::from(
+        "module top;\n  logic clk = 0;\n  always #5 clk = ~clk;\n  logic [7:0] cnt = 0;\n  always @(posedge clk) cnt <= cnt + 8'd3;\n  logic [7:0] src [0:3];\n",
+    );
+    for i in 0..=n {
+        let _ = writeln!(sv, "  logic [7:0] x{i} [0:3];");
+        let _ = writeln!(sv, "  logic [7:0] s{i};");
+    }
+    sv.push_str("  initial begin\n    for (int j = 0; j < 4; j++) src[j] = 8'(j + 1);\n    for (int j = 0; j < 4; j++) x1[j] = 8'(j + 2);\n    for (int j = 0; j < 4; j++) x2[j] = 8'(j + 3);\n    #1; x0 = src;\n  end\n");
+    for i in 1..=n {
+        let _ = writeln!(sv, "  assign s{i} = x{}[1] + x{i}[2];", i - 1);
+    }
+    let _ = writeln!(
+        sv,
+        "  initial begin #44; $display(\"%0d %0d %0d\", s1, s{n}, cnt); $finish; end\nendmodule"
+    );
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("natarr_chain90.sv");
+    std::fs::write(&path, sv).unwrap();
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(want.1.contains(" "), "interpreter output: {}", want.1);
+    let got = run_generated(&d, "natarr_chain90");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "replan gave up: nothing static");
+}
+
+/// One timed `initial` copies 300 whole arrays: each emission names the first array the thread
+/// cannot reach, so without the retry inside the emitter the replan needs a plan per array.
+#[test]
+fn one_thread_reaching_many_arrays_is_replanned_in_one_round() {
+    let n = 300;
+    // a package function sends the design to the hierarchical emitter beside the static plan
+    let mut sv = String::from(
+        "package pk;\n  function automatic logic [7:0] inc(logic [7:0] a);\n    return a + 8'd1;\n  endfunction\nendpackage\nmodule top;\n  logic clk = 0;\n  always #5 clk = ~clk;\n  logic [7:0] cnt = 0;\n  always @(posedge clk) cnt <= pk::inc(cnt) + 8'd2;\n",
+    );
+    for i in 0..n {
+        let _ = writeln!(sv, "  logic [7:0] a{i} [0:3];");
+        let _ = writeln!(sv, "  logic [7:0] b{i} [0:3];");
+    }
+    sv.push_str("  initial begin\n");
+    for i in 0..n {
+        let _ = writeln!(sv, "    a{i}[0] = 8'd{}; a{i}[3] = 8'd{};", i + 1, i + 2);
+    }
+    sv.push_str("    #1;\n");
+    for i in 0..n {
+        let _ = writeln!(sv, "    b{i} = a{i};");
+    }
+    let _ = writeln!(
+        sv,
+        "    #44; $display(\"%0d %0d %0d\", b0[0], b{}[3], cnt); $finish;\n  end\nendmodule",
+        n - 1
+    );
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("natarr_many.sv");
+    std::fs::write(&path, sv).unwrap();
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(
+        want.1.starts_with("1 45 "),
+        "interpreter output: {}",
+        want.1
+    );
+    let got = run_generated(&d, "natarr_many");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "replan gave up: nothing static");
+}

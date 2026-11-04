@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
-//! Use-ordered layout of the scalar fields of the top state struct (`CARC_LAYOUT=use`).
+//! Use-ordered layout of the scalar fields of the top state struct (on by default, `CARC_LAYOUT=old` keeps the declaration order).
 //!
 //! The state struct `D<k>` lists its scalars `v<i>` in variable order (the elaboration order of the
 //! source), and `tidy::split_state` cuts big designs into `#[repr(C)]` groups of 1 500 consecutive

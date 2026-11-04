@@ -3670,11 +3670,11 @@ fn plan_with(
             }
         }
     }
-    // ---- use-ordered field layout (`fieldorder.rs`), `CARC_LAYOUT=use` (generation time) ----
+    // ---- use-ordered field layout (`fieldorder.rs`); `CARC_LAYOUT=old` (generation time) keeps the declaration order ----
     // rank of a variable: the cluster that writes it, else the first that reads it, else the first
     // static unit (a clocked one) that touches it, else it is cold
     let layout_rank: HashMap<usize, usize> =
-        if dirty_readers.is_some() && std::env::var("CARC_LAYOUT").is_ok_and(|v| v == "use") {
+        if dirty_readers.is_some() && !std::env::var("CARC_LAYOUT").is_ok_and(|v| v == "old") {
             let mut wr_at: HashMap<usize, usize> = HashMap::new();
             let mut rd_at: HashMap<usize, usize> = HashMap::new();
             for (i, io) in ios.iter().enumerate() {

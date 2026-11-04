@@ -1027,6 +1027,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if self.locals.contains_key(&id) {
                     return true;
                 }
+                // An instance property needs `this`, which a separate condition body lacks.
+                if self.this.is_some()
+                    && sym.kind() == YK::ClassProperty
+                    && self.cx.classes.field.contains_key(&id)
+                {
+                    return true;
+                }
                 let global = self.cx.info().var_of.contains_key(&id)
                     || self.cx.pkgs.vars.contains_key(&id)
                     || self.cx.pkgs.bad.contains(&id)
@@ -1056,9 +1063,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let c = self.cond_bit(v);
         let mut places: Vec<Place> = Vec::new();
         for vd in self.b.body().values.iter().skip(first) {
-            if let carc_ir::Op::Read(p) = &vd.op
-                && !places.contains(p)
-            {
+            // `q.size()` reads the container through a method, not a plain read.
+            let (carc_ir::Op::Read(p) | carc_ir::Op::Agg { target: p, .. }) = &vd.op else {
+                continue;
+            };
+            if !places.contains(p) {
                 places.push(p.clone());
             }
         }
@@ -1084,7 +1093,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let terms: Vec<carc_ir::EventTerm> = places
             .into_iter()
             .filter(|p| match p.root() {
-                Some(Place::Local(_)) => written.iter().any(|w| w.root() == p.root()),
+                Some(Place::Local(l)) => {
+                    // `this`: the object's properties can change under the waiting thread.
+                    self.this.is_some_and(|(t, _)| t == *l)
+                        || written.iter().any(|w| w.root() == p.root())
+                }
                 _ => true,
             })
             .map(|place| carc_ir::EventTerm {

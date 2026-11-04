@@ -148,3 +148,13 @@ fn comb_array_elems_stay_sensitive() {
 fn string_element_select_reads_a_byte() {
     check("string_index.sv");
 }
+
+#[test]
+fn wait_over_class_properties_inside_a_method() {
+    check("class_wait_prop.sv");
+}
+
+#[test]
+fn class_specialization_named_only_in_a_method_body() {
+    check("class_spec_in_body.sv");
+}

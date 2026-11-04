@@ -253,6 +253,25 @@ impl<'d> ClassSet<'d> {
         let mut stats = Vec::new();
         let mut next_field = first_field;
         self.declare_scope(out, sym);
+        // A specialization named only inside a method body or a property initialiser
+        // (`uvm_object_registry#(T)::get()`, `Cb#(A,B)::f()`) is introduced by its calls.
+        if std::env::var_os("CARC_NO_CLASS_BODY_CALLS").is_none() {
+            for m in sym.members() {
+                match m.kind() {
+                    YK::Subroutine => {
+                        if let Some(b) = m.body() {
+                            self.declare_calls(out, b.as_sem_node());
+                        }
+                    }
+                    YK::ClassProperty => {
+                        if let Some(i) = m.initializer() {
+                            self.declare_calls(out, i.as_sem_node());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         for m in sym.members() {
             match m.kind() {
                 YK::ClassProperty => {

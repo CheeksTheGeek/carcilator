@@ -188,3 +188,8 @@ fn inside_over_string_values() {
 fn unique_and_unique_index_with_a_key_expression() {
     check("unique_with.sv");
 }
+
+#[test]
+fn coverage_database_routines_report_no_coverage() {
+    check("coverage_routines.sv");
+}

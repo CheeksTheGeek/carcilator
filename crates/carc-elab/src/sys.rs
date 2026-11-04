@@ -496,6 +496,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.b.emit(ty, Op::BitsToReal(v))
                 }
             }
+            // The coverage-database routines (IEEE 1800-2023 20.14, 40.3): this simulator keeps no
+            // toggle/statement/FSM/assertion coverage that they could query, so every query
+            // reports `SV_COV_NOCOV` (0), a merge finds no database (`SV_COV_ERROR`, -1), and the
+            // database-name tasks do nothing.
+            "$coverage_control" | "$coverage_get_max" | "$coverage_get" | "$coverage_save" => {
+                let z = self.b.sint(32, 0);
+                self.fit(z, ty)
+            }
+            "$coverage_merge" => {
+                let m = self.b.sint(32, -1);
+                self.fit(m, ty)
+            }
+            "$get_coverage" => {
+                let real = self.b.types().real();
+                let z = self.b.konst(real, carc_ir::Const::Real(0.0));
+                self.fit(z, ty)
+            }
+            "$set_coverage_db_name" | "$load_coverage_db" => self.b.uint(1, 0),
             "$monitoron" | "$monitoroff" => {
                 let f = if name == "$monitoron" {
                     SysFn::MonitorOn

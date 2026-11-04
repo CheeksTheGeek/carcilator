@@ -332,7 +332,8 @@ impl<'d> ClassSet<'d> {
                 // `method_prototype_subroutine`) prototypes are methods of this class.
                 YK::MethodPrototype => {
                     // `extern function new(...)`: the out-of-block definition is the constructor.
-                    if m.method_prototype_flags().contains(MethodFlags::CONSTRUCTOR)
+                    if m.method_prototype_flags()
+                        .contains(MethodFlags::CONSTRUCTOR)
                         && std::env::var_os("CARC_NO_EXTERN_CTOR").is_none()
                     {
                         methods[0] = Some(m);
@@ -691,7 +692,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let Some(proto) = base.members().find(|m| {
             m.kind() == YK::MethodPrototype
-                && m.method_prototype_flags().contains(MethodFlags::CONSTRUCTOR)
+                && m.method_prototype_flags()
+                    .contains(MethodFlags::CONSTRUCTOR)
         }) else {
             return;
         };

@@ -417,6 +417,19 @@ pub(super) fn loop_may_writes(sc: &Scan<'_>) -> Option<LoopWrites> {
     if m.canon.iter().all(|c| c.is_none()) {
         return None;
     }
+    // `CARC_LOOP_WRITES_ONLY=<n>,<n>..`: only bodies with this many values take part (bisecting)
+    let log = std::env::var_os("CARC_LOOP_WRITES_LOG").is_some();
+    if log {
+        eprintln!("LOOPW body values={}", body.values.len());
+    }
+    if let Some(only) = std::env::var_os("CARC_LOOP_WRITES_ONLY")
+        && !only
+            .to_string_lossy()
+            .split(',')
+            .any(|x| x.trim().parse::<usize>().ok() == Some(body.values.len()))
+    {
+        return None;
+    }
     let n = body.blocks.len();
     // inner[b]: the loop headers whose region holds block b
     let heads: Vec<usize> = (0..n).filter(|i| m.canon[*i].is_some()).collect();

@@ -2230,12 +2230,201 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
+    /// Is the stream `e` one the static lowering handles (fixed-size integral operands only,
+    /// no `with`)?
+    fn static_stream(&self, e: Expression<'d>) -> bool {
+        if crate::randomize::dyn_stream_disabled() {
+            return true;
+        }
+        e.streaming_is_fixed_size() == Some(true)
+            && e.streams().iter().all(|st| {
+                st.with_expr().is_none()
+                    && st
+                        .operand()
+                        .expr_type()
+                        .is_some_and(|t| t.canonical().is_integral())
+            })
+    }
+
+    /// The run-time length bit stream of the streaming concatenation `e` (`None`: unsupported).
+    pub(crate) fn dyn_stream(&mut self, e: Expression<'d>) -> Option<ValueId> {
+        let sp = e.source_range();
+        let slice = e.streaming_slice_size().unwrap_or(0) as u32;
+        let mut args = Vec::new();
+        for st in e.streams() {
+            if st.with_expr().is_some() {
+                self.unsup(sp, "streaming with an array slice");
+                return None;
+            }
+            let v = self.expr(st.operand());
+            args.push(carc_ir::Arg::Val(v));
+        }
+        self.set_loc(sp);
+        let stt = self.b.types().string();
+        Some(self.sys_emit(stt, carc_ir::SysFn::StreamPack { slice }, args))
+    }
+
+    /// `(leaf width, dims)` of an array type `ty` of integral leaves: the dimensions outermost
+    /// first, 0 for a queue or dynamic array.
+    fn stream_shape(&mut self, ty: TypeId) -> Option<(u32, Vec<u32>)> {
+        let mut dims = Vec::new();
+        let mut cur = ty;
+        loop {
+            match self.b.types().get(cur).clone() {
+                carc_ir::Type::Queue { elem, .. } | carc_ir::Type::Dynamic { elem } => {
+                    dims.push(0);
+                    cur = elem;
+                }
+                carc_ir::Type::Unpacked { elem, range } => {
+                    dims.push(range.len());
+                    cur = elem;
+                }
+                _ => break,
+            }
+        }
+        if dims.is_empty() {
+            return None;
+        }
+        let i = self.b.types().bits_info(cur)?;
+        Some((i.width, dims))
+    }
+
+    /// The part of the stream `s` a target of type `ty` takes: an integral target the leftmost
+    /// bits (padded with zeros), an array all of it as elements.
+    fn stream_to(&mut self, s: ValueId, ty: TypeId) -> ValueId {
+        if let Some((w, dims)) = self.stream_shape(ty) {
+            return self.sys_emit(
+                ty,
+                carc_ir::SysFn::StreamArr { off: 0, w, dims },
+                vec![carc_ir::Arg::Val(s)],
+            );
+        }
+        if matches!(self.b.types().get(ty), carc_ir::Type::String) {
+            return self.sys_emit(ty, carc_ir::SysFn::StreamStr, vec![carc_ir::Arg::Val(s)]);
+        }
+        match self.b.types().bits_info(ty) {
+            Some(i) => {
+                let bt = self.b.types().bits(i.width, false, false);
+                let v = self.sys_emit(
+                    bt,
+                    carc_ir::SysFn::StreamTake { off: 0, w: i.width },
+                    vec![carc_ir::Arg::Val(s)],
+                );
+                self.convert(v, ty)
+            }
+            None => self.poison(ty),
+        }
+    }
+
+    /// `{<< n {a, b, dyn}} = rhs`: unpack the bits of `rhs` into the targets (LRM 11.4.14.4).
+    fn stream_assign(&mut self, lhs: Expression<'d>, rhs: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = lhs.source_range();
+        let rv = self.expr(rhs);
+        self.set_loc(sp);
+        let stt = self.b.types().string();
+        let mut s = self.sys_emit(
+            stt,
+            carc_ir::SysFn::StreamPack { slice: 0 },
+            vec![carc_ir::Arg::Val(rv)],
+        );
+        let slice = lhs.streaming_slice_size().unwrap_or(0) as u32;
+        if slice > 0 {
+            s = self.sys_emit(
+                stt,
+                carc_ir::SysFn::StreamReorder { slice },
+                vec![carc_ir::Arg::Val(s)],
+            );
+        }
+        let mut off = 0u32;
+        for st in lhs.streams() {
+            if st.with_expr().is_some() {
+                self.unsup(sp, "streaming with an array slice");
+                return self.poison(ty);
+            }
+            let Some((place, pty)) = self.place(st.operand()) else {
+                return self.poison(ty);
+            };
+            if !self.stream_target(&mut s, &mut off, place, pty, sp) {
+                self.unsup(sp, "streaming into a target of this type");
+                return self.poison(ty);
+            }
+        }
+        self.b.uint(1, 0)
+    }
+
+    fn stream_target(
+        &mut self,
+        s: &mut ValueId,
+        off: &mut u32,
+        place: Place,
+        pty: TypeId,
+        sp: SourceSpan,
+    ) -> bool {
+        if let Some((w, dims)) = self.stream_shape(pty) {
+            let dynamic = dims.contains(&0);
+            if dynamic {
+                self.set_loc(sp);
+                let v = self.sys_emit(
+                    pty,
+                    carc_ir::SysFn::StreamArr { off: *off, w, dims },
+                    vec![carc_ir::Arg::Val(*s)],
+                );
+                self.b.write(place, v, WriteKind::Blocking);
+                return true;
+            }
+            // a fixed array takes its elements one by one
+            if let carc_ir::Type::Unpacked { elem, range } = self.b.types().get(pty).clone() {
+                for k in 0..range.len() {
+                    let idx = if range.left >= range.right {
+                        range.left - k as i32
+                    } else {
+                        range.left + k as i32
+                    };
+                    let iv = self.b.sint(32, i64::from(idx));
+                    let p = BodyBuilder::index(place.clone(), iv);
+                    if !self.stream_target(s, off, p, elem, sp) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
+        match self.b.types().get(pty).clone() {
+            _ => {
+                let Some(i) = self.b.types().bits_info(pty) else {
+                    return false;
+                };
+                self.set_loc(sp);
+                let bt = self.b.types().bits(i.width, false, false);
+                let v = self.sys_emit(
+                    bt,
+                    carc_ir::SysFn::StreamTake {
+                        off: *off,
+                        w: i.width,
+                    },
+                    vec![carc_ir::Arg::Val(*s)],
+                );
+                *off += i.width;
+                let v = self.convert(v, pty);
+                self.b.write(place, v, WriteKind::Blocking);
+                true
+            }
+        }
+    }
+
     /// `{>>{a, b}}` / `{<< n {a, b}}` on integral operands. The operands concatenate left to
     /// right; a right-to-left stream then reverses the order of its `n`-bit blocks counted from
     /// the least significant end (the leftover block, if any, is the most significant and
     /// smaller, LRM 11.4.14.4).
     fn streaming(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
+        if !self.static_stream(e) {
+            // a run-time length stream, then the part the target takes
+            let Some(s) = self.dyn_stream(e) else {
+                return self.poison(ty);
+            };
+            return self.stream_to(s, ty);
+        }
         let (Some(slice), Some(true)) = (e.streaming_slice_size(), e.streaming_is_fixed_size())
         else {
             self.unsup(sp, "streaming of dynamically sized operands");
@@ -2566,6 +2755,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if tc.is_string() && op.kind() == EK::StringLiteral {
             let s = op.string_literal_value().unwrap_or_default();
             return self.b.konst(ty, Const::Str(s));
+        }
+        if op.kind() == EK::Streaming
+            && !crate::randomize::dyn_stream_disabled()
+            && (!self.static_stream(op) || !tc.is_integral())
+        {
+            let Some(sv) = self.dyn_stream(op) else {
+                return self.poison(ty);
+            };
+            return self.stream_to(sv, ty);
         }
         if op.kind() == EK::Streaming && tc.is_integral() {
             // The stream is left-aligned in a wider target (LRM 11.4.14.3).
@@ -3094,6 +3292,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             && let Some(v) = self.unpacked_slice_assign(lhs, rhs)
         {
             return v;
+        }
+        if lhs.kind() == EK::Streaming
+            && e.assignment_op().is_none()
+            && !crate::randomize::dyn_stream_disabled()
+        {
+            return self.stream_assign(lhs, rhs, ty);
         }
         let multi = self.vif_multi(lhs);
         let Some((p, pty)) = (match &multi {

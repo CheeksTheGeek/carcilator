@@ -245,6 +245,45 @@ impl<'d> Interp<'d> {
                     self.ctx.rng_set(&bytes(0), &bytes(1))
                 })
             }
+            SysFn::StreamPack { slice } => {
+                let mut out = carcilator_rt::stream::new();
+                for v in &ids {
+                    stream_flatten(&fr.vals[v.index()], &mut out);
+                }
+                Value::Str(carcilator_rt::stream::reorder(&out, *slice))
+            }
+            SysFn::StreamReorder { slice } => {
+                let s = match ids.first().map(|v| &fr.vals[v.index()]) {
+                    Some(Value::Str(b)) => b.clone(),
+                    _ => carcilator_rt::stream::new(),
+                };
+                Value::Str(carcilator_rt::stream::reorder(&s, *slice))
+            }
+            SysFn::StreamTake { off, w } => {
+                let s = match ids.first().map(|v| &fr.vals[v.index()]) {
+                    Some(Value::Str(b)) => b.clone(),
+                    _ => carcilator_rt::stream::new(),
+                };
+                let words = carcilator_rt::stream::take(&s, u64::from(*off), *w);
+                Value::Bits(BitVec::from_planes(*w, &words, &[]))
+            }
+            SysFn::StreamArr { off, w, dims } => {
+                let s = match ids.first().map(|v| &fr.vals[v.index()]) {
+                    Some(Value::Str(b)) => b.clone(),
+                    _ => carcilator_rt::stream::new(),
+                };
+                nest_value(
+                    &carcilator_rt::stream::nest(&s, u64::from(*off), *w, dims),
+                    *w,
+                )
+            }
+            SysFn::StreamStr => {
+                let s = match ids.first().map(|v| &fr.vals[v.index()]) {
+                    Some(Value::Str(b)) => b.clone(),
+                    _ => carcilator_rt::stream::new(),
+                };
+                Value::Str(carcilator_rt::stream::to_bytes(&s))
+            }
             SysFn::RandPack => {
                 let mut out = Vec::new();
                 for v in &ids {
@@ -1461,5 +1500,32 @@ impl<'t> MemScan<'t> {
         } else {
             None
         })
+    }
+}
+
+/// Append the bits of a value to a stream (integral values, arrays, structs, strings).
+fn stream_flatten(v: &Value, out: &mut Vec<u8>) {
+    match v {
+        Value::Bits(b) => {
+            let known: Vec<u64> = b
+                .val_plane()
+                .iter()
+                .enumerate()
+                .map(|(i, w)| w & !b.unk_plane().get(i).copied().unwrap_or(0))
+                .collect();
+            carcilator_rt::stream::push_bits(out, &known, b.width());
+        }
+        Value::Array(a) => a.iter().for_each(|x| stream_flatten(x, out)),
+        Value::Str(s) => carcilator_rt::stream::push_bytes(out, s),
+        _ => {}
+    }
+}
+
+fn nest_value(n: &carcilator_rt::stream::Nest, w: u32) -> Value {
+    match n {
+        carcilator_rt::stream::Nest::Leaf(l) => Value::Bits(BitVec::from_planes(w, l, &[])),
+        carcilator_rt::stream::Nest::Arr(v) => {
+            Value::Array(v.iter().map(|x| nest_value(x, w)).collect())
+        }
     }
 }

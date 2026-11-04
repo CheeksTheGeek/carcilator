@@ -35,6 +35,11 @@ use sv_lang::{
 };
 use sv_lang_kinds::{ConstraintKind as CK, ExpressionKind as EK, SymbolKind as YK};
 
+/// `CARC_NO_DYN_STREAM=1`: dynamically sized streaming stays unsupported (A/B switch).
+pub(crate) fn dyn_stream_disabled() -> bool {
+    std::env::var_os("CARC_NO_DYN_STREAM").is_some()
+}
+
 pub(crate) fn enabled() -> bool {
     std::env::var_os("CARC_NO_RANDOMIZE").is_none()
 }

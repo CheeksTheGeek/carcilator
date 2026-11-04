@@ -499,6 +499,36 @@ pub enum SysFn {
     RandSolve {
         class: String,
     },
+    /// Streaming concatenation of operands that are not all fixed-size integral values
+    /// (IEEE 1800-2023 11.4.14): `StreamPack { slice }(v...) -> string` flattens integral values,
+    /// arrays, queues, structs and strings (a character is eight bits) into a run-time length
+    /// bit stream (`carcilator_rt::stream`), then, for `slice` > 0 (`{<< slice {...}}`), reverses
+    /// the order of its `slice`-bit blocks counted from the right.
+    StreamPack {
+        slice: u32,
+    },
+    /// `StreamReorder { slice }(stream) -> stream`: the block reversal alone.
+    StreamReorder {
+        slice: u32,
+    },
+    /// `StreamTake { off, w }(stream) -> bits(w)`: bits `off..off + w` from the left, zero past
+    /// the end.
+    StreamTake {
+        off: u32,
+        w: u32,
+    },
+    /// `StreamArr { off, w, dims }(stream) -> array`: the stream from bit `off` as elements of
+    /// `w` bits (the last padded with zeros); `dims` are the element counts of the nested
+    /// array dimensions, outermost first (0: as many as the rest of the stream fills, only
+    /// for a queue or dynamic array). The result type is the array type.
+    StreamArr {
+        off: u32,
+        w: u32,
+        dims: Vec<u32>,
+    },
+    /// `StreamStr(stream) -> string`: the whole bytes of the stream as a string (a stream
+    /// assigned to a `string`).
+    StreamStr,
     /// `RandPack(v...) -> string`: the values as packed little-endian bytes (`rt::randomize`).
     RandPack,
     /// A field of a `RandSolve` result.

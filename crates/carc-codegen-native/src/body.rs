@@ -4162,6 +4162,69 @@ impl<'a, 'b> Em<'a, 'b> {
                 let (a, b) = (self.str_bytes(*a)?, self.str_bytes(*b)?);
                 self.assign(vid, &format!("k.ctx.rng_set(&{a}, &{b})"));
             }
+            SysFn::StreamPack { slice } => {
+                let mut e = String::from("{ let mut o = carcilator_rt::stream::new(); ");
+                for v in vals {
+                    let n = self.vn(v);
+                    match self.rtv(self.body.values[v].ty)? {
+                        Rt::Bits { .. } => e.push_str(&format!(
+                            "carcilator_rt::stream::push_native(&mut o, &{n}); "
+                        )),
+                        Rt::Str => e.push_str(&format!(
+                            "carcilator_rt::stream::push_bytes(&mut o, &{n}); "
+                        )),
+                        Rt::Dyn => e.push_str(&format!(
+                            "carcilator_rt::stream::flatten_native(&{n}, &mut o); "
+                        )),
+                        _ => return unsup("streaming of this operand type"),
+                    }
+                }
+                e.push_str(&format!(
+                    "carcilator_rt::stream::reorder(&o, {slice}u32) }}"
+                ));
+                self.assign(vid, &e);
+            }
+            SysFn::StreamReorder { slice } => {
+                let Some(a) = vals.first() else {
+                    return unsup("stream_reorder operand");
+                };
+                let a = self.str_bytes(*a)?;
+                self.assign(
+                    vid,
+                    &format!("carcilator_rt::stream::reorder(&{a}, {slice}u32)"),
+                );
+            }
+            SysFn::StreamTake { off, w } => {
+                let Some(a) = vals.first() else {
+                    return unsup("stream_take operand");
+                };
+                let a = self.str_bytes(*a)?;
+                self.assign(
+                    vid,
+                    &format!(
+                        "BitVec::from_planes({w}, &carcilator_rt::stream::take(&{a}, {off}u64, {w}u32), &[])"
+                    ),
+                );
+            }
+            SysFn::StreamArr { off, w, dims } => {
+                let Some(a) = vals.first() else {
+                    return unsup("stream_arr operand");
+                };
+                let a = self.str_bytes(*a)?;
+                self.assign(
+                    vid,
+                    &format!(
+                        "carcilator_rt::stream::array_native(&{a}, {off}u64, {w}u32, &{dims:?})"
+                    ),
+                );
+            }
+            SysFn::StreamStr => {
+                let Some(a) = vals.first() else {
+                    return unsup("stream_str operand");
+                };
+                let a = self.str_bytes(*a)?;
+                self.assign(vid, &format!("carcilator_rt::stream::to_bytes(&{a})"));
+            }
             SysFn::RandPack => {
                 let mut e = String::from("{ let mut o: Vec<u8> = Vec::new(); ");
                 for v in vals {

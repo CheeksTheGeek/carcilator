@@ -2631,7 +2631,30 @@ impl<'a, 'b> Em<'a, 'b> {
             }
         };
         let tail = res.clone().unwrap_or_else(|| "()".into());
-        let code = format!("'{l}: {{ {lines} let cur: Value = {get}; {body} {tail} }}");
+        // A read-only method (`exists`, `size`, the key walks) looks at the stored value in place:
+        // `get_steps` with no steps would copy the whole array for every call.
+        let in_place = pr.val
+            && body.is_empty()
+            && matches!(
+                op,
+                AggOp::Size
+                    | AggOp::Exists
+                    | AggOp::FirstKey
+                    | AggOp::LastKey
+                    | AggOp::NextKey
+                    | AggOp::PrevKey
+            )
+            && std::env::var_os("CARC_NO_AGG_PEEK").is_none();
+        let code = if in_place {
+            format!(
+                "'{l}: {{ {lines} match dynv::peek_steps(&{}, {}, |cur: &Value| if cur.is_void() {{ None }} else {{ Some({tail}) }}).flatten() {{ Some(r) => r, None => {{ let cur: Value = {}; {tail} }} }} }}",
+                pr.base(),
+                pr.steps(),
+                dflt(types, cty, true)
+            )
+        } else {
+            format!("'{l}: {{ {lines} let cur: Value = {get}; {body} {tail} }}")
+        };
         if rrt == Rt::Void {
             let _ = writeln!(self.out, "{code};");
         } else {

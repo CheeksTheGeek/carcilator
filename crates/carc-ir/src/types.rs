@@ -143,6 +143,17 @@ impl TimeUnit {
     pub const S: TimeUnit = TimeUnit(0);
 }
 
+/// Simulation ticks (units of the global `precision`) in one `unit`: `10^(unit - precision)`, 1 when
+/// the unit is not coarser.
+pub fn ticks_per_unit(unit: TimeUnit, precision: TimeUnit) -> u64 {
+    let e = i32::from(unit.0) - i32::from(precision.0);
+    if e > 0 {
+        10u64.saturating_pow(e as u32)
+    } else {
+        1
+    }
+}
+
 /// Global timescale of the design.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TimeScale {

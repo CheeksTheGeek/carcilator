@@ -5,7 +5,7 @@ use crate::define_id;
 use crate::design::{FuncId, ProcId};
 use crate::index::IndexVec;
 use crate::ops::{EventExpr, Op};
-use crate::types::{SrcLoc, Symbol, TypeId};
+use crate::types::{SrcLoc, Symbol, TimeUnit, TypeId};
 
 define_id!(
     /// Body in `Definition::bodies`.
@@ -83,6 +83,11 @@ pub struct Body {
     pub entry: BlockId,
     /// Function/task arguments, by position.
     pub params: Vec<LocalId>,
+    /// The time unit this body's delays, `$time` and `%t` are in when it is not its Definition's
+    /// (`carc-schedule`'s `flatten` merges instances of different `timescale`s into one Definition:
+    /// each copied body keeps the unit of the instance it came from).
+    #[serde(default)]
+    pub time_unit: Option<TimeUnit>,
 }
 
 impl Body {

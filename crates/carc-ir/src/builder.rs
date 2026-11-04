@@ -34,6 +34,7 @@ impl<'a> BodyBuilder<'a> {
                 locals: IndexVec::new(),
                 entry,
                 params: vec![],
+                time_unit: None,
             },
             cur: entry,
             loc: SrcLoc::NONE,

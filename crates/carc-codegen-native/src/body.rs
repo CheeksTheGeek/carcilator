@@ -669,6 +669,20 @@ impl<'a, 'b> Em<'a, 'b> {
         }
     }
 
+    /// Time unit exponent of the body being emitted (`Body::time_unit` of a flattened instance
+    /// under another `timescale`, else the instance's).
+    pub fn unit(&self) -> i32 {
+        self.body.time_unit.map_or(self.cx.unit, |u| i32::from(u.0))
+    }
+
+    /// Ticks per time unit of the body being emitted.
+    pub fn tf(&self) -> u64 {
+        match self.body.time_unit {
+            Some(u) => carc_ir::ticks_per_unit(u, self.cx.d.timescale.precision),
+            None => self.cx.tf,
+        }
+    }
+
     /// An emitter for an async machine `id` (`asyn.rs`): locals in `lc`, values in `vs`.
     pub fn for_async(cx: &'b mut Cx<'a>, body: &'a Body, id: &str) -> Self {
         let mut e = Self::new(cx, body, None);
@@ -1507,7 +1521,7 @@ impl<'a, 'b> Em<'a, 'b> {
     }
 
     fn ticks_expr(&self, v: ValueId) -> Res<String> {
-        let tf = self.cx.tf;
+        let tf = self.tf();
         Ok(match self.rtv(self.body.values[v].ty)? {
             Rt::Bits { .. } => format!(
                 "{}.to_u64().unwrap_or(0).saturating_mul({tf}u64)",
@@ -1836,7 +1850,7 @@ impl<'a, 'b> Em<'a, 'b> {
         self.frame = saved_frame;
         res?;
         let a = a?;
-        let unit = self.cx.unit;
+        let unit = self.unit();
         let scope = rust_str(&self.cx.scope);
         let render = format!(
             "render(&k.ctx, {}, &{a}, {unit}, \"\", {scope})",
@@ -3984,7 +3998,7 @@ impl<'a, 'b> Em<'a, 'b> {
             _ => {}
         }
         let vals = Self::val_args(args)?;
-        let unit = self.cx.unit;
+        let unit = self.unit();
         let scope = rust_str(&self.cx.scope);
         match f {
             SysFn::Display { kind, fmt, fd } => {
@@ -4017,12 +4031,12 @@ impl<'a, 'b> Em<'a, 'b> {
             SysFn::MonitorOn => self.out.push_str("k.monitor_on();\n"),
             SysFn::MonitorOff => self.out.push_str("k.monitor_off();\n"),
             SysFn::Time | SysFn::STime => {
-                let tf = self.cx.tf.max(1);
+                let tf = self.tf().max(1);
                 let e = format!("BitVec::from_u64({out_w}, (k.ctx.time + {tf}u64 / 2) / {tf}u64)");
                 self.assign(vid, &e);
             }
             SysFn::RealTime => {
-                let tf = self.cx.tf.max(1);
+                let tf = self.tf().max(1);
                 let e = format!("k.ctx.time as f64 / {tf}u64 as f64");
                 self.assign(vid, &e);
             }

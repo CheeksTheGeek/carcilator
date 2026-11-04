@@ -1275,14 +1275,28 @@ impl<'a> Fast<'a> {
 
     /// Let a static unit print, finish and read the time (it then takes the context as `c`).
     pub fn with_sys(mut self, tf: u64, unit: i32, scope: Option<String>) -> Self {
+        let (tf, unit) = self.body_unit(tf, unit);
         self.sys = Some((tf, unit, scope));
         self
     }
 
     /// Split the unit at its suspensions (see [`SplitCfg`]).
-    pub fn with_split(mut self, c: SplitCfg) -> Self {
+    pub fn with_split(mut self, mut c: SplitCfg) -> Self {
+        c.tf = self.body_unit(c.tf, 0).0;
         self.split = Some(c);
         self
+    }
+
+    /// `(ticks per unit, unit)` of the body: its own unit when it came from an instance under
+    /// another `timescale` (`Body::time_unit`), else the given ones.
+    fn body_unit(&self, tf: u64, unit: i32) -> (u64, i32) {
+        match self.body.time_unit {
+            Some(u) => (
+                carc_ir::ticks_per_unit(u, self.d.timescale.precision),
+                i32::from(u.0),
+            ),
+            None => (tf, unit),
+        }
     }
 
     /// Allow `unique`/`priority` case statements (their no-match warning is queued).
@@ -4318,7 +4332,8 @@ impl<'a> Fast<'a> {
     }
 
     /// A dynamic process: `(frame struct and impl, function text, ops)`.
-    pub fn proc_function(mut self, cfg: ProcCfg) -> Res<(String, String, usize)> {
+    pub fn proc_function(mut self, mut cfg: ProcCfg) -> Res<(String, String, usize)> {
+        (cfg.tf, cfg.unit) = self.body_unit(cfg.tf, cfg.unit);
         let body = self.body;
         let pid = cfg.pid;
         self.multi = true;

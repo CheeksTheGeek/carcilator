@@ -450,6 +450,9 @@ struct Scan<'a> {
     body: &'a Body,
     /// Loop counters with a known value (see `counted`): a read of the place is that constant.
     subst: std::cell::RefCell<Vec<(Place, i64)>>,
+    /// Everything the called functions read or write, when every call can be followed: a counted
+    /// loop may then contain calls that do not touch its counter (`must_writes`).
+    callee: Option<&'a AccessSet>,
 }
 
 impl<'a> Scan<'a> {
@@ -459,6 +462,7 @@ impl<'a> Scan<'a> {
             ctx,
             body,
             subst: std::cell::RefCell::new(Vec::new()),
+            callee: None,
         }
     }
 
@@ -953,8 +957,20 @@ fn timing_needed(body: &Body) -> Vec<bool> {
 /// by a must-dataflow over the CFG. Only writes to statically known bits (exact accesses) count:
 /// `x = 0;`, `x[7:0] = y;` and `x[c][r] = z;` with constant selects. Whatever a call or a
 /// suspension might add is ignored, so the result can only be too small.
-pub fn must_writes(env: Env<'_>, ctx: Ctx, body: &Body) -> AccessSet {
-    must::run(&Scan::new(env, ctx, body))
+///
+/// `callee` is everything the called functions read or write (`Footprint::reads_fn | reads_task |
+/// writes_callee`), or `None` when some call cannot be followed. With it, a counted loop may
+/// contain calls with input-only arguments that do not touch the loop counter: such a call adds
+/// writes the analysis ignores and cannot change the trip count.
+pub fn must_writes<'a>(
+    env: Env<'a>,
+    ctx: Ctx,
+    body: &'a Body,
+    callee: Option<&'a AccessSet>,
+) -> AccessSet {
+    let mut sc = Scan::new(env, ctx, body);
+    sc.callee = callee;
+    must::run(&sc)
 }
 
 /// The dependencies of a combinational body (see [`write_deps`]).

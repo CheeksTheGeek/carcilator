@@ -161,6 +161,48 @@ impl Sched<'_> {
                 || self.facts[self.d.insts[r.inst].def.index()].hazard[r.unit.index()]
                 || self.g.is_nonlocal(*m)
             {
+                if dbg && members.len() >= 8 {
+                    // how many members are of each kind, with an example of each
+                    let mut cnt = [0usize; 4];
+                    let mut ex: [Option<String>; 4] = Default::default();
+                    for m in members {
+                        let r = self.uref(m.index());
+                        let u = self.unit(m.index());
+                        let k = if !u.class.is_comb_like() {
+                            0
+                        } else if u.class == UnitClass::Latch {
+                            1
+                        } else if self.facts[self.d.insts[r.inst].def.index()].hazard
+                            [r.unit.index()]
+                        {
+                            2
+                        } else if self.g.is_nonlocal(*m) {
+                            3
+                        } else {
+                            continue;
+                        };
+                        cnt[k] += 1;
+                        if ex[k].is_none() {
+                            ex[k] = Some(
+                                u.writes
+                                    .iter()
+                                    .take(2)
+                                    .map(|a| self.cell_name(a.slot))
+                                    .collect::<Vec<_>>()
+                                    .join(","),
+                            );
+                        }
+                    }
+                    eprintln!(
+                        "SCHED-PROOF-WHY size {} not-comb {} latch {} hazard {} nonlocal {} e.g. {:?}",
+                        members.len(),
+                        cnt[0],
+                        cnt[1],
+                        cnt[2],
+                        cnt[3],
+                        ex
+                    );
+                }
                 return fail("stateful or non-local member");
             }
         }

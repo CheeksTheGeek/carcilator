@@ -1112,6 +1112,61 @@ fn counted_loop_writes_every_element() {
     assert_eq!(glitchy(&da, &d, p), vec![]);
 }
 
+/// A pure function (`f(x) = x ^ g`) called in the body of a counted loop does not change what the
+/// loop writes: `a[i] = f(x)` still writes every element (OpenTitan: `region_match[i] = ...
+/// mubi4_test_true_strict(...)`, `lc_tx_test_true_strict(lc_escalate_en[k])`).
+#[test]
+fn counted_loop_with_a_pure_call_writes_every_element() {
+    let (mut m, a, t8, i, ti, x, _, _) = loop_mod();
+    let (g, _) = m.var("g", 8);
+    let f = with_funcs(&mut m, g, t8);
+    let p = m.comb(|bb| {
+        counted_loop(bb, i, ti, (0, BinOp::Lt, 4, 1), |bb| {
+            let iv = rd(bb, i, ti);
+            let v = rd(bb, x, t8);
+            let r = call(bb, f, t8, vec![Arg::Val(v)]);
+            bb.assign(BodyBuilder::index(Place::Var(a), iv), r);
+        });
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(glitchy(&da, &d, p), vec![]);
+}
+
+/// A call whose callee writes the loop counter (`f` here writes `i` through an output argument)
+/// can change the trip count: the loop is not counted and the store stays a hazard.
+#[test]
+fn counted_loop_whose_call_takes_the_counter_by_reference_stays_a_hazard() {
+    let (mut m, a, t8, i, ti, x, _, _) = loop_mod();
+    // function h(output o); o = 1; endfunction
+    let mut b = BodyBuilder::new(&mut m.d.types);
+    let o = b.param("o", ti, ArgDir::Output);
+    let one = b.sint(32, 1);
+    b.assign(Place::Local(o), one);
+    b.ret(None);
+    let body = m.def.bodies.push(b.finish());
+    let void = m.d.types.void();
+    let h = m.def.funcs.push(Func {
+        name: Symbol::new("h"),
+        kind: FuncKind::Function,
+        ret: void,
+        lifetime: Lifetime::Static,
+        body,
+        loc: SrcLoc::NONE,
+    });
+    let p = m.comb(|bb| {
+        counted_loop(bb, i, ti, (0, BinOp::Lt, 4, 1), |bb| {
+            let iv = rd(bb, i, ti);
+            let v = rd(bb, x, t8);
+            bb.assign(BodyBuilder::index(Place::Var(a), iv), v);
+            call(bb, h, void, vec![Arg::Place(Place::Var(i))]);
+        });
+    });
+    let (d, def) = m.finish();
+    let da = analyze(&d, def);
+    assert_eq!(glitchy(&da, &d, p), vec![n("a", 0, 32)]);
+}
+
 #[test]
 fn counted_loop_inclusive_bound_and_nested() {
     // for (i = 0; i <= 1; i++) for (j = 0; j < 2; j++) a[2*i + j] = x;

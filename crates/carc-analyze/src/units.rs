@@ -266,7 +266,13 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
         class
     };
     let must = if class.is_comb_like() && p.kind != ProcKind::ContAssign {
-        must_writes(env, Ctx::Def, body)
+        let callee = fp.reads_fn.union(&fp.reads_task).union(&fp.writes_callee);
+        must_writes(
+            env,
+            Ctx::Def,
+            body,
+            (!fp.flags.opaque_calls).then_some(&callee),
+        )
     } else {
         AccessSet::new()
     };

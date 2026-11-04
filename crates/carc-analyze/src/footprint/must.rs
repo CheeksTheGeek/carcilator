@@ -11,7 +11,9 @@
 //! (or the mirrored `bound > iv`), exactly one entry edge from outside that ends in a
 //! constant initialisation of `iv`, exactly one back edge from a latch that increments `iv` by
 //! a positive constant as its only write to `iv`, no other way out of the loop than the header's
-//! exit, and no calls, `disable` or suspension inside. Anything else stays an ordinary cycle
+//! exit, and no `disable`, suspension or call inside (apart from a call with input-only
+//! arguments whose callee never touches the counter, when `must_writes` was given the callees'
+//! accesses). Anything else stays an ordinary cycle
 //! (which contributes nothing, as before). Not taken from Verilator: `V3Sched.cpp` proves
 //! nothing about loops, `V3Unroll.cpp` unrolls them in the tree instead.
 
@@ -177,6 +179,12 @@ impl<'a> Scan<'a> {
         for x in &region {
             for v in &body.blocks[*x].ops {
                 match &body.values[*v].op {
+                    // a call with input-only arguments whose callee never touches the counter
+                    Op::Call { args, .. }
+                        if self.callee.is_some_and(|c| {
+                            args.iter().all(|a| !matches!(a, Arg::Place(_)))
+                                && !c.overlaps(&self.place_set(iv))
+                        }) => {}
                     Op::Call { .. } | Op::DpiCall { .. } | Op::Dpi(..) => return None,
                     Op::Disable(_) | Op::ScopeLeave(_) => return None,
                     Op::SysCall(_, args) if args.iter().any(|a| matches!(a, Arg::Place(_))) => {

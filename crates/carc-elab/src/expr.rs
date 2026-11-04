@@ -212,6 +212,11 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub this: Option<(LocalId, TypeId)>,
     /// The class whose method or initialiser is being lowered.
     pub cur_class: Option<carc_ir::ClassId>,
+    /// The slang symbol of `cur_class` (randomization needs its members).
+    pub cur_class_sym: Option<Symbol<'d>>,
+    /// While the inline constraints of `obj.randomize() with {...}` are translated: the
+    /// receiver, and the classes whose properties name its members.
+    pub rand_recv: Option<(ValueId, HashSet<SymbolId>)>,
     /// A constructor starting with `super.new`: the property initialisers to run after it.
     pub pending_inits: Option<Vec<Symbol<'d>>>,
     /// Delay of the continuous assignment being lowered (`assign #d x = y;`): the write
@@ -273,6 +278,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             net_delay: None,
             this: None,
             cur_class: None,
+            cur_class_sym: None,
+            rand_recv: None,
             pending_inits: None,
             cont_delay: None,
             vif_dispatch: None,
@@ -1068,8 +1075,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return None;
         }
         if sym.kind() == YK::ClassProperty || self.cx.classes.stat.contains_key(&id) {
+            let recv = self
+                .rand_recv
+                .as_ref()
+                .filter(|(_, chain)| sym.parent().is_some_and(|p| chain.contains(&p.id())))
+                .map(|(h, _)| *h);
             let this = if self.cx.classes.stat.contains_key(&id) {
                 None
+            } else if recv.is_some() {
+                recv
             } else {
                 Some(self.this_value(span)?)
             };
@@ -3304,6 +3318,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "call");
             return self.poison(ty);
         };
+        if sub
+            .subroutine_flags()
+            .contains(sv_lang::MethodFlags::BUILT_IN)
+            && crate::randomize::enabled()
+            && matches!(
+                sub.name(),
+                "randomize" | "rand_mode" | "constraint_mode" | "pre_randomize" | "post_randomize"
+            )
+        {
+            return self.rand_builtin(e, sub.name(), ty);
+        }
         if sub
             .subroutine_flags()
             .contains(sv_lang::MethodFlags::BUILT_IN)

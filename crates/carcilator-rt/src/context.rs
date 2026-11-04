@@ -135,6 +135,7 @@ pub struct Context {
     pub(crate) rand_seed: i32,
     pub(crate) rng: VlRng,
     pub(crate) rng_valid: bool,
+    pub(crate) prog_cache: crate::solve::ProgCache,
     start: std::time::Instant,
 }
 
@@ -178,6 +179,7 @@ impl Context {
             rand_seed: 1,
             rng: VlRng::new(0),
             rng_valid: false,
+            prog_cache: Default::default(),
             start: std::time::Instant::now(),
         }
     }

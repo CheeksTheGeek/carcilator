@@ -2225,6 +2225,7 @@ pub(crate) fn lower_func<'d>(
     }
     if let Some(m) = mcx {
         lw.cur_class = Some(m.info.id);
+        lw.cur_class_sym = Some(m.info.sym);
         if let Some(tv) = sym.subroutine_this_var() {
             let l = lw.b.param("this", m.info.ty, ArgDir::Input);
             lw.this = Some((l, m.info.ty));

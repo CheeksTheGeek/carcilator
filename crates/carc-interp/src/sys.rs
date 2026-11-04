@@ -245,6 +245,69 @@ impl<'d> Interp<'d> {
                     self.ctx.rng_set(&bytes(0), &bytes(1))
                 })
             }
+            SysFn::RandPack => {
+                let mut out = Vec::new();
+                for v in &ids {
+                    if let Value::Bits(b) = &fr.vals[v.index()] {
+                        carcilator_rt::randomize::rand_pack_into(
+                            &mut out,
+                            b.val_plane(),
+                            b.width(),
+                        );
+                    }
+                }
+                Value::Str(out)
+            }
+            SysFn::RandSolve { class } => {
+                let bytes = |k: usize| match ids.get(k).map(|v| &fr.vals[v.index()]) {
+                    Some(Value::Str(b)) => b.clone(),
+                    _ => Vec::new(),
+                };
+                let inl = String::from_utf8_lossy(&bytes(3)).into_owned();
+                Value::Str(self.ctx.rand_solve(
+                    class,
+                    &inl,
+                    &bytes(0),
+                    &bytes(1),
+                    &bytes(2),
+                    &bytes(4),
+                ))
+            }
+            SysFn::RandOut(k) => {
+                let out = match ids.first().map(|v| &fr.vals[v.index()]) {
+                    Some(Value::Str(b)) => b.clone(),
+                    _ => Vec::new(),
+                };
+                match k {
+                    carc_ir::RandOut::Ok => Value::u(
+                        out_w,
+                        u64::from(carcilator_rt::randomize::rand_out_ok(&out)),
+                    ),
+                    carc_ir::RandOut::State(w) => {
+                        Value::Str(carcilator_rt::randomize::rand_out_state(&out, *w))
+                    }
+                    carc_ir::RandOut::Val { off, w } => {
+                        let words = carcilator_rt::randomize::rand_out_val(&out, *off as usize, *w);
+                        Value::Bits(BitVec::from_planes(*w, &words, &[]))
+                    }
+                }
+            }
+            SysFn::RandMode { set } => {
+                let st = match ids.first().map(|v| &fr.vals[v.index()]) {
+                    Some(Value::Str(b)) => b.clone(),
+                    _ => Vec::new(),
+                };
+                let idx = int_arg(1).unwrap_or(0) as usize;
+                if *set {
+                    let on = int_arg(2).unwrap_or(0) != 0;
+                    Value::Str(carcilator_rt::randomize::rand_mode_set(&st, idx, on))
+                } else {
+                    Value::u(
+                        out_w,
+                        u64::from(carcilator_rt::randomize::rand_mode_get(&st, idx)),
+                    )
+                }
+            }
             SysFn::ProcRandstate => Value::Str(self.ctx.proc_randstate()),
             SysFn::ProcSetRandstate => {
                 if let Some(Value::Str(b)) = ids.get(1).map(|v| &fr.vals[v.index()]) {

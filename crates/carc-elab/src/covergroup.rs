@@ -1810,6 +1810,7 @@ pub(crate) fn lower_class_sample<'d>(
     let this = lw.b.param("this", ci.ty, carc_ir::ArgDir::Input);
     lw.this = Some((this, ci.ty));
     lw.cur_class = Some(ci.id);
+    lw.cur_class_sym = Some(ci.sym);
     let i32t = lw.b.types().bits(32, false, false);
     let h = lw.b.param("h", i32t, carc_ir::ArgDir::Input);
     if let Some(body) = body_of(cg)

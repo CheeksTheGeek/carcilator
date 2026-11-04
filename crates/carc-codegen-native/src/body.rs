@@ -4162,6 +4162,75 @@ impl<'a, 'b> Em<'a, 'b> {
                 let (a, b) = (self.str_bytes(*a)?, self.str_bytes(*b)?);
                 self.assign(vid, &format!("k.ctx.rng_set(&{a}, &{b})"));
             }
+            SysFn::RandPack => {
+                let mut e = String::from("{ let mut o: Vec<u8> = Vec::new(); ");
+                for v in vals {
+                    let n = self.vn(v);
+                    e.push_str(&format!(
+                        "carcilator_rt::randomize::rand_pack_into(&mut o, {n}.val_plane(), {n}.width()); "
+                    ));
+                }
+                e.push_str("o }");
+                self.assign(vid, &e);
+            }
+            SysFn::RandSolve { class } => {
+                if vals.len() < 5 {
+                    return unsup("rand_solve operands");
+                }
+                let s = |i: usize, me: &Self| me.str_bytes(vals[i]);
+                let (rng, rc, args, inl, iargs) = (
+                    s(0, self)?,
+                    s(1, self)?,
+                    s(2, self)?,
+                    s(3, self)?,
+                    s(4, self)?,
+                );
+                let e = format!(
+                    "{{ let inl = String::from_utf8_lossy(&{inl}).into_owned(); k.ctx.rand_solve({class:?}, &inl, &{rng}, &{rc}, &{args}, &{iargs}) }}"
+                );
+                self.assign(vid, &e);
+            }
+            SysFn::RandOut(k) => {
+                let Some(a) = vals.first() else {
+                    return unsup("rand_out without a result");
+                };
+                let a = self.str_bytes(*a)?;
+                let e = match k {
+                    carc_ir::RandOut::Ok => {
+                        format!(
+                            "BitVec::from_u64({out_w}, u64::from(carcilator_rt::randomize::rand_out_ok(&{a})))"
+                        )
+                    }
+                    carc_ir::RandOut::State(w) => {
+                        format!("carcilator_rt::randomize::rand_out_state(&{a}, {w}u8)")
+                    }
+                    carc_ir::RandOut::Val { off, w } => format!(
+                        "BitVec::from_planes({w}, &carcilator_rt::randomize::rand_out_val(&{a}, {off}usize, {w}u32), &[])"
+                    ),
+                };
+                self.assign(vid, &e);
+            }
+            SysFn::RandMode { set } => {
+                let (Some(st), Some(idx)) = (vals.first(), vals.get(1)) else {
+                    return unsup("rand_mode operands");
+                };
+                let st = self.str_bytes(*st)?;
+                let idx = format!("({}.to_u64().unwrap_or(0) as usize)", self.vn(*idx));
+                let e = if *set {
+                    let Some(on) = vals.get(2) else {
+                        return unsup("rand_mode value");
+                    };
+                    format!(
+                        "carcilator_rt::randomize::rand_mode_set(&{st}, {idx}, {}.to_u64().unwrap_or(0) != 0)",
+                        self.vn(*on)
+                    )
+                } else {
+                    format!(
+                        "BitVec::from_u64({out_w}, u64::from(carcilator_rt::randomize::rand_mode_get(&{st}, {idx})))"
+                    )
+                };
+                self.assign(vid, &e);
+            }
             SysFn::ProcRandstate => self.assign(vid, "k.ctx.proc_randstate()"),
             SysFn::ProcSetRandstate => {
                 let Some(a) = vals.get(1) else {

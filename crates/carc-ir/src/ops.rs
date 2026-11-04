@@ -441,6 +441,17 @@ impl DistKind {
     }
 }
 
+/// What to read from the result of `SysFn::RandSolve`.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum RandOut {
+    /// The success bit.
+    Ok,
+    /// The new RNG state string (`0`) or randc history (`1`).
+    State(u8),
+    /// The value of `w` bits at byte offset `off` of the packed variable values.
+    Val { off: u32, w: u32 },
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum SysFn {
     /// `$display`/`$write`/`$strobe`/`$monitor`. `fmt` is the Verilator-style format; arguments
@@ -479,6 +490,25 @@ pub enum SysFn {
     ProcRandstate,
     ProcSetRandstate,
     ProcSrandom,
+    /// `randomize()` (IEEE 1800-2023 18.6): `RandSolve { class }(rng, rc, args, inline, iargs) ->
+    /// string`. `class` is the text of the class's constraint program (`carcilator_rt::solve`;
+    /// empty: none), `rng` the object's RNG state string (empty: the thread RNG), `rc` its randc
+    /// history, `args` the packed operands of the class program, `inline` the text of the
+    /// inline `with {...}` program (a string value, empty: none) and `iargs` its packed operands.
+    /// The result is the encoded outcome read by `RandOut`.
+    RandSolve {
+        class: String,
+    },
+    /// `RandPack(v...) -> string`: the values as packed little-endian bytes (`rt::randomize`).
+    RandPack,
+    /// A field of a `RandSolve` result.
+    RandOut(RandOut),
+    /// `rand_mode()` / `constraint_mode()` bits kept in a hidden string property (one byte per
+    /// bit, set = disabled): `RandMode { set: false }(state, idx) -> bit` (1 = enabled),
+    /// `RandMode { set: true }(state, idx, on) -> string`.
+    RandMode {
+        set: bool,
+    },
     /// `$countbits(v, ctrl...)` (20.9): the number of bits of `v` equal to a control value.
     /// `set` has bit 0 for `'0`, bit 1 for `'1`, bit 2 for `'x`, bit 3 for `'z`.
     CountBits {

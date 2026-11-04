@@ -341,6 +341,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let void = self.b.types().void();
         match name.as_str() {
             "$cast" => self.dollar_cast(e, ty),
+            "randomize" | "rand_mode" | "constraint_mode" | "pre_randomize" | "post_randomize"
+                if crate::randomize::enabled() =>
+            {
+                self.rand_builtin(e, &name, ty)
+            }
             "$display" | "$write" | "$strobe" | "$monitor" | "$displayb" | "$displayh"
             | "$displayo" | "$writeb" | "$writeh" | "$writeo" | "$strobeb" | "$strobeh"
             | "$strobeo" | "$monitorb" | "$monitorh" | "$monitoro" => {

@@ -450,6 +450,10 @@ struct Waiter {
 struct Ent {
     /// Notification order, see [`Kernel::wkey`].
     key: u64,
+    /// The value (kind 1: low half, `b` the high half) or value plane (kind 2) the term last
+    /// saw, and the unknown plane (kind 2).
+    a: u64,
+    b: u64,
     wid: u32,
     /// The entry belongs to the waiter in slot `wid` while `wgen[wid]` equals this.
     wver: u32,
@@ -457,25 +461,25 @@ struct Ent {
     /// narrow select (`Term::n4`).
     kind: u8,
     /// Select (kind 2): offset and width.
-    lsb: u32,
-    nw: u32,
-    /// The value (kind 1) or value plane (kind 2) the term last saw, and the unknown plane.
-    lv: u128,
-    lu: u64,
+    lsb: u8,
+    nw: u8,
 }
 
 impl Ent {
     fn new(key: u64, wid: u32, wver: u32) -> Self {
         Ent {
             key,
+            a: 0,
+            b: 0,
             wid,
             wver,
             kind: 0,
             lsb: 0,
             nw: 0,
-            lv: 0,
-            lu: 0,
         }
+    }
+    fn lv(&self) -> u128 {
+        u128::from(self.a) | (u128::from(self.b) << 64)
     }
 }
 
@@ -1451,18 +1455,31 @@ impl<W> Kernel<W> {
             if terms.iter().filter(|u| u.cell == t.cell).count() == 1 && t.lval.is_none() {
                 if t.fast && t.steps.is_none() && t.get.is_none() {
                     e.kind = 1;
-                    e.lv = t.lv;
-                } else if t.n4 && t.steps.is_none() && t.get.is_none() && t.lsb >= 0 {
+                    e.a = t.lv as u64;
+                    e.b = (t.lv >> 64) as u64;
+                } else if t.n4
+                    && t.steps.is_none()
+                    && t.get.is_none()
+                    && (0..=127).contains(&t.lsb)
+                    && t.nw <= 64
+                {
                     e.kind = 2;
-                    e.lsb = if t.width == 0 { 0 } else { t.lsb as u32 };
-                    e.nw = t.nw;
-                    e.lv = t.lv;
-                    e.lu = t.lu;
+                    e.lsb = if t.width == 0 { 0 } else { t.lsb as u8 };
+                    e.nw = t.nw as u8;
+                    e.a = t.lv as u64;
+                    e.b = t.lu;
                 }
             }
+            let wg = &self.wgen;
             let l = &mut self.cell_waiters[t.cell as usize];
             let pos = l.partition_point(|x| x.key < key);
-            l.insert(pos, e);
+            // The thread's own entry of an earlier, vacated waiter (every re-arming thread leaves
+            // one) is overwritten in place: inserting would shift the whole list.
+            if pos < l.len() && l[pos].key == key && wg[l[pos].wid as usize] != l[pos].wver {
+                l[pos] = e;
+            } else {
+                l.insert(pos, e);
+            }
         }
         let wt = Waiter {
             thread: tid,
@@ -1606,38 +1623,38 @@ impl<W> Kernel<W> {
         // Resumed coroutines first, in creation order, then the statically triggered
         // `always @(...)` blocks, last-defined first (the order the list is kept in). Checking
         // a waiter only wakes threads, so the list is not modified while it is walked.
-        let mut stale = false;
+        let mut stale = 0usize;
         for i in 0..n {
             let e = self.cell_waiters[cell as usize][i];
             if self.wgen[e.wid as usize] != e.wver {
-                stale = true;
+                stale += 1;
                 continue;
             }
             // The waiter's only term is a plain comparison: when the new value leaves what it
             // watches as it was, the waiter has nothing to do and is not looked at.
-            let mut refresh: Option<(u128, u64)> = None;
+            let mut refresh: Option<(u64, u64)> = None;
             match (e.kind, now) {
                 (1, Now::Small(_, v)) => {
-                    if v == e.lv {
+                    if v == e.lv() {
                         continue;
                     }
-                    refresh = Some((v, 0));
+                    refresh = Some((v as u64, (v >> 64) as u64));
                 }
                 (1, Now::Big(b)) => {
                     let p = b.val_plane();
                     let v = u128::from(p[0]) | p.get(1).map_or(0, |h| u128::from(*h) << 64);
-                    if v == e.lv {
+                    if v == e.lv() {
                         continue;
                     }
-                    refresh = Some((v, 0));
+                    refresh = Some((v as u64, (v >> 64) as u64));
                 }
                 (2, _) => {
                     let w = u64::from(e.nw);
-                    let lsb = e.lsb as usize;
+                    let lsb = usize::from(e.lsb);
                     let got = match now {
                         Now::Big(b) if lsb as u64 + w <= u64::from(b.width()) => Some((
-                            plane_bits(b.val_plane(), lsb, e.nw),
-                            plane_bits(b.unk_plane(), lsb, e.nw),
+                            plane_bits(b.val_plane(), lsb, u32::from(e.nw)),
+                            plane_bits(b.unk_plane(), lsb, u32::from(e.nw)),
                         )),
                         Now::Small(sw, v) if lsb as u64 + w <= u64::from(sw) => {
                             let m = if e.nw >= 64 {
@@ -1650,24 +1667,26 @@ impl<W> Kernel<W> {
                         _ => None,
                     };
                     if let Some((nv, nu)) = got {
-                        if (u128::from(nv), nu) == (e.lv, e.lu) {
+                        if (nv, nu) == (e.a, e.b) {
                             continue;
                         }
-                        refresh = Some((u128::from(nv), nu));
+                        refresh = Some((nv, nu));
                     }
                 }
                 _ => {}
             }
             if self.check_waiter(e.wid, cell, now) {
-                stale = true;
-            } else if let Some((v, u)) = refresh {
+                stale += 1;
+            } else if let Some((a, b)) = refresh {
                 // the term took the new value (`check_waiter` keeps its own copy the same way)
                 let ent = &mut self.cell_waiters[cell as usize][i];
-                ent.lv = v;
-                ent.lu = u;
+                ent.a = a;
+                ent.b = b;
             }
         }
-        if stale {
+        // Stale entries stay (a re-arming thread overwrites its own) until they are half the list;
+        // a list of nothing else is emptied at once, so that the cell reads as unwatched.
+        if stale * 2 >= n && stale > 0 {
             self.sweep(cell);
         }
     }

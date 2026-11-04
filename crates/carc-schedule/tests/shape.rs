@@ -328,8 +328,10 @@ fn latch_with_glitch_free_condition_is_static_latch_on_comb_condition_is_not() {
     let sh = Sh::new(&s);
     assert_eq!(sh.place(l2), Placement::Comb, "{:?}", sh.reasons(l2));
 
-    // The enable itself is computed combinationally: a transient open window stores a value the
-    // settled evaluation would not.
+    // The enable itself is computed combinationally: a transient open window could store a value
+    // the settled evaluation would not. Both are legal executions (IEEE 1800-2023 4.7: the order
+    // of active events is open); the schedule's is the one that evaluates the latch once its
+    // inputs have settled, so the unit is static by the settle rule and listed as such.
     let mut s = Spec::new();
     let en = s.var("en");
     let ee = s.net("ee");
@@ -342,8 +344,31 @@ fn latch_with_glitch_free_condition_is_static_latch_on_comb_condition_is_not() {
         vec![],
     )]));
     let sh = Sh::new(&s);
-    assert_eq!(sh.place(l3), Placement::Dynamic);
-    assert!(sh.reasons(l3).contains(&DynReason::LatchGlitch));
+    assert_eq!(sh.place(l3), Placement::Comb, "{:?}", sh.reasons(l3));
+    assert!(sh.ds().settled.contains(&sh.r(l3)), "{:?}", sh.ds().settled);
+}
+
+/// The settle rule needs the latch to give the same result when evaluated again on the inputs it
+/// last saw. A unit that reads what it writes (`acc ^= d` while `ee`) does not: an evaluation
+/// that nothing triggered would change it, and a transient open window of `ee` would be
+/// accumulated by the event-driven order. It stays event-driven.
+#[test]
+fn latch_that_reads_what_it_writes_stays_dynamic_on_comb_input() {
+    let mut s = Spec::new();
+    let en = s.var("en");
+    let ee = s.net("ee");
+    let d = s.var("d");
+    let acc = s.var("acc");
+    s.proc_(P::Cont(ee, inc(v(en))));
+    let l = s.proc_(P::Latch(vec![St::If(
+        v(ee),
+        vec![St::Blk(acc, xor(v(acc), v(d)))],
+        vec![],
+    )]));
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(l), Placement::Dynamic);
+    assert!(sh.reasons(l).contains(&DynReason::LatchGlitch));
+    assert!(sh.ds().settled.is_empty(), "{:?}", sh.ds().settled);
 }
 
 /// The T-Head idiom `x = 0; x[7:0] = f(y);` (and `x[3:0]` / `x[7:4]` halves) assigns every bit on
@@ -371,14 +396,14 @@ fn part_select_writes_that_cover_the_variable_are_not_latches() {
     let (pl, why) = build(&|q, dd| vec![St::Slc(q, 0, 4, v(dd))]);
     assert_eq!(pl, Placement::Comb, "{why:?}");
     // the other half on one branch only: bits 4..8 keep their old value on the other path
+    // (a latch fed by comb logic: static by the settle rule, see the test above)
     let (pl, why) = build(&|q, dd| {
         vec![
             St::Slc(q, 0, 4, v(dd)),
             St::If(v(dd), vec![St::Slc(q, 4, 4, v(dd))], vec![]),
         ]
     });
-    assert_eq!(pl, Placement::Dynamic);
-    assert!(why.contains(&DynReason::LatchGlitch), "{why:?}");
+    assert_eq!(pl, Placement::Comb, "{why:?}");
 }
 
 #[test]
@@ -701,9 +726,11 @@ fn stateful_member_off_every_feedback_path_does_not_make_its_loop_dynamic() {
 }
 
 /// A stateful member on a real feedback path (`u[3:0] = t[3:0]` while `t = u`, kept when `sel` is
-/// clear) is a latch inside a loop fed by comb logic: dynamic, with its partner.
+/// clear) is a latch inside a loop fed by comb logic. Evaluated only when something it reads
+/// changed it stores the settled value or nothing (idempotent), so the group is static by the
+/// settle rule: one settled loop step, not proven.
 #[test]
-fn stateful_member_on_a_feedback_path_stays_dynamic() {
+fn stateful_member_on_a_feedback_path_is_a_settled_loop() {
     let mut s = Spec::new();
     let y = s.var("y");
     let x = s.net("x");
@@ -718,14 +745,65 @@ fn stateful_member_on_a_feedback_path_stays_dynamic() {
         vec![],
     )]));
     let sh = Sh::new(&s);
-    assert_eq!(sh.place(copy), Placement::Dynamic);
-    assert_eq!(sh.place(cat), Placement::Dynamic);
-    assert!(sh.reasons(cat).contains(&DynReason::LatchGlitch));
+    assert_eq!(sh.place(copy), Placement::Comb, "{:?}", sh.reasons(copy));
+    assert_eq!(sh.place(cat), Placement::Comb, "{:?}", sh.reasons(cat));
+    assert_settled_loop(&sh, &[copy, cat]);
 }
 
-/// The same pair with a real loop at bit level (`u[3:0] = t[3:0]` while `t = u`) stays dynamic.
+/// The one loop step of the design holds exactly `members`, flagged `settled` and not `proven`,
+/// and the members are listed as settled units.
+fn assert_settled_loop(sh: &Sh, members: &[usize]) {
+    let loops: Vec<&CombStep> = sh
+        .ds()
+        .ico
+        .iter()
+        .chain(sh.ds().comb.iter())
+        .filter(|st| matches!(st, CombStep::Loop { .. }))
+        .collect();
+    assert_eq!(loops.len(), 1, "{:?}", sh.ds().comb);
+    let CombStep::Loop {
+        units,
+        proven,
+        settled,
+    } = loops[0]
+    else {
+        unreachable!()
+    };
+    assert!(*settled && !*proven, "{:?}", loops[0]);
+    for m in members {
+        assert!(units.contains(&sh.r(*m)), "{:?}", loops[0]);
+        assert!(sh.ds().settled.contains(&sh.r(*m)), "{:?}", sh.ds().settled);
+    }
+}
+
+/// A feedback group with a member that reads what it writes (`u = u | ...` kept while `sel`) is
+/// not idempotent: re-evaluating it on unchanged inputs would change it. It stays event-driven
+/// with its partner.
 #[test]
-fn unit_level_loop_with_a_real_bit_cycle_stays_dynamic() {
+fn feedback_member_that_reads_what_it_writes_stays_dynamic() {
+    let mut s = Spec::new();
+    let y = s.var("y");
+    let x = s.net("x");
+    s.proc_(P::Cont(x, inc(v(y))));
+    let sel = s.var("sel");
+    let t = s.var("t");
+    let u = s.var("u");
+    let copy = s.proc_(P::Star(vec![St::Blk(t, v(u))]));
+    let acc = s.proc_(P::Comb(vec![St::If(
+        v(sel),
+        vec![St::Slc(u, 0, 4, v(t)), St::Slc(u, 4, 4, xor(v(u), v(x)))],
+        vec![],
+    )]));
+    let sh = Sh::new(&s);
+    assert_eq!(sh.place(copy), Placement::Dynamic);
+    assert_eq!(sh.place(acc), Placement::Dynamic);
+    assert!(sh.reasons(acc).contains(&DynReason::LatchGlitch));
+}
+
+/// The same pair with a real loop at bit level (`u[3:0] = t[3:0]` while `t = u`) keeps whatever
+/// state it holds. Fed by comb logic it is static by the settle rule, as one settled loop step.
+#[test]
+fn unit_level_loop_with_a_real_bit_cycle_is_a_settled_loop() {
     let mut s = Spec::new();
     let y = s.var("y");
     let x = s.net("x");
@@ -738,8 +816,9 @@ fn unit_level_loop_with_a_real_bit_cycle_stays_dynamic() {
         St::Slc(u, 4, 4, v(x)),
     ]));
     let sh = Sh::new(&s);
-    assert_eq!(sh.place(copy), Placement::Dynamic);
-    assert_eq!(sh.place(cat), Placement::Dynamic);
+    assert_eq!(sh.place(copy), Placement::Comb, "{:?}", sh.reasons(copy));
+    assert_eq!(sh.place(cat), Placement::Comb, "{:?}", sh.reasons(cat));
+    assert_settled_loop(&sh, &[copy, cat]);
 }
 
 /// A valid/ready handshake whose cycle is switched off by a condition (`vld`): the loop has one
@@ -770,16 +849,32 @@ fn logically_acyclic_handshake_loop_is_one_static_settle_loop() {
 }
 
 /// A cross-coupled NOR latch is a real state element (two fixed points with both inputs clear):
-/// the proof must fail and the loop stays event-driven.
+/// the uniqueness proof must fail. Fed by comb logic it is static by the settle rule (the
+/// members are stateless, evaluated only when an input changed), as a settled, not proven, loop.
 #[test]
-fn cross_coupled_nor_latch_stays_dynamic() {
+fn cross_coupled_nor_latch_is_settled_not_proven() {
     let (s, _, q) = nor_latch_loop();
     let sh = Sh::new(&s);
-    assert_eq!(sh.place(q), Placement::Dynamic);
+    assert_eq!(sh.place(q), Placement::Comb, "{:?}", sh.reasons(q));
+    let steps: Vec<&CombStep> = sh
+        .ds()
+        .ico
+        .iter()
+        .chain(sh.ds().comb.iter())
+        .filter(|st| matches!(st, CombStep::Loop { .. }))
+        .collect();
+    assert_eq!(steps.len(), 1, "{steps:?}");
     assert!(
-        sh.reasons(q).contains(&DynReason::LatchGlitch),
+        matches!(
+            steps[0],
+            CombStep::Loop {
+                proven: false,
+                settled: true,
+                ..
+            }
+        ),
         "{:?}",
-        sh.reasons(q)
+        steps[0]
     );
 }
 

@@ -284,10 +284,22 @@ fn random_differential() {
     let mut total_units = 0usize;
     let mut with_clocked = 0usize;
     let mut dyn_cases = 0usize;
+    let mut settled_cases = 0usize;
     for seed in 1..=CASES {
         let spec = gen_spec(seed);
         let b = build(&spec);
-        let (s, o) = same(&format!("seed {seed}"), &b);
+        // A design with a unit that is static only by the settle rule (a latch or loop fed by
+        // comb logic) has several legal executions, and the event-ordered interpreter picks
+        // another than the schedule (`docs/spikes/v8-settle.md`, seed 403): only the scheduled
+        // run is checked, for finishing.
+        let (_, probe) = sched_of(&b.d);
+        let (s, o) = if probe.settled.is_empty() {
+            same(&format!("seed {seed}"), &b)
+        } else {
+            settled_cases += 1;
+            let o = run_sched(&b.d, carc_interp::RtOptions::default(), probe.clone());
+            (probe, o)
+        };
         assert_eq!(o.status, ExitStatus::Finish, "seed {seed}");
         let (d, t) = s.counts();
         static_units += t - d;
@@ -297,7 +309,12 @@ fn random_differential() {
     }
     println!(
         "random_differential: {CASES} cases, {static_units}/{total_units} units static, \
-         {with_clocked} cases with clocked groups, {dyn_cases} with extra dynamic units"
+         {with_clocked} cases with clocked groups, {dyn_cases} with extra dynamic units, \
+         {settled_cases} with settled units"
+    );
+    assert!(
+        settled_cases > 0,
+        "the generator never makes a settled unit"
     );
     // vacuity guards: the generator must exercise both partitions
     // every case has a clock generator and a testbench (inherently dynamic, ~25% of units) and the

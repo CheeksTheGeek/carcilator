@@ -114,6 +114,16 @@ pub enum CombStep {
         /// any activity-driven evaluation order reaches it, so the members may run as ordinary
         /// dirty-driven steps with no iteration limit and no snapshot comparison.
         proven: bool,
+        /// Not proven, but static because a legal event-driven execution evaluates it this way
+        /// (`docs/spikes/v8-settle.md`): every member is stateless or an idempotent latch, so
+        /// evaluating a member only when something it reads changed (own writes do not retrigger
+        /// it), in the listed order, repeating while any member has work, is a sequence of
+        /// triggered evaluations that IEEE 1800-2023 4.7 allows. The members may run as
+        /// dirty-driven steps, but the repetition must be bounded by
+        /// `SchedOptions::converge_limit` (`DIDNOTCONVERGE`): without a uniqueness proof the loop
+        /// can oscillate, and which of several fixed points it reaches is not decided by the
+        /// schedule. Never set together with `proven`.
+        settled: bool,
     },
 }
 
@@ -291,6 +301,12 @@ pub struct Schedule {
     /// Combinational units removed from `ico`/`comb` because nothing observes them
     /// ([`crate::dead::prune_dead`]; empty until the pass runs). Their placement is unchanged.
     pub dead: Vec<UnitRef>,
+    /// Units that are static only because of the settle rule (`docs/spikes/v8-settle.md`): a
+    /// latch, or a member of a loop that can keep state, fed by combinational logic whose
+    /// transient values the event-driven order could latch (and the static order never
+    /// produces). Differential tests against the event-ordered interpreter skip designs that
+    /// have one: both outcomes are legal executions.
+    pub settled: Vec<UnitRef>,
 }
 
 impl Schedule {

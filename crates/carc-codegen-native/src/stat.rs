@@ -2686,7 +2686,7 @@ fn plan_with(
         .unwrap_or(usize::MAX);
     if std::env::var_os("CARC_LOOP_LOG").is_some() {
         for st in &both {
-            if let CombStep::Loop { units, proven } = st
+            if let CombStep::Loop { units, proven, .. } = st
                 && units.len() >= 8
             {
                 eprintln!(

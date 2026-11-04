@@ -579,13 +579,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.b.types().get(bt).clone(),
         );
         // queues and dynamic arrays: equal sizes and elements, at run time
-        if matches!(
-            (&ta, &tb),
-            (
-                carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. },
-                carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
+        if std::env::var_os("CARC_NO_QUEUE_EQ").is_none()
+            && matches!(
+                (&ta, &tb),
+                (
+                    carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. },
+                    carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
+                )
             )
-        ) {
+        {
             let bit = self.b.types().bits(1, false, false);
             let eq = self.sys_emit(
                 bit,
@@ -1925,6 +1927,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     fn arm_value(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         if e.expr_type().is_some_and(|t| t.canonical().is_null())
             && matches!(self.b.types().get(ty), carc_ir::Type::Class(_))
+            && std::env::var_os("CARC_NO_NULL_ARM").is_none()
         {
             return self.null_literal(ty);
         }
@@ -3620,7 +3623,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else if let Some(&m) = self.cx.classes.method.get(&sub.id()) {
             if m.is_static {
                 // `obj.static_method(x)`: the object expression is no argument
-                if actuals.len() > formals.len() && e.call_this_class().is_some() {
+                if actuals.len() > formals.len()
+                    && e.call_this_class().is_some()
+                    && std::env::var_os("CARC_NO_STATIC_VIA_HANDLE").is_none()
+                {
                     actuals.remove(0);
                 }
                 Callee::Static(m.class, m.func)
@@ -3693,6 +3699,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 // A default argument is written in the callee's class scope: `this` there is
                 // the receiver, not the caller's `this`.
                 let is_default = recv.is_some()
+                    && std::env::var_os("CARC_NO_DEFAULT_ARG_THIS").is_none()
                     && n_explicit.as_ref().is_some_and(|(n, names)| {
                         i >= *n
                             && !formals

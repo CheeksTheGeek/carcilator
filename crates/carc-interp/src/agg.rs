@@ -120,7 +120,9 @@ impl<'d> Interp<'d> {
         // A queue element of an associative array that does not exist yet starts out empty
         // (`all[k].push_back(x)` creates the entry).
         let cur = match self.get_loc(&loc) {
-            Value::Void => unknown_value(types, cty),
+            Value::Void if std::env::var_os("CARC_NO_ASSOC_QUEUE_PUSH").is_none() => {
+                unknown_value(types, cty)
+            }
             v => v,
         };
         let is_assoc = matches!(types.get(cty), Type::Assoc { .. });

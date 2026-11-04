@@ -801,6 +801,28 @@ fn plan_with(
             *hist.entry(r).or_default() += 1;
         }
         eprintln!("carc-native: schedule dynamic by first reason: {hist:?}");
+        if std::env::var_os("CARC_NATIVE_LOG_DYN").is_some() {
+            // by (reason, Definition): where the schedule's dynamic units are
+            let mut by_def: BTreeMap<(String, String), usize> = BTreeMap::new();
+            for u in &sch.dynamic {
+                let r = u.reasons.first().map_or("none".to_string(), |r| {
+                    let t = format!("{r:?}");
+                    t.split(['(', ' ', '{']).next().unwrap_or("").to_string()
+                });
+                let df = d.insts[u.inst].def;
+                let un = &an.defs[df].units[u.unit];
+                let w0 = un
+                    .writes
+                    .iter()
+                    .next()
+                    .map_or(String::new(), |a| an.defs[df].slots.name(d, df, a.slot));
+                let dn = format!("{:?} {}", un.kind, w0);
+                *by_def.entry((r, dn)).or_default() += 1;
+            }
+            for ((r, dn), n) in &by_def {
+                eprintln!("carc-native: dynamic {r} {dn}: {n}");
+            }
+        }
     }
     if statics.is_empty() && !keep_empty {
         return Ok(None);

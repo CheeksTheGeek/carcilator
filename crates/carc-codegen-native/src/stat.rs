@@ -2996,7 +2996,29 @@ fn plan_with(
     // the steps are put in another topological order, one that keeps every pair that shares a
     // variable in the order it had (so the evaluation is the same) and places the cone of
     // producers of a step right before it (`fuse::cone_order`).
-    let dsteps_owned = if dirty_ok && !crate::fuse::disabled() && crate::fuse::order_mode() != 0 {
+    let pgo = if dirty_ok {
+        crate::fuse::pgo_profile()
+    } else {
+        None
+    };
+    // `CARC_DOMAIN`: clusters by wake domain (no profile) with variable size, see `fuse::domain_order`.
+    let domain_on = dirty_ok && pgo.is_none() && crate::fuse::domain_clusters();
+    let wakes_eval = crate::fuse::pgo_profile_env("CARC_WAKES").is_some();
+    let mut domain_starts: Option<Vec<usize>> = None;
+    let dsteps_owned = if dirty_ok
+        && (pgo.is_some()
+            || domain_on
+            || std::env::var_os("CARC_DOMAIN_DUMP").is_some()
+            || wakes_eval
+            || (!crate::fuse::disabled() && crate::fuse::order_mode() != 0))
+    {
+        let profile_wakes = |p: &HashMap<(usize, usize), u64>, i: usize| -> u64 {
+            dsteps_owned[i].units().first().map_or(0, |u| {
+                p.get(&(insts[&u.inst].def.index(), u.unit.index()))
+                    .copied()
+                    .unwrap_or(0)
+            })
+        };
         let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
             dsteps_owned.iter().map(&step_io).collect();
         let mut ids: HashMap<String, usize> = HashMap::new();
@@ -3010,7 +3032,136 @@ fn plan_with(
             let ww: Vec<usize> = w.iter().map(&mut id).collect();
             rw.push((rr, ww));
         }
-        let order = crate::fuse::cone_order(&rw, ids.len());
+        // the first variable a step writes (else reads), by name: the instance it belongs to
+        let step_name = |i: usize| -> String {
+            let (r, w) = &ios[i];
+            w.iter()
+                .chain(r.iter())
+                .find_map(|x| x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok()))
+                .map(|v| {
+                    d.defs[top_def].vars[carc_ir::VarId::new(v)]
+                        .name
+                        .as_str()
+                        .to_string()
+                })
+                .unwrap_or_default()
+        };
+        let step_key = |i: usize| -> String {
+            dsteps_owned[i].units().first().map_or(String::new(), |u| {
+                format!("u{}_{}", insts[&u.inst].def.index(), u.unit.index())
+            })
+        };
+        let dmode = std::env::var("CARC_DOMAIN").unwrap_or_default();
+        let dom: Vec<crate::fuse::Domain> = match dmode.as_str() {
+            "3" => {
+                let depth: usize = std::env::var("CARC_DOM_DEPTH")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(4);
+                (0..rw.len())
+                    .map(|i| crate::fuse::path_domain(&step_name(i), depth))
+                    .collect()
+            }
+            _ => crate::fuse::wake_domains(&rw, ids.len()),
+        };
+        if let Some(path) = std::env::var_os("CARC_DOMAIN_DUMP") {
+            // per step (original order): unit key, estimated roots, class, written variable
+            let mut text = String::new();
+            for (i, d) in dom.iter().enumerate() {
+                let _ = writeln!(
+                    text,
+                    "{} {:.1} {} {}",
+                    step_key(i),
+                    crate::fuse::domain_weight(d),
+                    crate::fuse::domain_class(d),
+                    step_name(i)
+                );
+            }
+            let _ = std::fs::write(path, text);
+        }
+        let (order, starts): (Vec<usize>, Option<Vec<usize>>) = if domain_on && dmode == "4" {
+            // the schedule's own order, cut where the wake domains say it pays
+            let g = |k: &str, d: f64| {
+                std::env::var(k)
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(d)
+            };
+            let starts = crate::fuse::segment_by_domain(
+                &dom,
+                g("CARC_DOM_FIXED", 8.0),
+                g("CARC_DOM_LAMBDA", 0.05),
+                crate::fuse::domain_bounds().1,
+            );
+            ((0..rw.len()).collect(), Some(starts))
+        } else if domain_on {
+            let (min, max) = crate::fuse::domain_bounds();
+            let (o, starts) =
+                crate::fuse::domain_order(&rw, ids.len(), &dom, min, max, dmode == "2");
+            (o, Some(starts))
+        } else if let Some(pgo) = &pgo {
+            // activity classes from the profile (`CARC_PGO`), cluster size as below
+            let cs: usize = std::env::var("CARC_CLUSTER")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|v: &usize| *v >= 1)
+                .unwrap_or(32);
+            let class: Vec<u32> = (0..rw.len())
+                .map(|i| crate::fuse::activity_class(profile_wakes(pgo, i)))
+                .collect();
+            (
+                crate::fuse::activity_order(&rw, ids.len(), &class, cs),
+                None,
+            )
+        } else if crate::fuse::order_mode() == 0 {
+            // only the measurement dump asked for the block: the schedule's own order
+            ((0..rw.len()).collect(), None)
+        } else {
+            (crate::fuse::cone_order(&rw, ids.len()), None)
+        };
+        if let Some(wk) = crate::fuse::pgo_profile_env("CARC_WAKES") {
+            // measurement: cost proxy of the clustering = sum over clusters of size x the most
+            // wakes of a member (a cluster runs at least as often as its busiest step)
+            let bounds: Vec<usize> = starts.clone().unwrap_or_else(|| {
+                let mut v: Vec<usize> = (0..order.len()).step_by(32).collect();
+                v.push(order.len());
+                v
+            });
+            let (mut cost, mut ideal) = (0u128, 0u128);
+            for w in bounds.windows(2) {
+                let mx = order[w[0]..w[1]]
+                    .iter()
+                    .map(|&i| profile_wakes(&wk, i))
+                    .max()
+                    .unwrap_or(0);
+                cost += (w[1] - w[0]) as u128 * u128::from(mx);
+            }
+            for i in 0..order.len() {
+                ideal += u128::from(profile_wakes(&wk, i));
+            }
+            eprintln!(
+                "DOMAIN-COST clusters {} cost {cost} ideal {ideal} ratio {:.3}",
+                bounds.len() - 1,
+                cost as f64 / ideal.max(1) as f64
+            );
+        }
+        if std::env::var_os("CARC_DOMAIN_LOG").is_some() {
+            let mut hist: std::collections::BTreeMap<usize, usize> = Default::default();
+            if let Some(starts) = &starts {
+                for w in starts.windows(2) {
+                    *hist.entry((w[1] - w[0]).next_power_of_two()).or_default() += 1;
+                }
+            }
+            let nd: std::collections::HashSet<_> = dom.iter().collect();
+            eprintln!(
+                "DOMAIN steps {} domains {} clusters {} size hist {:?}",
+                dom.len(),
+                nd.len(),
+                starts.as_ref().map_or(0, |s| s.len() - 1),
+                hist
+            );
+        }
+        domain_starts = starts;
         order.into_iter().map(|i| dsteps_owned[i].clone()).collect()
     } else {
         dsteps_owned
@@ -3407,7 +3558,16 @@ fn plan_with(
     // Branch-free marks (a changed flag as a mask, one OR per dirty word) instead of one
     // data-dependent branch per output: `CARC_OLD_MARKS=1` (generation time) keeps the branches.
     let cl_bf = std::env::var_os("CARC_OLD_MARKS").is_none();
-    let ncl = dsteps.len().div_ceil(cs);
+    // Cluster `c` is the steps `cl_start[c]..cl_start[c + 1]`; `cl_of[i]` is the cluster of step `i`.
+    let cl_start: Vec<usize> = domain_starts.unwrap_or_else(|| {
+        let mut v: Vec<usize> = (0..dsteps.len().div_ceil(cs)).map(|c| c * cs).collect();
+        v.push(dsteps.len());
+        v
+    });
+    let ncl = cl_start.len() - 1;
+    let cl_of: Vec<usize> = (0..ncl)
+        .flat_map(|c| std::iter::repeat_n(c, cl_start[c + 1] - cl_start[c]))
+        .collect();
     let dirty_nw = ncl.div_ceil(64);
     // Level units (`always @(a or b)`) called from a cluster get a bit of `s.lm`: a change of one of
     // their event terms sets it (the writers' marks, like the cluster's own `dm` bit), and the
@@ -3432,7 +3592,7 @@ fn plan_with(
                 && !sys_units.contains(&key)
                 && t.len() >= lm_min
             {
-                lm_bit.insert(i, i / cs);
+                lm_bit.insert(i, cl_of[i]);
                 lm_vars.insert(i, t.iter().map(|x| x.2).collect());
             }
         }
@@ -3452,7 +3612,7 @@ fn plan_with(
             // different elements of one array would mark each other for ever.
             let arr = nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
             for &r in rs {
-                let r = r / cs;
+                let r = cl_of[r];
                 let skipped = match skip {
                     Some(i) if arr => r <= i,
                     Some(i) => r == i,
@@ -3466,7 +3626,7 @@ fn plan_with(
                 if let Some(&b) = lm_bit.get(&r)
                     && lm_vars[&r].contains(&v)
                 {
-                    let rc = r / cs;
+                    let rc = cl_of[r];
                     let skipped = match skip {
                         Some(i) if arr => rc <= i,
                         Some(i) => rc == i,
@@ -3555,7 +3715,7 @@ fn plan_with(
             .into_iter()
             .flatten()
         {
-            let (w, m) = ((r / cs) / 64, 1u64 << ((r / cs) % 64));
+            let (w, m) = (cl_of[r] / 64, 1u64 << (cl_of[r] % 64));
             // the element interval the step can read, None when unknown
             let mut hull: Option<(u64, u64)> = None;
             let mut found = false;
@@ -3653,8 +3813,8 @@ fn plan_with(
     // outputs of a cluster: the variables it writes that something reads elsewhere (or itself
     // earlier: `self_remark`, a backward edge)
     let cluster_outs = |c: usize| -> Vec<usize> {
-        let lo = c * cs;
-        let hi = ((c + 1) * cs).min(dsteps.len());
+        let lo = cl_start[c];
+        let hi = cl_start[c + 1];
         let mut written: BTreeSet<usize> = BTreeSet::new();
         for io in &ios[lo..hi] {
             written.extend(io.1.iter().filter_map(|x| var_of(x)));
@@ -3954,8 +4114,8 @@ fn plan_with(
         let mut defined: HashMap<usize, BTreeSet<usize>> = HashMap::new();
         #[allow(clippy::needless_range_loop)]
         for c in 0..ncl {
-            let lo = c * cs;
-            let hi = ((c + 1) * cs).min(dsteps.len());
+            let lo = cl_start[c];
+            let hi = cl_start[c + 1];
             // step position of each inlined unit of the cluster
             let mut pos: HashMap<(usize, usize), usize> = HashMap::new();
             #[allow(clippy::needless_range_loop)]
@@ -4052,15 +4212,20 @@ fn plan_with(
     }
     let mut in_fns = String::new();
     if dirty_readers.is_some() {
-        let n = dsteps.len();
         let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
+        // `CARC_PROF_CL=<file>` (generation time, measurement only): per-cluster run and
+        // changed-output counts, written to `<file>.counts` at exit; `<file>` gets the map of
+        // clusters to steps/units/written variables.
+        let prof_cl_path = std::env::var_os("CARC_PROF_CL");
+        let prof_cl = prof_cl_path.is_some() && cl_bf;
+        let mut cl_map = String::new();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
         let mut skip_masks_out: Option<String> =
             std::env::var_os("CARC_SKIP_MASKS").map(|_| String::new());
         #[allow(clippy::needless_range_loop)]
         for c in 0..ncl {
-            let lo = c * cs;
-            let hi = ((c + 1) * cs).min(n);
+            let lo = cl_start[c];
+            let hi = cl_start[c + 1];
             // variables the cluster writes, in a stable order
             let mut written: BTreeSet<usize> = BTreeSet::new();
             for io in &ios[lo..hi] {
@@ -4385,6 +4550,29 @@ fn plan_with(
                         let _ = write!(a, "s.{k}[{w}] |= {}; ", parts.join(" | "));
                     }
                 }
+                if prof_cl && late {
+                    // `CARC_PROF_CL=1`: runs of this cluster in which an output changed
+                    let mut conds: Vec<String> =
+                        cl_blocks[c].iter().map(|k| format!("rm{k} != 0")).collect();
+                    for (gi, (_, js)) in groups.iter().enumerate() {
+                        if js.iter().any(|j| !in_region(outs[*j])) {
+                            conds.push(format!("f{gi}"));
+                        }
+                    }
+                    if !fixed.is_empty() {
+                        conds.push("true".to_string());
+                    }
+                    if conds.is_empty() {
+                        conds.push("false".to_string());
+                    }
+                    let _ = write!(
+                        a,
+                        "CCNT[{}].store(CCNT[{}].load(Ordering::Relaxed) + u64::from({}), Ordering::Relaxed); ",
+                        2 * c + 1,
+                        2 * c + 1,
+                        conds.join(" || ")
+                    );
+                }
                 // when no output changed (`CARC_NO_ANY_SKIP=1` keeps the arithmetic), the mask arithmetic is skipped
                 if any_skip && late && !cl_blocks[c].is_empty() {
                     // the groups with a scalar-compared member are flags of their own
@@ -4423,11 +4611,36 @@ fn plan_with(
                     }
                 }
             }
-            let cnt = if prof_gen {
+            let mut cnt = if prof_gen {
                 format!("k.counts[0] += {}; ", hi - lo)
             } else {
                 String::new()
             };
+            if prof_cl {
+                let _ = write!(
+                    cnt,
+                    "CCNT[{}].store(CCNT[{}].load(Ordering::Relaxed) + 1, Ordering::Relaxed); ",
+                    2 * c,
+                    2 * c
+                );
+                let mut line = format!("c {c} steps {lo}-{hi}");
+                for st in &dsteps[lo..hi] {
+                    for u in st.units() {
+                        let def = insts[&u.inst].def;
+                        let _ = write!(line, " u{}_{}", def.index(), u.unit.index());
+                    }
+                }
+                let _ = write!(line, " w");
+                for v in &written {
+                    let _ = write!(
+                        line,
+                        " {}",
+                        d.defs[top_def].vars[carc_ir::VarId::new(*v)].name
+                    );
+                }
+                cl_map.push_str(&line);
+                cl_map.push('\n');
+            }
             let _ = writeln!(
                 code,
                 "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
@@ -4440,6 +4653,16 @@ fn plan_with(
                 c / 64,
                 1u64 << (c % 64)
             ));
+        }
+        if let (true, Some(p)) = (prof_cl, prof_cl_path.as_ref()) {
+            let _ = std::fs::write(p, &cl_map);
+            let out = format!("{}.counts", p.to_string_lossy());
+            let _ = writeln!(
+                code,
+                "use std::sync::atomic::{{AtomicU64, Ordering}};\nstatic CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nunsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\nextern \"C\" fn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ unsafe {{ atexit(ccdump); }} }} }}\n",
+                2 * ncl,
+                2 * ncl
+            );
         }
         if let (Some(o), Some(p)) = (skip_masks_out.as_ref(), std::env::var_os("CARC_SKIP_MASKS")) {
             let _ = std::fs::write(p, o);
@@ -4465,7 +4688,7 @@ fn plan_with(
                 if let CombStep::Unit(u) = st
                     && let Some(li) = unit_loop.get(&(u.inst.index(), u.unit.index()))
                 {
-                    by_cluster.entry(i / cs).or_default().insert(*li);
+                    by_cluster.entry(cl_of[i]).or_default().insert(*li);
                 }
             }
             let mut arms = String::new();
@@ -4512,6 +4735,7 @@ fn plan_with(
         } else {
             ""
         };
+        let ccreg = if prof_cl { "    cc_reg();\n" } else { "" };
         let mut pass = String::new();
         for w in 0..dirty_nw {
             let _ = writeln!(
@@ -4529,7 +4753,7 @@ fn plan_with(
         };
         let _ = writeln!(
             code,
-            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}{rd}    loop {{\n        #[allow(unused_mut)] let mut any = false;\n{pass}        if !any {{ break; }}\n{rc}    }}\n}}\n"
+            "#[inline(never)]\nfn run_dirty(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{cnt1}{rd}{ccreg}    loop {{\n        #[allow(unused_mut)] let mut any = false;\n{pass}        if !any {{ break; }}\n{rc}    }}\n}}\n"
         );
         functions += 1;
         let _ = writeln!(
@@ -5653,7 +5877,7 @@ fn plan_with(
     };
     let ufire_reg = if std::env::var_os("CARC_PROF_UNITS").is_some() {
         code.push_str(&format!(
-            "pub static mut UFIRE: [u64; {n}] = [0; {n}];\nunsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\nextern \"C\" fn ufire_dump() {{ unsafe {{ for i in 0..{n}usize {{ if UFIRE[i] > 0 {{ eprintln!(\"UFIRE {{}} {{}}\", i, UFIRE[i]); }} }} }} }}\n",
+            "pub static mut UFIRE: [u64; {n}] = [0; {n}];\nunsafe unsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\nextern \"C\" fn ufire_dump() {{ unsafe {{ for i in 0..{n}usize {{ if UFIRE[i] > 0 {{ eprintln!(\"UFIRE {{}} {{}}\", i, UFIRE[i]); }} }} }} }}\n",
             n = clk_nbits.max(1)
         ));
         "        unsafe { atexit(ufire_dump); }\n"

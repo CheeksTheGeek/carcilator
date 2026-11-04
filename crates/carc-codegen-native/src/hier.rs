@@ -175,7 +175,7 @@ fn place_cell(cx: &Cx, inst: usize, own: Own, pl: &Place) -> Option<(u32, String
         && let Some(w) = cx.native.get(&v)
     {
         // held by the static partition
-        return Some((loc.cell, format!("bv({w}, w.sd.v{v} as u128)"), loc.bits));
+        return Some((loc.cell, crate::fast::bv_of(*w, &format!("w.sd.v{v}")), loc.bits));
     }
     Some((loc.cell, format!("w.{}", loc.field), loc.bits))
 }

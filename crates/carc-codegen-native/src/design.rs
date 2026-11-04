@@ -1001,7 +1001,7 @@ fn emit_with(
                             );
                         }
                         let cell = match plan.as_ref().and_then(|p| p.nat.get(c)) {
-                            Some(nw) => format!("bv({nw}, w.sd.v{c} as u128)"),
+                            Some(nw) => crate::fast::bv_of(*nw, &format!("w.sd.v{c}")),
                             None => format!("w.{}", wfield(*c, cx.wgroup)),
                         };
                         let _ =

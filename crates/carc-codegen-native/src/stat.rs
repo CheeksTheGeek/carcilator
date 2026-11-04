@@ -543,6 +543,12 @@ fn plan_with(
     // (`inputs`, `sync_out` below): a variable without a native field cannot cross that boundary.
     let mut opaque: std::collections::HashSet<(usize, usize)> = Default::default();
     crate::fast::set_assoc_watched(assoc_watched(d));
+    // Wide variables event-driven code touches are native fields too (the thread bodies convert
+    // at the boundary: `bvw`/`ubw`), so they are not opaque to the schedule.
+    let wide_threads = wide_threads_enabled(d);
+    if wide_threads {
+        crate::fast::set_wide_native(wide_candidates(d, d.insts[top].def));
+    }
     for (di, def) in d.defs.iter_enumerated() {
         for (vid, _) in def.vars.iter_enumerated() {
             if nat_width(d, di, vid).is_none()
@@ -648,7 +654,9 @@ fn plan_with(
     } else {
         "    assoc_ptrs(w);\n"
     };
-    crate::fast::set_wide_native(wide_native_set(d, &an, &sch, top, top_def, &kids));
+    if !wide_threads {
+        crate::fast::set_wide_native(wide_native_set(d, &an, &sch, top, top_def, &kids));
+    }
     crate::fast::set_quad_native(quad_native_set(d, &an, &sch, top, top_def, &kids));
 
     // ---- which units are static ------------------------------------------------------------
@@ -1255,8 +1263,9 @@ fn plan_with(
         .chain(&dyn_evt)
     {
         let id = carc_ir::VarId::new(*v);
-        let wide = nat_width(d, top_def, id).is_some_and(|w| w > 128)
-            || nat_array(d, top_def, id).is_some_and(|a| a.ew > 128);
+        let wide = !wide_threads
+            && (nat_width(d, top_def, id).is_some_and(|w| w > 128)
+                || nat_array(d, top_def, id).is_some_and(|a| a.ew > 128));
         if wide && crate::fast::exclude_native(top_def.index(), *v) {
             NATIVE_CHANGED.with(|c| c.set(true));
             return unsup("a wide variable reached by dynamic code (replanned)");
@@ -2129,7 +2138,10 @@ fn plan_with(
         }
     }
     // A wide native variable nobody writes (no static unit, no event-driven code) is a constant.
-    comb_in.retain(|v| nat_width(d, top_def, carc_ir::VarId::new(*v)).is_none_or(|w| w <= 128));
+    comb_in.retain(|v| {
+        nat_width(d, top_def, carc_ir::VarId::new(*v))
+            .is_none_or(|w| w <= 128 || (wide_threads && dyn_writes.contains(v)))
+    });
     // Top variables that are trigger sources and that no static unit writes: dynamic code moves them.
     let mut trig_top: BTreeSet<usize> = BTreeSet::new();
     for cur in &trig_cur {
@@ -2415,14 +2427,14 @@ fn plan_with(
             );
             for v in &ipvars {
                 if let Some(w) = nat_top.get(v) {
-                    let _ = writeln!(fields, "    pub ip{v}: {},", ty(*w));
-                    let _ = writeln!(inits, "            ip{v}: 0,");
+                    let _ = writeln!(fields, "    pub ip{v}: {},", tyd(*w));
+                    let _ = writeln!(inits, "            ip{v}: {},", zero(*w));
                 }
             }
             for v in &np_vars {
                 if let Some(w) = nat_top.get(v) {
-                    let _ = writeln!(fields, "    pub np{v}: {},", ty(*w));
-                    let _ = writeln!(inits, "            np{v}: 0,");
+                    let _ = writeln!(fields, "    pub np{v}: {},", tyd(*w));
+                    let _ = writeln!(inits, "            np{v}: {},", zero(*w));
                 }
             }
             for v in np_vars
@@ -2430,8 +2442,8 @@ fn plan_with(
                 .filter(|v| dyn_evt.contains(v) && readers.get(v).copied().unwrap_or(0) >= 2)
             {
                 if let Some(w) = nat_top.get(v) {
-                    let _ = writeln!(fields, "    pub ps{v}: {},", ty(*w));
-                    let _ = writeln!(inits, "            ps{v}: 0,");
+                    let _ = writeln!(fields, "    pub ps{v}: {},", tyd(*w));
+                    let _ = writeln!(inits, "            ps{v}: {},", zero(*w));
                 }
             }
             for (ti, t) in sch.triggers.iter().enumerate() {
@@ -2807,7 +2819,7 @@ fn plan_with(
             }
         }
         for v in wr_top.intersection(&dyn_refs) {
-            if nat_top.get(v).is_some_and(|w| *w <= 128) && !lazy.contains_key(v) {
+            if nat_top.get(v).is_some_and(|w| *w <= 128 || wide_threads) && !lazy.contains_key(v) {
                 let n = om_idx.len();
                 om_idx.insert(*v, n);
             }
@@ -4215,7 +4227,14 @@ fn plan_with(
             let _ = writeln!(ps_save, "    s.ps{v} = s.v{v};");
             let _ = writeln!(
                 ps_replay,
-                "        if s.ps{v} != s.v{v} && k.watched({v}) {{ k.replay_change({v}, {w}, s.ps{v} as u128, s.v{v} as u128); }}"
+                "        if s.ps{v} != s.v{v} && k.watched({v}) {{ {} }}",
+                if *w > 128 {
+                    format!(
+                        "k.replay_change_bv({v}, &bvw({w}, &s.ps{v}), &bvw({w}, &s.v{v}));"
+                    )
+                } else {
+                    format!("k.replay_change({v}, {w}, s.ps{v} as u128, s.v{v} as u128);")
+                }
             );
         }
     }
@@ -4782,7 +4801,8 @@ fn plan_with(
             for (v, i) in &om_idx {
                 let w = nat_top[v];
                 let arm = format!(
-                    "            {i} => {{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ k.notify_u({v}, {w}, s.v{v} as u128); }} }} }}\n"
+                    "            {i} => {{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }} }}\n",
+                    notify_call(*v, &w, "s.v")
                 );
                 if chunked {
                     parts.entry(*i / SYNC_ARMS).or_default().push_str(&arm);
@@ -4824,7 +4844,8 @@ fn plan_with(
             }
             let _ = writeln!(
                 sync_out,
-                "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ k.notify_u({v}, {w}, s.v{v} as u128); }} }}"
+                "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }}",
+                notify_call(*v, w, "s.v")
             );
             let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
         }
@@ -4961,7 +4982,8 @@ fn plan_with(
             }
             let _ = writeln!(
                 t,
-                "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ k.notify_u({v}, {w}, s.v{v} as u128); }} }}"
+                "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }}",
+                notify_call(*v, w, "s.v")
             );
         }
         t
@@ -5799,6 +5821,51 @@ fn quad_native_set(
     }
     if log {
         eprintln!("carc-native: {} native two-plane variables", out.len());
+    }
+    out
+}
+
+/// The kernel notification of a static output `s.v<v>` of width `w`: an integer without a
+/// `BitVec` up to 128 bits, the limb array converted above.
+fn notify_call(v: usize, w: &u32, cur: &str) -> String {
+    if *w > 128 {
+        format!("k.notify({v}, &bvw({w}, &{cur}{v}));")
+    } else {
+        format!("k.notify_u({v}, {w}, {cur}{v} as u128);")
+    }
+}
+
+/// Do wide variables that event-driven code touches stay native `[u64; K]` fields? A design
+/// flattened into one instance without VPI or trace tables; `CARC_NO_WIDE_THREADS=1` (generation
+/// time) restores the older rule of [`wide_native_set`] (no event-driven user at all).
+fn wide_threads_enabled(d: &Design) -> bool {
+    std::env::var_os("CARC_NO_WIDE_THREADS").is_none()
+        && std::env::var_os("CARC_NO_WIDE").is_none()
+        && d.insts.len() == 1
+        && !OBSERVE_ALL.with(|c| c.get())
+}
+
+/// The wide (> 128 bit) variables and arrays of the top Definition that can be native fields:
+/// the plan decides before the schedule, not after it ([`wide_threads_enabled`]).
+fn wide_candidates(d: &Design, top_def: carc_ir::DefId) -> std::collections::HashSet<(usize, usize)> {
+    use carc_ir::{Resolution, VarKind};
+    let mut out = std::collections::HashSet::new();
+    for (vid, var) in d.defs[top_def].vars.iter_enumerated() {
+        if var.init.is_some() || crate::fast::is_excluded(top_def.index(), vid.index()) {
+            continue;
+        }
+        match &var.kind {
+            VarKind::Variable { .. }
+            | VarKind::Net {
+                resolution: Resolution::Wire,
+                ..
+            } => {}
+            VarKind::Port { .. } if var.name.as_str().contains('.') => {}
+            _ => continue,
+        }
+        if crate::fast::wide_candidate(d, top_def, vid).is_some() {
+            out.insert((top_def.index(), vid.index()));
+        }
     }
     out
 }

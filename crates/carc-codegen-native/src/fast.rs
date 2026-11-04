@@ -115,6 +115,25 @@ pub(crate) fn kw(w: u32) -> u32 {
     w.div_ceil(64)
 }
 
+/// The `BitVec` expression of the native field `place` of width `w` (an integer up to 128 bits, a
+/// `[u64; K]` limb array above).
+pub(crate) fn bv_of(w: u32, place: &str) -> String {
+    if w > 128 {
+        format!("bvw({w}, &{place})")
+    } else {
+        format!("bv({w}, {place} as u128)")
+    }
+}
+
+/// The native field value (of width `w`) of the `BitVec` expression `b` (a reference).
+pub(crate) fn ub_to(w: u32, b: &str) -> String {
+    if w > 128 {
+        format!("ubw::<{}>({b})", kw(w))
+    } else {
+        format!("ub({b}) as {}", ty(w))
+    }
+}
+
 /// Rust type holding a `w`-bit value, wide ones included.
 pub(crate) fn tyd(w: u32) -> String {
     if w > 128 {
@@ -4434,6 +4453,26 @@ fn ub(b: &BitVec) -> u128 {
             m |= u128::from(u[1]) << 64;
         }
         r &= !m;
+    }
+    r
+}
+/// The `BitVec` of a wide native field (`[u64; K]`, two-state, high bits zero).
+#[inline(always)]
+fn bvw<const K: usize>(w: u32, a: &[u64; K]) -> BitVec {
+    BitVec::from_planes(w, a, &[0u64; K])
+}
+/// The wide native field of a `BitVec`: an X/Z bit reads as 0 (the field is two-state).
+#[inline(always)]
+fn ubw<const K: usize>(b: &BitVec) -> [u64; K] {
+    let mut r = [0u64; K];
+    let p = b.val_plane();
+    let n = p.len().min(K);
+    r[..n].copy_from_slice(&p[..n]);
+    if b.has_unknown() {
+        let u = b.unk_plane();
+        for i in 0..u.len().min(K) {
+            r[i] &= !u[i];
+        }
     }
     r
 }

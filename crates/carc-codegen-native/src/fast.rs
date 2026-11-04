@@ -2233,13 +2233,7 @@ impl<'a> Fast<'a> {
 
     /// The select of bits `[off +: w]` of `value` fused with the select that made `value`, when
     /// `value` is one (`selinfo`); records the result as a select of the same base.
-    fn fuse_select(
-        &mut self,
-        vid: ValueId,
-        value: ValueId,
-        off2: &Off,
-        w2: u32,
-    ) -> Option<String> {
+    fn fuse_select(&mut self, vid: ValueId, value: ValueId, off2: &Off, w2: u32) -> Option<String> {
         if std::env::var_os("CARC_NO_SEL_FUSE").is_some() {
             return None;
         }

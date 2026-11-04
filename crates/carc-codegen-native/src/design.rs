@@ -1003,7 +1003,7 @@ fn emit_with(
                             );
                         }
                         let cell = match plan.as_ref().and_then(|p| p.nat.get(c)) {
-                            Some(nw) => format!("bv({nw}, w.sd.v{c} as u128)"),
+                            Some(nw) => crate::fast::bv_of(*nw, &format!("w.sd.v{c}")),
                             None => format!("w.{}", wfield(*c, cx.wgroup)),
                         };
                         let _ =
@@ -1342,8 +1342,8 @@ fn emit_with(
                 if native(i) {
                     let _ = writeln!(
                         init_calls,
-                        "    {{ let v = init{i}(&mut w, &mut k); w.sd.v{i} = ub(&ops::fit(v, {w}, {four})) as {}; }}",
-                        crate::fast::ty(w)
+                        "    {{ let v = init{i}(&mut w, &mut k); w.sd.v{i} = {}; }}",
+                        crate::fast::ub_to(w, &format!("&ops::fit(v, {w}, {four})"))
                     );
                 } else {
                     let _ = writeln!(

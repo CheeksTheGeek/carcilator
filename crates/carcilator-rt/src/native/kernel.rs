@@ -1631,6 +1631,14 @@ impl<W> Kernel<W> {
         self.notify_u(cell, width, post);
     }
 
+    /// [`Kernel::replay_change`] for a variable of any width.
+    pub fn replay_change_bv(&mut self, cell: u32, pre: &BitVec, post: &BitVec) {
+        self.quiet = true;
+        self.notify(cell, pre);
+        self.quiet = false;
+        self.notify(cell, post);
+    }
+
     fn notify_now(&mut self, cell: u32, now: Now<'_>) {
         if self.defer_notes {
             let p = match now {

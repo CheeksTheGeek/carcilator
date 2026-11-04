@@ -38,6 +38,11 @@ impl Fast<'_> {
 
     /// Does a place have a wide root or select?
     pub(super) fn place_wide(&mut self, p: &Place) -> bool {
+        // a concatenation lvalue stores each part by the path of its own place: one wide part
+        // (a narrow value split into the fields of a wide struct) takes the wide path
+        if let Place::Concat(ps) = p {
+            return ps.iter().any(|q| self.place_wide(q));
+        }
         match self.resolve(p) {
             Ok(l) => l.root_w > 128 || l.w > 128,
             Err(_) => false,
@@ -416,7 +421,12 @@ impl Fast<'_> {
             let mut sh = tot;
             for (q, w, root_w) in parts {
                 sh -= w;
-                let part = sel_expr_w("cv", tot, &Off::Const(i64::from(sh)), w);
+                // (a part as wide as the whole concatenation would select `cv` itself, an array)
+                let part = if w <= 128 {
+                    format!("(w_get(&cv, {tot}, {sh}, {w}) as {})", ty(w))
+                } else {
+                    sel_expr_w("cv", tot, &Off::Const(i64::from(sh)), w)
+                };
                 if root_w > 128 {
                     out.push_str(&self.store_w(q, &part, w, nba)?);
                 } else {

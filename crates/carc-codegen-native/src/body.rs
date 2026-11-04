@@ -1052,7 +1052,7 @@ impl<'a, 'b> Em<'a, 'b> {
         };
         let loc = self.cx.var_loc(self.cx.cur, v);
         let (Some(ew), true) = (
-            ew.filter(|w| (1..=128).contains(w)),
+            ew.filter(|w| (1..=crate::fast::MAX_WIDE).contains(w)),
             self.cx.typed && loc.net.is_none(),
         ) else {
             return unsup(format!(
@@ -1110,7 +1110,7 @@ impl<'a, 'b> Em<'a, 'b> {
             .and_then(|h| h.view.get(&(inst, v)).copied());
         let mut pr = PRes {
             root: match native {
-                Some((i, w)) => format!("bv({w}, w.sd.v{i} as u128)"),
+                Some((i, w)) => crate::fast::bv_of(w, &format!("w.sd.v{i}")),
                 None => format!("w.{}", loc.field),
             },
             native,
@@ -1152,7 +1152,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 &format!("break '{l} }}"),
                 &format!("break '{l} bv({}, 0) }}", pr.width.max(ew)),
             );
-            let el = format!("bv({ew}, w.sd.v{i}[e0] as u128)");
+            let el = crate::fast::bv_of(ew, &format!("w.sd.v{i}[e0]"));
             let fin = if pr.lsb.is_some() {
                 format!("{el}.sel(lb, {})", pr.width)
             } else {
@@ -1333,7 +1333,7 @@ impl<'a, 'b> Em<'a, 'b> {
             }
         };
         if let Some((i, w)) = pr.native {
-            let _ = writeln!(s, "let mut cur = bv({w}, {} as u128);", nat(i));
+            let _ = writeln!(s, "let mut cur = {};", crate::fast::bv_of(w, &nat(i)));
         }
         let flat_dyn = !pr.val && matches!(pr.pty, Pty::T(t) if matches!(self.rtv(t), Ok(Rt::Dyn)));
         let direct = if pr.val {
@@ -1374,7 +1374,7 @@ impl<'a, 'b> Em<'a, 'b> {
             CoreMode::Plain => {}
         }
         let cell = if let Some((i, w)) = pr.native {
-            let _ = writeln!(s, "{} = ub(&cur) as {};", nat(i), crate::fast::ty(w));
+            let _ = writeln!(s, "{} = {};", nat(i), crate::fast::ub_to(w, "&cur"));
             "cur".to_string()
         } else {
             pr.root.clone()
@@ -1893,6 +1893,10 @@ impl<'a, 'b> Em<'a, 'b> {
         let Some((i, vw)) = pr.native else {
             return Ok(None);
         };
+        // a wide native field is read as a `BitVec` (`bvw`), not as an integer
+        if vw > 128 {
+            return Ok(None);
+        }
         if pr.val
             || (!pr.elems.is_empty() && !pr.narr)
             || !pr.dsteps.is_empty()
@@ -2701,6 +2705,10 @@ impl<'a, 'b> Em<'a, 'b> {
         let Some(c) = pr.notify else {
             return Ok(false);
         };
+        // a wide native field is stored through the generic `BitVec` path
+        if nw > 128 {
+            return Ok(false);
+        }
         let sw = if pr.lsb.is_some() { pr.width } else { nw };
         if sw == 0 || sw > 128 {
             return Ok(false);

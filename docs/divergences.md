@@ -625,3 +625,26 @@ output until it suspends.
   heuristic counts terms, not Verilator's gate-inlining decisions, so a net it keeps as a
   variable for another reason (several readers) can still differ. The CIR interpreter fires none
   of these edges.
+
+## Random stability, array ordering and coverage routines (lane v8-svt)
+
+* **`sort`/`rsort ... with (key)` compares signed keys by value** (IEEE 1800-2023 7.12.2). Verilator 5.053
+  orders a `byte` queue `'{3, -2, 1, -5}` by `sort with (item)` as `1,3,-5,-2` (an unsigned compare);
+  `tests/sem/sort_with.sv` pins the LRM order `-5,-2,1,3`. Equal keys keep their relative order (a stable sort,
+  as Verilator's `std::stable_sort`).
+* **The per-object RNG is seeded at its first use** (IEEE 1800-2023 18.14.3 says at construction). A class
+  object carries a hidden `__Vm_rng` string property (its `get_randstate` text, empty = unseeded) in every
+  base-most class; `srandom`, `get_randstate` and `set_randstate` act on it, and an unseeded state takes two
+  draws of the thread RNG when it is first read. Verilator draws at construction (`VlRNG()`); the values of
+  `$urandom` seen after creating objects therefore differ by where those two draws fall, only in designs that
+  call these methods. `CARC_NO_CLASS_RNG=1` leaves the property out. `get_randstate` text and the
+  `set_randstate` warning for a foreign string are Verilator's (`VlRNG::get_randstate`).
+* **All processes share the thread RNG** (`process::srandom/get_randstate/set_randstate`, IEEE 1800-2023
+  18.13.3-18.13.5, 18.14.2). They read, restore and reseed the one RNG that `$urandom` draws from. Verilator
+  keeps one `VlRNG` per `VlProcess` and seeds a forked child from its parent's; a design whose processes
+  interleave `$urandom` draws sees a different split of the stream. Save/restore of the state around a draw
+  (the UVM pattern) replays exactly.
+* **The `$coverage_*` routines report that nothing can be queried** (IEEE 1800-2023 20.14, 40.3): the
+  queries and `$coverage_save` return `SV_COV_NOCOV` (0), `$coverage_merge` of a database that does not exist
+  `SV_COV_ERROR` (-1), `$get_coverage` 0.0, and `$set_coverage_db_name`/`$load_coverage_db` do nothing.
+  Verilator rejects the calls.

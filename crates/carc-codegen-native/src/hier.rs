@@ -1125,30 +1125,52 @@ pub(crate) fn emit_planned(
                 next_driver += 1;
                 next_driver | PROC_DRIVER
             };
-            let code = match emit_proc(
-                &mut cx,
-                &mut out,
-                i,
-                pid.index(),
-                body,
-                spawn_kind(p),
-                &p.sens,
-                p.kind == ProcKind::AlwaysComb,
-                driver,
-                p.kind,
-                plan.and_then(|pl| {
-                    (iid == design.tops[0])
-                        .then(|| pl.splits.get(&pid.index()))
-                        .flatten()
-                }),
-            ) {
-                Ok(c) => c,
-                // collect every array the event kernel reaches; the caller replans without them
-                Err(crate::GenError::Unsupported(m)) if m.contains("NATARR:") => {
-                    array_hits.push(m);
-                    continue;
+            // A process names the first array it cannot reach and stops: with that array out of
+            // the native fields in this emission it is emitted again, which names the next one.
+            // The caller replans without all of them (one plan per array of a pipeline of forty
+            // `rvfi_stage_*` arrays otherwise: a plan of flat OpenTitan takes a minute and a half).
+            let mut tries = 0;
+            let code = loop {
+                match emit_proc(
+                    &mut cx,
+                    &mut out,
+                    i,
+                    pid.index(),
+                    body,
+                    spawn_kind(p),
+                    &p.sens,
+                    p.kind == ProcKind::AlwaysComb,
+                    driver,
+                    p.kind,
+                    plan.and_then(|pl| {
+                        (iid == design.tops[0])
+                            .then(|| pl.splits.get(&pid.index()))
+                            .flatten()
+                    }),
+                ) {
+                    Ok(c) => break Some(c),
+                    // collect every array the event kernel reaches; the caller replans without them
+                    Err(crate::GenError::Unsupported(m)) if m.contains("NATARR:") => {
+                        let fresh = crate::design::natarr_hits(&m)
+                            .into_iter()
+                            .filter(|v| cx.native_arr.remove(v))
+                            .count();
+                        array_hits.push(m);
+                        tries += 1;
+                        if fresh == 0
+                            || tries > 256
+                            || std::env::var_os("CARC_NO_ARRAY_RETRY").is_some()
+                        {
+                            break None;
+                        }
+                    }
+                    // an array already out of the fields in this emission: the replan decides
+                    Err(_) if tries > 0 => break None,
+                    Err(e) => return Err(e),
                 }
-                Err(e) => return Err(e),
+            };
+            let Some(code) = code else {
+                continue;
             };
             out.spawns.push(SpawnStmt {
                 pass,

@@ -369,7 +369,7 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
 }
 
 /// `NATARR:<var>` markers of an emission failure: arrays event-driven code reaches.
-fn natarr_hits(msg: &str) -> Vec<usize> {
+pub(crate) fn natarr_hits(msg: &str) -> Vec<usize> {
     let mut v = Vec::new();
     let mut rest = msg;
     while let Some(i) = rest.find("NATARR:") {

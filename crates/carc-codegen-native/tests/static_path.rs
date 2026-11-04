@@ -1753,3 +1753,45 @@ fn array_replan_cascade_longer_than_the_round_limit_stays_static() {
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(last_static_units() > 0, "replan gave up: nothing static");
 }
+
+/// One timed `initial` copies 300 whole arrays: each emission names the first array the thread
+/// cannot reach, so without the retry inside the emitter the replan needs a plan per array.
+#[test]
+fn one_thread_reaching_many_arrays_is_replanned_in_one_round() {
+    let n = 300;
+    // a package function sends the design to the hierarchical emitter beside the static plan
+    let mut sv = String::from(
+        "package pk;\n  function automatic logic [7:0] inc(logic [7:0] a);\n    return a + 8'd1;\n  endfunction\nendpackage\nmodule top;\n  logic clk = 0;\n  always #5 clk = ~clk;\n  logic [7:0] cnt = 0;\n  always @(posedge clk) cnt <= pk::inc(cnt) + 8'd2;\n",
+    );
+    for i in 0..n {
+        let _ = writeln!(sv, "  logic [7:0] a{i} [0:3];");
+        let _ = writeln!(sv, "  logic [7:0] b{i} [0:3];");
+    }
+    sv.push_str("  initial begin\n");
+    for i in 0..n {
+        let _ = writeln!(sv, "    a{i}[0] = 8'd{}; a{i}[3] = 8'd{};", i + 1, i + 2);
+    }
+    sv.push_str("    #1;\n");
+    for i in 0..n {
+        let _ = writeln!(sv, "    b{i} = a{i};");
+    }
+    let _ = writeln!(
+        sv,
+        "    #44; $display(\"%0d %0d %0d\", b0[0], b{}[3], cnt); $finish;\n  end\nendmodule",
+        n - 1
+    );
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("natarr_many.sv");
+    std::fs::write(&path, sv).unwrap();
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(
+        want.1.starts_with("1 45 "),
+        "interpreter output: {}",
+        want.1
+    );
+    let got = run_generated(&d, "natarr_many");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(last_static_units() > 0, "replan gave up: nothing static");
+}

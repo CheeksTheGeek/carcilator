@@ -377,6 +377,14 @@ impl Fast<'_> {
                     zero(rw)
                 ),
             },
+            Root::LArr(name, off) => match off {
+                Off::Never => zero(rw),
+                Off::Const(i) => format!("{name}[{i}]"),
+                Off::Dyn(e) => format!(
+                    "(match {e} {{ Some(p) => {name}[p as usize], None => {} }})",
+                    zero(rw)
+                ),
+            },
             Root::Local(n) => n.clone(),
             _ => return unsup("wide parameter"),
         })
@@ -454,6 +462,16 @@ impl Fast<'_> {
             return unsup("narrow root written from a wide value");
         }
         let nv = conv(val, vw, l.w);
+        if let Root::LArr(name, lin) = &l.root {
+            return Ok(match lin {
+                Off::Never => String::new(),
+                Off::Const(i) => bits_stmt_w(&format!("{name}[{i}]"), &l.off, l.w, rw, &nv, false),
+                Off::Dyn(e) => format!(
+                    "if let Some(p) = {e} {{ let ex = &mut {name}[p as usize];\n{} }}\n",
+                    bits_stmt_w("(*ex)", &l.off, l.w, rw, &nv, false)
+                ),
+            });
+        }
         if let Root::Arr(pre, v, o, lin) = &l.root {
             if nba {
                 // queued as (position, value, mask) limb arrays, applied by the commit pass
@@ -477,6 +495,26 @@ impl Fast<'_> {
                         ),
                     ),
                     Off::Never => (zero(rw), zero(rw)),
+                    // The bit position is known at run time (`q[s][i*32 +: 32] <= ..`): the value
+                    // and the mask are built where it is, `w_ins` clips what falls outside.
+                    Off::Dyn(e) => {
+                        let (e, kv) = (e.clone(), kw(l.w));
+                        let ent = |p: &str| {
+                            format!(
+                                "{{ let mut xv = [0u64; {k}]; w_ins(&mut xv, {rw}, lb, {w}, &{nva}); let mut mv = [0u64; {k}]; w_ins(&mut mv, {rw}, lb, {w}, &w_mask([!0u64; {kv}], {w})); {pre}.q{v}.push(({p}, xv, mv)); }}\n",
+                                w = l.w,
+                                nva = as_arr(&nv, l.w)
+                            )
+                        };
+                        let body = match lin {
+                            Off::Never => String::new(),
+                            Off::Const(p) => ent(&format!("{p}usize")),
+                            Off::Dyn(le) => {
+                                format!("if let Some(p) = {le} {{ {} }}\n", ent("p as usize"))
+                            }
+                        };
+                        return Ok(format!("if let Some(lb) = {e} {{ {body} }}\n"));
+                    }
                     _ => return unsup("non-blocking write to a dynamic part of an array element"),
                 };
                 let ent = |p: &str| format!("{pre}.q{v}.push(({p}, {xv}, {mv}));\n");

@@ -482,6 +482,27 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     })
 }
 
+thread_local! {
+    /// Units the schedule of the last static plan made on this thread left event-driven (its
+    /// `dynamic` count, the units forced by the emitter included).
+    pub(crate) static LAST_DYNAMIC: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Arrays the last emission on this thread took out of the native fields.
+    pub(crate) static LAST_EXCLUDED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Event-driven units of the last static plan made on this thread (a test observable: a
+/// design that runs entirely in the static schedule has the few units the schedule itself keeps
+/// dynamic).
+pub fn last_dynamic_units() -> usize {
+    LAST_DYNAMIC.with(|c| c.get())
+}
+
+/// Arrays the last emission on this thread kept out of the native fields (the replans of
+/// `design.rs`): 0 when every unpacked array is a native field.
+pub fn last_excluded_arrays() -> usize {
+    LAST_EXCLUDED.with(|c| c.get())
+}
+
 /// A generated source at least this big is cut into library crates (`crates.rs`); below it one
 /// crate builds fine and keeps cross-function inlining.
 const SPLIT_MIN_BYTES: usize = 64 << 20;

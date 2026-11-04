@@ -441,6 +441,20 @@ impl DistKind {
     }
 }
 
+/// What to read from the result of `SysFn::RandSolve`.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum RandOut {
+    /// The success bit.
+    Ok,
+    /// The new RNG state string (`0`) or randc history (`1`).
+    State(u8),
+    /// The value of `w` bits at byte offset `off` of the packed variable values.
+    Val { off: u32, w: u32 },
+    /// The `idx`-th dynamic array or queue of the result (elements of `w` bits): the result
+    /// type is the array type.
+    Arr { idx: u32, w: u32 },
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum SysFn {
     /// `$display`/`$write`/`$strobe`/`$monitor`. `fmt` is the Verilator-style format; arguments
@@ -479,6 +493,58 @@ pub enum SysFn {
     ProcRandstate,
     ProcSetRandstate,
     ProcSrandom,
+    /// `randomize()` (IEEE 1800-2023 18.6): `RandSolve { class }(rng, rc, args, inline, iargs) ->
+    /// string`. `class` is the text of the class's constraint program (`carcilator_rt::solve`;
+    /// empty: none), `rng` the object's RNG state string (empty: the thread RNG), `rc` its randc
+    /// history, `args` the packed operands of the class program, `inline` the text of the
+    /// inline `with {...}` program (a string value, empty: none) and `iargs` its packed operands.
+    /// The result is the encoded outcome read by `RandOut`.
+    RandSolve {
+        class: String,
+    },
+    /// Streaming concatenation of operands that are not all fixed-size integral values
+    /// (IEEE 1800-2023 11.4.14): `StreamPack { slice }(v...) -> string` flattens integral values,
+    /// arrays, queues, structs and strings (a character is eight bits) into a run-time length
+    /// bit stream (`carcilator_rt::stream`), then, for `slice` > 0 (`{<< slice {...}}`), reverses
+    /// the order of its `slice`-bit blocks counted from the right.
+    StreamPack {
+        slice: u32,
+    },
+    /// `StreamReorder { slice }(stream) -> stream`: the block reversal alone.
+    StreamReorder {
+        slice: u32,
+    },
+    /// `StreamTake { off, w }(stream) -> bits(w)`: bits `off..off + w` from the left, zero past
+    /// the end.
+    StreamTake {
+        off: u32,
+        w: u32,
+    },
+    /// `StreamArr { off, w, dims }(stream) -> array`: the stream from bit `off` as elements of
+    /// `w` bits (the last padded with zeros); `dims` are the element counts of the nested
+    /// array dimensions, outermost first (0: as many as the rest of the stream fills, only
+    /// for a queue or dynamic array). The result type is the array type.
+    StreamArr {
+        off: u32,
+        w: u32,
+        dims: Vec<u32>,
+    },
+    /// `ArrEq(a, b) -> bit`: two queues or dynamic arrays of the same type hold equal sizes and
+    /// elements (`==`, `===`).
+    ArrEq,
+    /// `StreamStr(stream) -> string`: the whole bytes of the stream as a string (a stream
+    /// assigned to a `string`).
+    StreamStr,
+    /// `RandPack(v...) -> string`: the values as packed little-endian bytes (`rt::randomize`).
+    RandPack,
+    /// A field of a `RandSolve` result.
+    RandOut(RandOut),
+    /// `rand_mode()` / `constraint_mode()` bits kept in a hidden string property (one byte per
+    /// bit, set = disabled): `RandMode { set: false }(state, idx) -> bit` (1 = enabled),
+    /// `RandMode { set: true }(state, idx, on) -> string`.
+    RandMode {
+        set: bool,
+    },
     /// `$countbits(v, ctrl...)` (20.9): the number of bits of `v` equal to a control value.
     /// `set` has bit 0 for `'0`, bit 1 for `'1`, bit 2 for `'x`, bit 3 for `'z`.
     CountBits {

@@ -198,3 +198,28 @@ fn coverage_database_routines_report_no_coverage() {
 fn extern_constructor_is_the_class_constructor() {
     check("class_extern_ctor.sv");
 }
+
+#[test]
+fn constrained_randomization() {
+    check("rand_solver.sv");
+}
+
+#[test]
+fn random_stability_of_objects() {
+    check("rand_stability.sv");
+}
+
+#[test]
+fn dynamic_streaming_operators() {
+    check("stream_dynamic.sv");
+}
+
+#[test]
+fn randomization_of_dynamic_arrays_and_queues() {
+    check("rand_dynarray.sv");
+}
+
+#[test]
+fn class_constructs_uvm_needs() {
+    check("class_uvm_fixes.sv");
+}

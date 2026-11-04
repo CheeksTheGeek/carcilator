@@ -648,3 +648,49 @@ output until it suspends.
   queries and `$coverage_save` return `SV_COV_NOCOV` (0), `$coverage_merge` of a database that does not exist
   `SV_COV_ERROR` (-1), `$get_coverage` 0.0, and `$set_coverage_db_name`/`$load_coverage_db` do nothing.
   Verilator rejects the calls.
+
+## Constrained randomization and dynamic streaming (lane v8-rand)
+
+* **The solver is embedded, Verilator's is z3.** Verilator hands every `randomize()` to an SMT solver over a
+  pipe and does not run it at all without `z3`/`cvc5` (`ok = 0`, nothing assigned, the tests skip). Carcilator
+  solves in `carcilator-rt/src/solve.rs` (finite-domain propagation + randomized search, see
+  `docs/spikes/v8-rand.md`), so a seed gives different values than Verilator-with-z3 and the distribution over
+  the solutions is not the SMT solver's: a variable is drawn uniformly from its propagated domain (weighted by
+  `dist`), in `solve ... before` order, randc first, then the smallest domain. The result always satisfies
+  every hard constraint (the leaf check evaluates each exactly); the probabilities do not claim to be uniform
+  over the solution set (IEEE 1800-2023 18.5.9 asks for that only when no `solve before` is given).
+* **`t_randomize_bbox` flips.** The test lints `t_randomize.v` with `--bbox-unsup` and expects the lint to
+  fail because Verilator cannot randomize; Carcilator can, so the lint passes.
+* **Unsatisfiable system**: `randomize()` returns 0 and leaves every variable (and the randc history)
+  unchanged. The `%Warning-UNSATCONSTR` lines name a *minimal* set of constraint blocks (deletion based, the
+  later blocks are tried for removal first so earlier blocks stay in the core); z3 names the core it happens to
+  find. The text is Verilator's: `file:line: Unsatisfied constraint: '<block text>'`, for an inline `with` the
+  source line of the call. `+verilator+wno+unsatconstr+1` silences it. The line of a multi-line block is the
+  line of its first constraint expression.
+* **Dynamic arrays and queues**: the size is random only when a constraint mentions `size()` (an unconstrained
+  array keeps its length, only its elements are drawn), at most 4096 elements; the size is chosen first from
+  the constraints that name no element (as if `solve size before elements`), and drawn again (8 times) when the
+  elements then have no solution. Only arrays of integral elements up to 120 bits; unpacked struct, associative
+  array and class-handle-array members are not randomized (a run-time `%Warning: randomize(): rand member(s) ...
+  are not randomized` says so) and a constraint over them is dropped with a warning when it belongs to a class
+  (an inline `with` that needs one is a build error). Dynamic arrays inside fixed arrays, and `randc` arrays are
+  not supported. A rand variable wider than 120 bits is drawn bit by bit and cannot appear in a constraint.
+* **`rand` class-handle members** are randomized after their owner, each by its own constraints (a call of
+  its virtual `randomize`); constraints of the owner that mention the member's variables see the values from
+  before the call (no global constraint solving across objects).
+* **Constraints with function calls over random variables** (the function runs after its arguments are
+  solved, 18.5.12) are not translated; a call whose arguments hold no random variable is evaluated before the
+  solve and passed in as a constant.
+* **`randc`**: one history per object and variable (a hidden `__Vm_rc` string), capped at 65536 values; a cycle
+  restarts when the constraints leave no unused value (then the first value of the new cycle is drawn from the
+  constrained domain).
+* **Streaming**: a stream with a dynamically sized operand, or assigned to a queue/dynamic array, is a run-time
+  bit string (`carcilator-rt/src/stream.rs`); an unpack into a queue or dynamic array takes `ceil(bits / w)`
+  elements and pads the last one with zeros on the right. Verilator right-aligns the partial last element of a
+  queue of wide elements (`t_stream_queue` line 299: `{>>{1'b0, ...}}`); the LRM (11.4.14.3) does not say.
+  `with` array slices in a stream are not supported.
+* **Hidden class members**: a design in which any class declares `rand`/`randc`, a constraint or
+  `pre_/post_randomize` gets three hidden string properties in every base-most class (`__Vm_rc`, `__Vm_rm`,
+  `__Vm_cm`: randc history, `rand_mode` and `constraint_mode` bits) and a virtual method `__Vm_randomize` in
+  every class that randomizes something (and in every base-most class). `CARC_NO_RANDOMIZE=1` removes all of it
+  and restores the "Unsupported" error; `CARC_NO_DYN_STREAM=1` does the same for dynamic streaming.

@@ -130,3 +130,25 @@ Also not done (no sv-tests verdict depends on them): `sort/rsort/min/max/unique 
 the locator and reduction methods only), `$fread` into a memory in native (interpreter has it), the original text of
 `` `pragma`` lines in `-E` output (slang prints directives only together with all other directives), and
 `-E` output formatting identical to Verilator's (whitespace and line breaks differ; the verdict is the exit code).
+
+## After lane v8-rand (2026-11-04)
+
+Interpreter, all 1028 tests (`tools/svtests/run_suite.py`, `-j 3`): **1014** (Verilator 962, v8-svt 983).
+
+| chapter | tests | Verilator | v8-svt | v8-rand (interp) |
+|---|---|---|---|---|
+| chapter-11 | 88 | 82 | 86 | 87 (11.4.14.4 dynamic streaming) |
+| chapter-16 | 52 | 24 | 25 | 46 (the UVM simulation tests) |
+| testbenches | 11 | 1 | 0 | 9 |
+| everything else | 877 | | | unchanged |
+
+Still failing (14): `11.9 tagged_union_member_access-sim`, `16.10 sequence-local-var-fail` (runner semantics), five more 16.x UVM
+tests (`16.11 sequence-subroutine`, `16.13 sequence-multiclock`, `16.17 expect`, `16.7 sequence-and`, `16.7 sequence-throughout`:
+Verilator fails them too), `6.5` x2, `7 associative literals` (`'{default:}`), `7 unpacked_multidim_array`, `7 unions/tagged/basic`,
+`testbenches/uvm_agent_active` and `uvm_driver_sequencer_env` (300 s timeout: the run never finishes).
+
+The three UVM simulation tests Verilator passes (`16.9 sequence-past-uvm`, `sequence-stable-uvm`, `testbenches/uvm_test_run_test`) pass in the
+interpreter. Native-only: the model generates, builds (about 6 minutes on 3 CPUs, 13 minutes of CPU) and runs `uvm_test_run_test` to
+`SUCCESS, simple_test called` with the UVM report summary, but sv-tests' per-test limit is 300 s, so the native-only runner reports a timeout
+for the UVM tests (`testbenches/uvm_sequence` fits and passes). The other 302-test subset (chapters 7, 16, 18, testbenches, uvm) agrees with the
+interpreter wherever the build fits the limit.

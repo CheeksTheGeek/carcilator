@@ -212,6 +212,14 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub this: Option<(LocalId, TypeId)>,
     /// The class whose method or initialiser is being lowered.
     pub cur_class: Option<carc_ir::ClassId>,
+    /// While a default argument of a method call is lowered: the receiver, which is the `this`
+    /// of the callee's scope the expression was written in.
+    pub this_override: Option<ValueId>,
+    /// The slang symbol of `cur_class` (randomization needs its members).
+    pub cur_class_sym: Option<Symbol<'d>>,
+    /// While the inline constraints of `obj.randomize() with {...}` are translated: the
+    /// receiver, and the classes whose properties name its members.
+    pub rand_recv: Option<(ValueId, HashSet<SymbolId>)>,
     /// A constructor starting with `super.new`: the property initialisers to run after it.
     pub pending_inits: Option<Vec<Symbol<'d>>>,
     /// Delay of the continuous assignment being lowered (`assign #d x = y;`): the write
@@ -273,6 +281,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             net_delay: None,
             this: None,
             cur_class: None,
+            cur_class_sym: None,
+            this_override: None,
+            rand_recv: None,
             pending_inits: None,
             cont_delay: None,
             vif_dispatch: None,
@@ -563,6 +574,29 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         ty: TypeId,
     ) -> Option<ValueId> {
         let (at, bt) = (self.b.ty(a), self.b.ty(b));
+        let (ta, tb) = (
+            self.b.types().get(at).clone(),
+            self.b.types().get(bt).clone(),
+        );
+        // queues and dynamic arrays: equal sizes and elements, at run time
+        if std::env::var_os("CARC_NO_QUEUE_EQ").is_none()
+            && matches!(
+                (&ta, &tb),
+                (
+                    carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. },
+                    carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
+                )
+            )
+        {
+            let bit = self.b.types().bits(1, false, false);
+            let eq = self.sys_emit(
+                bit,
+                carc_ir::SysFn::ArrEq,
+                vec![carc_ir::Arg::Val(a), carc_ir::Arg::Val(b)],
+            );
+            let r = if ne { self.b.un(UnOp::LogNot, eq) } else { eq };
+            return Some(self.convert(r, ty));
+        }
         let (
             carc_ir::Type::Unpacked {
                 elem: ea,
@@ -572,10 +606,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 elem: eb,
                 range: rb,
             },
-        ) = (
-            self.b.types().get(at).clone(),
-            self.b.types().get(bt).clone(),
-        )
+        ) = (ta, tb)
         else {
             return None;
         };
@@ -1068,8 +1099,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return None;
         }
         if sym.kind() == YK::ClassProperty || self.cx.classes.stat.contains_key(&id) {
+            let recv = self
+                .rand_recv
+                .as_ref()
+                .filter(|(_, chain)| sym.parent().is_some_and(|p| chain.contains(&p.id())))
+                .map(|(h, _)| *h);
             let this = if self.cx.classes.stat.contains_key(&id) {
                 None
+            } else if recv.is_some() {
+                recv
             } else {
                 Some(self.this_value(span)?)
             };
@@ -1885,6 +1923,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     #[inline(never)]
+    /// An arm of `?:` of target type `ty`: a `null` becomes the null handle of that type.
+    fn arm_value(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        if e.expr_type().is_some_and(|t| t.canonical().is_null())
+            && matches!(self.b.types().get(ty), carc_ir::Type::Class(_))
+            && std::env::var_os("CARC_NO_NULL_ARM").is_none()
+        {
+            return self.null_literal(ty);
+        }
+        self.expr(e)
+    }
+
     fn null_literal(&mut self, ty: TypeId) -> ValueId {
         let c = zero_const(self.b.types(), ty);
         let c = if matches!(c, Const::Bits(_)) {
@@ -2216,12 +2265,197 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
+    /// Is the stream `e` one the static lowering handles (fixed-size integral operands only,
+    /// no `with`)?
+    fn static_stream(&self, e: Expression<'d>) -> bool {
+        if crate::randomize::dyn_stream_disabled() {
+            return true;
+        }
+        e.streaming_is_fixed_size() == Some(true)
+            && e.streams().iter().all(|st| {
+                st.with_expr().is_none()
+                    && st
+                        .operand()
+                        .expr_type()
+                        .is_some_and(|t| t.canonical().is_integral())
+            })
+    }
+
+    /// The run-time length bit stream of the streaming concatenation `e` (`None`: unsupported).
+    pub(crate) fn dyn_stream(&mut self, e: Expression<'d>) -> Option<ValueId> {
+        let sp = e.source_range();
+        let slice = e.streaming_slice_size().unwrap_or(0) as u32;
+        let mut args = Vec::new();
+        for st in e.streams() {
+            if st.with_expr().is_some() {
+                self.unsup(sp, "streaming with an array slice");
+                return None;
+            }
+            let v = self.expr(st.operand());
+            args.push(carc_ir::Arg::Val(v));
+        }
+        self.set_loc(sp);
+        let stt = self.b.types().string();
+        Some(self.sys_emit(stt, carc_ir::SysFn::StreamPack { slice }, args))
+    }
+
+    /// `(leaf width, dims)` of an array type `ty` of integral leaves: the dimensions outermost
+    /// first, 0 for a queue or dynamic array.
+    fn stream_shape(&mut self, ty: TypeId) -> Option<(u32, Vec<u32>)> {
+        let mut dims = Vec::new();
+        let mut cur = ty;
+        loop {
+            match self.b.types().get(cur).clone() {
+                carc_ir::Type::Queue { elem, .. } | carc_ir::Type::Dynamic { elem } => {
+                    dims.push(0);
+                    cur = elem;
+                }
+                carc_ir::Type::Unpacked { elem, range } => {
+                    dims.push(range.len());
+                    cur = elem;
+                }
+                _ => break,
+            }
+        }
+        if dims.is_empty() {
+            return None;
+        }
+        let i = self.b.types().bits_info(cur)?;
+        Some((i.width, dims))
+    }
+
+    /// The part of the stream `s` a target of type `ty` takes: an integral target the leftmost
+    /// bits (padded with zeros), an array all of it as elements.
+    fn stream_to(&mut self, s: ValueId, ty: TypeId) -> ValueId {
+        if let Some((w, dims)) = self.stream_shape(ty) {
+            return self.sys_emit(
+                ty,
+                carc_ir::SysFn::StreamArr { off: 0, w, dims },
+                vec![carc_ir::Arg::Val(s)],
+            );
+        }
+        if matches!(self.b.types().get(ty), carc_ir::Type::String) {
+            return self.sys_emit(ty, carc_ir::SysFn::StreamStr, vec![carc_ir::Arg::Val(s)]);
+        }
+        match self.b.types().bits_info(ty) {
+            Some(i) => {
+                let bt = self.b.types().bits(i.width, false, false);
+                let v = self.sys_emit(
+                    bt,
+                    carc_ir::SysFn::StreamTake { off: 0, w: i.width },
+                    vec![carc_ir::Arg::Val(s)],
+                );
+                self.convert(v, ty)
+            }
+            None => self.poison(ty),
+        }
+    }
+
+    /// `{<< n {a, b, dyn}} = rhs`: unpack the bits of `rhs` into the targets (LRM 11.4.14.4).
+    fn stream_assign(&mut self, lhs: Expression<'d>, rhs: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = lhs.source_range();
+        let rv = self.expr(rhs);
+        self.set_loc(sp);
+        let stt = self.b.types().string();
+        let mut s = self.sys_emit(
+            stt,
+            carc_ir::SysFn::StreamPack { slice: 0 },
+            vec![carc_ir::Arg::Val(rv)],
+        );
+        let slice = lhs.streaming_slice_size().unwrap_or(0) as u32;
+        if slice > 0 {
+            s = self.sys_emit(
+                stt,
+                carc_ir::SysFn::StreamReorder { slice },
+                vec![carc_ir::Arg::Val(s)],
+            );
+        }
+        let mut off = 0u32;
+        for st in lhs.streams() {
+            if st.with_expr().is_some() {
+                self.unsup(sp, "streaming with an array slice");
+                return self.poison(ty);
+            }
+            let Some((place, pty)) = self.place(st.operand()) else {
+                return self.poison(ty);
+            };
+            if !self.stream_target(&mut s, &mut off, place, pty, sp) {
+                self.unsup(sp, "streaming into a target of this type");
+                return self.poison(ty);
+            }
+        }
+        self.b.uint(1, 0)
+    }
+
+    fn stream_target(
+        &mut self,
+        s: &mut ValueId,
+        off: &mut u32,
+        place: Place,
+        pty: TypeId,
+        sp: SourceSpan,
+    ) -> bool {
+        if let Some((w, dims)) = self.stream_shape(pty) {
+            let dynamic = dims.contains(&0);
+            if dynamic {
+                self.set_loc(sp);
+                let v = self.sys_emit(
+                    pty,
+                    carc_ir::SysFn::StreamArr { off: *off, w, dims },
+                    vec![carc_ir::Arg::Val(*s)],
+                );
+                self.b.write(place, v, WriteKind::Blocking);
+                return true;
+            }
+            // a fixed array takes its elements one by one
+            if let carc_ir::Type::Unpacked { elem, range } = self.b.types().get(pty).clone() {
+                for k in 0..range.len() {
+                    let idx = if range.left >= range.right {
+                        range.left - k as i32
+                    } else {
+                        range.left + k as i32
+                    };
+                    let iv = self.b.sint(32, i64::from(idx));
+                    let p = BodyBuilder::index(place.clone(), iv);
+                    if !self.stream_target(s, off, p, elem, sp) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
+        let Some(i) = self.b.types().bits_info(pty) else {
+            return false;
+        };
+        self.set_loc(sp);
+        let bt = self.b.types().bits(i.width, false, false);
+        let v = self.sys_emit(
+            bt,
+            carc_ir::SysFn::StreamTake {
+                off: *off,
+                w: i.width,
+            },
+            vec![carc_ir::Arg::Val(*s)],
+        );
+        *off += i.width;
+        let v = self.convert(v, pty);
+        self.b.write(place, v, WriteKind::Blocking);
+        true
+    }
+
     /// `{>>{a, b}}` / `{<< n {a, b}}` on integral operands. The operands concatenate left to
     /// right; a right-to-left stream then reverses the order of its `n`-bit blocks counted from
     /// the least significant end (the leftover block, if any, is the most significant and
     /// smaller, LRM 11.4.14.4).
     fn streaming(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
+        if !self.static_stream(e) {
+            // a run-time length stream, then the part the target takes
+            let Some(s) = self.dyn_stream(e) else {
+                return self.poison(ty);
+            };
+            return self.stream_to(s, ty);
+        }
         let (Some(slice), Some(true)) = (e.streaming_slice_size(), e.streaming_is_fixed_size())
         else {
             self.unsup(sp, "streaming of dynamically sized operands");
@@ -2289,9 +2523,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let is_zero = self.b.bin(BinOp::CaseEq, c, zero);
             self.b.branch(is_zero, eb, xb);
             self.b.switch_to(xb);
-            let va = self.expr(a);
+            let va = self.arm_value(a, ty);
             let va = self.fit(va, ty);
-            let vb = self.expr(b);
+            let vb = self.arm_value(b, ty);
             let vb = self.fit(vb, ty);
             self.set_loc(sp);
             let m = self.b.mux(c, va, vb);
@@ -2305,7 +2539,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             (eb, b, crate::codecov::SiteKind::CondElse),
         ] {
             self.b.switch_to(blk);
-            let v = self.expr(arm);
+            let v = self.arm_value(arm, ty);
             let v = self.fit(v, ty);
             self.b.write(Place::Local(l), v, WriteKind::Blocking);
             self.cov_site(kind, sp, 0);
@@ -2552,6 +2786,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if tc.is_string() && op.kind() == EK::StringLiteral {
             let s = op.string_literal_value().unwrap_or_default();
             return self.b.konst(ty, Const::Str(s));
+        }
+        if op.kind() == EK::Streaming
+            && !crate::randomize::dyn_stream_disabled()
+            && (!self.static_stream(op) || !tc.is_integral())
+        {
+            let Some(sv) = self.dyn_stream(op) else {
+                return self.poison(ty);
+            };
+            return self.stream_to(sv, ty);
         }
         if op.kind() == EK::Streaming && tc.is_integral() {
             // The stream is left-aligned in a wider target (LRM 11.4.14.3).
@@ -2850,15 +3093,30 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if let Some(v) = self.string_binary(op, a, b, ty) {
             return v;
         }
-        if matches!(op, BinaryOp::Equality | BinaryOp::Inequality)
-            && let Some(v) = self.unpacked_compare(a, b, op == BinaryOp::Inequality, ty)
-        {
+        if matches!(
+            op,
+            BinaryOp::Equality
+                | BinaryOp::Inequality
+                | BinaryOp::CaseEquality
+                | BinaryOp::CaseInequality
+        ) && let Some(v) = self.unpacked_compare(
+            a,
+            b,
+            matches!(op, BinaryOp::Inequality | BinaryOp::CaseInequality),
+            ty,
+        ) {
             return v;
         }
         if !self.is_bits(at) || !self.is_bits(bt) {
+            let (lt, rt) = (
+                l.expr_type().map(|t| t.to_sv_string()).unwrap_or_default(),
+                r.expr_type().map(|t| t.to_sv_string()).unwrap_or_default(),
+            );
             self.unsup(
                 sp,
-                "binary operator on non-integral operands (strings, aggregates)",
+                &format!(
+                    "binary operator {op:?} on non-integral operands (strings, aggregates): {lt} and {rt}"
+                ),
             );
             return self.poison(ty);
         }
@@ -3080,6 +3338,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             && let Some(v) = self.unpacked_slice_assign(lhs, rhs)
         {
             return v;
+        }
+        if lhs.kind() == EK::Streaming
+            && e.assignment_op().is_none()
+            && !crate::randomize::dyn_stream_disabled()
+        {
+            return self.stream_assign(lhs, rhs, ty);
         }
         let multi = self.vif_multi(lhs);
         let Some((p, pty)) = (match &multi {
@@ -3307,6 +3571,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if sub
             .subroutine_flags()
             .contains(sv_lang::MethodFlags::BUILT_IN)
+            && crate::randomize::enabled()
+            && matches!(
+                sub.name(),
+                "randomize" | "rand_mode" | "constraint_mode" | "pre_randomize" | "post_randomize"
+            )
+        {
+            return self.rand_builtin(e, sub.name(), ty);
+        }
+        if sub
+            .subroutine_flags()
+            .contains(sv_lang::MethodFlags::BUILT_IN)
             && let Some(v) = self.cov_method(e, sub, ty)
         {
             return v;
@@ -3347,6 +3622,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Callee::Pkg(p, f)
         } else if let Some(&m) = self.cx.classes.method.get(&sub.id()) {
             if m.is_static {
+                // `obj.static_method(x)`: the object expression is no argument
+                if actuals.len() > formals.len()
+                    && e.call_this_class().is_some()
+                    && std::env::var_os("CARC_NO_STATIC_VIA_HANDLE").is_none()
+                {
+                    actuals.remove(0);
+                }
                 Callee::Static(m.class, m.func)
             } else {
                 let explicit = e.call_this_class();
@@ -3408,12 +3690,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let _ = recv;
         let mut args = Vec::new();
         let mut copy_back = Vec::new();
+        let n_explicit = self.explicit_arg_count(e);
         for (i, a) in actuals.iter().enumerate() {
             let dir = formals.get(i).map_or(sv_lang::ArgumentDirection::In, |f| {
                 f.formal_argument_direction()
             });
             if dir == sv_lang::ArgumentDirection::In {
+                // A default argument is written in the callee's class scope: `this` there is
+                // the receiver, not the caller's `this`.
+                let is_default = recv.is_some()
+                    && std::env::var_os("CARC_NO_DEFAULT_ARG_THIS").is_none()
+                    && n_explicit.as_ref().is_some_and(|(n, names)| {
+                        i >= *n
+                            && !formals
+                                .get(i)
+                                .is_some_and(|f| names.iter().any(|x| x == f.name()))
+                    });
+                let saved = self.this_override;
+                if is_default {
+                    self.this_override = recv;
+                }
                 let v = self.expr(*a);
+                self.this_override = saved;
                 args.push(Arg::Val(v));
             } else {
                 match self.place(*a) {
@@ -3469,6 +3767,101 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// The CIR type of formal `f` when it is real and the actual's type `actual` is integral or
     /// the reverse (`None`: the types agree on that, or the formal's type is not known).
+    /// The number of arguments written in the call `e` (the rest were filled in from the
+    /// formals' defaults), counted in its source text; `None` when the text is not available.
+    fn explicit_arg_count(&self, e: Expression<'d>) -> Option<(usize, Vec<String>)> {
+        let text = self
+            .cx
+            .design
+            .syntax_trees()
+            .iter()
+            .find_map(|t| e.syntax(t).map(|n| strip_comments(&n.text())))?;
+        // blank out string literals (they may hold brackets and commas)
+        let mut blanked = String::with_capacity(text.len());
+        let mut in_str = false;
+        let mut esc = false;
+        for c in text.chars() {
+            if in_str {
+                if esc {
+                    esc = false;
+                    blanked.push('_');
+                } else if c == '\\' {
+                    esc = true;
+                    blanked.push('_');
+                } else if c == '"' {
+                    in_str = false;
+                    blanked.push('"');
+                } else {
+                    blanked.push('_');
+                }
+            } else {
+                if c == '"' {
+                    in_str = true;
+                }
+                blanked.push(c);
+            }
+        }
+        let t = blanked.trim_end();
+        if !t.ends_with(')') {
+            return Some((0, Vec::new()));
+        }
+        // the argument list is the parenthesis group that ends the text
+        let bytes: Vec<char> = t.chars().collect();
+        let mut depth = 0i32;
+        let mut start = None;
+        for i in (0..bytes.len()).rev() {
+            match bytes[i] {
+                ')' | ']' | '}' => depth += 1,
+                '(' | '[' | '{' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        start = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let inner: String = bytes[start? + 1..bytes.len() - 1].iter().collect();
+        if inner.trim().is_empty() {
+            return Some((0, Vec::new()));
+        }
+        // split at the commas of depth zero; `.name(expr)` is a named argument
+        let mut parts: Vec<String> = vec![String::new()];
+        let mut d = 0i32;
+        let mut in_str = false;
+        for c in inner.chars() {
+            match c {
+                '"' => in_str = !in_str,
+                '(' | '[' | '{' if !in_str => d += 1,
+                ')' | ']' | '}' if !in_str => d -= 1,
+                ',' if !in_str && d == 0 => {
+                    parts.push(String::new());
+                    continue;
+                }
+                _ => {}
+            }
+            if let Some(last) = parts.last_mut() {
+                last.push(c);
+            }
+        }
+        let mut npos = 0;
+        let mut names = Vec::new();
+        for p in &parts {
+            let p = p.trim();
+            if let Some(r) = p.strip_prefix('.') {
+                let n: String = r
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
+                    .collect();
+                names.push(n);
+            } else {
+                npos += 1;
+            }
+        }
+        Some((npos, names))
+    }
+
     fn real_mismatch(&mut self, f: Option<Symbol<'d>>, actual: TypeId) -> Option<TypeId> {
         let ft = f?.declared_type()?;
         let fty = self.lty(&ft).ok()?;

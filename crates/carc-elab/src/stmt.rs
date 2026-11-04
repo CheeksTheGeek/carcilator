@@ -1035,6 +1035,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 {
                     return true;
                 }
+                // A static class property has no home in a separate condition body either.
+                if self.cx.in_class
+                    && std::env::var_os("CARC_NO_WAIT_STATIC").is_none()
+                    && self.cx.classes.stat.contains_key(&id)
+                {
+                    return true;
+                }
                 let global = self.cx.info().var_of.contains_key(&id)
                     || self.cx.pkgs.vars.contains_key(&id)
                     || self.cx.pkgs.bad.contains(&id)
@@ -1312,8 +1319,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let moved = if self.is_bits(vty) {
                     self.b.bin(BinOp::Ne, next, cur)
                 } else {
-                    self.b
-                        .emit(bit, Op::Str(carc_ir::StrOp::Ne, vec![next, cur]))
+                    if matches!(self.b.types().get(vty), carc_ir::Type::Class(_)) {
+                        self.handle_compare(next, cur, true, bit)
+                    } else {
+                        self.b
+                            .emit(bit, Op::Str(carc_ir::StrOp::Ne, vec![next, cur]))
+                    }
                 };
                 self.b.write(var, next, WriteKind::Blocking);
                 self.b.branch(moved, cond_blk, exit);

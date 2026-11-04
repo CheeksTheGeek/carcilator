@@ -1,0 +1,2428 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Constrained randomization (IEEE 1800-2023 clause 18): `obj.randomize()`, `randomize() with
+//! {...}`, `std::randomize`, `rand_mode()`, `constraint_mode()`.
+//!
+//! The solver lives in the run-time library (`carcilator_rt::solve`, which also describes the
+//! method); this module turns slang's bound constraint trees into the solver's program text and
+//! emits the glue as CIR, so the interpreter and the native generator run the same thing:
+//!
+//! * every random variable of a class (a scalar, or the elements of a fixed unpacked array)
+//!   becomes one solver variable, numbered base class first in declaration order, so a base-class
+//!   handle and the dynamic derived class agree on the numbers of the base's variables;
+//! * a sub-expression of a constraint without a random variable (a constant, a state variable,
+//!   a function call, `local::x`) is evaluated by CIR at the call and passed to the solver as a
+//!   *state argument*; only what mentions a random variable is translated;
+//! * every class that declares something to randomize (and every base-most class) gets a hidden
+//!   virtual method, `__Vm_randomize(inline_program, inline_args)`: it calls `pre_randomize`,
+//!   reads the variables, `rand_mode` and `constraint_mode` bits, runs the solver on the object's
+//!   RNG (18.14), writes the solution back and calls `post_randomize`. `obj.randomize()` is a
+//!   virtual call of it, so the constraints of the dynamic class apply;
+//! * the inline `with {...}` constraints are translated at the call site into a second
+//!   program that the solver adds to the class's.
+//!
+//! `CARC_NO_RANDOMIZE=1` restores the former "Unsupported" error.
+
+use crate::class::ClassInfo;
+use crate::expr::{Cx, Lower};
+use carc_ir::{
+    Arg, ArgDir, BodyBuilder, Callee, ClassId, Const, Func, FuncKind, Idx, Lifetime, Op, Place,
+    RandOut, SrcLoc, SysFn, TypeId, TypeTable, ValueId, WriteKind,
+};
+use carcilator_rt::solve::{Bin, Block, Con, DItem, Fun, Item, K, MAXW, Node, Prog, Un, VarDecl};
+use std::collections::{HashMap, HashSet};
+use sv_lang::{
+    BinaryOp, Constraint, Expression, SemNode, SourceSpan, Symbol as SSym, SymbolId, UnaryOp,
+};
+use sv_lang_kinds::{ConstraintKind as CK, ExpressionKind as EK, SymbolKind as YK};
+
+/// `CARC_NO_DYN_STREAM=1`: dynamically sized streaming stays unsupported (A/B switch).
+pub(crate) fn dyn_stream_disabled() -> bool {
+    std::env::var_os("CARC_NO_DYN_STREAM").is_some()
+}
+
+pub(crate) fn enabled() -> bool {
+    std::env::var_os("CARC_NO_RANDOMIZE").is_none()
+}
+
+/// Does the class declare, in its own body, something `randomize()` acts on?
+pub(crate) fn class_has_own_rand(sym: SSym<'_>) -> bool {
+    sym.members().any(|m| match m.kind() {
+        YK::ClassProperty => m.class_property_rand_mode() != sv_lang::RandMode::None,
+        YK::ConstraintBlock => true,
+        YK::Subroutine => {
+            !m.subroutine_flags()
+                .contains(sv_lang::MethodFlags::BUILT_IN)
+                && matches!(m.name(), "pre_randomize" | "post_randomize")
+        }
+        _ => false,
+    })
+}
+
+pub(crate) fn class_uses_rand(sym: SSym<'_>) -> bool {
+    class_has_own_rand(sym)
+}
+
+/// The classes `sym` extends, base-most first, `sym` last.
+fn chain<'d>(sym: SSym<'d>) -> Vec<SSym<'d>> {
+    let mut v = vec![sym];
+    let mut cur = sym;
+    while let Some(b) = cur
+        .as_type()
+        .and_then(|t| t.class_base())
+        .map(|bt| bt.canonical().as_symbol())
+    {
+        v.push(b);
+        cur = b;
+    }
+    v.reverse();
+    v
+}
+
+/// One solver variable.
+pub(crate) struct RVar<'d> {
+    /// The class property.
+    pub prop: SSym<'d>,
+    /// Index of the property in the property table (the `rand_mode` bit).
+    pub pidx: usize,
+    /// Source indices of the element within an array property (empty: a scalar).
+    pub path: Vec<i32>,
+    pub w: u32,
+    pub signed: bool,
+    pub randc: bool,
+    /// The size variable of the dynamic array or queue with this number.
+    pub size_of: Option<u32>,
+}
+
+/// A dynamic array or queue of random elements.
+pub(crate) struct RArr<'d> {
+    pub prop: SSym<'d>,
+    pub pidx: usize,
+    pub w: u32,
+    pub signed: bool,
+    /// Its size variable.
+    pub size_var: u32,
+}
+
+/// A random property.
+pub(crate) struct RProp {
+    /// The first variable (the size variable of a dynamic array).
+    pub first: u32,
+    /// The number of the dynamic array or queue, for one.
+    pub dyn_arr: Option<u32>,
+    /// The `(left, right)` range of each unpacked dimension.
+    pub dims: Vec<(i32, i32)>,
+    pub w: u32,
+    pub signed: bool,
+}
+
+/// The random variables of a class.
+#[derive(Default)]
+pub(crate) struct VarTab<'d> {
+    pub vars: Vec<RVar<'d>>,
+    pub arrays: Vec<RArr<'d>>,
+    pub props: HashMap<SymbolId, RProp>,
+    pub prop_syms: Vec<SSym<'d>>,
+    /// Properties declared `rand` whose type the solver does not handle.
+    pub unsupported: Vec<String>,
+    /// `rand` class-handle properties: their objects are randomized after this one.
+    pub subs: Vec<SSym<'d>>,
+    /// The members of an enum-typed property (a random enum takes only these values).
+    pub enums: HashMap<SymbolId, Vec<i128>>,
+}
+
+/// The values of the members of the enum type `el`.
+fn enum_values(el: &sv_lang::Type<'_>) -> Vec<i128> {
+    el.canonical()
+        .enum_members()
+        .filter_map(|em| em.constant_value())
+        .filter_map(|cv| {
+            let sv = cv.as_integer()?;
+            if sv.has_unknown() {
+                return None;
+            }
+            let c = crate::types::svint_bits(sv);
+            if c.width > 126 {
+                return None;
+            }
+            let mut v = u128::from(c.value[0]);
+            if c.width > 64 {
+                v |= u128::from(c.value.get(1).copied().unwrap_or(0)) << 64;
+            }
+            Some(carcilator_rt::solve::wrap(v as i128, c.width, c.signed))
+        })
+        .collect()
+}
+
+fn dim_len(r: (i32, i32)) -> u32 {
+    (r.0 - r.1).unsigned_abs() + 1
+}
+
+fn dim_at(r: (i32, i32), p: u32) -> i32 {
+    if r.0 >= r.1 {
+        r.0 - p as i32
+    } else {
+        r.0 + p as i32
+    }
+}
+
+fn fixed_dims<'d>(t: &sv_lang::Type<'d>) -> Option<(Vec<(i32, i32)>, sv_lang::Type<'d>)> {
+    let mut dims = Vec::new();
+    let mut cur = t.canonical();
+    while cur.is_unpacked_array() {
+        if cur.is_queue() || cur.is_dynamically_sized_array() || cur.is_associative_array() {
+            return None;
+        }
+        let r = cur.fixed_unpacked_array_range();
+        dims.push((r.left, r.right));
+        cur = cur.element_type()?.canonical();
+    }
+    Some((dims, cur))
+}
+
+/// `(width, signed)` of an integral type.
+fn geom(t: &sv_lang::Type<'_>) -> Option<(u32, bool)> {
+    let c = t.canonical();
+    (c.is_integral() && !c.is_floating()).then(|| (c.bit_width() as u32, c.is_signed()))
+}
+
+/// One constraint block of a class chain.
+pub(crate) struct BlockRef<'d> {
+    pub sym: SSym<'d>,
+    /// The `constraint_mode` bit (shared by overriding blocks of the same name).
+    pub cm: usize,
+}
+
+impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// The random variables of the class `sym` and its bases.
+    pub(crate) fn var_table(&mut self, sym: SSym<'d>) -> VarTab<'d> {
+        let mut tab = VarTab::default();
+        for c in chain(sym) {
+            for m in c.members() {
+                if m.kind() != YK::ClassProperty {
+                    continue;
+                }
+                let rm = m.class_property_rand_mode();
+                if rm == sv_lang::RandMode::None {
+                    continue;
+                }
+                let randc = rm == sv_lang::RandMode::RandC;
+                let Some(t) = m.declared_type().or_else(|| m.value_type()) else {
+                    continue;
+                };
+                if m.variable_lifetime() == sv_lang::VariableLifetime::Static {
+                    tab.unsupported.push(format!("{} (static)", m.name()));
+                    continue;
+                }
+                let pidx = tab.prop_syms.len();
+                if t.canonical().is_class() {
+                    tab.prop_syms.push(m);
+                    tab.subs.push(m);
+                    continue;
+                }
+                let tc = t.canonical();
+                if (tc.is_queue() || tc.is_dynamically_sized_array())
+                    && !tc.is_associative_array()
+                    && let Some(el) = tc.element_type()
+                    && let Some((w, signed)) = geom(&el)
+                    && w <= MAXW
+                {
+                    tab.prop_syms.push(m);
+                    let k = tab.arrays.len() as u32;
+                    let size_var = tab.vars.len() as u32;
+                    if el.canonical().is_enum() {
+                        let vals = enum_values(&el);
+                        tab.enums.insert(m.id(), vals);
+                    }
+                    tab.vars.push(RVar {
+                        prop: m,
+                        pidx,
+                        path: Vec::new(),
+                        w: 32,
+                        signed: false,
+                        randc: false,
+                        size_of: Some(k),
+                    });
+                    tab.arrays.push(RArr {
+                        prop: m,
+                        pidx,
+                        w,
+                        signed,
+                        size_var,
+                    });
+                    tab.props.insert(
+                        m.id(),
+                        RProp {
+                            first: size_var,
+                            dyn_arr: Some(k),
+                            dims: Vec::new(),
+                            w,
+                            signed,
+                        },
+                    );
+                    continue;
+                }
+                let Some((dims, el)) = fixed_dims(&t) else {
+                    tab.prop_syms.push(m);
+                    tab.unsupported
+                        .push(format!("{} ({})", m.name(), t.to_sv_string()));
+                    continue;
+                };
+                let total: u64 = dims.iter().map(|d| u64::from(dim_len(*d))).product();
+                let Some((w, signed)) = geom(&el) else {
+                    tab.prop_syms.push(m);
+                    tab.unsupported
+                        .push(format!("{} ({})", m.name(), t.to_sv_string()));
+                    continue;
+                };
+                if total > 4096 {
+                    tab.prop_syms.push(m);
+                    tab.unsupported.push(format!("{} (large array)", m.name()));
+                    continue;
+                }
+                tab.prop_syms.push(m);
+                if el.canonical().is_enum() {
+                    let vals = enum_values(&el);
+                    tab.enums.insert(m.id(), vals);
+                }
+                let first = tab.vars.len() as u32;
+                for flat in 0..total {
+                    let mut path = Vec::new();
+                    let mut rest = flat;
+                    for d in dims.iter().rev() {
+                        let n = u64::from(dim_len(*d));
+                        path.push(dim_at(*d, (rest % n) as u32));
+                        rest /= n;
+                    }
+                    path.reverse();
+                    tab.vars.push(RVar {
+                        prop: m,
+                        pidx,
+                        path,
+                        w,
+                        signed,
+                        randc,
+                        size_of: None,
+                    });
+                }
+                tab.props.insert(
+                    m.id(),
+                    RProp {
+                        first,
+                        dyn_arr: None,
+                        dims,
+                        w,
+                        signed,
+                    },
+                );
+            }
+        }
+        tab
+    }
+
+    /// The constraint blocks of the class `sym`, base first; a derived block of the same name
+    /// replaces the base's (18.5.2).
+    pub(crate) fn class_blocks(&self, sym: SSym<'d>) -> (Vec<BlockRef<'d>>, Vec<String>) {
+        let mut out: Vec<Option<BlockRef<'d>>> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        for c in chain(sym) {
+            for m in c.members() {
+                if m.kind() != YK::ConstraintBlock {
+                    continue;
+                }
+                if m.constraint_block_flags()
+                    .contains(sv_lang::ConstraintBlockFlags::PURE)
+                {
+                    continue;
+                }
+                let name = m.name().to_string();
+                let cm = match names.iter().position(|n| *n == name) {
+                    Some(i) => {
+                        for o in out.iter_mut() {
+                            if o.as_ref().is_some_and(|b| b.cm == i) {
+                                *o = None;
+                            }
+                        }
+                        i
+                    }
+                    None => {
+                        names.push(name);
+                        names.len() - 1
+                    }
+                };
+                out.push(Some(BlockRef { sym: m, cm }));
+            }
+        }
+        (out.into_iter().flatten().collect(), names)
+    }
+
+    /// `file:line: Unsatisfied constraint: 'text'` for a constraint block symbol.
+    fn block_label(&self, blk: SSym<'d>, tree: Option<SemNode<'d>>) -> Option<String> {
+        let text = self
+            .cx
+            .design
+            .syntax_trees()
+            .iter()
+            .find_map(|t| blk.syntax(t).map(|n| n.text()))?;
+        let text = collapse_ws(&strip_comments(&text));
+        // the line of the first constraint expression stands for the block's line
+        fn first_expr<'d>(n: SemNode<'d>) -> Option<Expression<'d>> {
+            if let Some(e) = n.as_expression() {
+                return Some(e);
+            }
+            n.children().into_iter().find_map(first_expr)
+        }
+        let sp = first_expr(tree?)?.source_range();
+        let l = self.cx.design.session().resolve_location(sp.start)?;
+        Some(format!(
+            "{}:{}: Unsatisfied constraint: '{}'",
+            carc_front::compile::display_name(&l.file),
+            l.line,
+            text
+        ))
+    }
+
+    /// The label of an inline `with {...}` block: the source line of the call.
+    fn line_label(&self, sp: SourceSpan) -> Option<String> {
+        let l = self.cx.design.session().resolve_location(sp.start)?;
+        let src = std::fs::read_to_string(&l.file).ok()?;
+        let line = src.lines().nth(l.line.checked_sub(1)?)?;
+        Some(format!(
+            "{}:{}: Unsatisfied constraint: '{}'",
+            carc_front::compile::display_name(&l.file),
+            l.line,
+            collapse_ws(line)
+        ))
+    }
+
+    fn con_text(&self, c: Constraint<'d>) -> String {
+        self.cx
+            .design
+            .syntax_trees()
+            .iter()
+            .find_map(|t| c.syntax(t).map(|n| n.text()))
+            .map(|t| strip_comments(&t))
+            .unwrap_or_default()
+    }
+}
+
+fn collapse_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `src` without comments, trimmed.
+fn strip_comments(src: &str) -> String {
+    let mut out = String::new();
+    let mut rest = src;
+    while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix("//") {
+            rest = r.find('\n').map_or("", |i| &r[i..]);
+        } else if let Some(r) = rest.strip_prefix("/*") {
+            rest = r.find("*/").map_or("", |i| &r[i + 2..]);
+        } else {
+            let c = rest.chars().next().unwrap_or_default();
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out.trim().to_string()
+}
+
+/// The program being built, with the CIR values of its state arguments.
+pub(crate) struct Pb<'d> {
+    pub prog: Prog,
+    pub args: Vec<ValueId>,
+    pub tab: VarTab<'d>,
+    /// Constant values of `foreach` loop variables being expanded.
+    pub loops: HashMap<SymbolId, i128>,
+    /// The program has an untranslatable construct (already reported).
+    pub bad: bool,
+    /// The solver variables of a `std::randomize` call: variable symbol to solver variable.
+    pub locals: HashMap<SymbolId, (u32, u32, bool)>,
+    /// A construct the solver cannot take drops its block (with a run-time warning) instead of
+    /// failing the build: used for the constraints of a class, which nothing may call.
+    pub degrade: bool,
+    pub msgs: Vec<String>,
+    /// Loop variables of `foreach` over dynamic arrays: symbol to solver slot.
+    pub loop_slots: HashMap<SymbolId, u32>,
+    pub next_slot: u32,
+    /// The iterator variable of an array reduction `with (...)`: symbol to (array, slot).
+    pub items: HashMap<SymbolId, (u32, u32)>,
+    /// The variable the receiver of `recv.randomize() with {...}` names: slang binds `this.x`
+    /// in the block as `recv.x`.
+    pub recv_sym: Option<SymbolId>,
+}
+
+impl<'d> Pb<'d> {
+    pub(crate) fn new(tab: VarTab<'d>) -> Self {
+        Pb {
+            prog: Prog::default(),
+            args: Vec::new(),
+            tab,
+            loops: HashMap::new(),
+            bad: false,
+            locals: HashMap::new(),
+            degrade: false,
+            msgs: Vec::new(),
+            loop_slots: HashMap::new(),
+            next_slot: 0,
+            items: HashMap::new(),
+            recv_sym: None,
+        }
+    }
+}
+
+fn const_of(e: Expression<'_>) -> Option<i128> {
+    let cv = e.constant_value()?;
+    let sv = cv.as_integer()?;
+    if sv.has_unknown() {
+        return None;
+    }
+    let c = crate::types::svint_bits(sv);
+    if c.width > 126 {
+        return None;
+    }
+    let mut v = u128::from(c.value[0]);
+    if c.width > 64 {
+        v |= u128::from(c.value.get(1).copied().unwrap_or(0)) << 64;
+    }
+    Some(carcilator_rt::solve::wrap(v as i128, c.width, c.signed))
+}
+
+impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    fn rbad(&mut self, pb: &mut Pb<'d>, sp: SourceSpan, what: &str) -> Option<Node> {
+        pb.bad = true;
+        if pb.degrade {
+            pb.msgs.push(what.to_string());
+        } else {
+            self.unsup(sp, &format!("randomize: {what}"));
+        }
+        None
+    }
+
+    /// Report a construct the solver cannot take (see [`Pb::degrade`]).
+    fn rnote(&mut self, pb: &mut Pb<'d>, sp: SourceSpan, what: &str) {
+        pb.bad = true;
+        if pb.degrade {
+            pb.msgs.push(what.to_string());
+        } else {
+            self.unsup(sp, &format!("randomize: {what}"));
+        }
+    }
+
+    /// A state value (no random variable in it) as a solver argument.
+    fn state_arg(&mut self, pb: &mut Pb<'d>, v: ValueId, w: u32, s: bool) -> Node {
+        let t = self.b.types().bits(w, s, false);
+        let v = self.convert(v, t);
+        pb.prog.args.push((w, s));
+        pb.args.push(v);
+        Node::new(w, s, K::Arg((pb.args.len() - 1) as u32))
+    }
+
+    /// Is `e` (or anything below it) a random variable of the program?
+    fn mentions_rand(&self, pb: &Pb<'d>, e: Expression<'d>) -> bool {
+        if self.rand_ref(pb, e).is_some() {
+            return true;
+        }
+        if e.kind() == EK::NamedValue
+            && let Some(s) = e.referenced_symbol()
+            && pb.loops.contains_key(&s.id())
+        {
+            return false;
+        }
+        if e.kind() == EK::NamedValue
+            && let Some(s) = e.referenced_symbol()
+            && (pb.loop_slots.contains_key(&s.id()) || pb.items.contains_key(&s.id()))
+        {
+            return true;
+        }
+        e.as_sem_node()
+            .children()
+            .into_iter()
+            .filter_map(|c| c.as_expression())
+            .any(|c| self.mentions_rand(pb, c))
+    }
+
+    /// `Some((property id or local id, element position))` when `e` names a random variable.
+    fn rand_ref(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<SymbolId> {
+        match e.kind() {
+            EK::NamedValue => {
+                let s = e.referenced_symbol()?;
+                (pb.tab.props.contains_key(&s.id()) || pb.locals.contains_key(&s.id()))
+                    .then(|| s.id())
+            }
+            EK::MemberAccess => {
+                let base = e.operands().first().copied().or_else(|| e.operand())?;
+                let is_this = base.kind() == EK::NamedValue
+                    && base.referenced_symbol().is_some_and(|s| {
+                        s.name() == "this" || pb.recv_sym.as_ref().is_some_and(|r| *r == s.id())
+                    });
+                let f = e.member_symbol()?;
+                (is_this && pb.tab.props.contains_key(&f.id())).then(|| f.id())
+            }
+            _ => None,
+        }
+    }
+
+    /// The solver variable an expression denotes (a scalar, or an element with constant or
+    /// loop-variable indices).
+    fn var_of_expr(&mut self, pb: &mut Pb<'d>, e: Expression<'d>) -> Option<(u32, u32, bool)> {
+        if let Some(id) = self.rand_ref(pb, e) {
+            if let Some(&(v, w, s)) = pb.locals.get(&id) {
+                return Some((v, w, s));
+            }
+            let p = &pb.tab.props[&id];
+            if p.dims.is_empty() && p.dyn_arr.is_none() {
+                return Some((p.first, p.w, p.signed));
+            }
+            return None;
+        }
+        if e.kind() == EK::ElementSelect {
+            // arr[i][j] with constant (or loop-variable) indices
+            let mut idx: Vec<Expression<'d>> = Vec::new();
+            let mut cur = e;
+            while cur.kind() == EK::ElementSelect {
+                idx.push(cur.selector()?);
+                cur = cur.select_value()?;
+            }
+            idx.reverse();
+            let id = self.rand_ref(pb, cur)?;
+            let (first, dims, w, s) = {
+                let p = pb.tab.props.get(&id)?;
+                (p.first, p.dims.clone(), p.w, p.signed)
+            };
+            if idx.len() != dims.len() {
+                return None;
+            }
+            let mut flat = 0u64;
+            for (i, d) in idx.iter().zip(&dims) {
+                let v = self.index_const(pb, *i)?;
+                let (lo, hi) = (d.0.min(d.1), d.0.max(d.1));
+                if v < i128::from(lo) || v > i128::from(hi) {
+                    return None;
+                }
+                let p = (i128::from(d.0) - v).unsigned_abs() as u64;
+                let p = if d.0 >= d.1 {
+                    p
+                } else {
+                    (v - i128::from(d.0)) as u64
+                };
+                flat = flat * u64::from(dim_len(*d)) + p;
+            }
+            return Some((first + flat as u32, w, s));
+        }
+        None
+    }
+
+    fn index_const(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<i128> {
+        if let Some(v) = const_of(e) {
+            return Some(v);
+        }
+        let mut cur = e;
+        while cur.kind() == EK::Conversion {
+            cur = cur.conversion_operand()?;
+        }
+        if cur.kind() == EK::NamedValue
+            && let Some(s) = cur.referenced_symbol()
+        {
+            return pb.loops.get(&s.id()).copied();
+        }
+        None
+    }
+
+    /// Translate `e` into a solver expression.
+    pub(crate) fn rtr(&mut self, pb: &mut Pb<'d>, e: Expression<'d>) -> Option<Node> {
+        let sp = e.source_range();
+        let t = e.expr_type()?;
+        let Some((w, s)) = geom(&t) else {
+            return self.rbad(pb, sp, "operand of a non-integral type");
+        };
+        if w > MAXW {
+            return self.rbad(pb, sp, "operand wider than 120 bits");
+        }
+        // a foreach loop variable
+        if e.kind() == EK::NamedValue
+            && let Some(sym) = e.referenced_symbol()
+            && let Some(&v) = pb.loops.get(&sym.id())
+        {
+            return Some(Node::konst(w, s, v));
+        }
+        if e.kind() == EK::NamedValue
+            && let Some(sym) = e.referenced_symbol()
+        {
+            if let Some(&slot) = pb.loop_slots.get(&sym.id()) {
+                return Some(Node::new(w, s, K::Loop(slot)));
+            }
+            if let Some(&(arr, slot)) = pb.items.get(&sym.id()) {
+                let idx = Node::new(32, true, K::Loop(slot));
+                return Some(Node::new(w, s, K::Elem(arr, Box::new(idx))));
+            }
+        }
+        if !self.mentions_rand(pb, e) {
+            if let Some(c) = const_of(e) {
+                return Some(Node::konst(w, s, c));
+            }
+            let v = self.expr(e);
+            return Some(self.state_arg(pb, v, w, s));
+        }
+        if let Some((v, vw, vs)) = self.var_of_expr(pb, e) {
+            if vw > MAXW {
+                return self.rbad(
+                    pb,
+                    sp,
+                    "random variable wider than 120 bits in a constraint",
+                );
+            }
+            return Some(Node::new(vw, vs, K::Var(v)));
+        }
+        match e.kind() {
+            EK::Conversion => {
+                let op = e.conversion_operand()?;
+                let inner = self.rtr(pb, op)?;
+                if inner.w == w && inner.s == s {
+                    return Some(inner);
+                }
+                Some(Node::new(w, s, K::Cast(Box::new(inner))))
+            }
+            EK::UnaryOp => {
+                let a = self.rtr(pb, e.operand()?)?;
+                let op = match e.unary_op()? {
+                    UnaryOp::Plus => return Some(a),
+                    UnaryOp::Minus => Un::Neg,
+                    UnaryOp::BitwiseNot => Un::BNot,
+                    UnaryOp::LogicalNot => Un::LNot,
+                    UnaryOp::BitwiseAnd => Un::RAnd,
+                    UnaryOp::BitwiseOr => Un::ROr,
+                    UnaryOp::BitwiseXor => Un::RXor,
+                    UnaryOp::BitwiseNand => Un::RNand,
+                    UnaryOp::BitwiseNor => Un::RNor,
+                    UnaryOp::BitwiseXnor => Un::RXnor,
+                    _ => return self.rbad(pb, sp, "operator on a random variable"),
+                };
+                Some(Node::new(w, s, K::Un(op, Box::new(a))))
+            }
+            EK::BinaryOp => {
+                let (l, r) = (e.left()?, e.right()?);
+                let a = self.rtr(pb, l)?;
+                let b = self.rtr(pb, r)?;
+                let op = match e.binary_op()? {
+                    BinaryOp::Add => Bin::Add,
+                    BinaryOp::Subtract => Bin::Sub,
+                    BinaryOp::Multiply => Bin::Mul,
+                    BinaryOp::Divide => Bin::Div,
+                    BinaryOp::Mod => Bin::Mod,
+                    BinaryOp::BinaryAnd => Bin::And,
+                    BinaryOp::BinaryOr => Bin::Or,
+                    BinaryOp::BinaryXor => Bin::Xor,
+                    BinaryOp::BinaryXnor => Bin::Xnor,
+                    BinaryOp::Equality | BinaryOp::CaseEquality | BinaryOp::WildcardEquality => {
+                        Bin::Eq
+                    }
+                    BinaryOp::Inequality
+                    | BinaryOp::CaseInequality
+                    | BinaryOp::WildcardInequality => Bin::Ne,
+                    BinaryOp::LessThan => Bin::Lt,
+                    BinaryOp::LessThanEqual => Bin::Le,
+                    BinaryOp::GreaterThan => Bin::Gt,
+                    BinaryOp::GreaterThanEqual => Bin::Ge,
+                    BinaryOp::LogicalAnd => Bin::LAnd,
+                    BinaryOp::LogicalOr => Bin::LOr,
+                    BinaryOp::LogicalImplication => Bin::Impl,
+                    BinaryOp::LogicalEquivalence => Bin::Equiv,
+                    BinaryOp::LogicalShiftLeft | BinaryOp::ArithmeticShiftLeft => Bin::Shl,
+                    BinaryOp::LogicalShiftRight => Bin::Shr,
+                    BinaryOp::ArithmeticShiftRight => Bin::AShr,
+                    BinaryOp::Power => Bin::Pow,
+                };
+                Some(Node::bin(op, w, s, a, b))
+            }
+            EK::ConditionalOp => {
+                let conds = e.conditions();
+                if conds.len() != 1 {
+                    return self.rbad(pb, sp, "pattern ?:");
+                }
+                let c = self.rtr(pb, conds[0].expr())?;
+                let a = self.rtr(pb, e.true_value()?)?;
+                let b = self.rtr(pb, e.false_value()?)?;
+                Some(Node::new(
+                    w,
+                    s,
+                    K::Cond(Box::new(c), Box::new(a), Box::new(b)),
+                ))
+            }
+            EK::Inside => {
+                let l = self.rtr(pb, e.inside_left()?)?;
+                let mut items = Vec::new();
+                for it in e.inside_range_list() {
+                    items.push(self.inside_item(pb, it, l.w, l.s)?);
+                }
+                Some(Node::new(1, false, K::Inside(Box::new(l), items)))
+            }
+            EK::Concatenation => {
+                let mut parts = Vec::new();
+                for o in e.operands() {
+                    parts.push(self.rtr(pb, o)?);
+                }
+                Some(Node::new(w, s, K::Cat(parts)))
+            }
+            EK::Replication => {
+                let cnt = const_of(e.replication_count()?)?;
+                let inner = self.rtr(pb, e.replication_concat()?)?;
+                Some(Node::new(w, s, K::Rep(cnt as u32, Box::new(inner))))
+            }
+            EK::ElementSelect => {
+                let base = e.select_value()?;
+                let bt = base.expr_type()?;
+                if bt.canonical().is_unpacked_array() {
+                    return self.array_mux(pb, e);
+                }
+                let (lo, _) = self.select_lo(pb, e, &bt)?;
+                let b = self.rtr(pb, base)?;
+                Some(Node::new(w, false, K::Sel(Box::new(b), Box::new(lo))))
+            }
+            EK::RangeSelect => {
+                let base = e.select_value()?;
+                let bt = base.expr_type()?;
+                let (lo, _) = self.select_lo(pb, e, &bt)?;
+                let b = self.rtr(pb, base)?;
+                Some(Node::new(w, false, K::Sel(Box::new(b), Box::new(lo))))
+            }
+            EK::Call => self.rtr_call(pb, e, w, s),
+            _ => self.rbad(pb, sp, &format!("{:?} over a random variable", e.kind())),
+        }
+    }
+
+    fn inside_item(
+        &mut self,
+        pb: &mut Pb<'d>,
+        it: Expression<'d>,
+        w: u32,
+        s: bool,
+    ) -> Option<Item> {
+        if it.kind() == EK::ValueRange {
+            let ops = it.operands();
+            if ops.len() != 2 {
+                return self
+                    .rbad(pb, it.source_range(), "inside range")
+                    .map(|_| unreachable!());
+            }
+            let open = |e: Expression<'d>| e.kind() == EK::UnboundedLiteral;
+            let (lo_b, hi_b) = carcilator_rt::solve::bounds(w, s);
+            let lo = if open(ops[0]) {
+                Node::konst(w, s, lo_b)
+            } else {
+                self.rtr(pb, ops[0])?
+            };
+            let hi = if open(ops[1]) {
+                Node::konst(w, s, hi_b)
+            } else {
+                self.rtr(pb, ops[1])?
+            };
+            Some(Item::Range(lo, hi))
+        } else {
+            Some(Item::Val(self.rtr(pb, it)?))
+        }
+    }
+
+    /// The lowest bit selected by an element or range select of a packed value.
+    fn select_lo(
+        &mut self,
+        pb: &mut Pb<'d>,
+        e: Expression<'d>,
+        bt: &sv_lang::Type<'d>,
+    ) -> Option<(Node, u32)> {
+        let sp = e.source_range();
+        let canon = bt.canonical();
+        let (mut left, mut right, mut ew) = (canon.bit_width() as i32 - 1, 0i32, 1u32);
+        if canon.is_packed_array() {
+            let (l, r, w) = Self::packed_dim(&canon);
+            (left, right, ew) = (l, r, w);
+        }
+        let _ = left;
+        let u32t = |v: i128| Node::konst(32, false, v);
+        let lsb_const = |idx: i128| -> i128 {
+            let pos = if left >= right {
+                idx - i128::from(right)
+            } else {
+                i128::from(right) - idx
+            };
+            pos * i128::from(ew)
+        };
+        if e.kind() == EK::ElementSelect {
+            let sel = e.selector()?;
+            if let Some(c) = self.index_const(pb, sel) {
+                return Some((u32t(lsb_const(c)), ew));
+            }
+            let idx = self.rtr(pb, sel)?;
+            let adj = if left >= right {
+                Node::bin(
+                    Bin::Sub,
+                    64,
+                    true,
+                    Node::new(64, true, K::Cast(Box::new(idx))),
+                    Node::konst(64, true, i128::from(right)),
+                )
+            } else {
+                return self
+                    .rbad(pb, sp, "ascending packed select")
+                    .map(|_| unreachable!());
+            };
+            let scaled = Node::bin(
+                Bin::Mul,
+                64,
+                true,
+                adj,
+                Node::konst(64, true, i128::from(ew)),
+            );
+            return Some((scaled, ew));
+        }
+        // range select
+        let (l, r) = (e.range_left()?, e.range_right()?);
+        match e.range_selection_kind() {
+            Some(0) | None => {
+                let (Some(lc), Some(rc)) = (const_of(l), const_of(r)) else {
+                    return self.rbad(pb, sp, "range select").map(|_| unreachable!());
+                };
+                let lo = lc.min(rc);
+                Some((u32t(lsb_const(lo)), ew))
+            }
+            Some(kind) => {
+                // `[base +: w]` / `[base -: w]`
+                let wv = const_of(r)?;
+                let base = match self.index_const(pb, l) {
+                    Some(c) => Node::konst(64, true, c),
+                    None => {
+                        let n = self.rtr(pb, l)?;
+                        Node::new(64, true, K::Cast(Box::new(n)))
+                    }
+                };
+                let lo = if kind == 1 {
+                    base
+                } else {
+                    Node::bin(Bin::Sub, 64, true, base, Node::konst(64, true, wv - 1))
+                };
+                let lo = Node::bin(
+                    Bin::Sub,
+                    64,
+                    true,
+                    lo,
+                    Node::konst(64, true, i128::from(right)),
+                );
+                Some((lo, ew))
+            }
+        }
+    }
+
+    /// `arr[i]` with a random index: a conditional chain over the elements.
+    fn array_mux(&mut self, pb: &mut Pb<'d>, e: Expression<'d>) -> Option<Node> {
+        let sp = e.source_range();
+        let (w, s) = geom(&e.expr_type()?)?;
+        let sel = e.selector()?;
+        let base = e.select_value()?;
+        let id = self.rand_ref(pb, base)?;
+        if let Some(k) = pb.tab.props.get(&id).and_then(|p| p.dyn_arr) {
+            let idx = self.rtr(pb, sel)?;
+            return Some(Node::new(w, s, K::Elem(k, Box::new(idx))));
+        }
+        let (first, dims) = {
+            let p = pb.tab.props.get(&id)?;
+            (p.first, p.dims.clone())
+        };
+        if dims.len() != 1 {
+            return self
+                .rbad(pb, sp, "multi-dimensional random array select")
+                .map(|_| unreachable!());
+        }
+        let idx = self.rtr(pb, sel)?;
+        let d = dims[0];
+        let mut acc = Node::konst(w, s, 0);
+        for p in (0..dim_len(d)).rev() {
+            let at = i128::from(dim_at(d, p));
+            let cond = Node::bin(
+                Bin::Eq,
+                1,
+                false,
+                idx.clone(),
+                Node::konst(idx.w, idx.s, at),
+            );
+            acc = Node::new(
+                w,
+                s,
+                K::Cond(
+                    Box::new(cond),
+                    Box::new(Node::new(w, s, K::Var(first + p))),
+                    Box::new(acc),
+                ),
+            );
+        }
+        Some(acc)
+    }
+
+    fn rtr_call(&mut self, pb: &mut Pb<'d>, e: Expression<'d>, w: u32, s: bool) -> Option<Node> {
+        let sp = e.source_range();
+        let name = e.call_subroutine_name().unwrap_or_default();
+        let args = e.operands();
+        // methods of a dynamic array or queue of random elements
+        if let Some(base) = args.first().copied()
+            && let Some(id) = self.rand_ref(pb, base)
+            && let Some((k, aw, asg)) = pb
+                .tab
+                .props
+                .get(&id)
+                .and_then(|p| p.dyn_arr.map(|k| (k, p.w, p.signed)))
+        {
+            let _ = (aw, asg);
+            match name.as_str() {
+                "size" => {
+                    let sv = pb.tab.arrays[k as usize].size_var;
+                    return Some(Node::new(
+                        w,
+                        s,
+                        K::Cast(Box::new(Node::new(32, false, K::Var(sv)))),
+                    ));
+                }
+                "sum" | "product" | "and" | "or" | "xor" => {
+                    let op = match name.as_str() {
+                        "sum" => carcilator_rt::solve::Red::Sum,
+                        "product" => carcilator_rt::solve::Red::Prod,
+                        "and" => carcilator_rt::solve::Red::And,
+                        "or" => carcilator_rt::solve::Red::Or,
+                        _ => carcilator_rt::solve::Red::Xor,
+                    };
+                    let with = match (e.iterator_var(), e.iterator_expr()) {
+                        (Some(item), Some(we)) => {
+                            let slot = pb.next_slot;
+                            pb.next_slot += 1;
+                            pb.items.insert(item.id(), (k, slot));
+                            let n = self.rtr(pb, we);
+                            pb.items.remove(&item.id());
+                            Some((slot, Box::new(n?)))
+                        }
+                        _ => None,
+                    };
+                    return Some(Node::new(w, s, K::Red(op, k, with)));
+                }
+                _ => {}
+            }
+        }
+        let f = match name.as_str() {
+            "$countones" => Some(Fun::CountOnes),
+            "$onehot" => Some(Fun::OneHot),
+            "$onehot0" => Some(Fun::OneHot0),
+            "$clog2" => Some(Fun::Clog2),
+            "$signed" | "$unsigned" => {
+                let a = self.rtr(pb, *args.first()?)?;
+                return Some(Node::new(w, s, K::Cast(Box::new(a))));
+            }
+            _ => None,
+        };
+        match (f, args.first()) {
+            (Some(f), Some(a)) => {
+                let a = self.rtr(pb, *a)?;
+                Some(Node::new(w, s, K::Fun(f, Box::new(a))))
+            }
+            _ => self.rbad(pb, sp, &format!("call of '{name}' with a random argument")),
+        }
+    }
+
+    /// `n` as a boolean (`!= 0` unless it already is one).
+    fn boolify(n: Node) -> Node {
+        match &n.k {
+            K::Bin(
+                Bin::Eq
+                | Bin::Ne
+                | Bin::Lt
+                | Bin::Le
+                | Bin::Gt
+                | Bin::Ge
+                | Bin::LAnd
+                | Bin::LOr
+                | Bin::Impl
+                | Bin::Equiv,
+                ..,
+            ) => n,
+            K::Un(Un::LNot, _) | K::Inside(..) => n,
+            _ => {
+                let z = Node::konst(n.w, n.s, 0);
+                Node::bin(Bin::Ne, 1, false, n, z)
+            }
+        }
+    }
+
+    fn guarded(guard: &Option<Node>, n: Node) -> Node {
+        match guard {
+            Some(g) => Node::bin(Bin::Impl, 1, false, g.clone(), n),
+            None => n,
+        }
+    }
+
+    fn and_guard(guard: &Option<Node>, g: Node) -> Option<Node> {
+        Some(match guard {
+            Some(o) => Node::bin(Bin::LAnd, 1, false, o.clone(), g),
+            None => g,
+        })
+    }
+
+    /// Translate the constraint `c` (a tree of `SemNode`) under `guard` into `out`.
+    pub(crate) fn rcon(
+        &mut self,
+        pb: &mut Pb<'d>,
+        c: SemNode<'d>,
+        guard: &Option<Node>,
+        out: &mut Vec<Con>,
+    ) {
+        let Some(con) = c.as_constraint() else {
+            return;
+        };
+        match con.kind() {
+            CK::List => {
+                for ch in con.children() {
+                    self.rcon(pb, ch, guard, out);
+                }
+            }
+            CK::Expression => {
+                let Some(e) = con.expr() else { return };
+                let text = self.con_text(con);
+                let soft = text.starts_with("soft");
+                self.rexpr_con(pb, e, soft, guard, out);
+            }
+            CK::Implication => {
+                let Some(p) = con.predicate() else { return };
+                let Some(pn) = self.rtr(pb, p) else { return };
+                let g = Self::and_guard(guard, Self::boolify(pn));
+                if let Some(body) = con
+                    .children()
+                    .into_iter()
+                    .rfind(|c| c.as_constraint().is_some())
+                {
+                    self.rcon(pb, body, &g, out);
+                }
+            }
+            CK::Conditional => {
+                let Some(p) = con.predicate() else { return };
+                let Some(pn) = self.rtr(pb, p) else { return };
+                let pn = Self::boolify(pn);
+                let bodies: Vec<SemNode<'d>> = con
+                    .children()
+                    .into_iter()
+                    .filter(|c| c.as_constraint().is_some())
+                    .collect();
+                if let Some(b) = bodies.first() {
+                    let g = Self::and_guard(guard, pn.clone());
+                    self.rcon(pb, *b, &g, out);
+                }
+                if let Some(b) = bodies.get(1) {
+                    let g = Self::and_guard(guard, Node::lnot(pn));
+                    self.rcon(pb, *b, &g, out);
+                }
+            }
+            CK::Uniqueness => {
+                let kids: Vec<Expression<'d>> = con
+                    .children()
+                    .into_iter()
+                    .filter_map(|c| c.as_expression())
+                    .collect();
+                if let [one] = kids[..]
+                    && let Some(id) = self.rand_ref(pb, one)
+                    && let Some(k) = pb.tab.props.get(&id).and_then(|p| p.dyn_arr)
+                {
+                    if guard.is_some() {
+                        self.rnote(pb, one.source_range(), "unique under a condition");
+                    } else {
+                        out.push(Con::UniqueArr(k));
+                    }
+                    return;
+                }
+                let mut items = Vec::new();
+                for ch in con.children() {
+                    if let Some(e) = ch.as_expression() {
+                        let before = items.len();
+                        self.unique_items(pb, e, &mut items);
+                        if items.len() == before {
+                            return;
+                        }
+                    }
+                }
+                for i in 0..items.len() {
+                    for j in i + 1..items.len() {
+                        let ne = Node::bin(Bin::Ne, 1, false, items[i].clone(), items[j].clone());
+                        out.push(Con::Hard(Self::guarded(guard, ne)));
+                    }
+                }
+            }
+            CK::DisableSoft => {
+                if let Some(e) = con.children().into_iter().find_map(|c| c.as_expression())
+                    && let Some((v, ..)) = self.var_of_expr(pb, e)
+                {
+                    out.push(Con::DisableSoft(v, guard.clone()));
+                }
+            }
+            CK::SolveBefore => {
+                let text = self.con_text(con);
+                let exprs: Vec<Expression<'d>> = con
+                    .children()
+                    .into_iter()
+                    .filter_map(|c| c.as_expression())
+                    .collect();
+                // the number of items before `before`, by commas at depth zero
+                let body = text.trim_start_matches("solve").trim();
+                let head = body.split("before").next().unwrap_or("");
+                let mut depth = 0i32;
+                let mut n_solve = 1usize;
+                for ch in head.chars() {
+                    match ch {
+                        '[' | '(' | '{' => depth += 1,
+                        ']' | ')' | '}' => depth -= 1,
+                        ',' if depth == 0 => n_solve += 1,
+                        _ => {}
+                    }
+                }
+                let n_solve = n_solve.min(exprs.len());
+                let mut a = Vec::new();
+                let mut b = Vec::new();
+                for (i, e) in exprs.iter().enumerate() {
+                    let mut vs = Vec::new();
+                    if let Some(id) = self.base_rand_ref(pb, *e)
+                        && let Some(p) = pb.tab.props.get(&id)
+                    {
+                        let n: u32 = p.dims.iter().map(|d| dim_len(*d)).product();
+                        vs.extend(p.first..p.first + n.max(1));
+                    } else if let Some((v, ..)) = self.var_of_expr(pb, *e) {
+                        vs.push(v);
+                    }
+                    if i < n_solve {
+                        a.extend(vs);
+                    } else {
+                        b.extend(vs);
+                    }
+                }
+                out.push(Con::Order(a, b));
+            }
+            CK::Foreach => self.rforeach(pb, con, guard, out),
+            _ => {
+                if let Some(sp) = self.last_span {
+                    self.rnote(pb, sp, "constraint of this kind");
+                }
+            }
+        }
+    }
+
+    /// The random property `e` names as a whole (a scalar or an array).
+    fn base_rand_ref(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<SymbolId> {
+        self.rand_ref(pb, e)
+    }
+
+    fn unique_items(&mut self, pb: &mut Pb<'d>, e: Expression<'d>, items: &mut Vec<Node>) {
+        // a whole array contributes its elements
+        if let Some(id) = self.rand_ref(pb, e)
+            && let Some(p) = pb.tab.props.get(&id)
+            && !p.dims.is_empty()
+        {
+            let n: u32 = p.dims.iter().map(|d| dim_len(*d)).product();
+            let (first, w, s) = (p.first, p.w, p.signed);
+            for k in 0..n {
+                items.push(Node::new(w, s, K::Var(first + k)));
+            }
+            return;
+        }
+        if let Some(n) = self.rtr(pb, e) {
+            items.push(n);
+        }
+    }
+
+    fn rexpr_con(
+        &mut self,
+        pb: &mut Pb<'d>,
+        e: Expression<'d>,
+        soft: bool,
+        guard: &Option<Node>,
+        out: &mut Vec<Con>,
+    ) {
+        if e.kind() == EK::Dist {
+            let Some(l) = e.dist_left() else { return };
+            let Some(x) = self.rtr(pb, l) else { return };
+            let mut items = Vec::new();
+            for it in e.dist_items() {
+                let v = it.value();
+                let (lo, hi) = if v.kind() == EK::ValueRange {
+                    let ops = v.operands();
+                    if ops.len() != 2 {
+                        continue;
+                    }
+                    let (Some(a), Some(b)) = (self.rtr(pb, ops[0]), self.rtr(pb, ops[1])) else {
+                        return;
+                    };
+                    (a, Some(b))
+                } else {
+                    let Some(a) = self.rtr(pb, v) else { return };
+                    (a, None)
+                };
+                let (wn, per_range) = match it.weight() {
+                    Some(w) => {
+                        let n = self.rtr(pb, w.expr);
+                        let Some(n) = n else { return };
+                        (n, w.kind == sv_lang::DistWeightKind::PerRange)
+                    }
+                    None => (Node::konst(32, false, 1), false),
+                };
+                items.push(DItem {
+                    lo,
+                    hi,
+                    weight: wn,
+                    per_range,
+                });
+            }
+            if let Some(dw) = e.dist_default_weight() {
+                let _ = dw;
+            }
+            out.push(Con::Dist {
+                guard: guard.clone(),
+                x,
+                items,
+            });
+            return;
+        }
+        let Some(n) = self.rtr(pb, e) else { return };
+        let n = Self::guarded(guard, Self::boolify(n));
+        out.push(if soft { Con::Soft(n) } else { Con::Hard(n) });
+    }
+
+    fn rforeach(
+        &mut self,
+        pb: &mut Pb<'d>,
+        con: Constraint<'d>,
+        guard: &Option<Node>,
+        out: &mut Vec<Con>,
+    ) {
+        let kids = con.children();
+        let Some(arr) = kids.first().and_then(|c| c.as_expression()) else {
+            return;
+        };
+        let Some(body) = kids.iter().rfind(|c| c.as_constraint().is_some()).copied() else {
+            return;
+        };
+        let text = self.con_text(con);
+        // `foreach ( a [ i , j ] )`: the loop variable names (empty: not iterated)
+        let names: Vec<String> = {
+            let mut out = Vec::new();
+            if let Some(start) = text.find('[') {
+                let mut depth = 0i32;
+                let mut cur = String::new();
+                for ch in text[start..].chars() {
+                    match ch {
+                        '[' => {
+                            depth += 1;
+                            if depth > 1 {
+                                cur.push(ch);
+                            }
+                        }
+                        ']' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                            cur.push(ch);
+                        }
+                        ',' if depth == 1 => out.push(std::mem::take(&mut cur).trim().to_string()),
+                        _ => cur.push(ch),
+                    }
+                }
+                out.push(cur.trim().to_string());
+            }
+            out
+        };
+        let Some(id) = self.rand_ref(pb, arr) else {
+            self.rnote(pb, arr.source_range(), "foreach over this array");
+            return;
+        };
+        if let Some(k) = pb.tab.props.get(&id).and_then(|p| p.dyn_arr) {
+            // a dynamic array: the loop is unrolled when the size is known
+            let mut syms: HashMap<String, SymbolId> = HashMap::new();
+            collect_named(body, &mut syms);
+            let slot = pb.next_slot;
+            pb.next_slot += 1;
+            let var = names
+                .first()
+                .filter(|n| !n.is_empty())
+                .and_then(|n| syms.get(n).cloned());
+            if let Some(v) = &var {
+                pb.loop_slots.insert(v.clone(), slot);
+            }
+            let mut inner = Vec::new();
+            self.rcon(pb, body, guard, &mut inner);
+            if let Some(v) = &var {
+                pb.loop_slots.remove(v);
+            }
+            out.push(Con::Foreach {
+                arr: k,
+                slot,
+                body: inner,
+            });
+            return;
+        }
+        let dims = pb
+            .tab
+            .props
+            .get(&id)
+            .map(|p| p.dims.clone())
+            .unwrap_or_default();
+        // find the loop variable symbols by name in the body
+        let mut syms: HashMap<String, SymbolId> = HashMap::new();
+        collect_named(body, &mut syms);
+        let vars: Vec<Option<SymbolId>> = names
+            .iter()
+            .map(|n| {
+                if n.is_empty() {
+                    None
+                } else {
+                    syms.get(n).cloned()
+                }
+            })
+            .collect();
+        let counts: Vec<u32> = dims.iter().map(|d| dim_len(*d)).collect();
+        let mut pos = vec![0u32; counts.len().min(vars.len())];
+        if counts.is_empty() || pos.is_empty() {
+            return;
+        }
+        loop {
+            for (k, v) in vars.iter().enumerate().take(pos.len()) {
+                if let Some(s) = v {
+                    pb.loops
+                        .insert(s.clone(), i128::from(dim_at(dims[k], pos[k])));
+                }
+            }
+            self.rcon(pb, body, guard, out);
+            // next position
+            let mut k = pos.len();
+            loop {
+                if k == 0 {
+                    for v in vars.iter().flatten() {
+                        pb.loops.remove(v);
+                    }
+                    return;
+                }
+                k -= 1;
+                pos[k] += 1;
+                if pos[k] < counts[k] {
+                    break;
+                }
+                pos[k] = 0;
+            }
+        }
+    }
+}
+
+/// The named values below `n` by name (to find a `foreach` loop variable's symbol).
+fn collect_named<'d>(n: SemNode<'d>, out: &mut HashMap<String, SymbolId>) {
+    if let Some(e) = n.as_expression()
+        && e.kind() == EK::NamedValue
+        && let Some(s) = e.referenced_symbol()
+    {
+        out.entry(s.name().to_string()).or_insert_with(|| s.id());
+    }
+    for c in n.children() {
+        collect_named(c, out);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Glue.
+// ---------------------------------------------------------------------------------------------
+
+impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    fn str_ty(&mut self) -> TypeId {
+        self.b.types().string()
+    }
+
+    fn pack(&mut self, vals: &[ValueId]) -> ValueId {
+        let st = self.str_ty();
+        let args = vals.iter().map(|v| Arg::Val(*v)).collect();
+        self.sys_emit(st, SysFn::RandPack, args)
+    }
+
+    /// The field of the base-most class above `c` holding a hidden string property.
+    fn hidden_field(&self, c: ClassId, which: u8) -> Option<carc_ir::FieldId> {
+        let m = match which {
+            0 => &self.cx.classes.rc,
+            1 => &self.cx.classes.rm,
+            _ => &self.cx.classes.cm,
+        };
+        self.cx.classes.root_field(c, m)
+    }
+
+    /// The user-defined (or inherited) `pre_randomize`/`post_randomize` of class `c`, as a call.
+    fn rand_hook(&mut self, c: ClassId, name: &str, this: ValueId) {
+        let mut cur = Some(c);
+        while let Some(k) = cur {
+            if let Some(id) = self.cx.classes.own.get(&(k, name.to_string())).cloned()
+                && let Some(m) = self.cx.classes.method.get(&id).copied()
+            {
+                let void = self.b.types().void();
+                let callee = match m.slot {
+                    Some(s) => Callee::Virtual(this, s),
+                    None => Callee::Method(this, m.class, m.func),
+                };
+                self.b.emit(
+                    void,
+                    Op::Call {
+                        callee,
+                        args: vec![],
+                    },
+                );
+                return;
+            }
+            cur = self.cx.classes.base[k.index()];
+        }
+    }
+
+    /// Read the field `fid` of `this`.
+    fn this_read(&mut self, this: ValueId, fid: carc_ir::FieldId, ty: TypeId) -> ValueId {
+        self.b.read(Place::ClassField(this, fid), ty)
+    }
+
+    /// The place of one element of a random property of `this`.
+    fn elem_place(&mut self, this: ValueId, fid: carc_ir::FieldId, path: &[i32]) -> Place {
+        let mut p = Place::ClassField(this, fid);
+        for &i in path {
+            let iv = self.b.sint(32, i64::from(i));
+            p = BodyBuilder::index(p, iv);
+        }
+        p
+    }
+}
+
+/// The hidden virtual `randomize` method of a class.
+pub(crate) fn rand_method<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    ci: &ClassInfo<'d>,
+) -> (Func, carc_ir::Body) {
+    let b = BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    let this_l = lw.b.param("this", ci.ty, ArgDir::Input);
+    let st = lw.b.types().string();
+    let inl_l = lw.b.param("inl", st, ArgDir::Input);
+    let iargs_l = lw.b.param("iargs", st, ArgDir::Input);
+    lw.this = Some((this_l, ci.ty));
+    lw.cur_class = Some(ci.id);
+    lw.cur_class_sym = Some(ci.sym);
+    let int_t = lw.b.types().bits(32, true, false);
+    let this = lw.b.read(Place::Local(this_l), ci.ty);
+    lw.rand_hook(ci.id, "pre_randomize", this);
+
+    let tab = lw.var_table(ci.sym);
+    let (blocks, _names) = lw.class_blocks(ci.sym);
+    let mut pb = Pb::new(tab);
+    pb.degrade = true;
+    // variables and their state arguments
+    let nvars = pb.tab.vars.len();
+    let mut cur_args: Vec<u32> = Vec::new();
+    let mut prop_mode: HashMap<usize, u32> = HashMap::new();
+    let rm_f = lw.hidden_field(ci.id, 1);
+    let cm_f = lw.hidden_field(ci.id, 2);
+    let rc_f = lw.hidden_field(ci.id, 0);
+    let field_of =
+        |lw: &Lower<'_, '_, 'd, '_>, prop: SSym<'d>| lw.cx.classes.field.get(&prop.id()).copied();
+    let mut var_fields: Vec<Option<(carc_ir::FieldId, TypeId)>> = Vec::new();
+    for i in 0..nvars {
+        let (prop, pidx, path, w, s, randc, size_of) = {
+            let v = &pb.tab.vars[i];
+            (
+                v.prop,
+                v.pidx,
+                v.path.clone(),
+                v.w,
+                v.signed,
+                v.randc,
+                v.size_of,
+            )
+        };
+        let Some((_, fid, fty)) = field_of(&lw, prop) else {
+            var_fields.push(None);
+            continue;
+        };
+        var_fields.push(Some((fid, fty)));
+        // current value
+        let place = lw.elem_place(this, fid, &path);
+        let ety = elem_type(&mut lw, fty, path.len());
+        let cur = if size_of.is_some() {
+            // the size variable of a dynamic array: its current length
+            lw.b.emit(
+                int_t,
+                Op::Agg {
+                    op: carc_ir::AggOp::Size,
+                    target: place,
+                    args: Vec::new(),
+                    with: None,
+                },
+            )
+        } else {
+            lw.b.read(place, ety)
+        };
+        let curn = lw.state_arg(&mut pb, cur, w, s);
+        let K::Arg(cur_idx) = curn.k else {
+            unreachable!()
+        };
+        cur_args.push(cur_idx);
+        // rand_mode bit of the property
+        let mode_idx = *prop_mode.entry(pidx).or_insert_with(|| {
+            let bit = match rm_f {
+                Some(f) => {
+                    let sv = lw.this_read(this, f, st);
+                    let idx = lw.b.uint(32, (pidx * 2) as u64);
+                    let bt = lw.b.types().bits(1, false, false);
+                    lw.sys_emit(
+                        bt,
+                        SysFn::RandMode { set: false },
+                        vec![Arg::Val(sv), Arg::Val(idx)],
+                    )
+                }
+                None => lw.b.uint(1, 1),
+            };
+            let n = lw.state_arg(&mut pb, bit, 1, false);
+            match n.k {
+                K::Arg(i) => i,
+                _ => 0,
+            }
+        });
+        pb.prog.vars.push(VarDecl {
+            w,
+            s,
+            randc,
+            cur: cur_idx,
+            mode: Some(mode_idx),
+            size_of,
+        });
+    }
+    // dynamic arrays and queues: their elements are solver variables created at run time
+    let narr = pb.tab.arrays.len();
+    for k in 0..narr {
+        let (prop, pidx, w, sg, size_var) = {
+            let a = &pb.tab.arrays[k];
+            (a.prop, a.pidx, a.w, a.signed, a.size_var)
+        };
+        let Some((_, fid, fty)) = field_of(&lw, prop) else {
+            continue;
+        };
+        let arr_v = lw.this_read(this, fid, fty);
+        pb.prog.args.push((w | carcilator_rt::solve::ARG_ARRAY, sg));
+        pb.args.push(arr_v);
+        let cur = (pb.args.len() - 1) as u32;
+        pb.prog.arrays.push(carcilator_rt::solve::ArrDecl {
+            w,
+            s: sg,
+            size_var,
+            cur,
+            mode: prop_mode.get(&pidx).copied(),
+        });
+    }
+    // a random enum takes only its members
+    {
+        let mut cons = Vec::new();
+        for i in 0..nvars {
+            let (pid, w, sg, is_size) = {
+                let v = &pb.tab.vars[i];
+                (v.prop.id(), v.w, v.signed, v.size_of.is_some())
+            };
+            if is_size {
+                continue;
+            }
+            let Some(vals) = pb.tab.enums.get(&pid) else {
+                continue;
+            };
+            let Some(mode) = pb.prog.vars.get(i).and_then(|d| d.mode) else {
+                continue;
+            };
+            let items = vals
+                .iter()
+                .map(|v| Item::Val(Node::konst(w, sg, *v)))
+                .collect();
+            let member = Node::new(
+                1,
+                false,
+                K::Inside(Box::new(Node::new(w, sg, K::Var(i as u32))), items),
+            );
+            let on = Node::new(1, false, K::Arg(mode));
+            cons.push(Con::Hard(Node::bin(Bin::Impl, 1, false, on, member)));
+        }
+        // the elements of an enum array too
+        for k in 0..narr {
+            let (pid, w, sg, pidx) = {
+                let a = &pb.tab.arrays[k];
+                (a.prop.id(), a.w, a.signed, a.pidx)
+            };
+            let Some(vals) = pb.tab.enums.get(&pid).cloned() else {
+                continue;
+            };
+            let Some(mode) = prop_mode.get(&pidx).copied() else {
+                continue;
+            };
+            let slot = pb.next_slot;
+            pb.next_slot += 1;
+            let elem = Node::new(
+                w,
+                sg,
+                K::Elem(k as u32, Box::new(Node::new(32, true, K::Loop(slot)))),
+            );
+            let items = vals
+                .iter()
+                .map(|v| Item::Val(Node::konst(w, sg, *v)))
+                .collect();
+            let member = Node::new(1, false, K::Inside(Box::new(elem), items));
+            let on = Node::new(1, false, K::Arg(mode));
+            cons.push(Con::Foreach {
+                arr: k as u32,
+                slot,
+                body: vec![Con::Hard(Node::bin(Bin::Impl, 1, false, on, member))],
+            });
+        }
+        if !cons.is_empty() {
+            pb.prog.blocks.push(Block {
+                en: None,
+                cons,
+                label: None,
+            });
+        }
+    }
+    // constraint blocks
+    let mut warn_msgs: Vec<String> = Vec::new();
+    for blk in &blocks {
+        let en = match cm_f {
+            Some(f) => {
+                let sv = lw.this_read(this, f, st);
+                let idx = lw.b.uint(32, (blk.cm * 2) as u64);
+                let bt = lw.b.types().bits(1, false, false);
+                let bit = lw.sys_emit(
+                    bt,
+                    SysFn::RandMode { set: false },
+                    vec![Arg::Val(sv), Arg::Val(idx)],
+                );
+                Some(lw.state_arg(&mut pb, bit, 1, false))
+            }
+            None => None,
+        };
+        let Some(tree) = blk.sym.constraint_block_constraints() else {
+            continue;
+        };
+        let mut cons = Vec::new();
+        lw.rcon(&mut pb, tree, &None, &mut cons);
+        if pb.bad {
+            // the block cannot be solved: leave it out and say so when the class is randomized
+            pb.bad = false;
+            let why = pb.msgs.drain(..).collect::<Vec<_>>().join("; ");
+            warn_msgs.push(format!(
+                "randomize(): constraint '{}' ignored: unsupported {why}",
+                blk.sym.name()
+            ));
+            continue;
+        }
+        let label = lw.block_label(blk.sym, Some(tree));
+        pb.prog.blocks.push(Block { en, cons, label });
+    }
+    for m in &warn_msgs {
+        let st = lw.b.types().string();
+        let text = lw.b.konst(st, Const::Str(format!("%Warning: {m}\n")));
+        let void = lw.b.types().void();
+        lw.sys_emit(
+            void,
+            SysFn::Display {
+                kind: carc_ir::DisplayKind::Write,
+                fmt: "%s".into(),
+                fd: false,
+            },
+            vec![Arg::Val(text)],
+        );
+    }
+    let text = pb.prog.to_text();
+    let args = lw.pack(&pb.args);
+    // run
+    let rng_f = lw.cx.classes.rng_field(ci.id);
+    let rng_cur = match rng_f {
+        Some(f) => {
+            let cur = lw.this_read(this, f, st);
+            let r = lw.sys_emit(st, SysFn::RngEnsure, vec![Arg::Val(cur)]);
+            lw.b.write(Place::ClassField(this, f), r, WriteKind::Blocking);
+            r
+        }
+        None => lw.b.konst(st, Const::Str(String::new())),
+    };
+    let rc_cur = match rc_f {
+        Some(f) => lw.this_read(this, f, st),
+        None => lw.b.konst(st, Const::Str(String::new())),
+    };
+    let inl = lw.b.read(Place::Local(inl_l), st);
+    let iargs = lw.b.read(Place::Local(iargs_l), st);
+    let res = lw.sys_emit(
+        st,
+        SysFn::RandSolve { class: text },
+        vec![
+            Arg::Val(rng_cur),
+            Arg::Val(rc_cur),
+            Arg::Val(args),
+            Arg::Val(inl),
+            Arg::Val(iargs),
+        ],
+    );
+    let bt = lw.b.types().bits(1, false, false);
+    let ok = lw.sys_emit(bt, SysFn::RandOut(RandOut::Ok), vec![Arg::Val(res)]);
+    if let Some(f) = rng_f {
+        let n = lw.sys_emit(st, SysFn::RandOut(RandOut::State(0)), vec![Arg::Val(res)]);
+        lw.b.write(Place::ClassField(this, f), n, WriteKind::Blocking);
+    }
+    let (okb, failb) = (lw.b.new_block(), lw.b.new_block());
+    lw.b.branch(ok, okb, failb);
+    lw.b.switch_to(failb);
+    let zero = lw.b.sint(32, 0);
+    lw.b.ret(Some(zero));
+    lw.b.switch_to(okb);
+    if let Some(f) = rc_f {
+        let n = lw.sys_emit(st, SysFn::RandOut(RandOut::State(1)), vec![Arg::Val(res)]);
+        lw.b.write(Place::ClassField(this, f), n, WriteKind::Blocking);
+    }
+    let mut off = 0u32;
+    for (i, vf) in var_fields.iter().enumerate() {
+        let (w, path, is_size) = {
+            let v = &pb.tab.vars[i];
+            (v.w, v.path.clone(), v.size_of.is_some())
+        };
+        let Some((fid, fty)) = *vf else {
+            continue;
+        };
+        if is_size {
+            // written back with the whole array
+            off += w.div_ceil(8).max(1);
+            continue;
+        }
+        let vt = lw.b.types().bits(w, false, false);
+        let v = lw.sys_emit(
+            vt,
+            SysFn::RandOut(RandOut::Val { off, w }),
+            vec![Arg::Val(res)],
+        );
+        off += w.div_ceil(8).max(1);
+        let place = lw.elem_place(this, fid, &path);
+        let ety = elem_type(&mut lw, fty, path.len());
+        let v = lw.convert(v, ety);
+        lw.b.write(place, v, WriteKind::Blocking);
+    }
+    // dynamic arrays and queues come back whole
+    for k in 0..narr {
+        let (prop, w) = {
+            let a = &pb.tab.arrays[k];
+            (a.prop, a.w)
+        };
+        let Some((_, fid, fty)) = field_of(&lw, prop) else {
+            continue;
+        };
+        let v = lw.sys_emit(
+            fty,
+            SysFn::RandOut(RandOut::Arr { idx: k as u32, w }),
+            vec![Arg::Val(res)],
+        );
+        lw.b.write(Place::ClassField(this, fid), v, WriteKind::Blocking);
+    }
+    // the `rand` objects below this one are randomized with it
+    let okl = lw.b.local("$ok", int_t);
+    let one = lw.b.sint(32, 1);
+    lw.b.write(Place::Local(okl), one, WriteKind::Blocking);
+    let subs: Vec<SSym<'d>> = pb.tab.subs.clone();
+    for sub in subs {
+        let Some((_, fid, fty)) = lw.cx.classes.field.get(&sub.id()).copied() else {
+            continue;
+        };
+        let Some(scid) = (match lw.b.types().get(fty) {
+            carc_ir::Type::Class(c) => Some(*c),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Some(slot) = lw.cx.classes.rand_slot.get(&scid).copied() else {
+            continue;
+        };
+        let h = lw.this_read(this, fid, fty);
+        let null = lw.b.konst(fty, Const::Null);
+        let bt1 = lw.b.types().bits(1, false, false);
+        let isnull = lw.handle_compare(h, null, false, bt1);
+        let (callb, nextb) = (lw.b.new_block(), lw.b.new_block());
+        lw.b.branch(isnull, nextb, callb);
+        lw.b.switch_to(callb);
+        let empty = lw.b.konst(st, Const::Str(String::new()));
+        let r = lw.b.emit(
+            int_t,
+            Op::Call {
+                callee: Callee::Virtual(h, slot),
+                args: vec![Arg::Val(empty), Arg::Val(empty)],
+            },
+        );
+        let cur = lw.b.read(Place::Local(okl), int_t);
+        let nz = lw.b.bin(carc_ir::BinOp::LogAnd, cur, r);
+        let nz = lw.convert(nz, int_t);
+        lw.b.write(Place::Local(okl), nz, WriteKind::Blocking);
+        lw.b.jump(nextb);
+        lw.b.switch_to(nextb);
+    }
+    lw.rand_hook(ci.id, "post_randomize", this);
+    let okv = lw.b.read(Place::Local(okl), int_t);
+    lw.b.ret(Some(okv));
+    let _ = int_t;
+    let body = lw.b.finish();
+    (
+        Func {
+            name: carc_ir::Symbol::new("__Vm_randomize"),
+            kind: FuncKind::Function,
+            ret: int_t,
+            lifetime: Lifetime::Automatic,
+            body: carc_ir::id(0),
+            loc: SrcLoc::NONE,
+        },
+        body,
+    )
+}
+
+/// The element type after `depth` unpacked-array dimensions of `ty`.
+fn elem_type(lw: &mut Lower<'_, '_, '_, '_>, mut ty: TypeId, depth: usize) -> TypeId {
+    for _ in 0..depth {
+        if let carc_ir::Type::Unpacked { elem, .. } = lw.b.types().get(ty).clone() {
+            ty = elem;
+        }
+    }
+    ty
+}
+
+// ---------------------------------------------------------------------------------------------
+// Call sites.
+// ---------------------------------------------------------------------------------------------
+
+/// The `rand_mode`/`constraint_mode` bit index meaning "every one".
+const ALL_BITS: u64 = 0xFFFF_FFFE;
+
+impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// `randomize`, `rand_mode`, `constraint_mode`, `pre_randomize`, `post_randomize` (a call of
+    /// the built-in method or system function of that name).
+    pub(crate) fn rand_builtin(&mut self, e: Expression<'d>, name: &str, ty: TypeId) -> ValueId {
+        match name {
+            "randomize" => self.randomize_call(e, ty),
+            "rand_mode" => self.mode_call(e, true, ty),
+            "constraint_mode" => self.mode_call(e, false, ty),
+            // the built-in hooks do nothing
+            _ => self.b.uint(1, 0),
+        }
+    }
+
+    fn class_sym_of(&self, e: Expression<'d>) -> Option<SSym<'d>> {
+        let t = e.expr_type()?.canonical();
+        t.is_class().then(|| t.as_symbol())
+    }
+
+    pub(crate) fn randomize_call(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        self.set_loc(sp);
+        let ops = e.operands();
+        let first_class = ops
+            .first()
+            .and_then(|o| o.expr_type())
+            .is_some_and(|t| t.canonical().is_class());
+        let any_assign = ops.iter().any(|o| o.kind() == EK::Assignment);
+        let method_form = first_class || (self.this.is_some() && !any_assign);
+        if !method_form {
+            return self.std_randomize(e, &ops, ty);
+        }
+        let (recv, rest): (Option<Expression<'d>>, &[Expression<'d>]) = if first_class {
+            (ops.first().copied(), &ops[1..])
+        } else {
+            (None, &ops[..])
+        };
+        let h = match recv {
+            Some(r) => self.expr(r),
+            None => match self.this_value(sp) {
+                Some(h) => h,
+                None => return self.poison(ty),
+            },
+        };
+        let Some(sym) = recv
+            .and_then(|r| self.class_sym_of(r))
+            .or(self.cur_class_sym)
+        else {
+            self.unsup(sp, "randomize: receiver class");
+            return self.poison(ty);
+        };
+        let hty = self.b.ty(h);
+        let cid = match self.b.types().get(hty) {
+            carc_ir::Type::Class(c) => *c,
+            _ => {
+                self.unsup(sp, "randomize: receiver is not a class handle");
+                return self.poison(ty);
+            }
+        };
+        let tab = self.var_table(sym);
+        if !tab.unsupported.is_empty() {
+            let what = tab.unsupported.join(", ");
+            let st = self.str_ty();
+            let text = self.b.konst(
+                st,
+                Const::Str(format!(
+                    "%Warning: randomize(): rand member(s) {what} are not randomized (unsupported type)\n"
+                )),
+            );
+            let void = self.b.types().void();
+            self.sys_emit(
+                void,
+                SysFn::Display {
+                    kind: carc_ir::DisplayKind::Write,
+                    fmt: "%s".into(),
+                    fd: false,
+                },
+                vec![Arg::Val(text)],
+            );
+        }
+        let mut pb = Pb::new(tab);
+        pb.recv_sym = recv
+            .filter(|r| r.kind() == EK::NamedValue)
+            .and_then(|r| r.referenced_symbol())
+            .map(|s| s.id());
+        // `randomize(a, b)`: only these are random; `randomize(null)`: none (a check)
+        if !rest.is_empty() {
+            let mut only: Vec<u32> = Vec::new();
+            for a in rest {
+                if a.kind() == EK::NullLiteral
+                    || a.expr_type().is_some_and(|t| t.canonical().is_null())
+                {
+                    continue;
+                }
+                if let Some(id) = self.rand_ref_any(&pb, *a)
+                    && let Some(p) = pb.tab.props.get(&id)
+                {
+                    let n: u32 = p.dims.iter().map(|d| dim_len(*d)).product();
+                    only.extend(p.first..p.first + n.max(1));
+                } else if let Some((v, ..)) = self.var_of_expr(&mut pb, *a) {
+                    only.push(v);
+                } else {
+                    self.unsup(
+                        a.source_range(),
+                        "randomize: argument is not a random member",
+                    );
+                    return self.poison(ty);
+                }
+            }
+            pb.prog.only = Some(only);
+        }
+        let mut cons = Vec::new();
+        if let Some(inline) = e.randomize_inline_constraints() {
+            let chain_ids: HashSet<SymbolId> = chain(sym).iter().map(|c| c.id()).collect();
+            let saved = self.rand_recv.replace((h, chain_ids));
+            self.rcon(&mut pb, inline, &None, &mut cons);
+            self.rand_recv = saved;
+        }
+        if pb.bad {
+            return self.poison(ty);
+        }
+        let label = e
+            .randomize_inline_constraints()
+            .and_then(|_| self.line_label(sp));
+        pb.prog.blocks.push(Block {
+            en: None,
+            cons,
+            label,
+        });
+        let has_inline =
+            pb.prog.only.is_some() || pb.prog.blocks.iter().any(|b| !b.cons.is_empty());
+        let st = self.str_ty();
+        let (inl, iargs) = if has_inline {
+            let text = pb.prog.to_text();
+            let args = std::mem::take(&mut pb.args);
+            (self.b.konst(st, Const::Str(text)), self.pack(&args))
+        } else {
+            (
+                self.b.konst(st, Const::Str(String::new())),
+                self.b.konst(st, Const::Str(String::new())),
+            )
+        };
+        self.set_loc(sp);
+        let int_t = self.b.types().bits(32, true, false);
+        // `null.randomize()` fails (returns 0) instead of dereferencing
+        let (res_l, join) = (self.b.local("$rand_ok", int_t), self.b.new_block());
+        let call_blk = self.b.new_block();
+        if recv.is_some() && !matches!(self.b.types().get(hty), carc_ir::Type::Null) {
+            let null = self.b.konst(hty, Const::Null);
+            let bt1 = self.b.types().bits(1, false, false);
+            let isnull = self.handle_compare(h, null, false, bt1);
+            let nullb = self.b.new_block();
+            self.b.branch(isnull, nullb, call_blk);
+            self.b.switch_to(nullb);
+            let zero = self.b.sint(32, 0);
+            self.b.write(Place::Local(res_l), zero, WriteKind::Blocking);
+            self.b.jump(join);
+        } else {
+            self.b.jump(call_blk);
+        }
+        self.b.switch_to(call_blk);
+        let r = match self.cx.classes.rand_slot.get(&cid).copied() {
+            Some(slot) => self.b.emit(
+                int_t,
+                Op::Call {
+                    callee: Callee::Virtual(h, slot),
+                    args: vec![Arg::Val(inl), Arg::Val(iargs)],
+                },
+            ),
+            None => {
+                // no randomization machinery in this design: only the inline constraints
+                let empty = self.b.konst(st, Const::Str(String::new()));
+                let res = self.sys_emit(
+                    st,
+                    SysFn::RandSolve {
+                        class: String::new(),
+                    },
+                    vec![
+                        Arg::Val(empty),
+                        Arg::Val(empty),
+                        Arg::Val(empty),
+                        Arg::Val(inl),
+                        Arg::Val(iargs),
+                    ],
+                );
+                let bt = self.b.types().bits(1, false, false);
+                let ok = self.sys_emit(bt, SysFn::RandOut(RandOut::Ok), vec![Arg::Val(res)]);
+                self.convert(ok, int_t)
+            }
+        };
+        self.b.write(Place::Local(res_l), r, WriteKind::Blocking);
+        self.b.jump(join);
+        self.b.switch_to(join);
+        let r = self.b.read(Place::Local(res_l), int_t);
+        self.fit(r, ty)
+    }
+
+    /// The property `e` names as a whole, whether or not it is declared `rand`.
+    fn rand_ref_any(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<SymbolId> {
+        self.rand_ref(pb, e).or_else(|| match e.kind() {
+            EK::MemberAccess => {
+                let f = e.member_symbol()?;
+                pb.tab.props.contains_key(&f.id()).then(|| f.id())
+            }
+            _ => None,
+        })
+    }
+
+    /// `std::randomize(v, ...) [with {...}]` and the unqualified form outside a class.
+    fn std_randomize(&mut self, e: Expression<'d>, ops: &[Expression<'d>], ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let mut pb = Pb::new(VarTab::default());
+        // what to write back, in the order of the result: a scalar, the size variable of an
+        // array (skipped: the array comes back whole) or an array
+        enum T {
+            Scalar(Place, TypeId, u32),
+            Size,
+            Array(Place, TypeId, u32, u32),
+        }
+        let mut targets: Vec<T> = Vec::new();
+        for a in ops {
+            let target = if a.kind() == EK::Assignment {
+                a.left().unwrap_or(*a)
+            } else {
+                *a
+            };
+            let Some(tt) = target.expr_type() else {
+                continue;
+            };
+            // a queue or dynamic array of integral elements
+            let tc = tt.canonical();
+            if (tc.is_queue() || tc.is_dynamically_sized_array())
+                && !tc.is_associative_array()
+                && let Some(el) = tc.element_type()
+                && let Some((aw, asg)) = geom(&el)
+                && aw <= MAXW
+                && let Some(sym) = target.referenced_symbol()
+                && target.kind() == EK::NamedValue
+                && let Some((place, pty)) = self.place(target)
+            {
+                let cur = self.b.read(place.clone(), pty);
+                pb.prog
+                    .args
+                    .push((aw | carcilator_rt::solve::ARG_ARRAY, asg));
+                pb.args.push(cur);
+                let arr_arg = (pb.args.len() - 1) as u32;
+                let int_ty = self.b.types().bits(32, true, false);
+                let size = self.b.emit(
+                    int_ty,
+                    Op::Agg {
+                        op: carc_ir::AggOp::Size,
+                        target: place.clone(),
+                        args: Vec::new(),
+                        with: None,
+                    },
+                );
+                let size_arg = self.state_arg(&mut pb, size, 32, false);
+                let K::Arg(size_cur) = size_arg.k else {
+                    unreachable!()
+                };
+                let kvar = pb.prog.vars.len() as u32;
+                let karr = pb.tab.arrays.len() as u32;
+                pb.prog.vars.push(VarDecl {
+                    w: 32,
+                    s: false,
+                    randc: false,
+                    cur: size_cur,
+                    mode: None,
+                    size_of: Some(karr),
+                });
+                pb.prog.arrays.push(carcilator_rt::solve::ArrDecl {
+                    w: aw,
+                    s: asg,
+                    size_var: kvar,
+                    cur: arr_arg,
+                    mode: None,
+                });
+                pb.tab.arrays.push(RArr {
+                    prop: sym,
+                    pidx: 0,
+                    w: aw,
+                    signed: asg,
+                    size_var: kvar,
+                });
+                pb.tab.props.insert(
+                    sym.id(),
+                    RProp {
+                        first: kvar,
+                        dyn_arr: Some(karr),
+                        dims: Vec::new(),
+                        w: aw,
+                        signed: asg,
+                    },
+                );
+                targets.push(T::Size);
+                targets.push(T::Array(place, pty, karr, aw));
+                continue;
+            }
+            let Some((w, s)) = geom(&tt) else {
+                self.unsup(
+                    target.source_range(),
+                    "std::randomize of a non-integral variable",
+                );
+                return self.poison(ty);
+            };
+            if w > MAXW {
+                self.unsup(
+                    target.source_range(),
+                    "std::randomize of a variable wider than 120 bits",
+                );
+                return self.poison(ty);
+            }
+            let Some((place, pty)) = self.place(target) else {
+                return self.poison(ty);
+            };
+            let cur = self.b.read(place.clone(), pty);
+            let curn = self.state_arg(&mut pb, cur, w, s);
+            let K::Arg(cur_idx) = curn.k else {
+                unreachable!()
+            };
+            let k = pb.prog.vars.len() as u32;
+            pb.prog.vars.push(VarDecl {
+                w,
+                s,
+                randc: false,
+                cur: cur_idx,
+                mode: None,
+                size_of: None,
+            });
+            if target.kind() == EK::NamedValue
+                && let Some(sym) = target.referenced_symbol()
+            {
+                pb.locals.insert(sym.id(), (k, w, s));
+            }
+            targets.push(T::Scalar(place, pty, w));
+        }
+        let mut cons = Vec::new();
+        if let Some(inline) = e.randomize_inline_constraints() {
+            self.rcon(&mut pb, inline, &None, &mut cons);
+        }
+        if pb.bad {
+            return self.poison(ty);
+        }
+        let label = e
+            .randomize_inline_constraints()
+            .and_then(|_| self.line_label(sp));
+        pb.prog.blocks.push(Block {
+            en: None,
+            cons,
+            label,
+        });
+        let text = pb.prog.to_text();
+        let st = self.str_ty();
+        let args = std::mem::take(&mut pb.args);
+        let iargs = self.pack(&args);
+        let inl = self.b.konst(st, Const::Str(text));
+        let empty = self.b.konst(st, Const::Str(String::new()));
+        self.set_loc(sp);
+        let res = self.sys_emit(
+            st,
+            SysFn::RandSolve {
+                class: String::new(),
+            },
+            vec![
+                Arg::Val(empty),
+                Arg::Val(empty),
+                Arg::Val(empty),
+                Arg::Val(inl),
+                Arg::Val(iargs),
+            ],
+        );
+        let bt = self.b.types().bits(1, false, false);
+        let ok = self.sys_emit(bt, SysFn::RandOut(RandOut::Ok), vec![Arg::Val(res)]);
+        let (okb, done) = (self.b.new_block(), self.b.new_block());
+        self.b.branch(ok, okb, done);
+        self.b.switch_to(okb);
+        let mut off = 0u32;
+        for t in targets {
+            match t {
+                T::Scalar(place, pty, w) => {
+                    let vt = self.b.types().bits(w, false, false);
+                    let v = self.sys_emit(
+                        vt,
+                        SysFn::RandOut(RandOut::Val { off, w }),
+                        vec![Arg::Val(res)],
+                    );
+                    off += w.div_ceil(8).max(1);
+                    let v = self.convert(v, pty);
+                    self.b.write(place, v, WriteKind::Blocking);
+                }
+                T::Size => off += 4,
+                T::Array(place, pty, idx, w) => {
+                    let v = self.sys_emit(
+                        pty,
+                        SysFn::RandOut(RandOut::Arr { idx, w }),
+                        vec![Arg::Val(res)],
+                    );
+                    self.b.write(place, v, WriteKind::Blocking);
+                }
+            }
+        }
+        self.b.jump(done);
+        self.b.switch_to(done);
+        let int_t = self.b.types().bits(32, true, false);
+        let r = self.convert(ok, int_t);
+        self.fit(r, ty)
+    }
+
+    /// `obj.rand_mode(x)`, `obj.v.rand_mode([x])`, `obj.constraint_mode(x)`,
+    /// `obj.c.constraint_mode([x])`.
+    fn mode_call(&mut self, e: Expression<'d>, vars: bool, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        self.set_loc(sp);
+        let ops = e.operands();
+        let Some(&first) = ops.first() else {
+            self.unsup(sp, "rand_mode without a receiver");
+            return self.poison(ty);
+        };
+        // the object, and the property / constraint it names (None: the whole object)
+        let sym_target = |me: &Self, f: Expression<'d>| -> Option<SSym<'d>> {
+            let _ = me;
+            match f.kind() {
+                EK::ArbitrarySymbol => f.arbitrary_symbol(),
+                EK::NamedValue => f.referenced_symbol(),
+                EK::MemberAccess => f.member_symbol(),
+                _ => None,
+            }
+            .filter(|s| matches!(s.kind(), YK::ClassProperty | YK::ConstraintBlock))
+        };
+        let (obj_e, target, val): (
+            Option<Expression<'d>>,
+            Option<SSym<'d>>,
+            Option<Expression<'d>>,
+        ) = if first.expr_type().is_some_and(|t| t.canonical().is_class()) {
+            (Some(first), None, ops.get(1).copied())
+        } else if let Some(t) = sym_target(self, first) {
+            let base = if first.kind() == EK::MemberAccess {
+                first
+                    .operands()
+                    .first()
+                    .copied()
+                    .or_else(|| first.operand())
+            } else {
+                None
+            };
+            (base, Some(t), ops.get(1).copied())
+        } else if ops.len() == 1 {
+            // `rand_mode(1)` inside a class: no receiver, the argument alone
+            (None, None, Some(first))
+        } else {
+            self.unsup(sp, &format!("rand_mode: receiver form {:?}", first.kind()));
+            return self.poison(ty);
+        };
+        let formals_given = val.is_some();
+        let h = match obj_e {
+            Some(o) => self.expr(o),
+            None => match self.this_value(sp) {
+                Some(h) => h,
+                None => return self.poison(ty),
+            },
+        };
+        let hty = self.b.ty(h);
+        let cid = match self.b.types().get(hty) {
+            carc_ir::Type::Class(c) => *c,
+            _ => {
+                self.unsup(sp, "rand_mode: receiver is not a class handle");
+                return self.poison(ty);
+            }
+        };
+        let Some(sym) = obj_e
+            .and_then(|r| self.class_sym_of(r))
+            .or(self.cur_class_sym)
+        else {
+            self.unsup(sp, "rand_mode: receiver class");
+            return self.poison(ty);
+        };
+        let Some(f) = self.hidden_field(cid, if vars { 1 } else { 2 }) else {
+            // no randomization state in this design
+            return if formals_given {
+                self.b.uint(1, 0)
+            } else {
+                self.b.uint(32, 1)
+            };
+        };
+        let idx = match target {
+            None => ALL_BITS,
+            Some(t) => {
+                let pos = if vars {
+                    let tab = self.var_table(sym);
+                    tab.prop_syms.iter().position(|p| p.id() == t.id())
+                } else {
+                    let (_, names) = self.class_blocks(sym);
+                    names.iter().position(|n| n == t.name())
+                };
+                match pos {
+                    Some(p) => (p * 2) as u64,
+                    None => {
+                        self.unsup(sp, "rand_mode: target is not a random member");
+                        return self.poison(ty);
+                    }
+                }
+            }
+        };
+        let st = self.str_ty();
+        let idx_v = self.b.uint(32, idx);
+        let cur = self.this_read(h, f, st);
+        if formals_given {
+            let Some(val) = val else {
+                return self.poison(ty);
+            };
+            let v = self.expr(val);
+            let new = self.sys_emit(
+                st,
+                SysFn::RandMode { set: true },
+                vec![Arg::Val(cur), Arg::Val(idx_v), Arg::Val(v)],
+            );
+            self.b
+                .write(Place::ClassField(h, f), new, WriteKind::Blocking);
+            self.b.uint(1, 0)
+        } else {
+            let bt = self.b.types().bits(1, false, false);
+            let bit = self.sys_emit(
+                bt,
+                SysFn::RandMode { set: false },
+                vec![Arg::Val(cur), Arg::Val(idx_v)],
+            );
+            let it = self.b.types().bits(32, true, false);
+            let r = self.convert(bit, it);
+            self.fit(r, ty)
+        }
+    }
+}

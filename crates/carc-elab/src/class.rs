@@ -60,6 +60,16 @@ pub(crate) struct ClassTable {
     /// The hidden `__Vm_rng` property (the per-object RNG state string, IEEE 1800-2023 18.14.3)
     /// of a base-most class; derived classes inherit it.
     pub rng: HashMap<ClassId, FieldId>,
+    /// Some class of the design declares `rand`/`randc` properties, constraints or
+    /// `pre_/post_randomize` (see `randomize.rs`): every base-most class then carries the hidden
+    /// `__Vm_rc` (randc history), `__Vm_rm` (`rand_mode` bits) and `__Vm_cm` (`constraint_mode`
+    /// bits) string properties and a virtual hidden `randomize` method.
+    pub any_rand: bool,
+    pub rc: HashMap<ClassId, FieldId>,
+    pub rm: HashMap<ClassId, FieldId>,
+    pub cm: HashMap<ClassId, FieldId>,
+    /// The virtual-table slot of the hidden `randomize` method of every class.
+    pub rand_slot: HashMap<ClassId, u32>,
     /// Embedded covergroup type to the synthesised `sample` method that evaluates its
     /// coverpoints with `this` (see `covergroup.rs`).
     pub cov: HashMap<SymbolId, (ClassId, FuncId)>,
@@ -87,6 +97,18 @@ impl ClassTable {
         self.rng.get(&c).copied()
     }
 
+    /// A hidden per-object property of the base-most class above `c`.
+    pub(crate) fn root_field(
+        &self,
+        mut c: ClassId,
+        m: &HashMap<ClassId, FieldId>,
+    ) -> Option<FieldId> {
+        while let Some(b) = self.base[c.index()] {
+            c = b;
+        }
+        m.get(&c).copied()
+    }
+
     pub(crate) fn class_of(&self, t: &Type<'_>) -> Option<ClassId> {
         self.id.get(&t.canonical().as_symbol().id()).copied()
     }
@@ -105,6 +127,8 @@ pub(crate) struct ClassInfo<'d> {
     pub methods: Vec<Option<SSym<'d>>>,
     /// Embedded covergroup types; each has a synthesised `sample` method after `methods`.
     pub covergroups: Vec<SSym<'d>>,
+    /// The synthesised virtual `randomize` method (after the covergroup methods).
+    pub rand_fn: Option<FuncId>,
 }
 
 /// Phase-1 state: the table and the per-class info.
@@ -221,10 +245,61 @@ impl<'d> ClassSet<'d> {
 
     /// Lay out every declared class: fields, statics, methods and virtual tables.
     pub(crate) fn define(&mut self, out: &mut Design, four: bool) {
+        // Discover every class first (laying one out may name more), so that the hidden
+        // randomization members are decided for the whole design before any class is laid out.
+        let mut all: Vec<(ClassId, SSym<'d>)> = Vec::new();
         while !self.pending.is_empty() {
             let batch = std::mem::take(&mut self.pending);
             for (cid, sym) in batch {
-                self.define_one(out, four, cid, sym);
+                self.declare_scope(out, sym);
+                self.declare_members(out, sym);
+                all.push((cid, sym));
+            }
+        }
+        self.table.any_rand = crate::randomize::enabled()
+            && all
+                .iter()
+                .any(|(_, s)| crate::randomize::class_uses_rand(*s));
+        let mut i = 0;
+        while i < all.len() {
+            let (cid, sym) = all[i];
+            self.define_one(out, four, cid, sym);
+            i += 1;
+            // laying a class out may have named new ones
+            let batch = std::mem::take(&mut self.pending);
+            all.extend(batch);
+        }
+    }
+
+    /// Declare the classes named by the members of `sym` (see `define_one`).
+    fn declare_members(&mut self, out: &mut Design, sym: SSym<'d>) {
+        if std::env::var_os("CARC_NO_CLASS_BODY_CALLS").is_none() {
+            for m in sym.members() {
+                match m.kind() {
+                    YK::Subroutine | YK::MethodPrototype => {
+                        let def = if m.kind() == YK::MethodPrototype {
+                            m.method_prototype_subroutine()
+                        } else {
+                            Some(m)
+                        };
+                        if let Some(b) = def.and_then(|d| d.body()) {
+                            self.declare_calls(out, b.as_sem_node());
+                        }
+                    }
+                    YK::ClassProperty => {
+                        if let Some(i) = m.initializer() {
+                            self.declare_calls(out, i.as_sem_node());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for m in sym.members() {
+            if m.kind() == YK::ClassProperty
+                && let Some(pt) = m.declared_type().or_else(|| m.value_type())
+            {
+                self.declare_type(out, &pt);
             }
         }
     }
@@ -388,6 +463,22 @@ impl<'d> ClassSet<'d> {
             fields.push((Symbol::new("__Vm_rng"), out.types.string()));
             self.table.rng.insert(cid, f);
         }
+        if base.is_none()
+            && self.table.any_rand
+            && !self.table.std.contains_key(&cid)
+            && std::env::var_os("CARC_NO_CLASS_RNG").is_none()
+        {
+            for (name, map) in [
+                ("__Vm_rc", &mut self.table.rc),
+                ("__Vm_rm", &mut self.table.rm),
+                ("__Vm_cm", &mut self.table.cm),
+            ] {
+                let f = FieldId::new(next_field as usize);
+                next_field += 1;
+                fields.push((Symbol::new(name), out.types.string()));
+                map.insert(cid, f);
+            }
+        }
         self.nfields[cid.index()] = next_field;
         let mut vtable = base.map_or_else(Vec::new, |b| out.classes[b].vtable.clone());
         for (i, ms) in methods.iter().enumerate() {
@@ -439,6 +530,29 @@ impl<'d> ClassSet<'d> {
             let func: FuncId = carc_ir::id(methods.len() + k);
             self.table.cov.insert(cg.id(), (cid, func));
         }
+        // The hidden virtual `randomize` of a class that randomizes something of its own (and of
+        // every base-most class: the slot a derived class overrides).
+        let mut rand_fn = None;
+        if self.table.any_rand && !self.table.std.contains_key(&cid) {
+            let own = crate::randomize::class_has_own_rand(sym);
+            if base.is_none() || own {
+                let func: FuncId = carc_ir::id(methods.len() + covergroups.len());
+                let slot = match base.and_then(|b| self.table.rand_slot.get(&b).copied()) {
+                    Some(s) => {
+                        vtable[s as usize] = (cid, func);
+                        s
+                    }
+                    None => {
+                        vtable.push((cid, func));
+                        (vtable.len() - 1) as u32
+                    }
+                };
+                self.table.rand_slot.insert(cid, slot);
+                rand_fn = Some(func);
+            } else if let Some(s) = base.and_then(|b| self.table.rand_slot.get(&b).copied()) {
+                self.table.rand_slot.insert(cid, s);
+            }
+        }
         let c = &mut out.classes[cid];
         c.fields = fields;
         c.statics = stats;
@@ -453,6 +567,7 @@ impl<'d> ClassSet<'d> {
             statics,
             methods,
             covergroups,
+            rand_fn,
         });
     }
 }
@@ -511,6 +626,14 @@ pub(crate) fn build_class<'d>(
         cov: None,
     };
     for (fi, ms) in ci.methods.iter().enumerate() {
+        if std::env::var_os("CARC_DBG_BODIES").is_some() {
+            eprintln!(
+                "BODY {} body{} = {}",
+                ci.sym.name(),
+                fi,
+                ms.map_or("<ctor>".to_string(), |m| m.name().to_string())
+            );
+        }
         let mcx = MethodCx {
             info: ci,
             is_ctor: fi == 0,
@@ -535,6 +658,11 @@ pub(crate) fn build_class<'d>(
         func.body = class.bodies.push(body);
         class.funcs.push(func);
     }
+    if ci.rand_fn.is_some() {
+        let (mut func, body) = crate::randomize::rand_method(&mut cx, &mut types, ci);
+        func.body = class.bodies.push(body);
+        class.funcs.push(func);
+    }
     for &(idx, ps) in &ci.statics {
         let Some(init) = ps.initializer() else {
             continue;
@@ -543,6 +671,7 @@ pub(crate) fn build_class<'d>(
         let b = BodyBuilder::new(&mut types);
         let mut lw = Lower::new(&mut cx, b);
         lw.cur_class = Some(ci.id);
+        lw.cur_class_sym = Some(ci.sym);
         let v = lw.expr(init);
         let v = lw.fit(v, ty);
         lw.b.ret(Some(v));
@@ -623,6 +752,7 @@ fn default_ctor<'d>(
     let this = lw.b.param("this", ci.ty, ArgDir::Input);
     lw.this = Some((this, ci.ty));
     lw.cur_class = Some(ci.id);
+    lw.cur_class_sym = Some(ci.sym);
     lw.ctor_prologue(ci);
     lw.b.ret(None);
     let body = lw.b.finish();
@@ -657,6 +787,9 @@ pub(crate) fn starts_with_super_new(st: Statement<'_>) -> bool {
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// The current `this` handle.
     pub(crate) fn this_value(&mut self, span: sv_lang::SourceSpan) -> Option<carc_ir::ValueId> {
+        if let Some(v) = self.this_override {
+            return Some(v);
+        }
         let Some((l, t)) = self.this else {
             self.unsup(span, "class member outside a method");
             return None;

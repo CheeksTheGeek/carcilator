@@ -2457,7 +2457,10 @@ impl<'a, 'b> Em<'a, 'b> {
             match self.rtv(self.body.values[a].ty)? {
                 Rt::Str => Ok(format!("{n}.clone()")),
                 Rt::Bits { .. } => Ok(format!("{H}::bits_to_string(&{n})")),
-                _ => unsup("string operation on a non-string argument"),
+                other => unsup(format!(
+                    "string operation {op:?} on a non-string argument ({other:?} of {:?})",
+                    self.body.values[a].ty
+                )),
             }
         };
         let iarg = |i: usize| -> Res<String> {
@@ -3803,8 +3806,7 @@ impl<'a, 'b> Em<'a, 'b> {
             (Pty::T(t), _) if matches!(self.types().get(t), Type::Real(_)) => Ok(format!(
                 "carcilator_rt::native::scanio::real_from_text({conv}, {text})"
             )),
-            (_, true) => unsup(format!("{what} into a composite value")),
-            (pty, false) => match self.pty_bits(pty) {
+            (pty, _) => match self.pty_bits(pty) {
                 Some(i) => Ok(format!(
                     "carcilator_rt::native::scanio::bits_from_text({}, {conv}, {text})",
                     i.width
@@ -4161,6 +4163,157 @@ impl<'a, 'b> Em<'a, 'b> {
                 };
                 let (a, b) = (self.str_bytes(*a)?, self.str_bytes(*b)?);
                 self.assign(vid, &format!("k.ctx.rng_set(&{a}, &{b})"));
+            }
+            SysFn::StreamPack { slice } => {
+                let mut e = String::from("{ let mut o = carcilator_rt::stream::new(); ");
+                for v in vals {
+                    let n = self.vn(v);
+                    match self.rtv(self.body.values[v].ty)? {
+                        Rt::Bits { .. } => e.push_str(&format!(
+                            "carcilator_rt::stream::push_native(&mut o, &{n}); "
+                        )),
+                        Rt::Str => e.push_str(&format!(
+                            "carcilator_rt::stream::push_bytes(&mut o, &{n}); "
+                        )),
+                        Rt::Dyn => e.push_str(&format!(
+                            "carcilator_rt::stream::flatten_native(&{n}, &mut o); "
+                        )),
+                        _ => return unsup("streaming of this operand type"),
+                    }
+                }
+                e.push_str(&format!(
+                    "carcilator_rt::stream::reorder(&o, {slice}u32) }}"
+                ));
+                self.assign(vid, &e);
+            }
+            SysFn::StreamReorder { slice } => {
+                let Some(a) = vals.first() else {
+                    return unsup("stream_reorder operand");
+                };
+                let a = self.str_bytes(*a)?;
+                self.assign(
+                    vid,
+                    &format!("carcilator_rt::stream::reorder(&{a}, {slice}u32)"),
+                );
+            }
+            SysFn::StreamTake { off, w } => {
+                let Some(a) = vals.first() else {
+                    return unsup("stream_take operand");
+                };
+                let a = self.str_bytes(*a)?;
+                self.assign(
+                    vid,
+                    &format!(
+                        "BitVec::from_planes({w}, &carcilator_rt::stream::take(&{a}, {off}u64, {w}u32), &[])"
+                    ),
+                );
+            }
+            SysFn::StreamArr { off, w, dims } => {
+                let Some(a) = vals.first() else {
+                    return unsup("stream_arr operand");
+                };
+                let a = self.str_bytes(*a)?;
+                self.assign(
+                    vid,
+                    &format!(
+                        "carcilator_rt::stream::array_native(&{a}, {off}u64, {w}u32, &{dims:?})"
+                    ),
+                );
+            }
+            SysFn::ArrEq => {
+                let (Some(a), Some(b)) = (vals.first(), vals.get(1)) else {
+                    return unsup("arr_eq operands");
+                };
+                let e = format!(
+                    "BitVec::from_u64({out_w}, u64::from({} == {}))",
+                    self.vn(*a),
+                    self.vn(*b)
+                );
+                self.assign(vid, &e);
+            }
+            SysFn::StreamStr => {
+                let Some(a) = vals.first() else {
+                    return unsup("stream_str operand");
+                };
+                let a = self.str_bytes(*a)?;
+                self.assign(vid, &format!("carcilator_rt::stream::to_bytes(&{a})"));
+            }
+            SysFn::RandPack => {
+                let mut e = String::from("{ let mut o: Vec<u8> = Vec::new(); ");
+                for v in vals {
+                    let n = self.vn(v);
+                    match self.rtv(self.body.values[v].ty)? {
+                        Rt::Dyn => e.push_str(&format!(
+                            "carcilator_rt::randomize::rand_pack_native_arr(&mut o, &{n}); "
+                        )),
+                        _ => e.push_str(&format!(
+                            "carcilator_rt::randomize::rand_pack_into(&mut o, {n}.val_plane(), {n}.width()); "
+                        )),
+                    }
+                }
+                e.push_str("o }");
+                self.assign(vid, &e);
+            }
+            SysFn::RandSolve { class } => {
+                if vals.len() < 5 {
+                    return unsup("rand_solve operands");
+                }
+                let s = |i: usize, me: &Self| me.str_bytes(vals[i]);
+                let (rng, rc, args, inl, iargs) = (
+                    s(0, self)?,
+                    s(1, self)?,
+                    s(2, self)?,
+                    s(3, self)?,
+                    s(4, self)?,
+                );
+                let e = format!(
+                    "{{ let inl = String::from_utf8_lossy(&{inl}).into_owned(); k.ctx.rand_solve({class:?}, &inl, &{rng}, &{rc}, &{args}, &{iargs}) }}"
+                );
+                self.assign(vid, &e);
+            }
+            SysFn::RandOut(k) => {
+                let Some(a) = vals.first() else {
+                    return unsup("rand_out without a result");
+                };
+                let a = self.str_bytes(*a)?;
+                let e = match k {
+                    carc_ir::RandOut::Ok => {
+                        format!(
+                            "BitVec::from_u64({out_w}, u64::from(carcilator_rt::randomize::rand_out_ok(&{a})))"
+                        )
+                    }
+                    carc_ir::RandOut::State(w) => {
+                        format!("carcilator_rt::randomize::rand_out_state(&{a}, {w}u8)")
+                    }
+                    carc_ir::RandOut::Arr { idx, w } => format!(
+                        "carcilator_rt::randomize::rand_out_arr_native(&{a}, {idx}usize, {w}u32)"
+                    ),
+                    carc_ir::RandOut::Val { off, w } => format!(
+                        "BitVec::from_planes({w}, &carcilator_rt::randomize::rand_out_val(&{a}, {off}usize, {w}u32), &[])"
+                    ),
+                };
+                self.assign(vid, &e);
+            }
+            SysFn::RandMode { set } => {
+                let (Some(st), Some(idx)) = (vals.first(), vals.get(1)) else {
+                    return unsup("rand_mode operands");
+                };
+                let st = self.str_bytes(*st)?;
+                let idx = format!("({}.to_u64().unwrap_or(0) as usize)", self.vn(*idx));
+                let e = if *set {
+                    let Some(on) = vals.get(2) else {
+                        return unsup("rand_mode value");
+                    };
+                    format!(
+                        "carcilator_rt::randomize::rand_mode_set(&{st}, {idx}, {}.to_u64().unwrap_or(0) != 0)",
+                        self.vn(*on)
+                    )
+                } else {
+                    format!(
+                        "BitVec::from_u64({out_w}, u64::from(carcilator_rt::randomize::rand_mode_get(&{st}, {idx})))"
+                    )
+                };
+                self.assign(vid, &e);
             }
             SysFn::ProcRandstate => self.assign(vid, "k.ctx.proc_randstate()"),
             SysFn::ProcSetRandstate => {

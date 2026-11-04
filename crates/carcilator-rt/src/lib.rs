@@ -28,8 +28,11 @@ pub mod ops;
 pub mod plusargs;
 pub mod probdist;
 pub mod rand;
+pub mod randomize;
 pub mod readmem;
 pub mod scanf;
+pub mod solve;
+pub mod stream;
 pub mod timing;
 pub mod trigger;
 

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec ${CARC_INTERP_TIMEOUT:+timeout $CARC_INTERP_TIMEOUT} '/mnt/ssd/carc-lanes/v8-rand/bin/carcilator-acc' --interp-run --interp-cwd '/root/carcilator/.claude/worktrees/v8-rand' "$@" -- '--interp' '-Wno-fatal' '-Wno-context' '-I/mnt/bulk/carc-bench/sv-tests/third_party/tests/uvm/src' '-I/mnt/bulk/carc-bench/sv-tests/tests/testbenches' '-DUVM_NO_DPI' '/mnt/bulk/carc-bench/sv-tests/tests/testbenches/uvm_test_run_test.sv' --timing

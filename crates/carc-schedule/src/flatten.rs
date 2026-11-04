@@ -135,7 +135,7 @@ impl<'a> Flattener<'a> {
             if (df.time_unit != tdef.time_unit || df.time_precision != tdef.time_precision)
                 && uses_time(df)
             {
-                return Err(format!("instances with different time units ({})", df.name).into());
+                return Err(format!("instances with different time units ({})", df.name));
             }
             if df.four_state != tdef.four_state {
                 return Err("instances with different value domains".into());

@@ -839,13 +839,17 @@ fn find_loop(types: &TypeTable, body: &Body, h: usize, preds: &[Vec<usize>]) -> 
     }
     // H: pure ops and the compare
     for v in &hb.ops {
-        let ok = match &body.values[*v].op {
-            Op::Read(Place::Local(_)) | Op::Const(Const::Bits(_)) => true,
-            Op::Bin(..) | Op::Un(..) | Op::Cast(_) | Op::ZExt(_) | Op::SExt(_) | Op::Trunc(_) => {
-                true
-            }
-            _ => false,
-        };
+        let ok = matches!(
+            &body.values[*v].op,
+            Op::Read(Place::Local(_))
+                | Op::Const(Const::Bits(_))
+                | Op::Bin(..)
+                | Op::Un(..)
+                | Op::Cast(_)
+                | Op::ZExt(_)
+                | Op::SExt(_)
+                | Op::Trunc(_)
+        );
         if !ok {
             return None;
         }

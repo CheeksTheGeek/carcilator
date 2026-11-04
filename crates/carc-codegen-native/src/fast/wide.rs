@@ -282,6 +282,24 @@ impl Fast<'_> {
                     ),
                 );
             }
+            Op::Inside(v, items) => {
+                // `inside` over a wide value: the same conditions as a `case` (`case_cond`)
+                let (w, _) = self.vwd(vid)?;
+                let mut conds = Vec::new();
+                for it in items {
+                    let ci = match it {
+                        carc_ir::InsideItem::Value(x) => CaseItem::Value(*x),
+                        carc_ir::InsideItem::Range(a, b) => CaseItem::Range(*a, *b),
+                    };
+                    conds.push(self.case_cond(*v, &ci, CaseMode::Inside)?);
+                }
+                let e = if conds.is_empty() {
+                    "false".to_string()
+                } else {
+                    conds.join(" || ")
+                };
+                self.set(vid, &conv(&format!("(({e}) as u8)"), 1, w));
+            }
             Op::Call { callee, args } => self.emit_call(vid, vd, callee, args)?,
             other => return unsup(format!("wide operation {other:?} in the static path")),
         }

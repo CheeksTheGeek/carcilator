@@ -59,3 +59,12 @@ fn reg_rdata_case_over_wide_hit_vector_is_static() {
 fn nba_to_dynamic_part_of_wide_array_element_is_static() {
     static_equals_interp("nba_dyn_part_wide", 1);
 }
+
+/// `case` and `inside` over a 320-bit state (lc_ctrl `dec_lc_state`, `next_lc_state` shape): wide
+/// equality and range conditions in the static path (red first: "value of width 320 in the static
+/// path" and "wide operation Inside").
+#[test]
+fn case_and_inside_over_wide_values_are_static() {
+    let out = static_equals_interp("wide_case_inside", 3);
+    assert!(out.contains(" 1 "), "{out}");
+}

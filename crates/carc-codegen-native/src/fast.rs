@@ -3437,14 +3437,19 @@ impl<'a> Fast<'a> {
     /// item matches nothing (`carcilator_rt::native::bitvec`: `case_eq`, `casez_match`,
     /// `casex_match`, `wild_eq`).
     fn case_cond(&self, value: ValueId, it: &CaseItem, mode: CaseMode) -> Res<String> {
-        let (wv, sv) = self.vw(value)?;
+        let (wv, sv) = self.vwd(value)?;
+        // `CARC_NO_WIDE_CASE=1` (generation time): a case or `inside` over a wide value stays
+        // refused, for an A/B run
+        if wv > 128 && std::env::var_os("CARC_NO_WIDE_CASE").is_some() {
+            return unsup(format!("value of width {wv} in the static path"));
+        }
         let xv = self.vn(value);
         match it {
             CaseItem::Value(i) => {
                 let (val, unk, wi) = match self.wild.get(i) {
                     Some(&(v, u, w)) => (v, u, w),
                     None => {
-                        let (wi, _) = self.vw(*i)?;
+                        let (wi, _) = self.vwd(*i)?;
                         let _ = wi;
                         return Ok(format!(
                             "{} == {}",
@@ -3453,6 +3458,9 @@ impl<'a> Fast<'a> {
                         ));
                     }
                 };
+                if wv.max(wi) > 128 {
+                    return unsup("case item with unknown bits on a wide value");
+                }
                 let m = wv.max(wi);
                 let full = mask_u128(!0, m);
                 let zbits = val & unk;
@@ -3476,9 +3484,23 @@ impl<'a> Fast<'a> {
                 ))
             }
             CaseItem::Range(lo, hi) => {
-                let (wl, _) = self.vw(*lo)?;
-                let (wh, _) = self.vw(*hi)?;
+                let (wl, sl) = self.vwd(*lo)?;
+                let (wh, sh) = self.vwd(*hi)?;
                 let m = wv.max(wl).max(wh);
+                if m > 128 {
+                    // an unsigned range of wide values: limb-wise order
+                    if sv || sl || sh {
+                        return unsup("signed range on wide values");
+                    }
+                    let (v, l, h) = (
+                        conv(&xv, wv, m),
+                        conv(&self.vn(*lo), wl, m),
+                        conv(&self.vn(*hi), wh, m),
+                    );
+                    return Ok(format!(
+                        "(w_cmp(&{v}, &{l}) != std::cmp::Ordering::Less && w_cmp(&{v}, &{h}) != std::cmp::Ordering::Greater)"
+                    ));
+                }
                 let ext = |x: &str, wx: u32| -> String {
                     if sv {
                         sx(&extend_to(x, wx, m, true), m, m)

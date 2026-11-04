@@ -131,12 +131,28 @@ mod native_run {
         let tmp = std::env::var_os("TMPDIR")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
-        let dir = tmp.join(format!("carc-cn-{bin}"));
-        // The test binary's name is the same in every worktree that shares a target directory, so
-        // a workspace left by another checkout lists members whose runtime paths no longer exist.
+        // One workspace per process: a test that runs its own binary again as a child (with a
+        // generation-time switch set) must not wipe the workspace the parent's other tests are
+        // building in. Workspaces of processes that have exited are removed (the test binary's
+        // name is the same in every worktree that shares a target directory, so an old workspace
+        // lists members whose runtime paths no longer exist).
+        let pid = std::process::id();
+        let dir = tmp.join(format!("carc-cn-{bin}-{pid}"));
         static FRESH: std::sync::Once = std::sync::Once::new();
         FRESH.call_once(|| {
-            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_dir_all(tmp.join(format!("carc-cn-{bin}")));
+            let stem = format!("carc-cn-{bin}-");
+            for e in std::fs::read_dir(&tmp).into_iter().flatten().flatten() {
+                let n = e.file_name().to_string_lossy().into_owned();
+                let Some(p) = n.strip_prefix(&stem) else {
+                    continue;
+                };
+                if p.parse::<u32>().is_ok_and(|p| {
+                    p == pid || !std::path::Path::new(&format!("/proc/{p}")).exists()
+                }) {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            }
         });
         let target = std::env::var_os("CARGO_TARGET_DIR")
             .map(|p| std::path::PathBuf::from(p).join("native-tests"))

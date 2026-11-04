@@ -35,6 +35,12 @@ pub const UNSUPPORTED_MARKER_V2: &str = "%Error-UNSUPPORTED";
 
 pub const REGRESS_ROOT: &str = "/mnt/bulk/carc-regress";
 
+/// The work root: `CARC_REGRESS_ROOT` when set (the default disk ran out of inodes), else
+/// [`REGRESS_ROOT`].
+fn regress_root() -> PathBuf {
+    std::env::var_os("CARC_REGRESS_ROOT").map_or_else(|| PathBuf::from(REGRESS_ROOT), PathBuf::from)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Tier {
     S,
@@ -721,7 +727,7 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         Simulator::Carcilator => "carcilator",
         Simulator::Verilator => "verilator",
     };
-    let work = Path::new(REGRESS_ROOT)
+    let work = regress_root()
         .join(&opts.tag)
         .join(if opts.frontend_only {
             "carcilator-fe"
@@ -811,7 +817,7 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         .env("CARC_DIAG_TESTS", &diag_list)
         .env("CARC_LOG_RETRIES", "1")
         .env("CARC_INTERP_TIMEOUT", "60")
-        .env("CCACHE_DIR", Path::new(REGRESS_ROOT).join("ccache"))
+        .env("CCACHE_DIR", regress_root().join("ccache"))
         .env("TMPDIR", &tmp)
         .env("PYTHONDONTWRITEBYTECODE", "1");
     if let Some(f) = &opts.native_check {

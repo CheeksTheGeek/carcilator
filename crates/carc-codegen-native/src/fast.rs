@@ -498,6 +498,26 @@ thread_local! {
         std::cell::RefCell::new(Default::default());
 }
 
+thread_local! {
+    /// Native arrays `(Definition, variable)` that event-driven code waits on and that therefore
+    /// carry an `arr_sync<var>` function (`stat.rs`): every store to one tells the waiters which
+    /// element changed. Set by the static plan, read by the thread emitters that follow it.
+    static SYNC_ARR: std::cell::RefCell<std::collections::HashSet<(usize, usize)>> =
+        std::cell::RefCell::new(Default::default());
+}
+
+/// Replace the set of waited-on native arrays; returns the previous set.
+pub(crate) fn set_sync_arrays(
+    s: std::collections::HashSet<(usize, usize)>,
+) -> std::collections::HashSet<(usize, usize)> {
+    SYNC_ARR.with(|c| std::mem::replace(&mut *c.borrow_mut(), s))
+}
+
+/// Does the native array `(def, v)` have an `arr_sync<v>` function (event-driven code waits on it)?
+pub(crate) fn arr_synced(def: usize, v: usize) -> bool {
+    SYNC_ARR.with(|c| c.borrow().contains(&(def, v)))
+}
+
 /// Do event-driven bodies of the general emitter use integer values and reach native arrays
 /// (`CARC_TYPED=0` switches it off for A/B runs)?
 pub(crate) fn typed_threads() -> bool {
@@ -2351,6 +2371,10 @@ impl<'a> Fast<'a> {
             }
             if cfg.dirty.contains(&v) {
                 let _ = writeln!(after, "k.dirty_in({v});");
+            }
+            // the waiters of a waited-on array are told which element changed (`stat.rs`)
+            if arr_synced(o.index(), v) {
+                let _ = writeln!(after, "arr_sync{v}(&mut {pre}, k);");
             }
         }
         let (rw, nv) = (l.root_w, conv(val, vw, l.w));

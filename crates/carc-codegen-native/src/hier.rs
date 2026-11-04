@@ -117,6 +117,8 @@ pub(crate) fn term_cells(code: &str) -> Vec<u32> {
         "term_bits(",
         "term_member(",
         "term_loc(",
+        "term_nelem(",
+        "term_narr(",
     ] {
         for part in code.split(pat).skip(1) {
             let n: String = part.chars().take_while(char::is_ascii_digit).collect();
@@ -128,6 +130,14 @@ pub(crate) fn term_cells(code: &str) -> Vec<u32> {
     v
 }
 
+/// What a body reads of one natively held unpacked array.
+struct NatRead {
+    var: usize,
+    ew: u32,
+    pos: BTreeSet<usize>,
+    whole: bool,
+}
+
 /// Cells a body (and the functions it calls) reads and writes, as kernel cell ids.
 struct Rw {
     /// Cell id -> (expression of the value, is a bit vector).
@@ -137,6 +147,10 @@ struct Rw {
     /// watched per element.
     elems: BTreeMap<u32, (String, BTreeSet<usize>)>,
     writes: BTreeSet<u32>,
+    /// Natively held unpacked arrays the body reads (`stat.rs` `arr_sync`): cell id -> (variable,
+    /// element width, the positions read at constant indices, the array is read some other way
+    /// and is watched whole).
+    narr: BTreeMap<u32, NatRead>,
     /// Functions already visited: (owner kind, owner index, instance, function).
     seen: BTreeSet<(u8, usize, usize, usize)>,
 }
@@ -147,6 +161,7 @@ impl Rw {
             reads: BTreeMap::new(),
             elems: BTreeMap::new(),
             writes: BTreeSet::new(),
+            narr: BTreeMap::new(),
             seen: BTreeSet::new(),
         }
     }
@@ -234,6 +249,42 @@ fn elem_read(
     ((0..=(l - r).abs()).contains(&d)).then_some((c, f, d as usize))
 }
 
+/// A read of the waited-on native array `v` (variable of the current instance): the kernel cell,
+/// the element width and the position of the element when the place is `v[constant]` of a
+/// one-dimensional array (`None`: watched whole). `None` when the array has no `arr_sync`.
+fn nat_wait(cx: &Cx, body: &Body, pl: &Place, v: usize) -> Option<(u32, u32, Option<usize>)> {
+    if !crate::fast::arr_synced(cx.d.insts[InstId::new(cx.cur)].def.index(), v) {
+        return None;
+    }
+    let def = &cx.d.defs[cx.d.insts[InstId::new(cx.cur)].def];
+    let ty = def.vars[carc_ir::VarId::new(v)].ty;
+    let carc_ir::Type::Unpacked { elem, range } = cx.d.types.get(ty) else {
+        return None;
+    };
+    // the element type under every unpacked dimension; constant positions only for one dimension
+    let mut leaf = *elem;
+    let mut one_dim = true;
+    while let carc_ir::Type::Unpacked { elem, .. } = cx.d.types.get(leaf) {
+        leaf = *elem;
+        one_dim = false;
+    }
+    let ew = cx.d.types.bits_info(leaf)?.width;
+    let cell = cx.var_loc(cx.cur, v).cell;
+    let pos = match pl {
+        Place::Index(b, iv) if one_dim && matches!(&**b, Place::Var(_)) => {
+            body.const_value(*iv)
+                .and_then(|k| i64::try_from(k).ok())
+                .and_then(|k| {
+                    let (l, r) = (i64::from(range.left), i64::from(range.right));
+                    let d = (k - l) * if l >= r { -1 } else { 1 };
+                    ((0..=(l - r).abs()).contains(&d)).then_some(d as usize)
+                })
+        }
+        _ => None,
+    };
+    Some((cell, ew, pos))
+}
+
 /// Statements pushing the terms of `rw`: a change of every cell read whole, of every element
 /// read at a constant index (LRM 10.3: `assign o = a[3]` is sensitive to `a[3]` only; a
 /// generate loop of 256 such readers of one array no longer wakes all of them per store).
@@ -246,6 +297,19 @@ fn rw_terms(rw: &Rw) -> String {
             let _ = writeln!(
                 terms,
                 "terms.push(term_val({c}, dynv::ToVal::to_val(&{f})));"
+            );
+        }
+    }
+    for (c, n) in &rw.narr {
+        if n.whole {
+            let _ = writeln!(terms, "terms.push(term_narr({c}));");
+            continue;
+        }
+        for p in &n.pos {
+            let _ = writeln!(
+                terms,
+                "terms.push(term_nelem({c}, KEdge::Change, {p}, {}, w.sd.v{}[{p}] as u128));",
+                n.ew, n.var
             );
         }
     }
@@ -275,9 +339,26 @@ fn collect_rw(cx: &Cx, inst: usize, own: Own, body: &Body, rw: &mut Rw) -> Res<(
                 // A native unpacked array has no `World` field to subscribe to: event-driven code
                 // that reads one takes it out of the native fields (replanned).
                 if let Some(v) = native_arr_root(cx, inst, own, pl) {
-                    return unsup(format!(
-                        "event kernel subscription to a native unpacked array (NATARR:{v})"
-                    ));
+                    // A waited-on array (`stat.rs` gives it `arr_sync<v>`) is watched per
+                    // element or whole; any other native array leaves the native fields.
+                    let Some((c, ew, pos)) = nat_wait(cx, body, pl, v) else {
+                        return unsup(format!(
+                            "event kernel subscription to a native unpacked array (NATARR:{v})"
+                        ));
+                    };
+                    let e = rw.narr.entry(c).or_insert_with(|| NatRead {
+                        var: v,
+                        ew,
+                        pos: BTreeSet::new(),
+                        whole: false,
+                    });
+                    match pos {
+                        Some(p) => {
+                            e.pos.insert(p);
+                        }
+                        None => e.whole = true,
+                    }
+                    continue;
                 }
                 if let Op::Read(_) = &vd.op
                     && let Some((c, f, p)) = elem_read(cx, inst, own, body, pl)
@@ -477,10 +558,11 @@ fn emit_proc<'a>(
                     if let Some((c, _, _)) = place_cell(cx, inst, cx.own, &Place::Var(v)) {
                         rw.reads.remove(&c);
                         rw.elems.remove(&c);
+                        rw.narr.remove(&c);
                     }
                 }
             }
-            if rw.reads.is_empty() && rw.elems.is_empty() {
+            if rw.reads.is_empty() && rw.elems.is_empty() && rw.narr.is_empty() {
                 "k.end(tc.tid);\n".to_string()
             } else {
                 let terms = rw_terms(&rw);

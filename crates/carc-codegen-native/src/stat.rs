@@ -140,6 +140,10 @@ fn walk(
     Ok(())
 }
 
+/// Largest native array that gets an `arr_sync` function: the whole array is compared with the
+/// last reported copy whenever a writer marked it.
+const ARRAY_SYNC_MAX: usize = 1024;
+
 fn var_cell(p: &Place) -> Option<usize> {
     match p.root() {
         Some(Place::Var(v)) => Some(v.index()),
@@ -1184,6 +1188,10 @@ fn plan_with(
     let mut dyn_refs: BTreeSet<usize> = BTreeSet::new();
     // Top variables dynamic code waits on, and (further down) those a variable initialiser reads.
     let mut dyn_evt: BTreeSet<usize> = BTreeSet::new();
+    // Top variables event-driven code may be woken by without naming them in an event control:
+    // what an implicitly sensitive process (`always @*`, a continuous assignment) and the
+    // condition of a `wait (..)` read.
+    let mut dyn_wait_refs: BTreeSet<usize> = BTreeSet::new();
     let mut init_refs: BTreeSet<usize> = BTreeSet::new();
     let mut dyn_writes: BTreeSet<usize> = BTreeSet::new();
     // How many dynamic bodies write each variable (a net with one writer needs no resolution).
@@ -1226,6 +1234,23 @@ fn plan_with(
             *dyn_readers.entry(*v).or_default() += 1;
         }
         dyn_evt.extend(proc_evt.iter().copied());
+        if matches!(p.sens, carc_ir::Sensitivity::Implicit) {
+            dyn_wait_refs.extend(proc_refs.iter().copied());
+        }
+        for b in dd.bodies[p.body].blocks.iter() {
+            if let carc_ir::Terminator::WaitCond { cond_body, .. } = &b.term {
+                scan_refs(
+                    d,
+                    top_def,
+                    &dd.bodies[*cond_body],
+                    None,
+                    &mut dyn_wait_refs,
+                    &mut BTreeSet::new(),
+                    &mut BTreeSet::new(),
+                    &mut BTreeSet::new(),
+                );
+            }
+        }
         // Native unpacked arrays are reached by the typed fast emitter only. A process it cannot
         // take (the general emitter has no access to them) must not touch one: take the arrays
         // it references out of the native fields now rather than after a failed emission.
@@ -1417,6 +1442,30 @@ fn plan_with(
         dyn_writes.extend(w);
     }
     dyn_refs.extend(init_refs.iter().copied());
+    // Native arrays event-driven code waits on: they keep their native fields and get an
+    // `arr_sync<v>` function that tells the waiters which element changed (the array boundary).
+    // Flat designs only (the dirty-driven evaluation marks the writers' `om` bits); a larger
+    // array is compared element by element on every marked write, so the size is bounded.
+    // `CARC_NO_ARRAY_SYNC=1` restores the old rule: such an array leaves the native fields.
+    let mut sync_arrs: BTreeMap<usize, crate::fast::ArrInfo> = BTreeMap::new();
+    let mut sync_set: std::collections::HashSet<(usize, usize)> = Default::default();
+    if insts.len() == 1
+        && std::env::var_os("CARC_NO_DIRTY").is_none()
+        && std::env::var_os("CARC_NO_ARRAY_SYNC").is_none()
+        && crate::fast::typed_threads()
+    {
+        for v in dyn_evt.iter().chain(dyn_wait_refs.iter()) {
+            if let Some(a) = nat_array(d, top_def, carc_ir::VarId::new(*v))
+                && a.ew <= 128
+                && a.len <= ARRAY_SYNC_MAX
+                && dd.vars[carc_ir::VarId::new(*v)].init.is_none()
+            {
+                sync_arrs.insert(*v, a);
+                sync_set.insert((top_def.index(), *v));
+            }
+        }
+    }
+    crate::fast::set_sync_arrays(sync_set);
     if NATIVE_CHANGED.with(|c| c.get()) {
         return unsup("arrays reached by the general emitter leave the native fields (replanned)");
     }
@@ -2549,6 +2598,10 @@ fn plan_with(
                     let _ = writeln!(inits, "            np{v}: {},", zero(*w));
                 }
             }
+            for (v, a) in &sync_arrs {
+                let _ = writeln!(fields, "    pub np{v}: Vec<{}>,", tyd(a.ew));
+                let _ = writeln!(inits, "            np{v}: vec![{}; {}],", zero(a.ew), a.len);
+            }
             for v in np_vars
                 .iter()
                 .filter(|v| dyn_evt.contains(v) && readers.get(v).copied().unwrap_or(0) >= 2)
@@ -2953,11 +3006,16 @@ fn plan_with(
         .iter()
         .copied()
         .partition(|st| step_io(st).0.is_empty());
+    // the copies the waiters of an array are told changes against start as the array stands
+    let arr_np_init: String = sync_arrs
+        .keys()
+        .map(|v| format!("    s.np{v}.copy_from_slice(&s.v{v});\n"))
+        .collect();
     let settle_const_body = steps(&settle_const, "setc", &mut code, &mut functions);
     let settle_body = steps(&settle_rest, "set", &mut code, &mut functions);
     let _ = write!(
         code,
-        "#[inline(never)]\npub fn static_settle(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n{settle_const_body}\n    trig_pre(s);\n{settle_body}\n}}\n\n"
+        "#[inline(never)]\npub fn static_settle(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n{settle_const_body}\n    trig_pre(s);\n{settle_body}\n{arr_np_init}}}\n\n"
     );
     functions += 1;
     let post_list = closure(&both, &clocked_w);
@@ -2989,6 +3047,14 @@ fn plan_with(
         }
         for v in wr_top.intersection(&dyn_refs) {
             if nat_top.get(v).is_some_and(|w| *w <= 128 || wide_threads) && !lazy.contains_key(v) {
+                let n = om_idx.len();
+                om_idx.insert(*v, n);
+            }
+        }
+        // a waited-on array a static unit writes: the writers mark it, the notification pass
+        // compares it element by element (`arr_sync<v>`)
+        for v in sync_arrs.keys() {
+            if wr_top.contains(v) && !om_idx.contains_key(v) {
                 let n = om_idx.len();
                 om_idx.insert(*v, n);
             }
@@ -5198,6 +5264,18 @@ fn plan_with(
     // change back to an old `np` would otherwise be dropped), and starts at the value the first
     // evaluation computed, not at 0.
     let mut np_init = String::new();
+    for (v, a) in &sync_arrs {
+        // the element-wise report of a waited-on array (also called by the stores of event-driven
+        // code): the waiters are told what changed against the copy they were last told
+        let _ = write!(
+            code,
+            "#[inline(never)]\nfn arr_sync{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for e in 0..{len}usize {{\n        let x = s.v{v}[e];\n        if x != s.np{v}[e] {{\n            s.np{v}[e] = x;\n            if k.watched({v}) {{ k.notify_elem({v}, e as u32, {ew}, x as u128); }}\n        }}\n    }}\n}}\n\n",
+            len = a.len,
+            ew = a.ew
+        );
+        functions += 1;
+        let _ = writeln!(np_init, "        s.np{v}.copy_from_slice(&s.v{v});");
+    }
     if dirty_ok {
         // only the outputs a writer marked changed are visited
         if om_words > 0 {
@@ -5209,6 +5287,15 @@ fn plan_with(
             let mut arms = String::new();
             let mut parts: BTreeMap<usize, String> = BTreeMap::new();
             for (v, i) in &om_idx {
+                if sync_arrs.contains_key(v) {
+                    let arm = format!("            {i} => arr_sync{v}(s, k),\n");
+                    if chunked {
+                        parts.entry(*i / SYNC_ARMS).or_default().push_str(&arm);
+                    } else {
+                        arms.push_str(&arm);
+                    }
+                    continue;
+                }
                 let w = nat_top[v];
                 let arm = format!(
                     "            {i} => {{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }} }}\n",

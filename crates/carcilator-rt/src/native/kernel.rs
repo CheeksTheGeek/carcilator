@@ -225,6 +225,52 @@ pub fn term_loc(cell: u32, edge: Edge, now: Value, get: Getter) -> Term {
     }
 }
 
+/// A watched element of a natively held unpacked array (two-state, at most 128 bits), currently
+/// `now`: the term of `always @(arr[i])` and of an implicit read `arr[3]`. The array has no
+/// [`Value`]: its stores call [`Kernel::notify_elem`] with the element and its new value.
+pub fn term_nelem(cell: u32, edge: Edge, idx: u32, width: u32, now: u128) -> Term {
+    let last = if width <= 64 {
+        BitVec::from_u64(width, now as u64)
+    } else {
+        BitVec::from_planes(width, &[now as u64, (now >> 64) as u64], &[0, 0])
+    };
+    Term {
+        cell,
+        lsb: 0,
+        width: 0,
+        edge,
+        last,
+        fast: false,
+        lv: 0,
+        n4: false,
+        lu: 0,
+        nw: 0,
+        lval: None,
+        steps: Some(vec![Step::Elem(idx as usize)]),
+        get: None,
+    }
+}
+
+/// A watched natively held unpacked array as a whole (a read at a run-time index, a whole-array
+/// read): it fires when any element changes ([`Kernel::notify_elem`] is called for changes only).
+pub fn term_narr(cell: u32) -> Term {
+    Term {
+        cell,
+        lsb: 0,
+        width: 0,
+        edge: Edge::Change,
+        last: BitVec::placeholder(),
+        fast: false,
+        lv: 0,
+        n4: false,
+        lu: 0,
+        nw: 0,
+        lval: None,
+        steps: Some(Vec::new()),
+        get: None,
+    }
+}
+
 /// Bits `[lsb +: width]` (1 to 64, inside the vector) of a limb plane.
 #[inline(always)]
 fn plane_bits(p: &[u64], lsb: usize, width: u32) -> u64 {
@@ -520,6 +566,8 @@ enum Now<'a> {
     Val(&'a Value),
     /// A two-state value of this width.
     Small(u32, u128),
+    /// One element of a natively held unpacked array changed: (index, width, new value).
+    Elem(u32, u32, u128),
 }
 
 impl Now<'_> {
@@ -527,7 +575,7 @@ impl Now<'_> {
         match *self {
             Now::Big(b) => std::borrow::Cow::Borrowed(b),
             Now::Val(_) => unreachable!("a value notification reached a bit term"),
-            Now::Small(w, v) => std::borrow::Cow::Owned(if w <= 64 {
+            Now::Small(w, v) | Now::Elem(_, w, v) => std::borrow::Cow::Owned(if w <= 64 {
                 BitVec::from_u64(w, v as u64)
             } else {
                 BitVec::from_planes(w, &[v as u64, (v >> 64) as u64], &[0, 0])
@@ -541,6 +589,7 @@ enum Pending {
     Big(BitVec),
     Val(Value),
     Small(u32, u128),
+    Elem(u32, u32, u128),
 }
 
 /// How the run ended.
@@ -1620,6 +1669,14 @@ impl<W> Kernel<W> {
         self.notify_now(cell, Now::Small(width, now));
     }
 
+    /// Element `idx` of the natively held unpacked array `cell` changed to `now` (a two-state value
+    /// of `width` bits): wakes the waiters whose terms watch that element or the whole array. Call
+    /// it for changes only.
+    #[inline]
+    pub fn notify_elem(&mut self, cell: u32, idx: u32, width: u32, now: u128) {
+        self.notify_now(cell, Now::Elem(idx, width, now));
+    }
+
     /// A net the time-0 settle moved from `pre` to `post` before any waiter existed: the waiters
     /// that subscribed since (with `post`) are taken back to `pre` and then told the change, so an
     /// edge of the settle fires them as it fires Verilator's triggers, whose previous values are
@@ -1645,8 +1702,14 @@ impl<W> Kernel<W> {
                 Now::Big(b) => Pending::Big(b.clone()),
                 Now::Val(v) => Pending::Val(v.clone()),
                 Now::Small(w, v) => Pending::Small(w, v),
+                Now::Elem(i, w, v) => Pending::Elem(i, w, v),
             };
-            match self.pending.iter_mut().find(|e| e.0 == cell) {
+            let same = |e: &(u32, Pending)| match (&e.1, &p) {
+                (Pending::Elem(a, ..), Pending::Elem(b, ..)) => e.0 == cell && a == b,
+                (Pending::Elem(..), _) | (_, Pending::Elem(..)) => false,
+                _ => e.0 == cell,
+            };
+            match self.pending.iter_mut().find(|e| same(e)) {
                 Some(e) => e.1 = p,
                 None => self.pending.push((cell, p)),
             }
@@ -1723,6 +1786,15 @@ impl<W> Kernel<W> {
                         refresh = Some((nv, nu));
                     }
                 }
+                (3, Now::Elem(i, _, v)) => {
+                    if i != e.idx {
+                        continue;
+                    }
+                    if v == e.lv() {
+                        continue;
+                    }
+                    refresh = Some((v as u64, (v >> 64) as u64));
+                }
                 (3, Now::Val(Value::Array(arr))) => match arr.get(e.idx as usize) {
                     // out of range: the term sees no change (`peek_steps` is `None`)
                     None => continue,
@@ -1786,6 +1858,29 @@ impl<W> Kernel<W> {
             if t.cell != cell {
                 continue;
             }
+            if let Now::Elem(i, w, v) = now {
+                // A natively held array: the notified element against the term's element, or any
+                // element for a whole-array term
+                match t.steps.as_deref() {
+                    Some([Step::Elem(e)]) => {
+                        if *e != i as usize {
+                            continue;
+                        }
+                        let cur = if w <= 64 {
+                            BitVec::from_u64(w, v as u64)
+                        } else {
+                            BitVec::from_planes(w, &[v as u64, (v >> 64) as u64], &[0, 0])
+                        };
+                        if t.last == cur {
+                            continue;
+                        }
+                        fire |= bit_edge(t.edge, &t.last, &cur);
+                        t.last = cur;
+                    }
+                    _ => fire = true,
+                }
+                continue;
+            }
             if let (Now::Val(v), Some(steps)) = (now, &t.steps) {
                 // Compared in place: a leaf equal to the remembered one costs no allocation.
                 let (edge, last) = (t.edge, &mut t.last);
@@ -1842,7 +1937,7 @@ impl<W> Kernel<W> {
             if t.fast {
                 let n = match now {
                     Now::Small(_, v) => v,
-                    Now::Val(_) => unreachable!(),
+                    Now::Val(_) | Now::Elem(..) => unreachable!(),
                     Now::Big(b) => {
                         let p = b.val_plane();
                         u128::from(p[0]) | p.get(1).map_or(0, |h| u128::from(*h) << 64)
@@ -2233,6 +2328,7 @@ impl<W> Kernel<W> {
                 Pending::Big(b) => self.notify_now(*cell, Now::Big(b)),
                 Pending::Val(v) => self.notify_now(*cell, Now::Val(v)),
                 Pending::Small(w, v) => self.notify_now(*cell, Now::Small(*w, *v)),
+                Pending::Elem(i, w, v) => self.notify_now(*cell, Now::Elem(*i, *w, *v)),
             }
         }
         pend.clear();
@@ -2888,6 +2984,65 @@ mod list_tests {
                 continue;
             }
             cur = next;
+        }
+    }
+
+    /// The natively held array: element notifications wake the waiter of that element (value-change
+    /// filter, element filter, edge of bit 0), a whole-array waiter on any, and the deferred
+    /// notifications of a combinational process keep every element.
+    #[test]
+    fn native_array_element_notifications_wake_element_and_array_waiters() {
+        for persist in [false, true] {
+            let mut k: Kernel<()> = Kernel::new(Context::new(), 2);
+            let mut elems = Vec::new();
+            for i in 0..4u32 {
+                let t = k.new_thread(nop, 0, false);
+                k.subscribe_persistent(t, smallvec::smallvec![term_nelem(0, Edge::Change, i, 100, 0)]);
+                elems.push(t);
+            }
+            let up = k.new_thread(nop, 0, false);
+            k.subscribe_persistent(up, smallvec::smallvec![term_nelem(0, Edge::Pos, 2, 1, 0)]);
+            let any = k.new_thread(nop, 0, false);
+            k.subscribe_persistent(any, smallvec::smallvec![term_narr(0)]);
+            let all: Vec<u32> = elems.iter().copied().chain([up, any]).collect();
+            let clear = |k: &mut Kernel<()>| {
+                for t in &all {
+                    k.th[*t as usize].queued = false;
+                }
+                k.active.clear();
+            };
+            let q = |k: &Kernel<()>, t: u32| k.th[t as usize].queued;
+            k.defer_notes = persist;
+            // a change of element 1 (100 bits): its waiter and the array waiter only
+            k.notify_elem(0, 1, 100, (1u128 << 99) | 5);
+            if persist {
+                k.defer_notes = false;
+                k.flush_notes();
+            }
+            assert!([q(&k, elems[0]), q(&k, elems[1]), q(&k, elems[2]), q(&k, elems[3]), q(&k, up), q(&k, any)] == [false, true, false, false, false, true]);
+            clear(&mut k);
+            // the same value again: no element waiter (the whole-array term trusts the caller to
+            // report changes only)
+            k.notify_elem(0, 1, 100, (1u128 << 99) | 5);
+            assert!(!elems.iter().chain([&up]).any(|t| q(&k, *t)), "persist {persist}");
+            clear(&mut k);
+            // element 2 to 1 (a rising bit 0, but the waiters on it are 100 bit and 1 bit wide)
+            k.notify_elem(0, 2, 1, 1);
+            assert!(q(&k, up) && q(&k, any), "rising edge");
+            clear(&mut k);
+            // falling: the edge waiter does not fire, the change waiter of that element does
+            k.notify_elem(0, 2, 1, 0);
+            assert!(!q(&k, up) && q(&k, any));
+            clear(&mut k);
+            // two elements changed under one deferral: both arrive
+            k.defer_notes = true;
+            k.notify_elem(0, 0, 100, 7);
+            k.notify_elem(0, 3, 100, 9);
+            k.notify_elem(0, 0, 100, 8);
+            assert_eq!(k.pending.len(), 2);
+            k.defer_notes = false;
+            k.flush_notes();
+            assert!(q(&k, elems[0]) && q(&k, elems[3]) && !q(&k, elems[1]));
         }
     }
 

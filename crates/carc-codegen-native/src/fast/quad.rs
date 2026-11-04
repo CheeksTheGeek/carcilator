@@ -59,6 +59,25 @@ impl Fast<'_> {
         }
     }
 
+    /// The two-state wide value a four-state wide value `v` only re-types: `v` is a cast (or zero
+    /// extension) of a two-state value of more than 128 bits and at most `v`'s width, so no
+    /// unknown bit exists. Such a value has no local; its parts are selected from the source.
+    pub(super) fn known_wide_src(&self, v: ValueId) -> Option<ValueId> {
+        if !self.quad || std::env::var_os("CARC_NO_WIDE_K4").is_some() {
+            return None;
+        }
+        let vd = &self.body.values[v];
+        let i = self.d.types.bits_info(vd.ty)?;
+        if !i.four_state || i.width <= 128 || i.width > MAX_WIDE {
+            return None;
+        }
+        let (Op::Cast(a) | Op::ZExt(a)) = &vd.op else {
+            return None;
+        };
+        let ia = self.d.types.bits_info(self.body.values[*a].ty)?;
+        (!ia.four_state && ia.width > 128 && ia.width <= i.width).then_some(*a)
+    }
+
     /// Does the operation take or give a `Q`? (Reads and writes decide for themselves.)
     pub(super) fn q_involved(&self, vid: ValueId, vd: &ValueDef) -> bool {
         if !self.quad || matches!(vd.op, Op::Read(_) | Op::Write { .. }) {
@@ -129,6 +148,41 @@ impl Fast<'_> {
                     return unsup("replication wider than 128 bits");
                 }
                 let e = format!("{}.replicate({n}, {w}, {four})", self.qx(*a)?);
+                self.setq(vid, &e)?;
+            }
+            Op::Extract { value, lsb, width } if self.known_wide_src(*value).is_some() => {
+                // A bit or part of a wide four-state value that is a two-state wide value held as
+                // four-state (`known_wide_src`): selected from the two-state limbs; a select not
+                // inside the value reads X (the unknown plane all ones).
+                let a = self.known_wide_src(*value).unwrap_or(*value);
+                let (wv, _) = self.vwd(a)?;
+                let wfull = self
+                    .d
+                    .types
+                    .bits_info(self.body.values[*value].ty)
+                    .map_or(wv, |i| i.width);
+                if *width > 128 || w != *width {
+                    return unsup("wide select of a wide four-state value");
+                }
+                let off = self.index_of(*lsb)?;
+                let rw = wv.max(129);
+                let xs = format!("Q::new({w}, 0u128, {:#x}u128)", mask_u128(!0u128, w));
+                let pick = |l: &str| {
+                    format!(
+                        "Q::new({w}, w_get(&{}, {rw}, {l}, {width}), 0u128)",
+                        self.vn(a)
+                    )
+                };
+                let e = match off {
+                    Off::Const(l) if l >= 0 && l + i64::from(*width) <= i64::from(wfull) => {
+                        pick(&format!("{l}i64"))
+                    }
+                    Off::Never | Off::Const(_) => xs,
+                    Off::Dyn(x) => format!(
+                        "(match {x} {{ Some(lb) if lb >= 0 && lb + {width}i64 <= {wfull}i64 => {}, _ => {xs} }})",
+                        pick("lb")
+                    ),
+                };
                 self.setq(vid, &e)?;
             }
             Op::Extract { value, lsb, width } => {

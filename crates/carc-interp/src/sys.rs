@@ -294,12 +294,28 @@ impl<'d> Interp<'d> {
             SysFn::RandPack => {
                 let mut out = Vec::new();
                 for v in &ids {
-                    if let Value::Bits(b) = &fr.vals[v.index()] {
-                        carcilator_rt::randomize::rand_pack_into(
-                            &mut out,
-                            b.val_plane(),
-                            b.width(),
-                        );
+                    match &fr.vals[v.index()] {
+                        Value::Bits(b) => {
+                            carcilator_rt::randomize::rand_pack_into(
+                                &mut out,
+                                b.val_plane(),
+                                b.width(),
+                            );
+                        }
+                        // an array: [len: u32][elements]
+                        Value::Array(a) => {
+                            out.extend_from_slice(&(a.len() as u32).to_le_bytes());
+                            for e in a {
+                                if let Value::Bits(b) = e {
+                                    carcilator_rt::randomize::rand_pack_into(
+                                        &mut out,
+                                        b.val_plane(),
+                                        b.width(),
+                                    );
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 Value::Str(out)
@@ -332,6 +348,12 @@ impl<'d> Interp<'d> {
                     carc_ir::RandOut::State(w) => {
                         Value::Str(carcilator_rt::randomize::rand_out_state(&out, *w))
                     }
+                    carc_ir::RandOut::Arr { idx, w } => Value::Array(
+                        carcilator_rt::randomize::rand_out_arr(&out, *idx as usize, *w)
+                            .iter()
+                            .map(|e| Value::Bits(BitVec::from_planes(*w, e, &[])))
+                            .collect(),
+                    ),
                     carc_ir::RandOut::Val { off, w } => {
                         let words = carcilator_rt::randomize::rand_out_val(&out, *off as usize, *w);
                         Value::Bits(BitVec::from_planes(*w, &words, &[]))

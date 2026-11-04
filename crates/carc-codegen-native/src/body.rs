@@ -4240,9 +4240,14 @@ impl<'a, 'b> Em<'a, 'b> {
                 let mut e = String::from("{ let mut o: Vec<u8> = Vec::new(); ");
                 for v in vals {
                     let n = self.vn(v);
-                    e.push_str(&format!(
-                        "carcilator_rt::randomize::rand_pack_into(&mut o, {n}.val_plane(), {n}.width()); "
-                    ));
+                    match self.rtv(self.body.values[v].ty)? {
+                        Rt::Dyn => e.push_str(&format!(
+                            "carcilator_rt::randomize::rand_pack_native_arr(&mut o, &{n}); "
+                        )),
+                        _ => e.push_str(&format!(
+                            "carcilator_rt::randomize::rand_pack_into(&mut o, {n}.val_plane(), {n}.width()); "
+                        )),
+                    }
                 }
                 e.push_str("o }");
                 self.assign(vid, &e);
@@ -4278,6 +4283,9 @@ impl<'a, 'b> Em<'a, 'b> {
                     carc_ir::RandOut::State(w) => {
                         format!("carcilator_rt::randomize::rand_out_state(&{a}, {w}u8)")
                     }
+                    carc_ir::RandOut::Arr { idx, w } => format!(
+                        "carcilator_rt::randomize::rand_out_arr_native(&{a}, {idx}usize, {w}u32)"
+                    ),
                     carc_ir::RandOut::Val { off, w } => format!(
                         "BitVec::from_planes({w}, &carcilator_rt::randomize::rand_out_val(&{a}, {off}usize, {w}u32), &[])"
                     ),

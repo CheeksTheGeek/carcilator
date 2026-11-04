@@ -450,6 +450,9 @@ pub enum RandOut {
     State(u8),
     /// The value of `w` bits at byte offset `off` of the packed variable values.
     Val { off: u32, w: u32 },
+    /// The `idx`-th dynamic array or queue of the result (elements of `w` bits): the result
+    /// type is the array type.
+    Arr { idx: u32, w: u32 },
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, Debug)]

@@ -89,11 +89,26 @@ pub(crate) struct RVar<'d> {
     pub w: u32,
     pub signed: bool,
     pub randc: bool,
+    /// The size variable of the dynamic array or queue with this number.
+    pub size_of: Option<u32>,
+}
+
+/// A dynamic array or queue of random elements.
+pub(crate) struct RArr<'d> {
+    pub prop: SSym<'d>,
+    pub pidx: usize,
+    pub w: u32,
+    pub signed: bool,
+    /// Its size variable.
+    pub size_var: u32,
 }
 
 /// A random property.
 pub(crate) struct RProp {
+    /// The first variable (the size variable of a dynamic array).
     pub first: u32,
+    /// The number of the dynamic array or queue, for one.
+    pub dyn_arr: Option<u32>,
     /// The `(left, right)` range of each unpacked dimension.
     pub dims: Vec<(i32, i32)>,
     pub w: u32,
@@ -104,6 +119,7 @@ pub(crate) struct RProp {
 #[derive(Default)]
 pub(crate) struct VarTab<'d> {
     pub vars: Vec<RVar<'d>>,
+    pub arrays: Vec<RArr<'d>>,
     pub props: HashMap<SymbolId, RProp>,
     pub prop_syms: Vec<SSym<'d>>,
     /// Properties declared `rand` whose type the solver does not handle.
@@ -112,6 +128,29 @@ pub(crate) struct VarTab<'d> {
     pub subs: Vec<SSym<'d>>,
     /// The members of an enum-typed property (a random enum takes only these values).
     pub enums: HashMap<SymbolId, Vec<i128>>,
+}
+
+/// The values of the members of the enum type `el`.
+fn enum_values(el: &sv_lang::Type<'_>) -> Vec<i128> {
+    el.canonical()
+        .enum_members()
+        .filter_map(|em| em.constant_value())
+        .filter_map(|cv| {
+            let sv = cv.as_integer()?;
+            if sv.has_unknown() {
+                return None;
+            }
+            let c = crate::types::svint_bits(&sv);
+            if c.width > 126 {
+                return None;
+            }
+            let mut v = u128::from(c.value[0]);
+            if c.width > 64 {
+                v |= u128::from(c.value.get(1).copied().unwrap_or(0)) << 64;
+            }
+            Some(carcilator_rt::solve::wrap(v as i128, c.width, c.signed))
+        })
+        .collect()
 }
 
 fn dim_len(r: (i32, i32)) -> u32 {
@@ -180,6 +219,48 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     tab.subs.push(m);
                     continue;
                 }
+                let tc = t.canonical();
+                if (tc.is_queue() || tc.is_dynamically_sized_array())
+                    && !tc.is_associative_array()
+                    && let Some(el) = tc.element_type()
+                    && let Some((w, signed)) = geom(&el)
+                    && w <= MAXW
+                {
+                    tab.prop_syms.push(m);
+                    let k = tab.arrays.len() as u32;
+                    let size_var = tab.vars.len() as u32;
+                    if el.canonical().is_enum() {
+                        let vals = enum_values(&el);
+                        tab.enums.insert(m.id(), vals);
+                    }
+                    tab.vars.push(RVar {
+                        prop: m,
+                        pidx,
+                        path: Vec::new(),
+                        w: 32,
+                        signed: false,
+                        randc: false,
+                        size_of: Some(k),
+                    });
+                    tab.arrays.push(RArr {
+                        prop: m,
+                        pidx,
+                        w,
+                        signed,
+                        size_var,
+                    });
+                    tab.props.insert(
+                        m.id(),
+                        RProp {
+                            first: size_var,
+                            dyn_arr: Some(k),
+                            dims: Vec::new(),
+                            w,
+                            signed,
+                        },
+                    );
+                    continue;
+                }
                 let Some((dims, el)) = fixed_dims(&t) else {
                     tab.prop_syms.push(m);
                     tab.unsupported
@@ -200,26 +281,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 tab.prop_syms.push(m);
                 if el.canonical().is_enum() {
-                    let vals: Vec<i128> = el
-                        .canonical()
-                        .enum_members()
-                        .filter_map(|em| em.constant_value())
-                        .filter_map(|cv| {
-                            let sv = cv.as_integer()?;
-                            if sv.has_unknown() {
-                                return None;
-                            }
-                            let c = crate::types::svint_bits(&sv);
-                            if c.width > 126 {
-                                return None;
-                            }
-                            let mut v = u128::from(c.value[0]);
-                            if c.width > 64 {
-                                v |= u128::from(c.value.get(1).copied().unwrap_or(0)) << 64;
-                            }
-                            Some(carcilator_rt::solve::wrap(v as i128, c.width, c.signed))
-                        })
-                        .collect();
+                    let vals = enum_values(&el);
                     tab.enums.insert(m.id(), vals);
                 }
                 let first = tab.vars.len() as u32;
@@ -239,12 +301,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         w,
                         signed,
                         randc,
+                        size_of: None,
                     });
                 }
                 tab.props.insert(
                     m.id(),
                     RProp {
                         first,
+                        dyn_arr: None,
                         dims,
                         w,
                         signed,
@@ -378,6 +442,11 @@ pub(crate) struct Pb<'d> {
     /// failing the build: used for the constraints of a class, which nothing may call.
     pub degrade: bool,
     pub msgs: Vec<String>,
+    /// Loop variables of `foreach` over dynamic arrays: symbol to solver slot.
+    pub loop_slots: HashMap<SymbolId, u32>,
+    pub next_slot: u32,
+    /// The iterator variable of an array reduction `with (...)`: symbol to (array, slot).
+    pub items: HashMap<SymbolId, (u32, u32)>,
 }
 
 impl<'d> Pb<'d> {
@@ -391,6 +460,9 @@ impl<'d> Pb<'d> {
             locals: HashMap::new(),
             degrade: false,
             msgs: Vec::new(),
+            loop_slots: HashMap::new(),
+            next_slot: 0,
+            items: HashMap::new(),
         }
     }
 }
@@ -453,6 +525,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         {
             return false;
         }
+        if e.kind() == EK::NamedValue
+            && let Some(s) = e.referenced_symbol()
+            && (pb.loop_slots.contains_key(&s.id()) || pb.items.contains_key(&s.id()))
+        {
+            return true;
+        }
         e.as_sem_node()
             .children()
             .into_iter()
@@ -487,7 +565,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return Some((v, w, s));
             }
             let p = &pb.tab.props[&id];
-            if p.dims.is_empty() {
+            if p.dims.is_empty() && p.dyn_arr.is_none() {
                 return Some((p.first, p.w, p.signed));
             }
             return None;
@@ -561,6 +639,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             && let Some(&v) = pb.loops.get(&sym.id())
         {
             return Some(Node::konst(w, s, v));
+        }
+        if e.kind() == EK::NamedValue
+            && let Some(sym) = e.referenced_symbol()
+        {
+            if let Some(&slot) = pb.loop_slots.get(&sym.id()) {
+                return Some(Node::new(w, s, K::Loop(slot)));
+            }
+            if let Some(&(arr, slot)) = pb.items.get(&sym.id()) {
+                let idx = Node::new(32, true, K::Loop(slot));
+                return Some(Node::new(w, s, K::Elem(arr, Box::new(idx))));
+            }
         }
         if !self.mentions_rand(pb, e) {
             if let Some(c) = const_of(e) {
@@ -824,6 +913,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let sel = e.selector()?;
         let base = e.select_value()?;
         let id = self.rand_ref(pb, base)?;
+        if let Some(k) = pb.tab.props.get(&id).and_then(|p| p.dyn_arr) {
+            let idx = self.rtr(pb, sel)?;
+            return Some(Node::new(w, s, K::Elem(k, Box::new(idx))));
+        }
         let (first, dims) = {
             let p = pb.tab.props.get(&id)?;
             (p.first, p.dims.clone())
@@ -862,6 +955,49 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let sp = e.source_range();
         let name = e.call_subroutine_name().unwrap_or_default();
         let args = e.operands();
+        // methods of a dynamic array or queue of random elements
+        if let Some(base) = args.first().copied()
+            && let Some(id) = self.rand_ref(pb, base)
+            && let Some((k, aw, asg)) = pb
+                .tab
+                .props
+                .get(&id)
+                .and_then(|p| p.dyn_arr.map(|k| (k, p.w, p.signed)))
+        {
+            let _ = (aw, asg);
+            match name.as_str() {
+                "size" => {
+                    let sv = pb.tab.arrays[k as usize].size_var;
+                    return Some(Node::new(
+                        w,
+                        s,
+                        K::Cast(Box::new(Node::new(32, false, K::Var(sv)))),
+                    ));
+                }
+                "sum" | "product" | "and" | "or" | "xor" => {
+                    let op = match name.as_str() {
+                        "sum" => carcilator_rt::solve::Red::Sum,
+                        "product" => carcilator_rt::solve::Red::Prod,
+                        "and" => carcilator_rt::solve::Red::And,
+                        "or" => carcilator_rt::solve::Red::Or,
+                        _ => carcilator_rt::solve::Red::Xor,
+                    };
+                    let with = match (e.iterator_var(), e.iterator_expr()) {
+                        (Some(item), Some(we)) => {
+                            let slot = pb.next_slot;
+                            pb.next_slot += 1;
+                            pb.items.insert(item.id(), (k, slot));
+                            let n = self.rtr(pb, we);
+                            pb.items.remove(&item.id());
+                            Some((slot, Box::new(n?)))
+                        }
+                        _ => None,
+                    };
+                    return Some(Node::new(w, s, K::Red(op, k, with)));
+                }
+                _ => {}
+            }
+        }
         let f = match name.as_str() {
             "$countones" => Some(Fun::CountOnes),
             "$onehot" => Some(Fun::OneHot),
@@ -978,6 +1114,22 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             }
             CK::Uniqueness => {
+                let kids: Vec<Expression<'d>> = con
+                    .children()
+                    .into_iter()
+                    .filter_map(|c| c.as_expression())
+                    .collect();
+                if let [one] = kids[..]
+                    && let Some(id) = self.rand_ref(pb, one)
+                    && let Some(k) = pb.tab.props.get(&id).and_then(|p| p.dyn_arr)
+                {
+                    if guard.is_some() {
+                        self.rnote(pb, one.source_range(), "unique under a condition");
+                    } else {
+                        out.push(Con::UniqueArr(k));
+                    }
+                    return;
+                }
                 let mut items = Vec::new();
                 for ch in con.children() {
                     if let Some(e) = ch.as_expression() {
@@ -1180,6 +1332,31 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.rnote(pb, arr.source_range(), "foreach over this array");
             return;
         };
+        if let Some(k) = pb.tab.props.get(&id).and_then(|p| p.dyn_arr) {
+            // a dynamic array: the loop is unrolled when the size is known
+            let mut syms: HashMap<String, SymbolId> = HashMap::new();
+            collect_named(body, &mut syms);
+            let slot = pb.next_slot;
+            pb.next_slot += 1;
+            let var = names
+                .first()
+                .filter(|n| !n.is_empty())
+                .and_then(|n| syms.get(n).cloned());
+            if let Some(v) = &var {
+                pb.loop_slots.insert(v.clone(), slot);
+            }
+            let mut inner = Vec::new();
+            self.rcon(pb, body, guard, &mut inner);
+            if let Some(v) = &var {
+                pb.loop_slots.remove(v);
+            }
+            out.push(Con::Foreach {
+                arr: k,
+                slot,
+                body: inner,
+            });
+            return;
+        }
         let dims = pb
             .tab
             .props
@@ -1345,9 +1522,17 @@ pub(crate) fn rand_method<'d>(
         |lw: &Lower<'_, '_, 'd, '_>, prop: SSym<'d>| lw.cx.classes.field.get(&prop.id()).copied();
     let mut var_fields: Vec<Option<(carc_ir::FieldId, TypeId)>> = Vec::new();
     for i in 0..nvars {
-        let (prop, pidx, path, w, s, randc) = {
+        let (prop, pidx, path, w, s, randc, size_of) = {
             let v = &pb.tab.vars[i];
-            (v.prop, v.pidx, v.path.clone(), v.w, v.signed, v.randc)
+            (
+                v.prop,
+                v.pidx,
+                v.path.clone(),
+                v.w,
+                v.signed,
+                v.randc,
+                v.size_of,
+            )
         };
         let Some((_, fid, fty)) = field_of(&lw, prop) else {
             var_fields.push(None);
@@ -1357,7 +1542,20 @@ pub(crate) fn rand_method<'d>(
         // current value
         let place = lw.elem_place(this, fid, &path);
         let ety = elem_type(&mut lw, fty, path.len());
-        let cur = lw.b.read(place, ety);
+        let cur = if size_of.is_some() {
+            // the size variable of a dynamic array: its current length
+            lw.b.emit(
+                int_t,
+                Op::Agg {
+                    op: carc_ir::AggOp::Size,
+                    target: place,
+                    args: Vec::new(),
+                    with: None,
+                },
+            )
+        } else {
+            lw.b.read(place, ety)
+        };
         let curn = lw.state_arg(&mut pb, cur, w, s);
         let K::Arg(cur_idx) = curn.k else {
             unreachable!()
@@ -1390,16 +1588,42 @@ pub(crate) fn rand_method<'d>(
             randc,
             cur: cur_idx,
             mode: Some(mode_idx),
+            size_of,
+        });
+    }
+    // dynamic arrays and queues: their elements are solver variables created at run time
+    let narr = pb.tab.arrays.len();
+    for k in 0..narr {
+        let (prop, pidx, w, sg, size_var) = {
+            let a = &pb.tab.arrays[k];
+            (a.prop, a.pidx, a.w, a.signed, a.size_var)
+        };
+        let Some((_, fid, fty)) = field_of(&lw, prop) else {
+            continue;
+        };
+        let arr_v = lw.this_read(this, fid, fty);
+        pb.prog.args.push((w | carcilator_rt::solve::ARG_ARRAY, sg));
+        pb.args.push(arr_v);
+        let cur = (pb.args.len() - 1) as u32;
+        pb.prog.arrays.push(carcilator_rt::solve::ArrDecl {
+            w,
+            s: sg,
+            size_var,
+            cur,
+            mode: prop_mode.get(&pidx).copied(),
         });
     }
     // a random enum takes only its members
     {
         let mut cons = Vec::new();
         for i in 0..nvars {
-            let (pid, w, sg) = {
+            let (pid, w, sg, is_size) = {
                 let v = &pb.tab.vars[i];
-                (v.prop.id(), v.w, v.signed)
+                (v.prop.id(), v.w, v.signed, v.size_of.is_some())
             };
+            if is_size {
+                continue;
+            }
             let Some(vals) = pb.tab.enums.get(&pid) else {
                 continue;
             };
@@ -1417,6 +1641,37 @@ pub(crate) fn rand_method<'d>(
             );
             let on = Node::new(1, false, K::Arg(mode));
             cons.push(Con::Hard(Node::bin(Bin::Impl, 1, false, on, member)));
+        }
+        // the elements of an enum array too
+        for k in 0..narr {
+            let (pid, w, sg, pidx) = {
+                let a = &pb.tab.arrays[k];
+                (a.prop.id(), a.w, a.signed, a.pidx)
+            };
+            let Some(vals) = pb.tab.enums.get(&pid).cloned() else {
+                continue;
+            };
+            let Some(mode) = prop_mode.get(&pidx).copied() else {
+                continue;
+            };
+            let slot = pb.next_slot;
+            pb.next_slot += 1;
+            let elem = Node::new(
+                w,
+                sg,
+                K::Elem(k as u32, Box::new(Node::new(32, true, K::Loop(slot)))),
+            );
+            let items = vals
+                .iter()
+                .map(|v| Item::Val(Node::konst(w, sg, *v)))
+                .collect();
+            let member = Node::new(1, false, K::Inside(Box::new(elem), items));
+            let on = Node::new(1, false, K::Arg(mode));
+            cons.push(Con::Foreach {
+                arr: k as u32,
+                slot,
+                body: vec![Con::Hard(Node::bin(Bin::Impl, 1, false, on, member))],
+            });
         }
         if !cons.is_empty() {
             pb.prog.blocks.push(Block {
@@ -1527,14 +1782,18 @@ pub(crate) fn rand_method<'d>(
     }
     let mut off = 0u32;
     for i in 0..nvars {
-        let (w, path, randc_or_not) = {
+        let (w, path, is_size) = {
             let v = &pb.tab.vars[i];
-            (v.w, v.path.clone(), v.randc)
+            (v.w, v.path.clone(), v.size_of.is_some())
         };
-        let _ = randc_or_not;
         let Some((fid, fty)) = var_fields[i] else {
             continue;
         };
+        if is_size {
+            // written back with the whole array
+            off += w.div_ceil(8).max(1);
+            continue;
+        }
         let vt = lw.b.types().bits(w, false, false);
         let v = lw.sys_emit(
             vt,
@@ -1546,6 +1805,22 @@ pub(crate) fn rand_method<'d>(
         let ety = elem_type(&mut lw, fty, path.len());
         let v = lw.convert(v, ety);
         lw.b.write(place, v, WriteKind::Blocking);
+    }
+    // dynamic arrays and queues come back whole
+    for k in 0..narr {
+        let (prop, w) = {
+            let a = &pb.tab.arrays[k];
+            (a.prop, a.w)
+        };
+        let Some((_, fid, fty)) = field_of(&lw, prop) else {
+            continue;
+        };
+        let v = lw.sys_emit(
+            fty,
+            SysFn::RandOut(RandOut::Arr { idx: k as u32, w }),
+            vec![Arg::Val(res)],
+        );
+        lw.b.write(Place::ClassField(this, fid), v, WriteKind::Blocking);
     }
     // the `rand` objects below this one are randomized with it
     let okl = lw.b.local("$ok", int_t);
@@ -1847,6 +2122,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 randc: false,
                 cur: cur_idx,
                 mode: None,
+                size_of: None,
             });
             if target.kind() == EK::NamedValue
                 && let Some(sym) = target.referenced_symbol()

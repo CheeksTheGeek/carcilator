@@ -12,7 +12,7 @@
 
 use crate::context::Context;
 use crate::rand::VlRng;
-use crate::solve::{Input, MAXW, Prog, Rng64, Val, wrap};
+use crate::solve::{ARG_ARRAY, Input, MAXW, Prog, Rng64, Val, wrap};
 use std::sync::Arc;
 
 fn nbytes(w: u32) -> usize {
@@ -51,18 +51,46 @@ fn val_to_bytes(v: Val, w: u32, out: &mut Vec<u8>) {
     }
 }
 
-fn unpack(p: &Prog, packed: &[u8]) -> (Vec<Val>, Vec<(usize, usize)>) {
+/// The values, byte spans and array elements of the packed arguments of `p`.
+#[allow(clippy::type_complexity)]
+fn unpack(p: &Prog, packed: &[u8]) -> (Vec<Val>, Vec<(usize, usize)>, Vec<Vec<Val>>) {
     let mut vals = Vec::new();
     let mut spans = Vec::new();
+    let mut arrs = Vec::new();
     let mut off = 0;
     for &(w, s) in &p.args {
+        if w & ARG_ARRAY != 0 {
+            // [len: u32][elements]
+            let ew = w & !ARG_ARRAY;
+            let n = packed
+                .get(off..off + 4)
+                .map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+            let eb = nbytes(ew);
+            let elems: Vec<Val> = (0..n)
+                .map(|i| {
+                    let at = off + 4 + i * eb;
+                    let b = packed.get(at..at + eb).unwrap_or(&[]);
+                    if ew > MAXW {
+                        0
+                    } else {
+                        val_from_bytes(b, ew, s)
+                    }
+                })
+                .collect();
+            vals.push(0);
+            spans.push((off, 4 + n * eb));
+            off += 4 + n * eb;
+            arrs.push(elems);
+            continue;
+        }
         let n = nbytes(w);
         let b = packed.get(off..off + n).unwrap_or(&[]);
         vals.push(if w > MAXW { 0 } else { val_from_bytes(b, w, s) });
         spans.push((off, n));
         off += n;
+        arrs.push(Vec::new());
     }
-    (vals, spans)
+    (vals, spans, arrs)
 }
 
 fn decode_rc(b: &[u8]) -> Vec<(u32, Vec<u64>)> {
@@ -137,10 +165,12 @@ impl Context {
         }
         let mut vals_unpacked = Vec::new();
         let mut spans = Vec::new();
+        let mut arr_args = Vec::new();
         for (p, a) in progs.iter().zip(&packed) {
-            let (v, s) = unpack(p, a);
+            let (v, s, ar) = unpack(p, a);
             vals_unpacked.push(v);
             spans.push(s);
+            arr_args.push(ar);
         }
         let hist = decode_rc(rc);
         let refs: Vec<&Prog> = progs.iter().map(|p| p.as_ref()).collect();
@@ -150,6 +180,7 @@ impl Context {
             randc: &hist,
             nvars: 0,
             skip: &[],
+            arr_args: &arr_args,
         };
         let obj_rng = if rng.is_empty() {
             None
@@ -222,24 +253,45 @@ impl Context {
         } else {
             rc.to_vec()
         };
-        let mut out = Vec::with_capacity(13 + vals_bytes.len() + rng_out.len() + rc_out.len());
+        // the arrays, after the variables: [len][elements] each
+        let mut arr_bytes: Vec<u8> = Vec::new();
+        let mut k = 0;
+        for p in progs.iter() {
+            for a in &p.arrays {
+                let elems = outcome.arrays.get(k).map_or(&[][..], |v| v.as_slice());
+                arr_bytes.extend_from_slice(&(elems.len() as u32).to_le_bytes());
+                arr_bytes.extend_from_slice(&(nbytes(a.w) as u32).to_le_bytes());
+                for &e in elems {
+                    val_to_bytes(e, a.w, &mut arr_bytes);
+                }
+                k += 1;
+            }
+        }
+        let mut out = Vec::with_capacity(
+            HDR + vals_bytes.len() + arr_bytes.len() + rng_out.len() + rc_out.len(),
+        );
         out.push(u8::from(outcome.ok));
         out.extend_from_slice(&(vals_bytes.len() as u32).to_le_bytes());
         out.extend_from_slice(&(rng_out.len() as u32).to_le_bytes());
         out.extend_from_slice(&(rc_out.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(arr_bytes.len() as u32).to_le_bytes());
         out.extend_from_slice(&vals_bytes);
+        out.extend_from_slice(&arr_bytes);
         out.extend_from_slice(&rng_out);
         out.extend_from_slice(&rc_out);
         out
     }
 }
 
-fn header(out: &[u8]) -> (usize, usize, usize) {
+/// Size of the result header: `[ok:1][vals:4][rng:4][rc:4][arrays:4]`.
+const HDR: usize = 17;
+
+fn header(out: &[u8]) -> (usize, usize, usize, usize) {
     let g = |i: usize| {
         out.get(i..i + 4)
             .map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
     };
-    (g(1), g(5), g(9))
+    (g(1), g(5), g(9), g(13))
 }
 
 /// Whether the call succeeded.
@@ -249,8 +301,8 @@ pub fn rand_out_ok(out: &[u8]) -> bool {
 
 /// The new object RNG state (`which` 0) or randc history (`which` 1).
 pub fn rand_out_state(out: &[u8], which: u8) -> Vec<u8> {
-    let (nv, nr, nc) = header(out);
-    let base = 13 + nv;
+    let (nv, nr, nc, na) = header(out);
+    let base = HDR + nv + na;
     let r = if which == 0 {
         base..base + nr
     } else {
@@ -263,10 +315,43 @@ pub fn rand_out_state(out: &[u8], which: u8) -> Vec<u8> {
 pub fn rand_out_val(out: &[u8], off: usize, w: u32) -> Vec<u64> {
     let mut words = vec![0u64; (w as usize).div_ceil(64).max(1)];
     for i in 0..nbytes(w) {
-        let b = out.get(13 + off + i).copied().unwrap_or(0);
+        let b = out.get(HDR + off + i).copied().unwrap_or(0);
         words[i / 8] |= u64::from(b) << ((i % 8) * 8);
     }
     words
+}
+
+/// The elements (`w` bits each, little-endian words) of the `k`-th array of the result
+/// (each array is `[len: u32][element bytes: u32][elements]`).
+pub fn rand_out_arr(out: &[u8], k: usize, w: u32) -> Vec<Vec<u64>> {
+    let (nv, _, _, na) = header(out);
+    let end = HDR + nv + na;
+    let rd = |at: usize| {
+        out.get(at..at + 4)
+            .map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
+    };
+    let mut at = HDR + nv;
+    for i in 0.. {
+        if at + 8 > end {
+            break;
+        }
+        let (n, eb) = (rd(at), rd(at + 4));
+        at += 8;
+        if i == k {
+            return (0..n)
+                .map(|j| {
+                    let mut words = vec![0u64; (w as usize).div_ceil(64).max(1)];
+                    for t in 0..eb {
+                        let b = out.get(at + j * eb + t).copied().unwrap_or(0);
+                        words[t / 8] |= u64::from(b) << ((t % 8) * 8);
+                    }
+                    words
+                })
+                .collect();
+        }
+        at += n * eb;
+    }
+    Vec::new()
 }
 
 /// The `rand_mode`/`constraint_mode` index meaning "every bit".
@@ -297,4 +382,29 @@ pub fn rand_mode_set(state: &[u8], idx: usize, on: bool) -> Vec<u8> {
     }
     v[1 + idx] = if on { 1 } else { 2 };
     v
+}
+
+/// Append a native array value (`[len: u32][elements]`).
+pub fn rand_pack_native_arr(out: &mut Vec<u8>, v: &crate::native::dynv::Value) {
+    use crate::native::dynv::Value;
+    if let Value::Array(a) = v {
+        out.extend_from_slice(&(a.len() as u32).to_le_bytes());
+        for e in a {
+            if let Value::Bits(b) = e {
+                rand_pack_into(out, b.val_plane(), b.width());
+            }
+        }
+    }
+}
+
+/// The `k`-th array of a result as a native array value.
+pub fn rand_out_arr_native(out: &[u8], k: usize, w: u32) -> crate::native::dynv::Value {
+    use crate::native::bitvec::BitVec;
+    use crate::native::dynv::Value;
+    Value::Array(
+        rand_out_arr(out, k, w)
+            .iter()
+            .map(|e| Value::Bits(BitVec::from_planes(w, e, &[])))
+            .collect(),
+    )
 }

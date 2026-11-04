@@ -203,6 +203,24 @@ pub enum K {
     Inside(Box<Node>, Vec<Item>),
     /// `$countones`, `$onehot`, `$onehot0`, `$clog2`, `$isunknown`.
     Fun(Fun, Box<Node>),
+    /// Element `idx` of the dynamic array or queue `arr` (a global array number); out of
+    /// range it reads 0.
+    Elem(u32, Box<Node>),
+    /// The loop variable of an enclosing `Con::Foreach` (its slot) or reduction `with`.
+    Loop(u32),
+    /// `arr.sum()`, `arr.sum() with (expr)`, ...: the reduction of the elements (the `with`
+    /// expression sees the element index as `Loop(slot)` and the element as `Elem(arr, Loop)`).
+    Red(Red, u32, Option<(u32, Box<Node>)>),
+}
+
+/// Array reductions.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Red {
+    Sum,
+    Prod,
+    And,
+    Or,
+    Xor,
 }
 
 /// System functions with a random operand.
@@ -274,6 +292,10 @@ pub enum Con {
     Order(Vec<u32>, Vec<u32>),
     /// `disable soft x`.
     DisableSoft(u32),
+    /// `foreach (arr[i]) body` over a dynamic array or queue (`slot` holds `i`).
+    Foreach { arr: u32, slot: u32, body: Vec<Con> },
+    /// `unique {arr}`: the elements are pairwise different.
+    UniqueArr(u32),
 }
 
 /// A constraint block (`en` is the `constraint_mode` bit, an operand expression).
@@ -296,7 +318,26 @@ pub struct VarDecl {
     pub cur: u32,
     /// The argument holding `rand_mode` (nonzero = enabled); `None`: always on.
     pub mode: Option<u32>,
+    /// The size variable of the dynamic array or queue with this global number: random only
+    /// when some constraint mentions it.
+    pub size_of: Option<u32>,
 }
+
+/// A dynamic array or queue of random elements.
+#[derive(Clone, Debug)]
+pub struct ArrDecl {
+    pub w: u32,
+    pub s: bool,
+    /// Its size variable.
+    pub size_var: u32,
+    /// The argument holding the current contents (`ARG_ARRAY` flag in the argument table).
+    pub cur: u32,
+    /// The argument holding `rand_mode`.
+    pub mode: Option<u32>,
+}
+
+/// Flag in an argument's width: the argument is an array (`[len: u32][elements]`).
+pub const ARG_ARRAY: u32 = 0x8000_0000;
 
 /// A constraint program.
 #[derive(Clone, Debug, Default)]
@@ -304,6 +345,7 @@ pub struct Prog {
     /// Width and signedness of every argument (the packed argument string lists them in order).
     pub args: Vec<(u32, bool)>,
     pub vars: Vec<VarDecl>,
+    pub arrays: Vec<ArrDecl>,
     pub blocks: Vec<Block>,
     /// `randomize(a, b)`: only these variables are random.
     pub only: Option<Vec<u32>>,
@@ -406,6 +448,37 @@ impl Wr {
                     }
                 }
             }
+            K::Elem(arr, idx) => {
+                self.t("e");
+                self.ty(n);
+                self.n(*arr as i128);
+                self.node(idx);
+            }
+            K::Loop(slot) => {
+                self.t("p");
+                self.ty(n);
+                self.n(*slot as i128);
+            }
+            K::Red(op, arr, with) => {
+                self.t("d");
+                self.ty(n);
+                self.t(match op {
+                    Red::Sum => "sum",
+                    Red::Prod => "prod",
+                    Red::And => "rand",
+                    Red::Or => "ror",
+                    Red::Xor => "rxor",
+                });
+                self.n(*arr as i128);
+                match with {
+                    Some((slot, e)) => {
+                        self.t("1");
+                        self.n(*slot as i128);
+                        self.node(e);
+                    }
+                    None => self.t("0"),
+                }
+            }
             K::Fun(f, a) => {
                 self.t("f");
                 self.ty(n);
@@ -416,6 +489,58 @@ impl Wr {
                     Fun::Clog2 => "clog2",
                 });
                 self.node(a);
+            }
+        }
+    }
+    fn con(&mut self, c: &Con) {
+        match c {
+            Con::Hard(n) => {
+                self.t("H");
+                self.node(n);
+            }
+            Con::Soft(n) => {
+                self.t("S");
+                self.node(n);
+            }
+            Con::Dist { guard, x, items } => {
+                self.t("D");
+                self.opt(guard);
+                self.node(x);
+                self.n(items.len() as i128);
+                for it in items {
+                    self.node(&it.lo);
+                    self.opt(&it.hi);
+                    self.node(&it.weight);
+                    self.n(i128::from(it.per_range));
+                }
+            }
+            Con::Order(a, b) => {
+                self.t("O");
+                self.n(a.len() as i128);
+                for x in a {
+                    self.n(*x as i128);
+                }
+                self.n(b.len() as i128);
+                for x in b {
+                    self.n(*x as i128);
+                }
+            }
+            Con::DisableSoft(v) => {
+                self.t("X");
+                self.n(*v as i128);
+            }
+            Con::Foreach { arr, slot, body } => {
+                self.t("F");
+                self.n(*arr as i128);
+                self.n(*slot as i128);
+                self.n(body.len() as i128);
+                for c in body {
+                    self.con(c);
+                }
+            }
+            Con::UniqueArr(a) => {
+                self.t("U");
+                self.n(*a as i128);
             }
         }
     }
@@ -447,6 +572,15 @@ impl Prog {
             w.n(i128::from(v.randc));
             w.n(v.cur as i128);
             w.n(v.mode.map_or(-1, |m| m as i128));
+            w.n(v.size_of.map_or(-1, |m| m as i128));
+        }
+        w.n(self.arrays.len() as i128);
+        for a in &self.arrays {
+            w.n(a.w as i128);
+            w.n(i128::from(a.s));
+            w.n(a.size_var as i128);
+            w.n(a.cur as i128);
+            w.n(a.mode.map_or(-1, |m| m as i128));
         }
         match &self.only {
             Some(o) => {
@@ -467,43 +601,7 @@ impl Prog {
             w.opt(&b.en);
             w.n(b.cons.len() as i128);
             for c in &b.cons {
-                match c {
-                    Con::Hard(n) => {
-                        w.t("H");
-                        w.node(n);
-                    }
-                    Con::Soft(n) => {
-                        w.t("S");
-                        w.node(n);
-                    }
-                    Con::Dist { guard, x, items } => {
-                        w.t("D");
-                        w.opt(guard);
-                        w.node(x);
-                        w.n(items.len() as i128);
-                        for it in items {
-                            w.node(&it.lo);
-                            w.opt(&it.hi);
-                            w.node(&it.weight);
-                            w.n(i128::from(it.per_range));
-                        }
-                    }
-                    Con::Order(a, b) => {
-                        w.t("O");
-                        w.n(a.len() as i128);
-                        for x in a {
-                            w.n(*x as i128);
-                        }
-                        w.n(b.len() as i128);
-                        for x in b {
-                            w.n(*x as i128);
-                        }
-                    }
-                    Con::DisableSoft(v) => {
-                        w.t("X");
-                        w.n(*v as i128);
-                    }
-                }
+                w.con(c);
             }
         }
         w.0
@@ -537,6 +635,25 @@ impl Prog {
                 randc,
                 cur,
                 mode: (m >= 0).then_some(m as u32),
+                size_of: {
+                    let so = r.num()?;
+                    (so >= 0).then_some(so as u32)
+                },
+            });
+        }
+        let na2 = r.num()? as usize;
+        for _ in 0..na2 {
+            let w = r.num()? as u32;
+            let s = r.num()? != 0;
+            let size_var = r.num()? as u32;
+            let cur = r.num()? as u32;
+            let m = r.num()?;
+            p.arrays.push(ArrDecl {
+                w,
+                s,
+                size_var,
+                cur,
+                mode: (m >= 0).then_some(m as u32),
             });
         }
         if r.word()? == "1" {
@@ -557,43 +674,7 @@ impl Prog {
             let nc = r.num()? as usize;
             let mut cons = Vec::new();
             for _ in 0..nc {
-                let c = match r.word()? {
-                    "H" => Con::Hard(r.node()?),
-                    "S" => Con::Soft(r.node()?),
-                    "D" => {
-                        let guard = r.opt()?;
-                        let x = r.node()?;
-                        let n = r.num()? as usize;
-                        let mut items = Vec::new();
-                        for _ in 0..n {
-                            let lo = r.node()?;
-                            let hi = r.opt()?;
-                            let weight = r.node()?;
-                            let per_range = r.num()? != 0;
-                            items.push(DItem {
-                                lo,
-                                hi,
-                                weight,
-                                per_range,
-                            });
-                        }
-                        Con::Dist { guard, x, items }
-                    }
-                    "O" => {
-                        let mut a = Vec::new();
-                        for _ in 0..r.num()? {
-                            a.push(r.num()? as u32);
-                        }
-                        let mut b = Vec::new();
-                        for _ in 0..r.num()? {
-                            b.push(r.num()? as u32);
-                        }
-                        Con::Order(a, b)
-                    }
-                    "X" => Con::DisableSoft(r.num()? as u32),
-                    t => return Err(format!("bad constraint tag {t}")),
-                };
-                cons.push(c);
+                cons.push(r.con()?);
             }
             p.blocks.push(Block { en, cons, label });
         }
@@ -605,6 +686,56 @@ struct Rd<'a> {
     it: std::str::SplitAsciiWhitespace<'a>,
 }
 impl Rd<'_> {
+    fn con(&mut self) -> Result<Con, String> {
+        let r = self;
+        Ok(match r.word()? {
+            "H" => Con::Hard(r.node()?),
+            "S" => Con::Soft(r.node()?),
+            "D" => {
+                let guard = r.opt()?;
+                let x = r.node()?;
+                let n = r.num()? as usize;
+                let mut items = Vec::new();
+                for _ in 0..n {
+                    let lo = r.node()?;
+                    let hi = r.opt()?;
+                    let weight = r.node()?;
+                    let per_range = r.num()? != 0;
+                    items.push(DItem {
+                        lo,
+                        hi,
+                        weight,
+                        per_range,
+                    });
+                }
+                Con::Dist { guard, x, items }
+            }
+            "O" => {
+                let mut a = Vec::new();
+                for _ in 0..r.num()? {
+                    a.push(r.num()? as u32);
+                }
+                let mut b = Vec::new();
+                for _ in 0..r.num()? {
+                    b.push(r.num()? as u32);
+                }
+                Con::Order(a, b)
+            }
+            "X" => Con::DisableSoft(r.num()? as u32),
+            "F" => {
+                let arr = r.num()? as u32;
+                let slot = r.num()? as u32;
+                let n = r.num()? as usize;
+                let mut body = Vec::new();
+                for _ in 0..n {
+                    body.push(r.con()?);
+                }
+                Con::Foreach { arr, slot, body }
+            }
+            "U" => Con::UniqueArr(r.num()? as u32),
+            t => return Err(format!("bad constraint tag {t}")),
+        })
+    }
     fn word(&mut self) -> Result<&str, String> {
         self.it
             .next()
@@ -684,6 +815,30 @@ impl Rd<'_> {
                     });
                 }
                 K::Inside(Box::new(a), items)
+            }
+            "e" => {
+                let arr = self.num()? as u32;
+                K::Elem(arr, Box::new(self.node()?))
+            }
+            "p" => K::Loop(self.num()? as u32),
+            "d" => {
+                let n = self.word()?.to_string();
+                let op = match n.as_str() {
+                    "sum" => Red::Sum,
+                    "prod" => Red::Prod,
+                    "rand" => Red::And,
+                    "ror" => Red::Or,
+                    "rxor" => Red::Xor,
+                    _ => return Err("bad reduction".into()),
+                };
+                let arr = self.num()? as u32;
+                let with = if self.word()? == "1" {
+                    let slot = self.num()? as u32;
+                    Some((slot, Box::new(self.node()?)))
+                } else {
+                    None
+                };
+                K::Red(op, arr, with)
             }
             "f" => {
                 let n = self.word()?.to_string();
@@ -875,6 +1030,8 @@ pub fn eval(n: &Node, vals: &[Val]) -> Val {
             }))
         }
         K::Fun(f, a) => apply_fun(*f, eval(a, vals), a.w),
+        // expanded before the search
+        K::Elem(..) | K::Loop(_) | K::Red(..) => 0,
     }
 }
 
@@ -1247,6 +1404,7 @@ fn fwd(n: &Node, doms: &[Dom]) -> Iv {
             }
             (0, 1)
         }
+        K::Elem(..) | K::Loop(_) | K::Red(..) => full_iv(n),
         K::Fun(f, a) => {
             let ai = fwd(a, doms);
             if ai.0 > ai.1 {
@@ -1586,7 +1744,7 @@ fn bwd(n: &Node, tlo: Val, thi: Val, rv: &mut Rev) -> Result<(), ()> {
             }
             rv.restrict(v, &Dom(d))
         }
-        K::Cat(_) | K::Rep(..) | K::Fun(..) => Ok(()),
+        K::Cat(_) | K::Rep(..) | K::Fun(..) | K::Elem(..) | K::Loop(_) | K::Red(..) => Ok(()),
     }
 }
 
@@ -1880,6 +2038,8 @@ struct VarInfo {
     /// The value it holds when it is state.
     cur: Val,
     wide: bool,
+    /// The size variable of an array: its domain stops at [`SIZE_CAP`].
+    size: bool,
 }
 
 struct DistInfo {
@@ -1890,7 +2050,10 @@ struct DistInfo {
 }
 
 struct Prob {
+    /// The variables: the programs' own, then (second phase) the array elements.
     vars: Vec<VarInfo>,
+    elem_base: Vec<usize>,
+    lens: Vec<usize>,
     hard: Vec<Node>,
     /// `(priority, node, variables mentioned)`.
     softs: Vec<(u32, Node)>,
@@ -1902,7 +2065,15 @@ fn collect_vars(n: &Node, out: &mut Vec<u32>) {
     match &n.k {
         K::Var(i) => out.push(*i),
         K::Const(_) | K::Arg(_) => {}
-        K::Un(_, a) | K::Cast(a) | K::Rep(_, a) | K::Fun(_, a) => collect_vars(a, out),
+        K::Un(_, a) | K::Cast(a) | K::Rep(_, a) | K::Fun(_, a) | K::Elem(_, a) => {
+            collect_vars(a, out)
+        }
+        K::Loop(_) => {}
+        K::Red(_, _, w) => {
+            if let Some((_, e)) = w {
+                collect_vars(e, out)
+            }
+        }
         K::Bin(_, a, b) | K::Sel(a, b) => {
             collect_vars(a, out);
             collect_vars(b, out);
@@ -1965,11 +2136,194 @@ fn resolve(n: &Node, args: &[Val]) -> Node {
                 .collect(),
         ),
         K::Fun(f, a) => K::Fun(*f, b(a)),
+        K::Elem(arr, i) => K::Elem(*arr, b(i)),
+        K::Loop(sl) => K::Loop(*sl),
+        K::Red(op, arr, w) => K::Red(
+            *op,
+            *arr,
+            w.as_ref().map(|(sl, e)| (*sl, Box::new(resolve(e, args)))),
+        ),
     };
     let r = Node::new(n.w, n.s, k);
     let mut vs = Vec::new();
     collect_vars(&r, &mut vs);
-    if vs.is_empty() && !r.is_const() {
+    if vs.is_empty() && !r.is_const() && !mentions_arr(&r) {
+        let v = eval(&r, &[]);
+        return Node::new(r.w, r.s, K::Const(v));
+    }
+    r
+}
+
+/// Does the tree hold an array element, a loop variable or a reduction (to be expanded)?
+fn mentions_arr(n: &Node) -> bool {
+    match &n.k {
+        K::Elem(..) | K::Loop(_) | K::Red(..) => true,
+        K::Const(_) | K::Var(_) | K::Arg(_) => false,
+        K::Un(_, a) | K::Cast(a) | K::Rep(_, a) | K::Fun(_, a) => mentions_arr(a),
+        K::Bin(_, a, b) | K::Sel(a, b) => mentions_arr(a) || mentions_arr(b),
+        K::Cond(a, b, c) => mentions_arr(a) || mentions_arr(b) || mentions_arr(c),
+        K::Cat(v) => v.iter().any(mentions_arr),
+        K::Inside(a, items) => {
+            mentions_arr(a)
+                || items.iter().any(|it| match it {
+                    Item::Val(v) => mentions_arr(v),
+                    Item::Range(l, h) => mentions_arr(l) || mentions_arr(h),
+                })
+        }
+    }
+}
+
+fn con_mentions_arr(c: &Con) -> bool {
+    match c {
+        Con::Hard(n) | Con::Soft(n) => mentions_arr(n),
+        Con::Dist { guard, x, items } => {
+            guard.as_ref().is_some_and(mentions_arr)
+                || mentions_arr(x)
+                || items.iter().any(|i| {
+                    mentions_arr(&i.lo)
+                        || i.hi.as_ref().is_some_and(mentions_arr)
+                        || mentions_arr(&i.weight)
+                })
+        }
+        Con::Order(..) | Con::DisableSoft(_) => false,
+        Con::Foreach { .. } | Con::UniqueArr(_) => true,
+    }
+}
+
+/// The variables a constraint mentions, through nested `foreach` bodies too.
+fn con_vars(c: &Con, out: &mut Vec<u32>) {
+    match c {
+        Con::Hard(n) | Con::Soft(n) => collect_vars(n, out),
+        Con::Dist { guard, x, items } => {
+            if let Some(g) = guard {
+                collect_vars(g, out);
+            }
+            collect_vars(x, out);
+            for i in items {
+                collect_vars(&i.lo, out);
+            }
+        }
+        Con::Order(a, b) => {
+            out.extend(a);
+            out.extend(b);
+        }
+        Con::DisableSoft(v) => out.push(*v),
+        Con::Foreach { body, .. } => body.iter().for_each(|b| con_vars(b, out)),
+        Con::UniqueArr(_) => {}
+    }
+}
+
+/// The run-time shape of the arrays being expanded.
+struct Exp {
+    /// The first element variable of each array (global numbering).
+    base: Vec<usize>,
+    lens: Vec<usize>,
+    /// `(width, signed)` of the elements.
+    ty: Vec<(u32, bool)>,
+}
+
+/// Replace array elements, loop variables and reductions by variables and constants.
+fn expand(n: &Node, ex: &Exp, loops: &mut Vec<Option<Val>>) -> Node {
+    let b = |x: &Node, loops: &mut Vec<Option<Val>>| Box::new(expand(x, ex, loops));
+    let k = match &n.k {
+        K::Const(_) | K::Var(_) | K::Arg(_) => return n.clone(),
+        K::Loop(sl) => {
+            let v = loops.get(*sl as usize).copied().flatten().unwrap_or(0);
+            return Node::konst(n.w, n.s, v);
+        }
+        K::Elem(arr, idx) => {
+            let (base, len) = (ex.base[*arr as usize], ex.lens[*arr as usize]);
+            let idx = expand(idx, ex, loops);
+            if let K::Const(i) = idx.k {
+                return if i >= 0 && (i as usize) < len {
+                    Node::new(n.w, n.s, K::Var((base + i as usize) as u32))
+                } else {
+                    Node::konst(n.w, n.s, 0)
+                };
+            }
+            let mut acc = Node::konst(n.w, n.s, 0);
+            for i in (0..len).rev() {
+                let cond = Node::bin(
+                    Bin::Eq,
+                    1,
+                    false,
+                    idx.clone(),
+                    Node::konst(idx.w, idx.s, i as Val),
+                );
+                acc = Node::new(
+                    n.w,
+                    n.s,
+                    K::Cond(
+                        Box::new(cond),
+                        Box::new(Node::new(n.w, n.s, K::Var((base + i) as u32))),
+                        Box::new(acc),
+                    ),
+                );
+            }
+            return acc;
+        }
+        K::Red(op, arr, with) => {
+            let (base, len) = (ex.base[*arr as usize], ex.lens[*arr as usize]);
+            let (ew, es) = ex.ty[*arr as usize];
+            let ident: Val = match op {
+                Red::Prod => 1,
+                Red::And => -1,
+                _ => 0,
+            };
+            let mut acc = Node::konst(n.w, n.s, ident);
+            for i in 0..len {
+                let term = match with {
+                    Some((slot, e)) => {
+                        if loops.len() <= *slot as usize {
+                            loops.resize(*slot as usize + 1, None);
+                        }
+                        let saved = loops[*slot as usize];
+                        loops[*slot as usize] = Some(i as Val);
+                        let t = expand(e, ex, loops);
+                        loops[*slot as usize] = saved;
+                        t
+                    }
+                    None => Node::new(ew, es, K::Var((base + i) as u32)),
+                };
+                let term = Node::new(n.w, n.s, K::Cast(Box::new(term)));
+                let bop = match op {
+                    Red::Sum => Bin::Add,
+                    Red::Prod => Bin::Mul,
+                    Red::And => Bin::And,
+                    Red::Or => Bin::Or,
+                    Red::Xor => Bin::Xor,
+                };
+                acc = Node::bin(bop, n.w, n.s, acc, term);
+            }
+            return acc;
+        }
+        K::Un(op, a) => K::Un(*op, b(a, loops)),
+        K::Bin(op, a, c) => K::Bin(*op, b(a, loops), b(c, loops)),
+        K::Cond(c, a, d) => K::Cond(b(c, loops), b(a, loops), b(d, loops)),
+        K::Cast(a) => K::Cast(b(a, loops)),
+        K::Sel(a, l) => K::Sel(b(a, loops), b(l, loops)),
+        K::Cat(v) => K::Cat(v.iter().map(|x| expand(x, ex, loops)).collect()),
+        K::Rep(c, a) => K::Rep(*c, b(a, loops)),
+        K::Fun(f, a) => K::Fun(*f, b(a, loops)),
+        K::Inside(a, items) => K::Inside(
+            b(a, loops),
+            items
+                .iter()
+                .map(|it| match it {
+                    Item::Val(v) => Item::Val(expand(v, ex, loops)),
+                    Item::Range(l, h) => Item::Range(expand(l, ex, loops), expand(h, ex, loops)),
+                })
+                .collect(),
+        ),
+    };
+    Node::new(n.w, n.s, k)
+}
+
+/// Fold a tree without variables into a constant.
+fn fold(r: Node) -> Node {
+    let mut vs = Vec::new();
+    collect_vars(&r, &mut vs);
+    if vs.is_empty() && !r.is_const() && !mentions_arr(&r) {
         let v = eval(&r, &[]);
         return Node::new(r.w, r.s, K::Const(v));
     }
@@ -1990,6 +2344,8 @@ pub struct Outcome {
     pub randc: Vec<(u32, Vec<u64>)>,
     /// Failure: the labelled blocks (numbered across the programs) of an unsatisfiable core.
     pub core: Vec<usize>,
+    /// The elements of every dynamic array or queue (global numbering).
+    pub arrays: Vec<Vec<Val>>,
 }
 
 /// Everything the solver needs besides the program.
@@ -2003,13 +2359,180 @@ pub struct Input<'a> {
     pub nvars: usize,
     /// Blocks (numbered across the programs) to leave out.
     pub skip: &'a [bool],
+    /// The element values of every array argument of each program (empty for the others).
+    pub arr_args: &'a [Vec<Vec<Val>>],
+}
+
+/// The constraint lists being collected.
+struct Cons {
+    hard: Vec<Node>,
+    softs: Vec<(u32, Node)>,
+    dists: Vec<DistInfo>,
+    orders: Vec<(Vec<u32>, Vec<u32>)>,
+    prio: u32,
+}
+
+impl Cons {
+    fn node(&self, n: &Node, args: &[Val], ex: Option<&Exp>, loops: &mut Vec<Option<Val>>) -> Node {
+        let r = resolve(n, args);
+        match ex {
+            Some(ex) => fold(expand(&r, ex, loops)),
+            None => r,
+        }
+    }
+
+    fn push_hard(&mut self, r: Node) -> Result<(), Unsat> {
+        match r.k {
+            K::Const(0) => Err(Unsat),
+            K::Const(_) => Ok(()),
+            _ => {
+                self.hard.push(r);
+                Ok(())
+            }
+        }
+    }
+
+    fn add(
+        &mut self,
+        c: &Con,
+        args: &[Val],
+        ex: Option<&Exp>,
+        loops: &mut Vec<Option<Val>>,
+    ) -> Result<(), Unsat> {
+        // the first phase leaves out what names array elements
+        if ex.is_none() && con_mentions_arr(c) {
+            return Ok(());
+        }
+        match c {
+            Con::Hard(n) => {
+                let r = self.node(n, args, ex, loops);
+                self.push_hard(r)
+            }
+            Con::Soft(n) => {
+                self.prio += 1;
+                let r = self.node(n, args, ex, loops);
+                if !matches!(r.k, K::Const(_)) {
+                    self.softs.push((self.prio, r));
+                }
+                Ok(())
+            }
+            Con::DisableSoft(v) => {
+                self.prio += 1;
+                let v = *v;
+                self.softs.retain(|(_, n)| {
+                    let mut vs = Vec::new();
+                    collect_vars(n, &mut vs);
+                    !vs.contains(&v)
+                });
+                Ok(())
+            }
+            Con::Order(a, b) => {
+                self.orders.push((a.clone(), b.clone()));
+                Ok(())
+            }
+            Con::Dist { guard, x, items } => {
+                let x = self.node(x, args, ex, loops);
+                let guard = guard.as_ref().map(|g| self.node(g, args, ex, loops));
+                let mut ditems: Vec<(Val, Val, f64)> = Vec::new();
+                let mut inside: Vec<Item> = Vec::new();
+                for it in items {
+                    let lo = self.node(&it.lo, args, ex, loops);
+                    let hi = it.hi.as_ref().map(|h| self.node(h, args, ex, loops));
+                    let w = self.node(&it.weight, args, ex, loops);
+                    let K::Const(lov) = &lo.k else {
+                        continue;
+                    };
+                    // a weight that is itself random is taken as 1
+                    let wv = match &w.k {
+                        K::Const(v) => *v,
+                        _ => 1,
+                    };
+                    let hiv = match &hi {
+                        Some(h) => match h.k {
+                            K::Const(v) => v,
+                            _ => continue,
+                        },
+                        None => *lov,
+                    };
+                    if hiv < *lov || wv <= 0 {
+                        continue;
+                    }
+                    let count = (hiv - *lov) as f64 + 1.0;
+                    let pw = if it.per_range {
+                        wv as f64 / count
+                    } else {
+                        wv as f64
+                    };
+                    ditems.push((*lov, hiv, pw));
+                    inside.push(Item::Range(
+                        Node::konst(x.w, x.s, *lov),
+                        Node::konst(x.w, x.s, hiv),
+                    ));
+                }
+                let member = Node::new(1, false, K::Inside(Box::new(x.clone()), inside));
+                let cons = match &guard {
+                    Some(g) => Node::bin(Bin::Impl, 1, false, g.clone(), member),
+                    None => member,
+                };
+                self.push_hard(cons)?;
+                if let Some(v) = peel_plain_var(&x) {
+                    self.dists.push(DistInfo {
+                        var: v,
+                        guard,
+                        items: ditems,
+                    });
+                }
+                Ok(())
+            }
+            Con::Foreach { arr, slot, body } => {
+                let Some(ex) = ex else { return Ok(()) };
+                let len = ex.lens.get(*arr as usize).copied().unwrap_or(0);
+                if loops.len() <= *slot as usize {
+                    loops.resize(*slot as usize + 1, None);
+                }
+                for i in 0..len {
+                    loops[*slot as usize] = Some(i as Val);
+                    for b in body {
+                        self.add(b, args, Some(ex), loops)?;
+                    }
+                }
+                loops[*slot as usize] = None;
+                Ok(())
+            }
+            Con::UniqueArr(arr) => {
+                let Some(ex) = ex else { return Ok(()) };
+                let (base, len) = (ex.base[*arr as usize], ex.lens[*arr as usize]);
+                let (w, s) = ex.ty[*arr as usize];
+                for i in 0..len {
+                    for j in i + 1..len {
+                        let a = Node::new(w, s, K::Var((base + i) as u32));
+                        let b = Node::new(w, s, K::Var((base + j) as u32));
+                        self.push_hard(Node::bin(Bin::Ne, 1, false, a, b))?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 impl Prob {
-    fn build(inp: &Input<'_>) -> Result<Prob, Unsat> {
-        // Variables of all programs in order.
+    /// The problem of the programs. `sizes` is `None` for the first phase (the constraints
+    /// that name no array element: it only decides the sizes of the arrays) and the chosen
+    /// sizes for the second, where the elements are variables and every constraint is in.
+    fn build(inp: &Input<'_>, sizes: Option<&[usize]>) -> Result<Prob, Unsat> {
+        // Variables of all programs in order, and the arrays.
         let mut vars: Vec<VarInfo> = Vec::new();
         let mut only: Option<Vec<u32>> = None;
+        let mut arrays: Vec<(ArrDecl, usize)> = Vec::new();
+        let mut size_mentioned: Vec<u32> = Vec::new();
+        for p in inp.progs.iter() {
+            for b in &p.blocks {
+                for c in &b.cons {
+                    con_vars(c, &mut size_mentioned);
+                }
+            }
+        }
         for (pi, p) in inp.progs.iter().enumerate() {
             for d in &p.vars {
                 let args = &inp.args[pi];
@@ -2017,14 +2540,20 @@ impl Prob {
                 let mode_on = d
                     .mode
                     .is_none_or(|m| args.get(m as usize).copied().unwrap_or(1) != 0);
+                // the size of an array is random only when a constraint speaks of it
+                let size_ok = d.size_of.is_none() || size_mentioned.contains(&(vars.len() as u32));
                 vars.push(VarInfo {
                     w: d.w,
                     s: d.s,
-                    active: mode_on,
+                    active: mode_on && size_ok,
                     randc: d.randc,
                     cur: wrap(cur, d.w, d.s),
                     wide: d.w > MAXW,
+                    size: d.size_of.is_some(),
                 });
+            }
+            for a in &p.arrays {
+                arrays.push((a.clone(), pi));
             }
             if p.only.is_some() {
                 only = p.only.clone();
@@ -2040,12 +2569,60 @@ impl Prob {
                 }
             }
         }
+        let _nstatic = vars.len();
+        // the sizes are fixed in the second phase; their elements join the variables
+        let mut exp: Option<Exp> = None;
+        let mut elem_base = Vec::new();
+        let mut lens = Vec::new();
+        if let Some(sz) = sizes {
+            let mut ex = Exp {
+                base: Vec::new(),
+                lens: Vec::new(),
+                ty: Vec::new(),
+            };
+            for (k, (a, pi)) in arrays.iter().enumerate() {
+                let len = sz.get(k).copied().unwrap_or(0);
+                let args = &inp.args[*pi];
+                let on = a
+                    .mode
+                    .is_none_or(|m| args.get(m as usize).copied().unwrap_or(1) != 0);
+                let cur = inp
+                    .arr_args
+                    .get(*pi)
+                    .and_then(|v| v.get(a.cur as usize))
+                    .cloned()
+                    .unwrap_or_default();
+                if let Some(v) = vars.get_mut(a.size_var as usize) {
+                    v.active = false;
+                    v.cur = len as Val;
+                }
+                ex.base.push(vars.len());
+                ex.lens.push(len);
+                ex.ty.push((a.w, a.s));
+                for j in 0..len {
+                    vars.push(VarInfo {
+                        w: a.w,
+                        s: a.s,
+                        active: on && only.is_none(),
+                        randc: false,
+                        cur: wrap(cur.get(j).copied().unwrap_or(0), a.w, a.s),
+                        wide: a.w > MAXW,
+                        size: false,
+                    });
+                }
+            }
+            elem_base = ex.base.clone();
+            lens = ex.lens.clone();
+            exp = Some(ex);
+        }
         let nv = vars.len();
-        let mut hard: Vec<Node> = Vec::new();
-        let mut softs: Vec<(u32, Node)> = Vec::new();
-        let mut dists: Vec<DistInfo> = Vec::new();
-        let mut orders: Vec<(Vec<u32>, Vec<u32>)> = Vec::new();
-        let mut prio = 0u32;
+        let mut st = Cons {
+            hard: Vec::new(),
+            softs: Vec::new(),
+            dists: Vec::new(),
+            orders: Vec::new(),
+            prio: 0,
+        };
         let mut bi = 0usize;
         for (pi, p) in inp.progs.iter().enumerate() {
             let args = &inp.args[pi];
@@ -2060,97 +2637,19 @@ impl Prob {
                         continue;
                     }
                 }
+                let mut loops: Vec<Option<Val>> = Vec::new();
                 for c in &blk.cons {
-                    match c {
-                        Con::Hard(n) => {
-                            let r = resolve(n, args);
-                            match r.k {
-                                K::Const(0) => return Err(Unsat),
-                                K::Const(_) => {}
-                                _ => hard.push(r),
-                            }
-                        }
-                        Con::Soft(n) => {
-                            prio += 1;
-                            let r = resolve(n, args);
-                            if !matches!(r.k, K::Const(_)) {
-                                softs.push((prio, r));
-                            } else if matches!(r.k, K::Const(0)) {
-                                // a false constant soft constraint is simply dropped
-                            }
-                        }
-                        Con::DisableSoft(v) => {
-                            prio += 1;
-                            let v = *v;
-                            softs.retain(|(_, n)| {
-                                let mut vs = Vec::new();
-                                collect_vars(n, &mut vs);
-                                !vs.contains(&v)
-                            });
-                        }
-                        Con::Order(a, b) => orders.push((a.clone(), b.clone())),
-                        Con::Dist { guard, x, items } => {
-                            let x = resolve(x, args);
-                            let guard = guard.as_ref().map(|g| resolve(g, args));
-                            let mut ditems: Vec<(Val, Val, f64)> = Vec::new();
-                            let mut inside: Vec<Item> = Vec::new();
-                            for it in items {
-                                let lo = resolve(&it.lo, args);
-                                let hi = it.hi.as_ref().map(|h| resolve(h, args));
-                                let w = resolve(&it.weight, args);
-                                let K::Const(lov) = &lo.k else {
-                                    continue;
-                                };
-                                // a weight that is itself random is taken as 1
-                                let wv = &match &w.k {
-                                    K::Const(v) => *v,
-                                    _ => 1,
-                                };
-                                let hiv = match &hi {
-                                    Some(h) => match h.k {
-                                        K::Const(v) => v,
-                                        _ => continue,
-                                    },
-                                    None => *lov,
-                                };
-                                if hiv < *lov || *wv <= 0 {
-                                    continue;
-                                }
-                                let count = (hiv - *lov) as f64 + 1.0;
-                                let pw = if it.per_range {
-                                    *wv as f64 / count
-                                } else {
-                                    *wv as f64
-                                };
-                                ditems.push((*lov, hiv, pw));
-                                inside.push(Item::Range(
-                                    Node::konst(x.w, x.s, *lov),
-                                    Node::konst(x.w, x.s, hiv),
-                                ));
-                            }
-                            let member =
-                                Node::new(1, false, K::Inside(Box::new(x.clone()), inside));
-                            let cons = match &guard {
-                                Some(g) => Node::bin(Bin::Impl, 1, false, g.clone(), member),
-                                None => member,
-                            };
-                            match cons.k {
-                                K::Const(0) => return Err(Unsat),
-                                K::Const(_) => {}
-                                _ => hard.push(cons),
-                            }
-                            if let Some(v) = peel_plain_var(&x) {
-                                dists.push(DistInfo {
-                                    var: v,
-                                    guard,
-                                    items: ditems,
-                                });
-                            }
-                        }
-                    }
+                    st.add(c, args, exp.as_ref(), &mut loops)?;
                 }
             }
         }
+        let Cons {
+            hard,
+            softs,
+            dists,
+            orders,
+            ..
+        } = st;
         // Levels from `solve ... before`.
         let mut level = vec![0i32; nv];
         if !orders.is_empty() {
@@ -2188,6 +2687,8 @@ impl Prob {
             softs,
             dists,
             level,
+            elem_base,
+            lens,
         })
     }
 
@@ -2199,7 +2700,10 @@ impl Prob {
                 if !v.active || v.wide {
                     Dom::single(v.cur)
                 } else {
-                    let (lo, hi) = bounds(v.w, v.s);
+                    let (lo, mut hi) = bounds(v.w, v.s);
+                    if v.size {
+                        hi = hi.min(SIZE_CAP as Val);
+                    }
                     let mut d = Dom::range(lo, hi);
                     if v.randc
                         && let Some(u) = used.get(&(i as u32))
@@ -2439,18 +2943,78 @@ fn solve_prob(
     s.dfs(doms)
 }
 
-/// Randomize: `None` for a constraint system with no solution.
-pub fn randomize(inp: &Input<'_>, rng: &mut dyn Rng64) -> Outcome {
-    let nvars_total: usize = inp.progs.iter().map(|p| p.vars.len()).sum();
-    let _ = inp.nvars;
-    let mut vals: Vec<Val> = vec![0; nvars_total];
-    let prob = match Prob::build(inp) {
-        Ok(p) => p,
-        Err(Unsat) => {
-            return failed(inp, nvars_total);
+/// The largest size the solver gives a dynamic array or queue.
+const SIZE_CAP: usize = 4096;
+
+/// The current element values of the array `k` (global numbering).
+fn array_cur<'a>(inp: &'a Input<'_>, k: usize) -> &'a [Val] {
+    let mut n = k;
+    for (pi, p) in inp.progs.iter().enumerate() {
+        if n < p.arrays.len() {
+            return inp
+                .arr_args
+                .get(pi)
+                .and_then(|v| v.get(p.arrays[n].cur as usize))
+                .map_or(&[], |v| v.as_slice());
         }
-    };
-    for (i, v) in prob.vars.iter().enumerate() {
+        n -= p.arrays.len();
+    }
+    &[]
+}
+
+/// Randomize: the values of the variables and arrays, or the current ones with `ok` false for
+/// a constraint system with no solution.
+pub fn randomize(inp: &Input<'_>, rng: &mut dyn Rng64) -> Outcome {
+    let narr: usize = inp.progs.iter().map(|p| p.arrays.len()).sum();
+    if narr == 0 {
+        return attempt(inp, rng, None).unwrap_or_else(|| failed(inp));
+    }
+    // Phase one chooses the sizes of the arrays (from the constraints that name no element);
+    // phase two solves everything for those sizes. A size that leaves the elements without
+    // a solution is drawn again.
+    for _ in 0..8 {
+        let Ok(p1) = Prob::build(inp, None) else {
+            break;
+        };
+        let used = HashMap::new();
+        let Some(sol) = solve_prob(&p1, &[], &used, rng) else {
+            break;
+        };
+        let mut sizes = Vec::with_capacity(narr);
+        let mut random_sizes = false;
+        let mut k = 0usize;
+        let mut vbase = 0usize;
+        for p in inp.progs.iter() {
+            for a in &p.arrays {
+                let sv = a.size_var as usize;
+                let n = if p1.vars.get(sv).is_some_and(|v| v.active) {
+                    random_sizes = true;
+                    sol[sv].clamp(0, SIZE_CAP as Val) as usize
+                } else {
+                    array_cur(inp, k).len()
+                };
+                sizes.push(n);
+                k += 1;
+            }
+            vbase += p.vars.len();
+        }
+        let _ = vbase;
+        if let Some(o) = attempt(inp, rng, Some(&sizes)) {
+            return o;
+        }
+        if !random_sizes {
+            break;
+        }
+    }
+    failed(inp)
+}
+
+/// One solve of the programs (for the array sizes `sizes`, when there are arrays).
+fn attempt(inp: &Input<'_>, rng: &mut dyn Rng64, sizes: Option<&[usize]>) -> Option<Outcome> {
+    let nvars_total: usize = inp.progs.iter().map(|p| p.vars.len()).sum();
+    let mut vals: Vec<Val> = vec![0; nvars_total];
+    let prob = Prob::build(inp, sizes).ok()?;
+    for (i, v) in prob.vars.iter().take(nvars_total).enumerate() {
         vals[i] = v.cur;
     }
     let mut used: HashMap<u32, Vec<u64>> = inp.randc.iter().cloned().collect();
@@ -2493,12 +3057,13 @@ pub fn randomize(inp: &Input<'_>, rng: &mut dyn Rng64) -> Outcome {
             break;
         }
     }
-    let Some(sol) = sol else {
-        return failed(inp, nvars_total);
-    };
+    let sol = sol?;
     let mut wide = Vec::new();
     let mut randc: Vec<(u32, Vec<u64>)> = Vec::new();
     for (i, v) in prob.vars.iter().enumerate() {
+        if i >= nvars_total {
+            break;
+        }
         vals[i] = sol[i];
         if v.wide && v.active {
             wide.push(i);
@@ -2517,18 +3082,24 @@ pub fn randomize(inp: &Input<'_>, rng: &mut dyn Rng64) -> Outcome {
             randc.push((i as u32, u.clone()));
         }
     }
-    Outcome {
+    let arrays = (0..prob.lens.len())
+        .map(|k| sol[prob.elem_base[k]..prob.elem_base[k] + prob.lens[k]].to_vec())
+        .collect();
+    Some(Outcome {
         ok: true,
         vals,
         wide,
         randc,
         core: Vec::new(),
-    }
+        arrays,
+    })
 }
 
-fn failed(inp: &Input<'_>, n: usize) -> Outcome {
+fn failed(inp: &Input<'_>) -> Outcome {
+    let n: usize = inp.progs.iter().map(|p| p.vars.len()).sum();
     let mut vals = vec![0; n];
     let mut k = 0;
+    let mut arrays = Vec::new();
     for (pi, p) in inp.progs.iter().enumerate() {
         for d in &p.vars {
             vals[k] = wrap(
@@ -2538,6 +3109,15 @@ fn failed(inp: &Input<'_>, n: usize) -> Outcome {
             );
             k += 1;
         }
+        for a in &p.arrays {
+            arrays.push(
+                inp.arr_args
+                    .get(pi)
+                    .and_then(|v| v.get(a.cur as usize))
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+        }
     }
     Outcome {
         ok: false,
@@ -2545,6 +3125,7 @@ fn failed(inp: &Input<'_>, n: usize) -> Outcome {
         wide: Vec::new(),
         randc: inp.randc.to_vec(),
         core: unsat_core(inp),
+        arrays,
     }
 }
 
@@ -2567,8 +3148,9 @@ fn unsat_core(inp: &Input<'_>) -> Vec<usize> {
             randc: &[],
             nvars: inp.nvars,
             skip,
+            arr_args: inp.arr_args,
         };
-        match Prob::build(&sub) {
+        match Prob::build(&sub, None) {
             Err(Unsat) => false,
             Ok(p) => solve_prob(&p, &[], &HashMap::new(), &mut Fixed(0x9e3779b97f4a7c15)).is_some(),
         }
@@ -2612,6 +3194,7 @@ mod tests {
     fn prog(vars: &[(u32, bool, bool)], cons: Vec<Con>) -> Prog {
         Prog {
             args: vec![(32, false); vars.len()],
+            arrays: Vec::new(),
             vars: vars
                 .iter()
                 .enumerate()
@@ -2621,6 +3204,7 @@ mod tests {
                     randc,
                     cur: i as u32,
                     mode: None,
+                    size_of: None,
                 })
                 .collect(),
             blocks: vec![Block {
@@ -2641,6 +3225,7 @@ mod tests {
                 randc,
                 nvars: 0,
                 skip: &[],
+                arr_args: &[],
             },
             &mut r,
         )

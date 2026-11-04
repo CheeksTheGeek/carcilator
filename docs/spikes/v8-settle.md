@@ -138,7 +138,35 @@ the scheduled run finishes for the others (56 of the 57 designs with settled uni
 
 ## 3. Census (OpenTitan, flat plan)
 
-CENSUS_PLACEHOLDER
+Flat plan of OpenTitan `hello` (the last of the plans the generator builds; `CARC_SCHED_DEBUG`, lines `SCHED-SETTLED`;
+plan of base f2ee584: 132 009 static, 57 285 dynamic units; with the rule, default switches: **132 901 static, 56 393 dynamic**).
+Sources are the leaves of the combinational cone that feeds the unit: `input` = nothing writes it, `nba` = written
+non-blocking by a clocked body, `blk` = a clocked body also writes it blocking, `dyn` = event-driven code writes it (the AST
+clock oscillators, the testbench), `clk` = event source of some clocked body.
+
+| what | count | units | hazard members | non-idempotent members | cone leaves (units with at least one leaf of the kind) |
+|---|---|---|---|---|---|
+| singleton latches (`en_latch` of `prim_clock_gating`: 30; `u_ast` `*_pok` and others: 4) | 34 | 34 | 34 | 0 | nba 31, dyn 33, clk 30, input 2, **blk 0** |
+| feedback groups made static (AES entropy handshake; Keccak pad `u_pad.keccak_ack`) | 2 | 769 (766 + 3) | 0 | 0 | nba 2, dyn 2, input 2, blk 0, clk 0 |
+| loops kept event-driven: through an unpacked array (`Sched::through_array`) | 4 | 16 355 (13 992, 1 870, 382, 111) | 0 | 598 | nba 4, dyn 2, blk 0, clk 0 |
+| loops kept event-driven: one unit that reads what it writes (`prim_present_{enc,dec}.round_key`) | 2 | 2 | 0 | 2 | nba 2 |
+
+(The first plan the generator builds has 68 singleton latches, every later plan 34; the brief's 102 is v8-ot3's count on the code before its analysis fixes, which I did not rebuild.) Nothing in
+the OpenTitan plan has a `blk` leaf: kind 2 does not occur there. No remaining group has a hazard member on a feedback path
+(the stateful members of the old rule's 12 loops were the latches and the always_comb with must-write gaps, which the earlier
+fixes cleaned); the loops that stay are kept by `through_array` (a code-generator limit, section 4) and by members that read
+what they write.
+
+Dynamic units of that plan by their own reason: ReadsDynamic 30 229, LatchGlitch 16 357, FeedsDynamic 7 776, Incomplete 2 019,
+a handful of others. `SCHED-ATTR` roots: 46 096 of the units hang off the loop of 13 992 units (`cyc13992:whole`), 2 269 off the
+1 870-unit one, 642 off 382, then loops of 589, 375, 765, 388 units. Same table with `CARC_SETTLE_ARRAYS=1` (array loops cut
+down to feedback groups and, where every member is idempotent, settled): **47 214 dynamic** (ReadsDynamic 29 410, FeedsDynamic
+7 245, LatchGlitch 6 782, Incomplete 3 765 (+1 746: units the generator cannot emit statically that now sit in settled loops)).
+What is left of `LatchGlitch` there are 5 feedback groups of 6 780 units with 241 members that read what they write (group of
+4 969 units, 81 such members, roots 35 438 of the dynamic units).
+
+SELFREAD_PLACEHOLDER
+
 
 ## 4. Interface with the code generator (v8-arrloop)
 

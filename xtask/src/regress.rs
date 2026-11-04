@@ -891,6 +891,23 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         );
     }
 
+    // The copied tree is ~13k inodes per tag and every run leaves one behind: keep only the
+    // failing tests' object dirs (`CARC_REGRESS_KEEP_TREE=1` keeps the whole copy).
+    if std::env::var_os("CARC_REGRESS_KEEP_TREE").is_none()
+        && let Ok(rd) = fs::read_dir(&tr)
+    {
+        for e in rd.flatten() {
+            if e.file_name() != "obj_vlt" {
+                let p = e.path();
+                let _ = if p.is_dir() && !p.is_symlink() {
+                    fs::remove_dir_all(&p)
+                } else {
+                    fs::remove_file(&p)
+                };
+            }
+        }
+    }
+
     if opts.interp {
         return interp_report(opts, &repo, &rows, &causes);
     }

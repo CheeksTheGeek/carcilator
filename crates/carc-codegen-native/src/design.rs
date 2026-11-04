@@ -360,12 +360,53 @@ fn emit_inner(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emi
     }
 }
 
+/// `CARC_SEQCONST=1` turns the sequential constant pass on (`CARC_NO_SEQCONST=1` forces it off);
+/// `CARC_SEQCONST_LOG=1` prints its census, `CARC_SEQCONST_DUMP=<file>` lists the constant variables.
+fn seqconst_enabled() -> bool {
+    std::env::var_os("CARC_SEQCONST").is_some() && std::env::var_os("CARC_NO_SEQCONST").is_none()
+}
+
+/// The design with its constant variables removed, for a single-instance design nothing outside
+/// the model can reach (no testbench, C++ main, VPI, trace or `force`).
+fn seqconst_apply(design: &Design, testbench: Option<&str>, lay: &Layout) -> Option<Design> {
+    if !seqconst_enabled()
+        || testbench.is_some()
+        || lay.cxx_main
+        || lay.vpi
+        || lay.trace.is_some()
+        || crate::body::design_has_force(design)
+    {
+        return None;
+    }
+    let opts = carc_opt::seqconst::Options {
+        log: std::env::var_os("CARC_SEQCONST_LOG").is_some(),
+        dump: std::env::var_os("CARC_SEQCONST_DUMP").map(std::path::PathBuf::from),
+    };
+    carc_opt::seqconst::run(design, &opts).map(|o| o.design)
+}
+
 fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     // arrays kept out of the native fields are per design (a flattened design has its own numbers)
     let saved = crate::fast::set_excluded_arrays(Default::default());
     // a traced or VPI model reads the storage of every variable: no cluster-local variables
     crate::fuse::set_observed(lay.trace.is_some() || lay.vpi);
-    let r = emit_planned_in(design, testbench, lay);
+    let r = match seqconst_apply(design, testbench, lay) {
+        // the design with its constant variables folded away (lane v8-seqconst); the original
+        // is emitted again if the rewritten one cannot be
+        Some(d2) => match emit_planned_in(&d2, testbench, lay) {
+            Ok(em) if em.static_units > 0 => Ok(em),
+            _ => {
+                if std::env::var_os("CARC_SEQCONST_LOG").is_some() {
+                    eprintln!(
+                        "carc-seqconst: the rewritten design was not emitted; using the original"
+                    );
+                }
+                crate::fast::set_excluded_arrays(Default::default());
+                emit_planned_in(design, testbench, lay)
+            }
+        },
+        None => emit_planned_in(design, testbench, lay),
+    };
     crate::LAST_EXCLUDED.with(|c| c.set(crate::fast::excluded_arrays().len()));
     crate::fast::set_excluded_arrays(saved);
     r

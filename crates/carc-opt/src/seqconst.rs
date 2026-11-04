@@ -1,0 +1,868 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Sequential constant propagation over a single-instance (flat) design (lane v8-seqconst).
+//!
+//! Finds variables that hold one value for the whole run after time-0 settle, and rewrites the
+//! design so that nothing computes them again: their writes are deleted, their reads become
+//! constants (and fold into the readers), and the processes that only wrote them disappear.
+//!
+//! # Two kinds of constant variable
+//!
+//! * **F (flop-like, "stable from the start")**: the assumed value is the variable's *storage
+//!   initial value* (its initialiser, else 0, or X for a four-state variable when
+//!   `Design::x_initial`). It is refuted when any write anywhere in the design can store a
+//!   different value, evaluated under the current assumptions. It is **not** the reset value:
+//!   `if (!rst) q <= 1; else q <= q;` starts at 0 and a clock edge before reset keeps it 0, so
+//!   seeding at the reset value would be unsound; seeded at the initial value the reset arm
+//!   (1 != 0) refutes it at once. That is exactly "keep the time before reset release": a flop
+//!   whose reset value differs from its initial value is never folded. Greatest fixpoint
+//!   (assume constant, refute), valid by induction over time: the base case is the initial
+//!   state, the step is "every write stores the value the variable already holds".
+//! * **K (settled comb value)**: every writer is a straight-line combinational process whose
+//!   written value folds to one constant `c` under the current facts. The variable holds `c`
+//!   from the end of the time-0 settle on. Least fixpoint (derived, never assumed), so the
+//!   dependency among K variables must be acyclic: variables on a combinational cycle are not
+//!   K candidates. A K variable whose `c` differs from its initial value changes at the
+//!   settle, so an edge or event watcher that would see that change disqualifies it (the
+//!   rewrite would remove an activation).
+//!
+//! F and K facts may depend on each other through time (a flop enabled by a tied-off wire);
+//! that is sound by induction: after the settle every F cell holds its initial value and every
+//! K cell its derived value, and one step of any process preserves both.
+//!
+//! # What is evaluated
+//!
+//! A body is evaluated by substituting the constant variables into a *copy*, running the real
+//! optimiser pipeline on it (`fold` calls the interpreter's own operator evaluation, so the
+//! four-state semantics are the interpreter's) and reading back the values of the writes to
+//! candidate variables. No second evaluator exists. Work is incremental: a body is evaluated
+//! again only when a variable it reads changed its status (variables only ever lose F, or gain
+//! and lose K, finitely often), and a final full pass re-checks the fixpoint.
+//!
+//! # Eligible variables
+//!
+//! Plain `Bits`/enum variables written only as whole variables (`Place::Var(v)`), by `=`/`<=`
+//! (no force, release, procedural assign, no `Arg::Place`/aggregate/trigger use anywhere);
+//! not ports with an external driver (top `input`/`inout`/`ref`), not public/forceable/
+//! `proc_tri`; nets only with exactly one driver. A constant with an x/z bit is never used
+//! (F with an X initial value, K with x/z).
+//!
+//! # Not done
+//! Partial writes (`q[3] <= ...`) disqualify a variable; unpacked aggregates; per-bit facts;
+//! hierarchical designs (the caller runs it on the single instance the planner flattened).
+//!
+//! # Verilator code read
+//! `V3Const.cpp` constant folding of tied-off logic and `V3Gate.cpp` constant-driver handling
+//! (a variable with a single constant driver is replaced by the constant). Departure:
+//! Verilator folds only combinational constants; this also proves *sequential* ones (flops
+//! that never leave their initial value), which needs the inductive argument above.
+
+use crate::util::{op_places, place_vars};
+use crate::{
+    BodyInfo, Options as OptOptions, Pass, body_infos, optimize_body, pipeline, sens_pinned,
+};
+use carc_ir::*;
+use rayon::prelude::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Options.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// Print a census to stderr.
+    pub log: bool,
+    /// Write the names of the constant variables here (`F`/`K`, value, name per line).
+    pub dump: Option<std::path::PathBuf>,
+}
+
+/// What the pass found and did.
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    /// Variables of the Definition.
+    pub vars: usize,
+    /// Eligible variables (structure and initial value).
+    pub eligible: usize,
+    /// Variables that could be proved constant when assumed (F start).
+    pub f_assumed: usize,
+    /// Proved constant, assumed-initial kind.
+    pub f_const: usize,
+    /// Proved constant, derived-comb kind.
+    pub k_const: usize,
+    /// Constant variables with an unknown (x/z) bit that were not used.
+    pub skipped_unknown: usize,
+    /// Writes deleted.
+    pub writes_removed: usize,
+    /// Reads replaced by constants.
+    pub reads_substituted: usize,
+    /// Processes removed (or emptied).
+    pub procs_removed: usize,
+    /// Bodies evaluated by the fixpoint (with repeats).
+    pub body_evals: usize,
+    /// Fixpoint batches.
+    pub batches: usize,
+    /// `(name, kind 'F'/'K', value hex)` of every constant variable.
+    pub names: Vec<(String, char, String)>,
+}
+
+/// The rewritten design.
+pub struct Out {
+    /// The design.
+    pub design: Design,
+    /// What was done.
+    pub report: Report,
+}
+
+type Cv = ConstBits;
+
+fn norm(c: &Cv) -> Cv {
+    let mut c = c.clone();
+    c.signed = false;
+    c.normalize();
+    c
+}
+
+fn hex(c: &Cv) -> String {
+    let mut s = String::new();
+    for w in c.value.iter().rev() {
+        s.push_str(&format!("{w:016x}"));
+    }
+    format!("{}'h{}", c.width, s.trim_start_matches('0'))
+}
+
+/// Per-body evaluation result.
+#[derive(Clone, Debug, Default)]
+struct BodyEval {
+    /// Every whole-variable write of a candidate variable in the evaluated body: the variable
+    /// and the constant written, if the written value folded to one.
+    writes: Vec<(usize, Option<Cv>, bool)>,
+    /// One block ending in `Return` with no effect besides the writes.
+    straight: bool,
+}
+
+#[derive(Default)]
+struct Scan {
+    /// Bodies writing each variable (deduplicated), and the number of write ops.
+    writers: Vec<Vec<usize>>,
+    nwrites: Vec<u32>,
+    /// A use that disqualifies the variable.
+    bad: Vec<bool>,
+    /// Bodies reading each variable (any place rooted at it).
+    readers: Vec<Vec<usize>>,
+    /// Edge terms watching the whole variable; any other watcher.
+    watched: Vec<Vec<Edge>>,
+    watched_other: Vec<bool>,
+    /// Body is exactly the body of one combinational process and nothing else uses it.
+    body_comb: Vec<bool>,
+    /// Bodies that write some variable (filled later).
+    body_reads: Vec<Vec<usize>>,
+}
+
+fn is_comb_proc(p: &Process) -> bool {
+    // `always @*` does not run at time 0 (only `always_comb` and continuous assigns do), so its
+    // variables are not settled constants
+    matches!(p.kind, ProcKind::ContAssign | ProcKind::AlwaysComb)
+}
+
+fn scan(def: &Definition) -> Scan {
+    let nv = def.vars.len();
+    let nb = def.bodies.len();
+    let mut s = Scan {
+        writers: vec![Vec::new(); nv],
+        nwrites: vec![0; nv],
+        bad: vec![false; nv],
+        readers: vec![Vec::new(); nv],
+        watched: vec![Vec::new(); nv],
+        watched_other: vec![false; nv],
+        body_comb: vec![false; nb],
+        body_reads: vec![Vec::new(); nb],
+    };
+    // users of each body
+    let mut users = vec![0u32; nb];
+    for p in def.procs.iter() {
+        users[p.body.index()] += 1;
+    }
+    for f in def.funcs.iter() {
+        users[f.body.index()] += 1;
+    }
+    for v in def.vars.iter() {
+        if let Some(b) = v.init {
+            users[b.index()] += 1;
+        }
+    }
+    fn watch_term(s: &mut Scan, users: &mut [u32], t: &EventTerm) {
+        if let Some(b) = t.iff {
+            users[b.index()] += 1;
+        }
+        match &t.place {
+            Place::Var(v) => s.watched[v.index()].push(t.edge),
+            p => place_vars(p, &mut |v| s.watched_other[v.index()] = true),
+        }
+    }
+    for p in def.procs.iter() {
+        if let Sensitivity::Explicit(e) = &p.sens {
+            for t in &e.terms {
+                watch_term(&mut s, &mut users, t);
+            }
+        }
+    }
+    let mut cond_bodies: Vec<usize> = Vec::new();
+    for (bi, b) in def.bodies.iter_enumerated() {
+        let mut reads: Vec<usize> = Vec::new();
+        for blk in b.blocks.iter() {
+            for &vid in &blk.ops {
+                let op = &b.values[vid].op;
+                match op {
+                    Op::Read(p) => place_vars(p, &mut |v| reads.push(v.index())),
+                    Op::Write { place, kind, .. } => match place {
+                        Place::Var(v) => {
+                            if matches!(kind, WriteKind::Blocking | WriteKind::NonBlocking { .. }) {
+                                s.nwrites[v.index()] += 1;
+                                if s.writers[v.index()].last() != Some(&bi.index()) {
+                                    s.writers[v.index()].push(bi.index());
+                                }
+                            } else {
+                                s.bad[v.index()] = true;
+                            }
+                        }
+                        p => place_vars(p, &mut |v| s.bad[v.index()] = true),
+                    },
+                    _ => op_places(op, &mut |p| place_vars(p, &mut |v| s.bad[v.index()] = true)),
+                }
+            }
+            match &blk.term {
+                Terminator::Wait { event, .. } => {
+                    for t in &event.terms {
+                        watch_term(&mut s, &mut users, t);
+                    }
+                }
+                Terminator::WaitCond { cond_body, .. } => {
+                    users[cond_body.index()] += 1;
+                    cond_bodies.push(cond_body.index());
+                }
+                _ => {}
+            }
+        }
+        reads.sort_unstable();
+        reads.dedup();
+        for &v in &reads {
+            s.readers[v].push(bi.index());
+        }
+        s.body_reads[bi.index()] = reads;
+    }
+    for cb in cond_bodies {
+        for &v in &s.body_reads[cb].clone() {
+            s.watched_other[v] = true;
+        }
+    }
+    for p in def.procs.iter() {
+        if is_comb_proc(p) && users[p.body.index()] == 1 {
+            s.body_comb[p.body.index()] = true;
+        }
+    }
+    s
+}
+
+/// Replace the reads of constant variables in the placed ops of `body`; the number replaced.
+fn subst_reads(body: &mut Body, types: &TypeTable, def: &Definition, val: &[Option<Cv>]) -> usize {
+    let mut n = 0;
+    let Body { blocks, values, .. } = body;
+    for blk in blocks.iter() {
+        for &v in &blk.ops {
+            let vd = &mut values[v];
+            if let Op::Read(Place::Var(x)) = &vd.op
+                && let Some(c) = &val[x.index()]
+                && types.bits_info(vd.ty).is_some_and(|i| i.width == c.width)
+                && types
+                    .bits_info(def.vars[*x].ty)
+                    .is_some_and(|i| i.width == c.width)
+            {
+                vd.op = Op::Const(Const::Bits(c.clone()));
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+fn eval_body(
+    def: &Definition,
+    types: &TypeTable,
+    b: usize,
+    info: &BodyInfo,
+    passes: &[Box<dyn Pass>],
+    cand: &[bool],
+    val: &[Option<Cv>],
+) -> BodyEval {
+    let mut body = def.bodies[BodyId::new(b)].clone();
+    subst_reads(&mut body, types, def, val);
+    let opts = OptOptions {
+        parallel: false,
+        dead_storage: false,
+        ..OptOptions::default()
+    };
+    optimize_body(&mut body, types, info, &opts, passes);
+    let mut ev = BodyEval::default();
+    let mut pure = true;
+    for blk in body.blocks.iter() {
+        for &vid in &blk.ops {
+            let vd = &body.values[vid];
+            match &vd.op {
+                Op::Write {
+                    place: Place::Var(v),
+                    value,
+                    kind,
+                } if cand[v.index()] => {
+                    let c = match &body.values[*value].op {
+                        Op::Const(Const::Bits(cb)) => {
+                            let w = types.bits_info(def.vars[*v].ty).map_or(0, |i| i.width);
+                            (cb.width == w).then(|| norm(cb))
+                        }
+                        _ => None,
+                    };
+                    let delayed = matches!(kind, WriteKind::NonBlocking { delay: Some(_) });
+                    ev.writes.push((v.index(), c, delayed));
+                }
+                Op::Write { .. } => {}
+                op => {
+                    if op.has_effect() {
+                        pure = false;
+                    }
+                }
+            }
+        }
+    }
+    ev.straight = pure
+        && body.blocks.len() == 1
+        && matches!(body.blocks[body.entry].term, Terminator::Return(_));
+    ev
+}
+
+/// Does `edge` fire when a watched variable goes from `from` to `to`? Both known.
+fn edge_fires(edge: Edge, from: &Cv, to: &Cv) -> bool {
+    let b0 = |c: &Cv| c.value.first().copied().unwrap_or(0) & 1;
+    match edge {
+        Edge::Change => from.value != to.value || from.unknown != to.unknown,
+        Edge::Pos => b0(from) == 0 && b0(to) == 1,
+        Edge::Neg => b0(from) == 1 && b0(to) == 0,
+        Edge::Event => true,
+    }
+}
+
+fn default_init(d: &Design, ty: TypeId, w: u32) -> Cv {
+    let four = d.types.bits_info(ty).is_some_and(|i| i.four_state);
+    let mut c = Cv::zero(w);
+    if four && d.x_initial {
+        c.unknown.iter_mut().for_each(|u| *u = u64::MAX);
+        c.normalize();
+    }
+    c
+}
+
+/// Tarjan SCC over the K candidates; marks the members of non-trivial cycles (and self loops).
+fn cyclic(n: usize, edges: &[Vec<usize>]) -> Vec<bool> {
+    let mut index = vec![usize::MAX; n];
+    let mut low = vec![0usize; n];
+    let mut on = vec![false; n];
+    let mut stack: Vec<usize> = Vec::new();
+    let mut out = vec![false; n];
+    let mut next = 0usize;
+    for root in 0..n {
+        if index[root] != usize::MAX {
+            continue;
+        }
+        let mut call: Vec<(usize, usize)> = vec![(root, 0)];
+        index[root] = next;
+        low[root] = next;
+        next += 1;
+        stack.push(root);
+        on[root] = true;
+        while let Some(&(v, i)) = call.last() {
+            if i < edges[v].len() {
+                call.last_mut().unwrap().1 += 1;
+                let w = edges[v][i];
+                if w == v {
+                    out[v] = true;
+                }
+                if index[w] == usize::MAX {
+                    index[w] = next;
+                    low[w] = next;
+                    next += 1;
+                    stack.push(w);
+                    on[w] = true;
+                    call.push((w, 0));
+                } else if on[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+            } else {
+                call.pop();
+                if let Some(&(p, _)) = call.last() {
+                    low[p] = low[p].min(low[v]);
+                }
+                if low[v] == index[v] {
+                    let mut members = Vec::new();
+                    while let Some(w) = stack.pop() {
+                        on[w] = false;
+                        members.push(w);
+                        if w == v {
+                            break;
+                        }
+                    }
+                    if members.len() > 1 {
+                        for m in members {
+                            out[m] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A body is empty of effects when nothing in it can be observed: no effect op, and control
+/// flow only by plain jumps, branches, waits and returns.
+fn effectless(b: &Body) -> bool {
+    b.blocks.iter().all(|blk| {
+        blk.ops.iter().all(|v| !b.values[*v].op.has_effect())
+            && matches!(
+                blk.term,
+                Terminator::Jump(_)
+                    | Terminator::Branch { .. }
+                    | Terminator::Return(_)
+                    | Terminator::Wait { .. }
+            )
+    })
+}
+
+/// Run the pass on a single-instance design. `None`: not applicable or nothing found.
+pub fn run(d: &Design, opts: &Options) -> Option<Out> {
+    if d.insts.len() != 1
+        || d.defs.len() != 1
+        || d.tops.len() != 1
+        || !d.exports.is_empty()
+        || !d.inline_c.is_empty()
+    {
+        return None;
+    }
+    let did = DefId::new(0);
+    let def = &d.defs[did];
+    let types = &d.types;
+    let nv = def.vars.len();
+    let nb = def.bodies.len();
+    let sc = scan(def);
+    let mut rep = Report {
+        vars: nv,
+        ..Report::default()
+    };
+
+    // -- structure and initial values -------------------------------------------------------
+    let passes = pipeline(&OptOptions {
+        dead_storage: false,
+        ..OptOptions::default()
+    });
+    let infos = body_infos(def, Arc::from(Vec::new()), false);
+    let pinned = sens_pinned(def);
+    let mut init: Vec<Option<Cv>> = vec![None; nv];
+    let mut cand = vec![false; nv];
+    for (vid, v) in def.vars.iter_enumerated() {
+        let i = vid.index();
+        let Some(bi) = types.bits_info(v.ty) else {
+            continue;
+        };
+        let kind_ok = match &v.kind {
+            VarKind::Param { .. } => false,
+            VarKind::Port { dir } => *dir == PortDir::Output && sc.nwrites[i] == 1,
+            VarKind::Net { resolution, .. } => {
+                *resolution == Resolution::Wire && sc.nwrites[i] == 1 && sc.writers[i].len() == 1
+            }
+            VarKind::Variable { .. } => true,
+        };
+        if !kind_ok
+            || sc.bad[i]
+            || v.attrs.public
+            || v.attrs.public_rd
+            || v.attrs.forceable
+            || v.attrs.proc_tri
+        {
+            continue;
+        }
+        let c = match v.init {
+            None => Some(default_init(d, v.ty, bi.width)),
+            Some(b) => {
+                let mut body = def.bodies[b].clone();
+                let o = OptOptions {
+                    parallel: false,
+                    dead_storage: false,
+                    ..OptOptions::default()
+                };
+                optimize_body(&mut body, types, &infos[b.index()], &o, &passes);
+                match &body.blocks[body.entry].term {
+                    Terminator::Return(Some(r)) => match &body.values[*r].op {
+                        Op::Const(Const::Bits(cb)) if cb.width == bi.width => Some(norm(cb)),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            }
+        };
+        if let Some(c) = c {
+            if c.has_unknown() {
+                rep.skipped_unknown += 1;
+                continue;
+            }
+            init[i] = Some(c);
+            cand[i] = true;
+            rep.eligible += 1;
+        }
+    }
+    rep.f_assumed = rep.eligible;
+    // K eligibility: every writer is the body of a comb process; no cycles among them
+    let mut k_elig: Vec<bool> = (0..nv)
+        .map(|i| {
+            cand[i]
+                && !sc.writers[i].is_empty()
+                && sc.writers[i].iter().all(|&b| sc.body_comb[b])
+                && !sc.watched_other[i]
+        })
+        .collect();
+    {
+        let ids: Vec<usize> = (0..nv).filter(|&i| k_elig[i]).collect();
+        let pos: HashMap<usize, usize> = ids.iter().enumerate().map(|(n, &v)| (v, n)).collect();
+        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); ids.len()];
+        for (n, &v) in ids.iter().enumerate() {
+            for &b in &sc.writers[v] {
+                for r in &sc.body_reads[b] {
+                    if let Some(&m) = pos.get(r) {
+                        edges[m].push(n);
+                    }
+                }
+            }
+        }
+        let cy = cyclic(ids.len(), &edges);
+        for (n, &v) in ids.iter().enumerate() {
+            if cy[n] {
+                k_elig[v] = false;
+            }
+        }
+    }
+    if rep.eligible == 0 {
+        return None;
+    }
+    // bodies that write a candidate
+    let mut writer_body = vec![false; nb];
+    for i in 0..nv {
+        if cand[i] {
+            for &b in &sc.writers[i] {
+                writer_body[b] = true;
+            }
+        }
+    }
+
+    // -- fixpoint -----------------------------------------------------------------------------
+    let mut val: Vec<Option<Cv>> = (0..nv).map(|i| init[i].clone()).collect();
+    let mut f_alive: Vec<bool> = cand.clone();
+    let mut contrib: Vec<Option<BodyEval>> = vec![None; nb];
+    let mut queue: Vec<usize> = (0..nb).filter(|&b| writer_body[b]).collect();
+    let mut verified = false;
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        if guard > 100_000 {
+            return None;
+        }
+        rep.batches += 1;
+        rep.body_evals += queue.len();
+        let snapshot = &val;
+        let results: Vec<(usize, BodyEval)> = queue
+            .par_iter()
+            .map(|&b| {
+                (
+                    b,
+                    eval_body(def, types, b, &infos[b], &passes, &cand, snapshot),
+                )
+            })
+            .collect();
+        let mut touched: Vec<usize> = Vec::new();
+        for (b, ev) in results {
+            for (v, _, _) in &ev.writes {
+                touched.push(*v);
+            }
+            if let Some(old) = &contrib[b] {
+                for (v, _, _) in &old.writes {
+                    touched.push(*v);
+                }
+            }
+            contrib[b] = Some(ev);
+        }
+        touched.sort_unstable();
+        touched.dedup();
+        let mut changed: Vec<usize> = Vec::new();
+        for &v in &touched {
+            let ini = init[v].as_ref().unwrap();
+            let mut all_init = true;
+            let mut kc: Option<Cv> = None;
+            let mut k_ok = k_elig[v] && !sc.writers[v].is_empty();
+            for &b in &sc.writers[v] {
+                let ev = contrib[b]
+                    .as_ref()
+                    .expect("every writer body was evaluated");
+                if !ev.straight {
+                    k_ok = false;
+                }
+                for (x, c, delayed) in &ev.writes {
+                    if *x != v {
+                        continue;
+                    }
+                    if *delayed {
+                        k_ok = false;
+                    }
+                    match c {
+                        Some(c) => {
+                            if c != ini {
+                                all_init = false;
+                            }
+                            match &kc {
+                                None => kc = Some(c.clone()),
+                                Some(o) if o == c => {}
+                                Some(_) => k_ok = false,
+                            }
+                        }
+                        None => {
+                            all_init = false;
+                            k_ok = false;
+                        }
+                    }
+                }
+            }
+            if !all_init {
+                f_alive[v] = false;
+            }
+            let mut newv: Option<Cv> = None;
+            if f_alive[v] {
+                newv = Some(ini.clone());
+            } else if k_ok && let Some(c) = &kc {
+                let fires = sc.watched[v].iter().any(|e| edge_fires(*e, ini, c));
+                if !c.has_unknown() && !fires {
+                    newv = Some(c.clone());
+                }
+            }
+            if newv != val[v] {
+                val[v] = newv;
+                changed.push(v);
+            }
+        }
+        if changed.is_empty() {
+            if verified {
+                break;
+            }
+            // quiescent: check every body again under the final facts
+            verified = true;
+            queue = (0..nb).filter(|&b| writer_body[b]).collect();
+            continue;
+        }
+        verified = false;
+        let mut next: Vec<usize> = Vec::new();
+        for &v in &changed {
+            for &b in &sc.readers[v] {
+                if writer_body[b] {
+                    next.push(b);
+                }
+            }
+        }
+        next.sort_unstable();
+        next.dedup();
+        queue = next;
+    }
+
+    // -- result ---------------------------------------------------------------------------------
+    let mut consts: Vec<(usize, char)> = Vec::new();
+    for i in 0..nv {
+        if val[i].is_some() {
+            let kind = if f_alive[i] { 'F' } else { 'K' };
+            consts.push((i, kind));
+            if kind == 'F' {
+                rep.f_const += 1;
+            } else {
+                rep.k_const += 1;
+            }
+            rep.names.push((
+                def.vars[VarId::new(i)].name.as_str().to_string(),
+                kind,
+                hex(val[i].as_ref().unwrap()),
+            ));
+        }
+    }
+    if let Some(path) = &opts.dump {
+        let mut s = String::new();
+        for (n, k, v) in &rep.names {
+            s.push_str(&format!("{k} {v} {n}\n"));
+        }
+        let _ = std::fs::write(path, s);
+    }
+    if opts.log {
+        eprintln!(
+            "carc-seqconst: vars {}, eligible {} (x/z skipped {}), proved constant {} (F {}, K {}), {} body evals in {} batches",
+            rep.vars,
+            rep.eligible,
+            rep.skipped_unknown,
+            consts.len(),
+            rep.f_const,
+            rep.k_const,
+            rep.body_evals,
+            rep.batches
+        );
+    }
+    if consts.is_empty() {
+        return None;
+    }
+
+    // -- rewrite --------------------------------------------------------------------------------
+    let mut d2 = d.clone();
+    let is_const: Vec<bool> = (0..nv).map(|i| val[i].is_some()).collect();
+    let mut removed_writes = 0usize;
+    let mut subst = 0usize;
+    let mut touched_body = vec![false; nb];
+    {
+        let Design { types, defs, .. } = &mut d2;
+        let types: &TypeTable = types;
+        let def2 = &mut defs[did];
+        let results: Vec<(usize, usize, bool)> = def2
+            .bodies
+            .as_mut_slice()
+            .par_iter_mut()
+            .enumerate()
+            .map(|(bi, body)| {
+                let mut rm = 0usize;
+                for blk in body.blocks.iter_mut() {
+                    let values = &body.values;
+                    let before = blk.ops.len();
+                    blk.ops.retain(|&v| {
+                        !matches!(&values[v].op,
+                            Op::Write { place: Place::Var(x), .. } if is_const[x.index()])
+                    });
+                    rm += before - blk.ops.len();
+                }
+                let n = subst_reads(body, types, def, &val);
+                let changed = rm > 0 || n > 0;
+                if changed && !pinned[bi] {
+                    let o = OptOptions {
+                        parallel: false,
+                        dead_storage: false,
+                        ..OptOptions::default()
+                    };
+                    optimize_body(body, types, &infos[bi], &o, &passes);
+                }
+                (rm, n, changed)
+            })
+            .collect();
+        for (bi, (rm, n, ch)) in results.into_iter().enumerate() {
+            removed_writes += rm;
+            subst += n;
+            touched_body[bi] = ch && rm > 0;
+        }
+    }
+    rep.writes_removed = removed_writes;
+    rep.reads_substituted = subst;
+    // the constant variables: K values that differ from the initial one become the initialiser
+    for &(i, kind) in &consts {
+        let vid = VarId::new(i);
+        let c = val[i].clone().unwrap();
+        let def2 = &mut d2.defs[did];
+        if kind == 'K' {
+            let ty = def2.vars[vid].ty;
+            let body = const_body(ty, c);
+            match def2.vars[vid].init {
+                Some(b) => def2.bodies[b] = body,
+                None => {
+                    let b = def2.bodies.push(body);
+                    def2.vars[vid].init = Some(b);
+                }
+            }
+        }
+        // a net with no driver left is plain storage now
+        if matches!(def2.vars[vid].kind, VarKind::Net { .. }) {
+            def2.vars[vid].kind = VarKind::Variable {
+                lifetime: Lifetime::Static,
+            };
+        }
+    }
+    // processes that only wrote constants
+    let nprocs = d2.defs[did].procs.len();
+    let mut removed = vec![false; nprocs];
+    {
+        let def2 = &d2.defs[did];
+        for (pid, p) in def2.procs.iter_enumerated() {
+            if touched_body[p.body.index()] && effectless(&def2.bodies[p.body]) {
+                removed[pid.index()] = true;
+            }
+        }
+    }
+    let has_proc_target = d2.defs[did].bodies.iter().any(|b| {
+        b.blocks.iter().any(|blk| {
+            matches!(&blk.term, Terminator::Disable(Target::Process(_)))
+                || blk
+                    .ops
+                    .iter()
+                    .any(|v| matches!(&b.values[*v].op, Op::Disable(Target::Process(_))))
+        })
+    });
+    let def2 = &mut d2.defs[did];
+    if has_proc_target {
+        for (i, r) in removed.iter().enumerate() {
+            if *r {
+                let b = def2.procs[ProcId::new(i)].body;
+                let blk = def2.bodies[b].entry;
+                def2.bodies[b].blocks[blk].ops.clear();
+            }
+        }
+    } else {
+        let mut newprocs: IndexVec<ProcId, Process> = IndexVec::new();
+        let mut newid: Vec<Option<ProcId>> = vec![None; nprocs];
+        for (pid, p) in def2.procs.iter_enumerated() {
+            if removed[pid.index()] {
+                continue;
+            }
+            newid[pid.index()] = Some(newprocs.push(p.clone()));
+        }
+        def2.procs = newprocs;
+        def2.drives = def2
+            .drives
+            .iter()
+            .filter_map(|(p, s)| newid[p.index()].map(|n| (n, *s)))
+            .collect();
+    }
+    rep.procs_removed = removed.iter().filter(|r| **r).count();
+    if opts.log {
+        eprintln!(
+            "carc-seqconst: {} writes removed, {} reads replaced, {} processes removed",
+            rep.writes_removed, rep.reads_substituted, rep.procs_removed
+        );
+    }
+    Some(Out {
+        design: d2,
+        report: rep,
+    })
+}
+
+/// A body returning the constant `c` of type `ty`.
+fn const_body(ty: TypeId, c: Cv) -> Body {
+    let mut values: IndexVec<ValueId, ValueDef> = IndexVec::new();
+    let v = values.push(ValueDef {
+        ty,
+        op: Op::Const(Const::Bits(c)),
+        loc: SrcLoc::NONE,
+    });
+    let mut blocks: IndexVec<BlockId, Block> = IndexVec::new();
+    let entry = blocks.push(Block {
+        ops: vec![v],
+        term: Terminator::Return(Some(v)),
+        term_loc: SrcLoc::NONE,
+    });
+    Body {
+        blocks,
+        values,
+        locals: IndexVec::new(),
+        entry,
+        params: Vec::new(),
+        time_unit: None,
+    }
+}

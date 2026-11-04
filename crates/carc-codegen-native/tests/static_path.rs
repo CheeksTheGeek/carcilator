@@ -1983,6 +1983,37 @@ fn wake_domain_clusters_keep_the_result() {
     }
 }
 
+/// `CARC_SEQCONST` (lane v8-seqconst): flops that never leave their initial value and wires tied
+/// to constants are folded away; the result equals the interpreter's and the static part is
+/// smaller. The reset-1 register `ones` (initial 0, reset 1) is not constant, so `o0` and `o1`
+/// still print 1 after the reset.
+#[test]
+fn sequential_constants_keep_the_result() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/seqconst.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let off = run_generated(&d, "seqconst_off");
+    let units_off = last_static_units();
+    unsafe { std::env::set_var("CARC_SEQCONST", "1") };
+    let on = run_generated(&d, "seqconst_on");
+    let units_on = last_static_units();
+    unsafe { std::env::remove_var("CARC_SEQCONST") };
+    assert_eq!(want, off, "native (off) differs from the interpreter");
+    assert_eq!(
+        want, on,
+        "native (CARC_SEQCONST=1) differs from the interpreter"
+    );
+    assert!(
+        on.1.contains("01"),
+        "the reset-1 register reaches 1: {}",
+        on.1
+    );
+    assert!(
+        units_on < units_off,
+        "constant flops removed: {units_on} static units against {units_off}"
+    );
+}
+
 /// A wire a clocked process prints (`$display` argument) keeps its storage and its marks: the
 /// design of `cluster_internal_wires_are_locals` with `w2` printed has one local fewer.
 #[test]

@@ -35,7 +35,10 @@ fn same(name: &str, src: &str) {
     assert_eq!(last_static_units(), 0, "{name}: expected the event kernel");
     // the plain generator (static partition for what the force does not touch)
     let got = run_generated(&d, &format!("{name}_s"));
-    assert_eq!(want, got, "{name}: static partition differs from the interpreter");
+    assert_eq!(
+        want, got,
+        "{name}: static partition differs from the interpreter"
+    );
 }
 
 #[test]

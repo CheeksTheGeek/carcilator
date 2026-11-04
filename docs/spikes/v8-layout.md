@@ -45,11 +45,20 @@ OpenTitan hello, stdout identical to Verilator (0 differing lines) in every row.
 | integ/v34 (all switches off) | 5.50 / 5.57 s | 45.7 G | 0.499 G |
 | + layout + wshift + array alias (m1) | 5.40 / 5.57 s | 46.1 G | 0.355 G (-29 %) |
 | + chain-select fusion (m2) | 5.19 / 5.38 s | 43.8 G | 0.356 G |
-| + local alias (m3) | see the hand-back | | |
+| + local alias (m3, all defaults) | 4.39 / 4.41 s (-18 %) | 38.2 G (-16 %) | 0.300 G (-40 %) |
 | Verilator (integrator) | 11.4-11.7 s | 78.3 G | 0.48 G |
 
 Small designs, base vs layout (L1d misses): EL2 dhry 19.2 M -> 14.7 M, C906 memcpy 288 M -> 246 M, E906 cmark
 800 M -> 550 M, E902 cmark 7.6 M -> 7.2 M; cycles within noise; outputs identical to Verilator ignoring `- ` lines.
+
+Small designs, integ/v32-era base vs final (instructions, L1d misses): EL2 dhry 4.53 G -> 4.48 G, 18.3 M -> 12.8-14.7 M
+(cycles 1.47 G both, Verilator 1.59 G); E902 cmark 13.12 G -> 13.10 G, misses equal (cycles 4.62 -> 4.57 G, Verilator
+5.85 G); C906 memcpy 11.29 G -> 11.28 G, 262-273 M -> 227 M (Verilator 161 M); E906 cmark 37.8 G -> 37.76 G, 725 M ->
+513 M (cycles 15.2 -> 14.9 G, Verilator 17.0 G). Outputs identical to Verilator (ignoring `- ` lines) for all four.
+
+Regress (scheduling filter + case|inside|param|array|wide|struct|unpack|shift|concat|select, 852 tests, no
+`t_fork_finish` pass->fail): interp 590 pass, native-only 606 pass, both equal to the baseline TSVs over the same tests
+(0 pass->nonpass). Crate tests of carc-codegen-native, `--test-threads 1`: 349 passed, 0 failed, 2 ignored.
 
 ## Not done
 * `f0_67`/`f0_66` (keccak `function`s over 1 600-bit values) still run 1 600-iteration bit loops, as the

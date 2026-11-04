@@ -90,4 +90,4 @@ all four:
   0 fail, including the five tests of section 2; `four_state_nets_read_by_static_units_are_native_two_plane_fields` passed here).
 * Regress `-j 2`, CPUs 17-21, 693 tests (the scheduling filter plus `t_(x_|four|wide|func|unopt|array|unpacked|mem)`; `t_fork_finish`
   is not matched): native-only 463 pass = 463 baseline (`regress-status-native.tsv`), hybrid-allowed 463 = 463, no pass -> fail,
-  no fail -> pass; interpreter run: see the hand-back (the interpreter path does not use `carc-codegen-native`).
+  no fail -> pass; interpreter 445 = 445 (`regress-status-v2.tsv`), no pass -> fail.

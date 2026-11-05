@@ -507,6 +507,27 @@ pub fn last_excluded_arrays() -> usize {
     LAST_EXCLUDED.with(|c| c.get())
 }
 
+/// `CARC_NATIVE_LOG=1`: print the resident and peak memory of the process at a generator milestone.
+pub(crate) fn memlog(what: &str) {
+    if std::env::var_os("CARC_NATIVE_LOG").is_none() {
+        return;
+    }
+    let st = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let get = |k: &str| {
+        st.lines()
+            .find(|l| l.starts_with(k))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0)
+            / 1024
+    };
+    eprintln!(
+        "carc-native: mem {what}: rss {} MB, peak {} MB",
+        get("VmRSS:"),
+        get("VmHWM:")
+    );
+}
+
 /// A generated source at least this big is cut into library crates (`crates.rs`); below it one
 /// crate builds fine and keeps cross-function inlining.
 const SPLIT_MIN_BYTES: usize = 64 << 20;

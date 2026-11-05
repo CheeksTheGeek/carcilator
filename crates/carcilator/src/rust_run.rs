@@ -462,15 +462,54 @@ fn public_flags(opts: &Options) -> (bool, bool) {
     (all_public, all_rw)
 }
 
+/// Return the free heap pages to the OS (glibc `malloc_trim`).
+pub(crate) fn release_free_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        if std::env::var_os("CARC_NO_TRIM").is_none() {
+            // SAFETY: plain libc call with no pointer arguments
+            unsafe {
+                malloc_trim(0);
+            }
+        }
+    }
+}
+
+/// `CARC_NATIVE_LOG=1`: resident memory at a driver milestone.
+fn rss_log(what: &str) {
+    if std::env::var_os("CARC_NATIVE_LOG").is_none() {
+        return;
+    }
+    let st = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let rss = st
+        .lines()
+        .find(|l| l.starts_with("VmRSS:"))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0)
+        / 1024;
+    eprintln!("carc-native: mem {what}: rss {rss} MB");
+}
+
 fn main_rust_inner(opts: &Options, design: sv_lang::Design, diag: &mut Diag) -> i32 {
     diag.exit_if_errors();
+    rss_log("before elaborate");
     let elaborated = crate::interp_run::elaborate(&design, diag, opts);
+    rss_log("elaborated");
     // The slang compilation (parse trees and AST, 2 GB of BlackParrot 2x2's 5 GB peak) is not read
     // again: free it before the schedule and the code generator take their memory.
     // `CARC_KEEP_FRONT=1` keeps it (A/B switch).
     if std::env::var_os("CARC_KEEP_FRONT").is_none() {
         drop(design);
     }
+    rss_log("slang freed");
+    // freed pages the allocator keeps still count against the process (and the cgroup): hand them back
+    // (`CARC_NO_TRIM=1` = A/B switch)
+    release_free_memory();
+    rss_log("trimmed");
     let Some(mut d) = elaborated else {
         return 1;
     };

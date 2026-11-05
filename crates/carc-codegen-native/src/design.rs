@@ -642,6 +642,9 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
             return Ok(em);
         }
     }
+    // the rounds below plan this same design again with other arrays excluded
+    crate::memlog("plan start");
+    let keep = crate::stat::AnalysisCache::new(design);
     let mut excluded_rounds = 0;
     let planned = loop {
         let planned = match crate::stat::plan(design, true, testbench.is_some(), false, lay.max_ops)
@@ -736,6 +739,9 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
         // may take the static schedule; otherwise the hierarchy runs on the event kernel, and a
         // flat kernel design is kept only when the hierarchical emitter cannot take it.
         other => {
+            // the analysis of this design is not needed again; the flattened one gets its own
+            drop(keep);
+            crate::memlog("before flatten");
             let why = match other {
                 Ok(_) => "hierarchy without a static schedule".to_string(),
                 Err(GenError::Unsupported(m)) => m,
@@ -759,7 +765,12 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
                     carc_schedule::flatten::flatten(design)
                 })
                 .map_err(|e| e.to_string())
-                .and_then(|f| emit_planned(&f.design, testbench, lay).map_err(|e| e.to_string()))
+                .and_then(|f| {
+                    crate::memlog("flattened");
+                    let r = emit_planned(&f.design, testbench, lay).map_err(|e| e.to_string());
+                    crate::memlog("flat emitted");
+                    r
+                })
                 .and_then(|em| {
                     if has_model(&em, lay) {
                         Ok(em)

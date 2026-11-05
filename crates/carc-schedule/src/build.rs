@@ -1861,6 +1861,18 @@ impl<'a> Sched<'a> {
             }
             buf.finish()
         };
+        // (blocking writers only: a variable some unit writes non-blockingly keeps its conflict)
+        // and only when every writer is a clocked body
+        let nba_written = {
+            let mut buf = carc_analyze::AccessBuf::default();
+            for u in units.iter() {
+                buf.extend_set(&u.writes_nba);
+                if u.class != UnitClass::Clocked {
+                    buf.extend_set(&u.writes);
+                }
+            }
+            buf.finish()
+        };
         let unread_rule = std::env::var_os("CARC_NO_UNREAD_PRIVATE").is_none();
         let is_private = |slot: SlotId, lo: u64, hi: u64| {
             let acc = Access {
@@ -1869,7 +1881,10 @@ impl<'a> Sched<'a> {
                 hi,
                 exact: true,
             };
-            !nonpriv.overlaps_access(&acc) || (unread_rule && !nonread.overlaps_access(&acc))
+            !nonpriv.overlaps_access(&acc)
+                || (unread_rule
+                    && !nonread.overlaps_access(&acc)
+                    && !nba_written.overlaps_access(&acc))
         };
         for c in &g.drivers.conflicts {
             if is_private(c.slot, c.lo, c.hi) {

@@ -2258,6 +2258,66 @@ fn plan_with(
             if both.is_empty() {
                 continue;
             }
+            // Disjoint exact bits, the blocking ones written by combinational units only
+            // (`assign q[0] = ..;` beside `q[i+1] <= q[i]` flops): the shadow is copied from the
+            // variable just before its non-blocking writer runs and committed right after, and no
+            // combinational unit runs in between, so the committed copy carries the other bits
+            // unchanged. `CARC_NO_MIXED_BITS=1` keeps the rejection.
+            let clocked_units: BTreeSet<(usize, usize)> = sch
+                .clocked
+                .iter()
+                .flat_map(|g| g.units.iter())
+                .map(|u| (insts[&u.inst].def.index(), u.unit.index()))
+                .collect();
+            let disjoint = |v: usize| -> bool {
+                if std::env::var_os("CARC_NO_MIXED_BITS").is_some() || dyn_writes.contains(&v) {
+                    return false;
+                }
+                let def = carc_ir::DefId::new(*o);
+                let da = &an.defs[def];
+                let var = carc_ir::VarId::new(v);
+                let (mut nb, mut bl): (Vec<(u64, u64)>, Vec<(u64, u64)>) = (Vec::new(), Vec::new());
+                for ((di, ui), (_, wr)) in &fn_io {
+                    let mine: Vec<_> = wr
+                        .iter()
+                        .filter(|x| x.2.index() == *o && x.1 == v)
+                        .collect();
+                    if mine.is_empty() {
+                        continue;
+                    }
+                    if *di != *o
+                        || mine.iter().any(|x| x.0 != "s")
+                        || (mine.iter().any(|x| x.3) && mine.iter().any(|x| !x.3))
+                        || (!mine[0].3 && clocked_units.contains(&(*di, *ui)))
+                    {
+                        return false;
+                    }
+                    let mut iv = Vec::new();
+                    let u = &da.units[carc_analyze::UnitId::new(*ui)];
+                    for a in u.writes.iter() {
+                        if da.slots.as_var(a.slot) == Some(var) {
+                            if !a.exact {
+                                return false;
+                            }
+                            iv.push((a.lo, a.hi));
+                        }
+                    }
+                    if iv.is_empty() {
+                        return false;
+                    }
+                    if mine[0].3 {
+                        nb.extend(iv)
+                    } else {
+                        bl.extend(iv)
+                    }
+                }
+                !bl.iter()
+                    .any(|(l, h)| nb.iter().any(|(nl, nh)| l < nh && nl < h))
+            };
+            let both: BTreeSet<usize> = both.into_iter().filter(|v| !disjoint(*v)).collect();
+            if both.is_empty() {
+                continue;
+            }
             mixed = true;
             if std::env::var_os("CARC_MIXED_LOG").is_some() {
                 for v in &both {

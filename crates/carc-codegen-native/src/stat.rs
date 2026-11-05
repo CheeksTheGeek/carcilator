@@ -949,8 +949,8 @@ fn plan_with(
         // a combinational unit may hold a `unique`/`priority` case too: its no-match warning is queued and
         // told after the static evaluation like a clocked unit's (CSR file of the CVA6 core: its
         // `always_comb` stayed on the event kernel for it). `CARC_NO_COMB_UNIQUE_WARN=1` keeps them out.
-        let warn_ok = (clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui)))
-            || std::env::var_os("CARC_NO_COMB_UNIQUE_WARN").is_none();
+        let ctx_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
+        let warn_ok = ctx_ok || std::env::var_os("CARC_NO_COMB_UNIQUE_WARN").is_none();
         // The emitter of this unit: the two-state one, or (`quad`) the one that also holds
         // four-state values as `Q`s and reads and writes the native two-plane variables.
         let mk = |quad: bool| {
@@ -1004,7 +1004,7 @@ fn plan_with(
             let _ = p;
         }
         if needs_ctx(d, def, None, body) {
-            if !warn_ok {
+            if !ctx_ok {
                 // the unit stays on the event kernel (replanned)
                 unit_failed((di, ui), "system task context without a warning scope");
                 failed_units = true;
@@ -2078,8 +2078,8 @@ fn plan_with(
             // a combinational unit may hold a `unique`/`priority` case too: its no-match warning is queued and
             // told after the static evaluation like a clocked unit's (CSR file of the CVA6 core: its
             // `always_comb` stayed on the event kernel for it). `CARC_NO_COMB_UNIQUE_WARN=1` keeps them out.
-            let warn_ok = (clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui)))
-                || std::env::var_os("CARC_NO_COMB_UNIQUE_WARN").is_none();
+            let ctx_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
+            let warn_ok = ctx_ok || std::env::var_os("CARC_NO_COMB_UNIQUE_WARN").is_none();
             let mut f = Fast::new(d, def, &kids, body, "s")
                 .with_warn(warn_ok)
                 .with_funcs(fsink.clone())

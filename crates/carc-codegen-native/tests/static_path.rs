@@ -2010,36 +2010,40 @@ fn wake_domain_clusters_keep_the_result() {
     }
 }
 
-/// `CARC_DW_TABLE=1` (lane v8-dispatch): the dirty words dispatch through a table of the cluster
-/// functions (an indirect call) instead of a `match`; the result is the interpreter's, also with
-/// clusters of one to three steps (many words' worth of bits, bit 63 included by the loop form).
+/// The dirty words dispatch through a table of the cluster functions (an indirect call, lane
+/// v8-dispatch) instead of a `match` (`CARC_DW_MATCH=1` keeps it); the result is the interpreter's
+/// in both forms, also with clusters of one or two steps (several words of bits, bit 63 included
+/// by the loop form).
 #[test]
 fn dirty_word_table_dispatch_keeps_the_result() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
-    for dom in [false, true] {
+    for (dom, matched) in [(false, false), (true, false), (false, true), (true, true)] {
         unsafe {
-            std::env::set_var("CARC_DW_TABLE", "1");
+            if matched {
+                std::env::set_var("CARC_DW_MATCH", "1");
+            }
             if dom {
                 std::env::set_var("CARC_DOMAIN", "4");
                 std::env::set_var("CARC_DOM_MIN", "1");
                 std::env::set_var("CARC_DOM_MAX", "2");
             }
         }
-        let got = run_generated(&d, &format!("dw_table_{dom}"));
+        let got = run_generated(&d, &format!("dw_table_{dom}_{matched}"));
         let src = last_source();
         unsafe {
-            std::env::remove_var("CARC_DW_TABLE");
+            std::env::remove_var("CARC_DW_MATCH");
             std::env::remove_var("CARC_DOMAIN");
             std::env::remove_var("CARC_DOM_MIN");
             std::env::remove_var("CARC_DOM_MAX");
         }
+        assert_eq!(want, got, "native (domain {dom}, match {matched}) differs");
         assert_eq!(
-            want, got,
-            "native with CARC_DW_TABLE=1 (domain {dom}) differs"
+            src.contains("static DT0:"),
+            !matched,
+            "the dispatch table is emitted unless CARC_DW_MATCH=1"
         );
-        assert!(src.contains("static DT0:"), "the dispatch table is emitted");
     }
 }
 

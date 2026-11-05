@@ -4724,10 +4724,11 @@ fn plan_with(
             );
             functions += 1;
         }
-        // `CARC_DW_TABLE=1` (generation time): the dispatch of a dirty word is one indirect call
-        // through a table of the cluster functions (the switch is an indirect jump, a direct call
-        // and a jump back).
-        let dw_table = std::env::var_os("CARC_DW_TABLE").is_some();
+        // The dispatch of a dirty word is one indirect call through a table of the cluster
+        // functions (a `match` is an indirect jump, a direct call and a jump back, and 64 arms of
+        // code per word: EL2 dhry L1i misses 6.3 M -> 3.5 M). `CARC_DW_MATCH=1` (generation time)
+        // keeps the `match` for an A/B run.
+        let dw_table = std::env::var_os("CARC_DW_MATCH").is_none();
         for (w, chunk) in cl_calls.chunks(64).enumerate() {
             if old_dw {
                 let _ = writeln!(

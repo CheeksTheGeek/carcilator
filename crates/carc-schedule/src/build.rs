@@ -1824,13 +1824,36 @@ impl<'a> Sched<'a> {
             }
             buf.finish()
         };
+        // Bits no unit reads or waits on except as its own temporary: whatever order the writers
+        // run in, nothing observes the stored value (`random_key_size` of the Caliptra testbench,
+        // assigned by 384 generate copies and read only inside the one that forces with it).
+        // `CARC_NO_UNREAD_PRIVATE=1` switches the rule off.
+        let nonread = {
+            let mut buf = carc_analyze::AccessBuf::default();
+            for u in units.iter() {
+                let rs = u
+                    .reads
+                    .iter()
+                    .chain(u.trigger.iter())
+                    .chain(u.forced.iter())
+                    .chain(u.watches.iter().flat_map(|w| w.iff_reads.iter()))
+                    .chain(u.watches.iter().flat_map(|w| w.acc.iter()));
+                for a in rs {
+                    let one = AccessSet::from_raw(vec![*a]);
+                    buf.extend_set(&one.subtract(&u.temps));
+                }
+            }
+            buf.finish()
+        };
+        let unread_rule = std::env::var_os("CARC_NO_UNREAD_PRIVATE").is_none();
         let is_private = |slot: SlotId, lo: u64, hi: u64| {
-            !nonpriv.overlaps_access(&Access {
+            let acc = Access {
                 slot,
                 lo,
                 hi,
                 exact: true,
-            })
+            };
+            !nonpriv.overlaps_access(&acc) || (unread_rule && !nonread.overlaps_access(&acc))
         };
         for c in &g.drivers.conflicts {
             if is_private(c.slot, c.lo, c.hi) {
@@ -1895,7 +1918,8 @@ impl<'a> Sched<'a> {
                     _ => String::from("?"),
                 };
                 eprintln!(
-                    "SCHED-CONFLICT var {nm} kind {:?} precise {} writers {} first {:?}",
+                    "SCHED-CONFLICT slot {} var {nm} kind {:?} precise {} writers {} first {:?}",
+                    c.slot.index(),
                     c.kind,
                     c.precise,
                     c.units.len(),

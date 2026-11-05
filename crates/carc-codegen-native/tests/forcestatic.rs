@@ -166,3 +166,34 @@ endmodule
         2,
     );
 }
+
+/// A variable that 4 same-edge copies assign blockingly (different values) and nothing reads
+/// outside the copy that forces with it: its value is unobservable, so the copies do not conflict.
+#[test]
+fn write_only_shared_variable_is_not_a_conflict() {
+    check(
+        "fs_unread",
+        r#"
+module top;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [3:0] n = 0;
+  logic [15:0] v;
+  logic [3:0] junk;
+  always_comb v = {12'h0, n};
+  always @(posedge clk) n <= n + 1;
+  always @(posedge clk) $display("%0t n=%0d v=%h", $time, n, v);
+  genvar g;
+  for (g = 0; g < 4; g++) begin : u
+    always @(negedge clk) begin
+      if (n == 3) begin
+        junk = n + 4'(g);
+        if (g == 2) force v[7:4] = junk;
+      end else if (n == 8) release v[7:4];
+    end
+  end
+  initial #200 $finish;
+endmodule
+"#,
+        2,
+    );
+}

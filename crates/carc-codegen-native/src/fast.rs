@@ -4048,6 +4048,7 @@ impl<'a> Fast<'a> {
                     String::new()
                 };
                 // more than one arm matches (LRM 12.5.3): reported, the first match is taken
+                let mut overlap: Option<String> = None;
                 if check.checks_overlap()
                     && label_conds.len() > 1
                     && carc_ir::switch_may_overlap(self.body, cases, *cm)
@@ -4058,9 +4059,12 @@ impl<'a> Fast<'a> {
                         .collect::<Vec<_>>()
                         .join(" + ");
                     let w = report(self, check.overlap_msg())?;
-                    s = format!("{{ if {n} > 1 {{ {w} }}\n{s} }}");
+                    overlap = Some(format!("if {n} > 1 {{ {w} }}\n"));
                 }
                 let _ = write!(s, "{{ {warn}{} }}", self.jleaf(*default));
+                if let Some(o) = overlap {
+                    s = format!("{{ {o}{s} }}");
+                }
                 let st = self.jstmt(&s);
                 let _ = writeln!(self.out, "{st}");
             }

@@ -5452,35 +5452,42 @@ pub fn setb(v: u128, wv: u32, l: i64, w: u32, val: u128) -> u128 {
     }
     r
 }
-#[cold]
-#[inline(never)]
-pub fn selb_cold(v: u128, wv: u32, l: i64, w: u32) -> u128 {
-    selb(v, wv, l, w)
-}
-#[cold]
-#[inline(never)]
-pub fn setb_cold(v: u128, wv: u32, l: i64, w: u32, val: u128) -> u128 {
-    setb(v, wv, l, w, val)
-}
-/// `selb` for `wv <= 64` and `w <= 64`: an index inside the vector is one shift and one mask in 64 bits.
+/// `selb` for `wv <= 64` and `w <= 64`: `selb` in 64-bit arithmetic (same branches, no `u128` shift by a
+/// variable amount).
 #[inline(always)]
 pub fn selb64(v: u64, wv: u32, l: i64, w: u32) -> u64 {
-    if l >= 0 && l < i64::from(wv) {
+    if l >= 0 {
+        if l >= i64::from(wv) {
+            return 0;
+        }
         let m = if w >= 64 { !0u64 } else { (1u64 << w) - 1 };
-        (v >> l) & m
-    } else {
-        selb_cold(u128::from(v), wv, l, w) as u64
+        return (v >> l) & m;
     }
+    let mut r = 0u64;
+    for i in 0..w.min(64) {
+        let p = l + i64::from(i);
+        if p >= 0 && p < i64::from(wv) {
+            r |= ((v >> p) & 1) << i;
+        }
+    }
+    r
 }
-/// `setb` for `wv <= 64` and `w <= 64`: a window inside the vector is a masked insert in 64 bits.
+/// `setb` for `wv <= 64` and `w <= 64`: a window inside the vector is one masked insert; a window
+/// partly outside goes bit by bit as `setb` does.
 #[inline(always)]
 pub fn setb64(v: u64, wv: u32, l: i64, w: u32, val: u64) -> u64 {
     if l >= 0 && l + i64::from(w) <= i64::from(wv) {
         let m = if w >= 64 { !0u64 } else { (1u64 << w) - 1 };
-        (v & !(m << l)) | ((val & m) << l)
-    } else {
-        setb_cold(u128::from(v), wv, l, w, u128::from(val)) as u64
+        return (v & !(m << l)) | ((val & m) << l);
     }
+    let mut r = v;
+    for i in 0..w {
+        let p = l + i64::from(i);
+        if p >= 0 && p < i64::from(wv) {
+            r = (r & !(1u64 << p)) | (((val >> i) & 1) << p);
+        }
+    }
+    r
 }
 #[inline(always)]
 pub fn powu(a: u128, wa: u32, b: u128, wb: u32, sa: bool, sb: bool) -> u128 {

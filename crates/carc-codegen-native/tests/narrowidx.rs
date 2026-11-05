@@ -31,13 +31,12 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     d
 }
 
-/// Uses of the 128-bit helpers in the generated source, not counting their definitions and the
-/// cold paths of the narrow helpers (a line that is only the call).
+/// Uses of the 128-bit helpers in the generated source, not counting their definitions.
 fn wide_helper_calls(src: &str) -> usize {
     src.lines()
         .filter(|l| {
             let t = l.trim_start();
-            !t.contains("fn ") && !t.starts_with("selb(") && !t.starts_with("setb(")
+            !t.contains("fn ")
         })
         .map(|l| l.matches("setb(").count() + l.matches("selb(").count())
         .sum()

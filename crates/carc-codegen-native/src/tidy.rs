@@ -381,3 +381,122 @@ mod tests {
         );
     }
 }
+
+/// Drop the `v<N>` / `n<N>` fields of the state structs that no code names (lane v8-veer).
+///
+/// A variable the plan proved dead (an unused `SE` tie of every clock gate, an unread enable) keeps
+/// its field and its initialiser: 2.9 KB of VeeR-EL2's 37 KB state, all of it cache the hot fields
+/// could use. A field is named by `<expr>.v<N>` wherever it is read, written or compared, so a field
+/// whose name occurs nowhere else than in its struct and in `D<k>::new()` is not observable. Names
+/// are matched across all structs (a field of another Definition with the same number keeps it).
+/// Fields between an `rs<k>` and the matching `re<k>` stay (a block is read as bytes).
+/// `CARC_NO_DEADFIELD=1` (generation time) keeps them. Returns the new text and the number
+/// dropped; `None` when a struct is not in the emitted shape (one field per line).
+pub(crate) fn drop_dead_fields(src: &str) -> Option<(String, usize)> {
+    if std::env::var_os("CARC_NO_DEADFIELD").is_some() {
+        return None;
+    }
+    // every `.v<N>` / `.n<N>` of the text (the declaration is `pub v<N>:`, the literal `v<N>:`)
+    let mut named: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let b = src.as_bytes();
+    let mut i = 0;
+    while let Some(p) = src[i..].find('.') {
+        let s = i + p + 1;
+        i = s;
+        if s < b.len() && (b[s] == b'v' || b[s] == b'n') {
+            let e = s + 1 + b[s + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+            if e > s + 1 && !(e < b.len() && is_ident(b[e])) {
+                named.insert(&src[s..e]);
+            }
+        }
+    }
+    // the state structs
+    let mut ks: Vec<String> = Vec::new();
+    let mut pos = 0;
+    while let Some(i) = src[pos..].find("\npub struct D") {
+        let h = pos + i + 1;
+        let rest = &src[h + "pub struct D".len()..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && rest[digits..].starts_with(" {\n") {
+            ks.push(rest[..digits].to_string());
+        }
+        pos = h;
+    }
+    let mut out = src.to_string();
+    let mut total = 0usize;
+    for k in ks {
+        let st_head = format!("\npub struct D{k} {{\n");
+        let Some(h) = out.find(&st_head) else {
+            continue;
+        };
+        let body_start = h + st_head.len();
+        let body_end = body_start + out[body_start..].find("\n}\n")? + 1;
+        let body = &out[body_start..body_end];
+        let mut dead: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let mut in_block = false;
+        for l in body.lines() {
+            let f = l.trim().strip_prefix("pub ")?;
+            let name = f.split(':').next()?;
+            if name.starts_with("rs") && name[2..].bytes().all(|c| c.is_ascii_digit()) {
+                in_block = true;
+            } else if name.starts_with("re") && name[2..].bytes().all(|c| c.is_ascii_digit()) {
+                in_block = false;
+            }
+            let var = (name.starts_with('v') || name.starts_with('n'))
+                && name.len() > 1
+                && name[1..].bytes().all(|c| c.is_ascii_digit());
+            if var && !in_block && !named.contains(name) {
+                dead.insert(name);
+            }
+        }
+        if dead.is_empty() {
+            continue;
+        }
+        let imp = format!("impl D{k} {{\n    pub fn new() -> Self {{\n        D{k} {{\n");
+        let lit_start = out.find(&imp)? + imp.len();
+        let lit_end = lit_start + out[lit_start..].find("\n        }\n    }\n}\n")? + 1;
+        let mut n = String::with_capacity(out.len());
+        n.push_str(&out[..body_start]);
+        for l in body.lines() {
+            let name = l.trim().strip_prefix("pub ")?.split(':').next()?;
+            if !dead.contains(name) {
+                n.push_str(l);
+                n.push('\n');
+            }
+        }
+        n.push_str(&out[body_end..lit_start]);
+        for l in out[lit_start..lit_end].lines() {
+            let name = l.trim().split(':').next()?;
+            if !dead.contains(name) {
+                n.push_str(l);
+                n.push('\n');
+            }
+        }
+        n.push_str(&out[lit_end..]);
+        total += dead.len();
+        out = n;
+    }
+    Some((out, total))
+}
+
+#[cfg(test)]
+mod dead_field_tests {
+    use super::drop_dead_fields;
+
+    const SRC: &str = "#[derive(Clone)]\npub struct D0 {\n    pub v1: u8,\n    pub v2: u32,\n    pub n2: u32,\n    pub rs3: [u8; 0],\n    pub v3: u8,\n    pub re3: [u8; 0],\n    pub v4: u8,\n    pub tp0: u8,\n}\n\nimpl D0 {\n    pub fn new() -> Self {\n        D0 {\n            v1: 0,\n            v2: 0,\n            n2: 0,\n            rs3: [0; 0],\n            v3: 0,\n            re3: [0; 0],\n            v4: 0,\n            tp0: 0,\n        }\n    }\n}\n\nfn f(s: &mut D0) { s.v1 = s.v4; s.n2 = 1; }\n";
+
+    #[test]
+    fn a_field_nothing_names_goes_and_the_rest_stays() {
+        let (out, n) = drop_dead_fields(SRC).expect("in shape");
+        // v2 is never named; v3 sits inside a block; n2, v1, v4 are named; tp0 is not a variable
+        assert_eq!(n, 1, "{out}");
+        assert!(!out.contains("v2:") && !out.contains("pub v2"), "{out}");
+        for keep in ["v1", "n2", "v3", "v4", "tp0", "rs3", "re3"] {
+            assert!(out.contains(&format!("pub {keep}:")), "{keep} in {out}");
+            assert!(
+                out.contains(&format!("            {keep}:")),
+                "{keep} literal in {out}"
+            );
+        }
+    }
+}

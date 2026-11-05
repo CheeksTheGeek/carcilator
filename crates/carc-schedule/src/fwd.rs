@@ -222,7 +222,14 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
         cand.insert(bc, (ac, *ur));
     }
     // readers must all be plain comb or clocked units that do not write the source
-    let class_ok = |c: UnitClass| matches!(c, UnitClass::Comb | UnitClass::Clocked);
+    // (a clock-gate latch promoted from a Level unit, `carc_analyze::units::promote_level_latches`,
+    // has no memo of its terms: it reads like a comb unit)
+    let class_ok = |u: &carc_analyze::units::Unit| {
+        matches!(u.class, UnitClass::Comb | UnitClass::Clocked)
+            || (u.class == UnitClass::Latch
+                && u.kind == Some(ProcKind::Always)
+                && std::env::var_os("CARC_NO_LATCH_FWD").is_none())
+    };
     let mut ok_set: HashMap<usize, (usize, UnitRef)> = HashMap::new();
     'cand: for (bc, (ac, ur)) in &cand {
         for &r in &readers[*bc] {
@@ -231,7 +238,7 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
             if is_copy {
                 continue;
             }
-            if !class_ok(ru.class) || ru.flags.suspends || ru.flags.forks {
+            if !class_ok(ru) || ru.flags.suspends || ru.flags.forks {
                 continue 'cand;
             }
             if ru.writes.iter().any(|w| w.slot.index() == *ac) {

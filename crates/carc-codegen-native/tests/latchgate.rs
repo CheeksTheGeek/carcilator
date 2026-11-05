@@ -5,6 +5,10 @@
 mod common;
 use common::*;
 use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// The switches are process-wide: the tests that flip them take turns.
+static ENV: Mutex<()> = Mutex::new(());
 
 fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
@@ -32,6 +36,7 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
 
 /// Native equals the interpreter (when `compare`); returns whether a Level unit is left.
 fn run(name: &str, icg: &str, compare: bool) -> bool {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let src = format!(
         r#"
 module icg(input logic SE, EN, CK, output Q);
@@ -115,4 +120,70 @@ fn a_latch_that_reads_outside_its_terms_stays_a_level_unit() {
   always @(CK, SE) begin if (!CK) en_ff = EN | SE; end
   assign Q = CK & en_ff;";
     assert!(run("gate3r", icg, false));
+}
+
+/// Call sites of the static unit functions in the generated source.
+fn calls(src: &str) -> usize {
+    let mut n = 0;
+    let b = src.as_bytes();
+    let mut from = 0;
+    while let Some(i) = src[from..].find("u0_") {
+        let s = from + i + 3;
+        let mut e = s;
+        while e < b.len() && b[e].is_ascii_digit() {
+            e += 1;
+        }
+        if e > s && src[e..].starts_with("(s)") && !src[..from + i].ends_with("fn ") {
+            n += 1;
+        }
+        from = s;
+    }
+    n
+}
+
+#[test]
+fn a_clock_copy_read_by_a_gate_latch_is_forwarded() {
+    // the port copies `i.CK = clk`, `i.EN = ..` are read by the latch: forwarded, they leave the
+    // schedule (`CARC_NO_LATCH_FWD=1` keeps them)
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let src = r#"
+module top;
+  logic clka = 0;
+  logic [7:0] a = 0, g = 0;
+  logic [15:0] cnt = 0;
+  logic en = 1, en_l;
+  wire ck_c, ck_d, en_c, gclk;
+  assign ck_c = clka;
+  assign ck_d = ck_c;
+  assign en_c = en_l;
+  always @(ck_d, en) begin if (!ck_d) en_l = en; end
+  assign gclk = ck_d & en_c;
+  always #5 clka = ~clka;
+  always @(posedge clka) begin a <= a + 8'd3; cnt <= cnt + 16'd1; en <= cnt[2] | cnt[3]; end
+  always @(posedge gclk) g <= g + 8'd1;
+  always @(posedge clka) begin
+    $display("t=%0t a=%0d g=%0d", $time, a, g);
+    if ($time > 300) $finish;
+  end
+endmodule
+"#;
+    let d = elaborate_src("latchfwd", src);
+    let want = interp(&d);
+    unsafe { std::env::remove_var("CARC_NO_LATCH_FWD") };
+    let got = run_generated(&d, "latchfwd_on");
+    let on = calls(&last_source());
+    unsafe { std::env::set_var("CARC_NO_LATCH_FWD", "1") };
+    let got_off = run_generated(&d, "latchfwd_off");
+    let off = calls(&last_source());
+    unsafe { std::env::remove_var("CARC_NO_LATCH_FWD") };
+    assert_eq!(want, got, "forwarded: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "switch off: native differs from the interpreter"
+    );
+    assert!(on > 0 && off > 0, "static path: {on} {off}");
+    assert!(
+        on < off,
+        "no copy left the schedule: {on} calls with forwarding, {off} without"
+    );
 }

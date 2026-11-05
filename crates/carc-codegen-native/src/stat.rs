@@ -191,6 +191,7 @@ type UnitIo = BTreeMap<
 /// of the field are told the whole value by whichever side changed it.
 #[allow(clippy::too_many_arguments)]
 fn bit_disjoint_writers(
+    d: &Design,
     an: &carc_analyze::Analysis,
     top_def: carc_ir::DefId,
     v: usize,
@@ -209,7 +210,10 @@ fn bit_disjoint_writers(
         let mut out = Vec::new();
         for a in da.units[carc_analyze::UnitId::new(unit)].writes.iter() {
             if da.slots.as_var(a.slot) == Some(var) {
-                if !a.exact {
+                // An inexact interval is the static prefix of a dynamic select: the touched bits
+                // lie within it, so it bounds the write for an overlap test (the conflict
+                // analysis uses it the same way). `CARC_NO_HULL_DISJOINT=1` refuses it.
+                if !a.exact && std::env::var_os("CARC_NO_HULL_DISJOINT").is_some() {
                     return None;
                 }
                 out.push((a.lo, a.hi));
@@ -245,6 +249,20 @@ fn bit_disjoint_writers(
         }
         if mine.iter().any(|x| x.3) {
             return false;
+        }
+        // A unit that only forces/releases the variable (a force mask on a native field, honoured
+        // by the dynamic stores too) does not compete for its bits (lane v8-cal5;
+        // `CARC_NO_FORCE_MIXED=1` restores the refusal).
+        if std::env::var_os("CARC_NO_FORCE_MIXED").is_none()
+            && let Some(carc_analyze::Unit {
+                origin: carc_analyze::UnitOrigin::Proc(p),
+                ..
+            }) = da.units.get(carc_analyze::UnitId::new(st.unit.index()))
+        {
+            let dd = &d.defs[top_def];
+            if forced_only_cells(top_def, &dd.bodies[dd.procs[*p].body]).contains(&v) {
+                continue;
+            }
         }
         let Some(sb) = bits(st.unit.index()) else {
             return false;
@@ -753,6 +771,7 @@ fn plan_with(
         dynamic: dynamic.clone(),
         boundary: std::env::var_os("CARC_NO_BOUNDARY").is_none(),
         opaque,
+        static_force: crate::fast::forced_native_set(),
         ..Default::default()
     };
     let mut sch: Schedule = carc_schedule::schedule(d, &an, &so);
@@ -1530,6 +1549,20 @@ fn plan_with(
                     .copied()
                     .filter(|v| !exempt.contains(v) && !force_only.contains(v)),
             );
+        }
+        if let Some(pat) = std::env::var_os("CARC_DYN_WRITER_LOG") {
+            for v in &w {
+                let nm = dd.vars[carc_ir::VarId::new(*v)].name.as_str();
+                if nm.contains(pat.to_string_lossy().as_ref()) {
+                    eprintln!(
+                        "carc-native: dynamic writer of `{nm}`: proc {} {:?} unit {:?} stimulus {stimulus} force_only {}",
+                        pid.index(),
+                        p.kind,
+                        unit.map(|u| u.index()),
+                        forced_only_cells(top_def, &dd.bodies[p.body]).contains(v)
+                    );
+                }
+            }
         }
         for v in &w {
             *dyn_writers.entry(*v).or_default() += 1;
@@ -2378,11 +2411,25 @@ fn plan_with(
     // ---- shadow and blocking write sets, per owner Definition ------------------------------------
     let mut nba_vars: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut blk_vars: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    for (_, wr) in fn_io.values() {
+    for ((di, ui), (_, wr)) in &fn_io {
+        // The blocking store of a `force` of a forced native variable is the force mask's
+        // business: the commit of a non-blocking writer of the same variable puts the forced
+        // bits back (`force_fix_shadow`), so it does not make the variable "mixed" (lane
+        // v8-cal5; `CARC_NO_FORCE_MIXED=1` restores the refusal).
+        let force_only = if std::env::var_os("CARC_NO_FORCE_MIXED").is_none()
+            && let Some(da) = an.defs.get(carc_ir::DefId::new(*di))
+            && let Some(u) = da.units.get(carc_analyze::UnitId::new(*ui))
+            && let carc_analyze::UnitOrigin::Proc(p) = u.origin
+        {
+            let dd = &d.defs[carc_ir::DefId::new(*di)];
+            forced_only_cells(carc_ir::DefId::new(*di), &dd.bodies[dd.procs[p].body])
+        } else {
+            BTreeSet::new()
+        };
         for (_, v, o, nba, _) in wr {
             if *nba {
                 nba_vars.entry(o.index()).or_default().insert(*v);
-            } else {
+            } else if !(o.index() == *di && force_only.contains(v)) {
                 blk_vars.entry(o.index()).or_default().insert(*v);
             }
         }
@@ -5928,6 +5975,7 @@ fn plan_with(
         if written.contains(w)
             && dyn_writes_excl.contains(w)
             && !bit_disjoint_writers(
+                d,
                 &an,
                 top_def,
                 *w,

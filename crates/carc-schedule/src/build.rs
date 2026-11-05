@@ -31,7 +31,74 @@ struct DefFacts<'d> {
     hazard: Vec<bool>,
 }
 
-fn def_facts<'d>(d: &'d Design, da: &DefAnalysis, split: bool) -> DefFacts<'d> {
+/// Does a clocked unit only `force`/`release` variables the code generator holds as native fields
+/// with a force mask (`SchedOptions::static_force`)? Then it runs statically. A `force` of
+/// anything else, a procedural `assign`, or a force in a callee keeps the unit event-driven.
+/// `CARC_NO_FORCE_UNITS=1` switches the rule off.
+fn forces_are_static(
+    d: &Design,
+    da: &DefAnalysis,
+    u: &carc_analyze::Unit,
+    static_force: &HashSet<(usize, usize)>,
+) -> bool {
+    if static_force.is_empty()
+        || u.class != UnitClass::Clocked
+        || std::env::var_os("CARC_NO_FORCE_UNITS").is_some()
+    {
+        return false;
+    }
+    let Some((_, body)) = proc_body(d, da.def, u) else {
+        return false;
+    };
+    let mut any = false;
+    let dbg = |why: &str| {
+        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+            eprintln!("SCHED-FORCES not static: {why} (unit {:?})", u.loc);
+        }
+    };
+    for vd in body.values.iter() {
+        match &vd.op {
+            Op::Write {
+                place,
+                kind: WriteKind::Force | WriteKind::Release,
+                ..
+            } => {
+                any = true;
+                let Some(Place::Var(v)) = place.root() else {
+                    dbg("force of a place that is not a plain variable");
+                    return false;
+                };
+                if !static_force.contains(&(da.def.index(), v.index())) {
+                    dbg(&format!(
+                        "forced variable {:?} is not a native field with a force mask",
+                        d.defs[da.def].vars[*v].name
+                    ));
+                    return false;
+                }
+            }
+            Op::Write {
+                kind: WriteKind::ProcAssign | WriteKind::ProcDeassign,
+                ..
+            } => {
+                dbg("procedural assign");
+                return false;
+            }
+            Op::Call { .. } => {
+                dbg("call");
+                return false;
+            }
+            _ => {}
+        }
+    }
+    any
+}
+
+fn def_facts<'d>(
+    d: &'d Design,
+    da: &DefAnalysis,
+    split: bool,
+    static_force: &HashSet<(usize, usize)>,
+) -> DefFacts<'d> {
     let n = da.units.len();
     let mut why: Vec<Vec<DynReason>> = vec![Vec::new(); n];
     let mut events: Vec<Option<&EventExpr>> = vec![None; n];
@@ -89,7 +156,7 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis, split: bool) -> DefFacts<'d> {
         if u.flags.forks {
             add(i, DynReason::Forks);
         }
-        if u.flags.forces {
+        if u.flags.forces && !forces_are_static(d, da, u, static_force) {
             add(i, DynReason::Forces);
         }
         if u.flags.dpi {
@@ -286,7 +353,7 @@ pub(crate) fn schedule_design(d: &Design, a: &Analysis, o: &SchedOptions) -> Sch
         .iter()
         .collect::<Vec<_>>()
         .par_iter()
-        .map(|da| def_facts(d, da, o.boundary && split_units_enabled()))
+        .map(|da| def_facts(d, da, o.boundary && split_units_enabled(), &o.static_force))
         .collect();
     let mut pkg_inits = Vec::new();
     for (pid, p) in d.packages.iter_enumerated() {
@@ -1534,7 +1601,77 @@ impl<'a> Sched<'a> {
 
     /// Are all of `us` clocked bodies of one instance with the same clock and reset edge terms,
     /// writing `slot` only non-blockingly?
-    fn same_edge_nba_writers(&self, us: &[&UnitId], slot: SlotId) -> bool {
+    fn same_edge_nba_writers(&self, us: &[&UnitId], slot: SlotId, precise: bool) -> bool {
+        self.same_edge_nba_only(us, slot)
+            && ((!precise && self.disjoint_lanes(us, slot))
+                || (std::env::var_os("CARC_NO_SAME_CONST_NBA").is_none()
+                    && self.same_const_nba(us, slot)))
+    }
+
+    /// Every body of `us` stores to variable `slot` non-blockingly with the one constant, to the
+    /// whole variable and in no other way, and calls nothing: whatever order the queued writes
+    /// apply in, the variable ends up the same (the testbench's per-slot `flag <= 1'b0` copies of
+    /// one generate loop). `CARC_NO_SAME_CONST_NBA=1` switches the rule off.
+    fn same_const_nba(&self, us: &[&UnitId], slot: SlotId) -> bool {
+        let CellKind::Var(_, var) = self.g.cells[CellId::new(slot.index())].kind else {
+            return false;
+        };
+        let mut seen: Option<Vec<u64>> = None;
+        for u in us {
+            let r = self.uref(u.index());
+            let def = &self.d.defs[self.d.insts[r.inst].def];
+            let UnitOrigin::Proc(p) = self.unit(u.index()).origin else {
+                return false;
+            };
+            let body = &def.bodies[def.procs[p].body];
+            let mut any = false;
+            for vd in body.values.iter() {
+                match &vd.op {
+                    Op::Call { .. } | Op::DpiCall { .. } => return false,
+                    Op::Write { place, value, kind } => {
+                        let mut root = place;
+                        while let Place::Index(b, _) | Place::Field(b, _) | Place::Slice(b, ..) =
+                            root
+                        {
+                            root = b;
+                        }
+                        if !matches!(root, Place::Var(v) if *v == var) {
+                            continue;
+                        }
+                        any = true;
+                        if !matches!(place, Place::Var(_))
+                            || !matches!(kind, WriteKind::NonBlocking { delay: None })
+                        {
+                            return false;
+                        }
+                        let Op::Const(Const::Bits(b)) = &body.values[*value].op else {
+                            return false;
+                        };
+                        if b.unknown.iter().any(|x| *x != 0) {
+                            return false;
+                        }
+                        // With several constants the last queued write wins: queued writes
+                        // apply in unit order, which is the order the bodies run in, so the
+                        // result is the interpreter's. `CARC_NO_NBA_CONST_ANY=1`: one value only.
+                        match &seen {
+                            None => seen = Some(b.value.to_vec()),
+                            Some(s)
+                                if *s == b.value.to_vec()
+                                    || std::env::var_os("CARC_NO_NBA_CONST_ANY").is_none() => {}
+                            Some(_) => return false,
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !any {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn same_edge_nba_only(&self, us: &[&UnitId], slot: SlotId) -> bool {
         let units = &self.g.units;
         let Some(first) = us.first() else {
             return false;
@@ -1565,6 +1702,10 @@ impl<'a> Sched<'a> {
         {
             return false;
         }
+        true
+    }
+
+    fn disjoint_lanes(&self, us: &[&UnitId], slot: SlotId) -> bool {
         // Their stores must hit pairwise disjoint bits of an element whatever the addresses are
         // (the lane writers of a RAM model, `mem[addr][8*i+7:8*i] <= ..`): then no two bodies can
         // write the same bit in one cycle and the order the queued writes apply in is not
@@ -1699,13 +1840,51 @@ impl<'a> Sched<'a> {
             }
             buf.finish()
         };
+        // Bits no unit reads or waits on except as its own temporary: whatever order the writers
+        // run in, nothing observes the stored value (`random_key_size` of the Caliptra testbench,
+        // assigned by 384 generate copies and read only inside the one that forces with it).
+        // `CARC_NO_UNREAD_PRIVATE=1` switches the rule off.
+        let nonread = {
+            let mut buf = carc_analyze::AccessBuf::default();
+            for u in units.iter() {
+                let rs = u
+                    .reads
+                    .iter()
+                    .chain(u.trigger.iter())
+                    .chain(u.forced.iter())
+                    .chain(u.watches.iter().flat_map(|w| w.iff_reads.iter()))
+                    .chain(u.watches.iter().flat_map(|w| w.acc.iter()));
+                for a in rs {
+                    let one = AccessSet::from_raw(vec![*a]);
+                    buf.extend_set(&one.subtract(&u.temps));
+                }
+            }
+            buf.finish()
+        };
+        // (blocking writers only: a variable some unit writes non-blockingly keeps its conflict)
+        // and only when every writer is a clocked body
+        let nba_written = {
+            let mut buf = carc_analyze::AccessBuf::default();
+            for u in units.iter() {
+                buf.extend_set(&u.writes_nba);
+                if u.class != UnitClass::Clocked {
+                    buf.extend_set(&u.writes);
+                }
+            }
+            buf.finish()
+        };
+        let unread_rule = std::env::var_os("CARC_NO_UNREAD_PRIVATE").is_none();
         let is_private = |slot: SlotId, lo: u64, hi: u64| {
-            !nonpriv.overlaps_access(&Access {
+            let acc = Access {
                 slot,
                 lo,
                 hi,
                 exact: true,
-            })
+            };
+            !nonpriv.overlaps_access(&acc)
+                || (unread_rule
+                    && !nonread.overlaps_access(&acc)
+                    && !nba_written.overlaps_access(&acc))
         };
         for c in &g.drivers.conflicts {
             if is_private(c.slot, c.lo, c.hi) {
@@ -1758,9 +1937,25 @@ impl<'a> Sched<'a> {
                 // lane writers of a RAM model `mem[addr][8*i+7:8*i] <= ..` all overlap): their
                 // queued writes apply in unit order, which is the order the bodies run in.
                 // At most one exempt `initial` / stimulus writer may join them.
-                if n_exempt <= 1 && !c.precise && self.same_edge_nba_writers(&rest, c.slot) {
+                if n_exempt <= 1 && self.same_edge_nba_writers(&rest, c.slot, c.precise) {
                     continue;
                 }
+            }
+            if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                let nm = match self.g.cells[CellId::new(c.slot.index())].kind {
+                    CellKind::Var(inst, var) => {
+                        format!("{:?}", self.d.defs[self.d.insts[inst].def].vars[var].name)
+                    }
+                    _ => String::from("?"),
+                };
+                eprintln!(
+                    "SCHED-CONFLICT slot {} var {nm} kind {:?} precise {} writers {} first {:?}",
+                    c.slot.index(),
+                    c.kind,
+                    c.precise,
+                    c.units.len(),
+                    c.units.first().map(|u| u.index())
+                );
             }
             for u in &c.units {
                 self.add(u.index(), DynReason::Conflict(c.kind));

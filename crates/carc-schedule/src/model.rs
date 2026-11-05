@@ -48,6 +48,10 @@ pub struct SchedOptions {
     /// the static path holds, aggregates): a unit on the other side of one stays event-driven
     /// with the unit that touches it, as without a boundary.
     pub opaque: std::collections::HashSet<(usize, usize)>,
+    /// `(Definition, variable)` pairs the code generator holds as native fields with a force
+    /// mask: a clocked unit whose every `force`/`release` names one of them is emitted statically
+    /// (lane v8-cal5) instead of staying event-driven for reason `Forces`.
+    pub static_force: std::collections::HashSet<(usize, usize)>,
 }
 
 /// How closely the static schedule follows the event-driven order where the LRM leaves it open.
@@ -70,6 +74,7 @@ impl Default for SchedOptions {
             dynamic: Default::default(),
             boundary: false,
             opaque: Default::default(),
+            static_force: Default::default(),
             strictness: if std::env::var_os("CARC_RELAXED").is_some() {
                 Strictness::Relaxed
             } else {

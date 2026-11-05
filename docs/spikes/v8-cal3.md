@@ -98,9 +98,10 @@ processes themselves (they contain the force statements: inherent).
 ### Hello (one CPU, `+verilator+quiet`, stdout equal to v33's, known BrkPoint lines only)
 | | v33 | force mask |
 |---|---|---|
-| task-clock | 64.6 s | **40.8 s** |
-| instructions | 415.7 G | 236.0 G |
-| threads / activations / waiters on notified | 3 875 / 13.4 M / 166 M | 1 139 / 7.8 M / 9.6 M |
+| task-clock | 64.6 s | **35.0 s** (final binary; 40.8 s on the first force-mask binary) |
+| instructions | 415.7 G | 237.2 G |
+| threads / activations / waiters on notified | 3 875 / 13.4 M / 166 M | 1 412 / 8.1 M / 10.2 M |
+| schedule dynamic (final binary) | 3 544 | 895 (continuously driven forced variables stay cells) |
 | Verilator | 4.3 s | |
 
 ## 3. Counted-loop stores (opt-in, `CARC_LOOP_WRITES=1`)

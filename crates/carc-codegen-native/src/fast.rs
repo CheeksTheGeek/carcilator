@@ -2561,10 +2561,16 @@ impl<'a> Fast<'a> {
                         format!("(({base}) >> {l})")
                     };
                     conv(&sh, root_w, w)
+                } else if narrow_idx(root_w, w) {
+                    format!("(selb64({base} as u64, {root_w}, {l}, {w}) as {})", ty(w))
                 } else {
                     format!("(selb({base} as u128, {root_w}, {l}, {w}) as {})", ty(w))
                 }
             }
+            Off::Dyn(e) if narrow_idx(root_w, w) => format!(
+                "(match {e} {{ Some(lb) => selb64({base} as u64, {root_w}, lb, {w}) as {}, None => 0 }})",
+                ty(w)
+            ),
             Off::Dyn(e) => format!(
                 "(match {e} {{ Some(lb) => selb({base} as u128, {root_w}, lb, {w}) as {}, None => 0 }})",
                 ty(w)
@@ -5351,6 +5357,15 @@ fn lin_off(prev: Off, len: i64, pos: Off) -> Off {
     }
 }
 
+/// Whether a variable-index select of `w` bits of a `wv`-bit vector uses the 64-bit helpers
+/// (`selb64`/`setb64`); `CARC_NO_NARROW_IDX=1` (generation time) keeps the 128-bit ones.
+pub(crate) fn narrow_idx(wv: u32, w: u32) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    wv <= 64
+        && w <= 64
+        && *ON.get_or_init(|| std::env::var_os("CARC_NO_NARROW_IDX").is_none())
+}
+
 /// Statement storing `nv` (width `w`) at bit offset `off` of `x` (an lvalue of the type for `rw`).
 pub(crate) fn bits_stmt(x: &str, off: &Off, w: u32, rw: u32, nv: &str, sunk: bool) -> String {
     match off {
@@ -5365,8 +5380,16 @@ pub(crate) fn bits_stmt(x: &str, off: &Off, w: u32, rw: u32, nv: &str, sunk: boo
                 ty(rw)
             )
         }
+        Off::Const(o) if narrow_idx(rw, w) => format!(
+            "{x} = setb64({x} as u64, {rw}, {o}, {w}, {nv} as u64) as {};\n",
+            ty(rw)
+        ),
         Off::Const(o) => format!(
             "{x} = setb({x} as u128, {rw}, {o}, {w}, {nv} as u128) as {};\n",
+            ty(rw)
+        ),
+        Off::Dyn(e) if narrow_idx(rw, w) => format!(
+            "if let Some(lb) = {e} {{ {x} = setb64({x} as u64, {rw}, lb, {w}, {nv} as u64) as {}; }}\n",
             ty(rw)
         ),
         Off::Dyn(e) => format!(
@@ -5428,6 +5451,36 @@ pub fn setb(v: u128, wv: u32, l: i64, w: u32, val: u128) -> u128 {
         }
     }
     r
+}
+#[cold]
+#[inline(never)]
+pub fn selb_cold(v: u128, wv: u32, l: i64, w: u32) -> u128 {
+    selb(v, wv, l, w)
+}
+#[cold]
+#[inline(never)]
+pub fn setb_cold(v: u128, wv: u32, l: i64, w: u32, val: u128) -> u128 {
+    setb(v, wv, l, w, val)
+}
+/// `selb` for `wv <= 64` and `w <= 64`: an index inside the vector is one shift and one mask in 64 bits.
+#[inline(always)]
+pub fn selb64(v: u64, wv: u32, l: i64, w: u32) -> u64 {
+    if l >= 0 && l < i64::from(wv) {
+        let m = if w >= 64 { !0u64 } else { (1u64 << w) - 1 };
+        (v >> l) & m
+    } else {
+        selb_cold(u128::from(v), wv, l, w) as u64
+    }
+}
+/// `setb` for `wv <= 64` and `w <= 64`: a window inside the vector is a masked insert in 64 bits.
+#[inline(always)]
+pub fn setb64(v: u64, wv: u32, l: i64, w: u32, val: u64) -> u64 {
+    if l >= 0 && l + i64::from(w) <= i64::from(wv) {
+        let m = if w >= 64 { !0u64 } else { (1u64 << w) - 1 };
+        (v & !(m << l)) | ((val & m) << l)
+    } else {
+        setb_cold(u128::from(v), wv, l, w, u128::from(val)) as u64
+    }
 }
 #[inline(always)]
 pub fn powu(a: u128, wa: u32, b: u128, wb: u32, sa: bool, sb: bool) -> u128 {

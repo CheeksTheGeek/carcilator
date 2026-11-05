@@ -372,7 +372,7 @@ pub fn rebuild(opts: &Options) -> i32 {
 }
 
 /// Run the `--binary` flow for `design`; returns the process exit status.
-pub fn main_rust(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
+pub fn main_rust(opts: &Options, design: sv_lang::Design, diag: &mut Diag) -> i32 {
     if !opts.binary && native_driver(opts) {
         let prefix = if opts.prefix.is_empty() {
             crate::default_prefix(opts)
@@ -457,9 +457,16 @@ fn public_flags(opts: &Options) -> (bool, bool) {
     (all_public, all_rw)
 }
 
-fn main_rust_inner(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
+fn main_rust_inner(opts: &Options, design: sv_lang::Design, diag: &mut Diag) -> i32 {
     diag.exit_if_errors();
-    let Some(mut d) = crate::interp_run::elaborate(design, diag, opts) else {
+    let elaborated = crate::interp_run::elaborate(&design, diag, opts);
+    // The slang compilation (parse trees and AST, 2 GB of BlackParrot 2x2's 5 GB peak) is not read
+    // again: free it before the schedule and the code generator take their memory.
+    // `CARC_KEEP_FRONT=1` keeps it (A/B switch).
+    if std::env::var_os("CARC_KEEP_FRONT").is_none() {
+        drop(design);
+    }
+    let Some(mut d) = elaborated else {
         return 1;
     };
     diag.exit_if_errors();

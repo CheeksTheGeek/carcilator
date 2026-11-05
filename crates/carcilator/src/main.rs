@@ -157,7 +157,7 @@ fn main() {
             diag.exit_if_errors();
             std::process::exit(1);
         };
-        let code = carcilator::rust_run::main_rust(&opts, &design, &mut diag);
+        let code = carcilator::rust_run::main_rust(&opts, design, &mut diag);
         finish(&opts, &args, code);
     }
     diag.exit_if_errors();

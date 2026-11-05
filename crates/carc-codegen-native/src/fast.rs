@@ -73,14 +73,24 @@ pub(crate) fn is_forced_native(def: usize, v: usize) -> bool {
 /// after a blocking store: `fa` is set while any bit is forced, `fe` holds the forced bits and
 /// `fv` their values (`carc-interp` `store_cell`: a write to a forced bit is discarded).
 pub(crate) fn force_fix(pre: &str, v: usize, rw: u32) -> String {
+    force_fix_in(pre, 'v', v, rw)
+}
+
+/// The same for the non-blocking shadow `{pre}.n{v}` before the commit pass copies it to `v`: a
+/// non-blocking store to a forced bit is discarded like a blocking one (`carc-interp` `store_cell`).
+pub(crate) fn force_fix_shadow(pre: &str, v: usize, rw: u32) -> String {
+    force_fix_in(pre, 'n', v, rw)
+}
+
+fn force_fix_in(pre: &str, f: char, v: usize, rw: u32) -> String {
     if rw > 128 {
         format!(
-            "if {pre}.fa{v} {{ for i in 0..{} {{ {pre}.v{v}[i] = ({pre}.v{v}[i] & !{pre}.fe{v}[i]) | ({pre}.fv{v}[i] & {pre}.fe{v}[i]); }} }}\n",
+            "if {pre}.fa{v} {{ for i in 0..{} {{ {pre}.{f}{v}[i] = ({pre}.{f}{v}[i] & !{pre}.fe{v}[i]) | ({pre}.fv{v}[i] & {pre}.fe{v}[i]); }} }}\n",
             kw(rw)
         )
     } else {
         format!(
-            "if {pre}.fa{v} {{ {pre}.v{v} = ({pre}.v{v} & !{pre}.fe{v}) | ({pre}.fv{v} & {pre}.fe{v}); }}\n"
+            "if {pre}.fa{v} {{ {pre}.{f}{v} = ({pre}.{f}{v} & !{pre}.fe{v}) | ({pre}.fv{v} & {pre}.fe{v}); }}\n"
         )
     }
 }
@@ -566,8 +576,10 @@ pub(crate) fn inline_array(a: &ArrInfo) -> bool {
 /// Largest native array (bytes) held inline in the state.
 const INLINE_ARR_BYTES: usize = 4096;
 
-/// Largest number of elements of a native array.
-const MAX_ARR: usize = 1 << 26;
+/// Largest number of elements of a native array (NVDLA's testbench memory is 2^27 words; the
+/// storage is one zeroed allocation whose pages are touched lazily), and the largest total size.
+const MAX_ARR: usize = 1 << 28;
+const MAX_ARR_BYTES: usize = 2 << 30;
 
 thread_local! {
     /// Arrays `(Definition, variable)` that stay out of the native fields: event-driven code the
@@ -661,7 +673,9 @@ pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
     let i = d.types.bits_info(t)?;
     let ok_w = (1..=128).contains(&i.width)
         || (i.width > 128 && i.width <= MAX_WIDE && is_wide_native(def, v));
-    (any && len <= MAX_ARR && !i.four_state && ok_w).then_some(ArrInfo { ew: i.width, len })
+    let bytes = len.saturating_mul(tbits(i.width.max(1)) as usize / 8);
+    (any && len <= MAX_ARR && bytes <= MAX_ARR_BYTES && !i.four_state && ok_w)
+        .then_some(ArrInfo { ew: i.width, len })
 }
 
 /// The `const` item (named `A`) of an unpacked array parameter of two-state elements of at most
@@ -2544,10 +2558,19 @@ impl<'a> Fast<'a> {
         // (`force_fix`); a non-blocking one would need the commit pass to do it too.
         let fix = match &l.root {
             Root::Field(pre, v, o) if is_forced_native(o.index(), *v) => {
-                if nba || self.sunk.contains(&(pre.clone(), *v)) {
+                if self.sunk.contains(&(pre.clone(), *v)) {
+                    return unsup("write of a forced variable held in a local");
+                }
+                if nba && std::env::var_os("CARC_NO_FORCE_NBA").is_some() {
                     return unsup("non-blocking write of a forced variable");
                 }
-                force_fix(pre, *v, l.root_w)
+                // a non-blocking store goes to the shadow; the commit pass applies the mask
+                // (`stat.rs`), unless the store is in place (`direct`)
+                if nba && !is_direct {
+                    String::new()
+                } else {
+                    force_fix(pre, *v, l.root_w)
+                }
             }
             _ => String::new(),
         };

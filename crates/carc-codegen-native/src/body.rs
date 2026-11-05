@@ -734,7 +734,9 @@ impl<'a, 'b> Em<'a, 'b> {
     /// `(local index, width)` when `p` is a whole scalar local (`scalar_locals`).
     fn scalar_of(&self, p: &Place) -> Option<(usize, u32)> {
         let Place::Local(l) = p else { return None };
-        self.scalar_locals().get(&l.index()).map(|w| (l.index(), *w))
+        self.scalar_locals()
+            .get(&l.index())
+            .map(|w| (l.index(), *w))
     }
 
     /// Time unit exponent of the body being emitted (`Body::time_unit` of a flattened instance

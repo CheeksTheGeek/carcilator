@@ -210,7 +210,10 @@ fn bit_disjoint_writers(
         let mut out = Vec::new();
         for a in da.units[carc_analyze::UnitId::new(unit)].writes.iter() {
             if da.slots.as_var(a.slot) == Some(var) {
-                if !a.exact {
+                // An inexact interval is the static prefix of a dynamic select: the touched bits
+                // lie within it, so it bounds the write for an overlap test (the conflict
+                // analysis uses it the same way). `CARC_NO_HULL_DISJOINT=1` refuses it.
+                if !a.exact && std::env::var_os("CARC_NO_HULL_DISJOINT").is_some() {
                     return None;
                 }
                 out.push((a.lo, a.hi));

@@ -428,6 +428,9 @@ fn publish(text: &str, kind: Kind) -> String {
     o
 }
 
+/// Distinct function callees from which a function counts as a caller chunk (`split`).
+const CALLER_MIN_CALLEES: usize = 64;
+
 /// Bytes of generated source a call-dense function counts for when crates are packed. rustc's
 /// memory follows the number of calls and paths to resolve, not the bytes: the NVDLA chunks of
 /// `u123(s);` lines (a call every 14 bytes, 3.5 times the density of unit functions) took 7 GB per
@@ -676,6 +679,66 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             cur += sz;
         }
     }
+    // A function that only calls hundreds of other functions (the settle / ico chunks: `u1(s);
+    // u2(s); ..`) goes into the crate of its latest callee instead of a crate after all of them:
+    // the calls are then mostly local. Each distinct cross-crate callee costs rustc about 15 KB
+    // (glob import, metadata, extern declaration): 180 000 calls were 6 GB in one crate (NVDLA).
+    // Dependents of the group sit in crates at or after its old one, so they still import it.
+    // `CARC_NO_CALLER_MOVE=1` keeps the packed placement.
+    if std::env::var_os("CARC_NO_CALLER_MOVE").is_none() {
+        let is_fn: Vec<bool> = gnodes
+            .iter()
+            .map(|ns| !ns.is_empty() && ns.iter().all(|&i| nodes[i].kind == Kind::Fn))
+            .collect();
+        for comp in &comps {
+            if comp.len() != 1 {
+                continue;
+            }
+            let g = comp[0] as usize;
+            let old = crate_of[g];
+            if old == usize::MAX
+                || gpinned[g]
+                || gcold[g]
+                || !is_fn[g]
+                || adj[g].iter().filter(|&&h| is_fn[h as usize]).count() < CALLER_MIN_CALLEES
+            {
+                continue;
+            }
+            let Some(to) = adj[g]
+                .iter()
+                .map(|&h| crate_of[h as usize])
+                .filter(|&c| c != usize::MAX)
+                .max()
+            else {
+                continue;
+            };
+            if to < old && cold_crate[to] == cold_crate[old] {
+                crates[old].retain(|&x| x as usize != g);
+                crates[to].push(g as u32);
+                crate_of[g] = to;
+            }
+        }
+    }
+    // crates the move emptied are dropped (the others keep their order, so dependencies still
+    // come first)
+    if crates.iter().any(Vec::is_empty) {
+        let mut new_of = vec![usize::MAX; crates.len()];
+        let (mut kept, mut kept_cold) = (Vec::new(), Vec::new());
+        for (k, c) in std::mem::take(&mut crates).into_iter().enumerate() {
+            if !c.is_empty() {
+                new_of[k] = kept.len();
+                kept.push(c);
+                kept_cold.push(cold_crate[k]);
+            }
+        }
+        crates = kept;
+        cold_crate = kept_cold;
+        for c in crate_of.iter_mut() {
+            if *c != usize::MAX {
+                *c = new_of[*c];
+            }
+        }
+    }
     while crates.last().is_some_and(Vec::is_empty) {
         crates.pop();
         cold_crate.pop();
@@ -783,6 +846,8 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
 
 #[cfg(test)]
 mod tests {
+    /// Tests that set generation-time environment variables run one at a time.
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
     use super::*;
 
     fn sample() -> String {
@@ -856,16 +921,60 @@ mod tests {
         };
         let src = dense(40);
         let budget = 40_000;
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let crates = |flat: bool| {
+            unsafe { std::env::set_var("CARC_NO_CALLER_MOVE", "1") };
             if flat {
                 unsafe { std::env::set_var("CARC_FLAT_BUDGET", "1") };
             }
             let sp = split(&src, "t", budget, 100_000).expect("split");
             unsafe { std::env::remove_var("CARC_FLAT_BUDGET") };
+            unsafe { std::env::remove_var("CARC_NO_CALLER_MOVE") };
             sp.libs.len()
         };
         let (weighted, flat) = (crates(false), crates(true));
         assert!(weighted > flat, "weighted {weighted} crates, flat {flat}");
+    }
+
+    #[test]
+    fn a_chunk_of_calls_moves_next_to_its_callees() {
+        let mut src = String::from("pub struct W { pub a: u8 }\n");
+        for j in 0..300 {
+            src.push_str(&format!(
+                "pub fn f{j}(w: &mut W) {{ w.a = {}; }}\n",
+                j % 200
+            ));
+        }
+        for i in 0..6 {
+            src.push_str(&format!("pub fn c{i}(w: &mut W) {{\n"));
+            for j in 0..300 {
+                src.push_str(&format!("f{}(w);\n", (j + i * 7) % 300));
+            }
+            src.push_str("}\n");
+        }
+        src.push_str("fn main() {}\n");
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let pure_callers = |off: bool| {
+            if off {
+                unsafe { std::env::set_var("CARC_NO_CALLER_MOVE", "1") };
+            }
+            let sp = split(&src, "t", 6_000, 100_000).expect("split");
+            unsafe { std::env::remove_var("CARC_NO_CALLER_MOVE") };
+            assert!(sp.libs.len() >= 3);
+            sp.libs
+                .iter()
+                .filter(|l| l.src.contains("pub fn c") && !l.src.contains("pub fn f"))
+                .count()
+        };
+        assert!(
+            pure_callers(true) > 0,
+            "the callers get crates of their own without the move"
+        );
+        assert_eq!(
+            pure_callers(false),
+            0,
+            "a caller shares a crate with callees"
+        );
     }
 
     #[test]

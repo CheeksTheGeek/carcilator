@@ -2160,6 +2160,23 @@ fn sequential_constants_keep_the_result() {
     );
 }
 
+/// A module variable written only by a method of a class declared in the module is not a sequential
+/// constant: the write is in the class's body, which the pass must see (`t_assert_ctl_pass_actions`).
+#[test]
+fn a_variable_written_by_a_class_method_is_not_constant() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/seqconst_class.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    unsafe { std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1") };
+    let on = run_generated(&d, "seqconst_class");
+    unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
+    assert!(want.1.contains("fails=2"), "interpreter: {}", want.1);
+    assert_eq!(
+        want, on,
+        "native (seqconst on) differs from the interpreter"
+    );
+}
+
 /// A wire a clocked process prints (`$display` argument) keeps its storage and its marks: the
 /// design of `cluster_internal_wires_are_locals` with `w2` printed has one local fewer.
 #[test]

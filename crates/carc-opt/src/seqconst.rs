@@ -56,7 +56,7 @@
 //! Verilator folds only combinational constants; this also proves *sequential* ones (flops
 //! that never leave their initial value), which needs the inductive argument above.
 
-use crate::util::{op_places, place_vars};
+use crate::util::{op_places, place_vars, term_places};
 use crate::{
     BodyInfo, Options as OptOptions, Pass, body_infos, optimize_body, pipeline, sens_pinned,
 };
@@ -597,7 +597,40 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
     let types = &d.types;
     let nv = def.vars.len();
     let nb = def.bodies.len();
-    let sc = scan(def);
+    let mut sc = scan(def);
+    // The design has one instance, so a hierarchical place names one of this definition's
+    // variables. A class declared in the module reaches them that way from its own bodies
+    // (methods, static initialisers), and module code may too: such a variable stays as it is.
+    fn hier_vars(p: &Place, f: &mut impl FnMut(VarId)) {
+        match p {
+            Place::Hier(_, v) => f(*v),
+            Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => hier_vars(b, f),
+            Place::Concat(ps) => ps.iter().for_each(|p| hier_vars(p, f)),
+            _ => {}
+        }
+    }
+    let class_bodies = d.classes.iter().flat_map(|c| c.bodies.iter());
+    for b in def.bodies.iter().chain(class_bodies) {
+        for blk in b.blocks.iter() {
+            for &vid in &blk.ops {
+                op_places(&b.values[vid].op, &mut |p| {
+                    hier_vars(p, &mut |v| sc.bad[v.index()] = true)
+                });
+            }
+            term_places(&blk.term, &mut |p| {
+                hier_vars(p, &mut |v| sc.bad[v.index()] = true)
+            });
+        }
+    }
+    for b in d.classes.iter().flat_map(|c| c.bodies.iter()) {
+        for blk in b.blocks.iter() {
+            for &vid in &blk.ops {
+                op_places(&b.values[vid].op, &mut |p| {
+                    place_vars(p, &mut |v| sc.bad[v.index()] = true)
+                });
+            }
+        }
+    }
     let mut rep = Report {
         vars: nv,
         ..Report::default()

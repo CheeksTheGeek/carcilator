@@ -411,3 +411,69 @@ because neither has a TAP-like reader of a four-state net.
 Item 2 of the brief (drop the unknown plane where a variable is provably never X/Z): not done, with the
 reason measured here. The planes of the E902 variables are sources of Z (an undriven net), so the proof
 fails exactly where the planes matter; `xfree` already covers designs with no X source at all.
+
+## 5. Delayed non-blocking writes in static clocked units (lane v8-slow)
+
+RTLMeter HummingbirdV2-E203 `default` writes every flop `q <= #1 d` (`RTLMETER_FF_DELAY`). The schedule marked each such
+unit `Suspends` (a delayed NBA is "timing"), so 521 of 22 000 units ran as event-driven threads: 25 M activations per
+40 Dhrystone iterations, 61 G instructions where Verilator needs 15 G. Measured on integ/v38, dhry: 170 s against
+Verilator's 74 s (cmark 143 s against 60 s).
+
+**Form.** A clocked unit (top Definition, flattened design) whose delayed `q <= #d v` writes only a native scalar
+(two-state, at most 128 bits, constant bit offset) is emitted statically. The unit evaluates `v` and `d` where the statement
+is, and pushes `(site, ticks, value)` on `s.dq` (`fast.rs emit_delayed_nba`). At the end of the round, after the commit,
+`static_eval` hands the queue to the kernel (`Kernel::nba_dly`): one timed entry per distinct delay, holding the writes
+in issue order. In the NBA region of `now + ticks` the entry calls `dly_dispatch(site, ..)` which runs the site's function
+(`stat.rs`, `dly_<n>`): store the bits, and when the value changed tell the waiters (`k.notify_u`) and the static part
+(`k.dirty_in`, when static code reads the variable). It is exactly what an event-driven `q <= #d v` does, minus the thread.
+
+**Why it equals the interpreter.**
+1. *Sampling.* The right-hand side and the delay are evaluated when the statement runs, as in LRM 10.4.2; the static unit
+   runs in the same instant of the same step as the thread would (after the active region has drained, in unit order).
+2. *Landing.* A delayed NBA is an NBA event of the time step `now + d`; the kernel's `nba_after` is the same call the
+   thread made (`body.rs`), so the entry takes the same place in the timed queue. A batch lands its writes in issue order;
+   writes of one round with different delays are separate entries, in first-seen order.
+3. *Same-step order against undelayed NBAs of the same variable.* The commit pass of a static unit lands before the
+   kernel's NBA queue, which would invert "older delayed landing, then newer reset NBA" when a landing coincides with an
+   async reset (`q <= #1 d` queued at `t`, `rst_n` falls at `t+1`: the reset must win). Therefore every non-blocking write
+   of such a variable inside the unit (the reset branch included) goes through the same queue, with delay 0
+   (`nba_after(0)` is a plain kernel NBA, in creation order). A variable has no static write at all then: no shadow, no
+   commit, no `written` entry; the planner counts the landing as a stimulus-like dynamic writer (`dyn_writes`, not
+   `dyn_writes_excl`), so the variable is notified, not rejected.
+4. *Other writers.* A second static unit that writes the variable (any kind) is sent back to the event kernel (replan);
+   a blocking write of the variable in the same unit, a dynamic part select, a wider-than-128-bit or four-state target, a
+   write in a called function or to a child instance's variable keep the unit event-driven as before.
+5. *Skipping.* A unit whose inputs did not change may be skipped by the dirty dispatch. For a delayed flop that is
+   unobservable: the last run's request has landed (one period later) and q already holds the value a re-run would queue;
+   a reset changes `rst_n`, which dirties the unit (fixture: `h`, a load-enabled delayed flop held for several edges).
+
+`CARC_NO_DLY_STATIC=1` (generation time; also in `carc-schedule`) restores the old rule for an A/B run.
+
+Tests (`carc-codegen-native/tests/delay_nba.rs`, fixture `tests/sv/delayed_nba_flops.sv`): flops with async reset and load
+enable, no reset, 1 bit, a part select, delays of 1, 2 and 5 against a period of 4 (pending updates overlap), a reset that
+coincides with a landing, a delayed counter that reads itself, a variable with a second (undelayed) writer, a 130-bit flop
+(stays event-driven); native equals the interpreter, and at most 6 units are dynamic (12 with the switch). Verilator
+differs from the interpreter on the reset-coincidence window of that fixture (it was so before this change too).
+
+### 5.1 `always #d clk <= !clk;`
+
+Servant's testbench generates its clock with a non-blocking toggle. `clock_gen` (`fast.rs`) only took blocking writes, so
+the generator was an event-driven thread: 2 activations per static evaluation, and the kernel (settle, run_thread, the NBA
+deque, the timed heap) took about a quarter of the run. A non-blocking toggle is now a kernel tick too: `tk<n>` runs at the
+tick instant, where the thread would run, and queues the toggle with `k.nba_t` for the NBA region of that step.
+`CARC_NO_NBA_TICK=1` keeps the thread. Test: `nba_clock_generator_is_a_kernel_tick` (fixture `nba_clkgen.sv`, two
+generators ticking at the same instants; red with the switch: no `k.new_tick`).
+
+### 5.2 Measured (RTLMeter, `NATIVE_ONLY=1`, CPUs 18-23, stdout identical, ratio = ours / Verilator CPU s)
+
+| config, test | before: ours / Verilator = ratio | after: ours / Verilator = ratio |
+|---|---|---|
+| E203 default, dhry | 170.3 / 73.7 = 2.31 | 3.49 / 61.1 = 0.057 |
+| E203 default, cmark | 142.8 / 59.8 = 2.39 (docs/bench) | 3.09 / 60.7 = 0.051 |
+| Servant serv, dhry | 48.6 / 46.6 = 1.04 | 39.2 / 43.3 = 0.90 |
+| Servant serv, cmark | 43.5 / 39.4 = 1.10 (docs/bench) | 35.6 / 39.9 = 0.89 |
+| Servant qerv, dhry | 47.4 / 42.0 = 1.13 (docs/bench) | 40.8 / 41.8 = 0.98 |
+| Servant qerv, cmark | 46.9 / 41.7 = 1.12 (docs/bench) | 39.8 / 42.0 = 0.95 |
+
+E203 default `+iterations=40`: 61.3 G instructions, 8.6 s before; 1.83 G instructions, 0.19 s after (Verilator: 15.0 G, 3.3 s;
+Verilator turns every delayed NBA into a coroutine).

@@ -47,7 +47,12 @@ module top;
   logic [7:0] m = 0;
   always @(posedge clk) m <= #1 cnt;
   always @(negedge clk) m <= m + 8'd10;
-  wire [7:0] sum = a + b + c + m;
+  // a delayed counter that reads itself (its own landing is the input of its next run) and one
+  // whose enable is held for several edges (unchanged inputs: the unit may be skipped)
+  logic [7:0] k = 0, h = 0;
+  always @(posedge clk) k <= #1 k + 8'd1;
+  always @(posedge clk) if (cnt[2]) h <= #3 cnt;
+  wire [7:0] sum = a + b + c + m + k + h;
   logic [7:0] snap;
   always @(posedge clk) snap <= sum;
   initial begin
@@ -57,7 +62,7 @@ module top;
     #3 rst_n = 0;       // reset exactly 1 after an edge: lands with a delayed update
     #1 rst_n = 1;
     #200;
-    $display("a=%h b=%h c=%h e=%h f=%b wd=%h g=%h m=%h snap=%h cnt=%h", a, b, c, e, f, wd, g, m, snap, cnt);
+    $display("a=%h b=%h c=%h e=%h f=%b wd=%h g=%h m=%h k=%h h=%h snap=%h cnt=%h", a, b, c, e, f, wd, g, m, k, h, snap, cnt);
     $finish;
   end
   always @(a or b or c or e or f or g or m) $display("%0t a=%h b=%h c=%h e=%h f=%b g=%h m=%h", $time, a, b, c, e, f, g, m);

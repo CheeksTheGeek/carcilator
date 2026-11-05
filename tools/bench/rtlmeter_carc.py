@@ -11,6 +11,13 @@ Usage: rtlmeter_carc.py [--wait] CONFIG...        (CONFIG = Design:config, e.g. 
 Env:   RTLMETER, WORK, OUT (jsonl), CARC (binary), VERILATOR, CPUS (taskset range),
        T_LINT, T_INTERP, T_BUILD, T_RUN (seconds), OD_ROOT (scratch dir; use one per variant),
        CARC_SLANG_ARGS (passed through to carcilator, e.g. --single-unit)
+       NATIVE_ONLY=1   skip lint and interp; build native with CARCILATOR_CODEGEN=$CODEGEN (default native-only) and
+                       CARC_NATIVE_LOG=1 (schedule census lands in native.build.log); per test also run the
+                       reference Verilator Vsim (WORK/.../compile-0/obj_dir) back to back on the same CPUs and record
+                       its CPU time (user+sys) next to ours; stage "native" records ver_cpu/cpu and sched census
+       RUN_MULT=10     per-test run timeout = max(T_RUN_MIN, RUN_MULT x Verilator elapsed) in NATIVE_ONLY mode
+       SCOPE=<slice>   run builds under `systemd-run --scope --slice=<slice> -p MemoryMax=$SCOPE_MEM`
+       ONLY_TESTS=a,b  restrict to these test names
 Run with: python3 -I tools/bench/rtlmeter_carc.py ...   (stdlib only)
 """
 
@@ -34,21 +41,32 @@ T_LINT = int(os.environ.get("T_LINT", "900"))
 T_INTERP = int(os.environ.get("T_INTERP", "180"))
 T_BUILD = int(os.environ.get("T_BUILD", "1800"))
 T_RUN = int(os.environ.get("T_RUN", "300"))
+NATIVE_ONLY = os.environ.get("NATIVE_ONLY") == "1"
+CODEGEN = os.environ.get("CODEGEN", "native-only" if NATIVE_ONLY else "native")
+RUN_MULT = float(os.environ.get("RUN_MULT", "10"))
+T_RUN_MIN = int(os.environ.get("T_RUN_MIN", "120"))
+SCOPE = os.environ.get("SCOPE")
+SCOPE_MEM = os.environ.get("SCOPE_MEM", "40G")
+ONLY_TESTS = [x for x in os.environ.get("ONLY_TESTS", "").split(",") if x]
 ENV = dict(
     os.environ,
     LC_ALL="C",
     # one target dir per run: concurrent runs sharing one wait on cargo's lock and hit T_BUILD
-    CARCILATOR_TARGET_DIR="/mnt/bulk/carc-target/bench-gen/" + os.path.basename(os.path.normpath(OD_ROOT)),
+    CARCILATOR_TARGET_DIR=os.environ.get(
+        "CARCILATOR_TARGET_DIR", "/mnt/bulk/carc-target/bench-gen/" + os.path.basename(os.path.normpath(OD_ROOT))),
     CARGO_BUILD_JOBS="4",
 )
 TS = re.compile(r"^\s*\d+\.\d\d \| ")
 HAS_MAIN = re.compile(r"\bint\s+main\s*\(")
 
 
-def sh(cmd, cwd, timeout, env=None, outfile=None):
+def sh(cmd, cwd, timeout, env=None, outfile=None, scope=False):
     """Run `cmd` under taskset + GNU time. Returns dict(rc, wall, user, sys, mem_mb, out, timeout)."""
     tf = f"{cwd}/.time.{os.getpid()}"
     full = ["taskset", "-c", CPUS, "/usr/bin/time", "-o", tf, "-f", "%e %U %S %M"] + cmd
+    if SCOPE and scope:
+        full = ["systemd-run", "--scope", "-q", f"--slice={SCOPE}", "-p", "MemorySwapMax=0", "-p", f"MemoryMax={SCOPE_MEM}",
+                "-p", "OOMPolicy=continue"] + full
     t0 = time.time()
     # Own session, so a timeout kills the whole tree (cargo, rustc, the simulator), not just `time`.
     p = subprocess.Popen(
@@ -105,6 +123,13 @@ def norm_msg(line):
     """Drop the file:line:col prefix so identical constructs group together."""
     line = re.sub(r"^%Error[-A-Z_]*: (?:[^ ]+:\d+:\d+: )?", "", line)
     return line.strip()[:200]
+
+
+def census(out):
+    """Schedule census lines of a CARC_NATIVE_LOG build (replanning rounds, dynamic units, forced reasons)."""
+    keep = [l.strip()[:300] for l in out.splitlines() if "schedule has" in l or "forced dynamic" in l
+            or "cannot be emitted" in l or "using the hybrid" in l]
+    return keep[:12] + keep[-6:] if len(keep) > 18 else keep
 
 
 def unsupported_set(out):
@@ -174,6 +199,12 @@ def do_config(cfg, fp):
     rec(fp, cfg=cfg, stage="setup", status="ok", cpp_skipped=skipped_cpp)
 
     # --- front end: carcilator --lint-only vs reference verilator --lint-only
+    if not NATIVE_ONLY:
+      do_lint(fp, cfg, args, od)
+    run_tests(fp, cfg, d, c, od, args)
+
+
+def do_lint(fp, cfg, args, od):
     cl = sh([CARC, "--lint-only"] + args, od, T_LINT, outfile=f"{od}/lint.carc.log")
     vl = sh([VERILATOR, "--lint-only"] + args, od, T_LINT, outfile=f"{od}/lint.verilator.log")
     rec(
@@ -183,11 +214,15 @@ def do_config(cfg, fp):
         carc_fail=classify(cl), ver_fail=classify(vl), carc_unsup=unsupported_set(cl["out"]),
     )
 
+
+
+def run_tests(fp, cfg, d, c, od, args):
+    comp = f"{WORK}/{d}/{c}/compile-0"
     # --- tests, shortest verilator execute first
     tests = []
     for t in os.listdir(f"{WORK}/{d}/{c}/execute-0"):
         ec = f"{WORK}/{d}/{c}/execute-0/{t}/_execute"
-        if not os.path.exists(f"{ec}/cmd"):
+        if not os.path.exists(f"{ec}/cmd") or (ONLY_TESTS and t not in ONLY_TESTS):
             continue
         try:
             el = json.load(open(f"{ec}/time.json"))["elapsed"]
@@ -238,6 +273,9 @@ def do_config(cfg, fp):
 
         # interpreter
         # interpreter: build the --interp --binary wrapper once, then run it with the test's plusargs
+        if NATIVE_ONLY:
+            int_state = "skipped"
+            mode_dead["interp"] = "skipped (native only)"
         if int_state is None:
             b = sh([CARC, "--interp", "--binary", "--Mdir", f"{od}/int"] + args, od, T_BUILD,
                    outfile=f"{od}/interp.build.log")
@@ -263,12 +301,15 @@ def do_config(cfg, fp):
 
         # native codegen: only if elaboration works (the interp build got past the front end); a run-time
         # failure of the interpreter says nothing about the native model
-        if int_state != "ok" and int_state.split(":")[0] in ("unsupported", "diagnostic", "crash"):
+        if not NATIVE_ONLY and int_state != "ok" and int_state.split(":")[0] in ("unsupported", "diagnostic", "crash"):
             rec(fp, cfg=cfg, test=t, stage="native", status="skipped", detail="front end/elaboration fails: " + int_state)
             continue
         if nat_state is None:
-            env = dict(ENV, CARCILATOR_CODEGEN="native")
-            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + args, od, T_BUILD, env=env, outfile=f"{od}/native.build.log")
+            env = dict(ENV, CARCILATOR_CODEGEN=CODEGEN)
+            if NATIVE_ONLY:
+                env["CARC_NATIVE_LOG"] = "1"
+            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + args, od, T_BUILD, env=env,
+                   outfile=f"{od}/native.build.log", scope=True)
             f = classify(b)
             exe = f"{od}/nat/Vsim"
             hybrid = "native codegen unsupported" in b["out"]
@@ -280,6 +321,7 @@ def do_config(cfg, fp):
                 detail=nat_state + ("; fell back to hybrid: " + next(
                     (l.split("(", 1)[-1].rsplit(")", 1)[0] for l in b["out"].splitlines() if "native codegen unsupported" in l), "")
                     if hybrid else ""), wall=b["wall"], mem_mb=b["mem_mb"],
+                census=census(b["out"]), user=b["user"], sys=b["sys"],
             )
         if nat_state != "ok":
             rec(fp, cfg=cfg, test=t, stage="native", status="skipped", detail="build: " + nat_state)
@@ -287,14 +329,25 @@ def do_config(cfg, fp):
         if "native" in mode_dead:
             rec(fp, cfg=cfg, test=t, stage="native", status="skipped", detail="earlier test: " + mode_dead["native"])
             continue
-        r = sh([nat_exe] + plus, cdir, T_RUN, outfile=f"{cdir}/native.log")
+        trun = max(T_RUN_MIN, RUN_MULT * el) if NATIVE_ONLY and el < 1e8 else T_RUN
+        vres = None
+        if NATIVE_ONLY:
+            vexe = f"{comp}/obj_dir/Vsim"
+            vres = sh([vexe] + plus, cdir, max(trun, 600), outfile=f"{cdir}/verilator.log")
+        r = sh([nat_exe] + plus, cdir, trun, outfile=f"{cdir}/native.log")
         st, det = check(r, "native")
+        extra = {}
+        if vres:
+            vsame = [l for l in vres["out"].splitlines() if not l.startswith("- ")] == [
+                l for l in ref_out if not l.startswith("- ")]
+            extra = dict(ver_cpu=(vres["user"] or 0) + (vres["sys"] or 0), ver_wall_here=vres["wall"], ver_same_as_ref=vsame,
+                         cpu=(r["user"] or 0) + (r["sys"] or 0), run_timeout=trun)
         kc = None
         if ver_cycles and r["wall"] and st == "pass":
             kc = ver_cycles / 1e3 / r["wall"]
         rec(fp, cfg=cfg, test=t, stage="native", status=st, detail=det, wall=r["wall"], mem_mb=r["mem_mb"],
-            ver_exec=el, ver_cycles=ver_cycles, kcycles_s=kc, hybrid=nat_hybrid)
-        if st == "timeout":
+            ver_exec=el, ver_cycles=ver_cycles, kcycles_s=kc, hybrid=nat_hybrid, **extra)
+        if st == "timeout" and not NATIVE_ONLY:
             mode_dead["native"] = det
 
 

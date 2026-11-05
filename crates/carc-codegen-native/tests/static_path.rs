@@ -1390,6 +1390,25 @@ fn settled_latch_sees_the_pre_nba_clock_instant() {
     );
 }
 
+/// BlackParrot's half-cycle latch: `always_latch if (en) q <= d;` read by a flop clocked on the edge
+/// that opens the latch. The latch's `<=` commits in the NBA region, so the flop samples the value from
+/// before the edge (IEEE 1800-2023 4.5, 4.6); Verilator runs the `<=` of a combinational process as a
+/// blocking assignment (COMBDLY) and shows the new value (docs/divergences.md). Native equals the
+/// interpreter and both show the LRM sequence.
+#[test]
+fn latch_nonblocking_is_committed_after_the_flop_samples() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/latch_nba_flop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "latch_nba_flop");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        got.1.contains("t=21 d=2 lat=2 q=1") && got.1.contains("t=31 d=3 lat=3 q=2"),
+        "{}",
+        got.1
+    );
+}
+
 /// A settled loop has no uniqueness proof, so it can oscillate: the dirty-driven passes stop at the
 /// converge limit with DIDNOTCONVERGE (Verilator's wording) instead of spinning.
 #[test]

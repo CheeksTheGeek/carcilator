@@ -694,3 +694,19 @@ output until it suspends.
   `__Vm_cm`: randc history, `rand_mode` and `constraint_mode` bits) and a virtual method `__Vm_randomize` in
   every class that randomizes something (and in every base-most class). `CARC_NO_RANDOMIZE=1` removes all of it
   and restores the "Unsupported" error; `CARC_NO_DYN_STREAM=1` does the same for dynamic streaming.
+
+## Non-blocking assignment in a combinational process (lane v8-bp2)
+
+* **`always_latch` / `always_comb` with `<=` is committed in the NBA region.** BlackParrot's half-cycle
+  latches (`bsg_dlatch`: `always_latch if (clk_i) data_r <= data_i;`, enable `~clk`) feed flops clocked on
+  the very edge that opens the latch. IEEE 1800-2023 4.5/4.6: the flop and the latch run in the Active
+  region of the edge and the latch's `<=` takes effect in the NBA region, so the flop samples the value from
+  before the edge. Verilator runs the `<=` of a combinational process as a blocking assignment
+  (`%Warning-COMBDLY: ... This will be executed as a blocking assignment '='`) and the flop sees the new
+  value, one cycle early. Carcilator (native and `--interp`) follows the LRM. Reduced test:
+  `crates/carc-codegen-native/tests/sv/latch_nba_flop.sv` (Carcilator `q=0,1,2`, Verilator `q=1,2,3`).
+  Consequence on BlackParrot 1x1 (`bsg_dlatch` in `bp_core_lite`): the data-cache command path arrives one
+  cycle later than in Verilator, so the run is 59 cycles longer on `hello` (5481 vs 5422) and `cmark`
+  prints `Total ticks` 2604809 against Verilator's 2604802 (cycle count 2725898 vs 2725467); with
+  `bsg_dlatch` rewritten as `always @(clk_i or data_i)` (which Verilator simulates with the LRM's NBA) the
+  Verilator `hello` run is 5481 cycles with an identical probe trace.

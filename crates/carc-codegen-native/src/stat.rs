@@ -1274,16 +1274,21 @@ fn plan_with(
         }
         for b in dd.bodies[p.body].blocks.iter() {
             if let carc_ir::Terminator::WaitCond { cond_body, .. } = &b.term {
+                // what the condition reads is read by a thread that stays dynamic: a static
+                // unit that writes it must tell the waiter (`np` / `om` below)
+                let mut cond_reads = BTreeSet::new();
                 scan_refs(
                     d,
                     top_def,
                     &dd.bodies[*cond_body],
                     None,
-                    &mut dyn_wait_refs,
+                    &mut cond_reads,
                     &mut BTreeSet::new(),
                     &mut BTreeSet::new(),
                     &mut BTreeSet::new(),
                 );
+                dyn_wait_refs.extend(cond_reads.iter().copied());
+                proc_refs.extend(cond_reads);
             }
         }
         // Native unpacked arrays are reached by the typed fast emitter only. A process it cannot

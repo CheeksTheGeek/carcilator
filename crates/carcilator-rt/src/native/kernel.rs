@@ -962,6 +962,18 @@ impl<W> Drop for Kernel<W> {
                     "CARC_RT_STATS cells with notifications {} checks {total}",
                     v.len()
                 );
+                // cells somebody waits on that never changed (a stuck wait shows up here)
+                let idle: Vec<usize> = (0..self.cell_waiters.len())
+                    .filter(|c| {
+                        !self.cell_waiters[*c].is_empty()
+                            && self.cell_stats.get(*c).is_none_or(|s| s[0] == 0)
+                    })
+                    .collect();
+                eprintln!(
+                    "CARC_RT_STATS idle cells with waiters {}: {:?}",
+                    idle.len(),
+                    &idle[..idle.len().min(60)]
+                );
                 for (c, st) in v.iter().take(40) {
                     eprintln!(
                         "CARC_RT_STATS cell {c} notifies={} checks={} fires={} waiters_now={}",

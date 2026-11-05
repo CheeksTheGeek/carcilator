@@ -1512,6 +1512,9 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
             }
             Terminator::WaitCond { cond_body, .. } => {
                 let acc = scan_aux(env, ctx, *cond_body, sums);
+                // The condition is read by the process: a net it reads is observed (dead-logic
+                // elimination would otherwise drop the combinational step that drives it).
+                bufs.reads_direct.extend_set(&acc);
                 fp.watches.push(Watch {
                     edge: Edge::Change,
                     acc,

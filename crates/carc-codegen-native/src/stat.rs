@@ -2259,6 +2259,14 @@ fn plan_with(
                 continue;
             }
             mixed = true;
+            if std::env::var_os("CARC_MIXED_LOG").is_some() {
+                for v in &both {
+                    eprintln!(
+                        "carc-native: mixed blocking/non-blocking variable {}",
+                        d.defs[carc_ir::DefId::new(*o)].vars[carc_ir::VarId::new(*v)].name
+                    );
+                }
+            }
             for (key, (_, wr)) in &fn_io {
                 if wr.iter().any(|x| x.2.index() == *o && both.contains(&x.1)) {
                     unit_failed(*key, "variable written blocking and non-blocking");

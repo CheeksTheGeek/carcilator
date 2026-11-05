@@ -2444,10 +2444,13 @@ impl<'a> Sched<'a> {
                 // they write: such a block runs when its event terms changed, and a read of its own
                 // earlier output makes the result depend on when it ran, not on the inputs alone
                 // (`t_order_multialways`: `h2 = g2; g2 = f2;`).
+                // A `Comb` member that reads what it writes (`assign b = {1'b0, b[4:1]} ^ g;`) is
+                // not run once even when the loop is bit-acyclic: one evaluation of the unit reads
+                // the old value of the bits it is computing, so it iterates to its fixed point.
                 let stateless = |m: &UnitId| {
                     let u = &units[*m];
                     match u.class {
-                        UnitClass::Comb => true,
+                        UnitClass::Comb => !u.reads.subtract(&u.covered).overlaps(&u.writes),
                         UnitClass::Level => !u.reads.subtract(&u.covered).overlaps(&u.writes),
                         _ => false,
                     }

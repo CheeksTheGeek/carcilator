@@ -114,6 +114,10 @@ pub fn bits_to_string(b: &BitVec) -> Vec<u8> {
 pub trait ToVal {
     /// The value.
     fn to_val(&self) -> Value;
+    /// Tell the waiters of `cell` that element `idx` of this (array) variable changed.
+    fn notify_elem<W>(&self, k: &mut super::kernel::Kernel<W>, cell: u32, _idx: usize) {
+        k.notify_val(cell, &self.to_val());
+    }
 }
 
 /// Conversion of a [`Value`] to typed storage (a whole-array write).
@@ -153,6 +157,12 @@ where
 impl ToVal for Vec<BitVec> {
     fn to_val(&self) -> Value {
         Value::Array(self.iter().map(|e| e.to_val()).collect())
+    }
+    fn notify_elem<W>(&self, k: &mut super::kernel::Kernel<W>, cell: u32, idx: usize) {
+        match self.get(idx) {
+            Some(e) => k.notify_arr_elem(cell, idx, e, &|| self.to_val()),
+            None => k.notify_val(cell, &self.to_val()),
+        }
     }
 }
 impl ToVal for Vec<Value> {

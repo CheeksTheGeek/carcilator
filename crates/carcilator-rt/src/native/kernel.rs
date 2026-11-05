@@ -765,6 +765,8 @@ pub struct Kernel<W> {
     pub x_initial_edge: bool,
     /// `--legacy-change-init`: see [`Kernel::fire_initial_changes`].
     pub change_init: bool,
+    /// `CARC_NO_ELEM_NOTIFY=1`: whole-array notifications for dynamic array stores.
+    pub no_elem_notify: bool,
     initial_edges_done: bool,
     initial_changes_done: bool,
 }
@@ -1068,6 +1070,7 @@ impl<W> Kernel<W> {
             time0: Vec::new(),
             x_initial_edge: false,
             change_init: false,
+            no_elem_notify: std::env::var_os("CARC_NO_ELEM_NOTIFY").is_some(),
             initial_edges_done: false,
             initial_changes_done: false,
             static_eval: None,
@@ -1717,6 +1720,39 @@ impl<W> Kernel<W> {
         self.notify_now(cell, Now::Elem(idx, width, now));
     }
 
+    /// Element `idx` of the dynamically held array `cell` (a `Vec<BitVec>`) changed: waiters on
+    /// the whole array or on that element are told without cloning the array, unless a waiter
+    /// watches it some other way (then the whole value is notified, as before).
+    pub fn notify_arr_elem(
+        &mut self,
+        cell: u32,
+        idx: usize,
+        elem: &BitVec,
+        whole: &dyn Fn() -> Value,
+    ) {
+        let simple = !self.no_elem_notify
+            && self.cell_waiters[cell as usize].iter().all(|e| {
+                if self.wgen[e.wid as usize] != e.wver {
+                    return true;
+                }
+                self.waiters[e.wid as usize].as_ref().is_none_or(|w| {
+                    w.terms.iter().filter(|t| t.cell == cell).all(|t| {
+                        t.get.is_none()
+                            && match &t.steps {
+                                None => matches!(&t.lval, Some(Value::Array(a)) if idx < a.len()),
+                                Some(st) => matches!(st.as_slice(), [Step::Elem(_)]),
+                            }
+                    })
+                })
+            });
+        if simple {
+            self.notify_now(cell, Now::ElemBig(idx as u32, elem));
+        } else {
+            let v = whole();
+            self.notify_now(cell, Now::Val(&v));
+        }
+    }
+
     /// [`Kernel::notify_elem`] for an element of more than 128 bits.
     #[inline]
     pub fn notify_elem_big(&mut self, cell: u32, idx: u32, now: &BitVec) {
@@ -1927,6 +1963,21 @@ impl<W> Kernel<W> {
                         }
                         fire |= bit_edge(t.edge, &t.last, &cur);
                         t.last = cur;
+                    }
+                    // a whole-array term over a dynamic array (`always @*` reading `nbf[i]`): its
+                    // remembered copy takes the element, and only a changed element fires it
+                    None => {
+                        let cur = now.big().into_owned();
+                        match &mut t.lval {
+                            Some(Value::Array(a)) if t.get.is_none() && (i as usize) < a.len() => {
+                                if matches!(&a[i as usize], Value::Bits(o) if *o == cur) {
+                                    continue;
+                                }
+                                a[i as usize] = Value::Bits(cur);
+                                fire = true;
+                            }
+                            _ => fire = true,
+                        }
                     }
                     _ => fire = true,
                 }

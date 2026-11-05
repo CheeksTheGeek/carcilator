@@ -1532,6 +1532,20 @@ fn plan_with(
                     .filter(|v| !exempt.contains(v) && !force_only.contains(v)),
             );
         }
+        if let Some(pat) = std::env::var_os("CARC_DYN_WRITER_LOG") {
+            for v in &w {
+                let nm = dd.vars[carc_ir::VarId::new(*v)].name.as_str();
+                if nm.contains(pat.to_string_lossy().as_ref()) {
+                    eprintln!(
+                        "carc-native: dynamic writer of `{nm}`: proc {} {:?} unit {:?} stimulus {stimulus} force_only {}",
+                        pid.index(),
+                        p.kind,
+                        unit.map(|u| u.index()),
+                        forced_only_cells(top_def, &dd.bodies[p.body]).contains(v)
+                    );
+                }
+            }
+        }
         for v in &w {
             *dyn_writers.entry(*v).or_default() += 1;
             dyn_wunits
@@ -2379,11 +2393,25 @@ fn plan_with(
     // ---- shadow and blocking write sets, per owner Definition ------------------------------------
     let mut nba_vars: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut blk_vars: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    for (_, wr) in fn_io.values() {
+    for ((di, ui), (_, wr)) in &fn_io {
+        // The blocking store of a `force` of a forced native variable is the force mask's
+        // business: the commit of a non-blocking writer of the same variable puts the forced
+        // bits back (`force_fix_shadow`), so it does not make the variable "mixed" (lane
+        // v8-cal5; `CARC_NO_FORCE_MIXED=1` restores the refusal).
+        let force_only = if std::env::var_os("CARC_NO_FORCE_MIXED").is_none()
+            && let Some(da) = an.defs.get(carc_ir::DefId::new(*di))
+            && let Some(u) = da.units.get(carc_analyze::UnitId::new(*ui))
+            && let carc_analyze::UnitOrigin::Proc(p) = u.origin
+        {
+            let dd = &d.defs[carc_ir::DefId::new(*di)];
+            forced_only_cells(carc_ir::DefId::new(*di), &dd.bodies[dd.procs[p].body])
+        } else {
+            BTreeSet::new()
+        };
         for (_, v, o, nba, _) in wr {
             if *nba {
                 nba_vars.entry(o.index()).or_default().insert(*v);
-            } else {
+            } else if !(o.index() == *di && force_only.contains(v)) {
                 blk_vars.entry(o.index()).or_default().insert(*v);
             }
         }

@@ -51,6 +51,11 @@ fn forces_are_static(
         return false;
     };
     let mut any = false;
+    let dbg = |why: &str| {
+        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+            eprintln!("SCHED-FORCES not static: {why} (unit {:?})", u.loc);
+        }
+    };
     for vd in body.values.iter() {
         match &vd.op {
             Op::Write {
@@ -60,17 +65,28 @@ fn forces_are_static(
             } => {
                 any = true;
                 let Some(Place::Var(v)) = place.root() else {
+                    dbg("force of a place that is not a plain variable");
                     return false;
                 };
                 if !static_force.contains(&(da.def.index(), v.index())) {
+                    dbg(&format!(
+                        "forced variable {:?} is not a native field with a force mask",
+                        d.defs[da.def].vars[*v].name
+                    ));
                     return false;
                 }
             }
             Op::Write {
                 kind: WriteKind::ProcAssign | WriteKind::ProcDeassign,
                 ..
-            } => return false,
-            Op::Call { .. } => return false,
+            } => {
+                dbg("procedural assign");
+                return false;
+            }
+            Op::Call { .. } => {
+                dbg("call");
+                return false;
+            }
             _ => {}
         }
     }

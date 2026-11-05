@@ -197,3 +197,28 @@ endmodule
         2,
     );
 }
+
+/// A register a clocked process drives non-blockingly and a clocked testbench process forces
+/// (blocking store of the force beside the register's non-blocking one): not "mixed".
+#[test]
+fn forced_register_with_nonblocking_driver_and_static_force() {
+    check(
+        "fs_nbareg",
+        r#"
+module top;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [3:0] n = 0;
+  logic [31:0] r;
+  logic [31:0] seen = 0;
+  always @(posedge clk) begin n <= n + 1; r <= r + 32'd3; seen <= seen ^ r; end
+  always @(posedge clk) $display("%0t n=%0d r=%h seen=%h", $time, n, r, seen);
+  always @(negedge clk) begin
+    if (n == 3) force r[11:4] = 8'hA5;
+    else if (n == 8) release r[11:4];
+  end
+  initial begin r = 0; #200 $finish; end
+endmodule
+"#,
+        3,
+    );
+}

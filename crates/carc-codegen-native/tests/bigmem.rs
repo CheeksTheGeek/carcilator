@@ -101,3 +101,90 @@ fn a_small_memory_equals_the_interpreter() {
     assert!(want.1.contains("rd="), "{want:?}");
     assert_eq!(want, run_generated(&d, "bm_small"));
 }
+
+/// NVDLA's testbench loads and dumps the memory by hierarchical `$readmemh` / `$writememh` from an
+/// event-driven process (`csb_master_seq.v`). That access used to take the array out of the native
+/// fields ("event kernel access to a native unpacked array"), so it stayed a `Vec<BitVec>`.
+fn rw_src(size: u64) -> String {
+    let dir = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("carc-cn-bigmem");
+    std::fs::create_dir_all(&dir).unwrap();
+    let inp = dir.join(format!("in{size}.hex"));
+    std::fs::write(&inp, "01020304\n0a0b0c0d\n@5\ndeadbeef\n12345678\n").unwrap();
+    let out = dir.join(format!("out{size}.hex"));
+    format!(
+        r#"
+module mem #(parameter logic [63:0] SIZE) (input clk, input [63:0] addr);
+  logic [31:0] memory [SIZE];
+  logic [31:0] rd;
+  logic [63:0] q [$];
+  always @(posedge clk) begin
+    q.push_back(addr);
+    if (q.size() > 3) void'(q.pop_front());
+    rd <= memory[addr] + memory[addr + 1] + 32'(q.size());
+  end
+endmodule
+module top;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [63:0] addr = 0;
+  mem #(.SIZE(64'd{size})) m(.clk(clk), .addr(addr));
+  logic [31:0] cnt = 0; always @(posedge clk) cnt <= cnt + 1;
+  wire [31:0] y = cnt ^ addr[31:0];
+  integer i;
+  initial begin
+    $readmemh("{inp}", top.m.memory, 0, 7);
+    for (i = 0; i < 8; i = i + 1) begin
+      addr = i;
+      @(posedge clk); #1 $display("%0t rd=%h y=%h", $time, m.rd, y);
+    end
+    $writememh("{out}", top.m.memory, 2, 6);
+    $finish;
+  end
+endmodule
+"#,
+        inp = inp.display(),
+        out = out.display()
+    )
+}
+
+#[test]
+fn readmem_and_writemem_keep_a_big_memory_native() {
+    let d = elaborate_src("bm_rw_big", &rw_src(1 << 27));
+    let got = run_generated(&d, "bm_rw_big");
+    assert!(got.1.contains("rd="), "{got:?}");
+    let s = last_source();
+    if let Some(t) = std::env::var_os("BM_DUMP") {
+        std::fs::write(t, &s).unwrap();
+    }
+    assert!(
+        !s.contains("vec![BitVec::zero(32); 134217728]"),
+        "the memory is a Vec<BitVec>"
+    );
+    let out = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("carc-cn-bigmem")
+        .join(format!("out{}.hex", 1u64 << 27));
+    assert_eq!(
+        std::fs::read_to_string(out).unwrap(),
+        "00000000\n00000000\n00000000\ndeadbeef\n12345678\n"
+    );
+}
+
+#[test]
+fn readmem_and_writemem_equal_the_interpreter() {
+    let d = elaborate_src("bm_rw_small", &rw_src(1 << 10));
+    let want = interp(&d);
+    assert!(want.1.contains("rd="), "{want:?}");
+    assert_eq!(want, run_generated(&d, "bm_rw_small"));
+    let dir = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("carc-cn-bigmem");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("out1024.hex")).unwrap(),
+        "00000000\n00000000\n00000000\ndeadbeef\n12345678\n"
+    );
+}

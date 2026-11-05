@@ -178,6 +178,11 @@ impl Fast<'_> {
                 }
             }
             Op::Write { place, value, kind } => {
+                if matches!(kind, WriteKind::Force | WriteKind::Release)
+                    && std::env::var_os("CARC_NO_FORCE_UNITS").is_none()
+                {
+                    return self.emit_force_static(place, *value, *kind, true);
+                }
                 let nba = match kind {
                     WriteKind::Blocking | WriteKind::ProcAssign => false,
                     WriteKind::NonBlocking { delay: None } => true,
@@ -532,6 +537,96 @@ impl Fast<'_> {
             self.sel_expr(&base, l.root_w, &l.off, l.w)
         };
         Ok(conv(&e, l.w, vw))
+    }
+
+    /// `force place = value` / `release place` of a forced native variable at a constant offset,
+    /// in static code (lane v8-cal5; `carc-interp` `force_loc`/`release_loc`, `body.rs emit_force`).
+    /// A force sets the region's bits of `fe`, takes the value into `fv`, raises `fa`, then stores
+    /// like a blocking write (whose `force_fix` puts the forced bits back); a release clears the
+    /// region's bits of `fe` and keeps the value (LRM 10.6.2). Anything else is refused and the
+    /// unit goes back to the event kernel.
+    pub(super) fn emit_force_static(
+        &mut self,
+        place: &Place,
+        value: ValueId,
+        kind: WriteKind,
+        wide: bool,
+    ) -> Res<()> {
+        if self.proc.is_some() || self.fsig.is_some() || matches!(place, Place::Concat(_)) {
+            return unsup("force in a dynamic process or a called function");
+        }
+        let l = self.resolve(place)?;
+        let Root::Field(pre, v, o) = &l.root else {
+            return unsup("force of a variable that is not a native field");
+        };
+        if !is_forced_native(o.index(), *v) || self.sunk.contains(&(pre.clone(), *v)) {
+            return unsup("force of a native variable");
+        }
+        let (pre, v, rw) = (pre.clone(), *v, l.root_w);
+        let c = match l.off {
+            Off::Never => return Ok(()),
+            Off::Const(c) if c >= 0 && (c as u64) + u64::from(l.w) <= u64::from(rw) => c,
+            _ => return unsup("force of a part select at a run-time offset"),
+        };
+        let release = kind == WriteKind::Release;
+        let (vw, val) = if release {
+            (l.w, String::new())
+        } else if wide {
+            (self.vwd(value)?.0, self.vn(value))
+        } else {
+            if self.is_q(value) {
+                return unsup("force of a four-state value");
+            }
+            (self.vw(value)?.0, self.vn(value))
+        };
+        let mut out = String::new();
+        if rw > 128 {
+            let k = kw(rw);
+            let m = format!(
+                "let mut m = [0u64; {k}]; w_ins(&mut m, {rw}, {c}, {w}, &w_mask([!0u64; {kw}], {w}));",
+                w = l.w,
+                kw = kw(l.w)
+            );
+            if release {
+                let _ = writeln!(
+                    out,
+                    "if {pre}.fa{v} {{ {m} let mut any = false; for i in 0..{k} {{ {pre}.fe{v}[i] &= !m[i]; any |= {pre}.fe{v}[i] != 0; }} {pre}.fa{v} = any; }}"
+                );
+            } else {
+                let nv = conv(&val, vw, l.w);
+                let _ = writeln!(
+                    out,
+                    "{{ {m} let mut x = [0u64; {k}]; w_ins(&mut x, {rw}, {c}, {w}, &{a}); for i in 0..{k} {{ {pre}.fe{v}[i] |= m[i]; {pre}.fv{v}[i] = ({pre}.fv{v}[i] & !m[i]) | (x[i] & m[i]); }} {pre}.fa{v} = true; }}",
+                    w = l.w,
+                    a = as_arr(&nv, l.w)
+                );
+            }
+        } else {
+            let t = ty(rw);
+            let m = lit(mask_u128(!0, l.w) << c, rw);
+            if release {
+                let _ = writeln!(
+                    out,
+                    "if {pre}.fa{v} {{ {pre}.fe{v} &= !{m}; {pre}.fa{v} = {pre}.fe{v} != 0; }}"
+                );
+            } else {
+                let nv = conv(&val, vw, l.w);
+                let _ = writeln!(
+                    out,
+                    "{{ let x = (({nv} as {t}) << {c}) & {m}; {pre}.fe{v} |= {m}; {pre}.fv{v} = ({pre}.fv{v} & !{m}) | x; {pre}.fa{v} = true; }}"
+                );
+            }
+        }
+        if !release {
+            let s = if rw > 128 {
+                self.store_w(place, &val, vw, false)?
+            } else {
+                self.store(place, &val, vw, false)?
+            };
+            out.push_str(&s);
+        }
+        self.out.push_str(&out);
+        Ok(())
     }
 
     pub(super) fn store_w(&mut self, p: &Place, val: &str, vw: u32, nba: bool) -> Res<String> {

@@ -753,6 +753,7 @@ fn plan_with(
         dynamic: dynamic.clone(),
         boundary: std::env::var_os("CARC_NO_BOUNDARY").is_none(),
         opaque,
+        static_force: crate::fast::forced_native_set(),
         ..Default::default()
     };
     let mut sch: Schedule = carc_schedule::schedule(d, &an, &so);

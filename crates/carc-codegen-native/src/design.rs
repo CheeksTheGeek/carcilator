@@ -1576,6 +1576,9 @@ fn emit_with(
     for (pid, p) in def.procs.iter_enumerated() {
         if (def.bodies[p.body].may_suspend() || fast_procs.contains(&pid.index()))
             && !tick_procs.contains(&pid.index())
+            && !plan
+                .as_ref()
+                .is_some_and(|pl| pl.skip.contains(&pid.index()))
         {
             let n = pid.index();
             let _ = writeln!(frame_fields, "    pub f{n}: F{n},");

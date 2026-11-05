@@ -64,6 +64,11 @@ pub(crate) fn set_forced_native(
     FORCED_NATIVE.with(|c| std::mem::replace(&mut *c.borrow_mut(), s))
 }
 
+/// The forced native variables (`(Definition, variable)`).
+pub(crate) fn forced_native_set() -> std::collections::HashSet<(usize, usize)> {
+    FORCED_NATIVE.with(|c| c.borrow().clone())
+}
+
 /// Does a `force` name this variable while it is a native field (with a force mask)?
 pub(crate) fn is_forced_native(def: usize, v: usize) -> bool {
     FORCED_NATIVE.with(|c| c.borrow().contains(&(def, v)))
@@ -3048,6 +3053,11 @@ impl<'a> Fast<'a> {
                 self.set(vid, &e);
             }
             Op::Write { place, value, kind } => {
+                if matches!(kind, WriteKind::Force | WriteKind::Release)
+                    && std::env::var_os("CARC_NO_FORCE_UNITS").is_none()
+                {
+                    return self.emit_force_static(place, *value, *kind, false);
+                }
                 if let WriteKind::NonBlocking { delay: Some(dv) } = kind
                     && self.dly.is_some()
                 {

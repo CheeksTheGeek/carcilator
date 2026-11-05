@@ -633,6 +633,8 @@ pub(crate) struct Em<'a, 'b> {
     pub term_init: bool,
     /// The function being emitted has static lifetime: `st<tag>` names its locals in the world.
     pub func_static: Option<String>,
+    /// Locals held as plain integers (`scalar_locals`), computed on first use.
+    scalar: std::cell::OnceCell<std::collections::BTreeMap<usize, u32>>,
 }
 
 fn rust_str(s: &str) -> String {
@@ -670,7 +672,69 @@ impl<'a, 'b> Em<'a, 'b> {
             mid: String::new(),
             term_init: false,
             func_static: None,
+            scalar: std::cell::OnceCell::new(),
         }
+    }
+
+    /// The locals of this body that are plain integers (`uN`, N <= 64) instead of a `BitVec`:
+    /// two-state bit vectors of a body that is one run-to-completion function (no frame, no async
+    /// machine, no `lc.` struct) and whose every mention is a whole-variable read or a blocking
+    /// whole-variable write. Any other mention (a bit select, a reference argument, an event term,
+    /// a non-blocking write that must outlive the call) keeps the `BitVec` form. A DRAM model's
+    /// `for (int i = 0; i < 16; i++)` ran 55% of its time in `BitVec` clones and masks for `i`.
+    fn scalar_locals(&self) -> &std::collections::BTreeMap<usize, u32> {
+        self.scalar.get_or_init(|| {
+            let mut m = std::collections::BTreeMap::new();
+            if !self.cx.typed
+                || self.lpre.is_some()
+                || self.frame.is_some()
+                || self.asyn
+                || std::env::var_os("CARC_NO_SCALAR_LOCALS").is_some()
+            {
+                return m;
+            }
+            let body = self.body;
+            let mut ok: Vec<(usize, u32)> = Vec::new();
+            for (id, l) in body.locals.iter_enumerated() {
+                if body.params.contains(&id) {
+                    continue;
+                }
+                if let Ok(Rt::Bits { w, four: false, .. }) = self.rtv(l.ty)
+                    && (1..=64).contains(&w)
+                {
+                    ok.push((id.index(), w));
+                }
+            }
+            if ok.is_empty() {
+                return m;
+            }
+            let text = format!("{:?}{:?}", body.values, body.blocks);
+            let mut allowed: std::collections::BTreeMap<usize, usize> = Default::default();
+            for vd in body.values.iter() {
+                match &vd.op {
+                    Op::Read(Place::Local(l)) => *allowed.entry(l.index()).or_default() += 1,
+                    Op::Write {
+                        place: Place::Local(l),
+                        kind: WriteKind::Blocking,
+                        ..
+                    } => *allowed.entry(l.index()).or_default() += 1,
+                    _ => {}
+                }
+            }
+            for (i, w) in ok {
+                let total = text.matches(&format!("Local(loc{i})")).count();
+                if total == allowed.get(&i).copied().unwrap_or(0) {
+                    m.insert(i, w);
+                }
+            }
+            m
+        })
+    }
+
+    /// `(local index, width)` when `p` is a whole scalar local (`scalar_locals`).
+    fn scalar_of(&self, p: &Place) -> Option<(usize, u32)> {
+        let Place::Local(l) = p else { return None };
+        self.scalar_locals().get(&l.index()).map(|w| (l.index(), *w))
     }
 
     /// Time unit exponent of the body being emitted (`Body::time_unit` of a flattened instance
@@ -851,6 +915,14 @@ impl<'a, 'b> Em<'a, 'b> {
             return Ok(v);
         }
         for (id, l) in self.body.locals.iter_enumerated() {
+            if let Some(w) = self.scalar_locals().get(&id.index()) {
+                v.push((
+                    format!("l{}", id.index()),
+                    crate::fast::ty(*w).into(),
+                    "0".into(),
+                ));
+                continue;
+            }
             let (ty, init) = storage(self.types(), l.ty)?;
             v.push((format!("l{}", id.index()), ty, init));
         }
@@ -1269,6 +1341,9 @@ impl<'a, 'b> Em<'a, 'b> {
     }
 
     fn read_expr(&mut self, p: &Place, ty: carc_ir::TypeId) -> Res<String> {
+        if let Some((i, w)) = self.scalar_of(p) {
+            return Ok(format!("bv({w}, l{i} as u128)"));
+        }
         if let Some((v, ew, _, _)) = self.whole_native(p) {
             // a whole native array as a value
             let el = if ew > 128 {
@@ -2076,6 +2151,9 @@ impl<'a, 'b> Em<'a, 'b> {
     /// An integer read of a place of type width `w`: only a whole or bit-selected native
     /// variable, otherwise `None` (the `BitVec` read is converted).
     fn read_typed(&mut self, p: &Place, w: u32) -> Res<Option<String>> {
+        if let Some((i, lw)) = self.scalar_of(p) {
+            return Ok(Some(crate::fast::conv(&format!("l{i}"), lw, w)));
+        }
         let pr = self.resolve(p)?;
         let Some((i, vw)) = pr.native else {
             return Ok(None);
@@ -2992,6 +3070,18 @@ impl<'a, 'b> Em<'a, 'b> {
     }
 
     fn emit_write(&mut self, place: &Place, value: ValueId, kind: WriteKind) -> Res<()> {
+        if let Some((i, lw)) = self.scalar_of(place) {
+            let e = match self.tv(value) {
+                Some((vw, _)) => crate::fast::conv(&self.fld(value), vw, lw),
+                None => format!(
+                    "(ub(&ops::fit({}.clone(), {lw}, false)) as {})",
+                    self.vn(value),
+                    crate::fast::ty(lw)
+                ),
+            };
+            let _ = writeln!(self.out, "l{i} = {e};");
+            return Ok(());
+        }
         if self.emit_store_typed(place, value, kind)? {
             return Ok(());
         }

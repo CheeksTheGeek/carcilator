@@ -1409,6 +1409,24 @@ fn latch_nonblocking_is_committed_after_the_flop_samples() {
     );
 }
 
+/// The `int` loop variable of a never-suspending dynamic process (an `always_ff` that writes an
+/// associative array, as BlackParrot's DRAM model does) is a plain integer local, not a `BitVec`: the
+/// `BitVec` form spent 55% of that model's time in clones and masks. Output equals the interpreter.
+#[test]
+fn loop_variable_of_a_dynamic_process_is_a_plain_integer() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/scalar_local_loop.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "scalar_local_loop");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("cyc=2000 sum="), "{}", got.1);
+    let src = last_source();
+    assert!(
+        src.contains("let mut l0: u32 = 0;") && !src.contains("let mut l0: BitVec"),
+        "the loop variable is not a plain integer"
+    );
+}
+
 /// A settled loop has no uniqueness proof, so it can oscillate: the dirty-driven passes stop at the
 /// converge limit with DIDNOTCONVERGE (Verilator's wording) instead of spinning.
 #[test]

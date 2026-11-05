@@ -2154,6 +2154,52 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// The delayed non-blocking writes `(site, ticks, value)` a static evaluation queued (`q <= #d v`
+    /// in a static unit): one timed entry per distinct delay, in issue order. At its time the entry
+    /// lands every write through `land(site, w, k, value)` in the NBA region, in the order the units
+    /// issued them, as the per-write entries of an event-driven `q <= #d v` would.
+    pub fn nba_dly(
+        &mut self,
+        q: &mut Vec<(u32, u64, u128)>,
+        land: fn(u32, &mut W, &mut Kernel<W>, u128),
+    ) where
+        W: 'static,
+    {
+        let Some(&(_, t0, _)) = q.first() else {
+            return;
+        };
+        if q.iter().all(|e| e.1 == t0) {
+            let batch: Vec<(u32, u128)> = q.drain(..).map(|e| (e.0, e.2)).collect();
+            self.nba_after(
+                t0,
+                Box::new(move |w: &mut W, k: &mut Kernel<W>| {
+                    for (site, v) in batch {
+                        land(site, w, k, v);
+                    }
+                }),
+            );
+            return;
+        }
+        // several delays in one round: a batch per delay, first-seen order
+        let mut groups: Vec<(u64, Vec<(u32, u128)>)> = Vec::new();
+        for (site, t, v) in q.drain(..) {
+            match groups.iter_mut().find(|g| g.0 == t) {
+                Some(g) => g.1.push((site, v)),
+                None => groups.push((t, vec![(site, v)])),
+            }
+        }
+        for (t, batch) in groups {
+            self.nba_after(
+                t,
+                Box::new(move |w: &mut W, k: &mut Kernel<W>| {
+                    for (site, v) in batch {
+                        land(site, w, k, v);
+                    }
+                }),
+            );
+        }
+    }
+
     /// A delayed continuous-assignment update, inertial: a newer evaluation with the same `key`
     /// (driver and target) supersedes one still pending (`carc-interp` `sched.rs` write queue).
     pub fn nba_after_inertial(&mut self, key: u64, ticks: u64, f: WriteFn<W>)

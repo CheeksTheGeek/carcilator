@@ -486,6 +486,7 @@ pub(crate) fn plan(
     crate::fast::set_np_sync(Default::default());
     loop {
         UNIT_FAILED.with(|c| c.borrow_mut().clear());
+        crate::fast::clear_dly_sites();
         let r = plan_with(design, lazy_ok, keep_empty, all_dynamic, max_ops, &dynamic);
         if let Err(e) = &r
             && std::env::var_os("CARC_NATIVE_LOG").is_some()
@@ -985,6 +986,14 @@ fn plan_with(
             if def == top_def && !cfwd.map.is_empty() {
                 f = f.with_fwd(cfwd.map.clone());
             }
+            // delayed non-blocking writes (`q <= #1 d`) of the top Definition's clocked units are
+            // queued to the kernel through `s.dq` (`docs/static-coverage.md` section 5)
+            if def == top_def
+                && clocked_units.contains(&(di, ui))
+                && std::env::var_os("CARC_NO_DLY_STATIC").is_none()
+            {
+                f = f.with_dly(sys_cfg(di).0);
+            }
             if quad {
                 f.with_quad(Default::default())
             } else {
@@ -1222,6 +1231,26 @@ fn plan_with(
         }
         fn_io.insert((di, ui), (rd, wr));
     }
+    // A variable a static unit writes with a delay lands through the kernel; another static unit
+    // that writes it (commit pass) would order its store against the landing differently from the
+    // interpreter (creation order): that writer goes to the event kernel, where both are kernel
+    // stores in creation order.
+    let dly_vars: BTreeSet<usize> = crate::fast::dly_sites().iter().map(|st| st.v).collect();
+    if !dly_vars.is_empty() {
+        for ((di, ui), (_, wr)) in &fn_io {
+            if *di == top_def.index()
+                && wr
+                    .iter()
+                    .any(|x| x.0 == "s" && x.2 == top_def && dly_vars.contains(&x.1))
+            {
+                unit_failed(
+                    (*di, *ui),
+                    "writes a variable another static unit writes with a delay",
+                );
+                failed_units = true;
+            }
+        }
+    }
     if failed_units {
         return unsup("a static unit cannot be emitted (replanned with it dynamic)");
     }
@@ -1266,6 +1295,16 @@ fn plan_with(
     // rule in `carc-schedule`), so they are notified through the dynamic store path but do not
     // reject the design.
     let mut dyn_writes_excl: BTreeSet<usize> = BTreeSet::new();
+    // The delayed non-blocking writes of static units (`q <= #1 d`) land through the kernel like
+    // an event-driven store: the variable is written by "dynamic" code that no static code
+    // overlaps (every write of the unit to it goes through the same queue; a second static
+    // writer is refused below), so, like a stimulus store, it is notified, not rejected.
+    for st in &crate::fast::dly_sites() {
+        if dyn_writes.insert(st.v) {
+            *dyn_writers.entry(st.v).or_default() += 1;
+            dyn_wunits.entry(st.v).or_default().push(None);
+        }
+    }
     for (pid, p) in dd.procs.iter_enumerated() {
         if skip.contains(&pid.index()) {
             continue;
@@ -2101,6 +2140,12 @@ fn plan_with(
             if def == top_def && !cfwd.map.is_empty() {
                 f = f.with_fwd(cfwd.map.clone());
             }
+            if def == top_def
+                && clocked_units.contains(&(di, ui))
+                && std::env::var_os("CARC_NO_DLY_STATIC").is_none()
+            {
+                f = f.with_dly(sys_cfg(di).0);
+            }
             if sys_units.contains(&(di, ui)) {
                 let (tf, unit, scope) = sys_cfg(di);
                 f = f.with_sys(tf, unit, scope);
@@ -2669,6 +2714,8 @@ fn plan_with(
                     }
                 }
             }
+            fields.push_str("    pub dq: Vec<(u32, u64, u128)>,\n");
+            inits.push_str("            dq: Vec::new(),\n");
             fields.push_str(
                 "    pub init_done: bool,\n    pub rp0: bool,\n    pub tp_pre: bool,\n    pub again: bool,\n    pub ph1: bool,\n    pub pm: bool,\n",
             );
@@ -6132,6 +6179,15 @@ fn plan_with(
     } else {
         ""
     };
+    // The delayed non-blocking writes the round's units queued go to the kernel's timed queue.
+    // (Every site registered so far: a unit re-emitted for its direct targets registers again, the
+    // earlier sites are then unused.)
+    let dly_sites = crate::fast::dly_sites();
+    let dly_drain = if dly_sites.is_empty() {
+        ""
+    } else {
+        "        if !s.dq.is_empty() {\n            k.nba_dly(&mut s.dq, dly_dispatch);\n        }\n"
+    };
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
@@ -6148,7 +6204,7 @@ fn plan_with(
         moved = false;
 {p7}{sample}{gflags}        if !({any_expr}) {{ break; }}
         k.static_nba = true;
-{c3}{p8}{copyin}{run}{p9}{commit}{fin}{p10}        eval_post(s, k);
+{c3}{p8}{copyin}{run}{p9}{commit}{fin}{p10}{dly_drain}        eval_post(s, k);
         moved = {round_check};
         iter += 1;
         if iter >= {lim} {{
@@ -6188,6 +6244,43 @@ fn plan_with(
             "w.sd.rf{n} = true;\nif k.finishing() {{ k.end(tc.tid); }} else {{ w.sd.busy{n} = false; }}"
         );
         splits.insert(su.pid, SplitProc { n, completion: c });
+    }
+    if !dly_sites.is_empty() {
+        // One function per site: the update lands in the NBA region of its time step, stores the
+        // bits and tells the readers as an event-driven store of a native variable does (waiters
+        // of the kernel, the static part's dirty list), only when the value changed.
+        let mut disp = String::from(
+            "pub(crate) fn dly_dispatch(site: u32, w: &mut World, k: &mut Kernel<World>, v: u128) {\n    match site {\n",
+        );
+        let mut fns = String::new();
+        for (i, st) in dly_sites.iter().enumerate() {
+            let _ = writeln!(disp, "        {i} => dly_{i}(w, k, v),");
+            let stmt = crate::fast::bits_stmt(
+                &st.x,
+                &crate::fast::Off::Const(st.off),
+                st.w,
+                st.rw,
+                "nvv",
+                false,
+            );
+            let dirty = if inputs.contains(&st.v) {
+                format!("        k.dirty_in({});\n", st.v)
+            } else {
+                String::new()
+            };
+            let _ = write!(
+                fns,
+                "#[inline(never)]\nfn dly_{i}(w: &mut World, k: &mut Kernel<World>, nvu: u128) {{\n    let s = &mut w.sd;\n    let old = {x};\n    let nvv = nvu as {t};\n    {stmt}    if {x} != old {{\n        if k.watched({v}) {{ k.notify_u({v}, {rw}, {x} as u128); }}\n{dirty}    }}\n}}\n\n",
+                x = st.x,
+                t = crate::fast::ty(st.rw),
+                v = st.v,
+                rw = st.rw,
+            );
+        }
+        disp.push_str("        _ => {}\n    }\n}\n\n");
+        code.push_str(&disp);
+        code.push_str(&fns);
+        functions += dly_sites.len() + 1;
     }
     let deps: BTreeMap<usize, Vec<usize>> = kids
         .iter()

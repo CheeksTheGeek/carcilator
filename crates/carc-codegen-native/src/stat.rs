@@ -191,6 +191,7 @@ type UnitIo = BTreeMap<
 /// of the field are told the whole value by whichever side changed it.
 #[allow(clippy::too_many_arguments)]
 fn bit_disjoint_writers(
+    d: &Design,
     an: &carc_analyze::Analysis,
     top_def: carc_ir::DefId,
     v: usize,
@@ -245,6 +246,20 @@ fn bit_disjoint_writers(
         }
         if mine.iter().any(|x| x.3) {
             return false;
+        }
+        // A unit that only forces/releases the variable (a force mask on a native field, honoured
+        // by the dynamic stores too) does not compete for its bits (lane v8-cal5;
+        // `CARC_NO_FORCE_MIXED=1` restores the refusal).
+        if std::env::var_os("CARC_NO_FORCE_MIXED").is_none()
+            && let Some(carc_analyze::Unit {
+                origin: carc_analyze::UnitOrigin::Proc(p),
+                ..
+            }) = da.units.get(carc_analyze::UnitId::new(st.unit.index()))
+        {
+            let dd = &d.defs[top_def];
+            if forced_only_cells(top_def, &dd.bodies[dd.procs[*p].body]).contains(&v) {
+                continue;
+            }
         }
         let Some(sb) = bits(st.unit.index()) else {
             return false;
@@ -5956,6 +5971,7 @@ fn plan_with(
         if written.contains(w)
             && dyn_writes_excl.contains(w)
             && !bit_disjoint_writers(
+                d,
                 &an,
                 top_def,
                 *w,

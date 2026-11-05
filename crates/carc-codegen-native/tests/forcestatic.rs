@@ -222,3 +222,34 @@ endmodule
         3,
     );
 }
+
+/// Static force copies and an event-driven writer of other bits of the same variable (a dynamic
+/// process with a delay): the two sides share the native field, the force is not a competing writer.
+#[test]
+fn static_force_copies_beside_a_dynamic_writer_of_other_bits() {
+    check(
+        "fs_dynw",
+        r#"
+module top;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [3:0] n = 0;
+  logic [31:0] v;
+  logic [31:0] q = 0;
+  always_comb v[7:0] = {4'h0, n};
+  always @(posedge clk) n <= n + 1;
+  always @(negedge clk) q <= v;
+  always @(posedge clk) begin #2 v[23:16] = {4'h3, n}; end
+  always @(negedge clk) $display("%0t n=%0d v=%h q=%h", $time, n, v, q);
+  genvar g;
+  for (g = 0; g < 3; g++) begin : u
+    always @(posedge clk) begin
+      if (n == 3) force v[g*2 + 8 +: 2] = 2'(g + 1);
+      else if (n == 9) release v[g*2 + 8 +: 2];
+    end
+  end
+  initial #200 $finish;
+endmodule
+"#,
+        4,
+    );
+}

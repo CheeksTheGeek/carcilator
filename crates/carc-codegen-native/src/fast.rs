@@ -5361,9 +5361,7 @@ fn lin_off(prev: Off, len: i64, pos: Off) -> Off {
 /// (`selb64`/`setb64`); `CARC_NO_NARROW_IDX=1` (generation time) keeps the 128-bit ones.
 pub(crate) fn narrow_idx(wv: u32, w: u32) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    wv <= 64
-        && w <= 64
-        && *ON.get_or_init(|| std::env::var_os("CARC_NO_NARROW_IDX").is_none())
+    wv <= 64 && w <= 64 && *ON.get_or_init(|| std::env::var_os("CARC_NO_NARROW_IDX").is_none())
 }
 
 /// Statement storing `nv` (width `w`) at bit offset `off` of `x` (an lvalue of the type for `rw`).

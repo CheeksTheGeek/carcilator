@@ -86,7 +86,11 @@ fn narrow_variable_index_selects_avoid_the_wide_helpers() {
     assert!(want.1.contains("sum="), "interpreter output: {}", want.1);
     let got = run_generated(&d, "narrowidx");
     assert_eq!(want, got, "native differs from the interpreter");
-    assert_eq!(last_forced_dynamic(), 0, "a unit stayed on the event kernel");
+    assert_eq!(
+        last_forced_dynamic(),
+        0,
+        "a unit stayed on the event kernel"
+    );
     let src = last_source();
     let n = wide_helper_calls(&src);
     assert_eq!(n, 0, "calls of the 128-bit selb/setb helpers: {n}");

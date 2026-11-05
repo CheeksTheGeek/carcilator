@@ -42,6 +42,15 @@ T_INTERP = int(os.environ.get("T_INTERP", "180"))
 T_BUILD = int(os.environ.get("T_BUILD", "1800"))
 T_RUN = int(os.environ.get("T_RUN", "300"))
 NATIVE_ONLY = os.environ.get("NATIVE_ONLY") == "1"
+# the references are Verilator 5.053, which fires the change terms of `always @(a or b)` at time 0.
+# OpenPiton depends on it, so its configs build with `--legacy-change-init`; every other design keeps
+# the LRM rule. LEGACY_CHANGE_INIT=all applies it everywhere, =none nowhere.
+LEGACY_MODE = os.environ.get("LEGACY_CHANGE_INIT", "openpiton")
+
+
+def legacy_init(cfg):
+    on = LEGACY_MODE == "all" or (LEGACY_MODE == "openpiton" and cfg.startswith("OpenPiton:"))
+    return ["--legacy-change-init"] if on else []
 CODEGEN = os.environ.get("CODEGEN", "native-only" if NATIVE_ONLY else "native")
 RUN_MULT = float(os.environ.get("RUN_MULT", "10"))
 T_RUN_MIN = int(os.environ.get("T_RUN_MIN", "120"))
@@ -187,6 +196,10 @@ def do_config(cfg, fp):
             args += ["-f", f"{od}/filelist.abs"]
             i += 2
         elif t == "-CFLAGS":
+            fl = toks[i + 1]
+            if fl.startswith("-I") and not os.path.isabs(fl[2:]):
+                fl = "-I" + os.path.normpath(f"{comp}/obj_dir/{fl[2:]}")
+            args += ["-CFLAGS", fl]
             i += 2
         elif t.startswith("+incdir+"):
             args.append("+incdir+" + comp + "/" + t[len("+incdir+"):])
@@ -308,7 +321,7 @@ def run_tests(fp, cfg, d, c, od, args):
             env = dict(ENV, CARCILATOR_CODEGEN=CODEGEN)
             if NATIVE_ONLY:
                 env["CARC_NATIVE_LOG"] = "1"
-            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + args, od, T_BUILD, env=env,
+            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + legacy_init(cfg) + args, od, T_BUILD, env=env,
                    outfile=f"{od}/native.build.log", scope=True)
             f = classify(b)
             exe = f"{od}/nat/Vsim"

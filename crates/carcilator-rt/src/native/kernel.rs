@@ -2676,6 +2676,9 @@ impl<W> Kernel<W> {
             f(w, self);
         }
         self.static_dirty = true;
+        // an external `eval()` loop has no later point that turns `late_static` into a second
+        // evaluation: the next `settle` below is that evaluation
+        self.late_static = false;
         // `always @(change)` blocks run once after the first settle, as in [`Self::run`].
         if !self.time0.is_empty() {
             self.settle(w);
@@ -2763,6 +2766,8 @@ impl<W> Kernel<W> {
             self.static_dirty = false;
             f(w, self);
         }
+        // no later point of this loop consumes `late_static`: the next `settle` is the evaluation
+        self.late_static = false;
         if !self.time0.is_empty() {
             self.settle(w);
             for t in std::mem::take(&mut self.time0) {

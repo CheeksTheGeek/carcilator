@@ -1509,12 +1509,48 @@ impl<'a, 'b> Em<'a, 'b> {
                     "if let Some((h, m)) = &fheld {{ {base} = {base}.merge_masked(h, m); }}"
                 );
             }
+            CoreMode::Force if pr.native.is_some() => {
+                // a forced native variable: the mask and the forced values live beside the field
+                // (`fast::force_fix`); `cur` already holds the forced bits
+                let (i, w) = pr.native.unwrap_or((0, 0));
+                let _ = writeln!(
+                    s,
+                    "{{ let m = {}; let en = {}.or_mask(&m); w.sd.fe{i} = {}; w.sd.fv{i} = {}; w.sd.fa{i} = true; }}",
+                    self.native_force_region(pr, w),
+                    crate::fast::bv_of(w, &format!("w.sd.fe{i}")),
+                    crate::fast::ub_to(w, "&en"),
+                    crate::fast::ub_to(
+                        w,
+                        &format!(
+                            "&{}.merge_masked(&cur, &m)",
+                            crate::fast::bv_of(w, &format!("w.sd.fv{i}"))
+                        )
+                    ),
+                );
+            }
             CoreMode::Force => {
                 let region = self.force_region(pr);
                 let c = pr.notify.unwrap_or(0);
                 let _ = writeln!(s, "k.force_mark({c}, {region});");
             }
             CoreMode::Plain => {}
+        }
+        // a store to a forced native variable: the forced bits stay (`carc-interp` `store_cell`)
+        if let Some((i, w)) = pr.native
+            && mode != CoreMode::Force
+            && crate::fast::is_forced_native(
+                self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                    .def
+                    .index(),
+                i,
+            )
+        {
+            let _ = writeln!(
+                s,
+                "if w.sd.fa{i} {{ let en = {}; let fv = {}; cur = cur.merge_masked(&fv, &en); }}",
+                crate::fast::bv_of(w, &format!("w.sd.fe{i}")),
+                crate::fast::bv_of(w, &format!("w.sd.fv{i}")),
+            );
         }
         let cell = if let Some((i, w)) = pr.native {
             let _ = writeln!(s, "{} = {};", nat(i), crate::fast::ub_to(w, "&cur"));
@@ -1568,6 +1604,20 @@ impl<'a, 'b> Em<'a, 'b> {
             }
         }
         s
+    }
+
+    /// `BitVec` (width `w`) of the bits a `force`/`release` of the native variable selects: a
+    /// select of the bit vector, else all of it.
+    fn native_force_region(&self, pr: &PRes, w: u32) -> String {
+        if !pr.val && !pr.nonbit && pr.elems.is_empty() && pr.dsteps.is_empty() && pr.lsb.is_some()
+        {
+            format!(
+                "{{ let mut m = BitVec::zero({w}); m.set_slice(lb, &BitVec::ones({})); m }}",
+                pr.width
+            )
+        } else {
+            format!("BitVec::ones({w})")
+        }
     }
 
     /// `Option<BitVec>` expression of the bits a `force`/`release` of the place selects: a
@@ -2888,6 +2938,17 @@ impl<'a, 'b> Em<'a, 'b> {
             // the generic store handles a bit of an element queued for the NBA region
             return Ok(false);
         }
+        // a forced native variable takes the generic store, which puts the forced bits back
+        if let Some((i, _)) = pr.native
+            && crate::fast::is_forced_native(
+                self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                    .def
+                    .index(),
+                i,
+            )
+        {
+            return Ok(false);
+        }
         let Some((i, nw)) = pr.native else {
             // A plain bit-vector cell: the generic store of a `BitVec` built from the integer.
             let Some(bi) = self.pty_bits(pr.pty) else {
@@ -3179,8 +3240,28 @@ impl<'a, 'b> Em<'a, 'b> {
             let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {core} }}");
             return Ok(());
         };
-        if pr.native.is_some() {
-            return unsup("force of a native variable");
+        if let Some((i, w)) = pr.native {
+            let d = self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                .def
+                .index();
+            if !crate::fast::is_forced_native(d, i) {
+                return unsup("force of a native variable");
+            }
+            if kind == WriteKind::Force {
+                let nv = self.coerce_expr(pr, valexpr);
+                let core = self.store_core_in(pr, "nv", CoreMode::Force);
+                let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {core} }}");
+            } else {
+                // `release`: the bits stop being forced and keep their value (LRM 10.6.2)
+                let _ = writeln!(
+                    self.out,
+                    "'{l}: {{ {lines} if !w.sd.fa{i} {{ break '{l}; }} let m = {}; let en = {}.and_not_mask(&m); w.sd.fa{i} = !en.is_zero(); w.sd.fe{i} = {}; }}",
+                    self.native_force_region(pr, w),
+                    crate::fast::bv_of(w, &format!("w.sd.fe{i}")),
+                    crate::fast::ub_to(w, "&en"),
+                );
+            }
+            return Ok(());
         }
         if kind == WriteKind::Force {
             let nv = self.coerce_expr(pr, valexpr);

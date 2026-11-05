@@ -391,6 +391,7 @@ fn seqconst_apply(design: &Design, testbench: Option<&str>, lay: &Layout) -> Opt
 fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     // arrays kept out of the native fields are per design (a flattened design has its own numbers)
     let saved = crate::fast::set_excluded_arrays(Default::default());
+    let saved_forced = crate::fast::set_forced_native(Default::default());
     // a traced or VPI model reads the storage of every variable: no cluster-local variables
     crate::fuse::set_observed(lay.trace.is_some() || lay.vpi);
     let r = match seqconst_apply(design, testbench, lay) {
@@ -412,6 +413,7 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
     };
     crate::LAST_EXCLUDED.with(|c| c.set(crate::fast::excluded_arrays().len()));
     crate::fast::set_excluded_arrays(saved);
+    crate::fast::set_forced_native(saved_forced);
     r
 }
 
@@ -584,7 +586,20 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
             && let Some(forced) = crate::body::forced_vars(design)
         {
             let mut ex = crate::fast::excluded_arrays();
-            ex.extend(forced);
+            let def = design.insts[design.tops[0]].def;
+            // A forced bit-vector variable stays a native field with a force mask (lane v8-cal3);
+            // any other forced variable lives in a kernel cell.
+            let mut nat = std::collections::HashSet::new();
+            for (d, v) in forced {
+                if d == def.index()
+                    && crate::fast::force_native_candidate(design, def, carc_ir::VarId::new(v))
+                {
+                    nat.insert((d, v));
+                } else {
+                    ex.insert((d, v));
+                }
+            }
+            crate::fast::set_forced_native(nat);
             crate::fast::set_excluded_arrays(ex);
             planned_forced = true;
         }

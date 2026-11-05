@@ -709,4 +709,5 @@ output until it suspends.
   cycle later than in Verilator, so the run is 59 cycles longer on `hello` (5481 vs 5422) and `cmark`
   prints `Total ticks` 2604809 against Verilator's 2604802 (cycle count 2725898 vs 2725467); with
   `bsg_dlatch` rewritten as `always @(clk_i or data_i)` (which Verilator simulates with the LRM's NBA) the
-  Verilator `hello` run is 5481 cycles with an identical probe trace.
+  Verilator `hello` run is 5481 cycles with an identical probe trace and the Verilator `cmark` run is
+  2725898 cycles with `Total ticks : 2604809`, both equal to Carcilator.

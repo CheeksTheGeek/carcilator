@@ -31,6 +31,7 @@ mod fieldorder;
 mod fuse;
 mod gate;
 mod hier;
+mod idxsel;
 pub mod inline_rust;
 pub use bitfold::{Config as BitFoldConfig, fold_bit_loops};
 mod model;

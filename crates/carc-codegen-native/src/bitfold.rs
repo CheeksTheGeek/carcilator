@@ -72,10 +72,12 @@ impl Default for Config {
 
 /// Rewrite the bit loops of every body of `d`; returns the number of loops rewritten.
 pub fn fold_bit_loops(d: &mut Design, cfg: &Config) -> usize {
+    // the index-select loops (`idxsel.rs`) go through the same entry point
+    let sel = crate::idxsel::rewrite_index_select_loops(d);
     if std::env::var_os("CARC_NO_BITFOLD").is_some() {
-        return 0;
+        return sel;
     }
-    let mut n = 0;
+    let mut n = sel;
     let Design {
         types,
         defs,

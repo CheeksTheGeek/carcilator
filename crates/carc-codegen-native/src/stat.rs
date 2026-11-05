@@ -3811,54 +3811,55 @@ fn plan_with(
     // The elements of the loop array `v` that the steps `steps` (a cluster) can write, as sorted
     // disjoint `[lo, hi)` element ranges (at most 4, closer ones merged); `None` when that is not
     // known, or the ranges cover most of the array.
-    let written_elems = |la: &LoopArr, v: usize, steps: std::ops::Range<usize>| -> Option<Vec<(usize, usize)>> {
-        if la.ewl == 0 || std::env::var_os("CARC_SN_WHOLE").is_some() {
-            return None;
-        }
-        let mut ivs: Vec<(usize, usize)> = Vec::new();
-        for st in &dsteps[steps] {
-            for u in st.units() {
-                let def = insts[&u.inst].def;
-                if def != top_def {
-                    return None;
-                }
-                let un = &an.defs[def].units[u.unit];
-                if un.incomplete {
-                    return None;
-                }
-                for acc in un.writes.iter() {
-                    if let carc_analyze::slots::SlotKind::Var(vv) =
-                        &an.defs[def].slots.slots[acc.slot].kind
-                        && vv.index() == v
-                    {
-                        let e0 = (acc.lo / la.ewl) as usize;
-                        let e1 = (acc.hi.div_ceil(la.ewl) as usize).min(la.len);
-                        if e0 < e1 {
-                            ivs.push((e0, e1));
+    let written_elems =
+        |la: &LoopArr, v: usize, steps: std::ops::Range<usize>| -> Option<Vec<(usize, usize)>> {
+            if la.ewl == 0 || std::env::var_os("CARC_SN_WHOLE").is_some() {
+                return None;
+            }
+            let mut ivs: Vec<(usize, usize)> = Vec::new();
+            for st in &dsteps[steps] {
+                for u in st.units() {
+                    let def = insts[&u.inst].def;
+                    if def != top_def {
+                        return None;
+                    }
+                    let un = &an.defs[def].units[u.unit];
+                    if un.incomplete {
+                        return None;
+                    }
+                    for acc in un.writes.iter() {
+                        if let carc_analyze::slots::SlotKind::Var(vv) =
+                            &an.defs[def].slots.slots[acc.slot].kind
+                            && vv.index() == v
+                        {
+                            let e0 = (acc.lo / la.ewl) as usize;
+                            let e1 = (acc.hi.div_ceil(la.ewl) as usize).min(la.len);
+                            if e0 < e1 {
+                                ivs.push((e0, e1));
+                            }
                         }
                     }
                 }
             }
-        }
-        ivs.sort_unstable();
-        let mut out: Vec<(usize, usize)> = Vec::new();
-        for (a, b) in ivs {
-            match out.last_mut() {
-                Some(l) if a <= l.1 => l.1 = l.1.max(b),
-                _ => out.push((a, b)),
+            ivs.sort_unstable();
+            let mut out: Vec<(usize, usize)> = Vec::new();
+            for (a, b) in ivs {
+                match out.last_mut() {
+                    Some(l) if a <= l.1 => l.1 = l.1.max(b),
+                    _ => out.push((a, b)),
+                }
             }
-        }
-        while out.len() > 4 {
-            // merge the two closest ranges
-            let i = (1..out.len())
-                .min_by_key(|&i| out[i].0 - out[i - 1].1)
-                .unwrap_or(1);
-            out[i - 1].1 = out[i].1;
-            out.remove(i);
-        }
-        let total: usize = out.iter().map(|(a, b)| b - a).sum();
-        (total * 2 <= la.len && !out.is_empty()).then_some(out)
-    };
+            while out.len() > 4 {
+                // merge the two closest ranges
+                let i = (1..out.len())
+                    .min_by_key(|&i| out[i].0 - out[i - 1].1)
+                    .unwrap_or(1);
+                out[i - 1].1 = out[i].1;
+                out.remove(i);
+            }
+            let total: usize = out.iter().map(|(a, b)| b - a).sum();
+            (total * 2 <= la.len && !out.is_empty()).then_some(out)
+        };
     // ---- contiguous output blocks (`region.rs`): the cluster compares one block of bytes instead
     // of a scalar snapshot per output. `CARC_NO_REGION=1` (generation time) keeps the scalars.
     let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> = if dirty_readers.is_some() {
@@ -4601,8 +4602,8 @@ fn plan_with(
                             let _ = write!(a, "{{ let mut ch = false; ");
                             for &(e0, e1) in rs {
                                 if e1 - e0 == 1 {
-                                    let ents = &la.ents
-                                        [la.offs[e0] as usize..la.offs[e0 + 1] as usize];
+                                    let ents =
+                                        &la.ents[la.offs[e0] as usize..la.offs[e0 + 1] as usize];
                                     let marks: String = ents
                                         .iter()
                                         .map(|(w, m)| format!("s.dm[{w}] |= {m:#x}u64; "))

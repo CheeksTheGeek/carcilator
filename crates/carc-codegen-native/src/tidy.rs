@@ -155,9 +155,8 @@ fn strip_double_braces(line: &str) -> Option<String> {
 
 /// True when `b` holds a char literal (`'x'`, `'\n'`); lifetimes and labels (`'u12:`) do not count.
 fn has_char_literal(b: &[u8]) -> bool {
-    (0..b.len()).any(|i| {
-        b[i] == b'\'' && (b.get(i + 1) == Some(&b'\\') || b.get(i + 2) == Some(&b'\''))
-    })
+    (0..b.len())
+        .any(|i| b[i] == b'\'' && (b.get(i + 1) == Some(&b'\\') || b.get(i + 2) == Some(&b'\'')))
 }
 
 /// The index of the `)` matching the `(` at `open`.
@@ -505,9 +504,18 @@ mod tests {
                 "let v: u8 = if c < 4u8 { (((a << b)) & 0xfu8) } else { (0) };\n",
                 "let v: u8 = if c < 4u8 { ((a << b)) & 0xfu8 } else { 0 };\n",
             ),
-            ("let v = if (v0 != 0) { a } else { b };\n", "let v = if v0 != 0 { a } else { b };\n"),
-            ("x |= (c1 & 0xffu64); y = (c2 | 1u8); z = 1;\n", "x |= c1 & 0xffu64; y = c2 | 1u8; z = 1;\n"),
-            ("s.dm[19] |= (c1 & 0xffu64);\n", "s.dm[19] |= c1 & 0xffu64;\n"),
+            (
+                "let v = if (v0 != 0) { a } else { b };\n",
+                "let v = if v0 != 0 { a } else { b };\n",
+            ),
+            (
+                "x |= (c1 & 0xffu64); y = (c2 | 1u8); z = 1;\n",
+                "x |= c1 & 0xffu64; y = c2 | 1u8; z = 1;\n",
+            ),
+            (
+                "s.dm[19] |= (c1 & 0xffu64);\n",
+                "s.dm[19] |= c1 & 0xffu64;\n",
+            ),
         ] {
             assert_eq!(tidy_parens(i), o, "{i:?}");
         }

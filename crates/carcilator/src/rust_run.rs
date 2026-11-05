@@ -115,9 +115,14 @@ fn rustc_threads(ws: &Path) -> Option<usize> {
     if std::env::var_os("CARC_NO_RUSTC_THREADS").is_some() {
         return None;
     }
-    let n = match std::env::var("CARC_RUSTC_THREADS").ok().and_then(|v| v.parse::<usize>().ok()) {
+    let n = match std::env::var("CARC_RUSTC_THREADS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
         Some(n) => n,
-        None => std::thread::available_parallelism().map_or(1, |n| n.get()).min(8),
+        None => std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(8),
     };
     if n < 2 {
         return None;

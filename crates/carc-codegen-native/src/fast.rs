@@ -21,8 +21,8 @@
 use crate::ty::{Res, unsup};
 use carc_ir::{
     Arg, ArgDir, Block, BlockId, Body, Callee, CaseItem, CaseMode, Const, DefId, Design, HierRoot,
-    Idx, Lifetime, Op, PackedView, Place, Terminator, Type, UniqPrio, ValueDef, ValueId, VarId,
-    VarKind, WriteKind,
+    Idx, Lifetime, Op, PackedView, Place, Terminator, Type, ValueDef, ValueId, VarId, VarKind,
+    WriteKind,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};

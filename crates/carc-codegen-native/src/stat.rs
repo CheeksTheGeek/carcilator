@@ -2422,7 +2422,8 @@ fn plan_with(
                 let def = carc_ir::DefId::new(*o);
                 let da = &an.defs[def];
                 let var = carc_ir::VarId::new(v);
-                let (mut nb, mut bl): (Vec<(u64, u64)>, Vec<(u64, u64)>) = (Vec::new(), Vec::new());
+                let mut nb: Vec<(u64, u64)> = Vec::new();
+                let mut bl: Vec<(u64, u64)> = Vec::new();
                 for ((di, ui), (_, wr)) in &fn_io {
                     let mine: Vec<_> = wr
                         .iter()

@@ -1032,6 +1032,11 @@ fn emit_with(
         }
         let init = match &var.kind {
             VarKind::Param { value } => crate::hier::param_init(ty, var.ty, value)?,
+            // The array lives in the static state (`w.sd.v<i>`, a zeroed allocation); this field
+            // is never read, so it is not built (NVDLA's memories: 2 x 134 217 728 `BitVec`s).
+            _ if plan.as_ref().is_some_and(|p| p.nat_arr.contains_key(&i)) => {
+                "Vec::new()".to_string()
+            }
             _ => sdef,
         };
         let _ = writeln!(inits, "            {}: {init},", wfield(i, wg));

@@ -576,8 +576,10 @@ pub(crate) fn inline_array(a: &ArrInfo) -> bool {
 /// Largest native array (bytes) held inline in the state.
 const INLINE_ARR_BYTES: usize = 4096;
 
-/// Largest number of elements of a native array.
-const MAX_ARR: usize = 1 << 26;
+/// Largest number of elements of a native array (NVDLA's testbench memory is 2^27 words; the
+/// storage is one zeroed allocation whose pages are touched lazily), and the largest total size.
+const MAX_ARR: usize = 1 << 28;
+const MAX_ARR_BYTES: usize = 2 << 30;
 
 thread_local! {
     /// Arrays `(Definition, variable)` that stay out of the native fields: event-driven code the
@@ -671,7 +673,9 @@ pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
     let i = d.types.bits_info(t)?;
     let ok_w = (1..=128).contains(&i.width)
         || (i.width > 128 && i.width <= MAX_WIDE && is_wide_native(def, v));
-    (any && len <= MAX_ARR && !i.four_state && ok_w).then_some(ArrInfo { ew: i.width, len })
+    let bytes = len.saturating_mul(tbits(i.width.max(1)) as usize / 8);
+    (any && len <= MAX_ARR && bytes <= MAX_ARR_BYTES && !i.four_state && ok_w)
+        .then_some(ArrInfo { ew: i.width, len })
 }
 
 /// The `const` item (named `A`) of an unpacked array parameter of two-state elements of at most

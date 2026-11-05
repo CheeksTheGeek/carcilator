@@ -14,8 +14,16 @@
 
 use std::fmt::Write as _;
 
-/// Groups (plus triggers) above which the evaluation is split.
+/// Groups (plus triggers) above which the evaluation is split (`CARC_EVALSPLIT_MIN` overrides it at
+/// generation time; the tests use it to reach this shape with a small design).
 pub(crate) const MIN_GROUPS: usize = 3000;
+
+fn min_groups() -> usize {
+    std::env::var("CARC_EVALSPLIT_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(MIN_GROUPS)
+}
 
 /// Statements per generated function.
 const CHUNK: usize = 200;
@@ -82,7 +90,18 @@ fn flag_stmt(line: &str, gi: usize) -> Option<String> {
     Some(format!("gv[{gi}] = {out};"))
 }
 
-/// The blocks `        if gN {` .. `        }` of a section, rewritten to read `gv[N]`.
+/// `fw[W] |= (gN as T).wrapping_neg() & MASK;` with the flag read from `gv`.
+fn fw_stmt(l: &str) -> Option<String> {
+    let t = l.strip_prefix("        fw[")?;
+    let i = t.find("(g")?;
+    let (n, rest) = digits(&t[i + 2..])?;
+    rest.starts_with(" as ")
+        .then(|| format!("        fw[{}(gv[{n}]{rest}\n", &t[..i]))
+}
+
+/// The items of a section, each rewritten to read `gv`: the blocks `        if gN {` .. `        }`,
+/// the one-line `fw[W] |= (gN as T)..;` flag masks of the dispatching groups, and the one-line
+/// `if fw[W] != 0 {..}` / `if s.rn[W] != 0 {..}` calls (`flush_seg`).
 fn blocks(section: &str) -> Option<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for l in section.lines() {
@@ -91,6 +110,10 @@ fn blocks(section: &str) -> Option<Vec<String>> {
             && rest.starts_with(" {")
         {
             out.push(format!("        if gv[{n}]{rest}\n"));
+        } else if l.starts_with("        fw[") {
+            out.push(fw_stmt(l)?);
+        } else if l.starts_with("        if fw[") || l.starts_with("        if s.rn[") {
+            out.push(format!("{l}\n"));
         } else {
             out.last_mut()?.push_str(&format!("{l}\n"));
         }
@@ -133,7 +156,7 @@ pub(crate) fn split(
     run: &str,
     commit: &str,
 ) -> Option<Split> {
-    if n_trig + n_grp < MIN_GROUPS {
+    if n_trig + n_grp < min_groups() {
         return None;
     }
     // the sampling lines, then the statement that clears `xie`
@@ -154,14 +177,29 @@ pub(crate) fn split(
     if gstmts.len() != n_grp {
         return None;
     }
-    let (rb, cb, mb) = (blocks(run)?, blocks(copyin)?, blocks(commit)?);
+    // the dispatching form (`use_disp`) keeps the group masks in `fw`, declared first in `run`
+    let (fw_decl, run_body) = match run.split_once('\n') {
+        Some((l, rest)) if l.trim_start().starts_with("let mut fw = [0u64; ") => {
+            let n: usize = l
+                .trim_start()
+                .strip_prefix("let mut fw = [0u64; ")?
+                .strip_suffix("];")?
+                .parse()
+                .ok()?;
+            (Some(n), rest)
+        }
+        _ => (None, run),
+    };
+    let (rb, cb, mb) = (blocks(run_body)?, blocks(copyin)?, blocks(commit)?);
     let mut code = String::new();
     let mut functions = 0usize;
     let d = format!("D{defn}");
     let tcalls = chunk_fns(
         "evs",
-        &format!("s: &mut {d}, k: &mut Kernel<World>, xie: bool, tv: &mut [bool; {n_trig}]"),
-        "s, k, xie, &mut tv",
+        &format!(
+            "s: &mut {d}, k: &mut Kernel<World>, xie: bool, dfr: bool, tv: &mut [bool; {n_trig}]"
+        ),
+        "s, k, xie, dfr, &mut tv",
         &tstmts,
         &mut code,
         &mut functions,
@@ -175,7 +213,21 @@ pub(crate) fn split(
         &mut functions,
     );
     let gp = format!("s: &mut {d}, k: &mut Kernel<World>, gv: &[bool; {n_grp}]");
-    let run_calls = chunk_fns("evr", &gp, "s, k, &gv", &rb, &mut code, &mut functions);
+    let run_calls = match fw_decl {
+        Some(c) => {
+            let rp = format!("{gp}, fw: &mut [u64; {c}]");
+            let calls = chunk_fns(
+                "evr",
+                &rp,
+                "s, k, &gv, &mut fw",
+                &rb,
+                &mut code,
+                &mut functions,
+            );
+            format!("        let mut fw = [0u64; {c}];\n{calls}")
+        }
+        None => chunk_fns("evr", &gp, "s, k, &gv", &rb, &mut code, &mut functions),
+    };
     let copy_calls = chunk_fns("evc", &gp, "s, k, &gv", &cb, &mut code, &mut functions);
     let commit_calls = chunk_fns("evm", &gp, "s, k, &gv", &mb, &mut code, &mut functions);
     Some(Split {

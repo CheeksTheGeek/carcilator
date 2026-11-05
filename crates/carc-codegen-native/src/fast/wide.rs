@@ -667,10 +667,17 @@ impl Fast<'_> {
                 if self.direct.iter().any(|(p, i, _)| p == pre && i == v));
         let fix = match &l.root {
             Root::Field(pre, v, o) if is_forced_native(o.index(), *v) => {
-                if nba || self.sunk.contains(&(pre.clone(), *v)) {
+                if self.sunk.contains(&(pre.clone(), *v)) {
+                    return unsup("write of a forced variable held in a local");
+                }
+                if nba && std::env::var_os("CARC_NO_FORCE_NBA").is_some() {
                     return unsup("non-blocking write of a forced variable");
                 }
-                force_fix(pre, *v, rw)
+                if nba && !is_direct {
+                    String::new()
+                } else {
+                    force_fix(pre, *v, rw)
+                }
             }
             _ => String::new(),
         };

@@ -4229,6 +4229,7 @@ impl<'a> Fast<'a> {
             } => {
                 let mut s = String::new();
                 let quad_sw = self.switch_q(*value, cases);
+                let mut label_conds: Vec<String> = Vec::new();
                 for (label, target) in cases {
                     let mut conds = Vec::new();
                     for it in &label.items {
@@ -4243,23 +4244,46 @@ impl<'a> Fast<'a> {
                     } else {
                         conds.join(" || ")
                     };
+                    label_conds.push(cond.clone());
                     let _ = write!(s, "if {cond} {{ {} }} else ", self.jleaf(*target));
                 }
-                let warn = if matches!(check, UniqPrio::Unique | UniqPrio::Priority) {
-                    let file = self.d.files.file_name(blk.term_loc).to_string();
-                    let line = blk.term_loc.line as i32;
-                    let msg = "case statement has no matching item and no default";
-                    if self.proc.is_some() {
-                        format!("k.pend_viol({file:?}, {line}, {msg:?}); ")
-                    } else if self.warn_ok {
-                        format!("pend_warn({}, {file:?}, {line}, {msg:?}); ", self.warn_id)
+                let file = self.d.files.file_name(blk.term_loc).to_string();
+                let line = blk.term_loc.line as i32;
+                let report = |me: &Self, msg: &str| -> Res<String> {
+                    if me.proc.is_some() {
+                        Ok(format!("k.pend_viol({file:?}, {line}, {msg:?}); "))
+                    } else if me.warn_ok {
+                        Ok(format!(
+                            "pend_warn({}, {file:?}, {line}, {msg:?}); ",
+                            me.warn_id
+                        ))
                     } else {
-                        return unsup("unique/priority case in a combinational unit");
+                        unsup("unique/priority case in a combinational unit")
                     }
+                };
+                let warn = if check.reports_no_match() {
+                    report(self, check.no_match_msg())?
                 } else {
                     String::new()
                 };
+                // more than one arm matches (LRM 12.5.3): reported, the first match is taken
+                let mut overlap: Option<String> = None;
+                if check.checks_overlap()
+                    && label_conds.len() > 1
+                    && carc_ir::switch_may_overlap(self.body, cases, *cm)
+                {
+                    let n = label_conds
+                        .iter()
+                        .map(|c| format!("(({c}) as u32)"))
+                        .collect::<Vec<_>>()
+                        .join(" + ");
+                    let w = report(self, check.overlap_msg())?;
+                    overlap = Some(format!("if {n} > 1 {{ {w} }}\n"));
+                }
                 let _ = write!(s, "{{ {warn}{} }}", self.jleaf(*default));
+                if let Some(o) = overlap {
+                    s = format!("{{ {o}{s} }}");
+                }
                 let st = self.jstmt(&s);
                 let _ = writeln!(self.out, "{st}");
             }
@@ -5485,12 +5509,14 @@ pub fn take_warns() -> Vec<(&'static str, i32, &'static str)> {
 pub(crate) const PRELUDE_TOP: &str = r#"
 fn drain_warns(k: &mut Kernel<World>) {
     for (f, l, m) in take_warns() {
-        k.ctx.warn(carcilator_rt::context::FileLine::new(f, l), m);
+        k.add_matured(f, l, m);
     }
 }
 fn drain_warns_now(k: &mut Kernel<World>) {
     if k.immediate_unique {
-        drain_warns(k);
+        for (f, l, m) in take_warns() {
+            k.ctx.warn(carcilator_rt::context::FileLine::new(f, l), m);
+        }
     }
 }
 #[inline(always)]

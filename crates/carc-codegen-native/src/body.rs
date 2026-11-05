@@ -5053,6 +5053,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 } else {
                     String::from("blk = ")
                 };
+                let mut label_conds: Vec<String> = Vec::new();
                 for (label, target) in cases {
                     let conds: Vec<String> = label
                         .items
@@ -5083,17 +5084,41 @@ impl<'a, 'b> Em<'a, 'b> {
                     } else {
                         conds.join(" || ")
                     };
+                    label_conds.push(cond.clone());
                     let _ = write!(s, "if {cond} {{ {} }} else ", target.index());
                 }
-                let warn = if matches!(check, UniqPrio::Unique | UniqPrio::Priority) {
+                let warn = if check.reports_no_match() {
                     let (f, l) = self.fileline(loc);
                     format!(
-                        "k.pend_viol({}, {l}, \"case statement has no matching item and no default\"); ",
-                        rust_str(&f)
+                        "k.pend_viol({}, {l}, {:?}); ",
+                        rust_str(&f),
+                        check.no_match_msg()
                     )
                 } else {
                     String::new()
                 };
+                // more than one arm matches (LRM 12.5.3); the first match is taken as before
+                if check.checks_overlap()
+                    && label_conds.len() > 1
+                    && carc_ir::switch_may_overlap(self.body, cases, *cm)
+                {
+                    let (f, l) = self.fileline(loc);
+                    let n = label_conds
+                        .iter()
+                        .map(|c| format!("(({c}) as u32)"))
+                        .collect::<Vec<_>>()
+                        .join(" + ");
+                    // after the selector binding, before `blk = ...`
+                    let pos = s.find("blk = ").unwrap_or(0);
+                    s.insert_str(
+                        pos,
+                        &format!(
+                            "if {n} > 1 {{ k.pend_viol({}, {l}, {:?}); }}\n",
+                            rust_str(&f),
+                            check.overlap_msg()
+                        ),
+                    );
+                }
                 let _ = writeln!(s, "{{ {warn}{} }}; continue 'run;", default.index());
                 self.out.push_str(&s);
             }

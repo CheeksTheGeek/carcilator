@@ -566,7 +566,116 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.stmt(inner);
     }
 
+    /// `unique if`/`unique0 if`/`priority if` (LRM 12.4.2): the conditions of the whole `else if`
+    /// chain are evaluated first, a hidden `unique`/`priority` case on `1'b1` over them records the
+    /// violations (no condition true without a final `else`, more than one true for unique), then
+    /// the chain runs on the evaluated conditions. A chain whose conditions call subroutines
+    /// keeps the plain lowering (the conditions must stay lazy and in order).
+    fn qualified_if(&mut self, s: Statement<'d>, chk: UniqPrio) -> bool {
+        let mut chain: Vec<Statement<'d>> = vec![s];
+        let mut last = s;
+        let mut final_else = None;
+        loop {
+            let c = last.conditions();
+            if c.len() != 1 || has_call(c[0].expr()) {
+                return false;
+            }
+            match last.else_branch() {
+                Some(e)
+                    if e.kind() == SK::Conditional
+                        && matches!(e.check(), None | Some(UniquePriorityCheck::None)) =>
+                {
+                    chain.push(e);
+                    last = e;
+                }
+                other => {
+                    final_else = other;
+                    break;
+                }
+            }
+        }
+        let has_else = final_else.is_some();
+        let check = match (chk, has_else) {
+            (UniqPrio::Unique, false) => UniqPrio::IfUnique,
+            (UniqPrio::Unique, true) | (UniqPrio::Unique0, _) => UniqPrio::IfUnique0,
+            (UniqPrio::Priority, false) => UniqPrio::IfPriority,
+            _ => UniqPrio::None,
+        };
+        let sp = s.source_range();
+        let cvs: Vec<ValueId> = chain
+            .iter()
+            .map(|c| self.cond_of(c.conditions()[0].expr()))
+            .collect();
+        let join = self.b.new_block();
+        if check != UniqPrio::None {
+            let t = self.b.ty(cvs[0]);
+            let one = self.b.uint(1, 1);
+            let one = if self.b.ty(one) == t {
+                one
+            } else {
+                self.convert_as(one, t)
+            };
+            let chk = self.b.new_block();
+            let cases = cvs
+                .iter()
+                .map(|v| {
+                    (
+                        CaseLabel {
+                            items: vec![CaseItem::Value(*v)],
+                        },
+                        chk,
+                    )
+                })
+                .collect();
+            self.set_loc(sp);
+            self.b.terminate(Terminator::Switch {
+                value: one,
+                cases,
+                default: chk,
+                mode: CaseMode::Case,
+                check,
+            });
+            self.b.switch_to(chk);
+        }
+        for (i, c) in chain.iter().enumerate() {
+            let csp = c.source_range();
+            let tb = self.b.new_block();
+            let eb = if i + 1 < chain.len() || has_else {
+                self.b.new_block()
+            } else {
+                join
+            };
+            self.set_loc(csp);
+            self.b.branch(cvs[i], tb, eb);
+            self.b.switch_to(tb);
+            if let Some(t) = c.then_branch() {
+                self.stmt(t);
+            }
+            self.cov_site(SiteKind::IfThen, csp, 0);
+            self.b.jump(join);
+            if eb != join {
+                self.b.switch_to(eb);
+            }
+        }
+        if let Some(e) = final_else {
+            self.stmt(e);
+            self.cov_site(SiteKind::IfElse, chain[chain.len() - 1].source_range(), 0);
+            self.b.jump(join);
+        }
+        self.b.switch_to(join);
+        true
+    }
+
     fn conditional(&mut self, s: Statement<'d>) {
+        let chk = match s.check() {
+            Some(UniquePriorityCheck::Unique) => UniqPrio::Unique,
+            Some(UniquePriorityCheck::Unique0) => UniqPrio::Unique0,
+            Some(UniquePriorityCheck::Priority) => UniqPrio::Priority,
+            _ => UniqPrio::None,
+        };
+        if chk != UniqPrio::None && self.qualified_if(s, chk) {
+            return;
+        }
         let conds = s.conditions();
         if conds.len() != 1 {
             self.unsup(s.source_range(), "pattern-matching if");
@@ -699,10 +808,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             _ => UniqPrio::None,
         };
         // LRM 12.5.3: a `default` item makes "no item matched" legal, so nothing is reported.
-        let check = if s.default_case().is_some() {
-            UniqPrio::None
-        } else {
-            check
+        // (`unique`/`unique0` keep the overlap check; with no match legal they are `unique0`)
+        let check = match (s.default_case().is_some(), check) {
+            (true, UniqPrio::Unique | UniqPrio::Unique0) => UniqPrio::Unique0,
+            (true, _) => UniqPrio::None,
+            (false, c) => c,
         };
         let subj = self.peel_widening(subj);
         let sv = self.expr(subj);

@@ -294,6 +294,84 @@ pub enum UniqPrio {
     Unique,
     Unique0,
     Priority,
+    /// A `unique if` chain lowered to a switch on `1'b1` over its conditions (LRM 12.4.2).
+    IfUnique,
+    /// `unique0 if`, or `unique if` that ends in `else` (no violation when none is true).
+    IfUnique0,
+    /// `priority if` without a final `else`.
+    IfPriority,
+}
+
+impl UniqPrio {
+    /// Is "no item/condition matched" a violation?
+    pub fn reports_no_match(self) -> bool {
+        matches!(
+            self,
+            UniqPrio::Unique | UniqPrio::Priority | UniqPrio::IfUnique | UniqPrio::IfPriority
+        )
+    }
+    /// Is "more than one item/condition matched" a violation?
+    pub fn checks_overlap(self) -> bool {
+        matches!(
+            self,
+            UniqPrio::Unique | UniqPrio::Unique0 | UniqPrio::IfUnique | UniqPrio::IfUnique0
+        )
+    }
+    /// Does the violation have no "no match" part (`unique0`)?
+    pub fn is_unique0(self) -> bool {
+        matches!(self, UniqPrio::Unique0 | UniqPrio::IfUnique0)
+    }
+    /// The text of a no-match report.
+    pub fn no_match_msg(self) -> &'static str {
+        match self {
+            UniqPrio::IfUnique | UniqPrio::IfPriority => {
+                "if statement has no true condition and no else"
+            }
+            _ => "case statement has no matching item and no default",
+        }
+    }
+    /// The text of an overlap report.
+    pub fn overlap_msg(self) -> &'static str {
+        match self {
+            UniqPrio::IfUnique | UniqPrio::IfUnique0 => {
+                "if statement has more than one true condition"
+            }
+            _ => "case statement has more than one matching item",
+        }
+    }
+}
+
+/// Can two arms of this switch match one value? `false` when every item is a distinct known
+/// constant of a plain `case`: a `unique` overlap check cannot fire and need not be emitted.
+pub fn switch_may_overlap(body: &Body, cases: &[(CaseLabel, BlockId)], mode: CaseMode) -> bool {
+    if mode != CaseMode::Case {
+        return true;
+    }
+    let mut seen: std::collections::HashSet<(u32, Vec<u64>)> = Default::default();
+    for (label, _) in cases {
+        let mut mine: Vec<(u32, Vec<u64>)> = Vec::new();
+        for it in &label.items {
+            let CaseItem::Value(v) = it else { return true };
+            let Op::Const(crate::types::Const::Bits(cb)) = &body.values[*v].op else {
+                return true;
+            };
+            if cb.unknown.iter().any(|w| *w != 0) {
+                return true;
+            }
+            let mut val = cb.value.clone();
+            while val.last() == Some(&0) {
+                val.pop();
+            }
+            mine.push((cb.width, val));
+        }
+        for k in &mine {
+            if seen.contains(k) {
+                return true;
+            }
+        }
+        seen.extend(mine);
+    }
+    false
 }
 
 /// One item of a case label.

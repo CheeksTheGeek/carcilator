@@ -1468,12 +1468,20 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// A pending report of a static unit, handed over when the time step ends.
+    pub fn add_matured(&mut self, file: &str, line: i32, msg: &'static str) {
+        self.viol.push((u32::MAX, file.to_string(), line, msg));
+    }
+
     /// The Observed region: every pending violation report matures.
     fn mature(&mut self) {
         if let Some(f) = self.mature_viol {
             f(self);
         }
-        for (_, f, l, m) in std::mem::take(&mut self.viol) {
+        // reported in source order (stable), whatever order the processes ran in
+        let mut v = std::mem::take(&mut self.viol);
+        v.sort_by(|a, b| (&a.1, a.2).cmp(&(&b.1, b.2)));
+        for (_, f, l, m) in v {
             self.ctx
                 .warn(super::super::context::FileLine::new(&f, l), m);
         }

@@ -2046,6 +2046,11 @@ fn plan_with(
                     if quad_w(d, owner, carc_ir::VarId::new(v)).is_some() {
                         return None;
                     }
+                    // a forced native variable keeps its shadow: the commit pass applies the
+                    // force mask (`fast::force_fix_shadow`), a local written back would not
+                    if crate::fast::is_forced_native(owner.index(), v) {
+                        return None;
+                    }
                     nat_width(d, owner, carc_ir::VarId::new(v)).map(|w| (pre, v, w))
                 })
                 .collect();
@@ -5304,6 +5309,16 @@ fn plan_with(
                             } else {
                                 &mut gcommit
                             };
+                            // a forced native variable: the shadow takes the forced bits first
+                            // (`fast::force_fix_shadow`), so a forced bit never changes
+                            if crate::fast::is_forced_native(owner.index(), *v)
+                                && let Some(bi) = d
+                                    .types
+                                    .bits_info(d.defs[*owner].vars[carc_ir::VarId::new(*v)].ty)
+                            {
+                                let fx = crate::fast::force_fix_shadow(&full, *v, bi.width);
+                                let _ = write!(out, "            {fx}");
+                            }
                             if let Some(na) = nat_array(d, *owner, carc_ir::VarId::new(*v)) {
                                 let upd = if na.ew > 128 {
                                     "for k in 0..e.len() { e[k] = (e[k] & !m[k]) | (x[k] & m[k]); }"

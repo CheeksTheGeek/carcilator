@@ -167,11 +167,12 @@ endmodule
     );
 }
 
-/// A forced register: the clocked process that drives it writes non-blockingly (the static path
-/// refuses that store, the unit runs on the event kernel) while a static reader looks at it.
+/// A forced register: the clocked process that drives it writes non-blockingly. The commit pass of
+/// the static clocked group puts the forced bits back (v8-cal4: the store used to be refused and the
+/// unit ran on the event kernel), while a static reader looks at it.
 #[test]
 fn forced_register_with_a_nonblocking_driver() {
-    let d = elaborate_src(
+    check(
         "fn_nba",
         r#"
 module top;
@@ -191,13 +192,43 @@ module top;
   end
 endmodule
 "#,
+        2,
     );
-    let want = interp(&d);
-    let got = run_generated(&d, "fn_nba");
-    assert_eq!(
-        want, got,
-        "native differs from the interpreter\n{}\n---native\n{}",
-        want.1, got.1
+}
+
+/// Partial and wide non-blocking stores to a forced register (a field of a 200-bit register, a
+/// whole 40-bit one, a bit select) with a mix of forced and free bits.
+#[test]
+fn forced_registers_with_partial_and_wide_nonblocking_stores() {
+    check(
+        "fn_nba2",
+        r#"
+module top;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [3:0] n = 0;
+  logic [199:0] w; logic [39:0] m; logic [7:0] q;
+  always @(posedge clk) begin
+    n <= n + 1;
+    w[n*8 +: 8] <= {4'hC, n};
+    w[199] <= n[0];
+    m <= {n, n, n, n, n, n, n, n, n, n};
+    if (n[1]) m[3:0] <= 4'h7;
+  end
+  always_comb q = w[15:8] ^ m[39:32];
+  always @(posedge clk) $display("%0t n=%0d w=%h m=%h q=%h", $time, n, w, m, q);
+  initial begin
+    #12 force w[15:8] = 8'hAA; force m[19:12] = 8'h5A;
+    #30 force w[199] = 1'b1;
+    #30 release w[15:8];
+    #30 release m[19:12]; release w[199];
+    #3 $display("after release w=%h m=%h", w, m);
+    #30 force m = 40'hFF_FFFF_FFFF;
+    #20 release m;
+    #40 $finish;
+  end
+endmodule
+"#,
+        2,
     );
 }
 

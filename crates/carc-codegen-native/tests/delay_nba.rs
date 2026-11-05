@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Flops with an intra-assignment delay (`q <= #1 d`, RTLMeter HummingbirdV2-E203 `default`) run
+//! as static clocked units (lane v8-slow): the value is sampled at the edge, the update lands
+//! `d` later in the NBA region through the kernel's timed queue.
+mod common;
+use common::*;
+use std::path::PathBuf;
+
+fn elaborate_file(path: &std::path::Path) -> carc_ir::Design {
+    let opts = carc_options::options::Options::parse(&[
+        "--binary".to_string(),
+        path.display().to_string(),
+    ])
+    .expect("options");
+    let mut diag = carc_util::Diag::new_buffered();
+    let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    let mut d = carc_elab::elaborate(&sd, &mut diag);
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    carc_ir::verify(&d).expect("optimised design verifies");
+    d
+}
+
+#[test]
+fn delayed_nba_flops_run_static_and_equal_the_interpreter() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/delayed_nba_flops.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "delayed_nba_flops");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("snap="), "{}", got.1);
+    // Dynamic by design: the clock generator, the stimulus `initial` and the display `always`
+    // (3), the two writers of `m` (a delayed one and an undelayed one in another unit: both stay
+    // event-driven, so their stores keep creation order) and the 130-bit flop (a delayed update of
+    // more than 128 bits is not queued). Red before: 12 (every flop with a delayed update was
+    // event-driven).
+    assert!(
+        last_dynamic_units() <= 6,
+        "dynamic units: {} (the flops with a delayed update stay event-driven)",
+        last_dynamic_units()
+    );
+}

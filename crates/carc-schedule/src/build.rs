@@ -111,7 +111,15 @@ fn def_facts<'d>(d: &'d Design, da: &DefAnalysis, split: bool) -> DefFacts<'d> {
                     }
                 )
             });
-            if delayed_nba {
+            // A clocked body whose delayed non-blocking writes (`q <= #1 d`) only queue an update for
+            // later does not suspend: an executor with a boundary (the native one) samples the value
+            // in the static unit and lands the update through the kernel's timed queue
+            // (`docs/static-coverage.md` section 5). `CARC_NO_DLY_STATIC=1` keeps such a unit
+            // event-driven.
+            let static_dly = split
+                && matches!(u.class, UnitClass::Clocked)
+                && std::env::var_os("CARC_NO_DLY_STATIC").is_none();
+            if delayed_nba && !static_dly {
                 add(i, DynReason::Suspends);
             }
             // The native generator samples a variable or a constant select of one (`stat.rs`

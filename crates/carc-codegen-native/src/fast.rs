@@ -593,6 +593,35 @@ thread_local! {
         std::cell::RefCell::new(Default::default());
 }
 
+/// A delayed non-blocking store of a static unit (`q <= #d v`): the unit queues `(site, ticks, value)`
+/// in `s.dq`, the static evaluation hands the queue to the kernel's timed queue, and the update
+/// lands as the function the plan generates for the site (`stat.rs`, lane v8-slow).
+#[derive(Clone, Debug)]
+pub(crate) struct DlySite {
+    /// The variable (index in the top Definition).
+    pub v: usize,
+    /// Lvalue of the whole variable (`s.v<N>`; `s` is the static state).
+    pub x: String,
+    /// Constant bit offset, written width, variable width.
+    pub off: i64,
+    pub w: u32,
+    pub rw: u32,
+}
+
+thread_local! {
+    static DLY_SITES: std::cell::RefCell<Vec<DlySite>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Forget the sites of an earlier emission (the plan starts again).
+pub(crate) fn clear_dly_sites() {
+    DLY_SITES.with(|c| c.borrow_mut().clear());
+}
+
+/// The sites registered since the last [`clear_dly_sites`], in site order.
+pub(crate) fn dly_sites() -> Vec<DlySite> {
+    DLY_SITES.with(|c| c.borrow().clone())
+}
+
 /// Replace the set of told-copy variables; returns the previous set.
 pub(crate) fn set_np_sync(
     s: std::collections::HashSet<(usize, usize)>,
@@ -884,7 +913,7 @@ pub(crate) enum AssocMode {
 
 /// A bit offset.
 #[derive(Clone, PartialEq)]
-enum Off {
+pub(crate) enum Off {
     Const(i64),
     /// Statically out of range.
     Never,
@@ -1068,6 +1097,11 @@ pub(crate) struct Fast<'a> {
     proc: Option<ProcCfg>,
     /// This unit is split at its suspensions.
     split: Option<SplitCfg>,
+    /// Delayed non-blocking writes (`q <= #d v`) are queued to the kernel through `s.dq` (ticks
+    /// per time unit); `dly_vars` are the variables so written (`plan_dly`).
+    dly: Option<u64>,
+    dly_vars: Option<std::collections::HashSet<(String, usize)>>,
+    dly_bad: std::collections::HashSet<(String, usize)>,
     spill: String,
     /// Four-state constants (case-item wildcards): value plane, unknown plane, width.
     wild: HashMap<ValueId, (u128, u128, u32)>,
@@ -1302,6 +1336,9 @@ impl<'a> Fast<'a> {
             wr: Vec::new(),
             proc: None,
             split: None,
+            dly: None,
+            dly_vars: None,
+            dly_bad: Default::default(),
             spill: String::new(),
             wild: HashMap::new(),
             k4: std::collections::HashSet::new(),
@@ -1431,6 +1468,152 @@ impl<'a> Fast<'a> {
         c.tf = self.body_unit(c.tf, 0).0;
         self.split = Some(c);
         self
+    }
+
+    /// Let the unit queue delayed non-blocking writes (`q <= #d v`) to the kernel (`s.dq`): `tf`
+    /// ticks per time unit of the Definition. Only for a clocked unit of the top Definition.
+    pub fn with_dly(mut self, tf: u64) -> Self {
+        let (tf, _) = self.body_unit(tf, 0);
+        self.dly = Some(tf);
+        self
+    }
+
+    /// The variables the body writes non-blockingly with a delay, by (prefix, variable); a variable
+    /// that the body also writes any other way is left out of the set and refused at its first store.
+    fn plan_dly(&mut self) {
+        if self.dly_vars.is_some() {
+            return;
+        }
+        let body = self.body;
+        let mut delayed: std::collections::HashSet<(String, usize)> = Default::default();
+        let mut other: std::collections::HashSet<(String, usize)> = Default::default();
+        for vd in body.values.iter() {
+            let Op::Write { place, kind, .. } = &vd.op else {
+                continue;
+            };
+            let mut ps = vec![place];
+            while let Some(p) = ps.pop() {
+                match p {
+                    Place::Concat(qs) => ps.extend(qs.iter()),
+                    p => {
+                        if let Ok(Loc {
+                            root: Root::Field(pre, v, _) | Root::QF(pre, v, _),
+                            ..
+                        }) = self.resolve(p)
+                        {
+                            match kind {
+                                WriteKind::NonBlocking { delay: Some(_) } => {
+                                    delayed.insert((pre, v));
+                                }
+                                WriteKind::NonBlocking { delay: None } => {}
+                                _ => {
+                                    other.insert((pre, v));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // a blocking write of such a variable has no place in the queue's order: refuse (the
+        // store of the delayed write reports it)
+        self.dly_vars = Some(delayed.difference(&other).cloned().collect());
+        self.dly_bad = other.intersection(&delayed).cloned().collect();
+    }
+
+    /// Does a non-blocking write to `place` go through the delayed queue (the body also writes
+    /// the variable with a delay: all its non-blocking writes keep the queue's creation order)?
+    fn dly_target(&mut self, place: &Place) -> bool {
+        if self.dly.is_none() || self.proc.is_some() || self.fsig.is_some() {
+            return false;
+        }
+        self.plan_dly();
+        if matches!(place, Place::Concat(_)) {
+            return false;
+        }
+        match self.resolve(place) {
+            Ok(Loc {
+                root: Root::Field(pre, v, _),
+                ..
+            }) => self
+                .dly_vars
+                .as_ref()
+                .is_some_and(|s| s.contains(&(pre, v))),
+            _ => false,
+        }
+    }
+
+    /// `place <= #delay value` (or, `delay` `None`, a plain `place <= value` of a variable that
+    /// has delayed writes) in a static unit: queue `(site, ticks, value)`; the kernel lands the
+    /// update in the NBA region of `now + ticks` (`nba_dly`), where the site's function stores it
+    /// and tells the readers, as an event-driven store would.
+    fn emit_delayed_nba(&mut self, place: &Place, value: ValueId, delay: Option<ValueId>) -> Res<()> {
+        let Some(tf) = self.dly else {
+            return unsup("delayed non-blocking write, force or deassign");
+        };
+        if self.proc.is_some() || self.fsig.is_some() || self.st != "s" || self.pure_state {
+            return unsup("delayed non-blocking write outside a static unit");
+        }
+        if matches!(place, Place::Concat(_)) || self.is_q(value) {
+            return unsup("delayed non-blocking write of a concatenation or four-state value");
+        }
+        let l = self.resolve(place)?;
+        let Root::Field(pre, v, o) = l.root.clone() else {
+            return unsup("delayed non-blocking write to something other than a native scalar");
+        };
+        if pre != "s" || is_forced_native(o.index(), v) || l.root_w > 128 {
+            return unsup("delayed non-blocking write to a forced, child or wide variable");
+        }
+        if self.direct.iter().any(|(p, i, _)| *p == pre && *i == v) {
+            return unsup("delayed non-blocking write to a direct target");
+        }
+        self.plan_dly();
+        if self.dly_bad.contains(&(pre.clone(), v)) {
+            return unsup("variable written with a delay and in another way by one unit");
+        }
+        let off = match l.off {
+            Off::Never => return Ok(()),
+            Off::Const(c) => c,
+            Off::Dyn(_) => return unsup("delayed non-blocking write at a run-time position"),
+        };
+        let (vw, val) = (self.vw(value)?.0, self.vn(value));
+        let nv = conv(&val, vw, l.w);
+        let ticks = match delay {
+            None => "0u64".to_string(),
+            Some(dv) => {
+                if self
+                    .d
+                    .types
+                    .bits_info(self.body.values[dv].ty)
+                    .is_none_or(|i| i.four_state)
+                {
+                    return unsup("delay that is not a two-state integer");
+                }
+                let (w, _) = self.vw(dv)?;
+                let n = self.vn(dv);
+                if w > 128 {
+                    return unsup("delay wider than 128 bits");
+                }
+                if w <= 64 {
+                    format!("({n} as u64).saturating_mul({tf}u64)")
+                } else {
+                    format!("u64::try_from({n}).unwrap_or(0).saturating_mul({tf}u64)")
+                }
+            }
+        };
+        let site = DLY_SITES.with(|c| {
+            let mut c = c.borrow_mut();
+            c.push(DlySite {
+                v,
+                x: self.root_expr(&l.root, false),
+                off,
+                w: l.w,
+                rw: l.root_w,
+            });
+            c.len() - 1
+        });
+        let _ = writeln!(self.out, "s.dq.push(({site}u32, {ticks}, ({nv}) as u128));");
+        Ok(())
     }
 
     /// `(ticks per unit, unit)` of the body: its own unit when it came from an instance under
@@ -2827,11 +3010,19 @@ impl<'a> Fast<'a> {
                 self.set(vid, &e);
             }
             Op::Write { place, value, kind } => {
+                if let WriteKind::NonBlocking { delay: Some(dv) } = kind
+                    && self.dly.is_some()
+                {
+                    return self.emit_delayed_nba(place, *value, Some(*dv));
+                }
                 let nba = match kind {
                     WriteKind::Blocking | WriteKind::ProcAssign => false,
                     WriteKind::NonBlocking { delay: None } => true,
                     _ => return unsup("delayed non-blocking write, force or deassign"),
                 };
+                if nba && self.dly_target(place) {
+                    return self.emit_delayed_nba(place, *value, None);
+                }
                 if !matches!(place, Place::Concat(_))
                     && let Ok(l) = self.resolve(place)
                     && matches!(l.root, Root::QF(..))
@@ -5127,7 +5318,7 @@ fn lin_off(prev: Off, len: i64, pos: Off) -> Off {
 }
 
 /// Statement storing `nv` (width `w`) at bit offset `off` of `x` (an lvalue of the type for `rw`).
-fn bits_stmt(x: &str, off: &Off, w: u32, rw: u32, nv: &str, sunk: bool) -> String {
+pub(crate) fn bits_stmt(x: &str, off: &Off, w: u32, rw: u32, nv: &str, sunk: bool) -> String {
     match off {
         Off::Never => String::new(),
         Off::Const(_) if sunk => format!("let {x} = {nv};\n"),

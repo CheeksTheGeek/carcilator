@@ -1243,6 +1243,18 @@ impl<'a, 'b> Em<'a, 'b> {
     /// The place of a native unpacked array `v` (`w.sd.v<v>`) before its element is selected. The
     /// elements are two-state integers of at most 128 bits; anything else keeps the failure that
     /// replans the array out of the native fields.
+    /// The variable of `p` when it is a native unpacked array of the current instance.
+    fn native_arr_var(&self, p: &Place) -> Option<usize> {
+        let v = match p {
+            Place::Var(v) if !matches!(self.cx.own, Own::Pkg(_)) => v.index(),
+            Place::Hier(path, v) if self.cx.walk(self.cx.cur, path) == Some(self.cx.cur) => {
+                v.index()
+            }
+            _ => return None,
+        };
+        self.cx.native_arr.contains(&v).then_some(v)
+    }
+
     fn native_elem(&self, v: usize) -> Res<PRes> {
         let types = self.types();
         let decl = &self.cx.d.defs[self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def].vars
@@ -4109,7 +4121,11 @@ impl<'a, 'b> Em<'a, 'b> {
             _ => "None".to_string(),
         };
         let (start, finish) = (addr(2), addr(3));
-        let mut pr = self.resolve(p)?;
+        let nat = self.native_arr_var(p);
+        let mut pr = match nat {
+            Some(v) => self.native_elem(v)?,
+            None => self.resolve(p)?,
+        };
         let types = self.types();
         let Pty::T(t) = pr.pty else {
             return unsup("$readmem target that is not an unpacked or associative array");
@@ -4132,6 +4148,11 @@ impl<'a, 'b> Em<'a, 'b> {
             }
         }
         let nested = dims.len() > 1;
+        if nested && let Some(v) = nat {
+            return unsup(format!(
+                "$readmem into a multi-dimensional native array (NATARR:{v})"
+            ));
+        }
         let Some(ei) = types.bits_info(if nested { leaf } else { elem }) else {
             return unsup("$readmem target that is not an array of vectors");
         };
@@ -4235,7 +4256,11 @@ impl<'a, 'b> Em<'a, 'b> {
             _ => "None".to_string(),
         };
         let (start, finish) = (addr(2), addr(3));
-        let pr = self.resolve(p)?;
+        let nat = self.native_arr_var(p);
+        let pr = match nat {
+            Some(v) => self.native_elem(v)?,
+            None => self.resolve(p)?,
+        };
         let types = self.types();
         let Pty::T(t) = pr.pty else {
             return unsup("$writemem source that is not an unpacked or associative array");
@@ -4246,9 +4271,25 @@ impl<'a, 'b> Em<'a, 'b> {
             _ => return unsup("$writemem source that is not an unpacked or associative array"),
         };
         if types.bits_info(elem).is_none() {
+            if let Some(v) = nat {
+                return unsup(format!(
+                    "$writemem of a multi-dimensional native array (NATARR:{v})"
+                ));
+            }
             return unsup("$writemem source that is not an array of vectors");
         }
         let name = self.str_bytes(*file)?;
+        if let Some(v) = nat {
+            let Some((_, ew)) = pr.native else {
+                return unsup(format!("$writemem of a native array (NATARR:{v})"));
+            };
+            let get = crate::fast::bv_of(ew, &format!("w.sd.v{v}[d]"));
+            let _ = writeln!(
+                self.out,
+                "{{ let get = |d: usize| w.sd.v{v}.get(d).map(|_| {get}); carcilator_rt::native::memio::writemem_native(k, &{name}, {hex}, {start}, {finish}, {left}, {right}, &get); }}"
+            );
+            return Ok(());
+        }
         let mem = self.read_expr(p, t)?;
         let _ = writeln!(
             self.out,

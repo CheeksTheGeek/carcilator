@@ -280,29 +280,68 @@ pub fn writemem<W>(
             }
         }
         Value::Array(items) => {
-            let lowest = i64::from(left.min(right));
-            let mut addr = start.unwrap_or(lowest);
-            let step = match finish {
-                Some(f) if f < addr => -1,
-                _ => 1,
+            let get = |d: usize| match items.get(d) {
+                Some(Value::Bits(b)) => Some(b.clone()),
+                _ => None,
             };
-            let last = finish.unwrap_or(i64::from(left.max(right)));
-            let len = i64::from((left - right).unsigned_abs()) + 1;
-            while (last - addr) * step >= 0 {
-                let d = (addr - i64::from(left)) * if left >= right { -1 } else { 1 };
-                if d < 0 || d >= len {
-                    break;
-                }
-                let Some(Value::Bits(b)) = items.get(d as usize) else {
-                    break;
-                };
-                out.push_str(&word_text(b, hex));
-                out.push('\n');
-                addr += step;
-            }
+            write_rows(&mut out, hex, start, finish, left, right, &get);
         }
         _ => {}
     }
+    if let Err(e) = std::fs::write(&name, out) {
+        k.fail(format!("$writemem: {name}: {e}"));
+    }
+}
+
+/// The rows `start..=finish` of an unpacked array declared `[left:right]`, one word per line;
+/// `get(d)` is the element at storage position `d` (`None` ends the listing).
+fn write_rows(
+    out: &mut String,
+    hex: bool,
+    start: Option<i64>,
+    finish: Option<i64>,
+    left: i32,
+    right: i32,
+    get: &dyn Fn(usize) -> Option<BitVec>,
+) {
+    let lowest = i64::from(left.min(right));
+    let mut addr = start.unwrap_or(lowest);
+    let step = match finish {
+        Some(f) if f < addr => -1,
+        _ => 1,
+    };
+    let last = finish.unwrap_or(i64::from(left.max(right)));
+    let len = i64::from((left - right).unsigned_abs()) + 1;
+    while (last - addr) * step >= 0 {
+        let d = (addr - i64::from(left)) * if left >= right { -1 } else { 1 };
+        if d < 0 || d >= len {
+            break;
+        }
+        let Some(b) = get(d as usize) else {
+            break;
+        };
+        out.push_str(&word_text(&b, hex));
+        out.push('\n');
+        addr += step;
+    }
+}
+
+/// `$writemem` of a natively held unpacked array: `get(d)` reads the element at storage position
+/// `d`, so only the requested rows are converted (no whole-array `Value`).
+#[allow(clippy::too_many_arguments)]
+pub fn writemem_native<W>(
+    k: &mut Kernel<W>,
+    name: &[u8],
+    hex: bool,
+    start: Option<i64>,
+    finish: Option<i64>,
+    left: i32,
+    right: i32,
+    get: &dyn Fn(usize) -> Option<BitVec>,
+) {
+    let name = String::from_utf8_lossy(name).into_owned();
+    let mut out = String::new();
+    write_rows(&mut out, hex, start, finish, left, right, get);
     if let Err(e) = std::fs::write(&name, out) {
         k.fail(format!("$writemem: {name}: {e}"));
     }

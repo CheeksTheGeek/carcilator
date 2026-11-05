@@ -1536,11 +1536,19 @@ pub(crate) fn emit_planned(
 
     // ---- assemble ------------------------------------------------------------------------------
     let tp = i32::from(design.timescale.precision.0);
-    let xie = if lay.x_initial_edge {
-        "    k.x_initial_edge = true;\n"
-    } else {
-        ""
-    };
+    let xie = format!(
+        "{}{}",
+        if lay.x_initial_edge {
+            "    k.x_initial_edge = true;\n"
+        } else {
+            ""
+        },
+        if lay.change_init {
+            "    k.change_init = true;\n"
+        } else {
+            ""
+        }
+    );
     let tu = i32::from(tdef.time_unit.0);
     let mut s = String::from(HEADER);
     let all_inits = format!("{inits}{frame_inits}{st_inits}");

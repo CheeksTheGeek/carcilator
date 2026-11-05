@@ -731,6 +731,7 @@ fn native_flow(
     let mut gopts = carc_codegen_native::GenOptions {
         crate_prefix: "n".into(),
         x_initial_edge: opts.flag("x-initial-edge"),
+        change_init: opts.flag("legacy-change-init"),
         ..Default::default()
     };
     if let Ok(root) = std::env::var("CARCILATOR_ROOT") {

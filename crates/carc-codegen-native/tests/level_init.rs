@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
-//! `always @(a or b)` (change terms) runs once at time zero in Verilator: the change terms fire in
+//! `--legacy-change-init`: `always @(a or b)` (change terms) runs once at time zero in Verilator
+//! 5.053 (master keeps that only for combinational blocks): the change terms fire in
 //! the first act iteration (V3SenExprBuilder), after the `initial` blocks. NBA-only blocks (a static
 //! clocked group), display-only blocks (a persistent thread) and hybrid `@(posedge c or s)` blocks
 //! all see it; a wait in the middle of an `initial` does not. (OpenPiton's `dynamic_output_control`
@@ -26,7 +27,7 @@ fn native(name: &str, src: &str) -> (i32, String) {
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
     carc_opt::optimize(&mut d, &carc_opt::Options::default());
     carc_ir::verify(&d).expect("optimised design verifies");
-    run_generated(&d, name)
+    run_generated_legacy_init(&d, name)
 }
 
 #[test]

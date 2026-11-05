@@ -842,6 +842,7 @@ pub fn run(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
     let mut gopts = carc_codegen_native::GenOptions {
         crate_prefix: "n".into(),
         x_initial_edge: opts.flag("x-initial-edge"),
+        change_init: opts.flag("legacy-change-init"),
         // One crate: the `%m` rewrite and the C ABI live in the top crate.
         defs_per_group: usize::MAX / 2,
         ..Default::default()

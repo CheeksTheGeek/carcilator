@@ -486,6 +486,13 @@ pub fn patch_driver(src: &str) -> Result<String, String> {
         "\nclass Runner:",
         "\n_CARC_DIAG = None\n\n\nclass Runner:",
     )?;
+    // 6. Per-test CPU limit (`CARC_TEST_CPU_LIMIT` seconds, per process, inherited by the test's compile and
+    // simulation): one hanging simulation otherwise holds the whole run (t_func_return_init ran 7 h).
+    s = replace_once(
+        &s,
+        "        # Runs in context of child\n",
+        "        # Runs in context of child\n        if os.environ.get('CARC_TEST_CPU_LIMIT') and resource:\n            _lim = int(os.environ['CARC_TEST_CPU_LIMIT'])\n            resource.setrlimit(resource.RLIMIT_CPU, (_lim, resource.getrlimit(resource.RLIMIT_CPU)[1]))\n",
+    )?;
     Ok(s)
 }
 
@@ -815,6 +822,10 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         .env("CARC_DIAG_TESTS", &diag_list)
         .env("CARC_LOG_RETRIES", "1")
         .env("CARC_INTERP_TIMEOUT", "60")
+        .env(
+            "CARC_TEST_CPU_LIMIT",
+            std::env::var("CARC_TEST_CPU_LIMIT").unwrap_or_else(|_| "1800".into()),
+        )
         .env("CCACHE_DIR", regress_root().join("ccache"))
         .env("TMPDIR", &tmp)
         .env("PYTHONDONTWRITEBYTECODE", "1");

@@ -6,6 +6,14 @@ use common::*;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+/// The tests here set process-wide environment switches (`CARC_*`) and read global
+/// statistics, so they must not overlap: every test holds this lock, which also makes the file
+/// correct under the default parallel test runner.
+fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn elaborate_file(path: &std::path::Path) -> carc_ir::Design {
     let opts = carc_options::options::Options::parse(&[
         "--binary".to_string(),
@@ -31,6 +39,7 @@ fn tmp() -> PathBuf {
 
 #[test]
 fn emit_hierarchy_designs_run_static() {
+    let _env = env_lock();
     let emit = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../carc-emit/tests/designs");
     let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv");
     for (name, path, static_expected) in [
@@ -59,6 +68,7 @@ fn emit_hierarchy_designs_run_static() {
 
 #[test]
 fn unpacked_arrays_run_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/mem_static.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -75,6 +85,7 @@ fn unpacked_arrays_run_static() {
 
 #[test]
 fn ram_lane_writers_testbench_load_and_x_compare_run_static() {
+    let _env = env_lock();
     // The testbench RAM model of the RTLMeter cores: byte-lane clocked writers of one array, an
     // `initial` loading it through a hierarchical name, `=== 1'bx` on the read data. Every unit
     // is static (the plan used to keep the writers, their readers and the loader dynamic).
@@ -120,6 +131,7 @@ fn readmem_design(name: &str, decls: &str, init: &str, body: &str) -> (PathBuf, 
 
 #[test]
 fn readmem_into_arrays_runs_static() {
+    let _env = env_lock();
     let (f, name) = readmem_design(
         "readmem_static",
         "  bit [15:0] m [0:7];\n  bit [2:0] up [3:0];\n  bit [127:0] wide [1:0];\n  bit [7:0] pre [0:4];\n  bit [15:0] mo; bit [2:0] uo; bit [127:0] wo; bit [7:0] po;",
@@ -136,6 +148,7 @@ fn readmem_into_arrays_runs_static() {
 
 #[test]
 fn readmem_short_file_name_runs_static() {
+    let _env = env_lock();
     // A file name of at most 16 characters is an ordinary 128-bit constant, not a wide string.
     std::fs::write("/dev/shm/cs_rm.hex", "5a 6b\n").unwrap();
     let (f, name) = readmem_design(
@@ -154,6 +167,7 @@ fn readmem_short_file_name_runs_static() {
 
 #[test]
 fn readmem_flattens_every_dimension() {
+    let _env = env_lock();
     // Verilator's order: every dimension from its lowest index, rightmost fastest.
     let (f, name) = readmem_design(
         "readmem_2d",
@@ -179,6 +193,7 @@ fn readmem_flattens_every_dimension() {
 
 #[test]
 fn file_display_runs_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fd_static.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -190,6 +205,7 @@ fn file_display_runs_static() {
 
 #[test]
 fn lvalue_concat_runs_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/concat_lvalue.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -351,6 +367,7 @@ fn random_design(seed: u64, families: usize) -> String {
 
 #[test]
 fn random_hierarchical_designs_run_static() {
+    let _env = env_lock();
     let n: u64 = std::env::var("CARC_STATIC_RANDOM")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -396,6 +413,7 @@ fn printed(out: &str) -> String {
 /// None may be aliased; the design must still match the interpreter on the static path.
 #[test]
 fn non_copy_connections_are_not_aliased() {
+    let _env = env_lock();
     let src = r#"
 module leaf(input logic clk, input logic [2:0] a, input logic [2:0] b, input logic [2:0] c,
             input logic signed [3:0] d, output logic [7:0] q);
@@ -446,6 +464,7 @@ endmodule
 /// and next to a static clocked unit.
 #[test]
 fn time0_pure_continuous_logic_settles_before_initial_blocks() {
+    let _env = env_lock();
     let src = r#"
 module sub (input x, output y);
   assign y = x;
@@ -488,6 +507,7 @@ endmodule
 /// and a variable written twice. Static path taken and output equal to the interpreter.
 #[test]
 fn in_place_nba_stores_keep_old_values() {
+    let _env = env_lock();
     let src = r#"
 module top;
   logic clk = 0;
@@ -531,6 +551,7 @@ endmodule
 /// variable), and one a static unit reads (it keeps its copy).
 #[test]
 fn port_copies_read_lazily_match_interpreter() {
+    let _env = env_lock();
     let src = r#"
 module leaf(input logic clk, input logic [7:0] a, output logic [7:0] q, output logic [7:0] w,
             output logic [7:0] z);
@@ -579,6 +600,7 @@ endmodule
 /// at the first evaluation, after the `initial` blocks, as Verilator's `__Vtrigprevexpr`).
 #[test]
 fn level_sensitive_counter_runs_static_and_matches_interpreter() {
+    let _env = env_lock();
     let src = r#"
 module leaf(input logic clk, output logic [7:0] w);
   logic [7:0] r;
@@ -618,6 +640,7 @@ endmodule
 /// instances with output dynamic, so only the top prints): the unit takes the context, output order and the exit status match the interpreter.
 #[test]
 fn system_tasks_in_static_clocked_units_match_interpreter() {
+    let _env = env_lock();
     let src = r#"
 module leaf(input logic clk, output logic [7:0] q);
   logic [7:0] r = 0;
@@ -657,6 +680,7 @@ endmodule
 /// crate) must build and behave exactly as the single-crate layout and the interpreter.
 #[test]
 fn grouped_crates_match_interpreter() {
+    let _env = env_lock();
     let dir = tmp();
     std::fs::create_dir_all(&dir).unwrap();
     let mut grouped = 0;
@@ -688,6 +712,7 @@ fn grouped_crates_match_interpreter() {
 
 #[test]
 fn plusargs_in_initial_generate_static() {
+    let _env = env_lock();
     // The test main does not call `commandArgs` (the runtime then refuses `$test$plusargs`), so
     // only the generation and the build are checked; the RTLMeter Servant designs run it.
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/plusargs_static.sv");
@@ -709,6 +734,7 @@ fn plusargs_in_initial_generate_static() {
 /// is dynamic-written although static code writes it too). t_cover_const_compare.
 #[test]
 fn dynamic_and_static_written_comb_input() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/dyn_static_input.sv");
     let d = elaborate_file(&path);
     let (code, out) = run_generated(&d, "dyn_static_input");
@@ -721,6 +747,7 @@ fn dynamic_and_static_written_comb_input() {
 /// An undriven `supply1` / `tri1` net reads all ones in the typed state (t_inst_v2k).
 #[test]
 fn undriven_supply1_reads_ones() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/supply_nets.sv");
     let d = elaborate_file(&path);
     let (code, out) = run_generated(&d, "supply_nets");
@@ -732,6 +759,7 @@ fn undriven_supply1_reads_ones() {
 /// previous element: each stays sensitive to the array (t_unopt_array).
 #[test]
 fn comb_blocks_chain_through_array_elements() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/comb_array_elems.sv");
     let d = elaborate_file(&path);
     let (code, out) = run_generated(&d, "comb_array_elems");
@@ -748,6 +776,7 @@ fn comb_blocks_chain_through_array_elements() {
 /// the t=3 value appears (t_timing_intra_assign_func).
 #[test]
 fn delayed_continuous_assign_is_inertial() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/inertial_assign.sv");
     let d = elaborate_file(&path);
     let (code, out) = run_generated(&d, "inertial_assign");
@@ -764,6 +793,7 @@ fn delayed_continuous_assign_is_inertial() {
 /// must not trip on that (t_dfg_break_cycles_deep).
 #[test]
 fn long_ripple_chain_is_not_a_zero_delay_loop() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/dfg_deep_chain.sv");
     let d = elaborate_file(&path);
     let (code, out) = run_generated(&d, "dfg_deep_chain");
@@ -779,6 +809,7 @@ fn long_ripple_chain_is_not_a_zero_delay_loop() {
 /// files are byte-identical to the interpreter's.
 #[test]
 fn writemem_files_match_the_interpreter() {
+    let _env = env_lock();
     let src = std::fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/writemem_assoc.sv"),
     )
@@ -825,6 +856,7 @@ fn writemem_files_match_the_interpreter() {
 /// interpreter's.
 #[test]
 fn logically_acyclic_handshake_loop_runs_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/handshake_loop.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -852,6 +884,7 @@ fn dirty_settle_loops(src: &str) -> usize {
 /// Red first: with `CARC_OLD_RUN=1` the source holds the scan over all groups and no `crun`.
 #[test]
 fn clocked_units_run_from_the_dirty_mask() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unit_rounds.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -878,6 +911,7 @@ fn clocked_units_run_from_the_dirty_mask() {
 /// design) both domains dispatch.
 #[test]
 fn a_group_without_skippable_units_is_straight_beside_dispatched_groups() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unit_rounds.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -910,6 +944,7 @@ fn a_group_without_skippable_units_is_straight_beside_dispatched_groups() {
 /// every unit has its arm.
 #[test]
 fn clocked_units_of_a_group_share_a_dispatch_bit() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clk_cluster.sv");
     let arm_runs_several = |src: &str| {
         let crun = src
@@ -971,6 +1006,7 @@ fn clocked_units_of_a_group_share_a_dispatch_bit() {
 /// is sampled by an inline statement and `trig_sample` is absent.
 #[test]
 fn triggers_are_sampled_from_the_marks() {
+    let _env = env_lock();
     if std::env::var("CARC_TG").as_deref() != Ok("1") {
         let exe = std::env::current_exe().expect("test binary");
         let out = std::process::Command::new(exe)
@@ -1009,6 +1045,7 @@ fn triggers_are_sampled_from_the_marks() {
 /// Red first: with `CARC_OLD_CFG=1` the source has the dispatch and no label.
 #[test]
 fn acyclic_units_are_labelled_blocks() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/cfg_blocks.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1028,6 +1065,7 @@ fn acyclic_units_are_labelled_blocks() {
 /// the source has the dispatch and no `continue 'L`.
 #[test]
 fn units_with_loops_are_structured_loops() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/cfg_loops.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1058,6 +1096,7 @@ fn units_with_loops_are_structured_loops() {
 /// units run in the static evaluation.
 #[test]
 fn wide_functions_run_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/wide_funcs.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1076,6 +1115,7 @@ fn wide_functions_run_static() {
 /// limbs, no intermediate array). Native equals the interpreter.
 #[test]
 fn wide_part_selects_match_the_interpreter() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/wide_selects.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1092,6 +1132,7 @@ fn wide_part_selects_match_the_interpreter() {
 /// the interpreter. Red first: before, every unit that read a whole unpacked array stayed event-driven.
 #[test]
 fn whole_unpacked_array_copies_run_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/agg_copy.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1111,6 +1152,7 @@ fn whole_unpacked_array_copies_run_static() {
 /// Native equals the interpreter. Red first: with `CARC_OLD_MARKS=1` the source branches.
 #[test]
 fn dirty_marks_are_branch_free() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unit_rounds.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1129,6 +1171,7 @@ fn dirty_marks_are_branch_free() {
 /// Red first: with `CARC_NO_PROVEN_LOOPS=1` the loop is one settle-loop function.
 #[test]
 fn proven_acyclic_loop_runs_as_dirty_driven_steps() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/handshake_flat.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1152,6 +1195,7 @@ fn proven_acyclic_loop_runs_as_dirty_driven_steps() {
 /// one iterated settle loop (`dc<N>_loop<M>`).
 #[test]
 fn proven_loop_through_an_array_runs_dirty_driven() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_dyn_loop.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1168,6 +1212,7 @@ fn proven_loop_through_an_array_runs_dirty_driven() {
 /// back and the result is unchanged.
 #[test]
 fn array_loop_settle_switch_restores_the_settle_step() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_dyn_loop.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1187,6 +1232,7 @@ fn array_loop_settle_switch_restores_the_settle_step() {
 /// loop that has to run three passes. Equal to the interpreter.
 #[test]
 fn array_loops_with_dynamic_indices_and_wide_elements_equal_the_interpreter() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_loop_shapes.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1200,6 +1246,7 @@ fn array_loops_with_dynamic_indices_and_wide_elements_equal_the_interpreter() {
 /// Both equal the interpreter.
 #[test]
 fn loop_array_snapshot_is_an_inline_array() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_dyn_loop.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1241,6 +1288,7 @@ fn whole_array_snapshots(src: &str) -> usize {
 /// and the result equals the interpreter. `CARC_SN_WHOLE=1` (generation time) keeps the whole copy.
 #[test]
 fn loop_array_snapshot_covers_the_written_elements_only() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_snap_few.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1269,6 +1317,7 @@ fn loop_array_snapshot_covers_the_written_elements_only() {
 /// every element mark crosses clusters, in both directions, and the result equals the interpreter.
 #[test]
 fn array_loop_element_marks_cross_clusters() {
+    let _env = env_lock();
     for (file, name) in [
         ("array_dyn_loop", "arrloop_c_dyn"),
         ("array_loop_shapes", "arrloop_c_shapes"),
@@ -1297,6 +1346,7 @@ fn array_loop_element_marks_cross_clusters() {
 /// `CARC_EXPAND_LOOPS=1`) ends in an error exit (DIDNOTCONVERGE naming the loop), not in a hang.
 #[test]
 fn oscillating_array_loop_reports_didnotconverge() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_osc_loop.sv");
     let d = elaborate_file(&path);
     // SAFETY: tests of this binary run with --test-threads 1 (static_path)
@@ -1316,6 +1366,7 @@ fn oscillating_array_loop_reports_didnotconverge() {
 /// self-mark for variables with no outside reader `y` kept a stale bit.
 #[test]
 fn backward_edge_inside_a_cluster_repeats_the_pass() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_vector_loop.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1333,6 +1384,7 @@ fn backward_edge_inside_a_cluster_repeats_the_pass() {
 /// `CARC_NO_CONT_ALIAS=1` each copy samples its own previous value (five triggers, none shared).
 #[test]
 fn clock_copies_by_continuous_assignment_share_one_trigger() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/cont_alias_clock.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1360,6 +1412,7 @@ fn clock_copies_by_continuous_assignment_share_one_trigger() {
 /// kernel: 97x slower than Verilator on 192 flops). Red first: `CARC_NO_CLKGEN_RULE=1`.
 #[test]
 fn clock_generator_beside_an_initial_keeps_the_flops_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clkgen_initial.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1377,6 +1430,7 @@ fn clock_generator_beside_an_initial_keeps_the_flops_static() {
 /// is not proven: it stays an iterated settle loop in the dirty-driven evaluation too.
 #[test]
 fn state_holding_loop_stays_a_settle_loop() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/sr_nor_loop.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1401,6 +1455,7 @@ fn state_holding_loop_stays_a_settle_loop() {
 /// the latch and the two loop members are event-driven (6 static units, 9 with the rule).
 #[test]
 fn settled_loop_and_latch_run_as_dirty_driven_steps() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/settle_loop.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1426,6 +1481,7 @@ fn settled_loop_and_latch_run_as_dirty_driven_steps() {
 /// members look like they read what they write and stay event-driven. Equal to the interpreter.
 #[test]
 fn loop_members_with_private_temporaries_are_settled_and_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/settle_temps.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1447,6 +1503,7 @@ fn loop_members_with_private_temporaries_are_settled_and_static() {
 /// A guard, not red first: a schedule that evaluated comb logic only after the commit would fail it.
 #[test]
 fn settled_latch_sees_the_pre_nba_clock_instant() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/settle_pre_nba.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1467,6 +1524,7 @@ fn settled_latch_sees_the_pre_nba_clock_instant() {
 /// interpreter and both show the LRM sequence.
 #[test]
 fn latch_nonblocking_is_committed_after_the_flop_samples() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/latch_nba_flop.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1484,6 +1542,7 @@ fn latch_nonblocking_is_committed_after_the_flop_samples() {
 /// `BitVec` form spent 55% of that model's time in clones and masks. Output equals the interpreter.
 #[test]
 fn loop_variable_of_a_dynamic_process_is_a_plain_integer() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/scalar_local_loop.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1501,6 +1560,7 @@ fn loop_variable_of_a_dynamic_process_is_a_plain_integer() {
 /// converge limit with DIDNOTCONVERGE (Verilator's wording) instead of spinning.
 #[test]
 fn oscillating_settled_loop_reports_didnotconverge() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/settle_ring.sv");
     let d = elaborate_file(&path);
     // (the harness keeps stdout only: the message `%Error-CARC-INTERP: DIDNOTCONVERGE: ...
@@ -1516,6 +1576,7 @@ fn oscillating_settled_loop_reports_didnotconverge() {
 /// section 28).
 #[test]
 fn exhaustive_case_without_default_is_not_a_latch() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/case_exhaustive_level.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1535,6 +1596,7 @@ fn exhaustive_case_without_default_is_not_a_latch() {
 /// non-blocking array write was rejected by the typed emitter), and equal the interpreter.
 #[test]
 fn clock_vector_bit_events_with_array_flops_run_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clk_select_array.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1555,6 +1617,7 @@ fn clock_vector_bit_events_with_array_flops_run_static() {
 /// holds no `Q` code.
 #[test]
 fn four_state_processes_run_as_two_plane_registers() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/quad_tap.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1580,6 +1643,7 @@ fn four_state_processes_run_as_two_plane_registers() {
 /// path" and ran as a thread (`CARC_NO_Q4STATIC=1` restores that for an A/B run).
 #[test]
 fn four_state_nets_read_by_static_units_are_native_two_plane_fields() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/quad_static.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1605,6 +1669,7 @@ const Q4_STATIC_MIN_UNITS: usize = 13;
 /// constant (`moved = true`).
 #[test]
 fn derived_clock_chain_samples_again_only_when_a_source_moved() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clk_chain.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1626,6 +1691,7 @@ fn derived_clock_chain_samples_again_only_when_a_source_moved() {
 /// `b` (regress `t_timing_sched_nba`). Native equals the interpreter.
 #[test]
 fn always_that_waits_inside_its_body_keeps_its_own_arming() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/suspending_always.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1640,6 +1706,7 @@ fn always_that_waits_inside_its_body_keeps_its_own_arming() {
 /// the block was `NbaInComb`/`SideEffectsInComb`, dynamic.
 #[test]
 fn change_triggered_nba_block_with_random_runs_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/level_nba_temp.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1663,6 +1730,7 @@ fn change_triggered_nba_block_with_random_runs_static() {
 /// `CARC_OLD_STATEVAL=1` the entry compares every watched variable.
 #[test]
 fn input_change_detection_visits_only_the_dirty_variables() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/stateval.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1690,6 +1758,7 @@ fn input_change_detection_visits_only_the_dirty_variables() {
 /// dispatch (`crun0`, `ccm0`).
 #[test]
 fn clocked_groups_without_skippable_units_are_straight_line() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/stateval.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1711,6 +1780,7 @@ fn clocked_groups_without_skippable_units_are_straight_line() {
 /// shadow.
 #[test]
 fn clocked_units_run_readers_first_so_writers_store_in_place() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/stateval.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1731,6 +1801,7 @@ fn clocked_units_run_readers_first_so_writers_store_in_place() {
 /// writes. Red before: only the two plain units were static and nothing resumed a thread.
 #[test]
 fn clocked_bodies_that_suspend_run_as_prefix_plus_continuation() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_units.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1754,6 +1825,7 @@ fn clocked_bodies_that_suspend_run_as_prefix_plus_continuation() {
 /// The simplest form: `if (c) begin ..; #23; ..; end` in an edge-triggered body.
 #[test]
 fn clocked_body_with_a_rare_delay_runs_its_prefix_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_delay.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1769,6 +1841,7 @@ fn clocked_body_with_a_rare_delay_runs_its_prefix_static() {
 /// runs static (red before: the Hybrid class was hard-dynamic, only the plain clocked body was static).
 #[test]
 fn hybrid_sensitivity_with_mid_body_waits_runs_as_prefix_plus_continuation() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_hybrid.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1788,6 +1861,7 @@ fn hybrid_sensitivity_with_mid_body_waits_runs_as_prefix_plus_continuation() {
 /// native field" kept every unit that touched the array on the event kernel.
 #[test]
 fn associative_array_memory_is_read_and_written_by_static_units() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/assoc_static.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1808,6 +1882,7 @@ fn associative_array_memory_is_read_and_written_by_static_units() {
 /// between calls" (the entry-block rule saw only the locals assigned up front) and `$fopen` was refused.
 #[test]
 fn static_task_with_flow_initialised_locals_and_file_io_runs_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/static_task_locals.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1827,6 +1902,7 @@ fn static_task_with_flow_initialised_locals_and_file_io_runs_static() {
 /// Red before: both tasks were refused ("static function keeps a local between calls").
 #[test]
 fn static_task_locals_kept_between_calls_live_in_the_static_state() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/static_state.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1842,6 +1918,7 @@ fn static_task_locals_kept_between_calls_live_in_the_static_state() {
 /// equals the interpreter (an `always_comb`/`assign` that never woke would print stale values).
 #[test]
 fn event_driven_reader_of_an_associative_array_wakes_on_a_static_store() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/assoc_watch.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1854,6 +1931,7 @@ fn event_driven_reader_of_an_associative_array_wakes_on_a_static_store() {
 /// the array stays out of static reach (it is opaque to the schedule): native equals the interpreter.
 #[test]
 fn associative_array_with_a_waiter_is_not_written_by_static_code() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/assoc_wait.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1868,6 +1946,7 @@ fn associative_array_with_a_waiter_is_not_written_by_static_code() {
 /// the static count of the first.
 #[test]
 fn net_written_by_static_clocked_code_and_a_startup_block_stays_native() {
+    let _env = env_lock();
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv");
     let d = elaborate_file(&dir.join("net_stim.sv"));
     let want = interp(&d);
@@ -1889,6 +1968,7 @@ fn net_written_by_static_clocked_code_and_a_startup_block_stays_native() {
 /// the continuation would land after the static commit), the unit stays event-driven.
 #[test]
 fn continuation_that_shares_a_written_variable_stays_event_driven() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_overlap.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1907,6 +1987,7 @@ fn continuation_that_shares_a_written_variable_stays_event_driven() {
 /// is suspended are missed, as with a subscription made at completion.
 #[test]
 fn delayed_always_keeps_one_persistent_waiter() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/persist_delay.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1932,6 +2013,7 @@ fn delayed_always_keeps_one_persistent_waiter() {
 /// interpreter.
 #[test]
 fn split_unit_whose_continuation_finishes_runs_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_finish.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1949,6 +2031,7 @@ fn split_unit_whose_continuation_finishes_runs_static() {
 /// reverse process order; their prefixes are static units run in that order.
 #[test]
 fn split_units_run_their_prefixes_in_coroutine_order() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_order.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -1971,6 +2054,7 @@ fn split_units_run_their_prefixes_in_coroutine_order() {
 /// the value at the start of the activation).
 #[test]
 fn split_unit_is_armed_again_with_the_value_of_that_instant() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_rearm.sv");
     let d = elaborate_file(&path);
     let got = run_generated(&d, "split_rearm");
@@ -1993,6 +2077,7 @@ fn split_unit_is_armed_again_with_the_value_of_that_instant() {
 /// the continuation thread of the top-level body and leave the child's body event-driven.
 #[test]
 fn split_units_in_a_hierarchy_run_beside_the_plan() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/split_hier.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -2012,6 +2097,7 @@ fn split_units_in_a_hierarchy_run_beside_the_plan() {
 /// for the generators.
 #[test]
 fn free_running_clock_generators_are_kernel_ticks() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/tick_clocks.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -2030,6 +2116,7 @@ fn free_running_clock_generators_are_kernel_ticks() {
 /// interpreter. Red first: with `CARC_NO_FUSE=1` no unit is inlined and no local exists.
 #[test]
 fn cluster_internal_wires_are_locals() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -2046,6 +2133,7 @@ fn cluster_internal_wires_are_locals() {
 /// different class, and one that names nothing).
 #[test]
 fn profile_guided_step_order_keeps_the_result() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -2069,6 +2157,7 @@ fn profile_guided_step_order_keeps_the_result() {
 /// clusters of one to three steps so the boundaries are not the fixed 32.
 #[test]
 fn wake_domain_clusters_keep_the_result() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -2096,6 +2185,7 @@ fn wake_domain_clusters_keep_the_result() {
 /// by the loop form).
 #[test]
 fn dirty_word_table_dispatch_keeps_the_result() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -2133,6 +2223,7 @@ fn dirty_word_table_dispatch_keeps_the_result() {
 /// constant, so `o0` and `o1` still print 1 after the reset.
 #[test]
 fn sequential_constants_keep_the_result() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/seqconst.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -2164,6 +2255,7 @@ fn sequential_constants_keep_the_result() {
 /// constant: the write is in the class's body, which the pass must see (`t_assert_ctl_pass_actions`).
 #[test]
 fn a_variable_written_by_a_class_method_is_not_constant() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/seqconst_class.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -2181,6 +2273,7 @@ fn a_variable_written_by_a_class_method_is_not_constant() {
 /// design of `cluster_internal_wires_are_locals` with `w2` printed has one local fewer.
 #[test]
 fn a_wire_read_by_display_stays_stored() {
+    let _env = env_lock();
     let src_sv = std::fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv"),
     )
@@ -2208,6 +2301,7 @@ fn a_wire_read_by_display_stays_stored() {
 /// struct is `repr(C)` with the block markers).
 #[test]
 fn cluster_outputs_are_compared_as_blocks() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/region_blocks.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -2236,6 +2330,7 @@ fn cluster_outputs_are_compared_as_blocks() {
 /// leaves a trigger and a group per copy.
 #[test]
 fn clock_bit_copies_share_the_root_trigger() {
+    let _env = env_lock();
     static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/bit_copy_clock.sv");
@@ -2274,6 +2369,7 @@ fn clock_bit_copies_share_the_root_trigger() {
 /// `CARC_NO_INLINE_ARR=1` every queue is drained in `ccm`.
 #[test]
 fn array_commit_moves_into_the_writers_arm_when_nothing_else_reads_it() {
+    let _env = env_lock();
     static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_inline_commit.sv");
@@ -2329,6 +2425,7 @@ fn array_commit_moves_into_the_writers_arm_when_nothing_else_reads_it() {
 /// (OpenTitan needs a dozen rounds): the replan must converge instead of giving the design up.
 #[test]
 fn array_replan_chain_converges_and_stays_static() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/natarr_chain.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -2343,6 +2440,7 @@ fn array_replan_chain_converges_and_stays_static() {
 /// general `BitVec` call back (the A/B switch), with the same output.
 #[test]
 fn pure_functions_called_from_event_driven_threads_run_typed() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/pure_fn_call.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
@@ -2366,6 +2464,7 @@ fn pure_functions_called_from_event_driven_threads_run_typed() {
 /// `assign` that touches it then runs on the kernel and subscribes to array 1, and so on.
 #[test]
 fn array_replan_cascade_longer_than_the_round_limit_stays_static() {
+    let _env = env_lock();
     let n = 90;
     let mut sv = String::from(
         "module top;\n  logic clk = 0;\n  always #5 clk = ~clk;\n  logic [7:0] cnt = 0;\n  always @(posedge clk) cnt <= cnt + 8'd3;\n  logic [7:0] src [0:3];\n",
@@ -2398,6 +2497,7 @@ fn array_replan_cascade_longer_than_the_round_limit_stays_static() {
 /// cannot reach, so without the retry inside the emitter the replan needs a plan per array.
 #[test]
 fn one_thread_reaching_many_arrays_is_replanned_in_one_round() {
+    let _env = env_lock();
     let n = 300;
     // a package function sends the design to the hierarchical emitter beside the static plan
     let mut sv = String::from(
@@ -2442,6 +2542,7 @@ fn one_thread_reaching_many_arrays_is_replanned_in_one_round() {
 /// interpreter (n = 2, 4, 6).
 #[test]
 fn kept_local_function_called_from_a_thread_is_not_state_free() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/pure_fn_kept_local.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);

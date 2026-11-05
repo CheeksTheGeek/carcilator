@@ -411,9 +411,7 @@ pub(super) struct LoopWrites {
 }
 
 pub(super) fn loop_may_writes(sc: &Scan<'_>) -> Option<LoopWrites> {
-    if std::env::var_os("CARC_LOOP_WRITES").is_none() {
-        return None;
-    }
+    std::env::var_os("CARC_LOOP_WRITES")?;
     let m = setup(sc);
     let body = sc.body;
     if m.canon.iter().all(|c| c.is_none()) {

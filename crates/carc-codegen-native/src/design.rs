@@ -65,6 +65,8 @@ pub(crate) struct Layout<'a> {
     pub trace: Option<&'a crate::TraceOpts>,
     /// See `GenOptions::x_initial_edge`.
     pub x_initial_edge: bool,
+    /// See `GenOptions::change_init`.
+    pub change_init: bool,
     /// See `GenOptions::no_drop_fields`.
     pub no_drop_fields: usize,
     /// `GenOptions::main_tail` is set: it is written against the `V<top>` model class (the
@@ -1573,11 +1575,19 @@ fn emit_with(
     // ---- assemble -------------------------------------------------------------------------
     let ncells = def.vars.len();
     let tp = i32::from(design.timescale.precision.0);
-    let xie = if lay.x_initial_edge {
-        "    k.x_initial_edge = true;\n"
-    } else {
-        ""
-    };
+    let xie = format!(
+        "{}{}",
+        if lay.x_initial_edge {
+            "    k.x_initial_edge = true;\n"
+        } else {
+            ""
+        },
+        if lay.change_init {
+            "    k.change_init = true;\n"
+        } else {
+            ""
+        }
+    );
     let tu = i32::from(def.time_unit.0);
     let mut s = String::from(HEADER);
     let (sd_field, sd_init) = match &plan {

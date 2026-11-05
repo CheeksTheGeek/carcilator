@@ -1337,16 +1337,27 @@ fn plan_with(
         }
         for b in dd.bodies[p.body].blocks.iter() {
             if let carc_ir::Terminator::WaitCond { cond_body, .. } = &b.term {
+                // what the condition reads is read by a thread that stays dynamic: a static
+                // unit that writes it must tell the waiter (`np` / `om` below)
+                let mut cond_reads = BTreeSet::new();
                 scan_refs(
                     d,
                     top_def,
                     &dd.bodies[*cond_body],
                     None,
-                    &mut dyn_wait_refs,
+                    &mut cond_reads,
                     &mut BTreeSet::new(),
                     &mut BTreeSet::new(),
                     &mut BTreeSet::new(),
                 );
+                if std::env::var_os("CARC_WAIT_LOG").is_some() {
+                    eprintln!(
+                        "carc-native: wait cond of p{} reads {cond_reads:?}",
+                        pid.index()
+                    );
+                }
+                dyn_wait_refs.extend(cond_reads.iter().copied());
+                proc_refs.extend(cond_reads);
             }
         }
         // Native unpacked arrays are reached by the typed fast emitter only. A process it cannot
@@ -2717,7 +2728,7 @@ fn plan_with(
             fields.push_str("    pub dq: Vec<(u32, u64, u128)>,\n");
             inits.push_str("            dq: Vec::new(),\n");
             fields.push_str(
-                "    pub init_done: bool,\n    pub rp0: bool,\n    pub tp_pre: bool,\n    pub again: bool,\n    pub ph1: bool,\n    pub pm: bool,\n",
+                "    pub init_done: bool,\n    pub rp0: bool,\n    pub tp_pre: bool,\n    pub again: bool,\n    pub ph1: bool,\n    pub pm: bool,\n    pub cfire: bool,\n",
             );
             for v in &ipvars {
                 if let Some(w) = nat_top.get(v) {
@@ -2773,7 +2784,7 @@ fn plan_with(
                 let _ = writeln!(inits, "            tp{ti}: {z},");
             }
             inits.push_str(
-                "            init_done: false,\n            rp0: false,\n            tp_pre: false,\n            again: false,\n            ph1: false,\n            pm: false,\n",
+                "            init_done: false,\n            rp0: false,\n            tp_pre: false,\n            again: false,\n            ph1: false,\n            pm: false,\n            cfire: false,\n",
             );
         }
         let _ = write!(
@@ -3347,6 +3358,17 @@ fn plan_with(
                         wr_top.insert(*v);
                     }
                 }
+            }
+        }
+        if let Ok(l) = std::env::var("CARC_WAIT_LOG") {
+            for v in l.split(',').filter_map(|x| x.parse::<usize>().ok()) {
+                eprintln!(
+                    "carc-native: var {v}: written by a static top unit {}, dyn_refs {}, nat_top {:?}, lazy {}",
+                    wr_top.contains(&v),
+                    dyn_refs.contains(&v),
+                    nat_top.get(&v),
+                    lazy.contains_key(&v)
+                );
             }
         }
         for v in wr_top.intersection(&dyn_refs) {
@@ -5140,7 +5162,7 @@ fn plan_with(
                     ti % 64
                 ),
                 Edge::Change => format!(
-                    "{{ let c = {cur}; let t = s.tp{ti} != c || xie; s.tp{ti} = c; tf[{}] |= u64::from(t) << {}; }} ",
+                    "{{ let c = {cur}; let t = s.tp{ti} != c || xie || cf; s.tp{ti} = c; tf[{}] |= u64::from(t) << {}; }} ",
                     ti / 64,
                     ti % 64
                 ),
@@ -5170,7 +5192,7 @@ fn plan_with(
             Edge::Change => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = {cur}; t{ti} = s.tp{ti} != c || xie; s.tp{ti} = c; }}"
+                    "        let t{ti}; {{ let c = {cur}; t{ti} = s.tp{ti} != c || xie || cf; s.tp{ti} = c; }}"
                 );
             }
             Edge::Event => {
@@ -5205,7 +5227,7 @@ fn plan_with(
         };
         let _ = write!(
             code,
-            "#[inline(never)]\nfn trig_sample(s: &mut D{tdi}, tf: &mut [u64; {tfw}], dfr: bool, xie: bool) {{\n{chk}    for w in 0..{tg_words}usize {{\n        let mut m = s.tg[w];\n        if m == 0 {{\n            continue;\n        }}\n        s.tg[w] = 0;\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n            match w * 64 + b {{\n{arms}                _ => {{}}\n            }}\n        }}\n    }}\n    if dfr {{\n        s.tg = [!0u64; {tg_words}];\n    }}\n}}\n\n"
+            "#[inline(never)]\nfn trig_sample(s: &mut D{tdi}, tf: &mut [u64; {tfw}], dfr: bool, xie: bool, cf: bool) {{\n{chk}    for w in 0..{tg_words}usize {{\n        let mut m = s.tg[w];\n        if m == 0 {{\n            continue;\n        }}\n        s.tg[w] = 0;\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n            match w * 64 + b {{\n{arms}                _ => {{}}\n            }}\n        }}\n    }}\n    if dfr {{\n        s.tg = [!0u64; {tg_words}];\n    }}\n}}\n\n"
         );
         functions += 1;
         // has a source that static code moves changed since the sample (its recorded value differs)?
@@ -5231,7 +5253,7 @@ fn plan_with(
         }
         let _ = writeln!(
             sample,
-            "        let mut tf = [0u64; {tfw}];\n        trig_sample(s, &mut tf, dfr, xie);"
+            "        let mut tf = [0u64; {tfw}];\n        trig_sample(s, &mut tf, dfr, xie, cf);"
         );
     }
     sample.push_str("        xie = false;\n");
@@ -6035,7 +6057,7 @@ fn plan_with(
         ""
     };
     let pre = format!(
-        "    let first = !s.init_done;\n{why_cnt}    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // An edge the time-0 settle made waits for the first activation of the `initial` blocks, as in\n    // Verilator (`_eval_initial`, then `_eval_settle`, then the act region): the previous values\n    // stay as they were and a second evaluation (`Kernel::late_static`) fires it.\n    let dfr = first && !k.x_initial_edge;\n    if s.rp0 && !first {{\n        s.rp0 = false;\n{ps_replay}    }}\n"
+        "    let first = !s.init_done;\n{why_cnt}    let mut moved = first || s.again || std::mem::take(&mut s.pm);\n    s.again = false;\n    let resumed = std::mem::take(&mut s.ph1);\n    let mut xie = first && k.x_initial_edge;\n    // An edge the time-0 settle made waits for the first activation of the `initial` blocks, as in\n    // Verilator (`_eval_initial`, then `_eval_settle`, then the act region): the previous values\n    // stay as they were and a second evaluation (`Kernel::late_static`) fires it. Every evaluation before that one defers the same way (the hierarchy emitter's start-up settles again once a dynamic comb block dirties the static part).\n    let dfr = (first || k.late_static) && !k.x_initial_edge;\n    // The change terms of an `always @(a or b)` fire once at initialisation, after the `initial`\n    // blocks ran (V3SenExprBuilder: a change/hybrid term is true in the first act iteration).\n    let cf = !dfr && std::mem::take(&mut s.cfire) && k.change_init;\n    if s.rp0 && !first {{\n        s.rp0 = false;\n{ps_replay}    }}\n"
     );
     let rd_call = if dirty_readers.is_some() {
         "    run_dirty(s, k);\n"
@@ -6214,6 +6236,7 @@ fn plan_with(
 {one_round}    }}
 {citer}{pcn}{p6}{resync}{notify}    if dfr {{
         s.pm = true;
+        s.cfire = true;
         k.late_static = true;
     }}
     drain_warns(k);

@@ -117,7 +117,13 @@ pub(crate) fn cargo_build(
     cmd.args(["build", "--offline", "--release", "-p", package])
         .arg("--manifest-path")
         .arg(workspace.join("Cargo.toml"))
-        .env("CARGO_TARGET_DIR", target);
+        .env("CARGO_TARGET_DIR", target)
+        // rustc recurses on nested expressions and blocks; a generated unit nests deeper than the
+        // default 8 MB thread stack allows (XiangShan: "rustc unexpectedly overflowed its stack").
+        .env(
+            "RUST_MIN_STACK",
+            std::env::var("RUST_MIN_STACK").unwrap_or_else(|_| "1073741824".to_string()),
+        );
     if let Some(j) = jobs.filter(|&j| j > 0) {
         cmd.arg("-j").arg(j.to_string());
     }
@@ -727,6 +733,7 @@ fn native_flow(
     let mut gopts = carc_codegen_native::GenOptions {
         crate_prefix: "n".into(),
         x_initial_edge: opts.flag("x-initial-edge"),
+        change_init: opts.flag("legacy-change-init"),
         ..Default::default()
     };
     if let Ok(root) = std::env::var("CARCILATOR_ROOT") {
@@ -1093,5 +1100,47 @@ mod protect_tests {
         // V3String.cpp selfTest: SHA-512("") and ("a") with an empty key.
         assert_eq!(Protector::new("").symbol24(""), "z4PhNX7vuL3xVChQ1m2AB9Yg");
         assert_eq!(Protector::new("").symbol24("a"), "H0D8ktokFpR1CXnubPWC8tXX");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `cargo build` of a generated crate runs with a large `RUST_MIN_STACK`: rustc recurses on
+    /// nested expressions and a generated unit nests deeper than its 8 MB default allows (XiangShan:
+    /// "rustc unexpectedly overflowed its stack"). A stand-in `cargo` records the variable.
+    #[test]
+    fn cargo_build_raises_the_rustc_stack() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = std::env::var_os("TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(format!("carc-cargo-stack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let log = tmp.join("seen");
+        let fake = tmp.join("cargo");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\necho \"$RUST_MIN_STACK\" > {}\nexit 1\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:{}",
+            tmp.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        // SAFETY: this is the only test in the crate that touches PATH.
+        unsafe { std::env::set_var("PATH", path) };
+        let _ = cargo_build(None, &tmp, "n_top", "n_top", &tmp);
+        let seen = std::fs::read_to_string(&log).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&tmp);
+        let n: u64 = seen.trim().parse().unwrap_or(0);
+        assert!(n >= 256 << 20, "RUST_MIN_STACK seen by cargo: {seen:?}");
     }
 }

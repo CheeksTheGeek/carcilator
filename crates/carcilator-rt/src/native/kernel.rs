@@ -763,7 +763,10 @@ pub struct Kernel<W> {
     pub(crate) co: super::coro::Coro,
     /// `--x-initial-edge`: every trigger fires once at initialisation.
     pub x_initial_edge: bool,
+    /// `--legacy-change-init`: see [`Kernel::fire_initial_changes`].
+    pub change_init: bool,
     initial_edges_done: bool,
+    initial_changes_done: bool,
 }
 
 /// `CARC_RT_PROF=1`: a SIGPROF sampler attributing time to kernel phases and, for generated
@@ -962,6 +965,18 @@ impl<W> Drop for Kernel<W> {
                     "CARC_RT_STATS cells with notifications {} checks {total}",
                     v.len()
                 );
+                // cells somebody waits on that never changed (a stuck wait shows up here)
+                let idle: Vec<usize> = (0..self.cell_waiters.len())
+                    .filter(|c| {
+                        !self.cell_waiters[*c].is_empty()
+                            && self.cell_stats.get(*c).is_none_or(|s| s[0] == 0)
+                    })
+                    .collect();
+                eprintln!(
+                    "CARC_RT_STATS idle cells with waiters {}: {:?}",
+                    idle.len(),
+                    &idle[..idle.len().min(60)]
+                );
                 for (c, st) in v.iter().take(40) {
                     eprintln!(
                         "CARC_RT_STATS cell {c} notifies={} checks={} fires={} waiters_now={}",
@@ -1052,7 +1067,9 @@ impl<W> Kernel<W> {
             finals: Vec::new(),
             time0: Vec::new(),
             x_initial_edge: false,
+            change_init: false,
             initial_edges_done: false,
+            initial_changes_done: false,
             static_eval: None,
             static_dirty: false,
             late_static: false,
@@ -2637,6 +2654,29 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// The change terms of an `always @(a or b)` fire once at initialisation (Verilator
+    /// V3SenExprBuilder: a change or hybrid term is true in the first act iteration), so the block
+    /// runs once at time zero without any change. Only the persistent `always` threads: a wait in
+    /// the middle of a body or an `initial` block does not see it, and combinational threads were
+    /// started already. With `--x-initial-edge` every waiter fires anyway.
+    fn fire_initial_changes(&mut self, w: &mut W) {
+        if !self.change_init || self.x_initial_edge || self.initial_changes_done {
+            return;
+        }
+        self.initial_changes_done = true;
+        self.settle(w);
+        let mut due = Vec::new();
+        for wt in self.waiters.iter().flatten() {
+            let m = &self.th[wt.thread as usize];
+            if m.persist && m.alive && !m.comb && wt.terms.iter().any(|t| t.edge == Edge::Change) {
+                due.push(wt.thread);
+            }
+        }
+        for t in due {
+            self.wake(t);
+        }
+    }
+
     /// Run the static `eval` (and whatever it wakes) to quiescence once, as a model's `eval()`
     /// does: the entry point for a design that is entirely static, driven from outside.
     pub fn eval_static(&mut self, w: &mut W) {
@@ -2685,6 +2725,9 @@ impl<W> Kernel<W> {
             f(w, self);
         }
         self.static_dirty = true;
+        // an external `eval()` loop has no later point that turns `late_static` into a second
+        // evaluation: the next `settle` below is that evaluation
+        self.late_static = false;
         // `always @(change)` blocks run once after the first settle, as in [`Self::run`].
         if !self.time0.is_empty() {
             self.settle(w);
@@ -2693,6 +2736,7 @@ impl<W> Kernel<W> {
             }
         }
         self.fire_initial_edges(w);
+        self.fire_initial_changes(w);
         loop {
             self.run_preponed(w);
             self.settle(w);
@@ -2771,6 +2815,8 @@ impl<W> Kernel<W> {
             self.static_dirty = false;
             f(w, self);
         }
+        // no later point of this loop consumes `late_static`: the next `settle` is the evaluation
+        self.late_static = false;
         if !self.time0.is_empty() {
             self.settle(w);
             for t in std::mem::take(&mut self.time0) {
@@ -2843,6 +2889,7 @@ impl<W> Kernel<W> {
             }
         }
         self.fire_initial_edges(w);
+        self.fire_initial_changes(w);
         if std::mem::take(&mut self.late_static) {
             self.static_dirty = true;
         }

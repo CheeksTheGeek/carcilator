@@ -48,6 +48,14 @@ pub fn last_source() -> String {
 
 /// Like [`run_generated`], with hierarchy inlining off: a hierarchy the per-Definition static plan
 /// refuses runs through the event-kernel hierarchy emitter (`hier.rs`).
+/// Like [`run_generated`] with `--legacy-change-init` (Verilator 5.053: change terms fire at time 0).
+pub fn run_generated_legacy_init(d: &Design, name: &str) -> (i32, String) {
+    native_run::CHANGE_INIT.with(|c| c.set(true));
+    let out = native_run::run(d, name);
+    native_run::CHANGE_INIT.with(|c| c.set(false));
+    out
+}
+
 pub fn run_generated_hier(d: &Design, name: &str) -> (i32, String) {
     native_run::NO_INLINE.with(|c| c.set(true));
     let out = native_run::run(d, name);
@@ -101,6 +109,7 @@ mod native_run {
         pub static MAX_OPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static TRACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub static NO_INLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        pub static CHANGE_INIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub static LAST_SRC: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     }
 
@@ -184,6 +193,7 @@ mod native_run {
             testbench: testbench.map(str::to_string),
             defs_per_group: defs_per_group.unwrap_or(20),
             inline_hier: !NO_INLINE.with(|c| c.get()),
+            change_init: CHANGE_INIT.with(|c| c.get()),
             // `CARC_TEST_MAX_OPS=5 cargo test` runs the whole suite fully split
             max_ops_per_fn: match MAX_OPS.with(|c| c.get()) {
                 0 => std::env::var("CARC_TEST_MAX_OPS")

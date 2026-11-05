@@ -663,6 +663,15 @@ impl Fast<'_> {
         let is_direct = nba
             && matches!(&l.root, Root::Field(pre, v, _)
                 if self.direct.iter().any(|(p, i, _)| p == pre && i == v));
+        let fix = match &l.root {
+            Root::Field(pre, v, o) if is_forced_native(o.index(), *v) => {
+                if nba || self.sunk.contains(&(pre.clone(), *v)) {
+                    return unsup("non-blocking write of a forced variable");
+                }
+                force_fix(pre, *v, rw)
+            }
+            _ => String::new(),
+        };
         if let Root::Field(pre, v, o) = &l.root {
             self.wr.push((
                 pre.clone(),
@@ -678,7 +687,10 @@ impl Fast<'_> {
         };
         let sunk =
             matches!(&l.root, Root::Field(pre, v, _) if self.sunk.contains(&(pre.clone(), *v)));
-        Ok(bits_stmt_w(&x, &l.off, l.w, rw, &nv, sunk))
+        Ok(format!(
+            "{}{fix}",
+            bits_stmt_w(&x, &l.off, l.w, rw, &nv, sunk)
+        ))
     }
 }
 

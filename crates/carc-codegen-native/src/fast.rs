@@ -1076,6 +1076,8 @@ pub(crate) struct Fast<'a> {
     k4: std::collections::HashSet<ValueId>,
     /// A unique/priority case with no match may record a warning (a clocked unit or a process).
     warn_ok: bool,
+    /// Owner of this unit's pending `unique` reports (`flush_warn`).
+    warn_id: u32,
     /// Non-blocking targets stored straight into a local and written back when the unit returns
     /// (instance prefix, variable, width): no shadow field, no commit pass. Valid only when no
     /// other clocked unit reads the variable in the same evaluation (decided by the caller).
@@ -1306,6 +1308,7 @@ impl<'a> Fast<'a> {
             wild: HashMap::new(),
             k4: std::collections::HashSet::new(),
             warn_ok: false,
+            warn_id: 0,
             direct: Vec::new(),
             sunk: std::collections::HashSet::new(),
             sink_at: HashMap::new(),
@@ -1446,8 +1449,9 @@ impl<'a> Fast<'a> {
     }
 
     /// Allow `unique`/`priority` case statements (their no-match warning is queued).
-    pub fn with_warn(mut self, ok: bool) -> Self {
+    pub fn with_warn(mut self, ok: bool, id: u32) -> Self {
         self.warn_ok = ok;
+        self.warn_id = id;
         self
     }
 
@@ -4027,11 +4031,9 @@ impl<'a> Fast<'a> {
                     let line = blk.term_loc.line as i32;
                     let msg = "case statement has no matching item and no default";
                     if self.proc.is_some() {
-                        format!(
-                            "k.ctx.warn(carcilator_rt::context::FileLine::new({file:?}, {line}), {msg:?}); "
-                        )
+                        format!("k.pend_viol({file:?}, {line}, {msg:?}); ")
                     } else if self.warn_ok {
-                        format!("pend_warn({file:?}, {line}, {msg:?}); ")
+                        format!("pend_warn({}, {file:?}, {line}, {msg:?}); ", self.warn_id)
                     } else {
                         return unsup("unique/priority case in a combinational unit");
                     }
@@ -5235,13 +5237,22 @@ pub fn powu(a: u128, wa: u32, b: u128, wb: u32, sa: bool, sb: bool) -> u128 {
     out & m
 }
 thread_local! {
-    static WARNS: std::cell::RefCell<Vec<(&'static str, i32, &'static str)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static WARNS: std::cell::RefCell<Vec<(u32, &'static str, i32, &'static str)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
-pub fn pend_warn(f: &'static str, l: i32, m: &'static str) {
-    WARNS.with(|w| w.borrow_mut().push((f, l, m)));
+pub fn pend_warn(id: u32, f: &'static str, l: i32, m: &'static str) {
+    WARNS.with(|w| w.borrow_mut().push((id, f, l, m)));
+}
+/// A unit re-evaluates: its pending `unique` reports are flushed (LRM 12.5.3.1).
+pub fn flush_warn(id: u32) {
+    WARNS.with(|w| {
+        let mut w = w.borrow_mut();
+        if !w.is_empty() {
+            w.retain(|e| e.0 != id);
+        }
+    });
 }
 pub fn take_warns() -> Vec<(&'static str, i32, &'static str)> {
-    WARNS.with(|w| std::mem::take(&mut *w.borrow_mut()))
+    WARNS.with(|w| std::mem::take(&mut *w.borrow_mut()).into_iter().map(|e| (e.1, e.2, e.3)).collect())
 }
 "#;
 
@@ -5250,6 +5261,11 @@ pub(crate) const PRELUDE_TOP: &str = r#"
 fn drain_warns(k: &mut Kernel<World>) {
     for (f, l, m) in take_warns() {
         k.ctx.warn(carcilator_rt::context::FileLine::new(f, l), m);
+    }
+}
+fn drain_warns_now(k: &mut Kernel<World>) {
+    if k.immediate_unique {
+        drain_warns(k);
     }
 }
 #[inline(always)]

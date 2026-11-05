@@ -765,6 +765,14 @@ pub struct Kernel<W> {
     pub x_initial_edge: bool,
     /// `--legacy-change-init`: see [`Kernel::fire_initial_changes`].
     pub change_init: bool,
+    /// Pending `unique`/`priority` violation reports (LRM 12.5.3.1): (process, file, line, text).
+    /// A process that resumes drops its own; the rest mature at the end of the time step.
+    viol: Vec<(u32, String, i32, &'static str)>,
+    cur_tid: u32,
+    /// Matures the static units' pending reports (set by the generated static evaluation).
+    pub mature_viol: Option<fn(&mut Kernel<W>)>,
+    /// `CARC_IMMEDIATE_UNIQUE=1`: report a no-match at once (the pre-LRM behaviour, Verilator's).
+    pub immediate_unique: bool,
     /// `CARC_NO_ELEM_NOTIFY=1`: whole-array notifications for dynamic array stores.
     pub no_elem_notify: bool,
     initial_edges_done: bool,
@@ -1070,6 +1078,10 @@ impl<W> Kernel<W> {
             time0: Vec::new(),
             x_initial_edge: false,
             change_init: false,
+            viol: Vec::new(),
+            cur_tid: 0,
+            mature_viol: None,
+            immediate_unique: std::env::var_os("CARC_IMMEDIATE_UNIQUE").is_some(),
             no_elem_notify: std::env::var_os("CARC_NO_ELEM_NOTIFY").is_some(),
             initial_edges_done: false,
             initial_changes_done: false,
@@ -1445,7 +1457,30 @@ impl<W> Kernel<W> {
 
     /// The Postponed region: `$strobe`s, then `$monitor`, then Postponed processes, then the
     /// regions they woke (`sched.rs` `postponed`/`run_postponed_procs`). Zero cost when unused.
+    /// Queue a `unique`/`priority` violation of the running process (reported when the time step
+    /// ends unless the process resumes first).
+    pub fn pend_viol(&mut self, file: &str, line: i32, msg: &'static str) {
+        if self.immediate_unique {
+            self.ctx
+                .warn(super::super::context::FileLine::new(file, line), msg);
+        } else {
+            self.viol.push((self.cur_tid, file.to_string(), line, msg));
+        }
+    }
+
+    /// The Observed region: every pending violation report matures.
+    fn mature(&mut self) {
+        if let Some(f) = self.mature_viol {
+            f(self);
+        }
+        for (_, f, l, m) in std::mem::take(&mut self.viol) {
+            self.ctx
+                .warn(super::super::context::FileLine::new(&f, l), m);
+        }
+    }
+
     pub fn postponed(&mut self, w: &mut W) {
+        self.mature();
         if self.strobes.is_empty() && self.monitor.is_none() && self.postponed.is_empty() {
             return;
         }
@@ -2348,6 +2383,11 @@ impl<W> Kernel<W> {
         self.th[tid as usize].queued = false;
         if !self.th[tid as usize].alive {
             return;
+        }
+        // a violation report flush point (LRM 12.5.3.1): the process resumes
+        self.cur_tid = tid;
+        if !self.viol.is_empty() {
+            self.viol.retain(|e| e.0 != tid);
         }
         self.activations += 1;
         self.stats[0] += 1;

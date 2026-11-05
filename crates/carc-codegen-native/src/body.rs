@@ -5023,7 +5023,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 let warn = if matches!(check, UniqPrio::Unique | UniqPrio::Priority) {
                     let (f, l) = self.fileline(loc);
                     format!(
-                        "k.ctx.warn(FileLine::new({}, {l}), \"case statement has no matching item and no default\"); ",
+                        "k.pend_viol({}, {l}, \"case statement has no matching item and no default\"); ",
                         rust_str(&f)
                     )
                 } else {

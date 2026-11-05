@@ -1320,6 +1320,13 @@ impl<'d> Interp<'d> {
     }
 
     pub(crate) fn postponed(&mut self) -> Res<()> {
+        // the Observed region: pending `unique`/`priority` reports mature
+        for (_, f, l) in std::mem::take(&mut self.viol) {
+            self.ctx.warn(
+                carcilator_rt::context::FileLine::new(&f, l),
+                "case statement has no matching item and no default",
+            );
+        }
         let strobes = std::mem::take(&mut self.strobes);
         for mut p in strobes {
             self.refresh(&mut p);

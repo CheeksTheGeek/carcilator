@@ -416,7 +416,13 @@ fn compile_libs(
         format!("-D{}", prefix.trim_start_matches('V').to_uppercase()),
     ];
     for f in &opts.cflags_passthrough {
-        defs.extend(f.split_whitespace().map(str::to_owned));
+        // make runs in the object directory: a relative `-I<dir>` names a directory below `-Mdir`
+        defs.extend(f.split_whitespace().map(|w| match w.strip_prefix("-I") {
+            Some(d) if !d.is_empty() && Path::new(d).is_relative() => {
+                format!("-I{}", mdir_abs.join(d).display())
+            }
+            _ => w.to_owned(),
+        }));
     }
     let inc = opts.string("compiler-include");
     if !inc.is_empty() {

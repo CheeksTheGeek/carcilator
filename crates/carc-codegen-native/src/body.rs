@@ -3854,7 +3854,11 @@ impl<'a, 'b> Em<'a, 'b> {
                     call.push(match art {
                         Rt::Bits { .. } => format!("&{}", coerce(format!("{n}.clone()"))),
                         Rt::Real => n,
-                        Rt::Str => format!("&{n}"),
+                        Rt::Str => {
+                            // Bound first: `n` may be a variable read, which borrows `w`.
+                            let _ = write!(s, "let a{k} = {n}.clone(); ");
+                            format!("&a{k}")
+                        }
                         Rt::Dyn => return unsup("DPI argument of a composite type"),
                         Rt::Void => return unsup("void DPI argument"),
                     });
@@ -3862,9 +3866,11 @@ impl<'a, 'b> Em<'a, 'b> {
                 (ArgDir::Input, Arg::Place(p)) => {
                     let r = self.read_expr(p, aty)?;
                     let e = coerce(r);
+                    // Bound first: the place read may borrow `w`, which the call takes `&mut`.
+                    let _ = write!(s, "let a{k} = ({e}).clone(); ");
                     call.push(match art {
-                        Rt::Real => e,
-                        _ => format!("&{e}"),
+                        Rt::Real => format!("a{k}"),
+                        _ => format!("&a{k}"),
                     });
                 }
                 (ArgDir::Output | ArgDir::Inout, Arg::Place(p)) => {

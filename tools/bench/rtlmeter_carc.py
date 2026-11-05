@@ -162,6 +162,12 @@ def do_config(cfg, fp):
             args += ["-f", f"{od}/filelist.abs"]
             i += 2
         elif t == "-CFLAGS":
+            # Verilator's make runs in obj_dir: relative -I paths (XiangShan `-I../cppIncludeFiles`)
+            # are made absolute against it; -D flags pass through unchanged
+            fl = toks[i + 1]
+            if fl.startswith("-I") and not os.path.isabs(fl[2:]):
+                fl = "-I" + os.path.normpath(f"{comp}/obj_dir/{fl[2:]}")
+            args += ["-CFLAGS", fl]
             i += 2
         elif t.startswith("+incdir+"):
             args.append("+incdir+" + comp + "/" + t[len("+incdir+"):])

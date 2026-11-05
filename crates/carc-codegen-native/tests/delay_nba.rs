@@ -41,3 +41,20 @@ fn delayed_nba_flops_run_static_and_equal_the_interpreter() {
         last_dynamic_units()
     );
 }
+
+/// `always #3 clk <= !clk;` runs as a kernel clock tick (no thread for the generator) and the
+/// output equals the interpreter's. Red before: the generator was an event-driven thread.
+#[test]
+fn nba_clock_generator_is_a_kernel_tick() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/nba_clkgen.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "nba_clkgen");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("a="), "{}", got.1);
+    assert!(
+        last_source().contains("k.new_tick("),
+        "the clock generator is not a tick:\n{}",
+        last_source()
+    );
+}

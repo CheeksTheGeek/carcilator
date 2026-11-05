@@ -4784,10 +4784,16 @@ impl<'a> Fast<'a> {
         let mut writes = 0;
         for v in &b1.ops {
             match &body.values[*v].op {
+                // `always #d c <= ~c;` (Servant's testbench) queues the toggle for the NBA region at
+                // the tick, where the thread would; `CARC_NO_NBA_TICK=1` keeps it a thread
                 Op::Write {
                     kind: WriteKind::Blocking,
                     ..
                 } => writes += 1,
+                Op::Write {
+                    kind: WriteKind::NonBlocking { delay: None },
+                    ..
+                } if std::env::var_os("CARC_NO_NBA_TICK").is_none() => writes += 1,
                 Op::Read(_) | Op::Const(_) | Op::Un(..) | Op::Bin(..) => {}
                 _ => return Ok(None),
             }

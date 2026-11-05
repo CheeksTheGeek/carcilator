@@ -12,7 +12,11 @@ fn run(extra: &[&str]) -> String {
     let tmp = std::env::var_os("TMPDIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join(format!("carc-legacyinit-{}-{}", std::process::id(), extra.len()));
+        .join(format!(
+            "carc-legacyinit-{}-{}",
+            std::process::id(),
+            extra.len()
+        ));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     std::fs::write(tmp.join("t.sv"), SV).unwrap();

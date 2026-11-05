@@ -4058,7 +4058,7 @@ impl<'a> Fast<'a> {
                         .collect::<Vec<_>>()
                         .join(" + ");
                     let w = report(self, check.overlap_msg())?;
-                    s = format!("if {n} > 1 {{ {w} }}\n{s}");
+                    s = format!("{{ if {n} > 1 {{ {w} }}\n{s} }}");
                 }
                 let _ = write!(s, "{{ {warn}{} }}", self.jleaf(*default));
                 let st = self.jstmt(&s);

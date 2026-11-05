@@ -68,3 +68,15 @@ mispredicts of the longer dispatch history eat it (section 1).
   that is cheap enough.
 * EL2: `dc196`/`dc2593` spend their time in a 256-iteration loop with a per-index compare (a register-file read
   emitted as a loop, not an indexed load): body code, not dispatch; reported for the expression owners.
+
+## 6. Tests and regress
+* New: `static_path::dirty_word_table_dispatch_keeps_the_result` (table vs `CARC_DW_MATCH=1`, with and without
+  `CARC_DOMAIN=4` 1..2-step clusters, native == interpreter, the table present only without the switch) and
+  `static_path::loop_array_snapshot_is_an_inline_array` (`array_dyn_loop.sv`: no `copy_from_slice(&s.v` snapshot by
+  default, present with `CARC_SN_VEC=1`, both equal the interpreter). **Not red first**: both were written after the
+  implementation (the first run of the second one failed only because `array_loop_shapes.sv` has no loop-array snapshot,
+  fixed by using `array_dyn_loop.sv`).
+* `cargo test --release -p carc-codegen-native -p carcilator-rt -- --test-threads 1`: 460 passed, 0 failed (before the
+  default flip of the dispatch table); `static_path` rerun on the final source: 89 passed.
+* Scheduling filter, `-j 2`: interpreter 401 rows, 268 pass (baseline 267), 0 pass->fail; native-only 401 rows, 284
+  pass (baseline 283), 0 pass->fail (`t_fork_finish` excluded as in earlier lanes; no hybrid run, the harness cannot).

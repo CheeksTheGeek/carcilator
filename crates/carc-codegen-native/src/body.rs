@@ -5043,10 +5043,15 @@ impl<'a, 'b> Em<'a, 'b> {
                         .map(|c| format!("(({c}) as u32)"))
                         .collect::<Vec<_>>()
                         .join(" + ");
-                    s = format!(
-                        "if {n} > 1 {{ k.pend_viol({}, {l}, {:?}); }}\n{s}",
-                        rust_str(&f),
-                        check.overlap_msg()
+                    // after the selector binding, before `blk = ...`
+                    let pos = s.find("blk = ").unwrap_or(0);
+                    s.insert_str(
+                        pos,
+                        &format!(
+                            "if {n} > 1 {{ k.pend_viol({}, {l}, {:?}); }}\n",
+                            rust_str(&f),
+                            check.overlap_msg()
+                        ),
                     );
                 }
                 let _ = writeln!(s, "{{ {warn}{} }}; continue 'run;", default.index());

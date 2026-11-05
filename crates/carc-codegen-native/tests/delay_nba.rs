@@ -58,3 +58,19 @@ fn nba_clock_generator_is_a_kernel_tick() {
         last_source()
     );
 }
+
+/// More shapes (print in the same unit, negedge flop, variable delay, array element, run-time
+/// bit select, a level reader of the landing, delay 0): native equals the interpreter.
+#[test]
+fn delayed_nba_shapes_equal_the_interpreter() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/delayed_nba_shapes.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "delayed_nba_shapes");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("lvl="), "{}", got.1);
+    assert!(
+        last_source().contains("s.dq.push("),
+        "no delayed write was queued by a static unit"
+    );
+}

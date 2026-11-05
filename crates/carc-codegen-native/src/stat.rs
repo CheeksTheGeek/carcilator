@@ -1275,8 +1275,7 @@ fn plan_with(
     // an event-driven store: the variable is written by "dynamic" code that no static code
     // overlaps (every write of the unit to it goes through the same queue; a second static
     // writer is refused below), so, like a stimulus store, it is notified, not rejected.
-    let dly_sites = crate::fast::dly_sites();
-    for st in &dly_sites {
+    for st in &crate::fast::dly_sites() {
         if dyn_writes.insert(st.v) {
             *dyn_writers.entry(st.v).or_default() += 1;
             dyn_wunits.entry(st.v).or_default().push(None);
@@ -2111,6 +2110,12 @@ fn plan_with(
             // (the same forwarding as the first emission: the copy may be gone)
             if def == top_def && !cfwd.map.is_empty() {
                 f = f.with_fwd(cfwd.map.clone());
+            }
+            if def == top_def
+                && clocked_units.contains(&(di, ui))
+                && std::env::var_os("CARC_NO_DLY_STATIC").is_none()
+            {
+                f = f.with_dly(sys_cfg(di).0);
             }
             if sys_units.contains(&(di, ui)) {
                 let (tf, unit, scope) = sys_cfg(di);
@@ -6132,6 +6137,9 @@ fn plan_with(
         ""
     };
     // The delayed non-blocking writes the round's units queued go to the kernel's timed queue.
+    // (Every site registered so far: a unit re-emitted for its direct targets registers again, the
+    // earlier sites are then unused.)
+    let dly_sites = crate::fast::dly_sites();
     let dly_drain = if dly_sites.is_empty() {
         ""
     } else {

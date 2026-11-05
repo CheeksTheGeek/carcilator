@@ -169,6 +169,11 @@ fn try_rewrite(
     let Op::Bin(cmp @ (BinOp::Lt | BinOp::Le), r, bnd) = &body.values[*cond].op else {
         return None;
     };
+    // the induction variable may be re-typed (`cast`) for an unsigned compare
+    let mut r = r;
+    while let Op::Cast(x) = &body.values[*r].op {
+        r = x;
+    }
     let Op::Read(Place::Local(iv)) = &body.values[*r].op else {
         return None;
     };

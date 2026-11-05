@@ -135,6 +135,22 @@ fn guard_shapes_that_qualify() {
 }
 
 #[test]
+fn unsigned_bound_compare_qualifies() {
+    // `j < D` with an unsigned parameter compares a cast of the induction variable (EL2)
+    let body = r#"
+    r0 = '0; r1 = '0; r2 = '0; cnt = 0;
+    for (int j = 0; j < D; j++) begin
+      if (a0 == 8'(j)) begin r0 = mem[j]; r1 = mem[j] ^ 2'd1; end
+      if (a1 == 8'(j)) r2 = mem[j];
+    end"#;
+    let n = check(
+        "idxsel_unsigned",
+        &design("localparam int unsigned D = 256;", body),
+    );
+    assert_eq!(n, 1, "the loop is rewritten");
+}
+
+#[test]
 fn loops_that_must_stay_loops() {
     // (name, body): the loop is not an index select, so nothing is rewritten and the result is
     // still the interpreter's

@@ -2158,8 +2158,11 @@ impl<W> Kernel<W> {
     /// in a static unit): one timed entry per distinct delay, in issue order. At its time the entry
     /// lands every write through `land(site, w, k, value)` in the NBA region, in the order the units
     /// issued them, as the per-write entries of an event-driven `q <= #d v` would.
-    pub fn nba_dly(&mut self, q: &mut Vec<(u32, u64, u128)>, land: fn(u32, &mut W, &mut Kernel<W>, u128))
-    where
+    pub fn nba_dly(
+        &mut self,
+        q: &mut Vec<(u32, u64, u128)>,
+        land: fn(u32, &mut W, &mut Kernel<W>, u128),
+    ) where
         W: 'static,
     {
         let Some(&(_, t0, _)) = q.first() else {

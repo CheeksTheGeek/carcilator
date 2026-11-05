@@ -1547,7 +1547,12 @@ impl<'a> Fast<'a> {
     /// has delayed writes) in a static unit: queue `(site, ticks, value)`; the kernel lands the
     /// update in the NBA region of `now + ticks` (`nba_dly`), where the site's function stores it
     /// and tells the readers, as an event-driven store would.
-    fn emit_delayed_nba(&mut self, place: &Place, value: ValueId, delay: Option<ValueId>) -> Res<()> {
+    fn emit_delayed_nba(
+        &mut self,
+        place: &Place,
+        value: ValueId,
+        delay: Option<ValueId>,
+    ) -> Res<()> {
         let Some(tf) = self.dly else {
             return unsup("delayed non-blocking write, force or deassign");
         };

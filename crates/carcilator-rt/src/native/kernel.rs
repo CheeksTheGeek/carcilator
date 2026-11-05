@@ -764,6 +764,7 @@ pub struct Kernel<W> {
     /// `--x-initial-edge`: every trigger fires once at initialisation.
     pub x_initial_edge: bool,
     initial_edges_done: bool,
+    initial_changes_done: bool,
 }
 
 /// `CARC_RT_PROF=1`: a SIGPROF sampler attributing time to kernel phases and, for generated
@@ -1065,6 +1066,7 @@ impl<W> Kernel<W> {
             time0: Vec::new(),
             x_initial_edge: false,
             initial_edges_done: false,
+            initial_changes_done: false,
             static_eval: None,
             static_dirty: false,
             late_static: false,
@@ -2603,6 +2605,29 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// The change terms of an `always @(a or b)` fire once at initialisation (Verilator
+    /// V3SenExprBuilder: a change or hybrid term is true in the first act iteration), so the block
+    /// runs once at time zero without any change. Only the persistent `always` threads: a wait in
+    /// the middle of a body or an `initial` block does not see it, and combinational threads were
+    /// started already. With `--x-initial-edge` every waiter fires anyway.
+    fn fire_initial_changes(&mut self, w: &mut W) {
+        if self.x_initial_edge || self.initial_changes_done {
+            return;
+        }
+        self.initial_changes_done = true;
+        self.settle(w);
+        let mut due = Vec::new();
+        for wt in self.waiters.iter().flatten() {
+            let m = &self.th[wt.thread as usize];
+            if m.persist && m.alive && !m.comb && wt.terms.iter().any(|t| t.edge == Edge::Change) {
+                due.push(wt.thread);
+            }
+        }
+        for t in due {
+            self.wake(t);
+        }
+    }
+
     /// Run the static `eval` (and whatever it wakes) to quiescence once, as a model's `eval()`
     /// does: the entry point for a design that is entirely static, driven from outside.
     pub fn eval_static(&mut self, w: &mut W) {
@@ -2659,6 +2684,7 @@ impl<W> Kernel<W> {
             }
         }
         self.fire_initial_edges(w);
+        self.fire_initial_changes(w);
         loop {
             self.run_preponed(w);
             self.settle(w);
@@ -2809,6 +2835,7 @@ impl<W> Kernel<W> {
             }
         }
         self.fire_initial_edges(w);
+        self.fire_initial_changes(w);
         if std::mem::take(&mut self.late_static) {
             self.static_dirty = true;
         }

@@ -124,3 +124,55 @@ fit.
   pass->fail (docs/regress-status-native.tsv, docs/regress-status-v2.tsv).
 * `carcilator` crate tests were not run (touched: `cargo_build`, `main_rust` signature; both are
   exercised by every harness/regress build above).
+
+# Round 2
+
+## 7. Generator memory (BlackParrot)
+* The slang compilation was already freed in round 1, but glibc kept the pages: RSS stayed at 2.2 GB
+  (2x2) / 7.2 GB (4x4) after the drop (`CARC_NATIVE_LOG=1` now prints `mem <milestone>: rss`). A
+  `malloc_trim(0)` right after it (`CARC_NO_TRIM=1` = off) takes 2x2 to 0.13 GB (4x4 to 0.15 GB)
+  at the start of planning. The 2x2 peak does not change (3.35 GB: the front end's 2.2 GB peak is
+  below the flattened design's plan + emission), so the win is for the big designs, where the
+  retained front-end pages sat under the flat plan. BlackParrot 4x4, `CARC_GEN_ONLY=1`: the
+  per-Definition plan (949 010 units, discarded: "a unit of a child instance runs dynamically") now ends
+  at 2.3 GB instead of 7.8 GB, and the flat plan was at 9.9 GB and rising when my watchdog stopped it
+  because the shared slice reached 62 GB (it never ran with less than 45 GB used by the other lanes);
+  the previous binary was at 17 GB in the same round. Whether 4x4 completes is still unknown.
+* The per-Definition plan is already dropped when flatten is chosen (it is an `Err`, nothing is
+  retained). The analysis (`analyze_design`: sorts of accesses and the arc builder were 17 % of the
+  generator's profile) is now shared by the array-exclusion rounds of one design
+  (`stat::AnalysisCache`, `CARC_NO_AN_CACHE=1` = off): BlackParrot 2x2 52.9 s -> 48.5 s of
+  generation, peak unchanged. The schedule itself cannot be shared: a round's excluded arrays move
+  units to the event kernel, i.e. change the schedule.
+
+## 8. OpenTitan: the 265-second type check
+OpenTitan hello, start of round 2 (same binary family, CPUs 24-27): 662 s wall, 1 814 user, 353 sys, 6.0 GB; hello
+2.67 s, 20.04 G instructions. Generated crates have no debuginfo (`debug = false`, `strip=debuginfo`).
+Per crate (`cargo rustc -p n_cK -- -Ztime-passes`): the 8-9 MB crates take 45-55 s, 60 % LLVM;
+**`n_c1` (23 MB) took 328 s, 265 s of it `type_check_crate`**, so one crate was the critical path of the
+whole build. It holds the one `pub struct WI0` of the flattened chip: 177 000 `pub s<N>: BitVec`
+fields, and 177 000 `addr_of_mut!((*p).s<N>)` initialisers: rustc finds a field by scanning the list
+(the same effect `tidy::split_state` removes for `D<k>`).
+
+Change (commit 8d58256): the hierarchy emitter groups the fields of an instance with more than 4 000
+variables into sub-structs of 1 000 (`i0.g12.s34567`, group structs `WI0g12`; the initialisers write
+`(*p).g12.s34567` in place). Off for `--vpi` / trace (they address `i<k>.s<v>`).
+`CARC_NO_WI_GROUP=1` = one flat struct, `CARC_WI_GROUP=n` = group size. Test
+`hier::big_instance_storage_is_grouped` (group size 1: grouped source equals the interpreter, the switch
+gives the flat struct); the hier, model_tb, shared_tb and native_log tests also pass with
+`CARC_WI_GROUP=2`.
+
+| OpenTitan hello | before | after |
+|---|---|---|
+| build wall / user / sys | 662 s / 1 814 / 353 | **333 s / 802 / 75** |
+| peak RSS | 5.97 GB | 6.02 GB |
+| hello task-clock (1 CPU) | 2.67 s | 2.42 s |
+| instructions | 20.04 G | 20.03 G |
+| stdout (without `- ` lines) | md5 8373576493af | identical |
+
+## 9. LLVM time, what does not help (on `n_c8`, 45 s at -O1, `cargo rustc` with a flag)
+-Zinline-mir=no 45 s, -Zmir-opt-level=0 45 s, `-Cllvm-args=-fast-isel` 46 s, `-regalloc=basic` 45 s,
+`-regalloc=fast` 42 s (-7 %), `-Copt-level=0` 16 s. The last is not usable: EH2 hiperf cut into 7 crates
+(`CARCILATOR_SPLIT_MIN=1 CARCILATOR_CRATE_BYTES=8000000`) builds in 88.5 s at -O1 (cmark 17.6 s) and 79.9 s at
+-O0 (cmark 269 s, 15x slower), so -O1 stays. A hand-written pass pipeline
+(`-Cno-prepopulate-passes -Cpasses=...`) aborts on instcombine's fixpoint check.

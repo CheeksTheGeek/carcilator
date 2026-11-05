@@ -1052,6 +1052,18 @@ pub(crate) fn emit_planned(
         view,
         pkgbase,
         clsbase,
+        wi_group: if lay.vpi
+            || lay.trace.is_some()
+            || std::env::var_os("CARC_NO_WI_GROUP").is_some()
+        {
+            0
+        } else {
+            // `CARC_WI_GROUP=<n>` lowers the group size (tests reach the grouped shape with small designs)
+            std::env::var("CARC_WI_GROUP")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(crate::body::WI_GROUP)
+        },
     });
 
     // ---- world fields ----------------------------------------------------------------------
@@ -1063,6 +1075,8 @@ pub(crate) fn emit_planned(
     for (iid, inst) in design.insts.iter_enumerated() {
         let mut ifields = String::new();
         let mut iinits = String::new();
+        // fields of the groups of a big instance: group number to its field lines
+        let mut gfields: std::collections::BTreeMap<usize, String> = Default::default();
         let def = &design.defs[inst.def];
         if def.kind == DefKind::Program {
             return unsup("program block");
@@ -1096,7 +1110,23 @@ pub(crate) fn emit_planned(
                 .next()
                 .unwrap_or(&loc.field)
                 .to_string();
-            let _ = writeln!(ifields, "    pub {fname}: {sty},");
+            // `i<k>.g<j>.s<v>`: the field lives in group `j`; its initialiser names the path
+            let rel = loc
+                .field
+                .strip_prefix(&format!("i{i}."))
+                .unwrap_or(&fname)
+                .to_string();
+            match rel
+                .split_once('.')
+                .and_then(|(g, _)| g.strip_prefix('g')?.parse().ok())
+            {
+                Some(j) => {
+                    let _ = writeln!(gfields.entry(j).or_default(), "    pub {fname}: {sty},");
+                }
+                None => {
+                    let _ = writeln!(ifields, "    pub {fname}: {sty},");
+                }
+            }
             let init = match &var.kind {
                 VarKind::Param { value } => param_init(ty, var.ty, value)?,
                 VarKind::Net { resolution, .. } if ty.bits_info(var.ty).is_some() => {
@@ -1112,20 +1142,29 @@ pub(crate) fn emit_planned(
                 }
                 _ => sdef,
             };
-            let _ = writeln!(iinits, "            {fname}: {init},");
+            let _ = writeln!(iinits, "            {rel}: {init},");
             if loc.net.is_some() {
                 let df = format!("d{}", loc.var);
                 let _ = writeln!(ifields, "    pub {df}: Vec<(usize, BitVec)>,");
                 let _ = writeln!(iinits, "            {df}: Vec::new(),");
             }
         }
+        let grouped = !gfields.is_empty();
+        let nfields =
+            ifields.lines().count() + gfields.values().map(|b| b.lines().count()).sum::<usize>();
+        let mut group_structs = String::new();
+        for (j, body) in &gfields {
+            let _ = writeln!(group_structs, "pub struct WI{i}g{j} {{\n{body}}}\n");
+            let _ = writeln!(ifields, "    pub g{j}: WI{i}g{j},");
+        }
+        inst_structs.push_str(&group_structs);
         if !ifields.is_empty() {
             // A storage struct with thousands of owning fields gets a drop glue of one function
             // with an unwind edge per field: rustc/LLVM spend minutes in it (EL2: 7 of 8.5
             // minutes, one codegen unit; docs/spikes/v6-codesize.md). The world lives until the
             // process exits, so a big struct is not dropped (the heap it owns is reclaimed by
             // the OS); small ones keep their glue.
-            if ifields.lines().count() > lay.no_drop_fields {
+            if nfields > lay.no_drop_fields {
                 let _ = writeln!(fields, "    pub i{i}: std::mem::ManuallyDrop<WI{i}>,");
                 let _ = writeln!(
                     inits,
@@ -1140,7 +1179,7 @@ pub(crate) fn emit_planned(
                 .filter_map(|l| l.trim().split_once(": "))
                 .map(|(n, e)| (n.to_string(), e.trim_end_matches(',').to_string()))
                 .collect();
-            let new_body = if entries.len() > lay.max_ops.max(1) {
+            let new_body = if grouped || entries.len() > lay.max_ops.max(1) {
                 // too many fields for one literal: write them in place, chunk by chunk
                 let (fns, calls) = crate::design::init_chunks(
                     &format!("WI{i}"),

@@ -652,6 +652,50 @@ pub(crate) fn set_observe_all(on: bool) {
     OBSERVE_ALL.with(|c| c.set(on));
 }
 
+thread_local! {
+    /// The design the caller asked to keep the analysis of (`AnalysisCache`), and the analysis once made.
+    static AN_CACHE: std::cell::RefCell<(usize, Option<std::rc::Rc<carc_analyze::Analysis>>)> =
+        const { std::cell::RefCell::new((0, None)) };
+}
+
+/// While alive, the analysis of `design` is made once for all plans over it (the rounds that
+/// exclude arrays and plan the same flattened design again: the analysis does not depend on the
+/// excluded arrays or the dynamic set). `CARC_NO_AN_CACHE=1` recomputes it every round.
+pub(crate) struct AnalysisCache;
+
+impl AnalysisCache {
+    pub(crate) fn new(design: &Design) -> Self {
+        if std::env::var_os("CARC_NO_AN_CACHE").is_none() {
+            AN_CACHE.with(|c| *c.borrow_mut() = (design as *const Design as usize, None));
+        }
+        AnalysisCache
+    }
+}
+
+impl Drop for AnalysisCache {
+    fn drop(&mut self) {
+        AN_CACHE.with(|c| *c.borrow_mut() = (0, None));
+    }
+}
+
+fn analysis_for(d: &Design) -> std::rc::Rc<carc_analyze::Analysis> {
+    let key = d as *const Design as usize;
+    if let Some(a) = AN_CACHE.with(|c| {
+        let c = c.borrow();
+        (c.0 == key).then(|| c.1.clone()).flatten()
+    }) {
+        return a;
+    }
+    let a = std::rc::Rc::new(carc_analyze::analyze_design(d, Default::default()));
+    AN_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.0 == key {
+            c.1 = Some(a.clone());
+        }
+    });
+    a
+}
+
 fn plan_with(
     design: &Design,
     lazy_ok: bool,
@@ -682,7 +726,7 @@ fn plan_with(
             }
         }
     }
-    let an = carc_analyze::analyze_design(d, Default::default());
+    let an = analysis_for(d);
     #[allow(unused_mut)]
     // `CARC_RELAXED=1` (read by `SchedOptions::default`) selects `Strictness::Relaxed`.
     // The event-driven side reads and writes the native fields of the top state directly

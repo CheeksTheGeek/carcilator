@@ -320,6 +320,23 @@ pub(crate) struct Hier {
     pub pkgbase: Vec<usize>,
     /// First kernel cell id of each class's statics.
     pub clsbase: Vec<usize>,
+    /// Variables per group of an instance's storage struct (`i<k>.g<j>.s<v>`), 0 = one flat struct.
+    /// rustc looks a field up by name in the struct's field list, so a 177 000-field `WI0` (the
+    /// flat OpenTitan) cost 265 s of type checking in one crate; see [`WI_GROUP`].
+    pub wi_group: usize,
+}
+
+/// Fields per group of a big per-instance storage struct, and the instance size (in variables, four
+/// groups' worth) above which it is grouped. `CARC_NO_WI_GROUP=1` keeps one struct.
+pub(crate) const WI_GROUP: usize = 1000;
+
+/// The group size for an instance of `nvars` variables, 0 when it stays one struct.
+pub(crate) fn wi_group_for(group: usize, nvars: usize) -> usize {
+    if group > 0 && nvars > 4 * group {
+        group
+    } else {
+        0
+    }
 }
 
 impl<'a> Cx<'a> {
@@ -461,7 +478,14 @@ impl<'a> Cx<'a> {
         // (`carcilator_rt::native::net::TWO_STATE`, `carc-interp` `NetInfo::two_state`).
         let net = net.map(|k| if def.four_state { k } else { k | 0x80 });
         let (field, cell) = match &self.hier {
-            Some(h) => (format!("i{ti}.s{tv}"), (h.cellbase[ti] + tv) as u32),
+            Some(h) => {
+                let g = wi_group_for(h.wi_group, def.vars.len());
+                let f = match tv.checked_div(g) {
+                    Some(j) => format!("i{ti}.g{j}.s{tv}"),
+                    None => format!("i{ti}.s{tv}"),
+                };
+                (f, (h.cellbase[ti] + tv) as u32)
+            }
             None => (wfield(tv, self.wgroup), tv as u32),
         };
         VarLoc {

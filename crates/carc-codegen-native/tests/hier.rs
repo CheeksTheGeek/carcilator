@@ -1218,3 +1218,65 @@ endmodule
         "read-only aggregate methods should peek at the array in place"
     );
 }
+
+/// A big instance's storage struct is cut into groups (`i0.g<j>.s<v>`): rustc looks a field up by
+/// name in the struct's field list (the flat OpenTitan's 177 000-field `WI0` took 265 s of type
+/// checking). `CARC_WI_GROUP=1` reaches the shape with a small instance; the output equals the
+/// interpreter's and `CARC_NO_WI_GROUP=1` gives one flat struct.
+#[test]
+fn big_instance_storage_is_grouped() {
+    let src = r#"
+module child #(parameter int K = 3) (input logic clk, input logic [7:0] a, output logic [7:0] y);
+  logic [7:0] r = 0;
+  function automatic logic [7:0] f(logic [7:0] v); return v * K[7:0] + 1; endfunction
+  always @(posedge clk) r <= f(a) + r;
+  assign y = r ^ 8'h5a;
+  initial $display("child %m K=%0d", K);
+endmodule
+module top;
+  logic clk = 0;
+  logic [7:0] x = 1;
+  logic [7:0] y0, y1;
+  child #(.K(3)) c0 (.clk(clk), .a(x), .y(y0));
+  child #(.K(5)) c1 (.clk(clk), .a(y0), .y(y1));
+  always #1 clk = ~clk;
+  initial begin
+    repeat (8) begin
+      @(posedge clk); x = x + 8'd7;
+      #0 $display("%h %h %h", x, y0, y1);
+    end
+    $finish;
+  end
+endmodule
+"#;
+    let d = elaborate_src("wi_group", src);
+    let want = interp(&d);
+    // SAFETY: tests of this binary run with --test-threads 1 (CARC env switches)
+    unsafe { std::env::set_var("CARC_WI_GROUP", "1") };
+    let got = run_generated_hier(&d, "wi_group_on");
+    let grouped = last_source();
+    unsafe { std::env::remove_var("CARC_WI_GROUP") };
+    assert_eq!(want, got, "grouped storage differs from the interpreter");
+    assert!(
+        grouped.contains("g0 {\n"),
+        "no group struct: {}",
+        grouped
+            .lines()
+            .filter(|l| l.contains("WI"))
+            .take(12)
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    assert!(grouped.contains("pub g0: WI"), "no group field");
+    unsafe { std::env::set_var("CARC_WI_GROUP", "1") };
+    unsafe { std::env::set_var("CARC_NO_WI_GROUP", "1") };
+    let got2 = run_generated_hier(&d, "wi_group_off");
+    let flat = last_source();
+    unsafe { std::env::remove_var("CARC_WI_GROUP") };
+    unsafe { std::env::remove_var("CARC_NO_WI_GROUP") };
+    assert_eq!(want, got2);
+    assert!(
+        !flat.contains("pub g0: WI"),
+        "switch did not turn grouping off"
+    );
+}

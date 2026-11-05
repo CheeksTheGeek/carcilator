@@ -2233,10 +2233,18 @@ impl<'a, 'b> Em<'a, 'b> {
                 };
                 return crate::fast::conv(&sh, wv, width);
             }
+            if crate::fast::narrow_idx(wv, width) {
+                return format!("(selb64({base} as u64, {wv}, {l}, {width}) as {t})");
+            }
             return format!("(selb({base} as u128, {wv}, {l}, {width}) as {t})");
         }
         if idx == "None" {
             return format!("0{t}");
+        }
+        if crate::fast::narrow_idx(wv, width) {
+            return format!(
+                "(match {idx} {{ Some(lb) => selb64({base} as u64, {wv}, lb, {width}) as {t}, None => 0 }})"
+            );
         }
         format!(
             "(match {idx} {{ Some(lb) => selb({base} as u128, {wv}, lb, {width}) as {t}, None => 0 }})"

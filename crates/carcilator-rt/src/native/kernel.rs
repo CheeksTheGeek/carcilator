@@ -765,6 +765,16 @@ pub struct Kernel<W> {
     pub x_initial_edge: bool,
     /// `--legacy-change-init`: see [`Kernel::fire_initial_changes`].
     pub change_init: bool,
+    /// Pending `unique`/`priority` violation reports (LRM 12.5.3.1): (process, file, line, text).
+    /// A process that resumes drops its own; the rest mature at the end of the time step.
+    viol: Vec<(u32, String, i32, &'static str)>,
+    cur_tid: u32,
+    /// Matures the static units' pending reports (set by the generated static evaluation).
+    pub mature_viol: Option<fn(&mut Kernel<W>)>,
+    /// `CARC_IMMEDIATE_UNIQUE=1`: report a no-match at once (the pre-LRM behaviour, Verilator's).
+    pub immediate_unique: bool,
+    /// `CARC_NO_ELEM_NOTIFY=1`: whole-array notifications for dynamic array stores.
+    pub no_elem_notify: bool,
     initial_edges_done: bool,
     initial_changes_done: bool,
 }
@@ -1068,6 +1078,11 @@ impl<W> Kernel<W> {
             time0: Vec::new(),
             x_initial_edge: false,
             change_init: false,
+            viol: Vec::new(),
+            cur_tid: 0,
+            mature_viol: None,
+            immediate_unique: std::env::var_os("CARC_IMMEDIATE_UNIQUE").is_some(),
+            no_elem_notify: std::env::var_os("CARC_NO_ELEM_NOTIFY").is_some(),
             initial_edges_done: false,
             initial_changes_done: false,
             static_eval: None,
@@ -1442,7 +1457,30 @@ impl<W> Kernel<W> {
 
     /// The Postponed region: `$strobe`s, then `$monitor`, then Postponed processes, then the
     /// regions they woke (`sched.rs` `postponed`/`run_postponed_procs`). Zero cost when unused.
+    /// Queue a `unique`/`priority` violation of the running process (reported when the time step
+    /// ends unless the process resumes first).
+    pub fn pend_viol(&mut self, file: &str, line: i32, msg: &'static str) {
+        if self.immediate_unique {
+            self.ctx
+                .warn(super::super::context::FileLine::new(file, line), msg);
+        } else {
+            self.viol.push((self.cur_tid, file.to_string(), line, msg));
+        }
+    }
+
+    /// The Observed region: every pending violation report matures.
+    fn mature(&mut self) {
+        if let Some(f) = self.mature_viol {
+            f(self);
+        }
+        for (_, f, l, m) in std::mem::take(&mut self.viol) {
+            self.ctx
+                .warn(super::super::context::FileLine::new(&f, l), m);
+        }
+    }
+
     pub fn postponed(&mut self, w: &mut W) {
+        self.mature();
         if self.strobes.is_empty() && self.monitor.is_none() && self.postponed.is_empty() {
             return;
         }
@@ -1717,6 +1755,39 @@ impl<W> Kernel<W> {
         self.notify_now(cell, Now::Elem(idx, width, now));
     }
 
+    /// Element `idx` of the dynamically held array `cell` (a `Vec<BitVec>`) changed: waiters on
+    /// the whole array or on that element are told without cloning the array, unless a waiter
+    /// watches it some other way (then the whole value is notified, as before).
+    pub fn notify_arr_elem(
+        &mut self,
+        cell: u32,
+        idx: usize,
+        elem: &BitVec,
+        whole: &dyn Fn() -> Value,
+    ) {
+        let simple = !self.no_elem_notify
+            && self.cell_waiters[cell as usize].iter().all(|e| {
+                if self.wgen[e.wid as usize] != e.wver {
+                    return true;
+                }
+                self.waiters[e.wid as usize].as_ref().is_none_or(|w| {
+                    w.terms.iter().filter(|t| t.cell == cell).all(|t| {
+                        t.get.is_none()
+                            && match &t.steps {
+                                None => matches!(&t.lval, Some(Value::Array(a)) if idx < a.len()),
+                                Some(st) => matches!(st.as_slice(), [Step::Elem(_)]),
+                            }
+                    })
+                })
+            });
+        if simple {
+            self.notify_now(cell, Now::ElemBig(idx as u32, elem));
+        } else {
+            let v = whole();
+            self.notify_now(cell, Now::Val(&v));
+        }
+    }
+
     /// [`Kernel::notify_elem`] for an element of more than 128 bits.
     #[inline]
     pub fn notify_elem_big(&mut self, cell: u32, idx: u32, now: &BitVec) {
@@ -1927,6 +1998,21 @@ impl<W> Kernel<W> {
                         }
                         fire |= bit_edge(t.edge, &t.last, &cur);
                         t.last = cur;
+                    }
+                    // a whole-array term over a dynamic array (`always @*` reading `nbf[i]`): its
+                    // remembered copy takes the element, and only a changed element fires it
+                    None => {
+                        let cur = now.big().into_owned();
+                        match &mut t.lval {
+                            Some(Value::Array(a)) if t.get.is_none() && (i as usize) < a.len() => {
+                                if matches!(&a[i as usize], Value::Bits(o) if *o == cur) {
+                                    continue;
+                                }
+                                a[i as usize] = Value::Bits(cur);
+                                fire = true;
+                            }
+                            _ => fire = true,
+                        }
                     }
                     _ => fire = true,
                 }
@@ -2343,6 +2429,11 @@ impl<W> Kernel<W> {
         self.th[tid as usize].queued = false;
         if !self.th[tid as usize].alive {
             return;
+        }
+        // a violation report flush point (LRM 12.5.3.1): the process resumes
+        self.cur_tid = tid;
+        if !self.viol.is_empty() {
+            self.viol.retain(|e| e.0 != tid);
         }
         self.activations += 1;
         self.stats[0] += 1;

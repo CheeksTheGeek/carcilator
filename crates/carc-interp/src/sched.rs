@@ -741,6 +741,10 @@ impl<'d> Interp<'d> {
         if !self.meta[tid].alive {
             return Ok(());
         }
+        // a violation report flush point (LRM 12.5.3.1): the process resumes
+        if !self.viol.is_empty() {
+            self.viol.retain(|e| e.0 != tid);
+        }
         if let Some(locs) = self.meta[tid].snap_locs.take() {
             self.meta[tid].snap = Some(locs.iter().map(|l| self.get_loc(l)).collect());
         }
@@ -1078,10 +1082,14 @@ impl<'d> Interp<'d> {
                                 ) != 0
                             {
                                 let fl = self.fileline(loc);
-                                self.ctx.warn(
-                                    carcilator_rt::context::FileLine::new(&fl.0, fl.1),
-                                    "case statement has no matching item and no default",
-                                );
+                                if std::env::var_os("CARC_IMMEDIATE_UNIQUE").is_some() {
+                                    self.ctx.warn(
+                                        carcilator_rt::context::FileLine::new(&fl.0, fl.1),
+                                        "case statement has no matching item and no default",
+                                    );
+                                } else {
+                                    self.viol.push((tid, fl.0.to_string(), fl.1));
+                                }
                             }
                             *default
                         }

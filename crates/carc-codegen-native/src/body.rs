@@ -1669,6 +1669,13 @@ impl<'a, 'b> Em<'a, 'b> {
                 {
                     let _ = writeln!(s, "arr_sync{i}(&mut w.sd, k);");
                 }
+            } else if pr.nonbit && pr.elems.len() == 1 && !pr.val && pr.dsteps.is_empty() {
+                // one element of a dynamically held array: the waiters are told that element
+                // (a whole-array notification cloned the array per store)
+                let _ = writeln!(
+                    s,
+                    "if k.watched({c}) {{ dynv::ToVal::notify_elem(&{cell}, k, {c}, e0 as usize); }}"
+                );
             } else if pr.nonbit {
                 let _ = writeln!(
                     s,
@@ -5057,7 +5064,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 let warn = if matches!(check, UniqPrio::Unique | UniqPrio::Priority) {
                     let (f, l) = self.fileline(loc);
                     format!(
-                        "k.ctx.warn(FileLine::new({}, {l}), \"case statement has no matching item and no default\"); ",
+                        "k.pend_viol({}, {l}, \"case statement has no matching item and no default\"); ",
                         rust_str(&f)
                     )
                 } else {

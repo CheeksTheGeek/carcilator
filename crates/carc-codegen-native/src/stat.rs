@@ -259,6 +259,20 @@ fn bit_disjoint_writers(
     true
 }
 
+/// A unit that queues `unique`/`priority` reports flushes its own pending ones each time it runs
+/// (a violation report flush point, LRM 12.5.3.1).
+fn add_flush(text: &mut String, name: &str, id: u32) {
+    if !text.contains("pend_warn(") {
+        return;
+    }
+    let sig = format!("pub fn {name}(");
+    if let Some(i) = text.find(&sig)
+        && let Some(j) = text[i..].find("{\n")
+    {
+        text.insert_str(i + j + 2, &format!("flush_warn({id});\n"));
+    }
+}
+
 /// Record the units of the clocked groups that wait on trigger `ti` as unable to run statically.
 fn fail_trigger_users(sch: &Schedule, ti: usize, insts: &HashMap<InstId, Inst>) {
     for g in &sch.clocked {
@@ -971,12 +985,16 @@ fn plan_with(
             UnitOrigin::Conn { body, .. } => body,
         };
         let body = &d.defs[def].bodies[bid];
-        let warn_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
+        // a combinational unit may hold a `unique`/`priority` case too: its no-match warning is queued and
+        // told after the static evaluation like a clocked unit's (CSR file of the CVA6 core: its
+        // `always_comb` stayed on the event kernel for it). `CARC_NO_COMB_UNIQUE_WARN=1` keeps them out.
+        let ctx_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
+        let warn_ok = ctx_ok || std::env::var_os("CARC_NO_COMB_UNIQUE_WARN").is_none();
         // The emitter of this unit: the two-state one, or (`quad`) the one that also holds
         // four-state values as `Q`s and reads and writes the native two-plane variables.
         let mk = |quad: bool| {
             let mut f = Fast::new(d, def, &kids, body, "s")
-                .with_warn(warn_ok)
+                .with_warn(warn_ok, ((di as u32) << 20) | ui as u32)
                 .with_funcs(fsink.clone());
             // An associative array is reached through a pointer to its kernel cell, which no
             // dirty bit covers: only a unit that runs on its own trigger (a clocked body) reads it.
@@ -1033,7 +1051,7 @@ fn plan_with(
             let _ = p;
         }
         if needs_ctx(d, def, None, body) {
-            if !warn_ok {
+            if !ctx_ok {
                 // the unit stays on the event kernel (replanned)
                 unit_failed((di, ui), "system task context without a warning scope");
                 failed_units = true;
@@ -1202,6 +1220,7 @@ fn plan_with(
                 "#[inline(never)]\npub fn {name}(s: &mut D{di}) {{\n{cur}    if !s.lvi{ui} {{\n        s.lvi{ui} = true;{upd}{first_run}\n    }} else if {cond} {{\n        {upd}\n        {inner}(s);\n    }}\n}}\n"
             );
         }
+        add_flush(&mut text, &name, ((di as u32) << 20) | ui as u32);
         unit_text.insert((di, ui), (text, n));
         // A port connection that only copies one variable to an equally wide one is an alias; so is
         // a continuous assignment that does (`assign clk_out = clk_in;`, the gate cells of the
@@ -2139,9 +2158,13 @@ fn plan_with(
                 UnitOrigin::Conn { body, .. } => body,
             };
             let body = &d.defs[def].bodies[bid];
-            let warn_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
+            // a combinational unit may hold a `unique`/`priority` case too: its no-match warning is queued and
+            // told after the static evaluation like a clocked unit's (CSR file of the CVA6 core: its
+            // `always_comb` stayed on the event kernel for it). `CARC_NO_COMB_UNIQUE_WARN=1` keeps them out.
+            let ctx_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
+            let warn_ok = ctx_ok || std::env::var_os("CARC_NO_COMB_UNIQUE_WARN").is_none();
             let mut f = Fast::new(d, def, &kids, body, "s")
-                .with_warn(warn_ok)
+                .with_warn(warn_ok, ((di as u32) << 20) | ui as u32)
                 .with_funcs(fsink.clone())
                 .with_direct(direct);
             if clocked_units.contains(&(di, ui)) {
@@ -2164,7 +2187,12 @@ fn plan_with(
             if quad_units.contains(&(di, ui)) {
                 f = f.with_quad(Default::default());
             }
-            let (text, n, rd, wr) = f.function_io(&format!("u{di}_{ui}"), FMode::Unit, None)?;
+            let (mut text, n, rd, wr) = f.function_io(&format!("u{di}_{ui}"), FMode::Unit, None)?;
+            add_flush(
+                &mut text,
+                &format!("u{di}_{ui}"),
+                ((di as u32) << 20) | ui as u32,
+            );
             unit_text.insert((di, ui), (text, n));
             fn_io.insert((di, ui), (rd, wr));
         }
@@ -2332,7 +2360,75 @@ fn plan_with(
             if both.is_empty() {
                 continue;
             }
+            // Disjoint exact bits, the blocking ones written by combinational units only
+            // (`assign q[0] = ..;` beside `q[i+1] <= q[i]` flops): the shadow is copied from the
+            // variable just before its non-blocking writer runs and committed right after, and no
+            // combinational unit runs in between, so the committed copy carries the other bits
+            // unchanged. `CARC_NO_MIXED_BITS=1` keeps the rejection.
+            let clocked_units: BTreeSet<(usize, usize)> = sch
+                .clocked
+                .iter()
+                .flat_map(|g| g.units.iter())
+                .map(|u| (insts[&u.inst].def.index(), u.unit.index()))
+                .collect();
+            let disjoint = |v: usize| -> bool {
+                if std::env::var_os("CARC_NO_MIXED_BITS").is_some() || dyn_writes.contains(&v) {
+                    return false;
+                }
+                let def = carc_ir::DefId::new(*o);
+                let da = &an.defs[def];
+                let var = carc_ir::VarId::new(v);
+                let (mut nb, mut bl): (Vec<(u64, u64)>, Vec<(u64, u64)>) = (Vec::new(), Vec::new());
+                for ((di, ui), (_, wr)) in &fn_io {
+                    let mine: Vec<_> = wr
+                        .iter()
+                        .filter(|x| x.2.index() == *o && x.1 == v)
+                        .collect();
+                    if mine.is_empty() {
+                        continue;
+                    }
+                    if *di != *o
+                        || mine.iter().any(|x| x.0 != "s")
+                        || (mine.iter().any(|x| x.3) && mine.iter().any(|x| !x.3))
+                        || (!mine[0].3 && clocked_units.contains(&(*di, *ui)))
+                    {
+                        return false;
+                    }
+                    let mut iv = Vec::new();
+                    let u = &da.units[carc_analyze::UnitId::new(*ui)];
+                    for a in u.writes.iter() {
+                        if da.slots.as_var(a.slot) == Some(var) {
+                            if !a.exact {
+                                return false;
+                            }
+                            iv.push((a.lo, a.hi));
+                        }
+                    }
+                    if iv.is_empty() {
+                        return false;
+                    }
+                    if mine[0].3 {
+                        nb.extend(iv)
+                    } else {
+                        bl.extend(iv)
+                    }
+                }
+                !bl.iter()
+                    .any(|(l, h)| nb.iter().any(|(nl, nh)| l < nh && nl < h))
+            };
+            let both: BTreeSet<usize> = both.into_iter().filter(|v| !disjoint(*v)).collect();
+            if both.is_empty() {
+                continue;
+            }
             mixed = true;
+            if std::env::var_os("CARC_MIXED_LOG").is_some() {
+                for v in &both {
+                    eprintln!(
+                        "carc-native: mixed blocking/non-blocking variable {}",
+                        d.defs[carc_ir::DefId::new(*o)].vars[carc_ir::VarId::new(*v)].name
+                    );
+                }
+            }
             for (key, (_, wr)) in &fn_io {
                 if wr.iter().any(|x| x.2.index() == *o && both.contains(&x.1)) {
                     unit_failed(*key, "variable written blocking and non-blocking");
@@ -6093,7 +6189,7 @@ fn plan_with(
     } else {
         let notify_s = notify.replace("w.sd.", "s.");
         format!(
-            "    if !first && !resumed {{\n{notify_s}        if k.has_active() {{\n            s.again = true;\n            s.ph1 = true;\n            k.static_dirty = true;\n{resync}            drain_warns(k);\n            return;\n        }}\n    }}\n"
+            "    if !first && !resumed {{\n{notify_s}        if k.has_active() {{\n            s.again = true;\n            s.ph1 = true;\n            k.static_dirty = true;\n{resync}            drain_warns_now(k);\n            return;\n        }}\n    }}\n"
         )
     };
     let fin = if any_sys {
@@ -6213,6 +6309,7 @@ fn plan_with(
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
+    k.mature_viol = Some(drain_warns);
 {assoc_init}    let s = &mut w.sd;
 {pre}    if !s.init_done {{
         s.init_done = true;
@@ -6239,7 +6336,7 @@ fn plan_with(
         s.cfire = true;
         k.late_static = true;
     }}
-    drain_warns(k);
+    drain_warns_now(k);
 }}
 
 "#

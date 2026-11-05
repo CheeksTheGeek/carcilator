@@ -3694,6 +3694,8 @@ fn plan_with(
         /// the array is a fixed `[T; N]` field of the state, so is its snapshot (`CARC_SN_VEC=1`
         /// keeps a `Vec` snapshot, the entry copy of which is a call of `memcpy`)
         inline: bool,
+        /// bits per element (0 when the slot is not a whole number of elements)
+        ewl: u64,
         /// offsets into `ents` per element (`len + 1`)
         offs: Vec<u32>,
         ents: Vec<(u32, u64)>,
@@ -3783,6 +3785,7 @@ fn plan_with(
                 zero: zero(info.ew),
                 inline: crate::fast::inline_array(&info)
                     && std::env::var_os("CARC_SN_VEC").is_none(),
+                ewl,
                 offs,
                 ents,
                 common: common.into_iter().map(|((k, w), m)| (k, w, m)).collect(),
@@ -3805,6 +3808,57 @@ fn plan_with(
             ents.join(", ")
         );
     }
+    // The elements of the loop array `v` that the steps `steps` (a cluster) can write, as sorted
+    // disjoint `[lo, hi)` element ranges (at most 4, closer ones merged); `None` when that is not
+    // known, or the ranges cover most of the array.
+    let written_elems = |la: &LoopArr, v: usize, steps: std::ops::Range<usize>| -> Option<Vec<(usize, usize)>> {
+        if la.ewl == 0 || std::env::var_os("CARC_SN_WHOLE").is_some() {
+            return None;
+        }
+        let mut ivs: Vec<(usize, usize)> = Vec::new();
+        for st in &dsteps[steps] {
+            for u in st.units() {
+                let def = insts[&u.inst].def;
+                if def != top_def {
+                    return None;
+                }
+                let un = &an.defs[def].units[u.unit];
+                if un.incomplete {
+                    return None;
+                }
+                for acc in un.writes.iter() {
+                    if let carc_analyze::slots::SlotKind::Var(vv) =
+                        &an.defs[def].slots.slots[acc.slot].kind
+                        && vv.index() == v
+                    {
+                        let e0 = (acc.lo / la.ewl) as usize;
+                        let e1 = (acc.hi.div_ceil(la.ewl) as usize).min(la.len);
+                        if e0 < e1 {
+                            ivs.push((e0, e1));
+                        }
+                    }
+                }
+            }
+        }
+        ivs.sort_unstable();
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for (a, b) in ivs {
+            match out.last_mut() {
+                Some(l) if a <= l.1 => l.1 = l.1.max(b),
+                _ => out.push((a, b)),
+            }
+        }
+        while out.len() > 4 {
+            // merge the two closest ranges
+            let i = (1..out.len())
+                .min_by_key(|&i| out[i].0 - out[i - 1].1)
+                .unwrap_or(1);
+            out[i - 1].1 = out[i].1;
+            out.remove(i);
+        }
+        let total: usize = out.iter().map(|(a, b)| b - a).sum();
+        (total * 2 <= la.len && !out.is_empty()).then_some(out)
+    };
     // ---- contiguous output blocks (`region.rs`): the cluster compares one block of bytes instead
     // of a scalar snapshot per output. `CARC_NO_REGION=1` (generation time) keeps the scalars.
     let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> = if dirty_readers.is_some() {
@@ -4318,11 +4372,32 @@ fn plan_with(
                 }
             }
             let mut a = String::new();
+            // the elements of each loop array the cluster can write (`None`: all of them); only
+            // those are snapshotted and compared (`CARC_SN_WHOLE=1` keeps the whole array)
+            let la_ranges: BTreeMap<usize, Option<Vec<(usize, usize)>>> = la_c
+                .iter()
+                .map(|v| (*v, written_elems(&loop_arr[v], *v, lo..hi)))
+                .collect();
             for v in &la_c {
-                if loop_arr[v].inline {
-                    let _ = write!(a, "s.sn{v} = s.v{v}; ");
-                } else {
-                    let _ = write!(a, "s.sn{v}.copy_from_slice(&s.v{v}); ");
+                match &la_ranges[v] {
+                    Some(rs) => {
+                        for &(e0, e1) in rs {
+                            if e1 - e0 == 1 {
+                                let _ = write!(a, "s.sn{v}[{e0}] = s.v{v}[{e0}]; ");
+                            } else {
+                                let _ = write!(
+                                    a,
+                                    "s.sn{v}[{e0}..{e1}].copy_from_slice(&s.v{v}[{e0}..{e1}]); "
+                                );
+                            }
+                        }
+                    }
+                    None if loop_arr[v].inline => {
+                        let _ = write!(a, "s.sn{v} = s.v{v}; ");
+                    }
+                    None => {
+                        let _ = write!(a, "s.sn{v}.copy_from_slice(&s.v{v}); ");
+                    }
                 }
             }
             // Late snapshots (cluster fusion): the value before the first writer of an output is
@@ -4521,10 +4596,37 @@ fn plan_with(
                     if self_needs {
                         ch.push_str("again = true; ");
                     }
-                    let _ = write!(
-                        a,
-                        "{{ let mut ch = false; for (e, (x, y)) in s.v{v}.iter().zip(s.sn{v}.iter()).enumerate() {{ if x != y {{ ch = true; for &(w, m) in &LAE{v}[LAO{v}[e] as usize..LAO{v}[e + 1] as usize] {{ s.dm[w as usize] |= m; }} }} }} if ch {{ {ch}}} }} "
-                    );
+                    match &la_ranges[v] {
+                        Some(rs) => {
+                            let _ = write!(a, "{{ let mut ch = false; ");
+                            for &(e0, e1) in rs {
+                                if e1 - e0 == 1 {
+                                    let ents = &la.ents
+                                        [la.offs[e0] as usize..la.offs[e0 + 1] as usize];
+                                    let marks: String = ents
+                                        .iter()
+                                        .map(|(w, m)| format!("s.dm[{w}] |= {m:#x}u64; "))
+                                        .collect();
+                                    let _ = write!(
+                                        a,
+                                        "if s.v{v}[{e0}] != s.sn{v}[{e0}] {{ ch = true; {marks}}} "
+                                    );
+                                } else {
+                                    let _ = write!(
+                                        a,
+                                        "for e in {e0}..{e1} {{ if s.v{v}[e] != s.sn{v}[e] {{ ch = true; for &(w, m) in &LAE{v}[LAO{v}[e] as usize..LAO{v}[e + 1] as usize] {{ s.dm[w as usize] |= m; }} }} }} "
+                                    );
+                                }
+                            }
+                            let _ = write!(a, "if ch {{ {ch}}} }} ");
+                        }
+                        None => {
+                            let _ = write!(
+                                a,
+                                "{{ let mut ch = false; for (e, (x, y)) in s.v{v}.iter().zip(s.sn{v}.iter()).enumerate() {{ if x != y {{ ch = true; for &(w, m) in &LAE{v}[LAO{v}[e] as usize..LAO{v}[e + 1] as usize] {{ s.dm[w as usize] |= m; }} }} }} if ch {{ {ch}}} }} "
+                            );
+                        }
+                    }
                 }
                 let _ = write!(
                     a,

@@ -1222,6 +1222,49 @@ fn loop_array_snapshot_is_an_inline_array() {
     );
 }
 
+/// Number of whole-array snapshot copies (`s.snN = s.vN;`) in generated source.
+fn whole_array_snapshots(src: &str) -> usize {
+    src.split("s.sn")
+        .skip(1)
+        .filter(|t| {
+            let t = t.trim_start_matches(|c: char| c.is_ascii_digit());
+            t.starts_with(" = s.v") && {
+                let upto = t.find(';').unwrap_or(t.len());
+                !t[..upto].contains('[')
+            }
+        })
+        .count()
+}
+
+/// A loop array that a cluster writes in a few elements is snapshotted and compared for those
+/// elements only (the written set comes from the units' write accesses): no whole-array copy,
+/// and the result equals the interpreter. `CARC_SN_WHOLE=1` (generation time) keeps the whole copy.
+#[test]
+fn loop_array_snapshot_covers_the_written_elements_only() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_snap_few.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "sn_few");
+    let src = last_source();
+    assert_eq!(want, got, "native (element snapshot) differs");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(src.contains("s.sn"), "no loop array snapshot at all");
+    assert_eq!(
+        whole_array_snapshots(&src),
+        0,
+        "a whole-array snapshot is left"
+    );
+    unsafe { std::env::set_var("CARC_SN_WHOLE", "1") };
+    let got = run_generated(&d, "sn_few_whole");
+    let src = last_source();
+    unsafe { std::env::remove_var("CARC_SN_WHOLE") };
+    assert_eq!(want, got, "native (whole snapshot) differs");
+    assert!(
+        whole_array_snapshots(&src) > 0,
+        "CARC_SN_WHOLE keeps the whole copy"
+    );
+}
+
 /// The same loops with one step per dirty cluster (`CARC_CLUSTER=1`, generation time) and with two:
 /// every element mark crosses clusters, in both directions, and the result equals the interpreter.
 #[test]

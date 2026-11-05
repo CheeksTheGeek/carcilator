@@ -132,3 +132,37 @@ endmodule
         2,
     );
 }
+
+/// Same-edge copies store different constants to one variable (the last queued write wins, in
+/// process order) and use a shared blocking temporary with `$urandom`-free arithmetic.
+#[test]
+fn copies_with_different_constant_nba_and_shared_temporaries() {
+    check(
+        "fs_consts",
+        r#"
+module top;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [3:0] n = 0;
+  logic [15:0] v;
+  logic [7:0] tmp;
+  logic f = 0; logic [3:0] last = 0;
+  always_comb v = {12'h0, n};
+  always @(posedge clk) n <= n + 1;
+  always @(posedge clk) $display("%0t n=%0d v=%h f=%b last=%0d", $time, n, v, f, last);
+  genvar g;
+  for (g = 0; g < 4; g++) begin : u
+    always @(negedge clk) begin
+      if (n == 3) begin
+        tmp = n * 8'd7 + g;
+        last <= 4'(g);
+        f <= g[0];
+        force v[g*4 +: 4] = tmp[3:0] ^ tmp[7:4];
+      end else if (n == 8) release v[g*4 +: 4];
+    end
+  end
+  initial #200 $finish;
+endmodule
+"#,
+        2,
+    );
+}

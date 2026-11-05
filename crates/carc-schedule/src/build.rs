@@ -1634,9 +1634,14 @@ impl<'a> Sched<'a> {
                         if b.unknown.iter().any(|x| *x != 0) {
                             return false;
                         }
+                        // With several constants the last queued write wins: queued writes
+                        // apply in unit order, which is the order the bodies run in, so the
+                        // result is the interpreter's. `CARC_NO_NBA_CONST_ANY=1`: one value only.
                         match &seen {
                             None => seen = Some(b.value.to_vec()),
-                            Some(s) if *s == b.value.to_vec() => {}
+                            Some(s)
+                                if *s == b.value.to_vec()
+                                    || std::env::var_os("CARC_NO_NBA_CONST_ANY").is_none() => {}
                             Some(_) => return false,
                         }
                     }
@@ -1881,6 +1886,21 @@ impl<'a> Sched<'a> {
                 if n_exempt <= 1 && self.same_edge_nba_writers(&rest, c.slot, c.precise) {
                     continue;
                 }
+            }
+            if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                let nm = match self.g.cells[CellId::new(c.slot.index())].kind {
+                    CellKind::Var(inst, var) => {
+                        format!("{:?}", self.d.defs[self.d.insts[inst].def].vars[var].name)
+                    }
+                    _ => String::from("?"),
+                };
+                eprintln!(
+                    "SCHED-CONFLICT var {nm} kind {:?} precise {} writers {} first {:?}",
+                    c.kind,
+                    c.precise,
+                    c.units.len(),
+                    c.units.first().map(|u| u.index())
+                );
             }
             for u in &c.units {
                 self.add(u.index(), DynReason::Conflict(c.kind));

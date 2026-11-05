@@ -588,13 +588,13 @@ impl Must<'_, '_> {
 }
 
 /// See [`super::private_temps`] (the caller has excluded calls and suspension).
-pub(super) fn temps(sc: &Scan<'_>) -> (AccessSet, AccessSet) {
+pub(super) fn temps(sc: &Scan<'_>, start: BlockId) -> (AccessSet, AccessSet) {
     let m = setup(sc);
     let body = sc.body;
     let all: Vec<BlockId> = (0..body.blocks.len()).map(BlockId::new).collect();
     let mut col = Col::default();
     // the fixed point first with throw-away collectors, then one pass over the settled states
-    m.fsolve(&all, body.entry, AccessSet::new(), &mut col, true);
+    m.fsolve(&all, start, AccessSet::new(), &mut col, true);
     if m.overflow.get() {
         return (AccessSet::new(), AccessSet::new());
     }

@@ -198,7 +198,7 @@ fn classify_event(ws: &[Watch]) -> UnitClass {
 
 /// The event control at the head of a body: an entry block that does nothing but evaluate pure
 /// values and then waits, with no other suspension anywhere.
-fn entry_wait(body: &Body) -> Option<(&EventExpr, BlockId)> {
+pub(crate) fn entry_wait(body: &Body) -> Option<(&EventExpr, BlockId)> {
     let b = &body.blocks[body.entry];
     if b.ops.iter().any(|v| body.values[*v].op.has_effect()) {
         return None;
@@ -268,6 +268,12 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
         &fp.reads_fn.union(&fp.reads_task).union(&fp.writes_callee),
         !fp.flags.opaque_calls,
     );
+    // a forced variable is never a private temporary
+    let (temps, covered) = if fp.forced.is_empty() {
+        (temps, covered)
+    } else {
+        (temps.subtract(&fp.forced), covered.subtract(&fp.forced))
+    };
     let class = if class == UnitClass::Level
         && waits_only_at_entry
         && !fp.writes_n.is_empty()

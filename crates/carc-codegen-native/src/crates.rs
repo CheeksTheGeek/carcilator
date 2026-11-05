@@ -428,6 +428,22 @@ fn publish(text: &str, kind: Kind) -> String {
     o
 }
 
+/// Bytes of generated source a call-dense function counts for when crates are packed. rustc's
+/// memory follows the number of calls and paths to resolve, not the bytes: the NVDLA chunks of
+/// `u123(s);` lines (a call every 14 bytes, 3.5 times the density of unit functions) took 7 GB per
+/// 8 MB crate against 2 GB for unit functions. `CARC_FLAT_BUDGET=1` counts plain bytes.
+fn weight(nd: &Node) -> usize {
+    let n = nd.text.len();
+    if nd.kind == Kind::Fn
+        && n > 4096
+        && std::env::var_os("CARC_FLAT_BUDGET").is_none()
+        && nd.text.bytes().filter(|&b| b == b'(').count() * 20 > n
+    {
+        return n * 3;
+    }
+    n
+}
+
 /// `src` as library crates of at most about `budget` bytes plus a binary crate, or `None` when
 /// it is not worth it (fewer than two libraries) or cannot be done (a library item needs
 /// something pinned to the binary).
@@ -495,7 +511,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         if g == usize::MAX {
             continue;
         }
-        gsize[g] += nd.text.len();
+        gsize[g] += weight(nd);
         gpinned[g] |= nd.pinned;
         gnodes[g].push(i);
     }
@@ -683,74 +699,8 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         deps.sort_unstable();
         let mut s = String::with_capacity(globals.len() + 64);
         s.push_str(&globals);
-        // Name what is used instead of `use dep::*;`: a crate with forty glob imports of
-        // crates of thousands of items spent 4 GB in rustc's macro expansion / import resolution
-        // alone (NVDLA, 7 GB for 8 MB of source). `CARC_GLOB_IMPORTS=1` restores the globs.
-        let mut lists: Vec<(usize, Vec<&str>)> = Vec::new();
-        let mut explicit = std::env::var_os("CARC_GLOB_IMPORTS").is_none();
-        if explicit {
-            for d in &deps {
-                let mut names: Vec<&str> = Vec::new();
-                for &g in gs {
-                    for &h in &adj[g as usize] {
-                        if crate_of[h as usize] == *d {
-                            for &i in &gnodes[h as usize] {
-                                names.extend(
-                                    nodes[i]
-                                        .name
-                                        .iter()
-                                        .chain(nodes[i].extra.iter())
-                                        .map(|n| n.as_str()),
-                                );
-                            }
-                        }
-                    }
-                }
-                // a trait is in scope for method calls that never name it: always import them
-                for (h, ns) in gnodes.iter().enumerate() {
-                    if crate_of[h] == *d {
-                        for &i in ns {
-                            if nodes[i].kind == Kind::Other
-                                && strip_vis(nodes[i].text.trim_start())
-                                    .trim_start_matches("unsafe ")
-                                    .starts_with("trait ")
-                                && let Some(n) = &nodes[i].name
-                            {
-                                names.push(n.as_str());
-                            }
-                        }
-                    }
-                }
-                names.sort_unstable();
-                names.dedup();
-                if names.is_empty() {
-                    explicit = false;
-                    break;
-                }
-                lists.push((*d, names));
-            }
-            // one name from two crates would clash: keep the globs then
-            if explicit {
-                let mut all: Vec<&str> =
-                    lists.iter().flat_map(|(_, n)| n.iter().copied()).collect();
-                all.sort_unstable();
-                let n = all.len();
-                all.dedup();
-                explicit = all.len() == n;
-            }
-        }
-        if explicit {
-            for (d, names) in &lists {
-                s.push_str(&format!(
-                    "\nuse {}::{{{}}};",
-                    crate_name(*d),
-                    names.join(", ")
-                ));
-            }
-        } else {
-            for d in &deps {
-                s.push_str(&format!("\nuse {}::*;", crate_name(*d)));
-            }
+        for d in &deps {
+            s.push_str(&format!("\nuse {}::*;", crate_name(*d)));
         }
         s.push('\n');
         (s, deps)
@@ -884,29 +834,38 @@ mod tests {
     }
 
     #[test]
-    fn imports_name_what_they_use() {
-        let sp = split(&sample(), "t", 60, 100).expect("split");
-        let w = sp
-            .libs
-            .iter()
-            .position(|l| l.src.contains("pub struct W"))
-            .unwrap();
-        let user = sp
-            .libs
-            .iter()
-            .enumerate()
-            .find(|(k, l)| *k != w && l.src.contains("pub fn f") && l.deps.contains(&w))
-            .map(|(_, l)| l)
-            .expect("a user of W");
-        assert!(
-            user.src.contains(&format!("use t_c{w}::{{")),
-            "named import of the dependency:\n{}",
-            user.src
-        );
-        assert!(
-            !user.src.contains(&format!("use t_c{w}::*;")),
-            "no glob import"
-        );
+    fn call_dense_functions_count_triple() {
+        // 600 functions of 500 calls each (a call every 9 bytes) against the same bytes of plain code
+        let dense = |n: usize| {
+            let mut s = String::from("pub struct W { pub a: u8 }\n");
+            for i in 0..n {
+                s.push_str(&format!("pub fn c{i}(w: &mut W) {{\n"));
+                for j in 0..800 {
+                    s.push_str(&format!("f{}(w);\n", j % 400));
+                }
+                s.push_str("}\n");
+            }
+            for j in 0..400 {
+                s.push_str(&format!(
+                    "pub fn f{j}(w: &mut W) {{ w.a = {}; }}\n",
+                    j % 200
+                ));
+            }
+            s.push_str("fn main() {}\n");
+            s
+        };
+        let src = dense(40);
+        let budget = 40_000;
+        let crates = |flat: bool| {
+            if flat {
+                unsafe { std::env::set_var("CARC_FLAT_BUDGET", "1") };
+            }
+            let sp = split(&src, "t", budget, 100_000).expect("split");
+            unsafe { std::env::remove_var("CARC_FLAT_BUDGET") };
+            sp.libs.len()
+        };
+        let (weighted, flat) = (crates(false), crates(true));
+        assert!(weighted > flat, "weighted {weighted} crates, flat {flat}");
     }
 
     #[test]

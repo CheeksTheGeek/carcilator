@@ -466,14 +466,40 @@ generators ticking at the same instants; red with the switch: no `k.new_tick`).
 
 ### 5.2 Measured (RTLMeter, `NATIVE_ONLY=1`, CPUs 18-23, stdout identical, ratio = ours / Verilator CPU s)
 
+Machine shared with other lanes: Verilator's own time moves by up to 20 % between runs (EH1 default dhry 76.5 s and 61.1 s), so
+only the back-to-back ratio of one run means anything; ratios within 0.15 of each other are noise.
+
 | config, test | before: ours / Verilator = ratio | after: ours / Verilator = ratio |
 |---|---|---|
-| E203 default, dhry | 170.3 / 73.7 = 2.31 | 3.49 / 61.1 = 0.057 |
-| E203 default, cmark | 142.8 / 59.8 = 2.39 (docs/bench) | 3.09 / 60.7 = 0.051 |
-| Servant serv, dhry | 48.6 / 46.6 = 1.04 | 39.2 / 43.3 = 0.90 |
-| Servant serv, cmark | 43.5 / 39.4 = 1.10 (docs/bench) | 35.6 / 39.9 = 0.89 |
-| Servant qerv, dhry | 47.4 / 42.0 = 1.13 (docs/bench) | 40.8 / 41.8 = 0.98 |
-| Servant qerv, cmark | 46.9 / 41.7 = 1.12 (docs/bench) | 39.8 / 42.0 = 0.95 |
+| E203 default, dhry | 170.3 / 73.7 = 2.31 | 3.42 / 62.0 = 0.055 |
+| E203 default, cmark | 142.8 / 59.8 = 2.39 (docs/bench) | 3.05 / 59.1 = 0.052 |
+| Servant serv, dhry | 48.6 / 46.6 = 1.04 | 39.7 / 43.6 = 0.91 |
+| Servant serv, cmark | 43.5 / 39.4 = 1.10 (docs/bench) | 35.6 / 39.6 = 0.90 |
+| Servant qerv, dhry | 47.4 / 42.0 = 1.13 (docs/bench) | 39.9 / 42.5 = 0.94 |
+| Servant qerv, cmark | 46.9 / 41.7 = 1.12 (docs/bench) | 39.6 / 41.6 = 0.95 |
 
 E203 default `+iterations=40`: 61.3 G instructions, 8.6 s before; 1.83 G instructions, 0.19 s after (Verilator: 15.0 G, 3.3 s;
 Verilator turns every delayed NBA into a coroutine).
+
+### 5.3 Configs still slower than Verilator: what was measured (no change made)
+
+Back-to-back with Verilator, same run (dhry): EL2 asic 76.3 / 44.6 = 1.71, EH1 asic 89.1 / 55.4 = 1.61, EH1 hiperf 75.6 / 60.9 = 1.24,
+E203 nodelay 56.6 / 48.0 = 1.18, EH1 default 84.1 / 76.5 = 1.10 (1.22 in a later run), EH2 default 38.5 / 36.5 = 1.05.
+
+* **asic is not a different kind of work.** The only difference to `default` is `RV_FPGA_OPTIMIZE` off: every `rvclkhdr` is the
+  real latch + AND (`always @(CK, en) if (!CK) en_ff = en; Q = CK & en_ff`), 1 777 (EL2) / 872 (EH1) gated clocks, each a
+  trigger and a clocked group. EH1 instructions per simulated cycle: asic/default 1.53 (Verilator 1.46), so the gating costs
+  both simulators about the same; what is ours alone is a 35-41 % higher instruction count per cycle in every VeeR config
+  (EH1 default 79 k vs 59 k, asic 120 k vs 85 k, hiperf +30 %) and, for EL2/EH1 asic, a lower IPC (EL2 asic 1.39 vs 2.45: L1i
+  misses 3.5x, L1d misses 5.7x, branch misses 3.6x; EH1 asic L1d misses 8x). EH2 (fixed cost spread over 3x the logic) is
+  faster than Verilator in all its configs.
+* Per static evaluation (EH1 asic, `CARC_PROF_GEN=1`): 1 round, 2 `run_dirty` passes, 3 874 comb steps, 163 clocked units, 0.23
+  groups fired: no wasted rounds and no dynamic units; the cost is the straight-line sampling of 872-1 777 triggers
+  (`static_eval` = 14 % of instructions on EH1, 22 % on EL2, spread evenly over its 55-122 KB, so L1i misses) and 400-480
+  `dc<N>` cluster functions (61 % of EH1 asic instructions). Marks-driven trigger sampling (`CARC_TG`, section 52.3 of
+  `perf-dynamic.md`) does not help: every gated clock follows the clock and is marked in every round.
+* The hottest L1i-missing `dc` functions in EL2 asic are the ECC encoders/decoders (`rvecc_*`: chains of 90-410 single-bit
+  selects xor-ed, 30 k instructions in one function). Folding `x[a]^x[b]^..` into a masked parity would shrink them ~10x; the
+  L1i share is 20 % of the misses, the instruction share below 1 % each: not done.
+* E203 nodelay, EH1 default, EH2 default: same shape (instructions +13 % / +35 % / +5 %, IPC equal), no dynamic unit left worth
+  a rule (5 / 1 / 1 dynamic units, all clock generators or `$finish` monitors).

@@ -501,5 +501,5 @@ E203 nodelay 56.6 / 48.0 = 1.18, EH1 default 84.1 / 76.5 = 1.10 (1.22 in a later
 * The hottest L1i-missing `dc` functions in EL2 asic are the ECC encoders/decoders (`rvecc_*`: chains of 90-410 single-bit
   selects xor-ed, 30 k instructions in one function). Folding `x[a]^x[b]^..` into a masked parity would shrink them ~10x; the
   L1i share is 20 % of the misses, the instruction share below 1 % each: not done.
-* E203 nodelay, EH1 default, EH2 default: same shape (instructions +13 % / +35 % / +5 %, IPC equal), no dynamic unit left worth
-  a rule (5 / 1 / 1 dynamic units, all clock generators or `$finish` monitors).
+* E203 nodelay, EH1 default, EH2 default: same shape (instructions +13 % / +35 %, IPC equal; EH2 not profiled), no dynamic unit left
+  worth a rule (5 / 1 / 1 dynamic units, clock generators or `$finish` monitors).

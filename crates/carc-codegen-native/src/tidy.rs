@@ -66,6 +66,192 @@ pub(crate) fn strip_assign_parens(src: &str) -> String {
     out
 }
 
+/// The parentheses [`strip_assign_parens`] leaves: whole assigned values that contain braces
+/// (`v = (match .. { A => (x), B => 0 });`), a block's tail value (`{ (a << b) }`), a match arm
+/// (`=> (x),`) and an `if`/`while` condition. rustc's `unused_parens` early lint builds a suggestion
+/// for each with `SourceMap::span_to_prev_source`, which copies the file up to the span, so the
+/// cost is the hit count times the file position: 15 000 hits in the 55 MB crate of VeeR-EH2
+/// hiperf took about 850 of its 1 000 build seconds. `CARC_NO_PAREN_STRIP=1` keeps only
+/// [`strip_assign_parens`].
+pub(crate) fn tidy_parens(src: &str) -> String {
+    let base = strip_assign_parens(src);
+    if std::env::var_os("CARC_NO_PAREN_STRIP").is_some() {
+        return base;
+    }
+    let mut out = String::with_capacity(base.len());
+    for l in base.split_inclusive('\n') {
+        let (body, nl) = match l.strip_suffix('\n') {
+            Some(b) => (b, "\n"),
+            None => (l, ""),
+        };
+        if !body.contains('(') {
+            out.push_str(l);
+            continue;
+        }
+        let mut cur = std::borrow::Cow::Borrowed(body);
+        for _ in 0..16 {
+            match strip_ctx_line(&cur).or_else(|| strip_double_braces(&cur)) {
+                Some(n) => cur = std::borrow::Cow::Owned(n),
+                None => break,
+            }
+        }
+        out.push_str(&cur);
+        out.push_str(nl);
+    }
+    out
+}
+
+/// `{ { A } }` -> `{ A }` (rustc's `unused_braces`: "braces around block return value", built the
+/// same expensive way as `unused_parens`; the group dispatch emits one per unit). The outer braces
+/// go only when the inner block is the outer one's whole content.
+fn strip_double_braces(line: &str) -> Option<String> {
+    let b = line.as_bytes();
+    if line.contains('"') || has_char_literal(b) || !line.contains("{ {") {
+        return None;
+    }
+    let mut edits: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i + 2 < b.len() {
+        if b[i] == b'{' && b[i + 1] == b' ' && b[i + 2] == b'{' {
+            let mut depth = 0usize;
+            let mut close = None;
+            for (j, &c) in b.iter().enumerate().skip(i + 2) {
+                match c {
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            close = Some(j);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(j) = close
+                && line[j + 1..].starts_with(" }")
+            {
+                // outer `{` at i, outer `}` at j + 2
+                edits.push((i, j + 2));
+                i = j + 3;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut last = 0;
+    for (o, c) in edits {
+        out.push_str(&line[last..o]);
+        out.push_str(&line[o + 2..c - 1]);
+        last = c + 1;
+    }
+    out.push_str(&line[last..]);
+    Some(out)
+}
+
+/// True when `b` holds a char literal (`'x'`, `'\n'`); lifetimes and labels (`'u12:`) do not count.
+fn has_char_literal(b: &[u8]) -> bool {
+    (0..b.len())
+        .any(|i| b[i] == b'\'' && (b.get(i + 1) == Some(&b'\\') || b.get(i + 2) == Some(&b'\'')))
+}
+
+/// The index of the `)` matching the `(` at `open`.
+fn matching_close(b: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, &c) in b.iter().enumerate().skip(open) {
+        match c {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// No comma outside every bracket pair of `b` (a tuple, an argument list or a match arm list has one).
+fn no_top_comma(b: &[u8]) -> bool {
+    let mut depth = 0i32;
+    for &c in b {
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b',' if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
+/// Which whole-expression position a `(` at the end of `before` opens, with what must follow its `)`.
+fn paren_context(before: &str) -> Option<&'static [&'static str]> {
+    const ASSIGN: [&str; 11] = [
+        " = ", "|= ", "&= ", "^= ", "+= ", "-= ", "*= ", "/= ", "%= ", "<<= ", ">>= ",
+    ];
+    if ASSIGN.iter().any(|a| before.ends_with(a)) {
+        return Some(&[";"]);
+    }
+    if before.ends_with("{ ") {
+        return Some(&[" }"]);
+    }
+    if before.ends_with("=> ") {
+        return Some(&[",", " }"]);
+    }
+    for kw in ["if ", "while "] {
+        if let Some(pre) = before.strip_suffix(kw)
+            && !pre.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Some(&[" {"]);
+        }
+    }
+    None
+}
+
+/// `line` with the parentheses of [`tidy_parens`] removed (the outermost ones of each position;
+/// the caller repeats for nested ones), or `None` when there is nothing to remove.
+fn strip_ctx_line(line: &str) -> Option<String> {
+    let b = line.as_bytes();
+    if line.contains('"') || has_char_literal(b) {
+        return None;
+    }
+    let mut edits: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'('
+            && let Some(after_ok) = paren_context(&line[..i])
+            && let Some(q) = matching_close(b, i)
+            && q > i + 1
+            && after_ok.iter().any(|a| line[q + 1..].starts_with(a))
+            && no_top_comma(&b[i + 1..q])
+        {
+            edits.push((i, q));
+            i = q + 1;
+            continue;
+        }
+        i += 1;
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut last = 0;
+    for (o, c) in edits {
+        out.push_str(&line[last..o]);
+        out.push_str(&line[o + 1..c]);
+        last = c + 1;
+    }
+    out.push_str(&line[last..]);
+    Some(out)
+}
+
 /// Fields of the state struct above which [`split_state`] groups its `v<N>`/`n<N>` fields.
 pub(crate) const STATE_SPLIT_FIELDS: usize = 4000;
 /// Fields per group of the split state struct.
@@ -305,6 +491,63 @@ mod tests {
             strip_assign_parens("let v3: u32 = (if v0 != 0 { 1 } else { 2 });"),
             "let v3: u32 = if v0 != 0 { 1 } else { 2 };"
         );
+    }
+
+    #[test]
+    fn strips_block_arm_and_condition_parentheses() {
+        for (i, o) in [
+            (
+                "let v: u8 = (match Some(x) { Some(lb) => (f(lb) as u8), None => 0 });\n",
+                "let v: u8 = match Some(x) { Some(lb) => f(lb) as u8, None => 0 };\n",
+            ),
+            (
+                "let v: u8 = if c < 4u8 { (((a << b)) & 0xfu8) } else { (0) };\n",
+                "let v: u8 = if c < 4u8 { ((a << b)) & 0xfu8 } else { 0 };\n",
+            ),
+            (
+                "let v = if (v0 != 0) { a } else { b };\n",
+                "let v = if v0 != 0 { a } else { b };\n",
+            ),
+            (
+                "x |= (c1 & 0xffu64); y = (c2 | 1u8); z = 1;\n",
+                "x |= c1 & 0xffu64; y = c2 | 1u8; z = 1;\n",
+            ),
+            (
+                "s.dm[19] |= (c1 & 0xffu64);\n",
+                "s.dm[19] |= c1 & 0xffu64;\n",
+            ),
+        ] {
+            assert_eq!(tidy_parens(i), o, "{i:?}");
+        }
+    }
+
+    #[test]
+    fn strips_braces_around_a_block_value() {
+        assert_eq!(
+            tidy_parens("4 => { { { let b = 1; f(s); { let ch = 2; } } }{ { g(s); } } }\n"),
+            "4 => { { let b = 1; f(s); { let ch = 2; } }{ g(s); } }\n"
+        );
+        assert_eq!(tidy_parens("x { { a } b }\n"), "x { { a } b }\n");
+        assert_eq!(tidy_parens("x { { a } { b } }\n"), "x { { a } { b } }\n");
+    }
+
+    #[test]
+    fn paren_tidy_keeps_what_matters() {
+        for s in [
+            "let t = { (a, b) };\n",
+            "let v = { (a) as u8 };\n",
+            "let v = { (a) + 1 };\n",
+            "match x { (a) => 1, }\n",
+            "if a == (b) { }\n",
+            "if a >= (b) { }\n",
+            "let v = if x { 1 } else { 2 } as u32;\n",
+            "let s = { (\"a)\") };\n",
+            "elif(x) { }\n",
+            "let v = (0i64..4096i64).contains(&d).then_some(d);\n",
+            "break 'u4425;\n",
+        ] {
+            assert_eq!(tidy_parens(s), s, "{s:?}");
+        }
     }
 
     #[test]

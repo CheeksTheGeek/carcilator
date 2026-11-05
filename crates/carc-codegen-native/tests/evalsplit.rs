@@ -80,3 +80,22 @@ fn dispatching_groups_are_split_into_functions() {
         "static_eval was not split (the run section was refused)"
     );
 }
+
+/// The first-evaluation sampling of the triggers (`trig_pre` / `trig_post`) is cut into functions of
+/// 500 statements once a design has thousands of triggers (NVDLA: one 1.4 MB function, 8 GB).
+#[test]
+fn trigger_priming_is_chunked() {
+    let d = elaborate_src("es_trig", &design(600));
+    let want = interp(&d);
+    let got = run_generated(&d, "es_trig");
+    assert_eq!(
+        want, got,
+        "native differs from the interpreter\n{}\n{}",
+        want.1, got.1
+    );
+    let src = last_source();
+    assert!(
+        src.contains("fn trig_pre_1(") || src.contains("fn trig_post_1("),
+        "trig_pre/trig_post were not chunked"
+    );
+}

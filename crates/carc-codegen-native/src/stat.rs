@@ -330,6 +330,30 @@ enum ChunkArgs {
     Kernel,
 }
 
+/// Statements per function when a list of one-line statements is cut (`chunk_stmt_fns`).
+const STMT_CHUNK: usize = 500;
+
+/// The one-line statements `stmts` as the body of a function; beyond twice [`STMT_CHUNK`] lines
+/// every [`STMT_CHUNK`] become an `#[inline(never)]` function `<name>_<k>(s: &mut D0)` appended
+/// to `code` and the result is the list of calls. A shorter list is returned as it is.
+fn chunk_stmt_fns(name: &str, stmts: &str, code: &mut String, functions: &mut usize) -> String {
+    let lines: Vec<&str> = stmts.lines().collect();
+    if lines.len() <= 2 * STMT_CHUNK || std::env::var_os("CARC_NO_TRIG_CHUNK").is_some() {
+        return stmts.to_string();
+    }
+    let mut calls = String::new();
+    for (k, ch) in lines.chunks(STMT_CHUNK).enumerate() {
+        let _ = write!(
+            code,
+            "#[inline(never)]\nfn {name}_{k}(s: &mut D0) {{\n{}\n}}\n\n",
+            ch.join("\n")
+        );
+        let _ = writeln!(calls, "    {name}_{k}(s);");
+        *functions += 1;
+    }
+    calls
+}
+
 /// Close a segment of dispatching clocked groups: the flag masks of its groups, then a call of each
 /// `crun` word of the segment in order to `run`, and the commits of the targets of the units that
 /// ran to `commit`.
@@ -5050,6 +5074,10 @@ fn plan_with(
             );
         }
     }
+    // Thousands of triggers: one function of 15 000 statements is 1.4 MB and rustc needed 8 GB
+    // for it (NVDLA); each 500 statements become a function of their own.
+    let first_post = chunk_stmt_fns("trig_post", &first_post, &mut code, &mut functions);
+    let first = chunk_stmt_fns("trig_pre", &first, &mut code, &mut functions);
     let _ = write!(
         code,
         "#[inline(never)]\nfn trig_post(s: &mut D0) {{\n{first_post}}}\n\n"

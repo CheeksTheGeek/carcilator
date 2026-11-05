@@ -217,9 +217,11 @@ fn classify(chunk: &str) -> Node<'_> {
         let mut names: Vec<String> = Vec::new();
         let mut rest = m;
         while let Some(i) = rest.find("static ") {
+            // `&'static str` in a type is a lifetime, not a declaration
+            let lifetime = rest[..i].ends_with('\'');
             rest = &rest[i + 7..];
             let n = ident_len(rest);
-            if n > 0 {
+            if n > 0 && !lifetime {
                 names.push(rest[..n].to_string());
             }
         }
@@ -681,8 +683,74 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         deps.sort_unstable();
         let mut s = String::with_capacity(globals.len() + 64);
         s.push_str(&globals);
-        for d in &deps {
-            s.push_str(&format!("\nuse {}::*;", crate_name(*d)));
+        // Name what is used instead of `use dep::*;`: a crate with forty glob imports of
+        // crates of thousands of items spent 4 GB in rustc's macro expansion / import resolution
+        // alone (NVDLA, 7 GB for 8 MB of source). `CARC_GLOB_IMPORTS=1` restores the globs.
+        let mut lists: Vec<(usize, Vec<&str>)> = Vec::new();
+        let mut explicit = std::env::var_os("CARC_GLOB_IMPORTS").is_none();
+        if explicit {
+            for d in &deps {
+                let mut names: Vec<&str> = Vec::new();
+                for &g in gs {
+                    for &h in &adj[g as usize] {
+                        if crate_of[h as usize] == *d {
+                            for &i in &gnodes[h as usize] {
+                                names.extend(
+                                    nodes[i]
+                                        .name
+                                        .iter()
+                                        .chain(nodes[i].extra.iter())
+                                        .map(|n| n.as_str()),
+                                );
+                            }
+                        }
+                    }
+                }
+                // a trait is in scope for method calls that never name it: always import them
+                for (h, ns) in gnodes.iter().enumerate() {
+                    if crate_of[h] == *d {
+                        for &i in ns {
+                            if nodes[i].kind == Kind::Other
+                                && strip_vis(nodes[i].text.trim_start())
+                                    .trim_start_matches("unsafe ")
+                                    .starts_with("trait ")
+                                && let Some(n) = &nodes[i].name
+                            {
+                                names.push(n.as_str());
+                            }
+                        }
+                    }
+                }
+                names.sort_unstable();
+                names.dedup();
+                if names.is_empty() {
+                    explicit = false;
+                    break;
+                }
+                lists.push((*d, names));
+            }
+            // one name from two crates would clash: keep the globs then
+            if explicit {
+                let mut all: Vec<&str> =
+                    lists.iter().flat_map(|(_, n)| n.iter().copied()).collect();
+                all.sort_unstable();
+                let n = all.len();
+                all.dedup();
+                explicit = all.len() == n;
+            }
+        }
+        if explicit {
+            for (d, names) in &lists {
+                s.push_str(&format!(
+                    "\nuse {}::{{{}}};",
+                    crate_name(*d),
+                    names.join(", ")
+                ));
+            }
+        } else {
+            for d in &deps {
+                s.push_str(&format!("\nuse {}::*;", crate_name(*d)));
+            }
         }
         s.push('\n');
         (s, deps)
@@ -812,6 +880,32 @@ mod tests {
             sp.libs
                 .iter()
                 .all(|l| l.src.contains("use std::{fmt, io};"))
+        );
+    }
+
+    #[test]
+    fn imports_name_what_they_use() {
+        let sp = split(&sample(), "t", 60, 100).expect("split");
+        let w = sp
+            .libs
+            .iter()
+            .position(|l| l.src.contains("pub struct W"))
+            .unwrap();
+        let user = sp
+            .libs
+            .iter()
+            .enumerate()
+            .find(|(k, l)| *k != w && l.src.contains("pub fn f") && l.deps.contains(&w))
+            .map(|(_, l)| l)
+            .expect("a user of W");
+        assert!(
+            user.src.contains(&format!("use t_c{w}::{{")),
+            "named import of the dependency:\n{}",
+            user.src
+        );
+        assert!(
+            !user.src.contains(&format!("use t_c{w}::*;")),
+            "no glob import"
         );
     }
 

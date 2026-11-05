@@ -1321,11 +1321,12 @@ impl<'d> Interp<'d> {
 
     pub(crate) fn postponed(&mut self) -> Res<()> {
         // the Observed region: pending `unique`/`priority` reports mature
-        for (_, f, l) in std::mem::take(&mut self.viol) {
-            self.ctx.warn(
-                carcilator_rt::context::FileLine::new(&f, l),
-                "case statement has no matching item and no default",
-            );
+        // reported in source order (stable), whatever order the processes ran in
+        let mut v = std::mem::take(&mut self.viol);
+        v.sort_by(|a, b| (&a.1, a.2).cmp(&(&b.1, b.2)));
+        for (_, f, l, m) in v {
+            self.ctx
+                .warn(carcilator_rt::context::FileLine::new(&f, l), m);
         }
         let strobes = std::mem::take(&mut self.strobes);
         for mut p in strobes {

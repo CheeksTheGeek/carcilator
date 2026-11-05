@@ -107,7 +107,11 @@ impl Pass for SimplifyCfg {
                     mode,
                     check,
                 } => {
-                    if *check == UniqPrio::None {
+                    // a `unique0` whose items cannot overlap checks nothing
+                    if *check == UniqPrio::None
+                        || (*check == UniqPrio::Unique0
+                            && !carc_ir::switch_may_overlap(body, cases, *mode))
+                    {
                         if cases.iter().all(|(_, t)| t == default) {
                             Some(Terminator::Jump(*default))
                         } else {

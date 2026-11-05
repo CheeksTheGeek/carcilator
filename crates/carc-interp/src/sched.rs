@@ -1069,12 +1069,24 @@ impl<'d> Interp<'d> {
                     check,
                 } => {
                     let go = self.pick_case(&frames[top], *value, cases, *mode)?;
+                    if check.checks_overlap()
+                        && carc_ir::switch_may_overlap(frames[top].body, cases, *mode)
+                        && self.count_case_hits(&frames[top], *value, cases, *mode)? > 1
+                        && self.ctx.assert_ctl_get(
+                            carcilator_rt::assertctl::AssertQuery::AnyOn,
+                            0,
+                            0,
+                        ) != 0
+                    {
+                        let fl = self.fileline(loc);
+                        self.report_viol(tid, &fl, check.overlap_msg());
+                    }
                     let target = match go {
                         Some(b) => b,
                         None => {
                             // A VIOLATION_CASE check runs only while any assertion is on
                             // (`VerilatedContext::assertOn()`).
-                            if matches!(check, UniqPrio::Unique | UniqPrio::Priority)
+                            if check.reports_no_match()
                                 && self.ctx.assert_ctl_get(
                                     carcilator_rt::assertctl::AssertQuery::AnyOn,
                                     0,
@@ -1082,14 +1094,7 @@ impl<'d> Interp<'d> {
                                 ) != 0
                             {
                                 let fl = self.fileline(loc);
-                                if std::env::var_os("CARC_IMMEDIATE_UNIQUE").is_some() {
-                                    self.ctx.warn(
-                                        carcilator_rt::context::FileLine::new(&fl.0, fl.1),
-                                        "case statement has no matching item and no default",
-                                    );
-                                } else {
-                                    self.viol.push((tid, fl.0.to_string(), fl.1));
-                                }
+                                self.report_viol(tid, &fl, check.no_match_msg());
                             }
                             *default
                         }
@@ -1228,6 +1233,36 @@ impl<'d> Interp<'d> {
         fr.block = b;
         fr.pc = 0;
         fr.fork_resume == Some(b)
+    }
+
+    /// A `unique`/`priority` violation of process `tid`: pending until the time step ends.
+    fn report_viol(&mut self, tid: usize, fl: &(String, i32), msg: &'static str) {
+        if std::env::var_os("CARC_IMMEDIATE_UNIQUE").is_some() {
+            self.ctx
+                .warn(carcilator_rt::context::FileLine::new(&fl.0, fl.1), msg);
+        } else {
+            self.viol.push((tid, fl.0.to_string(), fl.1, msg));
+        }
+    }
+
+    /// How many arms of the switch match `value` (an arm with several matching items counts once).
+    fn count_case_hits(
+        &self,
+        fr: &Frame<'d>,
+        value: ValueId,
+        cases: &[(CaseLabel, BlockId)],
+        mode: CaseMode,
+    ) -> Res<usize> {
+        let mut n = 0;
+        for c in cases {
+            if self
+                .pick_case(fr, value, std::slice::from_ref(c), mode)?
+                .is_some()
+            {
+                n += 1;
+            }
+        }
+        Ok(n)
     }
 
     fn pick_case(

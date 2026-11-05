@@ -321,7 +321,7 @@ pub struct Interp<'d> {
     /// `always @(x)` threads that run once at time 0 instead of arming (see `spawn`).
     pub(crate) time0_fire: Vec<usize>,
     /// Pending `unique`/`priority` violation reports (LRM 12.5.3.1): (process, file, line).
-    pub(crate) viol: Vec<(usize, String, i32)>,
+    pub(crate) viol: Vec<(usize, String, i32, &'static str)>,
     /// `ProcKind::Preponed` processes (instance, body), run before the first event of every time
     /// step.
     pub(crate) preponed: Vec<(InstId, DefId, &'d Body)>,

@@ -102,6 +102,41 @@ pub(crate) fn count_opt(st: &carc_opt::Stats) {
     }
 }
 
+/// A crate with at least this much source (bytes) is built with rustc's parallel front end. A
+/// design cut into library crates (8 MB each) already runs one rustc per crate in parallel. On a
+/// single 55 MB crate (VeeR-EH2 hiperf) `-Zthreads=4` took the type and
+/// borrow check from 62 s to 23 s (build 122 s -> 87 s). A small crate gains nothing.
+const RUSTC_THREADS_MIN_BYTES: u64 = 16 << 20;
+
+/// `-Zthreads` for the generated workspace `ws`: `CARC_RUSTC_THREADS=<n>` (0 or 1 = off), else the
+/// CPUs this process may use, at most 8, when one crate's sources are big enough. `CARC_NO_RUSTC_THREADS=1`
+/// turns it off.
+fn rustc_threads(ws: &Path) -> Option<usize> {
+    if std::env::var_os("CARC_NO_RUSTC_THREADS").is_some() {
+        return None;
+    }
+    let n = match std::env::var("CARC_RUSTC_THREADS").ok().and_then(|v| v.parse::<usize>().ok()) {
+        Some(n) => n,
+        None => std::thread::available_parallelism().map_or(1, |n| n.get()).min(8),
+    };
+    if n < 2 {
+        return None;
+    }
+    let mut biggest = 0u64;
+    for c in std::fs::read_dir(ws.join("c")).ok()?.flatten() {
+        let Ok(rd) = std::fs::read_dir(c.path().join("src")) else {
+            continue;
+        };
+        let bytes = rd
+            .flatten()
+            .filter_map(|f| f.metadata().ok())
+            .map(|m| m.len())
+            .sum::<u64>();
+        biggest = biggest.max(bytes);
+    }
+    (biggest >= RUSTC_THREADS_MIN_BYTES).then_some(n)
+}
+
 /// `cargo build` of one package of a generated workspace: the Rust equivalent of the `make`
 /// Verilator runs for `--build`. `-j`/`--build-jobs` become cargo's `-j`; without either cargo
 /// uses every CPU (Verilator's default of one job would serialise rustc for no reason).
@@ -120,6 +155,16 @@ pub(crate) fn cargo_build(
         .env("CARGO_TARGET_DIR", target);
     if let Some(j) = jobs.filter(|&j| j > 0) {
         cmd.arg("-j").arg(j.to_string());
+    }
+    if let Some(n) = rustc_threads(workspace) {
+        // rustc's parallel front end (type check and borrow check of the bodies run on `n`
+        // threads) needs the nightly flag; `RUSTC_BOOTSTRAP` allows it on the pinned stable.
+        let mut flags = std::env::var("RUSTFLAGS").unwrap_or_default();
+        if !flags.is_empty() {
+            flags.push(' ');
+        }
+        flags.push_str(&format!("-Zthreads={n}"));
+        cmd.env("RUSTC_BOOTSTRAP", "1").env("RUSTFLAGS", flags);
     }
     let out = cmd
         .output()

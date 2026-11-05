@@ -84,3 +84,20 @@ fn parameter_array_of_wide_structs_is_static() {
 fn local_array_of_wide_elements_is_static() {
     static_equals_interp("local_array_wide", 3);
 }
+
+/// HardFloat `lowMaskHiLo`: `(c >>> in) >> k` over a signed vector of 257 bits and of 65 bits, `c` built by two
+/// part-select assignments (red first: "shift of unsupported operands", 8 BlackParrot units forced dynamic),
+/// and a direct wide signed `>>>` with a run-time amount.
+#[test]
+fn wide_signed_arithmetic_shift_is_static() {
+    let out = static_equals_interp("bp_lowmask_ashr", 3);
+    assert!(out.lines().count() > 3, "{out}");
+}
+
+/// `$countones` / `$onehot` / `$onehot0` of a narrow and a wide two-state value in an `always_ff` assertion (red
+/// first: "system task CountOnes in a native process", 18 BlackParrot clocked units forced dynamic).
+#[test]
+fn countones_in_a_clocked_assertion_is_static() {
+    let out = static_equals_interp("bp_countones_assert", 2);
+    assert!(out.contains("1 1"), "{out}");
+}

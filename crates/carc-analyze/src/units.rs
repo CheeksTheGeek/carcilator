@@ -426,3 +426,152 @@ pub fn first_branch_reads(env: Env<'_>, sums: &Summaries, body: &Body) -> Access
     }
     AccessSet::new()
 }
+
+/// The Level-sensitive latch of a clock gate (`always @(CK, en) if (!CK) en_ff = en;`) is a plain
+/// latch unit (lane v8-veer).
+///
+/// A `Level` unit is wrapped in a memo of its event terms and called out of line: it runs its body
+/// only when a term changed since its last call, and the static evaluation calls it whenever its
+/// cluster ran. For a body that is a function of its event terms alone this is the cost of a
+/// compare against the thing the dirty marks already know. Such a body can be a plain unit, run
+/// whenever one of its reads moved.
+///
+/// Exact when all hold: the body does nothing but store (no call, no system task, no suspension,
+/// no non-blocking write, no `force`), it reads only its event terms and no variable it writes, it
+/// is a pure function of the terms (`carc_ir::runs_at_time0`: Verilator itself makes such a
+/// process combinational, `V3Active` `m_canBeComb`, so it runs at time zero), and nothing else
+/// writes what it writes (no other unit of the Definition, not a port or net, not `public`, not
+/// written through a hierarchical reference anywhere). Then running the body again with unchanged
+/// reads stores the same values (or nothing), so a run that the memo would have skipped changes
+/// nothing, and a run is never missed: the reads are among the terms.
+///
+/// `CARC_NO_LATCH_GATE=1` keeps every such unit a `Level` unit (A/B). Returns the number promoted.
+pub fn promote_level_latches(env: Env<'_>, units: &mut IndexVec<UnitId, Unit>) -> usize {
+    if std::env::var_os("CARC_NO_LATCH_GATE").is_some() {
+        return 0;
+    }
+    let df = &env.d.defs[env.def];
+    let mut cand: Vec<UnitId> = Vec::new();
+    for (id, u) in units.iter_enumerated() {
+        let UnitOrigin::Proc(p) = u.origin else {
+            continue;
+        };
+        let pr = &df.procs[p];
+        let Sensitivity::Explicit(ev) = &pr.sens else {
+            continue;
+        };
+        if u.class != UnitClass::Level
+            || pr.kind != ProcKind::Always
+            || u.watches.is_empty()
+            || !u
+                .watches
+                .iter()
+                .all(|w| w.edge == Edge::Change && w.iff_reads.is_empty())
+            || u.flags.suspends
+            || u.flags.side_effects
+            || u.flags.opaque_calls
+            || u.flags.dpi
+            || u.flags.dpi_call
+            || u.flags.forces
+            || u.flags.forks
+            || u.flags.finishes
+            || !u.writes_nba.is_empty()
+            || !u.forced.is_empty()
+            || u.writes.is_empty()
+            || u.reads.overlaps(&u.writes)
+            || !u.reads.subtract(&u.trigger).is_empty()
+        {
+            continue;
+        }
+        let body = &df.bodies[pr.body];
+        let time0 = carc_ir::runs_at_time0(df, body, ev, |c| match c {
+            Callee::Func(f) => df.funcs[*f].kind == FuncKind::Task,
+            _ => true,
+        });
+        if !time0 {
+            continue;
+        }
+        // what it writes: plain variables of the Definition
+        let plain = u.writes.iter().all(|a| {
+            let info = &env.slots.slots[a.slot];
+            matches!(
+                (&info.kind, &info.var_kind),
+                (
+                    crate::slots::SlotKind::Var(v),
+                    Some(VarKind::Variable { .. })
+                ) if !df.vars[*v].attrs.public
+            ) && !info.constant
+        });
+        if plain {
+            cand.push(id);
+        }
+    }
+    if cand.is_empty() {
+        return 0;
+    }
+    // one writer per slot among the units of the Definition
+    let mut writers: std::collections::HashMap<SlotId, u32> = std::collections::HashMap::new();
+    for u in units.iter() {
+        let mut slots: Vec<SlotId> = u
+            .writes
+            .iter()
+            .chain(u.forced.iter())
+            .chain(u.writes_nba.iter())
+            .map(|a| a.slot)
+            .collect();
+        slots.sort_unstable();
+        slots.dedup();
+        for s in slots {
+            *writers.entry(s).or_default() += 1;
+        }
+    }
+    // variables any body writes through a hierarchical reference (by index: conservative)
+    let mut hier: std::collections::HashSet<VarId> = std::collections::HashSet::new();
+    for def in env.d.defs.iter() {
+        for body in def.bodies.iter() {
+            for v in body.values.iter() {
+                if let Op::Write { place, .. } = &v.op {
+                    let mut roots: Vec<&Place> = Vec::new();
+                    match place {
+                        Place::Concat(ps) => roots.extend(ps.iter().filter_map(|p| p.root())),
+                        p => roots.extend(p.root()),
+                    }
+                    for r in roots {
+                        if let Place::Hier(_, var) = r {
+                            hier.insert(*var);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut n = 0;
+    for id in cand {
+        let u = &units[id];
+        let single = u
+            .writes
+            .iter()
+            .all(|a| writers.get(&a.slot).copied() == Some(1));
+        let hier_free = u
+            .writes
+            .iter()
+            .all(|a| match &env.slots.slots[a.slot].kind {
+                crate::slots::SlotKind::Var(v) => !hier.contains(v),
+                _ => false,
+            });
+        if std::env::var_os("CARC_LATCH_LOG").is_some() {
+            eprintln!(
+                "LATCH cand {id:?} single {single} hier_free {hier_free} writes {:?}",
+                u.writes
+                    .iter()
+                    .map(|a| (a.slot, writers.get(&a.slot).copied()))
+                    .collect::<Vec<_>>()
+            );
+        }
+        if single && hier_free {
+            units[id].class = UnitClass::Latch;
+            n += 1;
+        }
+    }
+    n
+}

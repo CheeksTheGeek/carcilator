@@ -33,7 +33,9 @@ mod gate;
 mod hier;
 mod idxsel;
 pub mod inline_rust;
+mod parity;
 pub use bitfold::{Config as BitFoldConfig, fold_bit_loops};
+pub use parity::fold_parity;
 mod model;
 mod modsplit;
 mod region;
@@ -372,6 +374,17 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         build_body.push_str("    println!(\"cargo:rustc-link-arg-bins=-Wl,--export-dynamic\");\n");
     }
     // A design too big for one rustc: library crates cut along the reference graph (`crates.rs`).
+    if !opts.vpi
+        && opts.trace.is_none()
+        && em.pre_rs.is_none()
+        && em.groups.is_empty()
+        && let Some((t, n)) = tidy::drop_dead_fields(&main_rs)
+    {
+        if n > 0 && std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!("carc-native: {n} state fields nothing names were dropped");
+        }
+        main_rs = t;
+    }
     let mut main_rs =
         tidy::split_state(&main_rs, tidy::STATE_SPLIT_FIELDS, tidy::STATE_GROUP).unwrap_or(main_rs);
     let mut lib_names: Vec<String> = Vec::new();

@@ -226,6 +226,7 @@ pub fn analyze_def(d: &Design, layout: &Layout, def: DefId, opts: AnalysisOption
         units.push(u);
     }
 
+    crate::units::promote_level_latches(env, &mut units);
     let drivers = Drivers::build(&units, &slots);
     let domains = Domains::build(env, &summaries, &mut units, &drivers);
     let mut comb = CombGraph::build(&units);

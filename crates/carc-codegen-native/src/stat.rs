@@ -1288,7 +1288,10 @@ fn plan_with(
                     &mut BTreeSet::new(),
                 );
                 if std::env::var_os("CARC_WAIT_LOG").is_some() {
-                    eprintln!("carc-native: wait cond of p{} reads {cond_reads:?}", pid.index());
+                    eprintln!(
+                        "carc-native: wait cond of p{} reads {cond_reads:?}",
+                        pid.index()
+                    );
                 }
                 dyn_wait_refs.extend(cond_reads.iter().copied());
                 proc_refs.extend(cond_reads);

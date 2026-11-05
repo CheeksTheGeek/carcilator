@@ -1120,11 +1120,18 @@ mod tests {
         let fake = tmp.join("cargo");
         std::fs::write(
             &fake,
-            format!("#!/bin/sh\necho \"$RUST_MIN_STACK\" > {}\nexit 1\n", log.display()),
+            format!(
+                "#!/bin/sh\necho \"$RUST_MIN_STACK\" > {}\nexit 1\n",
+                log.display()
+            ),
         )
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = format!("{}:{}", tmp.display(), std::env::var("PATH").unwrap_or_default());
+        let path = format!(
+            "{}:{}",
+            tmp.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
         // SAFETY: this is the only test in the crate that touches PATH.
         unsafe { std::env::set_var("PATH", path) };
         let _ = cargo_build(None, &tmp, "n_top", "n_top", &tmp);

@@ -32,8 +32,16 @@ fn relative_cflags_include_is_relative_to_mdir() {
         .current_dir(tmp.join("w"))
         .env("CARCILATOR_CODEGEN", "native")
         .args([
-            "--binary", "--build", "--prefix", "Vt", "-Mdir", "obj", "-CFLAGS", "-I../inc",
-            "../t.sv", "../src/d.cpp",
+            "--binary",
+            "--build",
+            "--prefix",
+            "Vt",
+            "-Mdir",
+            "obj",
+            "-CFLAGS",
+            "-I../inc",
+            "../t.sv",
+            "../src/d.cpp",
         ])
         .output()
         .unwrap();

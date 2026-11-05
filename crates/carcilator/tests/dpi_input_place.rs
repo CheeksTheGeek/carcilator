@@ -28,7 +28,9 @@ fn input_args_read_from_variables_build_natively() {
     let b = Command::new(env!("CARGO_BIN_EXE_carcilator"))
         .current_dir(&tmp)
         .env("CARCILATOR_CODEGEN", "native")
-        .args(["--binary", "--build", "--prefix", "Vt", "-Mdir", "obj", "t.sv", "d.c"])
+        .args([
+            "--binary", "--build", "--prefix", "Vt", "-Mdir", "obj", "t.sv", "d.c",
+        ])
         .output()
         .unwrap();
     let log = String::from_utf8_lossy(&b.stdout).into_owned() + &String::from_utf8_lossy(&b.stderr);

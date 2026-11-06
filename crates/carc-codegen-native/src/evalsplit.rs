@@ -308,7 +308,11 @@ mod tests {
         }
         sample.push_str("        xie = false;\n");
         let sp = split(0, n, n, &sample, &gflags, "", "", "").expect("split");
-        assert!(sp.code.contains("dfr: bool, cf: bool, tv:"), "{}", &sp.code[..400]);
+        assert!(
+            sp.code.contains("dfr: bool, cf: bool, tv:"),
+            "{}",
+            &sp.code[..400]
+        );
         assert!(sp.sample.contains("evs_0(s, k, xie, dfr, cf, &mut tv);"));
     }
 }

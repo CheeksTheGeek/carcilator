@@ -224,4 +224,5 @@ huge generator 20 GB -> 1.4 GB while rustc runs. Vortex huge's first build died 
 * XiangShan default-chisel3: generator passes copy forwarding (the old kill point at the 18 GB cap), builds in
   2783 s, peak 21.9 GB. `hello` does not finish in 1500 s (Verilator 14.5 s): gdb shows the sim thread in
   `static_eval -> dirty_scan` of a 1.65 M-unit static schedule, i.e. a run-time problem, not a build one.
-* Vortex huge: see section 12.
+* Vortex huge (with the section 12 trim): builds in 2640 s, peak 24.0 GB; `hello` 1440 s against Verilator's 1208 s CPU
+  (1.19x), stdout identical.

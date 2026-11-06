@@ -147,6 +147,16 @@ struct Rw {
     /// watched per element.
     elems: BTreeMap<u32, (String, BTreeSet<usize>)>,
     writes: BTreeSet<u32>,
+    /// Cell id of a bit vector -> (expression of the value, the constant `(lsb, width)` selects the
+    /// body reads). Used only by a continuous assignment with no calls (`sel_ok`): it is
+    /// sensitive to the selected bits, so a change elsewhere in a wide bus wakes nothing (LRM
+    /// 10.3.2: the right-hand side is re-evaluated when an operand changes; a part of a vector that
+    /// did not change changes no result). A cell that is also in `reads` is watched whole.
+    sels: BTreeMap<u32, (String, BTreeSet<(i64, u32)>)>,
+    /// Collect `sels` (`CARC_NO_SELTERMS=1` = off).
+    sel_ok: bool,
+    /// The body's [`Body::const_extract_reads`] (filled when `sel_ok`).
+    ext: std::collections::BTreeMap<carc_ir::VarId, BTreeSet<(u64, u32)>>,
     /// Natively held unpacked arrays the body reads (`stat.rs` `arr_sync`): cell id -> (variable,
     /// element width, the positions read at constant indices, the array is read some other way
     /// and is watched whole).
@@ -164,6 +174,9 @@ impl Rw {
             reads: BTreeMap::new(),
             elems: BTreeMap::new(),
             writes: BTreeSet::new(),
+            sels: BTreeMap::new(),
+            sel_ok: false,
+            ext: BTreeMap::new(),
             narr: BTreeMap::new(),
             seen: BTreeSet::new(),
             writes_only: false,
@@ -214,6 +227,17 @@ fn native_arr_root(cx: &Cx, inst: usize, own: Own, pl: &Place) -> Option<usize> 
         _ => return None,
     };
     cx.native_arr.contains(&v).then_some(v)
+}
+
+/// Width in bits of variable `v` of instance `inst` (through the flattening alias), for the
+/// range check of a constant select.
+fn const_sel_total(cx: &Cx, inst: usize, v: usize) -> Option<i64> {
+    let (ti, tv) = match &cx.hier {
+        Some(h) => h.alias.get(&(inst, v)).copied().unwrap_or((inst, v)),
+        None => (inst, v),
+    };
+    let ty = cx.d.defs[cx.d.insts[InstId::new(ti)].def].vars[carc_ir::VarId::new(tv)].ty;
+    Some(i64::from(cx.d.types.bits_info(ty)?.width))
 }
 
 /// `arr[k]` with a constant `k` of a non-bit unpacked-array variable of the definition: the cell,
@@ -307,6 +331,17 @@ fn rw_terms(rw: &Rw) -> String {
             );
         }
     }
+    for (c, (f, sel)) in &rw.sels {
+        if rw.reads.contains_key(c) {
+            continue;
+        }
+        for (l, w) in sel {
+            let _ = writeln!(
+                terms,
+                "terms.push(term_bits({c}, KEdge::Change, &{f}, {l}, {w}));"
+            );
+        }
+    }
     for (c, n) in &rw.narr {
         if n.whole {
             let _ = writeln!(terms, "terms.push(term_narr({c}));");
@@ -395,6 +430,29 @@ fn collect_rw(cx: &Cx, inst: usize, own: Own, body: &Body, rw: &mut Rw) -> Res<(
                         .1
                         .insert(p);
                     continue;
+                }
+                if rw.sel_ok
+                    && matches!(own, Own::Def)
+                    && let Place::Var(v) = pl
+                    && let Some(parts) = rw.ext.get(v)
+                    && let Some((c, f, true)) = place_cell(cx, inst, own, pl)
+                    && let Some(total) = const_sel_total(cx, inst, v.index())
+                {
+                    let ok: Vec<(i64, u32)> = parts
+                        .iter()
+                        .filter_map(|&(l, w)| {
+                            let l = i64::try_from(l).ok()?;
+                            (w > 0 && l + i64::from(w) <= total).then_some((l, w))
+                        })
+                        .collect();
+                    if ok.len() == parts.len() {
+                        rw.sels
+                            .entry(c)
+                            .or_insert_with(|| (f, BTreeSet::new()))
+                            .1
+                            .extend(ok);
+                        continue;
+                    }
                 }
                 if let Some((c, f, bits)) = place_cell(cx, inst, own, pl) {
                     rw.reads.insert(c, (f, bits));
@@ -559,6 +617,12 @@ fn emit_proc<'a>(
         }
         Spawn::Comb => {
             let mut rw = Rw::new();
+            rw.sel_ok = region == ProcKind::ContAssign
+                && calls_nothing(body)
+                && std::env::var_os("CARC_NO_SELTERMS").is_none();
+            if rw.sel_ok {
+                rw.ext = body.const_extract_reads();
+            }
             collect_rw(cx, inst, cx.own, body, &mut rw)?;
             if exclude_writes {
                 // LRM 9.2.2.2.1 excludes an expression the block also writes, by longest static
@@ -585,11 +649,16 @@ fn emit_proc<'a>(
                     if let Some((c, _, _)) = place_cell(cx, inst, cx.own, &Place::Var(v)) {
                         rw.reads.remove(&c);
                         rw.elems.remove(&c);
+                        rw.sels.remove(&c);
                         rw.narr.remove(&c);
                     }
                 }
             }
-            if rw.reads.is_empty() && rw.elems.is_empty() && rw.narr.is_empty() {
+            if rw.reads.is_empty()
+                && rw.elems.is_empty()
+                && rw.sels.is_empty()
+                && rw.narr.is_empty()
+            {
                 "k.end(tc.tid);\n".to_string()
             } else {
                 let terms = rw_terms(&rw);

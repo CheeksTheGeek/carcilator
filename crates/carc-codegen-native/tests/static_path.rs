@@ -1752,6 +1752,30 @@ fn input_change_detection_visits_only_the_dirty_variables() {
     assert!(src.contains("fn dirty_scan("), "no dirty-list scan");
 }
 
+/// The dispatch of `dirty_scan` over the inputs that event-driven code stores to is a balanced
+/// decision tree: the generated crates beyond the size budget are compiled at opt-level 0, where
+/// one `match` of thousands of sparse arms is a linear chain of compares (XiangShan mini: 92 % of
+/// the run in `dirty_scan`). Native equals the interpreter. Red first: with `CARC_LINEAR_MATCH=1`
+/// the arms are one `match` and there is no `if vs <`.
+#[test]
+fn dirty_scan_dispatch_is_a_decision_tree() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/dirty_many.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "dirty_many");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("acc="), "{}", got.1);
+    assert!(last_static_units() > 0, "static path not taken");
+    let src = last_source();
+    let body = src
+        .split("fn dirty_scan(")
+        .nth(1)
+        .and_then(|t| t.split("\n}\n").next())
+        .expect("dirty_scan");
+    assert!(body.contains("if vs <"), "dirty_scan is one match:\n{body}");
+}
+
 /// Clocked units that all run whenever their group fires (nothing skippable) are emitted
 /// straight-line: no dispatch loop over the `cm` bits and no second loop over the `rn` bits.
 /// Native equals the interpreter. Red first: with `CARC_OLD_STRAIGHT=1` the groups keep the

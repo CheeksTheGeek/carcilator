@@ -126,6 +126,68 @@ impl Body {
         }
     }
 
+    /// The plain variables this body reads only through `Extract`s of a constant offset (`v[3]`,
+    /// `bus[i*W +: W]` with `i` constant): variable -> the distinct `(lsb, width)` parts read.
+    /// A variable with any other use of its value (an operand of another op, a terminator, an
+    /// index of a place, a read that is never used, a non-constant offset, an offset that does not
+    /// fit a `u32`) is left out, so is one also read through another kind of place.
+    pub fn const_extract_reads(
+        &self,
+    ) -> std::collections::BTreeMap<crate::design::VarId, std::collections::BTreeSet<(u64, u32)>>
+    {
+        use crate::place::Place;
+        use std::collections::{BTreeMap, BTreeSet};
+        // per value: Some(parts) while every use so far is a constant extract
+        let mut uses: BTreeMap<ValueId, Option<BTreeSet<(u64, u32)>>> = BTreeMap::new();
+        let mut note = |id: ValueId, part: Option<(u64, u32)>| {
+            let e = uses.entry(id).or_insert_with(|| Some(BTreeSet::new()));
+            match (e.as_mut(), part) {
+                (Some(set), Some(p)) => {
+                    set.insert(p);
+                }
+                _ => *e = None,
+            }
+        };
+        for vd in self.values.iter() {
+            match &vd.op {
+                Op::Extract { value, lsb, width } => {
+                    let part = self
+                        .const_value(*lsb)
+                        .filter(|k| *k <= u64::from(u32::MAX))
+                        .map(|k| (k, *width));
+                    note(*value, part);
+                    note(*lsb, None);
+                }
+                op => op.operands(&mut |x| note(x, None)),
+            }
+        }
+        for b in self.blocks.iter() {
+            b.term.operands(&mut |x| note(x, None));
+        }
+        let mut out: BTreeMap<crate::design::VarId, BTreeSet<(u64, u32)>> = BTreeMap::new();
+        let mut whole: BTreeSet<crate::design::VarId> = BTreeSet::new();
+        for (id, vd) in self.values.iter_enumerated() {
+            let (Op::Read(p) | Op::Triggered(p)) = &vd.op else {
+                continue;
+            };
+            let Some(Place::Var(v)) = p.root() else {
+                continue;
+            };
+            let part = match (&vd.op, p, uses.get(&id)) {
+                (Op::Read(_), Place::Var(_), Some(Some(parts))) => Some(parts),
+                _ => None,
+            };
+            match part {
+                Some(parts) => out.entry(*v).or_default().extend(parts.iter().copied()),
+                None => {
+                    whole.insert(*v);
+                }
+            }
+        }
+        out.retain(|v, _| !whole.contains(v));
+        out
+    }
+
     /// Variables an `always_comb` body reads through bits that none of its writes covers. LRM
     /// 9.2.2.2.1 leaves out of the implicit sensitivity list only the expressions the block also
     /// writes (by longest static prefix): a block that writes `v[1]` still wakes when `v[0]`

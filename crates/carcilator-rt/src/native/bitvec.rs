@@ -200,12 +200,28 @@ impl BitVec {
         }
     }
 
+    /// Overwrite limb `k` of both planes (bits past the width are cleared). `k` must be in range.
+    #[inline]
+    pub fn set_limb(&mut self, k: usize, val: u64, unk: u64) {
+        let n = self.val.len();
+        let rem = self.w % 64;
+        let m = if k + 1 == n && rem != 0 {
+            (1u64 << rem) - 1
+        } else {
+            !0
+        };
+        self.val[k] = val & m;
+        self.unk[k] = unk & m;
+    }
+
     pub fn width(&self) -> u32 {
         self.w
     }
+    #[inline]
     pub fn val_plane(&self) -> &[u64] {
         &self.val
     }
+    #[inline]
     pub fn unk_plane(&self) -> &[u64] {
         &self.unk
     }
@@ -353,23 +369,26 @@ impl BitVec {
     /// Is `self.sel(lsb, other.width())` equal to `other`? Builds nothing.
     pub fn sel_eq(&self, lsb: i64, other: &BitVec) -> bool {
         let width = other.w;
-        if width > 0
-            && lsb >= 0
-            && lsb as u64 + width as u64 <= self.w as u64
-            && lsb.rem_euclid(64) == 0
-        {
-            let s = (lsb / 64) as usize;
-            let n = other.val.len();
+        if width > 0 && lsb >= 0 && lsb as u64 + width as u64 <= self.w as u64 {
+            let (s, sh) = ((lsb / 64) as usize, (lsb % 64) as u32);
+            let (sv, su) = (self.val.as_slice(), self.unk.as_slice());
+            let (ov, ou) = (other.val.as_slice(), other.unk.as_slice());
+            let n = ov.len();
             let rem = width % 64;
+            let nl = sv.len();
             for i in 0..n {
                 let m = if i + 1 == n && rem != 0 {
                     (1u64 << rem) - 1
                 } else {
                     !0
                 };
-                if (self.val[s + i] ^ other.val[i]) & m != 0
-                    || (self.unk[s + i] ^ other.unk[i]) & m != 0
-                {
+                // the 64 bits of `self` starting at bit `lsb + 64 * i`
+                let (mut v, mut u) = (sv[s + i] >> sh, su[s + i] >> sh);
+                if sh > 0 && s + i + 1 < nl {
+                    v |= sv[s + i + 1] << (64 - sh);
+                    u |= su[s + i + 1] << (64 - sh);
+                }
+                if (v ^ ov[i]) & m != 0 || (u ^ ou[i]) & m != 0 {
                     return false;
                 }
             }
@@ -389,15 +408,21 @@ impl BitVec {
     /// `*dst = self.sel(lsb, dst.width())`, reusing `dst`'s storage.
     pub fn sel_into(&self, lsb: i64, dst: &mut BitVec) {
         let width = dst.w;
-        if width > 0
-            && lsb >= 0
-            && lsb as u64 + width as u64 <= self.w as u64
-            && lsb.rem_euclid(64) == 0
-        {
-            let s = (lsb / 64) as usize;
+        if width > 0 && lsb >= 0 && lsb as u64 + width as u64 <= self.w as u64 {
+            // In range: the limb-wise shifted copy of `sel`, into `dst`'s own storage.
+            let lsb = lsb as usize;
+            let n = self.val.len();
             for i in 0..dst.val.len() {
-                dst.val[i] = self.val[s + i];
-                dst.unk[i] = self.unk[s + i];
+                let o = lsb + 64 * i;
+                let (l, sh) = (o / 64, (o % 64) as u32);
+                let mut v = self.val[l] >> sh;
+                let mut u = self.unk[l] >> sh;
+                if sh > 0 && l + 1 < n {
+                    v |= self.val[l + 1] << (64 - sh);
+                    u |= self.unk[l + 1] << (64 - sh);
+                }
+                dst.val[i] = v;
+                dst.unk[i] = u;
             }
             dst.mask();
         } else {

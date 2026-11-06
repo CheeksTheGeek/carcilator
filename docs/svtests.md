@@ -152,3 +152,44 @@ interpreter. Native-only: the model generates, builds (about 6 minutes on 3 CPUs
 `SUCCESS, simple_test called` with the UVM report summary, but sv-tests' per-test limit is 300 s, so the native-only runner reports a timeout
 for the UVM tests (`testbenches/uvm_sequence` fits and passes). The other 302-test subset (chapters 7, 16, 18, testbenches, uvm) agrees with the
 interpreter wherever the build fits the limit.
+
+## Re-measured on main 68bbbf1 (2026-11-05)
+
+Binary: `/mnt/bulk/carc-target/main-bench/release/carcilator` built from main 68bbbf1. Run with `tools/svtests/run_suite.py` (`-j 6`,
+CPUs 0-11), native and interp modes.
+
+- Native: 984 of 1028 pass.
+- Interp: 1014 of 1028 pass.
+- Verilator: 962 of 1028 (carried from the prior table; no Verilator run was repeated here).
+- Native and interp disagree on 30 tests. All 30 are UVM tests (chapter-16 `*-uvm.sv` and `testbenches/uvm_*.sv`): native reports FAIL,
+  interp reports PASS. See the UVM note in the section above for the native-only cause.
+
+Per chapter (tests, then pass counts):
+
+| chapter | tests | Verilator | native | interp |
+|---|---|---|---|---|
+| chapter-5 | 50 | 50 | 50 | 50 |
+| chapter-6 | 84 | 79 | 82 | 82 |
+| chapter-7 | 104 | 101 | 101 | 101 |
+| chapter-8 | 53 | 49 | 53 | 53 |
+| chapter-9 | 46 | 42 | 46 | 46 |
+| chapter-10 | 10 | 10 | 10 | 10 |
+| chapter-11 | 88 | 82 | 87 | 87 |
+| chapter-12 | 27 | 22 | 27 | 27 |
+| chapter-13 | 15 | 15 | 15 | 15 |
+| chapter-14 | 5 | 5 | 5 | 5 |
+| chapter-15 | 5 | 5 | 5 | 5 |
+| chapter-16 | 52 | 24 | 25 | 46 |
+| chapter-18 | 134 | 134 | 134 | 134 |
+| chapter-20 | 47 | 46 | 47 | 47 |
+| chapter-21 | 29 | 29 | 29 | 29 |
+| chapter-22 | 75 | 75 | 75 | 75 |
+| chapter-23 | 3 | 3 | 3 | 3 |
+| chapter-24 | 1 | 1 | 1 | 1 |
+| chapter-25 | 1 | 1 | 1 | 1 |
+| chapter-26 | 2 | 2 | 2 | 2 |
+| generic | 184 | 184 | 184 | 184 |
+| sanity.sv | 1 | 1 | 1 | 1 |
+| testbenches | 11 | 1 | 0 | 9 |
+| uvm | 1 | 1 | 1 | 1 |
+| TOTAL | 1028 | 962 | 984 | 1014 |

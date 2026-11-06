@@ -1,136 +1,164 @@
 # RTLMeter results: Carcilator native vs Verilator
 
-Date: 2026-11-04. Commits: carcilator 0d213c6 (base) + harness commit 558cec2 (rtlmeter_carc NATIVE_ONLY mode).
-Data: 424 JSONL records from three harness runners (rm/A, rm/B, rm/C; PIDs 1054676/7/8). Configs: 39 across 15 designs.
+Date: 2026-11-05. Commit: carcilator 68bbbf1 (main). Previous run: 2026-11-04 (commits 0d213c6 + 558cec2).
+Data: 424 JSONL records from runners A, B, C (rm/A, rm/B, rm/C) plus the NVDLA rerun D (rm/D.jsonl, 45 GB cap).
+D's NVDLA rows replace A's NVDLA rows (A's build was OOM-killed under the 18 GB cap). Configs: 39 across 18 designs.
+
+Verilator baseline sections below are carried unchanged from the 2026-11-04 run; they were not re-measured.
 
 ## Config-level summary
 
-- Configs passing and faster than Verilator on every case (stdout identical): 8
-- Configs passing and slower than Verilator on every case (stdout identical): 8
-- Configs mixed (some cases faster, some slower, all identical): 4
-- Configs failing (build failed/killed, or a run timed out, or stdout differs): 19
+- Configs passing and faster on every test (stdout identical): 8
+- Configs passing and slower on every test (stdout identical): 9
+- Configs mixed (some cases faster, some slower, all identical): 9
+- Configs failing (build failed/killed, run timed out, or stdout differs): 13
 
-Per case, 111 table rows (one per config x test, plus one row per config whose build failed): 42 passing and faster, 39 passing and slower, 30 not passing (of which 19 are build-failure rows, 8 timeouts, 3 stdout differs).
+Per case, 114 table rows (one per config x test, plus one row per config whose build failed): 52 passing and faster, 45 passing and slower, 17 not passing or with an undefined ratio.
 
-Ratio = our CPU s / Verilator CPU s (below 1.00 is faster). Census = final static schedule from the native build record. Build peak MB is the build process peak memory.
+Ratio = our CPU s / Verilator CPU s (below 1.00 is faster). A ratio of n/a means Verilator's CPU time rounds to 0.00 s.
+Census = final static schedule from the native build record. Build peak MB is the build process peak memory.
+
+The 2026-11-04 config counts recomputed from its own NATIVE table are 8 faster / 5 slower / 7 mixed / 19 failing. The stated 8 / 8 / 4 / 19 in that doc does not match its own rows.
+
+## Config-level changes since 2026-11-04
+
+| config | category 2026-11-04 | category 2026-11-05 | build 2026-11-04 | build 2026-11-05 |
+|---|---|---|---|---|
+| BlackParrot:1x1 | failing | slower | pass | pass |
+| BlackParrot:2x2 | failing | mixed | pass | pass |
+| Caliptra:default | failing | slower | diagnostic | pass |
+| HammerBlade:2x1 | failing | mixed | pass | pass |
+| HummingbirdV2-E203:default | slower | faster | pass | pass |
+| HummingbirdV2-E203:nodelay | mixed | slower | pass | pass |
+| NVDLA:default | failing | failing | diagnostic | timeout |
+| OpenPiton:1x1 | failing | mixed | pass | pass |
+| OpenPiton:2x2 | failing | failing | pass | diagnostic |
+| Servant:qerv | mixed | slower | pass | pass |
+| Servant:serv | slower | mixed | pass | pass |
+| VeeR-EH1:asic | mixed | slower | pass | pass |
+| VeeR-EL2:asic | slower | mixed | pass | pass |
+| Vortex:mini | failing | slower | diagnostic | pass |
+| XiangShan:default-chisel3 | failing | failing | diagnostic | rc=137 |
+| XuanTie-E902:default | faster | slower | pass | pass |
 
 ## NATIVE_ONLY table (per config, per test)
 
-| config | test | build | stdout = Verilator | our CPU s | Verilator CPU s | ratio | run status | build wall s | build peak MB | census | cause |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| BlackParrot:1x1 | cmark | pass | no | 131.25 | 21.79 | 6.02 | pass | 489.5 | 6564 | schedule has 60678 static units (ico 0, comb 55687, clocked groups 315), 52 of 62803 dynamic, 28 forced dynamic | post-hook ok; stdout differs from Verilator |
-| BlackParrot:1x1 | dhry | pass | no | 137.96 | 22.78 | 6.06 | pass | 489.5 | 6564 | schedule has 60678 static units (ico 0, comb 55687, clocked groups 315), 52 of 62803 dynamic, 28 forced dynamic | post-hook ok; stdout differs from Verilator |
-| BlackParrot:1x1 | hello | pass | no | 0.17 | 0.04 | 4.25 | pass | 489.5 | 6564 | schedule has 60678 static units (ico 0, comb 55687, clocked groups 315), 52 of 62803 dynamic, 28 forced dynamic | post-hook ok; stdout differs from Verilator |
-| BlackParrot:2x2 | cmark | pass | no | 160.90 | 54.56 | 2.95 | pass | 714.6 | 6333 | schedule has 214902 static units (ico 0, comb 195723, clocked groups 1239), 196 of 222384 dynamic, 112 forced dynamic | post-hook ok; stdout differs from Verilator |
-| BlackParrot:2x2 | dhry | pass | no | 98.03 | 51.94 | 1.89 | pass | 714.6 | 6333 | schedule has 214902 static units (ico 0, comb 195723, clocked groups 1239), 196 of 222384 dynamic, 112 forced dynamic | post-hook ok; stdout differs from Verilator |
-| BlackParrot:2x2 | hello | pass | no | 2.18 | 0.78 | 2.79 | pass | 714.6 | 6333 | schedule has 214902 static units (ico 0, comb 195723, clocked groups 1239), 196 of 222384 dynamic, 112 forced dynamic | post-hook ok; stdout differs from Verilator |
-| BlackParrot:4x4 | - | rc=137 | - |  |  |  | build rc=137 | 506.4 | 23336 | schedule has 777406 static units (ico 0, comb 705601, clocked groups 3847), 676 of 802772 dynamic, 432 forced dynamic | rc=137: carc-native: no per-Definition static schedule (a unit of a child instance runs dynamically); flatten: 777406 static units |
-| Caliptra:default | - | diagnostic | - |  |  |  | build diagnostic | 237.4 | 8373 | schedule has 82284 static units (ico 0, comb 61467, clocked groups 2984), 3778 of 90490 dynamic, 234 forced dynamic | diagnostic: carcilator: cargo build of the generated crates failed |
-| Example:kind | friend | pass | yes | 0.25 | 0.21 | 1.19 | pass | 6.9 | 388 | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 2 of 7 dynamic, 1 forced dynamic | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 2 of 7 dynamic, 1 forced dynamic |
-| Example:kind | hello | pass | yes | 0.24 | 0.21 | 1.14 | pass | 6.9 | 388 | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 2 of 7 dynamic, 1 forced dynamic | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 2 of 7 dynamic, 1 forced dynamic |
-| Example:kind | user | pass | yes | 0.25 | 0.21 | 1.19 | pass | 6.9 | 388 | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 2 of 7 dynamic, 1 forced dynamic | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 2 of 7 dynamic, 1 forced dynamic |
-| Example:loud | hello | pass | yes | 0.28 | 0.21 | 1.33 | pass | 2.5 | 207 | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 3 of 7 dynamic, 0 forced dynamic | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 3 of 7 dynamic, 0 forced dynamic |
-| Example:loud | user | pass | yes | 0.25 | 0.21 | 1.19 | pass | 2.5 | 207 | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 3 of 7 dynamic, 0 forced dynamic | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 3 of 7 dynamic, 0 forced dynamic |
-| HammerBlade:16x8 | - | rc=137 | - |  |  |  | build rc=137 | 204.3 | 38423 | schedule has 1687878 static units (ico 0, comb 1555425, clocked groups 26472), 5231 of 1750322 dynamic, 0 forced dynamic | rc=137: carc-native: static plan failed: unsupported by the native generator: a unit of a child instance runs dynamically |
-| HammerBlade:2x1 | amoadd | pass | no | 259.41 | 40.67 | 6.38 | pass | 225.7 | 4760 | schedule has 45970 static units (ico 0, comb 42857, clocked groups 193), 135 of 47587 dynamic, 26 forced dynamic | post-hook ok; stdout differs from Verilator |
-| HammerBlade:2x1 | hello | pass | no | 7.13 | 0.04 | 178.25 | pass | 225.7 | 4760 | schedule has 45970 static units (ico 0, comb 42857, clocked groups 193), 135 of 47587 dynamic, 26 forced dynamic | post-hook ok; stdout differs from Verilator |
-| HummingbirdV2-E203:default | cmark | pass | yes | 142.75 | 59.82 | 2.39 | pass | 101.7 | 2029 | schedule has 18232 static units (ico 0, comb 17223, clocked groups 136), 540 of 21499 dynamic, 1 forced dynamic | schedule has 18232 static units (ico 0, comb 17223, clocked groups 136), 540 of 21499 dynamic, 1 forced dynamic |
-| HummingbirdV2-E203:default | dhry | pass | yes | 148.89 | 61.70 | 2.41 | pass | 101.7 | 2029 | schedule has 18232 static units (ico 0, comb 17223, clocked groups 136), 540 of 21499 dynamic, 1 forced dynamic | schedule has 18232 static units (ico 0, comb 17223, clocked groups 136), 540 of 21499 dynamic, 1 forced dynamic |
-| HummingbirdV2-E203:default | hello | pass | yes | 0.10 | 0.06 | 1.67 | pass | 101.7 | 2029 | schedule has 18232 static units (ico 0, comb 17223, clocked groups 136), 540 of 21499 dynamic, 1 forced dynamic | schedule has 18232 static units (ico 0, comb 17223, clocked groups 136), 540 of 21499 dynamic, 1 forced dynamic |
-| HummingbirdV2-E203:nodelay | cmark | pass | yes | 63.55 | 47.71 | 1.33 | pass | 101.7 | 1820 | schedule has 18766 static units (ico 0, comb 17237, clocked groups 154), 6 of 21499 dynamic, 1 forced dynamic | schedule has 18766 static units (ico 0, comb 17237, clocked groups 154), 6 of 21499 dynamic, 1 forced dynamic |
-| HummingbirdV2-E203:nodelay | dhry | pass | yes | 67.40 | 47.42 | 1.42 | pass | 101.7 | 1820 | schedule has 18766 static units (ico 0, comb 17237, clocked groups 154), 6 of 21499 dynamic, 1 forced dynamic | schedule has 18766 static units (ico 0, comb 17237, clocked groups 154), 6 of 21499 dynamic, 1 forced dynamic |
-| HummingbirdV2-E203:nodelay | hello | pass | yes | 0.00 | 0.00 |  | pass | 101.7 | 1820 | schedule has 18766 static units (ico 0, comb 17237, clocked groups 154), 6 of 21499 dynamic, 1 forced dynamic | schedule has 18766 static units (ico 0, comb 17237, clocked groups 154), 6 of 21499 dynamic, 1 forced dynamic |
-| NVDLA:default | - | diagnostic | - |  |  |  | build diagnostic | 599.1 | 12739 | schedule has 609526 static units (ico 0, comb 518531, clocked groups 10062), 5669 of 663016 dynamic, 20 forced dynamic | diagnostic: carcilator: cargo build of the generated crates failed |
-| OpenPiton:16x16 | - | rc=137 | - |  |  |  | build rc=137 | 4327.4 | 40876 |  | rc=137:  |
-| OpenPiton:1x1 | dhry | pass | - | 0.00 | 34.18 |  | timeout | 152.8 | 3488 | schedule has 24942 static units (ico 0, comb 17348, clocked groups 357), 525 of 25568 dynamic, 213 forced dynamic | timeout (run_timeout 346.2 s) |
-| OpenPiton:1x1 | fib | pass | - | 0.00 | 35.09 |  | timeout | 152.8 | 3488 | schedule has 24942 static units (ico 0, comb 17348, clocked groups 357), 525 of 25568 dynamic, 213 forced dynamic | timeout (run_timeout 364.3 s) |
-| OpenPiton:1x1 | hello | pass | - | 0.00 | 0.10 |  | timeout | 152.8 | 3488 | schedule has 24942 static units (ico 0, comb 17348, clocked groups 357), 525 of 25568 dynamic, 213 forced dynamic | timeout (run_timeout 120 s) |
-| OpenPiton:1x1 | token | pass | - | 0.00 | 34.78 |  | timeout | 152.8 | 3488 | schedule has 24942 static units (ico 0, comb 17348, clocked groups 357), 525 of 25568 dynamic, 213 forced dynamic | timeout (run_timeout 358.29999999999995 s) |
-| OpenPiton:2x2 | dhry | pass | - | 0.00 | 52.32 |  | timeout | 1353.7 | 11556 | schedule has 90870 static units (ico 0, comb 61988, clocked groups 825), 2040 of 93287 dynamic, 849 forced dynamic | timeout (run_timeout 518.6 s) |
-| OpenPiton:2x2 | fib | pass | - | 0.00 | 55.82 |  | timeout | 1353.7 | 11556 | schedule has 90870 static units (ico 0, comb 61988, clocked groups 825), 2040 of 93287 dynamic, 849 forced dynamic | timeout (run_timeout 541.7 s) |
-| OpenPiton:2x2 | hello | pass | - | 0.00 | 0.77 |  | timeout | 1353.7 | 11556 | schedule has 90870 static units (ico 0, comb 61988, clocked groups 825), 2040 of 93287 dynamic, 849 forced dynamic | timeout (run_timeout 120 s) |
-| OpenPiton:2x2 | token | pass | - | 0.00 | 52.56 |  | timeout | 1353.7 | 11556 | schedule has 90870 static units (ico 0, comb 61988, clocked groups 825), 2040 of 93287 dynamic, 849 forced dynamic | timeout (run_timeout 536.1 s) |
-| OpenPiton:4x4 | - | diagnostic | - |  |  |  | build diagnostic | 3638.3 | 34144 | schedule has 355434 static units (ico 0, comb 241400, clocked groups 2697), 8100 of 365015 dynamic, 3393 forced dynamic | diagnostic: carcilator: cargo build of the generated crates failed |
-| OpenPiton:8x8 | - | rc=137 | - |  |  |  | build rc=137 | 1543.3 | 28585 | schedule has 1425434 static units (ico 0, comb 970856, clocked groups 10185), 32340 of 1463671 dynamic, 13569 forced dynamic | rc=137: carc-native: copy forwarding: 35203 variables |
-| OpenTitan:default | aes | pass | yes | 39.61 | 78.07 | 0.51 | pass | 476.6 | 7254 | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic |
-| OpenTitan:default | cmark | pass | yes | 53.01 | 97.68 | 0.54 | pass | 476.6 | 7254 | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic |
-| OpenTitan:default | hello | pass | yes | 3.18 | 11.27 | 0.28 | pass | 476.6 | 7254 | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic |
-| OpenTitan:default | rsa | pass | yes | 54.12 | 79.10 | 0.68 | pass | 476.6 | 7254 | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic |
-| OpenTitan:default | sha | pass | yes | 43.00 | 76.05 | 0.57 | pass | 476.6 | 7254 | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic |
-| Servant:qerv | cmark | pass | yes | 46.94 | 41.73 | 1.12 | pass | 2.0 | 252 | schedule has 258 static units (ico 0, comb 231, clocked groups 2), 3 of 272 dynamic, 0 forced dynamic | schedule has 258 static units (ico 0, comb 231, clocked groups 2), 3 of 272 dynamic, 0 forced dynamic |
-| Servant:qerv | dhry | pass | yes | 47.37 | 41.98 | 1.13 | pass | 2.0 | 252 | schedule has 258 static units (ico 0, comb 231, clocked groups 2), 3 of 272 dynamic, 0 forced dynamic | schedule has 258 static units (ico 0, comb 231, clocked groups 2), 3 of 272 dynamic, 0 forced dynamic |
-| Servant:qerv | hello | pass | yes | 0.00 | 0.00 |  | pass | 2.0 | 252 | schedule has 258 static units (ico 0, comb 231, clocked groups 2), 3 of 272 dynamic, 0 forced dynamic | schedule has 258 static units (ico 0, comb 231, clocked groups 2), 3 of 272 dynamic, 0 forced dynamic |
-| Servant:qerv | phil | pass | yes | 52.76 | 46.26 | 1.14 | pass | 2.0 | 252 | schedule has 258 static units (ico 0, comb 231, clocked groups 2), 3 of 272 dynamic, 0 forced dynamic | schedule has 258 static units (ico 0, comb 231, clocked groups 2), 3 of 272 dynamic, 0 forced dynamic |
-| Servant:serv | cmark | pass | yes | 43.54 | 39.42 | 1.10 | pass | 1.4 | 273 | schedule has 245 static units (ico 0, comb 218, clocked groups 2), 3 of 259 dynamic, 0 forced dynamic | schedule has 245 static units (ico 0, comb 218, clocked groups 2), 3 of 259 dynamic, 0 forced dynamic |
-| Servant:serv | dhry | pass | yes | 47.95 | 43.19 | 1.11 | pass | 1.4 | 273 | schedule has 245 static units (ico 0, comb 218, clocked groups 2), 3 of 259 dynamic, 0 forced dynamic | schedule has 245 static units (ico 0, comb 218, clocked groups 2), 3 of 259 dynamic, 0 forced dynamic |
-| Servant:serv | hello | pass | yes | 0.02 | 0.02 | 1.00 | pass | 1.4 | 273 | schedule has 245 static units (ico 0, comb 218, clocked groups 2), 3 of 259 dynamic, 0 forced dynamic | schedule has 245 static units (ico 0, comb 218, clocked groups 2), 3 of 259 dynamic, 0 forced dynamic |
-| Servant:serv | phil | pass | yes | 51.37 | 46.00 | 1.12 | pass | 1.4 | 273 | schedule has 245 static units (ico 0, comb 218, clocked groups 2), 3 of 259 dynamic, 0 forced dynamic | schedule has 245 static units (ico 0, comb 218, clocked groups 2), 3 of 259 dynamic, 0 forced dynamic |
-| VeeR-EH1:asic | cmark | pass | yes | 54.97 | 44.30 | 1.24 | pass | 57.3 | 1840 | schedule has 12808 static units (ico 0, comb 10794, clocked groups 872), 1 of 13517 dynamic, 0 forced dynamic | schedule has 12808 static units (ico 0, comb 10794, clocked groups 872), 1 of 13517 dynamic, 0 forced dynamic |
-| VeeR-EH1:asic | cmark_iccm | pass | yes | 67.51 | 48.48 | 1.39 | pass | 57.3 | 1840 | schedule has 12808 static units (ico 0, comb 10794, clocked groups 872), 1 of 13517 dynamic, 0 forced dynamic | schedule has 12808 static units (ico 0, comb 10794, clocked groups 872), 1 of 13517 dynamic, 0 forced dynamic |
-| VeeR-EH1:asic | dhry | pass | yes | 69.95 | 48.55 | 1.44 | pass | 57.3 | 1840 | schedule has 12808 static units (ico 0, comb 10794, clocked groups 872), 1 of 13517 dynamic, 0 forced dynamic | schedule has 12808 static units (ico 0, comb 10794, clocked groups 872), 1 of 13517 dynamic, 0 forced dynamic |
-| VeeR-EH1:asic | hello | pass | yes | 0.01 | 0.00 |  | pass | 57.3 | 1840 | schedule has 12808 static units (ico 0, comb 10794, clocked groups 872), 1 of 13517 dynamic, 0 forced dynamic | schedule has 12808 static units (ico 0, comb 10794, clocked groups 872), 1 of 13517 dynamic, 0 forced dynamic |
-| VeeR-EH1:default | cmark | pass | yes | 49.66 | 59.36 | 0.84 | pass | 49.4 | 1796 | schedule has 12267 static units (ico 0, comb 10689, clocked groups 79), 1 of 12862 dynamic, 0 forced dynamic | schedule has 12267 static units (ico 0, comb 10689, clocked groups 79), 1 of 12862 dynamic, 0 forced dynamic |
-| VeeR-EH1:default | cmark_iccm | pass | yes | 68.72 | 60.87 | 1.13 | pass | 49.4 | 1796 | schedule has 12267 static units (ico 0, comb 10689, clocked groups 79), 1 of 12862 dynamic, 0 forced dynamic | schedule has 12267 static units (ico 0, comb 10689, clocked groups 79), 1 of 12862 dynamic, 0 forced dynamic |
-| VeeR-EH1:default | dhry | pass | yes | 73.92 | 60.75 | 1.22 | pass | 49.4 | 1796 | schedule has 12267 static units (ico 0, comb 10689, clocked groups 79), 1 of 12862 dynamic, 0 forced dynamic | schedule has 12267 static units (ico 0, comb 10689, clocked groups 79), 1 of 12862 dynamic, 0 forced dynamic |
-| VeeR-EH1:default | hello | pass | yes | 0.01 | 0.00 |  | pass | 49.4 | 1796 | schedule has 12267 static units (ico 0, comb 10689, clocked groups 79), 1 of 12862 dynamic, 0 forced dynamic | schedule has 12267 static units (ico 0, comb 10689, clocked groups 79), 1 of 12862 dynamic, 0 forced dynamic |
-| VeeR-EH1:hiperf | cmark | pass | yes | 43.85 | 63.15 | 0.69 | pass | 308.5 | 4366 | schedule has 33659 static units (ico 0, comb 29361, clocked groups 79), 1 of 36414 dynamic, 0 forced dynamic | schedule has 33659 static units (ico 0, comb 29361, clocked groups 79), 1 of 36414 dynamic, 0 forced dynamic |
-| VeeR-EH1:hiperf | cmark_iccm | pass | yes | 68.56 | 54.12 | 1.27 | pass | 308.5 | 4366 | schedule has 33659 static units (ico 0, comb 29361, clocked groups 79), 1 of 36414 dynamic, 0 forced dynamic | schedule has 33659 static units (ico 0, comb 29361, clocked groups 79), 1 of 36414 dynamic, 0 forced dynamic |
-| VeeR-EH1:hiperf | dhry | pass | yes | 76.93 | 57.06 | 1.35 | pass | 308.5 | 4366 | schedule has 33659 static units (ico 0, comb 29361, clocked groups 79), 1 of 36414 dynamic, 0 forced dynamic | schedule has 33659 static units (ico 0, comb 29361, clocked groups 79), 1 of 36414 dynamic, 0 forced dynamic |
-| VeeR-EH1:hiperf | hello | pass | yes | 0.02 | 0.01 | 2.00 | pass | 308.5 | 4366 | schedule has 33659 static units (ico 0, comb 29361, clocked groups 79), 1 of 36414 dynamic, 0 forced dynamic | schedule has 33659 static units (ico 0, comb 29361, clocked groups 79), 1 of 36414 dynamic, 0 forced dynamic |
-| VeeR-EH2:asic | cmark | pass | yes | 25.42 | 53.96 | 0.47 | pass | 375.7 | 4277 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic |
-| VeeR-EH2:asic | cmark_iccm | pass | yes | 19.05 | 35.14 | 0.54 | pass | 375.7 | 4277 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic |
-| VeeR-EH2:asic | cmark_iccm_mt | pass | yes | 31.42 | 52.07 | 0.60 | pass | 375.7 | 4277 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic |
-| VeeR-EH2:asic | cmark_mt | pass | yes | 38.27 | 66.26 | 0.58 | pass | 375.7 | 4277 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic |
-| VeeR-EH2:asic | dhry | pass | yes | 21.95 | 37.82 | 0.58 | pass | 375.7 | 4277 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic |
-| VeeR-EH2:asic | dhry_mt | pass | yes | 24.04 | 36.73 | 0.65 | pass | 375.7 | 4277 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic |
-| VeeR-EH2:asic | hello | pass | yes | 0.08 | 0.12 | 0.67 | pass | 375.7 | 4277 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic |
-| VeeR-EH2:default | cmark | pass | yes | 23.66 | 36.20 | 0.65 | pass | 329.3 | 4123 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic |
-| VeeR-EH2:default | cmark_iccm | pass | yes | 29.23 | 34.98 | 0.84 | pass | 329.3 | 4123 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic |
-| VeeR-EH2:default | cmark_iccm_mt | pass | yes | 35.48 | 33.84 | 1.05 | pass | 329.3 | 4123 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic |
-| VeeR-EH2:default | cmark_mt | pass | yes | 42.27 | 41.42 | 1.02 | pass | 329.3 | 4123 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic |
-| VeeR-EH2:default | dhry | pass | yes | 35.44 | 35.00 | 1.01 | pass | 329.3 | 4123 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic |
-| VeeR-EH2:default | dhry_mt | pass | yes | 45.49 | 35.70 | 1.27 | pass | 329.3 | 4123 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic |
-| VeeR-EH2:default | hello | pass | yes | 0.05 | 0.04 | 1.25 | pass | 329.3 | 4123 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic |
-| VeeR-EH2:hiperf | cmark | pass | yes | 18.26 | 58.69 | 0.31 | pass | 944.0 | 7079 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic |
-| VeeR-EH2:hiperf | cmark_iccm | pass | yes | 29.38 | 62.91 | 0.47 | pass | 944.0 | 7079 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic |
-| VeeR-EH2:hiperf | cmark_iccm_mt | pass | yes | 42.09 | 74.24 | 0.57 | pass | 944.0 | 7079 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic |
-| VeeR-EH2:hiperf | cmark_mt | pass | yes | 34.96 | 65.05 | 0.54 | pass | 944.0 | 7079 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic |
-| VeeR-EH2:hiperf | dhry | pass | yes | 34.76 | 54.28 | 0.64 | pass | 944.0 | 7079 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic |
-| VeeR-EH2:hiperf | dhry_mt | pass | yes | 53.68 | 54.69 | 0.98 | pass | 944.0 | 7079 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic |
-| VeeR-EH2:hiperf | hello | pass | yes | 0.12 | 0.14 | 0.86 | pass | 944.0 | 7079 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic |
-| VeeR-EL2:asic | cmark | pass | yes | 61.96 | 36.72 | 1.69 | pass | 108.2 | 2508 | schedule has 18656 static units (ico 0, comb 15703, clocked groups 1777), 3 of 19490 dynamic, 0 forced dynamic | schedule has 18656 static units (ico 0, comb 15703, clocked groups 1777), 3 of 19490 dynamic, 0 forced dynamic |
-| VeeR-EL2:asic | cmark_iccm | pass | yes | 64.01 | 37.34 | 1.71 | pass | 108.2 | 2508 | schedule has 18656 static units (ico 0, comb 15703, clocked groups 1777), 3 of 19490 dynamic, 0 forced dynamic | schedule has 18656 static units (ico 0, comb 15703, clocked groups 1777), 3 of 19490 dynamic, 0 forced dynamic |
-| VeeR-EL2:asic | dhry | pass | yes | 64.71 | 36.49 | 1.77 | pass | 108.2 | 2508 | schedule has 18656 static units (ico 0, comb 15703, clocked groups 1777), 3 of 19490 dynamic, 0 forced dynamic | schedule has 18656 static units (ico 0, comb 15703, clocked groups 1777), 3 of 19490 dynamic, 0 forced dynamic |
-| VeeR-EL2:asic | hello | pass | yes | 0.06 | 0.03 | 2.00 | pass | 108.2 | 2508 | schedule has 18656 static units (ico 0, comb 15703, clocked groups 1777), 3 of 19490 dynamic, 0 forced dynamic | schedule has 18656 static units (ico 0, comb 15703, clocked groups 1777), 3 of 19490 dynamic, 0 forced dynamic |
-| VeeR-EL2:default | cmark | pass | yes | 32.30 | 46.62 | 0.69 | pass | 99.8 | 2412 | schedule has 16941 static units (ico 0, comb 14009, clocked groups 41), 3 of 17757 dynamic, 0 forced dynamic | schedule has 16941 static units (ico 0, comb 14009, clocked groups 41), 3 of 17757 dynamic, 0 forced dynamic |
-| VeeR-EL2:default | cmark_iccm | pass | yes | 36.02 | 50.38 | 0.71 | pass | 99.8 | 2412 | schedule has 16941 static units (ico 0, comb 14009, clocked groups 41), 3 of 17757 dynamic, 0 forced dynamic | schedule has 16941 static units (ico 0, comb 14009, clocked groups 41), 3 of 17757 dynamic, 0 forced dynamic |
-| VeeR-EL2:default | dhry | pass | yes | 40.31 | 49.57 | 0.81 | pass | 99.8 | 2412 | schedule has 16941 static units (ico 0, comb 14009, clocked groups 41), 3 of 17757 dynamic, 0 forced dynamic | schedule has 16941 static units (ico 0, comb 14009, clocked groups 41), 3 of 17757 dynamic, 0 forced dynamic |
-| VeeR-EL2:default | hello | pass | yes | 0.01 | 0.02 | 0.50 | pass | 99.8 | 2412 | schedule has 16941 static units (ico 0, comb 14009, clocked groups 41), 3 of 17757 dynamic, 0 forced dynamic | schedule has 16941 static units (ico 0, comb 14009, clocked groups 41), 3 of 17757 dynamic, 0 forced dynamic |
-| VeeR-EL2:hiperf | cmark | pass | yes | 28.93 | 51.88 | 0.56 | pass | 184.2 | 3354 | schedule has 26157 static units (ico 0, comb 21689, clocked groups 41), 3 of 27069 dynamic, 0 forced dynamic | schedule has 26157 static units (ico 0, comb 21689, clocked groups 41), 3 of 27069 dynamic, 0 forced dynamic |
-| VeeR-EL2:hiperf | cmark_iccm | pass | yes | 31.52 | 52.31 | 0.60 | pass | 184.2 | 3354 | schedule has 26157 static units (ico 0, comb 21689, clocked groups 41), 3 of 27069 dynamic, 0 forced dynamic | schedule has 26157 static units (ico 0, comb 21689, clocked groups 41), 3 of 27069 dynamic, 0 forced dynamic |
-| VeeR-EL2:hiperf | dhry | pass | yes | 37.91 | 54.90 | 0.69 | pass | 184.2 | 3354 | schedule has 26157 static units (ico 0, comb 21689, clocked groups 41), 3 of 27069 dynamic, 0 forced dynamic | schedule has 26157 static units (ico 0, comb 21689, clocked groups 41), 3 of 27069 dynamic, 0 forced dynamic |
-| VeeR-EL2:hiperf | hello | pass | yes | 0.03 | 0.02 | 1.50 | pass | 184.2 | 3354 | schedule has 26157 static units (ico 0, comb 21689, clocked groups 41), 3 of 27069 dynamic, 0 forced dynamic | schedule has 26157 static units (ico 0, comb 21689, clocked groups 41), 3 of 27069 dynamic, 0 forced dynamic |
-| Vortex:huge | - | rc=137 | - |  |  |  | build rc=137 | 4906.1 | 34230 | schedule has 1779155 static units (ico 0, comb 1285636, clocked groups 514), 187379 of 1973704 dynamic, 157168 forced dynamic | rc=137: carc-native: copy forwarding: 74806 variables |
-| Vortex:mini | - | diagnostic | - |  |  |  | build diagnostic | 75.7 | 2224 | schedule has 19236 static units (ico 0, comb 14935, clocked groups 6), 1489 of 20783 dynamic, 1250 forced dynamic | diagnostic: carcilator: cargo build of the generated crates failed |
-| Vortex:sane | - | diagnostic | - |  |  |  | build diagnostic | 1178.6 | 31909 | schedule has 218975 static units (ico 0, comb 157859, clocked groups 66), 23361 of 243234 dynamic, 19582 forced dynamic | diagnostic: carcilator: cargo build of the generated crates failed |
-| XiangShan:default-chisel3 | - | diagnostic | - |  |  |  | build diagnostic | 65.2 | 6729 |  | diagnostic: compiling /mnt/bulk/carc-bench/rtlmeter/work/XiangShan/default-chisel3/compile-0/cppSourceFiles/flash.cpp failed: (record ends here; no further error text in the record) |
-| XiangShan:default-chisel6 | - | diagnostic | - |  |  |  | build diagnostic | 40.6 | 3880 |  | diagnostic: compiling /mnt/bulk/carc-bench/rtlmeter/work/XiangShan/default-chisel6/compile-0/cppSourceFiles/flash.cpp failed: (record ends here; no further error text in the record) |
-| XiangShan:mini-chisel3 | - | diagnostic | - |  |  |  | build diagnostic | 25.4 | 2987 |  | diagnostic: compiling /mnt/bulk/carc-bench/rtlmeter/work/XiangShan/mini-chisel3/compile-0/cppSourceFiles/flash.cpp failed: (record ends here; no further error text in the record) |
-| XiangShan:mini-chisel6 | - | diagnostic | - |  |  |  | build diagnostic | 16.4 | 1795 |  | diagnostic: compiling /mnt/bulk/carc-bench/rtlmeter/work/XiangShan/mini-chisel6/compile-0/cppSourceFiles/flash.cpp failed: (record ends here; no further error text in the record) |
-| XuanTie-C906:default | cmark | pass | yes | 23.67 | 37.90 | 0.62 | pass | 295.2 | 4166 | schedule has 42704 static units (ico 0, comb 35750, clocked groups 811), 33 of 45720 dynamic, 20 forced dynamic | schedule has 42704 static units (ico 0, comb 35750, clocked groups 811), 33 of 45720 dynamic, 20 forced dynamic |
-| XuanTie-C906:default | hello | pass | yes | 0.02 | 0.06 | 0.33 | pass | 295.2 | 4166 | schedule has 42704 static units (ico 0, comb 35750, clocked groups 811), 33 of 45720 dynamic, 20 forced dynamic | schedule has 42704 static units (ico 0, comb 35750, clocked groups 811), 33 of 45720 dynamic, 20 forced dynamic |
-| XuanTie-C906:default | memcpy | pass | yes | 31.06 | 37.91 | 0.82 | pass | 295.2 | 4166 | schedule has 42704 static units (ico 0, comb 35750, clocked groups 811), 33 of 45720 dynamic, 20 forced dynamic | schedule has 42704 static units (ico 0, comb 35750, clocked groups 811), 33 of 45720 dynamic, 20 forced dynamic |
-| XuanTie-C910:default | cmark | pass | yes | 44.39 | 61.55 | 0.72 | pass | 336.2 | 4747 | schedule has 237676 static units (ico 0, comb 216526, clocked groups 5154), 34 of 279415 dynamic, 18 forced dynamic | schedule has 237676 static units (ico 0, comb 216526, clocked groups 5154), 34 of 279415 dynamic, 18 forced dynamic |
-| XuanTie-C910:default | hello | pass | yes | 0.18 | 1.38 | 0.13 | pass | 336.2 | 4747 | schedule has 237676 static units (ico 0, comb 216526, clocked groups 5154), 34 of 279415 dynamic, 18 forced dynamic | schedule has 237676 static units (ico 0, comb 216526, clocked groups 5154), 34 of 279415 dynamic, 18 forced dynamic |
-| XuanTie-C910:default | memcpy | pass | yes | 55.54 | 71.93 | 0.77 | pass | 336.2 | 4747 | schedule has 237676 static units (ico 0, comb 216526, clocked groups 5154), 34 of 279415 dynamic, 18 forced dynamic | schedule has 237676 static units (ico 0, comb 216526, clocked groups 5154), 34 of 279415 dynamic, 18 forced dynamic |
-| XuanTie-E902:default | cmark | pass | yes | 126.38 | 165.81 | 0.76 | pass | 33.2 | 1449 | schedule has 12792 static units (ico 0, comb 11550, clocked groups 95), 31 of 13782 dynamic, 18 forced dynamic | schedule has 12792 static units (ico 0, comb 11550, clocked groups 95), 31 of 13782 dynamic, 18 forced dynamic |
-| XuanTie-E902:default | hello | pass | yes | 0.01 | 0.02 | 0.50 | pass | 33.2 | 1449 | schedule has 12792 static units (ico 0, comb 11550, clocked groups 95), 31 of 13782 dynamic, 18 forced dynamic | schedule has 12792 static units (ico 0, comb 11550, clocked groups 95), 31 of 13782 dynamic, 18 forced dynamic |
-| XuanTie-E902:default | memcpy | pass | yes | 136.19 | 172.92 | 0.79 | pass | 33.2 | 1449 | schedule has 12792 static units (ico 0, comb 11550, clocked groups 95), 31 of 13782 dynamic, 18 forced dynamic | schedule has 12792 static units (ico 0, comb 11550, clocked groups 95), 31 of 13782 dynamic, 18 forced dynamic |
-| XuanTie-E906:default | cmark | pass | yes | 85.82 | 99.49 | 0.86 | pass | 129.2 | 3064 | schedule has 30880 static units (ico 0, comb 28471, clocked groups 636), 32 of 33057 dynamic, 18 forced dynamic | schedule has 30880 static units (ico 0, comb 28471, clocked groups 636), 32 of 33057 dynamic, 18 forced dynamic |
-| XuanTie-E906:default | hello | pass | yes | 0.04 | 0.07 | 0.57 | pass | 129.2 | 3064 | schedule has 30880 static units (ico 0, comb 28471, clocked groups 636), 32 of 33057 dynamic, 18 forced dynamic | schedule has 30880 static units (ico 0, comb 28471, clocked groups 636), 32 of 33057 dynamic, 18 forced dynamic |
-| XuanTie-E906:default | memcpy | pass | yes | 94.43 | 105.70 | 0.89 | pass | 129.2 | 3064 | schedule has 30880 static units (ico 0, comb 28471, clocked groups 636), 32 of 33057 dynamic, 18 forced dynamic | schedule has 30880 static units (ico 0, comb 28471, clocked groups 636), 32 of 33057 dynamic, 18 forced dynamic |
-
-## Collector output (rtlmeter_collect.py)
+| config | test | build | stdout = Verilator | our CPU s | Verilator CPU s | ratio | ratio 2026-11-04 | run status | build wall s | build peak MB | census | cause |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| BlackParrot:1x1 | cmark | pass | yes | 55.89 | 29.44 | 1.90 | 6.02 | pass | 119.0 | 6906 | schedule has 60706 static units (ico 0, comb 55706, clocked groups 315), 24 of 62803 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| BlackParrot:1x1 | dhry | pass | yes | 56.66 | 38.37 | 1.48 | 6.06 | pass | 119.0 | 6906 | schedule has 60706 static units (ico 0, comb 55706, clocked groups 315), 24 of 62803 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| BlackParrot:1x1 | hello | pass | yes | 0.17 | 0.08 | 2.12 | 4.25 | pass | 119.0 | 6906 | schedule has 60706 static units (ico 0, comb 55706, clocked groups 315), 24 of 62803 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| BlackParrot:2x2 | cmark | pass | yes | 106.84 | 56.44 | 1.89 | 2.95 | pass | 440.6 | 6563 | schedule has 215014 static units (ico 0, comb 195799, clocked groups 1239), 84 of 222384 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| BlackParrot:2x2 | dhry | pass | yes | 44.51 | 54.05 | 0.82 | 1.89 | pass | 440.6 | 6563 | schedule has 215014 static units (ico 0, comb 195799, clocked groups 1239), 84 of 222384 dynamic, 0 forced dynamic | - |
+| BlackParrot:2x2 | hello | pass | yes | 1.11 | 0.80 | 1.39 | 2.79 | pass | 440.6 | 6563 | schedule has 215014 static units (ico 0, comb 195799, clocked groups 1239), 84 of 222384 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| BlackParrot:4x4 | - | rc=137 | - |  |  |  |  | build rc=137 | 171.5 | 15695 | schedule has 777838 static units (ico 0, comb 705905, clocked groups 3847), 244 of 802772 dynamic, 0 forced dynamic | OOM under the runner's 18 GB cap |
+| Caliptra:default | hello | pass | yes | 26.62 | 3.27 | 8.14 | - | pass | 1166.4 | 8054 | schedule has 84928 static units (ico 0, comb 62845, clocked groups 4224), 1134 of 90490 dynamic, 239 forced dynamic | slower than Verilator; no failure |
+| Caliptra:default | hmac | pass | yes | 410.27 | 49.65 | 8.26 | - | pass | 1166.4 | 8054 | schedule has 84928 static units (ico 0, comb 62845, clocked groups 4224), 1134 of 90490 dynamic, 239 forced dynamic | slower than Verilator; no failure |
+| Caliptra:default | mlkem | pass | yes | 1669.59 | 198.89 | 8.39 | - | pass | 1166.4 | 8054 | schedule has 84928 static units (ico 0, comb 62845, clocked groups 4224), 1134 of 90490 dynamic, 239 forced dynamic | slower than Verilator; no failure |
+| Caliptra:default | sha3 | pass | yes | 524.11 | 62.15 | 8.43 | - | pass | 1166.4 | 8054 | schedule has 84928 static units (ico 0, comb 62845, clocked groups 4224), 1134 of 90490 dynamic, 239 forced dynamic | slower than Verilator; no failure |
+| Caliptra:default | trng | pass | yes | 667.22 | 80.71 | 8.27 | - | pass | 1166.4 | 8054 | schedule has 84928 static units (ico 0, comb 62845, clocked groups 4224), 1134 of 90490 dynamic, 239 forced dynamic | slower than Verilator; no failure |
+| Example:kind | friend | pass | yes | 0.28 | 0.20 | 1.40 | 1.19 | pass | 5.6 | 394 | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 2 of 7 dynamic, 1 forced dynamic | slower than Verilator; no failure |
+| Example:kind | hello | pass | yes | 0.28 | 0.21 | 1.33 | 1.14 | pass | 5.6 | 394 | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 2 of 7 dynamic, 1 forced dynamic | slower than Verilator; no failure |
+| Example:kind | user | pass | yes | 0.28 | 0.21 | 1.33 | 1.19 | pass | 5.6 | 394 | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 2 of 7 dynamic, 1 forced dynamic | slower than Verilator; no failure |
+| Example:loud | hello | pass | yes | 0.29 | 0.21 | 1.38 | 1.33 | pass | 2.1 | 211 | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 3 of 7 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| Example:loud | user | pass | yes | 0.30 | 0.22 | 1.36 | 1.19 | pass | 2.1 | 211 | schedule has 2 static units (ico 0, comb 0, clocked groups 2), 3 of 7 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| HammerBlade:16x8 | - | rc=137 | - |  |  |  |  | build rc=137 | 148.6 | 18416 | schedule has 1687878 static units (ico 0, comb 1555425, clocked groups 26472), 5231 of 1750322 dynamic, 0 forced dynamic | OOM under the runner's 18 GB cap |
+| HammerBlade:2x1 | amoadd | pass | yes | 72.69 | 41.90 | 1.73 | 6.38 | pass | 94.0 | 5012 | schedule has 45993 static units (ico 0, comb 42871, clocked groups 193), 112 of 47587 dynamic, 3 forced dynamic | slower than Verilator; no failure |
+| HammerBlade:2x1 | hello | pass | yes | 0.02 | 0.04 | 0.50 | 178.25 | pass | 94.0 | 5012 | schedule has 45993 static units (ico 0, comb 42871, clocked groups 193), 112 of 47587 dynamic, 3 forced dynamic | - |
+| HummingbirdV2-E203:default | cmark | pass | yes | 4.71 | 69.53 | 0.07 | 2.39 | pass | 158.3 | 1889 | schedule has 18767 static units (ico 0, comb 17237, clocked groups 154), 5 of 21499 dynamic, 0 forced dynamic | - |
+| HummingbirdV2-E203:default | dhry | pass | yes | 5.77 | 66.92 | 0.09 | 2.41 | pass | 158.3 | 1889 | schedule has 18767 static units (ico 0, comb 17237, clocked groups 154), 5 of 21499 dynamic, 0 forced dynamic | - |
+| HummingbirdV2-E203:default | hello | pass | yes | 0.01 | 0.06 | 0.17 | 1.67 | pass | 158.3 | 1889 | schedule has 18767 static units (ico 0, comb 17237, clocked groups 154), 5 of 21499 dynamic, 0 forced dynamic | - |
+| HummingbirdV2-E203:nodelay | cmark | pass | yes | 53.70 | 49.36 | 1.09 | 1.33 | pass | 122.5 | 1887 | schedule has 18767 static units (ico 0, comb 17237, clocked groups 154), 5 of 21499 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| HummingbirdV2-E203:nodelay | dhry | pass | yes | 63.29 | 56.81 | 1.11 | 1.42 | pass | 122.5 | 1887 | schedule has 18767 static units (ico 0, comb 17237, clocked groups 154), 5 of 21499 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| HummingbirdV2-E203:nodelay | hello | pass | yes | 0.00 | 0.00 | n/a |  | pass | 122.5 | 1887 | schedule has 18767 static units (ico 0, comb 17237, clocked groups 154), 5 of 21499 dynamic, 0 forced dynamic | Verilator CPU 0.00 s (below timer resolution); ratio undefined |
+| NVDLA:default | - | timeout | - |  |  |  |  | build timeout | 10801.0 |  | schedule has 615182 static units (ico 0, comb 518551, clocked groups 15698), 13 of 663016 dynamic, 0 forced dynamic | rerun with 45 GB cap; build timeout at 10801 s |
+| OpenPiton:16x16 | - | rc=137 | - |  |  |  |  | build rc=137 | 48.3 | 18410 | - | OOM under the runner's 18 GB cap |
+| OpenPiton:1x1 | dhry | pass | yes | 37.48 | 34.32 | 1.09 |  | pass | 55.3 | 3449 | schedule has 25440 static units (ico 0, comb 17439, clocked groups 357), 27 of 25568 dynamic, 5 forced dynamic | slower than Verilator; no failure |
+| OpenPiton:1x1 | fib | pass | yes | 30.84 | 35.98 | 0.86 |  | pass | 55.3 | 3449 | schedule has 25440 static units (ico 0, comb 17439, clocked groups 357), 27 of 25568 dynamic, 5 forced dynamic | - |
+| OpenPiton:1x1 | hello | pass | yes | 0.09 | 0.10 | 0.90 |  | pass | 55.3 | 3449 | schedule has 25440 static units (ico 0, comb 17439, clocked groups 357), 27 of 25568 dynamic, 5 forced dynamic | - |
+| OpenPiton:1x1 | token | pass | yes | 30.44 | 35.32 | 0.86 |  | pass | 55.3 | 3449 | schedule has 25440 static units (ico 0, comb 17439, clocked groups 357), 27 of 25568 dynamic, 5 forced dynamic | - |
+| OpenPiton:2x2 | - | diagnostic | - |  |  |  | - | build diagnostic | 1063.8 | 9792 | schedule has 92862 static units (ico 0, comb 62352, clocked groups 825), 48 of 93287 dynamic, 17 forced dynamic | diagnostic: carcilator: cargo build of the generated crates failed |
+| OpenPiton:4x4 | - | diagnostic | - |  |  |  |  | build diagnostic | 247.9 | 14296 | schedule has 363402 static units (ico 0, comb 242856, clocked groups 2697), 132 of 365015 dynamic, 65 forced dynamic | diagnostic: carcilator: cargo build of the generated crates failed |
+| OpenPiton:8x8 | - | rc=137 | - |  |  |  |  | build rc=137 | 2927.0 | 18418 | schedule has 1457306 static units (ico 0, comb 976680, clocked groups 10185), 468 of 1463671 dynamic, 257 forced dynamic | rc=137: carc-native: function f0 of Def (instance 0) is not called typed from event-driven code: unsupported by the native generator: system task in a function called f |
+| OpenTitan:default | aes | pass | yes | 21.71 | 77.22 | 0.28 | 0.51 | pass | 325.4 | 5817 | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic | - |
+| OpenTitan:default | cmark | pass | yes | 28.75 | 101.84 | 0.28 | 0.54 | pass | 325.4 | 5817 | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic | - |
+| OpenTitan:default | hello | pass | yes | 2.13 | 11.73 | 0.18 | 0.28 | pass | 325.4 | 5817 | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic | - |
+| OpenTitan:default | rsa | pass | yes | 28.74 | 81.93 | 0.35 | 0.68 | pass | 325.4 | 5817 | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic | - |
+| OpenTitan:default | sha | pass | yes | 23.31 | 80.05 | 0.29 | 0.57 | pass | 325.4 | 5817 | schedule has 175993 static units (ico 0, comb 136729, clocked groups 402), 94 of 208634 dynamic, 82 forced dynamic | - |
+| Servant:qerv | cmark | pass | yes | 43.47 | 41.05 | 1.06 | 1.12 | pass | 1.4 | 263 | schedule has 258 static units (ico 0, comb 231, clocked groups 2), 3 of 272 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| Servant:qerv | dhry | pass | yes | 44.15 | 41.52 | 1.06 | 1.13 | pass | 1.4 | 263 | schedule has 258 static units (ico 0, comb 231, clocked groups 2), 3 of 272 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| Servant:qerv | hello | pass | yes | 0.00 | 0.00 | n/a |  | pass | 1.4 | 263 | schedule has 258 static units (ico 0, comb 231, clocked groups 2), 3 of 272 dynamic, 0 forced dynamic | Verilator CPU 0.00 s (below timer resolution); ratio undefined |
+| Servant:qerv | phil | pass | yes | 48.67 | 46.07 | 1.06 | 1.14 | pass | 1.4 | 263 | schedule has 258 static units (ico 0, comb 231, clocked groups 2), 3 of 272 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| Servant:serv | cmark | pass | yes | 40.16 | 39.57 | 1.01 | 1.10 | pass | 1.3 | 268 | schedule has 245 static units (ico 0, comb 218, clocked groups 2), 3 of 259 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| Servant:serv | dhry | pass | yes | 43.51 | 43.69 | 1.00 | 1.11 | pass | 1.3 | 268 | schedule has 245 static units (ico 0, comb 218, clocked groups 2), 3 of 259 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| Servant:serv | hello | pass | yes | 0.02 | 0.02 | 1.00 | 1.00 | pass | 1.3 | 268 | schedule has 245 static units (ico 0, comb 218, clocked groups 2), 3 of 259 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| Servant:serv | phil | pass | yes | 46.31 | 46.68 | 0.99 | 1.12 | pass | 1.3 | 268 | schedule has 245 static units (ico 0, comb 218, clocked groups 2), 3 of 259 dynamic, 0 forced dynamic | - |
+| VeeR-EH1:asic | cmark | pass | yes | 56.34 | 43.86 | 1.28 | 1.24 | pass | 22.6 | 1819 | schedule has 12808 static units (ico 0, comb 10794, clocked groups 872), 1 of 13517 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| VeeR-EH1:asic | cmark_iccm | pass | yes | 68.32 | 45.22 | 1.51 | 1.39 | pass | 22.6 | 1819 | schedule has 12808 static units (ico 0, comb 10794, clocked groups 872), 1 of 13517 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| VeeR-EH1:asic | dhry | pass | yes | 70.30 | 43.87 | 1.60 | 1.44 | pass | 22.6 | 1819 | schedule has 12808 static units (ico 0, comb 10794, clocked groups 872), 1 of 13517 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| VeeR-EH1:asic | hello | pass | yes | 0.01 | 0.00 | n/a |  | pass | 22.6 | 1819 | schedule has 12808 static units (ico 0, comb 10794, clocked groups 872), 1 of 13517 dynamic, 0 forced dynamic | Verilator CPU 0.00 s (below timer resolution); ratio undefined |
+| VeeR-EH1:default | cmark | pass | yes | 48.88 | 58.76 | 0.83 | 0.84 | pass | 21.6 | 1805 | schedule has 12267 static units (ico 0, comb 10689, clocked groups 79), 1 of 12862 dynamic, 0 forced dynamic | - |
+| VeeR-EH1:default | cmark_iccm | pass | yes | 68.04 | 60.19 | 1.13 | 1.13 | pass | 21.6 | 1805 | schedule has 12267 static units (ico 0, comb 10689, clocked groups 79), 1 of 12862 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| VeeR-EH1:default | dhry | pass | yes | 73.58 | 60.50 | 1.22 | 1.22 | pass | 21.6 | 1805 | schedule has 12267 static units (ico 0, comb 10689, clocked groups 79), 1 of 12862 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| VeeR-EH1:default | hello | pass | yes | 0.00 | 0.00 | n/a |  | pass | 21.6 | 1805 | schedule has 12267 static units (ico 0, comb 10689, clocked groups 79), 1 of 12862 dynamic, 0 forced dynamic | Verilator CPU 0.00 s (below timer resolution); ratio undefined |
+| VeeR-EH1:hiperf | cmark | pass | yes | 43.06 | 56.69 | 0.76 | 0.69 | pass | 47.2 | 4621 | schedule has 33659 static units (ico 0, comb 29361, clocked groups 79), 1 of 36414 dynamic, 0 forced dynamic | - |
+| VeeR-EH1:hiperf | cmark_iccm | pass | yes | 66.74 | 57.11 | 1.17 | 1.27 | pass | 47.2 | 4621 | schedule has 33659 static units (ico 0, comb 29361, clocked groups 79), 1 of 36414 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| VeeR-EH1:hiperf | dhry | pass | yes | 75.01 | 55.18 | 1.36 | 1.35 | pass | 47.2 | 4621 | schedule has 33659 static units (ico 0, comb 29361, clocked groups 79), 1 of 36414 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| VeeR-EH1:hiperf | hello | pass | yes | 0.01 | 0.01 | 1.00 | 2.00 | pass | 47.2 | 4621 | schedule has 33659 static units (ico 0, comb 29361, clocked groups 79), 1 of 36414 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| VeeR-EH2:asic | cmark | pass | yes | 22.37 | 53.74 | 0.42 | 0.47 | pass | 54.0 | 4524 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:asic | cmark_iccm | pass | yes | 17.23 | 34.46 | 0.50 | 0.54 | pass | 54.0 | 4524 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:asic | cmark_iccm_mt | pass | yes | 28.58 | 54.21 | 0.53 | 0.60 | pass | 54.0 | 4524 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:asic | cmark_mt | pass | yes | 34.15 | 70.42 | 0.48 | 0.58 | pass | 54.0 | 4524 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:asic | dhry | pass | yes | 20.04 | 35.94 | 0.56 | 0.58 | pass | 54.0 | 4524 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:asic | dhry_mt | pass | yes | 22.82 | 42.34 | 0.54 | 0.65 | pass | 54.0 | 4524 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:asic | hello | pass | yes | 0.07 | 0.14 | 0.50 | 0.67 | pass | 54.0 | 4524 | schedule has 38125 static units (ico 0, comb 32317, clocked groups 2594), 1 of 39839 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:default | cmark | pass | yes | 23.27 | 37.42 | 0.62 | 0.65 | pass | 50.4 | 4345 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:default | cmark_iccm | pass | yes | 28.27 | 36.04 | 0.78 | 0.84 | pass | 50.4 | 4345 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:default | cmark_iccm_mt | pass | yes | 33.58 | 35.38 | 0.95 | 1.05 | pass | 50.4 | 4345 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:default | cmark_mt | pass | yes | 42.49 | 42.10 | 1.01 | 1.02 | pass | 50.4 | 4345 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| VeeR-EH2:default | dhry | pass | yes | 35.24 | 36.47 | 0.97 | 1.01 | pass | 50.4 | 4345 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:default | dhry_mt | pass | yes | 41.55 | 35.74 | 1.16 | 1.27 | pass | 50.4 | 4345 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| VeeR-EH2:default | hello | pass | yes | 0.05 | 0.04 | 1.25 | 1.25 | pass | 50.4 | 4345 | schedule has 35851 static units (ico 0, comb 30180, clocked groups 83), 1 of 37106 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| VeeR-EH2:hiperf | cmark | pass | yes | 15.97 | 56.64 | 0.28 | 0.31 | pass | 82.4 | 7446 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:hiperf | cmark_iccm | pass | yes | 23.52 | 60.95 | 0.39 | 0.47 | pass | 82.4 | 7446 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:hiperf | cmark_iccm_mt | pass | yes | 33.89 | 74.04 | 0.46 | 0.57 | pass | 82.4 | 7446 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:hiperf | cmark_mt | pass | yes | 29.27 | 66.21 | 0.44 | 0.54 | pass | 82.4 | 7446 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:hiperf | dhry | pass | yes | 26.82 | 55.76 | 0.48 | 0.64 | pass | 82.4 | 7446 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:hiperf | dhry_mt | pass | yes | 42.23 | 57.37 | 0.74 | 0.98 | pass | 82.4 | 7446 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | - |
+| VeeR-EH2:hiperf | hello | pass | yes | 0.09 | 0.13 | 0.69 | 0.86 | pass | 82.4 | 7446 | schedule has 64747 static units (ico 0, comb 55492, clocked groups 83), 1 of 66002 dynamic, 0 forced dynamic | - |
+| VeeR-EL2:asic | cmark | pass | yes | 35.36 | 36.78 | 0.96 | 1.69 | pass | 36.8 | 2434 | schedule has 18656 static units (ico 0, comb 15703, clocked groups 1777), 3 of 19490 dynamic, 0 forced dynamic | - |
+| VeeR-EL2:asic | cmark_iccm | pass | yes | 35.82 | 37.47 | 0.96 | 1.71 | pass | 36.8 | 2434 | schedule has 18656 static units (ico 0, comb 15703, clocked groups 1777), 3 of 19490 dynamic, 0 forced dynamic | - |
+| VeeR-EL2:asic | dhry | pass | yes | 36.29 | 36.35 | 1.00 | 1.77 | pass | 36.8 | 2434 | schedule has 18656 static units (ico 0, comb 15703, clocked groups 1777), 3 of 19490 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| VeeR-EL2:asic | hello | pass | yes | 0.03 | 0.03 | 1.00 | 2.00 | pass | 36.8 | 2434 | schedule has 18656 static units (ico 0, comb 15703, clocked groups 1777), 3 of 19490 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| VeeR-EL2:default | cmark | pass | yes | 29.41 | 45.56 | 0.65 | 0.69 | pass | 34.4 | 2396 | schedule has 16941 static units (ico 0, comb 14009, clocked groups 41), 3 of 17757 dynamic, 0 forced dynamic | - |
+| VeeR-EL2:default | cmark_iccm | pass | yes | 32.18 | 50.15 | 0.64 | 0.71 | pass | 34.4 | 2396 | schedule has 16941 static units (ico 0, comb 14009, clocked groups 41), 3 of 17757 dynamic, 0 forced dynamic | - |
+| VeeR-EL2:default | dhry | pass | yes | 35.85 | 49.27 | 0.73 | 0.81 | pass | 34.4 | 2396 | schedule has 16941 static units (ico 0, comb 14009, clocked groups 41), 3 of 17757 dynamic, 0 forced dynamic | - |
+| VeeR-EL2:default | hello | pass | yes | 0.01 | 0.02 | 0.50 | 0.50 | pass | 34.4 | 2396 | schedule has 16941 static units (ico 0, comb 14009, clocked groups 41), 3 of 17757 dynamic, 0 forced dynamic | - |
+| VeeR-EL2:hiperf | cmark | pass | yes | 24.82 | 52.12 | 0.48 | 0.56 | pass | 41.6 | 3563 | schedule has 26157 static units (ico 0, comb 21689, clocked groups 41), 3 of 27069 dynamic, 0 forced dynamic | - |
+| VeeR-EL2:hiperf | cmark_iccm | pass | yes | 25.66 | 52.79 | 0.49 | 0.60 | pass | 41.6 | 3563 | schedule has 26157 static units (ico 0, comb 21689, clocked groups 41), 3 of 27069 dynamic, 0 forced dynamic | - |
+| VeeR-EL2:hiperf | dhry | pass | yes | 31.34 | 54.82 | 0.57 | 0.69 | pass | 41.6 | 3563 | schedule has 26157 static units (ico 0, comb 21689, clocked groups 41), 3 of 27069 dynamic, 0 forced dynamic | - |
+| VeeR-EL2:hiperf | hello | pass | yes | 0.02 | 0.02 | 1.00 | 1.50 | pass | 41.6 | 3563 | schedule has 26157 static units (ico 0, comb 21689, clocked groups 41), 3 of 27069 dynamic, 0 forced dynamic | slower than Verilator; no failure |
+| Vortex:huge | - | rc=137 | - |  |  |  |  | build rc=137 | 4714.3 | 18417 | schedule has 1963475 static units (ico 0, comb 1331204, clocked groups 514), 3059 of 1973704 dynamic, 2032 forced dynamic | rc=137: carc-native: copy forwarding: 74806 variables |
+| Vortex:mini | hello | pass | yes | 0.55 | 0.23 | 2.39 | - | pass | 51.9 | 2509 | schedule has 20676 static units (ico 0, comb 15291, clocked groups 6), 49 of 20783 dynamic, 38 forced dynamic | slower than Verilator; no failure |
+| Vortex:mini | saxpy | pass | yes | 70.24 | 27.29 | 2.57 | - | pass | 51.9 | 2509 | schedule has 20676 static units (ico 0, comb 15291, clocked groups 6), 49 of 20783 dynamic, 38 forced dynamic | slower than Verilator; no failure |
+| Vortex:mini | sgemm | pass | yes | 106.32 | 24.26 | 4.38 | - | pass | 51.9 | 2509 | schedule has 20676 static units (ico 0, comb 15291, clocked groups 6), 49 of 20783 dynamic, 38 forced dynamic | slower than Verilator; no failure |
+| Vortex:sane | - | diagnostic | - |  |  |  |  | build diagnostic | 232.0 | 15806 | schedule has 242015 static units (ico 0, comb 163555, clocked groups 66), 321 of 243234 dynamic, 190 forced dynamic | diagnostic: carcilator: cargo build of the generated crates failed |
+| XiangShan:default-chisel3 | - | rc=137 | - |  |  |  |  | build rc=137 | 704.5 | 18417 | schedule has 1649925 static units (ico 0, comb 1565319, clocked groups 3616), 550 of 1652770 dynamic, 544 forced dynamic | rc=137: carc-native: copy forwarding: 216361 variables |
+| XiangShan:default-chisel6 | - | diagnostic | - |  |  |  |  | build diagnostic | 230.5 | 12294 | schedule has 346970 static units (ico 0, comb 342185, clocked groups 362), 565 of 350175 dynamic, 559 forced dynamic | diagnostic: carcilator: cargo build of the generated crates failed |
+| XiangShan:mini-chisel3 | - | diagnostic | - |  |  |  |  | build diagnostic | 247.0 | 12383 | schedule has 560224 static units (ico 0, comb 526135, clocked groups 2218), 332 of 562052 dynamic, 326 forced dynamic | diagnostic: carcilator: cargo build of the generated crates failed |
+| XiangShan:mini-chisel6 | - | diagnostic | - |  |  |  |  | build diagnostic | 173.6 | 15951 | schedule has 128517 static units (ico 0, comb 125642, clocked groups 36), 337 of 130603 dynamic, 331 forced dynamic | diagnostic: carcilator: cargo build of the generated crates failed |
+| XuanTie-C906:default | cmark | pass | yes | 31.82 | 64.38 | 0.49 | 0.62 | pass | 69.1 | 4477 | schedule has 42706 static units (ico 0, comb 35751, clocked groups 811), 31 of 45720 dynamic, 18 forced dynamic | - |
+| XuanTie-C906:default | hello | pass | yes | 0.02 | 0.12 | 0.17 | 0.33 | pass | 69.1 | 4477 | schedule has 42706 static units (ico 0, comb 35751, clocked groups 811), 31 of 45720 dynamic, 18 forced dynamic | - |
+| XuanTie-C906:default | memcpy | pass | yes | 43.02 | 69.77 | 0.62 | 0.82 | pass | 69.1 | 4477 | schedule has 42706 static units (ico 0, comb 35751, clocked groups 811), 31 of 45720 dynamic, 18 forced dynamic | - |
+| XuanTie-C910:default | cmark | pass | yes | 42.52 | 75.38 | 0.56 | 0.72 | pass | 521.1 | 3920 | schedule has 237676 static units (ico 0, comb 216526, clocked groups 5154), 34 of 279415 dynamic, 18 forced dynamic | - |
+| XuanTie-C910:default | hello | pass | yes | 0.22 | 1.74 | 0.13 | 0.13 | pass | 521.1 | 3920 | schedule has 237676 static units (ico 0, comb 216526, clocked groups 5154), 34 of 279415 dynamic, 18 forced dynamic | - |
+| XuanTie-C910:default | memcpy | pass | yes | 55.12 | 87.75 | 0.63 | 0.77 | pass | 521.1 | 3920 | schedule has 237676 static units (ico 0, comb 216526, clocked groups 5154), 34 of 279415 dynamic, 18 forced dynamic | - |
+| XuanTie-E902:default | cmark | pass | yes | 274.30 | 254.48 | 1.08 | 0.76 | pass | 37.6 | 1406 | schedule has 12792 static units (ico 0, comb 11550, clocked groups 95), 31 of 13782 dynamic, 18 forced dynamic | slower than Verilator; no failure |
+| XuanTie-E902:default | hello | pass | yes | 0.03 | 0.03 | 1.00 | 0.50 | pass | 37.6 | 1406 | schedule has 12792 static units (ico 0, comb 11550, clocked groups 95), 31 of 13782 dynamic, 18 forced dynamic | slower than Verilator; no failure |
+| XuanTie-E902:default | memcpy | pass | yes | 277.91 | 258.00 | 1.08 | 0.79 | pass | 37.6 | 1406 | schedule has 12792 static units (ico 0, comb 11550, clocked groups 95), 31 of 13782 dynamic, 18 forced dynamic | slower than Verilator; no failure |
+| XuanTie-E906:default | cmark | pass | yes | 76.63 | 103.12 | 0.74 | 0.86 | pass | 54.6 | 3262 | schedule has 30880 static units (ico 0, comb 28471, clocked groups 636), 32 of 33057 dynamic, 18 forced dynamic | - |
+| XuanTie-E906:default | hello | pass | yes | 0.05 | 0.08 | 0.62 | 0.57 | pass | 54.6 | 3262 | schedule has 30880 static units (ico 0, comb 28471, clocked groups 636), 32 of 33057 dynamic, 18 forced dynamic | - |
+| XuanTie-E906:default | memcpy | pass | yes | 81.32 | 102.25 | 0.80 | 0.89 | pass | 54.6 | 3262 | schedule has 30880 static units (ico 0, comb 28471, clocked groups 636), 32 of 33057 dynamic, 18 forced dynamic | - |
 
 ## Reference Verilator baseline (compile, per configuration)
 
@@ -338,24 +366,26 @@ Ratio = our CPU s / Verilator CPU s (below 1.00 is faster). Census = final stati
 
 ## Carcilator status (per configuration; first failure cause)
 
-| config | lint carc / verilator | interp (cases pass/total) | native (cases pass/total) | first failure |
+Lint and interp columns are carried from 2026-11-04 (this run is native only). Native column is 2026-11-05.
+
+| config | lint carc / verilator | interp (carried, cases pass/total) | native (cases pass/total) | first failure |
 |---|---|---|---|---|
 | BlackParrot:1x1 | ok / ok | 0/3 | 3/3 (build pass) | none |
 | BlackParrot:2x2 | ok / ok | 0/3 | 3/3 (build pass) | none |
-| BlackParrot:4x4 | ok / ok | 0/3 | 0/3 (build rc=137) | none |
-| Caliptra:default | ok / ok | 0/5 | 0/5 (build diagnostic) | none |
+| BlackParrot:4x4 | ok / ok | 0/3 | 0/3 (build rc=137) | OOM under the runner's 18 GB cap |
+| Caliptra:default | ok / ok | 0/5 | 5/5 (build pass) | none |
 | Example:kind | ok / ok | 0/3 | 3/3 (build pass) | none |
 | Example:loud | ok / ok | 0/2 | 2/2 (build pass) | none |
-| HammerBlade:16x8 | ok / ok | 0/2 | 0/2 (build rc=137) | none |
+| HammerBlade:16x8 | ok / ok | 0/2 | 0/2 (build rc=137) | OOM under the runner's 18 GB cap |
 | HammerBlade:2x1 | ok / ok | 0/2 | 2/2 (build pass) | none |
 | HummingbirdV2-E203:default | ok / ok | 0/3 | 3/3 (build pass) | none |
 | HummingbirdV2-E203:nodelay | ok / ok | 0/3 | 3/3 (build pass) | none |
-| NVDLA:default | ok / ok | 0/6 | 0/6 (build diagnostic) | none |
-| OpenPiton:16x16 | ok / ok | 0/3 | 0/3 (build rc=137) | none |
-| OpenPiton:1x1 | ok / ok | 0/4 | 0/4 (build pass) | none |
-| OpenPiton:2x2 | ok / ok | 0/4 | 0/4 (build pass) | none |
-| OpenPiton:4x4 | ok / ok | 0/4 | 0/4 (build diagnostic) | none |
-| OpenPiton:8x8 | ok / ok | 0/4 | 0/4 (build rc=137) | none |
+| NVDLA:default | ok / ok | 0/6 | 0/6 (build timeout) | rerun with 45 GB cap; build timeout at 10800 s |
+| OpenPiton:16x16 | ok / ok | 0/3 | 0/3 (build rc=137) | OOM under the runner's 18 GB cap |
+| OpenPiton:1x1 | ok / ok | 0/4 | 4/4 (build pass) | none |
+| OpenPiton:2x2 | ok / ok | 0/4 | 0/4 (build diagnostic) | diagnostic: carcilator: cargo build of the generated crates failed |
+| OpenPiton:4x4 | ok / ok | 0/4 | 0/4 (build diagnostic) | diagnostic: carcilator: cargo build of the generated crates failed |
+| OpenPiton:8x8 | ok / ok | 0/4 | 0/4 (build rc=137) | rc=137: carc-native: function f0 of Def (instance 0) is not called typed from event-driven code: unsupported by the nati |
 | OpenTitan:default | ok / ok | 0/5 | 5/5 (build pass) | none |
 | Servant:qerv | ok / ok | 0/4 | 4/4 (build pass) | none |
 | Servant:serv | ok / ok | 0/4 | 4/4 (build pass) | none |
@@ -368,13 +398,13 @@ Ratio = our CPU s / Verilator CPU s (below 1.00 is faster). Census = final stati
 | VeeR-EL2:asic | ok / ok | 0/4 | 4/4 (build pass) | none |
 | VeeR-EL2:default | ok / ok | 0/4 | 4/4 (build pass) | none |
 | VeeR-EL2:hiperf | ok / ok | 0/4 | 4/4 (build pass) | none |
-| Vortex:huge | ok / ok | 0/3 | 0/3 (build rc=137) | none |
-| Vortex:mini | ok / ok | 0/3 | 0/3 (build diagnostic) | none |
-| Vortex:sane | ok / ok | 0/3 | 0/3 (build diagnostic) | none |
-| XiangShan:default-chisel3 | ok / ok | 0/5 | 0/5 (build diagnostic) | none |
-| XiangShan:default-chisel6 | ok / ok | 0/5 | 0/5 (build diagnostic) | none |
-| XiangShan:mini-chisel3 | ok / ok | 0/5 | 0/5 (build diagnostic) | none |
-| XiangShan:mini-chisel6 | ok / ok | 0/5 | 0/5 (build diagnostic) | none |
+| Vortex:huge | ok / ok | 0/3 | 0/3 (build rc=137) | rc=137: carc-native: copy forwarding: 74806 variables |
+| Vortex:mini | ok / ok | 0/3 | 3/3 (build pass) | none |
+| Vortex:sane | ok / ok | 0/3 | 0/3 (build diagnostic) | diagnostic: carcilator: cargo build of the generated crates failed |
+| XiangShan:default-chisel3 | ok / ok | 0/5 | 0/5 (build rc=137) | rc=137: carc-native: copy forwarding: 216361 variables |
+| XiangShan:default-chisel6 | ok / ok | 0/5 | 0/5 (build diagnostic) | diagnostic: carcilator: cargo build of the generated crates failed |
+| XiangShan:mini-chisel3 | ok / ok | 0/5 | 0/5 (build diagnostic) | diagnostic: carcilator: cargo build of the generated crates failed |
+| XiangShan:mini-chisel6 | ok / ok | 0/5 | 0/5 (build diagnostic) | diagnostic: carcilator: cargo build of the generated crates failed |
 | XuanTie-C906:default | ok / ok | 0/3 | 3/3 (build pass) | none |
 | XuanTie-C910:default | ok / ok | 0/3 | 3/3 (build pass) | none |
 | XuanTie-E902:default | ok / ok | 0/3 | 3/3 (build pass) | none |
@@ -384,4 +414,3 @@ Ratio = our CPU s / Verilator CPU s (below 1.00 is faster). Census = final stati
 
 | # | construct / cause | designs | configs |
 |---|---|---|---|
-

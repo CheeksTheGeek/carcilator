@@ -187,3 +187,51 @@ endmodule
         "no copy left the schedule: {on} calls with forwarding, {off} without"
     );
 }
+
+fn level_units(src: &str, name: &str) -> usize {
+    let d = elaborate_src(name, src);
+    let an = carc_analyze::analyze_design(&d, Default::default());
+    an.defs
+        .iter()
+        .map(|da| {
+            da.units
+                .iter()
+                .filter(|u| u.class == carc_analyze::UnitClass::Level)
+                .count()
+        })
+        .sum()
+}
+
+#[test]
+fn a_big_latch_body_stays_a_level_unit() {
+    // A latch whose body is long (an FSM next-state block read 6 terms in XuanTie-E902) is cheaper
+    // behind the memo of its terms than run on every pass of its cluster: 40% more instructions
+    // when promoted. Red before the size cap (`CARC_LATCH_MAX`, default 24 IR values).
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let src = r#"
+module top;
+  reg clk = 0;
+  reg [7:0] a = 1, b = 2, s = 3;
+  reg [7:0] q;
+  always @(a or b or s) begin
+    if (a[0]) begin
+      q = (s ^ b) + (s & b) + (s | b) + (s ^ a) + (a & b) + (a | b) + ((s + a) ^ (b - s))
+        + ((s & a) | (b ^ s)) + ((a + b) & (s - a)) + ((a ^ b) | (s & b)) + (s + 8'd9);
+    end
+  end
+  always @(posedge clk) begin a <= a + 1; b <= b + 3; s <= s ^ b; end
+  initial begin
+    repeat (20) begin #1 clk = 1; #1 clk = 0; end
+    $display("q=%h", q);
+    $finish;
+  end
+endmodule
+"#;
+    let big = level_units(src, "bigbody");
+    // SAFETY: every test of this file that reads the switches holds `ENV`.
+    unsafe { std::env::set_var("CARC_LATCH_MAX", "100000") };
+    let promoted = level_units(src, "bigbody_all");
+    unsafe { std::env::remove_var("CARC_LATCH_MAX") };
+    assert_eq!(promoted, 0, "the uncapped rule promotes this latch");
+    assert_eq!(big, 1, "the size cap keeps the big body a Level unit");
+}

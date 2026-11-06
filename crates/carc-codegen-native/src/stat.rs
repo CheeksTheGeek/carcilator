@@ -5213,6 +5213,7 @@ fn plan_with(
     for st in &post_list {
         moved_by_static.extend(step_io(st).1);
     }
+    let moved_by_static_keyed = moved_keys_are_paths(&moved_by_static);
     // Per trigger source that static code can move: has it changed since the sample? Only then is
     // another round of sampling due (a round that cannot fire anything is skipped).
     let mut round_checks: Vec<String> = Vec::new();
@@ -5283,7 +5284,7 @@ fn plan_with(
             .strip_prefix("s.v")
             .and_then(|n| n.parse::<usize>().ok())
             .and_then(|v| tg_bit.get(&v).copied());
-        if moved_by_static.iter().any(|k| mentions(&cur, k)) {
+        if mentions_any(&cur, &moved_by_static, moved_by_static_keyed) {
             match tgb {
                 Some(b) => tg_moved.entry(b).or_default().push(ne.clone()),
                 None => round_checks.push(ne.clone()),
@@ -6788,6 +6789,39 @@ fn top_vars_named(e: &str) -> Vec<usize> {
     out
 }
 
+/// Whether every key is a field path (`s.v12`, `s.g3.v12`): the form `mentions_any` can look up.
+fn moved_keys_are_paths(keys: &BTreeSet<String>) -> bool {
+    keys.iter().all(|k| {
+        k.starts_with("s.")
+            && k.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
+    })
+}
+
+/// `keys.iter().any(|k| mentions(e, k))`. With `paths` (see `moved_keys_are_paths`) it looks the
+/// field paths of `e` up in the set instead of scanning every key (a trigger scanned the whole
+/// moved set: OpenPiton 8x8 spent an hour in this loop).
+fn mentions_any(e: &str, keys: &BTreeSet<String>, paths: bool) -> bool {
+    if !paths {
+        return keys.iter().any(|k| mentions(e, k));
+    }
+    let b = e.as_bytes();
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    for (at, _) in e.match_indices("s.") {
+        // the run of path characters from here; each prefix that ends at a word boundary is a candidate
+        let mut end = at + 2;
+        while end < b.len() && (word(b[end]) || b[end] == b'.') {
+            end += 1;
+        }
+        for stop in at + 2..=end {
+            if (stop == b.len() || !word(b[stop])) && keys.contains(&e[at..stop]) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn mentions(e: &str, k: &str) -> bool {
     let b = e.as_bytes();
     let mut from = 0;
@@ -7242,4 +7276,46 @@ fn wide_candidates(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod mentions_tests {
+    use super::*;
+
+    /// The lookup form equals the scan over every key.
+    #[test]
+    fn path_lookup_equals_the_scan() {
+        let keys: BTreeSet<String> = ["s.v5", "s.v50", "s.g3.v12", "s.g3", "s.v7"]
+            .iter()
+            .map(|k| k.to_string())
+            .collect();
+        assert!(moved_keys_are_paths(&keys));
+        for e in [
+            "s.v5",
+            "s.v50",
+            "s.v500",
+            "s.v6",
+            "(s.v5 & 1) as u8",
+            "s.v5.clone()",
+            "s.g3.v12",
+            "s.g3.v120",
+            "s.g3.v1",
+            "s.g4.v12",
+            "x(s.v7, s.v9)",
+            "ks.v7",
+            "s.v",
+            "s.",
+            "",
+            "foo(s.g3).bar",
+            "s.g3x",
+        ] {
+            assert_eq!(
+                mentions_any(e, &keys, true),
+                keys.iter().any(|k| mentions(e, k)),
+                "{e}"
+            );
+        }
+        let odd: BTreeSet<String> = ["a+b".to_string()].into_iter().collect();
+        assert!(!moved_keys_are_paths(&odd));
+    }
 }

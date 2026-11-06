@@ -328,8 +328,9 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     let mut main_rs = em.main_rs.clone();
     main_rs.push_str(&opts.main_tail);
     let mut build_body = String::new();
+    let mut dpi_dep = String::new();
     if em.uses_dpi || opts.dpi_archive.is_some() {
-        let dpi_dep = format!(
+        dpi_dep = format!(
             "carcilator-dpi = {{ path = {:?} }}\n",
             opts.crates_root
                 .join("carcilator-dpi")
@@ -395,6 +396,11 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     let mut main_rs =
         tidy::split_state(&main_rs, tidy::STATE_SPLIT_FIELDS, tidy::STATE_GROUP).unwrap_or(main_rs);
     let mut lib_names: Vec<String> = Vec::new();
+    // A design that calls DPI imports is cut like any other: the glue (the `#[no_mangle]` exports,
+    // `main`, the `build.rs` that links the user's archive) stays in the binary crate, and the
+    // library crates call C through `dpi_c`'s `extern "C"` declarations, which the final link
+    // resolves. `CARC_NO_DPI_SPLIT=1` keeps the single crate.
+    let dpi_split = std::env::var_os("CARC_NO_DPI_SPLIT").is_none();
     let split_min: usize = std::env::var("CARCILATOR_SPLIT_MIN")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -406,19 +412,19 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     if main_rs.len() >= split_min
         && em.pre_rs.is_none()
         && em.groups.is_empty()
-        && !em.uses_dpi
+        && (dpi_split || !em.uses_dpi)
         && !opts.vpi
         && opts.main_tail.is_empty()
         && opts.extra_deps.is_empty()
         && opts.dpi_rust.is_none()
-        && opts.dpi_archive.is_none()
-        && build_body.is_empty()
+        && (dpi_split || opts.dpi_archive.is_none())
+        && (dpi_split || build_body.is_empty())
         && let Some(sp) = crates::split(&main_rs, &opts.crate_prefix, budget, 20_000)
     {
         for (k, l) in sp.libs.iter().enumerate() {
             let n = format!("{}_c{k}", opts.crate_prefix);
             let d = out_dir.join("c").join(&n);
-            let mut t = format!("{}[dependencies]\n{rt_dep}", pkg(&n));
+            let mut t = format!("{}[dependencies]\n{rt_dep}{dpi_dep}", pkg(&n));
             for dep in &l.deps {
                 let _ = writeln!(
                     t,

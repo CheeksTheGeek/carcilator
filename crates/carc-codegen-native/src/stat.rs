@@ -704,7 +704,10 @@ fn analysis_for(d: &Design) -> std::rc::Rc<carc_analyze::Analysis> {
     }) {
         return a;
     }
-    let a = std::rc::Rc::new(carc_analyze::analyze_design(d, Default::default()));
+    let a = std::rc::Rc::new(carc_analyze::analyze_design(
+        d,
+        carc_analyze::AnalysisOptions::lean(),
+    ));
     AN_CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if c.0 == key {

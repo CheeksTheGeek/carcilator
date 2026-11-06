@@ -260,7 +260,7 @@ fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dpi: Option<&s
                 }
             }
             if sched {
-                let a = carc_analyze::analyze_design(d, Default::default());
+                let a = carc_analyze::analyze_design(d, carc_analyze::AnalysisOptions::lean());
                 let s = carc_schedule::schedule(d, &a, &carc_schedule::SchedOptions::default());
                 if let Some(v) = std::env::var_os("CARC_SCHED_STATS") {
                     // a path: append there (so a test driver's logs stay clean); else stderr
@@ -371,7 +371,7 @@ fn run_driver(
             install_dpi(dpi.as_deref());
             let mut top = carc_interp::model::InterpModel::create(&ctx, &dm.top_name, d, opts);
             if sched {
-                let a = carc_analyze::analyze_design(d, Default::default());
+                let a = carc_analyze::analyze_design(d, carc_analyze::AnalysisOptions::lean());
                 top = top.with_schedule(carc_schedule::schedule(
                     d,
                     &a,
@@ -435,7 +435,7 @@ fn run_tb(
         .stack_size(1 << 30)
         .spawn(move || {
             let s = sched.then(|| {
-                let a = carc_analyze::analyze_design(d, Default::default());
+                let a = carc_analyze::analyze_design(d, carc_analyze::AnalysisOptions::lean());
                 carc_schedule::schedule(d, &a, &carc_schedule::SchedOptions::default())
             });
             carc_interp::model::InterpModel::install_scheduled(d, rt, s);

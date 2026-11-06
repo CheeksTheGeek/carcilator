@@ -190,3 +190,37 @@ endmodule
         last_dynamic_units()
     );
 }
+
+/// A wide constant / variable under `%d`, `%h`, `%o`, `%b` next to a string literal `%s`
+/// in a static unit (t_display_format_wide_decimal): the constant is a number, not text. Red
+/// first: the string-operand path rendered the 1024-bit constant's bytes (`0xef`).
+#[test]
+fn wide_numbers_beside_string_literals() {
+    let d = elaborate_src(
+        "wide_fmt",
+        r#"
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  int cycle = 0;
+  bit [1023:0] x;
+  initial x = '1;
+  always @(posedge clk) begin
+    $display("%d", 1024'hffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff);
+    $display("%d|%s|%h", x, "lit", 130'h3_ffff_ffff_ffff_ffff_1234);
+    $display("%o %b %s", 140'h5_5555_5555_5555_5555_5555_5555_5555_5555, 130'h2_0000_0000_0000_0000_0000_0000_0000_0001, "end");
+    x <= x >> 1;
+    cycle <= cycle + 1;
+    if (cycle == 2) $finish;
+  end
+endmodule
+"#,
+    );
+    let want = interp(&d);
+    assert!(want.1.lines().count() > 6, "{}", want.1);
+    assert_eq!(
+        want,
+        run_generated(&d, "wide_fmt"),
+        "native differs from the interpreter"
+    );
+}

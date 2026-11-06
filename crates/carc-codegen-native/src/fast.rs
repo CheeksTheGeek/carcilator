@@ -3788,8 +3788,12 @@ impl<'a> Fast<'a> {
                     None => "\"\"".to_string(),
                 };
                 let mut parts = Vec::new();
-                for v in vals {
-                    if let Some(t) = self.strs.get(v).filter(|_| self.str_arg_ok()) {
+                let convs = fmt_arg_convs(fmt);
+                for (ai, v) in vals.iter().enumerate() {
+                    // only a `%s` operand may be rendered from literal bytes: a wide constant
+                    // under `%d`/`%h`/... is a number
+                    let is_s = convs.get(ai) == Some(&'s');
+                    if let Some(t) = self.strs.get(v).filter(|_| self.str_arg_ok() && is_s) {
                         // a string literal operand: rendered from its bytes
                         parts.push(format!(
                             "FmtArg {{ value: FmtVal::Str(&{:?}), signed: false }}",
@@ -5689,3 +5693,26 @@ fn ubw<const K: usize>(b: &BitVec) -> [u64; K] {
     r
 }
 "#;
+
+/// The conversion characters of a `$display` format, one per argument (`%%`, `%m` and `%l` take none).
+fn fmt_arg_convs(fmt: &str) -> Vec<char> {
+    let mut out = Vec::new();
+    let mut it = fmt.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '%' {
+            continue;
+        }
+        while let Some(&n) = it.peek() {
+            if n.is_ascii_digit() || matches!(n, '-' | '+' | '.' | '0' | '_') {
+                it.next();
+            } else {
+                break;
+            }
+        }
+        match it.next() {
+            Some('%') | Some('m') | Some('M') | Some('l') | Some('L') | None => {}
+            Some(k) => out.push(k.to_ascii_lowercase()),
+        }
+    }
+    out
+}

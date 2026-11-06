@@ -77,6 +77,25 @@ pub fn drive(
     base: &mut BitVec,
     four_state: bool,
 ) {
+    drive_impl(
+        drivers, dr, width, lb, nv, res, strengths, base, four_state, net_full(),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive_impl(
+    drivers: &mut Vec<(usize, BitVec)>,
+    dr: usize,
+    width: u32,
+    lb: Option<i64>,
+    nv: &BitVec,
+    res: u8,
+    strengths: &Strengths,
+    base: &mut BitVec,
+    four_state: bool,
+    full: bool,
+) {
+    let first = drivers.is_empty();
     let pos = match drivers.iter().position(|d| d.0 == dr) {
         Some(p) => p,
         None => {
@@ -88,8 +107,42 @@ pub fn drive(
         Some(l) => drivers[pos].1.set_slice(l, nv),
         None => drivers[pos].1 = nv.clone(),
     }
+    // A store to a slice of a net with many drivers (a wide bus built from per-lane assigns)
+    // changes only the limbs the slice covers: re-resolving every limb for every driver made each
+    // store O(drivers x width) (HammerBlade 16x8: a 107 520-bit net). Bits are independent in
+    // every resolution kind, so the limbs of the slice resolve alone and the rest of `base`,
+    // resolved by an earlier store, stays. `CARC_NET_FULL=1` keeps the full resolution.
+    if let Some(l) = lb
+        && !first
+        && l >= 0
+        && nv.width() > 0
+        && l as u64 + nv.width() as u64 <= width as u64
+        && base.width() == width
+        && strengths.is_empty()
+        && !full
+        && drivers.iter().all(|d| d.1.width() >= width)
+    {
+        let (k0, k1) = (l as usize / 64, (l as usize + nv.width() as usize - 1) / 64);
+        let two = res & TWO_STATE != 0;
+        let res = res & !TWO_STATE;
+        for k in k0..=k1 {
+            let (mut v, mut u) = resolve_limb(res, two, drivers, base, k);
+            if !four_state {
+                v &= !u;
+                u = 0;
+            }
+            base.set_limb(k, v, u);
+        }
+        return;
+    }
     let r = resolve_net(res, drivers, strengths, base);
     *base = super::ops::fit(r, width, four_state);
+}
+
+/// `CARC_NET_FULL=1`: every store re-resolves the whole net (A/B switch).
+fn net_full() -> bool {
+    static FULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FULL.get_or_init(|| std::env::var_os("CARC_NET_FULL").is_some())
 }
 
 /// Resolve the drivers of a net bit by bit; `prev` is the net's current value (the width, and
@@ -239,32 +292,37 @@ fn resolve_planes(res: u8, two: bool, drivers: &[(usize, BitVec)], prev: &BitVec
     let mut val = vec![0u64; n];
     let mut unk = vec![0u64; n];
     for k in 0..n {
-        let (mut h0, mut h1, mut hx) = (0u64, 0u64, 0u64);
-        for d in drivers {
-            let v = d.1.val_plane().get(k).copied().unwrap_or(0);
-            let u = d.1.unk_plane().get(k).copied().unwrap_or(0);
-            h0 |= !v & !u;
-            h1 |= v & !u;
-            hx |= !v & u;
-        }
-        let z = !(h0 | h1 | hx);
-        let (one, x) = match res {
-            WAND => (h1 & !h0 & !hx, hx & !h0),
-            WOR => (h1, hx & !h1),
-            _ if two => (h1 & !hx, hx),
-            _ => (h1 & !h0 & !hx, hx | (h0 & h1)),
-        };
-        let (pv, pu) = (prev.val_plane()[k], prev.unk_plane()[k]);
-        let (zv, zu) = match res {
-            TRI0 => (0, 0),
-            TRI1 => (!0, 0),
-            TRIREG => (pv, pu),
-            _ => (!0, !0),
-        };
-        val[k] = one | (z & zv);
-        unk[k] = x | (z & zu);
+        (val[k], unk[k]) = resolve_limb(res, two, drivers, prev, k);
     }
     BitVec::from_planes(w, &val, &unk)
+}
+
+/// Limb `k` of [`resolve_planes`] (bits past the width are not cleared).
+#[inline]
+fn resolve_limb(res: u8, two: bool, drivers: &[(usize, BitVec)], prev: &BitVec, k: usize) -> (u64, u64) {
+    let (mut h0, mut h1, mut hx) = (0u64, 0u64, 0u64);
+    for d in drivers {
+        let v = d.1.val_plane().get(k).copied().unwrap_or(0);
+        let u = d.1.unk_plane().get(k).copied().unwrap_or(0);
+        h0 |= !v & !u;
+        h1 |= v & !u;
+        hx |= !v & u;
+    }
+    let z = !(h0 | h1 | hx);
+    let (one, x) = match res {
+        WAND => (h1 & !h0 & !hx, hx & !h0),
+        WOR => (h1, hx & !h1),
+        _ if two => (h1 & !hx, hx),
+        _ => (h1 & !h0 & !hx, hx | (h0 & h1)),
+    };
+    let (pv, pu) = (prev.val_plane()[k], prev.unk_plane()[k]);
+    let (zv, zu) = match res {
+        TRI0 => (0, 0),
+        TRI1 => (!0, 0),
+        TRIREG => (pv, pu),
+        _ => (!0, !0),
+    };
+    (one | (z & zv), x | (z & zu))
 }
 
 #[cfg(test)]
@@ -322,5 +380,52 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A slice store re-resolves only the limbs it covers: the result equals the full
+    /// resolution after every store (limb-parallel kinds, 4- and 2-state), and a limb outside the
+    /// slice is left alone (`CARC_NET_FULL=1` rewrites it).
+    #[test]
+    fn slice_drive_resolves_only_its_limbs() {
+        let mut seed = 0x1234_5678_9abc_def1u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let width = 400u32;
+        for (res, four) in [(WIRE, true), (WIRE, false), (WAND, true), (WOR, true), (TRI0, true), (TRIREG, true)] {
+            let nd = 6usize;
+            let (mut d_inc, mut d_full): (Vec<(usize, BitVec)>, Vec<(usize, BitVec)>) =
+                (Vec::new(), Vec::new());
+            let (mut b_inc, mut b_full) = (BitVec::zero(width), BitVec::zero(width));
+            for step in 0..300 {
+                let dr = (next() % nd as u64) as usize;
+                let lw = 1 + (next() % 90) as u32;
+                let lsb = (next() % (width - lw + 1) as u64) as i64;
+                let mut nv = BitVec::zero(lw);
+                for i in 0..lw {
+                    let bit = [Bit::Zero, Bit::One, Bit::X, Bit::Z][(next() % 4) as usize];
+                    nv.set_bit(i, bit);
+                }
+                let lb = if step % 7 == 0 { None } else { Some(lsb) };
+                let nv = if lb.is_none() { BitVec::all_z(width) } else { nv };
+                drive_impl(&mut d_inc, dr, width, lb, &nv, res, &[], &mut b_inc, four, false);
+                drive_impl(&mut d_full, dr, width, lb, &nv, res, &[], &mut b_full, four, true);
+                assert_eq!(b_inc, b_full, "res {res} four {four} step {step}");
+            }
+        }
+        // a limb the slice does not cover keeps its (stale) value
+        let mut drivers: Vec<(usize, BitVec)> = Vec::new();
+        let mut base = BitVec::zero(width);
+        let one = BitVec::from_planes(8, &[0xff], &[0]);
+        drive_impl(&mut drivers, 1, width, Some(0), &one, WIRE, &[], &mut base, true, false);
+        let poison = BitVec::from_planes(width, &[0, 0, 0, 0, 0, 0, 0], &[0; 7]);
+        base = poison.clone();
+        drive_impl(&mut drivers, 2, width, Some(8), &one, WIRE, &[], &mut base, true, false);
+        assert_eq!(base.val_plane()[3], 0, "limb 3 was rewritten");
+        drive_impl(&mut drivers, 2, width, Some(8), &one, WIRE, &[], &mut base, true, true);
+        assert_ne!(base.val_plane()[3], 0, "full resolution rewrites every limb");
     }
 }

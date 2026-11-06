@@ -200,6 +200,16 @@ impl BitVec {
         }
     }
 
+    /// Overwrite limb `k` of both planes (bits past the width are cleared). `k` must be in range.
+    #[inline]
+    pub fn set_limb(&mut self, k: usize, val: u64, unk: u64) {
+        let n = self.val.len();
+        let rem = self.w % 64;
+        let m = if k + 1 == n && rem != 0 { (1u64 << rem) - 1 } else { !0 };
+        self.val[k] = val & m;
+        self.unk[k] = unk & m;
+    }
+
     pub fn width(&self) -> u32 {
         self.w
     }

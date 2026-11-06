@@ -3711,6 +3711,11 @@ impl<'a> Fast<'a> {
     }
 
     /// System tasks and functions of a dynamic process (the subset with native arguments).
+    /// May a string literal be a `$display` operand (`CARC_NO_STR_ARG=1`: refused as before)?
+    fn str_arg_ok(&self) -> bool {
+        std::env::var_os("CARC_NO_STR_ARG").is_none()
+    }
+
     fn emit_sys(
         &mut self,
         vid: ValueId,
@@ -3784,11 +3789,19 @@ impl<'a> Fast<'a> {
                 };
                 let mut parts = Vec::new();
                 for v in vals {
-                    let (w, signed) = self.vwd(*v)?;
+                    if let Some(t) = self.strs.get(v).filter(|_| self.str_arg_ok()) {
+                        // a string literal operand: rendered from its bytes
+                        parts.push(format!(
+                            "FmtArg {{ value: FmtVal::Str(&{:?}), signed: false }}",
+                            t.as_bytes()
+                        ));
+                        continue;
+                    }
                     if self.strs.contains_key(v) {
                         // a string literal operand (`%s` of a file name) has no local
                         return unsup("string literal argument in the static path");
                     }
+                    let (w, signed) = self.vwd(*v)?;
                     let bits = if w > 128 {
                         // a wide value: its limbs, no unknown bits
                         format!(

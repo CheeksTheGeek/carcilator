@@ -113,3 +113,41 @@ endmodule
 "#,
     );
 }
+
+/// A string parameter / literal as a `%s` operand of `$display` / `$error` in a clocked unit
+/// (Vortex's `ASSERT(0, ("%t: *** %s ...", $time, INSTANCE_ID, ..))`): the unit stays static, the
+/// text is the interpreter's. Red first: "non-bit value in the static path (string)" replanned
+/// the whole unit (and the register it writes) onto the event kernel. `CARC_NO_STR_ARG=1` restores it.
+#[test]
+fn string_operand_in_a_clocked_unit() {
+    static_same(
+        "str_arg",
+        r#"
+module sub #(parameter string INSTANCE_ID = "x") (input logic clk, input logic [3:0] a, output logic [3:0] q);
+  logic [3:0] r = 0;
+  assign q = r;
+  always @(posedge clk) begin
+    case (a)
+      4'd1: r <= 4'd5;
+      4'd2: r <= 4'd6;
+      default: begin
+        assert (a == 4'd0) else $error("%t: *** %s invalid addr: %0h (#%0d)", $time, INSTANCE_ID, a, 3);
+      end
+    endcase
+    $display("%s a=%0d r=%0d", "lit", a, r);
+  end
+endmodule
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  logic [3:0] a = 0;
+  logic [3:0] q;
+  sub #(.INSTANCE_ID("core0")) u(.clk(clk), .a(a), .q(q));
+  always @(posedge clk) begin
+    a <= a + 1;
+    if (a == 6) $finish;
+  end
+endmodule
+"#,
+    );
+}

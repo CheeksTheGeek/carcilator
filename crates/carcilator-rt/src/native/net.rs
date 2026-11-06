@@ -78,7 +78,16 @@ pub fn drive(
     four_state: bool,
 ) {
     drive_impl(
-        drivers, dr, width, lb, nv, res, strengths, base, four_state, net_full(),
+        drivers,
+        dr,
+        width,
+        lb,
+        nv,
+        res,
+        strengths,
+        base,
+        four_state,
+        net_full(),
     );
 }
 
@@ -299,7 +308,13 @@ fn resolve_planes(res: u8, two: bool, drivers: &[(usize, BitVec)], prev: &BitVec
 
 /// Limb `k` of [`resolve_planes`] (bits past the width are not cleared).
 #[inline]
-fn resolve_limb(res: u8, two: bool, drivers: &[(usize, BitVec)], prev: &BitVec, k: usize) -> (u64, u64) {
+fn resolve_limb(
+    res: u8,
+    two: bool,
+    drivers: &[(usize, BitVec)],
+    prev: &BitVec,
+    k: usize,
+) -> (u64, u64) {
     let (mut h0, mut h1, mut hx) = (0u64, 0u64, 0u64);
     for d in drivers {
         let v = d.1.val_plane().get(k).copied().unwrap_or(0);
@@ -395,7 +410,14 @@ mod tests {
             seed
         };
         let width = 400u32;
-        for (res, four) in [(WIRE, true), (WIRE, false), (WAND, true), (WOR, true), (TRI0, true), (TRIREG, true)] {
+        for (res, four) in [
+            (WIRE, true),
+            (WIRE, false),
+            (WAND, true),
+            (WOR, true),
+            (TRI0, true),
+            (TRIREG, true),
+        ] {
             let nd = 6usize;
             let (mut d_inc, mut d_full): (Vec<(usize, BitVec)>, Vec<(usize, BitVec)>) =
                 (Vec::new(), Vec::new());
@@ -410,9 +432,35 @@ mod tests {
                     nv.set_bit(i, bit);
                 }
                 let lb = if step % 7 == 0 { None } else { Some(lsb) };
-                let nv = if lb.is_none() { BitVec::all_z(width) } else { nv };
-                drive_impl(&mut d_inc, dr, width, lb, &nv, res, &[], &mut b_inc, four, false);
-                drive_impl(&mut d_full, dr, width, lb, &nv, res, &[], &mut b_full, four, true);
+                let nv = if lb.is_none() {
+                    BitVec::all_z(width)
+                } else {
+                    nv
+                };
+                drive_impl(
+                    &mut d_inc,
+                    dr,
+                    width,
+                    lb,
+                    &nv,
+                    res,
+                    &[],
+                    &mut b_inc,
+                    four,
+                    false,
+                );
+                drive_impl(
+                    &mut d_full,
+                    dr,
+                    width,
+                    lb,
+                    &nv,
+                    res,
+                    &[],
+                    &mut b_full,
+                    four,
+                    true,
+                );
                 assert_eq!(b_inc, b_full, "res {res} four {four} step {step}");
             }
         }
@@ -420,12 +468,49 @@ mod tests {
         let mut drivers: Vec<(usize, BitVec)> = Vec::new();
         let mut base = BitVec::zero(width);
         let one = BitVec::from_planes(8, &[0xff], &[0]);
-        drive_impl(&mut drivers, 1, width, Some(0), &one, WIRE, &[], &mut base, true, false);
+        drive_impl(
+            &mut drivers,
+            1,
+            width,
+            Some(0),
+            &one,
+            WIRE,
+            &[],
+            &mut base,
+            true,
+            false,
+        );
         let poison = BitVec::from_planes(width, &[0, 0, 0, 0, 0, 0, 0], &[0; 7]);
         base = poison.clone();
-        drive_impl(&mut drivers, 2, width, Some(8), &one, WIRE, &[], &mut base, true, false);
+        drive_impl(
+            &mut drivers,
+            2,
+            width,
+            Some(8),
+            &one,
+            WIRE,
+            &[],
+            &mut base,
+            true,
+            false,
+        );
         assert_eq!(base.val_plane()[3], 0, "limb 3 was rewritten");
-        drive_impl(&mut drivers, 2, width, Some(8), &one, WIRE, &[], &mut base, true, true);
-        assert_ne!(base.val_plane()[3], 0, "full resolution rewrites every limb");
+        drive_impl(
+            &mut drivers,
+            2,
+            width,
+            Some(8),
+            &one,
+            WIRE,
+            &[],
+            &mut base,
+            true,
+            true,
+        );
+        assert_ne!(
+            base.val_plane()[3],
+            0,
+            "full resolution rewrites every limb"
+        );
     }
 }

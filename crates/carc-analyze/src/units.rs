@@ -446,6 +446,27 @@ pub fn first_branch_reads(env: Env<'_>, sums: &Summaries, body: &Body) -> Access
 /// nothing, and a run is never missed: the reads are among the terms.
 ///
 /// `CARC_NO_LATCH_GATE=1` keeps every such unit a `Level` unit (A/B). Returns the number promoted.
+/// A body bigger than this many IR values stays a memoised `Level` unit: the compare of its terms is
+/// cheap next to the body (an FSM next-state block of 100 values read six terms; run on every
+/// pass of its cluster it cost XuanTie-E902 40% more instructions), while a clock gate's latch is
+/// 8 to 18 values. `CARC_LATCH_MAX=<n>` changes it.
+fn latch_max_values() -> usize {
+    std::env::var("CARC_LATCH_MAX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(24)
+}
+
+fn body_size(env: Env<'_>, u: &Unit) -> usize {
+    match u.origin {
+        UnitOrigin::Proc(p) => {
+            let df = &env.d.defs[env.def];
+            df.bodies[df.procs[p].body].values.len()
+        }
+        _ => 0,
+    }
+}
+
 pub fn promote_level_latches(env: Env<'_>, units: &mut IndexVec<UnitId, Unit>) -> usize {
     if std::env::var_os("CARC_NO_LATCH_GATE").is_some() {
         return 0;
@@ -484,6 +505,9 @@ pub fn promote_level_latches(env: Env<'_>, units: &mut IndexVec<UnitId, Unit>) -
             continue;
         }
         let body = &df.bodies[pr.body];
+        if body.values.len() > latch_max_values() {
+            continue;
+        }
         let time0 = carc_ir::runs_at_time0(df, body, ev, |c| match c {
             Callee::Func(f) => df.funcs[*f].kind == FuncKind::Task,
             _ => true,
@@ -561,7 +585,8 @@ pub fn promote_level_latches(env: Env<'_>, units: &mut IndexVec<UnitId, Unit>) -
             });
         if std::env::var_os("CARC_LATCH_LOG").is_some() {
             eprintln!(
-                "LATCH cand {id:?} single {single} hier_free {hier_free} writes {:?}",
+                "LATCH cand {id:?} single {single} hier_free {hier_free} body {} writes {:?}",
+                body_size(env, &units[id]),
                 u.writes
                     .iter()
                     .map(|a| (a.slot, writers.get(&a.slot).copied()))

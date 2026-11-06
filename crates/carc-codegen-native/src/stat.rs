@@ -924,7 +924,20 @@ fn plan_with(
                     .iter()
                     .next()
                     .map_or(String::new(), |a| an.defs[df].slots.name(d, df, a.slot));
-                let dn = format!("{:?} {}", un.kind, w0);
+                // where its first system task sits (the body's source line)
+                let at = match un.origin {
+                    UnitOrigin::Proc(p) => {
+                        let b = &d.defs[df].bodies[d.defs[df].procs[p].body];
+                        b.values
+                            .iter()
+                            .find(|v| matches!(v.op, carc_ir::Op::SysCall(..)))
+                            .map_or(String::new(), |v| {
+                                format!(" @{}:{}", d.files.file_name(v.loc), v.loc.line)
+                            })
+                    }
+                    _ => String::new(),
+                };
+                let dn = format!("{:?} {}{at}", un.kind, w0);
                 *by_def.entry((r, dn)).or_default() += 1;
             }
             for ((r, dn), n) in &by_def {

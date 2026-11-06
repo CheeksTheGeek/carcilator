@@ -30,7 +30,7 @@ impl Pass for Dce {
         for b in body.blocks.iter() {
             for &v in &b.ops {
                 let op = &body.values[v].op;
-                let root = op.has_effect()
+                let root = (op.has_effect() && !pure_query(op))
                     || match op {
                         Op::Read(p) => {
                             matches!(p, Place::ClassField(..)) || (anchored && !is_local_rooted(p))
@@ -77,6 +77,24 @@ fn is_local_rooted(p: &Place) -> bool {
         Place::Local(_) => true,
         Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => is_local_rooted(b),
         Place::Concat(ps) => ps.iter().all(is_local_rooted),
+        _ => false,
+    }
+}
+
+/// A system function that only reads simulator state and has no operand places: unused, it is
+/// dead (the `$assertoff` query in front of a constant-true assertion, `$time` of a message that
+/// folded away). `CARC_NO_PURE_QUERY_DCE=1` keeps them as roots.
+fn pure_query(op: &Op) -> bool {
+    use carc_ir::SysFn;
+    match op {
+        Op::SysCall(f, args) => {
+            args.iter().all(|a| matches!(a, carc_ir::Arg::Val(_)))
+                && matches!(
+                    f,
+                    SysFn::AssertCtlGet { .. } | SysFn::Time | SysFn::STime | SysFn::RealTime
+                )
+                && std::env::var_os("CARC_NO_PURE_QUERY_DCE").is_none()
+        }
         _ => false,
     }
 }

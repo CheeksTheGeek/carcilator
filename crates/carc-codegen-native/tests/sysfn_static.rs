@@ -151,3 +151,42 @@ endmodule
 "#,
     );
 }
+
+/// A constant-true assertion in an `always_comb` (bsg's `assert (data_width_p % 8 == 0)`) leaves
+/// only its `$assertoff` query behind; the query is dead, the unit empties and nothing but the
+/// clock generator stays on the event kernel. Red first: the unit was `SideEffectsInComb` dynamic.
+/// `CARC_NO_PURE_QUERY_DCE=1` restores that.
+#[test]
+fn constant_assertion_in_always_comb_is_dead() {
+    let d = elaborate_src(
+        "const_assert",
+        r#"
+module m #(parameter int W = 32)(input logic clk, input logic [W-1:0] d, output logic [W-1:0] q);
+  always_comb
+    assert (W % 8 == 0)
+      else $error("data width should be a multiple of 8");
+  always_ff @(posedge clk) q <= d;
+endmodule
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  logic [31:0] d = 1, q;
+  m u(.clk(clk), .d(d), .q(q));
+  always @(posedge clk) begin
+    d <= d + 1;
+    $display("q=%0d", q);
+    if (d == 5) $finish;
+  end
+endmodule
+"#,
+    );
+    let want = interp(&d);
+    let got = run_generated(&d, "const_assert");
+    assert_eq!(want, got, "native differs from the interpreter");
+    // the clock generator is the one dynamic unit
+    assert!(
+        last_dynamic_units() <= 1,
+        "{} dynamic units",
+        last_dynamic_units()
+    );
+}

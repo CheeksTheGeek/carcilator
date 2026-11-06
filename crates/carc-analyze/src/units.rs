@@ -274,11 +274,22 @@ pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> 
     } else {
         (temps.subtract(&fp.forced), covered.subtract(&fp.forced))
     };
+    // `assert final (..) else $warning(..)` of an `always_comb` that the native generator rewrote
+    // to `always_ff @(a or b)` (`carc-codegen-native` `nbalatch`): it writes nothing, only reports,
+    // and is a clocked process triggered by value changes like the non-blocking form below.
+    let observer = class == UnitClass::Level
+        && p.kind == ProcKind::AlwaysFF
+        && waits_only_at_entry
+        && fp.writes_n.is_empty()
+        && fp.writes_b.subtract(&temps).is_empty()
+        && fp.flags.side_effects
+        && fp.forced.is_empty();
     let class = if class == UnitClass::Level
         && waits_only_at_entry
-        && !fp.writes_n.is_empty()
-        && fp.writes_b.subtract(&temps).is_empty()
-        && fp.forced.is_empty()
+        && ((!fp.writes_n.is_empty()
+            && fp.writes_b.subtract(&temps).is_empty()
+            && fp.forced.is_empty())
+            || observer)
     {
         UnitClass::Clocked
     } else if class == UnitClass::Hybrid

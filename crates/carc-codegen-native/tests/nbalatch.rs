@@ -29,7 +29,7 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     d
 }
 
-fn check(name: &str, src: &str, max_dynamic: usize) {
+fn check(name: &str, src: &str, max_dynamic: usize) -> String {
     let d = elaborate_src(name, src);
     let want = interp(&d);
     assert!(
@@ -49,6 +49,7 @@ fn check(name: &str, src: &str, max_dynamic: usize) {
         "{name}: {} dynamic units, {k} latches rewritten",
         last_dynamic_units()
     );
+    want.1
 }
 
 /// A posedge / negedge latch pair around flops, data changing in the same time step as the enable,
@@ -87,5 +88,42 @@ module top;
 endmodule
 "#,
         2,
+    );
+}
+
+/// `assert final` in an `always_comb` (bsg_circular_ptr): a write-less reporting block becomes a
+/// clocked process; the producers of its inputs stay static. Failing cases report like the
+/// interpreter. `CARC_NO_FINAL_ASSERT=1` leaves it `SideEffectsInComb` dynamic.
+#[test]
+fn assert_final_in_always_comb() {
+    let out = check(
+        "assert_final",
+        r#"
+module cp #(parameter int N = 6)(input logic clk, input logic [2:0] add, output logic [2:0] ptr);
+  logic [2:0] n;
+  logic [3:0] wrap;
+  assign wrap = {1'b0, ptr} - N + add;
+  assign n = ~wrap[3] ? wrap[2:0] : ptr + add;
+  always_ff @(posedge clk) ptr <= n;
+  always_comb
+    begin
+      assert final ((n < 3) || (add > N))
+        else $warning("counter overflow (ptr=%b add=%b n=%b)", ptr, add, n);
+    end
+endmodule
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  logic [2:0] add = 0, p;
+  cp u(.clk(clk), .add(add), .ptr(p));
+  always @(posedge clk) begin add <= add + 1; $display("t=%0t add=%0d p=%0d", $time, add, p); end
+  initial #150 $finish;
+endmodule
+"#,
+        2,
+    );
+    assert!(
+        out.contains("counter overflow"),
+        "no failing report to compare:\n{out}"
     );
 }

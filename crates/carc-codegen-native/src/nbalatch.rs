@@ -21,21 +21,27 @@ use std::collections::BTreeSet;
 
 /// Rewrite the qualifying latches of `d`; returns how many.
 pub fn fold_nba_latches(d: &mut Design) -> usize {
-    if std::env::var_os("CARC_NO_NBA_LATCH").is_some() {
-        return 0;
-    }
+    let latches = std::env::var_os("CARC_NO_NBA_LATCH").is_none();
+    let asserts = std::env::var_os("CARC_NO_FINAL_ASSERT").is_none();
     let mut n = 0;
     for def in d.defs.iter_mut() {
         for p in def.procs.iter_mut() {
-            if p.kind != ProcKind::AlwaysLatch || !matches!(p.sens, Sensitivity::Implicit) {
+            if !matches!(p.sens, Sensitivity::Implicit) {
                 continue;
             }
+            // an `always_comb` that only reports (`assert final .. else $warning`): an observer
+            let observer = match p.kind {
+                ProcKind::AlwaysLatch if latches => false,
+                ProcKind::AlwaysComb | ProcKind::AlwaysLatch if asserts => true,
+                _ => continue,
+            };
             let body = &def.bodies[p.body];
             if body.may_suspend() {
                 continue;
             }
             let mut vars = BTreeSet::new();
             let mut writes_nba = false;
+            let mut reports = false;
             let mut ok = true;
             for b in body.blocks.iter() {
                 for &v in &b.ops {
@@ -48,12 +54,20 @@ pub fn fold_nba_latches(d: &mut Design) -> usize {
                             _ => ok = false,
                         },
                         Op::Write { place, kind, .. } => match (place.root(), kind) {
-                            (Some(Place::Var(_)), WriteKind::NonBlocking { delay: None }) => {
+                            (Some(Place::Var(_)), WriteKind::NonBlocking { delay: None })
+                                if !observer =>
+                            {
                                 writes_nba = true;
                             }
                             (Some(Place::Local(_)), _) => {}
                             _ => ok = false,
                         },
+                        Op::SysCall(f, _) if observer && report_only(f) => {
+                            reports |= matches!(
+                                f,
+                                carc_ir::SysFn::Display { .. } | carc_ir::SysFn::Severity { .. }
+                            );
+                        }
                         Op::Call { .. }
                         | Op::SysCall(..)
                         | Op::DpiCall { .. }
@@ -67,7 +81,11 @@ pub fn fold_nba_latches(d: &mut Design) -> usize {
                     }
                 }
             }
-            if !ok || !writes_nba || vars.is_empty() {
+            if !ok
+                || vars.is_empty()
+                || (observer && (writes_nba || !reports))
+                || (!observer && !writes_nba)
+            {
                 continue;
             }
             // a variable the body also writes is not a trigger (the process would wake itself)
@@ -91,10 +109,27 @@ pub fn fold_nba_latches(d: &mut Design) -> usize {
                     iff: None,
                 })
                 .collect();
-            p.kind = ProcKind::Always;
+            p.kind = if observer {
+                ProcKind::AlwaysFF
+            } else {
+                ProcKind::Always
+            };
             p.sens = Sensitivity::Explicit(EventExpr { terms });
             n += 1;
         }
     }
     n
+}
+
+/// The system functions of an assertion's failure report.
+fn report_only(f: &carc_ir::SysFn) -> bool {
+    use carc_ir::SysFn;
+    matches!(
+        f,
+        SysFn::Display { .. }
+            | SysFn::Time
+            | SysFn::AssertCtlGet { .. }
+            | SysFn::StopIgnored
+            | SysFn::Severity { .. }
+    )
 }

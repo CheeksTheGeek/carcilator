@@ -197,9 +197,9 @@ pub(crate) fn split(
     let tcalls = chunk_fns(
         "evs",
         &format!(
-            "s: &mut {d}, k: &mut Kernel<World>, xie: bool, dfr: bool, tv: &mut [bool; {n_trig}]"
+            "s: &mut {d}, k: &mut Kernel<World>, xie: bool, dfr: bool, cf: bool, tv: &mut [bool; {n_trig}]"
         ),
-        "s, k, xie, dfr, &mut tv",
+        "s, k, xie, dfr, cf, &mut tv",
         &tstmts,
         &mut code,
         &mut functions,
@@ -291,5 +291,24 @@ mod tests {
         assert!(sp.run.contains("evr_0(s, k, &gv);") && sp.code.contains("fn evr_0("));
         assert!(sp.code.contains("if gv[5] {"));
         assert_eq!(sp.any_expr, "gv.iter().any(|b| *b)");
+    }
+
+    /// A change trigger reads `cf` (the `--legacy-change-init` fire): the split sampling
+    /// functions must receive it, else the generated crate fails with E0425 (OpenPiton 2x2).
+    #[test]
+    fn change_trigger_chunks_receive_cf() {
+        let mut sample = String::new();
+        let mut gflags = String::new();
+        let n = 2100;
+        for i in 0..n {
+            sample.push_str(&format!(
+                "        let t{i}; {{ let c = s.v{i}; t{i} = s.tp{i} != c || xie || cf; s.tp{i} = c; }}\n"
+            ));
+            gflags.push_str(&format!("        let g{i} = t{i};\n"));
+        }
+        sample.push_str("        xie = false;\n");
+        let sp = split(0, n, n, &sample, &gflags, "", "", "").expect("split");
+        assert!(sp.code.contains("dfr: bool, cf: bool, tv:"), "{}", &sp.code[..400]);
+        assert!(sp.sample.contains("evs_0(s, k, xie, dfr, cf, &mut tv);"));
     }
 }

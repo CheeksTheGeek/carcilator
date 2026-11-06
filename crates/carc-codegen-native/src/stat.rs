@@ -4267,6 +4267,9 @@ fn plan_with(
                 1,
             );
         }
+        // one splice for all the arrays: a `replacen` per array copied the whole state struct text each
+        // time (OpenPiton 8x8: thousands of arrays)
+        let (mut fields, mut inits) = (String::new(), String::new());
         for (v, la) in &loop_arr {
             let (sty, sinit) = if la.inline {
                 (
@@ -4279,14 +4282,18 @@ fn plan_with(
                     format!("vec![{}; {}]", la.zero, la.len),
                 )
             };
+            let _ = writeln!(fields, "    pub sn{v}: {sty},");
+            let _ = writeln!(inits, "            sn{v}: {sinit},");
+        }
+        if !loop_arr.is_empty() {
             *src = src.replacen(
                 "    pub init_done: bool,",
-                &format!("    pub sn{v}: {sty},\n    pub init_done: bool,"),
+                &format!("{fields}    pub init_done: bool,"),
                 1,
             );
             *src = src.replacen(
                 "            init_done: false,",
-                &format!("            sn{v}: {sinit},\n            init_done: false,"),
+                &format!("{inits}            init_done: false,"),
                 1,
             );
         }

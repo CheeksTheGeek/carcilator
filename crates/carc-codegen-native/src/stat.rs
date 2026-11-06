@@ -6114,36 +6114,33 @@ fn plan_with(
             // many arms and a short `match` on the quotient picks one.
             const SYNC_ARMS: usize = 2048;
             let chunked = om_idx.len() > SYNC_ARMS;
-            let mut arms = String::new();
-            let mut parts: BTreeMap<usize, String> = BTreeMap::new();
+            let mut arms: Vec<(usize, String)> = Vec::new();
+            let mut parts: BTreeMap<usize, Vec<(usize, String)>> = BTreeMap::new();
             for (v, i) in &om_idx {
-                if sync_arrs.contains_key(v) {
-                    let arm = format!("            {i} => arr_sync{v}(s, k),\n");
-                    if chunked {
-                        parts.entry(*i / SYNC_ARMS).or_default().push_str(&arm);
-                    } else {
-                        arms.push_str(&arm);
-                    }
-                    continue;
-                }
-                let w = nat_top[v];
-                let arm = format!(
-                    "            {i} => {{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }} }}\n",
-                    notify_call(*v, &w, "s.v")
-                );
-                if chunked {
-                    parts.entry(*i / SYNC_ARMS).or_default().push_str(&arm);
+                let body = if sync_arrs.contains_key(v) {
+                    format!("arr_sync{v}(s, k)")
                 } else {
-                    arms.push_str(&arm);
+                    let w = nat_top[v];
+                    let b = format!(
+                        "{{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }} }}",
+                        notify_call(*v, &w, "s.v")
+                    );
+                    let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
+                    b
+                };
+                if chunked {
+                    parts.entry(*i / SYNC_ARMS).or_default().push((*i, body));
+                } else {
+                    arms.push((*i, body));
                 }
-                let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
             }
             let dispatch = if chunked {
                 let mut calls = String::new();
                 for (c, body) in &parts {
                     let _ = write!(
                         code,
-                        "#[inline(never)]\nfn sync_out_{c}(s: &mut D{tdi}, k: &mut Kernel<World>, i: usize) {{\n    match i {{\n{body}            _ => {{}}\n    }}\n}}\n\n"
+                        "#[inline(never)]\nfn sync_out_{c}(s: &mut D{tdi}, k: &mut Kernel<World>, i: usize) {{\n{}\n}}\n\n",
+                        dispatch_tree("i", body)
                     );
                     functions += 1;
                     let _ = writeln!(calls, "            {c} => sync_out_{c}(s, k, w * 64 + b),");
@@ -6153,7 +6150,8 @@ fn plan_with(
                 )
             } else {
                 format!(
-                    "            match w * 64 + b {{\n{arms}            _ => {{}}\n            }}\n"
+                    "            let i = w * 64 + b;\n{}\n",
+                    dispatch_tree("i", &arms)
                 )
             };
             let _ = write!(
@@ -6195,17 +6193,17 @@ fn plan_with(
     let lim = sch.options.converge_limit;
     let mut save = String::new();
     let mut incr = String::new();
-    let mut incr_comb = String::new();
+    let mut incr_comb: Vec<(usize, String)> = Vec::new();
     // Arrays that event-driven code writes (a testbench loading a RAM model): there is no value
     // to compare, the store's `k.dirty_in` is the change; both entry points consume it.
-    let mut arr_arms = String::new();
+    let mut arr_arms: Vec<(usize, String)> = Vec::new();
     for v in watch.iter().filter(|v| is_arr(**v)) {
         let call = if (comb_in.contains(v) || tg_bit.contains_key(v)) && dirty_readers.is_some() {
             format!(" {}", marks_for(*v, None))
         } else {
             String::new()
         };
-        let _ = writeln!(arr_arms, "            {v} => {{{call} s.pm = true; }}");
+        arr_arms.push((*v, format!("{{{call} s.pm = true; }}")));
     }
     for v in watch.iter().filter(|v| !is_arr(**v)) {
         let call = if (comb_in.contains(v) || tg_bit.contains_key(v)) && dirty_readers.is_some() {
@@ -6217,7 +6215,7 @@ fn plan_with(
         };
         if !ipvars.contains(v) {
             // written by static units too: a store marks the readers, no value to compare
-            let _ = writeln!(incr_comb, "            {v} => {{{call} s.pm = true; }}");
+            incr_comb.push((*v, format!("{{{call} s.pm = true; }}")));
             continue;
         }
         let _ = write!(save, " s.ip{v} = s.v{v};");
@@ -6227,10 +6225,10 @@ fn plan_with(
                 "        if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} moved = true; }}"
             );
         }
-        let _ = writeln!(
-            incr_comb,
-            "            {v} => {{ if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} s.pm = true; }} }}"
-        );
+        incr_comb.push((
+            *v,
+            format!("{{ if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} s.pm = true; }} }}"),
+        ));
     }
     // Can the static units themselves move a trigger source (derived clocks)?
     // `CARC_OLD_ROUNDS=1`: sample again after every round that can move a trigger source, whether
@@ -6276,11 +6274,14 @@ fn plan_with(
     } else {
         ""
     };
+    let all_arms: Vec<(usize, String)> = incr_comb.iter().chain(arr_arms.iter()).cloned().collect();
+    let dsp_all = dispatch_tree("vs", &all_arms);
+    let dsp_arr = dispatch_tree("vs", &arr_arms);
     let arr_in = if arr_arms.is_empty() {
         String::new()
     } else {
         format!(
-            "        for v in k.take_dirty() {{\n            match v as usize {{\n{arr_arms}                _ => {{}}\n            }}\n        }}\n"
+            "        for v in k.take_dirty() {{\n            let vs = v as usize;\n{dsp_arr}\n        }}\n"
         )
     };
     let entry = if new_entry {
@@ -6339,7 +6340,7 @@ fn plan_with(
     if new_entry {
         let _ = write!(
             code,
-            "#[inline(never)]\nfn dirty_scan(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if k.dirty_vars.is_empty() {{\n        return;\n    }}\n    let dv = k.take_dirty();\n    for &v in &dv {{\n        match v as usize {{\n{incr_comb}{arr_arms}            _ => {{}}\n        }}\n    }}\n    k.recycle_dirty(dv);\n}}\n\n"
+            "#[inline(never)]\nfn dirty_scan(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    if k.dirty_vars.is_empty() {{\n        return;\n    }}\n    let dv = k.take_dirty();\n    for &v in &dv {{\n        let vs = v as usize;\n{dsp_all}\n    }}\n    k.recycle_dirty(dv);\n}}\n\n"
         );
         let _ = write!(
             code,
@@ -6349,7 +6350,7 @@ fn plan_with(
     } else {
         let _ = write!(
             code,
-            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        match v as usize {{\n{incr_comb}{arr_arms}            _ => {{}}\n        }}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
+            "#[inline(never)]\npub fn static_comb(w: &mut World, k: &mut Kernel<World>) {{\n{assoc_init}    let s = &mut w.sd;\n    if !s.init_done {{\n        return;\n    }}\n    for v in k.take_dirty() {{\n        let vs = v as usize;\n{dsp_all}\n    }}\n{rd_call}{resync}{notify_c}}}\n\n"
         );
     }
     functions += 1;
@@ -7390,3 +7391,49 @@ mod mentions_tests {
         assert!(!moved_keys_are_paths(&odd));
     }
 }
+
+/// `match scrut { k => body, .. _ => {} }` over `arms` as a balanced decision tree of `if`s with at
+/// most [`TREE_LEAF`] arms per `match`. The generated crates beyond the size budget are compiled
+/// at opt-level 0, where a `match` on thousands of sparse integers is a linear chain of compares
+/// (XiangShan: `dirty_scan` over 15 000 arms was 92 % of the run, O(units) per dirty variable);
+/// the tree is O(log arms) at any optimisation level. `CARC_LINEAR_MATCH=1` keeps the single
+/// `match` (A/B switch). The first arm of a repeated key wins, as in a `match`.
+fn dispatch_tree(scrut: &str, arms: &[(usize, String)]) -> String {
+    const TREE_LEAF: usize = 6;
+    let mut sorted: Vec<&(usize, String)> = Vec::with_capacity(arms.len());
+    let mut seen = std::collections::HashSet::new();
+    for a in arms {
+        if seen.insert(a.0) {
+            sorted.push(a);
+        }
+    }
+    if std::env::var_os("CARC_LINEAR_MATCH").is_none() {
+        sorted.sort_by_key(|a| a.0);
+    }
+    fn leaf(scrut: &str, arms: &[&(usize, String)]) -> String {
+        let mut t = format!("match {scrut} {{\n");
+        for (k, b) in arms.iter().map(|a| (a.0, &a.1)) {
+            let _ = writeln!(t, "{k} => {b},");
+        }
+        t.push_str("_ => {}\n}");
+        t
+    }
+    fn tree(scrut: &str, arms: &[&(usize, String)]) -> String {
+        if arms.len() <= TREE_LEAF {
+            return leaf(scrut, arms);
+        }
+        let mid = arms.len() / 2;
+        format!(
+            "if {scrut} < {} {{\n{}\n}} else {{\n{}\n}}",
+            arms[mid].0,
+            tree(scrut, &arms[..mid]),
+            tree(scrut, &arms[mid..])
+        )
+    }
+    if std::env::var_os("CARC_LINEAR_MATCH").is_some() {
+        leaf(scrut, &sorted)
+    } else {
+        tree(scrut, &sorted)
+    }
+}
+

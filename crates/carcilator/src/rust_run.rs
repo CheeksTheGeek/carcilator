@@ -1132,6 +1132,12 @@ fn native_flow(
         ..report
     };
     let (target, _slot) = target_dir(&ws_abs);
+    // The generator's plan and emitted text are freed by now, but the allocator keeps the pages and
+    // they count against the cgroup while rustc runs (Vortex huge: 20 GB idle beside a 21 GB rustc,
+    // killed at 40 GB). `CARC_NO_TRIM=1` = off.
+    rss_log("generated");
+    release_free_memory();
+    rss_log("before cargo");
     let built = match cargo_build(
         opts.build_jobs_given.then_some(opts.build_jobs),
         &report.workspace,

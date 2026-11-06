@@ -972,6 +972,46 @@ fn parallel_and_serial_agree() {
 }
 
 #[test]
+fn lean_analysis_skips_arcs_and_changes_nothing_else() {
+    let mut m = module("t");
+    let (clk, _) = m.var("clk", 1);
+    let mut vs = Vec::new();
+    let mut ty = None;
+    for i in 0..100 {
+        let (v, t) = m.var(&format!("v{i}"), 8);
+        vs.push(v);
+        ty = Some(t);
+    }
+    chain(&mut m, &vs, ty.unwrap());
+    for w in vs.windows(2).take(60) {
+        let (s, t) = (w[0], w[1]);
+        m.ff(&[(Edge::Pos, clk)], |bb| {
+            let r = rd(bb, s, ty.unwrap());
+            bb.nba(Place::Var(t), r);
+        });
+    }
+    let (d, def) = m.finish();
+    let full = analyze_design(&d, AnalysisOptions::default());
+    let lean = analyze_design(
+        &d,
+        AnalysisOptions {
+            arcs: false,
+            ..Default::default()
+        },
+    );
+    let (f, l) = (&full.defs[def], &lean.defs[def]);
+    assert!(!f.arcs.arcs.is_empty());
+    assert!(l.arcs.arcs.is_empty());
+    assert_eq!(f.units.len(), l.units.len());
+    assert_eq!(f.comb.topo, l.comb.topo);
+    assert_eq!(f.activity.partitions.len(), l.activity.partitions.len());
+    // the generators' options leave the arcs out unless CARC_ARCS is set
+    if std::env::var_os("CARC_ARCS").is_none() {
+        assert!(!AnalysisOptions::lean().arcs);
+    }
+}
+
+#[test]
 fn alias_port_reads_are_path_keyed_per_definition() {
     let mut d = Design::new();
     let t8 = d.types.bits(8, false, true);

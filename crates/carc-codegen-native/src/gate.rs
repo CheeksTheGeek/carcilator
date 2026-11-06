@@ -76,7 +76,7 @@ pub(crate) struct Facts {
 pub(crate) fn facts(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> Facts {
     let _ = lay;
     let d = design;
-    let an = carc_analyze::analyze_design(d, Default::default());
+    let an = carc_analyze::analyze_design(d, carc_analyze::AnalysisOptions::lean());
     let mut opaque: HashSet<(usize, usize)> = Default::default();
     for (di, def) in d.defs.iter_enumerated() {
         for (vid, _) in def.vars.iter_enumerated() {

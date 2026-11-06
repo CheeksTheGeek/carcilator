@@ -22,6 +22,20 @@ pub struct AnalysisOptions {
     pub parallel: bool,
     /// Activity partition tuning.
     pub activity: ActivityOptions,
+    /// Build [`DefAnalysis::arcs`] (each state element's combinational cone and leaves). Nothing
+    /// in the generators reads them, and they cost memory quadratic in the design (HammerBlade
+    /// 16x8: 1.69 M state units, killed at 40 GB), so [`AnalysisOptions::lean`] leaves them out.
+    pub arcs: bool,
+}
+
+impl AnalysisOptions {
+    /// What the code generators use: no arcs, unless `CARC_ARCS=1` asks for them (A/B switch).
+    pub fn lean() -> Self {
+        AnalysisOptions {
+            arcs: std::env::var_os("CARC_ARCS").is_some(),
+            ..Default::default()
+        }
+    }
 }
 
 impl Default for AnalysisOptions {
@@ -29,6 +43,7 @@ impl Default for AnalysisOptions {
         AnalysisOptions {
             parallel: true,
             activity: ActivityOptions::default(),
+            arcs: true,
         }
     }
 }
@@ -231,7 +246,11 @@ pub fn analyze_def(d: &Design, layout: &Layout, def: DefId, opts: AnalysisOption
     let domains = Domains::build(env, &summaries, &mut units, &drivers);
     let mut comb = CombGraph::build(&units);
     comb.rank_candidates(|s| slots.slots[s].bits);
-    let arcs = Arcs::build(&units, &comb, opts.parallel);
+    let arcs = if opts.arcs {
+        Arcs::build(&units, &comb, opts.parallel)
+    } else {
+        Arcs::default()
+    };
     let activity = ActivityPlan::build(&units, &comb, &domains, opts.activity);
     DefAnalysis {
         def,

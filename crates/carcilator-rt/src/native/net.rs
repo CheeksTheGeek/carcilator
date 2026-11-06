@@ -419,8 +419,8 @@ mod tests {
             (TRIREG, true),
         ] {
             let nd = 6usize;
-            let (mut d_inc, mut d_full): (Vec<(usize, BitVec)>, Vec<(usize, BitVec)>) =
-                (Vec::new(), Vec::new());
+            let mut d_inc: Vec<(usize, BitVec)> = Vec::new();
+            let mut d_full: Vec<(usize, BitVec)> = Vec::new();
             let (mut b_inc, mut b_full) = (BitVec::zero(width), BitVec::zero(width));
             for step in 0..300 {
                 let dr = (next() % nd as u64) as usize;

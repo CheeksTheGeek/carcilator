@@ -7350,48 +7350,6 @@ fn wide_candidates(
     out
 }
 
-#[cfg(test)]
-mod mentions_tests {
-    use super::*;
-
-    /// The lookup form equals the scan over every key.
-    #[test]
-    fn path_lookup_equals_the_scan() {
-        let keys: BTreeSet<String> = ["s.v5", "s.v50", "s.g3.v12", "s.g3", "s.v7"]
-            .iter()
-            .map(|k| k.to_string())
-            .collect();
-        assert!(moved_keys_are_paths(&keys));
-        for e in [
-            "s.v5",
-            "s.v50",
-            "s.v500",
-            "s.v6",
-            "(s.v5 & 1) as u8",
-            "s.v5.clone()",
-            "s.g3.v12",
-            "s.g3.v120",
-            "s.g3.v1",
-            "s.g4.v12",
-            "x(s.v7, s.v9)",
-            "ks.v7",
-            "s.v",
-            "s.",
-            "",
-            "foo(s.g3).bar",
-            "s.g3x",
-        ] {
-            assert_eq!(
-                mentions_any(e, &keys, true),
-                keys.iter().any(|k| mentions(e, k)),
-                "{e}"
-            );
-        }
-        let odd: BTreeSet<String> = ["a+b".to_string()].into_iter().collect();
-        assert!(!moved_keys_are_paths(&odd));
-    }
-}
-
 /// `match scrut { k => body, .. _ => {} }` over `arms` as a balanced decision tree of `if`s with at
 /// most [`TREE_LEAF`] arms per `match`. The generated crates beyond the size budget are compiled
 /// at opt-level 0, where a `match` on thousands of sparse integers is a linear chain of compares
@@ -7437,3 +7395,44 @@ fn dispatch_tree(scrut: &str, arms: &[(usize, String)]) -> String {
     }
 }
 
+#[cfg(test)]
+mod mentions_tests {
+    use super::*;
+
+    /// The lookup form equals the scan over every key.
+    #[test]
+    fn path_lookup_equals_the_scan() {
+        let keys: BTreeSet<String> = ["s.v5", "s.v50", "s.g3.v12", "s.g3", "s.v7"]
+            .iter()
+            .map(|k| k.to_string())
+            .collect();
+        assert!(moved_keys_are_paths(&keys));
+        for e in [
+            "s.v5",
+            "s.v50",
+            "s.v500",
+            "s.v6",
+            "(s.v5 & 1) as u8",
+            "s.v5.clone()",
+            "s.g3.v12",
+            "s.g3.v120",
+            "s.g3.v1",
+            "s.g4.v12",
+            "x(s.v7, s.v9)",
+            "ks.v7",
+            "s.v",
+            "s.",
+            "",
+            "foo(s.g3).bar",
+            "s.g3x",
+        ] {
+            assert_eq!(
+                mentions_any(e, &keys, true),
+                keys.iter().any(|k| mentions(e, k)),
+                "{e}"
+            );
+        }
+        let odd: BTreeSet<String> = ["a+b".to_string()].into_iter().collect();
+        assert!(!moved_keys_are_paths(&odd));
+    }
+}

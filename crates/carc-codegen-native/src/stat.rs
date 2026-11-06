@@ -1116,10 +1116,25 @@ fn plan_with(
             }));
             let _ = p;
         }
-        if needs_ctx(d, def, None, body) {
+        // `$countones` and kin need no context outside the clocked groups: no `c` argument, no
+        // warning scope
+        let pure_only = !ctx_ok && crate::fast::only_pure_sys(body);
+        if needs_ctx(d, def, None, body) && !pure_only {
             if !ctx_ok {
                 // the unit stays on the event kernel (replanned)
-                unit_failed((di, ui), "system task context without a warning scope");
+                let what = body
+                    .values
+                    .iter()
+                    .find_map(|v| match &v.op {
+                        carc_ir::Op::SysCall(f, _) => Some(format!("{f:?}")),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| "a called function".into());
+                let what: String = what.chars().take(60).collect();
+                unit_failed(
+                    (di, ui),
+                    &format!("system task context without a warning scope ({what})"),
+                );
                 failed_units = true;
                 continue;
             }

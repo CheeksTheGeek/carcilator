@@ -84,3 +84,32 @@ endmodule
 "#,
     );
 }
+
+/// `$countones` / `$onehot` / `$onehot0` / `$isunknown` outside the clocked groups (Vortex's
+/// `VX_popcount`, a continuous assignment): the unit stays static. Red first: "system task context
+/// without a warning scope" forced it onto the event kernel. `CARC_NO_PURE_SYS=1` restores that.
+#[test]
+fn countones_in_a_combinational_unit() {
+    static_same(
+        "cones_comb",
+        r#"
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  logic [15:0] v = 16'h1;
+  logic [4:0] n;
+  logic oh, oh0, unk;
+  assign n = $countones(v);
+  assign oh = $onehot(v);
+  always_comb oh0 = $onehot0(v);
+  assign unk = $isunknown(v);
+  always @(posedge clk) begin
+    v <= {v[14:0], v[15] ^ v[2]} + 16'd3;
+    $display("v=%h n=%0d oh=%b oh0=%b unk=%b", v, n, oh, oh0, unk);
+    if (v == 16'h0) $finish;
+  end
+  initial #200 $finish;
+endmodule
+"#,
+    );
+}

@@ -1188,6 +1188,28 @@ pub(crate) fn has_sys(body: &Body) -> bool {
     body.values.iter().any(|v| matches!(v.op, Op::SysCall(..)))
 }
 
+/// Does `body` hold system functions only of the pure two-state kind (`$countones`, `$onehot`,
+/// `$onehot0`, `$isunknown`: the emitter needs no context for them) and no call? Such a unit runs
+/// statically outside the clocked groups too. `CARC_NO_PURE_SYS=1` restores the refusal.
+pub(crate) fn only_pure_sys(body: &Body) -> bool {
+    if std::env::var_os("CARC_NO_PURE_SYS").is_some() {
+        return false;
+    }
+    body.values.iter().all(|v| match &v.op {
+        Op::SysCall(f, _) => is_pure_sys(f),
+        Op::Call { .. } | Op::DpiCall { .. } => false,
+        _ => true,
+    })
+}
+
+fn is_pure_sys(f: &carc_ir::SysFn) -> bool {
+    use carc_ir::SysFn;
+    matches!(
+        f,
+        SysFn::CountOnes | SysFn::OneHot | SysFn::OneHot0 | SysFn::IsUnknown
+    )
+}
+
 /// Are all system tasks reachable from `body` draws of the random generator (which depend on no
 /// Definition's time scale or scope)?
 pub(crate) fn only_random(
@@ -3187,7 +3209,9 @@ impl<'a> Fast<'a> {
                 };
                 self.set(vid, &conv(&format!("(({e}) as u8)"), 1, w));
             }
-            Op::SysCall(f, args) if self.proc.is_some() || self.sys.is_some() => {
+            Op::SysCall(f, args)
+                if self.proc.is_some() || self.sys.is_some() || (!self.quad && is_pure_sys(f)) =>
+            {
                 self.emit_sys(vid, vd, f, args)?
             }
             Op::Call { callee, args } => self.emit_call(vid, vd, callee, args)?,
@@ -3712,6 +3736,9 @@ impl<'a> Fast<'a> {
                 "c",
                 true,
             )
+        } else if !self.quad && is_pure_sys(f) {
+            // no context needed: the arms of these functions never name it
+            (1, 0, None, "c", true)
         } else {
             return unsup("system task in the static path");
         };

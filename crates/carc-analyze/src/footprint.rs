@@ -1084,6 +1084,12 @@ pub fn private_temps(
             Op::SysCall(_, args) if args.iter().any(|a| matches!(a, Arg::Place(_))) => {
                 return (AccessSet::new(), AccessSet::new());
             }
+            // `force`/`release` do not read or assign a temporary (the caller takes the forced
+            // places out of the result); `CARC_NO_FORCE_TEMPS=1` keeps the old refusal.
+            Op::Write {
+                kind: WriteKind::Force | WriteKind::Release,
+                ..
+            } if std::env::var_os("CARC_NO_FORCE_TEMPS").is_none() => {}
             Op::Write { kind, .. }
                 if !matches!(kind, WriteKind::Blocking | WriteKind::NonBlocking { .. }) =>
             {
@@ -1092,10 +1098,28 @@ pub fn private_temps(
             _ => {}
         }
     }
+    // A body that only waits at its entry (`always @(negedge clk)` as `wait; body`) is analysed
+    // from the block after the wait, when it has a `force`/`release` (they alone made it refuse
+    // before; `CARC_NO_FORCE_TEMPS=1` keeps the old refusal).
+    let mut start = body.entry;
     if body.may_suspend() {
-        return (AccessSet::new(), AccessSet::new());
+        let has_force = body.values.iter().any(|vd| {
+            matches!(
+                vd.op,
+                Op::Write {
+                    kind: WriteKind::Force | WriteKind::Release,
+                    ..
+                }
+            )
+        });
+        match crate::units::entry_wait(body) {
+            Some((_, resume)) if has_force && std::env::var_os("CARC_NO_FORCE_TEMPS").is_none() => {
+                start = resume;
+            }
+            _ => return (AccessSet::new(), AccessSet::new()),
+        }
     }
-    let (t, c) = must::temps(&sc);
+    let (t, c) = must::temps(&sc, start);
     if callee.is_empty() {
         (t, c)
     } else {

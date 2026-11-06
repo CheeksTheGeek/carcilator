@@ -21,8 +21,8 @@
 use crate::ty::{Res, unsup};
 use carc_ir::{
     Arg, ArgDir, Block, BlockId, Body, Callee, CaseItem, CaseMode, Const, DefId, Design, HierRoot,
-    Idx, Lifetime, Op, PackedView, Place, Terminator, Type, UniqPrio, ValueDef, ValueId, VarId,
-    VarKind, WriteKind,
+    Idx, Lifetime, Op, PackedView, Place, Terminator, Type, ValueDef, ValueId, VarId, VarKind,
+    WriteKind,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -62,6 +62,11 @@ pub(crate) fn set_forced_native(
     s: std::collections::HashSet<(usize, usize)>,
 ) -> std::collections::HashSet<(usize, usize)> {
     FORCED_NATIVE.with(|c| std::mem::replace(&mut *c.borrow_mut(), s))
+}
+
+/// The forced native variables (`(Definition, variable)`).
+pub(crate) fn forced_native_set() -> std::collections::HashSet<(usize, usize)> {
+    FORCED_NATIVE.with(|c| c.borrow().clone())
 }
 
 /// Does a `force` name this variable while it is a native field (with a force mask)?
@@ -3048,6 +3053,11 @@ impl<'a> Fast<'a> {
                 self.set(vid, &e);
             }
             Op::Write { place, value, kind } => {
+                if matches!(kind, WriteKind::Force | WriteKind::Release)
+                    && std::env::var_os("CARC_NO_FORCE_UNITS").is_none()
+                {
+                    return self.emit_force_static(place, *value, *kind, false);
+                }
                 if let WriteKind::NonBlocking { delay: Some(dv) } = kind
                     && self.dly.is_some()
                 {

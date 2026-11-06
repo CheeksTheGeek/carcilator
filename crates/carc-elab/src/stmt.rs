@@ -574,8 +574,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     fn qualified_if(&mut self, s: Statement<'d>, chk: UniqPrio) -> bool {
         let mut chain: Vec<Statement<'d>> = vec![s];
         let mut last = s;
-        let mut final_else = None;
-        loop {
+        let final_else = loop {
             let c = last.conditions();
             if c.len() != 1 || has_call(c[0].expr()) {
                 return false;
@@ -588,12 +587,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     chain.push(e);
                     last = e;
                 }
-                other => {
-                    final_else = other;
-                    break;
-                }
+                other => break other,
             }
-        }
+        };
         let has_else = final_else.is_some();
         let check = match (chk, has_else) {
             (UniqPrio::Unique, false) => UniqPrio::IfUnique,

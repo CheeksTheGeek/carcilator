@@ -10,7 +10,7 @@ use crate::ty::{Res, Rt, bits_expr, dflt, is_val, rt, storage, unsup};
 use carc_ir::{
     AggOp, Arg, ArgDir, BitsInfo, Block, Body, Callee, CaseItem, CaseMode, Const, Design, Edge,
     EventExpr, FinishKind, Idx, InsideItem, Lifetime, Op, PackedView, Place, RealBinOp, RealUnOp,
-    Severity, SysFn, Terminator, Type, TypeId, UniqPrio, ValueDef, ValueId, WriteKind, XBranch,
+    Severity, SysFn, Terminator, Type, TypeId, ValueDef, ValueId, WriteKind, XBranch,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;

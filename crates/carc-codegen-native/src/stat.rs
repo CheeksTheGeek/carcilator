@@ -2415,6 +2415,17 @@ fn plan_with(
                 .flat_map(|g| g.units.iter())
                 .map(|u| (insts[&u.inst].def.index(), u.unit.index()))
                 .collect();
+            // the units writing each variable of this Definition, in `fn_io` order (one pass; a scan
+            // of every unit per variable took OpenPiton 8x8, 1.4M units, an hour)
+            let mut writers_of: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+            for (key, (_, wr)) in &fn_io {
+                for x in wr.iter().filter(|x| x.2.index() == *o) {
+                    let e = writers_of.entry(x.1).or_default();
+                    if e.last() != Some(key) {
+                        e.push(*key);
+                    }
+                }
+            }
             let disjoint = |v: usize| -> bool {
                 if std::env::var_os("CARC_NO_MIXED_BITS").is_some() || dyn_writes.contains(&v) {
                     return false;
@@ -2423,7 +2434,8 @@ fn plan_with(
                 let da = &an.defs[def];
                 let var = carc_ir::VarId::new(v);
                 let (mut nb, mut bl): (Vec<(u64, u64)>, Vec<(u64, u64)>) = (Vec::new(), Vec::new());
-                for ((di, ui), (_, wr)) in &fn_io {
+                for key in writers_of.get(&v).into_iter().flatten() {
+                    let ((di, ui), (_, wr)) = (key, &fn_io[key]);
                     let mine: Vec<_> = wr
                         .iter()
                         .filter(|x| x.2.index() == *o && x.1 == v)

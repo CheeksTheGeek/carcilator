@@ -85,29 +85,32 @@ Profile of Vortex mini saxpy after the change (B): cluster bodies 43.9 %, `crun`
   observers (no `FeedsDynamic` through a write-less assertion unit) cut BlackParrot from 74 to 14 dynamic units but gave no measurable time, so it was not committed.
 * OpenTitan still has 4 forced-dynamic units (not investigated, no time effect measured).
 
-## 6. Round 2: NBA data latches, `assert final`, OpenTitan (base main 5c9191f)
+## 6. Round 2: NBA data latches (main 5c9191f, corrected after review)
 
 * **NBA data latches** (`CARC_NO_NBA_LATCH`, `crates/carc-codegen-native/src/nbalatch.rs`): an `always_latch` whose stores are all non-blocking and that has no calls
-  becomes `always @(a or b ..)` (change term per variable read). The analyser already makes a level-sensitive NBA-only process a clocked process (sample, run,
-  NBA commit, settle), which is the interpreter's delta order; the schedule is untouched. Departure: no run at time 0 (as `always @(a or b)`). Test `tests/nbalatch.rs`
-  `latch_pair_glitches_and_same_time_updates` (posedge/negedge latch pair, glitchy enables, data changing in the enable's time step, a flop sampling at the opening
-  edge): native == interpreter, 4 -> 2 dynamic units (red with the switch).
-* **`assert final` in `always_comb`** (`CARC_NO_FINAL_ASSERT`): a write-less `always_comb` whose only side effects are assertion reports becomes a clocked change-triggered
-  process (`ProcKind::AlwaysFF` marker; `carc-analyze` `units.rs` lets that form, and only it, become `Clocked`). Reports are printed by the clocked unit's context, so no new
-  queue was needed. Test `assert_final_in_always_comb` with failing reports: native == interpreter; 3 -> 2 dynamic units. Reports come at the round's sample point, not
-  at the end of the time step: a transient failure inside a derived-clock round would print where the interpreter's deferred report would not (not seen in the tests).
-* BlackParrot 1x1 schedule: 24 dynamic of 62 803 -> 4 (dram mem x2, tb initial, clock).
-* **OpenTitan forced-dynamic units**: four continuous assigns of `real` values in `u_dut.u_ast.u_adc.u_adc_ana` (`adc_vi0`, `adc_vi1`, `adc_d_ch0_o`, `adc_d_ch1_o`): the static path
-  has no `real`; not cheap, not done.
+  becomes `always @(a or b ..)` (change term per variable read); the analyser already makes a level-sensitive NBA-only process a clocked process (sample, run,
+  NBA commit, settle), the interpreter's delta order. **LRM 9.2.2.3 time-0 run kept**: the rewritten processes are registered (thread-local, `is_time0_latch`); the
+  static plan ORs the first post-`initial` evaluation (`cl`, the `late_static` pass) into the trigger flag of any group holding one, and the event-kernel emitters
+  (`hier.rs`, `design.rs`) spawn them into `k.time0`. Tests (`tests/nbalatch.rs`): `latch_pair_glitches_and_same_time_updates` (posedge/negedge pair, glitchy enables,
+  data changing in the enable's step, a flop sampling at the opening edge; native == interpreter, 4 -> 2 dynamic units) and `latch_runs_at_time_zero` (enable high,
+  data never changes: `q` takes the data at t=0; red without the `cl` term, prints `q=0`).
+* **`assert final` in `always_comb`**: the clocked rewrite reported at its sample point, not in the Postponed region with the flush of an earlier execution of the same
+  step (LRM 16.4), so it is **off by default** (`CARC_FINAL_ASSERT=1` opts in; not covered by a glitch test). The default keeps the process on the event kernel, whose
+  deferred report is glitch free: `assert_final_is_deferred_and_glitch_free` (a transient failing value inside one step prints nothing, a persistent failure prints once at
+  its time). Finding: the **interpreter** prints the transient (`[10] ... w=9`) where native does not; that divergence predates this lane (the rewrite is not involved) and
+  native is the LRM-correct side. The test pins the native output instead of comparing with the interpreter.
+* BlackParrot 1x1 schedule: 24 dynamic units -> 12 (the 8 `bsg_circular_ptr` assertions stay, plus dram mem x2, tb initial, clock).
+* **OpenTitan forced-dynamic units**: four continuous assigns of `real` values in `u_dut.u_ast.u_adc.u_adc_ana` (`adc_vi0`, `adc_vi1`, `adc_d_ch0_o`, `adc_d_ch1_o`); the static
+  path has no `real`; not cheap, not done.
 
-Same-binary A/B (A = `CARC_NO_NBA_LATCH=1 CARC_NO_FINAL_ASSERT=1` at generation), `perf stat` pinned to one CPU, min of 3, BlackParrot 1x1 (`+init_mem=prog.mem`):
+Same-binary A/B (A = `CARC_NO_NBA_LATCH=1` at generation), `perf stat` pinned to one CPU, min of 3, BlackParrot 1x1 (`+init_mem=prog.mem`):
 
 | test | A instr | B instr | A cycles (min) | B cycles (min) | B/A cycles |
 |---|---:|---:|---:|---:|---:|
-| dhry (`+iterations=15000`) | 391.27 G | 366.11 G | 162.09 G | 151.69 G | 0.936 |
-| cmark (`+iterations=8`) | 392.47 G | 367.03 G | 152.53 G | 141.91 G | 0.930 |
+| dhry (`+iterations=15000`) | 391.27 G | 364.77 G | 166.97 G | 148.70 G | 0.891 |
+| cmark (`+iterations=8`) | 392.47 G | 365.70 G | 154.84 G | 141.66 G | 0.915 |
 
-OpenTitan default (hello) and VeeR-EL2 default (dhry): the generated `main.rs` is byte-identical A vs B (md5), so no change by construction.
-Regress (`^t_display` + scheduling filter + `t_assert*`, 531 tests): interpreter 346 pass, native 363 pass, 0 pass->fail each.
-Earlier BlackParrot profiles in this document ran the testbench without `+init_mem`/`+iterations` (an idle model), so its kernel percentages describe start-up
-behaviour; the latch cells it found (`posedge_clk`/`negedge_clk`) are real.
+OpenTitan default (hello) and VeeR-EL2 default (dhry): generated `main.rs` byte-identical A vs B for the round-2 switches (checked before the time-0 change; the change
+only adds `cl` to groups holding a rewritten latch, which neither design has).
+Native regress (`^t_display` + scheduling filter + `t_assert*`, 531 tests): 363 pass, 0 pass->fail. (Interpreter untouched by the lane's changes; 346 pass, 0 pass->fail earlier.)
+Earlier BlackParrot profiles in this document ran the testbench without `+init_mem`/`+iterations` (an idle model); the latch cells they found are real.

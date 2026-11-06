@@ -570,6 +570,8 @@ fn main_rust_inner(opts: &Options, design: sv_lang::Design, diag: &mut Diag) -> 
         crate::stats::count("Codegen, bit loops folded to words", n as u64);
         let n = carc_codegen_native::fold_parity(&mut d);
         crate::stats::count("Codegen, xor chains folded to masked parity", n as u64);
+        let n = carc_codegen_native::fold_nba_latches(&mut d);
+        crate::stats::count("Codegen, non-blocking latches made clocked", n as u64);
     }
 
     let prefix = if opts.prefix.is_empty() {

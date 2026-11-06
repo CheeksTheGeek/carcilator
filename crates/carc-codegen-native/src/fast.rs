@@ -1328,7 +1328,10 @@ fn non_bit_kind(d: &Design, t: carc_ir::TypeId) -> String {
         Type::Assoc { .. } => "associative array".into(),
         Type::Class(_) => "class handle".into(),
         Type::Chandle | Type::Event => "chandle or event".into(),
-        _ => "other".into(),
+        other => format!(
+            "other: {}",
+            format!("{other:?}").chars().take(40).collect::<String>()
+        ),
     }
 }
 
@@ -4574,6 +4577,9 @@ impl<'a> Fast<'a> {
                 if (is_wide_const(self.d, vd) && !numeric_wide)
                     || (self.d.types.bits_info(vd.ty).is_none()
                         && (matches!(vd.op, Op::SysCall(..) | Op::Call { .. })
+                            || (matches!(vd.op, Op::DpiCall { .. })
+                                && matches!(self.d.types.get(vd.ty), Type::Void)
+                                && std::env::var_os("CARC_NO_VOID_DPI").is_none())
                             || matches!(vd.op, Op::Const(Const::Str(_)))))
                 {
                     continue;

@@ -654,22 +654,35 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         pass[ci] = p;
     }
     let mut cold_crate: Vec<bool> = vec![false];
+    let isolate_huge = std::env::var_os("CARC_NO_ISOLATE_HUGE").is_none();
     for pass_no in 0u8..=2 {
         let mut cur = 0usize;
         if !crates.last().is_some_and(Vec::is_empty) {
             crates.push(Vec::new());
             cold_crate.push(false);
         }
+        let mut prev_huge = false;
         for (ci, comp) in comps.iter().enumerate() {
             if pass[ci] != pass_no || comp.iter().any(|&g| gpinned[g as usize]) {
                 continue;
             }
             let sz: usize = comp.iter().map(|&g| gsize[g as usize]).sum();
-            if cur > 0 && cur + sz > budget {
+            // A component with a huge function gets a crate of its own (and so does what follows
+            // it): the crate is built at opt-level 0 for LLVM's time, and its neighbours (XiangShan
+            // mini: 27 000 unit functions beside one 3.5 MB unit) must not be. `CARC_NO_ISOLATE_HUGE=1`
+            // keeps the packing by size alone.
+            let huge = isolate_huge
+                && comp.iter().any(|&g| {
+                    gnodes[g as usize]
+                        .iter()
+                        .any(|&i| nodes[i].kind == Kind::Fn && nodes[i].text.len() >= HUGE_FN_BYTES)
+                });
+            if cur > 0 && (cur + sz > budget || huge || prev_huge) {
                 crates.push(Vec::new());
                 cold_crate.push(false);
                 cur = 0;
             }
+            prev_huge = huge;
             let k = crates.len() - 1;
             for &g in comp {
                 crate_of[g as usize] = k;
@@ -1037,6 +1050,29 @@ mod tests {
                 .iter()
                 .filter(|l| l.huge)
                 .all(|l| l.src.contains("pub fn big"))
+        );
+    }
+
+    /// A huge function gets a crate of its own, so the small functions beside it are not built at
+    /// the huge-function opt-level (XiangShan mini: 27 000 unit functions next to one 3.5 MB unit).
+    /// Red first: with `CARC_NO_ISOLATE_HUGE=1` they share the crate.
+    #[test]
+    fn a_huge_function_does_not_drag_its_neighbours() {
+        let mut s = String::from("pub struct W { pub a: u8 }\n");
+        for i in 0..8 {
+            s.push_str(&format!("pub fn small{i}(w: &mut W) {{ w.a = {i}; }}\n"));
+        }
+        s.push_str("pub fn big(w: &mut W) {\n");
+        for _ in 0..(HUGE_FN_BYTES / 10 + 10) {
+            s.push_str("  w.a = 7;\n");
+        }
+        s.push_str("}\npub fn tail(w: &mut W) { w.a = 9; }\nfn main() {}\n");
+        let sp = split(&s, "t", 1 << 30, 100_000).expect("split");
+        let huge: Vec<&Lib> = sp.libs.iter().filter(|l| l.huge).collect();
+        assert_eq!(huge.len(), 1);
+        assert!(
+            huge[0].src.contains("pub fn big") && !huge[0].src.contains("pub fn small0"),
+            "the huge crate also holds small functions"
         );
     }
 

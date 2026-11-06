@@ -63,3 +63,41 @@ dispatch, not in the scan. The same shape is `sync_out` (`match i` over chunks o
 
 Test: `static_path::dirty_scan_dispatch_is_a_decision_tree` (20 inputs stored by event-driven code, native ==
 interpreter, `if vs <` in `dirty_scan`; red with `CARC_LINEAR_MATCH=1`).
+
+## 4. Results (stdout equal to Verilator's or to the earlier run; CPU seconds, one run each, CPUs 12-21)
+
+| config / test | before (ours) | after (ours) | Verilator | ratio after |
+|---|---|---|---|---|
+| HammerBlade 16x8 hello | 276 s (11.4x) | 46.7 s | 24.7 s | 1.9x |
+| HammerBlade 16x8 amoadd | > 1882 s (did not finish) | 374 s | 199.5 s | 1.9x |
+| XiangShan mini-chisel3 hello | > 120 s (92.7 % in `dirty_scan`) | 15.6 s | 1.5 s | 10.5x |
+| XiangShan default-chisel3 hello | > 1500 s (killed) | 99.1 s | 17.0 s | 5.8x |
+| OpenPiton 8x8 hello | 79.3 s (1.25x) | 77.4 s | 63.0 s | 1.23x |
+| OpenPiton 8x8 dhry | 221.8 s (1.18x) | 221.1 s | 184.3 s | 1.20x |
+| OpenTitan hello | about 2.1 s | 2.15 s | 11.4 s | 0.19x |
+| VeeR-EL2 default dhry | 35.71 s (base binary, same run) | 35.80 s | 49.0 s | 0.73x |
+| synthetic wide bus (64 lanes x 420 bit, 2 000 cycles) | 17.0 s | 1.27 s | | |
+
+HammerBlade 16x8 after the two fixes: 109 297 static evaluations (unchanged; 0.4 ms each, level with
+Verilator's 0.7 ms per cycle), thread activations 43.4 M -> 10.4 M. The harness prints "stdout differs from
+Verilator" for 16x8: the same two time-0 `instantiating` lines come in another order (the stdout is equal to the
+pre-change run's apart from the wall-time line); v8-split recorded it.
+
+Scheduling-filter regress (401 tests), binary built from a565102: native 283 -> 284 baseline passes, interpreter
+267 -> 268, 0 pass->fail in both (`t_timing_class` is fail->pass against the integ/v12 TSVs, as in v8-split).
+`cargo test --release` for carc-codegen-native, carcilator-rt, carc-ir: 0 failed (`--test-threads 1`).
+
+## 5. Not done / next terms
+
+* XiangShan is still 5.8x (default) / 10.5x (mini). The profile is flat: `dirty_scan` 10-11 % (its arms are
+  opt-level-0 code, one compare and a few mask ORs per dirty input; the list holds the inputs ~320 event-driven
+  threads store per cycle), the rest is the event-kernel side. The 326 forced-dynamic units
+  (`Incomplete`: a string or a function returning a non-bit value in the static path) run once per cycle, about 320
+  thread activations per cycle at ~3 us each in opt-level-0 crates: 38 % thread bodies, 21 % NBA writes, 30 %
+  static evaluation. The next term is making those units static (generator work) or compiling the thread crates
+  above opt-level 0.
+* HammerBlade 16x8 is 1.9x: ~25 % of the cycles is event-kernel overhead of the 10 M lane activations
+  (`sel_eq`, `check_waiter`, `BitVec::from_planes`, a 13 KB `clone` per activation of `Read(var); Extract`), plus 2.4
+  static evaluations per cycle. A native field for buses over 16 384 bits would remove both.
+* `Pending::Big(b.clone())` in `notify_now` and `store_net_f` notify without a change test were left alone.
+* Edits outside the lane's own files are bundled in the fix commits (listed in the hand-back).

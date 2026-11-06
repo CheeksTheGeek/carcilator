@@ -852,7 +852,8 @@ fn emit_proc<'a>(
     if split.is_none()
         && let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (sk, sens)
     {
-        time0 = fires_at_time0(&d.defs[d.insts[InstId::new(inst)].def], body, ev);
+        time0 = fires_at_time0(&d.defs[d.insts[InstId::new(inst)].def], body, ev)
+            || crate::nbalatch::is_time0_latch(d.insts[InstId::new(inst)].def.index(), n);
         let mut em = Em::new(cx, body, None);
         em.term_init = true;
         let mut a = format!(

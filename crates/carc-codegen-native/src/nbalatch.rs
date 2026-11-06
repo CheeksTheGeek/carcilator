@@ -9,23 +9,39 @@
 //! process becomes an `always` with an explicit event expression holding a change term for every
 //! variable the body reads.
 //!
-//! Departure from the LRM: an `always_latch` runs once at time zero; the rewritten process waits
-//! for its first change. A latch whose enable is high at time zero with data that never changes
-//! afterwards keeps its initial value. Verilator makes the same choice for `always @(a or b)`.
+//! LRM 9.2.2.3: an `always_latch` also runs once at time zero, after the `initial` blocks have
+//! started. The static plan fires a group holding such a process once on the evaluation that
+//! follows the `initial` blocks (the one `Kernel::late_static` makes), whatever the triggers did.
 //!
 //! Only bodies with plain reads of this Definition's variables, no calls and no suspension, and
 //! whose every write to storage is non-blocking, are rewritten. `CARC_NO_NBA_LATCH=1` keeps them.
 
 use carc_ir::{Design, Edge, EventExpr, EventTerm, Op, Place, ProcKind, Sensitivity, WriteKind};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
+
+thread_local! {
+    /// `(Definition, process)` of the latches rewritten on this thread: they also fire once at
+    /// time 0 (LRM 9.2.2.3), after the `initial` blocks have started.
+    static TIME0: RefCell<BTreeSet<(usize, usize)>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+/// Was this process an `always_latch` that [`fold_nba_latches`] rewrote?
+pub fn is_time0_latch(def: usize, proc: usize) -> bool {
+    TIME0.with(|t| t.borrow().contains(&(def, proc)))
+}
 
 /// Rewrite the qualifying latches of `d`; returns how many.
 pub fn fold_nba_latches(d: &mut Design) -> usize {
     let latches = std::env::var_os("CARC_NO_NBA_LATCH").is_none();
-    let asserts = std::env::var_os("CARC_NO_FINAL_ASSERT").is_none();
+    // `assert final` reports mature in the Postponed region and a report of an earlier execution
+    // of the same time step is flushed when the process runs again (LRM 16.4); a clocked process
+    // reports at its sample point instead, so the rewrite is opt-in (`CARC_FINAL_ASSERT=1`).
+    let asserts = std::env::var_os("CARC_FINAL_ASSERT").is_some();
+    TIME0.with(|t| t.borrow_mut().clear());
     let mut n = 0;
-    for def in d.defs.iter_mut() {
-        for p in def.procs.iter_mut() {
+    for (di, def) in d.defs.iter_mut().enumerate() {
+        for (pi, p) in def.procs.iter_mut().enumerate() {
             if !matches!(p.sens, Sensitivity::Implicit) {
                 continue;
             }
@@ -115,6 +131,9 @@ pub fn fold_nba_latches(d: &mut Design) -> usize {
                 ProcKind::Always
             };
             p.sens = Sensitivity::Explicit(EventExpr { terms });
+            if !observer {
+                TIME0.with(|t| t.borrow_mut().insert((di, pi)));
+            }
             n += 1;
         }
     }

@@ -1400,7 +1400,8 @@ fn emit_with(
             }
             Spawn::AlwaysSens
                 if matches!(&p.sens, Sensitivity::Explicit(ev)
-                    if crate::hier::fires_at_time0(def, body, ev)) =>
+                    if crate::hier::fires_at_time0(def, body, ev)
+                        || crate::nbalatch::is_time0_latch(design.insts[inst].def.index(), n)) =>
             {
                 let _ = writeln!(
                     spawns,

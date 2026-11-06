@@ -1,0 +1,65 @@
+# v8-huge: run-time scaling on the giant configs
+
+Base integ/v47, CPUs 12-21 (runs pinned to one CPU), builds under `carc-lanes.slice` (40 GB cap), harness
+`tools/bench/rtlmeter_carc.py` with `NATIVE_ONLY=1` (script `/mnt/ssd/carc-lanes/v8-huge/rm.sh`).
+`perf` was run with `--call-graph dwarf` on the running Vsim; `CARC_RT_STATS=cells`, `CARC_RT_PROF=1`
+give the kernel counters.
+
+## 1. Measurement: HammerBlade 16x8 `hello` (276 s, Verilator 25 s)
+
+The brief's candidates (`dirty_scan`, `sync_out`, trigger sampling, snapshot tables) are not where the
+time went on HammerBlade. `CARC_RT_STATS` on the baseline binary:
+
+| counter | 16x8 hello |
+|---|---|
+| static evaluations | 109 296 (3 per cycle; 0.4-0.5 ms each, on par with Verilator's 0.7 ms per cycle) |
+| thread activations | 43 404 430 (20 874 threads) |
+| kernel notifications | 8 993 738, 142 371 962 waiter checks |
+| samples by phase | notify 52 %, thread body 27 %, static eval 20 % |
+
+`perf`: 46 % of the cycles in one libc routine (`memmove`, the 256-byte zmm loop) called from
+`Kernel::check_waiter`, and `BitVec::sel_eq`, `SmallVec::index`. Per cell (`CARC_RT_STATS=cells`) five cells carry
+the waiters: cell 133937 has 560 waiters and 142 251 notifications = 79.7 M checks, every check a wake.
+The cells are 107 520-bit buses (`ruche_link_in` of a 16x8 pod, `bsg_manycore_tile_compute_array_ruche.sv`:
+`[Y][X][ruche_factor][E:W] bsg_manycore_ruche_x_link_sif_s`), wider than the 16 384-bit limit of a native
+field, so their 2 560 per-lane `assign`s (and the net itself) run in the event kernel
+(`Incomplete`, "value of width 107520 in the static path"). Two defects multiply:
+
+1. **Every lane's assign watches the whole bus.** The IR of `assign bus[i*W +: W] = other[..]` is `Read(var)` then
+   `Extract` at a constant offset, and the subscription was `term_cell(whole var)` (`hier.rs`, `design.rs`).
+   A store to any lane woke every lane's thread (560 on cell 133937), and each waiter kept and compared a
+   13 KB copy of the bus (`check_waiter`'s `whole` path: `t.last == *now`, `t.last.clone_from(now)`).
+2. **A store to one lane re-resolved the whole net.** The bus is a multi-driver net (one driver per lane):
+   `net::drive` re-ran `resolve_net` over all drivers x all limbs (O(drivers x width)) for every store.
+   perf on the synthetic reproducer: 80 % in `net::resolve_net`.
+
+## 2. Fixes (each with an A/B switch)
+
+| commit | change | switch |
+|---|---|---|
+| 75318d2 | `net::drive`: a slice store to a net that already has drivers re-resolves only the limbs the slice covers (`resolve_limb`, bits are independent in every resolution kind); first store, strengths, narrow drivers keep the full path | `CARC_NET_FULL=1` |
+| 54e17cf | `Body::const_extract_reads`: variables read only through constant-offset `Extract`s; a continuous assign (`ProcKind::ContAssign`, no calls) subscribes with `term_bits` for those parts instead of `term_cell` of the whole bus (`hier.rs` `Rw::sels`); `BitVec::sel_eq`/`sel_into` limb-wise for unaligned offsets | `CARC_NO_SELTERMS=1` |
+
+Tests: `net::tests::slice_drive_resolves_only_its_limbs` (incremental == full after random drive sequences for
+WIRE/WAND/WOR/TRI0/TRIREG, 2- and 4-state; a limb outside the slice is left alone, the full path rewrites it),
+`tests/selterms.rs` (native == interpreter on a 48-lane wide bus; the source contains `term_bits`; red with
+`CARC_NO_SELTERMS=1`).
+
+## 3. XiangShan: one `match` of 15 000 arms at opt-level 0
+
+XiangShan default-chisel3 `hello` (> 1500 s, gdb: `static_eval -> dirty_scan`). The mini config
+(`XiangShan:mini-chisel3`, 560 550 static units, 4 804 cycles, Verilator 1.5 s) reproduces it in a 17-minute build:
+`hello` > 120 s, and `perf` has 92.7 % in `dirty_scan` alone. gdb samples of the running binary land at
+offsets all over the function (`sub $0x4ac1f,%rax; je`), i.e. a **linear chain of compares**: `dirty_scan`
+is one `match v { 0 => .., 1 => .., 6525 => .. }` of 15 125 arms (one per static input that event-driven code stores
+to), and the crate that holds it (`n_c37`, a split-design crate with a function over 1 MB) is compiled at
+`opt-level = 0` (`HUGE_FN_OPT_LEVEL`), where LLVM lowers a switch of sparse integers to a compare chain.
+Cost per dirty variable = O(arms) = O(units), exactly the scaling term the brief looked for, only in the
+dispatch, not in the scan. The same shape is `sync_out` (`match i` over chunks of 2 048 arms).
+
+| commit | change | switch |
+|---|---|---|
+| 5c05dd8 | `dirty_scan`, `static_comb`, the array entry and `sync_out` dispatch through `dispatch_tree`: a balanced tree of `if v < mid` with `match` leaves of at most 6 arms (O(log arms) at any opt-level) | `CARC_LINEAR_MATCH=1` |
+
+Test: `static_path::dirty_scan_dispatch_is_a_decision_tree` (20 inputs stored by event-driven code, native ==
+interpreter, `if vs <` in `dirty_scan`; red with `CARC_LINEAR_MATCH=1`).

@@ -176,3 +176,52 @@ gives the flat struct); the hier, model_tb, shared_tb and native_log tests also 
 (`CARCILATOR_SPLIT_MIN=1 CARCILATOR_CRATE_BYTES=8000000`) builds in 88.5 s at -O1 (cmark 17.6 s) and 79.9 s at
 -O0 (cmark 269 s, 15x slower), so -O1 stays. A hand-written pass pipeline
 (`-Cno-prepopulate-passes -Cpasses=...`) aborts on instcombine's fixpoint check.
+
+# Round 3 (lane v8-split): the configs that could not build
+
+All builds `rtlmeter_carc.py` `NATIVE_ONLY=1`, inside `carc-lanes.slice` with `MemoryMax=40G`, CPUs 28-31 (Vortex:
+12-27), `CARGO_BUILD_JOBS=4`. "peak" is the harness's `/usr/bin/time` maximum resident set of the largest process of the
+tree (the generator or the largest rustc), not the sum.
+
+## 10. DPI designs are cut into crates (`CARC_NO_DPI_SPLIT=1` = the old single crate)
+`crates.rs` already keeps `main`, `#[no_mangle]` exports and `#[used]` items in the binary crate. The only things
+that stopped the split were three conditions in `lib.rs` (`em.uses_dpi`, `dpi_archive`, a non-empty `build.rs`
+body): the exports sit in the binary and call library functions, the library crates reach C through the
+`extern "C"` declarations of `mod dpi_c` (resolved by the final link, which carries the `build.rs` link lines of
+the binary), and every library now depends on `carcilator-dpi`. Not covered: a Rust DPI module (`dpi_rust`,
+`crate::dpi_user::..` is a path into the binary crate), still one crate.
+Test `crates/carcilator/tests/dpi_split.rs` (two designs, a hierarchy with a `context` import and an export called from
+C, and a flat one): forced into 22 / 15 crates (`CARCILATOR_SPLIT_MIN=1 CARCILATOR_CRATE_BYTES=3000`) the native
+output equals the interpreter's and the unsplit native build; red with `CARC_NO_DPI_SPLIT=1` ("expected several
+library crates, got 0").
+
+| config | build wall | peak | hello | dhry |
+|---|---|---|---|---|
+| OpenPiton 4x4 (was one 334 MB crate, rustc killed at 40 GB) | 588 s | 5.0 GB | 6.49 s vs Verilator 8.29 (0.78) | 38.0 vs 50.4 (0.75) |
+| OpenPiton 8x8 (1.36 GB source) | 2329 s | 18.8 GB | 79.3 vs 63.7 (1.25) | 221.8 vs 187.5 (1.18) |
+
+stdout equals Verilator's for 4x4 and for 8x8 `hello`; 8x8 `dhry` differs in the order of two `$display` lines of
+the same time stamp (harts 7 and 56; post-hook ok).
+
+## 11. Arcs are not built by the generators (`CARC_ARCS=1` = old)
+`Arcs::build` (the cone and leaves of every state unit: 1.69 M units on HammerBlade 16x8, killed at 40.9 GB) fills
+`DefAnalysis::arcs`, which nothing outside the analysis tests reads. `AnalysisOptions::arcs` (default true, the
+library API) and `AnalysisOptions::lean()` (what the three generator call sites use; `CARC_ARCS=1` re-enables).
+Test `lean_analysis_skips_arcs_and_changes_nothing_else`. Census check, OpenPiton 2x2 `CARC_GEN_ONLY=1`: the
+`schedule has` / `dynamic by first reason` lines are identical with and without (md5 of the census equal).
+HammerBlade 16x8, generator only: 383 s, peak 14.9 GB (was killed at 40.9 GB). Full build 2102 s, peak 22.4 GB;
+`hello` finishes in 276 s against Verilator's 24.2 s (11.4x slower; stdout lines equal as a multiset, the time-0
+`instantiating` lines come in another order); `amoadd` did not finish in 10x Verilator's 188 s.
+
+## 12. The idle generator beside rustc (`CARC_NO_TRIM=1` = old)
+After `generate` the plan and the emitted text are freed but glibc keeps the pages, so the 12-20 GB generator
+shared the cgroup with rustc. `release_free_memory()` before `cargo_build`: OpenPiton 2x2 1149 -> 171 MB, Vortex
+huge generator 20 GB -> 1.4 GB while rustc runs. Vortex huge's first build died when rustc on the 142 MB crate
+`n_c7` (a single strongly connected component, over the 8 MB budget) reached 20.9 GB beside the idle generator
+(cgroup OOM at 40 GB); with the trim it builds.
+
+## 13. The others, one try each (40 GB)
+* XiangShan default-chisel3: generator passes copy forwarding (the old kill point at the 18 GB cap), builds in
+  2783 s, peak 21.9 GB. `hello` does not finish in 1500 s (Verilator 14.5 s): gdb shows the sim thread in
+  `static_eval -> dirty_scan` of a 1.65 M-unit static schedule, i.e. a run-time problem, not a build one.
+* Vortex huge: see section 12.

@@ -84,3 +84,30 @@ Profile of Vortex mini saxpy after the change (B): cluster bodies 43.9 %, `crun`
 * `assert final (...)` in `always_comb` (bsg_circular_ptr: 8-12 units per design) is still `SideEffectsInComb` dynamic and pulls its producers in; making them
   observers (no `FeedsDynamic` through a write-less assertion unit) cut BlackParrot from 74 to 14 dynamic units but gave no measurable time, so it was not committed.
 * OpenTitan still has 4 forced-dynamic units (not investigated, no time effect measured).
+
+## 6. Round 2: NBA data latches, `assert final`, OpenTitan (base main 5c9191f)
+
+* **NBA data latches** (`CARC_NO_NBA_LATCH`, `crates/carc-codegen-native/src/nbalatch.rs`): an `always_latch` whose stores are all non-blocking and that has no calls
+  becomes `always @(a or b ..)` (change term per variable read). The analyser already makes a level-sensitive NBA-only process a clocked process (sample, run,
+  NBA commit, settle), which is the interpreter's delta order; the schedule is untouched. Departure: no run at time 0 (as `always @(a or b)`). Test `tests/nbalatch.rs`
+  `latch_pair_glitches_and_same_time_updates` (posedge/negedge latch pair, glitchy enables, data changing in the enable's time step, a flop sampling at the opening
+  edge): native == interpreter, 4 -> 2 dynamic units (red with the switch).
+* **`assert final` in `always_comb`** (`CARC_NO_FINAL_ASSERT`): a write-less `always_comb` whose only side effects are assertion reports becomes a clocked change-triggered
+  process (`ProcKind::AlwaysFF` marker; `carc-analyze` `units.rs` lets that form, and only it, become `Clocked`). Reports are printed by the clocked unit's context, so no new
+  queue was needed. Test `assert_final_in_always_comb` with failing reports: native == interpreter; 3 -> 2 dynamic units. Reports come at the round's sample point, not
+  at the end of the time step: a transient failure inside a derived-clock round would print where the interpreter's deferred report would not (not seen in the tests).
+* BlackParrot 1x1 schedule: 24 dynamic of 62 803 -> 4 (dram mem x2, tb initial, clock).
+* **OpenTitan forced-dynamic units**: four continuous assigns of `real` values in `u_dut.u_ast.u_adc.u_adc_ana` (`adc_vi0`, `adc_vi1`, `adc_d_ch0_o`, `adc_d_ch1_o`): the static path
+  has no `real`; not cheap, not done.
+
+Same-binary A/B (A = `CARC_NO_NBA_LATCH=1 CARC_NO_FINAL_ASSERT=1` at generation), `perf stat` pinned to one CPU, min of 3, BlackParrot 1x1 (`+init_mem=prog.mem`):
+
+| test | A instr | B instr | A cycles (min) | B cycles (min) | B/A cycles |
+|---|---:|---:|---:|---:|---:|
+| dhry (`+iterations=15000`) | 391.27 G | 366.11 G | 162.09 G | 151.69 G | 0.936 |
+| cmark (`+iterations=8`) | 392.47 G | 367.03 G | 152.53 G | 141.91 G | 0.930 |
+
+OpenTitan default (hello) and VeeR-EL2 default (dhry): the generated `main.rs` is byte-identical A vs B (md5), so no change by construction.
+Regress (`^t_display` + scheduling filter + `t_assert*`, 531 tests): interpreter 346 pass, native 363 pass, 0 pass->fail each.
+Earlier BlackParrot profiles in this document ran the testbench without `+init_mem`/`+iterations` (an idle model), so its kernel percentages describe start-up
+behaviour; the latch cells it found (`posedge_clk`/`negedge_clk`) are real.

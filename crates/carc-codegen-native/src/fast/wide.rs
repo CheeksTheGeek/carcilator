@@ -18,11 +18,11 @@
 use super::*;
 
 impl Fast<'_> {
-    /// Width and signedness of a two-state value of any width up to [`MAX_WIDE`].
+    /// Width and signedness of a two-state value of any width up to [`max_wide`].
     pub(super) fn vwd(&self, v: ValueId) -> Res<(u32, bool)> {
         let t = self.body.values[v].ty;
         match self.d.types.bits_info(t) {
-            Some(i) if !i.four_state && (1..=MAX_WIDE).contains(&i.width) => {
+            Some(i) if !i.four_state && (1..=max_wide()).contains(&i.width) => {
                 Ok((i.width, i.signed))
             }
             _ => self.vw(v),
@@ -76,7 +76,7 @@ impl Fast<'_> {
                     .d
                     .types
                     .bits_info(vd.ty)
-                    .is_some_and(|i| i.width <= MAX_WIDE)
+                    .is_some_and(|i| i.width <= max_wide())
             }
             Op::Inside(v, _) => self.is_wide_val(*v),
             Op::Call { args, .. } | Op::DpiCall { args, .. } => {
@@ -219,7 +219,7 @@ impl Fast<'_> {
                     ws.push(x);
                     tot += x;
                 }
-                if tot == 0 || tot > MAX_WIDE {
+                if tot == 0 || tot > max_wide() {
                     return unsup("concatenation of unsupported width");
                 }
                 let mut s = format!("{{ let mut r = [0u64; {}]; ", kw(tot));
@@ -236,7 +236,7 @@ impl Fast<'_> {
                 let (w, _) = self.vwd(vid)?;
                 let (wa, _) = self.vwd(*a)?;
                 let tot = wa * *n;
-                if tot == 0 || tot > MAX_WIDE {
+                if tot == 0 || tot > max_wide() {
                     return unsup("replication of unsupported width");
                 }
                 let arr = as_arr(&self.vn(*a), wa);
@@ -372,7 +372,7 @@ impl Fast<'_> {
             _ => {}
         }
         let m = wa.max(wb);
-        if m <= 128 || w > MAX_WIDE {
+        if m <= 128 || w > max_wide() {
             return unsup("binary operation on narrow operands with a wide result");
         }
         let both = sa && sb;
@@ -639,7 +639,7 @@ impl Fast<'_> {
                 parts.push((q, l.w, l.root_w));
             }
             let tot: u32 = parts.iter().map(|x| x.1).sum();
-            if tot == 0 || tot > MAX_WIDE || parts.iter().any(|x| x.1 == 0) {
+            if tot == 0 || tot > max_wide() || parts.iter().any(|x| x.1 == 0) {
                 return unsup("lvalue concatenation of unsupported width");
             }
             let k = kw(tot);

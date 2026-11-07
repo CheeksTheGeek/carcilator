@@ -39,8 +39,17 @@ pub(crate) use wide::prelude_wide;
 /// Children (Definition per child position) of every Definition that has instances.
 pub(crate) type ChildMap = HashMap<DefId, Vec<DefId>>;
 
-/// Largest width of a wide native value (`[u64; K]` fields).
-pub(crate) const MAX_WIDE: u32 = 16384;
+/// Largest width of a wide native value (`[u64; K]` fields): 20 480 bits, enough for the 19 320-bit
+/// shift registers of the Caliptra NTT (`CARC_MAX_WIDE=16384` = the old limit).
+pub(crate) fn max_wide() -> u32 {
+    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("CARC_MAX_WIDE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(20480)
+    })
+}
 
 thread_local! {
     /// Wide (more than 128 bits) variables and arrays `(Definition, variable)` that the plan keeps
@@ -126,7 +135,7 @@ pub(crate) fn force_native_candidate(d: &Design, def: DefId, v: VarId) -> bool {
         return false;
     }
     match d.types.bits_info(var.ty) {
-        Some(i) => !i.four_state && (1..=MAX_WIDE).contains(&i.width),
+        Some(i) => !i.four_state && (1..=max_wide()).contains(&i.width),
         None => false,
     }
 }
@@ -189,7 +198,7 @@ pub(crate) fn wide_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
         return None;
     }
     let i = d.types.bits_info(t)?;
-    (!i.four_state && i.width > 128 && i.width <= MAX_WIDE).then_some(i.width)
+    (!i.four_state && i.width > 128 && i.width <= max_wide()).then_some(i.width)
 }
 
 /// Words of a `w`-bit wide value.
@@ -415,10 +424,11 @@ pub(crate) fn not_native_cause(d: &Design, def: DefId, v: VarId) -> String {
         if len > MAX_ARR {
             return "cause: unpacked array over the element limit".into();
         }
-        if e.width > MAX_WIDE {
+        if e.width > max_wide() {
             return format!(
-                "cause: unpacked array of {}-bit elements, wider than {MAX_WIDE}",
-                e.width
+                "cause: unpacked array of {}-bit elements, wider than {}",
+                e.width,
+                max_wide()
             );
         }
         if e.width > 128 {
@@ -448,8 +458,8 @@ pub(crate) fn not_native_cause(d: &Design, def: DefId, v: VarId) -> String {
             i.width
         );
     }
-    if i.width > MAX_WIDE {
-        return format!("cause: {} bits, wider than {MAX_WIDE}", i.width);
+    if i.width > max_wide() {
+        return format!("cause: {} bits, wider than {}", i.width, max_wide());
     }
     if i.width > 128 {
         let why = if var.init.is_some() {
@@ -483,7 +493,7 @@ pub(crate) fn nat_width_2s(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     if (1..=128).contains(&i.width) {
         Some(i.width)
     } else {
-        (i.width > 128 && i.width <= MAX_WIDE && is_wide_native(def, v)).then_some(i.width)
+        (i.width > 128 && i.width <= max_wide() && is_wide_native(def, v)).then_some(i.width)
     }
 }
 
@@ -706,7 +716,7 @@ pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
     }
     let i = d.types.bits_info(t)?;
     let ok_w = (1..=128).contains(&i.width)
-        || (i.width > 128 && i.width <= MAX_WIDE && is_wide_native(def, v));
+        || (i.width > 128 && i.width <= max_wide() && is_wide_native(def, v));
     let bytes = len.saturating_mul(tbits(i.width.max(1)) as usize / 8);
     (any && len <= MAX_ARR && bytes <= MAX_ARR_BYTES && !i.four_state && ok_w)
         .then_some(ArrInfo { ew: i.width, len })
@@ -732,7 +742,7 @@ pub(crate) fn param_array(d: &Design, def: DefId, v: VarId) -> Option<String> {
     // elements wider than 128 bits are `[u64; K]` limbs (`CARC_NO_WIDE_PARAM_ARRAY=1`, generation
     // time, keeps them out for an A/B run)
     let wide_ok = i.width > 128
-        && i.width <= MAX_WIDE
+        && i.width <= max_wide()
         && std::env::var_os("CARC_NO_WIDE_PARAM_ARRAY").is_none();
     if !any || i.four_state || !((1..=128).contains(&i.width) || wide_ok) || len > 1 << 16 {
         return None;
@@ -1342,7 +1352,7 @@ fn wl_of(d: &Design, t: carc_ir::TypeId) -> Res<(u32, bool)> {
         // `CARC_NO_WIDE_FUNC=1` (generation time) restores the 128-bit limit for an A/B run
         Some(i)
             if !i.four_state
-                && (1..=MAX_WIDE).contains(&i.width)
+                && (1..=max_wide()).contains(&i.width)
                 && (i.width <= 128 || std::env::var_os("CARC_NO_WIDE_FUNC").is_none()) =>
         {
             Ok((i.width, i.signed))
@@ -1965,7 +1975,7 @@ impl<'a> Fast<'a> {
                         return unsup("aggregate constant with unknown bits");
                     }
                     let w = b.width;
-                    if w > MAX_WIDE {
+                    if w > max_wide() {
                         return unsup("aggregate constant element too wide");
                     }
                     lits.push(if w > 128 {
@@ -4578,7 +4588,7 @@ impl<'a> Fast<'a> {
                         .d
                         .types
                         .bits_info(vd.ty)
-                        .is_some_and(|i| !i.four_state && i.width <= MAX_WIDE);
+                        .is_some_and(|i| !i.four_state && i.width <= max_wide());
                 // a whole unpacked array value is the array itself (`emit_agg`): no local
                 if matches!(self.d.types.get(vd.ty), Type::Unpacked { .. }) {
                     continue;
@@ -4601,7 +4611,7 @@ impl<'a> Fast<'a> {
                 // Four-state typed values are declared by width; using one is judged at the use.
                 let (w, _) = match self.d.types.bits_info(vd.ty) {
                     Some(i) if i.four_state && (1..=128).contains(&i.width) => (i.width, i.signed),
-                    Some(i) if !i.four_state && (129..=MAX_WIDE).contains(&i.width) => {
+                    Some(i) if !i.four_state && (129..=max_wide()).contains(&i.width) => {
                         (i.width, i.signed)
                     }
                     _ => w_of(self.d, vd.ty)?,
@@ -5421,7 +5431,7 @@ fn upos(idx: Off, r: &carc_ir::Range) -> Off {
     }
 }
 
-/// A local unpacked array of two-state elements of at most [`MAX_WIDE`] bits (a `uN` or a `[u64; K]`
+/// A local unpacked array of two-state elements of at most [`max_wide`] bits (a `uN` or a `[u64; K]`
 /// per element, see [`tyd`]): (element width, number of elements).
 fn local_array(d: &Design, t: carc_ir::TypeId) -> Res<(u32, usize)> {
     let mut n = 1usize;
@@ -5431,7 +5441,7 @@ fn local_array(d: &Design, t: carc_ir::TypeId) -> Res<(u32, usize)> {
         leaf = *elem;
     }
     match d.types.bits_info(leaf) {
-        Some(i) if !i.four_state && (1..=MAX_WIDE).contains(&i.width) && n <= 1 << 16 => {
+        Some(i) if !i.four_state && (1..=max_wide()).contains(&i.width) && n <= 1 << 16 => {
             Ok((i.width, n))
         }
         _ => unsup("local unpacked array of this element type"),

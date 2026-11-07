@@ -1334,7 +1334,7 @@ impl<'a, 'b> Em<'a, 'b> {
         };
         let ew = types.bits_info(*elem)?.width;
         let loc = self.cx.var_loc(self.cx.cur, v);
-        (loc.net.is_none() && (1..=crate::fast::MAX_WIDE).contains(&ew)).then_some((
+        (loc.net.is_none() && (1..=crate::fast::max_wide()).contains(&ew)).then_some((
             v,
             ew,
             range.len() as usize,
@@ -1374,7 +1374,7 @@ impl<'a, 'b> Em<'a, 'b> {
         };
         let loc = self.cx.var_loc(self.cx.cur, v);
         let (Some(ew), true) = (
-            ew.filter(|w| (1..=crate::fast::MAX_WIDE).contains(w)),
+            ew.filter(|w| (1..=crate::fast::max_wide()).contains(w)),
             self.cx.typed && loc.net.is_none(),
         ) else {
             return unsup(format!(

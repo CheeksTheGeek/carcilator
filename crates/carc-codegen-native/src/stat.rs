@@ -1699,7 +1699,7 @@ fn plan_with(
     {
         for v in dyn_evt.iter().chain(dyn_wait_refs.iter()) {
             if let Some(a) = nat_array(d, top_def, carc_ir::VarId::new(*v))
-                && a.ew <= crate::fast::MAX_WIDE
+                && a.ew <= crate::fast::max_wide()
                 && a.len <= ARRAY_SYNC_MAX
                 && dd.vars[carc_ir::VarId::new(*v)].init.is_none()
             {

@@ -2803,9 +2803,9 @@ fn disjoint_slice_writers_of_one_register_are_skippable() {
 
 /// v8-vx: a clocked unit that reports on some path (a checker `$display`, an immediate assertion's
 /// `$error`) is skippable while its inputs are unchanged and its last run printed nothing
-/// (`CARC_NO_SILENT_SKIP`). It runs at every edge while it reports, and `$assertoff`/`$asserton` make
+/// (`CARC_SILENT_SKIP=1`, opt-in). It runs at every edge while it reports, and `$assertoff`/`$asserton` make
 /// it run again. `silentskip.sv` checks native == interpreter in both modes (a persistent failure
-/// reported at every edge, assertions switched off and on with unchanged inputs). Red first: with the
+/// reported at every edge, assertions switched off and on with unchanged inputs). Red first: without the
 /// switch the checker and the assertion are "always" units (`s.cm[w] |= 0x..` at the top of `crun`).
 #[test]
 fn reporting_units_skip_while_silent() {
@@ -2819,13 +2819,13 @@ fn reporting_units_skip_while_silent() {
     let mut always = Vec::new();
     for off in [true, false] {
         unsafe {
-            if off {
-                std::env::set_var("CARC_NO_SILENT_SKIP", "1");
+            if !off {
+                std::env::set_var("CARC_SILENT_SKIP", "1");
             }
         }
         let got = run_generated(&d, &format!("silentskip_{off}"));
         unsafe {
-            std::env::remove_var("CARC_NO_SILENT_SKIP");
+            std::env::remove_var("CARC_SILENT_SKIP");
         }
         assert_eq!(
             want, got,

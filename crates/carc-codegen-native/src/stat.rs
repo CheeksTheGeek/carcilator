@@ -3913,7 +3913,9 @@ fn plan_with(
             };
             &d.defs[dfn].bodies[bid]
         };
-        let no_silent = std::env::var_os("CARC_NO_SILENT_SKIP").is_some();
+        // opt-in (`CARC_SILENT_SKIP=1`): measured -3.3 % instructions on BlackParrot, -0.3 % on Vortex,
+        // but +0.9 % on E902 (docs/spikes/v8-vx.md), so not a default
+        let silent_on = std::env::var_os("CARC_SILENT_SKIP").is_some();
         // the clocked units that may be skipped when nothing they read changed, with what they read
         // Several units write one variable, each its own slice (an unrolled pipeline: `q[i] <= q[i-1]`
         // per stage): a re-run of one restores only its own bits, so each may still be skipped when
@@ -3960,8 +3962,19 @@ fn plan_with(
                     continue;
                 }
                 let fx = unit_fx(unit_body(key.0, key.1));
+                // without the switch every system function pins the unit, as before
+                let fx = if !silent_on
+                    && unit_body(key.0, key.1)
+                        .values
+                        .iter()
+                        .any(|vd| matches!(vd.op, Op::SysCall(..)))
+                {
+                    UnitFx::Impure
+                } else {
+                    fx
+                };
                 let silent = fx == UnitFx::Reports
-                    && !no_silent
+                    && silent_on
                     && sys_units.contains(&key)
                     && silent_ok(unit_body(key.0, key.1));
                 let why: Option<&'static str> = if fx == UnitFx::Reports && !silent {
@@ -6383,7 +6396,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             }
         }
     }
-    let no_silent_skip = std::env::var_os("CARC_NO_SILENT_SKIP").is_some();
+    let no_silent_skip = std::env::var_os("CARC_SILENT_SKIP").is_none();
     let unit_body_of = |def: usize, unit: usize| -> &carc_ir::Body {
         let dfn = carc_ir::DefId::new(def);
         let u = &an.defs[dfn].units[carc_analyze::UnitId::new(unit)];
@@ -6514,7 +6527,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             };
             // A unit that reports on some path (`$error`...) is skipped while its inputs are unchanged,
             // except after a run that printed: it then keeps its bit, so that a failing assertion is
-            // reported at every edge it fails at (`CARC_NO_SILENT_SKIP=1` keeps such units running always).
+            // reported at every edge it fails at (`CARC_SILENT_SKIP=1` enables it; off by default).
             let inner = match clk_bit.get(&ukey) {
                 Some(b) if silent_units.contains(&ukey) => format!(
                     "{{ let fx = c.fx; {inner} if c.fx != fx {{ s.cm[{}] |= {:#x}u64; }} }}",

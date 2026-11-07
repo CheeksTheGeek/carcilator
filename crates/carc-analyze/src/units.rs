@@ -88,6 +88,9 @@ pub struct Unit {
     pub loc: SrcLoc,
     /// Everything it may read (including inside called functions and tasks).
     pub reads: AccessSet,
+    /// `reads` with constant bit selects narrowed to the selected bits (only with
+    /// `CARC_SLICE_MARKS`, else `None`); the schedule never looks at it.
+    pub reads_narrow: Option<AccessSet>,
     /// The bits whose change triggers it: the LRM sensitivity (9.2.2.2.1 for `always_comb`,
     /// 9.4.2.2 for `@*`, every read for continuous assignments, the event terms otherwise).
     pub trigger: AccessSet,
@@ -140,6 +143,7 @@ impl Unit {
         };
         Unit {
             reads: self.reads.map_slots(f),
+            reads_narrow: self.reads_narrow.as_ref().map(|c| c.map_slots(f)),
             trigger: self.trigger.map_slots(f),
             writes: self.writes.map_slots(f),
             writes_nba: self.writes_nba.map_slots(f),
@@ -402,6 +406,7 @@ fn finish_unit(
         class,
         loc,
         reads,
+        reads_narrow: crate::footprint::slice_marks().then(|| fp.reads_narrow_all()),
         trigger,
         writes,
         writes_nba: fp.writes_n.clone(),

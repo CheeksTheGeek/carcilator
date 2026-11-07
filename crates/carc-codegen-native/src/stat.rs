@@ -507,6 +507,67 @@ fn silent_ok(body: &carc_ir::Body) -> bool {
     true
 }
 
+/// The variables a body counts with: a store `v <= v + k` / `v - k` (`k` built from constants only),
+/// on any path. A free-running counter changes at every edge of its clock, so a reporting unit that
+/// reads one (`cycle_count % LIMIT == 0`, `cycle >= max_cycles`) is dirty at every edge and gains
+/// nothing from being skipped (lane v8-compat).
+fn counted_vars(body: &carc_ir::Body, out: &mut BTreeSet<usize>) {
+    use carc_ir::{BinOp, Place};
+    // does the tree of `v` hold a read of variable `x`?
+    fn reads(body: &carc_ir::Body, v: carc_ir::ValueId, x: usize, depth: u32) -> bool {
+        if depth > 12 {
+            return false;
+        }
+        let op = &body.values[v].op;
+        if let Op::Read(pl) = op {
+            return matches!(pl.root(), Some(Place::Var(y)) if y.index() == x);
+        }
+        let mut hit = false;
+        op.operands(&mut |o| hit = hit || reads(body, o, x, depth + 1));
+        hit
+    }
+    // is the tree of `v` made of constants only?
+    fn constant(body: &carc_ir::Body, v: carc_ir::ValueId, depth: u32) -> bool {
+        if depth > 12 {
+            return false;
+        }
+        let op = &body.values[v].op;
+        match op {
+            Op::Const(_) => true,
+            Op::Read(_) | Op::Write { .. } | Op::SysCall(..) | Op::Call { .. } => false,
+            _ => {
+                let mut all = true;
+                op.operands(&mut |o| all = all && constant(body, o, depth + 1));
+                all
+            }
+        }
+    }
+    // does the tree of `v` hold an add/sub of a read of `x` and a constant?
+    fn steps(body: &carc_ir::Body, v: carc_ir::ValueId, x: usize, depth: u32) -> bool {
+        if depth > 12 {
+            return false;
+        }
+        let op = &body.values[v].op;
+        if let Op::Bin(BinOp::Add | BinOp::Sub, a, b) = op
+            && ((reads(body, *a, x, 0) && constant(body, *b, 0))
+                || (reads(body, *b, x, 0) && constant(body, *a, 0)))
+        {
+            return true;
+        }
+        let mut hit = false;
+        op.operands(&mut |o| hit = hit || steps(body, o, x, depth + 1));
+        hit
+    }
+    for vd in body.values.iter() {
+        if let Op::Write { place, value, .. } = &vd.op
+            && let Some(Place::Var(x)) = place.root()
+            && steps(body, *value, x.index(), 0)
+        {
+            out.insert(x.index());
+        }
+    }
+}
+
 /// Close a segment of dispatching clocked groups: the flag masks of its groups, then a call of each
 /// `crun` word of the segment in order to `run`, and the commits of the targets of the units that
 /// ran to `commit`.
@@ -3953,6 +4014,19 @@ fn plan_with(
         // `CARC_NATIVE_LOG`: why a clocked unit is not skippable (it runs at every edge of its group)
         let mut always_why: std::collections::BTreeMap<&'static str, usize> = Default::default();
         silent_units.clear();
+        // variables some clocked unit of the top definition counts with (`CARC_NO_COUNTER_RULE=1`
+        // refuses the rule: a reporting unit reading one is then skippable like any other)
+        let mut counters: BTreeSet<usize> = BTreeSet::new();
+        if silent_on && std::env::var_os("CARC_NO_COUNTER_RULE").is_none() {
+            for g in &sch.clocked {
+                for u in &g.units {
+                    let key = (insts[&u.inst].def.index(), u.unit.index());
+                    if key.0 == top_def.index() {
+                        counted_vars(unit_body(key.0, key.1), &mut counters);
+                    }
+                }
+            }
+        }
         for g in &sch.clocked {
             for u in &g.units {
                 let key = (insts[&u.inst].def.index(), u.unit.index());
@@ -3973,12 +4047,25 @@ fn plan_with(
                 } else {
                     fx
                 };
+                // a reporting unit that reads a free-running counter is dirty at every edge: it stays
+                // "always" and pays no skip bookkeeping
+                let counting = fx == UnitFx::Reports
+                    && silent_on
+                    && fn_io.get(&key).is_some_and(|(rd, _)| {
+                        rd.iter()
+                            .any(|(pre, v, o)| pre == "s" && *o == top_def && counters.contains(v))
+                    });
                 let silent = fx == UnitFx::Reports
                     && silent_on
+                    && !counting
                     && sys_units.contains(&key)
                     && silent_ok(unit_body(key.0, key.1));
                 let why: Option<&'static str> = if fx == UnitFx::Reports && !silent {
-                    Some("system task unit")
+                    Some(if counting {
+                        "reports and reads a free-running counter"
+                    } else {
+                        "system task unit"
+                    })
                 } else if fx == UnitFx::Impure {
                     Some("impure op (call/trigger/syscall)")
                 } else if split_units.contains_key(&key) {

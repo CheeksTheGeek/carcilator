@@ -585,6 +585,9 @@ enum Now<'a> {
     Val(&'a Value),
     /// A two-state value of this width.
     Small(u32, u128),
+    /// A two-state value of this width held as words (a wide native field, high bits zero): a
+    /// `BitVec` is built only for a waiter that needs the whole value.
+    Words(u32, &'a [u64]),
     /// One element of a natively held unpacked array changed: (index, width, new value).
     Elem(u32, u32, u128),
     /// As `Elem` for an element wider than 128 bits: (index, new value).
@@ -597,6 +600,9 @@ impl Now<'_> {
             Now::Big(b) => std::borrow::Cow::Borrowed(b),
             Now::Val(_) => unreachable!("a value notification reached a bit term"),
             Now::ElemBig(_, b) => std::borrow::Cow::Borrowed(b),
+            Now::Words(w, ws) => {
+                std::borrow::Cow::Owned(BitVec::from_planes(w, ws, &vec![0u64; ws.len()]))
+            }
             Now::Small(w, v) | Now::Elem(_, w, v) => std::borrow::Cow::Owned(if w <= 64 {
                 BitVec::from_u64(w, v as u64)
             } else {
@@ -1748,6 +1754,12 @@ impl<W> Kernel<W> {
         self.notify_now(cell, Now::Val(now));
     }
 
+    /// [`Kernel::notify`] for a two-state wide variable held as the words `now` (`width` bits).
+    #[inline]
+    pub fn notify_words(&mut self, cell: u32, width: u32, now: &[u64]) {
+        self.notify_now(cell, Now::Words(width, now));
+    }
+
     /// [`Kernel::notify`] for a two-state variable of `width` (at most 128) bits: no `BitVec`
     /// is built unless a waiter needs one.
     #[inline]
@@ -1827,6 +1839,9 @@ impl<W> Kernel<W> {
                 Now::Big(b) => Pending::Big(b.clone()),
                 Now::Val(v) => Pending::Val(v.clone()),
                 Now::Small(w, v) => Pending::Small(w, v),
+                Now::Words(w, ws) => {
+                    Pending::Big(BitVec::from_planes(w, ws, &vec![0u64; ws.len()]))
+                }
                 Now::Elem(i, w, v) => Pending::Elem(i, w, v),
                 Now::ElemBig(i, b) => Pending::ElemBig(i, b.clone()),
             };
@@ -1883,6 +1898,13 @@ impl<W> Kernel<W> {
                     }
                     refresh = Some((v as u64, (v >> 64) as u64));
                 }
+                (1, Now::Words(_, ws)) => {
+                    let v = u128::from(ws[0]) | ws.get(1).map_or(0, |h| u128::from(*h) << 64);
+                    if v == e.lv() {
+                        continue;
+                    }
+                    refresh = Some((v as u64, (v >> 64) as u64));
+                }
                 (1, Now::Big(b)) => {
                     let p = b.val_plane();
                     let v = u128::from(p[0]) | p.get(1).map_or(0, |h| u128::from(*h) << 64);
@@ -1899,6 +1921,9 @@ impl<W> Kernel<W> {
                             plane_bits(b.val_plane(), lsb, u32::from(e.nw)),
                             plane_bits(b.unk_plane(), lsb, u32::from(e.nw)),
                         )),
+                        Now::Words(sw, ws) if lsb as u64 + w <= u64::from(sw) => {
+                            Some((plane_bits(ws, lsb, u32::from(e.nw)), 0))
+                        }
                         Now::Small(sw, v) if lsb as u64 + w <= u64::from(sw) => {
                             let m = if e.nw >= 64 {
                                 u64::MAX
@@ -1974,6 +1999,11 @@ impl<W> Kernel<W> {
 
     /// Look at the waiter in slot `wid` after a store to `cell`; true if it was vacated.
     fn check_waiter(&mut self, wid: u32, cell: u32, now: Now<'_>) -> bool {
+        // a waiter that has to look at the value gets the `BitVec` of the words
+        if let Now::Words(w, ws) = now {
+            let b = BitVec::from_planes(w, ws, &vec![0u64; ws.len()]);
+            return self.check_waiter(wid, cell, Now::Big(&b));
+        }
         let Some(w) = self.waiters[wid as usize].as_mut() else {
             return true;
         };
@@ -2082,7 +2112,9 @@ impl<W> Kernel<W> {
             if t.fast {
                 let n = match now {
                     Now::Small(_, v) => v,
-                    Now::Val(_) | Now::Elem(..) | Now::ElemBig(..) => unreachable!(),
+                    Now::Val(_) | Now::Elem(..) | Now::ElemBig(..) | Now::Words(..) => {
+                        unreachable!()
+                    }
                     Now::Big(b) => {
                         let p = b.val_plane();
                         u128::from(p[0]) | p.get(1).map_or(0, |h| u128::from(*h) << 64)

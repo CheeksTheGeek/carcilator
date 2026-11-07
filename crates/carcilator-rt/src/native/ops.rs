@@ -214,6 +214,43 @@ pub fn extract(a: &BitVec, lsb: Option<i64>, width: u32, w: u32, four: bool) -> 
     }
 }
 
+/// [`extract`] of the two-state wide native field `a` (`wv` bits, high bits zero) without building a
+/// `BitVec` of the whole field: only the selected limbs are copied.
+pub fn extract_words(
+    a: &[u64],
+    wv: u32,
+    lsb: Option<i64>,
+    width: u32,
+    w: u32,
+    four: bool,
+) -> BitVec {
+    match lsb {
+        Some(l) if l >= 0 && width > 0 && l as u64 + u64::from(width) <= u64::from(wv) => {
+            let l = l as usize;
+            let nl = (width as usize).div_ceil(64);
+            let mut r = BitVec::zero(width);
+            let (q, b) = (l / 64, (l % 64) as u32);
+            for i in 0..nl {
+                let lo = a.get(q + i).copied().unwrap_or(0) >> b;
+                let hi = if b > 0 {
+                    a.get(q + i + 1).copied().unwrap_or(0) << (64 - b)
+                } else {
+                    0
+                };
+                r.set_limb(i, lo | hi, 0);
+            }
+            fit(r, w, four)
+        }
+        _ => extract(
+            &BitVec::from_planes(wv, a, &vec![0u64; a.len()]),
+            lsb,
+            width,
+            w,
+            four,
+        ),
+    }
+}
+
 /// An index operand as a number (`None` when it has unknown bits or does not fit).
 #[inline]
 pub fn index(a: &BitVec, signed: bool) -> Option<i64> {
@@ -401,4 +438,51 @@ pub fn case_match(mode: u8, v: &BitVec, item: &BitVec) -> bool {
 /// A case range item (`Inside` only).
 pub fn case_range(v: &BitVec, lo: &BitVec, hi: &BitVec, signed: bool) -> bool {
     v.ge(lo, signed).and(&v.le(hi, signed)).bit(0) == Bit::One
+}
+
+#[cfg(test)]
+mod extract_words_tests {
+    use super::*;
+
+    /// `extract_words` of a two-state wide field equals `extract` of its `BitVec`, in range, out of
+    /// range and with an unknown offset.
+    #[test]
+    fn extract_words_equals_extract() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for wv in [129u32, 200, 640, 5993] {
+            let k = (wv as usize).div_ceil(64);
+            let mut a: Vec<u64> = (0..k).map(|_| next()).collect();
+            if wv % 64 != 0 {
+                a[k - 1] &= (1u64 << (wv % 64)) - 1;
+            }
+            let whole = BitVec::from_planes(wv, &a, &vec![0u64; k]);
+            for width in [1u32, 7, 64, 65, 128, 129, 300] {
+                if width > wv {
+                    continue;
+                }
+                let mut offs: Vec<Option<i64>> =
+                    vec![None, Some(-3), Some(wv as i64 - 1), Some(wv as i64)];
+                for _ in 0..40 {
+                    offs.push(Some((next() % u64::from(wv)) as i64));
+                }
+                offs.push(Some(i64::from(wv - width)));
+                for lsb in offs {
+                    for (w, four) in [(width, false), (width, true), (width + 3, false)] {
+                        let got = extract_words(&a, wv, lsb, width, w, four);
+                        let want = extract(&whole, lsb, width, w, four);
+                        assert_eq!(
+                            got, want,
+                            "wv {wv} width {width} lsb {lsb:?} w {w} four {four}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

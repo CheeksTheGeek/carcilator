@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
-//! A continuous assignment that reads a constant part of a bus wider than the native fields (16384
+//! A continuous assignment that reads a constant part of a bus wider than the native fields (20480
 //! bits) is sensitive to that part only: the generated subscription is `term_bits`, not a
 //! `term_cell` of the whole bus (HammerBlade 16x8: 560 waiters on one 107 520-bit net, each woken
 //! and each holding a copy of the whole bus, per store to any lane). Native equals the
@@ -38,7 +38,7 @@ fn wide_bus_lane_assigns_watch_their_lane_only() {
         "wide_bus",
         r#"
 module top;
-  localparam N = 48, W = 420;
+  localparam N = 64, W = 420;
   logic clk = 0;
   wire [N*W-1:0] bus;
   logic [W-1:0] r [N];

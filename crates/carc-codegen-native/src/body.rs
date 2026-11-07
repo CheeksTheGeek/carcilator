@@ -1654,7 +1654,7 @@ impl<'a, 'b> Em<'a, 'b> {
 
     fn store_core_in(&self, pr: &PRes, nv: &str, mode: CoreMode) -> String {
         let slow = self.store_core_gen(pr, nv, mode);
-        // A slice of at most 128 bits stored into a wide native field nobody waits on: put the
+        // A slice of at most 128 bits stored into a wide native field: put the
         // bits into the words in place, no `BitVec` of the whole field (built, merged and
         // converted back per store: 150 stores per activation of a Caliptra comb unit).
         // `CARC_NO_WIDE_PUT=1` = old.
@@ -1680,6 +1680,12 @@ impl<'a, 'b> Em<'a, 'b> {
             && std::env::var_os("CARC_NO_WIDE_PUT").is_none()
         {
             let mut fast = format!("w_put(&mut w.sd.v{i}, {w}, lb, {}, ub(&nv));\n", pr.width);
+            // the waiters of a watched field get the new value (one `BitVec` of it, built after
+            // the put), then the same bookkeeping as `notify_code`
+            let _ = writeln!(
+                fast,
+                "if k.watched({c}) {{ k.notify({c}, &bvw({w}, &w.sd.v{i})); }}"
+            );
             if crate::fast::np_synced(
                 self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
                     .def
@@ -1691,7 +1697,7 @@ impl<'a, 'b> Em<'a, 'b> {
             if self.cx.dirty.contains(&(c as usize)) {
                 let _ = writeln!(fast, "k.dirty_in({c});");
             }
-            return format!("if !k.watched({c}) {{ {fast} }} else {{ {slow} }}\n");
+            return format!("{{ {fast} }}\n");
         }
         slow
     }
@@ -2528,6 +2534,15 @@ impl<'a, 'b> Em<'a, 'b> {
                     return unsup("extract of a non-bit result");
                 };
                 if let Some((wd, place)) = self.lazy_wide.get(value).cloned()
+                    && *width > 128
+                {
+                    let e = format!(
+                        "ops::extract_words(&{place}, {wd}, {}, {width}, {w}, {four})",
+                        self.idx_expr(*lsb)
+                    );
+                    self.assign(vid, &e);
+                    return Ok(());
+                } else if let Some((wd, place)) = self.lazy_wide.get(value).cloned()
                     && *width <= 128
                 {
                     let idx = self.idx_expr(*lsb);

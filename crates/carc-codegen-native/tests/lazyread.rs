@@ -117,6 +117,8 @@ module top;
   logic [199:0] st;
   typedef struct packed { logic [399:0] hi; logic [199:0] a; } wt;
   wt w2 = {400'h1234, 200'habcdef};
+  int chg = 0;
+  always @(st) chg++;
   logic [3:0] sel = 0;
   int cyc = 0;
   always #5 clk = ~clk;
@@ -136,7 +138,7 @@ module top;
     for (int i = 0; i < 4; i++) st[160 + i * 8 +: 8] = w2.a[i * 9 + sel +: 8] ^ wide[sel +: 8];
   end
   always @(posedge clk) begin
-    $display("%0d st=%h sel=%0d", cyc, st, sel);
+    $display("%0d st=%h sel=%0d chg=%0d", cyc, st, sel, chg);
     if (cyc == 20) $finish;
   end
 endmodule

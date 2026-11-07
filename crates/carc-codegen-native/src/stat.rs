@@ -4698,6 +4698,20 @@ fn plan_with(
         // clusters to steps/units/written variables.
         let prof_cl_path = std::env::var_os("CARC_PROF_CL");
         let prof_cl = prof_cl_path.is_some() && cl_bf;
+        // `CARC_PROF_WAKE=<file>` (measurement only): per cluster, how often the run saw a change of a
+        // read bit (class 2), of an unread bit only (1), of nothing (0), the first run (3), crossed with
+        // whether an output changed; per read variable the same by variable. `<file>.wake` at exit.
+        struct Wk {
+            total: usize,
+            map: String,
+            steps: String,
+        }
+        let prof_wake_path = std::env::var_os("CARC_PROF_WAKE");
+        let mut prof_wake: Option<Wk> = (prof_wake_path.is_some() && cl_bf).then(|| Wk {
+            total: 0,
+            map: String::new(),
+            steps: String::new(),
+        });
         let mut cl_map = String::new();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
         let mut skip_masks_out: Option<String> =
@@ -5173,9 +5187,171 @@ fn plan_with(
                 cl_map.push_str(&line);
                 cl_map.push('\n');
             }
+            let mut fname = format!("dc{c}");
+            if let Some(wk) = prof_wake.as_mut() {
+                // `CARC_PROF_WAKE=<file>` (measurement only): the real function becomes `dc<c>b`, the
+                // wrapper `dc<c>` classifies the run (see `wake_wrapper`).
+                let rvars: Vec<usize> = {
+                    let mut rs: BTreeSet<usize> = BTreeSet::new();
+                    for io in &ios[lo..hi] {
+                        rs.extend(io.0.iter().filter_map(|x| var_of(x)));
+                    }
+                    rs.into_iter()
+                        .filter(|v| !fuse_locals[c].contains(v))
+                        .filter(|v| {
+                            nat_array(d, top_def, carc_ir::VarId::new(*v))
+                                .is_none_or(|a| crate::fast::inline_array(&a))
+                        })
+                        .collect()
+                };
+                let mut ivs: Vec<String> = Vec::new();
+                for &v in &rvars {
+                    let four = crate::fast::quad_w(d, top_def, carc_ir::VarId::new(v)).is_some();
+                    let mut all = four || is_arr(v);
+                    let mut list: Vec<(u64, u64)> = Vec::new();
+                    let key = format!("s.v{v}");
+                    if !all {
+                        for i in lo..hi {
+                            if !ios[i].0.contains(&key) {
+                                continue;
+                            }
+                            let mut found = false;
+                            for u in dsteps[i].units() {
+                                let da = &an.defs[insts[&u.inst].def];
+                                let un = &da.units[u.unit];
+                                for acc in un.reads.iter().chain(un.trigger.iter()) {
+                                    if let carc_analyze::slots::SlotKind::Var(vv) =
+                                        &da.slots.slots[acc.slot].kind
+                                        && vv.index() == v
+                                    {
+                                        found = true;
+                                        list.push((acc.lo, acc.hi));
+                                    }
+                                }
+                            }
+                            if !found {
+                                all = true;
+                            }
+                        }
+                    }
+                    list.sort_unstable();
+                    list.dedup();
+                    if all {
+                        list.clear();
+                    }
+                    let body: String = list.iter().map(|(l, h)| format!("({l},{h}),")).collect();
+                    ivs.push(format!("&[{body}]"));
+                }
+                let outv: Vec<usize> = outs.iter().copied().filter(|v| !is_arr(*v)).collect();
+                let allw: Vec<usize> = written
+                    .iter()
+                    .copied()
+                    .filter(|v| !is_arr(*v) && !fuse_locals[c].contains(v))
+                    .collect();
+                let base = wk.total;
+                wk.total += 13 + 6 * rvars.len();
+                let mut line = format!("c {c} base {base} steps {lo}-{hi} r");
+                for (k, v) in rvars.iter().enumerate() {
+                    let _ = write!(
+                        line,
+                        " {v}|{}|{}|{}",
+                        d.defs[top_def].vars[carc_ir::VarId::new(*v)].name,
+                        nat_top.get(v).copied().unwrap_or(0),
+                        ivs[k].trim_start_matches("&[").trim_end_matches(']')
+                    );
+                }
+                wk.map.push_str(&line);
+                wk.map.push('\n');
+                for i in lo..hi {
+                    let _ = write!(wk.steps, "s {c} {i}");
+                    for x in &ios[i].0 {
+                        if let Some(v) = var_of(x) {
+                            let _ = write!(wk.steps, " {v}");
+                        }
+                    }
+                    wk.steps.push_str(" w");
+                    for x in &ios[i].1 {
+                        if let Some(v) = var_of(x) {
+                            let _ = write!(wk.steps, " {v}");
+                        }
+                    }
+                    for u in dsteps[i].units() {
+                        let _ = write!(
+                            wk.steps,
+                            " u{}_{}",
+                            insts[&u.inst].def.index(),
+                            u.unit.index()
+                        );
+                    }
+                    wk.steps.push('\n');
+                }
+                let mut w = String::new();
+                let _ = write!(
+                    w,
+                    "let wb = unsafe {{ &mut *std::ptr::addr_of_mut!(WKB{c}) }}; let wfirst = wb.is_empty(); let mut wofs = 0usize; let mut vr = [0u8; {}]; ",
+                    rvars.len()
+                );
+                let _ = write!(
+                    w,
+                    "let wo = unsafe {{ &mut *std::ptr::addr_of_mut!(WKO{c}) }}; wo.clear(); "
+                );
+                for v in &outv {
+                    let _ = write!(w, "wo.extend_from_slice(wk_raw(&s.v{v})); ");
+                }
+                let _ = write!(
+                    w,
+                    "let wo0 = wo.clone(); let wp = unsafe {{ &mut *std::ptr::addr_of_mut!(WKP{c}) }}; wp.clear(); "
+                );
+                for v in &allw {
+                    let _ = write!(w, "wp.extend_from_slice(wk_raw(&s.v{v})); ");
+                }
+                let _ = write!(w, "let wp0 = wp.clone(); ");
+                let mut cmp = String::new();
+                let mut cpy = String::new();
+                for (k, v) in rvars.iter().enumerate() {
+                    let src = if is_arr(*v) {
+                        format!("wk_raw_s(&s.v{v}[..])")
+                    } else {
+                        format!("wk_raw(&s.v{v})")
+                    };
+                    let _ = write!(
+                        cmp,
+                        "{{ let r = {src}; if wfirst {{ wb.extend_from_slice(r); }} else {{ vr[{k}] = wk_cmp(r, &wb[wofs..wofs + r.len()], {}); }} wofs += r.len(); }} ",
+                        ivs[k]
+                    );
+                    let _ = write!(
+                        cpy,
+                        "{{ let r = {src}; wb[wofs..wofs + r.len()].copy_from_slice(r); wofs += r.len(); }} "
+                    );
+                }
+                w.push_str(&cmp);
+                let _ = write!(w, "dc{c}b(s, k); ");
+                let _ = write!(
+                    w,
+                    "wo.clear(); wofs = 0; let wo = unsafe {{ &mut *std::ptr::addr_of_mut!(WKO{c}) }}; "
+                );
+                for v in &outv {
+                    let _ = write!(w, "wo.extend_from_slice(wk_raw(&s.v{v})); ");
+                }
+                let _ = write!(w, "wp.clear(); ");
+                for v in &allw {
+                    let _ = write!(w, "wp.extend_from_slice(wk_raw(&s.v{v})); ");
+                }
+                let _ = write!(
+                    w,
+                    "let chg2 = (*wp != wp0) as usize; let chg = (*wo != wo0) as usize; let st = if chg == 1 {{ 0 }} else if chg2 == 1 {{ 1 }} else {{ 2 }}; let cls = if wfirst {{ 3 }} else {{ vr.iter().copied().max().unwrap_or(0) as usize }}; wk_reg(); WKC[{base}].fetch_add(1, Ordering::Relaxed); WKC[{base} + 1 + cls * 3 + st].fetch_add(1, Ordering::Relaxed); let nreal = vr.iter().filter(|r| **r == 2).count(); for (k, r) in vr.iter().enumerate() {{ let b = {base} + 13 + 6 * k; if *r == 2 {{ WKC[b].fetch_add(1, Ordering::Relaxed); if st == 2 {{ WKC[b + 1].fetch_add(1, Ordering::Relaxed); }} if nreal == 1 {{ WKC[b + 4].fetch_add(1, Ordering::Relaxed); if st == 2 {{ WKC[b + 5].fetch_add(1, Ordering::Relaxed); }} }} }} else if *r == 1 {{ WKC[b + 2].fetch_add(1, Ordering::Relaxed); if st == 2 {{ WKC[b + 3].fetch_add(1, Ordering::Relaxed); }} }} }} "
+                );
+                w.push_str(&cpy);
+                let _ = writeln!(
+                    code,
+                    "static mut WKB{c}: Vec<u8> = Vec::new();\nstatic mut WKO{c}: Vec<u8> = Vec::new();\nstatic mut WKP{c}: Vec<u8> = Vec::new();\n#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut, static_mut_refs)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {w} }}\n"
+                );
+                functions += 1;
+                fname = format!("dc{c}b");
+            }
             let _ = writeln!(
                 code,
-                "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
+                "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn {fname}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
             );
             functions += 1;
             cl_calls.push(format!(
@@ -5194,6 +5370,45 @@ fn plan_with(
                 "use std::sync::atomic::{{AtomicU64, Ordering}};\nstatic CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nunsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\nextern \"C\" fn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ unsafe {{ atexit(ccdump); }} }} }}\n",
                 2 * ncl,
                 2 * ncl
+            );
+        }
+        if let (Some(wk), Some(p)) = (prof_wake.as_ref(), prof_wake_path.as_ref()) {
+            let _ = std::fs::write(p, &wk.map);
+            let _ = std::fs::write(format!("{}.steps", p.to_string_lossy()), &wk.steps);
+            let out = format!("{}.wake", p.to_string_lossy());
+            let _ = writeln!(
+                code,
+                r#"use std::sync::atomic::{{AtomicU64, Ordering}};
+static WKC: [AtomicU64; {n}] = [const {{ AtomicU64::new(0) }}; {n}];
+static WKREG: AtomicU64 = AtomicU64::new(0);
+unsafe extern "C" {{ fn atexit(cb: extern "C" fn()) -> i32; }}
+extern "C" fn wkdump() {{
+    let mut o = String::new();
+    for i in 0..{n} {{ let x = WKC[i].load(Ordering::Relaxed); if x != 0 {{ o.push_str(&format!("{{i}} {{x}}\n")); }} }}
+    let _ = std::fs::write({out:?}, o);
+}}
+fn wk_reg() {{ if WKREG.swap(1, Ordering::Relaxed) == 0 {{ unsafe {{ atexit(wkdump); }} }} }}
+fn wk_raw<T>(x: &T) -> &[u8] {{ unsafe {{ std::slice::from_raw_parts(x as *const T as *const u8, std::mem::size_of::<T>()) }} }}
+fn wk_raw_s<T>(x: &[T]) -> &[u8] {{ unsafe {{ std::slice::from_raw_parts(x.as_ptr() as *const u8, std::mem::size_of_val(x)) }} }}
+fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
+    if cur == last {{ return 0; }}
+    if iv.is_empty() {{ return 2; }}
+    for (i, (a, b)) in cur.iter().zip(last.iter()).enumerate() {{
+        let d = a ^ b;
+        if d == 0 {{ continue; }}
+        let b0 = (i as u64) * 8;
+        for &(lo, hi) in iv {{
+            if hi <= b0 || lo >= b0 + 8 {{ continue; }}
+            let l = lo.max(b0) - b0;
+            let h = hi.min(b0 + 8) - b0;
+            let m = (((1u16 << h) - 1) & !((1u16 << l) - 1)) as u8;
+            if d & m != 0 {{ return 2; }}
+        }}
+    }}
+    1
+}}
+"#,
+                n = wk.total.max(1)
             );
         }
         if let (Some(o), Some(p)) = (skip_masks_out.as_ref(), std::env::var_os("CARC_SKIP_MASKS")) {

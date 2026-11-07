@@ -2574,3 +2574,45 @@ fn kept_local_function_called_from_a_thread_is_not_state_free() {
     let got = run_generated(&d, "pure_fn_kept_local");
     assert_eq!(want, got, "native differs from the interpreter");
 }
+
+/// `CARC_CONE=1` (lane v8-cone): consecutive busy clusters are emitted as one straight-line cluster
+/// function, so a wire that crossed their boundary becomes a local (`fv<N>`) instead of a stored,
+/// compared output. Clusters of two steps (`CARC_CLUSTER=2`), every cluster busy (`CARC_CONE_T=0`).
+/// Native equals the interpreter, there are fewer cluster functions and more locals.
+#[test]
+fn cone_groups_emit_one_straight_line_cluster() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let mut seen = Vec::new();
+    for cone in [false, true] {
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "2");
+            if cone {
+                std::env::set_var("CARC_CONE", "1");
+                std::env::set_var("CARC_CONE_T", "0");
+                std::env::set_var("CARC_CONE_MAX", "64");
+            }
+        }
+        let got = run_generated(&d, &format!("cone_{cone}"));
+        let src = last_source();
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_CONE");
+            std::env::remove_var("CARC_CONE_T");
+            std::env::remove_var("CARC_CONE_MAX");
+        }
+        assert_eq!(want, got, "native (cone {cone}) differs");
+        seen.push((
+            src.matches("fn dc").count(),
+            src.matches("let mut fv").count(),
+        ));
+    }
+    assert!(
+        seen[1].0 < seen[0].0 && seen[1].1 > seen[0].1,
+        "cone mode must merge clusters and localise their wires: (clusters, locals) off {:?} on {:?}",
+        seen[0],
+        seen[1]
+    );
+}

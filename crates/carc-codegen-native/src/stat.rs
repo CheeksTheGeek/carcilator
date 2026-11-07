@@ -3353,11 +3353,14 @@ fn plan_with(
     };
     // `CARC_DOMAIN`: clusters by wake domain (no profile) with variable size, see `fuse::domain_order`.
     let domain_on = dirty_ok && pgo.is_none() && crate::fuse::domain_clusters();
+    // `CARC_CONE=1`: groups of consecutive busy clusters become one straight-line cluster (`fuse::cone_groups`).
+    let cone_on = dirty_ok && pgo.is_none() && !domain_on && crate::fuse::cone_enabled();
     let wakes_eval = crate::fuse::pgo_profile_env("CARC_WAKES").is_some();
     let mut domain_starts: Option<Vec<usize>> = None;
     let dsteps_owned = if dirty_ok
         && (pgo.is_some()
             || domain_on
+            || cone_on
             || std::env::var_os("CARC_DOMAIN_DUMP").is_some()
             || wakes_eval
             || (!crate::fuse::disabled() && crate::fuse::order_mode() != 0))
@@ -3429,7 +3432,18 @@ fn plan_with(
             }
             let _ = std::fs::write(path, text);
         }
-        let (order, starts): (Vec<usize>, Option<Vec<usize>>) = if domain_on && dmode == "4" {
+        let (order, starts): (Vec<usize>, Option<Vec<usize>>) = if cone_on {
+            // the schedule's own order; the fixed clusters of `CARC_CLUSTER` steps merged where busy
+            let cs: usize = std::env::var("CARC_CLUSTER")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|v: &usize| *v >= 1)
+                .unwrap_or(32);
+            (
+                (0..rw.len()).collect(),
+                Some(crate::fuse::cone_groups(&dom, cs)),
+            )
+        } else if domain_on && dmode == "4" {
             // the schedule's own order, cut where the wake domains say it pays
             let g = |k: &str, d: f64| {
                 std::env::var(k)
@@ -3459,10 +3473,40 @@ fn plan_with(
             let class: Vec<u32> = (0..rw.len())
                 .map(|i| crate::fuse::activity_class(profile_wakes(pgo, i)))
                 .collect();
-            (
-                crate::fuse::activity_order(&rw, ids.len(), &class, cs),
-                None,
-            )
+            let order = crate::fuse::activity_order(&rw, ids.len(), &class, cs);
+            // `CARC_CONE=1` with a profile: the busy clusters of the activity order merge
+            // (oracle for the cone mode: perfect knowledge of which steps run on most evaluations)
+            let starts = crate::fuse::cone_enabled().then(|| {
+                let cyc: f64 = std::env::var("CARC_CONE_CYC")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(1.0);
+                let rmin: f64 = std::env::var("CARC_CONE_R")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.9);
+                let n = order.len();
+                let sizes: Vec<usize> = (0..n.div_ceil(cs)).map(|c| cs.min(n - c * cs)).collect();
+                let hot: Vec<bool> = sizes
+                    .iter()
+                    .enumerate()
+                    .map(|(c, sz)| {
+                        order[c * cs..c * cs + sz]
+                            .iter()
+                            .all(|&i| profile_wakes(pgo, i) as f64 >= rmin * cyc)
+                    })
+                    .collect();
+                if std::env::var_os("CARC_CONE_LOG").is_some() {
+                    let line: String = hot.iter().map(|h| if *h { '#' } else { '.' }).collect();
+                    eprintln!("CONE hot {line}");
+                }
+                let max = std::env::var("CARC_CONE_MAX")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(256);
+                crate::fuse::cone_merge(&hot, &sizes, max)
+            });
+            (order, starts)
         } else if crate::fuse::order_mode() == 0 {
             // only the measurement dump asked for the block: the schedule's own order
             ((0..rw.len()).collect(), None)

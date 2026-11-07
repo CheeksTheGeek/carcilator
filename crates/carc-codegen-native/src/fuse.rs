@@ -330,6 +330,102 @@ pub(crate) fn segment_by_domain(dom: &[Domain], fixed: f64, lambda: f64, max: us
     starts
 }
 
+/// `CARC_CONE=1` (generation time, default off): consecutive busy clusters are merged into one
+/// straight-line cluster (see [`cone_groups`]).
+pub(crate) fn cone_enabled() -> bool {
+    std::env::var("CARC_CONE").is_ok_and(|v| v != "0" && !v.is_empty())
+}
+
+/// Merge runs of consecutive hot base clusters (`sizes[c]` steps each) into groups of at most
+/// `max` steps; a cold cluster stays alone. Returns the step index where each group starts, plus
+/// the end.
+pub(crate) fn cone_merge(hot: &[bool], sizes: &[usize], max: usize) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    let mut at = 0usize;
+    let mut run = 0usize; // steps in the open hot group (0 = none)
+    for (c, &n) in sizes.iter().enumerate() {
+        if hot[c] && run > 0 && run + n <= max {
+            run += n;
+        } else {
+            if c > 0 {
+                starts.push(at);
+            }
+            run = if hot[c] { n } else { 0 };
+        }
+        at += n;
+    }
+    starts.push(at);
+    starts
+}
+
+/// The cluster starts of the cone mode: the fixed clusters of `cs` steps over `dom.len()` steps,
+/// merged where [`cone_merge`] says. A base cluster is hot when its wake domain (the union over
+/// its steps) holds at least `CARC_CONE_T` roots, or, with `CARC_CONE_PROF=<file>` (lines
+/// `<cluster> <runs> <changed>` of a `CARC_PROF_CL` run of the same fixed clustering) and
+/// `CARC_CONE_CYC=<evals>`, when it ran in at least `CARC_CONE_R` (0.9) of the evaluations.
+/// `CARC_CONE_MAX` (256) bounds a group; `CARC_CONE_LOG=1` prints the per-cluster inputs.
+pub(crate) fn cone_groups(dom: &[Domain], cs: usize) -> Vec<usize> {
+    let g = |k: &str, d: f64| -> f64 {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(d)
+    };
+    let n = dom.len();
+    let ncl = n.div_ceil(cs);
+    let sizes: Vec<usize> = (0..ncl).map(|c| cs.min(n - c * cs)).collect();
+    let weights: Vec<f64> = (0..ncl)
+        .map(|c| {
+            let mut u = [0u64; DOM_WORDS];
+            for d in &dom[c * cs..c * cs + sizes[c]] {
+                for k in 0..DOM_WORDS {
+                    u[k] |= d[k];
+                }
+            }
+            domain_weight(&u)
+        })
+        .collect();
+    let rates: Option<Vec<f64>> = std::env::var_os("CARC_CONE_PROF").map(|p| {
+        let cyc = g("CARC_CONE_CYC", 1.0);
+        let mut r = vec![0.0; ncl];
+        for l in std::fs::read_to_string(p).unwrap_or_default().lines() {
+            let f: Vec<u64> = l
+                .split_whitespace()
+                .filter_map(|x| x.parse().ok())
+                .collect();
+            if f.len() >= 2 && (f[0] as usize) < ncl {
+                r[f[0] as usize] = f[1] as f64 / cyc;
+            }
+        }
+        r
+    });
+    let (t, rmin) = (g("CARC_CONE_T", 40.0), g("CARC_CONE_R", 0.9));
+    let hot: Vec<bool> = (0..ncl)
+        .map(|c| match &rates {
+            Some(r) => r[c] >= rmin,
+            None => weights[c] >= t,
+        })
+        .collect();
+    let starts = cone_merge(&hot, &sizes, g("CARC_CONE_MAX", 256.0) as usize);
+    if std::env::var_os("CARC_CONE_LOG").is_some() {
+        for c in 0..ncl {
+            eprintln!(
+                "CONE c {c} steps {} w {:.1} rate {:.3} hot {}",
+                sizes[c],
+                weights[c],
+                rates.as_ref().map_or(-1.0, |r| r[c]),
+                hot[c]
+            );
+        }
+        eprintln!(
+            "CONE base {ncl} hot {} groups {}",
+            hot.iter().filter(|h| **h).count(),
+            starts.len() - 1
+        );
+    }
+    starts
+}
+
 /// Estimated number of roots in a domain (linear counting over the hashed set).
 pub(crate) fn domain_weight(d: &Domain) -> f64 {
     let m = (64 * DOM_WORDS) as f64;
@@ -836,6 +932,19 @@ mod tests {
         assert_eq!(path_domain("a.b.c.x", 2), path_domain("a.b.d.y", 2));
         assert_ne!(path_domain("a.b.c.x", 3), path_domain("a.b.d.y", 3));
         assert_eq!(path_domain("top_wire", 4), path_domain("other_wire", 4));
+    }
+
+    #[test]
+    fn cone_merge_joins_runs_of_hot_clusters() {
+        let sizes = [32, 32, 32, 32, 32, 8];
+        let hot = [true, true, false, true, true, true];
+        assert_eq!(cone_merge(&hot, &sizes, 256), vec![0, 64, 96, 168]);
+        // the bound cuts a run
+        assert_eq!(cone_merge(&hot, &sizes, 64), vec![0, 64, 96, 160, 168]);
+        assert_eq!(
+            cone_merge(&[false; 3], &sizes[..3], 256),
+            vec![0, 32, 64, 96]
+        );
     }
 
     #[test]

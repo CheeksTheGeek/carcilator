@@ -3355,12 +3355,16 @@ fn plan_with(
     let domain_on = dirty_ok && pgo.is_none() && crate::fuse::domain_clusters();
     // `CARC_CONE=1`: groups of consecutive busy clusters become one straight-line cluster (`fuse::cone_groups`).
     let cone_on = dirty_ok && pgo.is_none() && !domain_on && crate::fuse::cone_enabled();
+    // `CARC_CLKSEP=1`: steps that read a clock (a trigger source no comb step writes) get clusters of their own.
+    let clksep_on =
+        dirty_ok && pgo.is_none() && !domain_on && !cone_on && crate::fuse::clksep_enabled();
     let wakes_eval = crate::fuse::pgo_profile_env("CARC_WAKES").is_some();
     let mut domain_starts: Option<Vec<usize>> = None;
     let dsteps_owned = if dirty_ok
         && (pgo.is_some()
             || domain_on
             || cone_on
+            || clksep_on
             || std::env::var_os("CARC_DOMAIN_DUMP").is_some()
             || wakes_eval
             || (!crate::fuse::disabled() && crate::fuse::order_mode() != 0))
@@ -3507,6 +3511,28 @@ fn plan_with(
                 crate::fuse::cone_merge(&hot, &sizes, max)
             });
             (order, starts)
+        } else if clksep_on && crate::fuse::order_mode() == 0 {
+            let cs: usize = std::env::var("CARC_CLUSTER")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|v: &usize| *v >= 1)
+                .unwrap_or(32);
+            let class: Vec<u32> = ios
+                .iter()
+                .map(|(r, _)| {
+                    u32::from(
+                        r.iter()
+                            .filter_map(|x| {
+                                x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok())
+                            })
+                            .any(|v| trig_top.contains(&v)),
+                    )
+                })
+                .collect();
+            (
+                crate::fuse::activity_order(&rw, ids.len(), &class, cs),
+                None,
+            )
         } else if crate::fuse::order_mode() == 0 {
             // only the measurement dump asked for the block: the schedule's own order
             ((0..rw.len()).collect(), None)

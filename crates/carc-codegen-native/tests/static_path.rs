@@ -2616,3 +2616,53 @@ fn cone_groups_emit_one_straight_line_cluster() {
         seen[1]
     );
 }
+
+/// Cluster runs of a `CARC_PROF_CL` build (the sum of the counts file the model writes at exit).
+fn cluster_runs(counts: &std::path::Path) -> u64 {
+    std::fs::read_to_string(counts)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .sum()
+}
+
+/// v8-wake: the steps that read a clock (a trigger source nothing in the design writes) are
+/// clustered together (`CARC_CLKSEP`), so a clock toggle runs only those clusters and not the
+/// cold steps that happened to sit next to them. Native equals the interpreter in both modes and
+/// the clustered build runs fewer clusters.
+#[test]
+fn clock_reading_steps_get_their_own_clusters() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clksep.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("clksep-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut runs = Vec::new();
+    for sep in [false, true] {
+        let prof = dir.join(format!("prof_{sep}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "4");
+            std::env::set_var("CARC_PROF_CL", &prof);
+            if sep {
+                std::env::set_var("CARC_CLKSEP", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("clksep_{sep}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_CLKSEP");
+        }
+        assert_eq!(want, got, "native (clksep {sep}) differs");
+        runs.push(cluster_runs(&dir.join(format!("prof_{sep}.counts"))));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(runs[0] > 0, "the profile build counted nothing: {runs:?}");
+    assert!(
+        runs[1] < runs[0],
+        "clock-reading steps must not drag cold neighbours into every clock toggle: cluster runs off {} on {}",
+        runs[0],
+        runs[1]
+    );
+}

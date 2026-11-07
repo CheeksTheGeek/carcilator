@@ -2644,15 +2644,15 @@ fn clock_reading_steps_get_their_own_clusters() {
         unsafe {
             std::env::set_var("CARC_CLUSTER", "4");
             std::env::set_var("CARC_PROF_CL", &prof);
-            if sep {
-                std::env::set_var("CARC_CLKSEP", "1");
+            if !sep {
+                std::env::set_var("CARC_NO_CLKSEP", "1");
             }
         }
         let got = run_generated(&d, &format!("clksep_{sep}"));
         unsafe {
             std::env::remove_var("CARC_CLUSTER");
             std::env::remove_var("CARC_PROF_CL");
-            std::env::remove_var("CARC_CLKSEP");
+            std::env::remove_var("CARC_NO_CLKSEP");
         }
         assert_eq!(want, got, "native (clksep {sep}) differs");
         runs.push(cluster_runs(&dir.join(format!("prof_{sep}.counts"))));
@@ -2684,15 +2684,15 @@ fn wide_variable_wakes_readers_by_byte() {
         unsafe {
             std::env::set_var("CARC_CLUSTER", "8");
             std::env::set_var("CARC_PROF_CL", &prof);
-            if slice {
-                std::env::set_var("CARC_SLICE_MARKS", "1");
+            if !slice {
+                std::env::set_var("CARC_NO_SLICE_MARKS", "1");
             }
         }
         let got = run_generated(&d, &format!("slicemarks_{slice}"));
         unsafe {
             std::env::remove_var("CARC_CLUSTER");
             std::env::remove_var("CARC_PROF_CL");
-            std::env::remove_var("CARC_SLICE_MARKS");
+            std::env::remove_var("CARC_NO_SLICE_MARKS");
         }
         assert_eq!(want, got, "native (slice marks {slice}) differs");
         runs.push(cluster_runs(&dir.join(format!("prof_{slice}.counts"))));

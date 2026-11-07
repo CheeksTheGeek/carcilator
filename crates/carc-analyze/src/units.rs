@@ -89,7 +89,7 @@ pub struct Unit {
     /// Everything it may read (including inside called functions and tasks).
     pub reads: AccessSet,
     /// `reads` with constant bit selects narrowed to the selected bits (only with
-    /// `CARC_SLICE_MARKS`, else `None`); the schedule never looks at it.
+    /// the default, `CARC_NO_SLICE_MARKS` turns it off: `None`); the schedule never looks at it.
     pub reads_narrow: Option<AccessSet>,
     /// The bits whose change triggers it: the LRM sensitivity (9.2.2.2.1 for `always_comb`,
     /// 9.4.2.2 for `@*`, every read for continuous assignments, the event terms otherwise).

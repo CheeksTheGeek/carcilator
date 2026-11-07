@@ -39,10 +39,10 @@ pub(crate) fn order_mode() -> u32 {
         .unwrap_or(0)
 }
 
-/// `CARC_CLKSEP=1` (generation time): see `stat.rs`; `CARC_NO_CLKSEP=1` forces it off.
+/// Steps that read a clock get clusters of their own (see `stat.rs`); `CARC_NO_CLKSEP=1`
+/// (generation time) turns it off.
 pub(crate) fn clksep_enabled() -> bool {
     std::env::var_os("CARC_NO_CLKSEP").is_none()
-        && std::env::var("CARC_CLKSEP").is_ok_and(|v| v != "0")
 }
 
 /// `CARC_DOMAIN=1` (generation time): clusters by wake domain, variable size (`domain_order`).

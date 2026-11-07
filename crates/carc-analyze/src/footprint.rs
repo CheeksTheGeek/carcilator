@@ -1269,11 +1269,10 @@ fn needed_bits(
 /// bits. Off by default: the finer read sets reorder the comb schedule and cost 19 % (EL2 dhry)
 /// and 17 % (OpenTitan hello) more instructions, and the idempotence check it was added for
 /// (v8-temps, `a_abstractcs`) is covered by `Unit::covered` without it.
-/// `CARC_SLICE_MARKS=1`: also record the narrowed read sets (`Footprint::reads_nd`) so the native
+/// On unless `CARC_NO_SLICE_MARKS=1`: also record the narrowed read sets (`Footprint::reads_nd`) so the native
 /// generator can wake the readers of a wide variable by the bytes that changed.
 pub fn slice_marks() -> bool {
     std::env::var_os("CARC_NO_SLICE_MARKS").is_none()
-        && std::env::var("CARC_SLICE_MARKS").is_ok_and(|v| v != "0")
 }
 
 fn narrow_reads() -> bool {

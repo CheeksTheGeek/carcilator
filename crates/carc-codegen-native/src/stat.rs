@@ -3355,7 +3355,7 @@ fn plan_with(
     let domain_on = dirty_ok && pgo.is_none() && crate::fuse::domain_clusters();
     // `CARC_CONE=1`: groups of consecutive busy clusters become one straight-line cluster (`fuse::cone_groups`).
     let cone_on = dirty_ok && pgo.is_none() && !domain_on && crate::fuse::cone_enabled();
-    // `CARC_CLKSEP=1`: steps that read a clock (a trigger source no comb step writes) get clusters of their own.
+    // Default on (`CARC_NO_CLKSEP=1` off): steps that read a clock (a trigger source no comb step writes) get clusters of their own.
     let clksep_on =
         dirty_ok && pgo.is_none() && !domain_on && !cone_on && crate::fuse::clksep_enabled();
     let wakes_eval = crate::fuse::pgo_profile_env("CARC_WAKES").is_some();
@@ -4526,7 +4526,7 @@ fn plan_with(
         && !crate::fuse::observed()
         && d.exports.is_empty()
         && !d.imports.iter().any(|i| i.context);
-    // ---- slice marks (`CARC_SLICE_MARKS=1`): a wide variable that comb steps write and read by
+    // ---- slice marks (default on, `CARC_NO_SLICE_MARKS=1` off): a wide variable that comb steps write and read by
     // constant bit selects wakes only the readers of the bytes that changed. For each such variable
     // the byte pieces with their reader clusters; the writer cluster compares the pieces it can
     // write (`track::ne_range`) and sets the marks of the readers of the changed pieces. The
@@ -5040,8 +5040,12 @@ fn plan_with(
                                 }
                             }
                         }
-                        let mut items: Vec<(usize, usize, BTreeMap<(&str, usize), u64>)> =
-                            Vec::new();
+                        #[allow(clippy::type_complexity)]
+                        let mut items: Vec<(
+                            usize,
+                            usize,
+                            BTreeMap<(&str, usize), u64>,
+                        )> = Vec::new();
                         for p in pcs {
                             if let Some(w) = &wr
                                 && !w.iter().any(|&(a, b)| a < p.b1 && p.b0 < b)

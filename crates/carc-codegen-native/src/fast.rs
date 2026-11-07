@@ -2222,8 +2222,14 @@ impl<'a> Fast<'a> {
         // read of the field in place still sees the old value: only blocking writes bar the alias
         // (a 46-iteration loop of `v[2*i +: 2] <= ..` copied the 536-byte register per iteration,
         // Caliptra hello: 39 % of the run in memcpy). `CARC_NO_NBA_ALIAS=1` = old.
+        // A `direct` target is stored back in place at its statement (the later reads of the body
+        // would see the new value), so it stays barred.
         let written_field = if std::env::var_os("CARC_NO_NBA_ALIAS").is_none() {
-            self.written_blocking().unwrap_or_else(|| written.clone())
+            let mut w = self.written_blocking().unwrap_or_else(|| written.clone());
+            for (pre, v, _) in &self.direct {
+                w.insert((pre.clone(), *v));
+            }
+            w
         } else {
             written.clone()
         };

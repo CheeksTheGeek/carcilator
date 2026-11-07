@@ -38,16 +38,19 @@ fn queued_stores_to_a_wide_register_read_it_in_place() {
         r#"
 module top;
   logic clk = 0;
-  logic [299:0] r = 300'h123456789abcdef0123456789abcdef;
-  logic [299:0] q = '0;
+  bit [299:0] r;
+  bit [299:0] q;
   int cyc = 0;
   always #5 clk = ~clk;
   always @(posedge clk) begin
-    for (int i = 0; i < 100; i++)
-      r[3*i +: 3] <= r[((i == 0) ? 99 : i - 1) * 3 +: 3] ^ 3'(i + cyc);
+    for (int i = 0; i < 99; i++)
+      r[3*i +: 3] <= r[((i == 0) ? 98 : i - 1) * 3 +: 3] ^ 3'(i + cyc);
     q <= r;
     cyc <= cyc + 1;
+    if (cyc == 0) r[119:0] <= 120'h123456789abcdef0123456789abcdef;
   end
+  // a forced register keeps a shadow (its stores are masked when the commit pass copies them)
+  initial begin #23 force r[200] = 1'b1; #41 release r[200]; end
   always @(posedge clk) if (cyc == 9) begin $display("r=%h q=%h", r, q); $finish; end
 endmodule
 "#,

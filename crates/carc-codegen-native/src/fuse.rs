@@ -399,10 +399,63 @@ pub(crate) fn cone_groups(dom: &[Domain], cs: usize) -> Vec<usize> {
         }
         r
     });
-    let (t, rmin) = (g("CARC_CONE_T", 40.0), g("CARC_CONE_R", 0.9));
+    // `CARC_CONE=2`: no hot/cold flag at all. A cluster joins the open group when it adds (almost)
+    // no root to the group's wake domain: `weight(group | c) <= (1 + CARC_CONE_EPS) * max(weight(group), weight(c))`,
+    // so the merged group wakes about as often as its busiest member and the members that
+    // would have waited run for free only rarely.
+    if std::env::var("CARC_CONE").is_ok_and(|v| v == "2") {
+        let eps = g("CARC_CONE_EPS", 0.1);
+        let max = g("CARC_CONE_MAX", 256.0) as usize;
+        let uni: Vec<Domain> = (0..ncl)
+            .map(|c| {
+                let mut u = [0u64; DOM_WORDS];
+                for d in &dom[c * cs..c * cs + sizes[c]] {
+                    for k in 0..DOM_WORDS {
+                        u[k] |= d[k];
+                    }
+                }
+                u
+            })
+            .collect();
+        let mut starts = vec![0usize];
+        let mut at = 0usize;
+        let mut open: Option<(Domain, usize)> = None;
+        for c in 0..ncl {
+            let join = open.as_ref().and_then(|(gd, gn)| {
+                let mut u = *gd;
+                for k in 0..DOM_WORDS {
+                    u[k] |= uni[c][k];
+                }
+                let (wg, wc, wu) = (domain_weight(gd), weights[c], domain_weight(&u));
+                (gn + sizes[c] <= max && wu <= (1.0 + eps) * wg.max(wc))
+                    .then_some((u, gn + sizes[c]))
+            });
+            match join {
+                Some(j) => open = Some(j),
+                None => {
+                    if c > 0 {
+                        starts.push(at);
+                    }
+                    open = Some((uni[c], sizes[c]));
+                }
+            }
+            at += sizes[c];
+        }
+        starts.push(at);
+        if std::env::var_os("CARC_CONE_LOG").is_some() {
+            eprintln!("CONE2 base {ncl} groups {}", starts.len() - 1);
+        }
+        return starts;
+    }
+    let (t, rmin, rmax) = (
+        g("CARC_CONE_T", 40.0),
+        g("CARC_CONE_R", 0.9),
+        g("CARC_CONE_RMAX", 1.15),
+    );
     let hot: Vec<bool> = (0..ncl)
         .map(|c| match &rates {
-            Some(r) => r[c] >= rmin,
+            // a cluster that runs several times per evaluation round would drag its group along
+            Some(r) => r[c] >= rmin && r[c] <= rmax,
             None => weights[c] >= t,
         })
         .collect();

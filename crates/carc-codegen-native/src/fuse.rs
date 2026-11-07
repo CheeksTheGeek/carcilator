@@ -39,6 +39,18 @@ pub(crate) fn order_mode() -> u32 {
         .unwrap_or(0)
 }
 
+/// Steps that read a clock get clusters of their own (see `stat.rs`); `CARC_NO_CLKSEP=1`
+/// (generation time) turns it off.
+pub(crate) fn clksep_enabled() -> bool {
+    std::env::var_os("CARC_NO_CLKSEP").is_none()
+}
+
+/// `CARC_SLICE_WIDE=1` (generation time): variables of 65..128 bit are sliced by byte like the wider ones
+/// (`stat.rs`, slice marks); they then stay out of the contiguous output blocks.
+pub(crate) fn slice_wide() -> bool {
+    std::env::var("CARC_SLICE_WIDE").is_ok_and(|v| v != "0" && !v.is_empty())
+}
+
 /// `CARC_DOMAIN=1` (generation time): clusters by wake domain, variable size (`domain_order`).
 pub(crate) fn domain_clusters() -> bool {
     std::env::var("CARC_DOMAIN").is_ok_and(|v| v != "0")
@@ -223,6 +235,94 @@ pub(crate) fn activity_order(
     out
 }
 
+/// `CARC_RDSEP=<mode>` (generation time, 0/unset off): see [`read_classes`].
+pub(crate) fn rdsep_mode() -> u32 {
+    std::env::var("CARC_RDSEP")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Class of every step by what it reads (no profile): the *dominant read* of a step is the variable
+/// it reads that no comb step writes (a flop output or an input, a "root") and that most steps
+/// read (`fan`), among those read by at least `min_fan` steps; clocks (`clock[v]`) are the
+/// separate class [`CLOCK_CLASS`] as before. Classes are numbered by the first step that uses the
+/// root, so classes close in number are close in the schedule (`activity_order` fills a cluster
+/// with the nearest class when its own runs dry). A step with no dominant root takes the majority
+/// class of the steps that produce what it reads (a wire follows its cone); with none, class 0.
+/// Mode 1: roots first (a step that reads a dominant root takes its class, whatever else it reads);
+/// mode 2: cone first (a step that reads a wire written by a classified step takes the producers'
+/// majority class, roots only for steps that read nothing but roots).
+pub(crate) fn read_classes(
+    rw: &[(Vec<usize>, Vec<usize>)],
+    nvars: usize,
+    clock: &[bool],
+    min_fan: usize,
+    mode: u32,
+) -> Vec<u32> {
+    let n = rw.len();
+    let mut written = vec![false; nvars];
+    for (_, w) in rw {
+        for &v in w {
+            written[v] = true;
+        }
+    }
+    let mut fan = vec![0usize; nvars];
+    for (r, _) in rw {
+        for &v in r {
+            fan[v] += 1;
+        }
+    }
+    let preds = step_preds(rw, nvars);
+    let mut class = vec![0u32; n];
+    let mut root_class: HashMap<usize, u32> = HashMap::new();
+    for i in 0..n {
+        let r = &rw[i].0;
+        if r.iter().any(|&v| !written[v] && clock[v]) {
+            class[i] = CLOCK_CLASS;
+            continue;
+        }
+        let dom = r
+            .iter()
+            .copied()
+            .filter(|&v| !written[v] && fan[v] >= min_fan)
+            .max_by_key(|&v| (fan[v], std::cmp::Reverse(v)));
+        let from_cone = || -> u32 {
+            let mut votes: HashMap<u32, usize> = HashMap::new();
+            for &p in &preds[i] {
+                if class[p] != 0 && class[p] != CLOCK_CLASS {
+                    *votes.entry(class[p]).or_default() += 1;
+                }
+            }
+            votes
+                .into_iter()
+                .max_by_key(|&(c, k)| (k, std::cmp::Reverse(c)))
+                .map_or(0, |(c, _)| c)
+        };
+        let mut from_root = || -> u32 {
+            dom.map_or(0, |v| {
+                let k = root_class.len() as u32 + 1;
+                *root_class.entry(v).or_insert(k)
+            })
+        };
+        class[i] = if mode == 2 {
+            match from_cone() {
+                0 => from_root(),
+                c => c,
+            }
+        } else {
+            match from_root() {
+                0 => from_cone(),
+                c => c,
+            }
+        };
+    }
+    class
+}
+
+/// The class of the steps that read a clock (far from every read class).
+pub(crate) const CLOCK_CLASS: u32 = 1 << 24;
+
 /// Wake domain of a step: the set of roots (variables no step writes: inputs, clocked and dynamic
 /// outputs) whose change can reach it, as a 2048-bit hashed set (union = OR); [`domain_weight`] estimates how many roots it holds.
 pub(crate) const DOM_WORDS: usize = 32;
@@ -327,6 +427,155 @@ pub(crate) fn segment_by_domain(dom: &[Domain], fixed: f64, lambda: f64, max: us
         starts.push(j);
     }
     starts.reverse();
+    starts
+}
+
+/// `CARC_CONE=1` (generation time, default off): consecutive busy clusters are merged into one
+/// straight-line cluster (see [`cone_groups`]).
+pub(crate) fn cone_enabled() -> bool {
+    std::env::var("CARC_CONE").is_ok_and(|v| v != "0" && !v.is_empty())
+}
+
+/// Merge runs of consecutive hot base clusters (`sizes[c]` steps each) into groups of at most
+/// `max` steps; a cold cluster stays alone. Returns the step index where each group starts, plus
+/// the end.
+pub(crate) fn cone_merge(hot: &[bool], sizes: &[usize], max: usize) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    let mut at = 0usize;
+    let mut run = 0usize; // steps in the open hot group (0 = none)
+    for (c, &n) in sizes.iter().enumerate() {
+        if hot[c] && run > 0 && run + n <= max {
+            run += n;
+        } else {
+            if c > 0 {
+                starts.push(at);
+            }
+            run = if hot[c] { n } else { 0 };
+        }
+        at += n;
+    }
+    starts.push(at);
+    starts
+}
+
+/// The cluster starts of the cone mode: the fixed clusters of `cs` steps over `dom.len()` steps,
+/// merged where [`cone_merge`] says. A base cluster is hot when its wake domain (the union over
+/// its steps) holds at least `CARC_CONE_T` roots, or, with `CARC_CONE_PROF=<file>` (lines
+/// `<cluster> <runs> <changed>` of a `CARC_PROF_CL` run of the same fixed clustering) and
+/// `CARC_CONE_CYC=<evals>`, when it ran in at least `CARC_CONE_R` (0.9) of the evaluations.
+/// `CARC_CONE_MAX` (256) bounds a group; `CARC_CONE_LOG=1` prints the per-cluster inputs.
+pub(crate) fn cone_groups(dom: &[Domain], cs: usize) -> Vec<usize> {
+    let g = |k: &str, d: f64| -> f64 {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(d)
+    };
+    let n = dom.len();
+    let ncl = n.div_ceil(cs);
+    let sizes: Vec<usize> = (0..ncl).map(|c| cs.min(n - c * cs)).collect();
+    let weights: Vec<f64> = (0..ncl)
+        .map(|c| {
+            let mut u = [0u64; DOM_WORDS];
+            for d in &dom[c * cs..c * cs + sizes[c]] {
+                for k in 0..DOM_WORDS {
+                    u[k] |= d[k];
+                }
+            }
+            domain_weight(&u)
+        })
+        .collect();
+    let rates: Option<Vec<f64>> = std::env::var_os("CARC_CONE_PROF").map(|p| {
+        let cyc = g("CARC_CONE_CYC", 1.0);
+        let mut r = vec![0.0; ncl];
+        for l in std::fs::read_to_string(p).unwrap_or_default().lines() {
+            let f: Vec<u64> = l
+                .split_whitespace()
+                .filter_map(|x| x.parse().ok())
+                .collect();
+            if f.len() >= 2 && (f[0] as usize) < ncl {
+                r[f[0] as usize] = f[1] as f64 / cyc;
+            }
+        }
+        r
+    });
+    // `CARC_CONE=2`: no hot/cold flag at all. A cluster joins the open group when it adds (almost)
+    // no root to the group's wake domain: `weight(group | c) <= (1 + CARC_CONE_EPS) * max(weight(group), weight(c))`,
+    // so the merged group wakes about as often as its busiest member and the members that
+    // would have waited run for free only rarely.
+    if std::env::var("CARC_CONE").is_ok_and(|v| v == "2") {
+        let eps = g("CARC_CONE_EPS", 0.1);
+        let max = g("CARC_CONE_MAX", 256.0) as usize;
+        let uni: Vec<Domain> = (0..ncl)
+            .map(|c| {
+                let mut u = [0u64; DOM_WORDS];
+                for d in &dom[c * cs..c * cs + sizes[c]] {
+                    for k in 0..DOM_WORDS {
+                        u[k] |= d[k];
+                    }
+                }
+                u
+            })
+            .collect();
+        let mut starts = vec![0usize];
+        let mut at = 0usize;
+        let mut open: Option<(Domain, usize)> = None;
+        for c in 0..ncl {
+            let join = open.as_ref().and_then(|(gd, gn)| {
+                let mut u = *gd;
+                for k in 0..DOM_WORDS {
+                    u[k] |= uni[c][k];
+                }
+                let (wg, wc, wu) = (domain_weight(gd), weights[c], domain_weight(&u));
+                (gn + sizes[c] <= max && wu <= (1.0 + eps) * wg.max(wc))
+                    .then_some((u, gn + sizes[c]))
+            });
+            match join {
+                Some(j) => open = Some(j),
+                None => {
+                    if c > 0 {
+                        starts.push(at);
+                    }
+                    open = Some((uni[c], sizes[c]));
+                }
+            }
+            at += sizes[c];
+        }
+        starts.push(at);
+        if std::env::var_os("CARC_CONE_LOG").is_some() {
+            eprintln!("CONE2 base {ncl} groups {}", starts.len() - 1);
+        }
+        return starts;
+    }
+    let (t, rmin, rmax) = (
+        g("CARC_CONE_T", 40.0),
+        g("CARC_CONE_R", 0.9),
+        g("CARC_CONE_RMAX", 1.15),
+    );
+    let hot: Vec<bool> = (0..ncl)
+        .map(|c| match &rates {
+            // a cluster that runs several times per evaluation round would drag its group along
+            Some(r) => r[c] >= rmin && r[c] <= rmax,
+            None => weights[c] >= t,
+        })
+        .collect();
+    let starts = cone_merge(&hot, &sizes, g("CARC_CONE_MAX", 256.0) as usize);
+    if std::env::var_os("CARC_CONE_LOG").is_some() {
+        for c in 0..ncl {
+            eprintln!(
+                "CONE c {c} steps {} w {:.1} rate {:.3} hot {}",
+                sizes[c],
+                weights[c],
+                rates.as_ref().map_or(-1.0, |r| r[c]),
+                hot[c]
+            );
+        }
+        eprintln!(
+            "CONE base {ncl} hot {} groups {}",
+            hot.iter().filter(|h| **h).count(),
+            starts.len() - 1
+        );
+    }
     starts
 }
 
@@ -836,6 +1085,19 @@ mod tests {
         assert_eq!(path_domain("a.b.c.x", 2), path_domain("a.b.d.y", 2));
         assert_ne!(path_domain("a.b.c.x", 3), path_domain("a.b.d.y", 3));
         assert_eq!(path_domain("top_wire", 4), path_domain("other_wire", 4));
+    }
+
+    #[test]
+    fn cone_merge_joins_runs_of_hot_clusters() {
+        let sizes = [32, 32, 32, 32, 32, 8];
+        let hot = [true, true, false, true, true, true];
+        assert_eq!(cone_merge(&hot, &sizes, 256), vec![0, 64, 96, 168]);
+        // the bound cuts a run
+        assert_eq!(cone_merge(&hot, &sizes, 64), vec![0, 64, 96, 160, 168]);
+        assert_eq!(
+            cone_merge(&[false; 3], &sizes[..3], 256),
+            vec![0, 32, 64, 96]
+        );
     }
 
     #[test]

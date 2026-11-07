@@ -68,7 +68,7 @@ impl Fast<'_> {
         }
         let vd = &self.body.values[v];
         let i = self.d.types.bits_info(vd.ty)?;
-        if !i.four_state || i.width <= 128 || i.width > MAX_WIDE {
+        if !i.four_state || i.width <= 128 || i.width > max_wide() {
             return None;
         }
         let (Op::Cast(a) | Op::ZExt(a)) = &vd.op else {

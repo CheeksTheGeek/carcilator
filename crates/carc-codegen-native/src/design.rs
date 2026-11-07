@@ -390,28 +390,92 @@ fn seqconst_apply(design: &Design, testbench: Option<&str>, lay: &Layout) -> Opt
     carc_opt::seqconst::run(design, &opts).map(|o| o.design)
 }
 
+/// The guarded-reads rewrite (lane v8-mask), on by default; `CARC_NO_GUARDQ=1` turns it off and
+/// `CARC_GUARDQ_MIN` sets the smallest group (default 32 bodies), `CARC_GUARDQ_LOG=1` prints a census.
+/// Same exclusions as the sequential constant pass. Returns the design and its original process count.
+fn guardq_apply(design: &Design, testbench: Option<&str>, lay: &Layout) -> Option<(Design, usize)> {
+    if std::env::var_os("CARC_GUARDQ_LOG").is_some() {
+        eprintln!(
+            "carc-guardq: gate tb={} cxx={} model={} vpi={} trace={}",
+            testbench.is_some(),
+            lay.cxx_main,
+            lay.needs_model,
+            lay.vpi,
+            lay.trace.is_some()
+        );
+    }
+    if std::env::var_os("CARC_NO_GUARDQ").is_some()
+        || testbench.is_some()
+        || lay.cxx_main
+        || lay.needs_model
+        || lay.vpi
+        || lay.trace.is_some()
+        || crate::body::design_has_force(design)
+    {
+        return None;
+    }
+    if std::env::var_os("CARC_GUARDQ_LOG").is_some() {
+        eprintln!("carc-guardq: considering the design");
+    }
+    let opts = carc_opt::guardq::Options {
+        min: std::env::var("CARC_GUARDQ_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(32),
+        log: std::env::var_os("CARC_GUARDQ_LOG").is_some(),
+    };
+    let n = design.defs.get(carc_ir::DefId::new(0))?.procs.len();
+    carc_opt::guardq::run(design, &opts).map(|(d, _)| (d, n))
+}
+
 fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     // arrays kept out of the native fields are per design (a flattened design has its own numbers)
     let saved = crate::fast::set_excluded_arrays(Default::default());
     let saved_forced = crate::fast::set_forced_native(Default::default());
     // a traced or VPI model reads the storage of every variable: no cluster-local variables
     crate::fuse::set_observed(lay.trace.is_some() || lay.vpi);
-    let r = match seqconst_apply(design, testbench, lay) {
-        // the design with its constant variables folded away (lane v8-seqconst); the original
-        // is emitted again if the rewritten one cannot be
-        Some(d2) => match emit_planned_in(&d2, testbench, lay) {
-            Ok(em) if em.static_units > 0 => Ok(em),
-            _ => {
-                if std::env::var_os("CARC_SEQCONST_LOG").is_some() {
-                    eprintln!(
-                        "carc-seqconst: the rewritten design was not emitted; using the original"
-                    );
+    let sc = seqconst_apply(design, testbench, lay);
+    let stage1: &Design = sc.as_ref().unwrap_or(design);
+    // guarded reads (lane v8-mask, `carc_opt::guardq`): decoders of a write port read the address
+    // and data only while their enable is set
+    let gq = guardq_apply(stage1, testbench, lay);
+    let r = 'emit: {
+        if let Some((d3, nproc)) = &gq {
+            match emit_planned_in(d3, testbench, lay) {
+                // a new step the plan leaves event-driven would add a delta cycle: not taken
+                Ok(em)
+                    if em.static_units > 0
+                        && crate::gate::last_dynamic().iter().all(|p| p < nproc) =>
+                {
+                    break 'emit Ok(em);
                 }
-                crate::fast::set_excluded_arrays(Default::default());
-                emit_planned_in(design, testbench, lay)
+                _ => {
+                    if std::env::var_os("CARC_GUARDQ_LOG").is_some() {
+                        eprintln!(
+                            "carc-guardq: the rewritten design was not emitted statically; using the original"
+                        );
+                    }
+                    crate::fast::set_excluded_arrays(Default::default());
+                }
             }
-        },
-        None => emit_planned_in(design, testbench, lay),
+        }
+        match &sc {
+            // the design with its constant variables folded away (lane v8-seqconst); the original
+            // is emitted again if the rewritten one cannot be
+            Some(d2) => match emit_planned_in(d2, testbench, lay) {
+                Ok(em) if em.static_units > 0 => Ok(em),
+                _ => {
+                    if std::env::var_os("CARC_SEQCONST_LOG").is_some() {
+                        eprintln!(
+                            "carc-seqconst: the rewritten design was not emitted; using the original"
+                        );
+                    }
+                    crate::fast::set_excluded_arrays(Default::default());
+                    emit_planned_in(design, testbench, lay)
+                }
+            },
+            None => emit_planned_in(design, testbench, lay),
+        }
     };
     crate::LAST_EXCLUDED.with(|c| c.set(crate::fast::excluded_arrays().len()));
     crate::fast::set_excluded_arrays(saved);

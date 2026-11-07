@@ -2574,3 +2574,364 @@ fn kept_local_function_called_from_a_thread_is_not_state_free() {
     let got = run_generated(&d, "pure_fn_kept_local");
     assert_eq!(want, got, "native differs from the interpreter");
 }
+
+/// `CARC_CONE=1` (lane v8-cone): consecutive busy clusters are emitted as one straight-line cluster
+/// function, so a wire that crossed their boundary becomes a local (`fv<N>`) instead of a stored,
+/// compared output. Clusters of two steps (`CARC_CLUSTER=2`), every cluster busy (`CARC_CONE_T=0`).
+/// Native equals the interpreter, there are fewer cluster functions and more locals.
+#[test]
+fn cone_groups_emit_one_straight_line_cluster() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let mut seen = Vec::new();
+    for cone in [false, true] {
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "2");
+            if cone {
+                std::env::set_var("CARC_CONE", "1");
+                std::env::set_var("CARC_CONE_T", "0");
+                std::env::set_var("CARC_CONE_MAX", "64");
+            }
+        }
+        let got = run_generated(&d, &format!("cone_{cone}"));
+        let src = last_source();
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_CONE");
+            std::env::remove_var("CARC_CONE_T");
+            std::env::remove_var("CARC_CONE_MAX");
+        }
+        assert_eq!(want, got, "native (cone {cone}) differs");
+        seen.push((
+            src.matches("fn dc").count(),
+            src.matches("let mut fv").count(),
+        ));
+    }
+    assert!(
+        seen[1].0 < seen[0].0 && seen[1].1 > seen[0].1,
+        "cone mode must merge clusters and localise their wires: (clusters, locals) off {:?} on {:?}",
+        seen[0],
+        seen[1]
+    );
+}
+
+/// Cluster runs of a `CARC_PROF_CL` build (the sum of the counts file the model writes at exit).
+fn cluster_runs(counts: &std::path::Path) -> u64 {
+    std::fs::read_to_string(counts)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .sum()
+}
+
+/// v8-wake: the steps that read a clock (a trigger source nothing in the design writes) are
+/// clustered together (`CARC_CLKSEP`), so a clock toggle runs only those clusters and not the
+/// cold steps that happened to sit next to them. Native equals the interpreter in both modes and
+/// the clustered build runs fewer clusters.
+#[test]
+fn clock_reading_steps_get_their_own_clusters() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clksep.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("clksep-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut runs = Vec::new();
+    for sep in [false, true] {
+        let prof = dir.join(format!("prof_{sep}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "4");
+            std::env::set_var("CARC_PROF_CL", &prof);
+            if !sep {
+                std::env::set_var("CARC_NO_CLKSEP", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("clksep_{sep}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_NO_CLKSEP");
+        }
+        assert_eq!(want, got, "native (clksep {sep}) differs");
+        runs.push(cluster_runs(&dir.join(format!("prof_{sep}.counts"))));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(runs[0] > 0, "the profile build counted nothing: {runs:?}");
+    assert!(
+        runs[1] < runs[0],
+        "clock-reading steps must not drag cold neighbours into every clock toggle: cluster runs off {} on {}",
+        runs[0],
+        runs[1]
+    );
+}
+
+/// v8-wake2: with `CARC_CLKSEP_MIN` (off by default) fewer clock readers than the minimum are not separated:
+/// the reorder would only move the cluster boundaries after them (E902: 5 clock readers of 11348 steps cost
+/// +0.4 % instructions, EL2's 7 gain 0.4 %). The map of clusters to steps is the same with and without
+/// `CARC_CLKSEP` when the minimum is above the reader count, and differs when it is 0 (so the comparison can fail).
+#[test]
+fn a_lone_clock_reader_keeps_the_schedule_order() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clksep1.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("clksep1-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut maps = Vec::new();
+    for mode in ["off", "on", "min0"] {
+        let prof = dir.join(format!("prof_{mode}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "4");
+            std::env::set_var("CARC_PROF_CL", &prof);
+            match mode {
+                "off" => std::env::set_var("CARC_NO_CLKSEP", "1"),
+                "min0" => std::env::set_var("CARC_CLKSEP_MIN", "0"),
+                _ => std::env::set_var("CARC_CLKSEP_MIN", "2"),
+            }
+        }
+        let got = run_generated(&d, &format!("clksep1_{mode}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_NO_CLKSEP");
+            std::env::remove_var("CARC_CLKSEP_MIN");
+        }
+        assert_eq!(want, got, "native (clksep {mode}) differs");
+        maps.push(std::fs::read_to_string(&prof).expect("cluster map"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(maps[0].lines().count() > 2, "no clusters: {:?}", maps[0]);
+    assert_ne!(
+        maps[0], maps[2],
+        "with the minimum 0 the clock reader must move"
+    );
+    assert_eq!(
+        maps[0], maps[1],
+        "a single clock reader must not reorder the steps"
+    );
+}
+
+/// v8-wake: a wide select vector written and read one bit at a time wakes only the readers of the
+/// byte that changed (`CARC_SLICE_MARKS`). Native equals the interpreter in both modes and the
+/// sliced build runs fewer clusters.
+#[test]
+fn wide_variable_wakes_readers_by_byte() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/slicemarks.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("slicemarks-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut runs = Vec::new();
+    for slice in [false, true] {
+        let prof = dir.join(format!("prof_{slice}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "8");
+            std::env::set_var("CARC_PROF_CL", &prof);
+            if !slice {
+                std::env::set_var("CARC_NO_SLICE_MARKS", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("slicemarks_{slice}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_NO_SLICE_MARKS");
+        }
+        assert_eq!(want, got, "native (slice marks {slice}) differs");
+        runs.push(cluster_runs(&dir.join(format!("prof_{slice}.counts"))));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(runs[0] > 0, "the profile build counted nothing: {runs:?}");
+    assert!(
+        runs[1] < runs[0],
+        "readers of an unchanged byte must not run: cluster runs off {} on {}",
+        runs[0],
+        runs[1]
+    );
+}
+
+/// v8-wake2: a 65..128-bit select vector (a `u128`, outside the sliced variables of v8-wake) written and
+/// read one bit at a time wakes only the readers of the byte that changed (`CARC_SLICE_WIDE`).
+#[test]
+fn u128_variable_wakes_readers_by_byte() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/slicewide.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("slicewide-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut runs = Vec::new();
+    for wide in [false, true] {
+        let prof = dir.join(format!("prof_{wide}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "8");
+            std::env::set_var("CARC_PROF_CL", &prof);
+            if wide {
+                std::env::set_var("CARC_SLICE_WIDE", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("slicewide_{wide}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_SLICE_WIDE");
+        }
+        assert_eq!(want, got, "native (wide slice marks {wide}) differs");
+        runs.push(cluster_runs(&dir.join(format!("prof_{wide}.counts"))));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(runs[0] > 0, "the profile build counted nothing: {runs:?}");
+    println!(
+        "u128 slice marks: cluster runs off {} on {}",
+        runs[0], runs[1]
+    );
+    assert!(
+        runs[1] < runs[0],
+        "readers of an unchanged byte of a u128 must not run: cluster runs off {} on {}",
+        runs[0],
+        runs[1]
+    );
+}
+
+/// v8-wake2: a class per dominant read (`CARC_RDSEP`) puts the cones of a slow register in clusters of
+/// their own, so they do not run whenever a fast register changes. Native equals the interpreter in
+/// every mode and the separated build runs fewer clusters.
+#[test]
+fn clusters_grouped_by_dominant_read_run_less() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/rdsep.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("rdsep-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut runs = Vec::new();
+    for mode in ["0", "1", "2"] {
+        let prof = dir.join(format!("prof_{mode}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "4");
+            std::env::set_var("CARC_PROF_CL", &prof);
+            std::env::set_var("CARC_RDSEP", mode);
+            std::env::set_var("CARC_RDSEP_MIN", "1");
+        }
+        let got = run_generated(&d, &format!("rdsep_{mode}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_RDSEP");
+            std::env::remove_var("CARC_RDSEP_MIN");
+        }
+        assert_eq!(want, got, "native (rdsep {mode}) differs");
+        runs.push(cluster_runs(&dir.join(format!("prof_{mode}.counts"))));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(runs[0] > 0, "the profile build counted nothing: {runs:?}");
+    println!("rdsep cluster runs: {runs:?}");
+    for m in [1, 2] {
+        assert!(
+            runs[m] < runs[0],
+            "cones of a slow register must not run with a fast one: cluster runs off {} mode {m} {}",
+            runs[0],
+            runs[m]
+        );
+    }
+}
+
+/// v8-mask: a BHT-like write port (three ports of enable, address and data; every entry decodes
+/// `en & addr == k`). The address changes every cycle and the enables rarely, so before the fix every
+/// entry's step ran on every address change to compute the value it already had. Native equals the
+/// interpreter with and without the fix (`CARC_NO_GUARDQ=1`) and the fixed build runs fewer clusters.
+#[test]
+fn write_port_decoders_run_only_for_the_addressed_entry() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/bhtmask.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("bhtmask-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut runs = Vec::new();
+    for off in [true, false] {
+        let prof = dir.join(format!("prof_{off}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "4");
+            std::env::set_var("CARC_PROF_CL", &prof);
+            // 4 banks of 16 entries: groups of 16 bodies, below the default minimum of 32
+            std::env::set_var("CARC_GUARDQ_MIN", "8");
+            if off {
+                std::env::set_var("CARC_NO_GUARDQ", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("bhtmask_{off}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_GUARDQ_MIN");
+            std::env::remove_var("CARC_NO_GUARDQ");
+        }
+        assert_eq!(want, got, "native (decode off {off}) differs");
+        runs.push(cluster_runs(&dir.join(format!("prof_{off}.counts"))));
+    }
+    if std::env::var_os("CARC_TEST_KEEP").is_none() {
+        let _ = std::fs::remove_dir_all(&dir);
+    } else {
+        println!("kept {}", dir.display());
+    }
+    assert!(runs[0] > 0, "the profile build counted nothing: {runs:?}");
+    println!("bhtmask cluster runs (off, on): {runs:?}");
+    assert!(
+        runs[1] < runs[0],
+        "decoders of entries nothing addresses must not run: cluster runs off {} on {}",
+        runs[0],
+        runs[1]
+    );
+}
+
+/// v8-mask: the enable and the address of one write port and the enable of another are four-state
+/// nets that are Z or X in some cycles. The rewrite touches only two-state enables and reads (an
+/// unknown enable is not exact), so the result equals the interpreter's with and without it.
+#[test]
+fn write_port_decoders_over_unknown_enables_equal_the_interpreter() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/bhtmask_x.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    for off in [true, false] {
+        unsafe {
+            std::env::set_var("CARC_GUARDQ_MIN", "8");
+            if off {
+                std::env::set_var("CARC_NO_GUARDQ", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("bhtmask_x_{off}"));
+        unsafe {
+            std::env::remove_var("CARC_NO_GUARDQ");
+            std::env::remove_var("CARC_GUARDQ_MIN");
+        }
+        assert_eq!(want, got, "native (guardq off {off}) differs");
+    }
+    assert!(want.1.contains("q="), "{}", want.1);
+}
+
+/// v8-mask: a body that reads the vector it writes (a ripple chain) would close a combinational
+/// loop through a guarded copy of that vector, so the rewrite refuses it: with the minimum group
+/// size forced to 1, native still equals the interpreter and every unit stays static.
+#[test]
+fn guarded_reads_do_not_close_a_loop_through_the_written_vector() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/guardq_ripple.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    unsafe {
+        std::env::set_var("CARC_GUARDQ_MIN", "1");
+    }
+    let got = run_generated(&d, "guardq_ripple");
+    let units = last_static_units();
+    unsafe {
+        std::env::remove_var("CARC_GUARDQ_MIN");
+    }
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(want.1.contains("c="), "{}", want.1);
+    assert!(units > 0, "no static units");
+}

@@ -101,6 +101,9 @@ pub struct Footprint {
     pub reads_direct: AccessSet,
     /// Direct reads excluding those that only feed timing controls.
     pub reads_trig: AccessSet,
+    /// `reads_direct` with every constant bit/part select of a variable narrowed to the selected
+    /// bits (`slice_marks()` only, else empty). Not used for scheduling.
+    pub reads_nd: AccessSet,
     /// Reads inside called functions (transitively).
     pub reads_fn: AccessSet,
     /// Reads inside called tasks (transitively).
@@ -124,6 +127,10 @@ pub struct Footprint {
 }
 
 impl Footprint {
+    /// All reads including callee internals.
+    pub fn reads_narrow_all(&self) -> AccessSet {
+        self.reads_nd.union(&self.reads_fn).union(&self.reads_task)
+    }
     /// All reads including callee internals.
     pub fn reads_all(&self) -> AccessSet {
         self.reads_direct
@@ -961,6 +968,7 @@ impl<'a> Scan<'a> {
 #[derive(Default)]
 struct Bufs {
     reads_direct: AccessBuf,
+    reads_nd: AccessBuf,
     reads_trig: AccessBuf,
     reads_fn: AccessBuf,
     reads_task: AccessBuf,
@@ -1261,6 +1269,12 @@ fn needed_bits(
 /// bits. Off by default: the finer read sets reorder the comb schedule and cost 19 % (EL2 dhry)
 /// and 17 % (OpenTitan hello) more instructions, and the idempotence check it was added for
 /// (v8-temps, `a_abstractcs`) is covered by `Unit::covered` without it.
+/// On unless `CARC_NO_SLICE_MARKS=1`: also record the narrowed read sets (`Footprint::reads_nd`) so the native
+/// generator can wake the readers of a wide variable by the bytes that changed.
+pub fn slice_marks() -> bool {
+    std::env::var_os("CARC_NO_SLICE_MARKS").is_none()
+}
+
 fn narrow_reads() -> bool {
     std::env::var_os("CARC_NARROW_READS").is_some()
 }
@@ -1278,7 +1292,8 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
         .iter()
         .any(|b| matches!(b.term, Terminator::Delay { .. } | Terminator::Wait { .. }));
     let narrow = narrow_reads();
-    let users = if narrow {
+    let slice = slice_marks();
+    let users = if narrow || slice {
         value_users(body)
     } else {
         (Vec::new(), Vec::new())
@@ -1306,6 +1321,14 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                 let mut tmp = AccessBuf::default();
                 sc.place_into(p, &mut tmp);
                 let mut set = tmp.finish();
+                if slice {
+                    let ns = if sc.place_plain(p) && set.iter().count() == 1 {
+                        needed_bits(&sc, &users, id, set.clone())
+                    } else {
+                        set.clone()
+                    };
+                    bufs.reads_nd.extend_set(&ns);
+                }
                 if narrow {
                     // a constant field/bit select reads only those bits (`a_abstractcs.cmderr`)
                     if sc.place_plain(p) && set.iter().count() == 1 {
@@ -1336,6 +1359,7 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                         | AggOp::PrevKey
                 );
                 sc.place_into(target, &mut bufs.reads_direct);
+                sc.place_into(target, &mut bufs.reads_nd);
                 sc.place_into(target, &mut bufs.reads_trig);
                 if mutator {
                     sc.place_into(target, &mut bufs.writes_b);
@@ -1354,6 +1378,7 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
             }
             Op::Triggered(p) => {
                 sc.place_into(p, &mut bufs.reads_direct);
+                sc.place_into(p, &mut bufs.reads_nd);
                 sc.place_into(p, &mut bufs.reads_trig);
             }
             Op::Dpi(..) => {
@@ -1417,6 +1442,7 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                     if let Arg::Place(p) = a {
                         sc.place_into(p, &mut bufs.writes_b);
                         sc.place_into(p, &mut bufs.reads_direct);
+                        sc.place_into(p, &mut bufs.reads_nd);
                         sc.place_into(p, &mut bufs.reads_trig);
                     }
                 }
@@ -1451,10 +1477,12 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                             SysFn::Random | SysFn::Urandom => {
                                 sc.place_into(p, &mut bufs.writes_b);
                                 sc.place_into(p, &mut bufs.reads_direct);
+                                sc.place_into(p, &mut bufs.reads_nd);
                                 sc.place_into(p, &mut bufs.reads_trig);
                             }
                             _ => {
                                 sc.place_into(p, &mut bufs.reads_direct);
+                                sc.place_into(p, &mut bufs.reads_nd);
                                 sc.place_into(p, &mut bufs.reads_trig);
                             }
                         }
@@ -1508,6 +1536,7 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                         let wr = !matches!(dir, ArgDir::Input);
                         if rd {
                             sc.place_into(p, &mut bufs.reads_direct);
+                            sc.place_into(p, &mut bufs.reads_nd);
                             sc.place_into(p, &mut bufs.reads_trig);
                         }
                         if wr {
@@ -1539,6 +1568,7 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                 // The condition is read by the process: a net it reads is observed (dead-logic
                 // elimination would otherwise drop the combinational step that drives it).
                 bufs.reads_direct.extend_set(&acc);
+                bufs.reads_nd.extend_set(&acc);
                 fp.watches.push(Watch {
                     edge: Edge::Change,
                     acc,
@@ -1552,6 +1582,7 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
     }
     fp.reads_direct = bufs.reads_direct.finish();
     fp.reads_trig = bufs.reads_trig.finish();
+    fp.reads_nd = bufs.reads_nd.finish();
     fp.reads_fn = bufs.reads_fn.finish();
     fp.reads_task = bufs.reads_task.finish();
     fp.writes_b = bufs.writes_b.finish();

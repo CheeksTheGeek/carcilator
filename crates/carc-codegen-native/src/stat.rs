@@ -3353,11 +3353,18 @@ fn plan_with(
     };
     // `CARC_DOMAIN`: clusters by wake domain (no profile) with variable size, see `fuse::domain_order`.
     let domain_on = dirty_ok && pgo.is_none() && crate::fuse::domain_clusters();
+    // `CARC_CONE=1`: groups of consecutive busy clusters become one straight-line cluster (`fuse::cone_groups`).
+    let cone_on = dirty_ok && pgo.is_none() && !domain_on && crate::fuse::cone_enabled();
+    // Default on (`CARC_NO_CLKSEP=1` off): steps that read a clock (a trigger source no comb step writes) get clusters of their own.
+    let clksep_on =
+        dirty_ok && pgo.is_none() && !domain_on && !cone_on && crate::fuse::clksep_enabled();
     let wakes_eval = crate::fuse::pgo_profile_env("CARC_WAKES").is_some();
     let mut domain_starts: Option<Vec<usize>> = None;
     let dsteps_owned = if dirty_ok
         && (pgo.is_some()
             || domain_on
+            || cone_on
+            || clksep_on
             || std::env::var_os("CARC_DOMAIN_DUMP").is_some()
             || wakes_eval
             || (!crate::fuse::disabled() && crate::fuse::order_mode() != 0))
@@ -3429,7 +3436,18 @@ fn plan_with(
             }
             let _ = std::fs::write(path, text);
         }
-        let (order, starts): (Vec<usize>, Option<Vec<usize>>) = if domain_on && dmode == "4" {
+        let (order, starts): (Vec<usize>, Option<Vec<usize>>) = if cone_on {
+            // the schedule's own order; the fixed clusters of `CARC_CLUSTER` steps merged where busy
+            let cs: usize = std::env::var("CARC_CLUSTER")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|v: &usize| *v >= 1)
+                .unwrap_or(32);
+            (
+                (0..rw.len()).collect(),
+                Some(crate::fuse::cone_groups(&dom, cs)),
+            )
+        } else if domain_on && dmode == "4" {
             // the schedule's own order, cut where the wake domains say it pays
             let g = |k: &str, d: f64| {
                 std::env::var(k)
@@ -3459,10 +3477,120 @@ fn plan_with(
             let class: Vec<u32> = (0..rw.len())
                 .map(|i| crate::fuse::activity_class(profile_wakes(pgo, i)))
                 .collect();
-            (
-                crate::fuse::activity_order(&rw, ids.len(), &class, cs),
-                None,
-            )
+            let order = crate::fuse::activity_order(&rw, ids.len(), &class, cs);
+            // `CARC_CONE=1` with a profile: the busy clusters of the activity order merge
+            // (oracle for the cone mode: perfect knowledge of which steps run on most evaluations)
+            let starts = crate::fuse::cone_enabled().then(|| {
+                let cyc: f64 = std::env::var("CARC_CONE_CYC")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(1.0);
+                let rmin: f64 = std::env::var("CARC_CONE_R")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.9);
+                let n = order.len();
+                let sizes: Vec<usize> = (0..n.div_ceil(cs)).map(|c| cs.min(n - c * cs)).collect();
+                let hot: Vec<bool> = sizes
+                    .iter()
+                    .enumerate()
+                    .map(|(c, sz)| {
+                        order[c * cs..c * cs + sz]
+                            .iter()
+                            .all(|&i| profile_wakes(pgo, i) as f64 >= rmin * cyc)
+                    })
+                    .collect();
+                if std::env::var_os("CARC_CONE_LOG").is_some() {
+                    let line: String = hot.iter().map(|h| if *h { '#' } else { '.' }).collect();
+                    eprintln!("CONE hot {line}");
+                }
+                let max = std::env::var("CARC_CONE_MAX")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(256);
+                crate::fuse::cone_merge(&hot, &sizes, max)
+            });
+            (order, starts)
+        } else if clksep_on && crate::fuse::order_mode() == 0 {
+            let cs: usize = std::env::var("CARC_CLUSTER")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|v: &usize| *v >= 1)
+                .unwrap_or(32);
+            let class: Vec<u32> = if crate::fuse::rdsep_mode() != 0 {
+                // `CARC_RDSEP`: a class per dominant read (`fuse::read_classes`)
+                let mut clock = vec![false; ids.len()];
+                for (k, id) in &ids {
+                    if let Some(v) = k.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok()) {
+                        clock[*id] = trig_top.contains(&v);
+                    }
+                }
+                let min_fan: usize = std::env::var("CARC_RDSEP_MIN")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(4);
+                crate::fuse::read_classes(
+                    &rw,
+                    ids.len(),
+                    &clock,
+                    min_fan,
+                    crate::fuse::rdsep_mode(),
+                )
+            } else {
+                ios.iter()
+                    .map(|(r, _)| {
+                        u32::from(
+                            r.iter()
+                                .filter_map(|x| {
+                                    x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok())
+                                })
+                                .any(|v| trig_top.contains(&v)),
+                        )
+                    })
+                    .collect()
+            };
+            if std::env::var_os("CARC_CLKSEP_LOG").is_some() {
+                // measurement: which trigger sources the class-1 steps read, and how many steps
+                let mut by_src: BTreeMap<String, usize> = BTreeMap::new();
+                for (i, (r, _)) in ios.iter().enumerate() {
+                    if class[i] != 1 {
+                        continue;
+                    }
+                    for v in r
+                        .iter()
+                        .filter_map(|x| x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok()))
+                        .filter(|v| trig_top.contains(v))
+                    {
+                        let nm = d.defs[top_def].vars[carc_ir::VarId::new(v)]
+                            .name
+                            .to_string();
+                        *by_src.entry(nm).or_default() += 1;
+                    }
+                }
+                eprintln!(
+                    "CLKSEP {} of {} steps read a trigger source: {:?}",
+                    class.iter().filter(|c| **c == 1).count(),
+                    class.len(),
+                    by_src
+                );
+            }
+            // `CARC_CLKSEP_MIN=<n>` (default 0, off): keep the schedule's own order when fewer than `n`
+            // steps read a clock. With a handful of readers (E902 5, EL2 7 of 11-14 k steps) the
+            // reorder only moves every later cluster boundary; the effect is +0.4 % instructions on
+            // E902 and -0.4 % on EL2 (v8-wake2.md section 4), so no default.
+            let min_clk: usize = std::env::var("CARC_CLKSEP_MIN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            if crate::fuse::rdsep_mode() == 0 && class.iter().filter(|c| **c != 0).count() < min_clk
+            {
+                ((0..rw.len()).collect(), None)
+            } else {
+                (
+                    crate::fuse::activity_order(&rw, ids.len(), &class, cs),
+                    None,
+                )
+            }
         } else if crate::fuse::order_mode() == 0 {
             // only the measurement dump asked for the block: the schedule's own order
             ((0..rw.len()).collect(), None)
@@ -4216,6 +4344,142 @@ fn plan_with(
             let total: usize = out.iter().map(|(a, b)| b - a).sum();
             (total * 2 <= la.len && !out.is_empty()).then_some(out)
         };
+    let fuse_on = dirty_readers.is_some()
+        && !crate::fuse::disabled()
+        && !crate::fuse::observed()
+        && d.exports.is_empty()
+        && !d.imports.iter().any(|i| i.context);
+    // ---- slice marks (default on, `CARC_NO_SLICE_MARKS=1` off): a wide variable that comb steps write and read by
+    // constant bit selects wakes only the readers of the bytes that changed. For each such variable
+    // the byte pieces with their reader clusters; the writer cluster compares the pieces it can
+    // write (`track::ne_range`) and sets the marks of the readers of the changed pieces. The
+    // readers' byte intervals come from the narrowed read sets of the analysis (`Unit::reads_narrow`),
+    // which only this code looks at (the schedule keeps the whole-variable reads).
+    struct SlicePiece {
+        b0: usize,
+        b1: usize,
+        readers: Vec<usize>,
+    }
+    let mut slice_info: HashMap<usize, Vec<SlicePiece>> = HashMap::new();
+    if fuse_on && cl_bf && lm_bit.is_empty() && carc_analyze::footprint::slice_marks() {
+        let max_pieces: usize = std::env::var("CARC_SLICE_MAX")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1024);
+        // variables wider than 128 bit; with `CARC_SLICE_WIDE` also those of 65..128 bit (a `u128`)
+        let slice_min: u32 = if crate::fuse::slice_wide() { 64 } else { 128 };
+        let slice_wide_min: usize = std::env::var("CARC_SLICE_WIDE_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(8);
+        let mut cand: Vec<usize> = dirty_readers
+            .as_ref()
+            .map(|r| r.keys().copied().collect())
+            .unwrap_or_default();
+        cand.sort_unstable();
+        for v in cand {
+            let vid = carc_ir::VarId::new(v);
+            let Some(&w) = nat_top.get(&v) else { continue };
+            if w <= slice_min
+                || nat_array(d, top_def, vid).is_some()
+                || crate::fast::quad_w(d, top_def, vid).is_some()
+            {
+                continue;
+            }
+            let size = crate::fast::tbits(w) as usize / 8;
+            // byte intervals per reader cluster (None: the whole variable)
+            let mut by_cl: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+            let mut ok = true;
+            for &r in &dirty_readers.as_ref().expect("readers")[&v] {
+                let mut ivs: Vec<(usize, usize)> = Vec::new();
+                let mut whole = false;
+                for u in dsteps[r].units() {
+                    let inst = &insts[&u.inst];
+                    if inst.def != top_def {
+                        whole = true;
+                        break;
+                    }
+                    let da = &an.defs[inst.def];
+                    let un = &da.units[u.unit];
+                    let of_var = |set: &carc_analyze::AccessSet| -> Vec<(u64, u64, bool)> {
+                        set.iter()
+                            .filter(|a| {
+                                matches!(&da.slots.slots[a.slot].kind,
+                                    carc_analyze::slots::SlotKind::Var(vv) if vv.index() == v)
+                            })
+                            .map(|a| (a.lo, a.hi, a.exact))
+                            .collect()
+                    };
+                    let (full, narrow) = (
+                        of_var(&un.reads),
+                        un.reads_narrow.as_ref().map(of_var).unwrap_or_default(),
+                    );
+                    if full.is_empty() || narrow.is_empty() {
+                        whole = true;
+                        break;
+                    }
+                    for (lo, hi, _) in narrow {
+                        ivs.push(((lo / 8) as usize, (hi.div_ceil(8) as usize).min(size)));
+                    }
+                }
+                if whole {
+                    ivs = vec![(0, size)];
+                }
+                if ivs.iter().any(|(a, b)| a >= b) {
+                    ok = false;
+                    break;
+                }
+                by_cl.entry(cl_of[r]).or_default().extend(ivs);
+            }
+            if !ok {
+                continue;
+            }
+            let mut cuts: BTreeSet<usize> = BTreeSet::from([0, size]);
+            for ivs in by_cl.values() {
+                for &(a, b) in ivs {
+                    cuts.insert(a);
+                    cuts.insert(b);
+                }
+            }
+            let cuts: Vec<usize> = cuts.into_iter().collect();
+            let mut pieces: Vec<SlicePiece> = Vec::new();
+            for wnd in cuts.windows(2) {
+                let (a, b) = (wnd[0], wnd[1]);
+                let readers: Vec<usize> = by_cl
+                    .iter()
+                    .filter(|(_, ivs)| ivs.iter().any(|&(x, y)| x < b && a < y))
+                    .map(|(c, _)| *c)
+                    .collect();
+                match pieces.last_mut() {
+                    Some(l) if l.readers == readers && l.b1 == a => l.b1 = b,
+                    _ => pieces.push(SlicePiece {
+                        b0: a,
+                        b1: b,
+                        readers,
+                    }),
+                }
+            }
+            // a `u128` leaves its contiguous block and pays an entry copy and a compare per piece at
+            // its writer: only worth it when many reader clusters hang on it (`CARC_SLICE_WIDE_MIN`)
+            let readers: usize = pieces.iter().map(|p| p.readers.len()).sum();
+            if w <= 128 && readers < slice_wide_min {
+                continue;
+            }
+            if pieces.len() > 1 && pieces.len() <= max_pieces {
+                slice_info.insert(v, pieces);
+            }
+        }
+        if std::env::var_os("CARC_SLICE_LOG").is_some() {
+            for (v, ps) in &slice_info {
+                eprintln!(
+                    "SLICE v{v} {} pieces readers {:?}",
+                    ps.len(),
+                    ps.iter().map(|p| p.readers.len()).collect::<Vec<_>>()
+                );
+            }
+            eprintln!("SLICE {} variables", slice_info.len());
+        }
+    }
     // ---- contiguous output blocks (`region.rs`): the cluster compares one block of bytes instead
     // of a scalar snapshot per output. `CARC_NO_REGION=1` (generation time) keeps the scalars.
     let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> = if dirty_readers.is_some() {
@@ -4267,7 +4531,9 @@ fn plan_with(
         for (c, cb) in cl_blocks.iter_mut().enumerate() {
             let cand: Vec<(usize, u32)> = cluster_outs(c)
                 .into_iter()
-                .filter(|v| !is_arr(*v) && !var_block.contains_key(v))
+                .filter(|v| {
+                    !is_arr(*v) && !var_block.contains_key(v) && !slice_info.contains_key(v)
+                })
                 .filter_map(|v| {
                     let w = *nat_top.get(&v)?;
                     (w <= 128).then(|| (v, crate::fast::tbits(w) / 8))
@@ -4451,11 +4717,6 @@ fn plan_with(
     // ---- cluster fusion (`fuse.rs`): which unit bodies are inlined into their cluster function and
     // which variables become locals of it. `CARC_NO_FUSE=1` (generation time) keeps every unit a
     // call and every variable stored.
-    let fuse_on = dirty_readers.is_some()
-        && !crate::fuse::disabled()
-        && !crate::fuse::observed()
-        && d.exports.is_empty()
-        && !d.imports.iter().any(|i| i.context);
     let mut fuse_unit: HashMap<usize, crate::fuse::UnitBody> = HashMap::new();
     let mut fuse_locals: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); ncl];
     if fuse_on {
@@ -4654,6 +4915,20 @@ fn plan_with(
         // clusters to steps/units/written variables.
         let prof_cl_path = std::env::var_os("CARC_PROF_CL");
         let prof_cl = prof_cl_path.is_some() && cl_bf;
+        // `CARC_PROF_WAKE=<file>` (measurement only): per cluster, how often the run saw a change of a
+        // read bit (class 2), of an unread bit only (1), of nothing (0), the first run (3), crossed with
+        // whether an output changed; per read variable the same by variable. `<file>.wake` at exit.
+        struct Wk {
+            total: usize,
+            map: String,
+            steps: String,
+        }
+        let prof_wake_path = std::env::var_os("CARC_PROF_WAKE");
+        let mut prof_wake: Option<Wk> = (prof_wake_path.is_some() && cl_bf).then(|| Wk {
+            total: 0,
+            map: String::new(),
+            steps: String::new(),
+        });
         let mut cl_map = String::new();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
         let mut skip_masks_out: Option<String> =
@@ -4789,12 +5064,83 @@ fn plan_with(
             #[allow(clippy::type_complexity)]
             let mut groups: Vec<(BTreeMap<(&str, usize), u64>, Vec<usize>)> = Vec::new();
             let mut fixed: BTreeMap<(&str, usize), u64> = BTreeMap::new();
+            #[allow(clippy::type_complexity)]
+            let mut sliced: Vec<(
+                usize,
+                Vec<(usize, usize, BTreeMap<(&str, usize), u64>)>,
+            )> = Vec::new();
+            let mut sliced_chk: HashMap<usize, Vec<(usize, usize, usize)>> = HashMap::new();
             if cl_bf {
                 // outputs that set the same bits share one changed flag
                 let mut by_marks: BTreeMap<BTreeMap<(&str, usize), u64>, Vec<usize>> =
                     BTreeMap::new();
                 for (j, v) in outs.iter().enumerate() {
                     let mut parts = marks_parts(*v, Some(c));
+                    if let Some(pcs) = slice_info.get(v)
+                        && late
+                        && !self_remark(*v)
+                    {
+                        // the bytes this cluster can write (None: all of them)
+                        let key = format!("s.v{v}");
+                        let mut wr: Option<Vec<(usize, usize)>> = Some(Vec::new());
+                        let size = pcs.last().map_or(0, |p| p.b1);
+                        for i in lo..hi {
+                            if !ios[i].1.contains(&key) {
+                                continue;
+                            }
+                            for u in dsteps[i].units() {
+                                let inst = &insts[&u.inst];
+                                let da = &an.defs[inst.def];
+                                let mut any = false;
+                                if inst.def == top_def {
+                                    for a in da.units[u.unit].writes.iter() {
+                                        if matches!(&da.slots.slots[a.slot].kind,
+                                            carc_analyze::slots::SlotKind::Var(vv) if vv.index() == *v)
+                                        {
+                                            any = true;
+                                            if let Some(w) = wr.as_mut() {
+                                                w.push((
+                                                    (a.lo / 8) as usize,
+                                                    (a.hi.div_ceil(8) as usize).min(size),
+                                                ));
+                                            }
+                                        }
+                                    }
+                                }
+                                if !any {
+                                    wr = None;
+                                }
+                            }
+                        }
+                        #[allow(clippy::type_complexity)]
+                        let mut items: Vec<(
+                            usize,
+                            usize,
+                            BTreeMap<(&str, usize), u64>,
+                        )> = Vec::new();
+                        for p in pcs {
+                            if let Some(w) = &wr
+                                && !w.iter().any(|&(a, b)| a < p.b1 && p.b0 < b)
+                            {
+                                continue;
+                            }
+                            let mut pp: BTreeMap<(&str, usize), u64> = parts
+                                .iter()
+                                .filter(|((k, _), _)| *k != "dm")
+                                .map(|(k, m)| (*k, *m))
+                                .collect();
+                            for &r in &p.readers {
+                                if r != c {
+                                    *pp.entry(("dm", r / 64)).or_default() |= 1u64 << (r % 64);
+                                }
+                            }
+                            if !pp.is_empty() {
+                                items.push((p.b0, p.b1, pp));
+                            }
+                        }
+                        sliced.push((j, items));
+                        continue;
+                    }
                     if !is_arr(*v) && self_remark(*v) {
                         *parts.entry(("dm", c / 64)).or_default() |= 1u64 << (c % 64);
                     }
@@ -4811,6 +5157,24 @@ fn plan_with(
                         group_of.insert(*j, gi);
                     }
                     groups.push((parts, js));
+                }
+                // the pieces of the sliced outputs: one flag per distinct mark set
+                for (j, items) in &sliced {
+                    let mut chk: Vec<(usize, usize, usize)> = Vec::new();
+                    for (b0, b1, pp) in items {
+                        let gi = match groups.iter().position(|(q, _)| q == pp) {
+                            Some(gi) => gi,
+                            None => {
+                                groups.push((pp.clone(), Vec::new()));
+                                groups.len() - 1
+                            }
+                        };
+                        if !groups[gi].1.contains(j) {
+                            groups[gi].1.push(*j);
+                        }
+                        chk.push((*b0, *b1, gi));
+                    }
+                    sliced_chk.insert(*j, chk);
                 }
             }
             let mut end_cmp = String::new();
@@ -4849,6 +5213,19 @@ fn plan_with(
                 let key = format!("s.v{v}");
                 let first = (lo..hi).find(|i| ios[*i].1.contains(&key));
                 let last = (lo..hi).rev().find(|i| ios[*i].1.contains(&key));
+                if let Some(chk) = sliced_chk.get(&j) {
+                    // a sliced wide output: the entry copy, the pieces compared after the last writer
+                    if let (Some(f), Some(l)) = (first, last) {
+                        let _ = write!(pre.entry(f).or_default(), "let o{j} = s.v{v}; ");
+                        for (b0, b1, gi) in chk {
+                            let _ = write!(
+                                post.entry(l).or_default(),
+                                "f{gi} |= carcilator_rt::native::track::ne_range(&s.v{v}, &o{j}, {b0}, {b1}); "
+                            );
+                        }
+                    }
+                    continue;
+                }
                 match (late && !self_remark(*v), first, last) {
                     (true, Some(f), Some(l)) => {
                         let gi = group_of[&j];
@@ -5129,9 +5506,171 @@ fn plan_with(
                 cl_map.push_str(&line);
                 cl_map.push('\n');
             }
+            let mut fname = format!("dc{c}");
+            if let Some(wk) = prof_wake.as_mut() {
+                // `CARC_PROF_WAKE=<file>` (measurement only): the real function becomes `dc<c>b`, the
+                // wrapper `dc<c>` classifies the run (see `wake_wrapper`).
+                let rvars: Vec<usize> = {
+                    let mut rs: BTreeSet<usize> = BTreeSet::new();
+                    for io in &ios[lo..hi] {
+                        rs.extend(io.0.iter().filter_map(|x| var_of(x)));
+                    }
+                    rs.into_iter()
+                        .filter(|v| !fuse_locals[c].contains(v))
+                        .filter(|v| {
+                            nat_array(d, top_def, carc_ir::VarId::new(*v))
+                                .is_none_or(|a| crate::fast::inline_array(&a))
+                        })
+                        .collect()
+                };
+                let mut ivs: Vec<String> = Vec::new();
+                for &v in &rvars {
+                    let four = crate::fast::quad_w(d, top_def, carc_ir::VarId::new(v)).is_some();
+                    let mut all = four || is_arr(v);
+                    let mut list: Vec<(u64, u64)> = Vec::new();
+                    let key = format!("s.v{v}");
+                    if !all {
+                        for i in lo..hi {
+                            if !ios[i].0.contains(&key) {
+                                continue;
+                            }
+                            let mut found = false;
+                            for u in dsteps[i].units() {
+                                let da = &an.defs[insts[&u.inst].def];
+                                let un = &da.units[u.unit];
+                                for acc in un.reads.iter().chain(un.trigger.iter()) {
+                                    if let carc_analyze::slots::SlotKind::Var(vv) =
+                                        &da.slots.slots[acc.slot].kind
+                                        && vv.index() == v
+                                    {
+                                        found = true;
+                                        list.push((acc.lo, acc.hi));
+                                    }
+                                }
+                            }
+                            if !found {
+                                all = true;
+                            }
+                        }
+                    }
+                    list.sort_unstable();
+                    list.dedup();
+                    if all {
+                        list.clear();
+                    }
+                    let body: String = list.iter().map(|(l, h)| format!("({l},{h}),")).collect();
+                    ivs.push(format!("&[{body}]"));
+                }
+                let outv: Vec<usize> = outs.iter().copied().filter(|v| !is_arr(*v)).collect();
+                let allw: Vec<usize> = written
+                    .iter()
+                    .copied()
+                    .filter(|v| !is_arr(*v) && !fuse_locals[c].contains(v))
+                    .collect();
+                let base = wk.total;
+                wk.total += 13 + 6 * rvars.len();
+                let mut line = format!("c {c} base {base} steps {lo}-{hi} r");
+                for (k, v) in rvars.iter().enumerate() {
+                    let _ = write!(
+                        line,
+                        " {v}|{}|{}|{}",
+                        d.defs[top_def].vars[carc_ir::VarId::new(*v)].name,
+                        nat_top.get(v).copied().unwrap_or(0),
+                        ivs[k].trim_start_matches("&[").trim_end_matches(']')
+                    );
+                }
+                wk.map.push_str(&line);
+                wk.map.push('\n');
+                for i in lo..hi {
+                    let _ = write!(wk.steps, "s {c} {i}");
+                    for x in &ios[i].0 {
+                        if let Some(v) = var_of(x) {
+                            let _ = write!(wk.steps, " {v}");
+                        }
+                    }
+                    wk.steps.push_str(" w");
+                    for x in &ios[i].1 {
+                        if let Some(v) = var_of(x) {
+                            let _ = write!(wk.steps, " {v}");
+                        }
+                    }
+                    for u in dsteps[i].units() {
+                        let _ = write!(
+                            wk.steps,
+                            " u{}_{}",
+                            insts[&u.inst].def.index(),
+                            u.unit.index()
+                        );
+                    }
+                    wk.steps.push('\n');
+                }
+                let mut w = String::new();
+                let _ = write!(
+                    w,
+                    "let wb = unsafe {{ &mut *std::ptr::addr_of_mut!(WKB{c}) }}; let wfirst = wb.is_empty(); let mut wofs = 0usize; let mut vr = [0u8; {}]; ",
+                    rvars.len()
+                );
+                let _ = write!(
+                    w,
+                    "let wo = unsafe {{ &mut *std::ptr::addr_of_mut!(WKO{c}) }}; wo.clear(); "
+                );
+                for v in &outv {
+                    let _ = write!(w, "wo.extend_from_slice(wk_raw(&s.v{v})); ");
+                }
+                let _ = write!(
+                    w,
+                    "let wo0 = wo.clone(); let wp = unsafe {{ &mut *std::ptr::addr_of_mut!(WKP{c}) }}; wp.clear(); "
+                );
+                for v in &allw {
+                    let _ = write!(w, "wp.extend_from_slice(wk_raw(&s.v{v})); ");
+                }
+                let _ = write!(w, "let wp0 = wp.clone(); ");
+                let mut cmp = String::new();
+                let mut cpy = String::new();
+                for (k, v) in rvars.iter().enumerate() {
+                    let src = if is_arr(*v) {
+                        format!("wk_raw_s(&s.v{v}[..])")
+                    } else {
+                        format!("wk_raw(&s.v{v})")
+                    };
+                    let _ = write!(
+                        cmp,
+                        "{{ let r = {src}; if wfirst {{ wb.extend_from_slice(r); }} else {{ vr[{k}] = wk_cmp(r, &wb[wofs..wofs + r.len()], {}); }} wofs += r.len(); }} ",
+                        ivs[k]
+                    );
+                    let _ = write!(
+                        cpy,
+                        "{{ let r = {src}; wb[wofs..wofs + r.len()].copy_from_slice(r); wofs += r.len(); }} "
+                    );
+                }
+                w.push_str(&cmp);
+                let _ = write!(w, "dc{c}b(s, k); ");
+                let _ = write!(
+                    w,
+                    "wo.clear(); wofs = 0; let wo = unsafe {{ &mut *std::ptr::addr_of_mut!(WKO{c}) }}; "
+                );
+                for v in &outv {
+                    let _ = write!(w, "wo.extend_from_slice(wk_raw(&s.v{v})); ");
+                }
+                let _ = write!(w, "wp.clear(); ");
+                for v in &allw {
+                    let _ = write!(w, "wp.extend_from_slice(wk_raw(&s.v{v})); ");
+                }
+                let _ = write!(
+                    w,
+                    "let chg2 = (*wp != wp0) as usize; let chg = (*wo != wo0) as usize; let st = if chg == 1 {{ 0 }} else if chg2 == 1 {{ 1 }} else {{ 2 }}; let cls = if wfirst {{ 3 }} else {{ vr.iter().copied().max().unwrap_or(0) as usize }}; wk_reg(); WKC[{base}].fetch_add(1, Ordering::Relaxed); WKC[{base} + 1 + cls * 3 + st].fetch_add(1, Ordering::Relaxed); let nreal = vr.iter().filter(|r| **r == 2).count(); {{ let mut hm = 0u64; for (k, r) in vr.iter().enumerate().take(64) {{ if *r == 2 {{ hm |= 1u64 << k; }} }} if cls == 2 {{ let h = unsafe {{ &mut *std::ptr::addr_of_mut!(WKH) }}; let e = h.get_or_insert_with(Default::default).entry(({base}usize, hm)).or_insert((0u64, 0u64)); e.0 += 1; if st == 2 {{ e.1 += 1; }} }} }} for (k, r) in vr.iter().enumerate() {{ let b = {base} + 13 + 6 * k; if *r == 2 {{ WKC[b].fetch_add(1, Ordering::Relaxed); if st == 2 {{ WKC[b + 1].fetch_add(1, Ordering::Relaxed); }} if nreal == 1 {{ WKC[b + 4].fetch_add(1, Ordering::Relaxed); if st == 2 {{ WKC[b + 5].fetch_add(1, Ordering::Relaxed); }} }} }} else if *r == 1 {{ WKC[b + 2].fetch_add(1, Ordering::Relaxed); if st == 2 {{ WKC[b + 3].fetch_add(1, Ordering::Relaxed); }} }} }} "
+                );
+                w.push_str(&cpy);
+                let _ = writeln!(
+                    code,
+                    "static mut WKB{c}: Vec<u8> = Vec::new();\nstatic mut WKO{c}: Vec<u8> = Vec::new();\nstatic mut WKP{c}: Vec<u8> = Vec::new();\n#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut, static_mut_refs)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {w} }}\n"
+                );
+                functions += 1;
+                fname = format!("dc{c}b");
+            }
             let _ = writeln!(
                 code,
-                "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
+                "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn {fname}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
             );
             functions += 1;
             cl_calls.push(format!(
@@ -5150,6 +5689,49 @@ fn plan_with(
                 "use std::sync::atomic::{{AtomicU64, Ordering}};\nstatic CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nunsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\nextern \"C\" fn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ unsafe {{ atexit(ccdump); }} }} }}\n",
                 2 * ncl,
                 2 * ncl
+            );
+        }
+        if let (Some(wk), Some(p)) = (prof_wake.as_ref(), prof_wake_path.as_ref()) {
+            let _ = std::fs::write(p, &wk.map);
+            let _ = std::fs::write(format!("{}.steps", p.to_string_lossy()), &wk.steps);
+            let out = format!("{}.wake", p.to_string_lossy());
+            let _ = writeln!(
+                code,
+                r#"use std::sync::atomic::{{AtomicU64, Ordering}};
+static WKC: [AtomicU64; {n}] = [const {{ AtomicU64::new(0) }}; {n}];
+static WKREG: AtomicU64 = AtomicU64::new(0);
+static mut WKH: Option<std::collections::HashMap<(usize, u64), (u64, u64)>> = None;
+unsafe extern "C" {{ fn atexit(cb: extern "C" fn()) -> i32; }}
+extern "C" fn wkdump() {{
+    let mut o = String::new();
+    for i in 0..{n} {{ let x = WKC[i].load(Ordering::Relaxed); if x != 0 {{ o.push_str(&format!("{{i}} {{x}}\n")); }} }}
+    let _ = std::fs::write({out:?}, o);
+    let mut h = String::new();
+    if let Some(m) = unsafe {{ (*std::ptr::addr_of!(WKH)).as_ref() }} {{ for ((b, k), (r, w)) in m {{ h.push_str(&format!("{{b}} {{k:x}} {{r}} {{w}}\n")); }} }}
+    let _ = std::fs::write(format!("{{}}.hist", {out:?}), h);
+}}
+fn wk_reg() {{ if WKREG.swap(1, Ordering::Relaxed) == 0 {{ unsafe {{ atexit(wkdump); }} }} }}
+fn wk_raw<T>(x: &T) -> &[u8] {{ unsafe {{ std::slice::from_raw_parts(x as *const T as *const u8, std::mem::size_of::<T>()) }} }}
+fn wk_raw_s<T>(x: &[T]) -> &[u8] {{ unsafe {{ std::slice::from_raw_parts(x.as_ptr() as *const u8, std::mem::size_of_val(x)) }} }}
+fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
+    if cur == last {{ return 0; }}
+    if iv.is_empty() {{ return 2; }}
+    for (i, (a, b)) in cur.iter().zip(last.iter()).enumerate() {{
+        let d = a ^ b;
+        if d == 0 {{ continue; }}
+        let b0 = (i as u64) * 8;
+        for &(lo, hi) in iv {{
+            if hi <= b0 || lo >= b0 + 8 {{ continue; }}
+            let l = lo.max(b0) - b0;
+            let h = hi.min(b0 + 8) - b0;
+            let m = (((1u16 << h) - 1) & !((1u16 << l) - 1)) as u8;
+            if d & m != 0 {{ return 2; }}
+        }}
+    }}
+    1
+}}
+"#,
+                n = wk.total.max(1)
             );
         }
         if let (Some(o), Some(p)) = (skip_masks_out.as_ref(), std::env::var_os("CARC_SKIP_MASKS")) {

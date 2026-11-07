@@ -14,6 +14,20 @@ pub fn snap<T, const N: usize>(first: &T) -> [u8; N] {
     unsafe { std::ptr::read_unaligned(std::ptr::from_ref(first).cast::<[u8; N]>()) }
 }
 
+/// Do the bytes `lo..hi` of `a` and `b` (two values of one type) differ? (The pieces of a wide
+/// output whose readers are woken by byte range.)
+#[inline(always)]
+pub fn ne_range<T>(a: &T, b: &T, lo: usize, hi: usize) -> bool {
+    let n = std::mem::size_of::<T>();
+    debug_assert!(lo <= hi && hi <= n);
+    // SAFETY: `a` and `b` are valid for `size_of::<T>()` bytes, read as plain bytes.
+    unsafe {
+        let x = std::slice::from_raw_parts(std::ptr::from_ref(a).cast::<u8>(), n);
+        let y = std::slice::from_raw_parts(std::ptr::from_ref(b).cast::<u8>(), n);
+        x[lo..hi] != y[lo..hi]
+    }
+}
+
 /// Bit `i` set when byte `i` differs between `a` and `b` (`N` is a multiple of 16, at most 64).
 #[inline(always)]
 pub fn diff<const N: usize>(a: &[u8; N], b: &[u8; N]) -> u64 {

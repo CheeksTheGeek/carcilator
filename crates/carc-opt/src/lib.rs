@@ -63,6 +63,7 @@ pub mod dce;
 pub mod deadstore;
 pub mod fold;
 pub mod gate;
+pub mod guardq;
 pub mod gvn;
 pub mod kb;
 pub mod mem2reg;

@@ -129,7 +129,9 @@ fn analyze(d: &Design, def: &Definition, bid: BodyId) -> Option<Hit> {
     let ops = &blk.ops;
     let mut users: Vec<Vec<ValueId>> = vec![Vec::new(); n];
     for &v in ops {
-        body.values[v].op.operands(&mut |a| users[a.index()].push(v));
+        body.values[v]
+            .op
+            .operands(&mut |a| users[a.index()].push(v));
     }
     // enables and Imp
     let mut ekey: Vec<Option<EKey>> = vec![None; n];
@@ -166,17 +168,17 @@ fn analyze(d: &Design, def: &Definition, bid: BodyId) -> Option<Hit> {
                     imp[v.index()].push(k);
                 }
             }
-            Op::Bin(BinOp::And | BinOp::LogAnd, a, b) => {
-                if d.types.bits_info(vd.ty).is_some_and(|i| i.width == 1) {
-                    any_and = true;
-                    let mut s = imp[a.index()].clone();
-                    for k in &imp[b.index()] {
-                        if !s.contains(k) {
-                            s.push(*k);
-                        }
+            Op::Bin(BinOp::And | BinOp::LogAnd, a, b)
+                if d.types.bits_info(vd.ty).is_some_and(|i| i.width == 1) =>
+            {
+                any_and = true;
+                let mut s = imp[a.index()].clone();
+                for k in &imp[b.index()] {
+                    if !s.contains(k) {
+                        s.push(*k);
                     }
-                    imp[v.index()] = s;
                 }
+                imp[v.index()] = s;
             }
             _ => {}
         }
@@ -184,7 +186,10 @@ fn analyze(d: &Design, def: &Definition, bid: BodyId) -> Option<Hit> {
     if !any_and {
         return None;
     }
-    let keys: BTreeSet<EKey> = ops.iter().flat_map(|v| imp[v.index()].iter().copied()).collect();
+    let keys: BTreeSet<EKey> = ops
+        .iter()
+        .flat_map(|v| imp[v.index()].iter().copied())
+        .collect();
     if keys.is_empty() {
         return None;
     }
@@ -212,7 +217,9 @@ fn analyze(d: &Design, def: &Definition, bid: BodyId) -> Option<Hit> {
                 let uop = &body.values[u].op;
                 let killed = match uop {
                     Op::Bin(BinOp::And | BinOp::LogAnd, a, b)
-                        if d.types.bits_info(body.values[u].ty).is_some_and(|i| i.width == 1) =>
+                        if d.types
+                            .bits_info(body.values[u].ty)
+                            .is_some_and(|i| i.width == 1) =>
                     {
                         (*a == x && *b != x && has(*b, k)) || (*b == x && *a != x && has(*a, k))
                     }
@@ -376,7 +383,7 @@ pub fn run(design: &Design, opts: &Options) -> Option<(Design, Stats)> {
                 evars.insert(*k, ev);
                 stats.evars += 1;
             }
-            if !qvars.contains_key(&(*k, *u)) {
+            if let std::collections::btree_map::Entry::Vacant(slot) = qvars.entry((*k, *u)) {
                 let uty = d2.defs[def0].vars[*u].ty;
                 let name = format!("{}__gq{}", d2.defs[def0].vars[*u].name.as_str(), nid);
                 nid += 1;
@@ -398,7 +405,7 @@ pub fn run(design: &Design, opts: &Options) -> Option<(Design, Stats)> {
                 b.ret(None);
                 let body = b.finish();
                 add_proc(&mut d2, body);
-                qvars.insert((*k, *u), qv);
+                slot.insert(qv);
                 stats.qvars += 1;
             }
             replaced_keys.insert(*k);
@@ -477,10 +484,8 @@ fn sweep(body: &mut Body) {
         if uses[v.index()] != 0 {
             continue;
         }
-        let removable = matches!(
-            &body.values[v].op,
-            Op::Read(Place::Var(_)) | Op::Const(_)
-        ) || propagates(&body.values[v].op);
+        let removable = matches!(&body.values[v].op, Op::Read(Place::Var(_)) | Op::Const(_))
+            || propagates(&body.values[v].op);
         if removable {
             dead[v.index()] = true;
             body.values[v].op.operands(&mut |a| uses[a.index()] -= 1);

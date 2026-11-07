@@ -2884,3 +2884,49 @@ fn write_port_decoders_run_only_for_the_addressed_entry() {
         runs[1]
     );
 }
+
+/// v8-mask: the enable and the address of one write port and the enable of another are four-state
+/// nets that are Z or X in some cycles. The rewrite touches only two-state enables and reads (an
+/// unknown enable is not exact), so the result equals the interpreter's with and without it.
+#[test]
+fn write_port_decoders_over_unknown_enables_equal_the_interpreter() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/bhtmask_x.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    for off in [true, false] {
+        unsafe {
+            if off {
+                std::env::set_var("CARC_NO_GUARDQ", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("bhtmask_x_{off}"));
+        unsafe {
+            std::env::remove_var("CARC_NO_GUARDQ");
+        }
+        assert_eq!(want, got, "native (guardq off {off}) differs");
+    }
+    assert!(want.1.contains("q="), "{}", want.1);
+}
+
+/// v8-mask: a body that reads the vector it writes (a ripple chain) would close a combinational
+/// loop through a guarded copy of that vector, so the rewrite refuses it: with the minimum group
+/// size forced to 1, native still equals the interpreter and every unit stays static.
+#[test]
+fn guarded_reads_do_not_close_a_loop_through_the_written_vector() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/guardq_ripple.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    unsafe {
+        std::env::set_var("CARC_GUARDQ_MIN", "1");
+    }
+    let got = run_generated(&d, "guardq_ripple");
+    let units = last_static_units();
+    unsafe {
+        std::env::remove_var("CARC_GUARDQ_MIN");
+    }
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(want.1.contains("c="), "{}", want.1);
+    assert!(units > 0, "no static units");
+}

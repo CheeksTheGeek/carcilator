@@ -451,7 +451,9 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
                 }
                 _ => {
                     if std::env::var_os("CARC_GUARDQ_LOG").is_some() {
-                        eprintln!("carc-guardq: the rewritten design was not emitted statically; using the original");
+                        eprintln!(
+                            "carc-guardq: the rewritten design was not emitted statically; using the original"
+                        );
                     }
                     crate::fast::set_excluded_arrays(Default::default());
                 }

@@ -3549,10 +3549,47 @@ fn plan_with(
                     })
                     .collect()
             };
-            (
-                crate::fuse::activity_order(&rw, ids.len(), &class, cs),
-                None,
-            )
+            if std::env::var_os("CARC_CLKSEP_LOG").is_some() {
+                // measurement: which trigger sources the class-1 steps read, and how many steps
+                let mut by_src: BTreeMap<String, usize> = BTreeMap::new();
+                for (i, (r, _)) in ios.iter().enumerate() {
+                    if class[i] != 1 {
+                        continue;
+                    }
+                    for v in r
+                        .iter()
+                        .filter_map(|x| x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok()))
+                        .filter(|v| trig_top.contains(v))
+                    {
+                        let nm = d.defs[top_def].vars[carc_ir::VarId::new(v)]
+                            .name
+                            .to_string();
+                        *by_src.entry(nm).or_default() += 1;
+                    }
+                }
+                eprintln!(
+                    "CLKSEP {} of {} steps read a trigger source: {:?}",
+                    class.iter().filter(|c| **c == 1).count(),
+                    class.len(),
+                    by_src
+                );
+            }
+            // Fewer clock readers than half a cluster: there is nothing to separate, and the reorder
+            // only moves every later cluster boundary (E902: 5 of 11348 steps, +0.4 % instructions
+            // from the changed composition alone). `CARC_CLKSEP_MIN` (default `cs / 2`) steps.
+            let min_clk: usize = std::env::var("CARC_CLKSEP_MIN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(cs / 2);
+            if crate::fuse::rdsep_mode() == 0 && class.iter().filter(|c| **c != 0).count() < min_clk
+            {
+                ((0..rw.len()).collect(), None)
+            } else {
+                (
+                    crate::fuse::activity_order(&rw, ids.len(), &class, cs),
+                    None,
+                )
+            }
         } else if crate::fuse::order_mode() == 0 {
             // only the measurement dump asked for the block: the schedule's own order
             ((0..rw.len()).collect(), None)
@@ -4330,6 +4367,10 @@ fn plan_with(
             .unwrap_or(1024);
         // variables wider than 128 bit; with `CARC_SLICE_WIDE` also those of 65..128 bit (a `u128`)
         let slice_min: u32 = if crate::fuse::slice_wide() { 64 } else { 128 };
+        let slice_wide_min: usize = std::env::var("CARC_SLICE_WIDE_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(8);
         let mut cand: Vec<usize> = dirty_readers
             .as_ref()
             .map(|r| r.keys().copied().collect())
@@ -4416,6 +4457,12 @@ fn plan_with(
                         readers,
                     }),
                 }
+            }
+            // a `u128` leaves its contiguous block and pays an entry copy and a compare per piece at
+            // its writer: only worth it when many reader clusters hang on it (`CARC_SLICE_WIDE_MIN`)
+            let readers: usize = pieces.iter().map(|p| p.readers.len()).sum();
+            if w <= 128 && readers < slice_wide_min {
+                continue;
             }
             if pieces.len() > 1 && pieces.len() <= max_pieces {
                 slice_info.insert(v, pieces);

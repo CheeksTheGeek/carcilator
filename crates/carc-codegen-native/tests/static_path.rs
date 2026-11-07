@@ -2667,6 +2667,52 @@ fn clock_reading_steps_get_their_own_clusters() {
     );
 }
 
+/// v8-wake2: fewer clock readers than half a cluster are not separated (`CARC_CLKSEP_MIN`): the reorder
+/// would only move the cluster boundaries after them (E902: 5 clock readers of 11348 steps cost +0.4 %
+/// instructions). The map of clusters to steps is the same with and without `CARC_CLKSEP`, and
+/// differs when the minimum is 0 (so the comparison can fail).
+#[test]
+fn a_lone_clock_reader_keeps_the_schedule_order() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clksep1.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("clksep1-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut maps = Vec::new();
+    for mode in ["off", "on", "min0"] {
+        let prof = dir.join(format!("prof_{mode}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "4");
+            std::env::set_var("CARC_PROF_CL", &prof);
+            match mode {
+                "off" => std::env::set_var("CARC_NO_CLKSEP", "1"),
+                "min0" => std::env::set_var("CARC_CLKSEP_MIN", "0"),
+                _ => {}
+            }
+        }
+        let got = run_generated(&d, &format!("clksep1_{mode}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_NO_CLKSEP");
+            std::env::remove_var("CARC_CLKSEP_MIN");
+        }
+        assert_eq!(want, got, "native (clksep {mode}) differs");
+        maps.push(std::fs::read_to_string(&prof).expect("cluster map"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(maps[0].lines().count() > 2, "no clusters: {:?}", maps[0]);
+    assert_ne!(
+        maps[0], maps[2],
+        "with the minimum 0 the clock reader must move"
+    );
+    assert_eq!(
+        maps[0], maps[1],
+        "a single clock reader must not reorder the steps"
+    );
+}
+
 /// v8-wake: a wide select vector written and read one bit at a time wakes only the readers of the
 /// byte that changed (`CARC_SLICE_MARKS`). Native equals the interpreter in both modes and the
 /// sliced build runs fewer clusters.

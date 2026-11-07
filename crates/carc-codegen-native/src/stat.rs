@@ -7620,6 +7620,86 @@ fn forced_only_cells(def: carc_ir::DefId, body: &carc_ir::Body) -> BTreeSet<usiz
         .collect()
 }
 
+/// For each variable of `bus` the number of uses in the Definition's bodies that are not a
+/// constant-offset slice: a read of the whole variable that something other than constant
+/// `Extract`s consumes, a whole-variable store, a store or a read at a run-time offset, or an
+/// argument of a call. A bus with few of them is a native `[u64; K]` field: each lane is read and
+/// written in place (`w_sel`, `w_ins`), and the few whole copies cost one memcpy each.
+fn bus_irregular_uses(
+    dd: &carc_ir::Definition,
+    bus: &BTreeSet<usize>,
+) -> std::collections::BTreeMap<usize, usize> {
+    use carc_ir::Place;
+    let mut out: std::collections::BTreeMap<usize, usize> = Default::default();
+    // the slice/bit-select of a constant offset of `Var(v)` is regular
+    fn lane(body: &carc_ir::Body, p: &Place) -> Option<usize> {
+        match p {
+            Place::Slice(b, lsb, _, _) => match **b {
+                Place::Var(v) if body.const_value(*lsb).is_some() => Some(v.index()),
+                _ => None,
+            },
+            Place::Index(b, i) => match **b {
+                Place::Var(v) if body.const_value(*i).is_some() => Some(v.index()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    for body in dd.bodies.iter() {
+        let ext = body.const_extract_reads();
+        for vd in body.values.iter() {
+            match &vd.op {
+                Op::Read(p) | Op::Triggered(p) => {
+                    let Some(r) = p.root() else { continue };
+                    let Place::Var(v) = r else {
+                        continue;
+                    };
+                    if !bus.contains(&v.index()) {
+                        continue;
+                    }
+                    let ok = match p {
+                        Place::Var(_) => matches!(vd.op, Op::Read(_)) && ext.contains_key(v),
+                        p => lane(body, p).is_some(),
+                    };
+                    if !ok {
+                        *out.entry(v.index()).or_default() += 1;
+                    }
+                }
+                Op::Write { place, .. } => {
+                    let mut stack = vec![place];
+                    while let Some(p) = stack.pop() {
+                        if let Place::Concat(ps) = p {
+                            stack.extend(ps.iter());
+                            continue;
+                        }
+                        let Some(Place::Var(v)) = p.root() else {
+                            continue;
+                        };
+                        if bus.contains(&v.index()) && lane(body, p).is_none() {
+                            *out.entry(v.index()).or_default() += 1;
+                        }
+                    }
+                }
+                Op::SysCall(_, args) | Op::Call { args, .. } | Op::DpiCall { args, .. } => {
+                    for a in args {
+                        if let carc_ir::Arg::Place(p) = a {
+                            let mut cs = Vec::new();
+                            var_cells(p, &mut cs);
+                            for c in cs {
+                                if bus.contains(&c) {
+                                    *out.entry(c).or_default() += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 fn wide_native_set(
     d: &Design,
     an: &carc_analyze::Analysis,
@@ -7654,6 +7734,36 @@ fn wide_native_set(
         }
         if crate::fast::wide_candidate(d, top_def, vid).is_some() {
             cand.insert(vid.index());
+        }
+    }
+    // a variable above `PLAIN_WIDE` is a native field only as a bus
+    let bus: BTreeSet<usize> = cand
+        .iter()
+        .copied()
+        .filter(|v| {
+            crate::fast::wide_candidate(d, top_def, carc_ir::VarId::new(*v))
+                .is_some_and(|w| w > crate::fast::PLAIN_WIDE)
+        })
+        .collect();
+    if !bus.is_empty() {
+        let irregular = bus_irregular_uses(dd, &bus);
+        let max: usize = std::env::var("CARC_BUS_WHOLE_MAX")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(8);
+        for v in &bus {
+            let n = irregular.get(v).copied().unwrap_or(0);
+            if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                eprintln!(
+                    "carc-native: bus `{}` ({} bits): {n} whole or non-constant uses ({})",
+                    dd.vars[carc_ir::VarId::new(*v)].name.as_str(),
+                    crate::fast::wide_candidate(d, top_def, carc_ir::VarId::new(*v)).unwrap_or(0),
+                    if n <= max { "native" } else { "kernel value" }
+                );
+            }
+            if n > max {
+                cand.remove(v);
+            }
         }
     }
     if cand.is_empty() {

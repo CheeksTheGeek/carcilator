@@ -2838,3 +2838,49 @@ fn clusters_grouped_by_dominant_read_run_less() {
         );
     }
 }
+
+/// v8-mask: a BHT-like write port (three ports of enable, address and data; every entry decodes
+/// `en & addr == k`). The address changes every cycle and the enables rarely, so before the fix every
+/// entry's step ran on every address change to compute the value it already had. Native equals the
+/// interpreter with and without the fix (`CARC_NO_GUARDQ=1`) and the fixed build runs fewer clusters.
+#[test]
+fn write_port_decoders_run_only_for_the_addressed_entry() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/bhtmask.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("bhtmask-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut runs = Vec::new();
+    for off in [true, false] {
+        let prof = dir.join(format!("prof_{off}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "4");
+            std::env::set_var("CARC_PROF_CL", &prof);
+            if off {
+                std::env::set_var("CARC_NO_GUARDQ", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("bhtmask_{off}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_NO_GUARDQ");
+        }
+        assert_eq!(want, got, "native (decode off {off}) differs");
+        runs.push(cluster_runs(&dir.join(format!("prof_{off}.counts"))));
+    }
+    if std::env::var_os("CARC_TEST_KEEP").is_none() {
+        let _ = std::fs::remove_dir_all(&dir);
+    } else {
+        println!("kept {}", dir.display());
+    }
+    assert!(runs[0] > 0, "the profile build counted nothing: {runs:?}");
+    println!("bhtmask cluster runs (off, on): {runs:?}");
+    assert!(
+        runs[1] < runs[0],
+        "decoders of entries nothing addresses must not run: cluster runs off {} on {}",
+        runs[0],
+        runs[1]
+    );
+}

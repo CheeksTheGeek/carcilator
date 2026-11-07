@@ -4526,6 +4526,125 @@ fn plan_with(
         && !crate::fuse::observed()
         && d.exports.is_empty()
         && !d.imports.iter().any(|i| i.context);
+    // ---- slice marks (`CARC_SLICE_MARKS=1`): a wide variable that comb steps write and read by
+    // constant bit selects wakes only the readers of the bytes that changed. For each such variable
+    // the byte pieces with their reader clusters; the writer cluster compares the pieces it can
+    // write (`track::ne_range`) and sets the marks of the readers of the changed pieces. The
+    // readers' byte intervals come from the narrowed read sets of the analysis (`Unit::reads_narrow`),
+    // which only this code looks at (the schedule keeps the whole-variable reads).
+    struct SlicePiece {
+        b0: usize,
+        b1: usize,
+        readers: Vec<usize>,
+    }
+    let mut slice_info: HashMap<usize, Vec<SlicePiece>> = HashMap::new();
+    if fuse_on && cl_bf && lm_bit.is_empty() && carc_analyze::footprint::slice_marks() {
+        let max_pieces: usize = std::env::var("CARC_SLICE_MAX")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1024);
+        let mut cand: Vec<usize> = dirty_readers
+            .as_ref()
+            .map(|r| r.keys().copied().collect())
+            .unwrap_or_default();
+        cand.sort_unstable();
+        for v in cand {
+            let vid = carc_ir::VarId::new(v);
+            let Some(&w) = nat_top.get(&v) else { continue };
+            if w <= 128
+                || nat_array(d, top_def, vid).is_some()
+                || crate::fast::quad_w(d, top_def, vid).is_some()
+            {
+                continue;
+            }
+            let size = crate::fast::tbits(w) as usize / 8;
+            // byte intervals per reader cluster (None: the whole variable)
+            let mut by_cl: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+            let mut ok = true;
+            for &r in &dirty_readers.as_ref().expect("readers")[&v] {
+                let mut ivs: Vec<(usize, usize)> = Vec::new();
+                let mut whole = false;
+                for u in dsteps[r].units() {
+                    let inst = &insts[&u.inst];
+                    if inst.def != top_def {
+                        whole = true;
+                        break;
+                    }
+                    let da = &an.defs[inst.def];
+                    let un = &da.units[u.unit];
+                    let of_var = |set: &carc_analyze::AccessSet| -> Vec<(u64, u64, bool)> {
+                        set.iter()
+                            .filter(|a| {
+                                matches!(&da.slots.slots[a.slot].kind,
+                                    carc_analyze::slots::SlotKind::Var(vv) if vv.index() == v)
+                            })
+                            .map(|a| (a.lo, a.hi, a.exact))
+                            .collect()
+                    };
+                    let (full, narrow) = (
+                        of_var(&un.reads),
+                        un.reads_narrow.as_ref().map(of_var).unwrap_or_default(),
+                    );
+                    if full.is_empty() || narrow.is_empty() {
+                        whole = true;
+                        break;
+                    }
+                    for (lo, hi, _) in narrow {
+                        ivs.push(((lo / 8) as usize, (hi.div_ceil(8) as usize).min(size)));
+                    }
+                }
+                if whole {
+                    ivs = vec![(0, size)];
+                }
+                if ivs.iter().any(|(a, b)| a >= b) {
+                    ok = false;
+                    break;
+                }
+                by_cl.entry(cl_of[r]).or_default().extend(ivs);
+            }
+            if !ok {
+                continue;
+            }
+            let mut cuts: BTreeSet<usize> = BTreeSet::from([0, size]);
+            for ivs in by_cl.values() {
+                for &(a, b) in ivs {
+                    cuts.insert(a);
+                    cuts.insert(b);
+                }
+            }
+            let cuts: Vec<usize> = cuts.into_iter().collect();
+            let mut pieces: Vec<SlicePiece> = Vec::new();
+            for wnd in cuts.windows(2) {
+                let (a, b) = (wnd[0], wnd[1]);
+                let readers: Vec<usize> = by_cl
+                    .iter()
+                    .filter(|(_, ivs)| ivs.iter().any(|&(x, y)| x < b && a < y))
+                    .map(|(c, _)| *c)
+                    .collect();
+                match pieces.last_mut() {
+                    Some(l) if l.readers == readers && l.b1 == a => l.b1 = b,
+                    _ => pieces.push(SlicePiece {
+                        b0: a,
+                        b1: b,
+                        readers,
+                    }),
+                }
+            }
+            if pieces.len() > 1 && pieces.len() <= max_pieces {
+                slice_info.insert(v, pieces);
+            }
+        }
+        if std::env::var_os("CARC_SLICE_LOG").is_some() {
+            for (v, ps) in &slice_info {
+                eprintln!(
+                    "SLICE v{v} {} pieces readers {:?}",
+                    ps.len(),
+                    ps.iter().map(|p| p.readers.len()).collect::<Vec<_>>()
+                );
+            }
+            eprintln!("SLICE {} variables", slice_info.len());
+        }
+    }
     let mut fuse_unit: HashMap<usize, crate::fuse::UnitBody> = HashMap::new();
     let mut fuse_locals: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); ncl];
     if fuse_on {
@@ -4873,12 +4992,79 @@ fn plan_with(
             #[allow(clippy::type_complexity)]
             let mut groups: Vec<(BTreeMap<(&str, usize), u64>, Vec<usize>)> = Vec::new();
             let mut fixed: BTreeMap<(&str, usize), u64> = BTreeMap::new();
+            #[allow(clippy::type_complexity)]
+            let mut sliced: Vec<(
+                usize,
+                Vec<(usize, usize, BTreeMap<(&str, usize), u64>)>,
+            )> = Vec::new();
+            let mut sliced_chk: HashMap<usize, Vec<(usize, usize, usize)>> = HashMap::new();
             if cl_bf {
                 // outputs that set the same bits share one changed flag
                 let mut by_marks: BTreeMap<BTreeMap<(&str, usize), u64>, Vec<usize>> =
                     BTreeMap::new();
                 for (j, v) in outs.iter().enumerate() {
                     let mut parts = marks_parts(*v, Some(c));
+                    if let Some(pcs) = slice_info.get(v)
+                        && late
+                        && !self_remark(*v)
+                    {
+                        // the bytes this cluster can write (None: all of them)
+                        let key = format!("s.v{v}");
+                        let mut wr: Option<Vec<(usize, usize)>> = Some(Vec::new());
+                        let size = pcs.last().map_or(0, |p| p.b1);
+                        for i in lo..hi {
+                            if !ios[i].1.contains(&key) {
+                                continue;
+                            }
+                            for u in dsteps[i].units() {
+                                let inst = &insts[&u.inst];
+                                let da = &an.defs[inst.def];
+                                let mut any = false;
+                                if inst.def == top_def {
+                                    for a in da.units[u.unit].writes.iter() {
+                                        if matches!(&da.slots.slots[a.slot].kind,
+                                            carc_analyze::slots::SlotKind::Var(vv) if vv.index() == *v)
+                                        {
+                                            any = true;
+                                            if let Some(w) = wr.as_mut() {
+                                                w.push((
+                                                    (a.lo / 8) as usize,
+                                                    (a.hi.div_ceil(8) as usize).min(size),
+                                                ));
+                                            }
+                                        }
+                                    }
+                                }
+                                if !any {
+                                    wr = None;
+                                }
+                            }
+                        }
+                        let mut items: Vec<(usize, usize, BTreeMap<(&str, usize), u64>)> =
+                            Vec::new();
+                        for p in pcs {
+                            if let Some(w) = &wr
+                                && !w.iter().any(|&(a, b)| a < p.b1 && p.b0 < b)
+                            {
+                                continue;
+                            }
+                            let mut pp: BTreeMap<(&str, usize), u64> = parts
+                                .iter()
+                                .filter(|((k, _), _)| *k != "dm")
+                                .map(|(k, m)| (*k, *m))
+                                .collect();
+                            for &r in &p.readers {
+                                if r != c {
+                                    *pp.entry(("dm", r / 64)).or_default() |= 1u64 << (r % 64);
+                                }
+                            }
+                            if !pp.is_empty() {
+                                items.push((p.b0, p.b1, pp));
+                            }
+                        }
+                        sliced.push((j, items));
+                        continue;
+                    }
                     if !is_arr(*v) && self_remark(*v) {
                         *parts.entry(("dm", c / 64)).or_default() |= 1u64 << (c % 64);
                     }
@@ -4895,6 +5081,24 @@ fn plan_with(
                         group_of.insert(*j, gi);
                     }
                     groups.push((parts, js));
+                }
+                // the pieces of the sliced outputs: one flag per distinct mark set
+                for (j, items) in &sliced {
+                    let mut chk: Vec<(usize, usize, usize)> = Vec::new();
+                    for (b0, b1, pp) in items {
+                        let gi = match groups.iter().position(|(q, _)| q == pp) {
+                            Some(gi) => gi,
+                            None => {
+                                groups.push((pp.clone(), Vec::new()));
+                                groups.len() - 1
+                            }
+                        };
+                        if !groups[gi].1.contains(j) {
+                            groups[gi].1.push(*j);
+                        }
+                        chk.push((*b0, *b1, gi));
+                    }
+                    sliced_chk.insert(*j, chk);
                 }
             }
             let mut end_cmp = String::new();
@@ -4933,6 +5137,19 @@ fn plan_with(
                 let key = format!("s.v{v}");
                 let first = (lo..hi).find(|i| ios[*i].1.contains(&key));
                 let last = (lo..hi).rev().find(|i| ios[*i].1.contains(&key));
+                if let Some(chk) = sliced_chk.get(&j) {
+                    // a sliced wide output: the entry copy, the pieces compared after the last writer
+                    if let (Some(f), Some(l)) = (first, last) {
+                        let _ = write!(pre.entry(f).or_default(), "let o{j} = s.v{v}; ");
+                        for (b0, b1, gi) in chk {
+                            let _ = write!(
+                                post.entry(l).or_default(),
+                                "f{gi} |= carcilator_rt::native::track::ne_range(&s.v{v}, &o{j}, {b0}, {b1}); "
+                            );
+                        }
+                    }
+                    continue;
+                }
                 match (late && !self_remark(*v), first, last) {
                     (true, Some(f), Some(l)) => {
                         let gi = group_of[&j];

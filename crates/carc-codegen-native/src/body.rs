@@ -1684,7 +1684,7 @@ impl<'a, 'b> Em<'a, 'b> {
             // the put), then the same bookkeeping as `notify_code`
             let _ = writeln!(
                 fast,
-                "if k.watched({c}) {{ k.notify({c}, &bvw({w}, &w.sd.v{i})); }}"
+                "if k.watched({c}) {{ k.notify_words({c}, {w}, &w.sd.v{i}); }}"
             );
             if crate::fast::np_synced(
                 self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]

@@ -113,12 +113,24 @@ fn force_fix_in(pre: &str, f: char, v: usize, rw: u32) -> String {
 /// that is a plain variable (no resolved net, no initialiser: the forced value has no other
 /// home). `CARC_NO_FORCE_NATIVE=1` keeps every forced variable in a kernel cell (A/B switch).
 pub(crate) fn force_native_candidate(d: &Design, def: DefId, v: VarId) -> bool {
+    let why = |why: &str| {
+        if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+            eprintln!("FORCE-NATIVE no: {} ({why})", d.defs[def].vars[v].name);
+        }
+        false
+    };
     if std::env::var_os("CARC_NO_FORCE_NATIVE").is_some() {
         return false;
     }
     let var = &d.defs[def].vars[v];
-    if !matches!(var.kind, VarKind::Variable { .. }) || var.init.is_some() || var.attrs.forceable {
-        return false;
+    if !matches!(var.kind, VarKind::Variable { .. }) {
+        return why("not a plain variable (net or parameter)");
+    }
+    if var.init.is_some() {
+        return why("has an initialiser");
+    }
+    if var.attrs.forceable {
+        return why("forceable attribute");
     }
     // A variable a continuous assignment drives (an `assign`, a port connection of a flattened
     // hierarchy) goes back to the driver's value on `release`: the kernel cell tracks that
@@ -132,11 +144,13 @@ pub(crate) fn force_native_candidate(d: &Design, def: DefId, v: VarId) -> bool {
             })
     });
     if cont_driven {
-        return false;
+        return why("driven by a continuous assignment");
     }
     match d.types.bits_info(var.ty) {
-        Some(i) => !i.four_state && (1..=max_wide()).contains(&i.width),
-        None => false,
+        Some(i) if i.four_state => why("four-state"),
+        Some(i) if !(1..=max_wide()).contains(&i.width) => why("width over the limit"),
+        Some(_) => true,
+        None => why("not a bit vector"),
     }
 }
 

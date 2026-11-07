@@ -101,3 +101,69 @@ Scheduling-filter regress (401 tests), binary built from a565102: native 283 -> 
   static evaluations per cycle. A native field for buses over 16 384 bits would remove both.
 * `Pending::Big(b.clone())` in `notify_now` and `store_net_f` notify without a change test were left alone.
 * Edits outside the lane's own files are bundled in the fix commits (listed in the hand-back).
+
+# Round 2 (XiangShan forced-dynamic units, opt-level of the generated crates)
+
+Base main 5c9191f. Runs pinned to CPUs 12-21, one run each.
+
+## 6. The 326 forced-dynamic units are one shape: a void DPI call
+`CARC_NATIVE_LOG=1` on mini-chisel3 (generator only, `CARC_GEN_ONLY=1`): 326 times
+`static unit uN (Some(Always), class Clocked, writes []) cannot be emitted: ... non-bit value in the static path
+(other)`. The census now names the type (`other: Void`). The units are Chisel's assertions,
+`always @(posedge clock) if (~cond) xs_assert(`__LINE__, $time);` (a `void` DPI import, `SimTop1.v`).
+Reducer (`crates/carcilator/tests/dpi_void_static.rs`): one clocked block calling a `void` import.
+Cause: `function_io` declares a local for every value of a unit, and a `DpiCall` whose result type is `void`
+had no local to be declared in (`SysCall` and `Call` were already skipped). 326 per-cycle thread
+activations (about 1 ms of the 3 ms per cycle) were these.
+
+| commit | change | switch |
+|---|---|---|
+| 2d2ab3a | no local for a void `DpiCall` result; the unit stays static | `CARC_NO_VOID_DPI=1` |
+
+XiangShan mini-chisel3 `hello` (native, same binary otherwise): 15.6 s -> **1.59 s** (Verilator 1.49 s), stdout
+identical. Red-first: the reducer's census reports a forced dynamic unit with the switch.
+
+## 7. Opt-level of the generated crates
+The rule (`crates.rs` `huge`, `lib.rs` `HUGE_FN_OPT_LEVEL`): a crate that holds a function of 1 MB or more is
+compiled at opt-level 0 (LLVM time and memory grow faster than the function), every other crate of a split design
+at opt-level 1 (`SPLIT_OPT_LEVEL`), the runtime at 2. On mini-chisel3 4 of 41 crates were at 0, but they were the
+hot ones: `n_c14` (27 000 unit functions + `crun5`, 1 MB), `n_c21` (30 000 + `crun6`, 2 MB), `n_c19` (9 000 + one
+3.5 MB unit): the packing put the huge function beside everything else of its crate.
+
+| commit | change | switch |
+|---|---|---|
+| 75d4c1a | a component with a huge function gets a crate of its own (and so does what follows it), so the neighbours keep opt-level 1 | `CARC_NO_ISOLATE_HUGE=1` |
+
+Measured on mini-chisel3 (build = whole `carcilator --binary`, 8 jobs; hello = CPU s):
+
+| variant | build | hello |
+|---|---|---|
+| huge crates mixed (before) | 1097 s | 1.59 s |
+| huge function isolated, its crate at -O0 (the rule picked) | **744 s** | **1.39 s** |
+| isolated and the huge crates at -O1 (`CARCILATOR_HUGE_OPT=1`) | 1179 s | 1.22 s |
+
+Isolation is faster to build (the O0 crates are small and run beside the others instead of on the critical path)
+and faster to run. Raising the huge crates to -O1 costs +58 % build for -12 % run time on a 1.4 s run, so the rule
+stays: opt-level 0 for the isolated huge-function crate only. HammerBlade 16x8 builds 2176 s (was 2262), same
+22.9 GB peak.
+
+## 8. HammerBlade lane reads without the bus copy
+| commit | change | switch |
+|---|---|---|
+| 1f2dd01 | a whole-variable read whose only uses are `Extract`s is not cloned: the extract reads the field in place (body that does not suspend, calls nothing, writes none of the variables it reads) | `CARC_NO_LAZY_READ=1` |
+
+Test: `tests/selterms.rs` (source has `ops::extract(&w.`; red with the switch).
+Not done: buses over 16 384 bits as a native field. A static `Extract`/slice store on a 107 520-bit value needs
+the bus as a `[u64; K]` field *and* in-place slice reads and writes in the static emitter (today every static
+value is at most `MAX_WIDE`, and each op materialises its operands); that is a generator rewrite, not an
+increment, and the measured event-kernel share left on 16x8 is 25 %.
+
+## 9. Results
+| config / test | before this round | after | Verilator |
+|---|---|---|---|
+| XiangShan default-chisel3 hello | 99.1 s | 20.55 s (build 2400 s, was 2783) | 16.3 s (1.26x) |
+| XiangShan mini-chisel3 hello | 15.6 s | 1.39 s | 1.49 s (0.93x) |
+| HammerBlade 16x8 hello | 46.7 s | 42.97 s | 24.5 s (1.75x) |
+| HammerBlade 16x8 amoadd | 374 s | 370.6 s | 199.8 s (1.85x) |
+| OpenTitan hello | 2.15 s | 2.14 s | 11.5 s |
+| VeeR-EL2 default dhry | 35.80 s | 35.68 s | 49.6 s (0.72x) |

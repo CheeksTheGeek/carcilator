@@ -72,4 +72,9 @@ endmodule
         src.contains("term_bits("),
         "the lane assigns subscribe to the whole bus"
     );
+    // the lane assigns read the bus in place (no clone of the whole bus per activation)
+    assert!(
+        src.contains("ops::extract(&w."),
+        "the extract works on a copy of the bus"
+    );
 }

@@ -659,6 +659,11 @@ pub(crate) struct Em<'a, 'b> {
     pub func_static: Option<String>,
     /// Locals held as plain integers (`scalar_locals`), computed on first use.
     scalar: std::cell::OnceCell<std::collections::BTreeMap<usize, u32>>,
+    /// Whole-variable reads that are only ever the operand of an `Extract` in a body that cannot
+    /// observe a change of the variable between the two (computed on first use).
+    lazy: std::cell::OnceCell<std::collections::BTreeSet<ValueId>>,
+    /// The read expression of a lazy read, used in place of its value by the `Extract`.
+    lazy_expr: std::collections::BTreeMap<ValueId, String>,
 }
 
 fn rust_str(s: &str) -> String {
@@ -697,7 +702,72 @@ impl<'a, 'b> Em<'a, 'b> {
             term_init: false,
             func_static: None,
             scalar: std::cell::OnceCell::new(),
+            lazy: std::cell::OnceCell::new(),
+            lazy_expr: std::collections::BTreeMap::new(),
         }
+    }
+
+    /// Reads of a whole variable whose value is only extracted from: the extract reads the variable
+    /// in place instead of a clone of it (a 13 KB copy of a 107 520-bit bus per activation of a lane
+    /// assign, HammerBlade 16x8). Only in a body that does not suspend, calls nothing and writes no
+    /// variable it reads, so the variable cannot change between the read and the extract.
+    /// `CARC_NO_LAZY_READ=1` keeps the copy.
+    fn lazy_reads(&self) -> &std::collections::BTreeSet<ValueId> {
+        self.lazy.get_or_init(|| {
+            use std::collections::{BTreeMap, BTreeSet};
+            let mut out = BTreeSet::new();
+            let body = self.body;
+            if std::env::var_os("CARC_NO_LAZY_READ").is_some()
+                || self.frame.is_some()
+                || self.asyn
+                || body.may_suspend()
+                || body.values.iter().any(|vd| {
+                    matches!(
+                        vd.op,
+                        Op::Call { .. } | Op::DpiCall { .. } | Op::SysCall(..) | Op::Dpi(..)
+                    )
+                })
+            {
+                return out;
+            }
+            let mut written: BTreeSet<usize> = BTreeSet::new();
+            for vd in body.values.iter() {
+                if let Op::Write { place, .. } | Op::Agg { target: place, .. } = &vd.op {
+                    match place.root() {
+                        Some(Place::Var(v)) => {
+                            written.insert(v.index());
+                        }
+                        _ => return out,
+                    }
+                }
+            }
+            let mut uses: BTreeMap<ValueId, bool> = BTreeMap::new();
+            for vd in body.values.iter() {
+                match &vd.op {
+                    Op::Extract { value, lsb, .. } => {
+                        uses.entry(*value).or_insert(true);
+                        uses.insert(*lsb, false);
+                    }
+                    op => op.operands(&mut |x| {
+                        uses.insert(x, false);
+                    }),
+                }
+            }
+            for b in body.blocks.iter() {
+                b.term.operands(&mut |x| {
+                    uses.insert(x, false);
+                });
+            }
+            for (id, vd) in body.values.iter_enumerated() {
+                if let Op::Read(Place::Var(v)) = &vd.op
+                    && !written.contains(&v.index())
+                    && uses.get(&id) == Some(&true)
+                {
+                    out.insert(id);
+                }
+            }
+            out
+        })
     }
 
     /// The locals of this body that are plain integers (`uN`, N <= 64) instead of a `BitVec`:
@@ -2308,7 +2378,14 @@ impl<'a, 'b> Em<'a, 'b> {
         match &vd.op {
             Op::Read(p) => {
                 let e = self.read_expr(p, ty)?;
-                self.assign(vid, &e);
+                if self.lazy_reads().contains(&vid)
+                    && let Some(bare) = e.strip_suffix(".clone()")
+                    && bare.starts_with("w.")
+                {
+                    self.lazy_expr.insert(vid, bare.to_string());
+                } else {
+                    self.assign(vid, &e);
+                }
             }
             Op::Write { place, value, kind } => self.emit_write(place, *value, *kind)?,
             Op::Const(c) => {
@@ -2383,9 +2460,12 @@ impl<'a, 'b> Em<'a, 'b> {
                 let Rt::Bits { w, four, .. } = self.rtv(ty)? else {
                     return unsup("extract of a non-bit result");
                 };
+                let src = match self.lazy_expr.get(value) {
+                    Some(e) => e.clone(),
+                    None => self.vn(*value),
+                };
                 let e = format!(
-                    "ops::extract(&{}, {}, {width}, {w}, {four})",
-                    self.vn(*value),
+                    "ops::extract(&{src}, {}, {width}, {w}, {four})",
                     self.idx_expr(*lsb)
                 );
                 self.assign(vid, &e);

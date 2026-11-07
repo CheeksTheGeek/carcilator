@@ -2749,3 +2749,46 @@ fn u128_variable_wakes_readers_by_byte() {
         runs[1]
     );
 }
+
+/// v8-wake2: a class per dominant read (`CARC_RDSEP`) puts the cones of a slow register in clusters of
+/// their own, so they do not run whenever a fast register changes. Native equals the interpreter in
+/// every mode and the separated build runs fewer clusters.
+#[test]
+fn clusters_grouped_by_dominant_read_run_less() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/rdsep.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("rdsep-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut runs = Vec::new();
+    for mode in ["0", "1", "2"] {
+        let prof = dir.join(format!("prof_{mode}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "4");
+            std::env::set_var("CARC_PROF_CL", &prof);
+            std::env::set_var("CARC_RDSEP", mode);
+            std::env::set_var("CARC_RDSEP_MIN", "1");
+        }
+        let got = run_generated(&d, &format!("rdsep_{mode}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_RDSEP");
+            std::env::remove_var("CARC_RDSEP_MIN");
+        }
+        assert_eq!(want, got, "native (rdsep {mode}) differs");
+        runs.push(cluster_runs(&dir.join(format!("prof_{mode}.counts"))));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(runs[0] > 0, "the profile build counted nothing: {runs:?}");
+    println!("rdsep cluster runs: {runs:?}");
+    for m in [1, 2] {
+        assert!(
+            runs[m] < runs[0],
+            "cones of a slow register must not run with a fast one: cluster runs off {} mode {m} {}",
+            runs[0],
+            runs[m]
+        );
+    }
+}

@@ -3517,18 +3517,38 @@ fn plan_with(
                 .and_then(|v| v.parse().ok())
                 .filter(|v: &usize| *v >= 1)
                 .unwrap_or(32);
-            let class: Vec<u32> = ios
-                .iter()
-                .map(|(r, _)| {
-                    u32::from(
-                        r.iter()
-                            .filter_map(|x| {
-                                x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok())
-                            })
-                            .any(|v| trig_top.contains(&v)),
-                    )
-                })
-                .collect();
+            let class: Vec<u32> = if crate::fuse::rdsep_mode() != 0 {
+                // `CARC_RDSEP`: a class per dominant read (`fuse::read_classes`)
+                let mut clock = vec![false; ids.len()];
+                for (k, id) in &ids {
+                    if let Some(v) = k.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok()) {
+                        clock[*id] = trig_top.contains(&v);
+                    }
+                }
+                let min_fan: usize = std::env::var("CARC_RDSEP_MIN")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(4);
+                crate::fuse::read_classes(
+                    &rw,
+                    ids.len(),
+                    &clock,
+                    min_fan,
+                    crate::fuse::rdsep_mode(),
+                )
+            } else {
+                ios.iter()
+                    .map(|(r, _)| {
+                        u32::from(
+                            r.iter()
+                                .filter_map(|x| {
+                                    x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok())
+                                })
+                                .any(|v| trig_top.contains(&v)),
+                        )
+                    })
+                    .collect()
+            };
             (
                 crate::fuse::activity_order(&rw, ids.len(), &class, cs),
                 None,

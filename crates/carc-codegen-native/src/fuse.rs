@@ -235,6 +235,94 @@ pub(crate) fn activity_order(
     out
 }
 
+/// `CARC_RDSEP=<mode>` (generation time, 0/unset off): see [`read_classes`].
+pub(crate) fn rdsep_mode() -> u32 {
+    std::env::var("CARC_RDSEP")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Class of every step by what it reads (no profile): the *dominant read* of a step is the variable
+/// it reads that no comb step writes (a flop output or an input, a "root") and that most steps
+/// read (`fan`), among those read by at least `min_fan` steps; clocks (`clock[v]`) are the
+/// separate class [`CLOCK_CLASS`] as before. Classes are numbered by the first step that uses the
+/// root, so classes close in number are close in the schedule (`activity_order` fills a cluster
+/// with the nearest class when its own runs dry). A step with no dominant root takes the majority
+/// class of the steps that produce what it reads (a wire follows its cone); with none, class 0.
+/// Mode 1: roots first (a step that reads a dominant root takes its class, whatever else it reads);
+/// mode 2: cone first (a step that reads a wire written by a classified step takes the producers'
+/// majority class, roots only for steps that read nothing but roots).
+pub(crate) fn read_classes(
+    rw: &[(Vec<usize>, Vec<usize>)],
+    nvars: usize,
+    clock: &[bool],
+    min_fan: usize,
+    mode: u32,
+) -> Vec<u32> {
+    let n = rw.len();
+    let mut written = vec![false; nvars];
+    for (_, w) in rw {
+        for &v in w {
+            written[v] = true;
+        }
+    }
+    let mut fan = vec![0usize; nvars];
+    for (r, _) in rw {
+        for &v in r {
+            fan[v] += 1;
+        }
+    }
+    let preds = step_preds(rw, nvars);
+    let mut class = vec![0u32; n];
+    let mut root_class: HashMap<usize, u32> = HashMap::new();
+    for i in 0..n {
+        let r = &rw[i].0;
+        if r.iter().any(|&v| !written[v] && clock[v]) {
+            class[i] = CLOCK_CLASS;
+            continue;
+        }
+        let dom = r
+            .iter()
+            .copied()
+            .filter(|&v| !written[v] && fan[v] >= min_fan)
+            .max_by_key(|&v| (fan[v], std::cmp::Reverse(v)));
+        let from_cone = || -> u32 {
+            let mut votes: HashMap<u32, usize> = HashMap::new();
+            for &p in &preds[i] {
+                if class[p] != 0 && class[p] != CLOCK_CLASS {
+                    *votes.entry(class[p]).or_default() += 1;
+                }
+            }
+            votes
+                .into_iter()
+                .max_by_key(|&(c, k)| (k, std::cmp::Reverse(c)))
+                .map_or(0, |(c, _)| c)
+        };
+        let mut from_root = || -> u32 {
+            dom.map_or(0, |v| {
+                let k = root_class.len() as u32 + 1;
+                *root_class.entry(v).or_insert(k)
+            })
+        };
+        class[i] = if mode == 2 {
+            match from_cone() {
+                0 => from_root(),
+                c => c,
+            }
+        } else {
+            match from_root() {
+                0 => from_cone(),
+                c => c,
+            }
+        };
+    }
+    class
+}
+
+/// The class of the steps that read a clock (far from every read class).
+pub(crate) const CLOCK_CLASS: u32 = 1 << 24;
+
 /// Wake domain of a step: the set of roots (variables no step writes: inputs, clocked and dynamic
 /// outputs) whose change can reach it, as a 2048-bit hashed set (union = OR); [`domain_weight`] estimates how many roots it holds.
 pub(crate) const DOM_WORDS: usize = 32;

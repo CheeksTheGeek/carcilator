@@ -2194,6 +2194,15 @@ impl<'a> Fast<'a> {
         if std::env::var_os("CARC_NO_ARR_ALIAS").is_none() {
             self.alias_written = Some(written.clone());
         }
+        // A queued non-blocking write goes to the shadow (or a local written back at the end), so a
+        // read of the field in place still sees the old value: only blocking writes bar the alias
+        // (a 46-iteration loop of `v[2*i +: 2] <= ..` copied the 536-byte register per iteration,
+        // Caliptra hello: 39 % of the run in memcpy). `CARC_NO_NBA_ALIAS=1` = old.
+        let written_field = if std::env::var_os("CARC_NO_NBA_ALIAS").is_none() {
+            self.written_blocking().unwrap_or_else(|| written.clone())
+        } else {
+            written.clone()
+        };
         for (id, vd) in body.values.iter_enumerated() {
             let Op::Read(p) = &vd.op else { continue };
             let wide = self
@@ -2213,7 +2222,7 @@ impl<'a> Fast<'a> {
             }) = self.resolve(p)
                 && w == root_w
                 && root_w > 128
-                && !written.contains(&(pre.clone(), v))
+                && !written_field.contains(&(pre.clone(), v))
                 && self.vwd(id).is_ok_and(|(vw, _)| vw == w)
             {
                 self.alias.insert(id, format!("{pre}.v{v}"));

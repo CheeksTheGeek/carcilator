@@ -2857,6 +2857,8 @@ fn write_port_decoders_run_only_for_the_addressed_entry() {
         unsafe {
             std::env::set_var("CARC_CLUSTER", "4");
             std::env::set_var("CARC_PROF_CL", &prof);
+            // 4 banks of 16 entries: groups of 16 bodies, below the default minimum of 32
+            std::env::set_var("CARC_GUARDQ_MIN", "8");
             if off {
                 std::env::set_var("CARC_NO_GUARDQ", "1");
             }
@@ -2865,6 +2867,7 @@ fn write_port_decoders_run_only_for_the_addressed_entry() {
         unsafe {
             std::env::remove_var("CARC_CLUSTER");
             std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_GUARDQ_MIN");
             std::env::remove_var("CARC_NO_GUARDQ");
         }
         assert_eq!(want, got, "native (decode off {off}) differs");
@@ -2896,6 +2899,7 @@ fn write_port_decoders_over_unknown_enables_equal_the_interpreter() {
     let want = interp(&d);
     for off in [true, false] {
         unsafe {
+            std::env::set_var("CARC_GUARDQ_MIN", "8");
             if off {
                 std::env::set_var("CARC_NO_GUARDQ", "1");
             }
@@ -2903,6 +2907,7 @@ fn write_port_decoders_over_unknown_enables_equal_the_interpreter() {
         let got = run_generated(&d, &format!("bhtmask_x_{off}"));
         unsafe {
             std::env::remove_var("CARC_NO_GUARDQ");
+            std::env::remove_var("CARC_GUARDQ_MIN");
         }
         assert_eq!(want, got, "native (guardq off {off}) differs");
     }

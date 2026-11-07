@@ -342,6 +342,28 @@ pub fn run(design: &Design, opts: &Options) -> Option<(Design, Stats)> {
         }
         return None;
     }
+    if opts.log {
+        let mut sizes: BTreeMap<usize, usize> = BTreeMap::new();
+        for q in &wanted {
+            *sizes.entry(by_q[q]).or_default() += 1;
+        }
+        eprintln!("carc-guardq: group sizes (bodies: groups) {sizes:?}");
+        if std::env::var("CARC_GUARDQ_LOG").is_ok_and(|v| v == "2") {
+            for q in &wanted {
+                eprintln!(
+                    "carc-guardq: group {} bodies: {}[{}] guards {} ({} bits)",
+                    by_q[q],
+                    def.vars[q.0.var].name.as_str(),
+                    q.0.lsb,
+                    def.vars[q.1].name.as_str(),
+                    design
+                        .types
+                        .bits_info(def.vars[q.1].ty)
+                        .map_or(0, |b| b.width)
+                );
+            }
+        }
+    }
     let mut d2 = design.clone();
     // the type of an enable value, for the new bit variables
     let mut evars: BTreeMap<EKey, VarId> = BTreeMap::new();

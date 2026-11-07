@@ -391,7 +391,7 @@ fn seqconst_apply(design: &Design, testbench: Option<&str>, lay: &Layout) -> Opt
 }
 
 /// The guarded-reads rewrite (lane v8-mask), on by default; `CARC_NO_GUARDQ=1` turns it off and
-/// `CARC_GUARDQ_MIN` sets the smallest group (default 8 bodies), `CARC_GUARDQ_LOG=1` prints a census.
+/// `CARC_GUARDQ_MIN` sets the smallest group (default 32 bodies), `CARC_GUARDQ_LOG=1` prints a census.
 /// Same exclusions as the sequential constant pass. Returns the design and its original process count.
 fn guardq_apply(design: &Design, testbench: Option<&str>, lay: &Layout) -> Option<(Design, usize)> {
     if std::env::var_os("CARC_GUARDQ_LOG").is_some() {
@@ -421,7 +421,7 @@ fn guardq_apply(design: &Design, testbench: Option<&str>, lay: &Layout) -> Optio
         min: std::env::var("CARC_GUARDQ_MIN")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(8),
+            .unwrap_or(32),
         log: std::env::var_os("CARC_GUARDQ_LOG").is_some(),
     };
     let n = design.defs.get(carc_ir::DefId::new(0))?.procs.len();

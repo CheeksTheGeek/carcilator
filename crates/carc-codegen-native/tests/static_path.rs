@@ -2935,3 +2935,31 @@ fn guarded_reads_do_not_close_a_loop_through_the_written_vector() {
     assert!(want.1.contains("c="), "{}", want.1);
     assert!(units > 0, "no static units");
 }
+
+/// v8-xs: a wide concatenation of pieces of at most 128 bits is built by constant limb shifts
+/// (`CARC_NO_CATLIMB=1` keeps one `w_ins` loop per piece). Native equals the interpreter in both
+/// modes; red first: with the switch the source holds `w_ins(&mut r` and without it none.
+#[test]
+fn wide_concat_of_narrow_pieces_uses_limb_shifts() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/catlimb.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(want.1.lines().count() > 30, "{}", want.1);
+    let mut counts = Vec::new();
+    for off in [true, false] {
+        unsafe {
+            if off {
+                std::env::set_var("CARC_NO_CATLIMB", "1");
+            }
+        }
+        let got = run_generated(&d, if off { "catlimb_off" } else { "catlimb_on" });
+        unsafe {
+            std::env::remove_var("CARC_NO_CATLIMB");
+        }
+        assert_eq!(want, got, "native (catlimb off={off}) differs");
+        counts.push(last_source().matches("w_ins(&mut r").count());
+    }
+    assert!(counts[0] > 0, "the switch must keep w_ins: {counts:?}");
+    assert_eq!(counts[1], 0, "limb shifts must replace w_ins: {counts:?}");
+}

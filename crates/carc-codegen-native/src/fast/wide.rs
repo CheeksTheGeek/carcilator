@@ -224,8 +224,19 @@ impl Fast<'_> {
                 }
                 let mut s = format!("{{ let mut r = [0u64; {}]; ", kw(tot));
                 let mut sh = tot;
+                let limbs = std::env::var_os("CARC_NO_CATLIMB").is_none();
                 for (v, x) in vs.iter().zip(&ws) {
                     sh -= x;
+                    if *x == 0 {
+                        continue;
+                    }
+                    if limbs && *x <= 128 {
+                        // a piece of at most 128 bits goes into the (zeroed, disjoint) result by
+                        // constant limb shifts: `w_ins` is a loop with a `min` call, and the
+                        // chisel6 XiangShan concatenates hundreds of 1..8-bit pieces
+                        cat_piece(&mut s, &self.vn(*v), *x, sh, kw(tot) as usize);
+                        continue;
+                    }
                     let arr = as_arr(&self.vn(*v), *x);
                     let _ = write!(s, "w_ins(&mut r, {tot}, {sh}, {x}, &{arr}); ");
                 }
@@ -798,6 +809,28 @@ impl Fast<'_> {
     }
 }
 
+/// Append the statements that OR the canonical scalar `v` (`x <= 128` bits) into the zeroed limbs `r`
+/// at bit `sh` (`n` limbs): constant limb and shift, at most three limb updates.
+fn cat_piece(s: &mut String, v: &str, x: u32, sh: u32, n: usize) {
+    let (q, b) = ((sh / 64) as usize, sh % 64);
+    debug_assert!(q < n && sh + x <= n as u32 * 64);
+    if x <= 64 {
+        let e = format!("(({v}) as u64)");
+        let lo = if b == 0 { e.clone() } else { format!("({e} << {b})") };
+        let _ = write!(s, "r[{q}] |= {lo}; ");
+        if b + x > 64 {
+            let _ = write!(s, "r[{}] |= {e} >> {}; ", q + 1, 64 - b);
+        }
+    } else {
+        let _ = write!(s, "{{ let t = ({v}) as u128; r[{q}] |= (t << {b}) as u64; ");
+        let _ = write!(s, "r[{}] |= ((t << {b}) >> 64) as u64; ", q + 1);
+        if b + x > 128 {
+            let _ = write!(s, "r[{}] |= (t >> {}) as u64; ", q + 2, 128 - b);
+        }
+        s.push_str("} ");
+    }
+}
+
 /// `v` (an expression of width `w`) as an array of words.
 fn as_arr(v: &str, w: u32) -> String {
     if w > 128 {
@@ -1034,12 +1067,13 @@ pub fn w_put(dst: &mut [u64], wv: u32, l: i64, w: u32, v: u128) {
 #[inline(always)]
 pub fn w_ins(dst: &mut [u64], wv: u32, l: i64, w: u32, src: &[u64]) {
     let lo = if l < 0 { 0 } else { l };
-    let hi = l.saturating_add(i64::from(w)).min(i64::from(wv));
+    // no `Ord::min`: a generic std call that stays out of line at opt-level 1
+    let hi = { let e = l.saturating_add(i64::from(w)); if e < i64::from(wv) { e } else { i64::from(wv) } };
     let mut p = lo;
     while p < hi {
         let q = (p / 64) as usize;
         let b = (p % 64) as u32;
-        let n = (i64::from(64 - b)).min(hi - p) as u32;
+        let n = { let (x, y) = (i64::from(64 - b), hi - p); if x < y { x } else { y } } as u32;
         let v = w_limb(src, w, p - l);
         let m = if n == 64 { !0u64 } else { (1u64 << n) - 1 };
         dst[q] = (dst[q] & !(m << b)) | ((v & m) << b);

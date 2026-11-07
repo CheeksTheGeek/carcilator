@@ -51,6 +51,17 @@ LEGACY_MODE = os.environ.get("LEGACY_CHANGE_INIT", "openpiton")
 def legacy_init(cfg):
     on = LEGACY_MODE == "all" or (LEGACY_MODE == "openpiton" and cfg.startswith("OpenPiton:"))
     return ["--legacy-change-init"] if on else []
+# Verilator runs `<=` in always_comb/always_latch/always @* as a blocking assignment (COMBDLY);
+# BlackParrot's `bsg_dlatch` depends on it (docs/divergences.md). COMB_NBA_BLOCKING=blackparrot builds
+# BlackParrot configs with `--comb-nba-blocking`, =all everywhere, =none (default) nowhere (the LRM rule).
+COMB_NBA_MODE = os.environ.get("COMB_NBA_BLOCKING", "none")
+
+
+def comb_nba(cfg):
+    on = COMB_NBA_MODE == "all" or (COMB_NBA_MODE == "blackparrot" and cfg.startswith("BlackParrot:"))
+    return ["--comb-nba-blocking"] if on else []
+
+
 CODEGEN = os.environ.get("CODEGEN", "native-only" if NATIVE_ONLY else "native")
 RUN_MULT = float(os.environ.get("RUN_MULT", "10"))
 T_RUN_MIN = int(os.environ.get("T_RUN_MIN", "120"))
@@ -321,7 +332,7 @@ def run_tests(fp, cfg, d, c, od, args):
             env = dict(ENV, CARCILATOR_CODEGEN=CODEGEN)
             if NATIVE_ONLY:
                 env["CARC_NATIVE_LOG"] = "1"
-            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + legacy_init(cfg) + args, od, T_BUILD, env=env,
+            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + legacy_init(cfg) + comb_nba(cfg) + args, od, T_BUILD, env=env,
                    outfile=f"{od}/native.build.log", scope=True)
             f = classify(b)
             exe = f"{od}/nat/Vsim"

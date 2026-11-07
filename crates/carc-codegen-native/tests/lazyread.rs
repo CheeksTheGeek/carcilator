@@ -114,13 +114,16 @@ fn dynamic_slice_store_into_a_wide_native_field_puts_the_words() {
 module top;
   logic clk = 0;
   logic [599:0] wide = 600'hdeadbeefcafe0123456789abcdef;
-  logic [159:0] st;
+  logic [199:0] st;
+  typedef struct packed { logic [399:0] hi; logic [199:0] a; } wt;
+  wt w2 = {400'h1234, 200'habcdef};
   logic [3:0] sel = 0;
   int cyc = 0;
   always #5 clk = ~clk;
   always @(posedge clk) begin
     wide <= {wide[598:0], wide[599] ^ wide[7]};
     sel <= sel + 3;
+    w2 <= {w2[598:0], w2[599] ^ w2[3]};
     cyc <= cyc + 1;
   end
   always_comb begin
@@ -128,6 +131,9 @@ module top;
   end
   always_comb begin
     for (int i = 0; i < 20; i++) st[80 + i * 4 +: 4] = wide[i * 7 + 3 +: 4] ^ sel;
+  end
+  always_comb begin
+    for (int i = 0; i < 4; i++) st[160 + i * 8 +: 8] = w2.a[i * 9 + sel +: 8] ^ wide[sel +: 8];
   end
   always @(posedge clk) begin
     $display("%0d st=%h sel=%0d", cyc, st, sel);

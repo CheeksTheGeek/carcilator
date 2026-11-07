@@ -2537,9 +2537,11 @@ impl<'a, 'b> Em<'a, 'b> {
                     self.assign(vid, &e);
                     return Ok(());
                 }
-                let src = match self.lazy_expr.get(value) {
-                    Some(e) => e.clone(),
-                    None => self.vn(*value),
+                let src = match (self.lazy_expr.get(value), self.lazy_wide.get(value)) {
+                    (Some(e), _) => e.clone(),
+                    // a select wider than 128 bits: build the `BitVec` of the field here
+                    (None, Some((wd, place))) => format!("bvw({wd}, &{place})"),
+                    (None, None) => self.vn(*value),
                 };
                 let e = format!(
                     "ops::extract(&{src}, {}, {width}, {w}, {four})",

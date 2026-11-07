@@ -45,6 +45,12 @@ pub(crate) fn clksep_enabled() -> bool {
     std::env::var_os("CARC_NO_CLKSEP").is_none()
 }
 
+/// `CARC_SLICE_WIDE=1` (generation time): variables of 65..128 bit are sliced by byte like the wider ones
+/// (`stat.rs`, slice marks); they then stay out of the contiguous output blocks.
+pub(crate) fn slice_wide() -> bool {
+    std::env::var("CARC_SLICE_WIDE").is_ok_and(|v| v != "0" && !v.is_empty())
+}
+
 /// `CARC_DOMAIN=1` (generation time): clusters by wake domain, variable size (`domain_order`).
 pub(crate) fn domain_clusters() -> bool {
     std::env::var("CARC_DOMAIN").is_ok_and(|v| v != "0")

@@ -2706,3 +2706,46 @@ fn wide_variable_wakes_readers_by_byte() {
         runs[1]
     );
 }
+
+/// v8-wake2: a 65..128-bit select vector (a `u128`, outside the sliced variables of v8-wake) written and
+/// read one bit at a time wakes only the readers of the byte that changed (`CARC_SLICE_WIDE`).
+#[test]
+fn u128_variable_wakes_readers_by_byte() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/slicewide.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("slicewide-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut runs = Vec::new();
+    for wide in [false, true] {
+        let prof = dir.join(format!("prof_{wide}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "8");
+            std::env::set_var("CARC_PROF_CL", &prof);
+            if wide {
+                std::env::set_var("CARC_SLICE_WIDE", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("slicewide_{wide}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_SLICE_WIDE");
+        }
+        assert_eq!(want, got, "native (wide slice marks {wide}) differs");
+        runs.push(cluster_runs(&dir.join(format!("prof_{wide}.counts"))));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(runs[0] > 0, "the profile build counted nothing: {runs:?}");
+    println!(
+        "u128 slice marks: cluster runs off {} on {}",
+        runs[0], runs[1]
+    );
+    assert!(
+        runs[1] < runs[0],
+        "readers of an unchanged byte of a u128 must not run: cluster runs off {} on {}",
+        runs[0],
+        runs[1]
+    );
+}

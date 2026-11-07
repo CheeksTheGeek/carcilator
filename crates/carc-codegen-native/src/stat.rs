@@ -4286,6 +4286,132 @@ fn plan_with(
             let total: usize = out.iter().map(|(a, b)| b - a).sum();
             (total * 2 <= la.len && !out.is_empty()).then_some(out)
         };
+    let fuse_on = dirty_readers.is_some()
+        && !crate::fuse::disabled()
+        && !crate::fuse::observed()
+        && d.exports.is_empty()
+        && !d.imports.iter().any(|i| i.context);
+    // ---- slice marks (default on, `CARC_NO_SLICE_MARKS=1` off): a wide variable that comb steps write and read by
+    // constant bit selects wakes only the readers of the bytes that changed. For each such variable
+    // the byte pieces with their reader clusters; the writer cluster compares the pieces it can
+    // write (`track::ne_range`) and sets the marks of the readers of the changed pieces. The
+    // readers' byte intervals come from the narrowed read sets of the analysis (`Unit::reads_narrow`),
+    // which only this code looks at (the schedule keeps the whole-variable reads).
+    struct SlicePiece {
+        b0: usize,
+        b1: usize,
+        readers: Vec<usize>,
+    }
+    let mut slice_info: HashMap<usize, Vec<SlicePiece>> = HashMap::new();
+    if fuse_on && cl_bf && lm_bit.is_empty() && carc_analyze::footprint::slice_marks() {
+        let max_pieces: usize = std::env::var("CARC_SLICE_MAX")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1024);
+        // variables wider than 128 bit; with `CARC_SLICE_WIDE` also those of 65..128 bit (a `u128`)
+        let slice_min: u32 = if crate::fuse::slice_wide() { 64 } else { 128 };
+        let mut cand: Vec<usize> = dirty_readers
+            .as_ref()
+            .map(|r| r.keys().copied().collect())
+            .unwrap_or_default();
+        cand.sort_unstable();
+        for v in cand {
+            let vid = carc_ir::VarId::new(v);
+            let Some(&w) = nat_top.get(&v) else { continue };
+            if w <= slice_min
+                || nat_array(d, top_def, vid).is_some()
+                || crate::fast::quad_w(d, top_def, vid).is_some()
+            {
+                continue;
+            }
+            let size = crate::fast::tbits(w) as usize / 8;
+            // byte intervals per reader cluster (None: the whole variable)
+            let mut by_cl: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+            let mut ok = true;
+            for &r in &dirty_readers.as_ref().expect("readers")[&v] {
+                let mut ivs: Vec<(usize, usize)> = Vec::new();
+                let mut whole = false;
+                for u in dsteps[r].units() {
+                    let inst = &insts[&u.inst];
+                    if inst.def != top_def {
+                        whole = true;
+                        break;
+                    }
+                    let da = &an.defs[inst.def];
+                    let un = &da.units[u.unit];
+                    let of_var = |set: &carc_analyze::AccessSet| -> Vec<(u64, u64, bool)> {
+                        set.iter()
+                            .filter(|a| {
+                                matches!(&da.slots.slots[a.slot].kind,
+                                    carc_analyze::slots::SlotKind::Var(vv) if vv.index() == v)
+                            })
+                            .map(|a| (a.lo, a.hi, a.exact))
+                            .collect()
+                    };
+                    let (full, narrow) = (
+                        of_var(&un.reads),
+                        un.reads_narrow.as_ref().map(of_var).unwrap_or_default(),
+                    );
+                    if full.is_empty() || narrow.is_empty() {
+                        whole = true;
+                        break;
+                    }
+                    for (lo, hi, _) in narrow {
+                        ivs.push(((lo / 8) as usize, (hi.div_ceil(8) as usize).min(size)));
+                    }
+                }
+                if whole {
+                    ivs = vec![(0, size)];
+                }
+                if ivs.iter().any(|(a, b)| a >= b) {
+                    ok = false;
+                    break;
+                }
+                by_cl.entry(cl_of[r]).or_default().extend(ivs);
+            }
+            if !ok {
+                continue;
+            }
+            let mut cuts: BTreeSet<usize> = BTreeSet::from([0, size]);
+            for ivs in by_cl.values() {
+                for &(a, b) in ivs {
+                    cuts.insert(a);
+                    cuts.insert(b);
+                }
+            }
+            let cuts: Vec<usize> = cuts.into_iter().collect();
+            let mut pieces: Vec<SlicePiece> = Vec::new();
+            for wnd in cuts.windows(2) {
+                let (a, b) = (wnd[0], wnd[1]);
+                let readers: Vec<usize> = by_cl
+                    .iter()
+                    .filter(|(_, ivs)| ivs.iter().any(|&(x, y)| x < b && a < y))
+                    .map(|(c, _)| *c)
+                    .collect();
+                match pieces.last_mut() {
+                    Some(l) if l.readers == readers && l.b1 == a => l.b1 = b,
+                    _ => pieces.push(SlicePiece {
+                        b0: a,
+                        b1: b,
+                        readers,
+                    }),
+                }
+            }
+            if pieces.len() > 1 && pieces.len() <= max_pieces {
+                slice_info.insert(v, pieces);
+            }
+        }
+        if std::env::var_os("CARC_SLICE_LOG").is_some() {
+            for (v, ps) in &slice_info {
+                eprintln!(
+                    "SLICE v{v} {} pieces readers {:?}",
+                    ps.len(),
+                    ps.iter().map(|p| p.readers.len()).collect::<Vec<_>>()
+                );
+            }
+            eprintln!("SLICE {} variables", slice_info.len());
+        }
+    }
     // ---- contiguous output blocks (`region.rs`): the cluster compares one block of bytes instead
     // of a scalar snapshot per output. `CARC_NO_REGION=1` (generation time) keeps the scalars.
     let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> = if dirty_readers.is_some() {
@@ -4337,7 +4463,9 @@ fn plan_with(
         for (c, cb) in cl_blocks.iter_mut().enumerate() {
             let cand: Vec<(usize, u32)> = cluster_outs(c)
                 .into_iter()
-                .filter(|v| !is_arr(*v) && !var_block.contains_key(v))
+                .filter(|v| {
+                    !is_arr(*v) && !var_block.contains_key(v) && !slice_info.contains_key(v)
+                })
                 .filter_map(|v| {
                     let w = *nat_top.get(&v)?;
                     (w <= 128).then(|| (v, crate::fast::tbits(w) / 8))
@@ -4521,130 +4649,6 @@ fn plan_with(
     // ---- cluster fusion (`fuse.rs`): which unit bodies are inlined into their cluster function and
     // which variables become locals of it. `CARC_NO_FUSE=1` (generation time) keeps every unit a
     // call and every variable stored.
-    let fuse_on = dirty_readers.is_some()
-        && !crate::fuse::disabled()
-        && !crate::fuse::observed()
-        && d.exports.is_empty()
-        && !d.imports.iter().any(|i| i.context);
-    // ---- slice marks (default on, `CARC_NO_SLICE_MARKS=1` off): a wide variable that comb steps write and read by
-    // constant bit selects wakes only the readers of the bytes that changed. For each such variable
-    // the byte pieces with their reader clusters; the writer cluster compares the pieces it can
-    // write (`track::ne_range`) and sets the marks of the readers of the changed pieces. The
-    // readers' byte intervals come from the narrowed read sets of the analysis (`Unit::reads_narrow`),
-    // which only this code looks at (the schedule keeps the whole-variable reads).
-    struct SlicePiece {
-        b0: usize,
-        b1: usize,
-        readers: Vec<usize>,
-    }
-    let mut slice_info: HashMap<usize, Vec<SlicePiece>> = HashMap::new();
-    if fuse_on && cl_bf && lm_bit.is_empty() && carc_analyze::footprint::slice_marks() {
-        let max_pieces: usize = std::env::var("CARC_SLICE_MAX")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(1024);
-        let mut cand: Vec<usize> = dirty_readers
-            .as_ref()
-            .map(|r| r.keys().copied().collect())
-            .unwrap_or_default();
-        cand.sort_unstable();
-        for v in cand {
-            let vid = carc_ir::VarId::new(v);
-            let Some(&w) = nat_top.get(&v) else { continue };
-            if w <= 128
-                || nat_array(d, top_def, vid).is_some()
-                || crate::fast::quad_w(d, top_def, vid).is_some()
-            {
-                continue;
-            }
-            let size = crate::fast::tbits(w) as usize / 8;
-            // byte intervals per reader cluster (None: the whole variable)
-            let mut by_cl: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
-            let mut ok = true;
-            for &r in &dirty_readers.as_ref().expect("readers")[&v] {
-                let mut ivs: Vec<(usize, usize)> = Vec::new();
-                let mut whole = false;
-                for u in dsteps[r].units() {
-                    let inst = &insts[&u.inst];
-                    if inst.def != top_def {
-                        whole = true;
-                        break;
-                    }
-                    let da = &an.defs[inst.def];
-                    let un = &da.units[u.unit];
-                    let of_var = |set: &carc_analyze::AccessSet| -> Vec<(u64, u64, bool)> {
-                        set.iter()
-                            .filter(|a| {
-                                matches!(&da.slots.slots[a.slot].kind,
-                                    carc_analyze::slots::SlotKind::Var(vv) if vv.index() == v)
-                            })
-                            .map(|a| (a.lo, a.hi, a.exact))
-                            .collect()
-                    };
-                    let (full, narrow) = (
-                        of_var(&un.reads),
-                        un.reads_narrow.as_ref().map(of_var).unwrap_or_default(),
-                    );
-                    if full.is_empty() || narrow.is_empty() {
-                        whole = true;
-                        break;
-                    }
-                    for (lo, hi, _) in narrow {
-                        ivs.push(((lo / 8) as usize, (hi.div_ceil(8) as usize).min(size)));
-                    }
-                }
-                if whole {
-                    ivs = vec![(0, size)];
-                }
-                if ivs.iter().any(|(a, b)| a >= b) {
-                    ok = false;
-                    break;
-                }
-                by_cl.entry(cl_of[r]).or_default().extend(ivs);
-            }
-            if !ok {
-                continue;
-            }
-            let mut cuts: BTreeSet<usize> = BTreeSet::from([0, size]);
-            for ivs in by_cl.values() {
-                for &(a, b) in ivs {
-                    cuts.insert(a);
-                    cuts.insert(b);
-                }
-            }
-            let cuts: Vec<usize> = cuts.into_iter().collect();
-            let mut pieces: Vec<SlicePiece> = Vec::new();
-            for wnd in cuts.windows(2) {
-                let (a, b) = (wnd[0], wnd[1]);
-                let readers: Vec<usize> = by_cl
-                    .iter()
-                    .filter(|(_, ivs)| ivs.iter().any(|&(x, y)| x < b && a < y))
-                    .map(|(c, _)| *c)
-                    .collect();
-                match pieces.last_mut() {
-                    Some(l) if l.readers == readers && l.b1 == a => l.b1 = b,
-                    _ => pieces.push(SlicePiece {
-                        b0: a,
-                        b1: b,
-                        readers,
-                    }),
-                }
-            }
-            if pieces.len() > 1 && pieces.len() <= max_pieces {
-                slice_info.insert(v, pieces);
-            }
-        }
-        if std::env::var_os("CARC_SLICE_LOG").is_some() {
-            for (v, ps) in &slice_info {
-                eprintln!(
-                    "SLICE v{v} {} pieces readers {:?}",
-                    ps.len(),
-                    ps.iter().map(|p| p.readers.len()).collect::<Vec<_>>()
-                );
-            }
-            eprintln!("SLICE {} variables", slice_info.len());
-        }
-    }
     let mut fuse_unit: HashMap<usize, crate::fuse::UnitBody> = HashMap::new();
     let mut fuse_locals: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); ncl];
     if fuse_on {
@@ -4845,9 +4849,7 @@ fn plan_with(
         let prof_cl = prof_cl_path.is_some() && cl_bf;
         // `CARC_PROF_WAKE=<file>` (measurement only): per cluster, how often the run saw a change of a
         // read bit (class 2), of an unread bit only (1), of nothing (0), the first run (3), crossed with
-        // whether an output changed; per read variable the same by variable. `<file>.wake` at exit, and
-        // `<file>.wake.hist`: per (cluster, set of read variables that really changed) the runs and the wasted runs
-        // (the first 64 read variables of a cluster are tracked).
+        // whether an output changed; per read variable the same by variable. `<file>.wake` at exit.
         struct Wk {
             total: usize,
             map: String,

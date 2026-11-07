@@ -2667,10 +2667,10 @@ fn clock_reading_steps_get_their_own_clusters() {
     );
 }
 
-/// v8-wake2: fewer clock readers than half a cluster are not separated (`CARC_CLKSEP_MIN`): the reorder
-/// would only move the cluster boundaries after them (E902: 5 clock readers of 11348 steps cost +0.4 %
-/// instructions). The map of clusters to steps is the same with and without `CARC_CLKSEP`, and
-/// differs when the minimum is 0 (so the comparison can fail).
+/// v8-wake2: with `CARC_CLKSEP_MIN` (off by default) fewer clock readers than the minimum are not separated:
+/// the reorder would only move the cluster boundaries after them (E902: 5 clock readers of 11348 steps cost
+/// +0.4 % instructions, EL2's 7 gain 0.4 %). The map of clusters to steps is the same with and without
+/// `CARC_CLKSEP` when the minimum is above the reader count, and differs when it is 0 (so the comparison can fail).
 #[test]
 fn a_lone_clock_reader_keeps_the_schedule_order() {
     let _env = env_lock();
@@ -2688,7 +2688,7 @@ fn a_lone_clock_reader_keeps_the_schedule_order() {
             match mode {
                 "off" => std::env::set_var("CARC_NO_CLKSEP", "1"),
                 "min0" => std::env::set_var("CARC_CLKSEP_MIN", "0"),
-                _ => {}
+                _ => std::env::set_var("CARC_CLKSEP_MIN", "2"),
             }
         }
         let got = run_generated(&d, &format!("clksep1_{mode}"));

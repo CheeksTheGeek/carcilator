@@ -3574,13 +3574,14 @@ fn plan_with(
                     by_src
                 );
             }
-            // Fewer clock readers than half a cluster: there is nothing to separate, and the reorder
-            // only moves every later cluster boundary (E902: 5 of 11348 steps, +0.4 % instructions
-            // from the changed composition alone). `CARC_CLKSEP_MIN` (default `cs / 2`) steps.
+            // `CARC_CLKSEP_MIN=<n>` (default 0, off): keep the schedule's own order when fewer than `n`
+            // steps read a clock. With a handful of readers (E902 5, EL2 7 of 11-14 k steps) the
+            // reorder only moves every later cluster boundary; the effect is +0.4 % instructions on
+            // E902 and -0.4 % on EL2 (v8-wake2.md section 4), so no default.
             let min_clk: usize = std::env::var("CARC_CLKSEP_MIN")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(cs / 2);
+                .unwrap_or(0);
             if crate::fuse::rdsep_mode() == 0 && class.iter().filter(|c| **c != 0).count() < min_clk
             {
                 ((0..rw.len()).collect(), None)

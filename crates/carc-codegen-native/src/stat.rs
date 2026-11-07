@@ -3796,36 +3796,94 @@ fn plan_with(
             })
         };
         // the clocked units that may be skipped when nothing they read changed, with what they read
+        // Several units write one variable, each its own slice (an unrolled pipeline: `q[i] <= q[i-1]`
+        // per stage): a re-run of one restores only its own bits, so each may still be skipped when
+        // the bit intervals of every pair of writers are disjoint. `CARC_NO_SLICE_WRITERS=1` refuses.
+        let slice_writers_disjoint =
+            |v: usize, me: (usize, usize), all: &BTreeSet<(usize, usize)>| -> bool {
+                if std::env::var_os("CARC_NO_SLICE_WRITERS").is_some() {
+                    return false;
+                }
+                let var = carc_ir::VarId::new(v);
+                let ivs = |k: (usize, usize)| -> Option<Vec<(u64, u64)>> {
+                    if k.0 != top_def.index() {
+                        return None;
+                    }
+                    let da = &an.defs[top_def];
+                    let mut out = Vec::new();
+                    for a in da.units[carc_analyze::UnitId::new(k.1)].writes.iter() {
+                        if da.slots.as_var(a.slot) == Some(var) {
+                            out.push((a.lo, a.hi));
+                        }
+                    }
+                    (!out.is_empty()).then_some(out)
+                };
+                let Some(mine) = ivs(me) else {
+                    return false;
+                };
+                all.iter().filter(|k| **k != me).all(|k| {
+                    ivs(*k).is_some_and(|o| {
+                        o.iter()
+                            .all(|(l2, h2)| mine.iter().all(|(l, h)| h <= l2 || h2 <= l))
+                    })
+                })
+            };
         let mut skip_rd: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        // `CARC_NATIVE_LOG`: why a clocked unit is not skippable (it runs at every edge of its group)
+        let mut always_why: std::collections::BTreeMap<&'static str, usize> = Default::default();
         for g in &sch.clocked {
             for u in &g.units {
                 let key = (insts[&u.inst].def.index(), u.unit.index());
                 // (a split unit has state of its own: a run that starts a delay is not repeated by
                 // skipping the next one)
-                if skip_rd.contains_key(&key)
-                    || sys_units.contains(&key)
-                    || split_units.contains_key(&key)
-                    || impure(key.0, key.1)
-                {
+                if skip_rd.contains_key(&key) {
                     continue;
                 }
-                let Some((rd, wr)) = fn_io.get(&key) else {
-                    continue;
+                let why: Option<&'static str> = if sys_units.contains(&key) {
+                    Some("system task unit")
+                } else if split_units.contains_key(&key) {
+                    Some("split (timing control)")
+                } else if impure(key.0, key.1) {
+                    Some("impure op (call/trigger/syscall)")
+                } else if fn_io.get(&key).is_none() {
+                    Some("no access sets")
+                } else {
+                    let (rd, wr) = &fn_io[&key];
+                    if wr.iter().any(|(pre, _, _, _, _)| pre != "s") {
+                        Some("writes outside s")
+                    } else if wr.iter().any(|(_, v, _, _, _)| dyn_writes.contains(v)) {
+                        Some("writes a dynamically written variable")
+                    } else if wr.iter().any(|(_, v, _, _, _)| {
+                        writers
+                            .get(v)
+                            .is_none_or(|w| w.len() > 1 && !slice_writers_disjoint(*v, key, w))
+                    }) {
+                        Some("writes a variable another unit writes")
+                    } else if rd.iter().any(|(pre, _, o)| pre != "s" || *o != top_def) {
+                        Some("reads outside the top state")
+                    } else if rd.iter().any(|(_, v, _)| {
+                        dyn_writes.contains(v)
+                            && nat_array(d, top_def, carc_ir::VarId::new(*v)).is_some()
+                    }) {
+                        Some("reads a dynamically written array")
+                    } else {
+                        None
+                    }
                 };
-                if wr.iter().any(|(pre, v, _, _, _)| {
-                    pre != "s"
-                        || dyn_writes.contains(v)
-                        || writers.get(v).is_none_or(|w| w.len() > 1)
-                }) || rd.iter().any(|(pre, v, o)| {
-                    pre != "s"
-                        || *o != top_def
-                        || (dyn_writes.contains(v)
-                            && nat_array(d, top_def, carc_ir::VarId::new(*v)).is_some())
-                }) {
+                if let Some(w) = why {
+                    *always_why.entry(w).or_default() += 1;
                     continue;
                 }
+                let (rd, _) = &fn_io[&key];
                 skip_rd.insert(key, rd.iter().map(|(_, v, _)| *v).collect());
             }
+        }
+        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!(
+                "carc-native: clocked units: {} skippable, not skippable by reason {:?}",
+                skip_rd.len(),
+                always_why
+            );
         }
         let order: Vec<(usize, &UnitRef, bool)> = if use_disp {
             // A body with timing controls is a coroutine in Verilator's active region: it runs

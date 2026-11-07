@@ -2378,7 +2378,10 @@ impl<'a, 'b> Em<'a, 'b> {
         match &vd.op {
             Op::Read(p) => {
                 let e = self.read_expr(p, ty)?;
+                // an integer-typed read (`tv`) is the operand of a typed extract (`(v2 >> 1) & 1`)
+                // that names its local: the read has to assign it
                 if self.lazy_reads().contains(&vid)
+                    && self.tv(vid).is_none()
                     && let Some(bare) = e.strip_suffix(".clone()")
                     && bare.starts_with("w.")
                 {

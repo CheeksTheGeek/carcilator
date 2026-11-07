@@ -2753,6 +2753,114 @@ fn wide_variable_wakes_readers_by_byte() {
     );
 }
 
+/// v8-vx: several clocked units that write disjoint slices of one register (an unrolled pipeline) are
+/// skippable like any single-writer flop, instead of running at every edge (`CARC_NO_SLICE_WRITERS`).
+/// `slicewriters.sv` also has two overlapping writers of one register, which must keep running.
+/// Native equals the interpreter in both modes. Red first: with the switch the pipeline stages are
+/// "always" units (`s.cm[w] |= 0x..` at the top of `crun`); without it only the overlapping pair is.
+#[test]
+fn disjoint_slice_writers_of_one_register_are_skippable() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/slicewriters.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let mut always = Vec::new();
+    for off in [true, false] {
+        unsafe {
+            if off {
+                std::env::set_var("CARC_NO_SLICE_WRITERS", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("slicewriters_{off}"));
+        unsafe {
+            std::env::remove_var("CARC_NO_SLICE_WRITERS");
+        }
+        assert_eq!(
+            want, got,
+            "native (switch {off}) differs from the interpreter"
+        );
+        assert!(
+            got.1.contains("cyc=60"),
+            "the design did not run: {}",
+            got.1
+        );
+        let src = last_source();
+        let top = src.split("fn crun0(").nth(1).expect("crun0 in the source");
+        let mask = top
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("s.cm[0] |= 0x"))
+            .map(|m| u64::from_str_radix(m.trim_end_matches("u64;"), 16).expect("mask"))
+            .unwrap_or(0);
+        always.push(mask.count_ones());
+    }
+    assert!(
+        always[1] < always[0],
+        "disjoint slice writers must be skippable: always-run units off {} on {}",
+        always[0],
+        always[1]
+    );
+}
+
+/// v8-vx: a clocked unit that reports on some path (a checker `$display`, an immediate assertion's
+/// `$error`) is skippable while its inputs are unchanged and its last run printed nothing
+/// (`CARC_SILENT_SKIP=1`, opt-in). It runs at every edge while it reports, and `$assertoff`/`$asserton` make
+/// it run again. `silentskip.sv` checks native == interpreter in both modes (a persistent failure
+/// reported at every edge, assertions switched off and on with unchanged inputs). Red first: without the
+/// switch the checker and the assertion are "always" units (`s.cm[w] |= 0x..` at the top of `crun`).
+#[test]
+fn reporting_units_skip_while_silent() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/silentskip.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    unsafe {
+        std::env::set_var("CARC_CLCLK", "1");
+    }
+    let mut always = Vec::new();
+    for off in [true, false] {
+        unsafe {
+            if !off {
+                std::env::set_var("CARC_SILENT_SKIP", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("silentskip_{off}"));
+        unsafe {
+            std::env::remove_var("CARC_SILENT_SKIP");
+        }
+        assert_eq!(
+            want, got,
+            "native (switch {off}) differs from the interpreter"
+        );
+        assert!(
+            got.1.contains("CHK a=210"),
+            "the checker never reported: {}",
+            got.1
+        );
+        assert!(
+            got.1.contains("ASRT"),
+            "the assertion never reported: {}",
+            got.1
+        );
+        let src = last_source();
+        let top = src.split("fn crun0(").nth(1).expect("crun0 in the source");
+        let mask = top
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("s.cm[0] |= 0x"))
+            .map(|m| u64::from_str_radix(m.trim_end_matches("u64;"), 16).expect("mask"))
+            .unwrap_or(0);
+        always.push(mask.count_ones());
+    }
+    unsafe {
+        std::env::remove_var("CARC_CLCLK");
+    }
+    assert!(
+        always[1] < always[0],
+        "reporting units must be skippable: always-run units off {} on {}",
+        always[0],
+        always[1]
+    );
+}
+
 /// v8-wake2: a 65..128-bit select vector (a `u128`, outside the sliced variables of v8-wake) written and
 /// read one bit at a time wakes only the readers of the byte that changed (`CARC_SLICE_WIDE`).
 #[test]

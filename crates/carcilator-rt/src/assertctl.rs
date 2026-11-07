@@ -33,7 +33,7 @@ pub enum AssertQuery {
 
 /// `m_assertOn`, `m_assertLock`, the pass/fail masks, the kill counters and
 /// `m_assertCtlsLocked` (`+verilator+assert+lock`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssertState {
     on: u32,
     lock: u32,

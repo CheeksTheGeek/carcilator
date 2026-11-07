@@ -161,6 +161,7 @@ increment, and the measured event-kernel share left on 16x8 is 25 %.
 ## 9. Results
 | config / test | before this round | after | Verilator |
 |---|---|---|---|
+| XiangShan default-chisel3 hello | 99.1 s | 20.55 s (build 2400 s, was 2783) | 16.3 s (1.26x) |
 | XiangShan mini-chisel3 hello | 15.6 s | 1.39 s | 1.49 s (0.93x) |
 | HammerBlade 16x8 hello | 46.7 s | 42.97 s | 24.5 s (1.75x) |
 | HammerBlade 16x8 amoadd | 374 s | 370.6 s | 199.8 s (1.85x) |

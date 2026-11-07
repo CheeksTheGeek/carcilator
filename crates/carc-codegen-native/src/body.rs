@@ -664,6 +664,10 @@ pub(crate) struct Em<'a, 'b> {
     lazy: std::cell::OnceCell<std::collections::BTreeSet<ValueId>>,
     /// The read expression of a lazy read, used in place of its value by the `Extract`.
     lazy_expr: std::collections::BTreeMap<ValueId, String>,
+    /// A lazy read of a wide native field (`bvw(W, &place)`): value -> (width, place). A constant
+    /// or dynamic select of at most 128 bits reads the words in place (`w_get`) instead of building
+    /// a `BitVec` of the whole field (`CARC_NO_LAZY_WIDE=1` = off).
+    lazy_wide: std::collections::BTreeMap<ValueId, (u32, String)>,
 }
 
 fn rust_str(s: &str) -> String {
@@ -704,6 +708,7 @@ impl<'a, 'b> Em<'a, 'b> {
             scalar: std::cell::OnceCell::new(),
             lazy: std::cell::OnceCell::new(),
             lazy_expr: std::collections::BTreeMap::new(),
+            lazy_wide: std::collections::BTreeMap::new(),
         }
     }
 
@@ -737,6 +742,9 @@ impl<'a, 'b> Em<'a, 'b> {
                         Some(Place::Var(v)) => {
                             written.insert(v.index());
                         }
+                        // a body-local (a loop counter) is no variable a read can alias
+                        Some(Place::Local(_))
+                            if std::env::var_os("CARC_NO_LAZY_LOCALS").is_none() => {}
                         _ => return out,
                     }
                 }
@@ -1645,6 +1653,50 @@ impl<'a, 'b> Em<'a, 'b> {
     }
 
     fn store_core_in(&self, pr: &PRes, nv: &str, mode: CoreMode) -> String {
+        let slow = self.store_core_gen(pr, nv, mode);
+        // A slice of at most 128 bits stored into a wide native field nobody waits on: put the
+        // bits into the words in place, no `BitVec` of the whole field (built, merged and
+        // converted back per store: 150 stores per activation of a Caliptra comb unit).
+        // `CARC_NO_WIDE_PUT=1` = old.
+        if mode == CoreMode::Plain
+            && let Some((i, w)) = pr.native
+            && w > 128
+            && !pr.narr
+            && pr.net.is_none()
+            && !pr.val
+            && !pr.nonbit
+            && pr.elems.is_empty()
+            && pr.dsteps.is_empty()
+            && pr.lsb.is_some()
+            && (1..=128).contains(&pr.width)
+            && nv == "nv"
+            && let Some(c) = pr.notify
+            && !crate::fast::is_forced_native(
+                self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                    .def
+                    .index(),
+                i,
+            )
+            && std::env::var_os("CARC_NO_WIDE_PUT").is_none()
+        {
+            let mut fast = format!("w_put(&mut w.sd.v{i}, {w}, lb, {}, ub(&nv));\n", pr.width);
+            if crate::fast::np_synced(
+                self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                    .def
+                    .index(),
+                i,
+            ) {
+                let _ = writeln!(fast, "w.sd.np{i} = w.sd.v{i};");
+            }
+            if self.cx.dirty.contains(&(c as usize)) {
+                let _ = writeln!(fast, "k.dirty_in({c});");
+            }
+            return format!("if !k.watched({c}) {{ {fast} }} else {{ {slow} }}\n");
+        }
+        slow
+    }
+
+    fn store_core_gen(&self, pr: &PRes, nv: &str, mode: CoreMode) -> String {
         let base = if pr.native.is_some() {
             "cur".to_string()
         } else {
@@ -2386,6 +2438,18 @@ impl<'a, 'b> Em<'a, 'b> {
                     && bare.starts_with("w.")
                 {
                     self.lazy_expr.insert(vid, bare.to_string());
+                } else if self.lazy_reads().contains(&vid)
+                    && self.tv(vid).is_none()
+                    && std::env::var_os("CARC_NO_LAZY_WIDE").is_none()
+                    && let Some(inner) = e
+                        .strip_suffix(".clone()")
+                        .and_then(|b| b.strip_prefix("bvw("))
+                        .and_then(|b| b.strip_suffix(')'))
+                    && let Some((wd, place)) = inner.split_once(", &")
+                    && let Ok(wd) = wd.parse::<u32>()
+                    && place.starts_with("w.")
+                {
+                    self.lazy_wide.insert(vid, (wd, place.to_string()));
                 } else {
                     self.assign(vid, &e);
                 }
@@ -2463,6 +2527,16 @@ impl<'a, 'b> Em<'a, 'b> {
                 let Rt::Bits { w, four, .. } = self.rtv(ty)? else {
                     return unsup("extract of a non-bit result");
                 };
+                if let Some((wd, place)) = self.lazy_wide.get(value).cloned()
+                    && *width <= 128
+                {
+                    let idx = self.idx_expr(*lsb);
+                    let e = format!(
+                        "{{ let lo = {idx}; match lo {{ Some(l) if l >= 0 && l + {width}i64 <= {wd}i64 => ops::fit(bv({width}, w_get(&{place}, {wd}, l, {width})), {w}, {four}), _ => ops::extract(&bvw({wd}, &{place}), lo, {width}, {w}, {four}) }} }}"
+                    );
+                    self.assign(vid, &e);
+                    return Ok(());
+                }
                 let src = match self.lazy_expr.get(value) {
                     Some(e) => e.clone(),
                     None => self.vn(*value),

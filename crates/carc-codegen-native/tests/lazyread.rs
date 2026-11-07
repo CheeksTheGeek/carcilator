@@ -60,3 +60,87 @@ endmodule
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("y=1"), "{}", got.1);
 }
+
+/// An event-driven body that selects a few bits of a wide native field reads the words in place
+/// instead of building a `BitVec` of the whole field per select (Caliptra hello: two comb units
+/// copied a 5 993-bit struct 150 times per activation). `CARC_NO_LAZY_WIDE=1` = old.
+#[test]
+fn dynamic_select_of_a_wide_native_field_reads_the_words() {
+    let d = elaborate_src(
+        "wide_sel",
+        r#"
+module top;
+  logic clk = 0;
+  logic [599:0] wide = 600'hdeadbeefcafe0123456789abcdef;
+  logic [15:0] st;
+  wire [7:0] y = st[7:0];
+  logic [3:0] sel = 0;
+  int cyc = 0;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin
+    wide <= {wide[598:0], wide[599] ^ wide[7]};
+    sel <= sel + 3;
+    cyc <= cyc + 1;
+  end
+  always_comb begin
+    for (int i = 0; i < 8; i++) st[i] = wide[sel * 40 + i * 3 + 590 - 8 * sel];
+  end
+  always_comb begin
+    for (int i = 0; i < 4; i++) st[8 + i * 2 +: 2] = wide[i * 7 + 3 +: 2];
+  end
+  always @(posedge clk) begin
+    $display("%0d y=%h st=%h sel=%0d", cyc, y, st, sel);
+    if (cyc == 20) $finish;
+  end
+endmodule
+"#,
+    );
+    let want = interp(&d);
+    let got = run_generated(&d, "lazywide");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        last_source().contains("w_get(&w.sd."),
+        "the select copies the whole field"
+    );
+}
+
+/// The slice stores of that body go into the words in place while nothing waits on the field
+/// (`CARC_NO_WIDE_PUT=1` = old).
+#[test]
+fn dynamic_slice_store_into_a_wide_native_field_puts_the_words() {
+    let d = elaborate_src(
+        "wide_put",
+        r#"
+module top;
+  logic clk = 0;
+  logic [599:0] wide = 600'hdeadbeefcafe0123456789abcdef;
+  logic [159:0] st;
+  logic [3:0] sel = 0;
+  int cyc = 0;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin
+    wide <= {wide[598:0], wide[599] ^ wide[7]};
+    sel <= sel + 3;
+    cyc <= cyc + 1;
+  end
+  always_comb begin
+    for (int i = 0; i < 20; i++) st[i * 4 +: 4] = wide[sel * 40 + i * 7 +: 4];
+  end
+  always_comb begin
+    for (int i = 0; i < 20; i++) st[80 + i * 4 +: 4] = wide[i * 7 + 3 +: 4] ^ sel;
+  end
+  always @(posedge clk) begin
+    $display("%0d st=%h sel=%0d", cyc, st, sel);
+    if (cyc == 20) $finish;
+  end
+endmodule
+"#,
+    );
+    let want = interp(&d);
+    let got = run_generated(&d, "widput");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        last_source().contains("w_put(&mut w.sd."),
+        "the slice store builds a BitVec of the field"
+    );
+}

@@ -386,6 +386,127 @@ fn chunk_stmt_fns(name: &str, stmts: &str, code: &mut String, functions: &mut us
     calls
 }
 
+/// What a clocked unit's body does besides computing values (lane v8-vx).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum UnitFx {
+    /// A call, trigger test, DPI call or a system task whose result or effect a skipped run would lose.
+    Impure,
+    /// Pure system functions at most (`$countones`...): a run with unchanged inputs is a no-op.
+    Pure,
+    /// Reports through `$display`/`$error`/`$finish`... on some path: a run with unchanged inputs is a
+    /// no-op as long as the previous run reported nothing (see [`silent_ok`]).
+    Reports,
+}
+
+fn unit_fx(body: &carc_ir::Body) -> UnitFx {
+    use carc_ir::{DisplayKind, SysFn};
+    let mut fx = UnitFx::Pure;
+    for vd in body.values.iter() {
+        match &vd.op {
+            Op::Triggered(_) | Op::Call { .. } | Op::DpiCall { .. } => return UnitFx::Impure,
+            Op::SysCall(f, _) => match f {
+                SysFn::CountOnes
+                | SysFn::OneHot
+                | SysFn::OneHot0
+                | SysFn::IsUnknown
+                | SysFn::Clog2 => {}
+                SysFn::Display {
+                    kind: DisplayKind::Display | DisplayKind::Write,
+                    fd: false,
+                    ..
+                }
+                | SysFn::Severity { .. }
+                | SysFn::Finish { .. }
+                | SysFn::Stop { .. }
+                | SysFn::StopIgnored
+                | SysFn::AssertCtlGet { .. }
+                | SysFn::Time
+                | SysFn::STime
+                | SysFn::RealTime
+                | SysFn::SFormatF { .. } => fx = UnitFx::Reports,
+                _ => return UnitFx::Impure,
+            },
+            _ => {}
+        }
+    }
+    fx
+}
+
+/// A unit whose reports may be skipped while its inputs are unchanged and its last run reported
+/// nothing: the time is read only to be printed (a condition on `$time` is an input no variable
+/// shows), and the report is not made on every run (a `$display` in the entry block would print at
+/// every edge, so the unit would never be skipped and only pay for the bookkeeping).
+fn silent_ok(body: &carc_ir::Body) -> bool {
+    use carc_ir::SysFn;
+    let reports = |op: &Op| {
+        matches!(
+            op,
+            Op::SysCall(
+                SysFn::Display { .. }
+                    | SysFn::Severity { .. }
+                    | SysFn::Finish { .. }
+                    | SysFn::Stop { .. },
+                _
+            )
+        )
+    };
+    if body.blocks[body.entry]
+        .ops
+        .iter()
+        .any(|v| reports(&body.values[*v].op))
+    {
+        return false;
+    }
+    // values derived from the time may reach the arguments of a report and nothing else
+    let mut tainted: BTreeSet<carc_ir::ValueId> = body
+        .values
+        .iter_enumerated()
+        .filter(|(_, vd)| {
+            matches!(
+                vd.op,
+                Op::SysCall(SysFn::Time | SysFn::STime | SysFn::RealTime, _)
+            )
+        })
+        .map(|(id, _)| id)
+        .collect();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (id, vd) in body.values.iter_enumerated() {
+            if tainted.contains(&id) {
+                continue;
+            }
+            let mut uses = false;
+            vd.op.operands(&mut |x| uses |= tainted.contains(&x));
+            if !uses {
+                continue;
+            }
+            match &vd.op {
+                op if reports(op) => {}
+                Op::SysCall(SysFn::SFormatF { .. }, _) => {
+                    // a formatted string reaches a report, or something this check cannot follow
+                    tainted.insert(id);
+                    grew = true;
+                }
+                op if op.has_effect() => return false,
+                _ => {
+                    tainted.insert(id);
+                    grew = true;
+                }
+            }
+        }
+    }
+    for b in body.blocks.iter() {
+        let mut uses = false;
+        b.term.operands(&mut |x| uses |= tainted.contains(&x));
+        if uses {
+            return false;
+        }
+    }
+    // a tainted string must end in a report as well
+    true
+}
+
 /// Close a segment of dispatching clocked groups: the flag masks of its groups, then a call of each
 /// `crun` word of the segment in order to `run`, and the commits of the targets of the units that
 /// ran to `commit`.
@@ -3762,6 +3883,8 @@ fn plan_with(
     let mut clk_readers: HashMap<usize, Vec<usize>> = HashMap::new();
     // bits of the units that run whenever their group fires (side effects, several writers)
     let mut clk_always: Vec<usize> = Vec::new();
+    // skippable clocked units that report on some path (`$error`...): they rerun after a run that printed
+    let mut silent_units: BTreeSet<(usize, usize)> = BTreeSet::new();
     // the number of bits including the gaps that start segments on a fresh word
     let mut clk_bit_total = 0usize;
     // the bits handed out (units of a cluster share one)
@@ -3781,20 +3904,16 @@ fn plan_with(
                 }
             }
         }
-        let impure = |def: usize, unit: usize| -> bool {
+        let unit_body = |def: usize, unit: usize| -> &carc_ir::Body {
             let dfn = carc_ir::DefId::new(def);
             let u = &an.defs[dfn].units[carc_analyze::UnitId::new(unit)];
             let bid = match u.origin {
                 UnitOrigin::Proc(p) => d.defs[dfn].procs[p].body,
                 UnitOrigin::Conn { body, .. } => body,
             };
-            d.defs[dfn].bodies[bid].values.iter().any(|vd| {
-                matches!(
-                    vd.op,
-                    Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
-                )
-            })
+            &d.defs[dfn].bodies[bid]
         };
+        let no_silent = std::env::var_os("CARC_NO_SILENT_SKIP").is_some();
         // the clocked units that may be skipped when nothing they read changed, with what they read
         // Several units write one variable, each its own slice (an unrolled pipeline: `q[i] <= q[i-1]`
         // per stage): a re-run of one restores only its own bits, so each may still be skipped when
@@ -3831,6 +3950,7 @@ fn plan_with(
         let mut skip_rd: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
         // `CARC_NATIVE_LOG`: why a clocked unit is not skippable (it runs at every edge of its group)
         let mut always_why: std::collections::BTreeMap<&'static str, usize> = Default::default();
+        silent_units.clear();
         for g in &sch.clocked {
             for u in &g.units {
                 let key = (insts[&u.inst].def.index(), u.unit.index());
@@ -3839,12 +3959,17 @@ fn plan_with(
                 if skip_rd.contains_key(&key) {
                     continue;
                 }
-                let why: Option<&'static str> = if sys_units.contains(&key) {
+                let fx = unit_fx(unit_body(key.0, key.1));
+                let silent = fx == UnitFx::Reports
+                    && !no_silent
+                    && sys_units.contains(&key)
+                    && silent_ok(unit_body(key.0, key.1));
+                let why: Option<&'static str> = if fx == UnitFx::Reports && !silent {
                     Some("system task unit")
+                } else if fx == UnitFx::Impure {
+                    Some("impure op (call/trigger/syscall)")
                 } else if split_units.contains_key(&key) {
                     Some("split (timing control)")
-                } else if impure(key.0, key.1) {
-                    Some("impure op (call/trigger/syscall)")
                 } else if fn_io.get(&key).is_none() {
                     Some("no access sets")
                 } else {
@@ -3875,13 +4000,17 @@ fn plan_with(
                     continue;
                 }
                 let (rd, _) = &fn_io[&key];
+                if silent {
+                    silent_units.insert(key);
+                }
                 skip_rd.insert(key, rd.iter().map(|(_, v, _)| *v).collect());
             }
         }
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
             eprintln!(
-                "carc-native: clocked units: {} skippable, not skippable by reason {:?}",
+                "carc-native: clocked units: {} skippable ({} of them report on some path and rerun after a report), not skippable by reason {:?}",
                 skip_rd.len(),
+                silent_units.len(),
                 always_why
             );
         }
@@ -6254,6 +6383,16 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             }
         }
     }
+    let no_silent_skip = std::env::var_os("CARC_NO_SILENT_SKIP").is_some();
+    let unit_body_of = |def: usize, unit: usize| -> &carc_ir::Body {
+        let dfn = carc_ir::DefId::new(def);
+        let u = &an.defs[dfn].units[carc_analyze::UnitId::new(unit)];
+        let bid = match u.origin {
+            UnitOrigin::Proc(p) => d.defs[dfn].procs[p].body,
+            UnitOrigin::Conn { body, .. } => body,
+        };
+        &d.defs[dfn].bodies[bid]
+    };
     for (gi, (gtrigs, gunits)) in mgroups.iter().enumerate() {
         let mut cond: Vec<String> = gtrigs
             .iter()
@@ -6372,6 +6511,31 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     )
                 }
                 None => inner,
+            };
+            // A unit that reports on some path (`$error`...) is skipped while its inputs are unchanged,
+            // except after a run that printed: it then keeps its bit, so that a failing assertion is
+            // reported at every edge it fails at (`CARC_NO_SILENT_SKIP=1` keeps such units running always).
+            let inner = match clk_bit.get(&ukey) {
+                Some(b) if silent_units.contains(&ukey) => format!(
+                    "{{ let fx = c.fx; {inner} if c.fx != fx {{ s.cm[{}] |= {:#x}u64; }} }}",
+                    b / 64,
+                    1u64 << (b % 64)
+                ),
+                _ => inner,
+            };
+            // a unit that changes the assertion-control state wakes the silent units that follow it in
+            // this round (the round-start check only sees changes made before the round)
+            let inner = if !silent_units.is_empty()
+                && !no_silent_skip
+                && clk_bit.contains_key(&ukey)
+                && unit_body_of(ukey.0, ukey.1)
+                    .values
+                    .iter()
+                    .any(|vd| matches!(vd.op, Op::SysCall(carc_ir::SysFn::AssertCtl { .. }, _)))
+            {
+                format!("{{ {inner} if c.assert_changed() {{ silent_wake(s); }} }}")
+            } else {
+                inner
             };
             let mut pending_arm: Option<(usize, String, String)> = None;
             if gd {
@@ -6615,7 +6779,30 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         if let Some(sg) = open_seg.take() {
             flush_seg(&mut run, &mut commit, &mut fw_set, seg_words[sg]);
         }
-        run = format!("        let mut fw = [0u64; {clk_words}];\n{run}");
+        // the assertion-control state decides whether a silent unit would report: when it changes,
+        // the units that skip on that ground run again
+        let mut silent_w = vec![0u64; clk_words];
+        for k in &silent_units {
+            if let Some(b) = clk_bit.get(k) {
+                silent_w[b / 64] |= 1u64 << (b % 64);
+            }
+        }
+        let mut ctl = String::new();
+        if silent_w.iter().any(|m| *m != 0) {
+            let mut f = format!("#[inline(never)]\nfn silent_wake(s: &mut D{tdi}) {{\n");
+            for (w, m) in silent_w.iter().enumerate() {
+                if *m != 0 {
+                    let _ = writeln!(f, "    s.cm[{w}] |= {m:#x}u64;");
+                }
+            }
+            f.push_str("}\n\n");
+            code.push_str(&f);
+            functions += 1;
+            ctl.push_str(
+                "        if k.ctx.assert_changed() {\n            silent_wake(s);\n        }\n",
+            );
+        }
+        run = format!("        let mut fw = [0u64; {clk_words}];\n{ctl}{run}");
     }
     let any_expr = if any.is_empty() {
         "false".to_string()

@@ -127,6 +127,11 @@ pub struct Context {
     pub dump_tried: bool,
     /// Assertion-control state (`$assertcontrol`, `+verilator+noassert`).
     pub assert: crate::assertctl::AssertState,
+    /// Writes to the output so far (wrapping): a generated unit that must not be skipped after a run
+    /// that printed compares it before and after the run (lane v8-vx).
+    pub fx: u32,
+    /// The assertion-control state when [`Context::assert_changed`] last looked.
+    assert_seen: crate::assertctl::AssertState,
     pub(crate) files: crate::fileio::FileTable,
     /// Functional coverage (covergroups).
     pub cov: crate::cov::CovDb,
@@ -173,6 +178,8 @@ impl Context {
             dumpfile: String::new(),
             dump_tried: false,
             assert: crate::assertctl::AssertState::default(),
+            fx: 0,
+            assert_seen: crate::assertctl::AssertState::default(),
             files: crate::fileio::FileTable::new(),
             cov: crate::cov::CovDb::new(),
             args_loaded: false,
@@ -212,10 +219,22 @@ impl Context {
 
     /// `VL_PRINTF`.
     pub fn print(&mut self, bytes: &[u8]) {
+        self.fx = self.fx.wrapping_add(1);
         match &mut self.out {
             Sink::Stdout => crate::fileio::c_stdout_write(bytes),
             Sink::Capture(v) => v.extend_from_slice(bytes),
         }
+    }
+
+    /// True once after the assertion-control state changed (`$assertoff` and friends): the units that
+    /// skip while their last run was silent run again, since the state decides whether they report.
+    #[inline]
+    pub fn assert_changed(&mut self) -> bool {
+        if self.assert == self.assert_seen {
+            return false;
+        }
+        self.assert_seen = self.assert.clone();
+        true
     }
 
     /// The first `$dumpvars` (`_traceDumpOpen`): the file to open. Later calls give `None`, and so

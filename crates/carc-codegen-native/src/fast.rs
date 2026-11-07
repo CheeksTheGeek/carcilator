@@ -234,7 +234,11 @@ pub(crate) fn wide_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     }
     let i = d.types.bits_info(t)?;
     // above PLAIN_WIDE only a single variable (a bus), never an array of them
-    let top = if len == 1 { max_wide_var() } else { max_wide().min(PLAIN_WIDE) };
+    let top = if len == 1 {
+        max_wide_var()
+    } else {
+        max_wide().min(PLAIN_WIDE)
+    };
     (!i.four_state && i.width > 128 && i.width <= top).then_some(i.width)
 }
 

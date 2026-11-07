@@ -32,7 +32,6 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     d
 }
 
-
 const TILE: &str = r#"
 module tile #(parameter W = 1700)(input clk, input rst, input [W-1:0] in, output [W-1:0] out, input [31:0] id);
   logic [W-1:0] r;
@@ -92,9 +91,19 @@ fn bus_over_the_plain_limit_is_a_native_field() {
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("sum="), "{}", got.1);
     let src = last_source();
-    assert!(src.contains("[u64; 425]"), "the bus is not a native wide field");
-    assert!(src.contains("w_ins(&mut s.v"), "the lanes are not stored in place");
-    assert_eq!(last_forced_dynamic(), 0, "a unit of the ring runs on the event kernel");
+    assert!(
+        src.contains("[u64; 425]"),
+        "the bus is not a native wide field"
+    );
+    assert!(
+        src.contains("w_ins(&mut s.v"),
+        "the lanes are not stored in place"
+    );
+    assert_eq!(
+        last_forced_dynamic(),
+        0,
+        "a unit of the ring runs on the event kernel"
+    );
 }
 
 /// An An undriven lane (X) must not change the result: native == interpreter as the interpreter.
@@ -118,5 +127,88 @@ fn no_bus_switch_keeps_the_kernel_value() {
     let src = last_source();
     unsafe { std::env::remove_var("CARC_NO_BUS") };
     assert_eq!(want, got, "native differs from the interpreter");
-    assert!(!src.contains("[u64; 425]"), "the switch left the bus native");
+    assert!(
+        !src.contains("[u64; 425]"),
+        "the switch left the bus native"
+    );
+}
+
+/// HammerBlade's buses are packed arrays of structs: `bus[y][x].fwd` is a constant-offset lane
+/// reached through nested selects, not a flat part select.
+fn struct_bus() -> String {
+    r#"
+typedef struct packed { logic [1499:0] fwd; logic [1499:0] rev; } sif_s;
+module lane_cell(input clk, input rst, input sif_s in, output sif_s out, input [31:0] id);
+  sif_s r;
+  assign out = r;
+  always_ff @(posedge clk) begin
+    if (rst) r <= {2*1500/32+1{id + 32'd1}};
+    else begin r.fwd <= {r.fwd[1498:0], r.rev[0]} ^ in.fwd; r.rev <= {r.rev[1498:0], r.fwd[1499]} ^ in.rev; end
+  end
+endmodule
+module top;
+  logic clk = 0;
+  logic rst = 1;
+  sif_s [7:0][1:0] bus;
+  genvar y, x;
+  for (y = 0; y < 8; y++) begin : gy
+    for (x = 0; x < 2; x++) begin : gx
+      lane_cell c(.clk(clk), .rst(rst), .in(bus[(y+1)%8][1-x]), .out(bus[y][x]), .id(y*2+x));
+    end
+  end
+  int cyc = 0;
+  logic [63:0] sum = 0;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin
+    cyc <= cyc + 1;
+    if (cyc == 2) rst <= 0;
+    sum <= sum + bus[3][1].fwd[63:0] + bus[7][0].rev[100 +: 64];
+    if (cyc == 40) begin $display("sum=%h f=%h", sum, bus[5][1].fwd[31:0]); $finish; end
+  end
+endmodule
+"#
+    .to_string()
+}
+
+/// A packed array of structs (48 000 bits) is a bus: nested constant selects are lanes.
+#[test]
+fn packed_struct_array_bus_is_a_native_field() {
+    let d = elaborate_src("sbus", &struct_bus());
+    let want = interp(&d);
+    let got = run_generated(&d, "hbwide_sbus");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert!(
+        last_source().contains("[u64; 750]"),
+        "the struct bus is not a native wide field"
+    );
+}
+
+/// With no whole or non-constant use allowed (`CARC_BUS_WHOLE_MAX=0`) a bus read at a run-time
+/// offset stays a kernel value; the output is unchanged.
+#[test]
+fn bus_read_at_a_run_time_offset_stays_a_kernel_value() {
+    let src = ring(false).replace(
+        "sum <= sum + bus[7*W +: 64]",
+        "sum <= sum + bus[(cyc % N)*W +: 64] + bus[7*W +: 64]",
+    );
+    let d = elaborate_src("ring_dyn", &src);
+    let want = interp(&d);
+    // SAFETY: tests of this binary run one at a time (`--test-threads 1`)
+    unsafe { std::env::set_var("CARC_BUS_WHOLE_MAX", "0") };
+    let got = run_generated(&d, "hbwide_dyn");
+    let src = last_source();
+    unsafe { std::env::remove_var("CARC_BUS_WHOLE_MAX") };
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        !src.contains("[u64; 425]"),
+        "a run-time offset left the bus native"
+    );
+    // the default allows it: the dynamic read is one of at most 256 irregular uses
+    let got = run_generated(&d, "hbwide_dyn2");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        last_source().contains("[u64; 425]"),
+        "the bus is not native by default"
+    );
 }

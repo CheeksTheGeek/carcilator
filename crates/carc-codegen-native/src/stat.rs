@@ -4845,7 +4845,9 @@ fn plan_with(
         let prof_cl = prof_cl_path.is_some() && cl_bf;
         // `CARC_PROF_WAKE=<file>` (measurement only): per cluster, how often the run saw a change of a
         // read bit (class 2), of an unread bit only (1), of nothing (0), the first run (3), crossed with
-        // whether an output changed; per read variable the same by variable. `<file>.wake` at exit.
+        // whether an output changed; per read variable the same by variable. `<file>.wake` at exit, and
+        // `<file>.wake.hist`: per (cluster, set of read variables that really changed) the runs and the wasted runs
+        // (the first 64 read variables of a cluster are tracked).
         struct Wk {
             total: usize,
             map: String,
@@ -5586,7 +5588,7 @@ fn plan_with(
                 }
                 let _ = write!(
                     w,
-                    "let chg2 = (*wp != wp0) as usize; let chg = (*wo != wo0) as usize; let st = if chg == 1 {{ 0 }} else if chg2 == 1 {{ 1 }} else {{ 2 }}; let cls = if wfirst {{ 3 }} else {{ vr.iter().copied().max().unwrap_or(0) as usize }}; wk_reg(); WKC[{base}].fetch_add(1, Ordering::Relaxed); WKC[{base} + 1 + cls * 3 + st].fetch_add(1, Ordering::Relaxed); let nreal = vr.iter().filter(|r| **r == 2).count(); for (k, r) in vr.iter().enumerate() {{ let b = {base} + 13 + 6 * k; if *r == 2 {{ WKC[b].fetch_add(1, Ordering::Relaxed); if st == 2 {{ WKC[b + 1].fetch_add(1, Ordering::Relaxed); }} if nreal == 1 {{ WKC[b + 4].fetch_add(1, Ordering::Relaxed); if st == 2 {{ WKC[b + 5].fetch_add(1, Ordering::Relaxed); }} }} }} else if *r == 1 {{ WKC[b + 2].fetch_add(1, Ordering::Relaxed); if st == 2 {{ WKC[b + 3].fetch_add(1, Ordering::Relaxed); }} }} }} "
+                    "let chg2 = (*wp != wp0) as usize; let chg = (*wo != wo0) as usize; let st = if chg == 1 {{ 0 }} else if chg2 == 1 {{ 1 }} else {{ 2 }}; let cls = if wfirst {{ 3 }} else {{ vr.iter().copied().max().unwrap_or(0) as usize }}; wk_reg(); WKC[{base}].fetch_add(1, Ordering::Relaxed); WKC[{base} + 1 + cls * 3 + st].fetch_add(1, Ordering::Relaxed); let nreal = vr.iter().filter(|r| **r == 2).count(); {{ let mut hm = 0u64; for (k, r) in vr.iter().enumerate().take(64) {{ if *r == 2 {{ hm |= 1u64 << k; }} }} if cls == 2 {{ let h = unsafe {{ &mut *std::ptr::addr_of_mut!(WKH) }}; let e = h.get_or_insert_with(Default::default).entry(({base}usize, hm)).or_insert((0u64, 0u64)); e.0 += 1; if st == 2 {{ e.1 += 1; }} }} }} for (k, r) in vr.iter().enumerate() {{ let b = {base} + 13 + 6 * k; if *r == 2 {{ WKC[b].fetch_add(1, Ordering::Relaxed); if st == 2 {{ WKC[b + 1].fetch_add(1, Ordering::Relaxed); }} if nreal == 1 {{ WKC[b + 4].fetch_add(1, Ordering::Relaxed); if st == 2 {{ WKC[b + 5].fetch_add(1, Ordering::Relaxed); }} }} }} else if *r == 1 {{ WKC[b + 2].fetch_add(1, Ordering::Relaxed); if st == 2 {{ WKC[b + 3].fetch_add(1, Ordering::Relaxed); }} }} }} "
                 );
                 w.push_str(&cpy);
                 let _ = writeln!(
@@ -5628,11 +5630,15 @@ fn plan_with(
                 r#"use std::sync::atomic::{{AtomicU64, Ordering}};
 static WKC: [AtomicU64; {n}] = [const {{ AtomicU64::new(0) }}; {n}];
 static WKREG: AtomicU64 = AtomicU64::new(0);
+static mut WKH: Option<std::collections::HashMap<(usize, u64), (u64, u64)>> = None;
 unsafe extern "C" {{ fn atexit(cb: extern "C" fn()) -> i32; }}
 extern "C" fn wkdump() {{
     let mut o = String::new();
     for i in 0..{n} {{ let x = WKC[i].load(Ordering::Relaxed); if x != 0 {{ o.push_str(&format!("{{i}} {{x}}\n")); }} }}
     let _ = std::fs::write({out:?}, o);
+    let mut h = String::new();
+    if let Some(m) = unsafe {{ (*std::ptr::addr_of!(WKH)).as_ref() }} {{ for ((b, k), (r, w)) in m {{ h.push_str(&format!("{{b}} {{k:x}} {{r}} {{w}}\n")); }} }}
+    let _ = std::fs::write(format!("{{}}.hist", {out:?}), h);
 }}
 fn wk_reg() {{ if WKREG.swap(1, Ordering::Relaxed) == 0 {{ unsafe {{ atexit(wkdump); }} }} }}
 fn wk_raw<T>(x: &T) -> &[u8] {{ unsafe {{ std::slice::from_raw_parts(x as *const T as *const u8, std::mem::size_of::<T>()) }} }}

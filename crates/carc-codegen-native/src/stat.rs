@@ -3983,7 +3983,7 @@ fn plan_with(
                     Some("impure op (call/trigger/syscall)")
                 } else if split_units.contains_key(&key) {
                     Some("split (timing control)")
-                } else if fn_io.get(&key).is_none() {
+                } else if !fn_io.contains_key(&key) {
                     Some("no access sets")
                 } else {
                     let (rd, wr) = &fn_io[&key];

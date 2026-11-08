@@ -5686,7 +5686,7 @@ fn plan_with(
             let out = format!("{}.counts", p.to_string_lossy());
             let _ = writeln!(
                 code,
-                "use std::sync::atomic::{{AtomicU64, Ordering}};\nstatic CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nunsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\nextern \"C\" fn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ unsafe {{ atexit(ccdump); }} }} }}\n",
+                "use std::sync::atomic::{{AtomicU64, Ordering}};\nstatic CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\n// the exit hook lives inside `cc_reg`: a top-level `extern \"C\" fn` is pinned to the binary crate and would refuse the crate split\nfn cc_reg() {{\n    if CCREG.swap(1, Ordering::Relaxed) != 0 {{ return; }}\n    unsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\n    extern \"C\" fn ccdump() {{\n        let mut o = String::new();\n        for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n        let _ = std::fs::write({out:?}, o);\n    }}\n    unsafe {{ atexit(ccdump); }}\n}}\n",
                 2 * ncl,
                 2 * ncl
             );
@@ -5701,16 +5701,20 @@ fn plan_with(
 static WKC: [AtomicU64; {n}] = [const {{ AtomicU64::new(0) }}; {n}];
 static WKREG: AtomicU64 = AtomicU64::new(0);
 static mut WKH: Option<std::collections::HashMap<(usize, u64), (u64, u64)>> = None;
-unsafe extern "C" {{ fn atexit(cb: extern "C" fn()) -> i32; }}
-extern "C" fn wkdump() {{
-    let mut o = String::new();
-    for i in 0..{n} {{ let x = WKC[i].load(Ordering::Relaxed); if x != 0 {{ o.push_str(&format!("{{i}} {{x}}\n")); }} }}
-    let _ = std::fs::write({out:?}, o);
-    let mut h = String::new();
-    if let Some(m) = unsafe {{ (*std::ptr::addr_of!(WKH)).as_ref() }} {{ for ((b, k), (r, w)) in m {{ h.push_str(&format!("{{b}} {{k:x}} {{r}} {{w}}\n")); }} }}
-    let _ = std::fs::write(format!("{{}}.hist", {out:?}), h);
+// the exit hook lives inside `wk_reg`: a top-level `extern "C" fn` is pinned to the binary crate and would refuse the crate split
+fn wk_reg() {{
+    if WKREG.swap(1, Ordering::Relaxed) != 0 {{ return; }}
+    unsafe extern "C" {{ fn atexit(cb: extern "C" fn()) -> i32; }}
+    extern "C" fn wkdump() {{
+        let mut o = String::new();
+        for i in 0..{n} {{ let x = WKC[i].load(Ordering::Relaxed); if x != 0 {{ o.push_str(&format!("{{i}} {{x}}\n")); }} }}
+        let _ = std::fs::write({out:?}, o);
+        let mut h = String::new();
+        if let Some(m) = unsafe {{ (*std::ptr::addr_of!(WKH)).as_ref() }} {{ for ((b, k), (r, w)) in m {{ h.push_str(&format!("{{b}} {{k:x}} {{r}} {{w}}\n")); }} }}
+        let _ = std::fs::write(format!("{{}}.hist", {out:?}), h);
+    }}
+    unsafe {{ atexit(wkdump); }}
 }}
-fn wk_reg() {{ if WKREG.swap(1, Ordering::Relaxed) == 0 {{ unsafe {{ atexit(wkdump); }} }} }}
 fn wk_raw<T>(x: &T) -> &[u8] {{ unsafe {{ std::slice::from_raw_parts(x as *const T as *const u8, std::mem::size_of::<T>()) }} }}
 fn wk_raw_s<T>(x: &[T]) -> &[u8] {{ unsafe {{ std::slice::from_raw_parts(x.as_ptr() as *const u8, std::mem::size_of_val(x)) }} }}
 fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{

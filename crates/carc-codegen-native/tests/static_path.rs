@@ -3097,3 +3097,45 @@ fn decoded_writes_over_unknown_index_equal_the_interpreter() {
         "a four-state condition must stay a branch: {matches:?}"
     );
 }
+
+/// v8-xs2: the profile builds (`CARC_PROF_CL`, `CARC_PROF_WAKE`) keep the crate split. Their exit
+/// hooks used to be top-level `extern "C" fn`s, which are pinned to the binary crate, so every
+/// library function that registered the hook made the split refuse and the whole design became one
+/// 212 MB crate (XiangShan mini-chisel6 was OOM-killed at 16 GB). With the hooks inside the
+/// registering function the design splits into several crates, native equals the interpreter and
+/// both profile files are written.
+#[test]
+fn profile_builds_keep_the_crate_split() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clksep.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("profsplit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    for (var, ext) in [("CARC_PROF_CL", "counts"), ("CARC_PROF_WAKE", "wake")] {
+        let prof = dir.join(format!("prof_{ext}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "4");
+            std::env::set_var(var, &prof);
+            std::env::set_var("CARCILATOR_SPLIT_MIN", "1");
+            std::env::set_var("CARCILATOR_CRATE_BYTES", "4000");
+        }
+        let got = run_generated(&d, &format!("profsplit_{ext}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var(var);
+            std::env::remove_var("CARCILATOR_SPLIT_MIN");
+            std::env::remove_var("CARCILATOR_CRATE_BYTES");
+        }
+        assert_eq!(want, got, "native ({var}) differs");
+        assert!(
+            last_crates() >= 3,
+            "{var} build must stay split: {} crate(s)",
+            last_crates()
+        );
+        let out =
+            std::fs::read_to_string(dir.join(format!("prof_{ext}.{ext}"))).unwrap_or_default();
+        assert!(!out.is_empty(), "{var} wrote no .{ext} file");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

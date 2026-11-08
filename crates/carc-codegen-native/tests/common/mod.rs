@@ -40,6 +40,11 @@ pub fn last_excluded_arrays() -> usize {
     carc_codegen_native::last_excluded_arrays()
 }
 
+/// Crates (the binary and the libraries of a split) the most recent `run_generated` on this thread built.
+pub fn last_crates() -> usize {
+    native_run::LAST_CRATES.with(|c| c.get())
+}
+
 /// The generated Rust source (every `.rs` file of the workspace except the runtime's) of the most
 /// recent `run_generated` on this thread.
 pub fn last_source() -> String {
@@ -104,6 +109,7 @@ mod native_run {
 
     thread_local! {
         pub static LAST_STATIC: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub static LAST_CRATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static LAST_GROUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static LAST_FORCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         pub static MAX_OPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -234,11 +240,14 @@ mod native_run {
                 let crates = rep.workspace.join("c");
                 match std::fs::read_dir(&crates) {
                     Ok(rd) => {
+                        let mut n = 0;
                         for e in rd.flatten() {
                             if e.file_name().to_string_lossy().starts_with(&own) {
                                 read_sources(&e.path(), &mut src);
+                                n += 1;
                             }
                         }
+                        LAST_CRATES.with(|c| c.set(n));
                     }
                     Err(_) => read_sources(&rep.workspace, &mut src),
                 }

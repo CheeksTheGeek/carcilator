@@ -33,15 +33,20 @@ pub(crate) fn min_groups() -> usize {
 /// Arms per generated function.
 const SPAN: usize = 256;
 
-/// `fire` statements of a trigger: OR its groups into the bitset `gf`.
-pub(crate) fn fire_stmts(groups: &[usize]) -> String {
+/// Statements OR-ing the bits of `groups` into the bitset `gf` when the flag `flag` (a `bool`) is
+/// up. Branch-free: a data-dependent `if` per trigger mispredicted in 30 % of the branches when
+/// thousands of triggers sat in one round (reducer `tb2.sv`).
+pub(crate) fn fire_stmts(groups: &[usize], flag: &str) -> String {
     let mut m: BTreeMap<usize, u64> = BTreeMap::new();
     for g in groups {
         *m.entry(g / 64).or_default() |= 1u64 << (g % 64);
     }
     let mut out = String::new();
     for (w, bits) in m {
-        let _ = write!(out, "gf[{w}] |= {bits:#x}u64; ");
+        let _ = write!(
+            out,
+            "gf[{w}] |= u64::from({flag}).wrapping_neg() & {bits:#x}u64; "
+        );
     }
     out
 }
@@ -346,7 +351,7 @@ pub(crate) fn build(inp: &Input) -> Output {
     let cl_block = if g.cl.is_empty() {
         String::new()
     } else {
-        format!("        if cl {{ {}}}\n", fire_stmts(&g.cl))
+        format!("        {}\n", fire_stmts(&g.cl, "cl"))
     };
     let round = format!(
         "{p7}{pre}        let mut gf = [0u64; {gw}];\n{cl_block}        trig_sample_sp(s, &mut gf, dfr, xie, cf);\n{resid_calls}        xie = false;\n        if !gf.iter().any(|w| *w != 0) {{ break; }}\n        k.static_nba = true;\n{c3}{p8}        sp_copy(s, k, &gf);\n        sp_run(s, k, &gf);\n{p9}        sp_commit(s, k, &gf);\n{fin}",
@@ -428,10 +433,10 @@ mod tests {
     #[test]
     fn fire_ors_the_groups_per_word() {
         assert_eq!(
-            fire_stmts(&[1, 3, 64]),
-            "gf[0] |= 0xau64; gf[1] |= 0x1u64; "
+            fire_stmts(&[1, 3, 64], "t"),
+            "gf[0] |= u64::from(t).wrapping_neg() & 0xau64; gf[1] |= u64::from(t).wrapping_neg() & 0x1u64; "
         );
-        assert_eq!(fire_stmts(&[]), "");
+        assert_eq!(fire_stmts(&[], "t"), "");
     }
 
     #[test]

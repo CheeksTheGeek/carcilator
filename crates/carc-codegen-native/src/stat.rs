@@ -386,6 +386,60 @@ fn chunk_stmt_fns(name: &str, stmts: &str, code: &mut String, functions: &mut us
     calls
 }
 
+/// The one top variable a trigger expression is a pure function of: `s.v12`, or a bit of it such as
+/// `((s.v12) & 0x1u8)` / `((((s.v12) >> 3)) & 0x1u8)` (NVDLA: one trigger per bit of a vector).
+/// Nothing else may appear but parentheses, `&`, `>>` and integer literals.
+fn trig_source(cur: &str) -> Option<usize> {
+    let b = cur.as_bytes();
+    let mut var: Option<usize> = None;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == b's' {
+            if !cur[i..].starts_with("s.v") {
+                return None;
+            }
+            let n = cur[i + 3..].bytes().take_while(u8::is_ascii_digit).count();
+            let v: usize = cur[i + 3..i + 3 + n].parse().ok()?;
+            if var.replace(v).is_some_and(|o| o != v) {
+                return None;
+            }
+            i += 3 + n;
+        } else if c.is_ascii_digit() {
+            // a literal: digits, `0x` hex digits, then an optional `u<bits>` suffix
+            let mut j = i;
+            if cur[j..].starts_with("0x") {
+                j += 2;
+                while j < b.len() && b[j].is_ascii_hexdigit() {
+                    j += 1;
+                }
+            } else {
+                while j < b.len() && b[j].is_ascii_digit() {
+                    j += 1;
+                }
+            }
+            if j < b.len() && b[j] == b'u' {
+                j += 1;
+                while j < b.len() && b[j].is_ascii_digit() {
+                    j += 1;
+                }
+            }
+            i = j;
+        } else if cur[i..].starts_with("as u") {
+            // a cast to an unsigned width: `(x as u8)`
+            i += 4;
+            while i < b.len() && b[i].is_ascii_digit() {
+                i += 1;
+            }
+        } else if matches!(c, b'(' | b')' | b'&' | b'>' | b' ') {
+            i += 1;
+        } else {
+            return None;
+        }
+    }
+    var
+}
+
 /// Close a segment of dispatching clocked groups: the flag masks of its groups, then a call of each
 /// `crun` word of the segment in order to `run`, and the commits of the targets of the units that
 /// ran to `commit`.
@@ -2705,16 +2759,47 @@ fn plan_with(
         && (sparse_on || sch.triggers.len() + mgroups.len() <= crate::evalsplit::MIN_GROUPS)
     {
         for cur in &trig_cur {
-            if let Some(v) = cur
-                .strip_prefix("s.v")
-                .and_then(|n| n.parse::<usize>().ok())
-                && is_plain(cur)
+            // (sparse: a bit of a vector counts as the vector, `trig_source`)
+            let src = if sparse_on {
+                trig_source(cur)
+            } else if is_plain(cur) {
+                cur.strip_prefix("s.v")
+                    .and_then(|n| n.parse::<usize>().ok())
+            } else {
+                None
+            };
+            if let Some(v) = src
                 && nat_array(d, top_def, carc_ir::VarId::new(v)).is_none()
                 && (trig_top.contains(&v) || (top_written.contains(&v) && !dyn_writes.contains(&v)))
             {
                 let n = tg_bit.len();
                 tg_bit.entry(v).or_insert(n);
             }
+        }
+    }
+    if sparse_on && std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        // why a trigger has no mark: census for the log
+        let mut cat: BTreeMap<&str, (usize, Vec<String>)> = BTreeMap::new();
+        for cur in &trig_cur {
+            let v = trig_source(cur);
+            let why = match v {
+                None => "not a function of one top variable",
+                Some(v) if nat_array(d, top_def, carc_ir::VarId::new(v)).is_some() => "array",
+                Some(v) if tg_bit.contains_key(&v) => "marked",
+                Some(v) if dyn_writes.contains(&v) && !trig_top.contains(&v) => {
+                    "written by dynamic code"
+                }
+                Some(v) if !top_written.contains(&v) && !trig_top.contains(&v) => "never written",
+                Some(_) => "other",
+            };
+            let e = cat.entry(why).or_default();
+            e.0 += 1;
+            if e.1.len() < 4 {
+                e.1.push(cur.chars().take(80).collect());
+            }
+        }
+        for (why, (n, ex)) in &cat {
+            eprintln!("carc-native: trigger sources, {why}: {n} (e.g. {ex:?})");
         }
     }
     let tg_words = tg_bit.len().div_ceil(64);
@@ -5943,7 +6028,9 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 }
             }
         }
-        gl.iter().map(|g| crate::sparse::fire_stmts(g)).collect()
+        gl.iter()
+            .map(|g| crate::sparse::fire_stmts(g, "t"))
+            .collect()
     };
     for (ti, t) in sch.triggers.iter().enumerate() {
         if t.iff.is_some() {
@@ -5997,10 +6084,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         } else {
             format!("({lsb_cur} != s.tp{ti})")
         };
-        let tgb = cur
-            .strip_prefix("s.v")
-            .and_then(|n| n.parse::<usize>().ok())
-            .and_then(|v| tg_bit.get(&v).copied());
+        let tgb = if sparse_on {
+            trig_source(&cur)
+        } else {
+            cur.strip_prefix("s.v")
+                .and_then(|n| n.parse::<usize>().ok())
+        }
+        .and_then(|v| tg_bit.get(&v).copied());
         let tgb_d = if tg_dense { tgb } else { None };
         if mentions_any(&cur, &moved_by_static, moved_by_static_keyed) {
             match tgb_d {
@@ -6016,20 +6106,15 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         }
         if sparse_on {
             let fire = &fire_of[ti];
-            let fire = if fire.is_empty() {
-                String::new()
-            } else {
-                format!("if t {{ {fire}}} ")
-            };
             let stmt = match t.edge {
                 Edge::Pos => Some(format!(
-                    "{{ let c = {lsb_cur}; let t = (s.tp{ti} == 0 && c == 1 && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} {fire}}} "
+                    "{{ let c = {lsb_cur}; let t = ((s.tp{ti} == 0) & (c == 1) & !dfr) | xie; s.tp{ti} = if dfr {{ s.tp{ti} }} else {{ c }}; {fire}}} "
                 )),
                 Edge::Neg => Some(format!(
-                    "{{ let c = {lsb_cur}; let t = (s.tp{ti} == 1 && c == 0 && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} {fire}}} "
+                    "{{ let c = {lsb_cur}; let t = ((s.tp{ti} == 1) & (c == 0) & !dfr) | xie; s.tp{ti} = if dfr {{ s.tp{ti} }} else {{ c }}; {fire}}} "
                 )),
                 Edge::Change => Some(format!(
-                    "{{ let c = {cur}; let t = s.tp{ti} != c || xie || cf; s.tp{ti} = c; {fire}}} "
+                    "{{ let c = {cur}; let t = (s.tp{ti} != c) | xie | cf; s.tp{ti} = c; {fire}}} "
                 )),
                 Edge::Event => None,
             };
@@ -7162,6 +7247,19 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         });
         code.push_str(&sp.code);
         functions += sp.functions;
+        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!(
+                "carc-native: sparse round: {} triggers ({} marked sources, {} without a mark), {} groups ({} straight-line, {} dispatching in {} segments), {} functions",
+                sch.triggers.len(),
+                sp_arms.len(),
+                sp_resid.len(),
+                mgroups.len(),
+                gp.seg.iter().filter(|s| s.is_none()).count(),
+                gp.seg.iter().filter(|s| s.is_some()).count(),
+                seg_words.len(),
+                sp.functions
+            );
+        }
         Some(sp.round)
     } else {
         None
@@ -8190,6 +8288,27 @@ fn dispatch_tree(scrut: &str, arms: &[(usize, String)]) -> String {
 #[cfg(test)]
 mod mentions_tests {
     use super::*;
+
+    /// A trigger on a bit of a vector names the vector as its source (`trig_source`).
+    #[test]
+    fn bit_triggers_name_their_vector() {
+        assert_eq!(trig_source("s.v12"), Some(12));
+        assert_eq!(trig_source("((s.v4840) & 0x1u8)"), Some(4840));
+        assert_eq!(trig_source("((((s.v4823) >> 3)) & 0x1u8)"), Some(4823));
+        assert_eq!(trig_source("((((s.v7) >> 12)) & 0x1u64)"), Some(7));
+        // two variables, a field of a child, a call or a cast is no pure bit of one vector
+        assert_eq!(trig_source("(s.v1 & s.v2)"), None);
+        assert_eq!(trig_source("s.c3.v5"), None);
+        assert_eq!(trig_source("f(s.v5)"), None);
+        assert_eq!(trig_source("((((s.v385) as u8)) & 0x1u8)"), Some(385));
+        assert_eq!(
+            trig_source("((((((s.v385) >> 2)) as u8)) & 0x1u8)"),
+            Some(385)
+        );
+        assert_eq!(trig_source("(s.v5 as f64)"), None);
+        assert_eq!(trig_source("(s.v5 & cf)"), None);
+        assert_eq!(trig_source("0x1u8"), None);
+    }
 
     /// The lookup form equals the scan over every key.
     #[test]

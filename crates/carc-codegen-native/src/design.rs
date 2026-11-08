@@ -434,11 +434,14 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
     let saved_forced = crate::fast::set_forced_native(Default::default());
     // a traced or VPI model reads the storage of every variable: no cluster-local variables
     crate::fuse::set_observed(lay.trace.is_some() || lay.vpi);
+    crate::memlog("emit_planned start");
     let sc = seqconst_apply(design, testbench, lay);
+    crate::memlog("seqconst done");
     let stage1: &Design = sc.as_ref().unwrap_or(design);
     // guarded reads (lane v8-mask, `carc_opt::guardq`): decoders of a write port read the address
     // and data only while their enable is set
     let gq = guardq_apply(stage1, testbench, lay);
+    crate::memlog("guardq done");
     let r = 'emit: {
         if let Some((d3, nproc)) = &gq {
             match emit_planned_in(d3, testbench, lay) {
@@ -542,7 +545,9 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     // unit that is event-driven now and was not (the substituted expression broke its emission,
     // or the schedule of the rewritten design) is frozen, i.e. left untouched by the pass, and
     // the pass runs again (a fixed point, at most 6 rounds); otherwise the original is kept.
+    crate::memlog("emit_planned_in2 (base) start");
     let base = emit_planned_in2(design, testbench, lay);
+    crate::memlog("emit_planned_in2 (base) end");
     if !matches!(&base, Ok(em) if em.static_units > 0) || !crate::gate::enabled() {
         return base;
     }
@@ -553,7 +558,9 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
         let Some(g) = crate::gate::apply(design, lay, &frozen) else {
             break;
         };
+        crate::memlog("gate round start");
         let r = emit_planned_in2(&g.design, testbench, lay);
+        crate::memlog("gate round end");
         let survivors: std::collections::HashSet<usize> = g.proc_map.iter().copied().collect();
         let d1: std::collections::HashSet<usize> = crate::gate::last_dynamic()
             .into_iter()
@@ -725,8 +732,10 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
         };
         // The plan is emitted here so that arrays the event kernel reaches can be taken out of the
         // native fields and the design planned again.
+        crate::memlog("planned");
         if let Ok(Some(p)) = &planned {
             let r = emit_with_plan(design, p, testbench, lay);
+            crate::memlog("emit_with_plan done");
             if let Err(GenError::Unsupported(m)) = &r {
                 let hits = natarr_hits(m);
                 if !hits.is_empty() && std::env::var_os("CARC_NATIVE_LOG").is_some() {

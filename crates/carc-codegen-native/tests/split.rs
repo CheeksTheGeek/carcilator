@@ -83,3 +83,62 @@ fn tiny_max_ops_equals_interpreter() {
         }
     }
 }
+
+/// A settle loop of 70 members (a ring of wires that converges): its body is cut into chunk
+/// functions and its snapshot is built by a function of its own, and the output equals the
+/// interpreter's with the production limit and with a tiny one. Red with the body in the loop
+/// function (`CARC_NO_LOOP_CHUNKS=1`): the generated text has no `lb` chunk.
+#[test]
+fn a_long_settle_loop_is_cut_into_chunks() {
+    let mut src =
+        String::from("module t;\n  reg clk = 0;\n  reg [2:0] c = 0;\n  wire en = c[0];\n");
+    let n = 70;
+    for i in 0..n {
+        src.push_str(&format!("  wire w{i};\n"));
+    }
+    src.push_str("  assign w0 = w69 & en;\n");
+    for i in 1..n {
+        let k = if i % 2 == 0 { "c[1]" } else { "1'b0" };
+        src.push_str(&format!("  assign w{i} = w{} ^ {k};\n", i - 1));
+    }
+    src.push_str(
+        "  always #5 clk = ~clk;\n  always @(posedge clk) begin\n    c <= c + 3'd1;\n    $display(\"c=%0d w=%b%b\", c, w0, w69);\n    if (c == 5) $finish;\n  end\nendmodule\n",
+    );
+    let dir = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("carc-cn-split-loop");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ring70.sv");
+    std::fs::write(&path, &src).unwrap();
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(want.1.contains("c=5"), "unexpected output: {want:?}");
+    for max in [0, 1, 7] {
+        let got = run_generated_split(&d, "ring70", max, false);
+        assert_eq!(
+            want, got,
+            "ring70: max_ops_per_fn={max} differs from the interpreter"
+        );
+    }
+    let opts = carc_codegen_native::GenOptions {
+        crate_prefix: "n_ring70".to_string(),
+        max_ops_per_fn: 10,
+        ..Default::default()
+    };
+    carc_codegen_native::generate(&d, &opts, &dir.join("ws")).expect("generates");
+    let text = std::fs::read_to_string(dir.join("ws/c/n_ring70_top/src/main.rs")).unwrap();
+    assert!(
+        text.contains("loop"),
+        "no settle loop was generated:\n{}",
+        &text[..text.len().min(2000)]
+    );
+    assert!(
+        text.contains("snap0(s)") || text.contains("snap1(s)"),
+        "the 70-variable snapshot is not a function of its own"
+    );
+    assert!(
+        text.contains("lb0_") || text.contains("lb1_"),
+        "the loop body is not cut into chunks"
+    );
+}

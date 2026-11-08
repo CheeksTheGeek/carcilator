@@ -400,6 +400,9 @@ fn flush_seg(run: &mut String, commit: &mut String, fw_set: &mut String, words: 
 
 /// The arms of one `cm` word in bit order, the bodies of the units sharing a bit one after the
 /// other (a cluster of clocked units).
+/// An arm of a `crun` dispatch longer than this (bytes of source) is outlined.
+const CRUN_ARM_OUTLINE: usize = 4096;
+
 fn merge_arms(arms: &[(usize, String)]) -> Vec<(usize, String)> {
     let mut out: Vec<(usize, String)> = Vec::new();
     for (b, t) in arms {
@@ -6563,6 +6566,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let _ = writeln!(commit, "        if g{gi} {{\n{b}\n        }}");
         }
     }
+    let outline_arms = std::env::var_os("CARC_NO_CRUN_OUTLINE").is_none();
+    let outline_bytes: usize = std::env::var("CARC_CRUN_OUTLINE_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(CRUN_ARM_OUTLINE);
     if use_disp {
         // one function per `cm` word: run the dirty units of the fired groups in bit order, then
         // (a second function) commit the targets of the units that ran
@@ -6575,10 +6583,23 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             })
             .collect();
         for w in 0..clk_words {
-            let arms: String = merge_arms(&arm_run[w])
-                .iter()
-                .map(|(b, t)| format!("            {b} => {{ {t} }}\n"))
-                .collect();
+            // An arm with a long body becomes a function of its own: a function of a megabyte or
+            // more puts its whole crate on the huge-function opt-level 0 (`crates::HUGE_FN_BYTES`),
+            // and with up to 64 arms of 30 KB each `crun` was one (XiangShan mini-chisel6: 35.9 % of
+            // the instructions, at -O0). `CARC_NO_CRUN_OUTLINE=1` keeps the arms in the dispatch.
+            let mut arms = String::new();
+            for (b, t) in merge_arms(&arm_run[w]) {
+                if outline_arms && t.len() > outline_bytes {
+                    let _ = write!(
+                        code,
+                        "#[allow(unused_variables)]\n#[inline(never)]\nfn cra{w}_{b}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{t}\n}}\n\n"
+                    );
+                    functions += 1;
+                    let _ = writeln!(arms, "            {b} => {{ cra{w}_{b}(s, k); }}");
+                } else {
+                    let _ = writeln!(arms, "            {b} => {{ {t} }}");
+                }
+            }
             // only the units with a commit left for the second pass leave a bit for it
             let rn_mask = arm_commit[w].iter().fold(0u64, |m, (b, _)| m | (1u64 << b));
             let rn_line = if rn_mask != 0 {

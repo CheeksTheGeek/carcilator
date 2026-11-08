@@ -3193,3 +3193,40 @@ fn unit_wrapper_tests_all_outputs_at_once() {
         "the unit wrapper must group its outputs: {flags:?}"
     );
 }
+
+/// v8-xs3: an arm of the clocked-unit dispatch (`crun`) with a long body is a function of its own, so
+/// the dispatch stays below the size at which its crate is built at opt-level 0
+/// (`CARC_NO_CRUN_OUTLINE=1` keeps the arms inline; `CARC_CRUN_OUTLINE_BYTES` sets the length from
+/// which an arm is outlined, here 1 so that the small design has one): native equals the interpreter
+/// both ways.
+#[test]
+fn long_dispatch_arms_are_functions() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unitany.sv");
+    let mut arms = Vec::new();
+    let mut want = None;
+    unsafe {
+        std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1");
+        std::env::set_var("CARC_CRUN_OUTLINE_BYTES", "1");
+    }
+    for off in [true, false] {
+        unsafe {
+            if off {
+                std::env::set_var("CARC_NO_CRUN_OUTLINE", "1");
+            }
+        }
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("crunarm_{off}"));
+        unsafe { std::env::remove_var("CARC_NO_CRUN_OUTLINE") };
+        assert_eq!(w, got, "native (no_outline {off}) differs");
+        arms.push(last_source().matches("fn cra").count());
+    }
+    unsafe {
+        std::env::remove_var("CARCILATOR_FORCE_FLATTEN");
+        std::env::remove_var("CARC_CRUN_OUTLINE_BYTES");
+    }
+    assert!(want.unwrap().1.contains("acc="), "the design must print");
+    assert_eq!(arms[0], 0, "no outlined arm with the switch: {arms:?}");
+    assert!(arms[1] >= 1, "the arms must be outlined: {arms:?}");
+}

@@ -79,6 +79,23 @@ fn mixed_straight_and_dispatching_groups_keep_their_order() {
     assert!(src.contains("fn sp_commit("), "the round is still dense");
 }
 
+/// Bits of a 288-bit vector and of a 16-bit one are trigger sources: the writers of the vector set its
+/// mark (`CARC_TG_CHECK=1` panics when an unmarked source disagrees with its sample), and no
+/// trigger is left without a mark.
+#[test]
+fn bits_of_wide_vectors_are_marked() {
+    let src = check("sparse_wide.sv", "sp_wide", true);
+    assert!(src.contains("fn trig_sample_sp("), "the round is still dense");
+    assert!(
+        src.contains("w_get(&s.v"),
+        "no trigger samples a bit of a wide variable"
+    );
+    assert!(
+        !src.contains("fn tsp_r0("),
+        "a trigger has no mark and is sampled every round"
+    );
+}
+
 #[test]
 fn the_switch_restores_the_dense_round() {
     let src = check("sparse_mix.sv", "sp_off", false);

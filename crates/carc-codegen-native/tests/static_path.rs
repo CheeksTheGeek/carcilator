@@ -3386,3 +3386,94 @@ fn narrow_variable_wakes_readers_by_byte() {
         runs[1]
     );
 }
+
+/// v8-xs3: the wrapper of a unit with several blocking-store outputs keeps one flag per set of equal
+/// marks and one "anything changed" test (`CARC_NO_UNIT_ANY=1` keeps one compare and mark per output):
+/// native equals the interpreter both ways, and the source has the grouped flags only with the pass.
+#[test]
+fn unit_wrapper_tests_all_outputs_at_once() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unitany.sv");
+    let mut flags = Vec::new();
+    let mut blocks = Vec::new();
+    let mut want = None;
+    // the hierarchy is flattened (the dispatch of clocked units is for flat designs)
+    unsafe { std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1") };
+    // (CARC_NO_UNIT_ANY, CARC_NO_UNIT_BLOCKS)
+    for (noany, noblocks) in [(true, false), (false, true), (false, false)] {
+        unsafe {
+            if noany {
+                std::env::set_var("CARC_NO_UNIT_ANY", "1");
+            }
+            if noblocks {
+                std::env::set_var("CARC_NO_UNIT_BLOCKS", "1");
+            }
+        }
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("unitany_{noany}_{noblocks}"));
+        unsafe {
+            std::env::remove_var("CARC_NO_UNIT_ANY");
+            std::env::remove_var("CARC_NO_UNIT_BLOCKS");
+        }
+        assert_eq!(
+            w, got,
+            "native (no_unit_any {noany}, no_unit_blocks {noblocks}) differs"
+        );
+        flags.push(last_source().matches("let uf0 = ").count());
+        blocks.push(last_source().matches("let ub").count());
+    }
+    unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
+    assert!(want.unwrap().1.contains("acc="), "the design must print");
+    assert_eq!(flags[0], 0, "no grouped flags with the switch: {flags:?}");
+    assert!(
+        flags[1] >= 1,
+        "the unit wrapper must group its outputs: {flags:?}"
+    );
+    assert_eq!(blocks[0], 0, "{blocks:?}");
+    assert_eq!(
+        blocks[1], 0,
+        "no block snapshot with CARC_NO_UNIT_BLOCKS: {blocks:?}"
+    );
+    assert!(
+        blocks[2] >= 1,
+        "the outputs must be compared as a block: {blocks:?}"
+    );
+}
+
+/// v8-xs3: an arm of the clocked-unit dispatch (`crun`) with a long body is a function of its own, so
+/// the dispatch stays below the size at which its crate is built at opt-level 0
+/// (`CARC_NO_CRUN_OUTLINE=1` keeps the arms inline; `CARC_CRUN_OUTLINE_BYTES` sets the length from
+/// which an arm is outlined, here 1 so that the small design has one): native equals the interpreter
+/// both ways.
+#[test]
+fn long_dispatch_arms_are_functions() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unitany.sv");
+    let mut arms = Vec::new();
+    let mut want = None;
+    unsafe {
+        std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1");
+        std::env::set_var("CARC_CRUN_OUTLINE_BYTES", "1");
+    }
+    for off in [true, false] {
+        unsafe {
+            if off {
+                std::env::set_var("CARC_NO_CRUN_OUTLINE", "1");
+            }
+        }
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("crunarm_{off}"));
+        unsafe { std::env::remove_var("CARC_NO_CRUN_OUTLINE") };
+        assert_eq!(w, got, "native (no_outline {off}) differs");
+        arms.push(last_source().matches("fn cra").count());
+    }
+    unsafe {
+        std::env::remove_var("CARCILATOR_FORCE_FLATTEN");
+        std::env::remove_var("CARC_CRUN_OUTLINE_BYTES");
+    }
+    assert!(want.unwrap().1.contains("acc="), "the design must print");
+    assert_eq!(arms[0], 0, "no outlined arm with the switch: {arms:?}");
+    assert!(arms[1] >= 1, "the arms must be outlined: {arms:?}");
+}

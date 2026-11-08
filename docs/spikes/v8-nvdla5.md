@@ -67,3 +67,48 @@ Experiment (hand edit of the generated reducer source, not a change to carcilato
 of `mac16` by a direct call of its body, same `acc`: **instructions 459.2 M -> 423.3 M (-7.8 %), cycles 579 M -> 368 M
 (-36 %), L1i misses 41.9 M -> 31.7 M (-24 %)**, three runs each within 1 %. That is the upper bound of removing the memo
 where it is valid; the fix below does it only where it is exact.
+
+## 2. The change shipped in bed6383: promote more Level blocks (`promote_level_latches`)
+
+Input: section 1.1, a Level wrapper is about 7x the code of the CMAC body it guards and 44 % of the calls find
+nothing changed; removing every wrapper of the `mac16` reducer is the upper bound (cycles 579 M -> 368 M).
+`carc-analyze/src/units.rs` `promote_level_latches` turns an `always @(terms)` block into a plain latch unit (no memo,
+runs whenever one of its reads moved) when it is a pure function of its terms (the exactness conditions of v8-veer:
+nothing but stores, reads only its terms, one writer, `runs_at_time0`). Before this lane it required a body of at most
+24 IR values. Now:
+
+* a body with many terms is promoted at any size (`CARC_LATCH_TERMS=<n>`, default: terms >= values / 2; 0 = off);
+* a flattened `output` port or plain `wire` the block writes counts as a plain variable
+  (`CARC_NO_LATCH_PORTS=1` restores the old test). Flattening makes NVDLA's booth encoders write `output reg` ports;
+* the size cap goes 24 -> 32 (`CARC_LATCH_MAX`).
+
+Tests `tests/levelcomb.rs`: `many_terms_lose_the_memo` (129-term shape: no memo; the FSM-shaped block, the incomplete
+list and the self-reading block keep theirs), `the_switch_restores_the_memo` (red with `CARC_LATCH_TERMS=0`),
+`an_incomplete_list_still_ignores_the_unlisted_variable` (native == interpreter, Verilator's rule that `always @(a)`
+reading `b` does not run when only `b` moves). Scheduling-filter regress, interpreter and native: 0 pass->fail.
+
+Reducer `mac16` (2000 cycles, 2 MACs, instructions:u): 459.1 M -> 438.2 M (-4.5 %). NVDLA gnet / anet pass (anet 349 s
+against Verilator 303 s measured in the same window but not interleaved).
+
+## 3. Negative result: lifting the cap
+
+`CARC_LATCH_MAX=200` or no cap promotes the 1025 booth memos (3 terms, 111 values) and takes the reducer to 395.6 M
+instructions / about 270 M cycles, but XuanTie-E902 cmark goes 1320.6 G -> 1871-1934 G instructions (+42-46 %).
+No static size or term count separated E902's Level blocks from NVDLA's booth encoders. The cause was found in
+lane v8-memo (`docs/spikes/v8-memo.md`): it is not the size, it is combinational loops. With promotion refused on
+a loop the cap is gone and E902 gets faster, not slower.
+
+## 4. A/B of bed6383 against its parent (small designs, exact instructions:u)
+
+The parent is emulated with `CARC_LATCH_MAX=24 CARC_LATCH_TERMS=0 CARC_NO_LATCH_PORTS=1` on the bed6383 binary.
+
+| design / test | parent (G) | bed6383 (G) | change |
+|---|---:|---:|---:|
+| OpenTitan hello | 17.790555 | 17.790555 | 0 |
+| VeeR-EL2 dhry | 402.727336 | 402.727341 | 0 |
+| VeeR-EH1 hiperf dhry | 414.039798 | 414.039800 | 0 |
+| Vortex mini sgemm | 415.678953 | 415.678975 | 0 |
+| XuanTie-E902 cmark | 1320.581 | 1302.318 | -1.4 % |
+
+The cap-32 change touches nine E902 units (seven in the flattened top Definition, 25 to 32 values each); in
+instructions E902 does not lose at bed6383. `cargo clippy ... -D warnings` is clean.

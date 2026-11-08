@@ -203,10 +203,10 @@ fn level_units(src: &str, name: &str) -> usize {
 }
 
 #[test]
-fn a_big_latch_body_stays_a_level_unit() {
-    // A latch whose body is long (an FSM next-state block read 6 terms in XuanTie-E902) is cheaper
-    // behind the memo of its terms than run on every pass of its cluster: 40% more instructions
-    // when promoted. Red before the size cap (`CARC_LATCH_MAX`, default 24 IR values).
+fn a_big_latch_body_stays_a_level_unit_under_the_cap() {
+    // The v8-veer size cap (`CARC_LATCH_MAX=24`, now opt-in; v8-memo removed it as the default: the
+    // E902 loss it guarded was a loop, not the size). A latch whose body is long is kept memoised
+    // under a cap, promoted without one.
     let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module top;
@@ -227,11 +227,11 @@ module top;
   end
 endmodule
 "#;
-    let big = level_units(src, "bigbody");
     // SAFETY: every test of this file that reads the switches holds `ENV`.
-    unsafe { std::env::set_var("CARC_LATCH_MAX", "100000") };
-    let promoted = level_units(src, "bigbody_all");
+    unsafe { std::env::set_var("CARC_LATCH_MAX", "24") };
+    let big = level_units(src, "bigbody");
     unsafe { std::env::remove_var("CARC_LATCH_MAX") };
+    let promoted = level_units(src, "bigbody_all");
     assert_eq!(promoted, 0, "the uncapped rule promotes this latch");
     assert_eq!(big, 1, "the size cap keeps the big body a Level unit");
 }

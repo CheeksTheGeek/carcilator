@@ -186,7 +186,7 @@ fn many_terms_lose_the_memo() {
 
 #[test]
 fn the_switch_restores_the_memo() {
-    let (text, out) = check("lc_many_off", &src(32, 16), Some("0"));
+    let (text, out) = check("lc_off_many", &src(32, 16), Some("0"));
     assert!(out.contains("f="), "{out}");
     assert_eq!(memos(&text), 4, "memos: {}", memos(&text));
 }
@@ -229,17 +229,18 @@ fn the_memo_stores_each_term_once() {
     assert!(out.contains("f="), "{out}");
     let n = memos(&text);
     assert_eq!(n, 4, "memos: {n}");
+    // the 48-term memo stores once, the three memos of 1 to 3 terms keep both copies
     assert_eq!(
         text.matches(" = c0;").count(),
-        n,
-        "one store of term 0 per memo"
+        3 * 2 + 1,
+        "stores of term 0"
     );
 }
 
 #[test]
 fn the_once_switch_restores_two_stores() {
     let (text, out) = check_env(
-        "lc_once_off",
+        "lc_off_once",
         &src(32, 16),
         Some("0"),
         Some("CARC_NO_MEMO_ONCE"),
@@ -292,7 +293,7 @@ fn big_blocks_on_a_comb_loop_keep_the_memo() {
     // `r` was promoted; `p` and `q` close a loop and stay
     assert_eq!(memos(&t), 2, "memos: {}", memos(&t));
     let (t, _) = check_sets(
-        "lc_loop_on",
+        "lc_on_loop",
         &loop_src(),
         &[mx, ("CARC_LATCH_ON_LOOPS", "1")],
     );

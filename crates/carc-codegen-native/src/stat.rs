@@ -1397,8 +1397,15 @@ fn plan_with(
             };
             // The terms are stored once: the first call and a changed call share the store
             // (`CARC_NO_MEMO_ONCE=1`, generation time, keeps the two copies for an A/B run). A
-            // memo of 129 terms is 129 compares and 129 stores of code, not 258.
-            if std::env::var_os("CARC_NO_MEMO_ONCE").is_none() {
+            // memo of 129 terms is 129 compares and 129 stores of code, not 258. The shared form
+            // costs a flag on the path that runs the body, which a memo of a few terms does not
+            // earn back (the mac16 reducer: +0.3 % instructions, +4 % cycles with 3-term memos):
+            // it is used from `CARC_MEMO_ONCE_MIN` terms (default 8).
+            let once_min: usize = std::env::var("CARC_MEMO_ONCE_MIN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(8);
+            if std::env::var_os("CARC_NO_MEMO_ONCE").is_none() && terms.len() >= once_min {
                 let body_call = if first_run {
                     format!("{pr}{inner}(s);")
                 } else {

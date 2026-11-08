@@ -3317,7 +3317,11 @@ fn guarded_data_reads_wake_only_while_the_guard_holds() {
         let got = run_generated(&d, &format!("guardwake_{off}"));
         unsafe { std::env::remove_var("CARC_NO_GUARD_WAKE") };
         assert_eq!(w, got, "native (no_guard_wake {off}) differs");
-        tests.push(last_source().matches(")) as u64).wrapping_neg() & 0x").count());
+        tests.push(
+            last_source()
+                .matches(")) as u64).wrapping_neg() & 0x")
+                .count(),
+        );
     }
     unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
     unsafe { std::env::remove_var("CARC_GD_MIN") };

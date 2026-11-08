@@ -57,6 +57,9 @@ impl Atom {
     }
 }
 
+/// The facts a read is under: a disjunction of conjunctions of atoms.
+pub(crate) type Conjs = Vec<Vec<Atom>>;
+
 struct Ctx<'a> {
     d: &'a Design,
     def: DefId,

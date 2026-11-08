@@ -1038,8 +1038,7 @@ fn plan_with(
     let mut fn_io: BTreeMap<(usize, usize), (Rd, Wr)> = BTreeMap::new();
     // guarded data reads of the units (`guard.rs`): variable -> the conjunctions under which a
     // unit reads it (only variables every read of which is under facts)
-    let mut fn_gd: BTreeMap<(usize, usize), HashMap<usize, Vec<Vec<crate::guard::Atom>>>> =
-        BTreeMap::new();
+    let mut fn_gd: BTreeMap<(usize, usize), HashMap<usize, crate::guard::Conjs>> = BTreeMap::new();
     let mut uniq: BTreeSet<(usize, usize)> = BTreeSet::new();
     // Clocked units that print or finish take the context as an extra argument `c`.
     let mut sys_units: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -3822,7 +3821,7 @@ fn plan_with(
     let mut clk_readers: HashMap<usize, Vec<usize>> = HashMap::new();
     // Guarded wake (`guard.rs`): variable -> the bits of `cm` whose members read it only under facts,
     // with the conjunctions (the bit is also in `clk_readers`: sites that do not test the facts wake it)
-    let mut clk_gd: HashMap<usize, Vec<(usize, Vec<Vec<crate::guard::Atom>>)>> = HashMap::new();
+    let mut clk_gd: HashMap<usize, Vec<(usize, crate::guard::Conjs)>> = HashMap::new();
     // bits of the units that run whenever their group fires (side effects, several writers)
     let mut clk_always: Vec<usize> = Vec::new();
     // the number of bits including the gaps that start segments on a fresh word
@@ -3867,7 +3866,7 @@ fn plan_with(
         };
         // the clocked units that may be skipped when nothing they read changed, with what they read
         let mut skip_rd: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
-        let mut skip_gd: HashMap<(usize, usize), HashMap<usize, Vec<Vec<crate::guard::Atom>>>> =
+        let mut skip_gd: HashMap<(usize, usize), HashMap<usize, crate::guard::Conjs>> =
             HashMap::new();
         let is_arr_var = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
         // (heuristic only) a reset is almost never asserted: a test of it is wasted at the writer
@@ -4126,7 +4125,7 @@ fn plan_with(
         clk_gd.retain(|_, l| l.len() >= gd_min);
         // `CARC_PROF_UNITS=1`: the guarded data reads (`UGUARD`)
         if std::env::var_os("CARC_PROF_UNITS").is_some() {
-            let pairs: usize = skip_rd.iter().map(|(_, r)| r.len()).sum();
+            let pairs: usize = skip_rd.values().map(|r| r.len()).sum();
             let gpairs: usize = skip_gd.values().map(|m| m.len()).sum();
             let gbits: usize = clk_gd.values().map(|l| l.len()).sum();
             let rbits: usize = clk_readers.values().map(|l| l.len()).sum();
@@ -4464,6 +4463,8 @@ fn plan_with(
         }
         out
     };
+    // (`CARC_GD_NO_COMB=1`: the comb clusters do not test the facts, for an A/B run)
+    let gd_comb = std::env::var_os("CARC_GD_NO_COMB").is_none();
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
     // ---- loop arrays: which readers a changed element wakes ------------------------------------
     // For every array a proven loop iterates through (`loop_arrays`): per element the dirty bits
@@ -5518,7 +5519,11 @@ fn plan_with(
                     } else {
                         // (the readers that wake only under facts are tested at the end of the
                         // cluster: outputs with the same facts share a flag)
-                        let (parts, gdm) = split_gd(parts, *v);
+                        let (parts, gdm) = if gd_comb {
+                            split_gd(parts, *v)
+                        } else {
+                            (parts, BTreeMap::new())
+                        };
                         by_marks.entry((parts, gdm)).or_default().push(j);
                     }
                 }

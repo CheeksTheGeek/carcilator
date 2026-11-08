@@ -240,7 +240,7 @@ window of this lane.)
 * Scheduling filter (401 tests, `-j 4`), native: 284 pass, 0 pass->fail against v8-xs4 (`rg-n.tsv`), by default and with
   `CARC_GUARD_WAKE=1 CARC_GD_MIN=1 CARC_CLJ=50` (every variable with a guarded reader tested, the run that exercises the mechanism);
   interpreter 268 pass, 0 pass->fail.
-* `cargo test --release -p carc-codegen-native --no-fail-fast`: 69 binaries, 474 passed and 1 new test (475), 0 failed. Clippy
+* `cargo test --release -p carc-codegen-native --no-fail-fast`: 69 binaries, 474 passed (v8-xs4: 473, plus the new test), 0 failed. Clippy
   over the workspace (excluding carc-passes, carc-ast, carc-emit, carc-sched) clean, `cargo fmt --all` applied.
 
 ## 6. Not done, and what would pay

@@ -2989,14 +2989,23 @@ fn shift_by_a_wider_than_128_bit_amount_runs_static() {
 /// k = 0..63) is one test of `wen` and one `match` on the index in the generated source, not 64
 /// compare-and-branch groups. Native equals the interpreter in every combination of the switches
 /// (`CARC_NO_DECSW=1` keeps the chain of diamonds in the CIR, `CARC_NO_SWMATCH=1` emits the
-/// resulting switch as an if-chain). Red first: with `CARC_NO_DECSW` the source has no `match`.
+/// resulting switch as an if-chain, `CARC_NO_INPLACE_NBA=1` keeps the `nbs_` copy-in/copy-out local of each
+/// register that the unit writes but never reads). Red first: with `CARC_NO_DECSW` the source has no
+/// `match`, with `CARC_NO_INPLACE_NBA` it has 64 locals.
 #[test]
 fn decoded_register_writes_are_one_indexed_store() {
     let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/rfdecode.sv");
     let mut arms = Vec::new();
+    let mut shadows = Vec::new();
     let mut want = None;
-    for (nodecsw, noswmatch) in [(true, false), (false, true), (false, false)] {
+    // (CARC_NO_DECSW, CARC_NO_SWMATCH, CARC_NO_INPLACE_NBA)
+    for (nodecsw, noswmatch, noinplace) in [
+        (true, false, true),
+        (false, true, true),
+        (false, false, true),
+        (false, false, false),
+    ] {
         unsafe {
             if nodecsw {
                 std::env::set_var("CARC_NO_DECSW", "1");
@@ -3004,19 +3013,24 @@ fn decoded_register_writes_are_one_indexed_store() {
             if noswmatch {
                 std::env::set_var("CARC_NO_SWMATCH", "1");
             }
+            if noinplace {
+                std::env::set_var("CARC_NO_INPLACE_NBA", "1");
+            }
         }
         let d = elaborate_file(&path);
         let w = want.get_or_insert_with(|| interp(&d)).clone();
-        let got = run_generated(&d, &format!("rfdecode_{nodecsw}_{noswmatch}"));
+        let got = run_generated(&d, &format!("rfdecode_{nodecsw}_{noswmatch}_{noinplace}"));
         unsafe {
             std::env::remove_var("CARC_NO_DECSW");
             std::env::remove_var("CARC_NO_SWMATCH");
+            std::env::remove_var("CARC_NO_INPLACE_NBA");
         }
         assert_eq!(
             w, got,
-            "native (no_decsw {nodecsw}, no_swmatch {noswmatch}) differs"
+            "native (no_decsw {nodecsw}, no_swmatch {noswmatch}, no_inplace {noinplace}) differs"
         );
         arms.push(last_source().matches("0x3fu16 => break").count());
+        shadows.push(last_source().matches("let mut nbs_").count());
     }
     assert!(want.unwrap().1.contains("acc="), "the design must print");
     // the read mux of the design is a `case` in every mode: one match without the pass
@@ -3025,6 +3039,13 @@ fn decoded_register_writes_are_one_indexed_store() {
     assert_eq!(
         arms[2], 2,
         "the write index must be one more match: {arms:?}"
+    );
+    assert_eq!(arms[3], 2, "{arms:?}");
+    // the registers are never read by the writing unit: stored in place, no copy-in/copy-out local
+    assert!(shadows[2] >= 64, "the locals are the baseline: {shadows:?}");
+    assert!(
+        shadows[3] + 64 <= shadows[2],
+        "no shadow local per register of the file (the testbench registers it reads keep theirs): {shadows:?}"
     );
 }
 

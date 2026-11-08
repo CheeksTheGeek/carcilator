@@ -804,6 +804,9 @@ impl Fast<'_> {
             ));
         }
         let x = match &l.root {
+            Root::Field(pre, v, _) if is_direct && self.inplace.contains(&(pre.clone(), *v)) => {
+                self.root_expr(&l.root, false)
+            }
             Root::Field(pre, v, _) if is_direct => dname(pre, *v),
             r => self.root_expr(r, nba),
         };

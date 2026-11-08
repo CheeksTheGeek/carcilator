@@ -69,6 +69,8 @@ struct Head {
     rest: Vec<ValueId>,
     /// Structural keys of `idx` and `rest` (equal across a chain).
     key: String,
+    /// No op of the block has an effect: the block may be skipped (every head but the first).
+    pure: bool,
 }
 
 /// Structural key of a pure expression of reads of whole variables; `None` for anything else.
@@ -192,12 +194,10 @@ fn parse_head(body: &Body, cx: &Cx, b: BlockId) -> Option<Head> {
     }
     rk.sort();
     key.push_str(&rk.join(","));
-    // every op of the head block other than the condition cone must be pure (no effect)
-    for &o in &body.blocks[b].ops {
-        if body.values[o].op.has_effect() {
-            return None;
-        }
-    }
+    let pure = body.blocks[b]
+        .ops
+        .iter()
+        .all(|&o| !body.values[o].op.has_effect());
     Some(Head {
         blk: b,
         then_: *then_,
@@ -206,6 +206,7 @@ fn parse_head(body: &Body, cx: &Cx, b: BlockId) -> Option<Head> {
         k,
         rest,
         key,
+        pure,
     })
 }
 
@@ -237,7 +238,7 @@ impl Pass for DecSw {
         "declsw"
     }
 
-    fn run(&self, body: &mut Body, cx: &Cx, _stats: &mut Stats) -> bool {
+    fn run(&self, body: &mut Body, cx: &Cx, stats: &mut Stats) -> bool {
         if !enabled() || body.blocks.len() < 2 * min_len() {
             return false;
         }
@@ -261,6 +262,9 @@ impl Pass for DecSw {
                 heads.insert(b, h);
             }
         }
+        if stats.iterations == 1 && std::env::var("CARC_DECSW_LOG").is_ok_and(|v| v == "2") {
+            census(body, cx, &heads);
+        }
         if heads.len() < min_len() {
             return false;
         }
@@ -270,6 +274,7 @@ impl Pass for DecSw {
         for (b, h) in &heads {
             if let Some(n) = heads.get(&h.else_)
                 && n.key == h.key
+                && n.pure
                 && n.blk != h.blk
             {
                 // the next head is reached from this head (else edge) and, for independent ifs,
@@ -504,4 +509,39 @@ impl DecSw {
         }
         true
     }
+}
+
+/// `CARC_DECSW_LOG=2`: one line per body with at least 64 branches, for the shape census of a
+/// design (`declsw-census body blocks branches heads eqconst-branches other-branches ladders`):
+/// `ladders` counts heads whose else edge leads to a head with another key (a multi-port write
+/// port: `if (en0 & a0 == k) .. else if (en1 & a1 == k) ..`).
+fn census(body: &Body, cx: &Cx, heads: &HashMap<BlockId, Head>) {
+    let mut branches = 0usize;
+    let mut eqconst = 0usize;
+    for blk in body.blocks.iter() {
+        if let Terminator::Branch { cond, .. } = &blk.term {
+            branches += 1;
+            let mut leaves = Vec::new();
+            conjuncts(body, *cond, &mut leaves, 0);
+            if leaves.iter().any(|l| {
+                matches!(&body.values[*l].op, Op::Bin(BinOp::Eq, x, y)
+                    if matches!(body.values[*x].op, Op::Const(_)) || matches!(body.values[*y].op, Op::Const(_)))
+            }) {
+                eqconst += 1;
+            }
+        }
+    }
+    if branches < 64 {
+        return;
+    }
+    let ladders = heads
+        .values()
+        .filter(|h| heads.get(&h.else_).is_some_and(|n| n.key != h.key))
+        .count();
+    let _ = cx;
+    eprintln!(
+        "declsw-census blocks={} branches={branches} heads={} eqconst={eqconst} ladders={ladders}",
+        body.blocks.len(),
+        heads.len()
+    );
 }

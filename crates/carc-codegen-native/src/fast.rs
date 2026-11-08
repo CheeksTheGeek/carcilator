@@ -1165,6 +1165,10 @@ pub(crate) struct Fast<'a> {
     /// is stored into the field right after the last operation that reads the variable, so no
     /// local (and no register pressure from hundreds of pending values) is needed.
     sunk: std::collections::HashSet<(String, usize)>,
+    /// Direct targets of a branching unit that the unit never reads: the store goes straight to
+    /// the field (no `nbs_` local, no copy-in at the start and no copy-out at the end, which made
+    /// 1 000 live locals per call of a wide register file). `CARC_NO_INPLACE_NBA=1` keeps the locals.
+    inplace: std::collections::HashSet<(String, usize)>,
     /// Operation index -> sunk targets stored after that operation.
     sink_at: HashMap<usize, Vec<(String, usize)>>,
     /// Top variables a dynamic process reads from their canonical source path (see the plan).
@@ -1419,6 +1423,7 @@ impl<'a> Fast<'a> {
             warn_id: 0,
             direct: Vec::new(),
             sunk: std::collections::HashSet::new(),
+            inplace: std::collections::HashSet::new(),
             sink_at: HashMap::new(),
             lazy: HashMap::new(),
             fwd: HashMap::new(),
@@ -1520,6 +1525,48 @@ impl<'a> Fast<'a> {
                 let at = last_read.get(&key).copied().map_or(*w, |r| r.max(*w));
                 self.sunk.insert(key.clone());
                 self.sink_at.entry(at).or_default().push(key);
+            }
+        }
+    }
+
+    /// Which direct targets of a branching unit are never read by it (see `inplace`). Any operation
+    /// that could read a variable by a route this scan does not see (a call, an aggregate
+    /// operation, an event) keeps every local.
+    fn plan_inplace(&mut self) {
+        if self.direct.is_empty() || std::env::var_os("CARC_NO_INPLACE_NBA").is_some() {
+            return;
+        }
+        let mut read: std::collections::HashSet<(String, usize)> = std::collections::HashSet::new();
+        for (_, vd) in self.body.values.iter_enumerated() {
+            match &vd.op {
+                Op::Read(p) => match self.resolve(p) {
+                    Ok(l) => {
+                        if let Root::Field(pre, v, _) = l.root {
+                            read.insert((pre, v));
+                        }
+                    }
+                    Err(_) => return,
+                },
+                Op::Write { .. }
+                | Op::Const(_)
+                | Op::Un(..)
+                | Op::Bin(..)
+                | Op::Inside(..)
+                | Op::Concat(_)
+                | Op::Replicate(..)
+                | Op::Extract { .. }
+                | Op::ZExt(_)
+                | Op::SExt(_)
+                | Op::Trunc(_)
+                | Op::Cast(_)
+                | Op::Mux(..) => {}
+                Op::SysCall(_, args) if args.iter().all(|a| matches!(a, carc_ir::Arg::Val(_))) => {}
+                _ => return,
+            }
+        }
+        for (pre, v, _) in self.direct.clone() {
+            if !read.contains(&(pre.clone(), v)) {
+                self.inplace.insert((pre, v));
             }
         }
     }
@@ -1717,7 +1764,7 @@ impl<'a> Fast<'a> {
     /// Store the direct non-blocking locals back (before every return of a unit).
     fn write_back(&mut self) {
         for (pre, v, _) in &self.direct {
-            if self.sunk.contains(&(pre.clone(), *v)) {
+            if self.sunk.contains(&(pre.clone(), *v)) || self.inplace.contains(&(pre.clone(), *v)) {
                 continue;
             }
             let _ = writeln!(self.out, "{pre}.v{v} = {};", dname(pre, *v));
@@ -2857,6 +2904,9 @@ impl<'a> Fast<'a> {
         // into the field itself (no shadow) and tells the waiters, as the general emitter does.
         let proc_nba = nba && self.proc.is_some();
         let x = match &l.root {
+            Root::Field(pre, v, _) if is_direct && self.inplace.contains(&(pre.clone(), *v)) => {
+                self.root_expr(&l.root, false)
+            }
             Root::Field(pre, v, _) if is_direct => dname(pre, *v),
             r => self.root_expr(r, nba && !proc_nba),
         };
@@ -4653,6 +4703,8 @@ impl<'a> Fast<'a> {
         self.plan_alias();
         if !self.multi {
             self.plan_sink(&body.blocks[entry].ops);
+        } else {
+            self.plan_inplace();
         }
         self.fname = name.to_string();
         for (id, l) in body.locals.iter_enumerated() {
@@ -4703,7 +4755,7 @@ impl<'a> Fast<'a> {
             }
         }
         for (pre, v, w) in &self.direct {
-            if self.sunk.contains(&(pre.clone(), *v)) {
+            if self.sunk.contains(&(pre.clone(), *v)) || self.inplace.contains(&(pre.clone(), *v)) {
                 continue;
             }
             let _ = writeln!(

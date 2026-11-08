@@ -151,7 +151,7 @@ pass changes.
 Tests: `constant_control_loops_unroll_completely` (three instances of the real `NV_DW02_tree` source, 8 x 36; no
 loop of the source is left in the generated Rust; native == interpreter; the display prints `u0.i`, `u0.j`, `u1.num_in`,
 `u2.input_slice`: the final values the loops left), `data_dependent_loops_are_left_alone` (a trip count read from
-data: nothing unrolled, native == interpreter). Both red without the pass (3 `'L<n>: loop` left, 0 bodies unrolled).
+data: nothing unrolled, native == interpreter). Red without the pass: `CARC_NO_TRACEUNROLL=1` fails `constant_control_loops_unroll_completely` with "no body was unrolled".
 
 Reducer `red/tree`: 2.64 G -> 0.726 G (a tree evaluation: 8 000 -> about 570 instructions including the testbench's
 accumulate); 14x less than the original.
@@ -227,7 +227,7 @@ instruction counts agree to 4 significant digits.
 
 ## 6. Tests and regress
 
-* `cargo test --release -p carc-codegen-native`: all pass (the `unroll` binary 11 tests, 5 of them new);
+* `cargo test --release -p carc-codegen-native`: 475 passed, 0 failed in 70 binaries (the `unroll` binary 11 tests, 5 of them new); `-p carcilator` passes;
   clippy (`-D warnings`, `carc-codegen-native` and `carcilator`, all targets) clean; `cargo fmt --all`.
 * Scheduling filter (401 tests), binary of this branch: interpreter 268 pass, **0 pass->fail** against
   `docs/regress-status-v2.tsv` (`t_timing_class` fail->pass, as in v8-nvdla3); native 284 pass, **0 pass->fail** against
@@ -245,6 +245,8 @@ instruction counts agree to 4 significant digits.
   candidates by cycles: the CMAC `u_mul_N` Level units (14.8 % of cycles: many tiny `always @(...)` blocks with
   data-dependent control and a memo compare each), the memcpy/memcmp class in libc (9 %: Level memos and cluster
   snapshots of wide values), and the per-step waste of section 1.2 (47 % of steps run do not change their output).
+* Intermediate writes of a loop counter are dropped, also when the counter is `public`: a VPI value-change watcher sees fewer
+  callbacks inside the body (Verilator's unroll does the same).
 * **Cycle noise.** Cycles of the new anet binary moved 911 G / 1 437 G / 1 303 G over three rounds at 391.078 G
   instructions in all of them (the neighbouring lanes load the memory system); base and Verilator moved less. Instructions
   are the stable column; the time ratios below are given per round.

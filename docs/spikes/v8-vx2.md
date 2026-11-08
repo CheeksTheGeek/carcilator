@@ -115,9 +115,9 @@ lines) to the O2 build's; the harness also reports "stdout identical from Verila
 | XuanTie-E902 cmark | 1287.506 G | 1287.506 G | **0 (exact)** | 439.9 G | 437.6 G | -0.5 % | |
 | OpenTitan hello (split, flag not applied) | 15.747 G | 15.746 G | 0 | 6.59 G | 6.46 G | noise | |
 
-(BlackParrot, EH1, EL2 and Vortex hello/sgemm "after" columns are the builds with the flag as `RUSTFLAGS` of the
-pre-dedup binary for EL2/EH1/BP/hello, and this branch's binary for Vortex sgemm/hello `V2` and OpenTitan; the flag
-string is identical, the only difference is the dedup: Vortex sgemm 224.376 G without it, 223.422 G with, -0.4 %.)
+("After" for EL2, EH1, E902, BlackParrot is the main binary with the same flag string given as `RUSTFLAGS` (identical
+build flags, no dedup); for Vortex sgemm/hello and OpenTitan it is this branch's binary. The dedup alone is worth
+0.4 % on Vortex sgemm: 224.376 G without it, 223.422 G with.)
 
 Harness (`tools/bench/rtlmeter_carc.py`, CPU seconds, Verilator's `Vsim` run back to back, stdout identical):
 
@@ -152,9 +152,8 @@ the 113 KB state, 50 KB of it the wide values of `g3`).
 
 * **L1d capacity** is now the whole gap on Vortex: the per-cycle sweep of the 113 KB state (the wide intermediate
   values leave their cluster in 2157 of 4656 fusion candidates and so live in `g3`). Smaller clusters' boundaries
-  (more wide wires as locals) or a cheaper change-detect for wide outputs are the next lever; the 134-line-wide
-  fuse-local experiment of section 2 did not move it because the candidates leave their cluster, not because of the
-  128-bit rule.
+  (more wide wires as locals) or a cheaper change-detect for wide outputs are the next lever; the fuse-local
+  experiment of section 2 did not move it because the candidates leave their cluster, not because of the 128-bit rule.
 * `-C llvm-args=-max-loads-per-memcmp=64` takes another 1.8 % of the instructions at `-unroll-threshold=1000`
   (73.45 G) and no cycles; not applied (other designs not measured).
 * The unroll threshold is applied only to single-crate designs; split designs (OpenTitan, NVDLA, XiangShan) keep

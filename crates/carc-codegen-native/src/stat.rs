@@ -7275,7 +7275,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         // are pinned to the binary crate and would refuse the crate split)
         code.push_str(&format!(
             "static UFIRE: [std::sync::atomic::AtomicU64; {n}] = [const {{ std::sync::atomic::AtomicU64::new(0) }}; {n}];\nstatic UCHGL: [std::sync::atomic::AtomicU64; {n}] = [const {{ std::sync::atomic::AtomicU64::new(0) }}; {n}];\nstatic UCHG: [std::sync::atomic::AtomicU64; {n}] = [const {{ std::sync::atomic::AtomicU64::new(0) }}; {n}];\n#[inline(never)] pub fn ufire(b: usize) {{ UFIRE[b].fetch_add(1, std::sync::atomic::Ordering::Relaxed); }}\n#[inline(never)] pub fn uchg(b: usize) {{ let f = UFIRE[b].load(std::sync::atomic::Ordering::Relaxed); if UCHGL[b].swap(f, std::sync::atomic::Ordering::Relaxed) != f {{ UCHG[b].fetch_add(1, std::sync::atomic::Ordering::Relaxed); }} }}\nfn u_reg() {{\n    unsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\n    extern \"C\" fn ufire_dump() {{ for i in 0..{n}usize {{ let (f, c) = (UFIRE[i].load(std::sync::atomic::Ordering::Relaxed), UCHG[i].load(std::sync::atomic::Ordering::Relaxed)); if f > 0 {{ eprintln!(\"UFIRE {{}} {{}} {{}}\", i, f, c); }} }} }}\n    unsafe {{ atexit(ufire_dump); }}\n}}\n",
-            n = clk_nbits.max(1)
+            n = (clk_words * 64).max(1)
         ));
         "        u_reg();\n"
     } else {

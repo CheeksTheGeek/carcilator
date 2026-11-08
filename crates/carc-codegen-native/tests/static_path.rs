@@ -1784,9 +1784,13 @@ fn dirty_scan_dispatch_is_a_decision_tree() {
 fn clocked_groups_without_skippable_units_are_straight_line() {
     let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/stateval.sv");
+    // (the design initialises its registers in an `initial` block; since v8-xs4 that no longer makes
+    // their units unskippable, so the old rule is asked for to get a design without skippable units)
+    unsafe { std::env::set_var("CARC_NO_INIT_SKIP", "1") };
     let d = elaborate_file(&path);
     let want = interp(&d);
     let got = run_generated(&d, "stateval_straight");
+    unsafe { std::env::remove_var("CARC_NO_INIT_SKIP") };
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("a="), "{}", got.1);
     assert!(last_static_units() > 0, "static path not taken");
@@ -3279,6 +3283,12 @@ fn initial_written_registers_are_skippable_units() {
     }
     unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
     assert!(want.unwrap().1.contains("acc="), "the design must print");
-    assert_eq!(forced[0], 0, "with the switch the unit always runs: {forced:?}");
-    assert!(forced[1] >= 1, "the unit must be dispatched through cm with the pass: {forced:?}");
+    assert_eq!(
+        forced[0], 0,
+        "with the switch the unit always runs: {forced:?}"
+    );
+    assert!(
+        forced[1] >= 1,
+        "the unit must be dispatched through cm with the pass: {forced:?}"
+    );
 }

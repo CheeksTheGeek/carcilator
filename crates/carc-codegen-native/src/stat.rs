@@ -162,6 +162,42 @@ fn var_cells(p: &Place, out: &mut Vec<usize>) {
 
 /// A static unit that cannot run statically: it stays on the event kernel (replanned).
 /// `CARC_NATIVE_LOG` names it with the reason (the census of the `Incomplete` units).
+/// The guarded data reads of a unit: for every top variable all of whose reads are under facts, the
+/// distinct conjunctions (at most two atoms each, the most selective) under which it is read.
+fn read_guards(
+    rd: &[(String, usize, carc_ir::DefId)],
+    facts: &[Vec<crate::guard::Atom>],
+    top_def: carc_ir::DefId,
+) -> HashMap<usize, Vec<Vec<crate::guard::Atom>>> {
+    let mut by: HashMap<usize, Option<Vec<Vec<crate::guard::Atom>>>> = HashMap::new();
+    for (i, (pre, v, o)) in rd.iter().enumerate() {
+        if pre != "s" || *o != top_def {
+            continue;
+        }
+        let f = facts.get(i).map_or(&[][..], |f| f.as_slice());
+        let e = by.entry(*v).or_insert_with(|| Some(Vec::new()));
+        if f.is_empty() {
+            *e = None;
+            continue;
+        }
+        if let Some(l) = e {
+            let mut c: Vec<crate::guard::Atom> = f.to_vec();
+            c.sort_by_key(|a| (std::cmp::Reverse(a.score()), *a));
+            c.truncate(2);
+            c.sort();
+            if !l.contains(&c) {
+                l.push(c);
+            }
+            if l.len() > 4 {
+                *e = None;
+            }
+        }
+    }
+    by.into_iter()
+        .filter_map(|(v, l)| l.map(|l| (v, l)))
+        .collect()
+}
+
 fn unit_failed(key: (usize, usize), why: &str) {
     if std::env::var_os("CARC_NATIVE_LOG").is_some() {
         eprintln!(
@@ -1000,6 +1036,10 @@ fn plan_with(
     type Rd = Vec<(String, usize, carc_ir::DefId)>;
     type Wr = Vec<(String, usize, carc_ir::DefId, bool, bool)>;
     let mut fn_io: BTreeMap<(usize, usize), (Rd, Wr)> = BTreeMap::new();
+    // guarded data reads of the units (`guard.rs`): variable -> the conjunctions under which a
+    // unit reads it (only variables every read of which is under facts)
+    let mut fn_gd: BTreeMap<(usize, usize), HashMap<usize, Vec<Vec<crate::guard::Atom>>>> =
+        BTreeMap::new();
     let mut uniq: BTreeSet<(usize, usize)> = BTreeSet::new();
     // Clocked units that print or finish take the context as an extra argument `c`.
     let mut sys_units: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -1163,7 +1203,7 @@ fn plan_with(
             sys_units.insert((di, ui));
         }
         let name = format!("u{di}_{ui}");
-        let mut emitted = f.function_io(&name, FMode::Unit, None);
+        let mut emitted = f.function_io_g(&name, FMode::Unit, None);
         // A unit over four-state values or native two-plane variables is emitted again with the
         // two-plane emitter (the two-state one refuses them with this message).
         if let Err(crate::GenError::Unsupported(m)) = &emitted
@@ -1173,12 +1213,12 @@ fn plan_with(
             for c in &cfgs {
                 fq = c(fq);
             }
-            emitted = fq.function_io(&name, FMode::Unit, None);
+            emitted = fq.function_io_g(&name, FMode::Unit, None);
             if emitted.is_ok() {
                 quad_units.insert((di, ui));
             }
         }
-        let (mut text, n, mut rd, wr) = match emitted {
+        let (mut text, n, mut rd, wr, rd_facts) = match emitted {
             Ok(x) => x,
             Err(e) => {
                 if std::env::var_os("CARC_NATIVE_LOG").is_some() {
@@ -1348,6 +1388,7 @@ fn plan_with(
                 }
             }
         }
+        fn_gd.insert((di, ui), read_guards(&rd, &rd_facts, top_def));
         fn_io.insert((di, ui), (rd, wr));
     }
     // A variable a static unit writes with a delay lands through the kernel; another static unit
@@ -2312,7 +2353,9 @@ fn plan_with(
             if quad_units.contains(&(di, ui)) {
                 f = f.with_quad(Default::default());
             }
-            let (mut text, n, rd, wr) = f.function_io(&format!("u{di}_{ui}"), FMode::Unit, None)?;
+            let (mut text, n, rd, wr, rd_facts) =
+                f.function_io_g(&format!("u{di}_{ui}"), FMode::Unit, None)?;
+            fn_gd.insert((di, ui), read_guards(&rd, &rd_facts, top_def));
             add_flush(
                 &mut text,
                 &format!("u{di}_{ui}"),
@@ -3777,6 +3820,9 @@ fn plan_with(
         && std::env::var_os("CARC_OLD_RUN").is_none();
     let mut clk_bit: HashMap<(usize, usize), usize> = HashMap::new();
     let mut clk_readers: HashMap<usize, Vec<usize>> = HashMap::new();
+    // Guarded wake (`guard.rs`): variable -> the bits of `cm` whose members read it only under facts,
+    // with the conjunctions (the bit is also in `clk_readers`: sites that do not test the facts wake it)
+    let mut clk_gd: HashMap<usize, Vec<(usize, Vec<Vec<crate::guard::Atom>>)>> = HashMap::new();
     // bits of the units that run whenever their group fires (side effects, several writers)
     let mut clk_always: Vec<usize> = Vec::new();
     // the number of bits including the gaps that start segments on a fresh word
@@ -3788,6 +3834,13 @@ fn plan_with(
         .and_then(|v| v.parse().ok())
         .filter(|v: &usize| *v >= 1)
         .unwrap_or(4);
+    // the cluster size of units with guarded reads (`CARC_GDCL`): a bit wakes for the facts of any
+    // member, so a small cluster wakes less
+    let gdcl: usize = std::env::var("CARC_GDCL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v: &usize| *v >= 1)
+        .unwrap_or(1);
     if dirty_ok && std::env::var_os("CARC_NO_SKIP").is_none() {
         let mut writers: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
         for u in &statics {
@@ -3814,6 +3867,15 @@ fn plan_with(
         };
         // the clocked units that may be skipped when nothing they read changed, with what they read
         let mut skip_rd: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        let mut skip_gd: HashMap<(usize, usize), HashMap<usize, Vec<Vec<crate::guard::Atom>>>> =
+            HashMap::new();
+        let is_arr_var = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
+        // (heuristic only) a reset is almost never asserted: a test of it is wasted at the writer
+        let g_name_skip = |v: usize| {
+            let n = d.defs[top_def].vars[carc_ir::VarId::new(v)].name.as_str();
+            n.contains("reset") || n.contains("rst")
+        };
+        let no_guard = std::env::var_os("CARC_NO_GUARD_WAKE").is_some();
         for g in &sch.clocked {
             for u in &g.units {
                 let key = (insts[&u.inst].def.index(), u.unit.index());
@@ -3875,6 +3937,45 @@ fn plan_with(
                     continue;
                 }
                 skip_rd.insert(key, rd.iter().map(|(_, v, _)| *v).collect());
+                // the guarded data reads of the unit whose facts are all about variables it reads
+                // and does not write (a guard change wakes the unit; a read under a guard that
+                // the unit itself moves is not tested)
+                if let Some(gm) = fn_gd.get(&key) {
+                    let rds: BTreeSet<usize> = rd.iter().map(|(_, v, _)| *v).collect();
+                    let wrs: BTreeSet<usize> = wr.iter().map(|(_, v, _, _, _)| *v).collect();
+                    let mut ok: HashMap<usize, Vec<Vec<crate::guard::Atom>>> = HashMap::new();
+                    for (v, conjs) in gm {
+                        // (dropping an atom of a conjunction only weakens the test)
+                        let usable = |a: &crate::guard::Atom| {
+                            rds.contains(&a.var)
+                                && !wrs.contains(&a.var)
+                                && !is_arr_var(a.var)
+                                && !crate::fast::is_forced_native(top_def.index(), a.var)
+                                && !g_name_skip(a.var)
+                        };
+                        let cs: Vec<Vec<crate::guard::Atom>> = conjs
+                            .iter()
+                            .map(|c| c.iter().copied().filter(|a| usable(a)).collect())
+                            .collect();
+                        if !wrs.contains(v) && !is_arr_var(*v) && cs.iter().all(|c| !c.is_empty()) {
+                            ok.insert(*v, cs);
+                        }
+                    }
+                    if std::env::var_os("CARC_PROF_GUARD").is_some() {
+                        for (v, c) in gm {
+                            eprintln!(
+                                "UGRD u{}_{} v{v} {} {:?}",
+                                key.0,
+                                key.1,
+                                if ok.contains_key(v) { "ok" } else { "refused" },
+                                c
+                            );
+                        }
+                    }
+                    if !ok.is_empty() {
+                        skip_gd.insert(key, ok);
+                    }
+                }
             }
         }
         let order: Vec<(usize, &UnitRef, bool)> = if use_disp {
@@ -3920,7 +4021,9 @@ fn plan_with(
         // Measured (docs/skipping.md 5b): C906 memcpy 10.2 -> 6.2 G cycles (the dispatch `match` is
         // the mispredicted indirect jump; one arm per cluster halves the branch misses), E906 -10%,
         // E902 -5%, EL2 -1%; 8 and 16 are within noise of 4 except on E906, where 16 loses.
-        let mut open: Option<(usize, bool, usize, usize)> = None;
+        let mut open: Option<(usize, bool, usize, usize, bool)> = None;
+        let mut gd_acc: BTreeMap<(usize, usize), Option<Vec<Vec<crate::guard::Atom>>>> =
+            BTreeMap::new();
         let dbg_g: Option<usize> = std::env::var("CARC_CLCLK_G")
             .ok()
             .and_then(|v| v.parse().ok());
@@ -3946,24 +4049,28 @@ fn plan_with(
             let always = rd.is_none();
             let splitu =
                 split_units.contains_key(&key) || seen_in.get(&key).is_some_and(|n| *n > 1);
+            // (units with guarded reads share a bit only with each other: one unguarded member
+            // would wake the whole bit for every change of the variable)
+            let gfl = skip_gd.contains_key(&key) && !no_guard;
             let idx = match open {
-                Some((g, a, b, n))
+                Some((g, a, b, n, gf))
                     if use_disp
                         && !splitu
                         && !barrier
                         && g == gi
+                        && gf == gfl
                         && a == always
-                        && n < clcl
+                        && n < if gfl { gdcl } else { clcl }
                         && clcl > 1
                         && dbg_ok(gi, n) =>
                 {
-                    open = Some((g, a, b, n + 1));
+                    open = Some((g, a, b, n + 1, gf));
                     b
                 }
                 _ => {
                     let b = clk_nbits;
                     clk_nbits += 1;
-                    open = (!splitu && gi != usize::MAX).then_some((gi, always, b, 1));
+                    open = (!splitu && gi != usize::MAX).then_some((gi, always, b, 1, gfl));
                     b
                 }
             };
@@ -3975,6 +4082,23 @@ fn plan_with(
                         if !e.contains(&idx) {
                             e.push(idx);
                         }
+                        // the bit's guard for the variable: the conjunctions of its members, or
+                        // none once a member reads it unguarded
+                        let g = skip_gd.get(&key).and_then(|m| m.get(v));
+                        let slot = gd_acc.entry((*v, idx)).or_insert_with(|| Some(Vec::new()));
+                        match (g, slot.as_mut()) {
+                            (Some(cs), Some(l)) if !no_guard => {
+                                for c in cs {
+                                    if !l.contains(c) {
+                                        l.push(c.clone());
+                                    }
+                                }
+                                if l.len() > 6 {
+                                    *slot = None;
+                                }
+                            }
+                            _ => *slot = None,
+                        }
                     }
                 }
                 None => {
@@ -3982,6 +4106,36 @@ fn plan_with(
                         clk_always.push(idx);
                     }
                 }
+            }
+        }
+        for ((v, b), cs) in gd_acc {
+            if let Some(cs) = cs
+                && !cs.is_empty()
+            {
+                clk_gd.entry(v).or_default().push((b, cs));
+            }
+        }
+        // `CARC_PROF_UNITS=1`: the guarded data reads (`UGUARD`)
+        if std::env::var_os("CARC_PROF_UNITS").is_some() {
+            let pairs: usize = skip_rd.iter().map(|(_, r)| r.len()).sum();
+            let gpairs: usize = skip_gd.values().map(|m| m.len()).sum();
+            let gbits: usize = clk_gd.values().map(|l| l.len()).sum();
+            let rbits: usize = clk_readers.values().map(|l| l.len()).sum();
+            eprintln!(
+                "UGUARD units {} skippable {} unit-var-reads {pairs} guarded {gpairs} bit-var-pairs {rbits} guarded {gbits} vars {}",
+                fn_io.len(),
+                skip_rd.len(),
+                clk_gd.len()
+            );
+            let mut top: Vec<(usize, usize)> =
+                clk_gd.iter().map(|(v, l)| (l.len(), *v)).collect();
+            top.sort_by_key(|x| std::cmp::Reverse(*x));
+            for (n, v) in top.into_iter().take(40) {
+                eprintln!(
+                    "UGVAR {n} of {} v{v} {}",
+                    clk_readers.get(&v).map_or(0, |l| l.len()),
+                    d.defs[top_def].vars[carc_ir::VarId::new(v)].name
+                );
             }
         }
     }
@@ -4065,6 +4219,16 @@ fn plan_with(
                     (!rs.is_empty()).then_some((v, rs))
                 })
                 .collect();
+            for l in clk_gd.values_mut() {
+                l.retain_mut(|(b, _)| match remap.get(b) {
+                    Some(nb) => {
+                        *b = *nb;
+                        true
+                    }
+                    None => false,
+                });
+            }
+            clk_gd.retain(|_, l| !l.is_empty());
             clk_bit_total = next;
         } else {
             seg_words.clear();
@@ -4223,6 +4387,49 @@ fn plan_with(
             for ((k, w), m) in parts.iter().filter(|((k, _), _)| *k == kind) {
                 let _ = write!(out, " s.{k}[{w}] |= ch & {m:#x}u64;");
             }
+        }
+        out
+    };
+    // The `cm` bits of variable `v` whose members read it only under facts, by word: the mask and the
+    // expression of the bits whose facts hold now (`guard.rs`). A writer that tests them wakes only
+    // those; a change of a variable of the facts always wakes the unit through its own marks.
+    let gd_marks = |v: usize| -> BTreeMap<usize, (u64, String)> {
+        let mut out: BTreeMap<usize, (u64, String)> = BTreeMap::new();
+        for (bit, conjs) in clk_gd.get(&v).into_iter().flatten() {
+            let any: Vec<String> = conjs
+                .iter()
+                .map(|c| {
+                    let t: Vec<String> = c.iter().map(|a| a.expr()).collect();
+                    format!("({})", t.join(" & "))
+                })
+                .collect();
+            let e = out.entry(bit / 64).or_default();
+            e.0 |= 1u64 << (bit % 64);
+            if !e.1.is_empty() {
+                e.1.push_str(" | ");
+            }
+            let _ = write!(e.1, "((({}) as u64) << {})", any.join(" | "), bit % 64);
+        }
+        out
+    };
+    // [`bf_marks`] of the marks of `v`, with the bits of its guarded readers tested
+    let bf_marks_g = |parts: &BTreeMap<(&'static str, usize), u64>, v: usize| -> String {
+        let gdm = gd_marks(v);
+        if gdm.is_empty() {
+            return bf_marks(parts);
+        }
+        let mut p = parts.clone();
+        for (w, (gm, _)) in &gdm {
+            if let Some(m) = p.get_mut(&("cm", *w)) {
+                *m &= !gm;
+                if *m == 0 {
+                    p.remove(&("cm", *w));
+                }
+            }
+        }
+        let mut out = bf_marks(&p);
+        for (w, (_, e)) in &gdm {
+            let _ = write!(out, " s.cm[{w}] |= ch & ({e});");
         }
         out
     };
@@ -6654,7 +6861,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                 let _ = writeln!(
                                     out,
                                     "            {{ let ch = (({full}.v{v} != {full}.n{v}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{}{} }}",
-                                    bf_marks(&marks_parts(*v, None)),
+                                    bf_marks_g(&marks_parts(*v, None), *v),
                                     uchg_stmt(ukey, "ch != 0")
                                 );
                             } else {

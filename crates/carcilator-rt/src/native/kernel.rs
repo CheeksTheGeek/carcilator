@@ -138,6 +138,14 @@ pub fn term_u(cell: u32, edge: Edge, now: u128) -> Term {
     }
 }
 
+/// [`term_u`] for the event terms of the event-driven threads: the same term
+/// under a name the generated-code scans (`term_cells`, `prune_notifies`) tell apart from the typed fast path's
+/// `term_u`, whose threads never took a start-of-run snapshot.
+#[inline]
+pub fn term_nu(cell: u32, edge: Edge, now: u128) -> Term {
+    term_u(cell, edge, now)
+}
+
 /// A watched whole non-bit variable (change of the value only), currently `now`.
 pub fn term_val(cell: u32, now: Value) -> Term {
     Term {

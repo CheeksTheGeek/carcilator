@@ -2819,12 +2819,15 @@ fn reporting_units_skip_while_silent() {
     let mut always = Vec::new();
     for off in [true, false] {
         unsafe {
+            // (the sequencer unit reads the free-running `cyc`: the counter rule of v8-compat has its own test)
+            std::env::set_var("CARC_NO_COUNTER_RULE", "1");
             if !off {
                 std::env::set_var("CARC_SILENT_SKIP", "1");
             }
         }
         let got = run_generated(&d, &format!("silentskip_{off}"));
         unsafe {
+            std::env::remove_var("CARC_NO_COUNTER_RULE");
             std::env::remove_var("CARC_SILENT_SKIP");
         }
         assert_eq!(
@@ -2856,6 +2859,57 @@ fn reporting_units_skip_while_silent() {
     assert!(
         always[1] < always[0],
         "reporting units must be skippable: always-run units off {} on {}",
+        always[0],
+        always[1]
+    );
+}
+
+/// v8-compat: with `CARC_SILENT_SKIP=1` a reporting unit that reads a free-running counter (`cyc >= limit`) is
+/// dirty at every edge and stays an "always" unit; `CARC_NO_COUNTER_RULE=1` skips it like any other. Native ==
+/// interpreter in both modes (`silentcounter.sv`). Red first: without the rule both runs have the same
+/// number of always-run units.
+#[test]
+fn reporting_unit_reading_a_counter_stays_always() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/silentcounter.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    unsafe {
+        std::env::set_var("CARC_CLCLK", "1");
+        std::env::set_var("CARC_SILENT_SKIP", "1");
+    }
+    let mut always = Vec::new();
+    for rule in [true, false] {
+        unsafe {
+            if !rule {
+                std::env::set_var("CARC_NO_COUNTER_RULE", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("silentcounter_{rule}"));
+        unsafe {
+            std::env::remove_var("CARC_NO_COUNTER_RULE");
+        }
+        assert_eq!(
+            want, got,
+            "native (rule {rule}) differs from the interpreter"
+        );
+        assert!(
+            got.1.contains("LIMIT cyc=30") && got.1.contains("CHK a=210"),
+            "{}",
+            got.1
+        );
+        let src = last_source();
+        // a skippable reporting unit re-arms itself when it reports (`let fx = c.fx;`)
+        always.push(src.matches("let fx = c.fx;").count());
+    }
+    unsafe {
+        std::env::remove_var("CARC_CLCLK");
+        std::env::remove_var("CARC_SILENT_SKIP");
+    }
+    assert_eq!(
+        always[0] + 1,
+        always[1],
+        "the counter reader must not be skippable with the rule: skippable reporters rule {} no-rule {}",
         always[0],
         always[1]
     );
@@ -3090,5 +3144,28 @@ fn shift_by_a_wider_than_128_bit_amount_runs_static() {
     assert!(
         src.contains("w_shamt(&"),
         "the wide amount must use w_shamt"
+    );
+}
+
+/// v8-compat: the event terms of an event-driven thread on a native field are `u128` terms (no `BitVec` per
+/// re-arm); a thread whose body changes what it waits on still takes the start-of-run snapshot and fires again
+/// (`selfwake.sv`, t_scheduling_5). Native == interpreter, and the count is 3.
+#[test]
+fn self_changing_wait_still_refires() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/selfwake.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(want.1.contains("Final count=3"), "{}", want.1);
+    let got = run_generated(&d, "selfwake");
+    assert_eq!(want, got, "native differs from the interpreter");
+    let src = last_source();
+    assert!(
+        src.contains("term_nu("),
+        "the wait on a native field is not a u128 term"
+    );
+    assert!(
+        src.contains("let snap = t"),
+        "the self-changing wait took no snapshot"
     );
 }

@@ -5684,6 +5684,11 @@ pub fn flush_warn(id: u32) {
         }
     });
 }
+/// Is a `unique` report pending? (`drain_warns` runs at every evaluation; the common answer is no.)
+#[inline]
+pub fn warns_pending() -> bool {
+    WARNS.with(|w| !w.borrow().is_empty())
+}
 pub fn take_warns() -> Vec<(&'static str, i32, &'static str)> {
     WARNS.with(|w| std::mem::take(&mut *w.borrow_mut()).into_iter().map(|e| (e.1, e.2, e.3)).collect())
 }
@@ -5692,12 +5697,15 @@ pub fn take_warns() -> Vec<(&'static str, i32, &'static str)> {
 /// Kernel-side helpers (always in the top crate).
 pub(crate) const PRELUDE_TOP: &str = r#"
 fn drain_warns(k: &mut Kernel<World>) {
+    if !warns_pending() {
+        return;
+    }
     for (f, l, m) in take_warns() {
         k.add_matured(f, l, m);
     }
 }
 fn drain_warns_now(k: &mut Kernel<World>) {
-    if k.immediate_unique {
+    if k.immediate_unique && warns_pending() {
         for (f, l, m) in take_warns() {
             k.ctx.warn(carcilator_rt::context::FileLine::new(f, l), m);
         }

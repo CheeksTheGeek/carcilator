@@ -2035,7 +2035,13 @@ impl<'a, 'b> Em<'a, 'b> {
             }
             match &pr.lsb {
                 None => {
-                    let _ = writeln!(s, "terms.push(term_cell({c}, {edge}, &{}));", pr.root);
+                    // a two-state native field of at most 128 bits: the plain `u128` term, no `BitVec`
+                    // built (or cloned) at every re-arm of the thread
+                    if let Some(v) = native_term_value(&pr.root) {
+                        let _ = writeln!(s, "terms.push(term_nu({c}, {edge}, {v} as u128));");
+                    } else {
+                        let _ = writeln!(s, "terms.push(term_cell({c}, {edge}, &{}));", pr.root);
+                    }
                 }
                 Some(l) => {
                     let _ = writeln!(
@@ -5776,4 +5782,27 @@ fn pattern_shape(t: &carc_ir::TypeTable, ty: carc_ir::TypeId) -> Option<String> 
         T::Bits { .. } | T::Enum { .. } => "h".into(),
         _ => return None,
     })
+}
+
+/// `bv(W, E as u128)` with `W <= 128`: the value expression `E` of a native two-state field read as a
+/// `BitVec`, or `None` when `root` has another shape (`CARC_NO_TERM_U=1` refuses).
+fn native_term_value(root: &str) -> Option<&str> {
+    if std::env::var_os("CARC_NO_TERM_U").is_some() {
+        return None;
+    }
+    let rest = root.strip_prefix("bv(")?.strip_suffix(" as u128)")?;
+    let (w, e) = rest.split_once(", ")?;
+    let w: u32 = w.parse().ok()?;
+    if w == 0 || w > 128 {
+        return None;
+    }
+    // a plain path to a field: no calls or operators that could hide a second argument
+    if e.is_empty()
+        || !e
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    {
+        return None;
+    }
+    Some(e)
 }

@@ -1,0 +1,24 @@
+10 n=1 v=0 seen=0 cnt=0
+20 n=2 v=0 seen=0 cnt=0
+30 n=3 v=0 seen=0 cnt=0
+40 n=4 v=1 seen=0 cnt=0
+50 n=5 v=1 seen=1 cnt=1
+60 n=6 v=0 seen=1 cnt=2
+70 n=7 v=0 seen=0 cnt=2
+80 n=8 v=0 seen=0 cnt=2
+90 n=9 v=0 seen=0 cnt=2
+100 n=10 v=1 seen=0 cnt=2
+110 n=11 v=0 seen=1 cnt=3
+120 n=12 v=0 seen=0 cnt=3
+130 n=13 v=0 seen=0 cnt=3
+140 n=14 v=0 seen=0 cnt=3
+150 n=15 v=0 seen=0 cnt=3
+160 n=16 v=0 seen=0 cnt=3
+170 n=17 v=0 seen=0 cnt=3
+180 n=18 v=0 seen=0 cnt=3
+190 n=19 v=0 seen=0 cnt=3
+- t1.sv:32: Verilog $finish
+200 n=20 v=0 seen=0 cnt=3
+- S i m u l a t i o n   R e p o r t: Verilator 5.053 devel
+- Verilator: $finish at 200ps; walltime 0.000 s; speed 3.073 us/s
+- Verilator: cpu 0.000 s on 1 threads; allocated 4 MB

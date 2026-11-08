@@ -193,6 +193,12 @@ pub fn elaborate(
                 }) => dm.top_name,
                 _ => String::new(),
             };
+            if crate::comb_nba::enabled(opts.flag("comb-nba-blocking")) {
+                crate::stats::count(
+                    "Elab, combinational processes with `<=` made blocking",
+                    crate::comb_nba::apply(&mut d) as u64,
+                );
+            }
             d.no_inline = no_inline;
             d.x_initial = x_initial_is_x(opts);
             d.compute_vl_rank();

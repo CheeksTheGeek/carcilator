@@ -4436,8 +4436,12 @@ fn plan_with(
     let bf_marks_g = |parts: &BTreeMap<(&'static str, usize), u64>, v: usize| -> String {
         let (p, gdm) = split_gd(parts.clone(), v);
         let mut out = bf_marks(&p);
-        for (w, e) in &gdm {
-            let _ = write!(out, " s.cm[{w}] |= ch & ({e});");
+        if !gdm.is_empty() {
+            out.push_str(" if ch != 0 {");
+            for (w, e) in &gdm {
+                let _ = write!(out, " s.cm[{w}] |= {e};");
+            }
+            out.push_str(" }");
         }
         out
     };
@@ -5749,12 +5753,6 @@ fn plan_with(
                             .or_default()
                             .push(format!("(c{gi} & {m:#x}u64)"));
                     }
-                    for (w, e) in &group_gd[gi] {
-                        terms
-                            .entry(("cm", *w))
-                            .or_default()
-                            .push(format!("(c{gi} & ({e}))"));
-                    }
                 }
                 let keys: BTreeSet<(&str, usize)> =
                     fixed.keys().chain(terms.keys()).copied().collect();
@@ -5769,6 +5767,17 @@ fn plan_with(
                         }
                         let _ = write!(a, "s.{k}[{w}] |= {}; ", parts.join(" | "));
                     }
+                }
+                // the readers that wake only under facts: the tests run only when the group changed
+                for (gi, gdm) in group_gd.iter().enumerate() {
+                    if gdm.is_empty() {
+                        continue;
+                    }
+                    let _ = write!(a, "if c{gi} != 0 {{ ");
+                    for (w, e) in gdm {
+                        let _ = write!(a, "s.cm[{w}] |= {e}; ");
+                    }
+                    a.push_str("} ");
                 }
                 if prof_cl && late {
                     // `CARC_PROF_CL=1`: runs of this cluster in which an output changed
@@ -6802,7 +6811,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 let cnt = if prof_gen { "s.pcnt[0] += 1; " } else { "" };
                 // `CARC_PROF_UNITS=1`: a counter per dispatch bit (dumped at exit as `UFIRE`)
                 let ucnt = if std::env::var_os("CARC_PROF_UNITS").is_some() {
-                    eprintln!("UBIT {b} u{}_{} g{gi}", ukey.0, ukey.1);
+                    let wn = fn_io
+                        .get(&ukey)
+                        .and_then(|(_, wr)| wr.first())
+                        .map_or(String::new(), |(_, v, o, _, _)| {
+                            d.defs[*o].vars[carc_ir::VarId::new(*v)].name.to_string()
+                        });
+                    eprintln!("UBIT {b} u{}_{} g{gi} {wn}", ukey.0, ukey.1);
                     format!("ufire({b}); ")
                 } else {
                     String::new()

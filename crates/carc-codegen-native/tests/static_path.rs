@@ -1784,9 +1784,13 @@ fn dirty_scan_dispatch_is_a_decision_tree() {
 fn clocked_groups_without_skippable_units_are_straight_line() {
     let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/stateval.sv");
+    // (the design initialises its registers in an `initial` block; since v8-xs4 that no longer makes
+    // their units unskippable, so the old rule is asked for to get a design without skippable units)
+    unsafe { std::env::set_var("CARC_NO_INIT_SKIP", "1") };
     let d = elaborate_file(&path);
     let want = interp(&d);
     let got = run_generated(&d, "stateval_straight");
+    unsafe { std::env::remove_var("CARC_NO_INIT_SKIP") };
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("a="), "{}", got.1);
     assert!(last_static_units() > 0, "static path not taken");
@@ -3476,4 +3480,41 @@ fn long_dispatch_arms_are_functions() {
     assert!(want.unwrap().1.contains("acc="), "the design must print");
     assert_eq!(arms[0], 0, "no outlined arm with the switch: {arms:?}");
     assert!(arms[1] >= 1, "the arms must be outlined: {arms:?}");
+}
+
+/// v8-xs4: a clocked unit whose outputs a zero-time `initial` block also writes (Chisel's randomised
+/// register initialisation) is still a unit that runs only when something it reads changed
+/// (`CARC_NO_INIT_SKIP=1` keeps it running at every edge of its clock): native equals the interpreter
+/// both ways, and the first group dispatches its unit through `cm` (`fw[0] |= (g0 as u64)..`) only with
+/// the pass (otherwise it is a straight-line call).
+#[test]
+fn initial_written_registers_are_skippable_units() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/initskip.sv");
+    let mut forced = Vec::new();
+    let mut want = None;
+    unsafe { std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1") };
+    for off in [true, false] {
+        unsafe {
+            if off {
+                std::env::set_var("CARC_NO_INIT_SKIP", "1");
+            }
+        }
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("initskip_{off}"));
+        unsafe { std::env::remove_var("CARC_NO_INIT_SKIP") };
+        assert_eq!(w, got, "native (no_init_skip {off}) differs");
+        forced.push(last_source().matches("fw[0] |= (g0 as u64)").count());
+    }
+    unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
+    assert!(want.unwrap().1.contains("acc="), "the design must print");
+    assert_eq!(
+        forced[0], 0,
+        "with the switch the unit always runs: {forced:?}"
+    );
+    assert!(
+        forced[1] >= 1,
+        "the unit must be dispatched through cm with the pass: {forced:?}"
+    );
 }

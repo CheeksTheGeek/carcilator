@@ -1653,6 +1653,12 @@ fn plan_with(
     let mut dyn_wait_refs: BTreeSet<usize> = BTreeSet::new();
     let mut init_refs: BTreeSet<usize> = BTreeSet::new();
     let mut dyn_writes: BTreeSet<usize> = BTreeSet::new();
+    // The part of `dyn_writes` that can happen after the first clock edge: everything but the
+    // variables written only by a non-suspending `initial` body (placed `Initial`: runs once before
+    // any edge) and by variable initialisers. A clocked unit whose outputs are in `dyn_writes`
+    // only because of those still runs at its first fire (`cm` starts all ones) and rewrites its
+    // outputs there, so it may be skipped afterwards (`CARC_NO_INIT_SKIP=1` restores the old rule).
+    let mut dyn_writes_late: BTreeSet<usize> = BTreeSet::new();
     // How many dynamic bodies write each variable (a net with one writer needs no resolution).
     let mut dyn_writers: HashMap<usize, usize> = HashMap::new();
     // The unit of each dynamic writer of a variable (`None`: no unit known), one entry per count
@@ -1671,6 +1677,7 @@ fn plan_with(
     // overlaps (every write of the unit to it goes through the same queue; a second static
     // writer is refused below), so, like a stimulus store, it is notified, not rejected.
     for st in &crate::fast::dly_sites() {
+        dyn_writes_late.insert(st.v);
         if dyn_writes.insert(st.v) {
             *dyn_writers.entry(st.v).or_default() += 1;
             dyn_wunits.entry(st.v).or_default().push(None);
@@ -1860,6 +1867,9 @@ fn plan_with(
                 .or_default()
                 .push(unit.map(|u| u.index()));
         }
+        if !initial_once || std::env::var_os("CARC_NO_INIT_SKIP").is_some() {
+            dyn_writes_late.extend(w.iter().copied());
+        }
         dyn_writes.extend(w);
         if !is_split && let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
             for t in &ev.terms {
@@ -1940,6 +1950,7 @@ fn plan_with(
             *dyn_writers.entry(*v).or_default() += 2;
         }
         dyn_writes_excl.extend(w.iter().copied());
+        dyn_writes_late.extend(w.iter().copied());
         dyn_writes.extend(w);
     }
     dyn_refs.extend(init_refs.iter().copied());
@@ -4197,7 +4208,7 @@ fn plan_with(
                     let (rd, wr) = &fn_io[&key];
                     if wr.iter().any(|(pre, _, _, _, _)| pre != "s") {
                         Some("writes outside s")
-                    } else if wr.iter().any(|(_, v, _, _, _)| dyn_writes.contains(v)) {
+                    } else if wr.iter().any(|(_, v, _, _, _)| dyn_writes_late.contains(v)) {
                         Some("writes a dynamically written variable")
                     } else if wr.iter().any(|(_, v, _, _, _)| {
                         writers
@@ -4218,6 +4229,10 @@ fn plan_with(
                 };
                 if let Some(w) = why {
                     *always_why.entry(w).or_default() += 1;
+                    // `CARC_PROF_UNITS=1`: why the unit is not skippable (`UWHY u<def>_<unit> <reason>`)
+                    if std::env::var_os("CARC_PROF_UNITS").is_some() {
+                        eprintln!("UWHY u{}_{} {w}", key.0, key.1);
+                    }
                     continue;
                 }
                 let (rd, _) = &fn_io[&key];
@@ -4438,6 +4453,17 @@ fn plan_with(
             clk_bit_total = next;
         } else {
             seg_words.clear();
+        }
+    }
+    // `CARC_PROF_UNITS=1`: the variables most clocked-unit bits wait on (`UREAD <readers> <name>`)
+    if std::env::var_os("CARC_PROF_UNITS").is_some() {
+        let mut top: Vec<(usize, usize)> = clk_readers.iter().map(|(v, r)| (r.len(), *v)).collect();
+        top.sort_by_key(|x| std::cmp::Reverse(*x));
+        for (n, v) in top.into_iter().take(60) {
+            eprintln!(
+                "UREAD {n} v{v} {}",
+                d.defs[top_def].vars[carc_ir::VarId::new(v)].name
+            );
         }
     }
     let clk_words = clk_bit_total.max(clk_nbits).div_ceil(64);
@@ -7038,16 +7064,29 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                             let _ = write!(body, "s.{k}[{w}] |= {}; ", t.join(" | "));
                         }
                     }
+                    // `CARC_PROF_UNITS=1`: runs of this unit in which an output changed (`UCHG`)
+                    let uchg = match clk_bit.get(&ukey) {
+                        Some(b) if std::env::var_os("CARC_PROF_UNITS").is_some() => {
+                            format!("uchg({b}); ")
+                        }
+                        _ => String::new(),
+                    };
                     let _ = write!(
                         wrap_post,
-                        " {{ {flags}if {} {{ {body}}} }}",
+                        " {{ {flags}if {} {{ {uchg}{body}}} }}",
                         any.join(" | ")
                     );
                 } else {
+                    let uchg1 = match clk_bit.get(&(i.def.index(), u.unit.index())) {
+                        Some(b) if std::env::var_os("CARC_PROF_UNITS").is_some() => {
+                            format!(" if ch != 0 {{ uchg({b}); }}")
+                        }
+                        _ => String::new(),
+                    };
                     for (v, parts) in &wrap_vars {
                         let _ = write!(
                             wrap_post,
-                            " {{ let ch = ((s.v{v} != b{v}) as u64).wrapping_neg();{} }}",
+                            " {{ let ch = ((s.v{v} != b{v}) as u64).wrapping_neg();{}{uchg1} }}",
                             bf_marks(parts)
                         );
                     }
@@ -7060,6 +7099,15 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             };
             let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
             let ukey = (i.def.index(), u.unit.index());
+            // `CARC_PROF_UNITS=1`: a change at the commit of one of the unit's targets counts the run once
+            let uchg_stmt = |ukey: (usize, usize), cond: &str| -> String {
+                match clk_bit.get(&ukey) {
+                    Some(b) if std::env::var_os("CARC_PROF_UNITS").is_some() => {
+                        format!(" if {cond} {{ uchg({b}); }}")
+                    }
+                    _ => String::new(),
+                }
+            };
             // A split unit: skipped while its continuation runs (it is not waiting on its event
             // control); run once, then the suspension it reached becomes a kernel action.
             let inner = match split_units.get(&ukey) {
@@ -7124,7 +7172,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 // `CARC_PROF_UNITS=1`: a counter per dispatch bit (dumped at exit as `UFIRE`)
                 let ucnt = if std::env::var_os("CARC_PROF_UNITS").is_some() {
                     eprintln!("UBIT {b} u{}_{} g{gi}", ukey.0, ukey.1);
-                    format!("unsafe {{ UFIRE[{b}] += 1; }} ")
+                    format!("ufire({b}); ")
                 } else {
                     String::new()
                 };
@@ -7205,13 +7253,15 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                             } else if cl_bf {
                                 let _ = writeln!(
                                     out,
-                                    "            {{ let ch = (({full}.v{v} != {full}.n{v}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{} }}",
-                                    bf_marks(&marks_parts(*v, None))
+                                    "            {{ let ch = (({full}.v{v} != {full}.n{v}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{}{} }}",
+                                    bf_marks(&marks_parts(*v, None)),
+                                    uchg_stmt(ukey, "ch != 0")
                                 );
                             } else {
                                 let _ = writeln!(
                                     out,
-                                    "            if {full}.v{v} != {full}.n{v} {{ {full}.v{v} = {full}.n{v}; {m} }}"
+                                    "            if {full}.v{v} != {full}.n{v} {{ {full}.v{v} = {full}.n{v}; {m}{} }}",
+                                    uchg_stmt(ukey, "true")
                                 );
                             }
                         }
@@ -7970,9 +8020,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         None => (sample, gflags, copyin, run, commit, any_expr),
     };
     let ufire_reg = if std::env::var_os("CARC_PROF_UNITS").is_some() {
+        // (atomics, and the dump registered through the runtime's `at_exit`: an `extern "C" fn`
+        // item would pin the profile to the binary crate and refuse the crate split)
         code.push_str(&format!(
-            "pub static mut UFIRE: [u64; {n}] = [0; {n}];\nfn ufire_dump() {{ unsafe {{ for i in 0..{n}usize {{ if UFIRE[i] > 0 {{ eprintln!(\"UFIRE {{}} {{}}\", i, UFIRE[i]); }} }} }} }}\n",
-            n = clk_nbits.max(1)
+            "static UFIRE: [std::sync::atomic::AtomicU64; {n}] = [const {{ std::sync::atomic::AtomicU64::new(0) }}; {n}];\nstatic UCHGL: [std::sync::atomic::AtomicU64; {n}] = [const {{ std::sync::atomic::AtomicU64::new(0) }}; {n}];\nstatic UCHG: [std::sync::atomic::AtomicU64; {n}] = [const {{ std::sync::atomic::AtomicU64::new(0) }}; {n}];\n#[inline(never)] pub fn ufire(b: usize) {{ UFIRE[b].fetch_add(1, std::sync::atomic::Ordering::Relaxed); }}\n#[inline(never)] pub fn uchg(b: usize) {{ let f = UFIRE[b].load(std::sync::atomic::Ordering::Relaxed); if UCHGL[b].swap(f, std::sync::atomic::Ordering::Relaxed) != f {{ UCHG[b].fetch_add(1, std::sync::atomic::Ordering::Relaxed); }} }}\nfn ufire_dump() {{ for i in 0..{n}usize {{ let (f, c) = (UFIRE[i].load(std::sync::atomic::Ordering::Relaxed), UCHG[i].load(std::sync::atomic::Ordering::Relaxed)); if f > 0 {{ eprintln!(\"UFIRE {{}} {{}} {{}}\", i, f, c); }} }} }}\n",
+            n = (clk_words * 64).max(1)
         ));
         "        carcilator_rt::native::kernel::at_exit(ufire_dump);\n"
     } else {

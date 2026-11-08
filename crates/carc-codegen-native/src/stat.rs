@@ -4775,13 +4775,14 @@ fn plan_with(
         readers: Vec<usize>,
     }
     let mut slice_info: HashMap<usize, Vec<SlicePiece>> = HashMap::new();
+    let bit_pieces = crate::fuse::slice_bit_pieces();
     if fuse_on && cl_bf && lm_bit.is_empty() && carc_analyze::footprint::slice_marks() {
         let max_pieces: usize = std::env::var("CARC_SLICE_MAX")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(1024);
         // variables wider than 128 bit; with `CARC_SLICE_WIDE` also those of 65..128 bit (a `u128`)
-        let slice_min: u32 = if crate::fuse::slice_wide() { 64 } else { 128 };
+        let slice_min: u32 = crate::fuse::slice_min_bits();
         let slice_wide_min: usize = std::env::var("CARC_SLICE_WIDE_MIN")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -4800,8 +4801,15 @@ fn plan_with(
             {
                 continue;
             }
-            let size = crate::fast::tbits(w) as usize / 8;
-            // byte intervals per reader cluster (None: the whole variable)
+            // piece unit: one bit for a variable of at most 128 bit (compared with a mask), one
+            // byte for the wider ones (`ne_range`)
+            let unit: u64 = if bit_pieces && w <= 128 { 1 } else { 8 };
+            let size = if unit == 1 {
+                w as usize
+            } else {
+                crate::fast::tbits(w) as usize / 8
+            };
+            // intervals per reader cluster (None: the whole variable)
             let mut by_cl: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
             let mut ok = true;
             for &r in &dirty_readers.as_ref().expect("readers")[&v] {
@@ -4833,7 +4841,7 @@ fn plan_with(
                         break;
                     }
                     for (lo, hi, _) in narrow {
-                        ivs.push(((lo / 8) as usize, (hi.div_ceil(8) as usize).min(size)));
+                        ivs.push(((lo / unit) as usize, (hi.div_ceil(unit) as usize).min(size)));
                     }
                 }
                 if whole {
@@ -5510,6 +5518,11 @@ fn plan_with(
                         let key = format!("s.v{v}");
                         let mut wr: Option<Vec<(usize, usize)>> = Some(Vec::new());
                         let size = pcs.last().map_or(0, |p| p.b1);
+                        let unit: u64 = if bit_pieces && nat_top[v] <= 128 {
+                            1
+                        } else {
+                            8
+                        };
                         for i in lo..hi {
                             if !ios[i].1.contains(&key) {
                                 continue;
@@ -5526,8 +5539,8 @@ fn plan_with(
                                             any = true;
                                             if let Some(w) = wr.as_mut() {
                                                 w.push((
-                                                    (a.lo / 8) as usize,
-                                                    (a.hi.div_ceil(8) as usize).min(size),
+                                                    (a.lo / unit) as usize,
+                                                    (a.hi.div_ceil(unit) as usize).min(size),
                                                 ));
                                             }
                                         }
@@ -5643,11 +5656,26 @@ fn plan_with(
                     // a sliced wide output: the entry copy, the pieces compared after the last writer
                     if let (Some(f), Some(l)) = (first, last) {
                         let _ = write!(pre.entry(f).or_default(), "let o{j} = s.v{v}; ");
+                        let wv = nat_top[v];
                         for (b0, b1, gi) in chk {
-                            let _ = write!(
-                                post.entry(l).or_default(),
-                                "f{gi} |= carcilator_rt::native::track::ne_range(&s.v{v}, &o{j}, {b0}, {b1}); "
-                            );
+                            if bit_pieces && wv <= 128 {
+                                // bit pieces: a masked xor
+                                let mask = if *b1 - *b0 >= 128 {
+                                    u128::MAX
+                                } else {
+                                    ((1u128 << (*b1 - *b0)) - 1) << *b0
+                                };
+                                let _ = write!(
+                                    post.entry(l).or_default(),
+                                    "f{gi} |= (s.v{v} ^ o{j}) & {} != 0; ",
+                                    crate::fast::lit(mask, wv)
+                                );
+                            } else {
+                                let _ = write!(
+                                    post.entry(l).or_default(),
+                                    "f{gi} |= carcilator_rt::native::track::ne_range(&s.v{v}, &o{j}, {b0}, {b1}); "
+                                );
+                            }
                         }
                     }
                     continue;

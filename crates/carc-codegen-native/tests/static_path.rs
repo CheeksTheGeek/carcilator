@@ -3169,3 +3169,179 @@ fn self_changing_wait_still_refires() {
         "the self-changing wait took no snapshot"
     );
 }
+
+/// v8-xs2: a chisel6-shaped register file (one clocked block, `if (wen & widx == k) r_k <= d` for
+/// k = 0..63) is one test of `wen` and one `match` on the index in the generated source, not 64
+/// compare-and-branch groups. Native equals the interpreter in every combination of the switches
+/// (`CARC_NO_DECSW=1` keeps the chain of diamonds in the CIR, `CARC_NO_SWMATCH=1` emits the
+/// resulting switch as an if-chain, `CARC_NO_INPLACE_NBA=1` keeps the `nbs_` copy-in/copy-out local of each
+/// register that the unit writes but never reads). Red first: with `CARC_NO_DECSW` the source has no
+/// `match`, with `CARC_NO_INPLACE_NBA` it has 64 locals.
+#[test]
+fn decoded_register_writes_are_one_indexed_store() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/rfdecode.sv");
+    let mut arms = Vec::new();
+    let mut shadows = Vec::new();
+    let mut want = None;
+    // (CARC_NO_DECSW, CARC_NO_SWMATCH, CARC_NO_INPLACE_NBA)
+    for (nodecsw, noswmatch, noinplace) in [
+        (true, false, true),
+        (false, true, true),
+        (false, false, true),
+        (false, false, false),
+    ] {
+        unsafe {
+            if nodecsw {
+                std::env::set_var("CARC_NO_DECSW", "1");
+            }
+            if noswmatch {
+                std::env::set_var("CARC_NO_SWMATCH", "1");
+            }
+            if noinplace {
+                std::env::set_var("CARC_NO_INPLACE_NBA", "1");
+            }
+        }
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("rfdecode_{nodecsw}_{noswmatch}_{noinplace}"));
+        unsafe {
+            std::env::remove_var("CARC_NO_DECSW");
+            std::env::remove_var("CARC_NO_SWMATCH");
+            std::env::remove_var("CARC_NO_INPLACE_NBA");
+        }
+        assert_eq!(
+            w, got,
+            "native (no_decsw {nodecsw}, no_swmatch {noswmatch}, no_inplace {noinplace}) differs"
+        );
+        arms.push(last_source().matches("0x3fu16 => break").count());
+        shadows.push(last_source().matches("let mut nbs_").count());
+    }
+    assert!(want.unwrap().1.contains("acc="), "the design must print");
+    // the read mux of the design is a `case` in every mode: one match without the pass
+    assert_eq!(arms[0], 1, "no write switch without the pass: {arms:?}");
+    assert_eq!(arms[1], 0, "no match with CARC_NO_SWMATCH: {arms:?}");
+    assert_eq!(
+        arms[2], 2,
+        "the write index must be one more match: {arms:?}"
+    );
+    assert_eq!(arms[3], 2, "{arms:?}");
+    // the registers are never read by the writing unit: stored in place, no copy-in/copy-out local
+    assert!(shadows[2] >= 64, "the locals are the baseline: {shadows:?}");
+    assert!(
+        shadows[3] + 64 <= shadows[2],
+        "no shadow local per register of the file (the testbench registers it reads keep theirs): {shadows:?}"
+    );
+}
+
+/// v8-xs2: shapes around the decoded write (no enable, two enable conjuncts, `else if` with a
+/// repeated constant, independent ifs with a repeated constant, a store that writes the compared
+/// variable, a 40-bit index and an array store): native equals the interpreter with the pass on
+/// and off.
+#[test]
+fn decoded_write_shapes_equal_the_interpreter() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/rfdecode_shapes.sv");
+    let mut matches = Vec::new();
+    let mut want = None;
+    for off in [true, false] {
+        unsafe {
+            if off {
+                std::env::set_var("CARC_NO_DECSW", "1");
+            }
+        }
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("rfshapes_{off}"));
+        unsafe {
+            std::env::remove_var("CARC_NO_DECSW");
+        }
+        assert_eq!(w, got, "native (no_decsw {off}) differs");
+        matches.push(last_source().matches("match v").count());
+    }
+    let want = want.unwrap();
+    assert!(want.1.contains("farr:"), "{}", want.1);
+    assert!(
+        matches[1] >= matches[0] + 5,
+        "five of the six chains are switches: {matches:?}"
+    );
+}
+
+/// v8-xs2: an X or Z enable or index makes `wen & widx == k` X; a switch on the index would take
+/// a different arm, so the pass refuses four-state conditions: native equals the interpreter and
+/// the source has no `match`.
+#[test]
+fn decoded_writes_over_unknown_index_equal_the_interpreter() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/rfdecode_x.sv");
+    let mut matches = Vec::new();
+    let mut want = None;
+    for off in [true, false] {
+        unsafe {
+            if off {
+                std::env::set_var("CARC_NO_DECSW", "1");
+            }
+        }
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("rfdecode_x_{off}"));
+        unsafe {
+            std::env::remove_var("CARC_NO_DECSW");
+        }
+        assert_eq!(w, got, "native (no_decsw {off}) differs");
+        matches.push(last_source().matches("match v").count());
+    }
+    let want = want.unwrap();
+    assert!(want.1.contains("q="), "{}", want.1);
+    assert!(
+        want.1.contains('x'),
+        "the register file must see X: {}",
+        want.1
+    );
+    assert_eq!(
+        matches[0], matches[1],
+        "a four-state condition must stay a branch: {matches:?}"
+    );
+}
+
+/// v8-xs2: the profile builds (`CARC_PROF_CL`, `CARC_PROF_WAKE`) keep the crate split. Their exit
+/// hooks used to be top-level `extern "C" fn`s, which are pinned to the binary crate, so every
+/// library function that registered the hook made the split refuse and the whole design became one
+/// 212 MB crate (XiangShan mini-chisel6 was OOM-killed at 16 GB). With the hooks inside the
+/// registering function the design splits into several crates, native equals the interpreter and
+/// both profile files are written.
+#[test]
+fn profile_builds_keep_the_crate_split() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clksep.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("profsplit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    for (var, ext) in [("CARC_PROF_CL", "counts"), ("CARC_PROF_WAKE", "wake")] {
+        let prof = dir.join(format!("prof_{ext}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "4");
+            std::env::set_var(var, &prof);
+            std::env::set_var("CARCILATOR_SPLIT_MIN", "1");
+            std::env::set_var("CARCILATOR_CRATE_BYTES", "4000");
+        }
+        let got = run_generated(&d, &format!("profsplit_{ext}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var(var);
+            std::env::remove_var("CARCILATOR_SPLIT_MIN");
+            std::env::remove_var("CARCILATOR_CRATE_BYTES");
+        }
+        assert_eq!(want, got, "native ({var}) differs");
+        assert!(
+            last_crates() >= 3,
+            "{var} build must stay split: {} crate(s)",
+            last_crates()
+        );
+        let out =
+            std::fs::read_to_string(dir.join(format!("prof_{ext}.{ext}"))).unwrap_or_default();
+        assert!(!out.is_empty(), "{var} wrote no .{ext} file");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

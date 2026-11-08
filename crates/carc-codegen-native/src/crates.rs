@@ -137,7 +137,17 @@ fn impl_target(rest: &str) -> Option<String> {
 
 /// Functions that run once, at start-up or exit.
 fn is_cold_fn(n: &str) -> bool {
-    n == "real_main"
+    // `static_settle` runs once, from `start`, and so do its `setchunk_<n>` / `setcchunk_<n>` chunks
+    // (OpenTitan: 218 + 138 chunks of 17 KB that LLVM at -O2 spent 30 s on, inlining the units
+    // under them). `wi<n>_new` builds the storage struct of an instance once.
+    // `CARC_NO_COLD_SETTLE=1` leaves them hot.
+    let settle = n == "static_settle" || n.starts_with("setchunk_") || n.starts_with("setcchunk_");
+    let ctor = n
+        .strip_prefix("wi")
+        .and_then(|r| r.strip_suffix("_new"))
+        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
+    ((settle || ctor) && std::env::var_os("CARC_NO_COLD_SETTLE").is_none())
+        || n == "real_main"
         || n == "make"
         || n == "start"
         || n.starts_with("start_")
@@ -468,6 +478,7 @@ fn tree_pieces(
     dep_comps: &[Vec<u32>],
     eligible: &[bool],
     huge: &[bool],
+    cold: &[bool],
     size: &[usize],
     budget: usize,
 ) -> Vec<Piece> {
@@ -489,7 +500,8 @@ fn tree_pieces(
             && eligible[c]
             && eligible[p as usize]
             && !huge[c]
-            && !huge[p as usize])
+            && !huge[p as usize]
+            && cold[c] == cold[p as usize])
             .then_some(p as usize)
     };
     let mut attached: Vec<Vec<u32>> = vec![Vec::new(); n];
@@ -829,7 +841,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             cold_crate.push(false);
         }
         let mut prev_huge = false;
-        let units: Vec<(Vec<usize>, u32)> = if pass_no == 1 && tree_pack {
+        let units: Vec<(Vec<usize>, u32, bool)> = if pass_no == 1 && tree_pack {
             let dep_comps: Vec<Vec<u32>> = comps
                 .iter()
                 .enumerate()
@@ -851,26 +863,29 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             let eligible: Vec<bool> = (0..comps.len())
                 .map(|ci| pass[ci] == 1 && !comp_pinned[ci])
                 .collect();
-            let mut pieces = tree_pieces(&dep_comps, &eligible, &comp_huge, &comp_size, budget);
-            pieces.sort_by_key(|p| (level[p.root], p.root));
+            let mut pieces = tree_pieces(
+                &dep_comps, &eligible, &comp_huge, &pure_cold, &comp_size, budget,
+            );
+            pieces.sort_by_key(|p| (level[p.root], pure_cold[p.root], p.root));
             pieces
                 .into_iter()
-                .map(|p| (p.members, level[p.root]))
+                .map(|p| (p.members, level[p.root], pure_cold[p.root]))
                 .collect()
         } else {
             order
                 .iter()
                 .filter(|&&ci| pass[ci] == pass_no && !comp_pinned[ci])
-                .map(|&ci| (vec![ci], level[ci]))
+                .map(|&ci| (vec![ci], level[ci], pass_no == 2))
                 .collect()
         };
         let mut cur_level = 0u32;
         let mut level_bytes: HashMap<u32, usize> = HashMap::new();
-        for (unit, ulevel) in &units {
+        for (unit, ulevel, _) in &units {
             *level_bytes.entry(*ulevel).or_default() +=
                 unit.iter().map(|&ci| comp_size[ci]).sum::<usize>();
         }
-        for (unit, ulevel) in units {
+        let mut cur_cold = pass_no == 2;
+        for (unit, ulevel, ucold) in units {
             let sz: usize = unit.iter().map(|&ci| comp_size[ci]).sum();
             // A component with a huge function gets a crate of its own (and so does what follows
             // it): the crate is built at opt-level 0 for LLVM's time, and its neighbours (XiangShan
@@ -884,12 +899,14 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                 && level_cut_on
                 && ulevel != cur_level
                 && cur + level_bytes.get(&ulevel).copied().unwrap_or(0) > budget;
-            if cur > 0 && (cur + sz > budget || huge || prev_huge || level_cut) {
+            if cur > 0 && (cur + sz > budget || huge || prev_huge || level_cut || ucold != cur_cold)
+            {
                 crates.push(Vec::new());
                 cold_crate.push(false);
                 cur = 0;
             }
             cur_level = ulevel;
+            cur_cold = ucold;
             prev_huge = huge;
             let k = crates.len() - 1;
             for &ci in &unit {
@@ -898,7 +915,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                     crates[k].push(g);
                 }
             }
-            cold_crate[k] = pass_no == 2;
+            cold_crate[k] = ucold;
             cur += sz;
         }
     }
@@ -1258,14 +1275,14 @@ mod tests {
         // and 2, 4 calls 3. Unit 0 has one caller (2), unit 1 has two (2 and 3).
         let deps: Vec<Vec<u32>> = vec![vec![], vec![], vec![0, 1], vec![1, 2], vec![3]];
         let size = [10usize, 10, 10, 10, 10];
-        let pieces = tree_pieces(&deps, &[true; 5], &[false; 5], &size, 1000);
+        let pieces = tree_pieces(&deps, &[true; 5], &[false; 5], &[false; 5], &size, 1000);
         let of = |c: usize| pieces.iter().position(|p| p.members.contains(&c)).unwrap();
         assert_eq!(of(0), of(2), "a unit lives with its only caller");
         assert_eq!(of(2), of(3), "so does a chunk");
         assert_eq!(of(3), of(4));
         assert_ne!(of(1), of(2), "a unit with two callers is a root of its own");
         // over the budget a subtree closes its largest child as a piece of its own
-        let pieces = tree_pieces(&deps, &[true; 5], &[false; 5], &size, 25);
+        let pieces = tree_pieces(&deps, &[true; 5], &[false; 5], &[false; 5], &size, 25);
         let sizes: Vec<usize> = pieces
             .iter()
             .map(|p| p.members.iter().map(|&c| size[c]).sum())
@@ -1275,7 +1292,7 @@ mod tests {
         // a huge component is never glued to a neighbour
         let mut huge = [false; 5];
         huge[2] = true;
-        let pieces = tree_pieces(&deps, &[true; 5], &huge, &size, 1000);
+        let pieces = tree_pieces(&deps, &[true; 5], &huge, &[false; 5], &size, 1000);
         assert!(pieces.iter().any(|p| p.members == vec![2]));
     }
 

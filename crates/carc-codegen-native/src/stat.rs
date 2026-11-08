@@ -3418,10 +3418,40 @@ fn plan_with(
                             .collect();
                     }
                     let tuple = format!("({},)", level.join(", "));
-                    let body: String = us.iter().map(&call).collect::<Vec<_>>().join("\n");
+                    // A loop of thousands of members (OpenTitan: 14 000 units) is a function of its
+                    // own size when every unit is inlined into it: LLVM took 20 s on it. The body is
+                    // cut into chunks of at most 400 calls like the rest of the schedule, and a long
+                    // snapshot is built by one function (it was written twice). `CARC_NO_LOOP_CHUNKS=1`
+                    // keeps the single function.
+                    let split_loop = std::env::var_os("CARC_NO_LOOP_CHUNKS").is_none();
+                    let calls: Vec<String> = us.iter().map(&call).collect();
+                    let body = if split_loop {
+                        chunked_c(
+                            &format!("{tag}lb{si}"),
+                            tdi,
+                            &calls,
+                            code,
+                            fns,
+                            ChunkArgs::Kernel,
+                            max_ops,
+                        )
+                    } else {
+                        calls.join("\n")
+                    };
+                    let (snap_fn, take) = if split_loop && level.len() > 64 {
+                        *fns += 1;
+                        (
+                            format!(
+                                "#[inline(never)]\nfn {tag}snap{si}(s: &D{tdi}) -> impl PartialEq + use<> {{ {tuple} }}\n\n"
+                            ),
+                            format!("{tag}snap{si}(s)"),
+                        )
+                    } else {
+                        (String::new(), tuple.clone())
+                    };
                     let lim = sch.options.converge_limit;
                     let f = format!(
-                        "#[inline(never)]\nfn {tag}loop{si}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut r = 0u32;\n    loop {{\n        let before = {tuple};\n        {body}\n        if before == {tuple} {{ break; }}\n        r += 1;\n        if r >= {lim} {{ k.fail(\"DIDNOTCONVERGE: combinational logic did not converge after '--converge-limit' of {lim} tries\".to_string()); break; }}\n    }}\n}}\n"
+                        "{snap_fn}#[inline(never)]\nfn {tag}loop{si}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut r = 0u32;\n    loop {{\n        let before = {take};\n        {body}\n        if before == {take} {{ break; }}\n        r += 1;\n        if r >= {lim} {{ k.fail(\"DIDNOTCONVERGE: combinational logic did not converge after '--converge-limit' of {lim} tries\".to_string()); break; }}\n    }}\n}}\n"
                     );
                     code.push_str(&f);
                     *fns += 1;

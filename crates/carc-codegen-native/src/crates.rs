@@ -33,18 +33,39 @@ use std::collections::HashMap;
 /// gigabytes at -O1.
 pub(crate) const HUGE_FN_BYTES: usize = 1 << 20;
 
+/// Upper bound of the huge functions that still build at the ordinary split opt-level (see
+/// [`Lib::mid`]); measured: 4.2 MB at -O1 in 5 minutes and 1.8 GB.
+pub(crate) const MID_FN_BYTES: usize = 6 << 20;
+
+/// Huge generated functions that are not hot (the error report, the scan of the dirty
+/// list: 0.1 % of the run time): they stay at opt-level 0 whatever their size.
+fn is_cold_huge_name(n: &str) -> bool {
+    n == "dirty_scan" || n == "dirty_fail"
+}
+
 /// One library crate.
 pub(crate) struct Lib {
     pub src: String,
     /// Holds a function of at least [`HUGE_FN_BYTES`]: LLVM time and memory grow faster than its
     /// size, so the crate is built with a lower optimisation level.
     pub huge: bool,
+    /// `huge`, but every huge function is run-time code (a unit, a cluster) under
+    /// [`MID_FN_BYTES`]: LLVM takes minutes, not tens of minutes, at -O1 (XiangShan default: a
+    /// 4.2 MB unit, 5 min and 1.8 GB), and the code runs about 3x faster than at opt-level 0.
+    /// `CARC_NO_MID_OPT=1` clears it.
+    pub mid: bool,
     /// Only start-up code and the model class: built without optimisation. A crate that holds the
     /// model class instantiates the drop glue of the whole `World` (OpenTitan: 39 000 instance
     /// structs), which LLVM's inliner at -O1 blows up to more than 20 GB.
     pub cold: bool,
     /// Indices of the libraries this one imports (all lower than its own index).
     pub deps: Vec<usize>,
+}
+
+/// The crate is built at the huge-function opt-level (0): start-up code, or a function over
+/// [`HUGE_FN_BYTES`] that is not a run-time function of moderate size.
+pub(crate) fn lib_opt_is_huge(l: &Lib) -> bool {
+    l.cold || (l.huge && !l.mid)
 }
 
 /// Result of [`split`].
@@ -827,9 +848,23 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                 .iter()
                 .any(|&i| nodes[i].kind == Kind::Fn && nodes[i].text.len() >= HUGE_FN_BYTES)
         });
+        let mid = huge && std::env::var_os("CARC_NO_MID_OPT").is_none() && {
+            let mut all_mid = true;
+            for &g in gs {
+                for &i in &gnodes[g as usize] {
+                    let n = &nodes[i];
+                    if n.kind == Kind::Fn && n.text.len() >= HUGE_FN_BYTES {
+                        all_mid &= n.text.len() < MID_FN_BYTES
+                            && !n.name.as_deref().is_some_and(is_cold_huge_name);
+                    }
+                }
+            }
+            all_mid
+        };
         libs.push(Lib {
             src: s,
             huge,
+            mid,
             cold: cold_crate[k],
             deps,
         });
@@ -1074,6 +1109,41 @@ mod tests {
             huge[0].src.contains("pub fn big") && !huge[0].src.contains("pub fn small0"),
             "the huge crate also holds small functions"
         );
+    }
+
+    fn big_fn(name: &str, mib: f64) -> String {
+        let mut s = format!("pub fn {name}(w: &mut W) {{\n");
+        for _ in 0..((mib * (1 << 20) as f64) as usize / 10 + 10) {
+            s.push_str("  w.a = 7;\n");
+        }
+        s.push_str("}\n");
+        s
+    }
+
+    /// A unit between 1 MiB and `MID_FN_BYTES` is built at the ordinary opt-level (v8-o0: the hot
+    /// units of XiangShan default sat at opt-level 0, 3x slower); a bigger one, and the cold
+    /// scans, stay at 0. Red first: `CARC_NO_MID_OPT=1` (not set here) / before this change every
+    /// huge crate was at 0.
+    #[test]
+    fn a_moderately_huge_unit_is_not_built_at_opt_level_0() {
+        for (name, mib, at0) in [
+            ("u0_5", 1.5, false),
+            ("u0_6", 4.2, false),
+            ("u0_7", 7.0, true),
+            ("dirty_scan", 1.5, true),
+        ] {
+            let mut s = String::from("pub struct W { pub a: u8 }\n");
+            s.push_str(&big_fn(name, mib));
+            s.push_str("fn main() {}\n");
+            let sp = split(&s, "t", 1 << 30, 100_000).expect("split");
+            let l = sp
+                .libs
+                .iter()
+                .find(|l| l.src.contains(&format!("pub fn {name}")))
+                .expect("crate");
+            assert!(l.huge, "{name}");
+            assert_eq!(lib_opt_is_huge(l), at0, "{name} at opt-level 0");
+        }
     }
 
     #[test]

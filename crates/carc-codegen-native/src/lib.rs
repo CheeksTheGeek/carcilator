@@ -489,7 +489,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
                     )
                 );
                 for (k, l) in sp.libs.iter().enumerate() {
-                    if l.huge || l.cold {
+                    if crates::lib_opt_is_huge(l) {
                         let _ = write!(
                             t,
                             "\n[profile.release.package.{}_c{k}]\nopt-level = {huge_opt}\n",

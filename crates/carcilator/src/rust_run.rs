@@ -218,6 +218,7 @@ pub(crate) fn bitfold_config(opts: &Options) -> carc_codegen_native::BitFoldConf
     carc_codegen_native::BitFoldConfig {
         count: opts.int("unroll-count").max(0) as u64,
         stmts: opts.int("unroll-stmts").max(0) as u64,
+        vars: std::env::var_os("CARC_NO_BITFOLD_VAR").is_none(),
     }
 }
 

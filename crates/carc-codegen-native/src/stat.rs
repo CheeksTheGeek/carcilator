@@ -7025,7 +7025,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     };
     let ufire_reg = if std::env::var_os("CARC_PROF_UNITS").is_some() {
         code.push_str(&format!(
-            "pub static mut UFIRE: [u64; {n}] = [0; {n}];\nunsafe unsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\nextern \"C\" fn ufire_dump() {{ unsafe {{ for i in 0..{n}usize {{ if UFIRE[i] > 0 {{ eprintln!(\"UFIRE {{}} {{}}\", i, UFIRE[i]); }} }} }} }}\n",
+            "pub static mut UFIRE: [u64; {n}] = [0; {n}];\nunsafe extern \"C\" {{ fn atexit(cb: extern \"C\" fn()) -> i32; }}\nextern \"C\" fn ufire_dump() {{ unsafe {{ for i in 0..{n}usize {{ if UFIRE[i] > 0 {{ eprintln!(\"UFIRE {{}} {{}}\", i, UFIRE[i]); }} }} }} }}\n",
             n = clk_nbits.max(1)
         ));
         "        unsafe { atexit(ufire_dump); }\n"

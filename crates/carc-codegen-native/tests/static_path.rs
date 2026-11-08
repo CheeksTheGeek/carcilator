@@ -3097,3 +3097,26 @@ fn guarded_reads_do_not_close_a_loop_through_the_written_vector() {
     assert!(want.1.contains("c="), "{}", want.1);
     assert!(units > 0, "no static units");
 }
+
+/// v8-compat: the event terms of an event-driven thread on a native field are `u128` terms (no `BitVec` per
+/// re-arm); a thread whose body changes what it waits on still takes the start-of-run snapshot and fires again
+/// (`selfwake.sv`, t_scheduling_5). Native == interpreter, and the count is 3.
+#[test]
+fn self_changing_wait_still_refires() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/selfwake.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(want.1.contains("Final count=3"), "{}", want.1);
+    let got = run_generated(&d, "selfwake");
+    assert_eq!(want, got, "native differs from the interpreter");
+    let src = last_source();
+    assert!(
+        src.contains("term_nu("),
+        "the wait on a native field is not a u128 term"
+    );
+    assert!(
+        src.contains("let snap = t"),
+        "the self-changing wait took no snapshot"
+    );
+}

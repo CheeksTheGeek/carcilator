@@ -1980,7 +1980,7 @@ impl<'a, 'b> Em<'a, 'b> {
                     // a two-state native field of at most 128 bits: the plain `u128` term, no `BitVec`
                     // built (or cloned) at every re-arm of the thread
                     if let Some(v) = native_term_value(&pr.root) {
-                        let _ = writeln!(s, "terms.push(term_u({c}, {edge}, {v} as u128));");
+                        let _ = writeln!(s, "terms.push(term_nu({c}, {edge}, {v} as u128));");
                     } else {
                         let _ = writeln!(s, "terms.push(term_cell({c}, {edge}, &{}));", pr.root);
                     }

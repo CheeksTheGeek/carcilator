@@ -1111,6 +1111,8 @@ pub(crate) struct Fast<'a> {
     st: String,
     pub out: String,
     consts: HashMap<ValueId, (u128, u32)>,
+    /// Constants that only label a switch emitted as a `match`: no local, no statement.
+    skip_k: std::collections::HashSet<ValueId>,
     multi: bool,
     /// Structured control flow of a unit (labelled blocks, `loop`s): the layout of its blocks.
     lbl: Option<layout::Layout>,
@@ -1391,6 +1393,7 @@ impl<'a> Fast<'a> {
             st: st.into(),
             out: String::new(),
             consts: HashMap::new(),
+            skip_k: std::collections::HashSet::new(),
             multi: body.blocks.len() > 1,
             lbl: None,
             cur_pos: 0,
@@ -4159,6 +4162,109 @@ impl<'a> Fast<'a> {
         }
     }
 
+    /// Is the switch emitted as a `match`?
+    fn switch_is_match(
+        &self,
+        value: ValueId,
+        cases: &[(carc_ir::CaseLabel, BlockId)],
+        cm: CaseMode,
+        check: carc_ir::UniqPrio,
+    ) -> bool {
+        !self.switch_q(value, cases)
+            && cm == CaseMode::Case
+            && check == carc_ir::UniqPrio::None
+            && cases.len() >= 8
+            && std::env::var_os("CARC_NO_SWMATCH").is_none()
+            && self.match_arms(value, cases, &|_| String::new()).is_some()
+    }
+
+    /// Constants whose every use is a label item of a switch emitted as a `match`.
+    fn match_label_consts(&self) -> std::collections::HashSet<ValueId> {
+        let mut label: HashMap<ValueId, usize> = HashMap::new();
+        for blk in self.body.blocks.iter() {
+            if let Terminator::Switch {
+                value,
+                cases,
+                mode,
+                check,
+                ..
+            } = &blk.term
+                && self.switch_is_match(*value, cases, *mode, *check)
+            {
+                for (l, _) in cases {
+                    for it in &l.items {
+                        if let carc_ir::CaseItem::Value(v) = it {
+                            *label.entry(*v).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+        if label.is_empty() {
+            return Default::default();
+        }
+        let mut uses: HashMap<ValueId, usize> = HashMap::new();
+        for blk in self.body.blocks.iter() {
+            for &o in &blk.ops {
+                self.body.values[o]
+                    .op
+                    .operands(&mut |x| *uses.entry(x).or_default() += 1);
+            }
+            blk.term.operands(&mut |x| *uses.entry(x).or_default() += 1);
+        }
+        label
+            .into_iter()
+            .filter(|(v, n)| {
+                uses.get(v) == Some(n)
+                    && matches!(self.body.values[*v].op, Op::Const(Const::Bits(_)))
+            })
+            .map(|(v, _)| v)
+            .collect()
+    }
+
+    /// The arms of a `match` for a case over constants (`None` when one item is not a plain
+    /// unsigned constant of the value's type size, or a value would repeat).
+    fn match_arms(
+        &self,
+        value: ValueId,
+        cases: &[(carc_ir::CaseLabel, BlockId)],
+        jump: &dyn Fn(BlockId) -> String,
+    ) -> Option<String> {
+        let (wv, sv) = self.vwd(value).ok()?;
+        if sv || wv > 128 {
+            return None;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut arms = String::new();
+        for (label, target) in cases {
+            if label.items.is_empty() {
+                return None;
+            }
+            let mut pats = Vec::new();
+            for it in &label.items {
+                let carc_ir::CaseItem::Value(i) = it else {
+                    return None;
+                };
+                if self.wild.contains_key(i) {
+                    return None;
+                }
+                let &(v, wi) = self.consts.get(i)?;
+                let (_, si) = self.vwd(*i).ok()?;
+                if si || wi > 128 || mask_u128(v, wv) != v {
+                    return None;
+                }
+                if seen.insert(v) {
+                    pats.push(lit(v, wv));
+                }
+            }
+            if pats.is_empty() {
+                continue;
+            }
+            arms.push_str(&format!("{} => {}, ", pats.join(" | "), jump(*target)));
+        }
+        Some(arms)
+    }
+
     fn goto(b: BlockId) -> String {
         format!("blk = {}; continue 'run;", b.index())
     }
@@ -4331,6 +4437,19 @@ impl<'a> Fast<'a> {
             } => {
                 let mut s = String::new();
                 let quad_sw = self.switch_q(*value, cases);
+                // a plain `case` over constants is a Rust `match` (a jump table), not an if-chain
+                // (`CARC_NO_SWMATCH=1` keeps the chain)
+                if self.switch_is_match(*value, cases, *cm, *check)
+                    && let Some(arms) = self.match_arms(*value, cases, &|b| self.jleaf(b))
+                {
+                    let st = self.jstmt(&format!(
+                        "match {} {{ {arms}_ => {} }}",
+                        self.vn(*value),
+                        self.jleaf(*default)
+                    ));
+                    let _ = writeln!(self.out, "{st}");
+                    return Ok(());
+                }
                 let mut label_conds: Vec<String> = Vec::new();
                 for (label, target) in cases {
                     let mut conds = Vec::new();
@@ -4595,8 +4714,11 @@ impl<'a> Fast<'a> {
             );
         }
         if self.multi {
+            self.seed_consts();
+            self.skip_k = self.match_label_consts();
             for (id, vd) in body.values.iter_enumerated() {
                 if matches!(vd.op, Op::Write { .. })
+                    || self.skip_k.contains(&id)
                     || self.alias.contains_key(&id)
                     || self.known_wide_src(id).is_some()
                 {
@@ -4678,6 +4800,9 @@ impl<'a> Fast<'a> {
                     let _ = writeln!(self.out, "{} => {{", bid.index());
                 }
                 for v in &blk.ops {
+                    if self.skip_k.contains(v) {
+                        continue;
+                    }
                     self.emit_op(*v, &body.values[*v])?;
                     ops += 1;
                 }

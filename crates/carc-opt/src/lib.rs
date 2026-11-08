@@ -61,6 +61,7 @@
 pub mod cfg;
 pub mod dce;
 pub mod deadstore;
+pub mod declsw;
 pub mod fold;
 pub mod gate;
 pub mod guardq;
@@ -204,6 +205,9 @@ fn pipeline(opts: &Options) -> Vec<Box<dyn Pass>> {
     }
     if opts.gvn {
         v.push(Box::new(gvn::Gvn));
+    }
+    if opts.simplify_cfg {
+        v.push(Box::new(declsw::DecSw));
     }
     if opts.mem2reg {
         v.push(Box::new(mem2reg::DeadStores));

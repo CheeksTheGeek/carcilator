@@ -2984,3 +2984,116 @@ fn shift_by_a_wider_than_128_bit_amount_runs_static() {
         "the wide amount must use w_shamt"
     );
 }
+
+/// v8-xs2: a chisel6-shaped register file (one clocked block, `if (wen & widx == k) r_k <= d` for
+/// k = 0..63) is one test of `wen` and one `match` on the index in the generated source, not 64
+/// compare-and-branch groups. Native equals the interpreter in every combination of the switches
+/// (`CARC_NO_DECSW=1` keeps the chain of diamonds in the CIR, `CARC_NO_SWMATCH=1` emits the
+/// resulting switch as an if-chain). Red first: with `CARC_NO_DECSW` the source has no `match`.
+#[test]
+fn decoded_register_writes_are_one_indexed_store() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/rfdecode.sv");
+    let mut arms = Vec::new();
+    let mut want = None;
+    for (nodecsw, noswmatch) in [(true, false), (false, true), (false, false)] {
+        unsafe {
+            if nodecsw {
+                std::env::set_var("CARC_NO_DECSW", "1");
+            }
+            if noswmatch {
+                std::env::set_var("CARC_NO_SWMATCH", "1");
+            }
+        }
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("rfdecode_{nodecsw}_{noswmatch}"));
+        unsafe {
+            std::env::remove_var("CARC_NO_DECSW");
+            std::env::remove_var("CARC_NO_SWMATCH");
+        }
+        assert_eq!(
+            w, got,
+            "native (no_decsw {nodecsw}, no_swmatch {noswmatch}) differs"
+        );
+        arms.push(last_source().matches("0x3fu16 => break").count());
+    }
+    assert!(want.unwrap().1.contains("acc="), "the design must print");
+    // the read mux of the design is a `case` in every mode: one match without the pass
+    assert_eq!(arms[0], 1, "no write switch without the pass: {arms:?}");
+    assert_eq!(arms[1], 0, "no match with CARC_NO_SWMATCH: {arms:?}");
+    assert_eq!(
+        arms[2], 2,
+        "the write index must be one more match: {arms:?}"
+    );
+}
+
+/// v8-xs2: shapes around the decoded write (no enable, two enable conjuncts, `else if` with a
+/// repeated constant, independent ifs with a repeated constant, a store that writes the compared
+/// variable, a 40-bit index and an array store): native equals the interpreter with the pass on
+/// and off.
+#[test]
+fn decoded_write_shapes_equal_the_interpreter() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/rfdecode_shapes.sv");
+    let mut matches = Vec::new();
+    let mut want = None;
+    for off in [true, false] {
+        unsafe {
+            if off {
+                std::env::set_var("CARC_NO_DECSW", "1");
+            }
+        }
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("rfshapes_{off}"));
+        unsafe {
+            std::env::remove_var("CARC_NO_DECSW");
+        }
+        assert_eq!(w, got, "native (no_decsw {off}) differs");
+        matches.push(last_source().matches("match v").count());
+    }
+    let want = want.unwrap();
+    assert!(want.1.contains("farr:"), "{}", want.1);
+    assert!(
+        matches[1] >= matches[0] + 5,
+        "five of the six chains are switches: {matches:?}"
+    );
+}
+
+/// v8-xs2: an X or Z enable or index makes `wen & widx == k` X; a switch on the index would take
+/// a different arm, so the pass refuses four-state conditions: native equals the interpreter and
+/// the source has no `match`.
+#[test]
+fn decoded_writes_over_unknown_index_equal_the_interpreter() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/rfdecode_x.sv");
+    let mut matches = Vec::new();
+    let mut want = None;
+    for off in [true, false] {
+        unsafe {
+            if off {
+                std::env::set_var("CARC_NO_DECSW", "1");
+            }
+        }
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("rfdecode_x_{off}"));
+        unsafe {
+            std::env::remove_var("CARC_NO_DECSW");
+        }
+        assert_eq!(w, got, "native (no_decsw {off}) differs");
+        matches.push(last_source().matches("match v").count());
+    }
+    let want = want.unwrap();
+    assert!(want.1.contains("q="), "{}", want.1);
+    assert!(
+        want.1.contains('x'),
+        "the register file must see X: {}",
+        want.1
+    );
+    assert_eq!(
+        matches[0], matches[1],
+        "a four-state condition must stay a branch: {matches:?}"
+    );
+}

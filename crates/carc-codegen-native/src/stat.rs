@@ -3977,6 +3977,27 @@ fn plan_with(
                 }
             }
         }
+        // Only a variable with many guarded readers is tested at its writers (a table of entries
+        // with one-hot enables: the test costs a few instructions per reader, a wake of a unit
+        // that does nothing costs several times more; one or two readers do not pay for the code at
+        // every writer). `CARC_GD_MIN` (default 16) is the number of units. A unit whose guarded
+        // variables all fall below it is an ordinary unit (it shares its dispatch bit).
+        let gd_min: usize = std::env::var("CARC_GD_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(16);
+        {
+            let mut cnt: HashMap<usize, usize> = HashMap::new();
+            for m in skip_gd.values() {
+                for v in m.keys() {
+                    *cnt.entry(*v).or_default() += 1;
+                }
+            }
+            for m in skip_gd.values_mut() {
+                m.retain(|v, _| cnt[v] >= gd_min);
+            }
+            skip_gd.retain(|_, m| !m.is_empty());
+        }
         let order: Vec<(usize, &UnitRef, bool)> = if use_disp {
             // A body with timing controls is a coroutine in Verilator's active region: it runs
             // before the clocked logic of the NBA region, and the coroutines of one trigger in
@@ -4114,14 +4135,6 @@ fn plan_with(
                 clk_gd.entry(v).or_default().push((b, cs));
             }
         }
-        // Only a variable with many guarded readers is tested at its writers (a table of entries
-        // with one-hot enables: the test costs a few instructions per reader, a wake of a unit
-        // that does nothing costs several times more; one or two readers do not pay for the code at
-        // every writer). `CARC_GD_MIN` (default 16) is the number of guarded bits.
-        let gd_min: usize = std::env::var("CARC_GD_MIN")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(16);
         clk_gd.retain(|_, l| l.len() >= gd_min);
         // `CARC_PROF_UNITS=1`: the guarded data reads (`UGUARD`)
         if std::env::var_os("CARC_PROF_UNITS").is_some() {

@@ -3584,3 +3584,35 @@ fn guarded_data_reads_wake_only_while_the_guard_holds() {
         "the counter's commit must test the guards of its readers: {tests:?}"
     );
 }
+
+/// v8-clj: the cluster rule (`CARC_CLJ`, `CARC_CLS`) changes the dispatch bits, never the result.
+/// Big units with disjoint reads get a bit each by default; `CARC_CLJ=0` (any unit joins) and
+/// `CARC_CLS=1000` (every unit counts as tiny) give the old clusters. Native equals the interpreter
+/// in all three and the generated code differs between the default and the old rule.
+#[test]
+fn cluster_rule_changes_bits_not_results() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clusterjoin.sv");
+    unsafe { std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1") };
+    let mut want = None;
+    let mut srcs = Vec::new();
+    for (k, v) in [("X", "1"), ("CARC_CLJ", "0"), ("CARC_CLS", "1000")] {
+        unsafe { std::env::set_var(k, v) };
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("clusterjoin_{k}"));
+        unsafe { std::env::remove_var(k) };
+        assert_eq!(w, got, "native with {k}={v} differs");
+        srcs.push(last_source());
+    }
+    unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
+    assert!(want.unwrap().1.contains("acc="), "the design must print");
+    assert_ne!(
+        srcs[0], srcs[1],
+        "the default must not cluster unrelated big units"
+    );
+    assert_eq!(
+        srcs[1], srcs[2],
+        "CARC_CLJ=0 and CARC_CLS=1000 are the old rule"
+    );
+}

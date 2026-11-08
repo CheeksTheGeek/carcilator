@@ -4561,18 +4561,27 @@ fn plan_with(
         let clj: usize = std::env::var("CARC_CLJ")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
-        let similar = |a: &[usize], b: &[usize]| -> bool {
-            if clj == 0 {
-                return true;
-            }
+            .unwrap_or(50);
+        // overlap (percent of the union) of the reads of `b` with those of the sorted, deduplicated `a`
+        let overlap = |a: &[usize], b: &[usize]| -> usize {
             let mut b: Vec<usize> = b.to_vec();
             b.sort_unstable();
             b.dedup();
             let inter = b.iter().filter(|x| a.binary_search(x).is_ok()).count();
             let union = a.len() + b.len() - inter;
-            inter * 100 >= clj * union
+            if union == 0 { 100 } else { inter * 100 / union }
         };
+        let mut open_sz = 0usize;
+        let cls: usize = std::env::var("CARC_CLS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(16);
+        let similar = |a: &[usize], b: &[usize]| -> bool { clj == 0 || overlap(a, b) >= clj };
+        // `CARC_NATIVE_LOG`: overlap and size census of the units that could join an open cluster
+        let census_on = std::env::var_os("CARC_NATIVE_LOG").is_some();
+        let mut census_ov = [0usize; 11];
+        let mut census_sz: Vec<usize> = Vec::new();
+        let mut census_rd = 0usize;
         let mut gd_acc: BTreeMap<(usize, usize), Option<Vec<Vec<crate::guard::Atom>>>> =
             BTreeMap::new();
         let dbg_g: Option<usize> = std::env::var("CARC_CLCLK_G")
@@ -4603,6 +4612,21 @@ fn plan_with(
             // (units with guarded reads share a bit only with each other: one unguarded member
             // would wake the whole bit for every change of the variable)
             let gfl = skip_gd.contains_key(&key) && !no_guard;
+            let my_sz = unit_body(key.0, key.1).values.len();
+            if census_on && let Some(r) = rd {
+                census_sz.push(unit_body(key.0, key.1).values.len());
+                census_rd += r.len();
+                if let Some((g, a, _, n, gf)) = open
+                    && !splitu
+                    && !barrier
+                    && g == gi
+                    && gf == gfl
+                    && a == always
+                    && n < clcl
+                {
+                    census_ov[overlap(&open_rd, r) / 10] += 1;
+                }
+            }
             let idx = match open {
                 Some((g, a, b, n, gf))
                     if use_disp
@@ -4613,7 +4637,9 @@ fn plan_with(
                         && a == always
                         && n < if gfl { gdcl } else { clcl }
                         && clcl > 1
-                        && rd.is_none_or(|r| similar(&open_rd, r))
+                        && rd.is_none_or(|r| {
+                            similar(&open_rd, r) || (my_sz <= cls && open_sz <= cls)
+                        })
                         && dbg_ok(gi, n) =>
                 {
                     open = Some((g, a, b, n + 1, gf));
@@ -4623,6 +4649,7 @@ fn plan_with(
                     let b = clk_nbits;
                     clk_nbits += 1;
                     open = (!splitu && gi != usize::MAX).then_some((gi, always, b, 1, gfl));
+                    open_sz = my_sz;
                     open_rd = rd.map_or_else(Vec::new, |r| {
                         let mut r = r.clone();
                         r.sort_unstable();
@@ -4665,6 +4692,19 @@ fn plan_with(
                     }
                 }
             }
+        }
+        if census_on && !census_sz.is_empty() {
+            census_sz.sort_unstable();
+            let n = census_sz.len();
+            eprintln!(
+                "carc-native: cluster census: {n} skippable units in {clk_nbits} dispatch bits, reads/unit {:.1}, body values p25/p50/p75/p90 {}/{}/{}/{}, overlap of a joiner with the first member by tens of percent {:?}",
+                census_rd as f64 / n as f64,
+                census_sz[n / 4],
+                census_sz[n / 2],
+                census_sz[n * 3 / 4],
+                census_sz[n * 9 / 10],
+                census_ov
+            );
         }
         for ((v, b), cs) in gd_acc {
             if let Some(cs) = cs

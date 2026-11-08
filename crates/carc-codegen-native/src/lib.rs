@@ -250,9 +250,13 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);
     let mut files = 0usize;
+    let one_crate_bytes = em.main_rs.len()
+        + opts.main_tail.len()
+        + em.groups.iter().map(|g| g.src.len()).sum::<usize>()
+        + em.pre_rs.as_ref().map_or(0, String::len);
     write_if_changed(
         &out_dir.join("Cargo.toml"),
-        WORKSPACE_TOML.as_bytes(),
+        workspace_toml(one_crate_bytes).as_bytes(),
         &mut files,
     )?;
     if let Ok(lock) = std::fs::read(opts.crates_root.join("../Cargo.lock"))
@@ -592,6 +596,31 @@ const HUGE_FN_OPT_LEVEL: u32 = 0;
 /// Target size of one library crate's source (rustc needs ~190 bytes of memory per byte).
 const CRATE_BYTES: usize = 8 << 20;
 
+/// Largest source (bytes) of a design that stays one crate (it is split from `SPLIT_MIN_BYTES`) and is built at
+/// `opt-level = 3`. The generated cluster code is wide-value limb loops and shifts; -O3 unrolls and inlines them
+/// further (Vortex mini sgemm: -16 % instructions, -10 % cycles for the same build time, docs/spikes/v8-vx2.md).
+/// `CARC_NO_O3=1` keeps -O2 everywhere; `CARC_O3_MAX_BYTES=<n>` moves the bound.
+const O3_MAX_BYTES: usize = 24 << 20;
+
+/// The workspace manifest of a single-crate design of `bytes` of source: `WORKSPACE_TOML`, at `opt-level = 3`
+/// when the design is small enough for the extra LLVM time (see [`O3_MAX_BYTES`]).
+fn workspace_toml(bytes: usize) -> String {
+    let max = std::env::var("CARC_O3_MAX_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(O3_MAX_BYTES);
+    workspace_toml_with(bytes, max, std::env::var_os("CARC_NO_O3").is_some())
+}
+
+/// [`workspace_toml`] with the bound and the switch given.
+fn workspace_toml_with(bytes: usize, max: usize, off: bool) -> String {
+    if bytes <= max && !off {
+        WORKSPACE_TOML.replacen("opt-level = 2", "opt-level = 3", 1)
+    } else {
+        WORKSPACE_TOML.to_string()
+    }
+}
+
 const WORKSPACE_TOML: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"c/*\"]\n\n[profile.release]\nopt-level = 2\ncodegen-units = 16\nlto = \"off\"\ndebug = false\nincremental = false\n";
 
 /// Write `path` only when the content differs (keeps mtimes, so cargo does not rebuild).
@@ -662,4 +691,30 @@ pub fn build(report: &GenReport, target_dir: &Path) -> std::io::Result<PathBuf> 
         )));
     }
     Ok(target_dir.join(PROFILE).join(&report.exe))
+}
+
+#[cfg(test)]
+mod opt_tests {
+    use super::*;
+
+    #[test]
+    fn a_small_single_crate_design_is_built_at_opt_level_3() {
+        let t = workspace_toml_with(16 << 20, O3_MAX_BYTES, false);
+        assert!(t.contains("opt-level = 3"), "{t}");
+        assert!(!t.contains("opt-level = 2"), "{t}");
+        // the rest of the profile is untouched
+        assert!(
+            t.contains("codegen-units = 16") && t.contains("lto = \"off\""),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn a_big_design_and_the_switch_keep_opt_level_2() {
+        assert!(
+            workspace_toml_with(O3_MAX_BYTES + 1, O3_MAX_BYTES, false).contains("opt-level = 2")
+        );
+        assert!(workspace_toml_with(1 << 20, O3_MAX_BYTES, true).contains("opt-level = 2"));
+        assert_eq!(workspace_toml_with(1 << 20, 0, false), WORKSPACE_TOML);
+    }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
-//! Code quality of static units (lane v8-vx2): the emitted code must keep the interpreter's
-//! output (`docs/spikes/v8-layout.md`).
+//! Wide-value pipelines (lane v8-vx2, `docs/spikes/v8-vx2.md`): native must equal the interpreter on the shapes the
+//! single-crate full-unroll threshold (`rustflags_for`) rewrites (limb loops, slice writes, wide change detection),
+//! and a dispatch arm commits a register shared by its units once.
 mod common;
 use common::*;
 use std::path::PathBuf;
@@ -9,7 +10,7 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("carc-cn-o3");
+        .join("carc-cn-vx2");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}.sv"));
     std::fs::write(&path, src).unwrap();
@@ -54,7 +55,7 @@ fn check(name: &str, src: &str, expect: &str) {
 #[test]
 fn a_wide_slice_pipeline_equals_the_interpreter() {
     check(
-        "o3_pipe",
+        "vx_pipe",
         r#"
 module top;
   logic clk = 0;
@@ -98,7 +99,7 @@ endmodule
 #[test]
 fn an_arm_commits_a_shared_register_once() {
     check(
-        "o3_arm",
+        "vx_arm",
         r#"
 module top;
   logic clk = 0;

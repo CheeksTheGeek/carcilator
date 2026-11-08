@@ -177,8 +177,11 @@ pub(crate) fn cargo_build(
         flags.push_str(&format!("-Zthreads={n}"));
         cmd.env("RUSTC_BOOTSTRAP", "1");
     }
-    // direct calls between the generated crates (`carc_codegen_native::rustflags`)
-    cmd.env("RUSTFLAGS", carc_codegen_native::rustflags(&flags));
+    // direct calls between the generated crates (`carc_codegen_native::rustflags_for`)
+    cmd.env(
+        "RUSTFLAGS",
+        carc_codegen_native::rustflags_for(workspace, &flags),
+    );
     let out = cmd
         .output()
         .map_err(|e| format!("%Error: cannot run cargo: {e}"))?;

@@ -428,12 +428,11 @@ impl DecSw {
         let sw_blk = if first.rest.is_empty() {
             chain[0]
         } else {
-            let nbk = body.blocks.push(Block {
+            body.blocks.push(Block {
                 ops: Vec::new(),
                 term: Terminator::Unreachable,
                 term_loc: loc,
-            });
-            nbk
+            })
         };
         let mut cases = Vec::with_capacity(m);
         let width = util::info(_cx.types, idx_ty).map(|i| i.width).unwrap_or(0);

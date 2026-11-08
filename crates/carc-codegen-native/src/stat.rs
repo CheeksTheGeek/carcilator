@@ -5638,8 +5638,12 @@ fn plan_with(
             };
             for (vid, var) in d.defs[top_def].vars.iter_enumerated() {
                 let v = vid.index();
-                let wk = wr_units.get(&v).map_or(0, |s| s.iter().filter(|x| clk_set.contains(x)).count());
-                let rk = rd_units.get(&v).map_or(0, |s| s.iter().filter(|x| clk_set.contains(x)).count());
+                let wk = wr_units
+                    .get(&v)
+                    .map_or(0, |s| s.iter().filter(|x| clk_set.contains(x)).count());
+                let rk = rd_units
+                    .get(&v)
+                    .map_or(0, |s| s.iter().filter(|x| clk_set.contains(x)).count());
                 let _ = writeln!(
                     text,
                     "{v} {} w={} arr={} blk={} local={} wcl={} rcl={} wclk={wk} rclk={rk} cand={} name={}",

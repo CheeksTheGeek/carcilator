@@ -96,12 +96,32 @@ fn the_modes_fold_nested_amounts_and_the_default_is_off_for_a_small_state() {
     let (copy, units_copy) = run_with(&d, "gate_c_copy", Gate::Copy);
     let (big, units_big) = run_with(&d, "gate_c_big", Gate::Big);
     let (_, units_full) = run_with(&d, "gate_c_full", Gate::Full);
-    for (n, r) in [("off", &off), ("default", &def), ("copy", &copy), ("big", &big)] {
-        assert_eq!(&want, r, "native with gate mode {n} differs from the interpreter");
+    for (n, r) in [
+        ("off", &off),
+        ("default", &def),
+        ("copy", &copy),
+        ("big", &big),
+    ] {
+        assert_eq!(
+            &want, r,
+            "native with gate mode {n} differs from the interpreter"
+        );
     }
-    assert_eq!(units_def, units_off, "a small state keeps the pass off by default");
+    assert_eq!(
+        units_def, units_off,
+        "a small state keeps the pass off by default"
+    );
     // c1 and c2 go in copy mode
-    assert!(units_copy + 2 <= units_off, "copy mode: {units_off} -> {units_copy}");
-    assert!(units_big + 2 <= units_copy, "big mode takes one-site expressions too: {units_copy} -> {units_big}");
-    assert!(units_full <= units_big, "full {units_full} vs big {units_big}");
+    assert!(
+        units_copy + 2 <= units_off,
+        "copy mode: {units_off} -> {units_copy}"
+    );
+    assert!(
+        units_big + 2 <= units_copy,
+        "big mode takes one-site expressions too: {units_copy} -> {units_big}"
+    );
+    assert!(
+        units_full <= units_big,
+        "full {units_full} vs big {units_big}"
+    );
 }

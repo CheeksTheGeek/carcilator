@@ -449,7 +449,11 @@ pub fn run(d: &mut Design, inp: &GateInput) -> GateResult {
             let dup = expr.arith * (nsites - 1);
             // a single read site always passed `dup > max_dup` (dup is 0): `whole_only` makes every
             // arithmetic expression pay the limits
-            let over = if inp.whole_only { true } else { dup > inp.max_dup };
+            let over = if inp.whole_only {
+                true
+            } else {
+                dup > inp.max_dup
+            };
             if expr.arith > 0 && over && !(nsites == 1 && expr.arith <= inp.max_single) {
                 why = Some("cost: expression too large to duplicate");
             }

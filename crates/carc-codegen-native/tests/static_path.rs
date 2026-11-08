@@ -2877,15 +2877,16 @@ fn u128_variable_wakes_readers_by_byte() {
         unsafe {
             std::env::set_var("CARC_CLUSTER", "8");
             std::env::set_var("CARC_PROF_CL", &prof);
-            if wide {
-                std::env::set_var("CARC_SLICE_WIDE", "1");
+            // v8-op: variables of 17..128 bit are sliced by default; the old bound is the "off" run
+            if !wide {
+                std::env::set_var("CARC_NO_SLICE_NARROW", "1");
             }
         }
         let got = run_generated(&d, &format!("slicewide_{wide}"));
         unsafe {
             std::env::remove_var("CARC_CLUSTER");
             std::env::remove_var("CARC_PROF_CL");
-            std::env::remove_var("CARC_SLICE_WIDE");
+            std::env::remove_var("CARC_NO_SLICE_NARROW");
         }
         assert_eq!(want, got, "native (wide slice marks {wide}) differs");
         runs.push(cluster_runs(&dir.join(format!("prof_{wide}.counts"))));

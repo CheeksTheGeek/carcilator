@@ -37,10 +37,10 @@ pub(crate) const HUGE_FN_BYTES: usize = 1 << 20;
 /// [`Lib::mid`]); measured: 4.2 MB at -O1 in 5 minutes and 1.8 GB.
 pub(crate) const MID_FN_BYTES: usize = 6 << 20;
 
-/// Huge generated functions that are not hot (error report, scan of the dirty list, the
-/// kernel entry): they stay at opt-level 0 whatever their size.
+/// Huge generated functions that are not hot (the error report, the scan of the dirty
+/// list: 0.1 % of the run time): they stay at opt-level 0 whatever their size.
 fn is_cold_huge_name(n: &str) -> bool {
-    n == "dirty_scan" || n == "dirty_fail" || n == "static_eval" || n == "static_comb"
+    n == "dirty_scan" || n == "dirty_fail"
 }
 
 /// One library crate.

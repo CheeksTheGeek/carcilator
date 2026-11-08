@@ -85,7 +85,10 @@ fn mixed_straight_and_dispatching_groups_keep_their_order() {
 #[test]
 fn bits_of_wide_vectors_are_marked() {
     let src = check("sparse_wide.sv", "sp_wide", true);
-    assert!(src.contains("fn trig_sample_sp("), "the round is still dense");
+    assert!(
+        src.contains("fn trig_sample_sp("),
+        "the round is still dense"
+    );
     assert!(
         src.contains("w_get(&s.v"),
         "no trigger samples a bit of a wide variable"

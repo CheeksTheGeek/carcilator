@@ -7268,6 +7268,23 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         });
         code.push_str(&sp.code);
         functions += sp.functions;
+        if let Some(f) = std::env::var_os("CARC_SPARSE_LOG") {
+            // one line per design that got the sparse round (the regress runs count them)
+            use std::io::Write as _;
+            if let Ok(mut fh) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(f)
+            {
+                let _ = writeln!(
+                    fh,
+                    "sparse {} triggers {} groups {} segments",
+                    sch.triggers.len(),
+                    mgroups.len(),
+                    seg_words.len()
+                );
+            }
+        }
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
             eprintln!(
                 "carc-native: sparse round: {} triggers ({} marked sources, {} without a mark), {} groups ({} straight-line, {} dispatching in {} segments), {} functions",

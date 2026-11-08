@@ -603,8 +603,9 @@ const CRATE_BYTES: usize = 8 << 20;
 /// bitwise and shift helpers) of a constant trip count. At the default threshold LLVM leaves most of them as loops
 /// over a stack array: each limb goes through memory, each loop pays its branch, and a wide value written limb by
 /// limb and copied as a vector fails store forwarding. Fully unrolled, the array lives in registers. Vortex mini
-/// sgemm: 105.1 G -> 74.8 G instructions, 42 G -> 34.7 G cycles at the same build time and binary size
-/// (`docs/spikes/v8-vx2.md`). A designs without wide values is unchanged to the instruction.
+/// sgemm reducer (`+iterations=1`): 105.1 G -> 74.8 G instructions, 42 G -> 34.7 G cycles at the same build time
+/// and binary size (`docs/spikes/v8-vx2.md`); a design without wide-value loops (XuanTie-E902) is unchanged to the
+/// instruction.
 const UNROLL_THRESHOLD: u32 = 1000;
 
 /// Marker line of a manifest whose crate gets [`UNROLL_THRESHOLD`] (read back by [`rustflags_for`]).

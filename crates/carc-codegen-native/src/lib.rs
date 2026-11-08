@@ -250,9 +250,13 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     let em = design::emit(design, opts.testbench.as_deref(), &lay)?;
     let name = format!("{}_top", opts.crate_prefix);
     let mut files = 0usize;
+    let one_crate_bytes = em.main_rs.len()
+        + opts.main_tail.len()
+        + em.groups.iter().map(|g| g.src.len()).sum::<usize>()
+        + em.pre_rs.as_ref().map_or(0, String::len);
     write_if_changed(
         &out_dir.join("Cargo.toml"),
-        WORKSPACE_TOML.as_bytes(),
+        workspace_toml(one_crate_bytes).as_bytes(),
         &mut files,
     )?;
     if let Ok(lock) = std::fs::read(opts.crates_root.join("../Cargo.lock"))
@@ -601,6 +605,57 @@ const HUGE_FN_OPT_LEVEL: u32 = 0;
 /// Target size of one library crate's source (rustc needs ~190 bytes of memory per byte).
 const CRATE_BYTES: usize = 8 << 20;
 
+/// LLVM's full-unroll threshold for the single-crate designs (`CARC_UNROLL_THRESHOLD=<n>` sets it, `0` or
+/// `CARC_NO_UNROLL=1` keeps rustc's default, 150 at opt-level 2).
+///
+/// The generated cluster code is wide-value limb loops (`for i in 0..N` over `[u64; N]`, `w_sel`, `w_ins`, the
+/// bitwise and shift helpers) of a constant trip count. At the default threshold LLVM leaves most of them as loops
+/// over a stack array: each limb goes through memory, each loop pays its branch, and a wide value written limb by
+/// limb and copied as a vector fails store forwarding. Fully unrolled, the array lives in registers. Vortex mini
+/// sgemm reducer (`+iterations=1`): 105.1 G -> 74.8 G instructions, 42 G -> 34.7 G cycles at the same build time
+/// and binary size (`docs/spikes/v8-vx2.md`); a design without wide-value loops (XuanTie-E902) is unchanged to the
+/// instruction.
+const UNROLL_THRESHOLD: u32 = 1000;
+
+/// Marker line of a manifest whose crate gets [`UNROLL_THRESHOLD`] (read back by [`rustflags_for`]).
+const UNROLL_MARK: &str = "# carc: unroll\n";
+
+/// The workspace manifest of a design of `bytes` of source that stays one crate: `WORKSPACE_TOML` plus the unroll
+/// marker. A split design (`SPLIT_MIN_BYTES`) writes its own manifest later, without it.
+fn workspace_toml(bytes: usize) -> String {
+    workspace_toml_with(bytes, std::env::var_os("CARC_NO_UNROLL").is_some())
+}
+
+/// [`workspace_toml`] with the switch given.
+fn workspace_toml_with(bytes: usize, off: bool) -> String {
+    if bytes < SPLIT_MIN_BYTES && !off {
+        format!("{UNROLL_MARK}{WORKSPACE_TOML}")
+    } else {
+        WORKSPACE_TOML.to_string()
+    }
+}
+
+/// [`rustflags`] for the generated workspace at `workspace`: with the unroll threshold when its manifest carries the
+/// marker ([`UNROLL_MARK`]) and `existing` does not set one itself.
+#[must_use]
+pub fn rustflags_for(workspace: &Path, existing: &str) -> String {
+    let base = rustflags(existing);
+    let marked = std::fs::read_to_string(workspace.join("Cargo.toml"))
+        .is_ok_and(|t| t.starts_with(UNROLL_MARK));
+    let n = std::env::var("CARC_UNROLL_THRESHOLD")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(UNROLL_THRESHOLD);
+    if !marked || n == 0 || base.contains("unroll-threshold") {
+        return base;
+    }
+    if base.is_empty() {
+        format!("-C llvm-args=-unroll-threshold={n}")
+    } else {
+        format!("{base} -C llvm-args=-unroll-threshold={n}")
+    }
+}
+
 const WORKSPACE_TOML: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"c/*\"]\n\n[profile.release]\nopt-level = 2\ncodegen-units = 16\nlto = \"off\"\ndebug = false\nincremental = false\n";
 
 /// Write `path` only when the content differs (keeps mtimes, so cargo does not rebuild).
@@ -654,7 +709,10 @@ pub fn build(report: &GenReport, target_dir: &Path) -> std::io::Result<PathBuf> 
         .env("CARGO_TARGET_DIR", target_dir)
         .env(
             "RUSTFLAGS",
-            rustflags(&std::env::var("RUSTFLAGS").unwrap_or_default()),
+            rustflags_for(
+                &report.workspace,
+                &std::env::var("RUSTFLAGS").unwrap_or_default(),
+            ),
         )
         // rustc recurses on nested expressions and blocks; a generated unit nests deeper than the
         // default 8 MB thread stack allows (XuanTie-C910: SIGSEGV in a 100 MB crate).
@@ -671,4 +729,38 @@ pub fn build(report: &GenReport, target_dir: &Path) -> std::io::Result<PathBuf> 
         )));
     }
     Ok(target_dir.join(PROFILE).join(&report.exe))
+}
+
+#[cfg(test)]
+mod unroll_tests {
+    use super::*;
+
+    #[test]
+    fn a_single_crate_manifest_carries_the_unroll_marker() {
+        let t = workspace_toml_with(16 << 20, false);
+        assert!(t.starts_with(UNROLL_MARK), "{t}");
+        assert!(t.ends_with(WORKSPACE_TOML), "{t}");
+    }
+
+    #[test]
+    fn a_split_design_and_the_switch_have_no_marker() {
+        assert_eq!(workspace_toml_with(SPLIT_MIN_BYTES, false), WORKSPACE_TOML);
+        assert_eq!(workspace_toml_with(1 << 20, true), WORKSPACE_TOML);
+    }
+
+    #[test]
+    fn the_flag_follows_the_marker() {
+        let dir = std::env::temp_dir().join(format!("carc-unroll-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), workspace_toml_with(1 << 20, false)).unwrap();
+        let on = rustflags_for(&dir, "");
+        assert!(on.contains("-C llvm-args=-unroll-threshold=1000"), "{on}");
+        assert!(on.contains("relro-level=partial"), "{on}");
+        // a caller's own threshold wins
+        let own = rustflags_for(&dir, "-C llvm-args=-unroll-threshold=77");
+        assert!(!own.contains("=1000") && own.contains("=77"), "{own}");
+        std::fs::write(dir.join("Cargo.toml"), WORKSPACE_TOML).unwrap();
+        assert!(!rustflags_for(&dir, "").contains("unroll"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

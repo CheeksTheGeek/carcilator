@@ -669,6 +669,50 @@ fn merge_arms(arms: &[(usize, String)]) -> Vec<(usize, String)> {
     out
 }
 
+/// [`merge_arms`] for the commit arms (`ccm`): the units of one arm that write the slices of one variable each commit
+/// it, and a second copy of a commit line finds `v == n` and changes nothing, so it is left out
+/// (`CARC_NO_ARM_DEDUP=1` keeps it). Only whole commit lines are compared ([`is_commit_line`]).
+fn merge_commit_arms(arms: &[(usize, String)]) -> Vec<(usize, String)> {
+    if std::env::var_os("CARC_NO_ARM_DEDUP").is_some() {
+        return merge_arms(arms);
+    }
+    let mut out: Vec<(usize, String)> = Vec::new();
+    for (b, t) in arms {
+        match out.iter_mut().find(|(ob, _)| ob == b) {
+            Some((_, ot)) => {
+                for l in t.split_inclusive('\n') {
+                    if !(is_commit_line(l) && ot.contains(l)) {
+                        ot.push_str(l);
+                    }
+                }
+            }
+            None => out.push((*b, t.clone())),
+        }
+    }
+    out
+}
+
+/// A one-line commit of a non-blocking target (`{ let ch = ((X.vN != X.nN) as u64)...; X.vN = X.nN; ... }` or
+/// `if X.vN != X.nN { X.vN = X.nN; ... }`), which is idempotent: running it twice in a row equals running it once.
+fn is_commit_line(l: &str) -> bool {
+    /// `("X", "12")` for `X.v12` (`c == 'v'`) or `X.n12`.
+    fn field(x: &str, c: char) -> Option<(&str, &str)> {
+        let (pre, post) = x.rsplit_once('.').unwrap_or(("", x));
+        let post = post.strip_prefix(c)?;
+        (!post.is_empty() && post.bytes().all(|b| b.is_ascii_digit())).then_some((pre, post))
+    }
+    let t = l.trim();
+    if let Some((lhs, rhs)) = t.strip_suffix(';').and_then(|t| t.split_once(" = ")) {
+        // `X.vN = X.nN;`
+        return field(lhs, 'v').is_some_and(|a| field(rhs, 'n') == Some(a));
+    }
+    (t.starts_with("{ let ch = ((") || t.starts_with("if "))
+        && t.contains(" != ")
+        && t.contains(" = ")
+        && t.ends_with('}')
+        && !t.contains("pcnt")
+}
+
 /// Split a long list of statements into functions of at most `n` statements; returns the
 /// functions' text and the statement calling them.
 fn chunked(
@@ -7546,7 +7590,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n{rn_line}        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
             );
             functions += 1;
-            let arms: String = merge_arms(&arm_commit[w])
+            let arms: String = merge_commit_arms(&arm_commit[w])
                 .iter()
                 .map(|(b, t)| format!("            {b} => {{\n{t}            }}\n"))
                 .collect();

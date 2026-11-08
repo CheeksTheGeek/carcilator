@@ -407,6 +407,13 @@ fn sccs(adj: &[Vec<u32>]) -> Vec<Vec<u32>> {
 /// crate, so rustc neither exports it (metadata) nor keeps it as an external symbol.
 fn publish_as(text: &str, kind: Kind, public: bool) -> String {
     if !public {
+        // a function is moved into a `pub mod m<k>` of its crate: the other modules and the root
+        // reach it only when it is at least `pub(crate)` (`make`, called by the model class)
+        let (rest, _) = strip_prefix_attrs(text);
+        if kind == Kind::Fn && !rest.starts_with("pub") {
+            let at = text.len() - rest.len();
+            return format!("{}pub(crate) {}", &text[..at], rest);
+        }
         return text.to_string();
     }
     let t = text.replace("pub(crate)", "pub");
@@ -1249,8 +1256,9 @@ mod tests {
         let all: String = sp.libs.iter().map(|l| l.src.as_str()).collect();
         // `g` names f0 and f5 and `main` (the binary) names g: those cross a crate border
         assert!(all.contains("pub fn g("), "g is named by the binary");
-        // f2 is named by nothing outside its own crate: it keeps the visibility it had
-        assert!(all.contains("\nfn f2("), "{all}");
+        // f2 is named by nothing outside its own crate: it is `pub(crate)` (it sits in a module of its
+        // crate and the other modules call it), not `pub`
+        assert!(all.contains("\npub(crate) fn f2("), "{all}");
         assert!(!all.contains("pub fn f2("));
         // no glob import of a dependency crate
         assert!(!all.contains("use t_c0::*;"), "{all}");

@@ -5431,6 +5431,10 @@ fn plan_with(
             .and_then(|v| v.parse().ok())
             .unwrap_or(120);
         let tdef = top_def.index();
+        let fuse_max_bits: u32 = std::env::var("CARC_FUSE_MAX_BITS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(128);
         // the units whose text is inlined
         for (i, st) in dsteps.iter().enumerate() {
             let CombStep::Unit(u) = st else { continue };
@@ -5515,6 +5519,7 @@ fn plan_with(
         }
         let mut stats = [0usize; 12];
         let mut defined: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+        let mut cand_all: BTreeSet<usize> = BTreeSet::new();
         #[allow(clippy::needless_range_loop)]
         for c in 0..ncl {
             let lo = cl_start[c];
@@ -5552,10 +5557,11 @@ fn plan_with(
                 }
                 stats[0] += 1;
             }
+            cand_all.extend(cand.iter().copied());
             for v in cand {
                 stats[1] += 1;
                 if blocked.contains(&v)
-                    || nat_top.get(&v).is_none_or(|w| *w > 128)
+                    || nat_top.get(&v).is_none_or(|w| *w > fuse_max_bits)
                     || is_arr(v)
                     || lazy.contains_key(&v)
                 {
@@ -5594,6 +5600,61 @@ fn plan_with(
                     stats[8] += 1;
                 }
             }
+        }
+        // `CARC_STATE_CENSUS=<file>` (measurement only): one line per top variable with its width, the
+        // clusters that write and read it, whether clocked units do, and whether it is a fusion local.
+        if let Some(path) = std::env::var_os("CARC_STATE_CENSUS") {
+            let clk_set: BTreeSet<(usize, usize)> = sch
+                .clocked
+                .iter()
+                .flat_map(|g| g.units.iter())
+                .map(|u| (u.inst.index(), u.unit.index()))
+                .collect();
+            let mut wcl: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+            let mut rcl: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+            for (i, st) in dsteps.iter().enumerate() {
+                let (r, w) = step_io(st);
+                for x in w {
+                    if let Some(v) = var_of(&x) {
+                        wcl.entry(v).or_default().insert(cl_of[i]);
+                    }
+                }
+                for x in r {
+                    if let Some(v) = var_of(&x) {
+                        rcl.entry(v).or_default().insert(cl_of[i]);
+                    }
+                }
+            }
+            let local_of: HashMap<usize, usize> = fuse_locals
+                .iter()
+                .enumerate()
+                .flat_map(|(c, s)| s.iter().map(move |v| (*v, c)))
+                .collect();
+            let mut text = String::new();
+            let join = |s: Option<&BTreeSet<usize>>| {
+                s.map_or("-".to_string(), |s| {
+                    s.iter().map(usize::to_string).collect::<Vec<_>>().join(",")
+                })
+            };
+            for (vid, var) in d.defs[top_def].vars.iter_enumerated() {
+                let v = vid.index();
+                let wk = wr_units.get(&v).map_or(0, |s| s.iter().filter(|x| clk_set.contains(x)).count());
+                let rk = rd_units.get(&v).map_or(0, |s| s.iter().filter(|x| clk_set.contains(x)).count());
+                let _ = writeln!(
+                    text,
+                    "{v} {} w={} arr={} blk={} local={} wcl={} rcl={} wclk={wk} rclk={rk} cand={} name={}",
+                    nat_top.get(&v).copied().unwrap_or(0),
+                    nat_top.contains_key(&v) as u8,
+                    is_arr(v) as u8,
+                    blocked.contains(&v) as u8,
+                    local_of.get(&v).map_or("-".to_string(), usize::to_string),
+                    join(wcl.get(&v)),
+                    join(rcl.get(&v)),
+                    cand_all.contains(&v) as u8,
+                    var.name
+                );
+            }
+            let _ = std::fs::write(path, text);
         }
         if std::env::var_os("CARC_FUSE_LOG").is_some() {
             let written: BTreeSet<usize> = wr_units.keys().copied().collect();

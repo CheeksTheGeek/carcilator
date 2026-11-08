@@ -53,6 +53,11 @@ as event driven from the start and the pass runs again (at most 6 rounds), other
 design is emitted. Every emitted gated design therefore has exactly the original's static/dynamic
 split for the surviving units.
 
+Modes (v8-vx3): the default is **copy mode** (`DUP=0`, `SINGLE=0`: only wires whose driver has no arithmetic, i.e. copies,
+constants and selects; port connections of a hierarchy). A reader of a copy wakes on exactly the changes of the wire it
+replaces, so no value-change cutoff is lost. `CARC_GATE=1` is the full pass (`DUP=2`, `SINGLE=200`, measured +22 % instructions on
+E902 and off by default for that reason), `CARC_NO_GATE=1` switches the pass off.
+
 Switches: `CARC_NO_GATE=1` (same-binary A/B), `CARC_GATE_DUP`, `CARC_GATE_SINGLE`,
 `CARC_GATE_CENSUS=1` (prints the census below for the design being generated).
 

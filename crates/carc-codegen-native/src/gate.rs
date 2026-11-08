@@ -44,10 +44,93 @@ pub(crate) fn last_dynamic() -> Vec<usize> {
 
 static CONFL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Off by default: measured on integ/v23 E902 cmark the substitution costs +22% instructions (the folded readers
-/// lose the value-change cutoff at the wire). `CARC_GATE=1` turns it on; `CARC_NO_GATE=1` still forces it off.
+/// How much of a single-driver wire the pass may fold into its readers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Mode {
+    /// `CARC_NO_GATE=1`, and the default for a design whose state fits the L1d: nothing.
+    Off,
+    /// `CARC_GATE=copy`: only whole-variable copies and constants.
+    Copy,
+    /// The default for a design whose state is larger than [`BIG_STATE_BYTES`]: a wire with one read
+    /// site takes its whole expression, a wire with several only a copy, constant or select (no
+    /// arithmetic is duplicated). v8-vx3: Vortex mini loses 3 300 of its 9 700 written variables
+    /// (22 KB of a 113 KB state) and a third of its L1d fills; BlackParrot 1x1 -12 % fills.
+    Big,
+    /// `CARC_GATE=1`: also several read sites with arithmetic (`CARC_GATE_DUP`, `CARC_GATE_SINGLE`).
+    /// Measured on integ/v23 E902 cmark +22 % instructions: the folded readers lose the cutoff at the wire.
+    Full,
+}
+
+/// A design whose scalar state is smaller than this many bytes fits the 32 KB L1d next to the stack and the
+/// arrays it touches: folding wires there only moves work (VeeR-EL2, 30 KB: +3 % instructions for pure copies,
+/// +29 % with one-site expressions), so the default pass stays off. Vortex mini is 92 KB, BlackParrot 1x1 192 KB.
+pub(crate) const BIG_STATE_BYTES: usize = 32 * 1024;
+
+/// The mode requested by the environment; `None`: not set, decide by the state size.
+fn requested() -> Option<Mode> {
+    if std::env::var_os("CARC_NO_GATE").is_some() {
+        return Some(Mode::Off);
+    }
+    match std::env::var("CARC_GATE").ok().as_deref() {
+        None => None,
+        Some("copy") => Some(Mode::Copy),
+        Some("big") => Some(Mode::Big),
+        Some(_) => Some(Mode::Full),
+    }
+}
+
+thread_local! {
+    static MODE: std::cell::Cell<Mode> = const { std::cell::Cell::new(Mode::Off) };
+}
+
+/// Choose the mode of this design: the environment wins, else [`Mode::Big`] when `state_bytes` (the state struct of
+/// the design as first emitted) exceeds [`BIG_STATE_BYTES`].
+pub(crate) fn decide(state_bytes: usize) -> Mode {
+    let m = requested().unwrap_or(if state_bytes > BIG_STATE_BYTES {
+        Mode::Big
+    } else {
+        Mode::Off
+    });
+    MODE.with(|c| c.set(m));
+    m
+}
+
+fn mode() -> Mode {
+    MODE.with(|c| c.get())
+}
+
+/// Bytes of the fields of `pub struct D0` in the emitted source (scalars and arrays of the plain integer types).
+pub(crate) fn state_bytes(src: &str) -> usize {
+    let Some(h) = src.find("pub struct D0 {\n") else {
+        return 0;
+    };
+    let body = &src[h + "pub struct D0 {\n".len()..];
+    let body = &body[..body.find("\n}\n").unwrap_or(body.len())];
+    let unit = |t: &str| match t {
+        "u8" | "i8" | "bool" => Some(1),
+        "u16" | "i16" => Some(2),
+        "u32" | "i32" => Some(4),
+        "u64" | "i64" => Some(8),
+        "u128" | "i128" => Some(16),
+        _ => None,
+    };
+    body.lines()
+        .filter_map(|l| {
+            let t = l.trim().strip_prefix("pub ")?.split_once(": ")?.1;
+            let t = t.trim_end_matches(',');
+            match t.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+                Some(a) => {
+                    let (e, n) = a.split_once("; ")?;
+                    Some(unit(e)? * n.parse::<usize>().ok()?)
+                }
+                None => unit(t),
+            }
+        })
+        .sum()
+}
+
 pub(crate) fn enabled() -> bool {
-    std::env::var_os("CARC_GATE").is_some() && std::env::var_os("CARC_NO_GATE").is_none()
+    mode() != Mode::Off
 }
 
 fn env_usize(k: &str, d: usize) -> usize {
@@ -244,8 +327,16 @@ pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> O
             c
         },
         observed: &observed,
-        max_dup: env_usize("CARC_GATE_DUP", 2),
-        max_single: env_usize("CARC_GATE_SINGLE", 200),
+        max_dup: env_usize("CARC_GATE_DUP", if mode() == Mode::Full { 2 } else { 0 }),
+        max_single: env_usize(
+            "CARC_GATE_SINGLE",
+            match mode() {
+                Mode::Full => 200,
+                Mode::Big => usize::MAX,
+                _ => 0,
+            },
+        ),
+        whole_only: mode() == Mode::Copy,
         census_only: false,
     };
     let mut d2 = design.clone();
@@ -283,4 +374,16 @@ pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> O
         design: d2,
         proc_map: res.proc_map,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_state_size_counts_scalars_and_arrays() {
+        let src = "pub struct D0 {\n    pub v1: u8,\n    pub v2: [u64; 3],\n    pub v3: u128,\n    pub q: Vec<u8>,\n}\n";
+        assert_eq!(state_bytes(src), 1 + 24 + 16);
+        assert_eq!(state_bytes("fn main() {}"), 0);
+    }
 }

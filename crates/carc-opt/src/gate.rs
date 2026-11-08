@@ -66,6 +66,9 @@ pub struct GateInput<'a> {
     pub max_dup: usize,
     /// Largest expression substituted into a single read site.
     pub max_single: usize,
+    /// Count a select of a variable as arithmetic: only whole-variable copies and constants are folded
+    /// when `max_dup` and `max_single` are 0.
+    pub whole_only: bool,
     /// Only count, change nothing.
     pub census_only: bool,
 }
@@ -146,7 +149,13 @@ fn reject(st: &mut GateStats, why: &'static str) {
 }
 
 /// The driver's expression, or why it is not one.
-fn expr_of(def: &Definition, p: &Process, wv: ValueId, w: VarId) -> Result<Expr, &'static str> {
+fn expr_of(
+    def: &Definition,
+    p: &Process,
+    wv: ValueId,
+    w: VarId,
+    whole_only: bool,
+) -> Result<Expr, &'static str> {
     if !matches!(p.sens, Sensitivity::Implicit) {
         return Err("driver: explicit sensitivity");
     }
@@ -172,7 +181,13 @@ fn expr_of(def: &Definition, p: &Process, wv: ValueId, w: VarId) -> Result<Expr,
             return Err("driver: impure or unsupported op");
         }
         match op {
-            Op::Read(pl) => crate::util::place_vars(pl, &mut |x| reads.push(x)),
+            Op::Read(pl) => {
+                crate::util::place_vars(pl, &mut |x| reads.push(x));
+                // a select of a variable is a wake on any change of the whole variable
+                if whole_only && !matches!(pl, Place::Var(_)) {
+                    arith += 1;
+                }
+            }
             Op::Const(_) => {}
             _ => arith += 1,
         }
@@ -408,7 +423,13 @@ pub fn run(d: &mut Design, inp: &GateInput) -> GateResult {
     // ---- substitute -------------------------------------------------------------------------
     for (_, _, w, p, wv) in cands {
         let i = w.index();
-        let expr = match expr_of(&d.defs[inp.def], &d.defs[inp.def].procs[p], wv, w) {
+        let expr = match expr_of(
+            &d.defs[inp.def],
+            &d.defs[inp.def].procs[p],
+            wv,
+            w,
+            inp.whole_only,
+        ) {
             Ok(e) => e,
             Err(why) => {
                 reject(&mut st, why);
@@ -426,8 +447,10 @@ pub fn run(d: &mut Design, inp: &GateInput) -> GateResult {
         let mut why = None;
         if nsites > 0 {
             let dup = expr.arith * (nsites - 1);
-            if expr.arith > 0 && dup > inp.max_dup && !(nsites == 1 && expr.arith <= inp.max_single)
-            {
+            // a single read site always passed `dup > max_dup` (dup is 0): `whole_only` makes every
+            // arithmetic expression pay the limits
+            let over = if inp.whole_only { true } else { dup > inp.max_dup };
+            if expr.arith > 0 && over && !(nsites == 1 && expr.arith <= inp.max_single) {
                 why = Some("cost: expression too large to duplicate");
             }
             for &r in &procs {

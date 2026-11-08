@@ -4882,7 +4882,11 @@ impl<'a> Fast<'a> {
                 && std::env::var_os("CARC_NO_GUARD_WAKE").is_none()
             {
                 let nofwd = HashMap::new();
-                let fwd = if self.fwd.is_empty() { &nofwd } else { &self.fwd };
+                let fwd = if self.fwd.is_empty() {
+                    &nofwd
+                } else {
+                    &self.fwd
+                };
                 self.gfacts = crate::guard::block_facts(self.d, self.def, body, entry, fwd);
             }
             self.in_blk = true;

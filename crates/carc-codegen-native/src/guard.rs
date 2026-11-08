@@ -12,7 +12,9 @@
 //! Only two-state native variables of at most 64 bits are atoms (an X/Z guard has no atom: the
 //! read stays unguarded, so the unit runs).
 
-use carc_ir::{BinOp, BlockId, Body, DefId, Design, Idx, Op, Place, Terminator, UnOp, ValueId, VarId};
+use carc_ir::{
+    BinOp, BlockId, Body, DefId, Design, Idx, Op, Place, Terminator, UnOp, ValueId, VarId,
+};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -64,7 +66,10 @@ struct Ctx<'a> {
 
 impl Ctx<'_> {
     fn width(&self, v: ValueId) -> Option<u32> {
-        self.d.types.bits_info(self.body.values[v].ty).map(|i| i.width)
+        self.d
+            .types
+            .bits_info(self.body.values[v].ty)
+            .map(|i| i.width)
     }
 
     /// The whole two-state native variable a value reads (through zero-extension and casts).
@@ -82,10 +87,9 @@ impl Ctx<'_> {
 
     fn const_of(&self, v: ValueId) -> Option<u64> {
         match &self.body.values[v].op {
-            Op::Const(carc_ir::Const::Bits(b)) => {
-                (b.width <= 64 && b.unknown.iter().all(|u| *u == 0))
-                    .then(|| b.value.first().copied().unwrap_or(0))
-            }
+            Op::Const(carc_ir::Const::Bits(b)) => (b.width <= 64
+                && b.unknown.iter().all(|u| *u == 0))
+            .then(|| b.value.first().copied().unwrap_or(0)),
             Op::ZExt(a) | Op::Cast(a) => self.const_of(*a),
             _ => None,
         }
@@ -199,19 +203,12 @@ pub(crate) fn block_facts(
     // the contribution of every predecessor edge, merged as the blocks come in order
     let mut any = false;
     for &b in &post {
-        let here: Vec<Atom> = facts
-            .get(&b)
-            .cloned()
-            .flatten()
-            .unwrap_or_default();
+        let here: Vec<Atom> = facts.get(&b).cloned().flatten().unwrap_or_default();
         let blk = &body.blocks[BlockId::new(b)];
         let mut edges: Vec<(BlockId, Vec<Atom>)> = Vec::new();
         match &blk.term {
             Terminator::Branch {
-                cond,
-                then_,
-                else_,
-                ..
+                cond, then_, else_, ..
             } if then_ != else_ => {
                 let (mut t, mut e) = (here.clone(), here.clone());
                 let mut at = Vec::new();

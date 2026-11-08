@@ -4127,8 +4127,7 @@ fn plan_with(
                 skip_rd.len(),
                 clk_gd.len()
             );
-            let mut top: Vec<(usize, usize)> =
-                clk_gd.iter().map(|(v, l)| (l.len(), *v)).collect();
+            let mut top: Vec<(usize, usize)> = clk_gd.iter().map(|(v, l)| (l.len(), *v)).collect();
             top.sort_by_key(|x| std::cmp::Reverse(*x));
             for (n, v) in top.into_iter().take(40) {
                 eprintln!(
@@ -4412,13 +4411,17 @@ fn plan_with(
         }
         out
     };
-    // [`bf_marks`] of the marks of `v`, with the bits of its guarded readers tested
-    let bf_marks_g = |parts: &BTreeMap<(&'static str, usize), u64>, v: usize| -> String {
+    // The marks of `v` without the bits of its guarded readers, and those bits by word as (their
+    // expression); the writer ORs `flag & expr` into the word.
+    #[allow(clippy::type_complexity)]
+    let split_gd = |parts: BTreeMap<(&'static str, usize), u64>,
+                    v: usize|
+     -> (
+        BTreeMap<(&'static str, usize), u64>,
+        BTreeMap<usize, String>,
+    ) {
         let gdm = gd_marks(v);
-        if gdm.is_empty() {
-            return bf_marks(parts);
-        }
-        let mut p = parts.clone();
+        let mut p = parts;
         for (w, (gm, _)) in &gdm {
             if let Some(m) = p.get_mut(&("cm", *w)) {
                 *m &= !gm;
@@ -4427,8 +4430,13 @@ fn plan_with(
                 }
             }
         }
+        (p, gdm.into_iter().map(|(w, (_, e))| (w, e)).collect())
+    };
+    // [`bf_marks`] of the marks of `v`, with the bits of its guarded readers tested
+    let bf_marks_g = |parts: &BTreeMap<(&'static str, usize), u64>, v: usize| -> String {
+        let (p, gdm) = split_gd(parts.clone(), v);
         let mut out = bf_marks(&p);
-        for (w, (_, e)) in &gdm {
+        for (w, e) in &gdm {
             let _ = write!(out, " s.cm[{w}] |= ch & ({e});");
         }
         out
@@ -5401,10 +5409,15 @@ fn plan_with(
                 Vec<(usize, usize, BTreeMap<(&str, usize), u64>)>,
             )> = Vec::new();
             let mut sliced_chk: HashMap<usize, Vec<(usize, usize, usize)>> = HashMap::new();
+            // per group: the guarded `cm` bits by word, as an expression of the state
+            let mut group_gd: Vec<BTreeMap<usize, String>> = Vec::new();
             if cl_bf {
                 // outputs that set the same bits share one changed flag
-                let mut by_marks: BTreeMap<BTreeMap<(&str, usize), u64>, Vec<usize>> =
-                    BTreeMap::new();
+                #[allow(clippy::type_complexity)]
+                let mut by_marks: BTreeMap<
+                    (BTreeMap<(&str, usize), u64>, BTreeMap<usize, String>),
+                    Vec<usize>,
+                > = BTreeMap::new();
                 for (j, v) in outs.iter().enumerate() {
                     let mut parts = marks_parts(*v, Some(c));
                     if let Some(pcs) = slice_info.get(v)
@@ -5480,14 +5493,18 @@ fn plan_with(
                             *fixed.entry(k).or_default() |= m;
                         }
                     } else {
-                        by_marks.entry(parts).or_default().push(j);
+                        // (the readers that wake only under facts are tested at the end of the
+                        // cluster: outputs with the same facts share a flag)
+                        let (parts, gdm) = split_gd(parts, *v);
+                        by_marks.entry((parts, gdm)).or_default().push(j);
                     }
                 }
-                for (gi, (parts, js)) in by_marks.into_iter().enumerate() {
+                for (gi, ((parts, gdm), js)) in by_marks.into_iter().enumerate() {
                     for j in &js {
                         group_of.insert(*j, gi);
                     }
                     groups.push((parts, js));
+                    group_gd.push(gdm);
                 }
                 // the pieces of the sliced outputs: one flag per distinct mark set
                 for (j, items) in &sliced {
@@ -5507,6 +5524,7 @@ fn plan_with(
                     }
                     sliced_chk.insert(*j, chk);
                 }
+                group_gd.resize(groups.len(), BTreeMap::new());
             }
             let mut end_cmp = String::new();
             // outputs that live in one of this cluster's contiguous blocks: one snapshot of the
@@ -5730,6 +5748,12 @@ fn plan_with(
                             .entry(*k)
                             .or_default()
                             .push(format!("(c{gi} & {m:#x}u64)"));
+                    }
+                    for (w, e) in &group_gd[gi] {
+                        terms
+                            .entry(("cm", *w))
+                            .or_default()
+                            .push(format!("(c{gi} & ({e}))"));
                     }
                 }
                 let keys: BTreeSet<(&str, usize)> =

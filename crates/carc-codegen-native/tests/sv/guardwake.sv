@@ -8,11 +8,12 @@ module guardwake(input clock, input reset, input [7:0] din, output [127:0] q);
   reg en, en2;
   reg [3:0] sel;
   reg [15:0] g_pos, g_eq, g_nest, g_neg, g_two_a, g_two_b, u_plain, u_mixed, u_self;
-  reg [15:0] g_rst, g_else, g_and;
+  reg [15:0] g_rst, g_else, g_and, g_cw, g_cw2;
+  wire [15:0] cw = timer ^ {din, din} ^ {sel, 12'h0};   // a combinational data wire
   initial begin
     timer = 16'h0; en = 0; en2 = 0; sel = 0;
     g_pos = 16'h1; g_eq = 16'h2; g_nest = 16'h3; g_neg = 16'h4; g_two_a = 16'h5; g_two_b = 16'h6;
-    u_plain = 16'h7; u_mixed = 16'h8; u_self = 16'h9; g_rst = 16'ha; g_else = 16'hb; g_and = 16'hc;
+    u_plain = 16'h7; u_mixed = 16'h8; u_self = 16'h9; g_rst = 16'ha; g_else = 16'hb; g_and = 16'hc; g_cw = 16'hd; g_cw2 = 16'he;
   end
   always @(posedge clock) timer <= timer + 16'd1;
   always @(posedge clock) begin
@@ -39,9 +40,11 @@ module guardwake(input clock, input reset, input [7:0] din, output [127:0] q);
     if (en) u_mixed <= timer + 16'd7;
   end
   always @(posedge clock) if (u_self[3:0] != 4'd4) u_self <= u_self + timer;
+  always @(posedge clock) if (en) g_cw <= cw;
+  always @(posedge clock) if (sel == 4'd2) g_cw2 <= cw + 16'd1;
   always @(posedge clock or posedge reset)
     if (reset) g_rst <= 16'h0; else if (en2) g_rst <= timer;
-  assign q = {g_pos ^ g_eq, g_nest ^ g_neg, g_two_a ^ g_two_b, u_plain ^ u_mixed, u_self ^ g_rst, g_else ^ g_and, timer, 16'h0};
+  assign q = {g_pos ^ g_eq, g_nest ^ g_neg, g_two_a ^ g_two_b, u_plain ^ u_mixed, u_self ^ g_rst, g_else ^ g_and, timer ^ g_cw ^ g_cw2, 16'h0};
 endmodule
 
 module top;

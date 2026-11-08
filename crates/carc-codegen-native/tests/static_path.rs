@@ -3296,7 +3296,7 @@ fn initial_written_registers_are_skippable_units() {
 /// v8-guard: a register that reads a free-running counter only under an enable is woken by the
 /// counter only while the enable holds (`guard.rs`). Native equals the interpreter with and without
 /// the pass (`CARC_NO_GUARD_WAKE=1`), and only with the pass does the commit of the counter test
-/// the guards (`) as u64) << ` in the mark of `cm`).
+/// the guards (`)) as u64).wrapping_neg() & 0x` in the mark of `cm`).
 #[test]
 fn guarded_data_reads_wake_only_while_the_guard_holds() {
     let _env = env_lock();
@@ -3304,6 +3304,8 @@ fn guarded_data_reads_wake_only_while_the_guard_holds() {
     let mut tests = Vec::new();
     let mut want = None;
     unsafe { std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1") };
+    // (the reducer has few readers per variable: test them all)
+    unsafe { std::env::set_var("CARC_GD_MIN", "1") };
     for off in [true, false] {
         unsafe {
             if off {
@@ -3315,9 +3317,10 @@ fn guarded_data_reads_wake_only_while_the_guard_holds() {
         let got = run_generated(&d, &format!("guardwake_{off}"));
         unsafe { std::env::remove_var("CARC_NO_GUARD_WAKE") };
         assert_eq!(w, got, "native (no_guard_wake {off}) differs");
-        tests.push(last_source().matches(") as u64) << ").count());
+        tests.push(last_source().matches(")) as u64).wrapping_neg() & 0x").count());
     }
     unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
+    unsafe { std::env::remove_var("CARC_GD_MIN") };
     assert!(want.unwrap().1.contains("acc="), "the design must print");
     assert_eq!(tests[0], 0, "with the switch no guard is tested: {tests:?}");
     assert!(

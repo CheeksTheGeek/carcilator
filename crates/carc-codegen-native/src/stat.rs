@@ -4115,6 +4115,15 @@ fn plan_with(
                 clk_gd.entry(v).or_default().push((b, cs));
             }
         }
+        // Only a variable with many guarded readers is tested at its writers (a table of entries
+        // with one-hot enables: the test costs a few instructions per reader, a wake of a unit
+        // that does nothing costs several times more; one or two readers do not pay for the code at
+        // every writer). `CARC_GD_MIN` (default 16) is the number of guarded bits.
+        let gd_min: usize = std::env::var("CARC_GD_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(16);
+        clk_gd.retain(|_, l| l.len() >= gd_min);
         // `CARC_PROF_UNITS=1`: the guarded data reads (`UGUARD`)
         if std::env::var_os("CARC_PROF_UNITS").is_some() {
             let pairs: usize = skip_rd.iter().map(|(_, r)| r.len()).sum();
@@ -4393,8 +4402,14 @@ fn plan_with(
     // expression of the bits whose facts hold now (`guard.rs`). A writer that tests them wakes only
     // those; a change of a variable of the facts always wakes the unit through its own marks.
     let gd_marks = |v: usize| -> BTreeMap<usize, (u64, String)> {
-        let mut out: BTreeMap<usize, (u64, String)> = BTreeMap::new();
+        // (word, facts) -> the bits with those facts: one test per distinct facts
+        type Facts<'a> = &'a Vec<Vec<crate::guard::Atom>>;
+        let mut by: BTreeMap<(usize, Facts), u64> = BTreeMap::new();
         for (bit, conjs) in clk_gd.get(&v).into_iter().flatten() {
+            *by.entry((bit / 64, conjs)).or_default() |= 1u64 << (bit % 64);
+        }
+        let mut out: BTreeMap<usize, (u64, String)> = BTreeMap::new();
+        for ((w, conjs), m) in by {
             let any: Vec<String> = conjs
                 .iter()
                 .map(|c| {
@@ -4402,12 +4417,16 @@ fn plan_with(
                     format!("({})", t.join(" & "))
                 })
                 .collect();
-            let e = out.entry(bit / 64).or_default();
-            e.0 |= 1u64 << (bit % 64);
+            let e = out.entry(w).or_default();
+            e.0 |= m;
             if !e.1.is_empty() {
                 e.1.push_str(" | ");
             }
-            let _ = write!(e.1, "((({}) as u64) << {})", any.join(" | "), bit % 64);
+            let _ = write!(
+                e.1,
+                "((({}) as u64).wrapping_neg() & {m:#x}u64)",
+                any.join(" | ")
+            );
         }
         out
     };

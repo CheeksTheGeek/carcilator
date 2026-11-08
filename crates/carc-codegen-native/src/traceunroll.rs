@@ -363,7 +363,7 @@ impl Tracer<'_> {
                 self.map.insert(v, id);
             }
             Op::Write { place, value, kind } => {
-                let (place, value, kind) = (place.clone(), *value, kind.clone());
+                let (place, value, kind) = (place.clone(), *value, *kind);
                 self.remap_op(&mut op)?;
                 let Op::Write {
                     place: np,

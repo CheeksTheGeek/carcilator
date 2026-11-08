@@ -5404,12 +5404,11 @@ fn plan_with(
                                 .name
                                 .to_string();
                         }
-                        step_meas.push(
-                            fuse_locals[c]
-                                .contains(&v)
-                                .then(|| format!("fv{v}"))
-                                .unwrap_or_else(|| format!("s.v{v}")),
-                        );
+                        step_meas.push(if fuse_locals[c].contains(&v) {
+                            format!("fv{v}")
+                        } else {
+                            format!("s.v{v}")
+                        });
                     }
                     step_meas.sort();
                     step_meas.dedup();

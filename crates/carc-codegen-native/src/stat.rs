@@ -4567,7 +4567,7 @@ fn plan_with(
             .and_then(|v| v.parse().ok())
             .unwrap_or(1024);
         // variables wider than 128 bit; with `CARC_SLICE_WIDE` also those of 65..128 bit (a `u128`)
-        let slice_min: u32 = if crate::fuse::slice_wide() { 64 } else { 128 };
+        let slice_min: u32 = crate::fuse::slice_min_bits();
         let slice_wide_min: usize = std::env::var("CARC_SLICE_WIDE_MIN")
             .ok()
             .and_then(|v| v.parse().ok())

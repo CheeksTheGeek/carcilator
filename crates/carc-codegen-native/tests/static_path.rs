@@ -3043,3 +3043,43 @@ fn guarded_reads_do_not_close_a_loop_through_the_written_vector() {
     assert!(want.1.contains("c="), "{}", want.1);
     assert!(units > 0, "no static units");
 }
+
+/// v8-op: a variable narrower than 128 bit that many clusters read by constant selects wakes only the
+/// readers of the bytes that changed (`CARC_NO_SLICE_NARROW`). Native equals the interpreter in both modes
+/// and the narrow-sliced build runs fewer clusters.
+#[test]
+fn narrow_variable_wakes_readers_by_byte() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/narrowslice.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let dir = std::env::temp_dir().join(format!("narrowslice-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut runs = Vec::new();
+    for off in [true, false] {
+        let prof = dir.join(format!("prof_{off}"));
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "4");
+            std::env::set_var("CARC_PROF_CL", &prof);
+            if off {
+                std::env::set_var("CARC_NO_SLICE_NARROW", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("narrowslice_{off}"));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_NO_SLICE_NARROW");
+        }
+        assert_eq!(want, got, "native (narrow slicing off {off}) differs");
+        runs.push(cluster_runs(&dir.join(format!("prof_{off}.counts"))));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(runs[0] > 0, "the profile build counted nothing: {runs:?}");
+    assert!(
+        runs[1] < runs[0],
+        "readers of an unchanged byte must not run: cluster runs off {} on {}",
+        runs[0],
+        runs[1]
+    );
+}

@@ -51,6 +51,21 @@ pub(crate) fn slice_wide() -> bool {
     std::env::var("CARC_SLICE_WIDE").is_ok_and(|v| v != "0" && !v.is_empty())
 }
 
+/// Smallest width (exclusive) of a variable that slice marks may cut into byte pieces. Default 16: a
+/// narrow variable that many clusters read through disjoint constant selects (OpenPiton's CVA6 scoreboard
+/// `clobber_fu`, 36 bit, read by 64 arbiter trees) wakes only the readers of the changed bytes.
+/// `CARC_NO_SLICE_NARROW=1` restores the old bounds (128, or 64 with `CARC_SLICE_WIDE`);
+/// `CARC_SLICE_MIN=<bits>` sets it.
+pub(crate) fn slice_min_bits() -> u32 {
+    if let Some(v) = std::env::var("CARC_SLICE_MIN").ok().and_then(|v| v.parse().ok()) {
+        return v;
+    }
+    if std::env::var_os("CARC_NO_SLICE_NARROW").is_some() {
+        return if slice_wide() { 64 } else { 128 };
+    }
+    16
+}
+
 /// `CARC_DOMAIN=1` (generation time): clusters by wake domain, variable size (`domain_order`).
 pub(crate) fn domain_clusters() -> bool {
     std::env::var("CARC_DOMAIN").is_ok_and(|v| v != "0")

@@ -1235,22 +1235,34 @@ pub(crate) fn emit_planned(
             // minutes, one codegen unit; docs/spikes/v6-codesize.md). The world lives until the
             // process exits, so a big struct is not dropped (the heap it owns is reclaimed by
             // the OS); small ones keep their glue.
-            if nfields > lay.no_drop_fields {
-                let _ = writeln!(fields, "    pub i{i}: std::mem::ManuallyDrop<WI{i}>,");
-                let _ = writeln!(
-                    inits,
-                    "            i{i}: std::mem::ManuallyDrop::new(WI{i}::new()),"
-                );
-            } else {
-                let _ = writeln!(fields, "    pub i{i}: WI{i},");
-                let _ = writeln!(inits, "            i{i}: WI{i}::new(),");
-            }
             let entries: Vec<(String, String)> = iinits
                 .lines()
                 .filter_map(|l| l.trim().split_once(": "))
                 .map(|(n, e)| (n.to_string(), e.trim_end_matches(',').to_string()))
                 .collect();
-            let new_body = if grouped || entries.len() > lay.max_ops.max(1) {
+            let chunked = grouped || entries.len() > lay.max_ops.max(1);
+            // A chunked instance (the 177 000-field `WI0` of the flat OpenTitan) constructs itself
+            // in a free function: `WI::new` would be in the struct's crate when the model is cut
+            // into crates, and it calls the init chunks, which name the struct: one 20 MB crate for
+            // the struct and all its initialisers (docs/spikes/v8-build3.md). `CARC_WI_ASSOC_NEW=1`
+            // keeps the associated function.
+            let free_new = chunked && std::env::var_os("CARC_WI_ASSOC_NEW").is_none();
+            let ctor = if free_new {
+                format!("wi{i}_new()")
+            } else {
+                format!("WI{i}::new()")
+            };
+            if nfields > lay.no_drop_fields {
+                let _ = writeln!(fields, "    pub i{i}: std::mem::ManuallyDrop<WI{i}>,");
+                let _ = writeln!(
+                    inits,
+                    "            i{i}: std::mem::ManuallyDrop::new({ctor}),"
+                );
+            } else {
+                let _ = writeln!(fields, "    pub i{i}: WI{i},");
+                let _ = writeln!(inits, "            i{i}: {ctor},");
+            }
+            let new_body = if chunked {
                 // too many fields for one literal: write them in place, chunk by chunk
                 let (fns, calls) = crate::design::init_chunks(
                     &format!("WI{i}"),
@@ -1265,10 +1277,17 @@ pub(crate) fn emit_planned(
             } else {
                 format!("WI{i} {{\n{iinits}        }}")
             };
-            let _ = write!(
-                inst_structs,
-                "pub struct WI{i} {{\n{ifields}}}\n\nimpl WI{i} {{\n    #[inline(never)]\n    pub fn new() -> Self {{\n        {new_body}\n    }}\n}}\n\n"
-            );
+            if free_new {
+                let _ = write!(
+                    inst_structs,
+                    "pub struct WI{i} {{\n{ifields}}}\n\n#[inline(never)]\npub fn wi{i}_new() -> WI{i} {{\n        {new_body}\n}}\n\n"
+                );
+            } else {
+                let _ = write!(
+                    inst_structs,
+                    "pub struct WI{i} {{\n{ifields}}}\n\nimpl WI{i} {{\n    #[inline(never)]\n    pub fn new() -> Self {{\n        {new_body}\n    }}\n}}\n\n"
+                );
+            }
         }
     }
 

@@ -102,11 +102,20 @@ pub(crate) fn count_opt(st: &carc_opt::Stats) {
     }
 }
 
-/// A crate with at least this much source (bytes) is built with rustc's parallel front end. A
-/// design cut into library crates (8 MB each) already runs one rustc per crate in parallel. On a
+/// A crate with at least this much source (bytes) is built with rustc's parallel front end. On a
 /// single 55 MB crate (VeeR-EH2 hiperf) `-Zthreads=4` took the type and
 /// borrow check from 62 s to 23 s (build 122 s -> 87 s). A small crate gains nothing.
-const RUSTC_THREADS_MIN_BYTES: u64 = 16 << 20;
+/// The limit was 16 MB, which left VeeR-EL2 and Vortex mini (15 MB crates, 34 s -> 26 s with it) and
+/// every design cut into 8 MB library crates (which build as a chain: the next crate waits for the
+/// front end of the one before) on the serial front end (docs/spikes/v8-build3.md).
+/// `CARC_RUSTC_THREADS_MIN_MB=16` restores the old limit.
+fn rustc_threads_min_bytes() -> u64 {
+    std::env::var("CARC_RUSTC_THREADS_MIN_MB")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(2)
+        << 20
+}
 
 /// `-Zthreads` for the generated workspace `ws`: `CARC_RUSTC_THREADS=<n>` (0 or 1 = off), else the
 /// CPUs this process may use, at most 8, when one crate's sources are big enough. `CARC_NO_RUSTC_THREADS=1`
@@ -139,7 +148,7 @@ fn rustc_threads(ws: &Path) -> Option<usize> {
             .sum::<u64>();
         biggest = biggest.max(bytes);
     }
-    (biggest >= RUSTC_THREADS_MIN_BYTES).then_some(n)
+    (biggest >= rustc_threads_min_bytes()).then_some(n)
 }
 
 /// `cargo build` of one package of a generated workspace: the Rust equivalent of the `make`
@@ -166,6 +175,10 @@ pub(crate) fn cargo_build(
         );
     if let Some(j) = jobs.filter(|&j| j > 0) {
         cmd.arg("-j").arg(j.to_string());
+    }
+    // `CARC_CARGO_TIMINGS=1`: cargo's per-crate timing report (`<target>/cargo-timings/*.html`)
+    if std::env::var_os("CARC_CARGO_TIMINGS").is_some() {
+        cmd.arg("--timings");
     }
     let mut flags = std::env::var("RUSTFLAGS").unwrap_or_default();
     if let Some(n) = rustc_threads(workspace) {

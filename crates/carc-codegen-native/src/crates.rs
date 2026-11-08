@@ -392,9 +392,13 @@ fn sccs(adj: &[Vec<u32>]) -> Vec<Vec<u32>> {
     out
 }
 
-/// Item text made visible to other crates: `pub(crate)` becomes `pub`, an item without
-/// visibility gets `pub`.
-fn publish(text: &str, kind: Kind) -> String {
+/// Item text made visible to other crates when `public`: `pub(crate)` becomes `pub`, an item without
+/// visibility gets `pub`. Otherwise the item as it is: the crate-local visibility it had in the single
+/// crate, so rustc neither exports it (metadata) nor keeps it as an external symbol.
+fn publish_as(text: &str, kind: Kind, public: bool) -> String {
+    if !public {
+        return text.to_string();
+    }
     let t = text.replace("pub(crate)", "pub");
     if kind == Kind::Impl {
         // the methods of an inherent impl are called from other crates; a trait impl's cannot
@@ -445,6 +449,102 @@ fn weight(nd: &Node) -> usize {
         return n * 3;
     }
     n
+}
+
+/// A group of components that is packed into one crate as a whole, with the component that roots it.
+struct Piece {
+    root: usize,
+    members: Vec<usize>,
+}
+
+/// Cut the eligible components (`dep_comps[c]` = the components `c` needs) into trees of at most
+/// about `budget` bytes. A component that exactly one other component needs (and neither is huge)
+/// hangs under that caller; the others are roots. Bottom-up, a subtree that outgrows the budget
+/// closes its largest children as pieces of their own. Edges between pieces only run from a piece
+/// to the root of another one, and the root of the callee is a strictly lower level than the root
+/// of the caller, so pieces packed in level order give crates that depend on earlier crates only,
+/// and a chunk's crate holds its units: the crate graph is shallow and wide, not a chain.
+fn tree_pieces(
+    dep_comps: &[Vec<u32>],
+    eligible: &[bool],
+    huge: &[bool],
+    size: &[usize],
+    budget: usize,
+) -> Vec<Piece> {
+    const NONE: u32 = u32::MAX;
+    const MANY: u32 = u32::MAX - 1;
+    let n = dep_comps.len();
+    // unique caller of every component (any caller counts, eligible or not)
+    let mut caller = vec![NONE; n];
+    for (c, deps) in dep_comps.iter().enumerate() {
+        for &d in deps {
+            let slot = &mut caller[d as usize];
+            *slot = if *slot == NONE { c as u32 } else { MANY };
+        }
+    }
+    let parent = |c: usize| -> Option<usize> {
+        let p = caller[c];
+        (p != NONE
+            && p != MANY
+            && eligible[c]
+            && eligible[p as usize]
+            && !huge[c]
+            && !huge[p as usize])
+            .then_some(p as usize)
+    };
+    let mut attached: Vec<Vec<u32>> = vec![Vec::new(); n];
+    for c in 0..n {
+        if let Some(p) = parent(c) {
+            attached[p].push(c as u32);
+        }
+    }
+    let mut unplaced = vec![0usize; n];
+    let mut pieces: Vec<Piece> = Vec::new();
+    let close = |root: usize, attached: &mut Vec<Vec<u32>>| -> Piece {
+        let mut members = Vec::new();
+        let mut stack = vec![root];
+        while let Some(x) = stack.pop() {
+            members.push(x);
+            stack.extend(
+                std::mem::take(&mut attached[x])
+                    .into_iter()
+                    .map(|y| y as usize),
+            );
+        }
+        Piece { root, members }
+    };
+    // components come dependencies first, so a component's children are done before it
+    for c in 0..n {
+        if !eligible[c] {
+            continue;
+        }
+        let mut total = size[c]
+            + attached[c]
+                .iter()
+                .map(|&d| unplaced[d as usize])
+                .sum::<usize>();
+        if total > budget {
+            let mut kids = std::mem::take(&mut attached[c]);
+            kids.sort_by_key(|&d| std::cmp::Reverse(unplaced[d as usize]));
+            let mut keep = Vec::new();
+            for d in kids {
+                if total > budget {
+                    total -= unplaced[d as usize];
+                    let piece = close(d as usize, &mut attached);
+                    pieces.push(piece);
+                } else {
+                    keep.push(d);
+                }
+            }
+            attached[c] = keep;
+        }
+        unplaced[c] = total;
+        if parent(c).is_none() {
+            let piece = close(c, &mut attached);
+            pieces.push(piece);
+        }
+    }
+    pieces
 }
 
 /// `src` as library crates of at most about `budget` bytes plus a binary crate, or `None` when
@@ -655,6 +755,73 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
     }
     let mut cold_crate: Vec<bool> = vec![false];
     let isolate_huge = std::env::var_os("CARC_NO_ISOLATE_HUGE").is_none();
+    // Level of a component: the longest chain of components below it (`comps` has dependencies
+    // first). Components of one level are independent of each other, so crates packed in level order
+    // are too and cargo builds them side by side. Packed in plain dependency order the crates form a
+    // chain (each one imports the one before) and rustc's serial front end runs one crate at a time
+    // (OpenTitan: 175 s of the 194 s cargo build; XiangShan mini: 225 s against 100 s of CPU/6).
+    // `CARC_NO_LEVEL_PACK=1` keeps the dependency order.
+    let level_pack = std::env::var_os("CARC_NO_LEVEL_PACK").is_none();
+    let mut level = vec![0u32; comps.len()];
+    for (ci, comp) in comps.iter().enumerate() {
+        let mut l = 0u32;
+        for &g in comp {
+            for &h in &adj[g as usize] {
+                let hc = comp_of[h as usize];
+                if hc != ci {
+                    l = l.max(level[hc] + 1);
+                }
+            }
+        }
+        level[ci] = l;
+    }
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        let maxl = level.iter().copied().max().unwrap_or(0) as usize;
+        let mut hist = vec![(0usize, 0usize); maxl + 1];
+        for (ci, comp) in comps.iter().enumerate() {
+            if pass[ci] == 1 {
+                let b: usize = comp.iter().map(|&g| gsize[g as usize]).sum();
+                hist[level[ci] as usize].0 += 1;
+                hist[level[ci] as usize].1 += b;
+            }
+        }
+        let shown: Vec<String> = hist
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.0 > 0)
+            .map(|(l, h)| format!("L{l}:{}x/{}K", h.0, h.1 >> 10))
+            .collect();
+        eprintln!("carc-native: split levels (functions): {}", shown.join(" "));
+    }
+    let mut order: Vec<usize> = (0..comps.len()).collect();
+    if level_pack {
+        order.sort_by_key(|&ci| (level[ci], ci));
+    }
+    let comp_huge: Vec<bool> = comps
+        .iter()
+        .map(|comp| {
+            isolate_huge
+                && comp.iter().any(|&g| {
+                    gnodes[g as usize]
+                        .iter()
+                        .any(|&i| nodes[i].kind == Kind::Fn && nodes[i].text.len() >= HUGE_FN_BYTES)
+                })
+        })
+        .collect();
+    let comp_size: Vec<usize> = comps
+        .iter()
+        .map(|comp| comp.iter().map(|&g| gsize[g as usize]).sum())
+        .collect();
+    let comp_pinned: Vec<bool> = comps
+        .iter()
+        .map(|comp| comp.iter().any(|&g| gpinned[g as usize]))
+        .collect();
+    // Function components that only one other component calls travel with their caller: the unit
+    // functions of a chunk are cut into the chunk's crate, so the crates are independent trees and
+    // rustc builds them side by side (see `tree_pieces`). `CARC_NO_TREE_PACK=1` packs components one by
+    // one in level order.
+    let tree_pack = level_pack && std::env::var_os("CARC_NO_TREE_PACK").is_none();
+    let level_cut_on = std::env::var_os("CARC_NO_LEVEL_CUT").is_none();
     for pass_no in 0u8..=2 {
         let mut cur = 0usize;
         if !crates.last().is_some_and(Vec::is_empty) {
@@ -662,31 +829,74 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             cold_crate.push(false);
         }
         let mut prev_huge = false;
-        for (ci, comp) in comps.iter().enumerate() {
-            if pass[ci] != pass_no || comp.iter().any(|&g| gpinned[g as usize]) {
-                continue;
-            }
-            let sz: usize = comp.iter().map(|&g| gsize[g as usize]).sum();
+        let units: Vec<(Vec<usize>, u32)> = if pass_no == 1 && tree_pack {
+            let dep_comps: Vec<Vec<u32>> = comps
+                .iter()
+                .enumerate()
+                .map(|(ci, comp)| {
+                    let mut v: Vec<u32> = Vec::new();
+                    for &g in comp {
+                        for &h in &adj[g as usize] {
+                            let hc = comp_of[h as usize];
+                            if hc != ci {
+                                v.push(hc as u32);
+                            }
+                        }
+                    }
+                    v.sort_unstable();
+                    v.dedup();
+                    v
+                })
+                .collect();
+            let eligible: Vec<bool> = (0..comps.len())
+                .map(|ci| pass[ci] == 1 && !comp_pinned[ci])
+                .collect();
+            let mut pieces = tree_pieces(&dep_comps, &eligible, &comp_huge, &comp_size, budget);
+            pieces.sort_by_key(|p| (level[p.root], p.root));
+            pieces
+                .into_iter()
+                .map(|p| (p.members, level[p.root]))
+                .collect()
+        } else {
+            order
+                .iter()
+                .filter(|&&ci| pass[ci] == pass_no && !comp_pinned[ci])
+                .map(|&ci| (vec![ci], level[ci]))
+                .collect()
+        };
+        let mut cur_level = 0u32;
+        let mut level_bytes: HashMap<u32, usize> = HashMap::new();
+        for (unit, ulevel) in &units {
+            *level_bytes.entry(*ulevel).or_default() +=
+                unit.iter().map(|&ci| comp_size[ci]).sum::<usize>();
+        }
+        for (unit, ulevel) in units {
+            let sz: usize = unit.iter().map(|&ci| comp_size[ci]).sum();
             // A component with a huge function gets a crate of its own (and so does what follows
             // it): the crate is built at opt-level 0 for LLVM's time, and its neighbours (XiangShan
             // mini: 27 000 unit functions beside one 3.5 MB unit) must not be. `CARC_NO_ISOLATE_HUGE=1`
             // keeps the packing by size alone.
-            let huge = isolate_huge
-                && comp.iter().any(|&g| {
-                    gnodes[g as usize]
-                        .iter()
-                        .any(|&i| nodes[i].kind == Kind::Fn && nodes[i].text.len() >= HUGE_FN_BYTES)
-                });
-            if cur > 0 && (cur + sz > budget || huge || prev_huge) {
+            let huge = unit.iter().any(|&ci| comp_huge[ci]);
+            // A crate that mixes two levels imports the crates of the lower one and so waits for
+            // all of them; closing it at the level boundary keeps the crates of one level
+            // independent of each other (`CARC_NO_LEVEL_CUT=1` fills crates by size alone).
+            let level_cut = level_pack
+                && level_cut_on
+                && ulevel != cur_level
+                && cur + level_bytes.get(&ulevel).copied().unwrap_or(0) > budget;
+            if cur > 0 && (cur + sz > budget || huge || prev_huge || level_cut) {
                 crates.push(Vec::new());
                 cold_crate.push(false);
                 cur = 0;
             }
+            cur_level = ulevel;
             prev_huge = huge;
             let k = crates.len() - 1;
-            for &g in comp {
-                crate_of[g as usize] = k;
-                crates[k].push(g);
+            for &ci in &unit {
+                for &g in &comps[ci] {
+                    crate_of[g as usize] = k;
+                    crates[k].push(g);
+                }
             }
             cold_crate[k] = pass_no == 2;
             cur += sz;
@@ -759,16 +969,109 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
     if crates.len() < 2 {
         return None;
     }
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        let mut deps_of: Vec<Vec<usize>> = vec![Vec::new(); crates.len()];
+        for (k, gs) in crates.iter().enumerate() {
+            for &g in gs {
+                for &h in &adj[g as usize] {
+                    let c = crate_of[h as usize];
+                    if c != usize::MAX && c != k && !deps_of[k].contains(&c) {
+                        deps_of[k].push(c);
+                    }
+                }
+            }
+        }
+        if std::env::var_os("CARC_SPLIT_DEBUG").is_some() {
+            for (k, gs) in crates.iter().enumerate() {
+                for &d in deps_of[k].iter().filter(|&&d| d + 1 == k || d + 2 == k) {
+                    let mut ex: Vec<String> = Vec::new();
+                    for &g in gs {
+                        for &h in &adj[g as usize] {
+                            if crate_of[h as usize] == d && ex.len() < 4 {
+                                let nm = |x: u32| {
+                                    gnodes[x as usize]
+                                        .first()
+                                        .and_then(|&i| nodes[i].name.clone())
+                                        .unwrap_or_default()
+                                };
+                                ex.push(format!(
+                                    "{}(L{},{}B)<-{}",
+                                    nm(h),
+                                    level[comp_of[h as usize]],
+                                    gsize[h as usize],
+                                    nm(g)
+                                ));
+                            }
+                        }
+                    }
+                    eprintln!("carc-split: c{k} -> c{d}: {}", ex.join(", "));
+                }
+            }
+        }
+        // critical path in bytes (a crate waits for the whole chain of its dependencies)
+        let bytes: Vec<usize> = crates
+            .iter()
+            .map(|gs| gs.iter().map(|&g| gsize[g as usize]).sum())
+            .collect();
+        let mut path = vec![0usize; crates.len()];
+        for k in 0..crates.len() {
+            let m = deps_of[k]
+                .iter()
+                .filter(|&&d| d < k)
+                .map(|&d| path[d])
+                .max()
+                .unwrap_or(0);
+            path[k] = m + bytes[k];
+        }
+        let total: usize = bytes.iter().sum();
+        eprintln!(
+            "carc-native: crate split: {} crates, {} MB, critical chain {} MB, level-pack {}",
+            crates.len(),
+            total >> 20,
+            path.iter().max().copied().unwrap_or(0) >> 20,
+            level_pack
+        );
+    }
     let mut libs = Vec::new();
     let semi: HashMap<usize, &str> = HashMap::new();
     let crate_name = |k: usize| format!("{prefix}_c{k}");
+    // `CARC_GLOB_USE=1`: import every dependency crate with a glob (the old form). Otherwise a crate
+    // imports by name the items it mentions: a glob over a crate of 100 000 public items is
+    // resolved item by item in every importing crate (OpenTitan: `macro_expand_crate` 20 s and
+    // `resolve_crate` 20 s over 20 crates).
+    let glob_use = std::env::var_os("CARC_GLOB_USE").is_some();
+    // `CARC_ALL_PUB=1`: every item of a library crate is `pub` (the old form). Otherwise only what
+    // another crate (or the binary) mentions is.
+    let all_pub = std::env::var_os("CARC_ALL_PUB").is_some();
+    let mut cross = vec![false; n_groups];
+    for g in 0..n_groups {
+        for &h in &adj[g] {
+            if crate_of[h as usize] != crate_of[g] {
+                cross[h as usize] = true;
+            }
+        }
+    }
     let build = |gs: &[u32], k_self: Option<usize>| -> (String, Vec<usize>) {
         let mut deps: Vec<usize> = Vec::new();
+        let mut used: std::collections::BTreeMap<usize, std::collections::BTreeSet<&str>> =
+            Default::default();
         for &g in gs {
             for &h in &adj[g as usize] {
                 let c = crate_of[h as usize];
-                if c != usize::MAX && Some(c) != k_self && !deps.contains(&c) {
-                    deps.push(c);
+                if c != usize::MAX && Some(c) != k_self {
+                    if !deps.contains(&c) {
+                        deps.push(c);
+                    }
+                    let set = used.entry(c).or_default();
+                    for &i in &gnodes[h as usize] {
+                        set.extend(
+                            nodes[i]
+                                .name
+                                .iter()
+                                .chain(nodes[i].extra.iter())
+                                .map(String::as_str),
+                        );
+                    }
                 }
             }
         }
@@ -776,7 +1079,16 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         let mut s = String::with_capacity(globals.len() + 64);
         s.push_str(&globals);
         for d in &deps {
-            s.push_str(&format!("\nuse {}::*;", crate_name(*d)));
+            if glob_use {
+                s.push_str(&format!("\nuse {}::*;", crate_name(*d)));
+            } else {
+                s.push_str(&format!("\nuse {}::{{", crate_name(*d)));
+                for (n, name) in used[d].iter().enumerate() {
+                    s.push_str(if n == 0 { "\n" } else { ",\n" });
+                    s.push_str(name);
+                }
+                s.push_str("\n};");
+            }
         }
         s.push('\n');
         (s, deps)
@@ -793,7 +1105,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         idxs.sort_unstable();
         for i in idxs {
             let nd = &nodes[i];
-            let mut t = publish(nd.text, nd.kind);
+            let mut t = publish_as(nd.text, nd.kind, all_pub || cross[group_of[i]]);
             if let Some(sm) = semi.get(&i) {
                 t.push_str(sm);
             }
@@ -896,12 +1208,12 @@ mod tests {
             }
         }
         assert!(sp.main_deps.contains(&w) || !sp.main_deps.is_empty());
-        // every function is pub and every library item is present exactly once
+        // every library item is present exactly once
         let all: String = sp.libs.iter().map(|l| l.src.as_str()).collect();
         for i in 0..6 {
-            assert_eq!(all.matches(&format!("pub fn f{i}(")).count(), 1, "f{i}");
+            assert_eq!(all.matches(&format!("fn f{i}(")).count(), 1, "f{i}");
         }
-        assert!(all.contains("pub static X"));
+        assert!(all.contains("static X"));
         assert!(all.contains("pub fn new"), "inherent impl methods are pub");
         // `use` with a brace group keeps its semicolon in every crate
         assert!(
@@ -909,6 +1221,62 @@ mod tests {
                 .iter()
                 .all(|l| l.src.contains("use std::{fmt, io};"))
         );
+    }
+
+    #[test]
+    fn only_what_another_crate_names_is_public_and_imported_by_name() {
+        let _g = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sp = split(&sample(), "t", 60, 100).expect("split");
+        let all: String = sp.libs.iter().map(|l| l.src.as_str()).collect();
+        // `g` names f0 and f5 and `main` (the binary) names g: those cross a crate border
+        assert!(all.contains("pub fn g("), "g is named by the binary");
+        // f2 is named by nothing outside its own crate: it keeps the visibility it had
+        assert!(all.contains("\nfn f2("), "{all}");
+        assert!(!all.contains("pub fn f2("));
+        // no glob import of a dependency crate
+        assert!(!all.contains("use t_c0::*;"), "{all}");
+        // the old forms come back with their switches
+        unsafe {
+            std::env::set_var("CARC_ALL_PUB", "1");
+            std::env::set_var("CARC_GLOB_USE", "1");
+        }
+        let old = split(&sample(), "t", 60, 100).expect("split");
+        unsafe {
+            std::env::remove_var("CARC_ALL_PUB");
+            std::env::remove_var("CARC_GLOB_USE");
+        }
+        let old_all: String = old.libs.iter().map(|l| l.src.as_str()).collect();
+        assert!(old_all.contains("pub fn f2("), "{old_all}");
+        assert!(old_all.contains("::*;"));
+    }
+
+    #[test]
+    fn a_callee_with_one_caller_travels_with_it() {
+        // components 0..4 (dependencies first): 0 and 1 are units, 2 calls 0 and 1 (a chunk), 3 calls 1
+        // and 2, 4 calls 3. Unit 0 has one caller (2), unit 1 has two (2 and 3).
+        let deps: Vec<Vec<u32>> = vec![vec![], vec![], vec![0, 1], vec![1, 2], vec![3]];
+        let size = [10usize, 10, 10, 10, 10];
+        let pieces = tree_pieces(&deps, &[true; 5], &[false; 5], &size, 1000);
+        let of = |c: usize| pieces.iter().position(|p| p.members.contains(&c)).unwrap();
+        assert_eq!(of(0), of(2), "a unit lives with its only caller");
+        assert_eq!(of(2), of(3), "so does a chunk");
+        assert_eq!(of(3), of(4));
+        assert_ne!(of(1), of(2), "a unit with two callers is a root of its own");
+        // over the budget a subtree closes its largest child as a piece of its own
+        let pieces = tree_pieces(&deps, &[true; 5], &[false; 5], &size, 25);
+        let sizes: Vec<usize> = pieces
+            .iter()
+            .map(|p| p.members.iter().map(|&c| size[c]).sum())
+            .collect();
+        assert!(sizes.iter().all(|&z| z <= 25), "{sizes:?}");
+        assert_eq!(sizes.iter().sum::<usize>(), 50);
+        // a huge component is never glued to a neighbour
+        let mut huge = [false; 5];
+        huge[2] = true;
+        let pieces = tree_pieces(&deps, &[true; 5], &huge, &size, 1000);
+        assert!(pieces.iter().any(|p| p.members == vec![2]));
     }
 
     #[test]
@@ -1049,7 +1417,7 @@ mod tests {
             sp.libs
                 .iter()
                 .filter(|l| l.huge)
-                .all(|l| l.src.contains("pub fn big"))
+                .all(|l| l.src.contains("fn big("))
         );
     }
 

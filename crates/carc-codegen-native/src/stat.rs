@@ -783,6 +783,7 @@ pub(crate) fn plan(
         {
             eprintln!("carc-native: static plan failed: {e}");
         }
+        crate::memlog("plan_with returned");
         if r.is_err() {
             let failed = UNIT_FAILED.with(|c| std::mem::take(&mut *c.borrow_mut()));
             let before = dynamic.len();
@@ -1005,7 +1006,9 @@ fn plan_with(
             }
         }
     }
+    crate::memlog("plan_with: analysis start");
     let an = analysis_for(d);
+    crate::memlog("plan_with: analysis done");
     #[allow(unused_mut)]
     // `CARC_RELAXED=1` (read by `SchedOptions::default`) selects `Strictness::Relaxed`.
     // The event-driven side reads and writes the native fields of the top state directly
@@ -1035,7 +1038,9 @@ fn plan_with(
         static_force: crate::fast::forced_native_set(),
         ..Default::default()
     };
+    crate::memlog("plan_with: schedule start");
     let mut sch: Schedule = carc_schedule::schedule(d, &an, &so);
+    crate::memlog("plan_with: schedule done");
     // `CARC_ATTR=1`: global unit id -> process number, to join `SCHED-ATTR` with the profile
     if std::env::var_os("CARC_ATTR").is_some() {
         for (iid, inst) in d.insts.iter_enumerated() {
@@ -1100,6 +1105,7 @@ fn plan_with(
     if let Some(path) = std::env::var_os("CARC_SCHED_DPI_REPORT") {
         report_dpi(d, &an, &sch, &path);
     }
+    crate::memlog("plan_with: dead/gate done");
     let mut insts: HashMap<InstId, Inst> = HashMap::new();
     let mut kids: ChildMap = HashMap::new();
     walk(d, top, "s".into(), &mut insts, &mut kids)?;

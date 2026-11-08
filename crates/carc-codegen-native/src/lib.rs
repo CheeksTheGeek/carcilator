@@ -396,8 +396,10 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         }
         main_rs = t;
     }
+    memlog("emitted, before state split");
     let mut main_rs =
         tidy::split_state(&main_rs, tidy::STATE_SPLIT_FIELDS, tidy::STATE_GROUP).unwrap_or(main_rs);
+    memlog("state split done");
     let mut lib_names: Vec<String> = Vec::new();
     // A design that calls DPI imports is cut like any other: the glue (the `#[no_mangle]` exports,
     // `main`, the `build.rs` that links the user's archive) stays in the binary crate, and the
@@ -424,6 +426,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         && (dpi_split || build_body.is_empty())
         && let Some(sp) = crates::split(&main_rs, &opts.crate_prefix, budget, 20_000)
     {
+        memlog("crate split done");
         for (k, l) in sp.libs.iter().enumerate() {
             let n = format!("{}_c{k}", opts.crate_prefix);
             let d = out_dir.join("c").join(&n);
@@ -517,6 +520,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         tidy::tidy_parens(&main_rs).as_bytes(),
         &mut files,
     )?;
+    memlog("crates written");
     Ok(GenReport {
         workspace: out_dir.to_path_buf(),
         binary: name,
@@ -567,8 +571,13 @@ pub(crate) fn memlog(what: &str) {
             .unwrap_or(0)
             / 1024
     };
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let t = T0
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64();
     eprintln!(
-        "carc-native: mem {what}: rss {} MB, peak {} MB",
+        "carc-native: mem {what}: rss {} MB, peak {} MB (t+{t:.1}s)",
         get("VmRSS:"),
         get("VmHWM:")
     );

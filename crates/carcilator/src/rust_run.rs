@@ -167,16 +167,18 @@ pub(crate) fn cargo_build(
     if let Some(j) = jobs.filter(|&j| j > 0) {
         cmd.arg("-j").arg(j.to_string());
     }
+    let mut flags = std::env::var("RUSTFLAGS").unwrap_or_default();
     if let Some(n) = rustc_threads(workspace) {
         // rustc's parallel front end (type check and borrow check of the bodies run on `n`
         // threads) needs the nightly flag; `RUSTC_BOOTSTRAP` allows it on the pinned stable.
-        let mut flags = std::env::var("RUSTFLAGS").unwrap_or_default();
         if !flags.is_empty() {
             flags.push(' ');
         }
         flags.push_str(&format!("-Zthreads={n}"));
-        cmd.env("RUSTC_BOOTSTRAP", "1").env("RUSTFLAGS", flags);
+        cmd.env("RUSTC_BOOTSTRAP", "1");
     }
+    // direct calls between the generated crates (`carc_codegen_native::rustflags`)
+    cmd.env("RUSTFLAGS", carc_codegen_native::rustflags(&flags));
     let out = cmd
         .output()
         .map_err(|e| format!("%Error: cannot run cargo: {e}"))?;

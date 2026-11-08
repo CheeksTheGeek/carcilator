@@ -659,14 +659,46 @@ type MarkParts = BTreeMap<(&'static str, usize), u64>;
 const CRUN_ARM_OUTLINE: usize = 4096;
 
 fn merge_arms(arms: &[(usize, String)]) -> Vec<(usize, String)> {
+    let dedup = std::env::var_os("CARC_NO_ARM_DEDUP").is_none();
     let mut out: Vec<(usize, String)> = Vec::new();
     for (b, t) in arms {
         match out.iter_mut().find(|(ob, _)| ob == b) {
+            Some((_, ot)) if dedup => {
+                // the units of one arm that write the slices of one variable each commit it: a second copy of
+                // a commit line finds `v == n` and changes nothing
+                for l in t.split_inclusive('\n') {
+                    if is_commit_line(l) && ot.contains(l) {
+                        continue;
+                    }
+                    ot.push_str(l);
+                }
+            }
             Some((_, ot)) => ot.push_str(t),
             None => out.push((*b, t.clone())),
         }
     }
     out
+}
+
+/// A one-line commit of a non-blocking target (`{ let ch = ((X.vN != X.nN) as u64)...; X.vN = X.nN; ... }` or
+/// `if X.vN != X.nN { X.vN = X.nN; ... }`), which is idempotent: running it twice in a row equals running it once.
+fn is_commit_line(l: &str) -> bool {
+    /// `("X", "12")` for `X.v12` (`c == 'v'`) or `X.n12`.
+    fn field(x: &str, c: char) -> Option<(&str, &str)> {
+        let (pre, post) = x.rsplit_once('.').unwrap_or(("", x));
+        let post = post.strip_prefix(c)?;
+        (!post.is_empty() && post.bytes().all(|b| b.is_ascii_digit())).then_some((pre, post))
+    }
+    let t = l.trim();
+    if let Some((lhs, rhs)) = t.strip_suffix(';').and_then(|t| t.split_once(" = ")) {
+        // `X.vN = X.nN;`
+        return field(lhs, 'v').is_some_and(|a| field(rhs, 'n') == Some(a));
+    }
+    (t.starts_with("{ let ch = ((") || t.starts_with("if "))
+        && t.contains(" != ")
+        && t.contains(" = ")
+        && t.ends_with('}')
+        && !t.contains("pcnt")
 }
 
 /// Split a long list of statements into functions of at most `n` statements; returns the

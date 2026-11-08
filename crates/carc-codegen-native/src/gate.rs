@@ -66,6 +66,11 @@ pub(crate) enum Mode {
 /// +29 % with one-site expressions), so the default pass stays off. Vortex mini is 92 KB, BlackParrot 1x1 192 KB.
 pub(crate) const BIG_STATE_BYTES: usize = 32 * 1024;
 
+/// Above this (chosen between BlackParrot 1x1, 192 KB, which gains, and OpenTitan, 397 KB, which loses; two points)
+/// the L1d is not what limits the run: folding one-site expressions then only loses the cutoff at the wire (OpenTitan hello +9.7 % instructions,
+/// +9 % cycles; copies alone are neutral there, no gain), so the default is off again.
+pub(crate) const HUGE_STATE_BYTES: usize = 256 * 1024;
+
 /// The mode requested by the environment; `None`: not set, decide by the state size.
 fn requested() -> Option<Mode> {
     if std::env::var_os("CARC_NO_GATE").is_some() {
@@ -86,11 +91,16 @@ thread_local! {
 /// Choose the mode of this design: the environment wins, else [`Mode::Big`] when `state_bytes` (the state struct of
 /// the design as first emitted) exceeds [`BIG_STATE_BYTES`].
 pub(crate) fn decide(state_bytes: usize) -> Mode {
-    let m = requested().unwrap_or(if state_bytes > BIG_STATE_BYTES {
-        Mode::Big
-    } else {
-        Mode::Off
-    });
+    let m = requested().unwrap_or(
+        if (BIG_STATE_BYTES..=HUGE_STATE_BYTES).contains(&state_bytes) {
+            Mode::Big
+        } else {
+            Mode::Off
+        },
+    );
+    if std::env::var_os("CARC_GATE_CENSUS").is_some() {
+        eprintln!("carc-gate: state {state_bytes} bytes, mode {m:?}");
+    }
     MODE.with(|c| c.set(m));
     m
 }

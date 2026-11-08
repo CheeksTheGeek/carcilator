@@ -162,6 +162,42 @@ fn var_cells(p: &Place, out: &mut Vec<usize>) {
 
 /// A static unit that cannot run statically: it stays on the event kernel (replanned).
 /// `CARC_NATIVE_LOG` names it with the reason (the census of the `Incomplete` units).
+/// The guarded data reads of a unit: for every top variable all of whose reads are under facts, the
+/// distinct conjunctions (at most two atoms each, the most selective) under which it is read.
+fn read_guards(
+    rd: &[(String, usize, carc_ir::DefId)],
+    facts: &[Vec<crate::guard::Atom>],
+    top_def: carc_ir::DefId,
+) -> HashMap<usize, Vec<Vec<crate::guard::Atom>>> {
+    let mut by: HashMap<usize, Option<Vec<Vec<crate::guard::Atom>>>> = HashMap::new();
+    for (i, (pre, v, o)) in rd.iter().enumerate() {
+        if pre != "s" || *o != top_def {
+            continue;
+        }
+        let f = facts.get(i).map_or(&[][..], |f| f.as_slice());
+        let e = by.entry(*v).or_insert_with(|| Some(Vec::new()));
+        if f.is_empty() {
+            *e = None;
+            continue;
+        }
+        if let Some(l) = e {
+            let mut c: Vec<crate::guard::Atom> = f.to_vec();
+            c.sort_by_key(|a| (std::cmp::Reverse(a.score()), *a));
+            c.truncate(2);
+            c.sort();
+            if !l.contains(&c) {
+                l.push(c);
+            }
+            if l.len() > 4 {
+                *e = None;
+            }
+        }
+    }
+    by.into_iter()
+        .filter_map(|(v, l)| l.map(|l| (v, l)))
+        .collect()
+}
+
 fn unit_failed(key: (usize, usize), why: &str) {
     if std::env::var_os("CARC_NATIVE_LOG").is_some() {
         eprintln!(
@@ -1302,6 +1338,9 @@ fn plan_with(
     type Rd = Vec<(String, usize, carc_ir::DefId)>;
     type Wr = Vec<(String, usize, carc_ir::DefId, bool, bool)>;
     let mut fn_io: BTreeMap<(usize, usize), (Rd, Wr)> = BTreeMap::new();
+    // guarded data reads of the units (`guard.rs`): variable -> the conjunctions under which a
+    // unit reads it (only variables every read of which is under facts)
+    let mut fn_gd: BTreeMap<(usize, usize), HashMap<usize, crate::guard::Conjs>> = BTreeMap::new();
     let mut uniq: BTreeSet<(usize, usize)> = BTreeSet::new();
     // Clocked units that print or finish take the context as an extra argument `c`.
     let mut sys_units: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -1465,7 +1504,7 @@ fn plan_with(
             sys_units.insert((di, ui));
         }
         let name = format!("u{di}_{ui}");
-        let mut emitted = f.function_io(&name, FMode::Unit, None);
+        let mut emitted = f.function_io_g(&name, FMode::Unit, None);
         // A unit over four-state values or native two-plane variables is emitted again with the
         // two-plane emitter (the two-state one refuses them with this message).
         if let Err(crate::GenError::Unsupported(m)) = &emitted
@@ -1475,12 +1514,12 @@ fn plan_with(
             for c in &cfgs {
                 fq = c(fq);
             }
-            emitted = fq.function_io(&name, FMode::Unit, None);
+            emitted = fq.function_io_g(&name, FMode::Unit, None);
             if emitted.is_ok() {
                 quad_units.insert((di, ui));
             }
         }
-        let (mut text, n, mut rd, wr) = match emitted {
+        let (mut text, n, mut rd, wr, rd_facts) = match emitted {
             Ok(x) => x,
             Err(e) => {
                 if std::env::var_os("CARC_NATIVE_LOG").is_some() {
@@ -1693,6 +1732,7 @@ fn plan_with(
                 }
             }
         }
+        fn_gd.insert((di, ui), read_guards(&rd, &rd_facts, top_def));
         fn_io.insert((di, ui), (rd, wr));
     }
     // A variable a static unit writes with a delay lands through the kernel; another static unit
@@ -2657,7 +2697,9 @@ fn plan_with(
             if quad_units.contains(&(di, ui)) {
                 f = f.with_quad(Default::default());
             }
-            let (mut text, n, rd, wr) = f.function_io(&format!("u{di}_{ui}"), FMode::Unit, None)?;
+            let (mut text, n, rd, wr, rd_facts) =
+                f.function_io_g(&format!("u{di}_{ui}"), FMode::Unit, None)?;
+            fn_gd.insert((di, ui), read_guards(&rd, &rd_facts, top_def));
             add_flush(
                 &mut text,
                 &format!("u{di}_{ui}"),
@@ -4198,6 +4240,9 @@ fn plan_with(
         && std::env::var_os("CARC_OLD_RUN").is_none();
     let mut clk_bit: HashMap<(usize, usize), usize> = HashMap::new();
     let mut clk_readers: HashMap<usize, Vec<usize>> = HashMap::new();
+    // Guarded wake (`guard.rs`): variable -> the bits of `cm` whose members read it only under facts,
+    // with the conjunctions (the bit is also in `clk_readers`: sites that do not test the facts wake it)
+    let mut clk_gd: HashMap<usize, Vec<(usize, crate::guard::Conjs)>> = HashMap::new();
     // bits of the units that run whenever their group fires (side effects, several writers)
     let mut clk_always: Vec<usize> = Vec::new();
     // skippable clocked units that report on some path (`$error`...): they rerun after a run that printed
@@ -4211,6 +4256,13 @@ fn plan_with(
         .and_then(|v| v.parse().ok())
         .filter(|v: &usize| *v >= 1)
         .unwrap_or(4);
+    // the cluster size of units with guarded reads (`CARC_GDCL`): a bit wakes for the facts of any
+    // member, so a small cluster wakes less
+    let gdcl: usize = std::env::var("CARC_GDCL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v: &usize| *v >= 1)
+        .unwrap_or(1);
     if dirty_ok && std::env::var_os("CARC_NO_SKIP").is_none() {
         let mut writers: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
         for u in &statics {
@@ -4283,6 +4335,15 @@ fn plan_with(
                 }
             }
         }
+        let mut skip_gd: HashMap<(usize, usize), HashMap<usize, crate::guard::Conjs>> =
+            HashMap::new();
+        let is_arr_var = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
+        // (heuristic only) a reset is almost never asserted: a test of it is wasted at the writer
+        let g_name_skip = |v: usize| {
+            let n = d.defs[top_def].vars[carc_ir::VarId::new(v)].name.as_str();
+            n.contains("reset") || n.contains("rst")
+        };
+        let no_guard = !crate::guard::guard_wake();
         for g in &sch.clocked {
             for u in &g.units {
                 let key = (insts[&u.inst].def.index(), u.unit.index());
@@ -4359,7 +4420,7 @@ fn plan_with(
                     }
                     continue;
                 }
-                let (rd, _) = &fn_io[&key];
+                let (rd, wr) = &fn_io[&key];
                 if silent {
                     silent_units.insert(key);
                     if std::env::var_os("CARC_SILENT_LOG").is_some() {
@@ -4376,6 +4437,45 @@ fn plan_with(
                     }
                 }
                 skip_rd.insert(key, rd.iter().map(|(_, v, _)| *v).collect());
+                // the guarded data reads of the unit whose facts are all about variables it reads
+                // and does not write (a guard change wakes the unit; a read under a guard that
+                // the unit itself moves is not tested)
+                if let Some(gm) = fn_gd.get(&key) {
+                    let rds: BTreeSet<usize> = rd.iter().map(|(_, v, _)| *v).collect();
+                    let wrs: BTreeSet<usize> = wr.iter().map(|(_, v, _, _, _)| *v).collect();
+                    let mut ok: HashMap<usize, Vec<Vec<crate::guard::Atom>>> = HashMap::new();
+                    for (v, conjs) in gm {
+                        // (dropping an atom of a conjunction only weakens the test)
+                        let usable = |a: &crate::guard::Atom| {
+                            rds.contains(&a.var)
+                                && !wrs.contains(&a.var)
+                                && !is_arr_var(a.var)
+                                && !crate::fast::is_forced_native(top_def.index(), a.var)
+                                && !g_name_skip(a.var)
+                        };
+                        let cs: Vec<Vec<crate::guard::Atom>> = conjs
+                            .iter()
+                            .map(|c| c.iter().copied().filter(|a| usable(a)).collect())
+                            .collect();
+                        if !wrs.contains(v) && !is_arr_var(*v) && cs.iter().all(|c| !c.is_empty()) {
+                            ok.insert(*v, cs);
+                        }
+                    }
+                    if std::env::var_os("CARC_PROF_GUARD").is_some() {
+                        for (v, c) in gm {
+                            eprintln!(
+                                "UGRD u{}_{} v{v} {} {:?}",
+                                key.0,
+                                key.1,
+                                if ok.contains_key(v) { "ok" } else { "refused" },
+                                c
+                            );
+                        }
+                    }
+                    if !ok.is_empty() {
+                        skip_gd.insert(key, ok);
+                    }
+                }
             }
         }
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
@@ -4385,6 +4485,27 @@ fn plan_with(
                 silent_units.len(),
                 always_why
             );
+        }
+        // Only a variable with many guarded readers is tested at its writers (a table of entries
+        // with one-hot enables: the test costs a few instructions per reader, a wake of a unit
+        // that does nothing costs several times more; one or two readers do not pay for the code at
+        // every writer). `CARC_GD_MIN` (default 16) is the number of units. A unit whose guarded
+        // variables all fall below it is an ordinary unit (it shares its dispatch bit).
+        let gd_min: usize = std::env::var("CARC_GD_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(16);
+        {
+            let mut cnt: HashMap<usize, usize> = HashMap::new();
+            for m in skip_gd.values() {
+                for v in m.keys() {
+                    *cnt.entry(*v).or_default() += 1;
+                }
+            }
+            for m in skip_gd.values_mut() {
+                m.retain(|v, _| cnt[v] >= gd_min);
+            }
+            skip_gd.retain(|_, m| !m.is_empty());
         }
         let order: Vec<(usize, &UnitRef, bool)> = if use_disp {
             // A body with timing controls is a coroutine in Verilator's active region: it runs
@@ -4429,7 +4550,31 @@ fn plan_with(
         // Measured (docs/skipping.md 5b): C906 memcpy 10.2 -> 6.2 G cycles (the dispatch `match` is
         // the mispredicted indirect jump; one arm per cluster halves the branch misses), E906 -10%,
         // E902 -5%, EL2 -1%; 8 and 16 are within noise of 4 except on E906, where 16 loses.
-        let mut open: Option<(usize, bool, usize, usize)> = None;
+        let mut open: Option<(usize, bool, usize, usize, bool)> = None;
+        // The variables the first member of the open cluster reads, and the least overlap (percent of
+        // the union) another unit needs to join it (`CARC_CLJ`, default 0: any): members that wake
+        // for different reasons make the cluster run all of them for each reason (mini-chisel6, 100
+        // iterations, instructions: cluster of 4 any units 37.34 G, of 2 36.00 G, of 1 35.06 G, of 4
+        // units with half their reads in common 34.92 G). Off by default: OpenTitan runs the same
+        // instructions but about 7 % more cycles with the smaller clusters (docs/spikes/v8-guard.md).
+        let mut open_rd: Vec<usize> = Vec::new();
+        let clj: usize = std::env::var("CARC_CLJ")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        let similar = |a: &[usize], b: &[usize]| -> bool {
+            if clj == 0 {
+                return true;
+            }
+            let mut b: Vec<usize> = b.to_vec();
+            b.sort_unstable();
+            b.dedup();
+            let inter = b.iter().filter(|x| a.binary_search(x).is_ok()).count();
+            let union = a.len() + b.len() - inter;
+            inter * 100 >= clj * union
+        };
+        let mut gd_acc: BTreeMap<(usize, usize), Option<Vec<Vec<crate::guard::Atom>>>> =
+            BTreeMap::new();
         let dbg_g: Option<usize> = std::env::var("CARC_CLCLK_G")
             .ok()
             .and_then(|v| v.parse().ok());
@@ -4455,24 +4600,35 @@ fn plan_with(
             let always = rd.is_none();
             let splitu =
                 split_units.contains_key(&key) || seen_in.get(&key).is_some_and(|n| *n > 1);
+            // (units with guarded reads share a bit only with each other: one unguarded member
+            // would wake the whole bit for every change of the variable)
+            let gfl = skip_gd.contains_key(&key) && !no_guard;
             let idx = match open {
-                Some((g, a, b, n))
+                Some((g, a, b, n, gf))
                     if use_disp
                         && !splitu
                         && !barrier
                         && g == gi
+                        && gf == gfl
                         && a == always
-                        && n < clcl
+                        && n < if gfl { gdcl } else { clcl }
                         && clcl > 1
+                        && rd.is_none_or(|r| similar(&open_rd, r))
                         && dbg_ok(gi, n) =>
                 {
-                    open = Some((g, a, b, n + 1));
+                    open = Some((g, a, b, n + 1, gf));
                     b
                 }
                 _ => {
                     let b = clk_nbits;
                     clk_nbits += 1;
-                    open = (!splitu && gi != usize::MAX).then_some((gi, always, b, 1));
+                    open = (!splitu && gi != usize::MAX).then_some((gi, always, b, 1, gfl));
+                    open_rd = rd.map_or_else(Vec::new, |r| {
+                        let mut r = r.clone();
+                        r.sort_unstable();
+                        r.dedup();
+                        r
+                    });
                     b
                 }
             };
@@ -4484,6 +4640,23 @@ fn plan_with(
                         if !e.contains(&idx) {
                             e.push(idx);
                         }
+                        // the bit's guard for the variable: the conjunctions of its members, or
+                        // none once a member reads it unguarded
+                        let g = skip_gd.get(&key).and_then(|m| m.get(v));
+                        let slot = gd_acc.entry((*v, idx)).or_insert_with(|| Some(Vec::new()));
+                        match (g, slot.as_mut()) {
+                            (Some(cs), Some(l)) if !no_guard => {
+                                for c in cs {
+                                    if !l.contains(c) {
+                                        l.push(c.clone());
+                                    }
+                                }
+                                if l.len() > 6 {
+                                    *slot = None;
+                                }
+                            }
+                            _ => *slot = None,
+                        }
                     }
                 }
                 None => {
@@ -4491,6 +4664,36 @@ fn plan_with(
                         clk_always.push(idx);
                     }
                 }
+            }
+        }
+        for ((v, b), cs) in gd_acc {
+            if let Some(cs) = cs
+                && !cs.is_empty()
+            {
+                clk_gd.entry(v).or_default().push((b, cs));
+            }
+        }
+        clk_gd.retain(|_, l| l.len() >= gd_min);
+        // `CARC_PROF_UNITS=1`: the guarded data reads (`UGUARD`)
+        if std::env::var_os("CARC_PROF_UNITS").is_some() {
+            let pairs: usize = skip_rd.values().map(|r| r.len()).sum();
+            let gpairs: usize = skip_gd.values().map(|m| m.len()).sum();
+            let gbits: usize = clk_gd.values().map(|l| l.len()).sum();
+            let rbits: usize = clk_readers.values().map(|l| l.len()).sum();
+            eprintln!(
+                "UGUARD units {} skippable {} unit-var-reads {pairs} guarded {gpairs} bit-var-pairs {rbits} guarded {gbits} vars {}",
+                fn_io.len(),
+                skip_rd.len(),
+                clk_gd.len()
+            );
+            let mut top: Vec<(usize, usize)> = clk_gd.iter().map(|(v, l)| (l.len(), *v)).collect();
+            top.sort_by_key(|x| std::cmp::Reverse(*x));
+            for (n, v) in top.into_iter().take(40) {
+                eprintln!(
+                    "UGVAR {n} of {} v{v} {}",
+                    clk_readers.get(&v).map_or(0, |l| l.len()),
+                    d.defs[top_def].vars[carc_ir::VarId::new(v)].name
+                );
             }
         }
     }
@@ -4574,6 +4777,16 @@ fn plan_with(
                     (!rs.is_empty()).then_some((v, rs))
                 })
                 .collect();
+            for l in clk_gd.values_mut() {
+                l.retain_mut(|(b, _)| match remap.get(b) {
+                    Some(nb) => {
+                        *b = *nb;
+                        true
+                    }
+                    None => false,
+                });
+            }
+            clk_gd.retain(|_, l| !l.is_empty());
             clk_bit_total = next;
         } else {
             seg_words.clear();
@@ -4735,6 +4948,74 @@ fn plan_with(
         }
         out
     };
+    // The `cm` bits of variable `v` whose members read it only under facts, by word: the mask and the
+    // expression of the bits whose facts hold now (`guard.rs`). A writer that tests them wakes only
+    // those; a change of a variable of the facts always wakes the unit through its own marks.
+    let gd_marks = |v: usize| -> BTreeMap<usize, (u64, String)> {
+        // (word, facts) -> the bits with those facts: one test per distinct facts
+        type Facts<'a> = &'a Vec<Vec<crate::guard::Atom>>;
+        let mut by: BTreeMap<(usize, Facts), u64> = BTreeMap::new();
+        for (bit, conjs) in clk_gd.get(&v).into_iter().flatten() {
+            *by.entry((bit / 64, conjs)).or_default() |= 1u64 << (bit % 64);
+        }
+        let mut out: BTreeMap<usize, (u64, String)> = BTreeMap::new();
+        for ((w, conjs), m) in by {
+            let any: Vec<String> = conjs
+                .iter()
+                .map(|c| {
+                    let t: Vec<String> = c.iter().map(|a| a.expr()).collect();
+                    format!("({})", t.join(" & "))
+                })
+                .collect();
+            let e = out.entry(w).or_default();
+            e.0 |= m;
+            if !e.1.is_empty() {
+                e.1.push_str(" | ");
+            }
+            let _ = write!(
+                e.1,
+                "((({}) as u64).wrapping_neg() & {m:#x}u64)",
+                any.join(" | ")
+            );
+        }
+        out
+    };
+    // The marks of `v` without the bits of its guarded readers, and those bits by word as (their
+    // expression); the writer ORs `flag & expr` into the word.
+    #[allow(clippy::type_complexity)]
+    let split_gd = |parts: BTreeMap<(&'static str, usize), u64>,
+                    v: usize|
+     -> (
+        BTreeMap<(&'static str, usize), u64>,
+        BTreeMap<usize, String>,
+    ) {
+        let gdm = gd_marks(v);
+        let mut p = parts;
+        for (w, (gm, _)) in &gdm {
+            if let Some(m) = p.get_mut(&("cm", *w)) {
+                *m &= !gm;
+                if *m == 0 {
+                    p.remove(&("cm", *w));
+                }
+            }
+        }
+        (p, gdm.into_iter().map(|(w, (_, e))| (w, e)).collect())
+    };
+    // [`bf_marks`] of the marks of `v`, with the bits of its guarded readers tested
+    let bf_marks_g = |parts: &BTreeMap<(&'static str, usize), u64>, v: usize| -> String {
+        let (p, gdm) = split_gd(parts.clone(), v);
+        let mut out = bf_marks(&p);
+        if !gdm.is_empty() {
+            out.push_str(" if ch != 0 {");
+            for (w, e) in &gdm {
+                let _ = write!(out, " s.cm[{w}] |= {e};");
+            }
+            out.push_str(" }");
+        }
+        out
+    };
+    // (`CARC_GD_NO_COMB=1`: the comb clusters do not test the facts, for an A/B run)
+    let gd_comb = std::env::var_os("CARC_GD_NO_COMB").is_none();
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
     // ---- loop arrays: which readers a changed element wakes ------------------------------------
     // For every array a proven loop iterates through (`loop_arrays`): per element the dirty bits
@@ -5784,10 +6065,15 @@ fn plan_with(
                 Vec<(usize, usize, BTreeMap<(&str, usize), u64>)>,
             )> = Vec::new();
             let mut sliced_chk: HashMap<usize, Vec<(usize, usize, usize)>> = HashMap::new();
+            // per group: the guarded `cm` bits by word, as an expression of the state
+            let mut group_gd: Vec<BTreeMap<usize, String>> = Vec::new();
             if cl_bf {
                 // outputs that set the same bits share one changed flag
-                let mut by_marks: BTreeMap<BTreeMap<(&str, usize), u64>, Vec<usize>> =
-                    BTreeMap::new();
+                #[allow(clippy::type_complexity)]
+                let mut by_marks: BTreeMap<
+                    (BTreeMap<(&str, usize), u64>, BTreeMap<usize, String>),
+                    Vec<usize>,
+                > = BTreeMap::new();
                 for (j, v) in outs.iter().enumerate() {
                     let mut parts = marks_parts(*v, Some(c));
                     if let Some(pcs) = slice_info.get(v)
@@ -5868,14 +6154,22 @@ fn plan_with(
                             *fixed.entry(k).or_default() |= m;
                         }
                     } else {
-                        by_marks.entry(parts).or_default().push(j);
+                        // (the readers that wake only under facts are tested at the end of the
+                        // cluster: outputs with the same facts share a flag)
+                        let (parts, gdm) = if gd_comb {
+                            split_gd(parts, *v)
+                        } else {
+                            (parts, BTreeMap::new())
+                        };
+                        by_marks.entry((parts, gdm)).or_default().push(j);
                     }
                 }
-                for (gi, (parts, js)) in by_marks.into_iter().enumerate() {
+                for (gi, ((parts, gdm), js)) in by_marks.into_iter().enumerate() {
                     for j in &js {
                         group_of.insert(*j, gi);
                     }
                     groups.push((parts, js));
+                    group_gd.push(gdm);
                 }
                 // the pieces of the sliced outputs: one flag per distinct mark set
                 for (j, items) in &sliced {
@@ -5895,6 +6189,7 @@ fn plan_with(
                     }
                     sliced_chk.insert(*j, chk);
                 }
+                group_gd.resize(groups.len(), BTreeMap::new());
             }
             let mut end_cmp = String::new();
             // outputs that live in one of this cluster's contiguous blocks: one snapshot of the
@@ -6189,6 +6484,17 @@ fn plan_with(
                         }
                         let _ = write!(a, "s.{k}[{w}] |= {}; ", parts.join(" | "));
                     }
+                }
+                // the readers that wake only under facts: the tests run only when the group changed
+                for (gi, gdm) in group_gd.iter().enumerate() {
+                    if gdm.is_empty() {
+                        continue;
+                    }
+                    let _ = write!(a, "if c{gi} != 0 {{ ");
+                    for (w, e) in gdm {
+                        let _ = write!(a, "s.cm[{w}] |= {e}; ");
+                    }
+                    a.push_str("} ");
                 }
                 if prof_cl && late {
                     // `CARC_PROF_CL=1`: runs of this cluster in which an output changed
@@ -7348,7 +7654,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 let cnt = if prof_gen { "s.pcnt[0] += 1; " } else { "" };
                 // `CARC_PROF_UNITS=1`: a counter per dispatch bit (dumped at exit as `UFIRE`)
                 let ucnt = if std::env::var_os("CARC_PROF_UNITS").is_some() {
-                    eprintln!("UBIT {b} u{}_{} g{gi}", ukey.0, ukey.1);
+                    let wn = fn_io
+                        .get(&ukey)
+                        .and_then(|(_, wr)| wr.first())
+                        .map_or(String::new(), |(_, v, o, _, _)| {
+                            d.defs[*o].vars[carc_ir::VarId::new(*v)].name.to_string()
+                        });
+                    eprintln!("UBIT {b} u{}_{} g{gi} {wn}", ukey.0, ukey.1);
                     format!("ufire({b}); ")
                 } else {
                     String::new()
@@ -7431,7 +7743,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                 let _ = writeln!(
                                     out,
                                     "            {{ let ch = (({full}.v{v} != {full}.n{v}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{}{} }}",
-                                    bf_marks(&marks_parts(*v, None)),
+                                    bf_marks_g(&marks_parts(*v, None), *v),
                                     uchg_stmt(ukey, "ch != 0")
                                 );
                             } else {

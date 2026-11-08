@@ -1162,8 +1162,13 @@ pub(crate) struct Fast<'a> {
     /// Guarded scans of the unit (`scan.rs`) and the block being emitted.
     scans: Vec<scan::ScanPlan>,
     cur_blk: usize,
+    /// Facts that hold in every path to a block (`guard.rs`), and whether the blocks are being emitted.
+    gfacts: HashMap<usize, Vec<crate::guard::Atom>>,
+    in_blk: bool,
     /// Native variables read: (instance path prefix, variable, owner Definition).
     pub rd: Vec<(String, usize, DefId)>,
+    /// The facts at the block of each read of `rd` (empty: unguarded), in the same order.
+    pub rd_facts: Vec<Vec<crate::guard::Atom>>,
     /// Native variables written: (prefix, variable, owner, non-blocking).
     pub wr: Vec<(String, usize, DefId, bool, bool)>,
     proc: Option<ProcCfg>,
@@ -1436,7 +1441,10 @@ impl<'a> Fast<'a> {
             aggc: HashMap::new(),
             written: None,
             cur_blk: 0,
+            gfacts: HashMap::new(),
+            in_blk: false,
             rd: Vec::new(),
+            rd_facts: Vec::new(),
             wr: Vec::new(),
             proc: None,
             split: None,
@@ -2044,6 +2052,7 @@ impl<'a> Fast<'a> {
                 }
                 if a.local.is_none() {
                     self.rd.push((a.pre.clone(), a.v, a.owner));
+                    self.note_rd();
                 }
                 self.aggs.insert(vid, a);
                 Ok(true)
@@ -2810,6 +2819,7 @@ impl<'a> Fast<'a> {
         }
         if let Root::Field(pre, v, o) | Root::Arr(pre, v, o, _) = &l.root {
             self.rd.push((pre.clone(), *v, *o));
+            self.note_rd();
         }
         let base = match &l.root {
             Root::Const(c) => lit(*c, l.root_w),
@@ -3467,6 +3477,8 @@ impl<'a> Fast<'a> {
             }
             self.stateful.set(true);
         }
+        self.rd_facts
+            .extend(std::iter::repeat_n(Vec::new(), out.rd.len()));
         self.rd.extend(out.rd);
         self.wr.extend(
             out.wr
@@ -4667,9 +4679,36 @@ impl<'a> Fast<'a> {
         Ok((t, n))
     }
 
+    /// The facts at the block being emitted for the read just recorded in `rd`.
+    fn note_rd(&mut self) {
+        let f = if self.in_blk {
+            self.gfacts.get(&self.cur_blk).cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        self.rd_facts.push(f);
+    }
+
     /// As [`Fast::function`], also returning the native variables read and written.
     #[allow(clippy::type_complexity)]
     pub fn function_io(
+        self,
+        name: &str,
+        mode: FMode,
+        ret_w: Option<u32>,
+    ) -> Res<(
+        String,
+        usize,
+        Vec<(String, usize, DefId)>,
+        Vec<(String, usize, DefId, bool, bool)>,
+    )> {
+        let (t, n, rd, wr, _) = self.function_io_g(name, mode, ret_w)?;
+        Ok((t, n, rd, wr))
+    }
+
+    /// As [`Fast::function_io`], also returning for every read the facts at its block.
+    #[allow(clippy::type_complexity)]
+    pub fn function_io_g(
         mut self,
         name: &str,
         mode: FMode,
@@ -4679,6 +4718,7 @@ impl<'a> Fast<'a> {
         usize,
         Vec<(String, usize, DefId)>,
         Vec<(String, usize, DefId, bool, bool)>,
+        Vec<Vec<crate::guard::Atom>>,
     )> {
         let body = self.body;
         let multi = self.multi;
@@ -4863,6 +4903,20 @@ impl<'a> Fast<'a> {
                 );
             }
             let mut texts: HashMap<usize, String> = HashMap::new();
+            if mode == FMode::Unit
+                && self.proc.is_none()
+                && self.split.is_none()
+                && crate::guard::guard_wake()
+            {
+                let nofwd = HashMap::new();
+                let fwd = if self.fwd.is_empty() {
+                    &nofwd
+                } else {
+                    &self.fwd
+                };
+                self.gfacts = crate::guard::block_facts(self.d, self.def, body, entry, fwd);
+            }
+            self.in_blk = true;
             for (bid, blk) in body.blocks.iter_enumerated() {
                 if reach.as_ref().is_some_and(|r| !r.contains(&bid)) {
                     continue;
@@ -4979,7 +5033,7 @@ impl<'a> Fast<'a> {
         if ops <= inline_ops && (!multi || structured) {
             text = text.replacen("#[inline(never)]", "#[inline]", 1);
         }
-        Ok((text, ops, self.rd, self.wr))
+        Ok((text, ops, self.rd, self.wr, self.rd_facts))
     }
 
     /// The layout of the blocks of a unit (`layout.rs`; `None` when the graph is irreducible).

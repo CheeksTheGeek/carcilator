@@ -7,6 +7,14 @@
 mod common;
 use common::*;
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+
+/// Two tests set process-wide generation switches (`CARC_NO_BUS`, `CARC_BUS_WHOLE_MAX`), so the
+/// tests of this file run one at a time even when the harness runs them in parallel.
+fn serial() -> MutexGuard<'static, ()> {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
@@ -85,6 +93,7 @@ endmodule
 /// The bus is one `[u64; 425]` field (27 200 bits) of the state, its lanes are stored in place.
 #[test]
 fn bus_over_the_plain_limit_is_a_native_field() {
+    let _serial = serial();
     let d = elaborate_src("ring", &ring(false));
     let want = interp(&d);
     let got = run_generated(&d, "hbwide");
@@ -109,6 +118,7 @@ fn bus_over_the_plain_limit_is_a_native_field() {
 /// An An undriven lane (X) must not change the result: native == interpreter as the interpreter.
 #[test]
 fn bus_with_an_x_lane_matches_the_interpreter() {
+    let _serial = serial();
     let d = elaborate_src("ring_x", &ring(true));
     let want = interp(&d);
     let got = run_generated(&d, "hbwide_x");
@@ -119,9 +129,10 @@ fn bus_with_an_x_lane_matches_the_interpreter() {
 /// `CARC_NO_BUS=1`: the bus stays a kernel value (old behaviour), output unchanged.
 #[test]
 fn no_bus_switch_keeps_the_kernel_value() {
+    let _serial = serial();
     let d = elaborate_src("ring_nb", &ring(false));
     let want = interp(&d);
-    // SAFETY: tests of this binary run one at a time (`--test-threads 1`)
+    // SAFETY: the tests of this file run one at a time (`serial`)
     unsafe { std::env::set_var("CARC_NO_BUS", "1") };
     let got = run_generated(&d, "hbwide_nb");
     let src = last_source();
@@ -173,6 +184,7 @@ endmodule
 /// A packed array of structs (48 000 bits) is a bus: nested constant selects are lanes.
 #[test]
 fn packed_struct_array_bus_is_a_native_field() {
+    let _serial = serial();
     let d = elaborate_src("sbus", &struct_bus());
     let want = interp(&d);
     let got = run_generated(&d, "hbwide_sbus");
@@ -188,13 +200,14 @@ fn packed_struct_array_bus_is_a_native_field() {
 /// offset stays a kernel value; the output is unchanged.
 #[test]
 fn bus_read_at_a_run_time_offset_stays_a_kernel_value() {
+    let _serial = serial();
     let src = ring(false).replace(
         "sum <= sum + bus[7*W +: 64]",
         "sum <= sum + bus[(cyc % N)*W +: 64] + bus[7*W +: 64]",
     );
     let d = elaborate_src("ring_dyn", &src);
     let want = interp(&d);
-    // SAFETY: tests of this binary run one at a time (`--test-threads 1`)
+    // SAFETY: the tests of this file run one at a time (`serial`)
     unsafe { std::env::set_var("CARC_BUS_WHOLE_MAX", "0") };
     let got = run_generated(&d, "hbwide_dyn");
     let src = last_source();

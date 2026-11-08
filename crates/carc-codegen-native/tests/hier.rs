@@ -1329,9 +1329,23 @@ endmodule
         let got = run_generated_hier(&d, name);
         let on = last_source();
         unsafe { std::env::remove_var("CARC_WI_GROUP") };
-        assert_eq!(want, got, "table (groups of {group}) differs from the interpreter");
-        assert!(on.contains("ops::init_bitvecs("), "no table (groups of {group}): {}", on.lines().filter(|l| l.contains("WI") || l.contains("winit") || l.contains("_init")).take(30).collect::<Vec<_>>().join("\n"));
-        assert!(on.contains("#[repr(C)]\npub struct WI"), "group is not repr(C)");
+        assert_eq!(
+            want, got,
+            "table (groups of {group}) differs from the interpreter"
+        );
+        assert!(
+            on.contains("ops::init_bitvecs("),
+            "no table (groups of {group}): {}",
+            on.lines()
+                .filter(|l| l.contains("WI") || l.contains("winit") || l.contains("_init"))
+                .take(30)
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        assert!(
+            on.contains("#[repr(C)]\npub struct WI"),
+            "group is not repr(C)"
+        );
     }
     unsafe { std::env::set_var("CARC_WI_GROUP", "2") };
     unsafe { std::env::set_var("CARC_NO_INIT_TABLE", "1") };
@@ -1340,7 +1354,10 @@ endmodule
     unsafe { std::env::remove_var("CARC_WI_GROUP") };
     unsafe { std::env::remove_var("CARC_NO_INIT_TABLE") };
     assert_eq!(want, got);
-    assert!(!off.contains("ops::init_bitvecs("), "switch did not turn the table off");
+    assert!(
+        !off.contains("ops::init_bitvecs("),
+        "switch did not turn the table off"
+    );
 }
 
 /// The same for the flat model's `WG<j>` field groups (`CARC_WGROUP`): wide four-state and
@@ -1389,7 +1406,21 @@ endmodule
     unsafe { std::env::remove_var("CARC_NO_INIT_TABLE") };
     assert_eq!(want, got, "table differs from the interpreter");
     assert_eq!(want, got_off);
-    assert!(on.contains("ops::init_bitvecs("), "no table: {}", on.lines().filter(|l| l.contains("struct W") || l.contains("winit")).take(20).collect::<Vec<_>>().join("\n"));
-    assert!(on.contains("#[repr(C)]\npub struct WG"), "group is not repr(C)");
-    assert!(!off.contains("ops::init_bitvecs("), "switch did not turn the table off");
+    assert!(
+        on.contains("ops::init_bitvecs("),
+        "no table: {}",
+        on.lines()
+            .filter(|l| l.contains("struct W") || l.contains("winit"))
+            .take(20)
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    assert!(
+        on.contains("#[repr(C)]\npub struct WG"),
+        "group is not repr(C)"
+    );
+    assert!(
+        !off.contains("ops::init_bitvecs("),
+        "switch did not turn the table off"
+    );
 }

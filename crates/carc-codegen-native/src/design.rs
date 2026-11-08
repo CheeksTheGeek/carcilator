@@ -202,12 +202,11 @@ pub(crate) fn init_chunks(
     let mut tabled: BTreeMap<usize, Vec<(usize, crate::inittab::Rec)>> = BTreeMap::new();
     let mut rest: Vec<&(String, String)> = Vec::new();
     for en in entries {
-        let slot = en
-            .0
-            .split_once('.')
-            .and_then(|(g, f)| Some((g.strip_prefix('g')?.parse::<usize>().ok()?, f)))
-            .and_then(|(j, f)| Some((j, *tabs.get(&j)?.get(f)?)))
-            .and_then(|(j, k)| Some((j, k, crate::inittab::parse(&en.1)?)));
+        let slot =
+            en.0.split_once('.')
+                .and_then(|(g, f)| Some((g.strip_prefix('g')?.parse::<usize>().ok()?, f)))
+                .and_then(|(j, f)| Some((j, *tabs.get(&j)?.get(f)?)))
+                .and_then(|(j, k)| Some((j, k, crate::inittab::parse(&en.1)?)));
         match slot {
             Some((j, k, rec)) => tabled.entry(j).or_default().push((k, rec)),
             None => rest.push(en),

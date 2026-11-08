@@ -1224,8 +1224,10 @@ pub(crate) fn emit_planned(
         let nfields =
             ifields.lines().count() + gfields.values().map(|b| b.lines().count()).sum::<usize>();
         let mut group_structs = String::new();
-        let mut init_tabs: std::collections::HashMap<usize, std::collections::HashMap<String, usize>> =
-            Default::default();
+        let mut init_tabs: std::collections::HashMap<
+            usize,
+            std::collections::HashMap<String, usize>,
+        > = Default::default();
         for (j, body) in &gfields {
             match crate::inittab::prepare_group(body) {
                 Some((b, slots)) => {

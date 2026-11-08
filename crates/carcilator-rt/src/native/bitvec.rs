@@ -167,6 +167,45 @@ impl BitVec {
         r.mask();
         r
     }
+    /// `zero(w)` without the generic `smallvec![0; n]` for the inline sizes (start-up table).
+    pub(super) fn zero_init(w: u32) -> Self {
+        if w <= 128 {
+            let mut val = Limbs::new();
+            let mut unk = Limbs::new();
+            val.push(0);
+            unk.push(0);
+            if w > 64 {
+                val.push(0);
+                unk.push(0);
+            }
+            BitVec { w, val, unk }
+        } else {
+            BitVec::zero(w)
+        }
+    }
+    /// A two-state value of at most 64 bits (start-up table): `from_planes(w, &[v], &[0])`.
+    pub(super) fn small_val(w: u32, v: u64) -> Self {
+        debug_assert!(w <= 64);
+        let mut val = Limbs::new();
+        let mut unk = Limbs::new();
+        val.push(v);
+        unk.push(0);
+        let mut r = BitVec { w, val, unk };
+        r.mask();
+        r
+    }
+    /// `from_planes` of planes that already have `max(1, ceil(w / 64))` limbs each (the
+    /// start-up table, `ops::init_bitvecs`): the limbs are copied, not built zero first.
+    pub(super) fn from_exact_planes(w: u32, val: &[u64], unk: &[u64]) -> Self {
+        debug_assert!(val.len() == limbs(w) && unk.len() == limbs(w));
+        let mut r = BitVec {
+            w,
+            val: Limbs::from_slice(val),
+            unk: Limbs::from_slice(unk),
+        };
+        r.mask();
+        r
+    }
     /// From planes (value, unknown); extra limbs are dropped, missing ones are zero.
     pub fn from_planes(w: u32, val: &[u64], unk: &[u64]) -> Self {
         let mut r = BitVec::zero(w);

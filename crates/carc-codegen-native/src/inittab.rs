@@ -111,6 +111,11 @@ pub(crate) fn encode(recs: &[(usize, Rec)]) -> String {
                 var(&mut b, 0);
                 var(&mut b, u64::from(*w));
             }
+            Rec::Planes { w, w2, val, unk } if w == w2 && *w <= 64 && unk == &[0] => {
+                var(&mut b, 6);
+                var(&mut b, u64::from(*w));
+                var(&mut b, val[0]);
+            }
             Rec::Planes { w, w2, val, unk } => {
                 var(&mut b, if w == w2 { 1 } else { 2 });
                 var(&mut b, u64::from(*w));
@@ -210,18 +215,60 @@ mod tests {
     fn encoding_is_hex_varints_with_gaps() {
         let t = encode(&[
             (0, Rec::Zero(1)),
-            (3, Rec::Planes { w: 8, w2: 8, val: vec![0x14], unk: vec![0] }),
-            (4, Rec::Planes { w: 8, w2: 9, val: vec![0x80], unk: vec![0] }),
+            (
+                3,
+                Rec::Planes {
+                    w: 8,
+                    w2: 8,
+                    val: vec![0x14],
+                    unk: vec![0],
+                },
+            ),
+            (
+                4,
+                Rec::Planes {
+                    w: 8,
+                    w2: 9,
+                    val: vec![0x80],
+                    unk: vec![0],
+                },
+            ),
+            (
+                5,
+                Rec::Planes {
+                    w: 8,
+                    w2: 8,
+                    val: vec![0x1],
+                    unk: vec![0x2],
+                },
+            ),
         ]);
-        // (skip 0, kind 0, w 1) (skip 2, kind 1, w 8, 0x14, 0) (skip 0, kind 2, w 8, w2 9, 0x80 0x01, 0)
-        assert_eq!(t, "000001" .to_string() + "020108" + "1400" + "000208" + "09" + "8001" + "00");
+        // (skip 0, kind 0, w 1) (skip 2, kind 6, w 8, 0x14) (skip 0, kind 2, w 8, w2 9, 0x80 0x01, 0)
+        // (skip 0, kind 1, w 8, val 1, unk 2)
+        assert_eq!(
+            t,
+            "000001".to_string()
+                + "020608"
+                + "14"
+                + "000208"
+                + "09"
+                + "8001"
+                + "00"
+                + "00010801"
+                + "02"
+        );
     }
 
     #[test]
     fn group_bodies_put_bitvecs_first() {
-        let (b, m) = prepare_group("    pub s1: Vec<u8>,\n    pub s2: BitVec,\n    pub s5: f64,\n    pub s7: BitVec,\n")
-            .expect("group");
-        assert_eq!(b, "    pub s2: BitVec,\n    pub s7: BitVec,\n    pub s1: Vec<u8>,\n    pub s5: f64,\n");
+        let (b, m) = prepare_group(
+            "    pub s1: Vec<u8>,\n    pub s2: BitVec,\n    pub s5: f64,\n    pub s7: BitVec,\n",
+        )
+        .expect("group");
+        assert_eq!(
+            b,
+            "    pub s2: BitVec,\n    pub s7: BitVec,\n    pub s1: Vec<u8>,\n    pub s5: f64,\n"
+        );
         assert_eq!((m["s2"], m["s7"], m.len()), (0, 1, 2));
         assert!(prepare_group("    pub s1: f64,\n").is_none());
     }

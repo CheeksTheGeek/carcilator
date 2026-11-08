@@ -4042,6 +4042,28 @@ fn plan_with(
         // the mispredicted indirect jump; one arm per cluster halves the branch misses), E906 -10%,
         // E902 -5%, EL2 -1%; 8 and 16 are within noise of 4 except on E906, where 16 loses.
         let mut open: Option<(usize, bool, usize, usize, bool)> = None;
+        // The variables the first member of the open cluster reads, and the least overlap (percent of
+        // the union) another unit needs to join it (`CARC_CLJ`, default 0: any): members that wake
+        // for different reasons make the cluster run all of them for each reason (mini-chisel6, 100
+        // iterations, instructions: cluster of 4 any units 37.34 G, of 2 36.00 G, of 1 35.06 G, of 4
+        // units with half their reads in common 34.92 G). Off by default: OpenTitan runs the same
+        // instructions but about 7 % more cycles with the smaller clusters (docs/spikes/v8-guard.md).
+        let mut open_rd: Vec<usize> = Vec::new();
+        let clj: usize = std::env::var("CARC_CLJ")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        let similar = |a: &[usize], b: &[usize]| -> bool {
+            if clj == 0 {
+                return true;
+            }
+            let mut b: Vec<usize> = b.to_vec();
+            b.sort_unstable();
+            b.dedup();
+            let inter = b.iter().filter(|x| a.binary_search(x).is_ok()).count();
+            let union = a.len() + b.len() - inter;
+            inter * 100 >= clj * union
+        };
         let mut gd_acc: BTreeMap<(usize, usize), Option<Vec<Vec<crate::guard::Atom>>>> =
             BTreeMap::new();
         let dbg_g: Option<usize> = std::env::var("CARC_CLCLK_G")
@@ -4082,6 +4104,7 @@ fn plan_with(
                         && a == always
                         && n < if gfl { gdcl } else { clcl }
                         && clcl > 1
+                        && rd.is_none_or(|r| similar(&open_rd, r))
                         && dbg_ok(gi, n) =>
                 {
                     open = Some((g, a, b, n + 1, gf));
@@ -4091,6 +4114,12 @@ fn plan_with(
                     let b = clk_nbits;
                     clk_nbits += 1;
                     open = (!splitu && gi != usize::MAX).then_some((gi, always, b, 1, gfl));
+                    open_rd = rd.map_or_else(Vec::new, |r| {
+                        let mut r = r.clone();
+                        r.sort_unstable();
+                        r.dedup();
+                        r
+                    });
                     b
                 }
             };

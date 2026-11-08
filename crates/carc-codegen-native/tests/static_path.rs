@@ -3323,6 +3323,18 @@ fn guarded_data_reads_wake_only_while_the_guard_holds() {
                 .count(),
         );
     }
+    // the wake-correlated clustering (`CARC_CLJ`) and the units without the test of the comb clusters
+    for (k, v) in [
+        ("CARC_CLJ", "50"),
+        ("CARC_GD_NO_COMB", "1"),
+        ("CARC_GDCL", "4"),
+    ] {
+        unsafe { std::env::set_var(k, v) };
+        let d = elaborate_file(&path);
+        let got = run_generated(&d, &format!("guardwake_{k}"));
+        unsafe { std::env::remove_var(k) };
+        assert_eq!(want.as_ref().unwrap(), &got, "native with {k}={v} differs");
+    }
     unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
     unsafe { std::env::remove_var("CARC_GD_MIN") };
     assert!(want.unwrap().1.contains("acc="), "the design must print");

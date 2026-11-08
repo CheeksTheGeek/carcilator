@@ -952,6 +952,24 @@ fn persist_callers_not_static(
     if outside { users } else { Vec::new() }
 }
 
+/// `CARC_NO_REAL_PRECHECK=1` leaves the `real` units to the emitter's own refusal.
+fn real_pre_check() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("CARC_NO_REAL_PRECHECK").is_none())
+}
+
+/// Whether the body of `unit` holds a value of type `real`, which the static emitter cannot hold.
+fn unit_has_real(d: &Design, def: carc_ir::DefId, unit: &carc_analyze::Unit) -> bool {
+    let bid = match unit.origin {
+        UnitOrigin::Proc(p) => d.defs[def].procs[p].body,
+        UnitOrigin::Conn { body, .. } => body,
+    };
+    d.defs[def].bodies[bid]
+        .values
+        .iter()
+        .any(|v| matches!(d.types.get(v.ty), carc_ir::Type::Real(_)))
+}
+
 /// A setting of a unit's emitter (split, system tasks) applied again to the two-plane emitter.
 type UnitCfg<'a> = Box<dyn Fn(Fast<'a>) -> Fast<'a> + 'a>;
 
@@ -1039,6 +1057,13 @@ fn plan_with(
         return unsup("more than one top");
     }
     let top = d.tops[0];
+    // The per-Definition path refuses an aliased port and instances of one Definition with
+    // different children. `walk` below finds that after the analysis and the schedule (OpenTitan:
+    // 4.7 s of a plan that always fails); the check needs only the design, so it is made first.
+    // `CARC_NO_EARLY_WALK=1` makes it where it was.
+    if std::env::var_os("CARC_NO_EARLY_WALK").is_none() {
+        walk(d, top, "s".into(), &mut HashMap::new(), &mut HashMap::new())?;
+    }
     // `CARC_CELL_NAMES=325122,312575`: the variables of a flattened design behind the cell
     // numbers `CARC_RT_STATS=cells` reports
     if let Ok(l) = std::env::var("CARC_CELL_NAMES") {
@@ -1274,6 +1299,15 @@ fn plan_with(
                         unit_failed(
                             (inst.def.index(), uid.index()),
                             "`always @*` with an empty event list",
+                        );
+                        pre_failed = true;
+                    } else if real_pre_check() && unit_has_real(d, inst.def, &ds.units[uid]) {
+                        // the emitter refuses every `real` value (`non-bit value in the static
+                        // path`) only after it has emitted every unit before this one in
+                        // order (OpenTitan: 6 s of a round that then fails on 4 units)
+                        unit_failed(
+                            (inst.def.index(), uid.index()),
+                            "real value in the static path",
                         );
                         pre_failed = true;
                     }

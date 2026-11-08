@@ -453,10 +453,21 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         // A split design is too big to build at -O2 in reasonable time (rustc/LLVM time is
         // proportional to the bytes: an 8 MB crate took 257 s at -O1 against more than 10 minutes
         // at -O2); the event-kernel code it holds is dominated by `BitVec` calls either way.
-        let opt: u32 = std::env::var("CARCILATOR_SPLIT_OPT")
+        // -O2 for a split design of up to `SPLIT_O2_MAX_BYTES` of source (OpenPiton 4x4, 322 MB: build
+        // +6 %, 9 % fewer instructions; 2x2 the same), -O1 beyond: build time grows with the bytes
+        // (`CARC_NO_SPLIT_O2=1` keeps -O1 everywhere).
+        let total_src: usize = sp.libs.iter().map(|l| l.src.len()).sum::<usize>() + main_rs.len();
+        let default_opt = if total_src <= SPLIT_O2_MAX_BYTES
+            && std::env::var_os("CARC_NO_SPLIT_O2").is_none()
+        {
+            2
+        } else {
+            SPLIT_OPT_LEVEL
+        };
+        let opt: String = std::env::var("CARCILATOR_SPLIT_OPT")
             .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(SPLIT_OPT_LEVEL);
+            .filter(|v| matches!(v.as_str(), "0" | "1" | "2" | "3" | "s" | "z"))
+            .unwrap_or_else(|| default_opt.to_string());
         write_if_changed(
             &out_dir.join("Cargo.toml"),
             {
@@ -466,7 +477,14 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
                     .unwrap_or(HUGE_FN_OPT_LEVEL);
                 let mut t = format!(
                     "{}\n[profile.release.package.carcilator-rt]\nopt-level = 2\n",
-                    WORKSPACE_TOML.replace("opt-level = 2", &format!("opt-level = {opt}"))
+                    WORKSPACE_TOML.replace(
+                        "opt-level = 2",
+                        &if opt.chars().all(|c| c.is_ascii_digit()) {
+                            format!("opt-level = {opt}")
+                        } else {
+                            format!("opt-level = \"{opt}\"")
+                        }
+                    )
                 );
                 for (k, l) in sp.libs.iter().enumerate() {
                     if l.huge || l.cold {
@@ -562,6 +580,9 @@ const SPLIT_MIN_BYTES: usize = 64 << 20;
 
 /// `opt-level` of a design that was split into crates.
 const SPLIT_OPT_LEVEL: u32 = 1;
+
+/// Largest total source of a split design that is built at -O2 instead of `SPLIT_OPT_LEVEL`.
+const SPLIT_O2_MAX_BYTES: usize = 1536 << 20;
 
 /// `opt-level` of a split-design crate that holds a function of a megabyte or more.
 const HUGE_FN_OPT_LEVEL: u32 = 0;

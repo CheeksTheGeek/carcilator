@@ -41,7 +41,7 @@ pub struct DiagRouter;
 impl DiagRouter {
     /// Emit every diagnostic of `design` (parse, preprocess and semantic) through `diag`.
     pub fn route(design: &Design, diag: &mut Diag, policy: RoutePolicy) {
-        let diags = design.diagnostics();
+        let diags = crate::with_diag_format_lock(|| design.diagnostics());
         Self::route_items(diags.items(), diag, policy);
     }
 

@@ -590,7 +590,9 @@ pub fn compile_with_filter(
     if diag.error_count() == 0 {
         let analysis = design.analyze(sv_lang::AnalysisFlags::CHECK_UNUSED, 0);
         let items = match &analysis {
-            Ok(analysis) => Some(analysis.diagnostics().items().to_vec()),
+            Ok(analysis) => Some(crate::with_diag_format_lock(|| {
+                analysis.diagnostics().items().to_vec()
+            })),
             // slang's analysis pass only feeds lints; a crash inside it is not a design error
             // (Verilator has nothing like it), so it is shown only under -Wall.
             Err(e) => {
@@ -678,7 +680,9 @@ fn build(
     };
     match driver.compile() {
         Ok(d) => {
-            let items = shadow_items(d.diagnostics().items().to_vec());
+            let items = shadow_items(crate::with_diag_format_lock(|| {
+                d.diagnostics().items().to_vec()
+            }));
             if items.iter().any(is_unknown_c_function)
                 && let Some(r) = compile_with_c_functions(&driver)
             {
@@ -743,7 +747,7 @@ fn compile_with_c_functions(driver: &Driver) -> Option<(sv_lang::Design, Vec<Dia
         comp.add(&t).ok()?;
     }
     let d = comp.compile().ok()?;
-    let mut items = d.diagnostics().items().to_vec();
+    let mut items = crate::with_diag_format_lock(|| d.diagnostics().items().to_vec());
     // Unnumbered `$c` takes its width from the context and never warns about it
     // (`V3Width.cpp` visit `AstCExpr`), and a bare `$c("...");` statement is not an ignored
     // return. Drop those slang diagnostics; `$cN` keeps its real width diagnostics.

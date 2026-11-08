@@ -390,6 +390,22 @@ fn chunk_stmt_fns(name: &str, stmts: &str, code: &mut String, functions: &mut us
 /// `((s.v12) & 0x1u8)` / `((((s.v12) >> 3)) & 0x1u8)` (NVDLA: one trigger per bit of a vector).
 /// Nothing else may appear but parentheses, `&`, `>>` and integer literals.
 fn trig_source(cur: &str) -> Option<usize> {
+    // a bit of a wide variable: `(w_get(&s.v25391, 288, 1, 1) as u8)`
+    if let Some(r) = cur
+        .strip_prefix("(w_get(&s.v")
+        .and_then(|r| r.strip_suffix(", 1) as u8)"))
+    {
+        let mut it = r.split(", ");
+        let v = it.next()?.parse::<usize>().ok()?;
+        let (w, k) = (it.next()?, it.next()?);
+        if it.next().is_none()
+            && w.bytes().all(|c| c.is_ascii_digit())
+            && k.bytes().all(|c| c.is_ascii_digit())
+        {
+            return Some(v);
+        }
+        return None;
+    }
     let b = cur.as_bytes();
     let mut var: Option<usize> = None;
     let mut i = 0;
@@ -2794,8 +2810,13 @@ fn plan_with(
             };
             let e = cat.entry(why).or_default();
             e.0 += 1;
-            if e.1.len() < 4 {
-                e.1.push(cur.chars().take(80).collect());
+            let skel: String = cur
+                .chars()
+                .map(|c| if c.is_ascii_digit() { '#' } else { c })
+                .take(90)
+                .collect();
+            if e.1.len() < 6 && !e.1.contains(&skel) {
+                e.1.push(skel);
             }
         }
         for (why, (n, ex)) in &cat {
@@ -8308,6 +8329,12 @@ mod mentions_tests {
         assert_eq!(trig_source("(s.v5 as f64)"), None);
         assert_eq!(trig_source("(s.v5 & cf)"), None);
         assert_eq!(trig_source("0x1u8"), None);
+        assert_eq!(
+            trig_source("(w_get(&s.v25391, 288, 1, 1) as u8)"),
+            Some(25391)
+        );
+        assert_eq!(trig_source("(w_get(&s.v25391, 288, 1, 2) as u8)"), None);
+        assert_eq!(trig_source("(w_get(&s.v25391, x, 1, 1) as u8)"), None);
     }
 
     /// The lookup form equals the scan over every key.

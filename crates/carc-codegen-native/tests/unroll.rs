@@ -453,7 +453,8 @@ module top;
     n <= n + 1;
     din <= {8{36'(n) * 36'h9e3779b9}} ^ {n[7:0], 280'(n)};
   end
-  always @(posedge clk) if (n > 0) $display("%h %h %h %h %h %h", o0[0], o1[0], o0[1], o1[1], o0[2], o1[2]);
+  // the module-scope loop variables and scratch registers keep the values the loops left
+  always @(posedge clk) if (n > 0) $display("%h %h %h %h %h %h %0d %0d %0d %h", o0[0], o1[0], o0[1], o1[1], o0[2], o1[2], u0.i, u0.j, u1.num_in, u2.input_slice);
 endmodule
 "#;
 

@@ -7878,6 +7878,135 @@ fn forced_only_cells(def: carc_ir::DefId, body: &carc_ir::Body) -> BTreeSet<usiz
         .collect()
 }
 
+/// For each variable of `bus` the number of uses in the Definition's bodies that are not a
+/// constant-offset slice: a read of the whole variable that something other than constant
+/// `Extract`s consumes, a whole-variable store, a store or a read at a run-time offset, or an
+/// argument of a call. A bus with few of them is a native `[u64; K]` field: each lane is read and
+/// written in place (`w_sel`, `w_ins`), and the few whole copies cost one memcpy each.
+fn bus_irregular_uses(
+    dd: &carc_ir::Definition,
+    bus: &BTreeSet<usize>,
+) -> std::collections::BTreeMap<usize, usize> {
+    use carc_ir::Place;
+    let mut out: std::collections::BTreeMap<usize, usize> = Default::default();
+    // A place made only of constant-offset selects (bit, part, element, member) of `Var(v)`: the
+    // lane of a bus, `bus[y][x][r].fwd`. `Some((v, whole))`, whole for the variable itself.
+    fn lane(body: &carc_ir::Body, p: &Place) -> Option<(usize, bool)> {
+        match p {
+            Place::Var(v) => Some((v.index(), true)),
+            Place::Slice(b, k, _, _) | Place::Index(b, k) => {
+                body.const_value(*k)?;
+                lane(body, b).map(|(v, _)| (v, false))
+            }
+            Place::Field(b, _) => lane(body, b).map(|(v, _)| (v, false)),
+            _ => None,
+        }
+    }
+    let log = std::env::var_os("CARC_BUS_LOG").is_some();
+    let mut shown: BTreeSet<usize> = BTreeSet::new();
+    for body in dd.bodies.iter() {
+        let ext = body.const_extract_reads();
+        for vd in body.values.iter() {
+            match &vd.op {
+                Op::Read(p) | Op::Triggered(p) => {
+                    let Some(r) = p.root() else { continue };
+                    let Place::Var(v) = r else {
+                        continue;
+                    };
+                    if !bus.contains(&v.index()) {
+                        continue;
+                    }
+                    let ok = match lane(body, p) {
+                        Some((_, true)) => matches!(vd.op, Op::Read(_)) && ext.contains_key(v),
+                        Some(_) => true,
+                        None => false,
+                    };
+                    if !ok {
+                        *out.entry(v.index()).or_default() += 1;
+                        if log && shown.insert(v.index()) {
+                            eprintln!("carc-native: bus use not a constant slice: read {p:?}");
+                        }
+                    }
+                }
+                Op::Write { place, .. } => {
+                    let mut stack = vec![place];
+                    while let Some(p) = stack.pop() {
+                        if let Place::Concat(ps) = p {
+                            stack.extend(ps.iter());
+                            continue;
+                        }
+                        let Some(Place::Var(v)) = p.root() else {
+                            continue;
+                        };
+                        if bus.contains(&v.index()) && lane(body, p).is_none_or(|(_, whole)| whole)
+                        {
+                            *out.entry(v.index()).or_default() += 1;
+                            if log && shown.insert(v.index()) {
+                                eprintln!("carc-native: bus use not a constant slice: write {p:?}");
+                            }
+                        }
+                    }
+                }
+                Op::SysCall(_, args) | Op::Call { args, .. } | Op::DpiCall { args, .. } => {
+                    for a in args {
+                        if let carc_ir::Arg::Place(p) = a {
+                            let mut cs = Vec::new();
+                            var_cells(p, &mut cs);
+                            for c in cs {
+                                if bus.contains(&c) {
+                                    *out.entry(c).or_default() += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Of the candidates `cand` (variable indices of `top_def`) those wider than `PLAIN_WIDE` that are
+/// not buses: more than `CARC_BUS_WHOLE_MAX` (default 256) uses that are not a constant-offset
+/// slice ([`bus_irregular_uses`]). They stay kernel values.
+fn bus_rejected(
+    d: &Design,
+    top_def: carc_ir::DefId,
+    cand: impl Iterator<Item = usize>,
+) -> Vec<usize> {
+    let dd = &d.defs[top_def];
+    let width = |v: usize| crate::fast::wide_candidate(d, top_def, carc_ir::VarId::new(v));
+    let bus: BTreeSet<usize> = cand
+        .filter(|v| width(*v).is_some_and(|w| w > crate::fast::PLAIN_WIDE))
+        .collect();
+    if bus.is_empty() {
+        return Vec::new();
+    }
+    let irregular = bus_irregular_uses(dd, &bus);
+    let max: usize = std::env::var("CARC_BUS_WHOLE_MAX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(256);
+    let log = std::env::var_os("CARC_NATIVE_LOG").is_some();
+    let mut out = Vec::new();
+    for v in bus {
+        let n = irregular.get(&v).copied().unwrap_or(0);
+        if log {
+            eprintln!(
+                "carc-native: bus `{}` ({} bits): {n} whole or non-constant uses ({})",
+                dd.vars[carc_ir::VarId::new(v)].name.as_str(),
+                width(v).unwrap_or(0),
+                if n <= max { "native" } else { "kernel value" }
+            );
+        }
+        if n > max {
+            out.push(v);
+        }
+    }
+    out
+}
+
 fn wide_native_set(
     d: &Design,
     an: &carc_analyze::Analysis,
@@ -7913,6 +8042,10 @@ fn wide_native_set(
         if crate::fast::wide_candidate(d, top_def, vid).is_some() {
             cand.insert(vid.index());
         }
+    }
+    // a variable above `PLAIN_WIDE` is a native field only as a bus
+    for v in bus_rejected(d, top_def, cand.iter().copied()) {
+        cand.remove(&v);
     }
     if cand.is_empty() {
         return out;
@@ -8222,6 +8355,10 @@ fn wide_candidates(
         if crate::fast::wide_candidate(d, top_def, vid).is_some() {
             out.insert((top_def.index(), vid.index()));
         }
+    }
+    let cand: Vec<usize> = out.iter().map(|(_, v)| *v).collect();
+    for v in bus_rejected(d, top_def, cand.into_iter()) {
+        out.remove(&(top_def.index(), v));
     }
     out
 }

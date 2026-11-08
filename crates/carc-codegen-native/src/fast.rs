@@ -39,16 +39,37 @@ pub(crate) use wide::prelude_wide;
 /// Children (Definition per child position) of every Definition that has instances.
 pub(crate) type ChildMap = HashMap<DefId, Vec<DefId>>;
 
-/// Largest width of a wide native value (`[u64; K]` fields): 20 480 bits, enough for the 19 320-bit
-/// shift registers of the Caliptra NTT (`CARC_MAX_WIDE=16384` = the old limit).
+/// Largest width of a wide native value (`[u64; K]`): 262 144 bits, the buses of the HammerBlade
+/// pods (107 520 bits). `CARC_MAX_WIDE=16384` = the old limit of every wide value.
 pub(crate) fn max_wide() -> u32 {
     static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
         std::env::var("CARC_MAX_WIDE")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(20480)
+            .unwrap_or(262_144)
     })
+}
+
+/// Widest variable that is a wide native field on its own account: 20 480 bits (the 19 320-bit
+/// shift registers of the Caliptra NTT). A variable above it is a native field only as a bus
+/// (`bus_ok` in `stat.rs`: every access a constant-offset slice, at most a few whole-variable
+/// copies), because each op of the static emitter materialises its operands as `[u64; K]` locals.
+/// `CARC_NO_BUS=1` keeps every variable above it a kernel value (A/B switch).
+pub(crate) const PLAIN_WIDE: u32 = 20480;
+
+/// Are buses above [`PLAIN_WIDE`] native fields at all?
+pub(crate) fn bus_enabled() -> bool {
+    std::env::var_os("CARC_NO_BUS").is_none()
+}
+
+/// The widest variable the plan may consider for a wide native field.
+pub(crate) fn max_wide_var() -> u32 {
+    if bus_enabled() {
+        max_wide()
+    } else {
+        max_wide().min(PLAIN_WIDE)
+    }
 }
 
 thread_local! {
@@ -212,7 +233,13 @@ pub(crate) fn wide_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
         return None;
     }
     let i = d.types.bits_info(t)?;
-    (!i.four_state && i.width > 128 && i.width <= max_wide()).then_some(i.width)
+    // above PLAIN_WIDE only a single variable (a bus), never an array of them
+    let top = if len == 1 {
+        max_wide_var()
+    } else {
+        max_wide().min(PLAIN_WIDE)
+    };
+    (!i.four_state && i.width > 128 && i.width <= top).then_some(i.width)
 }
 
 /// Words of a `w`-bit wide value.

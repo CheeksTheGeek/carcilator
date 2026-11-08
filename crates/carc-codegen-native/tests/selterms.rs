@@ -64,7 +64,12 @@ endmodule
 "#,
     );
     let want = interp(&d);
+    // the bus stays a kernel value here (`CARC_NO_BUS=1`; as a native field, tests/hbwide.rs, it
+    // has no subscriptions): this is the event-kernel path of a bus the native fields do not take
+    // SAFETY: the tests of this binary run one at a time
+    unsafe { std::env::set_var("CARC_NO_BUS", "1") };
     let got = run_generated(&d, "selterms");
+    unsafe { std::env::remove_var("CARC_NO_BUS") };
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("sum="), "{}", got.1);
     let src = last_source();

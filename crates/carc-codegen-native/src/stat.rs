@@ -568,6 +568,76 @@ fn counted_vars(body: &carc_ir::Body, out: &mut BTreeSet<usize>) {
     }
 }
 
+/// The one top variable a trigger expression is a pure function of: `s.v12`, or a bit of it such as
+/// `((s.v12) & 0x1u8)` / `((((s.v12) >> 3)) & 0x1u8)` (NVDLA: one trigger per bit of a vector).
+/// Nothing else may appear but parentheses, `&`, `>>` and integer literals.
+fn trig_source(cur: &str) -> Option<usize> {
+    // a bit of a wide variable: `(w_get(&s.v25391, 288, 1, 1) as u8)`
+    if let Some(r) = cur
+        .strip_prefix("(w_get(&s.v")
+        .and_then(|r| r.strip_suffix(", 1) as u8)"))
+    {
+        let mut it = r.split(", ");
+        let v = it.next()?.parse::<usize>().ok()?;
+        let (w, k) = (it.next()?, it.next()?);
+        if it.next().is_none()
+            && w.bytes().all(|c| c.is_ascii_digit())
+            && k.bytes().all(|c| c.is_ascii_digit())
+        {
+            return Some(v);
+        }
+        return None;
+    }
+    let b = cur.as_bytes();
+    let mut var: Option<usize> = None;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == b's' {
+            if !cur[i..].starts_with("s.v") {
+                return None;
+            }
+            let n = cur[i + 3..].bytes().take_while(u8::is_ascii_digit).count();
+            let v: usize = cur[i + 3..i + 3 + n].parse().ok()?;
+            if var.replace(v).is_some_and(|o| o != v) {
+                return None;
+            }
+            i += 3 + n;
+        } else if c.is_ascii_digit() {
+            // a literal: digits, `0x` hex digits, then an optional `u<bits>` suffix
+            let mut j = i;
+            if cur[j..].starts_with("0x") {
+                j += 2;
+                while j < b.len() && b[j].is_ascii_hexdigit() {
+                    j += 1;
+                }
+            } else {
+                while j < b.len() && b[j].is_ascii_digit() {
+                    j += 1;
+                }
+            }
+            if j < b.len() && b[j] == b'u' {
+                j += 1;
+                while j < b.len() && b[j].is_ascii_digit() {
+                    j += 1;
+                }
+            }
+            i = j;
+        } else if cur[i..].starts_with("as u") {
+            // a cast to an unsigned width: `(x as u8)`
+            i += 4;
+            while i < b.len() && b[i].is_ascii_digit() {
+                i += 1;
+            }
+        } else if matches!(c, b'(' | b')' | b'&' | b'>' | b' ') {
+            i += 1;
+        } else {
+            return None;
+        }
+    }
+    var
+}
+
 /// Close a segment of dispatching clocked groups: the flag masks of its groups, then a call of each
 /// `crun` word of the segment in order to `run`, and the commits of the targets of the units that
 /// ran to `commit`.
@@ -2871,23 +2941,68 @@ fn plan_with(
     // it has no edge): not every trigger of the design. Off by default (`CARC_TG=1` at generation
     // time turns it on): measured a loss on C906, where nearly every gated clock follows the clock
     // and so is marked in every round (docs/perf-dynamic.md).
+    // `sparse_on` (default for a design of at least `sparse::min_groups()` triggers plus groups,
+    // `CARC_NO_SPARSE_TRIG=1` at generation time turns it off, the same variable at run time
+    // selects the dense passes of the one binary): the marks drive the sample and a bitset of fired
+    // groups drives the copy, run and commit passes (`sparse.rs`).
+    let sparse_on = dirty_ok
+        && std::env::var_os("CARC_NO_SPARSE_TRIG").is_none()
+        && std::env::var_os("CARC_OLD_STATEVAL").is_none()
+        && sch.triggers.len() + mgroups.len() >= crate::sparse::min_groups();
+    let tg_dense = std::env::var_os("CARC_TG").is_some() && !sparse_on;
     let mut tg_bit: BTreeMap<usize, usize> = BTreeMap::new();
     if dirty_ok
-        && std::env::var_os("CARC_TG").is_some()
+        && (sparse_on || tg_dense)
         && std::env::var_os("CARC_OLD_STATEVAL").is_none()
-        && sch.triggers.len() + mgroups.len() <= crate::evalsplit::MIN_GROUPS
+        && (sparse_on || sch.triggers.len() + mgroups.len() <= crate::evalsplit::MIN_GROUPS)
     {
         for cur in &trig_cur {
-            if let Some(v) = cur
-                .strip_prefix("s.v")
-                .and_then(|n| n.parse::<usize>().ok())
-                && is_plain(cur)
+            // (sparse: a bit of a vector counts as the vector, `trig_source`)
+            let src = if sparse_on {
+                trig_source(cur)
+            } else if is_plain(cur) {
+                cur.strip_prefix("s.v")
+                    .and_then(|n| n.parse::<usize>().ok())
+            } else {
+                None
+            };
+            if let Some(v) = src
                 && nat_array(d, top_def, carc_ir::VarId::new(v)).is_none()
                 && (trig_top.contains(&v) || (top_written.contains(&v) && !dyn_writes.contains(&v)))
             {
                 let n = tg_bit.len();
                 tg_bit.entry(v).or_insert(n);
             }
+        }
+    }
+    if sparse_on && std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        // why a trigger has no mark: census for the log
+        let mut cat: BTreeMap<&str, (usize, Vec<String>)> = BTreeMap::new();
+        for cur in &trig_cur {
+            let v = trig_source(cur);
+            let why = match v {
+                None => "not a function of one top variable",
+                Some(v) if nat_array(d, top_def, carc_ir::VarId::new(v)).is_some() => "array",
+                Some(v) if tg_bit.contains_key(&v) => "marked",
+                Some(v) if dyn_writes.contains(&v) && !trig_top.contains(&v) => {
+                    "written by dynamic code"
+                }
+                Some(v) if !top_written.contains(&v) && !trig_top.contains(&v) => "never written",
+                Some(_) => "other",
+            };
+            let e = cat.entry(why).or_default();
+            e.0 += 1;
+            let skel: String = cur
+                .chars()
+                .map(|c| if c.is_ascii_digit() { '#' } else { c })
+                .take(90)
+                .collect();
+            if e.1.len() < 6 && !e.1.contains(&skel) {
+                e.1.push(skel);
+            }
+        }
+        for (why, (n, ex)) in &cat {
+            eprintln!("carc-native: trigger sources, {why}: {n} (e.g. {ex:?})");
         }
     }
     let tg_words = tg_bit.len().div_ceil(64);
@@ -4976,6 +5091,18 @@ fn plan_with(
                 1,
             );
         }
+        if sparse_on {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                "    pub sp: bool,\n    pub init_done: bool,",
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                "            sp: std::env::var_os(\"CARC_NO_SPARSE_TRIG\").is_none(),\n            init_done: false,",
+                1,
+            );
+        }
         if tg_words > 0 {
             *src = src.replacen(
                 "    pub init_done: bool,",
@@ -6206,6 +6333,25 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let mut tg_chk: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     let mut tg_moved: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     let mut tg_trig: BTreeSet<usize> = BTreeSet::new();
+    // the sparse round (`sparse.rs`): per marked source the statements sampling its triggers, the
+    // statements of the triggers without a mark, and what a trigger fires (its groups' bits)
+    let mut sp_arms: BTreeMap<usize, String> = BTreeMap::new();
+    let mut sp_resid: Vec<String> = Vec::new();
+    let mut sp_resid_moved: Vec<String> = Vec::new();
+    let mut sp_check: Vec<(usize, String)> = Vec::new();
+    let fire_of: Vec<String> = {
+        let mut gl: Vec<Vec<usize>> = vec![Vec::new(); sch.triggers.len()];
+        if sparse_on {
+            for (gi, (gtrigs, _)) in mgroups.iter().enumerate() {
+                for t in gtrigs {
+                    gl[*t].push(gi);
+                }
+            }
+        }
+        gl.iter()
+            .map(|g| crate::sparse::fire_stmts(g, "t"))
+            .collect()
+    };
     for (ti, t) in sch.triggers.iter().enumerate() {
         if t.iff.is_some() {
             // the units that wait on it stay on the event kernel (replanned)
@@ -6258,17 +6404,53 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         } else {
             format!("({lsb_cur} != s.tp{ti})")
         };
-        let tgb = cur
-            .strip_prefix("s.v")
-            .and_then(|n| n.parse::<usize>().ok())
-            .and_then(|v| tg_bit.get(&v).copied());
+        let tgb = if sparse_on {
+            trig_source(&cur)
+        } else {
+            cur.strip_prefix("s.v")
+                .and_then(|n| n.parse::<usize>().ok())
+        }
+        .and_then(|v| tg_bit.get(&v).copied());
+        let tgb_d = if tg_dense { tgb } else { None };
         if mentions_any(&cur, &moved_by_static, moved_by_static_keyed) {
-            match tgb {
+            match tgb_d {
                 Some(b) => tg_moved.entry(b).or_default().push(ne.clone()),
                 None => round_checks.push(ne.clone()),
             }
+            if sparse_on {
+                match tgb {
+                    Some(b) => tg_moved.entry(b).or_default().push(ne.clone()),
+                    None => sp_resid_moved.push(ne.clone()),
+                }
+            }
         }
-        if let Some(b) = tgb {
+        if sparse_on {
+            let fire = &fire_of[ti];
+            let stmt = match t.edge {
+                Edge::Pos => Some(format!(
+                    "{{ let c = {lsb_cur}; let t = ((s.tp{ti} == 0) & (c == 1) & !dfr) | xie; s.tp{ti} = if dfr {{ s.tp{ti} }} else {{ c }}; {fire}}} "
+                )),
+                Edge::Neg => Some(format!(
+                    "{{ let c = {lsb_cur}; let t = ((s.tp{ti} == 1) & (c == 0) & !dfr) | xie; s.tp{ti} = if dfr {{ s.tp{ti} }} else {{ c }}; {fire}}} "
+                )),
+                Edge::Change => Some(format!(
+                    "{{ let c = {cur}; let t = (s.tp{ti} != c) | xie | cf; s.tp{ti} = c; {fire}}} "
+                )),
+                Edge::Event => None,
+            };
+            if let Some(stmt) = stmt {
+                match tgb {
+                    Some(b) => {
+                        if std::env::var_os("CARC_TG_CHECK").is_some() {
+                            sp_check.push((b, ne.clone()));
+                        }
+                        sp_arms.entry(b).or_default().push_str(&stmt)
+                    }
+                    None => sp_resid.push(format!("    {stmt}\n")),
+                }
+            }
+        }
+        if let Some(b) = tgb_d {
             let stmt = match t.edge {
                 Edge::Pos => format!(
                     "{{ let c = {lsb_cur}; let t = (s.tp{ti} == 0 && c == 1 && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} tf[{}] |= u64::from(t) << {}; }} ",
@@ -6349,42 +6531,53 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             "#[inline(never)]\nfn trig_sample(s: &mut D{tdi}, tf: &mut [u64; {tfw}], dfr: bool, xie: bool, cf: bool) {{\n{chk}    for w in 0..{tg_words}usize {{\n        let mut m = s.tg[w];\n        if m == 0 {{\n            continue;\n        }}\n        s.tg[w] = 0;\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n            match w * 64 + b {{\n{arms}                _ => {{}}\n            }}\n        }}\n    }}\n    if dfr {{\n        s.tg = [!0u64; {tg_words}];\n    }}\n}}\n\n"
         );
         functions += 1;
-        // has a source that static code moves changed since the sample (its recorded value differs)?
-        let mut mm = vec![0u64; tg_words];
-        let mut marms = String::new();
-        for (b, ne) in &tg_moved {
-            mm[b / 64] |= 1u64 << (b % 64);
-            let _ = writeln!(
-                marms,
-                "                {b} => {{ if {} {{ return true; }} }}",
-                ne.join(" || ")
-            );
-        }
-        if !tg_moved.is_empty() {
-            let mmc: Vec<String> = mm.iter().map(|m| format!("{m:#x}u64")).collect();
-            let _ = write!(
-                code,
-                "#[inline(never)]\nfn trig_moved(s: &D{tdi}) -> bool {{\n    const MM: [u64; {tg_words}] = [{}];\n    for w in 0..{tg_words}usize {{\n        let mut m = s.tg[w] & MM[w];\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n            match w * 64 + b {{\n{marms}                _ => {{}}\n            }}\n        }}\n    }}\n    false\n}}\n\n",
-                mmc.join(", ")
-            );
-            functions += 1;
-            round_checks.push("trig_moved(s)".to_string());
-        }
         let _ = writeln!(
             sample,
             "        let mut tf = [0u64; {tfw}];\n        trig_sample(s, &mut tf, dfr, xie, cf);"
         );
     }
+    // Has a source that static code moves changed since the sample (its recorded value differs)?
+    let mut sp_round_checks: Vec<String> = Vec::new();
+    if !tg_moved.is_empty() {
+        let mut mm = vec![0u64; tg_words];
+        let mut marms: Vec<(usize, String)> = Vec::new();
+        for (b, ne) in &tg_moved {
+            mm[b / 64] |= 1u64 << (b % 64);
+            marms.push((*b, ne.join(" || ")));
+        }
+        let mmc: Vec<String> = mm.iter().map(|m| format!("{m:#x}u64")).collect();
+        let disp = crate::sparse::any_fns(
+            "tmv",
+            &format!("s: &D{tdi}"),
+            "s",
+            "i",
+            &marms,
+            &mut code,
+            &mut functions,
+        );
+        let _ = write!(
+            code,
+            "#[inline(never)]\nfn trig_moved(s: &D{tdi}) -> bool {{\n    const MM: [u64; {tg_words}] = [{}];\n    for w in 0..{tg_words}usize {{\n        let mut m = s.tg[w] & MM[w];\n        while m != 0 {{\n            let b = m.trailing_zeros() as usize;\n            m &= m - 1;\n            let i = w * 64 + b;\n{disp}        }}\n    }}\n    false\n}}\n\n",
+            mmc.join(", ")
+        );
+        functions += 1;
+        if sparse_on {
+            sp_round_checks.push("trig_moved(s)".to_string());
+        } else {
+            round_checks.push("trig_moved(s)".to_string());
+        }
+    }
     sample.push_str("        xie = false;\n");
     // A split unit re-armed by its continuation compares the first sample after that with the value
     // the continuation recorded (`rv`: the flag as of the start of this round).
-    {
+    let split_pre = {
         let mut pre = String::new();
         for su in split_units.values() {
             let _ = writeln!(pre, "        s.rv{n} = s.rf{n}; s.rf{n} = false;", n = su.n);
         }
         sample.insert_str(0, &pre);
-    }
+        pre
+    };
     // Dynamic waiters on a static net subscribe after the time-0 settle moved it: they are told
     // the move once the `initial` blocks have run (`Kernel::replay_change`).
     let mut ps_save = String::new();
@@ -6504,6 +6697,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         };
         &d.defs[dfn].bodies[bid]
     };
+    let mut gp = crate::sparse::Groups::new(mgroups.len());
     for (gi, (gtrigs, gunits)) in mgroups.iter().enumerate() {
         let mut cond: Vec<String> = gtrigs
             .iter()
@@ -6528,6 +6722,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 if crate::nbalatch::is_time0_latch(df.index(), p.index()))
         }) {
             cond.push("cl".to_string());
+            gp.cl.push(gi);
         }
         let _ = writeln!(
             gflags,
@@ -6789,7 +6984,9 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             for b in &gbits {
                 *masks.entry(b / 64).or_default() |= 1u64 << (b % 64);
             }
+            gp.seg[gi] = Some(gseg[gi]);
             for (w, m) in masks {
+                gp.fw[gi].push((w, m));
                 let _ = writeln!(
                     fw_set,
                     "        fw[{w}] |= (g{gi} as u64).wrapping_neg() & {m:#x}u64;"
@@ -6816,6 +7013,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             } else {
                 ""
             };
+            gp.run[gi] = format!("{gcnt}{cdecl}\n{body}\n");
             let _ = writeln!(run, "        if g{gi} {{ {gcnt}{cdecl}\n{body}\n        }}");
         }
         // One statement per line; long lists become functions so no function grows past the
@@ -6830,6 +7028,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 &mut functions,
                 max_ops,
             );
+            gp.copy[gi] = format!("{b}\n");
             let _ = writeln!(copyin, "        if g{gi} {{\n{b}\n        }}");
         }
         if !gcommit.is_empty() {
@@ -6841,6 +7040,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 &mut functions,
                 max_ops,
             );
+            gp.commit[gi] = format!("{b}\n");
             let _ = writeln!(commit, "        if g{gi} {{\n{b}\n        }}");
         }
     }
@@ -7235,6 +7435,32 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     } else {
         round_checks.join(" || ")
     };
+    let round_check = if sparse_on {
+        // the sparse round asks the marked sources (`trig_moved`) and the sources without a mark
+        if !sp_resid_moved.is_empty() {
+            if sp_resid_moved.len() > 96 {
+                for (ci, chunk) in sp_resid_moved.chunks(64).enumerate() {
+                    let _ = write!(
+                        code,
+                        "#[inline(never)]\nfn rmvs{ci}(s: &D{tdi}) -> bool {{\n    {}\n}}\n\n",
+                        chunk.join(" || ")
+                    );
+                    functions += 1;
+                    sp_round_checks.push(format!("rmvs{ci}(s)"));
+                }
+            } else {
+                sp_round_checks.push(format!("({})", sp_resid_moved.join(" || ")));
+            }
+        }
+        let sp_check = if sp_round_checks.is_empty() {
+            "false".to_string()
+        } else {
+            sp_round_checks.join(" || ")
+        };
+        format!("if s.sp {{ {sp_check} }} else {{ {round_check} }}")
+    } else {
+        round_check
+    };
     let why_cnt = if std::env::var_os("CARC_PROF_GEN").is_some() {
         "    k.counts[5] += u64::from(s.again);\n    k.counts[6] += u64::from(s.ph1);\n"
     } else {
@@ -7355,6 +7581,84 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let (p5, p6, p7, p8, p9, p10) = (pf(5), pf(6), pf(7), pf(8), pf(9), pf(10));
     // thousands of clocked groups: the flags move into arrays and the sections into functions
     // (`evalsplit.rs`), so no single function holds the whole schedule
+    // adjacent flags with one body (the drain of one write queue under five groups) run it once
+    let (copyin, commit) = if std::env::var_os("CARC_NO_SPARSE_TRIG").is_some() {
+        (copyin, commit)
+    } else {
+        (
+            crate::sparse::merge_identical_blocks(&copyin),
+            crate::sparse::merge_identical_blocks(&commit),
+        )
+    };
+    let sparse_round = if sparse_on {
+        let split_pre_s = split_pre.clone();
+        let pfx = |n: u8| pf(n);
+        let mut by_bit: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+        for (b, ne) in &sp_check {
+            by_bit.entry(*b).or_default().push(ne.clone());
+        }
+        let sp_check_stmts: Vec<String> = by_bit
+            .iter()
+            .map(|(b, ne)| {
+                format!(
+                    "    if s.tg[{}] & {:#x}u64 == 0 && ({}) {{ panic!(\"trigger source {b} moved without a mark\"); }}\n",
+                    b / 64,
+                    1u64 << (b % 64),
+                    ne.join(" || ")
+                )
+            })
+            .collect();
+        let sp = crate::sparse::build(&crate::sparse::Input {
+            tdi,
+            n_grp: mgroups.len(),
+            tg_words,
+            arms: &sp_arms,
+            resid: &sp_resid,
+            groups: &gp,
+            check: &sp_check_stmts,
+            seg_words: &seg_words,
+            clk_words,
+            prof: &pfx,
+            split_pre: &split_pre_s,
+            c3,
+            fin,
+        });
+        code.push_str(&sp.code);
+        functions += sp.functions;
+        if let Some(f) = std::env::var_os("CARC_SPARSE_LOG") {
+            // one line per design that got the sparse round (the regress runs count them)
+            use std::io::Write as _;
+            if let Ok(mut fh) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(f)
+            {
+                let _ = writeln!(
+                    fh,
+                    "sparse {} triggers {} groups {} segments",
+                    sch.triggers.len(),
+                    mgroups.len(),
+                    seg_words.len()
+                );
+            }
+        }
+        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!(
+                "carc-native: sparse round: {} triggers ({} marked sources, {} without a mark), {} groups ({} straight-line, {} dispatching in {} segments), {} functions",
+                sch.triggers.len(),
+                sp_arms.len(),
+                sp_resid.len(),
+                mgroups.len(),
+                gp.seg.iter().filter(|s| s.is_none()).count(),
+                gp.seg.iter().filter(|s| s.is_some()).count(),
+                seg_words.len(),
+                sp.functions
+            );
+        }
+        Some(sp.round)
+    } else {
+        None
+    };
     let (sample, gflags, copyin, run, commit, any_expr) = match crate::evalsplit::split(
         tdi,
         sch.triggers.len(),
@@ -7397,6 +7701,15 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     } else {
         "        if !s.dq.is_empty() {\n            k.nba_dly(&mut s.dq, dly_dispatch);\n        }\n"
     };
+    let dense_round = format!(
+        "{p7}{sample}{gflags}        if !({any_expr}) {{ break; }}\n        k.static_nba = true;\n{c3}{p8}{copyin}{run}{p9}{commit}{fin}"
+    );
+    let round = match sparse_round {
+        Some(sp) => {
+            format!("        if s.sp {{\n{sp}        }} else {{\n{dense_round}        }}\n")
+        }
+        None => dense_round,
+    };
     let _ = write!(
         code,
         r#"pub fn static_eval(w: &mut World, k: &mut Kernel<World>) {{
@@ -7412,9 +7725,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
 {p5}{entry}{p6}{phase1}    let mut iter = 0u32;
     while moved {{
         moved = false;
-{p7}{sample}{gflags}        if !({any_expr}) {{ break; }}
-        k.static_nba = true;
-{c3}{p8}{copyin}{run}{p9}{commit}{fin}{p10}{dly_drain}        eval_post(s, k);
+{round}{p10}{dly_drain}        eval_post(s, k);
         moved = {round_check};
         iter += 1;
         if iter >= {lim} {{
@@ -8509,6 +8820,33 @@ fn dispatch_tree(scrut: &str, arms: &[(usize, String)]) -> String {
 #[cfg(test)]
 mod mentions_tests {
     use super::*;
+
+    /// A trigger on a bit of a vector names the vector as its source (`trig_source`).
+    #[test]
+    fn bit_triggers_name_their_vector() {
+        assert_eq!(trig_source("s.v12"), Some(12));
+        assert_eq!(trig_source("((s.v4840) & 0x1u8)"), Some(4840));
+        assert_eq!(trig_source("((((s.v4823) >> 3)) & 0x1u8)"), Some(4823));
+        assert_eq!(trig_source("((((s.v7) >> 12)) & 0x1u64)"), Some(7));
+        // two variables, a field of a child, a call or a cast is no pure bit of one vector
+        assert_eq!(trig_source("(s.v1 & s.v2)"), None);
+        assert_eq!(trig_source("s.c3.v5"), None);
+        assert_eq!(trig_source("f(s.v5)"), None);
+        assert_eq!(trig_source("((((s.v385) as u8)) & 0x1u8)"), Some(385));
+        assert_eq!(
+            trig_source("((((((s.v385) >> 2)) as u8)) & 0x1u8)"),
+            Some(385)
+        );
+        assert_eq!(trig_source("(s.v5 as f64)"), None);
+        assert_eq!(trig_source("(s.v5 & cf)"), None);
+        assert_eq!(trig_source("0x1u8"), None);
+        assert_eq!(
+            trig_source("(w_get(&s.v25391, 288, 1, 1) as u8)"),
+            Some(25391)
+        );
+        assert_eq!(trig_source("(w_get(&s.v25391, 288, 1, 2) as u8)"), None);
+        assert_eq!(trig_source("(w_get(&s.v25391, x, 1, 1) as u8)"), None);
+    }
 
     /// The lookup form equals the scan over every key.
     #[test]

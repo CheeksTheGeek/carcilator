@@ -1155,7 +1155,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                 t.push_str(sm);
             }
             if nd.kind == Kind::Fn && !nd.pinned {
-                let lines = t.bytes().filter(|&b| b == b'\n').count() + 1;
+                let lines = crate::modsplit::split_lines(&t);
                 if cur_lines > 0 && cur_lines + lines > fn_lines {
                     mods.push(std::mem::take(&mut cur_mod));
                     cur_lines = 0;

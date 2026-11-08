@@ -221,6 +221,20 @@ fn movable_fn(chunk: &str) -> Option<(&str, usize)> {
     Some((name, off + fn_at))
 }
 
+/// A comment `// carc-lines: <n>` in a function makes the module split count it as `n` lines (a
+/// function that replaces `n` lines of statements by a table, `design::init_chunks`).
+pub(crate) const WEIGHT_MARK: &str = "carc-lines: ";
+
+/// The lines of a function item for the module split: its newlines, or the weight it declares.
+pub(crate) fn split_lines(item: &str) -> usize {
+    item.find(WEIGHT_MARK)
+        .and_then(|at| {
+            let r = &item[at + WEIGHT_MARK.len()..];
+            r[..r.find('\n').unwrap_or(r.len())].trim().parse().ok()
+        })
+        .unwrap_or_else(|| item.bytes().filter(|&b| b == b'\n').count() + 1)
+}
+
 /// Move the top-level functions of `src` into `mod m<k>` blocks of about `per` lines each. A
 /// source with fewer than two modules' worth of function lines is returned unchanged.
 pub(crate) fn split_modules(src: String) -> String {
@@ -244,7 +258,7 @@ fn split_at(src: String, per: usize) -> String {
         .iter()
         .zip(&movable)
         .filter(|(_, m)| m.is_some())
-        .map(|(c, _)| c.bytes().filter(|&b| b == b'\n').count() + 1)
+        .map(|(c, _)| split_lines(c))
         .sum();
     if total < 2 * per {
         return src;
@@ -257,7 +271,7 @@ fn split_at(src: String, per: usize) -> String {
         match m {
             None => root.push_str(c),
             Some(at) => {
-                let lines = c.bytes().filter(|&b| b == b'\n').count() + 1;
+                let lines = split_lines(c);
                 if cur_lines > 0 && cur_lines + lines > per {
                     mods.push(std::mem::take(&mut cur));
                     cur_lines = 0;
@@ -301,6 +315,46 @@ mod tests {
         assert!(its[2].trim_start().starts_with("struct S"));
         assert!(its[3].trim_start().starts_with("static X") && its[3].ends_with("}"));
         assert_eq!(its[4], ";");
+    }
+
+    #[test]
+    fn a_table_function_counts_the_lines_it_replaced() {
+        // a table function of 4 lines that stands for 20 statements: with the weight it fills a
+        // module of its own, without it it shares one with the function before it
+        let f = |i: usize| {
+            format!(
+                "#[inline(never)]\nfn f{i}(w: &mut W) {{\n  w.a = 1;\n  w.a = 2;\n  w.a = 3;\n}}\n"
+            )
+        };
+        let tab = |mark: bool| {
+            format!(
+                "#[inline(never)]\nunsafe fn t(p: *mut W) {{\n{}  init(p, \"00\");\n}}\n",
+                if mark {
+                    format!("  // {}20\n", WEIGHT_MARK)
+                } else {
+                    String::new()
+                }
+            )
+        };
+        let mk = |mark: bool| {
+            format!(
+                "struct W {{ a: u8 }}\n{}{}{}{}{}",
+                f(0),
+                tab(mark),
+                f(1),
+                f(2),
+                f(3)
+            )
+        };
+        assert_eq!(split_lines(&tab(true)), 20);
+        assert_eq!(split_lines(&f(0)), 7);
+        let with = split_at(mk(true), 12);
+        let without = split_at(mk(false), 12);
+        assert!(with.contains("mod m4 {"), "{with}");
+        assert!(
+            without.contains("mod m3 {") && !without.contains("mod m4 {"),
+            "{without}"
+        );
     }
 
     #[test]

@@ -273,3 +273,79 @@ mod tests {
         assert!(prepare_group("    pub s1: f64,\n").is_none());
     }
 }
+
+#[cfg(test)]
+mod roundtrip {
+    use super::*;
+    use carcilator_rt::native::bitvec::BitVec;
+    use carcilator_rt::native::ops;
+
+    fn rng(s: &mut u64) -> u64 {
+        *s ^= *s << 13;
+        *s ^= *s >> 7;
+        *s ^= *s << 17;
+        *s
+    }
+
+    /// The loader builds exactly the values the statements would: random widths (0 to 300),
+    /// values with bits above the width and unknown bits, gaps between slots, every record kind.
+    #[test]
+    fn the_loaded_values_are_the_constructors_values() {
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        let mut recs: Vec<(usize, Rec)> = Vec::new();
+        let mut want: Vec<(usize, BitVec)> = Vec::new();
+        let mut slot = 0usize;
+        for i in 0..4000 {
+            slot += (rng(&mut s) % 3) as usize;
+            let w = if i % 7 == 0 {
+                1
+            } else {
+                (rng(&mut s) % 301) as u32
+            };
+            let n = limbs(w);
+            let kind = rng(&mut s) % 8;
+            let mut plane = |zero_unk: bool| -> Vec<u64> {
+                (0..n)
+                    .map(|_| match rng(&mut s) % 4 {
+                        0 => 0,
+                        1 => !0,
+                        _ if zero_unk => rng(&mut s) & 0xff,
+                        _ => rng(&mut s),
+                    })
+                    .collect()
+            };
+            let val = plane(true);
+            let unk = plane(false);
+            let w2_rand = (rng(&mut s) % 301) as u32;
+            let (rec, bv) = match kind {
+                0 => (Rec::Zero(w), BitVec::zero(w)),
+                1 => (Rec::AllX(w), BitVec::all_x(w)),
+                2 => (Rec::AllZ(w), BitVec::all_z(w)),
+                3 => (Rec::Ones(w), BitVec::ones(w)),
+                k => {
+                    let unk = if k < 6 { vec![0; n] } else { unk };
+                    let w2 = if k == 7 { w2_rand } else { w };
+                    let bv = ops::fit(BitVec::from_planes(w, &val, &unk), w2, false);
+                    (Rec::Planes { w, w2, val, unk }, bv)
+                }
+            };
+            recs.push((slot, rec));
+            want.push((slot, bv));
+            slot += 1;
+        }
+        let tab = encode(&recs);
+        let mut got: Vec<std::mem::MaybeUninit<BitVec>> =
+            (0..slot).map(|_| std::mem::MaybeUninit::uninit()).collect();
+        // SAFETY: `got` has a slot for every record and none holds a live value
+        unsafe { ops::init_bitvecs(got.as_mut_ptr().cast(), &tab) };
+        for (k, bv) in want {
+            // SAFETY: the table wrote slot `k`
+            let g = unsafe { got[k].assume_init_ref() };
+            assert_eq!(g, &bv, "slot {k}");
+            assert_eq!(
+                (g.width(), g.val_plane(), g.unk_plane()),
+                (bv.width(), bv.val_plane(), bv.unk_plane())
+            );
+        }
+    }
+}

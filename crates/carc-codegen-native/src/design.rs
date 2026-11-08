@@ -187,9 +187,9 @@ pub(crate) fn chunk_lines(
 /// call statements). Every field of `ty` must appear in `entries` (`(name, expr)`) exactly once.
 ///
 /// `tabs` maps a group number `j` to the slots of the `BitVec` fields of group struct `g<j>`
-/// (`inittab::prepare_group`: `#[repr(C)]`, `BitVec` fields first). An entry `g<j>.<field>` with
-/// a constant `BitVec` initialiser goes into the table of its group, written by one
-/// `<prefix>_t<j>` function calling `ops::init_bitvecs`; the other entries keep their statement.
+/// (`inittab::prepare_group`: `#[repr(C)]`, `BitVec` fields first). The entries `g<j>.<field>` of
+/// a chunk with a constant `BitVec` initialiser are written by one `ops::init_bitvecs` call per
+/// group from the table of the chunk; the other entries keep their statement.
 pub(crate) fn init_chunks(
     ty: &str,
     prefix: &str,
@@ -199,36 +199,45 @@ pub(crate) fn init_chunks(
 ) -> (String, String) {
     let mut fns = String::new();
     let mut calls = String::new();
-    let mut tabled: BTreeMap<usize, Vec<(usize, crate::inittab::Rec)>> = BTreeMap::new();
-    let mut rest: Vec<&(String, String)> = Vec::new();
-    for en in entries {
-        let slot =
-            en.0.split_once('.')
-                .and_then(|(g, f)| Some((g.strip_prefix('g')?.parse::<usize>().ok()?, f)))
-                .and_then(|(j, f)| Some((j, *tabs.get(&j)?.get(f)?)))
-                .and_then(|(j, k)| Some((j, k, crate::inittab::parse(&en.1)?)));
-        match slot {
-            Some((j, k, rec)) => tabled.entry(j).or_default().push((k, rec)),
-            None => rest.push(en),
-        }
-    }
-    for (j, mut recs) in tabled {
-        recs.sort_by_key(|r| r.0);
-        let tab = crate::inittab::encode(&recs);
-        let _ = write!(
-            fns,
-            "#[inline(never)]\nunsafe fn {prefix}_t{j}(p: *mut {ty}) {{\n    ops::init_bitvecs(std::ptr::addr_of_mut!((*p).g{j}) as *mut BitVec, \"{tab}\");\n}}\n\n"
-        );
-        let _ = writeln!(calls, "        {prefix}_t{j}(p);");
-    }
-    for (j, ch) in rest.chunks(max.max(1)).enumerate() {
+    for (j, ch) in entries.chunks(max.max(1)).enumerate() {
+        let mut tabled: BTreeMap<usize, Vec<(usize, crate::inittab::Rec)>> = BTreeMap::new();
         let mut b = String::new();
         for (n, e) in ch {
-            let _ = writeln!(b, "    std::ptr::addr_of_mut!((*p).{n}).write({e});");
+            let slot = n
+                .split_once('.')
+                .and_then(|(g, f)| Some((g.strip_prefix('g')?.parse::<usize>().ok()?, f)))
+                .and_then(|(g, f)| Some((g, *tabs.get(&g)?.get(f)?)))
+                .and_then(|(g, k)| Some((g, k, crate::inittab::parse(e)?)));
+            match slot {
+                Some((g, k, rec)) => tabled.entry(g).or_default().push((k, rec)),
+                None => {
+                    let _ = writeln!(b, "    std::ptr::addr_of_mut!((*p).{n}).write({e});");
+                }
+            }
         }
+        // the lines the statements of the chunk would take: the attribute, the signature, the
+        // closing brace and one per field. The module split counts lines (`modsplit.rs`), and
+        // the table must not move the module boundaries of the code after it: where a function
+        // lands in a code generation unit decides what LLVM inlines into it (Vortex: +0.6 %
+        // instructions from a boundary moved by 16 000 lines).
+        let weight = ch.len() + 3;
+        let mut t = String::new();
+        for (g, mut recs) in tabled {
+            recs.sort_by_key(|r| r.0);
+            let tab = crate::inittab::encode(&recs);
+            let _ = writeln!(
+                t,
+                "    ops::init_bitvecs(std::ptr::addr_of_mut!((*p).g{g}) as *mut BitVec, \"{tab}\");"
+            );
+        }
+        let marker = if t.is_empty() {
+            String::new()
+        } else {
+            format!("    // {}{weight}\n", crate::modsplit::WEIGHT_MARK)
+        };
         let _ = write!(
             fns,
-            "#[inline(never)]\nunsafe fn {prefix}_{j}(p: *mut {ty}) {{\n{b}}}\n\n"
+            "#[inline(never)]\nunsafe fn {prefix}_{j}(p: *mut {ty}) {{\n{marker}{t}{b}}}\n\n"
         );
         let _ = writeln!(calls, "        {prefix}_{j}(p);");
     }

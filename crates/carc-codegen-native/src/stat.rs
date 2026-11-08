@@ -400,6 +400,9 @@ fn flush_seg(run: &mut String, commit: &mut String, fw_set: &mut String, words: 
 
 /// The arms of one `cm` word in bit order, the bodies of the units sharing a bit one after the
 /// other (a cluster of clocked units).
+/// The bits a variable's change sets: (array, word) -> mask.
+type MarkParts = BTreeMap<(&'static str, usize), u64>;
+
 /// An arm of a `crun` dispatch longer than this (bytes of source) is outlined.
 const CRUN_ARM_OUTLINE: usize = 4096;
 
@@ -6329,7 +6332,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let mut wrap_pre = String::new();
             let mut wrap_post = String::new();
             // the scalar outputs of the unit with their marks (branch-free case), for `wrap_any`
-            let mut wrap_vars: Vec<(usize, BTreeMap<(&'static str, usize), u64>)> = Vec::new();
+            let mut wrap_vars: Vec<(usize, MarkParts)> = Vec::new();
             if dirty_readers.is_some()
                 && let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index()))
             {
@@ -6378,7 +6381,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         })
                     };
                     let mut used_blocks: BTreeSet<usize> = BTreeSet::new();
-                    for (_, vs) in grp.iter() {
+                    for vs in grp.values() {
                         for v in vs {
                             if let Some((k, _)) = in_block(v) {
                                 used_blocks.insert(k);

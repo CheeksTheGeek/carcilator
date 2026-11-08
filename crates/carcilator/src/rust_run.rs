@@ -124,20 +124,21 @@ fn rustc_threads(ws: &Path) -> Option<usize> {
     if std::env::var_os("CARC_NO_RUSTC_THREADS").is_some() {
         return None;
     }
-    let n = match std::env::var("CARC_RUSTC_THREADS")
+    let given = std::env::var("CARC_RUSTC_THREADS")
         .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-    {
-        Some(n) => n,
-        None => std::thread::available_parallelism()
+        .and_then(|v| v.parse::<usize>().ok());
+    let mut n = given.unwrap_or_else(|| {
+        std::thread::available_parallelism()
             .map_or(1, |n| n.get())
-            .min(8),
-    };
+            .min(8)
+    });
     if n < 2 {
         return None;
     }
     let mut biggest = 0u64;
+    let mut crates = 0usize;
     for c in std::fs::read_dir(ws.join("c")).ok()?.flatten() {
+        crates += 1;
         let Ok(rd) = std::fs::read_dir(c.path().join("src")) else {
             continue;
         };
@@ -148,8 +149,18 @@ fn rustc_threads(ws: &Path) -> Option<usize> {
             .sum::<u64>();
         biggest = biggest.max(bytes);
     }
+    // Several crates build side by side (cargo runs one rustc per ready crate): each front end then
+    // needs fewer threads, and the others only add system time (XiangShan mini, 6 CPUs, 24 crates:
+    // 146 s at 6 threads, 128 s at 3; CPU 620 s against 493 s). `CARC_RUSTC_THREADS=<n>` is taken as given.
+    if given.is_none() && crates > MANY_CRATES {
+        n = n.min(MANY_CRATES_THREADS);
+    }
     (biggest >= rustc_threads_min_bytes()).then_some(n)
 }
+
+/// A workspace with more library crates than this runs a few front-end threads per rustc.
+const MANY_CRATES: usize = 4;
+const MANY_CRATES_THREADS: usize = 3;
 
 /// `cargo build` of one package of a generated workspace: the Rust equivalent of the `make`
 /// Verilator runs for `--build`. `-j`/`--build-jobs` become cargo's `-j`; without either cargo

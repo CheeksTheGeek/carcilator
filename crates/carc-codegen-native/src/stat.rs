@@ -3874,7 +3874,7 @@ fn plan_with(
             let n = d.defs[top_def].vars[carc_ir::VarId::new(v)].name.as_str();
             n.contains("reset") || n.contains("rst")
         };
-        let no_guard = std::env::var_os("CARC_NO_GUARD_WAKE").is_some();
+        let no_guard = !crate::guard::guard_wake();
         for g in &sch.clocked {
             for u in &g.units {
                 let key = (insts[&u.inst].def.index(), u.unit.index());

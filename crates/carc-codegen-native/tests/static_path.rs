@@ -3295,7 +3295,7 @@ fn initial_written_registers_are_skippable_units() {
 
 /// v8-guard: a register that reads a free-running counter only under an enable is woken by the
 /// counter only while the enable holds (`guard.rs`). Native equals the interpreter with and without
-/// the pass (`CARC_NO_GUARD_WAKE=1`), and only with the pass does the commit of the counter test
+/// the pass (`CARC_GUARD_WAKE=1`, and `CARC_NO_GUARD_WAKE=1` wins), and only with the pass does the commit of the counter test
 /// the guards (`)) as u64).wrapping_neg() & 0x` in the mark of `cm`).
 #[test]
 fn guarded_data_reads_wake_only_while_the_guard_holds() {
@@ -3306,6 +3306,7 @@ fn guarded_data_reads_wake_only_while_the_guard_holds() {
     unsafe { std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1") };
     // (the reducer has few readers per variable: test them all)
     unsafe { std::env::set_var("CARC_GD_MIN", "1") };
+    unsafe { std::env::set_var("CARC_GUARD_WAKE", "1") };
     for off in [true, false] {
         unsafe {
             if off {
@@ -3323,6 +3324,18 @@ fn guarded_data_reads_wake_only_while_the_guard_holds() {
                 .count(),
         );
     }
+    // off by default: without `CARC_GUARD_WAKE` no guard is tested either
+    unsafe { std::env::remove_var("CARC_GUARD_WAKE") };
+    {
+        let d = elaborate_file(&path);
+        let got = run_generated(&d, "guardwake_default");
+        assert_eq!(want.as_ref().unwrap(), &got, "native (default) differs");
+        let n = last_source()
+            .matches(")) as u64).wrapping_neg() & 0x")
+            .count();
+        assert_eq!(n, 0, "the guard wake must be off by default");
+    }
+    unsafe { std::env::set_var("CARC_GUARD_WAKE", "1") };
     // the wake-correlated clustering (`CARC_CLJ`) and the units without the test of the comb clusters
     for (k, v) in [
         ("CARC_CLJ", "50"),
@@ -3337,6 +3350,7 @@ fn guarded_data_reads_wake_only_while_the_guard_holds() {
     }
     unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
     unsafe { std::env::remove_var("CARC_GD_MIN") };
+    unsafe { std::env::remove_var("CARC_GUARD_WAKE") };
     assert!(want.unwrap().1.contains("acc="), "the design must print");
     assert_eq!(tests[0], 0, "with the switch no guard is tested: {tests:?}");
     assert!(

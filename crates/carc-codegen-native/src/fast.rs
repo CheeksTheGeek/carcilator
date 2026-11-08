@@ -4879,7 +4879,7 @@ impl<'a> Fast<'a> {
             if mode == FMode::Unit
                 && self.proc.is_none()
                 && self.split.is_none()
-                && std::env::var_os("CARC_NO_GUARD_WAKE").is_none()
+                && crate::guard::guard_wake()
             {
                 let nofwd = HashMap::new();
                 let fwd = if self.fwd.is_empty() {

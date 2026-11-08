@@ -57,6 +57,13 @@ impl Atom {
     }
 }
 
+/// Is the guarded wake on? Opt in with `CARC_GUARD_WAKE=1` (generation time); `CARC_NO_GUARD_WAKE=1` wins.
+/// Off by default: measured on XiangShan mini-chisel3/6 it costs 2-3 % of the cycles (docs/spikes/v8-guard.md).
+pub(crate) fn guard_wake() -> bool {
+    std::env::var_os("CARC_GUARD_WAKE").is_some()
+        && std::env::var_os("CARC_NO_GUARD_WAKE").is_none()
+}
+
 /// The facts a read is under: a disjunction of conjunctions of atoms.
 pub(crate) type Conjs = Vec<Vec<Atom>>;
 

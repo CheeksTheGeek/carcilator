@@ -468,15 +468,27 @@ pub fn first_branch_reads(env: Env<'_>, sums: &Summaries, body: &Body) -> Access
 /// nothing, and a run is never missed: the reads are among the terms.
 ///
 /// `CARC_NO_LATCH_GATE=1` keeps every such unit a `Level` unit (A/B). Returns the number promoted.
-/// A body bigger than this many IR values stays a memoised `Level` unit: the compare of its terms is
-/// cheap next to the body (an FSM next-state block of 100 values read six terms; run on every
-/// pass of its cluster it cost XuanTie-E902 40% more instructions), while a clock gate's latch is
-/// 8 to 18 values. `CARC_LATCH_MAX=<n>` changes it.
+/// Size no longer decides (lane v8-memo): a body bigger than `CARC_LATCH_MAX=<n>` IR values stays a
+/// memoised `Level` unit (set it to 32 for the v8-nvdla5 rule). The old cap (24, then 32) kept
+/// XuanTie-E902's FSM blocks memoised because lifting it cost +42 % instructions, but the cost was
+/// not the size: a few promoted blocks sat on a combinational loop, and the loop's settle passes
+/// then ran their whole bodies every time (see `on_loop` below, `docs/spikes/v8-memo.md`).
 fn latch_max_values() -> usize {
     std::env::var("CARC_LATCH_MAX")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(24)
+        .unwrap_or(usize::MAX)
+}
+
+/// Only with a `CARC_LATCH_MAX` below the body size: such a body is still promoted when it has
+/// many event terms (terms >= values / ratio), the shape of NVDLA's CMAC
+/// `always @(x0 or x1 .. or x128)` blocks. `CARC_LATCH_TERMS=<n>` sets the ratio (default 2; 0
+/// turns the rule off).
+fn latch_term_ratio() -> usize {
+    std::env::var("CARC_LATCH_TERMS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2)
 }
 
 fn body_size(env: Env<'_>, u: &Unit) -> usize {
@@ -503,14 +515,18 @@ pub fn promote_level_latches(env: Env<'_>, units: &mut IndexVec<UnitId, Unit>) -
         let Sensitivity::Explicit(ev) = &pr.sens else {
             continue;
         };
-        if u.class != UnitClass::Level
-            || pr.kind != ProcKind::Always
-            || u.watches.is_empty()
+        let reject = if u.class != UnitClass::Level {
+            Some("not a Level unit")
+        } else if pr.kind != ProcKind::Always {
+            Some("not an `always`")
+        } else if u.watches.is_empty()
             || !u
                 .watches
                 .iter()
                 .all(|w| w.edge == Edge::Change && w.iff_reads.is_empty())
-            || u.flags.suspends
+        {
+            Some("an edge or `iff` term")
+        } else if u.flags.suspends
             || u.flags.side_effects
             || u.flags.opaque_calls
             || u.flags.dpi
@@ -518,16 +534,36 @@ pub fn promote_level_latches(env: Env<'_>, units: &mut IndexVec<UnitId, Unit>) -
             || u.flags.forces
             || u.flags.forks
             || u.flags.finishes
-            || !u.writes_nba.is_empty()
-            || !u.forced.is_empty()
-            || u.writes.is_empty()
-            || u.reads.overlaps(&u.writes)
-            || !u.reads.subtract(&u.trigger).is_empty()
         {
+            Some("calls, system tasks or suspends")
+        } else if !u.writes_nba.is_empty() || !u.forced.is_empty() {
+            Some("non-blocking write or force")
+        } else if u.writes.is_empty() {
+            Some("writes nothing")
+        } else if u.reads.overlaps(&u.writes) {
+            Some("reads what it writes")
+        } else if !u.reads.subtract(&u.trigger).is_empty() {
+            Some("reads outside its event terms")
+        } else {
+            None
+        };
+        if let Some(why) = reject {
+            if why != "not a Level unit" && std::env::var_os("CARC_LATCH_LOG").is_some() {
+                eprintln!("LATCH reject {id:?}: {why}");
+            }
             continue;
         }
         let body = &df.bodies[pr.body];
-        if body.values.len() > latch_max_values() {
+        if body.values.len() > latch_max_values()
+            && u.watches.len() * latch_term_ratio() < body.values.len()
+        {
+            if std::env::var_os("CARC_LATCH_LOG").is_some() {
+                eprintln!(
+                    "LATCH big {id:?}: {} values, {} terms",
+                    body.values.len(),
+                    u.watches.len()
+                );
+            }
             continue;
         }
         let time0 = carc_ir::runs_at_time0(df, body, ev, |c| match c {
@@ -538,6 +574,11 @@ pub fn promote_level_latches(env: Env<'_>, units: &mut IndexVec<UnitId, Unit>) -
             continue;
         }
         // what it writes: plain variables of the Definition
+        // (an `output` port and a plain `wire` count when nothing else drives them: the parent only
+        // reads a port, and the one-writer rule below covers the other units of the Definition and
+        // every hierarchical write. Flattening makes NVDLA's booth encoders write `output reg`
+        // ports and the `wire` they connect to; `CARC_NO_LATCH_PORTS=1` keeps them Level units.)
+        let ports = std::env::var_os("CARC_NO_LATCH_PORTS").is_none();
         let plain = u.writes.iter().all(|a| {
             let info = &env.slots.slots[a.slot];
             matches!(
@@ -547,9 +588,51 @@ pub fn promote_level_latches(env: Env<'_>, units: &mut IndexVec<UnitId, Unit>) -
                     Some(VarKind::Variable { .. })
                 ) if !df.vars[*v].attrs.public
             ) && !info.constant
+                || ports
+                    && matches!(
+                        (&info.kind, &info.var_kind),
+                        (
+                            crate::slots::SlotKind::Var(v),
+                            Some(VarKind::Net {
+                                kind: NetKind::Wire | NetKind::Uwire,
+                                resolution: Resolution::Wire
+                            })
+                        ) if !df.vars[*v].attrs.public && !df.vars[*v].attrs.proc_tri
+                    )
+                    && !info.constant
+                || ports
+                    && matches!(
+                        (&info.kind, &info.var_kind),
+                        (
+                            crate::slots::SlotKind::Var(v),
+                            Some(VarKind::Port {
+                                dir: carc_ir::PortDir::Output
+                            })
+                        ) if !df.vars[*v].attrs.public && !df.vars[*v].attrs.proc_tri
+                    )
+                    && !info.constant
         });
         if plain {
             cand.push(id);
+        } else if std::env::var_os("CARC_LATCH_LOG").is_some() {
+            let w: Vec<String> = u
+                .writes
+                .iter()
+                .map(|a| {
+                    let i = &env.slots.slots[a.slot];
+                    format!(
+                        "{}:{:?}",
+                        env.slots.name(env.d, env.def, a.slot),
+                        i.var_kind.as_ref().map(|k| match k {
+                            VarKind::Port { dir } => format!("port {dir:?}"),
+                            VarKind::Net { .. } => "net".to_string(),
+                            VarKind::Variable { .. } => "var".to_string(),
+                            VarKind::Param { .. } => "param".to_string(),
+                        })
+                    )
+                })
+                .collect();
+            eprintln!("LATCH notplain {id:?} {w:?}");
         }
     }
     if cand.is_empty() {
@@ -591,8 +674,29 @@ pub fn promote_level_latches(env: Env<'_>, units: &mut IndexVec<UnitId, Unit>) -
             }
         }
     }
+    // A unit on a combinational loop stays a memoised Level unit: the loop is settled by running
+    // its members until nothing moves, and a promoted member runs its whole body on every pass
+    // where the memo lets only a changed pass through (XuanTie-E902: promoting the register-file
+    // and clock-aligner blocks that sit on a loop made one settle loop 39 % of all instructions).
+    // `CARC_LATCH_ON_LOOPS=1` promotes them anyway (A/B).
+    let on_loop: std::collections::HashSet<UnitId> =
+        if std::env::var_os("CARC_LATCH_ON_LOOPS").is_some() {
+            Default::default()
+        } else {
+            crate::comb::CombGraph::build(units)
+                .cycles
+                .iter()
+                .flat_map(|c| c.units.iter().copied())
+                .collect()
+        };
     let mut n = 0;
     for id in cand {
+        if on_loop.contains(&id) {
+            if std::env::var_os("CARC_LATCH_LOG").is_some() {
+                eprintln!("LATCH loop {id:?}: on a combinational loop, stays a Level unit");
+            }
+            continue;
+        }
         let u = &units[id];
         let single = u
             .writes
@@ -607,8 +711,10 @@ pub fn promote_level_latches(env: Env<'_>, units: &mut IndexVec<UnitId, Unit>) -
             });
         if std::env::var_os("CARC_LATCH_LOG").is_some() {
             eprintln!(
-                "LATCH cand {id:?} single {single} hier_free {hier_free} body {} writes {:?}",
+                "LATCH cand def {} {id:?} single {single} hier_free {hier_free} body {} terms {} writes {:?}",
+                env.def.index(),
                 body_size(env, &units[id]),
+                u.watches.len(),
                 u.writes
                     .iter()
                     .map(|a| (a.slot, writers.get(&a.slot).copied()))

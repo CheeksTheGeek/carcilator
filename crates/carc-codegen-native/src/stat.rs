@@ -1562,15 +1562,58 @@ fn plan_with(
             } else {
                 diff.join(" || ")
             };
-            let first_run = if comb0 || crate::ty::x_init_edge() {
-                format!("\n        {inner}(s);")
+            let first_run = comb0 || crate::ty::x_init_edge();
+            // `CARC_PROF_LEVEL=1` (measurement): per Level unit the calls of the wrapper and the
+            // runs of its body, printed to stderr at exit as `LVPROF <def> <unit> <calls> <runs> terms <t> values <v>`
+            let (pc, pr) = if std::env::var_os("CARC_PROF_LEVEL").is_some() {
+                let _ = write!(
+                    text,
+                    "static LVC_{di}_{ui}: [std::sync::atomic::AtomicU64; 2] = [const {{ std::sync::atomic::AtomicU64::new(0) }}; 2];\nfn lvd_{di}_{ui}() {{ eprintln!(\"LVPROF {di} {ui} {{}} {{}} terms {{}} values {{}}\", LVC_{di}_{ui}[0].load(std::sync::atomic::Ordering::Relaxed), LVC_{di}_{ui}[1].load(std::sync::atomic::Ordering::Relaxed), {}, {}); }}\n",
+                    terms.len(),
+                    body.values.len()
+                );
+                (
+                    format!(
+                        "    if LVC_{di}_{ui}[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {{ carcilator_rt::native::kernel::at_exit(lvd_{di}_{ui}); }}\n"
+                    ),
+                    format!(
+                        "LVC_{di}_{ui}[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed); "
+                    ),
+                )
             } else {
-                String::new()
+                (String::new(), String::new())
             };
-            let _ = write!(
-                text,
-                "#[inline(never)]\npub fn {name}(s: &mut D{di}) {{\n{cur}    if !s.lvi{ui} {{\n        s.lvi{ui} = true;{upd}{first_run}\n    }} else if {cond} {{\n        {upd}\n        {inner}(s);\n    }}\n}}\n"
-            );
+            // The terms are stored once: the first call and a changed call share the store
+            // (`CARC_NO_MEMO_ONCE=1`, generation time, keeps the two copies for an A/B run). A
+            // memo of 129 terms is 129 compares and 129 stores of code, not 258. The shared form
+            // costs a flag on the path that runs the body, which a memo of a few terms does not
+            // earn back (the mac16 reducer: +0.3 % instructions, +4 % cycles with 3-term memos):
+            // it is used from `CARC_MEMO_ONCE_MIN` terms (default 8).
+            let once_min: usize = std::env::var("CARC_MEMO_ONCE_MIN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(8);
+            if std::env::var_os("CARC_NO_MEMO_ONCE").is_none() && terms.len() >= once_min {
+                let body_call = if first_run {
+                    format!("{pr}{inner}(s);")
+                } else {
+                    format!("if !first {{ {pr}{inner}(s); }}")
+                };
+                let _ = write!(
+                    text,
+                    "#[inline(never)]\npub fn {name}(s: &mut D{di}) {{\n{pc}{cur}    let first = !s.lvi{ui};\n    if first || {cond} {{\n        s.lvi{ui} = true;{upd}\n        {body_call}\n    }}\n}}\n"
+                );
+            } else {
+                let first_call = if first_run {
+                    format!("\n        {inner}(s);")
+                } else {
+                    String::new()
+                };
+                let _ = write!(
+                    text,
+                    "#[inline(never)]\npub fn {name}(s: &mut D{di}) {{\n{pc}{cur}    if !s.lvi{ui} {{\n        s.lvi{ui} = true;{upd}{first_call}\n    }} else if {cond} {{\n        {pr}{upd}\n        {inner}(s);\n    }}\n}}\n"
+                );
+            }
         }
         add_flush(&mut text, &name, ((di as u32) << 20) | ui as u32);
         unit_text.insert((di, ui), (text, n));
@@ -4941,6 +4984,59 @@ fn plan_with(
     } else {
         Vec::new()
     };
+    // `CARC_PROF_LEVEL=1` (measurement, with the per-unit counters of the Level wrappers): for every
+    // Level unit the inputs its cluster has besides the unit's own event terms
+    // (`LVCL <def> <unit> cluster <c> steps <n> ext <inputs> extra <inputs that are not terms>`).
+    if std::env::var_os("CARC_PROF_LEVEL").is_some() && dirty_readers.is_some() {
+        for (i, st) in dsteps.iter().enumerate() {
+            let CombStep::Unit(u) = st else { continue };
+            if u.inst != top {
+                continue;
+            }
+            let key = (top_def.index(), u.unit.index());
+            let Some(t) = level_info.get(&key) else {
+                continue;
+            };
+            let c = cl_of[i];
+            let (lo, hi) = (cl_start[c], cl_start[c + 1]);
+            let terms: BTreeSet<usize> = t.iter().map(|x| x.2).collect();
+            let mut done: BTreeSet<&String> = BTreeSet::new();
+            let mut ext: BTreeSet<usize> = BTreeSet::new();
+            for io in &ios[lo..hi] {
+                for r in &io.0 {
+                    if !done.contains(r)
+                        && let Some(v) = var_of(r)
+                    {
+                        ext.insert(v);
+                    }
+                }
+                done.extend(io.1.iter());
+            }
+            let extra = ext.iter().filter(|v| !terms.contains(v)).count();
+            // the units that write the terms, and how many of those are clocked
+            let mut writers: BTreeSet<(usize, usize)> = BTreeSet::new();
+            for (k, (_, wr)) in &fn_io {
+                if wr
+                    .iter()
+                    .any(|x| x.0 == "s" && x.2 == top_def && terms.contains(&x.1))
+                {
+                    writers.insert(*k);
+                }
+            }
+            let wclk = writers
+                .iter()
+                .filter(|k| clocked_units.contains(*k))
+                .count();
+            eprintln!(
+                "LVCL {} {} cluster {c} steps {} ext {} extra {extra} wr {} wclk {wclk}",
+                key.0,
+                key.1,
+                hi - lo,
+                ext.len(),
+                writers.len()
+            );
+        }
+    }
     let any_skip = std::env::var_os("CARC_NO_ANY_SKIP").is_none();
     // `CARC_NO_UNIT_ANY=1` (generation time): one compare-and-mark per output of a unit's wrapper
     let wrap_any = std::env::var_os("CARC_NO_UNIT_ANY").is_none();

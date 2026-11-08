@@ -106,10 +106,20 @@ fn blocks(section: &str) -> Option<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for l in section.lines() {
         if let Some(r) = l.strip_prefix("        if g")
-            && let Some((n, rest)) = digits(r)
-            && rest.starts_with(" {")
+            && let Some((n, mut rest)) = digits(r)
+            && (rest.starts_with(" {") || rest.starts_with(" | g"))
         {
-            out.push(format!("        if gv[{n}]{rest}\n"));
+            // `if gA | gB {`: adjacent blocks with one body (`sparse::merge_identical_blocks`)
+            let mut cond = format!("gv[{n}]");
+            while let Some(r2) = rest.strip_prefix(" | g") {
+                let (m, r3) = digits(r2)?;
+                let _ = write!(cond, " | gv[{m}]");
+                rest = r3;
+            }
+            if !rest.starts_with(" {") {
+                return None;
+            }
+            out.push(format!("        if {cond}{rest}\n"));
         } else if l.starts_with("        fw[") {
             out.push(fw_stmt(l)?);
         } else if l.starts_with("        if fw[") || l.starts_with("        if s.rn[") {
@@ -290,6 +300,9 @@ mod tests {
         let sp = split(0, n, n, &sample, &gflags, "", &run, "").expect("split");
         assert!(sp.run.contains("evr_0(s, k, &gv);") && sp.code.contains("fn evr_0("));
         assert!(sp.code.contains("if gv[5] {"));
+        let merged = "        if g1 | g2 {\nu(s);\n        }\n";
+        let b = blocks(merged).expect("blocks");
+        assert_eq!(b[0], "        if gv[1] | gv[2] {\nu(s);\n        }\n");
         assert_eq!(sp.any_expr, "gv.iter().any(|b| *b)");
     }
 

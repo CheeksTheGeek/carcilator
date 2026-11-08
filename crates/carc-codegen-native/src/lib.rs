@@ -35,6 +35,7 @@ mod idxsel;
 pub mod inline_rust;
 mod nbalatch;
 mod parity;
+mod sparse;
 pub use bitfold::{Config as BitFoldConfig, fold_bit_loops};
 pub use nbalatch::fold_nba_latches;
 pub use parity::fold_parity;

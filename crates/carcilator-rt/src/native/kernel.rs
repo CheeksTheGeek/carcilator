@@ -793,6 +793,29 @@ pub struct Kernel<W> {
     initial_changes_done: bool,
 }
 
+/// Runs `f` when the process exits (measurement dumps of generated code: `CARC_PROF_CL`,
+/// `CARC_PROF_WAKE`, `CARC_PROF_UNITS`). A plain Rust function, so the generated crate splitter
+/// does not pin the dumping code to the binary crate the way an `extern "C"` callback is.
+pub fn at_exit(f: fn()) {
+    use std::sync::Mutex;
+    static CBS: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
+    extern "C" fn run_all() {
+        let v: Vec<fn()> = CBS.lock().map(|g| g.clone()).unwrap_or_default();
+        for f in v {
+            f();
+        }
+    }
+    let first = {
+        let mut g = CBS.lock().unwrap_or_else(|e| e.into_inner());
+        g.push(f);
+        g.len() == 1
+    };
+    if first {
+        // SAFETY: `run_all` is a plain `extern "C" fn()`.
+        unsafe { libc::atexit(run_all) };
+    }
+}
+
 /// `CARC_RT_PROF=1`: a SIGPROF sampler attributing time to kernel phases and, for generated
 /// process bodies, to threads. Only atomics are touched by the handler.
 mod prof {

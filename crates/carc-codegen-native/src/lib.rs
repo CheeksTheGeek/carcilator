@@ -584,6 +584,29 @@ fn write_if_changed(path: &Path, content: &[u8], count: &mut usize) -> std::io::
     Ok(())
 }
 
+/// `RUSTFLAGS` for building a generated workspace: `existing` (the caller's value) plus
+/// `-C relro-level=partial`.
+///
+/// rustc defaults to full RELRO on x86-64 Linux and then disables the PLT, so every call from one
+/// generated crate to a function of another (a cluster calling its unit functions: 66 000 of them
+/// in NVDLA) is `call *foo@GOTPCREL(%rip)`, an indirect call through the GOT that the linker does
+/// not relax (rustc emits the non-relaxable relocation). With partial RELRO the call is
+/// `call foo@PLT`, which the linker resolves to a direct `call foo` for a function defined in the
+/// executable. A model that executes tens of thousands of distinct call sites per simulated cycle
+/// is front-end bound and a synthetic 20 000-function benchmark runs 1.6-2x faster with direct
+/// calls (docs/spikes/v8-nvdla2.md). `CARC_FULL_RELRO=1` keeps rustc's default.
+#[must_use]
+pub fn rustflags(existing: &str) -> String {
+    if std::env::var_os("CARC_FULL_RELRO").is_some() || existing.contains("relro-level") {
+        return existing.to_string();
+    }
+    if existing.is_empty() {
+        "-C relro-level=partial".to_string()
+    } else {
+        format!("{existing} -C relro-level=partial")
+    }
+}
+
 /// Cargo profile used by [`build`].
 pub const PROFILE: &str = "release";
 
@@ -597,6 +620,10 @@ pub fn build(report: &GenReport, target_dir: &Path) -> std::io::Result<PathBuf> 
         .arg("--manifest-path")
         .arg(report.workspace.join("Cargo.toml"))
         .env("CARGO_TARGET_DIR", target_dir)
+        .env(
+            "RUSTFLAGS",
+            rustflags(&std::env::var("RUSTFLAGS").unwrap_or_default()),
+        )
         // rustc recurses on nested expressions and blocks; a generated unit nests deeper than the
         // default 8 MB thread stack allows (XuanTie-C910: SIGSEGV in a 100 MB crate).
         .env(

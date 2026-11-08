@@ -714,3 +714,13 @@ output until it suspends.
   `bsg_dlatch` rewritten as `always @(clk_i or data_i)` (which Verilator simulates with the LRM's NBA) the
   Verilator `hello` run is 5481 cycles with an identical probe trace and the Verilator `cmark` run is
   2725898 cycles with `Total ticks : 2604809`, both equal to Carcilator.
+* **`--comb-nba-blocking` (lane v8-compat, opt-in).** `--comb-nba-blocking` or `CARC_COMB_NBA_BLOCKING=1` makes
+  every `<=` without intra-assignment delay in an `always_comb`, `always_latch` or `always @*` execute as a
+  blocking assignment, as Verilator does, and prints one `%Warning-COMBDLY` per affected process (module and
+  process index). It rewrites the elaborated design (`crates/carcilator/src/comb_nba.rs`), so the interpreter, the
+  hybrid and the native generator agree. Not rewritten: `always @(a or b)` with an explicit list (clocked for
+  Verilator as well), `final` blocks, delayed writes, and `<=` inside functions a combinational process calls.
+  The default stays the LRM. With the flag BlackParrot 1x1 `hello`/`cmark`/`dhry` print the same stdout as
+  Verilator (the `Total ticks` lines and the cycle counts agree); the RTLMeter harness enables it with
+  `COMB_NBA_BLOCKING=blackparrot|all|none` (default none). Test: `crates/carcilator/tests/comb_nba_blocking.rs`
+  (BlackParrot's posedge flop -> `~clk` NBA latch -> flop, output equal to the reference Verilator's).

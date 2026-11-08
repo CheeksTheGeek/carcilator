@@ -659,21 +659,33 @@ type MarkParts = BTreeMap<(&'static str, usize), u64>;
 const CRUN_ARM_OUTLINE: usize = 4096;
 
 fn merge_arms(arms: &[(usize, String)]) -> Vec<(usize, String)> {
-    let dedup = std::env::var_os("CARC_NO_ARM_DEDUP").is_none();
     let mut out: Vec<(usize, String)> = Vec::new();
     for (b, t) in arms {
         match out.iter_mut().find(|(ob, _)| ob == b) {
-            Some((_, ot)) if dedup => {
-                // the units of one arm that write the slices of one variable each commit it: a second copy of
-                // a commit line finds `v == n` and changes nothing
+            Some((_, ot)) => ot.push_str(t),
+            None => out.push((*b, t.clone())),
+        }
+    }
+    out
+}
+
+/// [`merge_arms`] for the commit arms (`ccm`): the units of one arm that write the slices of one variable each commit
+/// it, and a second copy of a commit line finds `v == n` and changes nothing, so it is left out
+/// (`CARC_NO_ARM_DEDUP=1` keeps it). Only whole commit lines are compared ([`is_commit_line`]).
+fn merge_commit_arms(arms: &[(usize, String)]) -> Vec<(usize, String)> {
+    if std::env::var_os("CARC_NO_ARM_DEDUP").is_some() {
+        return merge_arms(arms);
+    }
+    let mut out: Vec<(usize, String)> = Vec::new();
+    for (b, t) in arms {
+        match out.iter_mut().find(|(ob, _)| ob == b) {
+            Some((_, ot)) => {
                 for l in t.split_inclusive('\n') {
-                    if is_commit_line(l) && ot.contains(l) {
-                        continue;
+                    if !(is_commit_line(l) && ot.contains(l)) {
+                        ot.push_str(l);
                     }
-                    ot.push_str(l);
                 }
             }
-            Some((_, ot)) => ot.push_str(t),
             None => out.push((*b, t.clone())),
         }
     }
@@ -7395,7 +7407,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n{rn_line}        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
             );
             functions += 1;
-            let arms: String = merge_arms(&arm_commit[w])
+            let arms: String = merge_commit_arms(&arm_commit[w])
                 .iter()
                 .map(|(b, t)| format!("            {b} => {{\n{t}            }}\n"))
                 .collect();

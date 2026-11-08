@@ -4102,6 +4102,18 @@ fn plan_with(
                 let (rd, _) = &fn_io[&key];
                 if silent {
                     silent_units.insert(key);
+                    if std::env::var_os("CARC_SILENT_LOG").is_some() {
+                        let names: Vec<String> = rd
+                            .iter()
+                            .filter(|(pre, _, o)| pre == "s" && *o == top_def)
+                            .map(|(_, v, _)| {
+                                d.defs[top_def].vars[carc_ir::VarId::new(*v)]
+                                    .name
+                                    .to_string()
+                            })
+                            .collect();
+                        eprintln!("carc-native: silent unit {key:?} reads {names:?}");
+                    }
                 }
                 skip_rd.insert(key, rd.iter().map(|(_, v, _)| *v).collect());
             }

@@ -468,24 +468,22 @@ pub fn first_branch_reads(env: Env<'_>, sums: &Summaries, body: &Body) -> Access
 /// nothing, and a run is never missed: the reads are among the terms.
 ///
 /// `CARC_NO_LATCH_GATE=1` keeps every such unit a `Level` unit (A/B). Returns the number promoted.
-/// A body bigger than this many IR values stays a memoised `Level` unit: the compare of its terms is
-/// cheap next to the body (an FSM next-state block of 100 values read six terms; run on every
-/// pass of its cluster it cost XuanTie-E902 40% more instructions), while a clock gate's latch is
-/// 8 to 18 values. `CARC_LATCH_MAX=<n>` changes it.
+/// Size no longer decides (lane v8-memo): a body bigger than `CARC_LATCH_MAX=<n>` IR values stays a
+/// memoised `Level` unit (set it to 32 for the v8-nvdla5 rule). The old cap (24, then 32) kept
+/// XuanTie-E902's FSM blocks memoised because lifting it cost +42 % instructions, but the cost was
+/// not the size: a few promoted blocks sat on a combinational loop, and the loop's settle passes
+/// then ran their whole bodies every time (see `on_loop` below, `docs/spikes/v8-memo.md`).
 fn latch_max_values() -> usize {
     std::env::var("CARC_LATCH_MAX")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(32)
+        .unwrap_or(usize::MAX)
 }
 
-/// A body bigger than [`latch_max_values`] is still promoted when it has many event terms: its
-/// memo compares, copies (twice) and loads every term, about three instructions and a dozen
-/// bytes of code each, so a block of at least `values / ratio` terms pays for the memo about what
-/// its body costs and, run unguarded, stays within a factor of the same size (NVDLA's CMAC
-/// `always @(x0 or x1 .. or x128)` blocks: 129 terms, 64 copies, the memo is seven times the code of the
-/// body and 44 % of its calls find nothing changed; the FSM block above has 6 terms for 100 values).
-/// `CARC_LATCH_TERMS=<n>` sets the ratio (default 2: terms >= values / 2; 0 turns the rule off).
+/// Only with a `CARC_LATCH_MAX` below the body size: such a body is still promoted when it has
+/// many event terms (terms >= values / ratio), the shape of NVDLA's CMAC
+/// `always @(x0 or x1 .. or x128)` blocks. `CARC_LATCH_TERMS=<n>` sets the ratio (default 2; 0
+/// turns the rule off).
 fn latch_term_ratio() -> usize {
     std::env::var("CARC_LATCH_TERMS")
         .ok()
@@ -676,8 +674,29 @@ pub fn promote_level_latches(env: Env<'_>, units: &mut IndexVec<UnitId, Unit>) -
             }
         }
     }
+    // A unit on a combinational loop stays a memoised Level unit: the loop is settled by running
+    // its members until nothing moves, and a promoted member runs its whole body on every pass
+    // where the memo lets only a changed pass through (XuanTie-E902: promoting the register-file
+    // and clock-aligner blocks that sit on a loop made one settle loop 39 % of all instructions).
+    // `CARC_LATCH_ON_LOOPS=1` promotes them anyway (A/B).
+    let on_loop: std::collections::HashSet<UnitId> =
+        if std::env::var_os("CARC_LATCH_ON_LOOPS").is_some() {
+            Default::default()
+        } else {
+            crate::comb::CombGraph::build(units)
+                .cycles
+                .iter()
+                .flat_map(|c| c.units.iter().copied())
+                .collect()
+        };
     let mut n = 0;
     for id in cand {
+        if on_loop.contains(&id) {
+            if std::env::var_os("CARC_LATCH_LOG").is_some() {
+                eprintln!("LATCH loop {id:?}: on a combinational loop, stays a Level unit");
+            }
+            continue;
+        }
         let u = &units[id];
         let single = u
             .writes
@@ -692,7 +711,8 @@ pub fn promote_level_latches(env: Env<'_>, units: &mut IndexVec<UnitId, Unit>) -
             });
         if std::env::var_os("CARC_LATCH_LOG").is_some() {
             eprintln!(
-                "LATCH cand {id:?} single {single} hier_free {hier_free} body {} terms {} writes {:?}",
+                "LATCH cand def {} {id:?} single {single} hier_free {hier_free} body {} terms {} writes {:?}",
+                env.def.index(),
                 body_size(env, &units[id]),
                 u.watches.len(),
                 u.writes

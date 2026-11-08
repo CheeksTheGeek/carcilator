@@ -3169,21 +3169,33 @@ fn unit_wrapper_tests_all_outputs_at_once() {
     let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unitany.sv");
     let mut flags = Vec::new();
+    let mut blocks = Vec::new();
     let mut want = None;
     // the hierarchy is flattened (the dispatch of clocked units is for flat designs)
     unsafe { std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1") };
-    for off in [true, false] {
+    // (CARC_NO_UNIT_ANY, CARC_NO_UNIT_BLOCKS)
+    for (noany, noblocks) in [(true, false), (false, true), (false, false)] {
         unsafe {
-            if off {
+            if noany {
                 std::env::set_var("CARC_NO_UNIT_ANY", "1");
+            }
+            if noblocks {
+                std::env::set_var("CARC_NO_UNIT_BLOCKS", "1");
             }
         }
         let d = elaborate_file(&path);
         let w = want.get_or_insert_with(|| interp(&d)).clone();
-        let got = run_generated(&d, &format!("unitany_{off}"));
-        unsafe { std::env::remove_var("CARC_NO_UNIT_ANY") };
-        assert_eq!(w, got, "native (no_unit_any {off}) differs");
+        let got = run_generated(&d, &format!("unitany_{noany}_{noblocks}"));
+        unsafe {
+            std::env::remove_var("CARC_NO_UNIT_ANY");
+            std::env::remove_var("CARC_NO_UNIT_BLOCKS");
+        }
+        assert_eq!(
+            w, got,
+            "native (no_unit_any {noany}, no_unit_blocks {noblocks}) differs"
+        );
         flags.push(last_source().matches("let uf0 = ").count());
+        blocks.push(last_source().matches("let ub").count());
     }
     unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
     assert!(want.unwrap().1.contains("acc="), "the design must print");
@@ -3191,6 +3203,15 @@ fn unit_wrapper_tests_all_outputs_at_once() {
     assert!(
         flags[1] >= 1,
         "the unit wrapper must group its outputs: {flags:?}"
+    );
+    assert_eq!(blocks[0], 0, "{blocks:?}");
+    assert_eq!(
+        blocks[1], 0,
+        "no block snapshot with CARC_NO_UNIT_BLOCKS: {blocks:?}"
+    );
+    assert!(
+        blocks[2] >= 1,
+        "the outputs must be compared as a block: {blocks:?}"
     );
 }
 

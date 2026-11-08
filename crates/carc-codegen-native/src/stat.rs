@@ -4554,6 +4554,66 @@ fn plan_with(
             }
         }
     }
+    // The scalar outputs of a clocked unit that something reads (the variables its wrapper compares
+    // before and after the call) go to contiguous blocks too: one snapshot and one vector compare per
+    // 64 bytes instead of a copy, a spill and a compare per output (XiangShan mini-chisel6: units
+    // with hundreds of byte registers). `CARC_NO_UNIT_BLOCKS=1` keeps the scalar wrappers;
+    // `CARC_UNIT_BLOCK_MIN` (default 8) is the number of outputs from which a unit gets blocks.
+    let mut unit_blocks: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    if region_on
+        && wrap_any
+        && std::env::var_os("CARC_NO_UNIT_BLOCKS").is_none()
+        && !mgroups.is_empty()
+    {
+        let min: usize = std::env::var("CARC_UNIT_BLOCK_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(8usize)
+            .max(2);
+        for (_, gunits) in &mgroups {
+            for u in gunits {
+                let i = &insts[&u.inst];
+                let ukey = (i.def.index(), u.unit.index());
+                if unit_blocks.contains_key(&ukey) {
+                    continue;
+                }
+                let Some((_, wr)) = fn_io.get(&ukey) else {
+                    continue;
+                };
+                let mut seen = BTreeSet::new();
+                let mut cand: Vec<(usize, u32)> = Vec::new();
+                for (_, v, _, nba, _) in wr {
+                    if *nba
+                        || is_arr(*v)
+                        || var_block.contains_key(v)
+                        || slice_info.contains_key(v)
+                        || marks_for(*v, None).is_empty()
+                        || !seen.insert(*v)
+                    {
+                        continue;
+                    }
+                    if let Some(w) = nat_top.get(v)
+                        && *w <= 128
+                    {
+                        cand.push((*v, crate::fast::tbits(*w) / 8));
+                    }
+                }
+                if cand.len() < min {
+                    continue;
+                }
+                let mut ks = Vec::new();
+                for b in crate::region::blocks_of(cand) {
+                    let k = blocks.len();
+                    for (v, off, _) in b.offsets() {
+                        var_block.insert(v, (k, off));
+                    }
+                    ks.push(k);
+                    blocks.push(b);
+                }
+                unit_blocks.insert(ukey, ks);
+            }
+        }
+    }
     // ---- use-ordered field layout (`fieldorder.rs`); `CARC_LAYOUT=old` (generation time) keeps the declaration order ----
     // rank of a variable: the cluster that writes it, else the first that reads it, else the first
     // static unit (a clocked one) that touches it, else it is cold
@@ -4655,6 +4715,7 @@ fn plan_with(
                     blocks.clear();
                     cl_blocks.iter_mut().for_each(Vec::clear);
                     var_block.clear();
+                    unit_blocks.clear();
                 }
             }
         }
@@ -6281,7 +6342,15 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     if is_arr(*v) {
                         let _ = write!(wrap_post, " {m}");
                     } else if cl_bf {
-                        let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
+                        // an output in one of the unit's blocks is compared with its block
+                        let blocked = var_block.get(v).is_some_and(|(k, _)| {
+                            unit_blocks
+                                .get(&(i.def.index(), u.unit.index()))
+                                .is_some_and(|ks| ks.contains(k))
+                        });
+                        if !blocked {
+                            let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
+                        }
                         wrap_vars.push((*v, marks_parts(*v, None)));
                     } else {
                         let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
@@ -6301,9 +6370,49 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     }
                     let mut flags = String::new();
                     let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
+                    // the unit's blocks: one snapshot before the call, one compare after it
+                    let ukey = (i.def.index(), u.unit.index());
+                    let in_block = |v: &usize| -> Option<(usize, u32)> {
+                        var_block.get(v).copied().filter(|(k, _)| {
+                            unit_blocks.get(&ukey).is_some_and(|ks| ks.contains(k))
+                        })
+                    };
+                    let mut used_blocks: BTreeSet<usize> = BTreeSet::new();
+                    for (_, vs) in grp.iter() {
+                        for v in vs {
+                            if let Some((k, _)) = in_block(v) {
+                                used_blocks.insert(k);
+                            }
+                        }
+                    }
+                    for &k in &used_blocks {
+                        let b = &blocks[k];
+                        let first = b.vars[0].0;
+                        let n = b.size();
+                        let _ = write!(
+                            wrap_pre,
+                            "let ub{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); "
+                        );
+                        let _ = write!(
+                            flags,
+                            "let ua{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); let um{k} = carcilator_rt::native::track::diff(&ub{k}, &ua{k}); "
+                        );
+                    }
                     for (gi, (parts, vs)) in grp.iter().enumerate() {
-                        let cmp: Vec<String> =
-                            vs.iter().map(|v| format!("(s.v{v} != b{v})")).collect();
+                        let mut cmp: Vec<String> = Vec::new();
+                        let mut bits: BTreeMap<usize, u64> = BTreeMap::new();
+                        for v in vs {
+                            match in_block(v) {
+                                Some((k, off)) => {
+                                    let n = u64::from(crate::fast::tbits(nat_top[v]) / 8);
+                                    *bits.entry(k).or_default() |= ((1u64 << n) - 1) << off;
+                                }
+                                None => cmp.push(format!("(s.v{v} != b{v})")),
+                            }
+                        }
+                        for (k, m) in &bits {
+                            cmp.push(format!("((um{k} & {m:#x}u64) != 0)"));
+                        }
                         let _ = write!(flags, "let uf{gi} = {}; ", cmp.join(" | "));
                         for ((k, w), m) in parts.iter() {
                             terms

@@ -4488,6 +4488,8 @@ fn plan_with(
         Vec::new()
     };
     let any_skip = std::env::var_os("CARC_NO_ANY_SKIP").is_none();
+    // `CARC_NO_UNIT_ANY=1` (generation time): one compare-and-mark per output of a unit's wrapper
+    let wrap_any = std::env::var_os("CARC_NO_UNIT_ANY").is_none();
     let region_on = dirty_readers.is_some()
         && cl_bf
         && !crate::fuse::disabled()
@@ -6262,6 +6264,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             // Blocking (and direct) stores of the unit that comb steps read set their dirty bits.
             let mut wrap_pre = String::new();
             let mut wrap_post = String::new();
+            // the scalar outputs of the unit with their marks (branch-free case), for `wrap_any`
+            let mut wrap_vars: Vec<(usize, BTreeMap<(&'static str, usize), u64>)> = Vec::new();
             if dirty_readers.is_some()
                 && let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index()))
             {
@@ -6275,14 +6279,58 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         let _ = write!(wrap_post, " {m}");
                     } else if cl_bf {
                         let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
-                        let _ = write!(
-                            wrap_post,
-                            " {{ let ch = ((s.v{v} != b{v}) as u64).wrapping_neg();{} }}",
-                            bf_marks(&marks_parts(*v, None))
-                        );
+                        wrap_vars.push((*v, marks_parts(*v, None)));
                     } else {
                         let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
                         let _ = write!(wrap_post, " if s.v{v} != b{v} {{ {m} }}");
+                    }
+                }
+            }
+            if !wrap_vars.is_empty() {
+                if wrap_any && wrap_vars.len() >= 2 {
+                    // One changed flag per set of outputs with the same marks, one test of
+                    // "anything changed" (the mask arithmetic is skipped when nothing did), and
+                    // one OR per dirty word instead of one per output.
+                    let mut grp: BTreeMap<&BTreeMap<(&'static str, usize), u64>, Vec<usize>> =
+                        BTreeMap::new();
+                    for (v, parts) in &wrap_vars {
+                        grp.entry(parts).or_default().push(*v);
+                    }
+                    let mut flags = String::new();
+                    let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
+                    for (gi, (parts, vs)) in grp.iter().enumerate() {
+                        let cmp: Vec<String> =
+                            vs.iter().map(|v| format!("(s.v{v} != b{v})")).collect();
+                        let _ = write!(flags, "let uf{gi} = {}; ", cmp.join(" | "));
+                        for ((k, w), m) in parts.iter() {
+                            terms
+                                .entry((*k, *w))
+                                .or_default()
+                                .push(format!("(uc{gi} & {m:#x}u64)"));
+                        }
+                    }
+                    let any: Vec<String> = (0..grp.len()).map(|g| format!("uf{g}")).collect();
+                    let mut body = String::new();
+                    for gi in 0..grp.len() {
+                        let _ = write!(body, "let uc{gi} = (uf{gi} as u64).wrapping_neg(); ");
+                    }
+                    for kind in ["dm", "lm", "cm", "om", "tg"] {
+                        for ((k, w), t) in terms.iter().filter(|((k, _), _)| *k == kind) {
+                            let _ = write!(body, "s.{k}[{w}] |= {}; ", t.join(" | "));
+                        }
+                    }
+                    let _ = write!(
+                        wrap_post,
+                        " {{ {flags}if {} {{ {body}}} }}",
+                        any.join(" | ")
+                    );
+                } else {
+                    for (v, parts) in &wrap_vars {
+                        let _ = write!(
+                            wrap_post,
+                            " {{ let ch = ((s.v{v} != b{v}) as u64).wrapping_neg();{} }}",
+                            bf_marks(parts)
+                        );
                     }
                 }
             }

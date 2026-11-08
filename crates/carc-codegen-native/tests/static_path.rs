@@ -3160,3 +3160,36 @@ fn profile_builds_keep_the_crate_split() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// v8-xs3: the wrapper of a unit with several blocking-store outputs keeps one flag per set of equal
+/// marks and one "anything changed" test (`CARC_NO_UNIT_ANY=1` keeps one compare and mark per output):
+/// native equals the interpreter both ways, and the source has the grouped flags only with the pass.
+#[test]
+fn unit_wrapper_tests_all_outputs_at_once() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unitany.sv");
+    let mut flags = Vec::new();
+    let mut want = None;
+    // the hierarchy is flattened (the dispatch of clocked units is for flat designs)
+    unsafe { std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1") };
+    for off in [true, false] {
+        unsafe {
+            if off {
+                std::env::set_var("CARC_NO_UNIT_ANY", "1");
+            }
+        }
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("unitany_{off}"));
+        unsafe { std::env::remove_var("CARC_NO_UNIT_ANY") };
+        assert_eq!(w, got, "native (no_unit_any {off}) differs");
+        flags.push(last_source().matches("let uf0 = ").count());
+    }
+    unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
+    assert!(want.unwrap().1.contains("acc="), "the design must print");
+    assert_eq!(flags[0], 0, "no grouped flags with the switch: {flags:?}");
+    assert!(
+        flags[1] >= 1,
+        "the unit wrapper must group its outputs: {flags:?}"
+    );
+}

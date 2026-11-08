@@ -2979,5 +2979,8 @@ fn shift_by_a_wider_than_128_bit_amount_runs_static() {
     assert_eq!(want, got, "native differs from the interpreter");
     assert_eq!(last_forced_dynamic(), 0);
     let src = last_source();
-    assert!(src.contains("w_shamt(&"), "the wide amount must use w_shamt");
+    assert!(
+        src.contains("w_shamt(&"),
+        "the wide amount must use w_shamt"
+    );
 }

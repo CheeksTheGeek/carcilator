@@ -823,7 +823,11 @@ fn cat_piece(s: &mut String, v: &str, x: u32, sh: u32, n: usize) {
     debug_assert!(q < n && sh + x <= n as u32 * 64);
     if x <= 64 {
         let e = format!("(({v}) as u64)");
-        let lo = if b == 0 { e.clone() } else { format!("({e} << {b})") };
+        let lo = if b == 0 {
+            e.clone()
+        } else {
+            format!("({e} << {b})")
+        };
         let _ = write!(s, "r[{q}] |= {lo}; ");
         if b + x > 64 {
             let _ = write!(s, "r[{}] |= {e} >> {}; ", q + 1, 64 - b);

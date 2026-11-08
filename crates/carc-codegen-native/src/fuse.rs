@@ -57,7 +57,10 @@ pub(crate) fn slice_wide() -> bool {
 /// `CARC_NO_SLICE_NARROW=1` restores the old bounds (128, or 64 with `CARC_SLICE_WIDE`);
 /// `CARC_SLICE_MIN=<bits>` sets it.
 pub(crate) fn slice_min_bits() -> u32 {
-    if let Some(v) = std::env::var("CARC_SLICE_MIN").ok().and_then(|v| v.parse().ok()) {
+    if let Some(v) = std::env::var("CARC_SLICE_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
         return v;
     }
     if std::env::var_os("CARC_NO_SLICE_NARROW").is_some() {

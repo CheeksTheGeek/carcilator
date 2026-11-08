@@ -457,13 +457,12 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         // +6 %, 9 % fewer instructions; 2x2 the same), -O1 beyond: build time grows with the bytes
         // (`CARC_NO_SPLIT_O2=1` keeps -O1 everywhere).
         let total_src: usize = sp.libs.iter().map(|l| l.src.len()).sum::<usize>() + main_rs.len();
-        let default_opt = if total_src <= SPLIT_O2_MAX_BYTES
-            && std::env::var_os("CARC_NO_SPLIT_O2").is_none()
-        {
-            2
-        } else {
-            SPLIT_OPT_LEVEL
-        };
+        let default_opt =
+            if total_src <= SPLIT_O2_MAX_BYTES && std::env::var_os("CARC_NO_SPLIT_O2").is_none() {
+                2
+            } else {
+                SPLIT_OPT_LEVEL
+            };
         let opt: String = std::env::var("CARCILATOR_SPLIT_OPT")
             .ok()
             .filter(|v| matches!(v.as_str(), "0" | "1" | "2" | "3" | "s" | "z"))

@@ -5292,7 +5292,11 @@ fn plan_with(
                         let key = format!("s.v{v}");
                         let mut wr: Option<Vec<(usize, usize)>> = Some(Vec::new());
                         let size = pcs.last().map_or(0, |p| p.b1);
-                        let unit: u64 = if bit_pieces && nat_top[v] <= 128 { 1 } else { 8 };
+                        let unit: u64 = if bit_pieces && nat_top[v] <= 128 {
+                            1
+                        } else {
+                            8
+                        };
                         for i in lo..hi {
                             if !ios[i].1.contains(&key) {
                                 continue;

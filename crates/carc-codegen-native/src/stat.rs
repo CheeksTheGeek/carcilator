@@ -4070,6 +4070,17 @@ fn plan_with(
             seg_words.clear();
         }
     }
+    // `CARC_PROF_UNITS=1`: the variables most clocked-unit bits wait on (`UREAD <readers> <name>`)
+    if std::env::var_os("CARC_PROF_UNITS").is_some() {
+        let mut top: Vec<(usize, usize)> = clk_readers.iter().map(|(v, r)| (r.len(), *v)).collect();
+        top.sort_by_key(|x| std::cmp::Reverse(*x));
+        for (n, v) in top.into_iter().take(60) {
+            eprintln!(
+                "UREAD {n} v{v} {}",
+                d.defs[top_def].vars[carc_ir::VarId::new(v)].name
+            );
+        }
+    }
     let clk_words = clk_bit_total.max(clk_nbits).div_ceil(64);
     if use_disp && seg_words.is_empty() {
         seg_words.push((0, clk_words));
@@ -6491,10 +6502,16 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         any.join(" | ")
                     );
                 } else {
+                    let uchg1 = match clk_bit.get(&(i.def.index(), u.unit.index())) {
+                        Some(b) if std::env::var_os("CARC_PROF_UNITS").is_some() => {
+                            format!(" if ch != 0 {{ uchg({b}); }}")
+                        }
+                        _ => String::new(),
+                    };
                     for (v, parts) in &wrap_vars {
                         let _ = write!(
                             wrap_post,
-                            " {{ let ch = ((s.v{v} != b{v}) as u64).wrapping_neg();{} }}",
+                            " {{ let ch = ((s.v{v} != b{v}) as u64).wrapping_neg();{}{uchg1} }}",
                             bf_marks(parts)
                         );
                     }

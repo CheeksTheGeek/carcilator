@@ -5400,7 +5400,9 @@ fn plan_with(
                             continue;
                         }
                         if step_meas.is_empty() {
-                            first = d.defs[top_def].vars[carc_ir::VarId::new(v)].name.to_string();
+                            first = d.defs[top_def].vars[carc_ir::VarId::new(v)]
+                                .name
+                                .to_string();
                         }
                         step_meas.push(
                             fuse_locals[c]

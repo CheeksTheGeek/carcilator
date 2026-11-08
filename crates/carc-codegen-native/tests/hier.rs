@@ -5,6 +5,10 @@ use common::*;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+/// The tests that switch generator env vars (`CARC_*`) one at a time: the variables are
+/// process-wide and `cargo test` runs the tests of this binary on several threads.
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
@@ -1225,6 +1229,7 @@ endmodule
 /// interpreter's and `CARC_NO_WI_GROUP=1` gives one flat struct.
 #[test]
 fn big_instance_storage_is_grouped() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module child #(parameter int K = 3) (input logic clk, input logic [7:0] a, output logic [7:0] y);
   logic [7:0] r = 0;
@@ -1289,6 +1294,7 @@ endmodule
 /// (`CARC_NO_INIT_TABLE=1`).
 #[test]
 fn constant_initial_storage_is_a_table() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module child #(parameter logic [99:0] P = 100'hx1234_5678_9abc_def0_1234_5678,
                parameter bit [7:0] Q = 8'h3c, parameter int R = 5,
@@ -1364,6 +1370,7 @@ endmodule
 /// two-state state of a statically scheduled design lives in the world.
 #[test]
 fn constant_initial_world_storage_is_a_table() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module top(input logic clk);
   parameter logic [199:0] P = 200'hx1234_5678_9abc_def0_1234_5678_9abc_def0_1234_5678;

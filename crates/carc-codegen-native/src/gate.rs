@@ -61,10 +61,11 @@ pub(crate) enum Mode {
     Full,
 }
 
-/// A design whose scalar state is smaller than this many bytes fits the 32 KB L1d next to the stack and the
-/// arrays it touches: folding wires there only moves work (VeeR-EL2, 30 KB: +3 % instructions for pure copies,
-/// +29 % with one-site expressions), so the default pass stays off. Vortex mini is 92 KB, BlackParrot 1x1 192 KB.
-pub(crate) const BIG_STATE_BYTES: usize = 32 * 1024;
+/// A design whose state is smaller than this many bytes (twice the 32 KB L1d: the stack, the arrays and the
+/// state's own sparse lines share it) gains nothing from folding wires, it only moves work: VeeR-EL2 (33.9 KB) is
+/// +3 % instructions with copies, +29 % with one-site expressions, so the default pass stays off there. Vortex
+/// mini is 96 KB, BlackParrot 1x1 192 KB (both gain).
+pub(crate) const BIG_STATE_BYTES: usize = 64 * 1024;
 
 /// Above this (chosen between BlackParrot 1x1, 192 KB, which gains, and OpenTitan, 397 KB, which loses; two points)
 /// the L1d is not what limits the run: folding one-site expressions then only loses the cutoff at the wire (OpenTitan hello +9.7 % instructions,

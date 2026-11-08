@@ -123,6 +123,7 @@ fn a_long_settle_loop_is_cut_into_chunks() {
     }
     let opts = carc_codegen_native::GenOptions {
         crate_prefix: "n_ring70".to_string(),
+        max_ops_per_fn: 10,
         ..Default::default()
     };
     carc_codegen_native::generate(&d, &opts, &dir.join("ws")).expect("generates");
@@ -133,8 +134,11 @@ fn a_long_settle_loop_is_cut_into_chunks() {
         &text[..text.len().min(2000)]
     );
     assert!(
-        text.contains("snap"),
+        text.contains("snap0(s)") || text.contains("snap1(s)"),
         "the 70-variable snapshot is not a function of its own"
     );
-    assert!(text.contains("lb"), "the loop body is not cut into chunks");
+    assert!(
+        text.contains("lb0_") || text.contains("lb1_"),
+        "the loop body is not cut into chunks"
+    );
 }

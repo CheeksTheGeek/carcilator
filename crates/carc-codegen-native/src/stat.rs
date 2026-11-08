@@ -3410,6 +3410,7 @@ fn plan_with(
                         }
                     }
                     // tuples compare only up to 12 elements: nest them
+                    let snap_len = snap.len();
                     let mut level = snap;
                     while level.len() > 12 {
                         level = level
@@ -3438,7 +3439,7 @@ fn plan_with(
                     } else {
                         calls.join("\n")
                     };
-                    let (snap_fn, take) = if split_loop && level.len() > 64 {
+                    let (snap_fn, take) = if split_loop && snap_len > 64 {
                         *fns += 1;
                         (
                             format!(

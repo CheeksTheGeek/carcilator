@@ -4569,7 +4569,7 @@ fn plan_with(
             b.dedup();
             let inter = b.iter().filter(|x| a.binary_search(x).is_ok()).count();
             let union = a.len() + b.len() - inter;
-            if union == 0 { 100 } else { inter * 100 / union }
+            (inter * 100).checked_div(union).unwrap_or(100)
         };
         let mut open_sz = 0usize;
         let cls: usize = std::env::var("CARC_CLS")

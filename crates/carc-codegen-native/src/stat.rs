@@ -5432,6 +5432,14 @@ fn plan_with(
             map: String::new(),
             steps: String::new(),
         });
+        // `CARC_PROF_STEP=<file>` (measurement only): per comb step, how often the step changed a
+        // variable it writes (hash compare of the state variables / fused locals around its text).
+        // `<file>` is the map (step, cluster, number of measured variables, first written name),
+        // `<file>.stepc` the counts `<step> <changed>` at exit. The runs of a step are those of its
+        // cluster (`CARC_PROF_CL`).
+        let prof_step_path = std::env::var_os("CARC_PROF_STEP");
+        let prof_step = prof_step_path.is_some() && cl_bf;
+        let mut step_map = String::new();
         let mut cl_map = String::new();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
         let mut skip_masks_out: Option<String> =
@@ -5779,6 +5787,36 @@ fn plan_with(
                 let _ = write!(a, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
             }
             for (i, st) in dsteps.iter().enumerate().take(hi).skip(lo) {
+                let mut step_meas: Vec<String> = Vec::new();
+                if prof_step {
+                    let mut first = String::from("-");
+                    for x in &ios[i].1 {
+                        let Some(v) = var_of(x) else { continue };
+                        if is_arr(v) {
+                            continue;
+                        }
+                        if step_meas.is_empty() {
+                            first = d.defs[top_def].vars[carc_ir::VarId::new(v)]
+                                .name
+                                .to_string();
+                        }
+                        step_meas.push(if fuse_locals[c].contains(&v) {
+                            format!("fv{v}")
+                        } else {
+                            format!("s.v{v}")
+                        });
+                    }
+                    step_meas.sort();
+                    step_meas.dedup();
+                    let _ = writeln!(step_map, "s {i} {c} {} {first}", step_meas.len());
+                    if !step_meas.is_empty() {
+                        let hs: Vec<String> = step_meas
+                            .iter()
+                            .map(|e| format!("wk_h(st_raw(&{e}))"))
+                            .collect();
+                        let _ = write!(a, "let sh{i} = 0u64 ^ {}; ", hs.join(" ^ "));
+                    }
+                }
                 if let Some(t) = pre.get(&i) {
                     a.push_str(t);
                 }
@@ -5818,6 +5856,17 @@ fn plan_with(
                     let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
                     a.push_str(&body.replace('\n', " "));
                     a.push(' ');
+                }
+                if prof_step && !step_meas.is_empty() {
+                    let hs: Vec<String> = step_meas
+                        .iter()
+                        .map(|e| format!("wk_h(st_raw(&{e}))"))
+                        .collect();
+                    let _ = write!(
+                        a,
+                        "if sh{i} != (0u64 ^ {}) {{ step_reg(); STEPC[{i}].store(STEPC[{i}].load(Ordering::Relaxed) + 1, Ordering::Relaxed); }} ",
+                        hs.join(" ^ ")
+                    );
                 }
                 if let Some(t) = post.get(&i) {
                     a.push_str(t);
@@ -6204,14 +6253,43 @@ fn plan_with(
                 1u64 << (c % 64)
             ));
         }
+        if prof_cl || prof_step || prof_wake.is_some() {
+            // one import for the three measurement dumps (`CARC_PROF_CL`, `_STEP`, `_WAKE`)
+            code.push_str("use std::sync::atomic::{AtomicU64, Ordering};\n");
+        }
         if let (true, Some(p)) = (prof_cl, prof_cl_path.as_ref()) {
             let _ = std::fs::write(p, &cl_map);
             let out = format!("{}.counts", p.to_string_lossy());
             let _ = writeln!(
                 code,
-                "use std::sync::atomic::{{AtomicU64, Ordering}};\nstatic CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nfn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ carcilator_rt::native::kernel::at_exit(ccdump); }} }}\n",
+                "static CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nfn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ carcilator_rt::native::kernel::at_exit(ccdump); }} }}\n",
                 2 * ncl,
                 2 * ncl
+            );
+        }
+        if let (true, Some(p)) = (prof_step, prof_step_path.as_ref()) {
+            let _ = std::fs::write(p, &step_map);
+            let out = format!("{}.stepc", p.to_string_lossy());
+            let n = dsteps.len().max(1);
+            let _ = writeln!(
+                code,
+                r#"static STEPC: [AtomicU64; {n}] = [const {{ AtomicU64::new(0) }}; {n}];
+static STEPREG: AtomicU64 = AtomicU64::new(0);
+fn stepdump() {{
+    let mut o = String::new();
+    for i in 0..{n} {{ let x = STEPC[i].load(Ordering::Relaxed); if x != 0 {{ o.push_str(&format!("{{i}} {{x}}\n")); }} }}
+    let _ = std::fs::write({out:?}, o);
+}}
+fn step_reg() {{ if STEPREG.swap(1, Ordering::Relaxed) == 0 {{ carcilator_rt::native::kernel::at_exit(stepdump); }} }}
+fn st_raw<T>(x: &T) -> &[u8] {{ unsafe {{ std::slice::from_raw_parts(x as *const T as *const u8, std::mem::size_of::<T>()) }} }}
+fn wk_h(b: &[u8]) -> u64 {{
+    let mut h = 0xcbf29ce484222325u64;
+    let mut it = b.chunks_exact(8);
+    for c in &mut it {{ h = (h ^ u64::from_le_bytes(c.try_into().unwrap())).wrapping_mul(0x100000001b3).rotate_left(23); }}
+    for &x in it.remainder() {{ h = (h ^ u64::from(x)).wrapping_mul(0x100000001b3); }}
+    h
+}}
+"#
             );
         }
         if let (Some(wk), Some(p)) = (prof_wake.as_ref(), prof_wake_path.as_ref()) {
@@ -6220,8 +6298,7 @@ fn plan_with(
             let out = format!("{}.wake", p.to_string_lossy());
             let _ = writeln!(
                 code,
-                r#"use std::sync::atomic::{{AtomicU64, Ordering}};
-static WKC: [AtomicU64; {n}] = [const {{ AtomicU64::new(0) }}; {n}];
+                r#"static WKC: [AtomicU64; {n}] = [const {{ AtomicU64::new(0) }}; {n}];
 static WKREG: AtomicU64 = AtomicU64::new(0);
 static mut WKH: Option<std::collections::HashMap<(usize, u64), (u64, u64)>> = None;
 fn wkdump() {{

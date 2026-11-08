@@ -1,0 +1,516 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Full unrolling of constant-control loops in clocked / event-driven process bodies (lane
+//! `v8-nvdla4`).
+//!
+//! NVDLA's `NV_DW02_tree` (a carry-save adder tree, 3 700 instances in the CMAC arrays) is written
+//! as nested `for` / `while` loops over module-scope `integer`s whose bounds, strides and even the
+//! row count of each carry-save level (`num_in = num_in - num_in/3`) are constants of the
+//! instance. Run as written the loop counters live in the state struct, every array access is a
+//! checked index, and each level divides and takes remainders of signed 64-bit values: about 2 000
+//! instructions per evaluation after the bit loops are folded (`bitfold.rs`), 8 000 before. Verilator
+//! unrolls them (`V3Unroll`) and constant-folds the result (`V3Const`, the dataflow pass); its
+//! generated code for the same tree is a few dozen word operations.
+//!
+//! This pass does the same for any process body whose control flow is decided by constants
+//! computed in the body itself. It is a partial evaluation of one run of the body: it follows the
+//! control-flow graph from the entry, keeps a value for every scalar variable / local that the
+//! body has written with a constant, evaluates every pure op whose operands are constants (with
+//! `carc_interp::pure::eval_pure_op`, the interpreter's own evaluator, like `carc-opt`'s fold),
+//! decides every branch from its constant condition, and copies the ops that are not constants
+//! into one straight-line block. The executed path is exactly the path the interpreter takes, so
+//! nothing changes in what the body reads or writes: every write is kept (a write that is
+//! overwritten before anything reads it is dropped), every read of storage the body did not write
+//! itself is kept, reads of a scalar the body wrote with a constant become that constant.
+//!
+//! What stops it (the body is left as written): a branch or switch whose condition is not a
+//! constant, any op other than plain reads, writes and pure arithmetic (calls, system tasks,
+//! triggers, aggregates), a suspending terminator, more than `Config::stmts` executed ops, a
+//! result longer than `Config::max_ops`. Only `always @(events)` bodies are touched (an implicit
+//! sensitivity list is computed from the reads of the body, which this pass changes).
+//!
+//! `CARC_NO_TRACEUNROLL=1` (generation time) disables it.
+
+use carc_interp::{Value, coerce, from_const};
+use carc_ir::{
+    Block, BlockId, Body, Const, Design, Idx, LocalId, Op, Place, ProcKind, Sensitivity,
+    Terminator, TypeId, TypeTable, ValueDef, ValueId, VarId, WriteKind,
+};
+use std::collections::{HashMap, HashSet};
+
+/// Limits of the pass.
+#[derive(Clone, Copy, Debug)]
+pub struct Config {
+    /// Most ops executed while following the control flow (Verilator's `--unroll-stmts`).
+    pub stmts: u64,
+    /// Longest straight-line body that replaces a loop.
+    pub max_ops: usize,
+    /// Off with `CARC_NO_TRACEUNROLL=1`.
+    pub on: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            stmts: 30000,
+            max_ops: 2000,
+            on: std::env::var_os("CARC_NO_TRACEUNROLL").is_none(),
+        }
+    }
+}
+
+/// Unroll the loops of every eligible process body of `d`; returns the number of bodies rewritten.
+pub fn unroll_const_loops(d: &mut Design, cfg: &Config) -> usize {
+    if !cfg.on {
+        return 0;
+    }
+    let Design { types, defs, .. } = d;
+    let mut n = 0;
+    for def in defs.iter_mut() {
+        let var_ty: Vec<TypeId> = def.vars.iter().map(|v| v.ty).collect();
+        // bodies of `always @(events)` processes whose event list does not index with body values
+        let mut cand: Vec<carc_ir::BodyId> = Vec::new();
+        let mut users: HashMap<carc_ir::BodyId, usize> = HashMap::new();
+        for p in def.procs.iter() {
+            *users.entry(p.body).or_default() += 1;
+            let Sensitivity::Explicit(e) = &p.sens else {
+                continue;
+            };
+            if !matches!(p.kind, ProcKind::Always | ProcKind::AlwaysFF) {
+                continue;
+            }
+            let mut idx = false;
+            for t in &e.terms {
+                t.place.values(&mut |_| idx = true);
+                if t.iff.is_some() {
+                    idx = true;
+                }
+            }
+            if !idx {
+                cand.push(p.body);
+            }
+        }
+        // a body that anything else refers to (function, initializer, condition) is left alone
+        let mut other: HashSet<carc_ir::BodyId> = HashSet::new();
+        for f in def.funcs.iter() {
+            other.insert(f.body);
+        }
+        for v in def.vars.iter() {
+            if let Some(b) = v.init {
+                other.insert(b);
+            }
+        }
+        for body in def.bodies.iter() {
+            for blk in body.blocks.iter() {
+                match &blk.term {
+                    Terminator::WaitCond { cond_body, .. } => {
+                        other.insert(*cond_body);
+                    }
+                    Terminator::Wait { event, .. } => {
+                        for t in &event.terms {
+                            if let Some(b) = t.iff {
+                                other.insert(b);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for vd in body.values.iter() {
+                if let Op::Agg { with: Some(b), .. } = &vd.op {
+                    other.insert(*b);
+                }
+            }
+        }
+        for b in cand {
+            if other.contains(&b) || users.get(&b) != Some(&1) {
+                continue;
+            }
+            let body = &def.bodies[b];
+            if !has_cycle(body) {
+                continue;
+            }
+            if let Some(nb) = unroll_body(types, &var_ty, body, cfg) {
+                def.bodies[b] = nb;
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// Does the control-flow graph of `body` have a back edge?
+fn has_cycle(body: &Body) -> bool {
+    if body.may_suspend() {
+        return false;
+    }
+    let n = body.blocks.len();
+    // 0 unseen, 1 on the stack, 2 done
+    let mut state = vec![0u8; n];
+    let mut stack: Vec<(usize, Vec<BlockId>)> =
+        vec![(body.entry.index(), body.successors(body.entry))];
+    state[body.entry.index()] = 1;
+    while let Some((b, succ)) = stack.last_mut() {
+        match succ.pop() {
+            Some(s) => match state[s.index()] {
+                1 => return true,
+                0 => {
+                    state[s.index()] = 1;
+                    let ss = body.successors(s);
+                    stack.push((s.index(), ss));
+                }
+                _ => {}
+            },
+            None => {
+                state[*b] = 2;
+                stack.pop();
+            }
+        }
+    }
+    false
+}
+
+/// A scalar the body may know the value of.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Key {
+    Var(VarId),
+    Local(LocalId),
+}
+
+fn key_of(p: &Place) -> Option<Key> {
+    match p {
+        Place::Var(v) => Some(Key::Var(*v)),
+        Place::Local(l) => Some(Key::Local(*l)),
+        _ => None,
+    }
+}
+
+/// The ops whose value is a function of their operands alone.
+fn foldable(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::Un(..)
+            | Op::Bin(..)
+            | Op::Inside(..)
+            | Op::Concat(_)
+            | Op::Replicate(..)
+            | Op::Extract { .. }
+            | Op::ZExt(_)
+            | Op::SExt(_)
+            | Op::Trunc(_)
+            | Op::Cast(_)
+            | Op::Mux(..)
+    )
+}
+
+struct Tracer<'a> {
+    types: &'a TypeTable,
+    var_ty: &'a [TypeId],
+    old: &'a Body,
+    nb: Body,
+    /// constant value of a new value (`Void` when it is not a constant)
+    vals: Vec<Value>,
+    /// the new value of an old value, in the current iteration
+    map: HashMap<ValueId, ValueId>,
+    /// scalars written with a constant
+    mem: HashMap<Key, Value>,
+    /// the ops of the straight-line block
+    ops: Vec<ValueId>,
+    /// the last whole-scalar write of a key that nothing has read since
+    pending: HashMap<Key, ValueId>,
+    dead: HashSet<ValueId>,
+}
+
+impl Tracer<'_> {
+    fn push(&mut self, ty: TypeId, op: Op, loc: carc_ir::SrcLoc, val: Value) -> ValueId {
+        let id = self.nb.values.push(ValueDef { ty, op, loc });
+        self.vals.push(val);
+        self.ops.push(id);
+        id
+    }
+
+    fn konst(&self, v: ValueId) -> Option<&Value> {
+        match &self.vals[v.index()] {
+            Value::Void => None,
+            x => Some(x),
+        }
+    }
+
+    fn two_state(&self, ty: TypeId) -> bool {
+        self.types.bits_info(ty).is_some_and(|i| !i.four_state)
+    }
+
+    /// A new constant op of type `ty`.
+    fn emit_const(&mut self, ty: TypeId, val: Value, loc: carc_ir::SrcLoc) -> Option<ValueId> {
+        let Value::Bits(b) = &val else {
+            return None;
+        };
+        let i = self.types.bits_info(ty)?;
+        if b.width() != i.width {
+            return None;
+        }
+        let c = Const::Bits(b.to_const(i.signed));
+        Some(self.push(ty, Op::Const(c), loc, val))
+    }
+
+    fn remap_op(&self, op: &mut Op) -> Option<()> {
+        let mut ok = true;
+        op.operands_mut(&mut |x| match self.map.get(x) {
+            Some(n) => *x = *n,
+            None => ok = false,
+        });
+        ok.then_some(())
+    }
+
+    /// A read or write through a place that is not a plain scalar: it may touch any key the place
+    /// names, or (hierarchical, package, class places) anything.
+    fn clobber_place(&mut self, p: &Place) {
+        match p.root() {
+            Some(r) => {
+                if let Some(k) = key_of(r) {
+                    self.mem.remove(&k);
+                } else {
+                    self.mem.clear();
+                }
+            }
+            None => self.mem.clear(),
+        }
+    }
+
+    /// The pending write to `k` is read (or partly overwritten): it must stay.
+    fn touch(&mut self, p: &Place) {
+        match p.root() {
+            Some(r) => match key_of(r) {
+                Some(k) => {
+                    self.pending.remove(&k);
+                }
+                None => self.pending.clear(),
+            },
+            None => self.pending.clear(),
+        }
+    }
+
+    fn op(&mut self, v: ValueId) -> Option<()> {
+        let vd = self.old.values[v].clone();
+        let ValueDef { ty, mut op, loc } = vd;
+        match &op {
+            Op::Const(c) => {
+                let val = coerce(self.types, ty, from_const(c));
+                let id = self.push(ty, op, loc, val);
+                self.map.insert(v, id);
+                // `vals` holds the constant for Bits only; others stay opaque
+                if !matches!(self.vals[id.index()], Value::Bits(_)) {
+                    self.vals[id.index()] = Value::Void;
+                }
+            }
+            _ if foldable(&op) => {
+                self.remap_op(&mut op)?;
+                // a select on a constant condition is one of its arms
+                if let Op::Mux(c, a, b) = &op
+                    && let Some(Value::Bits(cb)) = self.konst(*c)
+                    && !cb.has_unknown()
+                    && self.two_state(ty)
+                {
+                    let pick = if cb.to_u64().unwrap_or(0) != 0 {
+                        *a
+                    } else {
+                        *b
+                    };
+                    if self.nb.values[pick].ty == ty {
+                        self.map.insert(v, pick);
+                        return Some(());
+                    }
+                }
+                let mut all = true;
+                op.operands(&mut |o| all &= self.konst(o).is_some());
+                let id = self.push(ty, op, loc, Value::Void);
+                if all {
+                    let r = carc_interp::pure::eval_pure_op(
+                        self.types,
+                        &self.nb,
+                        &self.vals,
+                        &self.nb.values[id],
+                    );
+                    if let Ok(val) = r {
+                        let val = coerce(self.types, ty, val);
+                        if let Value::Bits(b) = &val
+                            && self
+                                .types
+                                .bits_info(ty)
+                                .is_some_and(|i| i.width == b.width())
+                            && !b.has_unknown()
+                        {
+                            let i = self.types.bits_info(ty)?;
+                            let c = Const::Bits(b.to_const(i.signed));
+                            self.nb.values[id].op = Op::Const(c);
+                            self.vals[id.index()] = val;
+                        }
+                    }
+                }
+                self.map.insert(v, id);
+            }
+            Op::Read(p) => {
+                // a scalar the body wrote with a constant
+                if let Some(k) = key_of(p)
+                    && let Some(val) = self.mem.get(&k).cloned()
+                    && let Some(id) = self.emit_const(ty, val, loc)
+                {
+                    self.map.insert(v, id);
+                    return Some(());
+                }
+                self.touch(p);
+                self.remap_op(&mut op)?;
+                let id = self.push(ty, op, loc, Value::Void);
+                self.map.insert(v, id);
+            }
+            Op::Write { place, value, kind } => {
+                let (place, value, kind) = (place.clone(), *value, *kind);
+                self.remap_op(&mut op)?;
+                let Op::Write {
+                    place: np,
+                    value: nv,
+                    ..
+                } = &op
+                else {
+                    return None;
+                };
+                let nv = *nv;
+                let _ = np;
+                let blocking = matches!(kind, WriteKind::Blocking);
+                match (key_of(&place), blocking) {
+                    (Some(k), true) => {
+                        // a whole scalar written by a blocking store
+                        let kt = match k {
+                            Key::Var(x) => self.var_ty[x.index()],
+                            Key::Local(l) => self.old.locals[l].ty,
+                        };
+                        match self.konst(nv).cloned() {
+                            Some(val) if self.two_state(kt) => {
+                                let val = coerce(self.types, kt, val);
+                                self.mem.insert(k, val);
+                            }
+                            _ => {
+                                self.mem.remove(&k);
+                            }
+                        }
+                        // the previous write of this scalar is dead if nothing read it since
+                        if let Some(prev) = self.pending.remove(&k) {
+                            self.dead.insert(prev);
+                        }
+                        let id = self.push(ty, op, loc, Value::Void);
+                        self.pending.insert(k, id);
+                        self.map.insert(v, id);
+                    }
+                    _ => {
+                        // partial, indexed, non-blocking or other: forget what is known of its root
+                        self.clobber_place(&place);
+                        self.touch(&place);
+                        let id = self.push(ty, op, loc, Value::Void);
+                        self.map.insert(v, id);
+                    }
+                }
+                let _ = value;
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+}
+
+fn unroll_body(types: &TypeTable, var_ty: &[TypeId], old: &Body, cfg: &Config) -> Option<Body> {
+    let nb = Body {
+        blocks: carc_ir::IndexVec::new(),
+        values: carc_ir::IndexVec::new(),
+        locals: old.locals.clone(),
+        entry: BlockId::new(0),
+        params: old.params.clone(),
+        time_unit: old.time_unit,
+    };
+    let mut t = Tracer {
+        types,
+        var_ty,
+        old,
+        nb,
+        vals: Vec::new(),
+        map: HashMap::new(),
+        mem: HashMap::new(),
+        ops: Vec::new(),
+        pending: HashMap::new(),
+        dead: HashSet::new(),
+    };
+    let mut cur = old.entry;
+    let mut steps = 0u64;
+    let term = loop {
+        let blk = &old.blocks[cur];
+        for v in &blk.ops {
+            steps += 1;
+            if steps > cfg.stmts {
+                return None;
+            }
+            t.op(*v)?;
+        }
+        match &blk.term {
+            Terminator::Jump(n) => cur = *n,
+            Terminator::Branch {
+                cond, then_, else_, ..
+            } => {
+                let c = *t.map.get(cond)?;
+                let Value::Bits(b) = t.konst(c)? else {
+                    return None;
+                };
+                if b.has_unknown() {
+                    return None;
+                }
+                cur = if b.to_u64().is_some_and(|x| x != 0) {
+                    *then_
+                } else {
+                    *else_
+                };
+                steps += 1;
+            }
+            Terminator::Return(r) => {
+                let r = match r {
+                    Some(x) => Some(*t.map.get(x)?),
+                    None => None,
+                };
+                break (Terminator::Return(r), blk.term_loc);
+            }
+            _ => return None,
+        }
+        if steps > cfg.stmts {
+            return None;
+        }
+    };
+    // drop the dead writes, then every value nothing uses
+    let mut ops: Vec<ValueId> = t
+        .ops
+        .iter()
+        .copied()
+        .filter(|v| !t.dead.contains(v))
+        .collect();
+    let mut live: HashSet<ValueId> = HashSet::new();
+    let mut work: Vec<ValueId> = Vec::new();
+    term.0.operands(&mut |x| work.push(x));
+    for &v in &ops {
+        if t.nb.values[v].op.has_effect() {
+            work.push(v);
+        }
+    }
+    while let Some(v) = work.pop() {
+        if !live.insert(v) {
+            continue;
+        }
+        t.nb.values[v].op.operands(&mut |x| work.push(x));
+    }
+    ops.retain(|v| live.contains(v));
+    if ops.len() > cfg.max_ops {
+        return None;
+    }
+    let mut nb = t.nb;
+    nb.blocks.push(Block {
+        ops,
+        term: term.0,
+        term_loc: term.1,
+    });
+    carc_opt::util::compact_values(&mut nb);
+    Some(nb)
+}

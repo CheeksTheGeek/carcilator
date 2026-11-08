@@ -48,6 +48,7 @@ fn check_cfg(name: &str, src: &str, expect: &str, count: u64) -> (String, usize)
         &carc_codegen_native::BitFoldConfig {
             count,
             stmts: 30000,
+            ..Default::default()
         },
     );
     carc_ir::verify(&d).expect("folded design verifies");
@@ -289,11 +290,12 @@ endmodule
     assert!(text.contains(": Vec<u8>,"), "the large array is not a Vec");
 }
 
-/// A loop in a process that stores to a module variable and reads another one is left alone (ports
-/// may alias storage, so the order of the bit stores could be observable); the result is the
-/// interpreter's.
+/// A loop in a process that stores to a plain module variable and reads another one folds (v8-nvdla4;
+/// it stayed a loop before because "ports may alias storage"). A destination that is a port of the
+/// module may be aliased to the storage of what it is connected to, so that loop stays as written:
+/// the result is the interpreter's in both.
 #[test]
-fn module_variable_loops_stay_loops() {
+fn plain_module_variable_destinations_fold_but_ports_do_not() {
     let src = r#"
 module top;
   logic clk = 0;
@@ -313,5 +315,224 @@ module top;
 endmodule
 "#;
     let (_t, folded) = check("ul_modvar", src, "");
-    assert_eq!(folded, 0);
+    assert_eq!(folded, 1);
+    let src = r#"
+module child(input logic [47:0] a, output logic [47:0] y);
+  always_comb begin
+    y = '0;
+    for (int i = 0; i < 24; i++) y[i + 8] = a[i] ^ a[i + 3];
+  end
+endmodule
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  logic [47:0] x, y;
+  int n = 0;
+  initial #85 $finish;
+  always @(posedge clk) begin
+    n <= n + 1;
+    x <= 48'(n) * 48'h9e3779b97f4a;
+  end
+  child u (.a(x), .y(y));
+  always @(posedge clk) if (n > 0) $display("%h", y);
+endmodule
+"#;
+    let (_t, folded) = check("ul_portdst", src, "");
+    assert_eq!(folded, 0, "an output port destination keeps the loop");
+}
+
+/// The Verilog-2001 shape of NVDLA's `NV_DW02_tree` input unpack: the induction variables `i`, `j`
+/// and the scratch register are module-scope variables, and the loop reads a port and the outer
+/// counter (v8-nvdla4). The inner 36-bit copy folds to one word write, the outer 8-iteration loop
+/// stays; the induction variables hold their final values afterwards like the loop left them.
+const V2001_UNPACK: &str = r#"
+module unpack #(parameter N = 8, parameter W = 36) (input [N*W-1:0] INPUT, output [W-1:0] O0, output [W-1:0] O1, output [31:0] JI);
+  reg [W-1:0] arr [N-1:0];
+  reg [W-1:0] slice;
+  integer i, j;
+  always @(INPUT) begin
+    for (i = 0; i < N; i = i + 1) begin
+      for (j = 0; j < W; j = j + 1) begin
+        slice[j] = INPUT[i*W + j];
+      end
+      arr[i] = slice;
+    end
+  end
+  assign O0 = arr[0] ^ arr[3] ^ arr[7];
+  assign O1 = arr[1] + arr[5];
+  assign JI = {16'(j), 16'(i)};
+endmodule
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  logic [287:0] din;
+  wire [35:0] o0, o1;
+  wire [31:0] ji;
+  unpack u (.INPUT(din), .O0(o0), .O1(o1), .JI(ji));
+  int n = 0;
+  initial #165 $finish;
+  always @(posedge clk) begin
+    n <= n + 1;
+    din <= {8{36'(n) * 36'h9e3779b9}} ^ {n[7:0], 280'(n)};
+  end
+  always @(posedge clk) if (n > 0) $display("%h %h %h", o0, o1, ji);
+endmodule
+"#;
+
+#[test]
+fn verilog2001_module_scope_loop_variables_fold() {
+    let (text, folded) = check("ul_v2001", V2001_UNPACK, "");
+    assert!(folded >= 1, "the 36-bit unpack loop was not folded");
+    let _ = text;
+}
+
+#[test]
+fn the_var_loop_switch_restores_the_loop() {
+    let mut d = elaborate_src("ul_v2001_off", V2001_UNPACK);
+    let n0 = carc_codegen_native::fold_bit_loops(
+        &mut d,
+        &carc_codegen_native::BitFoldConfig {
+            count: 512,
+            stmts: 30000,
+            vars: false,
+        },
+    );
+    assert_eq!(n0, 0, "without the variable-loop fold nothing folds");
+}
+
+/// `NV_DW02_tree` as NVDLA has it (8 rows of 36 bits): nested loops over module-scope integers
+/// with a carry-save level loop whose row count (`num_in = num_in - num_in/3`) is a constant
+/// sequence 8, 6, 4, 3. Every branch is decided by constants, so the whole body unrolls into
+/// straight-line word operations (v8-nvdla4, `traceunroll.rs`).
+const DW02_TREE: &str = r#"
+module NV_DW02_tree( INPUT, OUT0, OUT1 );
+parameter num_inputs = 8;
+parameter input_width = 8;
+input [num_inputs*input_width-1 : 0] INPUT;
+output [input_width-1:0] OUT0, OUT1;
+reg [input_width-1 : 0] input_array [num_inputs-1 : 0];
+reg [input_width-1 : 0] temp_array [num_inputs-1 : 0];
+reg [input_width-1 : 0] input_slice;
+integer num_in;
+integer i, j;
+always @ (INPUT) begin
+    for (i=0 ; i < num_inputs ; i=i+1) begin
+        for (j=0 ; j < input_width ; j=j+1) begin
+            input_slice[j] = INPUT[i*input_width+j];
+        end
+        input_array[i] = input_slice;
+    end
+    for (num_in = num_inputs; num_in > 2 ; num_in = num_in - (num_in/3)) begin
+        for (i=0 ; i < (num_in/3) ; i = i+1) begin
+            temp_array[i*2] = input_array[i*3] ^ input_array[i*3+1] ^ input_array[i*3+2];
+            temp_array[i*2+1] = ((input_array[i*3] & input_array[i*3+1]) |(input_array[i*3+1] & input_array[i*3+2]) | (input_array[i*3] & input_array[i*3+2])) << 1;
+        end
+        if ((num_in % 3) > 0) begin
+            for (i=0 ; i < (num_in % 3) ; i = i + 1)
+                temp_array[2 * (num_in/3) + i] = input_array[3 * (num_in/3) + i];
+        end
+        for (i=0 ; i < num_in ; i = i + 1)
+             input_array[i] = temp_array[i];
+    end
+end
+assign OUT0 = input_array[0];
+assign OUT1 = input_array[1];
+endmodule
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  logic [287:0] din;
+  wire [35:0] o0 [0:2];
+  wire [35:0] o1 [0:2];
+  NV_DW02_tree #(.num_inputs(8), .input_width(36)) u0 (.INPUT(din), .OUT0(o0[0]), .OUT1(o1[0]));
+  NV_DW02_tree #(.num_inputs(8), .input_width(36)) u1 (.INPUT(~din), .OUT0(o0[1]), .OUT1(o1[1]));
+  NV_DW02_tree #(.num_inputs(8), .input_width(36)) u2 (.INPUT({din[143:0], din[287:144]}), .OUT0(o0[2]), .OUT1(o1[2]));
+  int n = 0;
+  initial #165 $finish;
+  always @(posedge clk) begin
+    n <= n + 1;
+    din <= {8{36'(n) * 36'h9e3779b9}} ^ {n[7:0], 280'(n)};
+  end
+  // the module-scope loop variables and scratch registers keep the values the loops left
+  always @(posedge clk) if (n > 0) $display("%h %h %h %h %h %h %0d %0d %0d %h", o0[0], o1[0], o0[1], o1[1], o0[2], o1[2], u0.i, u0.j, u1.num_in, u2.input_slice);
+endmodule
+"#;
+
+fn check_unroll(name: &str, src: &str, bitfold_vars: bool) -> (String, usize) {
+    let mut d = elaborate_src(name, src);
+    let want = interp(&d);
+    let _ = carc_codegen_native::fold_bit_loops(
+        &mut d,
+        &carc_codegen_native::BitFoldConfig {
+            count: 512,
+            stmts: 30000,
+            vars: bitfold_vars,
+        },
+    );
+    let n = carc_codegen_native::unroll_const_loops(
+        &mut d,
+        &carc_codegen_native::TraceUnrollConfig::default(),
+    );
+    carc_ir::verify(&d).expect("unrolled design verifies");
+    if let Some(p) = std::env::var_os("CARC_DUMP_CIR") {
+        std::fs::write(p, carc_ir::print::print(&d)).unwrap();
+    }
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        last_forced_dynamic(),
+        0,
+        "{name}: a unit stayed on the event kernel"
+    );
+    let text = last_source();
+    if let Some(p) = std::env::var_os("CARC_DUMP_SRC") {
+        std::fs::write(p, &text).unwrap();
+    }
+    (text, n)
+}
+
+#[test]
+fn constant_control_loops_unroll_completely() {
+    let (text, n) = check_unroll("ul_dw02", DW02_TREE, true);
+    assert!(n >= 1, "no body was unrolled");
+    // the loops of the source are `'L<n>: loop {` (the runtime has `'run: loop`)
+    let user_loops = text
+        .match_indices(": loop {")
+        .filter(|(i, _)| {
+            let head = &text[..*i];
+            head.rsplit('\'')
+                .next()
+                .is_some_and(|l| l.starts_with('L') && l[1..].chars().all(|c| c.is_ascii_digit()))
+        })
+        .count();
+    assert_eq!(
+        user_loops, 0,
+        "a loop of the source is left in the generated tree"
+    );
+}
+
+#[test]
+fn data_dependent_loops_are_left_alone() {
+    let src = r#"
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  logic [15:0] a, c;
+  integer k, m;
+  int n = 0;
+  initial #165 $finish;
+  always @(posedge clk) begin
+    n <= n + 1;
+    a <= 16'(n) * 16'h9e37;
+  end
+  always @(a) begin
+    c = 0;
+    for (k = 0; k < a[3:0]; k = k + 1) c = c + 16'(k);
+    m = k;
+  end
+  always @(posedge clk) if (n > 0) $display("%h %h %0d", a, c, m);
+endmodule
+"#;
+    let (_t, n) = check_unroll("ul_data", src, true);
+    assert_eq!(n, 0, "a trip count that depends on data stays a loop");
 }

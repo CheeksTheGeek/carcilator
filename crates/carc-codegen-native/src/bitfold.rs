@@ -48,7 +48,7 @@
 
 use carc_ir::{
     BinOp, Block, BlockId, Body, Const, ConstBits, Design, Idx, Op, Place, SliceDir, Terminator,
-    TypeId, TypeTable, UnOp, ValueDef, ValueId, WriteKind, XBranch,
+    TypeId, TypeTable, UnOp, ValueDef, ValueId, VarId, VarKind, WriteKind, XBranch,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -59,6 +59,10 @@ pub struct Config {
     pub count: u64,
     /// Most statements (trip count times body ops) that are rewritten.
     pub stmts: u64,
+    /// Loops whose induction variable is a module-scope variable and whose destination is a
+    /// variable that the loop does not read (Verilog-2001 `integer j; reg [W-1:0] r;`). Off with
+    /// `CARC_NO_BITFOLD_VAR=1` at generation time.
+    pub vars: bool,
 }
 
 impl Default for Config {
@@ -66,6 +70,7 @@ impl Default for Config {
         Config {
             count: 64,
             stmts: 30000,
+            vars: std::env::var_os("CARC_NO_BITFOLD_VAR").is_none(),
         }
     }
 }
@@ -85,15 +90,25 @@ pub fn fold_bit_loops(d: &mut Design, cfg: &Config) -> usize {
         ..
     } = d;
     for def in defs.iter_mut() {
-        let widths: Vec<Option<u32>> = def
+        let infos: Vec<Option<VarInfo>> = def
             .vars
             .iter()
-            .map(|v| types.bits_info(v.ty).map(|i| i.width))
+            .map(|v| {
+                types.bits_info(v.ty).map(|i| VarInfo {
+                    width: i.width,
+                    ty: v.ty,
+                    // a variable of this module that no port connection can alias and nothing
+                    // outside the model drives or observes
+                    plain: matches!(v.kind, VarKind::Variable { .. })
+                        && !v.attrs.public
+                        && !v.attrs.proc_tri,
+                })
+            })
             .collect();
         for body in def.bodies.iter_mut() {
             n += fold_body(
                 types,
-                &|v: usize| widths.get(v).copied().flatten(),
+                &|v: usize| infos.get(v).copied().flatten(),
                 body,
                 cfg,
             );
@@ -107,9 +122,18 @@ pub fn fold_bit_loops(d: &mut Design, cfg: &Config) -> usize {
     n
 }
 
+/// What the rewrite needs to know about a variable of the owning definition.
+#[derive(Clone, Copy)]
+struct VarInfo {
+    width: u32,
+    ty: TypeId,
+    /// A plain module variable: not a port, not a net, not `public`.
+    plain: bool,
+}
+
 fn fold_body(
     types: &mut TypeTable,
-    var_width: &dyn Fn(usize) -> Option<u32>,
+    var_info: &dyn Fn(usize) -> Option<VarInfo>,
     body: &mut Body,
     cfg: &Config,
 ) -> usize {
@@ -126,7 +150,7 @@ fn fold_body(
     }
     let mut done = 0;
     for h in 0..nblocks {
-        if let Some(nb) = try_fold(types, var_width, body, h, &preds, cfg) {
+        if let Some(nb) = try_fold(types, var_info, body, h, &preds, cfg) {
             *body = nb;
             done += 1;
         }
@@ -143,11 +167,34 @@ enum Lane {
     Inv(ValueId),
 }
 
+/// The induction variable: a local, or (Verilog-2001 `integer i;` at module scope) a variable.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Iv {
+    Local(carc_ir::LocalId),
+    Var(VarId),
+}
+
+impl Iv {
+    fn place(self) -> Place {
+        match self {
+            Iv::Local(l) => Place::Local(l),
+            Iv::Var(v) => Place::Var(v),
+        }
+    }
+    fn of(p: &Place) -> Option<Iv> {
+        match p {
+            Place::Local(l) => Some(Iv::Local(*l)),
+            Place::Var(v) => Some(Iv::Var(*v)),
+            _ => None,
+        }
+    }
+}
+
 struct Loop {
     h: usize,
     b: usize,
     p: usize,
-    iv: carc_ir::LocalId,
+    iv: Iv,
     iv_ty: TypeId,
     k: u64,
     n: u64,
@@ -161,13 +208,13 @@ fn two_state(types: &TypeTable, ty: TypeId) -> Option<u32> {
 /// The loop with header `h`, rewritten on a copy of the body.
 fn try_fold(
     types: &mut TypeTable,
-    var_width: &dyn Fn(usize) -> Option<u32>,
+    var_info: &dyn Fn(usize) -> Option<VarInfo>,
     body: &Body,
     h: usize,
     preds: &[Vec<usize>],
     cfg: &Config,
 ) -> Option<Body> {
-    let l = find_loop(types, body, h, preds)?;
+    let l = find_loop(types, var_info, body, h, preds, cfg.vars)?;
     if l.n < 2 || l.n > cfg.count {
         return None;
     }
@@ -185,19 +232,19 @@ fn try_fold(
     let ivread: HashSet<ValueId> = inner
         .iter()
         .copied()
-        .filter(|v| matches!(&body.values[*v].op, Op::Read(Place::Local(x)) if *x == l.iv))
+        .filter(|v| matches!(&body.values[*v].op, Op::Read(p) if Iv::of(p) == Some(l.iv)))
         .collect();
     // B: pure ops, one write, the increment last
     let (last, rest) = bblk.ops.split_last()?;
     let Op::Write {
-        place: Place::Local(w_iv),
+        place: w_iv,
         value: inc,
         kind: WriteKind::Blocking,
     } = &body.values[*last].op
     else {
         return None;
     };
-    if *w_iv != l.iv {
+    if Iv::of(w_iv) != Some(l.iv) {
         return None;
     }
     let Op::Bin(BinOp::Add, a, c) = &body.values[*inc].op else {
@@ -253,7 +300,7 @@ fn try_fold(
     }
     let root_w = match root {
         Place::Local(id) => two_state(types, body.locals[*id].ty)?,
-        Place::Var(v) => var_width(v.index())?,
+        Place::Var(v) => var_info(v.index())?.width,
         _ => return None,
     };
     // the lane expression
@@ -288,13 +335,21 @@ fn try_fold(
                         return None;
                     }
                 }
-                Place::Var(_) => reads_var = true,
+                Place::Var(x) => {
+                    reads_var = true;
+                    if matches!(root, Place::Var(r) if r == x) {
+                        return None;
+                    }
+                }
                 _ => return None,
             }
         }
         op.operands(&mut |x| work.push(x));
     }
-    if reads_var && matches!(root, Place::Var(_)) {
+    if reads_var
+        && let Place::Var(v) = root
+        && !(cfg.vars && var_info(v.index()).is_some_and(|vi| vi.plain))
+    {
         return None;
     }
     // the iterations split where a select of an offset (`z == 0 ? 63 : z - 1`) changes its arm:
@@ -447,7 +502,7 @@ fn try_fold(
         &mut nb,
         void_ty,
         Op::Write {
-            place: Place::Local(l.iv),
+            place: l.iv.place(),
             value: fin,
             kind: WriteKind::Blocking,
         },
@@ -810,7 +865,14 @@ impl Cloner<'_> {
 }
 
 /// The counted loop headed by block `h`, if it has the canonical shape.
-fn find_loop(types: &TypeTable, body: &Body, h: usize, preds: &[Vec<usize>]) -> Option<Loop> {
+fn find_loop(
+    types: &TypeTable,
+    var_info: &dyn Fn(usize) -> Option<VarInfo>,
+    body: &Body,
+    h: usize,
+    preds: &[Vec<usize>],
+    vars: bool,
+) -> Option<Loop> {
     let hb = &body.blocks[BlockId::new(h)];
     let Terminator::Branch {
         cond,
@@ -843,7 +905,7 @@ fn find_loop(types: &TypeTable, body: &Body, h: usize, preds: &[Vec<usize>]) -> 
     for v in &hb.ops {
         let ok = matches!(
             &body.values[*v].op,
-            Op::Read(Place::Local(_))
+            Op::Read(Place::Local(_) | Place::Var(_))
                 | Op::Const(Const::Bits(_))
                 | Op::Bin(..)
                 | Op::Un(..)
@@ -859,11 +921,20 @@ fn find_loop(types: &TypeTable, body: &Body, h: usize, preds: &[Vec<usize>]) -> 
     let Op::Bin(cmp @ (BinOp::Lt | BinOp::Le), r, bnd) = &body.values[*cond].op else {
         return None;
     };
-    let Op::Read(Place::Local(iv)) = &body.values[*r].op else {
+    let Op::Read(ivp) = &body.values[*r].op else {
         return None;
     };
-    let iv = *iv;
-    let iv_ty = body.locals[iv].ty;
+    let iv = Iv::of(ivp)?;
+    let iv_ty = match iv {
+        Iv::Local(l) => body.locals[l].ty,
+        Iv::Var(v) => {
+            let vi = var_info(v.index())?;
+            if !vars || !vi.plain {
+                return None;
+            }
+            vi.ty
+        }
+    };
     let info = types.bits_info(iv_ty)?;
     if info.four_state
         || info.width < 32
@@ -879,12 +950,8 @@ fn find_loop(types: &TypeTable, body: &Body, h: usize, preds: &[Vec<usize>]) -> 
     let pb = &body.blocks[BlockId::new(p)];
     let mut k = None;
     for v in pb.ops.iter().rev() {
-        if let Op::Write {
-            place: Place::Local(l),
-            value,
-            kind,
-        } = &body.values[*v].op
-            && *l == iv
+        if let Op::Write { place, value, kind } = &body.values[*v].op
+            && Iv::of(place) == Some(iv)
         {
             if *kind != WriteKind::Blocking {
                 return None;

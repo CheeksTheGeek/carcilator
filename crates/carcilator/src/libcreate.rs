@@ -827,6 +827,10 @@ pub fn run(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
     crate::rust_run::count_design(&d, "Design, ops after opt");
     crate::stats::stage("opt");
     carc_codegen_native::fold_bit_loops(&mut d, &crate::rust_run::bitfold_config(opts));
+    carc_codegen_native::unroll_const_loops(
+        &mut d,
+        &carc_codegen_native::TraceUnrollConfig::default(),
+    );
     carc_codegen_native::fold_parity(&mut d);
     // `--protect-lib`: the names inside the library are keyed hashes (the ports keep theirs: they
     // are the interface).

@@ -366,10 +366,17 @@ impl Fast<'_> {
                 return Ok(());
             }
             B::Shl | B::Shr | B::AShr => {
-                if wa <= 128 || wb > 128 {
+                // a shift amount wider than 128 bits (`{248'h0, idx}`, Chisel's `x >> idx` on a
+                // 256-bit bus) is its low 128 bits when the rest is zero and past any width
+                // otherwise: `w_shamt`; `CARC_NO_WSHAMT=1` keeps the unit on the event kernel
+                if wa <= 128 || (wb > 128 && std::env::var_os("CARC_NO_WSHAMT").is_some()) {
                     return unsup("shift of unsupported operands");
                 }
-                let amt = format!("({xb} as u128)");
+                let amt = if wb > 128 {
+                    format!("w_shamt(&{xb})")
+                } else {
+                    format!("({xb} as u128)")
+                };
                 let f = if matches!(op, B::Shl) {
                     "w_shl"
                 } else if matches!(op, B::AShr) && sa {
@@ -890,6 +897,16 @@ pub fn w_from<const N: usize>(x: u128) -> [u64; N] {
     if N > 0 { r[0] = x as u64; }
     if N > 1 { r[1] = (x >> 64) as u64; }
     r
+}
+/// A shift amount held in more than 128 bits: its low 128 bits, or all ones when a higher bit is set.
+#[inline(always)]
+pub fn w_shamt(a: &[u64]) -> u128 {
+    let mut i = 2;
+    while i < a.len() {
+        if a[i] != 0 { return u128::MAX; }
+        i += 1;
+    }
+    w_lo(a)
 }
 #[inline(always)]
 pub fn w_lo(a: &[u64]) -> u128 {

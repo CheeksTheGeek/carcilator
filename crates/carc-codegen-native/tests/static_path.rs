@@ -2963,3 +2963,21 @@ fn wide_concat_of_narrow_pieces_uses_limb_shifts() {
     assert!(counts[0] > 0, "the switch must keep w_ins: {counts:?}");
     assert_eq!(counts[1], 0, "limb shifts must replace w_ins: {counts:?}");
 }
+
+/// v8-xs: a shift by an amount wider than 128 bits (`{248'h0, idx}`) is emitted with `w_shamt`
+/// (the amount's low 128 bits, all ones when a higher bit is set); with `CARC_NO_WSHAMT=1` the
+/// generator refuses the unit (it stayed on the event kernel: XiangShan chisel6 had 2 such units).
+/// Native equals the interpreter whenever the generator accepts the design.
+#[test]
+fn shift_by_a_wider_than_128_bit_amount_runs_static() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/wshamt.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    assert!(want.1.lines().count() > 5, "{}", want.1);
+    let got = run_generated(&d, "wshamt");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert_eq!(last_forced_dynamic(), 0);
+    let src = last_source();
+    assert!(src.contains("w_shamt(&"), "the wide amount must use w_shamt");
+}

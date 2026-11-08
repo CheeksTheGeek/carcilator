@@ -66,6 +66,12 @@ pub(crate) fn slice_min_bits() -> u32 {
     16
 }
 
+/// Slice marks cut a variable of at most 128 bit into pieces of one bit instead of one byte
+/// (a masked xor instead of `ne_range`); `CARC_NO_SLICE_BITS=1` keeps bytes.
+pub(crate) fn slice_bit_pieces() -> bool {
+    std::env::var_os("CARC_NO_SLICE_BITS").is_none()
+}
+
 /// `CARC_DOMAIN=1` (generation time): clusters by wake domain, variable size (`domain_order`).
 pub(crate) fn domain_clusters() -> bool {
     std::env::var("CARC_DOMAIN").is_ok_and(|v| v != "0")

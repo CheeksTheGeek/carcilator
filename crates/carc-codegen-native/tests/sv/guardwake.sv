@@ -8,14 +8,15 @@ module guardwake(input clock, input reset, input [7:0] din, output [127:0] q);
   reg en, en2;
   reg [3:0] sel;
   reg [15:0] g_pos, g_eq, g_nest, g_neg, g_two_a, g_two_b, u_plain, u_mixed, u_self;
-  reg [15:0] g_rst, g_else, g_and, g_cw, g_cw2, g_x, g_f;
+  reg [15:0] g_rst, g_else, g_and, g_cw, g_cw2, g_x, g_f, g_q;
+  reg fq;   // a genuinely four-state guard: it takes Z
   reg fx;   // a four-state guard: unknown until the first data edge
   reg fg;   // a guard the testbench forces for a while
   wire [15:0] cw = timer ^ {din, din} ^ {sel, 12'h0};   // a combinational data wire
   initial begin
     timer = 16'h0; en = 0; en2 = 0; sel = 0;
     g_pos = 16'h1; g_eq = 16'h2; g_nest = 16'h3; g_neg = 16'h4; g_two_a = 16'h5; g_two_b = 16'h6;
-    u_plain = 16'h7; u_mixed = 16'h8; u_self = 16'h9; g_rst = 16'ha; g_else = 16'hb; g_and = 16'hc; g_cw = 16'hd; g_cw2 = 16'he; g_x = 16'hf; g_f = 16'h10; fg = 0;
+    u_plain = 16'h7; u_mixed = 16'h8; u_self = 16'h9; g_rst = 16'ha; g_else = 16'hb; g_and = 16'hc; g_cw = 16'hd; g_cw2 = 16'he; g_x = 16'hf; g_f = 16'h10; fg = 0; g_q = 16'h11; fq = 0;
   end
   always @(posedge clock) timer <= timer + 16'd1;
   always @(posedge clock) begin
@@ -44,13 +45,15 @@ module guardwake(input clock, input reset, input [7:0] din, output [127:0] q);
   always @(posedge clock) if (u_self[3:0] != 4'd4) u_self <= u_self + timer;
   always @(posedge clock) if (din[0] & din[3]) fx <= din[1];
   always @(posedge clock) if (fx) g_x <= timer;
+  always @(posedge clock) fq <= din[2] ? 1'bz : din[5];
+  always @(posedge clock) if (fq) g_q <= timer ^ 16'h0f0f;
   always @(posedge clock) fg <= din[6];
   always @(posedge clock) if (fg) g_f <= timer ^ 16'h3333;
   always @(posedge clock) if (en) g_cw <= cw;
   always @(posedge clock) if (sel == 4'd2) g_cw2 <= cw + 16'd1;
   always @(posedge clock or posedge reset)
     if (reset) g_rst <= 16'h0; else if (en2) g_rst <= timer;
-  assign q = {g_pos ^ g_eq, g_nest ^ g_neg, g_two_a ^ g_two_b, u_plain ^ u_mixed, u_self ^ g_rst, g_else ^ g_and, timer ^ g_cw ^ g_cw2, g_x ^ g_f};
+  assign q = {g_pos ^ g_eq, g_nest ^ g_neg, g_two_a ^ g_two_b, u_plain ^ u_mixed, u_self ^ g_rst, g_else ^ g_and, timer ^ g_cw ^ g_cw2, g_x ^ g_f ^ g_q};
 endmodule
 
 module top;

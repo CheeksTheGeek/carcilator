@@ -22,7 +22,6 @@ values; cycles and instructions are in every set). Script: `docs/spikes/v8-nvdla
 | `ex_no_retire.load_not_complete` | 244 G (17 %) | 165 G (13 %) |
 | L1i misses `ic_tag_hit_miss.instruction_cache_miss` | 42.4 G (0.108 / instr) | 109.4 G (0.131 / instr) |
 | code lines missing the L2 `l2_cache_req_stat.ic_fill_miss` | 25.2 G (0.064 / instr) | 44.1 G (0.053 / instr) |
-| cycles per L2 code miss | 53 | 25 |
 | demand data fills from L2 / L3 (`local_ccx`) / DRAM (`ls_dmnd_fills_from_sys`) | 1.35 G / 0.45 G / 0.51 G | 3.11 G / 1.42 G / 0.30 G |
 | L1 dTLB misses (L2 TLB misses) | 311 M (3.4 M) | 341 M (2.4 M) |
 | max RSS | 310 MB | 1 196 MB |
@@ -39,8 +38,13 @@ values; cycles and instructions are in every set). Script: `docs/spikes/v8-nvdla
   Level bodies 20.7 %, `crun` 11.9 %, libc 4.9 %): the misses are as flat as the cycles, no function owns them.
   The functions that carry a sample add up to about 10 MB of code (units 2.5 MB, Level bodies 2.5, clusters 3.5, `crun` 2.5;
   `foot.py`), against a 32 KB L1i and a 1 MB L2. 25.2 G code lines miss the L2, at roughly the L3 latency each that is
-  all of our 1.33 T cycles; Verilator misses more lines (44 G) but its code is a straighter line, so the misses overlap
-  (25 cycles each instead of 53).
+  all of our 1.33 T cycles (an upper bound: misses overlap); Verilator misses more lines (44 G) but executes 2.1x the
+  instructions per cycle at that rate, so its code is a straighter line that the prefetchers cover. The
+  `no_ops_from_frontend` row alone proves little (at IPC 0.3 about 95 % of 6-wide slots are empty whatever the cause),
+  so the mac16 reducer (same symptom, 0.2 s) was split further: 15.4 M code lines filled from the L3/DRAM
+  (`ic_cache_fill_sys`) and 23.3 M from the L2 per 458 M instructions, 58 % of the ops decoded by the legacy decoder
+  (`de_src_op_disp.decoder` 319 M) against 42 % from the op cache (228 M), 4.8 M branch mispredicts and 2.4 M indirect
+  ones (about 15 % of the cycles at 20 cycles each). The fetch/decode side, not branches or data, is the larger cost.
 * So the lever is **fewer code bytes executed per period**, not fewer instructions: the v8-nvdla4 change cut the
   instructions 2.1x and cycles only 1.1x because the remaining code is as large as before.
 

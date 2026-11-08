@@ -19,8 +19,8 @@ pairs (the first F ran under a heavier load than its A, 219 s, so a second pair 
 | XiangShan mini-chisel6 | 188.1, 188.7 | 219.2 (loaded), 190.3 | 512 (build3, not re-measured: 9 min) | 176.9 |
 
 * OpenTitan: -12.8 s wall, of which -8.3 s is the generator stage (`sched-codegen` 36.0 -> 27.6 s), the rest cargo noise.
-  It is now 1.07x Verilator's time on this load (was 1.06x: the Verilator side was 150.0 s in build3 and 137.2 s now,
-  the host was quieter for it).
+  Against this session's Verilator (137.2 s, a quieter moment than build3's 150.0 s) that is 1.07x; the A build of the
+  same hour was 1.16x.
 * XiangShan: the generator stage is 4.3 s shorter (36.3 -> 32.0), the cargo stage is what the load moves
   (136 s vs 172 s in the first pair); the second pair is 188.7 vs 190.3 s, i.e. no measurable change.
 * EL2 and Vortex: no measurable change (1-3 % in either direction, spread between runs larger than that).

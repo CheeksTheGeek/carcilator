@@ -75,6 +75,11 @@ pub(crate) fn strip_assign_parens(src: &str) -> String {
 /// [`strip_assign_parens`].
 pub(crate) fn tidy_parens(src: &str) -> String {
     let base = strip_assign_parens(src);
+    let base = if std::env::var_os("CARC_KEEP_DEAD_LETS").is_some() {
+        base
+    } else {
+        drop_dead_const_lets(&base)
+    };
     if std::env::var_os("CARC_NO_PAREN_STRIP").is_some() {
         return base;
     }
@@ -97,6 +102,94 @@ pub(crate) fn tidy_parens(src: &str) -> String {
         }
         out.push_str(&cur);
         out.push_str(nl);
+    }
+    out
+}
+
+/// The name `vN` when `line` is exactly `let vN[: T] = <integer literal>;` (a constant binding the
+/// emitter writes for every constant operand, whether or not an expression names it afterwards).
+fn const_let_name(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("let v")?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    let name = &line[4..5 + digits];
+    let mut rest = &rest[digits..];
+    if let Some(r) = rest.strip_prefix(": ") {
+        let tl = r.bytes().take_while(|b| b.is_ascii_alphanumeric()).count();
+        rest = &r[tl..];
+    }
+    let lit = rest.strip_prefix(" = ")?.strip_suffix(';')?;
+    let first = lit.bytes().next()?;
+    (first.is_ascii_digit() && lit.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .then_some(name)
+}
+
+/// Every `vN` local token of `text` (not a field `.vN`, not part of a longer identifier).
+fn local_tokens<'a>(text: &'a str, mut f: impl FnMut(&'a str)) {
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'v'
+            && (i == 0
+                || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_' || b[i - 1] == b'.'))
+        {
+            let d = b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+            let end = i + 1 + d;
+            if d > 0
+                && !b
+                    .get(end)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+            {
+                f(&text[i..end]);
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Drop `let vN: T = <literal>;` lines nothing else in the same function names. The emitter binds
+/// every constant operand (index, shift amount, mask) to a local although the expression that
+/// uses it carries the literal itself: 17 000 of VeeR-EL2's 186 000 `let` lines. A function is the
+/// text from one column-0 `fn` line to the next, so a name that appears once in it is the binding
+/// alone; a name bound twice (shadowing) appears twice and both stay. `CARC_KEEP_DEAD_LETS=1`
+/// keeps them.
+pub(crate) fn drop_dead_const_lets(src: &str) -> String {
+    if !src.contains("\nlet v") && !src.starts_with("let v") {
+        return src.to_string();
+    }
+    let is_fn = |l: &str| {
+        l.starts_with("fn ") || l.starts_with("pub fn ") || l.starts_with("pub(crate) fn ")
+    };
+    let mut out = String::with_capacity(src.len());
+    let mut seg_start = 0usize;
+    let mut pos = 0usize;
+    let mut segs: Vec<(usize, usize)> = Vec::new();
+    for l in src.split_inclusive('\n') {
+        if is_fn(l) && pos > seg_start {
+            segs.push((seg_start, pos));
+            seg_start = pos;
+        }
+        pos += l.len();
+    }
+    segs.push((seg_start, src.len()));
+    let mut counts: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+    for (a, b) in segs {
+        let seg = &src[a..b];
+        counts.clear();
+        local_tokens(seg, |t| *counts.entry(t).or_insert(0) += 1);
+        for l in seg.split_inclusive('\n') {
+            let t = l.strip_suffix('\n').unwrap_or(l);
+            if let Some(n) = const_let_name(t)
+                && counts.get(n) == Some(&1)
+            {
+                continue;
+            }
+            out.push_str(l);
+        }
     }
     out
 }
@@ -478,6 +571,13 @@ pub(crate) fn split_state(src: &str, min_fields: usize, per: usize) -> Option<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drops_only_unused_constant_lets() {
+        let src = "fn f() {\nlet v0: u32 = 0x0u32;\nlet v1: u8 = 1u8;\nlet v2: u8 = s.v1;\nlet v3: u8 = v1 & v2;\nlet v4 = 5;\nlet v4 = 6;\ns.v0 = v3;\n}\nfn g() {\nlet v0: u32 = 7u32;\nlet v9: u32 = v0;\n}\n";
+        let want = "fn f() {\nlet v1: u8 = 1u8;\nlet v2: u8 = s.v1;\nlet v3: u8 = v1 & v2;\nlet v4 = 5;\nlet v4 = 6;\ns.v0 = v3;\n}\nfn g() {\nlet v0: u32 = 7u32;\nlet v9: u32 = v0;\n}\n";
+        assert_eq!(drop_dead_const_lets(src), want);
+    }
 
     #[test]
     fn strips_whole_value_parentheses() {

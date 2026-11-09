@@ -135,3 +135,8 @@ fn clocking_skews_selects_and_cycle_delays() {
 fn checkers_flatten_into_their_scope_with_outputs_contexts_and_free_variables() {
     check("checker_model.sv");
 }
+
+#[test]
+fn global_clock_is_bound_to_the_nearest_enclosing_global_clocking_per_instance() {
+    check("gclk_hier_model.sv");
+}

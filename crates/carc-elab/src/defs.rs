@@ -444,10 +444,21 @@ fn hier_sig<'d>(inst: SSym<'d>, body: SSym<'d>) -> Vec<String> {
     let here: Vec<&str> = here.split('.').collect();
     let mut sig = Vec::new();
     let mut seen: HashSet<SymbolId> = HashSet::new();
+    let mut gclk = false;
     let mut visit = |n: sv_lang::SemNode<'d>| {
         let mut stack = vec![n];
         while let Some(n) = stack.pop() {
             if let Some(e) = n.as_expression() {
+                // `$global_clock` names the global clocking of the nearest enclosing instance that
+                // declares one (14.14): the definition is per instance (rare, so not shared).
+                if e.kind() == sv_lang_kinds::ExpressionKind::Call
+                    && !gclk
+                    && e.call_subroutine_name()
+                        .is_some_and(|c| c == "$global_clock" || c.ends_with("_gclk"))
+                {
+                    gclk = true;
+                    sig.push(format!("$global_clock@{}", here.join(".")));
+                }
                 let target = match e.kind() {
                     sv_lang_kinds::ExpressionKind::Call => e.call_subroutine(),
                     sv_lang_kinds::ExpressionKind::NamedValue

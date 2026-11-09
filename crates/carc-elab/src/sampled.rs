@@ -106,9 +106,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     fn global_event(&mut self, sp: sv_lang::SourceSpan) -> Option<EventExpr> {
         // The event reads the clock itself, not its sampled shadow.
         let old = std::mem::replace(&mut self.sampled, false);
-        let ev = self
-            .global_clocking()
-            .and_then(|ci| self.clocking_event(ci));
+        let ev = self.global_clock_event();
         self.sampled = old;
         if ev.is_none() {
             self.unsup(sp, "$global_clock without a global clocking declaration");

@@ -36,13 +36,13 @@ build-error text per probe and the first compiler error of each `d*` design).
 
 | clause | topic | rules | pass / partial / fail / untested / n-a (interp = native) |
 |---|---|---|---|
-| 14 | Clocking blocks | 105 | 72 / 0 / 19 / 12 / 2 |
+| 14 | Clocking blocks | 105 | 73 / 0 / 18 / 12 / 2 |
 | 15 | Interprocess synchronization (semaphore, mailbox, event) | 92 | 38 / 0 / 44 / 7 / 3 |
 | 16 | Assertions | 213 | 144 / 0 / 5 / 61 / 3 |
 | 17 | Checkers | 70 | 59 / 2 / 3 / 4 / 2 |
 | 18 | Constrained random | 193 | 137 / 0 / 19 / 35 / 2 |
 | 19 | Functional coverage | 122 | 77 / 0 / 13 / 30 / 2 |
-| **all** | | **795** | **527 / 2 / 103 / 149 / 14** |
+| **all** | | **795** | **528 / 2 / 102 / 149 / 14** |
 
 `untested` rows are rules with no probe yet (listed, not hidden): deep multiclock/local-variable-flow rules in 16, the
 random-stability rules in 18 (they need run-to-run output comparison), assume-based checker randomization in 17.

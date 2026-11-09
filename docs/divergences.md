@@ -799,6 +799,11 @@ in an array, nested) into the enclosing definition, one copy of every member per
   tick where no thread is left (`s |=> b[+]` with `b` low); before, only bounded sequences could fail. Attempts of one
   tick are still merged there, so such a failure is reported once per tick, not once per attempt. `not` of an unbounded
   sequence keeps its old rule (passes wherever the sequence does not match, `t_property_nfa_edge_shapes`).
+* **`$global_clock` per instance (14.14).** An instance without a global clocking of its own uses the one of the nearest
+  enclosing instance that declares one, through a hierarchical path to that instance's clocking event
+  (`Lower::global_clock_event`); a definition that uses `$global_clock` or a `*_gclk` function is not shared between
+  instances (`hier_sig`), since the binding differs per parent (`ch14/c14_misc.sv::global_hier`,
+  `crates/carcilator/tests/sva/gclk_hier_model.sv`).
 * **`seq.triggered`** reads the hidden event the sequence's matcher triggers (`@seq` machinery).
 
 Remaining gaps, with the smallest failing probe:

@@ -166,6 +166,33 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.pick_clocking(|c| c.global)
     }
 
+    /// The event of the `global clocking` that `$global_clock` names here: the one of this
+    /// definition, else the nearest enclosing instance's (IEEE 1800-2023 14.14), reached through a
+    /// hierarchical path.
+    pub(crate) fn global_clock_event(&mut self) -> Option<EventExpr> {
+        if let Some(ci) = self.global_clocking() {
+            return self.clocking_event(ci);
+        }
+        let from = self.cx.info().rep_inst;
+        let mut at = self.cx.tree.parent.get(from).copied().flatten();
+        while let Some(a) = at {
+            let d = self.cx.tree.def[a];
+            if let Some(c) = self.cx.all[d].clocking.iter().find(|c| c.global) {
+                let var = c.event;
+                let path = self.cx.tree.rel_path(from, a)?;
+                return Some(EventExpr {
+                    terms: vec![EventTerm {
+                        edge: Edge::Event,
+                        place: Place::Hier(path, var),
+                        iff: None,
+                    }],
+                });
+            }
+            at = self.cx.tree.parent[a];
+        }
+        None
+    }
+
     /// The default clocking block that applies where the process being lowered is: the one of the
     /// innermost checker that declares one, else the definition's (17.2: a checker inherits the
     /// clocking of its declaration scope and may redefine it).

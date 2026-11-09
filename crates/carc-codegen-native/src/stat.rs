@@ -3472,7 +3472,15 @@ fn plan_with(
                 // sits above the value plane.
                 let qinit = quad_w(d, def, vid).map(|qw| {
                     if crate::ty::x_init() {
-                        format!("0x{:x}{}", ((1u128 << qw) - 1) << qw, ty(w))
+                        // a net nobody has driven yet is Z (value and unknown plane set), a
+                        // variable X
+                        let ones = (1u128 << qw) - 1;
+                        let v = if matches!(var.kind, carc_ir::VarKind::Net { .. }) {
+                            ones
+                        } else {
+                            0
+                        };
+                        format!("0x{:x}{}", (ones << qw) | v, ty(w))
                     } else {
                         zero(w)
                     }
@@ -9688,6 +9696,16 @@ fn wide_native_set(
 /// or `proc_tri` one is the kernel's. Like [`wide_native_set`] the set is made from the schedule
 /// of this plan; a unit that then fails to emit runs dynamic, and the plan is made again without
 /// the variables it touches. `CARC_NO_Q4STATIC=1` empties the set.
+/// A net or port may be a two-plane field with one driver unit; with none it starts as Z (or a
+/// pulled value), which only the kernel cell knows (speculative two-state keeps it there).
+fn net_writers_ok(n: usize) -> bool {
+    if crate::fast::xspec_on() {
+        n == 1
+    } else {
+        n <= 1
+    }
+}
+
 fn quad_native_set(
     d: &Design,
     an: &carc_analyze::Analysis,
@@ -9716,6 +9734,21 @@ fn quad_native_set(
             *writers.entry(v).or_default() += 1;
         }
     }
+    // nets a unit drives with a literal that has X or Z bits (`wire w = 'z`): their value before the
+    // driver ran is the kernel's to resolve
+    let mut zdriven: BTreeSet<usize> = BTreeSet::new();
+    for (_, unit) in an.defs[top_def].units.iter_enumerated() {
+        let bid = match unit.origin {
+            UnitOrigin::Proc(p) => dd.procs[p].body,
+            UnitOrigin::Conn { body, .. } => body,
+        };
+        let has_x = dd.bodies[bid].values.iter().any(|vd| {
+            matches!(&vd.op, carc_ir::Op::Const(carc_ir::Const::Bits(b)) if b.unknown.iter().any(|u| *u != 0))
+        });
+        if has_x {
+            zdriven.extend(unit.writes.iter().map(|a| a.slot.index()));
+        }
+    }
     let mut cand: BTreeSet<usize> = BTreeSet::new();
     let mut arr_cand: BTreeSet<usize> = BTreeSet::new();
     for (vid, var) in dd.vars.iter_enumerated() {
@@ -9732,10 +9765,10 @@ fn quad_native_set(
             VarKind::Net {
                 resolution: Resolution::Wire,
                 ..
-            } if writers.get(&vid.index()).copied().unwrap_or(0) <= 1 => {}
+            } if net_writers_ok(writers.get(&vid.index()).copied().unwrap_or(0)) => {}
             VarKind::Port { .. }
                 if var.name.as_str().contains('.')
-                    && writers.get(&vid.index()).copied().unwrap_or(0) <= 1 => {}
+                    && net_writers_ok(writers.get(&vid.index()).copied().unwrap_or(0)) => {}
             _ => continue,
         }
         if crate::fast::quad_candidate(d, top_def, vid).is_some() {
@@ -9758,6 +9791,8 @@ fn quad_native_set(
             Placement::Ico | Placement::Comb | Placement::Clocked(_)
         )
     };
+    let mut conn_touched: BTreeSet<usize> = BTreeSet::new();
+    let dyn_written: std::cell::RefCell<BTreeSet<usize>> = Default::default();
     let mut touched: BTreeSet<usize> = BTreeSet::new();
     // `CARC_NATIVE_LOG`: which event-driven units keep each wide candidate a kernel value
     let log = std::env::var_os("CARC_NATIVE_LOG").is_some();
@@ -9774,6 +9809,7 @@ fn quad_native_set(
             &mut ev,
             &mut BTreeSet::new(),
         );
+        dyn_written.borrow_mut().extend(w.iter().copied());
         touched.extend(w);
         touched.extend(ev);
     };
@@ -9819,10 +9855,11 @@ fn quad_native_set(
         }
     }
     for (uid, unit) in an.defs[top_def].units.iter_enumerated() {
-        if let UnitOrigin::Conn { body, .. } = unit.origin
-            && !is_static(uid)
-        {
-            scan(&dd.bodies[body], &mut touched);
+        if let UnitOrigin::Conn { body, .. } = unit.origin {
+            scan(&dd.bodies[body], &mut conn_touched);
+            if !is_static(uid) {
+                scan(&dd.bodies[body], &mut touched);
+            }
         }
     }
     // DPI exports run as event-driven code
@@ -9844,7 +9881,15 @@ fn quad_native_set(
         }
     }
     for v in cand {
-        if xspec || !touched.contains(&v) {
+        // a port keeps the rule that no event-driven code touches it: its time-0 value comes
+        // from the connection (a Z literal, a pull) that the kernel cell resolves
+        let is_var = !matches!(dd.vars[carc_ir::VarId::new(v)].kind, VarKind::Port { .. })
+            && !conn_touched.contains(&v)
+            && (matches!(
+                dd.vars[carc_ir::VarId::new(v)].kind,
+                VarKind::Variable { .. }
+            ) || !(dyn_written.borrow().contains(&v) || zdriven.contains(&v)));
+        if (xspec && is_var) || !touched.contains(&v) {
             out.insert((top_def.index(), v));
         } else if log {
             eprintln!(

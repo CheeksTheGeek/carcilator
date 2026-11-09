@@ -110,3 +110,42 @@ the slowdown is not only the dynamic path's per-cycle cost: the model is either 
 stalls on an X it should not hold (VeeR is written for four-state simulators). Not diagnosed here; this is the first thing
 the follow-up four-state cost lane has to look at, together with the generator reasons printed in `native.build.log`
 (`variable ... is not a native field (cause: four-state, N bits, not in the two-plane set)`, `four-state value in the static path`).
+
+## Speculative two-state (lane v8-xspec1, slice 1)
+
+`CARC_NO_XSPEC=1` (generation time) restores the scheme above; everything below is on by default.
+
+**Representation.** A four-state variable of at most 64 bits that only static units and kernel-side code reach
+keeps the packed two-plane field (`fast::nat_width`: value plane in the low half, unknown plane above, so
+a value compare, the dirty marks, `ip`/`np` shadows and NBA shadows see both planes). What changed: event-driven
+code now reads and writes such a field through `bvq`/`ubq` (`body.rs` `nat_bv`/`nat_ub`, `design.rs`/`hier.rs`
+waits and initialisers) and the static side tells the waiters its four-state value (`notify_call`), so a
+testbench variable (`clk`, `rst`, anything an `initial` writes or `$display` reads) no longer removes the variable
+from the native set, and a unit that cannot be emitted no longer demotes the variables it touches. Unpacked arrays
+of four-state elements of at most 64 bits are packed the same way (`ArrInfo::qw`), but only when no event-driven
+code touches the array and only with the four-state body.
+
+**Dual bodies.** A static unit that the two-state emitter refuses for four-state values is emitted twice:
+the four-state body (`Q` operations, as before; now also partial stores of a variable and of array elements) and a fast
+body (`Fast` with `xfast()`: four-state values are plain integers, a two-plane field is read through its value
+plane and written with a zero unknown plane). The entry `u<d>_<u>` tests `(s.v<N> >> w) != 0` for each two-plane
+variable the unit reads (a comb unit's first-written variables excluded) and calls `_s` or `_f` (`stat.rs dual_unit`).
+Units with an X-birth site have no fast body (`CARC_NATIVE_LOG` prints `has no fast body: <reason>`): an X/Z constant
+outside a case label, division or modulo by anything but a non-zero constant, `**`, a select that cannot be shown to lie
+inside the value (an unsigned index of `n` bits over a value of at least `2^n - 1 + w` bits is proved), a call, a
+four-state local, a system function with a four-state result, any access to a four-state array. Because there is no
+guard inside a body, no deopt has to undo a store: the choice is made before the body runs.
+
+**Edges.** `posedge`/`negedge` of a whole two-plane variable sample its four-state bit 0 (0, 1, X, Z as 0..3) and use
+LRM table 9-2 (`stat.rs q4_edge`); a select of a two-plane variable as an edge source still removes the variable.
+
+**Tests.** `crates/carc-codegen-native/tests/xspec.rs`: one reducer per row of the lane brief (X before reset, never-reset
+register, partly written memory, byte lanes, division by zero, out-of-range index, Z net, casex with X, wide X, X through
+a comb loop, edges through X/Z): native equals the interpreter with initial X, and the static/dynamic unit counts are
+no worse than `--two-state`'s. Open reducers: `out_of_range_index` (array written by an `initial`) and `wide_x` (65+ bits).
+
+**Not done (slice 2).** Four-state variables wider than 64 bits and arrays touched by event-driven code are not
+native (VeeR-EL2: about 4 500 of 17 700 units stay on the event kernel, 1 380 of them over values wider than 128 bits);
+they need wide four-state operations in the four-state body (the `Q` type stops at 128 bits) and `bvq`-style element
+access in `body.rs`. Fast bodies for array readers need a per-word guard with an undo of blocking stores. Calls and
+four-state locals need a callee analysis before they get a fast body. Build time is not at 1.3x (see the table below).

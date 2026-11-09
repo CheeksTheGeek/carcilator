@@ -2933,6 +2933,10 @@ impl<'a> Fast<'a> {
             let e = self.sel_expr(&base, qw, &l.off, l.w);
             return Ok(conv(&e, l.w, vw));
         }
+        if matches!(l.root, Root::QF(..)) && self.proc.is_some() && xspec_on() {
+            // a typed process would read the unknown plane as 0: the general emitter keeps it
+            return unsup("two-state read of a two-plane variable in a process");
+        }
         if matches!(l.root, Root::Cell(_) | Root::QF(..)) {
             let e = self.place_q(&l, vw, false)?;
             return Ok(format!("(({e}).to_int({vw}) as {})", ty(vw)));

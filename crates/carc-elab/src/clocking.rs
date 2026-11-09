@@ -27,6 +27,8 @@ enum Skew<'d> {
     Zero,
     /// A positive delay.
     Delay(sv_lang::Expression<'d>),
+    /// An edge of the clock signal (`output negedge x`, 14.3).
+    Edge(Edge),
 }
 
 /// Classify a skew; `None` after reporting.
@@ -36,7 +38,12 @@ fn classify<'d>(
     sp: SourceSpan,
 ) -> Option<Skew<'d>> {
     let Some(d) = sk.delay else {
-        return Some(Skew::Zero);
+        return Some(match sk.edge {
+            sv_lang::EdgeKind::None => Skew::Zero,
+            sv_lang::EdgeKind::PosEdge => Skew::Edge(Edge::Pos),
+            sv_lang::EdgeKind::NegEdge => Skew::Edge(Edge::Neg),
+            sv_lang::EdgeKind::BothEdges => Skew::Edge(Edge::Change),
+        });
     };
     let Some(tc) = d.as_timing_control() else {
         lw.unsup(sp, "clocking skew");
@@ -168,7 +175,21 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         timed: bool,
         val: impl FnOnce(&mut Self, carc_ir::TypeId) -> ValueId,
     ) -> Option<ValueId> {
-        let sym = lhs.referenced_symbol()?;
+        // `cb.bits[3:0] <= v`: a select of a clockvar drives only those bits.
+        let (base, select) = {
+            let mut b = lhs;
+            let mut sel = false;
+            while matches!(
+                b.kind(),
+                sv_lang_kinds::ExpressionKind::ElementSelect
+                    | sv_lang_kinds::ExpressionKind::RangeSelect
+            ) {
+                b = b.select_value()?;
+                sel = true;
+            }
+            (b, sel)
+        };
+        let sym = base.referenced_symbol()?;
         let &(ci, k) = self.cx.info().clk_item_of.get(&sym.id())?;
         let it = &self.cx.info().clocking[ci].items[k];
         let (var, driven, dir) = (it.out_var.unwrap_or(it.var), it.driven, it.dir);
@@ -184,9 +205,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             self.unsup(sp, "intra-assignment delay in a clocking drive");
         }
         let ty = self.cx.info().var_ty[var.index()];
+        let (place, ty) = if select {
+            // The bits not written keep the signal's value: start the drive from it.
+            let bit = self.b.types().bits(1, false, false);
+            if let Some(t) = self.clockvar_target(ci, k) {
+                let cur = self.expr(t);
+                let cur = self.fit(cur, ty);
+                let d = self.b.read(Place::Var(driven), bit);
+                let nd = self.b.un(carc_ir::UnOp::LogNot, d);
+                self.when(nd, |lw| {
+                    lw.b.assign(Place::Var(var), cur);
+                });
+            }
+            match self.place(lhs) {
+                Some(pt) => pt,
+                None => return Some(self.b.uint(1, 0)),
+            }
+        } else {
+            (Place::Var(var), ty)
+        };
         let v = val(self, ty);
         self.set_loc(sp);
-        self.b.assign(Place::Var(var), v);
+        self.b.assign(place, v);
         let one = self.b.uint(1, 1);
         self.b.assign(Place::Var(driven), one);
         Some(v)
@@ -240,6 +280,7 @@ pub(crate) fn lower_clock_input<'d>(
                 let v = lw.fit(v, ty);
                 lw.b.assign(Place::Var(var), v);
             }
+            Skew::Edge(_) => lw.unsup(sp, "clocking input skew given as an edge"),
             Skew::Delay(_) => {
                 // The delay line holds the signal as it was `skew` time units ago; it has
                 // settled in the NBA region, before the Observed one.
@@ -302,6 +343,17 @@ pub(crate) fn lower_clock_drive<'d>(
     let it = &cbi.items[k];
     let (event, var, driven) = (cbi.event, it.out_var.unwrap_or(it.var), it.driven);
     let ty = lw.cx.info().var_ty[var.index()];
+    // An edge skew equal to the clocking event's own edge is a zero skew.
+    let skew = match skew {
+        Some(Skew::Edge(e))
+            if lw
+                .clocking_event(ci)
+                .is_some_and(|ev| ev.terms.iter().all(|t| t.edge == e)) =>
+        {
+            Some(Skew::Zero)
+        }
+        other => other,
+    };
     let (Some(skew), Some(t), Some(driven)) = (skew, target, driven) else {
         lw.b.ret(None);
         return (ProcKind::Reactive, Sensitivity::None, lw.b.finish());
@@ -325,20 +377,38 @@ pub(crate) fn lower_clock_drive<'d>(
             },
         ],
     });
+    // `output negedge x`: the drive takes effect at that edge of the clock signal, after the
+    // clocking event (the drive flag is not waited on).
+    let edge_sens = match skew {
+        Skew::Edge(e) => lw.clocking_event(ci).map(|ev| {
+            Sensitivity::Explicit(EventExpr {
+                terms: ev
+                    .terms
+                    .into_iter()
+                    .map(|t| EventTerm { edge: e, ..t })
+                    .collect(),
+            })
+        }),
+        _ => None,
+    };
     // if (driven && triggered(cb)) begin driven = 0; target <= clockvar; end
     let (chk, go, done) = (lw.b.new_block(), lw.b.new_block(), lw.b.new_block());
     let d = lw.b.read(Place::Var(driven), bit);
     lw.b.branch(d, chk, done);
     lw.b.switch_to(chk);
-    let tr = lw.b.emit(bit, Op::Triggered(Place::Var(event)));
-    lw.b.branch(tr, go, done);
+    if edge_sens.is_some() {
+        lw.b.jump(go);
+    } else {
+        let tr = lw.b.emit(bit, Op::Triggered(Place::Var(event)));
+        lw.b.branch(tr, go, done);
+    }
     lw.b.switch_to(go);
     let zero = lw.b.uint(1, 0);
     lw.b.assign(Place::Var(driven), zero);
     let cur = lw.b.read(Place::Var(var), ty);
     let cur = lw.fit(cur, tty);
     let kind = match skew {
-        Skew::Zero => (ProcKind::Reactive, WriteKind::Blocking),
+        Skew::Zero | Skew::Edge(_) => (ProcKind::Reactive, WriteKind::Blocking),
         Skew::OneStep => {
             lw.unsup(t.source_range(), "clocking output skew #1step");
             (ProcKind::Reactive, WriteKind::Blocking)
@@ -358,7 +428,7 @@ pub(crate) fn lower_clock_drive<'d>(
     let sens = if kind.0 == ProcKind::Postponed {
         Sensitivity::None
     } else {
-        sens
+        edge_sens.unwrap_or(sens)
     };
     (kind.0, sens, lw.b.finish())
 }

@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch16/d16_deferred_begin_end.sv:3:35: deferred assertion action must be a subroutine call
+    3 |  initial assert #0 (x) else begin rp(); end
+      |                                   ^~~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

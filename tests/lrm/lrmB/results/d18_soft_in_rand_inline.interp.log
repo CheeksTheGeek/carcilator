@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch18/d18_soft_in_rand_inline.sv:2:49: 'randc' variables cannot be used in 'soft' constraints
+    2 | class C; randc bit [3:0] v; constraint c { soft v == 3; } endclass
+      |                                                 ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

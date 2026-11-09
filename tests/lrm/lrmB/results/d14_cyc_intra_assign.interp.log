@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch14/d14_cyc_intra_assign.sv:4:14: intra-assignment cycle delays can only be used with clocking signals
+    4 |  initial d = ##1 e; endmodule
+      |              ^~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

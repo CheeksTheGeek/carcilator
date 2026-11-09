@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch18/d18_solve_randc.sv:2:68: 'randc' variables cannot be used in 'solve before' constraints
+    2 | class C; randc bit [3:0] v; rand bit [3:0] w; constraint c { solve v before w; } endclass
+      |                                                                    ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

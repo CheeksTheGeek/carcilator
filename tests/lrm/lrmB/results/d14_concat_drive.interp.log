@@ -1,0 +1,8 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch14/d14_concat_drive.sv:4:23: clocking signal 'a' cannot be part of a concatenation or assignment pattern lvalue
+    4 |  initial {cb.a, cb.b} <= 2; endmodule
+      |                       ^~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch14/d14_concat_drive.sv:4:23: clocking signal 'b' cannot be part of a concatenation or assignment pattern lvalue
+    4 |  initial {cb.a, cb.b} <= 2; endmodule
+      |                       ^~~~
+%Error: Exiting due to 2 error(s)

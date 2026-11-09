@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch14/d14_force.sv:4:21: clocking signal 'd' can only be written via a synchronous drive (with the '<=' operator)
+    4 |  initial force cb.d = 1; endmodule
+      |                     ^~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

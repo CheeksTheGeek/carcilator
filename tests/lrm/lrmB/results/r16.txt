@@ -1,0 +1,498 @@
+RULE c16_conc__abort_sync interp PASS 16.12.14.sync_accept_on
+c16_conc__abort_sync interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__abort_sync native PASS 16.12.14.sync_accept_on
+c16_conc__abort_sync native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__actions interp PASS 16.14.1.fail-action-count
+RULE c16_conc__actions interp PASS 16.14.1.pass-action-count
+c16_conc__actions interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__actions native PASS 16.14.1.fail-action-count
+RULE c16_conc__actions native PASS 16.14.1.pass-action-count
+c16_conc__actions native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__always_form interp PASS 16.14.5.always-assert-property
+c16_conc__always_form interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__always_form native PASS 16.14.5.always-assert-property
+c16_conc__always_form native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__assume_fail interp PASS 16.14.2.assume-fail-action
+c16_conc__assume_fail interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__assume_fail native PASS 16.14.2.assume-fail-action
+c16_conc__assume_fail native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__case_prop interp PASS 16.12.16.case-property
+c16_conc__case_prop interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__case_prop native PASS 16.12.16.case-property
+c16_conc__case_prop native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__cover_pass_stmt interp PASS 16.14.3.cover-pass-statement
+c16_conc__cover_pass_stmt interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__cover_pass_stmt native PASS 16.14.3.cover-pass-statement
+c16_conc__cover_pass_stmt native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__cover_prop_vs_seq interp PASS 16.14.3.cover-property-once-per-attempt
+RULE c16_conc__cover_prop_vs_seq interp PASS 16.14.3.cover-sequence-all-matches
+c16_conc__cover_prop_vs_seq interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__cover_prop_vs_seq native PASS 16.14.3.cover-property-once-per-attempt
+RULE c16_conc__cover_prop_vs_seq native PASS 16.14.3.cover-sequence-all-matches
+c16_conc__cover_prop_vs_seq native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__default_clocking interp PASS 16.16.default-clocking-for-assertion
+c16_conc__default_clocking interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__default_clocking native PASS 16.16.default-clocking-for-assertion
+c16_conc__default_clocking native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__default_disable interp FAIL 16.15.default-disable-iff
+c16_conc__default_disable interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_conc__default_disable native FAIL 16.15.default-disable-iff
+c16_conc__default_disable native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_conc__default_error interp PASS 16.14.1.default-error-continues
+c16_conc__default_error interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__default_error native PASS 16.14.1.default-error-continues
+c16_conc__default_error native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__disable_iff interp PASS 16.15.control-without-disable
+RULE c16_conc__disable_iff interp PASS 16.15.disable-iff-suppresses-fail
+c16_conc__disable_iff interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__disable_iff native PASS 16.15.control-without-disable
+RULE c16_conc__disable_iff native PASS 16.15.disable-iff-suppresses-fail
+c16_conc__disable_iff native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__disable_iff_async interp FAIL 16.12.disable-iff-between-edges
+c16_conc__disable_iff_async interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_conc__disable_iff_async native FAIL 16.12.disable-iff-between-edges
+c16_conc__disable_iff_async native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_conc__gated_clock interp PASS 16.5.2.clock-iff-gate
+RULE c16_conc__gated_clock interp PASS 16.5.2.ungated-clock
+c16_conc__gated_clock interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__gated_clock native PASS 16.5.2.clock-iff-gate
+RULE c16_conc__gated_clock native PASS 16.5.2.ungated-clock
+c16_conc__gated_clock native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__initial_attempt interp PASS 16.14.6.initial-procedural-one-attempt
+c16_conc__initial_attempt interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__initial_attempt native PASS 16.14.6.initial-procedural-one-attempt
+c16_conc__initial_attempt native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__preponed interp PASS 16.5.1.sampled-is-preponed-value
+c16_conc__preponed interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__preponed native PASS 16.5.1.sampled-is-preponed-value
+c16_conc__preponed native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__procedural_clock_inference interp PASS 16.14.6.inferred-clock-from-always
+c16_conc__procedural_clock_inference interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__procedural_clock_inference native PASS 16.14.6.inferred-clock-from-always
+c16_conc__procedural_clock_inference native PASS=1 FAIL=0 MISSING=0 rc=0
+c16_conc__recursive interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_conc__recursive.sv:9:3: Unsupported in carcilator: recu
+c16_conc__recursive native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_conc__recursive.sv:9:3: Unsupported in carcilator: recu
+RULE c16_conc__reject_on interp PASS 16.12.14.sync_reject_on
+c16_conc__reject_on interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__reject_on native PASS 16.12.14.sync_reject_on
+c16_conc__reject_on native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__restrict_no_action interp PASS 16.14.4.restrict-not-checked-in-simulation
+c16_conc__restrict_no_action interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__restrict_no_action native PASS 16.14.4.restrict-not-checked-in-simulation
+c16_conc__restrict_no_action native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__sampled_action interp FAIL 16.9.3.sampled-in-action-block
+c16_conc__sampled_action interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_conc__sampled_action native FAIL 16.9.3.sampled-in-action-block
+c16_conc__sampled_action native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_andor__andor interp PASS 16.9.5.and-end-is-later
+RULE c16_gen_andor__andor interp PASS 16.9.5.and-same-start
+RULE c16_gen_andor__andor interp PASS 16.9.6.intersect-ranges
+RULE c16_gen_andor__andor interp PASS 16.9.6.intersect-same-length
+RULE c16_gen_andor__andor interp PASS 16.9.7.or-union
+RULE c16_gen_andor__andor interp PASS 16.9.8.first_match-delay-range
+RULE c16_gen_andor__andor interp FAIL 16.9.8.first_match-goto
+RULE c16_gen_andor__andor interp PASS 16.9.8.first_match-in-concat
+c16_gen_andor__andor interp PASS=7 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_andor__andor native PASS 16.9.5.and-end-is-later
+RULE c16_gen_andor__andor native PASS 16.9.5.and-same-start
+RULE c16_gen_andor__andor native PASS 16.9.6.intersect-ranges
+RULE c16_gen_andor__andor native PASS 16.9.6.intersect-same-length
+RULE c16_gen_andor__andor native PASS 16.9.7.or-union
+RULE c16_gen_andor__andor native PASS 16.9.8.first_match-delay-range
+RULE c16_gen_andor__andor native FAIL 16.9.8.first_match-goto
+RULE c16_gen_andor__andor native PASS 16.9.8.first_match-in-concat
+c16_gen_andor__andor native PASS=7 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_concat__concat interp PASS 16.7.concat-chain
+RULE c16_gen_concat__concat interp PASS 16.7.concat-chain-ranges
+RULE c16_gen_concat__concat interp PASS 16.7.concat-delay0-fusion
+RULE c16_gen_concat__concat interp PASS 16.7.concat-delay1
+RULE c16_gen_concat__concat interp PASS 16.7.concat-delay3
+RULE c16_gen_concat__concat interp PASS 16.7.concat-range
+RULE c16_gen_concat__concat interp PASS 16.7.concat-range-from-zero
+RULE c16_gen_concat__concat interp FAIL 16.7.concat-range-unbounded
+RULE c16_gen_concat__concat interp PASS 16.7.concat-true-extension
+RULE c16_gen_concat__concat interp FAIL 16.7.property-coverage-once-per-attempt
+c16_gen_concat__concat interp PASS=8 FAIL=2 MISSING=0 rc=0
+RULE c16_gen_concat__concat native PASS 16.7.concat-chain
+RULE c16_gen_concat__concat native PASS 16.7.concat-chain-ranges
+RULE c16_gen_concat__concat native PASS 16.7.concat-delay0-fusion
+RULE c16_gen_concat__concat native PASS 16.7.concat-delay1
+RULE c16_gen_concat__concat native PASS 16.7.concat-delay3
+RULE c16_gen_concat__concat native PASS 16.7.concat-range
+RULE c16_gen_concat__concat native PASS 16.7.concat-range-from-zero
+RULE c16_gen_concat__concat native FAIL 16.7.concat-range-unbounded
+RULE c16_gen_concat__concat native PASS 16.7.concat-true-extension
+RULE c16_gen_concat__concat native FAIL 16.7.property-coverage-once-per-attempt
+c16_gen_concat__concat native PASS=8 FAIL=2 MISSING=0 rc=0
+RULE c16_gen_prop_impl__prop_impl interp PASS 16.12.7.impl-consequent-first-match
+RULE c16_gen_prop_impl__prop_impl interp FAIL 16.12.7.impl-consequent-goto
+RULE c16_gen_prop_impl__prop_impl interp FAIL 16.12.7.impl-consequent-repeat
+RULE c16_gen_prop_impl__prop_impl interp PASS 16.12.7.impl-delay-range
+RULE c16_gen_prop_impl__prop_impl interp PASS 16.12.7.impl-equals-delay1
+RULE c16_gen_prop_impl__prop_impl interp PASS 16.12.7.impl-seq-antecedent-multi-match
+RULE c16_gen_prop_impl__prop_impl interp PASS 16.12.7.impl-seq-antecedent-overlap
+RULE c16_gen_prop_impl__prop_impl interp PASS 16.12.7.nonoverlapped-impl
+RULE c16_gen_prop_impl__prop_impl interp PASS 16.12.7.overlapped-impl
+RULE c16_gen_prop_impl__prop_impl interp PASS 16.12.7.vacuous-pass-no-fail
+c16_gen_prop_impl__prop_impl interp PASS=8 FAIL=2 MISSING=0 rc=0
+RULE c16_gen_prop_impl__prop_impl native PASS 16.12.7.impl-consequent-first-match
+RULE c16_gen_prop_impl__prop_impl native FAIL 16.12.7.impl-consequent-goto
+RULE c16_gen_prop_impl__prop_impl native FAIL 16.12.7.impl-consequent-repeat
+RULE c16_gen_prop_impl__prop_impl native PASS 16.12.7.impl-delay-range
+RULE c16_gen_prop_impl__prop_impl native PASS 16.12.7.impl-equals-delay1
+RULE c16_gen_prop_impl__prop_impl native PASS 16.12.7.impl-seq-antecedent-multi-match
+RULE c16_gen_prop_impl__prop_impl native PASS 16.12.7.impl-seq-antecedent-overlap
+RULE c16_gen_prop_impl__prop_impl native PASS 16.12.7.nonoverlapped-impl
+RULE c16_gen_prop_impl__prop_impl native PASS 16.12.7.overlapped-impl
+RULE c16_gen_prop_impl__prop_impl native PASS 16.12.7.vacuous-pass-no-fail
+c16_gen_prop_impl__prop_impl native PASS=8 FAIL=2 MISSING=0 rc=0
+c16_gen_prop_ops__prop_ops interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_prop_ops__prop_ops.sv:51:3: Unsupported in carcilat
+c16_gen_prop_ops__prop_ops native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_prop_ops__prop_ops.sv:51:3: Unsupported in carcilat
+RULE c16_gen_repeat__repeat interp PASS 16.9.2.consec-exact
+RULE c16_gen_repeat__repeat interp PASS 16.9.2.consec-in-concat
+RULE c16_gen_repeat__repeat interp PASS 16.9.2.consec-of-sequence
+RULE c16_gen_repeat__repeat interp PASS 16.9.2.consec-range
+RULE c16_gen_repeat__repeat interp FAIL 16.9.2.consec-unbounded
+RULE c16_gen_repeat__repeat interp FAIL 16.9.2.goto-ends-at-match
+RULE c16_gen_repeat__repeat interp FAIL 16.9.2.goto-exact
+RULE c16_gen_repeat__repeat interp FAIL 16.9.2.goto-range
+RULE c16_gen_repeat__repeat interp FAIL 16.9.2.nonconsec-exact
+RULE c16_gen_repeat__repeat interp FAIL 16.9.2.nonconsec-extends-after-last
+RULE c16_gen_repeat__repeat interp FAIL 16.9.2.nonconsec-range
+c16_gen_repeat__repeat interp PASS=4 FAIL=7 MISSING=0 rc=0
+RULE c16_gen_repeat__repeat native PASS 16.9.2.consec-exact
+RULE c16_gen_repeat__repeat native PASS 16.9.2.consec-in-concat
+RULE c16_gen_repeat__repeat native PASS 16.9.2.consec-of-sequence
+RULE c16_gen_repeat__repeat native PASS 16.9.2.consec-range
+RULE c16_gen_repeat__repeat native FAIL 16.9.2.consec-unbounded
+RULE c16_gen_repeat__repeat native FAIL 16.9.2.goto-ends-at-match
+RULE c16_gen_repeat__repeat native FAIL 16.9.2.goto-exact
+RULE c16_gen_repeat__repeat native FAIL 16.9.2.goto-range
+RULE c16_gen_repeat__repeat native FAIL 16.9.2.nonconsec-exact
+RULE c16_gen_repeat__repeat native FAIL 16.9.2.nonconsec-extends-after-last
+RULE c16_gen_repeat__repeat native FAIL 16.9.2.nonconsec-range
+c16_gen_repeat__repeat native PASS=4 FAIL=7 MISSING=0 rc=0
+c16_gen_sampled__sampled interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_sampled__sampled.sv:37:34: Unsupported in carcilato
+c16_gen_sampled__sampled native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_sampled__sampled.sv:37:34: Unsupported in carcilato
+RULE c16_gen_within__within interp PASS 16.9.10.within
+RULE c16_gen_within__within interp PASS 16.9.10.within-seq
+RULE c16_gen_within__within interp PASS 16.9.9.throughout
+RULE c16_gen_within__within interp PASS 16.9.9.throughout-range
+c16_gen_within__within interp PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_within__within native PASS 16.9.10.within
+RULE c16_gen_within__within native PASS 16.9.10.within-seq
+RULE c16_gen_within__within native PASS 16.9.9.throughout
+RULE c16_gen_within__within native PASS 16.9.9.throughout-range
+c16_gen_within__within native PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__deferred_args interp FAIL 16.4.args-by-ref-read-in-reactive
+RULE c16_imm__deferred_args interp PASS 16.4.args-by-value-evaluated-at-assert
+c16_imm__deferred_args interp PASS=1 FAIL=1 MISSING=0 rc=0
+RULE c16_imm__deferred_args native FAIL 16.4.args-by-ref-read-in-reactive
+RULE c16_imm__deferred_args native PASS 16.4.args-by-value-evaluated-at-assert
+c16_imm__deferred_args native PASS=1 FAIL=1 MISSING=0 rc=0
+c16_imm__deferred_disable interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_imm__deferred_disable.sv:10:13: Unsupported in carcilat
+c16_imm__deferred_disable native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_imm__deferred_disable.sv:10:13: Unsupported in carcilat
+RULE c16_imm__deferred_final interp FAIL 16.4.final-ref-postponed-value
+c16_imm__deferred_final interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_imm__deferred_final native FAIL 16.4.final-ref-postponed-value
+c16_imm__deferred_final native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_imm__deferred_flush interp FAIL 16.4.2.flush-on-resume
+RULE c16_imm__deferred_flush interp FAIL 16.4.2.single-failure-reported
+c16_imm__deferred_flush interp PASS=0 FAIL=2 MISSING=0 rc=0
+RULE c16_imm__deferred_flush native FAIL 16.4.2.flush-on-resume
+RULE c16_imm__deferred_flush native FAIL 16.4.2.single-failure-reported
+c16_imm__deferred_flush native PASS=0 FAIL=2 MISSING=0 rc=0
+RULE c16_imm__deferred_glitch interp PASS 16.4.2.deferred-no-glitch-report
+c16_imm__deferred_glitch interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__deferred_glitch native PASS 16.4.2.deferred-no-glitch-report
+c16_imm__deferred_glitch native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__fail_time interp PASS 16.3.fail-action-may-delay
+c16_imm__fail_time interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__fail_time native PASS 16.3.fail-action-may-delay
+c16_imm__fail_time native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__label interp PASS 16.3.labeled-assert-runs
+c16_imm__label interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__label native PASS 16.3.labeled-assert-runs
+c16_imm__label native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__static_deferred interp PASS 16.4.3.static-deferred-fails
+RULE c16_imm__static_deferred interp PASS 16.4.3.static-deferred-passes
+c16_imm__static_deferred interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__static_deferred native PASS 16.4.3.static-deferred-fails
+RULE c16_imm__static_deferred native PASS 16.4.3.static-deferred-passes
+c16_imm__static_deferred native PASS=2 FAIL=0 MISSING=0 rc=0
+d16_deferred_assign_action interp ERR-OK
+d16_deferred_assign_action native ERR-OK
+d16_deferred_begin_end interp ERR-OK
+d16_deferred_begin_end native ERR-OK
+d16_deferred_ref_automatic interp ERR-OK
+d16_deferred_ref_automatic native ERR-OK
+RULE c16_imm__deferred_basic interp PASS 16.4.deferred-cover
+RULE c16_imm__deferred_basic interp PASS 16.4.deferred-fail-reported-once
+RULE c16_imm__deferred_basic interp PASS 16.4.deferred-pass-reported
+c16_imm__deferred_basic interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__deferred_basic native PASS 16.4.deferred-cover
+RULE c16_imm__deferred_basic native PASS 16.4.deferred-fail-reported-once
+RULE c16_imm__deferred_basic native PASS 16.4.deferred-pass-reported
+c16_imm__deferred_basic native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__function_cond interp PASS 16.3.fail-action-triggers-event
+RULE c16_imm__function_cond interp PASS 16.3.function-in-expression
+c16_imm__function_cond interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__function_cond native PASS 16.3.fail-action-triggers-event
+RULE c16_imm__function_cond native PASS 16.3.function-in-expression
+c16_imm__function_cond native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__two_processes interp PASS 16.4.5.independent-per-process-queues
+c16_imm__two_processes interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__two_processes native PASS 16.4.5.independent-per-process-queues
+c16_imm__two_processes native PASS=1 FAIL=0 MISSING=0 rc=0
+c17_checker__named_ports interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'chk2'
+c17_checker__named_ports native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'chk2'
+RULE c19_cov__cg_no_coverpoint_sample interp PASS 19.11.coverage-before-sampling-zero
+c19_cov__cg_no_coverpoint_sample interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cg_no_coverpoint_sample native PASS 19.11.coverage-before-sampling-zero
+c19_cov__cg_no_coverpoint_sample native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_auto_bins interp PASS 19.6.cross-of-auto-bins-16
+c19_cov__cross_auto_bins interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_auto_bins native PASS 19.6.cross-of-auto-bins-16
+c19_cov__cross_auto_bins native PASS=1 FAIL=0 MISSING=0 rc=0
+c19_cov__cross_coverage_value interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c19_cov__cross_coverage_value.sv:10:42: Unsupported in carc
+c19_cov__cross_coverage_value native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c19_cov__cross_coverage_value.sv:10:42: Unsupported in carc
+RULE c19_cov__cross_ignore interp PASS 19.6.1.cross-ignore_bins-binsof
+c19_cov__cross_ignore interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_ignore native PASS 19.6.1.cross-ignore_bins-binsof
+c19_cov__cross_ignore native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_intersect interp FAIL 19.6.1.cross-intersect-bin-hit
+RULE c19_cov__cross_intersect interp FAIL 19.6.1.cross-intersect-second-product
+c19_cov__cross_intersect interp PASS=0 FAIL=2 MISSING=0 rc=0
+RULE c19_cov__cross_intersect native FAIL 19.6.1.cross-intersect-bin-hit
+RULE c19_cov__cross_intersect native FAIL 19.6.1.cross-intersect-second-product
+c19_cov__cross_intersect native PASS=0 FAIL=2 MISSING=0 rc=0
+RULE c19_cov__cross_user_bins interp PASS 19.6.1.cross-user-bins-and
+RULE c19_cov__cross_user_bins interp PASS 19.6.1.cross-user-bins-or
+c19_cov__cross_user_bins interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_user_bins native PASS 19.6.1.cross-user-bins-and
+RULE c19_cov__cross_user_bins native PASS 19.6.1.cross-user-bins-or
+c19_cov__cross_user_bins native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__merge_instances_option interp PASS 19.11.type-coverage-union-of-instances
+c19_cov__merge_instances_option interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__merge_instances_option native PASS 19.11.type-coverage-union-of-instances
+c19_cov__merge_instances_option native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__sample_args interp PASS 19.8.1.sample-with-arguments
+c19_cov__sample_args interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__sample_args native PASS 19.8.1.sample-with-arguments
+c19_cov__sample_args native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__strobe interp PASS 19.8.strobe-samples-final-values
+c19_cov__strobe interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__strobe native PASS 19.8.strobe-samples-final-values
+c19_cov__strobe native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_0 interp PASS 16.12.3.not
+c16_gen_prop_ops__prop_ops_0 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_0 native PASS 16.12.3.not
+c16_gen_prop_ops__prop_ops_0 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_1 interp FAIL 16.12.4.or
+c16_gen_prop_ops__prop_ops_1 interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_1 native FAIL 16.12.4.or
+c16_gen_prop_ops__prop_ops_1 native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_10 interp PASS 16.12.10.s_nexttime
+c16_gen_prop_ops__prop_ops_10 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_10 native PASS 16.12.10.s_nexttime
+c16_gen_prop_ops__prop_ops_10 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_11 interp FAIL 16.12.11.always-range
+c16_gen_prop_ops__prop_ops_11 interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_11 native FAIL 16.12.11.always-range
+c16_gen_prop_ops__prop_ops_11 native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_12 interp FAIL 16.12.11.always-range-from-zero
+c16_gen_prop_ops__prop_ops_12 interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_12 native FAIL 16.12.11.always-range-from-zero
+c16_gen_prop_ops__prop_ops_12 native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_13 interp PASS 16.12.13.s_eventually-range
+c16_gen_prop_ops__prop_ops_13 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_13 native PASS 16.12.13.s_eventually-range
+c16_gen_prop_ops__prop_ops_13 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_14 interp FAIL 16.12.12.until
+c16_gen_prop_ops__prop_ops_14 interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_14 native FAIL 16.12.12.until
+c16_gen_prop_ops__prop_ops_14 native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_15 interp FAIL 16.12.12.until_with
+c16_gen_prop_ops__prop_ops_15 interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_15 native FAIL 16.12.12.until_with
+c16_gen_prop_ops__prop_ops_15 native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_16 interp FAIL 16.12.12.s_until
+c16_gen_prop_ops__prop_ops_16 interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_16 native FAIL 16.12.12.s_until
+c16_gen_prop_ops__prop_ops_16 native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_17 interp FAIL 16.12.12.s_until_with
+c16_gen_prop_ops__prop_ops_17 interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_17 native FAIL 16.12.12.s_until_with
+c16_gen_prop_ops__prop_ops_17 native PASS=0 FAIL=1 MISSING=0 rc=0
+c16_gen_prop_ops__prop_ops_18 interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_prop_ops__prop_ops_18.sv:15:3: Unsupported in carci
+c16_gen_prop_ops__prop_ops_18 native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_prop_ops__prop_ops_18.sv:15:3: Unsupported in carci
+RULE c16_gen_prop_ops__prop_ops_2 interp PASS 16.12.5.and
+c16_gen_prop_ops__prop_ops_2 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_2 native PASS 16.12.5.and
+c16_gen_prop_ops__prop_ops_2 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_3 interp PASS 16.12.6.if-else
+c16_gen_prop_ops__prop_ops_3 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_3 native PASS 16.12.6.if-else
+c16_gen_prop_ops__prop_ops_3 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_4 interp PASS 16.12.8.implies
+c16_gen_prop_ops__prop_ops_4 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_4 native PASS 16.12.8.implies
+c16_gen_prop_ops__prop_ops_4 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_5 interp PASS 16.12.8.iff
+c16_gen_prop_ops__prop_ops_5 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_5 native PASS 16.12.8.iff
+c16_gen_prop_ops__prop_ops_5 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_6 interp FAIL 16.12.9.followed-by-overlapped
+c16_gen_prop_ops__prop_ops_6 interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_6 native FAIL 16.12.9.followed-by-overlapped
+c16_gen_prop_ops__prop_ops_6 native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_7 interp FAIL 16.12.9.followed-by-nonoverlapped
+c16_gen_prop_ops__prop_ops_7 interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_7 native FAIL 16.12.9.followed-by-nonoverlapped
+c16_gen_prop_ops__prop_ops_7 native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_8 interp PASS 16.12.10.nexttime
+c16_gen_prop_ops__prop_ops_8 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_8 native PASS 16.12.10.nexttime
+c16_gen_prop_ops__prop_ops_8 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_9 interp PASS 16.12.10.nexttime-n
+c16_gen_prop_ops__prop_ops_9 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_prop_ops__prop_ops_9 native PASS 16.12.10.nexttime-n
+c16_gen_prop_ops__prop_ops_9 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_0 interp PASS 16.9.3.rose
+c16_gen_sampled__sampled_0 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_0 native PASS 16.9.3.rose
+c16_gen_sampled__sampled_0 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_1 interp PASS 16.9.3.fell
+c16_gen_sampled__sampled_1 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_1 native PASS 16.9.3.fell
+c16_gen_sampled__sampled_1 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_10 interp PASS 16.9.3.past-of-expression
+c16_gen_sampled__sampled_10 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_10 native PASS 16.9.3.past-of-expression
+c16_gen_sampled__sampled_10 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_11 interp PASS 16.9.3.sampled-in-assertion
+c16_gen_sampled__sampled_11 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_11 native PASS 16.9.3.sampled-in-assertion
+c16_gen_sampled__sampled_11 native PASS=1 FAIL=0 MISSING=0 rc=0
+c16_gen_sampled__sampled_12 interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_sampled__sampled_12.sv:15:34: Unsupported in carcil
+c16_gen_sampled__sampled_12 native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_sampled__sampled_12.sv:15:34: Unsupported in carcil
+c16_gen_sampled__sampled_13 interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_sampled__sampled_13.sv:15:34: Unsupported in carcil
+c16_gen_sampled__sampled_13 native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_sampled__sampled_13.sv:15:34: Unsupported in carcil
+RULE c16_gen_sampled__sampled_14 interp PASS 16.9.3.stable-in-expression
+c16_gen_sampled__sampled_14 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_14 native PASS 16.9.3.stable-in-expression
+c16_gen_sampled__sampled_14 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_2 interp PASS 16.9.3.stable
+c16_gen_sampled__sampled_2 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_2 native PASS 16.9.3.stable
+c16_gen_sampled__sampled_2 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_3 interp PASS 16.9.3.changed
+c16_gen_sampled__sampled_3 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_3 native PASS 16.9.3.changed
+c16_gen_sampled__sampled_3 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_4 interp PASS 16.9.3.rose-uses-lsb-of-vector
+c16_gen_sampled__sampled_4 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_4 native PASS 16.9.3.rose-uses-lsb-of-vector
+c16_gen_sampled__sampled_4 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_5 interp PASS 16.9.3.changed-vector
+c16_gen_sampled__sampled_5 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_5 native PASS 16.9.3.changed-vector
+c16_gen_sampled__sampled_5 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_6 interp PASS 16.9.3.past-1
+c16_gen_sampled__sampled_6 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_6 native PASS 16.9.3.past-1
+c16_gen_sampled__sampled_6 native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_7 interp PASS 16.9.3.past-3
+c16_gen_sampled__sampled_7 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_gen_sampled__sampled_7 native PASS 16.9.3.past-3
+c16_gen_sampled__sampled_7 native PASS=1 FAIL=0 MISSING=0 rc=0
+c16_gen_sampled__sampled_8 interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_sampled__sampled_8.sv:15:34: Unsupported in carcila
+c16_gen_sampled__sampled_8 native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_sampled__sampled_8.sv:15:34: Unsupported in carcila
+c16_gen_sampled__sampled_9 interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_sampled__sampled_9.sv:15:34: Unsupported in carcila
+c16_gen_sampled__sampled_9 native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c16_gen_sampled__sampled_9.sv:15:34: Unsupported in carcila
+RULE c16_min__cover_property_same_tick interp FAIL 16.14.3.cover-property-counts-each-attempt-same-tick
+c16_min__cover_property_same_tick interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_min__cover_property_same_tick native FAIL 16.14.3.cover-property-counts-each-attempt-same-tick
+c16_min__cover_property_same_tick native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_min__fail_same_tick interp FAIL 16.14.1.each-failing-attempt-reported-same-tick
+c16_min__fail_same_tick interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_min__fail_same_tick native FAIL 16.14.1.each-failing-attempt-reported-same-tick
+c16_min__fail_same_tick native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_min__goto_standalone interp FAIL 16.9.2.goto-attempt-may-start-on-false-tick
+c16_min__goto_standalone interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_min__goto_standalone native FAIL 16.9.2.goto-attempt-may-start-on-false-tick
+c16_min__goto_standalone native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_min__until_same_tick interp FAIL 16.12.12.until-each-failing-attempt-reported
+c16_min__until_same_tick interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_min__until_same_tick native FAIL 16.12.12.until-each-failing-attempt-reported
+c16_min__until_same_tick native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_defaults__cover_action interp FAIL 16.14.3.default-build-cover-pass-action-runs
+c16_defaults__cover_action interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_defaults__cover_action native FAIL 16.14.3.default-build-cover-pass-action-runs
+c16_defaults__cover_action native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_defaults__default_error_continues interp MISSING 16.14.1.default-build-error-does-not-stop
+c16_defaults__default_error_continues interp PASS=0 FAIL=0 MISSING=1 rc=1
+RULE c16_defaults__default_error_continues native MISSING 16.14.1.default-build-error-does-not-stop
+c16_defaults__default_error_continues native PASS=0 FAIL=0 MISSING=1 rc=1
+RULE c16_defaults__immediate_cover_action interp FAIL 16.3.default-build-immediate-cover-pass-action-runs
+c16_defaults__immediate_cover_action interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_defaults__immediate_cover_action native FAIL 16.3.default-build-immediate-cover-pass-action-runs
+c16_defaults__immediate_cover_action native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c16_defaults__immediate_default_error_continues interp MISSING 16.3.default-build-immediate-error-does-not-stop
+c16_defaults__immediate_default_error_continues interp PASS=0 FAIL=0 MISSING=1 rc=1
+RULE c16_defaults__immediate_default_error_continues native MISSING 16.3.default-build-immediate-error-does-not-stop
+c16_defaults__immediate_default_error_continues native PASS=0 FAIL=0 MISSING=1 rc=1
+RULE c16_min__cover_seq_unbounded interp PASS 16.7.cover-sequence-bounded-delay-counts-every-match
+RULE c16_min__cover_seq_unbounded interp FAIL 16.7.cover-sequence-unbounded-delay-counts-every-match
+c16_min__cover_seq_unbounded interp PASS=1 FAIL=1 MISSING=0 rc=0
+RULE c16_min__cover_seq_unbounded native PASS 16.7.cover-sequence-bounded-delay-counts-every-match
+RULE c16_min__cover_seq_unbounded native FAIL 16.7.cover-sequence-unbounded-delay-counts-every-match
+c16_min__cover_seq_unbounded native PASS=1 FAIL=1 MISSING=0 rc=0
+RULE c14_drive__net_driver interp PASS 14.16.net-driven
+RULE c14_drive__net_driver interp PASS 14.16.net-driver-initial-z
+c14_drive__net_driver interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__net_driver native PASS 14.16.net-driven
+RULE c14_drive__net_driver native PASS 14.16.net-driver-initial-z
+c14_drive__net_driver native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__net_resolution interp PASS 14.16.net-clocking-driver-strong
+RULE c14_drive__net_resolution interp PASS 14.16.net-weak-vs-z
+c14_drive__net_resolution interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__net_resolution native PASS 14.16.net-clocking-driver-strong
+RULE c14_drive__net_resolution native PASS 14.16.net-weak-vs-z
+c14_drive__net_resolution native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__simple interp PASS 16.3.action-runs-immediately
+RULE c16_imm__simple interp PASS 16.3.assume-pass-action
+RULE c16_imm__simple interp PASS 16.3.assume-runs-fail-action
+RULE c16_imm__simple interp PASS 16.3.cover-fail-no-action
+RULE c16_imm__simple interp PASS 16.3.cover-pass
+RULE c16_imm__simple interp PASS 16.3.fail-action
+RULE c16_imm__simple interp PASS 16.3.nonzero-is-true
+RULE c16_imm__simple interp PASS 16.3.pass-action
+RULE c16_imm__simple interp PASS 16.3.pass-omitted-else-only
+RULE c16_imm__simple interp PASS 16.3.x-is-false
+RULE c16_imm__simple interp PASS 16.3.z-is-false
+c16_imm__simple interp PASS=11 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__simple native PASS 16.3.action-runs-immediately
+RULE c16_imm__simple native PASS 16.3.assume-pass-action
+RULE c16_imm__simple native PASS 16.3.assume-runs-fail-action
+RULE c16_imm__simple native PASS 16.3.cover-fail-no-action
+RULE c16_imm__simple native PASS 16.3.cover-pass
+RULE c16_imm__simple native PASS 16.3.fail-action
+RULE c16_imm__simple native PASS 16.3.nonzero-is-true
+RULE c16_imm__simple native PASS 16.3.pass-action
+RULE c16_imm__simple native PASS 16.3.pass-omitted-else-only
+RULE c16_imm__simple native PASS 16.3.x-is-false
+RULE c16_imm__simple native PASS 16.3.z-is-false
+c16_imm__simple native PASS=11 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__default_sampled interp PASS 16.5.1.default-sampled-bit-0
+RULE c16_conc__default_sampled interp FAIL 16.5.1.default-sampled-logic-x
+c16_conc__default_sampled interp PASS=1 FAIL=1 MISSING=0 rc=0
+RULE c16_conc__default_sampled native PASS 16.5.1.default-sampled-bit-0
+RULE c16_conc__default_sampled native FAIL 16.5.1.default-sampled-logic-x
+c16_conc__default_sampled native PASS=1 FAIL=1 MISSING=0 rc=0
+RULE c18_rng__randsequence_break_return interp PASS 18.17.6.break-aborts-sequence
+RULE c18_rng__randsequence_break_return interp PASS 18.17.6.return-skips-rest-of-production
+c18_rng__randsequence_break_return interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_rng__randsequence_break_return native PASS 18.17.6.break-aborts-sequence
+RULE c18_rng__randsequence_break_return native PASS 18.17.6.return-skips-rest-of-production
+c18_rng__randsequence_break_return native PASS=2 FAIL=0 MISSING=0 rc=0

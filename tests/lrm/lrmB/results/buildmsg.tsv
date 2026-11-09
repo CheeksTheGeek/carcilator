@@ -1,0 +1,113 @@
+c14_cycle__default_other_block	interp	unsupported: cycle delay without a default clocking
+c14_cycle__default_other_block	native	unsupported: cycle delay without a default clocking
+c14_cycle__drive_cycle	interp	unsupported: intra-assignment delay in a clocking drive
+c14_cycle__drive_cycle	native	unsupported: intra-assignment delay in a clocking drive
+c14_cycle__drive_zero	interp	unsupported: intra-assignment delay in a clocking drive
+c14_cycle__drive_zero	native	unsupported: intra-assignment delay in a clocking drive
+c14_cycle__expr	interp	unsupported: non-constant cycle delay
+c14_cycle__expr	native	unsupported: non-constant cycle delay
+c14_iface__iface_clocking_inside	interp	unsupported: hierarchical reference to 'cmd'
+c14_iface__iface_clocking_inside	native	unsupported: hierarchical reference to 'cmd'
+c14_misc__global_hier	interp	unsupported: $global_clock without a global clocking declaration
+c14_misc__global_hier	native	unsupported: $global_clock without a global clocking declaration
+c14_multi__cycle_delays	interp	unsupported: intra-assignment delay in a clocking drive
+c14_multi__cycle_delays	native	unsupported: intra-assignment delay in a clocking drive
+c14_sample__default_skew_item	interp	unsupported: clocking input skew greater than zero
+c14_sample__default_skew_item	native	unsupported: clocking input skew greater than zero
+c14_sample__explicit_skew	interp	unsupported: clocking input skew greater than zero
+c14_sample__explicit_skew	native	unsupported: clocking input skew greater than zero
+c14_sample__skew_param	interp	unsupported: clocking input skew greater than zero
+c14_sample__skew_param	native	unsupported: clocking input skew greater than zero
+c14_sample__skew_time_unit	interp	unsupported: clocking input skew greater than zero
+c14_sample__skew_time_unit	native	unsupported: clocking input skew greater than zero
+c15_event__event_bool	interp	unsupported: conversion from 'null' to 'event'
+c15_event__event_bool	native	unsupported: conversion from 'null' to 'event'
+c15_event__event_eq	interp	unsupported: binary operator Equality on non-integral operands (strings, aggregates): event and event
+c15_event__event_eq	native	unsupported: binary operator Equality on non-integral operands (strings, aggregates): event and event
+c15_event__nb_trigger_delay	interp	unsupported: event trigger with a delay
+c15_event__nb_trigger_delay	native	unsupported: event trigger with a delay
+c15_event__null_event	interp	unsupported: conversion from 'null' to 'event'
+c15_event__null_event	native	unsupported: conversion from 'null' to 'event'
+c15_event__triggered_null	interp	unsupported: conversion from 'null' to 'event'
+c15_event__triggered_null	native	unsupported: conversion from 'null' to 'event'
+c15_event__wait_order_fail	interp	unsupported: WaitOrder statement
+c15_event__wait_order_fail	native	unsupported: WaitOrder statement
+c15_event__wait_order_ok	interp	unsupported: WaitOrder statement
+c15_event__wait_order_ok	native	unsupported: WaitOrder statement
+c15_event__wait_order_repeat	interp	unsupported: WaitOrder statement
+c15_event__wait_order_repeat	native	unsupported: WaitOrder statement
+c15_mbx__basic	interp	unsupported: call of 'num' [Subroutine] (package, class or hierarchical subroutine)
+c15_mbx__basic	native	unsupported: call of 'num' [Subroutine] (package, class or hierarchical subroutine)
+c15_mbx__blocking_get	interp	unsupported: call of 'get' [Subroutine] (package, class or hierarchical subroutine)
+c15_mbx__blocking_get	native	unsupported: call of 'get' [Subroutine] (package, class or hierarchical subroutine)
+c15_mbx__bounded	interp	unsupported: call of 'try_put' [Subroutine] (package, class or hierarchical subroutine)
+c15_mbx__bounded	native	unsupported: call of 'try_put' [Subroutine] (package, class or hierarchical subroutine)
+c15_mbx__handles	native	unsupported: class object in a single-instance design (hier: constructor argument count mismatch)
+c15_mbx__peek_multi	interp	unsupported: call of 'peek' [Subroutine] (package, class or hierarchical subroutine)
+c15_mbx__peek_multi	native	unsupported: call of 'peek' [Subroutine] (package, class or hierarchical subroutine)
+c15_mbx__typeless	interp	unsupported: call of 'put' [Subroutine] (package, class or hierarchical subroutine)
+c15_mbx__typeless	native	unsupported: call of 'put' [Subroutine] (package, class or hierarchical subroutine)
+c15_sem__derive	interp	internal: CIR verification failed: cls1 (my_sem) body0 bb0 %2: call passes 1 arguments (plus this), callee tak
+c15_sem__derive	native	internal: CIR verification failed: cls1 (my_sem) body0 bb0 %2: call passes 1 arguments (plus this), callee tak
+c16_conc__recursive	interp	unsupported: recursive property
+c16_conc__recursive	native	unsupported: recursive property
+c16_gen_prop_ops__prop_ops	interp	unsupported: until over non-boolean operands
+c16_gen_prop_ops__prop_ops	native	unsupported: until over non-boolean operands
+c16_gen_prop_ops__prop_ops_18	interp	unsupported: until over non-boolean operands
+c16_gen_prop_ops__prop_ops_18	native	unsupported: until over non-boolean operands
+c16_gen_sampled__sampled	interp	unsupported: $past with a gating expression or clocking event
+c16_gen_sampled__sampled	native	unsupported: $past with a gating expression or clocking event
+c16_gen_sampled__sampled_12	interp	unsupported: $rose with a gating expression or clocking event
+c16_gen_sampled__sampled_12	native	unsupported: $rose with a gating expression or clocking event
+c16_gen_sampled__sampled_13	interp	unsupported: $past with a gating expression or clocking event
+c16_gen_sampled__sampled_13	native	unsupported: $past with a gating expression or clocking event
+c16_gen_sampled__sampled_8	interp	unsupported: $past with a gating expression or clocking event
+c16_gen_sampled__sampled_8	native	unsupported: $past with a gating expression or clocking event
+c16_gen_sampled__sampled_9	interp	unsupported: $past with a gating expression or clocking event
+c16_gen_sampled__sampled_9	native	unsupported: $past with a gating expression or clocking event
+c16_imm__deferred_disable	interp	unsupported: disable of a block outside the current thread
+c16_imm__deferred_disable	native	unsupported: disable of a block outside the current thread
+c17_checker__context_inference	interp	unsupported: module item Checker 'cctx'
+c17_checker__context_inference	native	unsupported: module item Checker 'cctx'
+c17_checker__counter_model	interp	unsupported: module item Checker 'counter_model'
+c17_checker__counter_model	native	unsupported: module item Checker 'counter_model'
+c17_checker__default_input_and_output_init	interp	unsupported: module item Checker 'my_check4'
+c17_checker__default_input_and_output_init	native	unsupported: module item Checker 'my_check4'
+c17_checker__final_proc	interp	unsupported: module item Checker 'cf'
+c17_checker__final_proc	native	unsupported: module item Checker 'cf'
+c17_checker__function_in_checker	interp	unsupported: module item Checker 'cfn'
+c17_checker__function_in_checker	native	unsupported: module item Checker 'cfn'
+c17_checker__generate_in_checker	interp	unsupported: module item Checker 'cg'
+c17_checker__generate_in_checker	native	unsupported: module item Checker 'cg'
+c17_checker__initial_assert	interp	unsupported: module item Checker 'ci'
+c17_checker__initial_assert	native	unsupported: module item Checker 'ci'
+c17_checker__named_ports	interp	unsupported: module item Checker 'chk2'
+c17_checker__named_ports	native	unsupported: module item Checker 'chk2'
+c17_checker__nested_checker	interp	unsupported: module item Checker 'outer'
+c17_checker__nested_checker	native	unsupported: module item Checker 'outer'
+c17_checker__output_arg	interp	unsupported: module item Checker 'mutex'
+c17_checker__output_arg	native	unsupported: module item Checker 'mutex'
+c17_checker__procedural_instance	interp	unsupported: module item Checker 'c1'
+c17_checker__procedural_instance	native	unsupported: module item Checker 'c1'
+c17_checker__rand_const	interp	unsupported: module item Checker 'cr'
+c17_checker__rand_const	native	unsupported: module item Checker 'cr'
+c17_checker__static_basic	interp	unsupported: module item Checker 'my_check1'
+c17_checker__static_basic	native	unsupported: module item Checker 'my_check1'
+c17_checker__variables_always_ff	interp	unsupported: module item Checker 'cc'
+c17_checker__variables_always_ff	native	unsupported: module item Checker 'cc'
+c17_checker__wildcard_ports	interp	unsupported: module item Checker 'chk3'
+c17_checker__wildcard_ports	native	unsupported: module item Checker 'chk3'
+c18_constraints__iff	interp	expected ';'
+c18_constraints__iff	native	expected ';'
+c18_constraints__inside_dollar	interp	unsupported: '$' outside a queue index or inside range
+c18_constraints__inside_dollar	native	unsupported: '$' outside a queue index or inside range
+c18_methods__inline_var_nonrand	interp	unsupported: randomize: argument is not a random member
+c18_methods__inline_var_nonrand	native	unsupported: randomize: argument is not a random member
+c18_methods__inline_var_with	interp	unsupported: randomize: argument is not a random member
+c18_methods__inline_var_with	native	unsupported: randomize: argument is not a random member
+c18_methods__rand_mode_array_elem	interp	unsupported: rand_mode: receiver form ElementSelect
+c18_methods__rand_mode_array_elem	native	unsupported: rand_mode: receiver form ElementSelect
+c19_cov__cross_coverage_value	interp	unsupported: call of 'get_coverage' [Subroutine] (package, class or hierarchical subroutine)
+c19_cov__cross_coverage_value	native	unsupported: call of 'get_coverage' [Subroutine] (package, class or hierarchical subroutine)
+c19_cov__cross_expr	interp	unsupported: call of 'get_coverage' [Subroutine] (package, class or hierarchical subroutine)
+c19_cov__cross_expr	native	unsupported: call of 'get_coverage' [Subroutine] (package, class or hierarchical subroutine)

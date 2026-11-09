@@ -6,6 +6,8 @@ import sys, os, re, json, glob, collections
 
 repo, resdir, headsf = sys.argv[1:4]
 chapters = [int(c) for c in sys.argv[4:]]
+load_buildmsg_later = True
+# resdir normally holds rNN.txt (+ d*.interp.log); the committed copy is tests/lrm/lrmB/results
 heads = json.load(open(headsf))
 SVT = '/mnt/bulk/carc-scratch-ia/'
 VT = '/mnt/bulk/carc-scratch-ia/integ-v63/'
@@ -57,7 +59,16 @@ def parse_results(path):
             if len(f) >= 3: st[(f[0], f[1])] = f[2]
     return st, rules
 
+BUILDMSG = {}
+def load_buildmsg(resdir):
+    p = os.path.join(resdir, 'buildmsg.tsv')
+    if os.path.exists(p):
+        for l in open(p):
+            f = l.rstrip('\n').split('\t')
+            if len(f) == 3: BUILDMSG[(f[0], f[1])] = f[2]
+
 def build_msg(pb, e, summ):
+    if (pb, e) in BUILDMSG: return BUILDMSG[(pb, e)]
     for d in os.environ.get('LOGDIRS', '').split(':'):
         p = os.path.join(d, '%s.%s' % (pb, e), 'build.log')
         if os.path.exists(p):
@@ -105,16 +116,20 @@ def svt_evidence(clause):
     names = ','.join(re.sub(r'^chapter-\d+/', '', t)[:-3] for t in ids[:3]) + ('...' if len(ids) > 3 else '')
     return ['sv-tests %d (native pass %d, interp pass %d, Verilator pass %d): %s' % (len(ids), f(svt_n), f(svt_i), f(svt_v), names)]
 
+VT_USED = {}   # chapter -> {test: [clauses]}
+
 def vt_evidence(ch, clause):
     names = set()
     for rx, cls in KEYMAP.get(ch, []):
         if any(clause == c or clause.startswith(c + '.') for c in cls):
             names |= {t for t in vt_n if re.search(rx, t)}
     if not names: return ''
+    for t in names: VT_USED.setdefault(ch, {}).setdefault(t, set()).add(clause)
     np_ = sum(1 for t in names if vt_n.get(t) == 'pass'); ip = sum(1 for t in names if vt_i.get(t) == 'pass')
-    return 'Verilator t_* (%d tests, native pass %d, interp pass %d, v63)' % (len(names), np_, ip)
+    return 'Verilator t_* (%d tests, native pass %d, interp pass %d, v63; per test: docs/lrm/vt_ch%d.tsv)' % (len(names), np_, ip, ch)
 
 def main():
+    load_buildmsg(resdir)
     for ch in chapters:
         chdir = os.path.join(repo, 'tests/lrm/ch%d' % ch)
         st, rules = parse_results(os.path.join(resdir, 'r%d.txt' % ch))
@@ -184,6 +199,10 @@ def main():
             fo.write('clause\trule_id\trule\tkind\tinterp\tnative\tevidence\tnote\n')
             for r in rows:
                 fo.write('\t'.join(x.replace('\t', ' ').replace('\n', ' ') for x in (r['clause'], r['rid'], r['text'], r['kind'], r['interp'], r['native'], r['ev'], r['note'])) + '\n')
+        with open(os.path.join(repo, 'docs/lrm/vt_ch%d.tsv' % ch), 'w') as fv:
+            fv.write('test\tinterp\tnative\tclauses_targeted (family match, v63 TSVs)\n')
+            for t in sorted(VT_USED.get(ch, {})):
+                fv.write('%s\t%s\t%s\t%s\n' % (t, vt_i.get(t, '?'), vt_n.get(t, '?'), ','.join(sorted(VT_USED[ch][t], key=ckey))))
         c = collections.Counter((r['interp'], r['native']) for r in rows)
         ci = collections.Counter(r['interp'] for r in rows); cn = collections.Counter(r['native'] for r in rows)
         print('ch%d rows=%d interp=%s native=%s' % (ch, len(rows), dict(ci), dict(cn)))

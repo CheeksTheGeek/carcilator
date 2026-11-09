@@ -1,0 +1,8 @@
+# probe negated_and_compare
+PASS 16.15.default-disable-iff-negated
+# probe compare_const
+PASS 16.15.default-disable-iff-compare
+# probe scope_is_the_module
+PASS 16.15.default-disable-iff-scope-is-the-module
+# probe explicit_overrides
+PASS 16.15.explicit-disable-iff-overrides-default

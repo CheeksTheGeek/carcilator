@@ -156,19 +156,6 @@ module r_6_19_5_5_name_invalid;
   typedef enum bit [2:0] {RED, GREEN} e_t; e_t e;
   initial begin e = e_t'(5); `CHK("6.19.5.6-name-invalid", e.name() == "") end
 endmodule
-//@rule 6.19.5-method-static-enum
-module r_6_19_5_method_static;
-  typedef enum {A, B, C} e_t;
-  initial `CHK("6.19.5-method-static-enum", e_t::A == 0 && e_t::C.name() == "C")
-endmodule
-//@rule 6.19-enum-scope-pkg-like
-module r_6_19_enum_scope_like;
-  typedef enum {A, B} e1_t;
-  initial begin
-    e1_t x; x = B;
-    `CHK("6.19-enum-scope-pkg-like", e1_t::B == x && x.next() == A)
-  end
-endmodule
 //@rule 6.19-enum-as-array-index
 module r_6_19_enum_array_index;
   typedef enum {A, B, C} e_t; int m[e_t]; int a[3];

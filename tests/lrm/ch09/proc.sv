@@ -370,7 +370,8 @@ endmodule
 module r_9_4_5_intra_assignment_repeat;
   int a = 0, b = 5; logic clk = 0;
   initial begin a = repeat (2) @(posedge clk) b; end
-  initial begin #1 clk = 1; #1 clk = 0; b = 6; #1 clk = 1; #1 `CHK("9.4.5-intra-assignment-repeat", a == 6) end
+  // LRM 9.4.5: the right-hand side is evaluated before the wait, so b = 6 later does not count
+  initial begin #1 clk = 1; #1 clk = 0; b = 6; #1 clk = 1; #1 `CHK("9.4.5-intra-assignment-repeat", a == 5) end
 endmodule
 //@rule 9.4.5-intra-assignment-zero
 module r_9_4_5_intra_assignment_zero;
@@ -547,4 +548,17 @@ module r_9_6_2_disable_fork_nested_block_repeat;
     #1 disable blk1; disable blk1; disable blk2;
     #5 `CHK("9.6.2-disable-fork-nested-block-repeat", n == 0)
   end
+endmodule
+//@rule 9.4.5-intra-nb-event
+module r_9_4_5_intra_nb_event;
+  int a = 0, b = 5, c = 0; logic clk = 0;
+  initial begin a <= @(posedge clk) b; b = 6; c <= repeat (2) @(posedge clk) b; end
+  initial begin #1 clk = 1; #1 clk = 0; b = 7; #1 clk = 1; #1 `CHK("9.4.5-intra-nb-event", a == 5 && c == 6) end
+endmodule
+//@rule 9.4.1-delay-negative-32bit
+module r_9_4_1_delay_negative_32bit;
+  int hit = 0; longint d = -1;
+  initial begin #(-1); hit = 1; end // 2^64-1 ticks
+  initial begin #d; hit = 2; end
+  initial begin #1000 `CHK("9.4.1-delay-negative-32bit", hit == 0) end
 endmodule

@@ -51,6 +51,55 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         Some(self.delay_value(e))
     }
 
+    /// The wait of an intra-assignment event control (LRM 9.4.5): `@(ev)`, or `repeat (n) @(ev)`,
+    /// which waits for `n` occurrences (none when `n` is not positive). False after reporting.
+    pub(crate) fn intra_event_wait(&mut self, tc: TimingControl<'d>, sp: SourceSpan) -> bool {
+        if tc.kind() != TK::RepeatedEvent {
+            let Some(ev) = self.event_expr(tc, sp) else {
+                return false;
+            };
+            let resume = self.b.new_block();
+            self.b.wait(ev, resume);
+            self.b.switch_to(resume);
+            return true;
+        }
+        let ch = tc.children();
+        let (Some(count), Some(inner)) = (
+            ch.first().and_then(|c| c.as_expression()),
+            ch.get(1).and_then(|c| c.as_timing_control()),
+        ) else {
+            self.unsup(sp, "repeated event control");
+            return false;
+        };
+        // the count keeps its own signedness: -3 waits when the variable is unsigned
+        let n = self.expr(count);
+        let int = self.b.ty(n);
+        let left = self.b.local("$repeat", int);
+        self.b.assign(carc_ir::Place::Local(left), n);
+        let (check, body, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(check);
+        self.b.switch_to(check);
+        let cur = self.b.read(carc_ir::Place::Local(left), int);
+        let z = self.b.sint(self.b.info(cur).width, 0);
+        let more = self.b.bin(carc_ir::BinOp::Gt, cur, z);
+        self.b.branch(more, body, done);
+        self.b.switch_to(body);
+        let Some(ev) = self.event_expr(inner, sp) else {
+            return false;
+        };
+        let resume = self.b.new_block();
+        self.b.wait(ev, resume);
+        self.b.switch_to(resume);
+        let cur = self.b.read(carc_ir::Place::Local(left), int);
+        let one = self.b.sint(self.b.info(cur).width, 1);
+        let dec = self.b.bin(carc_ir::BinOp::Sub, cur, one);
+        let dec = self.fit(dec, int);
+        self.b.assign(carc_ir::Place::Local(left), dec);
+        self.b.jump(check);
+        self.b.switch_to(done);
+        true
+    }
+
     /// Event terms of a `SignalEvent` / `EventList`; `None` after reporting.
     pub(crate) fn event_expr(
         &mut self,

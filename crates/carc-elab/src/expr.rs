@@ -3408,6 +3408,34 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.set_loc(sp);
         let nb = e.is_nonblocking() == Some(true);
         let timing = e.assignment_timing().filter(|_| !self.cx.mode.no_timing);
+        let ev_tc = timing.and_then(|n| n.as_timing_control()).filter(|t| {
+            matches!(
+                t.kind(),
+                TK::SignalEvent | TK::EventList | TK::RepeatedEvent
+            )
+        });
+        if nb && let Some(tc) = ev_tc {
+            // `a <= @(ev) b;` (also `repeat (n) @(ev)`): the value is taken now and written in
+            // the NBA region of the time step the event occurs in; this process goes on at once,
+            // so a child thread waits for the event.
+            let (resume, branch) = (self.b.new_block(), self.b.new_block());
+            self.b.terminate(carc_ir::Terminator::Fork {
+                branches: vec![branch],
+                join: carc_ir::JoinKind::JoinNone,
+                resume,
+            });
+            self.b.switch_to(branch);
+            if self.intra_event_wait(tc, sp) {
+                if let Some(m) = multi {
+                    self.vif_multi_write(&m, val, WriteKind::NonBlocking { delay: None });
+                } else {
+                    self.b.write(p, val, WriteKind::NonBlocking { delay: None });
+                }
+            }
+            self.b.jump(resume);
+            self.b.switch_to(resume);
+            return val;
+        }
         let kind = if nb {
             let delay = match timing {
                 None => None,
@@ -3420,16 +3448,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else {
             if let Some(n) = timing {
                 // `a = @(ev) b;`: evaluate, wait for the event, then write.
-                let ev_tc = n
-                    .as_timing_control()
-                    .filter(|t| matches!(t.kind(), TK::SignalEvent | TK::EventList));
                 if let Some(tc) = ev_tc {
-                    let Some(ev) = self.event_expr(tc, sp) else {
+                    if !self.intra_event_wait(tc, sp) {
                         return val;
-                    };
-                    let resume = self.b.new_block();
-                    self.b.wait(ev, resume);
-                    self.b.switch_to(resume);
+                    }
                 } else if let Some(d) = self.delay_amount_of(n, sp) {
                     let resume = self.b.new_block();
                     self.b.delay(d, resume);

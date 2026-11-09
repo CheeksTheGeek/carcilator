@@ -2294,8 +2294,7 @@ impl<W> Kernel<W> {
         let it = Item::Run(tid, self.th[tid as usize].run_gen);
         if ticks == 0 {
             self.inactive.push_back(it);
-        } else {
-            let t = self.ctx.time + ticks;
+        } else if let Some(t) = self.ctx.time.checked_add(ticks) {
             self.push_timed(t, it);
         }
     }

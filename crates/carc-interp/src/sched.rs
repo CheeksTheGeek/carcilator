@@ -1133,13 +1133,14 @@ impl<'d> Interp<'d> {
                             &mut self.regions.inactive
                         };
                         q.push_back(Item::Run(tid, run_gen));
-                    } else {
-                        let t = self.ctx.time + ticks;
+                    } else if let Some(t) = self.ctx.time.checked_add(ticks) {
                         self.timeq
                             .entry(t)
                             .or_default()
                             .push(Item::Run(tid, run_gen));
                     }
+                    // else: a delay past the end of simulated time (LRM 9.4.1: a negative amount
+                    // is a huge unsigned one) never expires
                     return Ok(Outcome::Suspended);
                 }
                 Terminator::Wait { event, resume } => {

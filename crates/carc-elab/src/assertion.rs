@@ -10,7 +10,7 @@
 //! per tick; a tick with a failed attempt runs no pass action (not even a vacuous one).
 
 use crate::expr::Lower;
-use crate::sva::Eng;
+use crate::sva::{CNT_W, Eng};
 use crate::sva_ast::Parser;
 use carc_ir::{BinOp, EventExpr, Place, TypeId, UnOp, ValueId, WriteKind};
 use sv_lang::{Expression, Statement};
@@ -68,6 +68,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         p: Option<Statement<'d>>,
         user: Option<u64>,
         per_match: bool,
+        count: Option<ValueId>,
     ) {
         // The user coverage point counts with each run of the pass action.
         let run = |lw: &mut Self| {
@@ -79,6 +80,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
         };
         match vec {
+            _ if count.is_some() && per_match => {
+                // An unbounded sequence counts the matches of all its attempts at this tick.
+                let n = count.unwrap_or(matched);
+                let m = self.b.replicate(pass_on, CNT_W);
+                let n = self.b.bin(BinOp::And, n, m);
+                self.repeat_n(n, &mut |lw| run(lw));
+            }
             Some((v, w)) if w > 1 && per_match => {
                 let m = self.b.replicate(pass_on, w);
                 let v = self.b.bin(BinOp::And, v, m);
@@ -89,6 +97,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 self.when(matched, |lw| run(lw));
             }
         }
+    }
+
+    /// Run `f` `n` times (`n` is a 32-bit count).
+    pub(crate) fn repeat_n(&mut self, n: ValueId, f: &mut dyn FnMut(&mut Self)) {
+        let i32t: TypeId = self.b.types().bits(32, false, false);
+        let i = self.b.local("__Vsva_n", i32t);
+        let zero = self.b.uint(32, 0);
+        self.b.write(Place::Local(i), zero, WriteKind::Blocking);
+        let (head, body, exit) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(head);
+        self.b.switch_to(head);
+        let iv = self.b.read(Place::Local(i), i32t);
+        let more = self.b.bin(BinOp::Lt, iv, n);
+        self.b.branch(more, body, exit);
+        self.b.switch_to(body);
+        f(self);
+        let iv = self.b.read(Place::Local(i), i32t);
+        let one = self.b.uint(32, 1);
+        let nx = self.b.bin(BinOp::Add, iv, one);
+        self.b.write(Place::Local(i), nx, WriteKind::Blocking);
+        self.b.jump(head);
+        self.b.switch_to(exit);
     }
 
     /// Run `f` once for every set bit of the `w`-bit vector `v` (a loop for wide vectors).
@@ -440,6 +470,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let matched = out.matched;
         let matched_vec = out.matched_vec;
         let fail_vec = out.fail_vec;
+        let extra = out.extra;
         let replay = out.replay;
         let vacuous = out.vacuous;
         let bads = out.bads;
@@ -457,7 +488,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if is_cover {
             // Cover directives run the pass statement per match; failures are not reported.
             if self.cx.mode.coverage_user && (pass.is_some() || user.is_some()) {
-                if kind == Some(sv_lang::AssertionKind::CoverProperty) {
+                if kind == Some(sv_lang::AssertionKind::CoverProperty) && matched_vec.is_none() {
                     // `cover property` counts a tick once however many attempts succeed in it
                     // (`t_property_nfa_counts`: two attempts matching together count 1).
                     self.when(matched, |lw| {
@@ -469,7 +500,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                         }
                     });
                 } else {
-                    self.pass_each(matched_vec, matched, pass_on, pass, user, true);
+                    self.pass_each(matched_vec, matched, pass_on, pass, user, true, extra.matched_n);
                 }
             }
             self.b.jump(done);
@@ -503,7 +534,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             && !paired
             && let Some(p) = pass
         {
-            self.pass_each(matched_vec, matched, pass_on, Some(p), None, false);
+            self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None);
         }
         let fail_action = |lw: &mut Self| match (pass, fail) {
             (_, Some(f)) => {
@@ -517,7 +548,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
             _ => {}
         };
-        if implication || fail.is_none() {
+        // Each failing attempt is reported (16.14.1), also when several fail at one tick.
+        let per_attempt = extra.attempt_bads || extra.bad_n.is_some();
+        if (implication || fail.is_none()) && !per_attempt {
             self.when(fail_on, |lw| fail_action(lw));
         } else {
             // One fail action per failed attempt (IEEE 1800-2023 16.12).
@@ -531,7 +564,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 .take(if fail_vec.is_some() { 0 } else { bads.len() })
             {
                 let b = self.b.bin(BinOp::LogAnd, bad, fail_on);
-                self.when(b, |lw| fail_action(lw));
+                if let (Some(n), 1) = (extra.bad_n, bads.len()) {
+                    let m = self.b.replicate(fail_on, CNT_W);
+                    let n = self.b.bin(BinOp::And, n, m);
+                    self.repeat_n(n, &mut |lw| fail_action(lw));
+                } else {
+                    self.when(b, |lw| fail_action(lw));
+                }
                 // A negation runs the handler once per failing attempt of its operand: one run
                 // for the first, a replay for each further one.
                 if let (Some(bits), 1) = (&replay, bads.len()) {
@@ -557,10 +596,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 (true, Some(v)) => {
                     let v = self.b.bin(BinOp::LogAnd, v, vac_on);
                     self.when(v, |lw| lw.stmt(p));
-                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false);
+                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None);
                 }
                 (true, None) => self.when(pass_on, |lw| lw.stmt(p)),
-                (false, _) => self.pass_each(matched_vec, matched, pass_on, Some(p), None, false),
+                (false, _) => self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None),
             }
         }
         self.b.jump(done);

@@ -764,3 +764,59 @@ It gates items 1 and 2 below; the others (3, 4, 5, 6) are plain fixes with no Ve
    `cb.v <= ##N x` matures N clocking events later (later issue wins at one event); `##(expr)`;
    `##0` after the clocking event continues without waiting (the wait is on the block's event variable, which
    fires in the Observed region); `default clocking name;` as a separate item.
+
+## Checkers and the remaining SVA gaps (lane v8-fchk)
+
+IEEE 1800-2023 clause 17. slang elaborates a checker instance as a scope whose formals are already rewritten to the actual
+arguments (17.3, F.4.2); `defs::flatten` therefore folds each instance (static, in a generate block, in a begin-end block,
+in an array, nested) into the enclosing definition, one copy of every member per instantiation (`crates/carc-elab/src/checker.rs`).
+
+* **Outputs and defaults.** An output formal is a variable of the instance, initialised with its declared initial value
+  (17.2); the instantiation is a continuous assignment of it to the actual (`Item::CheckerOut`, 17.3).
+* **Procedural instances (17.3).** An instance in procedural code (`if (en) c u(..);`, or at the start of a begin-end block)
+  keeps its variables and procedures alive in every time step but its *static assertions* start attempts only in time steps
+  that reach the instantiation: a hidden variable holds `$time + 1` of the last visit and the assertion's attempt start is
+  gated by it (`checker_reach`). A static *deferred* assertion (`assert #0`) of a procedural instance is not gated (gap 3).
+* **Context (17.2, 17.4).** `default clocking` and `default disable iff` of the declaring scope are inherited; a checker may
+  redefine them (the default clocking is chosen per innermost enclosing checker, `Lower::pick_clocking_from`).
+  `$inferred_clock` is the clocking event of the always procedure that instantiates the checker (its `@(...)`, recorded per
+  instance by `proc_clocks`), else the default clocking in force at the instantiation point; `$inferred_disable` is the
+  default disable of the instantiation scope, else 1'b0. slang leaves both as unresolved calls.
+* **Sampling (17.5).** In a checker `always_ff` every expression but those of the event control reads the Preponed value
+  (`Lower::sampled`); assignment targets are exempt. `always_comb`/`always_latch` read current values.
+* **Free variables (17.7, 17.7.2).** `rand` checker variables without an initialiser start random; non-`const` ones that no
+  checker procedure assigns ("active") get a new random value before the events of every time step (a Preponed process before
+  the shadow refresh, so assertions see the new value as their sampled value, 17.7.2); the first time step keeps a declared
+  initial value; `rand const` keeps its value.
+* **Declaration rules** slang does not check for an uninstantiated checker (or at all) are errors from `carc-lint`
+  (`chk17.rs`, syntax level): blocking assignment in a checker `always_ff`, assignment to an input formal, continuous or
+  blocking assignment to a free variable, assignment through the hierarchical name of a checker variable (17.2, 17.7.1).
+* **`default disable iff` (16.15)** was read as the first declaration of the source *file*; it is now the one of the nearest
+  enclosing scope (module, interface, program, checker, generate block; a checker instance falls back to the scope it is
+  instantiated in). The condition is read from the declaration text (slang does not expose it) and may use `!`, `~`, `&&`,
+  `||`, comparisons of a variable or checker formal with a constant, parentheses; any other form is an error, not ignored.
+* **Unbounded sequences fail.** A sequence with an unbounded repetition used as a property, or as a consequent, fails at the
+  tick where no thread is left (`s |=> b[+]` with `b` low); before, only bounded sequences could fail. Attempts of one
+  tick are still merged there, so such a failure is reported once per tick, not once per attempt. `not` of an unbounded
+  sequence keeps its old rule (passes wherever the sequence does not match, `t_property_nfa_edge_shapes`).
+* **`seq.triggered`** reads the hidden event the sequence's matcher triggers (`@seq` machinery).
+
+Remaining gaps, with the smallest failing probe:
+
+1. Covergroup declared in a checker: `ch17/c17_checker2.sv::covergroup_in_checker` (the covergroup variable's type is
+   `<error>` inside the instance body); `sample()` as a sequence match item: `::covergroup_sample_from_sequence`.
+2. Assume-based randomization of free variables (17.7.2): `::assume_free` (assumptions are checked but do not constrain `rand`
+   variables).
+3. 17.3: a static deferred assertion of a procedural instance runs at the instantiation's definition scope, not "at the
+   instantiation point" (`checker c(logic a); assert #0 ($onehot(a)); endchecker` under `if (en)` reports while `en` is 0);
+   17.7.3: checker procedures run in the Active region, the LRM puts them in the Reactive region (Re-NBA for nonblocking
+   assignments), observable only through sequence methods read in Active code; `%m` inside a checker is the module path plus
+   the member name, without the instance name; a checker variable read through its hierarchical name (`wire w = u.q;`) is
+   `<error>`; the clock inference examples of 17.5 (`clocking_example`) and 17.9 example 2 are not probed.
+4. `ch16/c16_gen_andor.sv::first_match-goto`, `c16_gen_repeat.sv::nonconsec-extends-after-last`: per-attempt state of
+   `first_match` and non-consecutive repetition over unbounded operands (attempts are merged).
+   `c16_gen_prop_impl.sv::impl-consequent-goto` expects one failure of `a |-> (1 ##1 b[->2])` over the finite trace, which is
+   the strong reading; assert evaluates a bare sequence as `weak(...)` (16.12.2), under which the unbounded goto of the end of a
+   trace is pending, not failed (the expected count is suspect, not changed).
+5. `until` with sequence operands (`c16_gen_prop_ops.sv::prop_ops_18`), recursive properties (`c16_conc.sv::recursive`),
+   `$global_clock` in a sub-hierarchy bound per instance (`ch14/c14_misc.sv::global_hier`).

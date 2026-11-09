@@ -65,12 +65,37 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.jump(lp);
         self.b.switch_to(lp);
         let mut snaps = Vec::new();
+        let mut loop_terms = Vec::new();
         for lt in &plan {
+            let first = self.b.body().values.len();
             let v = self.expr(lt.expr);
             let ty = self.b.ty(v);
             let l = self.b.local("$ev_snap", ty);
             self.b.assign(Place::Local(l), v);
             snaps.push((l, ty));
+            if lt.in_loop {
+                // the signals the expression reads, with the addresses (indices, handles) it has
+                // now: a change of any of them wakes the loop, which re-arms with the new ones
+                let mut leaves: Vec<Place> = Vec::new();
+                for vd in self.b.body().values.iter().skip(first) {
+                    if let Op::Read(p) = &vd.op
+                        && !matches!(p.root(), Some(Place::Local(_)))
+                        && !leaves.contains(p)
+                    {
+                        leaves.push(p.clone());
+                    }
+                }
+                if leaves.is_empty() {
+                    self.unsup(lt.expr.source_range(), "event expression without a signal");
+                }
+                for place in leaves {
+                    loop_terms.push(EventTerm {
+                        edge: Edge::Change,
+                        place,
+                        iff: None,
+                    });
+                }
+            }
         }
         // Every change wakes the loop, so the value it keeps is the one just before the change
         // and the edges are found by comparing.
@@ -78,6 +103,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             terms: ev
                 .terms
                 .into_iter()
+                .chain(loop_terms)
                 .map(|mut t| {
                     if t.edge != Edge::Event {
                         t.edge = Edge::Change;
@@ -268,6 +294,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     expr: e,
                     edge: tc.edge(),
                     guard,
+                    in_loop: false,
                 });
                 // A virtual interface handle that can designate several instances: wait on
                 // the member of every candidate (a change of another one wakes spuriously).
@@ -302,37 +329,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     });
                     return true;
                 }
-                // `@(a & b)`: an expression, not a signal. The event occurs when its value changes
-                // (or has the edge); the signals it reads are waited on, `wait_event` compares.
+                // `@(a & b)`, `@(a[i])`, `@(h.f)`: an expression, not a signal, or a signal whose
+                // address depends on a value that can change while waiting. The event occurs when
+                // the expression's value changes (or has the edge); `wait_event` waits on the
+                // signals it reads, recomputed on every round, and compares.
                 if matches!(
                     e.kind(),
                     sv_lang_kinds::ExpressionKind::BinaryOp
                         | sv_lang_kinds::ExpressionKind::UnaryOp
                         | sv_lang_kinds::ExpressionKind::ConditionalOp
                         | sv_lang_kinds::ExpressionKind::Concatenation
-                ) {
+                ) || self.dynamic_select(e)
+                {
                     self.need_plan = true;
-                    let first = self.b.body().values.len();
-                    let _ = self.expr(e);
-                    let mut leaves: Vec<carc_ir::Place> = Vec::new();
-                    for vd in self.b.body().values.iter().skip(first) {
-                        if let carc_ir::Op::Read(p) = &vd.op
-                            && !matches!(p.root(), Some(carc_ir::Place::Local(_)))
-                            && !leaves.contains(p)
-                        {
-                            leaves.push(p.clone());
-                        }
-                    }
-                    if leaves.is_empty() {
-                        self.unsup(span, "event expression without a signal");
-                        return false;
-                    }
-                    for place in leaves {
-                        out.push(EventTerm {
-                            edge: Edge::Change,
-                            place,
-                            iff: None,
-                        });
+                    if let Some(l) = self.lterms.last_mut() {
+                        l.in_loop = true;
                     }
                     return true;
                 }
@@ -374,6 +385,38 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.unsup(span, "this event control");
                 false
             }
+        }
+    }
+
+    /// Does the address of the signal `e` depend on a value that can change while a process
+    /// waits on it: a variable index or bit/part select, or a class handle (`a[i]`, `v[i +: 2]`,
+    /// `h.f`)? The event expression then changes with the selector too (LRM 9.4.2).
+    fn dynamic_select(&self, e: Expression<'d>) -> bool {
+        use sv_lang_kinds::ExpressionKind as K;
+        if e.expr_type().is_none_or(|t| t.canonical().is_event()) {
+            return false;
+        }
+        match e.kind() {
+            K::ElementSelect => {
+                e.selector().is_some_and(|s| s.constant_value().is_none())
+                    || e.select_value().is_some_and(|b| self.dynamic_select(b))
+            }
+            K::RangeSelect => {
+                let var = |x: Option<Expression<'d>>| x.is_some_and(|x| x.constant_value().is_none());
+                var(e.range_left())
+                    || var(e.range_right())
+                    || e.select_value().is_some_and(|b| self.dynamic_select(b))
+            }
+            K::MemberAccess => {
+                let Some(base) = e.operands().first().copied().or_else(|| e.operand()) else {
+                    return false;
+                };
+                base.expr_type().is_some_and(|t| t.canonical().is_class())
+                    && e.member_symbol()
+                        .is_some_and(|f| !self.cx.classes.stat.contains_key(&f.id()))
+                    || self.dynamic_select(base)
+            }
+            _ => false,
         }
     }
 

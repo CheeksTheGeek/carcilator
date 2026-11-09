@@ -289,6 +289,10 @@ pub(crate) struct LTerm<'d> {
     pub expr: Expression<'d>,
     pub edge: sv_lang::EdgeKind,
     pub guard: Option<Expression<'d>>,
+    /// The signals the expression reads are found where the wait loop starts (`Lower::wait_event`),
+    /// not when the control is read: the expression is not a plain signal, or its address depends
+    /// on a value that can change while waiting.
+    pub in_loop: bool,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -940,6 +944,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let body = loop {
             match cur {
                 Some(s) if s.kind() == YK::InstanceBody => break s,
+                // `outer.mid.w` naming a variable of a block of the running process (LRM
+                // 9.3.4): it is that process's own local.
+                Some(s)
+                    if owner.is_none()
+                        && s.kind() == YK::StatementBlock
+                        && matches!(sym.kind(), YK::Variable | YK::FormalArgument)
+                        && self.cx.info().var_of.get(&sym.id()).is_none() =>
+                {
+                    return self.sym_place(sym, span);
+                }
                 Some(s) => cur = s.parent(),
                 None => {
                     self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));

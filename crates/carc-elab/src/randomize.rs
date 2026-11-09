@@ -450,6 +450,15 @@ pub(crate) struct Pb<'d> {
     /// The variable the receiver of `recv.randomize() with {...}` names: slang binds `this.x`
     /// in the block as `recv.x`.
     pub recv_sym: Option<SymbolId>,
+    /// Calls of user functions with a random argument may be deferred (18.5.12): see `calls`.
+    pub defer_ok: bool,
+    /// The deferred calls: the call expression and the argument slot that holds its value in
+    /// the second solve.
+    pub calls: Vec<(Expression<'d>, u32)>,
+    /// The variables named in the arguments of a deferred call: they are solved first.
+    pub frozen: Vec<u32>,
+    /// The argument that is 0 in the first solve and 1 in the second.
+    pub phase_arg: Option<u32>,
 }
 
 impl<'d> Pb<'d> {
@@ -467,7 +476,32 @@ impl<'d> Pb<'d> {
             next_slot: 0,
             items: HashMap::new(),
             recv_sym: None,
+            defer_ok: false,
+            calls: Vec::new(),
+            frozen: Vec::new(),
+            phase_arg: None,
         }
+    }
+}
+
+/// The solver variables a node reads.
+fn node_vars(n: &Node, out: &mut Vec<u32>) {
+    match &n.k {
+        K::Var(v) => out.push(*v),
+        K::Un(_, a) | K::Cast(a) | K::Fun(_, a) => node_vars(a, out),
+        K::Bin(_, a, b) | K::Sel(a, b) => {
+            node_vars(a, out);
+            node_vars(b, out);
+        }
+        K::Cond(c, a, b) => {
+            node_vars(c, out);
+            node_vars(a, out);
+            node_vars(b, out);
+        }
+        K::Cat(v) => v.iter().for_each(|x| node_vars(x, out)),
+        K::Rep(_, a) => node_vars(a, out),
+        K::Elem(_, i) => node_vars(i, out),
+        _ => {}
     }
 }
 
@@ -1020,6 +1054,36 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let a = self.rtr(pb, *a)?;
                 Some(Node::new(w, s, K::Fun(f, Box::new(a))))
             }
+            _ if pb.defer_ok
+                && !name.starts_with('$')
+                && pb.loops.is_empty()
+                && pb.loop_slots.is_empty()
+                && pb.items.is_empty()
+                && pb.locals.is_empty() =>
+            {
+                // 18.5.12: the random arguments of a function call are solved before the call;
+                // its value is a state value of a second solve
+                let mut vars = Vec::new();
+                for a in &args {
+                    if self.mentions_rand(pb, *a) {
+                        let n = self.rtr(pb, *a)?;
+                        node_vars(&n, &mut vars);
+                    }
+                }
+                if vars.is_empty() {
+                    return self.rbad(pb, sp, &format!("call of '{name}' with a random argument"));
+                }
+                for v in vars {
+                    if !pb.frozen.contains(&v) {
+                        pb.frozen.push(v);
+                    }
+                }
+                let zero = self.b.sint(32, 0);
+                let n = self.state_arg(pb, zero, w, s);
+                let K::Arg(idx) = n.k else { unreachable!() };
+                pb.calls.push((e, idx));
+                Some(n)
+            }
             _ => self.rbad(pb, sp, &format!("call of '{name}' with a random argument")),
         }
     }
@@ -1083,7 +1147,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let Some(e) = con.expr() else { return };
                 let text = self.con_text(con);
                 let soft = text.starts_with("soft");
+                let (calls0, len0) = (pb.calls.len(), out.len());
                 self.rexpr_con(pb, e, soft, guard, out);
+                if pb.calls.len() > calls0 {
+                    // a constraint on the value of a function call holds in the second solve
+                    let ph = self.phase_node(pb);
+                    for c in &mut out[len0..] {
+                        if let Con::Hard(n) = c {
+                            let inner = std::mem::replace(n, Node::konst(1, false, 1));
+                            *n = Node::bin(Bin::Impl, 1, false, ph.clone(), inner);
+                        }
+                    }
+                }
             }
             CK::Implication => {
                 let Some(p) = con.predicate() else { return };
@@ -1204,6 +1279,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             }
         }
+    }
+
+    /// The 1-bit state argument that is 1 in the second solve of a call-ordered randomization.
+    fn phase_node(&mut self, pb: &mut Pb<'d>) -> Node {
+        if let Some(i) = pb.phase_arg {
+            return Node::new(1, false, K::Arg(i));
+        }
+        let z = self.b.uint(1, 0);
+        let n = self.state_arg(pb, z, 1, false);
+        let K::Arg(i) = n.k else { unreachable!() };
+        pb.phase_arg = Some(i);
+        n
     }
 
     /// The random property `e` names as a whole (a scalar or an array).
@@ -1513,6 +1600,7 @@ pub(crate) fn rand_method<'d>(
     let (blocks, _names) = lw.class_blocks(ci.sym);
     let mut pb = Pb::new(tab);
     pb.degrade = true;
+    pb.defer_ok = true;
     // variables and their state arguments
     let nvars = pb.tab.vars.len();
     let mut cur_args: Vec<u32> = Vec::new();
@@ -1732,93 +1820,147 @@ pub(crate) fn rand_method<'d>(
             vec![Arg::Val(text)],
         );
     }
+    // 18.5.12: constraints on the value of a function call with random arguments are solved in a
+    // second pass, with the arguments fixed to the values of the first
+    let two_phase = !pb.calls.is_empty();
+    let mut args_b: Vec<ValueId> = Vec::new();
+    if two_phase {
+        let frozen: Vec<u32> = pb.frozen.iter().copied().filter(|v| (*v as usize) < nvars).collect();
+        for &v in &frozen {
+            let old = pb.prog.vars[v as usize].mode;
+            let init = match old {
+                Some(i) => pb.args[i as usize],
+                None => lw.b.uint(1, 1),
+            };
+            pb.prog.args.push((1, false));
+            pb.args.push(init);
+            pb.prog.vars[v as usize].mode = Some((pb.args.len() - 1) as u32);
+        }
+        args_b = pb.args.clone();
+        let zero = lw.b.uint(1, 0);
+        let one = lw.b.uint(1, 1);
+        for &v in &frozen {
+            if let Some(m) = pb.prog.vars[v as usize].mode {
+                args_b[m as usize] = zero;
+            }
+        }
+        if let Some(ph) = pb.phase_arg {
+            args_b[ph as usize] = one;
+        }
+    }
     let text = pb.prog.to_text();
-    let args = lw.pack(&pb.args);
-    // run
-    let rng_f = lw.cx.classes.rng_field(ci.id);
-    let rng_cur = match rng_f {
-        Some(f) => {
-            let cur = lw.this_read(this, f, st);
-            let r = lw.sys_emit(st, SysFn::RngEnsure, vec![Arg::Val(cur)]);
-            lw.b.write(Place::ClassField(this, f), r, WriteKind::Blocking);
-            r
+    for phase in 0..(if two_phase { 2 } else { 1 }) {
+        if phase == 1 {
+            // the frozen variables hold the first solution now; evaluate the calls on it
+            let frozen: Vec<u32> = pb.frozen.iter().copied().filter(|v| (*v as usize) < nvars).collect();
+            for v in frozen {
+                let Some((fid, fty)) = var_fields[v as usize] else { continue };
+                let (w, sg, path) = {
+                    let rv = &pb.tab.vars[v as usize];
+                    (rv.w, rv.signed, rv.path.clone())
+                };
+                let place = lw.elem_place(this, fid, &path);
+                let ety = elem_type(&mut lw, fty, path.len());
+                let cur = lw.b.read(place, ety);
+                let bt = lw.b.types().bits(w, sg, false);
+                let cur = lw.convert(cur, bt);
+                args_b[cur_args[v as usize] as usize] = cur;
+            }
+            let calls = pb.calls.clone();
+            for (ce, idx) in calls {
+                let (w, sg) = pb.prog.args[idx as usize];
+                let val = lw.expr(ce);
+                let bt = lw.b.types().bits(w, sg, false);
+                args_b[idx as usize] = lw.convert(val, bt);
+            }
         }
-        None => lw.b.konst(st, Const::Str(String::new())),
-    };
-    let rc_cur = match rc_f {
-        Some(f) => lw.this_read(this, f, st),
-        None => lw.b.konst(st, Const::Str(String::new())),
-    };
-    let inl = lw.b.read(Place::Local(inl_l), st);
-    let iargs = lw.b.read(Place::Local(iargs_l), st);
-    let res = lw.sys_emit(
-        st,
-        SysFn::RandSolve { class: text },
-        vec![
-            Arg::Val(rng_cur),
-            Arg::Val(rc_cur),
-            Arg::Val(args),
-            Arg::Val(inl),
-            Arg::Val(iargs),
-        ],
-    );
-    let bt = lw.b.types().bits(1, false, false);
-    let ok = lw.sys_emit(bt, SysFn::RandOut(RandOut::Ok), vec![Arg::Val(res)]);
-    if let Some(f) = rng_f {
-        let n = lw.sys_emit(st, SysFn::RandOut(RandOut::State(0)), vec![Arg::Val(res)]);
-        lw.b.write(Place::ClassField(this, f), n, WriteKind::Blocking);
-    }
-    let (okb, failb) = (lw.b.new_block(), lw.b.new_block());
-    lw.b.branch(ok, okb, failb);
-    lw.b.switch_to(failb);
-    let zero = lw.b.sint(32, 0);
-    lw.b.ret(Some(zero));
-    lw.b.switch_to(okb);
-    if let Some(f) = rc_f {
-        let n = lw.sys_emit(st, SysFn::RandOut(RandOut::State(1)), vec![Arg::Val(res)]);
-        lw.b.write(Place::ClassField(this, f), n, WriteKind::Blocking);
-    }
-    let mut off = 0u32;
-    for (i, vf) in var_fields.iter().enumerate() {
-        let (w, path, is_size) = {
-            let v = &pb.tab.vars[i];
-            (v.w, v.path.clone(), v.size_of.is_some())
+        let args = lw.pack(if phase == 0 { &pb.args } else { &args_b });
+        // run
+        let rng_f = lw.cx.classes.rng_field(ci.id);
+        let rng_cur = match rng_f {
+            Some(f) => {
+                let cur = lw.this_read(this, f, st);
+                let r = lw.sys_emit(st, SysFn::RngEnsure, vec![Arg::Val(cur)]);
+                lw.b.write(Place::ClassField(this, f), r, WriteKind::Blocking);
+                r
+            }
+            None => lw.b.konst(st, Const::Str(String::new())),
         };
-        let Some((fid, fty)) = *vf else {
-            continue;
+        let rc_cur = match rc_f {
+            Some(f) => lw.this_read(this, f, st),
+            None => lw.b.konst(st, Const::Str(String::new())),
         };
-        if is_size {
-            // written back with the whole array
+        let inl = lw.b.read(Place::Local(inl_l), st);
+        let iargs = lw.b.read(Place::Local(iargs_l), st);
+        let res = lw.sys_emit(
+            st,
+            SysFn::RandSolve { class: text.clone() },
+            vec![
+                Arg::Val(rng_cur),
+                Arg::Val(rc_cur),
+                Arg::Val(args),
+                Arg::Val(inl),
+                Arg::Val(iargs),
+            ],
+        );
+        let bt = lw.b.types().bits(1, false, false);
+        let ok = lw.sys_emit(bt, SysFn::RandOut(RandOut::Ok), vec![Arg::Val(res)]);
+        if let Some(f) = rng_f {
+            let n = lw.sys_emit(st, SysFn::RandOut(RandOut::State(0)), vec![Arg::Val(res)]);
+            lw.b.write(Place::ClassField(this, f), n, WriteKind::Blocking);
+        }
+        let (okb, failb) = (lw.b.new_block(), lw.b.new_block());
+        lw.b.branch(ok, okb, failb);
+        lw.b.switch_to(failb);
+        let zero = lw.b.sint(32, 0);
+        lw.b.ret(Some(zero));
+        lw.b.switch_to(okb);
+        if let Some(f) = rc_f {
+            let n = lw.sys_emit(st, SysFn::RandOut(RandOut::State(1)), vec![Arg::Val(res)]);
+            lw.b.write(Place::ClassField(this, f), n, WriteKind::Blocking);
+        }
+        let mut off = 0u32;
+        for (i, vf) in var_fields.iter().enumerate() {
+            let (w, path, is_size) = {
+                let v = &pb.tab.vars[i];
+                (v.w, v.path.clone(), v.size_of.is_some())
+            };
+            let Some((fid, fty)) = *vf else {
+                continue;
+            };
+            if is_size {
+                // written back with the whole array
+                off += w.div_ceil(8).max(1);
+                continue;
+            }
+            let vt = lw.b.types().bits(w, false, false);
+            let v = lw.sys_emit(
+                vt,
+                SysFn::RandOut(RandOut::Val { off, w }),
+                vec![Arg::Val(res)],
+            );
             off += w.div_ceil(8).max(1);
-            continue;
+            let place = lw.elem_place(this, fid, &path);
+            let ety = elem_type(&mut lw, fty, path.len());
+            let v = lw.convert(v, ety);
+            lw.b.write(place, v, WriteKind::Blocking);
         }
-        let vt = lw.b.types().bits(w, false, false);
-        let v = lw.sys_emit(
-            vt,
-            SysFn::RandOut(RandOut::Val { off, w }),
-            vec![Arg::Val(res)],
-        );
-        off += w.div_ceil(8).max(1);
-        let place = lw.elem_place(this, fid, &path);
-        let ety = elem_type(&mut lw, fty, path.len());
-        let v = lw.convert(v, ety);
-        lw.b.write(place, v, WriteKind::Blocking);
-    }
-    // dynamic arrays and queues come back whole
-    for k in 0..narr {
-        let (prop, w) = {
-            let a = &pb.tab.arrays[k];
-            (a.prop, a.w)
-        };
-        let Some((_, fid, fty)) = field_of(&lw, prop) else {
-            continue;
-        };
-        let v = lw.sys_emit(
-            fty,
-            SysFn::RandOut(RandOut::Arr { idx: k as u32, w }),
-            vec![Arg::Val(res)],
-        );
-        lw.b.write(Place::ClassField(this, fid), v, WriteKind::Blocking);
+        // dynamic arrays and queues come back whole
+        for k in 0..narr {
+            let (prop, w) = {
+                let a = &pb.tab.arrays[k];
+                (a.prop, a.w)
+            };
+            let Some((_, fid, fty)) = field_of(&lw, prop) else {
+                continue;
+            };
+            let v = lw.sys_emit(
+                fty,
+                SysFn::RandOut(RandOut::Arr { idx: k as u32, w }),
+                vec![Arg::Val(res)],
+            );
+            lw.b.write(Place::ClassField(this, fid), v, WriteKind::Blocking);
+        }
     }
     // the `rand` objects below this one are randomized with it
     let okl = lw.b.local("$ok", int_t);

@@ -1793,6 +1793,9 @@ fn build_def<'d>(
         waits: Vec::new(),
         eos: Vec::new(),
         seq_events: Vec::new(),
+        allow_clones: true,
+        clone_reqs: Vec::new(),
+        clone_ids: std::collections::HashMap::new(),
         scope_ids: std::collections::HashMap::new(),
         vif_pts: std::collections::HashMap::new(),
         samp: Default::default(),
@@ -1958,6 +1961,16 @@ fn build_def<'d>(
     for (ci, child) in info.children.iter().enumerate() {
         conns.push(lower_conns(&mut cx, &mut types, &mut def, ci, child));
     }
+    // Subroutine clones for by-reference arguments; a clone may request more.
+    let mut ci = 0;
+    while ci < cx.clone_reqs.len() {
+        let req = cx.clone_reqs[ci].clone();
+        let (mut func, body) = lower_func_ex(&mut cx, &mut types, req.sym, None, Some(&req));
+        func.body = def.bodies.push(body);
+        let id = def.funcs.push(func);
+        debug_assert_eq!(id, req.id);
+        ci += 1;
+    }
     crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
     crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
     finish_waits(&mut cx, &mut types, &mut def.bodies);
@@ -2110,6 +2123,9 @@ fn build_pkg<'d>(
         waits: Vec::new(),
         eos: Vec::new(),
         seq_events: Vec::new(),
+        allow_clones: false,
+        clone_reqs: Vec::new(),
+        clone_ids: std::collections::HashMap::new(),
         samp: Default::default(),
         drive: None,
         in_class: false,
@@ -2162,6 +2178,18 @@ pub(crate) fn lower_func<'d>(
     types: &mut TypeTable,
     sym: SSym<'d>,
     mcx: Option<&MethodCx<'_, 'd>>,
+) -> (Func, Body) {
+    lower_func_ex(cx, types, sym, mcx, None)
+}
+
+/// `lower_func`, or with `clone` the copy of the subroutine that takes the places bound to its
+/// `ref` formals (`Cx::allow_clones`) as leading parameters.
+pub(crate) fn lower_func_ex<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    sym: SSym<'d>,
+    mcx: Option<&MethodCx<'_, 'd>>,
+    clone: Option<&crate::expr::CloneReq<'d>>,
 ) -> (Func, Body) {
     let span_loc = SrcLoc::NONE;
     let kind = match sym.subroutine_kind() {
@@ -2236,6 +2264,13 @@ pub(crate) fn lower_func<'d>(
             lw.locals.insert(tv.id(), (l, m.info.ty));
         }
     }
+    let mut hole_locals = Vec::new();
+    if let Some(cr) = clone {
+        for (k, ty) in cr.hole_tys.iter().enumerate() {
+            hole_locals.push((lw.b.param(&format!("$ref{k}"), *ty, ArgDir::Input), *ty));
+        }
+    }
+    let mut bound: Vec<(SymbolId, TypeId)> = Vec::new();
     for a in sym.subroutine_arguments() {
         let Some(t) = a.declared_type().or_else(|| a.value_type()) else {
             continue;
@@ -2253,6 +2288,10 @@ pub(crate) fn lower_func<'d>(
                 continue;
             }
         };
+        if clone.is_some_and(|cr| cr.binds.iter().any(|(s, _)| *s == a.id())) {
+            bound.push((a.id(), ty));
+            continue;
+        }
         let dir = match a.formal_argument_direction() {
             sv_lang::ArgumentDirection::In => ArgDir::Input,
             sv_lang::ArgumentDirection::Out => ArgDir::Output,
@@ -2261,6 +2300,20 @@ pub(crate) fn lower_func<'d>(
         };
         let l = lw.b.param(a.name(), ty, dir);
         lw.locals.insert(a.id(), (l, ty));
+    }
+    if let Some(cr) = clone {
+        // The places the caller named: their address values arrive as the leading parameters.
+        let holes: Vec<carc_ir::ValueId> = hole_locals
+            .iter()
+            .map(|(l, ty)| lw.b.read(Place::Local(*l), *ty))
+            .collect();
+        for (formal, tmpl) in &cr.binds {
+            let mut p = tmpl.clone();
+            p.values_mut(&mut |v| *v = holes[v.index()]);
+            if let Some((_, ty)) = bound.iter().find(|(s, _)| s == formal) {
+                lw.ref_alias.insert(formal.clone(), (p, *ty));
+            }
+        }
     }
     let has_ret = ret_ty != void_ty;
     if has_ret {

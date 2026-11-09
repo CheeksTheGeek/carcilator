@@ -26,6 +26,17 @@ pub(crate) struct VifMulti {
     pub places: Vec<(Place, TypeId)>,
 }
 
+/// A copy of a subroutine whose `ref` formals are replaced by places of the caller's world.
+#[derive(Clone)]
+pub(crate) struct CloneReq<'d> {
+    pub id: carc_ir::FuncId,
+    pub sym: Symbol<'d>,
+    /// Formal and the actual's place; the values the place computes its address from are
+    /// numbered holes (`ValueId` 0, 1, ...) that the clone takes as leading `input` parameters.
+    pub binds: Vec<(SymbolId, Place)>,
+    pub hole_tys: Vec<TypeId>,
+}
+
 pub(crate) struct Cx<'a, 'd> {
     pub design: &'d sv_lang::Design,
     pub all: &'a [DefInfo<'d>],
@@ -62,6 +73,13 @@ pub(crate) struct Cx<'a, 'd> {
     /// Lowering class methods: `me` names no definition, so module variables are found by
     /// searching every definition (`Lower::class_module_var`).
     pub in_class: bool,
+    /// By-reference arguments (LRM 13.5.2): the clones of subroutines made for call sites whose
+    /// `ref` actuals are places that stay valid inside the callee (a variable of the definition, a
+    /// package variable, a class property or an element of those). Only the definition's own
+    /// lowering makes clones (`defs::lower_definition`), which drains this list.
+    pub allow_clones: bool,
+    pub clone_reqs: Vec<CloneReq<'d>>,
+    pub clone_ids: HashMap<(SymbolId, Vec<(SymbolId, Place)>, Vec<TypeId>), carc_ir::FuncId>,
     /// The item being lowered can carry Z (`zset`): its expressions stay four-state in `nets4` mode.
     pub item_z: bool,
     /// Lowering an `initial`/`always` process (not a function or a continuous assignment).
@@ -177,6 +195,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub exit_blk: Option<BlockId>,
     /// The `randsequence` productions being expanded, innermost last (recursion is unsupported).
     pub randseq_active: Vec<SymbolId>,
+    /// Inside a subroutine clone: the formals bound to places of the caller's world.
+    pub ref_alias: HashMap<SymbolId, (Place, TypeId)>,
     /// Enclosing named sequential blocks of this thread and their exit blocks (`disable name`).
     pub named_blocks: Vec<(SymbolId, BlockId, bool)>,
     /// The label of the `cover` directive about to be lowered (a named block holding only it).
@@ -266,6 +286,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             ret: None,
             exit_blk: None,
             randseq_active: Vec::new(),
+            ref_alias: HashMap::new(),
             named_blocks: Vec::new(),
             cover_label: None,
             m_path: Vec::new(),
@@ -1068,6 +1089,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         span: SourceSpan,
     ) -> Option<(Place, TypeId)> {
         let id = sym.id();
+        if let Some((p, t)) = self.ref_alias.get(&id) {
+            return Some((p.clone(), *t));
+        }
         if self.cx.in_class {
             let hit = self
                 .cx
@@ -3691,10 +3715,45 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let mut args = Vec::new();
         let mut copy_back = Vec::new();
         let n_explicit = self.explicit_arg_count(e);
+        // `ref` (and event) actuals bound by reference: see `Cx::allow_clones`.
+        let by_ref_ok = self.cx.allow_clones
+            && own.is_some()
+            && std::env::var_os("CARC_NO_REF_CLONES").is_none();
+        let mut binds: Vec<(SymbolId, Place)> = Vec::new();
+        let mut hole_vals: Vec<ValueId> = Vec::new();
         for (i, a) in actuals.iter().enumerate() {
             let dir = formals.get(i).map_or(sv_lang::ArgumentDirection::In, |f| {
                 f.formal_argument_direction()
             });
+            if by_ref_ok
+                && let Some(f) = formals.get(i)
+                && (dir == sv_lang::ArgumentDirection::Ref
+                    || (dir == sv_lang::ArgumentDirection::In
+                        && f.declared_type()
+                            .or_else(|| f.value_type())
+                            .is_some_and(|t| t.canonical().is_event())))
+                && let Some((p, cty)) = self.place(*a)
+                && matches!(
+                    p.root(),
+                    Some(
+                        Place::Var(_)
+                            | Place::Hier(..)
+                            | Place::Pkg(..)
+                            | Place::ClassField(..)
+                            | Place::ClassStatic(..)
+                    )
+                )
+                && self.real_mismatch(Some(*f), cty).is_none()
+            {
+                let mut tmpl = p;
+                tmpl.values_mut(&mut |v| {
+                    let k = hole_vals.len();
+                    hole_vals.push(*v);
+                    *v = carc_ir::id::<ValueId>(k);
+                });
+                binds.push((f.id(), tmpl));
+                continue;
+            }
             if dir == sv_lang::ArgumentDirection::In {
                 // A default argument is written in the callee's class scope: `this` there is
                 // the receiver, not the caller's `this`.
@@ -3749,6 +3808,30 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
         self.set_loc(sp);
+        let mut callee = callee;
+        if !binds.is_empty() {
+            let hole_tys: Vec<TypeId> = hole_vals.iter().map(|v| self.b.ty(*v)).collect();
+            let key = (sub.id(), binds.clone(), hole_tys.clone());
+            let fid = match self.cx.clone_ids.get(&key) {
+                Some(f) => *f,
+                None => {
+                    let base = self.cx.info().func_syms.len();
+                    let f = carc_ir::id::<carc_ir::FuncId>(base + self.cx.clone_reqs.len());
+                    self.cx.clone_reqs.push(CloneReq {
+                        id: f,
+                        sym: sub,
+                        binds,
+                        hole_tys,
+                    });
+                    self.cx.clone_ids.insert(key, f);
+                    f
+                }
+            };
+            callee = Callee::Func(fid);
+            let mut a2: Vec<Arg> = hole_vals.iter().map(|v| Arg::Val(*v)).collect();
+            a2.extend(args);
+            args = a2;
+        }
         let call = match multi {
             Some((h, cs)) => self.vif_dispatch(h, cs, args, ty),
             None => self.b.emit(ty, Op::Call { callee, args }),

@@ -4940,17 +4940,6 @@ fn plan_with(
     }
     let mut slice_info: HashMap<usize, Vec<SlicePiece>> = HashMap::new();
     let bit_pieces = crate::fuse::slice_bit_pieces();
-    // `a != b` of a wide (array of limbs) value is a `bcmp` call; compare it inline
-    // (`CARC_NO_WIDE_CMP=1` keeps the call).
-    let wide_cmp = std::env::var_os("CARC_NO_WIDE_CMP").is_none();
-    let ne_fn = if wide_cmp { "ne_range" } else { "ne_range_mem" };
-    let ne_of = |v: usize, a: &str, b: &str| -> String {
-        if wide_cmp && nat_top.get(&v).is_some_and(|w| *w > 128) {
-            format!("carcilator_rt::native::track::ne_wide(&{a}, &{b})")
-        } else {
-            format!("{a} != {b}")
-        }
-    };
     if fuse_on && cl_bf && lm_bit.is_empty() && carc_analyze::footprint::slice_marks() {
         let max_pieces: usize = std::env::var("CARC_SLICE_MAX")
             .ok()
@@ -6037,7 +6026,7 @@ fn plan_with(
                             } else {
                                 let _ = write!(
                                     post.entry(l).or_default(),
-                                    "f{gi} |= carcilator_rt::native::track::{ne_fn}(&s.v{v}, &o{j}, {b0}, {b1}); "
+                                    "f{gi} |= carcilator_rt::native::track::ne_range(&s.v{v}, &o{j}, {b0}, {b1}); "
                                 );
                             }
                         }
@@ -6048,15 +6037,13 @@ fn plan_with(
                     (true, Some(f), Some(l)) => {
                         let gi = group_of[&j];
                         let _ = write!(pre.entry(f).or_default(), "let o{j} = s.v{v}; ");
-                        let ne = ne_of(*v, &format!("s.v{v}"), &format!("o{j}"));
-                        let _ = write!(post.entry(l).or_default(), "f{gi} |= {ne}; ");
+                        let _ = write!(post.entry(l).or_default(), "f{gi} |= s.v{v} != o{j}; ");
                     }
                     _ => {
                         let _ = write!(a, "let o{j} = s.v{v}; ");
                         if late {
                             let gi = group_of[&j];
-                            let ne = ne_of(*v, &format!("s.v{v}"), &format!("o{j}"));
-                            let _ = write!(end_cmp, "f{gi} |= {ne}; ");
+                            let _ = write!(end_cmp, "f{gi} |= s.v{v} != o{j}; ");
                         }
                     }
                 }
@@ -6247,7 +6234,7 @@ fn plan_with(
                     } else {
                         let diff: Vec<String> = js
                             .iter()
-                            .map(|j| format!("({})", ne_of(outs[*j], &format!("s.v{}", outs[*j]), &format!("o{j}"))))
+                            .map(|j| format!("(s.v{} != o{j})", outs[*j]))
                             .collect();
                         let _ = write!(
                             a,
@@ -6333,8 +6320,7 @@ fn plan_with(
                     if is_arr(*v) {
                         let _ = write!(a, " {m}");
                     } else {
-                        let ne = ne_of(*v, &format!("s.v{v}"), &format!("o{j}"));
-                        let _ = write!(a, "if {ne} {{ {m} }} ");
+                        let _ = write!(a, "if s.v{v} != o{j} {{ {m} }} ");
                     }
                 }
             }

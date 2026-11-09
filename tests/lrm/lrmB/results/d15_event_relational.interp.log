@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch15/d15_event_relational.sv:2:37: invalid operands to binary expression ('event' and 'event')
+    2 | module t; event a, b; initial if (a < b) ; endmodule
+      |                                     ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

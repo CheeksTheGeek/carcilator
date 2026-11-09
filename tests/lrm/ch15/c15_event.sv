@@ -1,0 +1,196 @@
+// LRM 15.5: named events
+function automatic void chk(string id, bit ok); $display("%s %s", ok ? "PASS" : "FAIL", id); endfunction
+//// PROBE trigger
+module t;
+  event a; int n;
+  initial begin
+    n = 0;
+    fork begin @a; n++; end begin #1 -> a; end join
+    chk("15.5.1.trigger-unblocks", n == 1);
+    $finish;
+  end
+endmodule
+//// PROBE trigger_before_wait
+module t;
+  event a; int n = 0;
+  initial begin
+    fork
+      begin -> a; end
+      begin @a; n++; end
+    join_none
+    #3 chk("15.5.2.late-waiter-blocked", n == 0);
+    $finish;
+  end
+endmodule
+//// PROBE alias_arg
+module t;
+  event done, done_too = done; int n = 0;
+  task automatic trigger(event ev); -> ev; endtask
+  initial begin
+    fork
+      begin @done_too; n++; end
+      #1 trigger(done);
+    join
+    chk("15.5.3.alias-and-event-arg", n == 1);
+    $finish;
+  end
+endmodule
+//// PROBE triggered
+module t;
+  event blast; int n = 0;
+  initial begin
+    fork
+      -> blast;
+      begin wait (blast.triggered); n = 1; end
+    join
+    chk("15.5.3.triggered-wait", n == 1);
+    chk("15.5.3.triggered-true-same-step", blast.triggered === 1'b1);
+    #1;
+    chk("15.5.3.triggered-false-next-step", blast.triggered === 1'b0);
+    $finish;
+  end
+endmodule
+//// PROBE triggered_null
+module t;
+  event nn = null;
+  initial begin chk("15.5.3.triggered-null-false", nn.triggered === 1'b0); $finish; end
+endmodule
+//// PROBE nb_trigger
+module t;
+  event en; int n = 0;
+  initial begin
+    fork
+      begin @en; n = 1; end
+      begin ->> en; chk("15.5.1.nb-trigger-not-immediate", n == 0); end
+    join
+    chk("15.5.1.nb-trigger-effect", n == 1);
+    $finish;
+  end
+endmodule
+//// PROBE nb_trigger_delay
+module t;
+  event en; int n = 0; realtime t0;
+  initial begin
+    t0 = $realtime;
+    fork
+      begin @en; n = 1; end
+      begin ->> #5 en; end
+    join
+    chk("15.5.1.nb-trigger-delay", n == 1 && $realtime - t0 == 5);
+    $finish;
+  end
+endmodule
+//// PROBE event_array
+module t;
+  event arr[3]; int n = 0; int idx = 1;
+  initial begin
+    fork
+      begin @arr[idx]; n = 1; end
+      begin #1 idx = 2; #1 -> arr[1]; end
+    join
+    chk("15.5.1.event-array-index-sampled", n == 1);
+    $finish;
+  end
+endmodule
+//// PROBE merge
+module t;
+  event e1, e2, e3; int h1 = 0, h2 = 0, h3 = 0;
+  initial begin
+    e1 = e2;
+    fork
+      begin forever @e1 h1++; end
+      begin forever @e2 h2++; end
+      begin forever @e3 h3++; end
+    join_none
+    #1 -> e1; #1 -> e2; #1 -> e3;
+    #1;
+    chk("15.5.5.1.merge-trigger-either", h1 == 2 && h2 == 2 && h3 == 1);
+    e3 = e1; e2 = e3;
+    fork begin forever @e3 h3 += 100; end join_none
+    #1 -> e3; #1;
+    chk("15.5.5.1.merge-chain", h3 == 101 && h1 == 3 && h2 == 3);
+    $finish;
+  end
+endmodule
+//// PROBE reassign
+module t;
+  event E1, E2; int t1 = 0, t2 = 0;
+  initial begin
+    fork
+      begin forever @E2 t1++; end
+      begin forever @E1 t2++; end
+      begin E2 = E1; #1 -> E2; #1 -> E2; end
+    join_none
+    #5;
+    chk("15.5.5.1.reassign-old-waiter-stays", t1 == 0 && t2 == 2);
+    $finish;
+  end
+endmodule
+//// PROBE null_event
+module t;
+  event nn = null, e1;
+  initial begin
+    -> nn;
+    chk("15.5.5.2.trigger-null-noop", 1);
+    chk("15.5.5.3.eq-null", nn == null && !(nn != null));
+    chk("15.5.5.3.neq-null", e1 != null);
+    chk("15.5.5.3.case-eq-null", nn === null && e1 !== null);
+    $finish;
+  end
+endmodule
+//// PROBE event_bool
+module t;
+  event nn = null, e1; bit a, b;
+  initial begin
+    if (nn) a = 1; else a = 0;
+    if (e1) b = 1; else b = 0;
+    chk("15.5.5.3.bool-null-false", a == 0);
+    chk("15.5.5.3.bool-nonnull-true", b == 1);
+    $finish;
+  end
+endmodule
+//// PROBE event_eq
+module t;
+  event e1, e3; event e2 = e1;
+  initial begin
+    chk("15.5.5.3.eq-event", e1 == e2 && e1 === e2 && !(e1 != e2));
+    chk("15.5.5.3.neq-event", e1 != e3 && e1 !== e3);
+    $finish;
+  end
+endmodule
+//// PROBE wait_order_ok
+module t;
+  event x, y, z; bit success = 0;
+  initial begin
+    fork
+      begin wait_order(x, y, z) success = 1; else success = 0; end
+      begin #1 -> x; #1 -> y; #1 -> z; end
+    join
+    chk("15.5.4.wait_order-success", success == 1);
+    $finish;
+  end
+endmodule
+//// PROBE wait_order_fail
+module t;
+  event x, y, z; bit success = 1;
+  initial begin
+    fork
+      begin wait_order(x, y, z) success = 1; else success = 0; end
+      begin #1 -> y; #1 -> x; #1 -> z; end
+    join
+    chk("15.5.4.wait_order-fail-else", success == 0);
+    $finish;
+  end
+endmodule
+//// PROBE wait_order_repeat
+module t;
+  event x, y; bit success = 0;
+  initial begin
+    fork
+      begin wait_order(x, y) success = 1; else success = 0; end
+      begin #1 -> x; #1 -> x; #1 -> y; end
+    join
+    chk("15.5.4.wait_order-repeat-preceding", success == 1);
+    $finish;
+  end
+endmodule

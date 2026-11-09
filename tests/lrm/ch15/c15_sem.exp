@@ -1,0 +1,29 @@
+# probe keys
+PASS 15.3.1.default-zero-keys
+PASS 15.3.4.try_get-default-1
+PASS 15.3.4.try_get-n
+PASS 15.3.4.try_get-insufficient
+PASS 15.3.2.put-n
+PASS 15.3.2.put-default-1
+PASS 15.3.1.exceed-initial
+PASS 15.3.1.negative-initial-blocks
+PASS 15.3.1.negative-initial-after-put
+PASS 15.3.1.negative-initial-positive
+# probe blocking_get
+PASS 15.3.3.get-blocks
+PASS 15.3.3.get-unblocks
+PASS 15.3.3.get-n-needs-n
+PASS 15.3.3.get-n-gets-n
+# probe fifo
+PASS 15.3.3.fifo-waiters
+# probe fifo_head
+PASS 15.3.3.fifo-head-blocks-later
+PASS 15.3.3.fifo-head-served-first
+# probe handle
+PASS 15.3.null-handle
+PASS 15.3.handle-copy
+PASS 15.3.handle-shares-bucket
+# probe negative_put
+PASS 15.3.2.negative-put-error
+# probe derive
+PASS 15.2.semaphore-is-class-derivable

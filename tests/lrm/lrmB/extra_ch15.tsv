@@ -1,0 +1,9 @@
+15.1	general-informative	clause scope list	sim	n/a	n/a		informative
+15.2	overview-informative	overview: informative, except semaphore/mailbox are classes in std	sim	n/a	n/a		informative
+15.3	semaphore-in-std-package	semaphore and mailbox live in std and may be redefined in any other scope	sim	untested	untested		
+15.4	mailbox-bound-positive	a mailbox bound shall be positive (negative: tool may warn)	diag	untested	untested		implementation-defined diagnostic
+15.4	mailbox-get-type-mismatch-runtime-error	get/peek with a non-equivalent variable type is a run-time error	sim	untested	untested		try_* variants probed (15.4.6.*); blocking variants not
+15.5.5.2	wait-on-null-event-undefined	waiting on a null event is undefined (may warn)	sim	n/a	n/a		undefined behaviour by the LRM
+15.5.3	triggered-in-event-control-revaluation	a wait/event control on .triggered is re-evaluated only on a change of an operand	sim	untested	untested		
+15.5.4	wait_order-only-first-event-persistent	only the first event of wait_order may rely on the persistent triggered state	sim	untested	untested		
+15.5.4	wait_order-default-error	wait_order failure without else calls $error	sim	untested	untested		

@@ -1,0 +1,14 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch15/d15_posedge_event.sv:2:32: expected expression
+    2 | module t; event e; initial if (posedge e) ; endmodule
+      |                                ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch15/d15_posedge_event.sv:2:32: expected statement
+    2 | module t; event e; initial if (posedge e) ; endmodule
+      |                                ^
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch15/d15_posedge_event.sv:2:41: expected a declaration name
+    2 | module t; event e; initial if (posedge e) ; endmodule
+      |                                         ^
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch15/d15_posedge_event.sv:2:41: unexpected ')' delimiter
+    2 | module t; event e; initial if (posedge e) ; endmodule
+      |                                         ^
+%Error: Exiting due to 4 error(s)

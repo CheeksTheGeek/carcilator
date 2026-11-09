@@ -2126,11 +2126,23 @@ impl<'d> Interp<'d> {
                 }
             }
         }
+        let init_keys = d.var_init_rng_keys();
         for (iid, inst) in d.insts.iter_enumerated() {
             let def = &d.defs[inst.def];
             for (vid, v) in def.vars.iter_enumerated() {
                 if let Some(b) = v.init {
-                    let val = self.run_sync(Owner::Def(inst.def), iid, &def.bodies[b])?;
+                    // an object made by the initializer is seeded from the instance's
+                    // initialization RNG (18.14.1)
+                    let key = init_keys.get(&(iid.index(), vid.index()));
+                    let outer_rng = key.map(|k| {
+                        let slot = self.ctx.rng_init_slot(*k);
+                        self.ctx.rng_enter(slot)
+                    });
+                    let val = self.run_sync(Owner::Def(inst.def), iid, &def.bodies[b]);
+                    if let Some(o) = outer_rng {
+                        self.ctx.rng_enter(o);
+                    }
+                    let val = val?;
                     let c = self.inst_cells[iid.index()][vid.index()];
                     self.cells[c].value = coerce(&d.types, v.ty, val);
                 }
@@ -2158,9 +2170,6 @@ impl<'d> Interp<'d> {
                     if matches!(p.kind, ProcKind::Preponed | ProcKind::Postponed) {
                         continue;
                     }
-                    // an `initial` slot taken by another instance's block keeps the slot's RNG
-                    // key, as the flattened design (native code) numbers its processes by slot
-                    self.next_rng_key = self.rng_keys.get(&(iid.index(), pid.index())).copied();
                     let (iid, inst, def, pid, p) = match initial_at.get(&(iid, pid.index())) {
                         Some(&(i2, p2)) if p.kind == ProcKind::Initial => {
                             let inst2 = &d.insts[i2];
@@ -2170,6 +2179,8 @@ impl<'d> Interp<'d> {
                         }
                         _ => (iid, inst, def, pid, p),
                     };
+                    // the seed belongs to the process that runs, whatever slot it took (18.14.1)
+                    self.next_rng_key = self.rng_keys.get(&(iid.index(), pid.index())).copied();
                     let program = def.kind == DefKind::Program;
                     let class = if p.kind != ProcKind::ContAssign {
                         2

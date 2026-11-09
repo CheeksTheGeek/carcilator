@@ -411,6 +411,29 @@ impl<'a> Flattener<'a> {
             self.remap_body(i, b)?;
         }
         let mut out = d.clone();
+        // The seeds of the static processes and initializer objects follow the instance tree
+        // (IEEE 1800-2023 18.14.1), which this design no longer has: carry them over.
+        let (pk, ik) = d.static_rng_keys();
+        let mut sr = carc_ir::StaticRng::default();
+        for (&(src, sp), &id) in &self.pmap {
+            if let Some(k) = pk.get(&(src.index(), sp.index())) {
+                sr.procs.push((0, id.index() as u32, *k));
+            }
+        }
+        for &i in &self.order.clone() {
+            for (v, var) in self.def(i).vars.iter_enumerated() {
+                if var.init.is_some()
+                    && let Some(k) = ik.get(&(i.index(), v.index()))
+                {
+                    let r = self.find(self.node(i, v));
+                    let fv = self.vmap[r].expect("mapped");
+                    sr.inits.push((0, fv.index() as u32, *k));
+                }
+            }
+        }
+        sr.procs.sort_unstable();
+        sr.inits.sort_unstable();
+        out.static_rng = Some(sr);
         let tinst = &d.insts[self.top];
         let mut defs = IndexVec::new();
         defs.push(self.fd);

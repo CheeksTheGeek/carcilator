@@ -1589,6 +1589,7 @@ fn emit_with(
     // Variable initialisers may call functions too, so they are emitted first below.
     // ---- variable initialisers ------------------------------------------------------------
     let mut init_calls = String::new();
+    let init_keys = design.var_init_rng_keys();
     for (vid, var) in def.vars.iter_enumerated() {
         let Some(b) = var.init else { continue };
         if matches!(var.kind, VarKind::Param { .. }) {
@@ -1606,6 +1607,10 @@ fn emit_with(
         };
         let mut em = Em::new(&mut cx, body, None);
         let mut f = format!("fn init{i}(w: &mut World, k: &mut Kernel<World>) -> {ret} {{\n");
+        if let Some(key) = init_keys.get(&(inst.index(), i)) {
+            // an object made by the initializer is seeded from the instance's RNG (18.14.1)
+            let _ = writeln!(f, "let _rg = k.ctx.rng_init_scope({key}u64);");
+        }
         for (name, t, init) in em.slots()? {
             let _ = writeln!(f, "let mut {name}: {t} = {init};");
         }

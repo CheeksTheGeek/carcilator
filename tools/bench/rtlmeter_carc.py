@@ -68,7 +68,7 @@ def comb_nba(cfg):
 # so that LEGACY_CHANGE_INIT / COMB_NBA_BLOCKING stay the only things that decide them.
 # RTLMETER_COMPAT=0 leaves the LRM defaults on, =two-state passes only `--two-state` (the four-state cost
 # measurement of lane v8-lrmdef).
-COMPAT = {"0": [], "two-state": ["--two-state"]}.get(os.environ.get("RTLMETER_COMPAT", ""), ["--verilator-compat"])
+COMPAT = {"0": [], "two-state": ["--two-state"], "x0": ["--x-initial", "0"]}.get(os.environ.get("RTLMETER_COMPAT", ""), ["--verilator-compat"])
 
 
 # CARC_SILENT_SKIP=1 (skip clocked units that report on some path while silent) wins 3 % of the instructions on

@@ -1,0 +1,5 @@
+PASS 6.21-static-init-once-in-loop
+PASS 23.6-subroutine-static
+PASS 23.6-generate-block-static
+PASS 23.6-per-instance-block-static
+PASS 23.6-write-through-name

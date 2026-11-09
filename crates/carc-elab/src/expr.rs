@@ -52,6 +52,19 @@ pub(crate) struct Cx<'a, 'd> {
     pub seq_events: Vec<(carc_ir::VarId, Expression<'d>)>,
     /// Scope numbers of the named blocks of this definition (`Target::Scope`).
     pub scope_ids: HashMap<SymbolId, u32>,
+    /// Named blocks of this definition that some `disable` outside the block names (another
+    /// process, or the same one after it): they are entered as scopes (LRM 9.6.2). Built on first use.
+    pub ext_disabled: Option<HashSet<SymbolId>>,
+    /// `force lhs = rhs` sites that keep following `rhs` until released (LRM 10.6.2), lowered to
+    /// one process each by `defs` once the item bodies are done.
+    pub force_sites: Vec<ForceSite<'d>>,
+    /// Hidden variables that follow an expression used as an event (`@(a + b)`), and the
+    /// expression; `defs` builds the process that keeps each up to date.
+    pub expr_events: Vec<(carc_ir::VarId, Expression<'d>)>,
+    /// Per forced lvalue (root symbol, selection key): the hidden variable naming the site in force.
+    pub force_act: HashMap<(SymbolId, String), VarId>,
+    /// Per forced root symbol: hidden variables (force epoch, assign epoch, force-active flag).
+    pub force_epoch: HashMap<SymbolId, [VarId; 3]>,
     /// Virtual interface variables resolved to the one instance they can designate
     /// (`Cx::vif_target`); `None` when they can designate several or the analysis gives up.
     pub vif_pts: HashMap<SymbolId, Option<usize>>,
@@ -140,6 +153,21 @@ impl<'a, 'd> Cx<'a, 'd> {
             diag: None,
         });
     }
+}
+
+/// A `force` or procedural `assign` that follows its right-hand side (see `Cx::force_sites`).
+pub(crate) struct ForceSite<'d> {
+    /// 1-based site number, stored in `act` while this site is the one in force.
+    pub id: i64,
+    pub act: carc_ir::VarId,
+    pub snap: carc_ir::VarId,
+    pub epoch: carc_ir::VarId,
+    /// The root variable's force-active flag (an `assign` yields while it is set).
+    pub fon: carc_ir::VarId,
+    pub lhs: Expression<'d>,
+    pub rhs: Expression<'d>,
+    /// `assign`/`deassign` (10.6.1) instead of `force`/`release` (10.6.2).
+    pub assign: bool,
 }
 
 /// A strong property's end-of-simulation obligation (`lower_eos_final`).
@@ -896,6 +924,42 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.hier_place_in(sym, span, None)
     }
 
+    /// The instance (index), its definition and the variable name a hierarchical name designates.
+    pub(crate) fn hier_target(
+        &mut self,
+        sym: Symbol<'d>,
+        span: SourceSpan,
+        owner: Option<usize>,
+    ) -> Option<(usize, usize, String)> {
+        let mut cur = sym.parent();
+        let body = loop {
+            match cur {
+                Some(s) if s.kind() == YK::InstanceBody => break s,
+                Some(s) => cur = s.parent(),
+                None => {
+                    self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
+                    return None;
+                }
+            }
+        };
+        let t = owner.or_else(|| {
+            body.instance_body_parent_instance()
+                .and_then(|i| self.cx.tree.by_sym.get(&i.id()).copied())
+        });
+        let mut ms = Vec::new();
+        crate::defs::flatten(body, "", &mut ms);
+        let name = ms
+            .iter()
+            .find(|(m, _)| m.id() == sym.id())
+            .map(|(m, pre)| format!("{pre}{}", m.name()))
+            .or_else(|| crate::defs::scope_key(sym, body));
+        let (Some(t), Some(name)) = (t, name) else {
+            self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
+            return None;
+        };
+        Some((t, self.cx.tree.def[t], name))
+    }
+
     /// [`Cx::hier_place`] with the owning instance given (`Some`) instead of taken from the
     /// symbol's body: a member reached through a `virtual` interface handle belongs to the
     /// handle type's own body, not to an instance of the tree.
@@ -918,38 +982,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if let Some(&v) = self.cx.info().iface_var_of.get(&sym.id()) {
             return Some((Place::Var(v), self.var_ty(v)));
         }
-        let mut cur = sym.parent();
-        let body = loop {
-            match cur {
-                Some(s) if s.kind() == YK::InstanceBody => break s,
-                Some(s) => cur = s.parent(),
-                None => {
-                    self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
-                    return None;
-                }
-            }
-        };
-        let t = owner.or_else(|| {
-            body.instance_body_parent_instance()
-                .and_then(|i| self.cx.tree.by_sym.get(&i.id()).copied())
-        });
-        let mut ms = Vec::new();
-        crate::defs::flatten(body, "", &mut ms);
-        let name = ms
-            .iter()
-            .find(|(m, _)| m.id() == sym.id())
-            .map(|(m, pre)| format!("{pre}{}", m.name()));
-        let (Some(t), Some(name)) = (t, name) else {
-            self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
-            return None;
-        };
-        let tdef = self.cx.tree.def[t];
+        let (t, tdef, name) = self.hier_target(sym, span, owner)?;
         let Some(&v) = self.cx.all[tdef].var_by_name.get(&name) else {
             self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
             return None;
         };
         let ty = self.cx.all[tdef].var_ty[v.index()];
         let from = self.cx.info().rep_inst;
+        // Class code runs in no instance: its names are absolute.
+        if self.cx.in_class {
+            let Some(path) = self.cx.tree.abs_path(t) else {
+                self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
+                return None;
+            };
+            return Some((Place::Hier(path, v), ty));
+        }
         if t == from {
             return Some((Place::Var(v), ty));
         }
@@ -3696,6 +3743,37 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.set_loc(sp);
         let nb = e.is_nonblocking() == Some(true);
         let timing = e.assignment_timing().filter(|_| !self.cx.mode.no_timing);
+        // `a <= @(ev) b;`: the right-hand side is evaluated now, a child thread waits for the
+        // event and then schedules the update (LRM 9.4.5); the issuing thread goes on.
+        if nb
+            && multi.is_none()
+            && let Some(n) = timing
+            && let Some(tc) = n
+                .as_timing_control()
+                .filter(|t| matches!(t.kind(), TK::SignalEvent | TK::EventList))
+        {
+            let Some(ev) = self.event_expr(tc, sp) else {
+                return val;
+            };
+            let pty_v = self.b.ty(val);
+            let tmp = self.b.local("$nbev", pty_v);
+            self.b.write(Place::Local(tmp), val, WriteKind::Blocking);
+            let (child, resume, fired) =
+                (self.b.new_block(), self.b.new_block(), self.b.new_block());
+            self.b.terminate(carc_ir::Terminator::Fork {
+                branches: vec![child],
+                join: carc_ir::JoinKind::JoinNone,
+                resume,
+            });
+            self.b.switch_to(child);
+            self.b.wait(ev, fired);
+            self.b.switch_to(fired);
+            let v = self.b.read(Place::Local(tmp), pty_v);
+            self.b.write(p, v, WriteKind::NonBlocking { delay: None });
+            self.b.jump(resume);
+            self.b.switch_to(resume);
+            return val;
+        }
         let kind = if nb {
             let delay = match timing {
                 None => None,

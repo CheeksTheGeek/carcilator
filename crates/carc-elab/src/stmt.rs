@@ -124,10 +124,32 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// forks threads which the disable must end (LRM 9.6.2).
     fn scope_of(&mut self, blk: SymbolId, s: Statement<'d>) -> Option<u32> {
         let (all, in_fork) = self.disable_scan.as_ref()?;
-        if !(in_fork.contains(&blk) || (all.contains(&blk) && has_fork(s))) {
+        if !(in_fork.contains(&blk)
+            || (all.contains(&blk) && has_fork(s))
+            || self.ext_disabled().contains(&blk))
+        {
             return None;
         }
         Some(self.scope_id(blk))
+    }
+
+    /// Named blocks of this definition that a `disable` outside them names (LRM 9.6.2: the
+    /// block may be running in another process).
+    fn ext_disabled(&mut self) -> &HashSet<SymbolId> {
+        if self.cx.ext_disabled.is_none() {
+            let mut out = HashSet::new();
+            let mut members = Vec::new();
+            crate::defs::flatten(self.cx.info().body, "", &mut members);
+            for (m, _) in members {
+                if matches!(m.kind(), YK::ProceduralBlock | YK::Subroutine)
+                    && let Some(b) = m.body()
+                {
+                    scan_outside_disables(b, &mut Vec::new(), &mut out);
+                }
+            }
+            self.cx.ext_disabled = Some(out);
+        }
+        self.cx.ext_disabled.as_ref().expect("set above")
     }
 
     fn scope_id(&mut self, blk: SymbolId) -> u32 {
@@ -320,6 +342,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return;
         };
         let id = sym.id();
+        // The scope numbers belong to one definition: a block of another instance (a hierarchical
+        // `disable`) cannot be named by this body's numbering.
+        if !self.cx.in_class
+            && sym.kind() == YK::StatementBlock
+            && let Some(owner) = std::iter::successors(sym.parent(), |p| p.parent())
+                .find(|p| p.kind() == YK::InstanceBody)
+            && owner.id() != self.cx.info().body.id()
+        {
+            self.unsup(sp, "disable of a block of another instance");
+            return;
+        }
         let vt = self.b.types().void();
         let enclosing = self
             .named_blocks
@@ -353,7 +386,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             // a fork branch of that very task the branch ends too.
             self.b
                 .emit(vt, carc_ir::Op::Disable(carc_ir::Target::Func(fid)));
-        } else if scoped_in_fork || self.cx.scope_ids.contains_key(&id) {
+        } else if scoped_in_fork
+            || self.cx.scope_ids.contains_key(&id)
+            || self.ext_disabled().contains(&id)
+        {
             // A block of this or another fork branch, or one that was left (its forked
             // threads may still run), entered as a scope.
             let sid = self.scope_id(id);
@@ -389,7 +425,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let v = self.expr(rhs);
         let v = self.fit(v, pty);
         self.set_loc(sp);
-        let kind = if s.procedural_assign_is_force() {
+        let is_force = s.procedural_assign_is_force();
+        if self
+            .follow_force(lhs, rhs, p.clone(), v, !is_force)
+            .is_some()
+        {
+            return;
+        }
+        let kind = if is_force {
             WriteKind::Force
         } else {
             WriteKind::ProcAssign
@@ -420,12 +463,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else {
             self.b.read(p.clone(), pty)
         };
-        let kind = if s.procedural_deassign_is_release() {
+        let is_release = s.procedural_deassign_is_release();
+        self.follow_release(t, !is_release);
+        let kind = if is_release {
             WriteKind::Release
         } else {
             WriteKind::ProcDeassign
         };
         self.b.write(p, z, kind);
+        if is_release {
+            self.release_redrive(t);
+        }
     }
 
     fn event_trigger(&mut self, s: Statement<'d>) {
@@ -1637,6 +1685,34 @@ fn scan_disables(
         if let Some(c) = n.as_statement() {
             scan_disables(c, in_fork, all, forked);
         }
+    }
+}
+
+/// Collect the targets of `disable` statements that are not lexically inside the block they name.
+fn scan_outside_disables(
+    s: Statement<'_>,
+    within: &mut Vec<SymbolId>,
+    out: &mut HashSet<SymbolId>,
+) {
+    if s.kind() == SK::Disable
+        && let Some(sym) = s.disable_target().and_then(|t| t.referenced_symbol())
+        && !within.contains(&sym.id())
+    {
+        out.insert(sym.id());
+    }
+    let blk = (s.kind() == SK::Block)
+        .then(|| s.block_symbol().filter(|b| !b.name().is_empty()))
+        .flatten();
+    if let Some(b) = &blk {
+        within.push(b.id());
+    }
+    for n in s.as_sem_node().children() {
+        if let Some(c) = n.as_statement() {
+            scan_outside_disables(c, within, out);
+        }
+    }
+    if blk.is_some() {
+        within.pop();
     }
 }
 

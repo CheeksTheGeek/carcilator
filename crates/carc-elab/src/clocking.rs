@@ -169,6 +169,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         val: impl FnOnce(&mut Self, carc_ir::TypeId) -> ValueId,
     ) -> Option<ValueId> {
         let sym = lhs.referenced_symbol()?;
+        if sym.kind() == sv_lang_kinds::SymbolKind::ClockVar
+            && !self.cx.info().clk_item_of.contains_key(&sym.id())
+        {
+            return self.hier_clockvar_drive(lhs, sym, timed, val);
+        }
         let &(ci, k) = self.cx.info().clk_item_of.get(&sym.id())?;
         let it = &self.cx.info().clocking[ci].items[k];
         let (var, driven, dir) = (it.out_var.unwrap_or(it.var), it.driven, it.dir);
@@ -189,6 +194,58 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.assign(Place::Var(var), v);
         let one = self.b.uint(1, 1);
         self.b.assign(Place::Var(driven), one);
+        Some(v)
+    }
+
+    /// `inst.cb.x <= v`: the synchronous drive of a clockvar of another instance (14.16): write
+    /// its drive variable and flag through the hierarchical path.
+    fn hier_clockvar_drive(
+        &mut self,
+        lhs: sv_lang::Expression<'d>,
+        sym: sv_lang::Symbol<'d>,
+        timed: bool,
+        val: impl FnOnce(&mut Self, carc_ir::TypeId) -> ValueId,
+    ) -> Option<ValueId> {
+        let sp = lhs.source_range();
+        let (t, tdef, name) = self.hier_target(sym, sp, None)?;
+        let all = self.cx.all;
+        let info = &all[tdef];
+        let var = *info.var_by_name.get(&name)?;
+        let it = info
+            .clocking
+            .iter()
+            .flat_map(|c| c.items.iter())
+            .find(|it| it.var == var)?;
+        let (dvar, driven, dir) = (it.out_var.unwrap_or(it.var), it.driven, it.dir);
+        let Some(driven) = driven else {
+            self.unsup(
+                sp,
+                &format!("drive of the {dir:?} clockvar '{}'", sym.name()),
+            );
+            return Some(self.b.uint(1, 0));
+        };
+        if timed {
+            self.unsup(sp, "intra-assignment delay in a clocking drive");
+        }
+        let from = self.cx.info().rep_inst;
+        let path = |lw: &Self| {
+            if t == from {
+                Some(carc_ir::HierPath::here())
+            } else {
+                lw.cx.tree.rel_path(from, t)
+            }
+        };
+        let Some(p1) = path(self) else {
+            self.unsup(sp, "hierarchical clockvar drive");
+            return Some(self.b.uint(1, 0));
+        };
+        let p2 = p1.clone();
+        let ty = info.var_ty[dvar.index()];
+        let v = val(self, ty);
+        self.set_loc(sp);
+        self.b.assign(Place::Hier(p1, dvar), v);
+        let one = self.b.uint(1, 1);
+        self.b.assign(Place::Hier(p2, driven), one);
         Some(v)
     }
 }

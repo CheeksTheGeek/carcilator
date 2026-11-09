@@ -141,12 +141,22 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     });
                     return true;
                 }
+                // A constant never changes: it adds nothing to the event (LRM 9.4.2).
+                if e.constant_value().is_some() {
+                    return true;
+                }
                 let multi = self.vif_multi(e);
                 if let Some(m) = &multi {
                     self.vif_dispatch = Some((m.handle, m.places.len()));
                 }
                 let places = match multi {
                     Some(m) => m.places,
+                    None if is_value_expr(e) && self.cx.samp.enabled && !self.cx.in_class => {
+                        match self.expr_event_var(e) {
+                            Some(p) => vec![p],
+                            None => return false,
+                        }
+                    }
                     None => match self.place(e) {
                         Some(p) => vec![p],
                         None => return false,
@@ -182,6 +192,37 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
+    /// The hidden variable that follows the value of `e`, for an event control on an expression
+    /// that is not a place (`@(a + b)`, `@(posedge (x ^ y))`): the event is its change.
+    fn expr_event_var(&mut self, e: Expression<'d>) -> Option<(carc_ir::Place, carc_ir::TypeId)> {
+        let sp = e.source_range();
+        if !self.cx.samp.enabled || self.cx.in_class {
+            self.unsup(sp, "event control on an expression here");
+            return None;
+        }
+        let ty = match e.expr_type().map(|t| self.lty(&t)) {
+            Some(Ok(t)) => t,
+            _ => {
+                self.unsup(sp, "event control on an expression of this type");
+                return None;
+            }
+        };
+        let name = format!("__Vexprev{}", self.cx.expr_events.len());
+        let v = self.cx.samp.alloc(name, ty, None);
+        self.cx.expr_events.push((v, e));
+        Some((carc_ir::Place::Var(v), ty))
+    }
+
+    /// The process body of a hidden expression-event variable: `v = e`.
+    pub(crate) fn lower_expr_event(&mut self, v: carc_ir::VarId, e: Expression<'d>) {
+        let ty = self.cx.samp.vars[carc_ir::Idx::index(v) - self.cx.samp.base].1;
+        let x = self.expr(e);
+        let x = self.fit(x, ty);
+        self.b
+            .write(carc_ir::Place::Var(v), x, carc_ir::WriteKind::Blocking);
+        self.b.ret(None);
+    }
+
     /// `always @(...) stmt` / `always @* stmt`: the event control and the statement under it.
     pub(crate) fn leading_event(
         &mut self,
@@ -200,5 +241,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             _ => None,
         }
+    }
+}
+
+/// Whether an event-control expression is a computed value rather than something with a fixed
+/// place (a variable, a constant select of one, a member): its operands are part of the event.
+fn is_value_expr(e: Expression<'_>) -> bool {
+    use sv_lang_kinds::ExpressionKind as EK;
+    let konst = |x: Option<Expression<'_>>| x.is_some_and(|x| x.constant_value().is_some());
+    match e.kind() {
+        EK::NamedValue | EK::HierarchicalValue | EK::LValueReference | EK::ArbitrarySymbol => false,
+        EK::ElementSelect => !konst(e.selector()) || e.select_value().is_none_or(is_value_expr),
+        EK::RangeSelect => {
+            !(konst(e.range_left()) && konst(e.range_right()))
+                || e.select_value().is_none_or(is_value_expr)
+        }
+        EK::MemberAccess => e
+            .operands()
+            .first()
+            .copied()
+            .or_else(|| e.operand())
+            .is_none_or(is_value_expr),
+        EK::Conversion => e.operands().first().is_none_or(|o| is_value_expr(*o)),
+        _ => true,
     }
 }

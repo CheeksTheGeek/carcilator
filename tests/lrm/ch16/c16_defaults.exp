@@ -1,0 +1,8 @@
+# probe cover_action
+PASS 16.14.3.default-build-cover-pass-action-runs
+# probe immediate_cover_action
+PASS 16.3.default-build-immediate-cover-pass-action-runs
+# probe default_error_continues
+PASS 16.14.1.default-build-error-does-not-stop
+# probe immediate_default_error_continues
+PASS 16.3.default-build-immediate-error-does-not-stop

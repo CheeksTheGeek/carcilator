@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 16.4: automatic variable passed by ref in a deferred assertion action

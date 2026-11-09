@@ -1,0 +1,8 @@
+# probe fail_same_tick
+PASS 16.14.1.each-failing-attempt-reported-same-tick
+# probe cover_property_same_tick
+PASS 16.14.3.cover-property-counts-each-attempt-same-tick
+# probe until_same_tick
+PASS 16.12.12.until-each-failing-attempt-reported
+# probe goto_standalone
+PASS 16.9.2.goto-attempt-may-start-on-false-tick

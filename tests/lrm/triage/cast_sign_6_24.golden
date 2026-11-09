@@ -1,0 +1,5 @@
+PASS 6.24-type-cast-of-signed
+PASS 10.7-assign-signed-cast
+PASS 10.7-assign-signed-var
+PASS 6.24-size-cast-signed
+PASS 11.8-mixed-add-zero-ext

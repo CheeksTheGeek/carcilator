@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 19.3: covergroup cannot be declared inside a procedural block

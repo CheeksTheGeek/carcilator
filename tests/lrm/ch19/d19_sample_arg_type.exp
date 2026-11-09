@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 19.8.1: sample() argument count mismatch for a covergroup with a custom sample function

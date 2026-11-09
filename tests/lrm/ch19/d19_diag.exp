@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 19.5: illegal_bins on a covergroup must name a bin that is not also in ignore list (duplicate bin names)

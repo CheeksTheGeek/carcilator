@@ -22,6 +22,9 @@ pub(crate) struct PastReq<'d> {
     pub clock: EventExpr,
     pub vars: Vec<VarId>,
     pub ty: TypeId,
+    /// The gating expression of `$past(e, n, gate)`: the chain advances only at ticks where it is
+    /// true (IEEE 1800-2023 16.9.3).
+    pub gate: Option<Expression<'d>>,
 }
 
 /// Per-definition state of the sampled-value lowering.
@@ -95,7 +98,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if self.in_future {
             return None;
         }
-        let v = self.past_value_init(e, 1, Some(clk), false)?;
+        let v = self.past_value_init(e, 1, Some(clk), false, None)?;
         Some(self.fit(v, ty))
     }
 
@@ -121,7 +124,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         ticks: u32,
         clk: Option<EventExpr>,
     ) -> Option<ValueId> {
-        self.past_value_init(x, ticks, clk, true)
+        self.past_value_init(x, ticks, clk, true, None)
     }
 
     /// `past_value`; `init`: the chain starts at the declaration initializers' value of `x`
@@ -132,6 +135,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         ticks: u32,
         clk: Option<EventExpr>,
         init: bool,
+        gate: Option<Expression<'d>>,
     ) -> Option<ValueId> {
         let sp = x.source_range();
         if !self.cx.samp.enabled {
@@ -176,6 +180,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             clock,
             vars,
             ty,
+            gate,
         });
         Some(self.b.read(Place::Var(last), ty))
     }
@@ -219,12 +224,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             if clk.is_none() {
                 return self.poison(ty);
             }
+        } else if let Some(a) = args
+            .get(clk_pos)
+            .filter(|a| a.kind() == sv_lang_kinds::ExpressionKind::ClockingEvent)
+        {
+            // An explicit clocking event argument: `$rose(x, @(posedge clk))`.
+            let tc = a.children().first().and_then(|c| c.as_timing_control());
+            clk = tc.and_then(|tc| self.event_expr(tc, sp));
+            if clk.is_none() {
+                self.unsup(sp, &format!("{name} with this clocking event argument"));
+                return self.poison(ty);
+            }
         }
-        let extra_from = if base == "$past" { 2 } else { 1 };
+        let empty = |a: &Expression<'d>| a.kind() == sv_lang_kinds::ExpressionKind::EmptyArgument;
+        // `$past(e, n, gate, @clk)`: the gate is the third argument.
+        let gate = (base == "$past")
+            .then(|| args.get(2).filter(|a| !empty(a)).copied())
+            .flatten();
+        let extra_from = if base == "$past" { 3 } else { 1 };
         if args.iter().enumerate().skip(extra_from).any(|(i, a)| {
-            a.kind() != sv_lang_kinds::ExpressionKind::EmptyArgument
-                && !(i == clk_pos && is_gc(a))
-                && !(base == "$past" && i == 1)
+            !empty(a)
+                && !(i == clk_pos
+                    && (is_gc(a) || a.kind() == sv_lang_kinds::ExpressionKind::ClockingEvent))
         }) {
             self.unsup(
                 sp,
@@ -244,7 +265,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     }
                 },
             };
-            return match self.past_value(x, ticks, clk) {
+            return match self.past_value_init(x, ticks, clk, true, gate) {
                 Some(v) => self.fit(v, ty),
                 None => self.poison(ty),
             };
@@ -356,18 +377,31 @@ pub(crate) fn finish_samples<'d>(
     let mut done = 0;
     // Lowering a chain can ask for more helpers (a nested `$past`), so loop until stable.
     while done < cx.samp.pasts.len() {
-        let (expr, clock, vars, ty) = {
+        let (expr, clock, vars, ty, gate) = {
             let r = &cx.samp.pasts[done];
-            (r.expr, r.clock.clone(), r.vars.clone(), r.ty)
+            (r.expr, r.clock.clone(), r.vars.clone(), r.ty, r.gate)
         };
         done += 1;
         let b = BodyBuilder::new(types);
         let mut lw = Lower::new(cx, b);
         let mut prev = lw.sampled_expr(expr);
         prev = lw.fit(prev, ty);
+        // With a gating expression the chain advances only at the ticks where the gate (sampled)
+        // holds.
+        let skip = gate.map(|g| {
+            let c = lw.sampled_bit(g);
+            let (run, skip) = (lw.b.new_block(), lw.b.new_block());
+            lw.b.branch(c, run, skip);
+            lw.b.switch_to(run);
+            skip
+        });
         for &v in &vars {
             lw.b.nba(Place::Var(v), prev);
             prev = lw.b.read(Place::Var(v), ty);
+        }
+        if let Some(skip) = skip {
+            lw.b.jump(skip);
+            lw.b.switch_to(skip);
         }
         lw.b.ret(None);
         let body = lw.b.finish();

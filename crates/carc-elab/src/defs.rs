@@ -500,6 +500,63 @@ fn block_statics<'d>(scope: SSym<'d>, ret: &Option<SymbolId>, out: &mut Vec<SSym
     }
 }
 
+/// The nets that `alias` declarations of a body join into one: net symbol -> group (the first
+/// net named), and the alias declarations that were fully understood. Only whole nets of this
+/// body qualify (no selects, no hierarchical names); the others stay unsupported.
+fn net_alias_groups<'d>(
+    members: &[(SSym<'d>, String)],
+) -> (HashMap<SymbolId, SymbolId>, HashSet<SymbolId>) {
+    let mut parent: HashMap<SymbolId, SymbolId> = HashMap::new();
+    let mut ok = HashSet::new();
+    fn find(p: &mut HashMap<SymbolId, SymbolId>, x: SymbolId) -> SymbolId {
+        let mut r = x.clone();
+        while let Some(n) = p.get(&r) {
+            if *n == r {
+                break;
+            }
+            r = n.clone();
+        }
+        r
+    }
+    for (m, _) in members {
+        if m.kind() != YK::NetAlias {
+            continue;
+        }
+        let nets: Vec<Option<SSym<'d>>> = m
+            .net_alias_net_references()
+            .map(|e| {
+                (e.kind() == sv_lang_kinds::ExpressionKind::NamedValue)
+                    .then(|| e.referenced_symbol())
+                    .flatten()
+                    .filter(|s| s.kind() == YK::Net)
+            })
+            .collect();
+        if nets.len() < 2 || nets.iter().any(|n| n.is_none()) {
+            continue;
+        }
+        ok.insert(m.id());
+        let ids: Vec<SymbolId> = nets.iter().flatten().map(|s| s.id()).collect();
+        let first = find(&mut parent, ids[0].clone());
+        parent.entry(first.clone()).or_insert_with(|| first.clone());
+        for id in &ids[1..] {
+            let r = find(&mut parent, id.clone());
+            parent.entry(r.clone()).or_insert_with(|| r.clone());
+            if r != first {
+                parent.insert(r, first.clone());
+            }
+        }
+    }
+    let keys: Vec<SymbolId> = parent.keys().cloned().collect();
+    let group = keys
+        .into_iter()
+        .map(|k| {
+            let r = find(&mut parent, k.clone());
+            (k, r)
+        })
+        .collect();
+    (group, ok)
+}
+
 /// The instance (not an interface) that owns `sym`, when it is not `body` itself.
 fn foreign_owner<'d>(sym: SSym<'d>, body: SSym<'d>) -> Option<SSym<'d>> {
     let mut cur = sym.parent();
@@ -880,6 +937,8 @@ impl<'d> P1<'d> {
             self.out.defs[carc_ir::id::<DefId>(di)].time_precision = TimeUnit(pr);
         }
         let did: DefId = carc_ir::id(di);
+        let (alias_group, alias_ok) = net_alias_groups(members);
+        let mut alias_var: HashMap<SymbolId, carc_ir::VarId> = HashMap::new();
         for (m, prefix) in members {
             let name = format!("{prefix}{}", m.name());
             match m.kind() {
@@ -954,6 +1013,22 @@ impl<'d> P1<'d> {
                     let Some(ty) = self.type_of(*m, "variable", keep4) else {
                         continue;
                     };
+                    // `alias a = b;` makes the nets one: they share a variable (10.11).
+                    if let Some(g) = alias_group.get(&m.id()).filter(|_| port.is_none()) {
+                        if let Some(&v) = alias_var.get(g) {
+                            if self.infos[di].var_ty[v.index()] == ty {
+                                let info = &mut self.infos[di];
+                                info.var_of.insert(m.id(), v);
+                                info.var_by_name.insert(name.clone(), v);
+                                continue;
+                            }
+                            self.note(format!(
+                                "Unsupported in carcilator: alias of nets of different types ('{}')",
+                                m.name()
+                            ));
+                            continue;
+                        }
+                    }
                     let proc_tri = !is_net
                         && self
                             .mode
@@ -1013,6 +1088,9 @@ impl<'d> P1<'d> {
                     info.var_by_name.insert(name.clone(), v);
                     info.var_ty.push(ty);
                     info.var_syms.push(Some(*m));
+                    if let Some(g) = alias_group.get(&m.id()).filter(|_| port.is_none()) {
+                        alias_var.insert(g.clone(), v);
+                    }
                     if port.is_some() {
                         info.ports.push(v);
                         info.port_by_name.insert(m.name().to_string(), v);
@@ -1106,6 +1184,7 @@ impl<'d> P1<'d> {
                     self.infos[di].items.push(Item::Cont(*m));
                 }
                 YK::PrimitiveInstance => self.add_primitive(di, *m),
+                YK::NetAlias if alias_ok.contains(&m.id()) => {}
                 YK::ProceduralBlock => self.infos[di].items.push(Item::Proc(*m)),
                 YK::Instance
                 | YK::Port

@@ -169,12 +169,13 @@ pub(crate) fn dynamic_events<'d>(members: &[(SSym<'d>, String)]) -> HashSet<Symb
 /// The handle type of a dynamic event variable of CIR type `ty` (an `event`, or an array of it)
 /// and the number of objects it owns.
 pub(crate) fn handle_type(types: &mut carc_ir::TypeTable, ty: TypeId) -> Option<(TypeId, u32)> {
-    let h = types.bits(32, false, false);
+    // (nothing is interned unless `ty` is an event type: type numbers of other designs stay)
     match types.get(ty).clone() {
-        carc_ir::Type::Event => Some((h, 1)),
+        carc_ir::Type::Event => Some((types.bits(32, false, false), 1)),
         carc_ir::Type::Unpacked { elem, range }
             if matches!(types.get(elem), carc_ir::Type::Event) =>
         {
+            let h = types.bits(32, false, false);
             Some((types.unpacked(h, range), range.len()))
         }
         _ => None,

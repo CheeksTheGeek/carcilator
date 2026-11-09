@@ -1978,7 +1978,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                             let v = self.expr(init);
                             self.fit(v, ty)
                         }
-                        None => self.poison(ty),
+                        // A four-state variable without an initializer starts as `x` (6.8).
+                        None => match self.b.types().get(ty) {
+                            carc_ir::Type::Bits {
+                                width,
+                                four_state: true,
+                                ..
+                            } if self.cx.mode.four_state => {
+                                let mut c = carc_ir::ConstBits::zero(*width);
+                                c.unknown.iter_mut().for_each(|u| *u = !0);
+                                c.normalize();
+                                self.b.konst(ty, Const::Bits(c))
+                            }
+                            _ => self.poison(ty),
+                        },
                     };
                 }
                 if let Some(&v) = self.assert_locals.get(&sym.id()) {

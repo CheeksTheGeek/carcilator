@@ -2137,6 +2137,9 @@ struct Prob {
     softs: Vec<(u32, Node)>,
     dists: Vec<DistInfo>,
     level: Vec<i32>,
+    /// Variables that an equality with an expression of two or more other variables defines:
+    /// drawn after them (they are determined by the rest).
+    defined: Vec<bool>,
 }
 
 fn collect_vars(n: &Node, out: &mut Vec<u32>) {
@@ -2774,7 +2777,27 @@ impl Prob {
                 level[i] -= 1;
             }
         }
+        let mut defined = vec![false; nv];
+        for n in &hard {
+            if let K::Bin(Bin::Eq, a, b) = &n.k {
+                for (x, y) in [(a, b), (b, a)] {
+                    if let Some(v) = peel_plain_var(x) {
+                        let mut vs = Vec::new();
+                        collect_vars(y, &mut vs);
+                        vs.sort_unstable();
+                        vs.dedup();
+                        if vs.len() >= 2
+                            && !vs.contains(&(v as u32))
+                            && let Some(d) = defined.get_mut(v)
+                        {
+                            *d = true;
+                        }
+                    }
+                }
+            }
+        }
         Ok(Prob {
+            defined,
             vars,
             hard,
             softs,
@@ -2924,6 +2947,7 @@ struct Search<'a> {
     vars: &'a [VarInfo],
     dists: &'a [DistInfo],
     level: &'a [i32],
+    defined: &'a [bool],
     watch: Vec<Vec<usize>>,
     hard: Vec<&'a Node>,
     rng: &'a mut dyn Rng64,
@@ -3059,7 +3083,10 @@ impl Search<'_> {
                 None => Some(i),
                 Some(b) => {
                     let (lb, li) = (self.level[b], self.level[i]);
-                    if li < lb || (li == lb && d.size() < doms[b].size()) {
+                    let (db, di) = (self.defined[b], self.defined[i]);
+                    if li < lb
+                        || (li == lb && (!di && db || (di == db && d.size() < doms[b].size())))
+                    {
                         Some(i)
                     } else {
                         Some(b)
@@ -3139,6 +3166,7 @@ fn solve_prob(
         vars: &p.vars,
         dists: &p.dists,
         level: &p.level,
+        defined: &p.defined,
         watch,
         hard,
         rng,

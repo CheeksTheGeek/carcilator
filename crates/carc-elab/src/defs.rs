@@ -2087,7 +2087,12 @@ fn build_def<'d>(
     }
     crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
     crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
-    finish_waits(&mut cx, &mut types, &mut def.bodies, def.procs.as_mut_slice());
+    finish_waits(
+        &mut cx,
+        &mut types,
+        &mut def.bodies,
+        def.procs.as_mut_slice(),
+    );
     let ptv = std::mem::take(&mut cx.ptv);
     DefOut {
         def,

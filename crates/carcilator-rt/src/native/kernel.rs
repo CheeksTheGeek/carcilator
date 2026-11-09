@@ -78,7 +78,7 @@ pub struct Term {
     /// The `iff` guard of the term (LRM 9.4.2.3): the address of a generated
     /// `fn(&mut W, &mut Kernel<W>) -> BitVec` (the model's own `W`), evaluated when the term's
     /// event occurs; the term fires only when it returns 1.
-    pub guard: Option<usize>,
+    pub guard: Option<*const ()>,
 }
 
 /// The read function of a location term.
@@ -544,7 +544,7 @@ struct GuardDue {
     /// The cell whose update was the event.
     cell: u32,
     /// The generated guard function (see [`Term::guard`]).
-    guard: usize,
+    guard: *const (),
 }
 
 /// A cell's list entry: the waiter that wants to hear about the cell, and, when its only term on
@@ -2124,7 +2124,8 @@ impl<W> Kernel<W> {
                 }
                 // SAFETY: `guard` is the address of a generated function of exactly this type, for
                 // this model's `W` (the generator emits it next to the term).
-                let f: GuardFn<W> = unsafe { std::mem::transmute::<usize, GuardFn<W>>(g.guard) };
+                let f: GuardFn<W> =
+                    unsafe { std::mem::transmute::<*const (), GuardFn<W>>(g.guard) };
                 if f(w, self).truth() == Bit::One {
                     fired.push(g.wid);
                     self.fire_waiter(g.wid, g.cell);
@@ -2342,7 +2343,7 @@ impl<W> Kernel<W> {
             return true;
         }
         let mut fire = false;
-        let mut guarded: smallvec::SmallVec<[usize; 2]> = smallvec::SmallVec::new();
+        let mut guarded: smallvec::SmallVec<[*const (); 2]> = smallvec::SmallVec::new();
         for t in &mut w.terms {
             if t.cell != cell {
                 continue;
@@ -3639,5 +3640,75 @@ mod level_tests {
         k.drain(&mut w);
         // b (1) runs, wakes d (2) which goes ahead of a (4) and c (6)
         assert_eq!(w, [1, 3, 0, 2]);
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    /// A model with the signal `a` (cell 0) and the guard variable `en` (cell 1), shaped like the
+    /// generated code: the stores borrow a field of `w` and the guard reads `w`.
+    struct M {
+        a: BitVec,
+        en: BitVec,
+    }
+
+    fn nop(_: &mut M, _: &mut Kernel<M>, _: Tc) {}
+
+    fn guard_en(w: &mut M, _k: &mut Kernel<M>) -> BitVec {
+        w.en.clone()
+    }
+
+    fn bv(v: u64) -> BitVec {
+        BitVec::from_u64(1, v)
+    }
+
+    /// The statements of a process as the generator emits them (`store_c` borrowing the field,
+    /// then, in a design with guards, the flush with the function's own `w`).
+    fn process(w: &mut M, k: &mut Kernel<M>, en_at_event: u64, en_after: u64) {
+        k.store_c(1, &mut w.en, bv(en_at_event));
+        k.store_c(0, &mut w.a, bv(1));
+        if k.gpend() {
+            k.flush_guards(w);
+        }
+        k.store_c(1, &mut w.en, bv(en_after));
+        if k.gpend() {
+            k.flush_guards(w);
+        }
+    }
+
+    fn woken(en_at_event: u64, en_after: u64, flush: bool) -> bool {
+        let mut k: Kernel<M> = Kernel::new(Context::new(), 2);
+        let mut w = M {
+            a: bv(0),
+            en: bv(0),
+        };
+        let t = k.new_thread(nop, 0, false);
+        let mut term = term_cell(0, Edge::Change, &w.a);
+        term.guard = Some(guard_en as fn(&mut M, &mut Kernel<M>) -> BitVec as *const ());
+        k.subscribe_persistent(t, smallvec::smallvec![term]);
+        k.active.clear();
+        if flush {
+            process(&mut w, &mut k, en_at_event, en_after);
+        } else {
+            // a store the generator did not follow with a flush: the kernel's own point
+            k.store_c(1, &mut w.en, bv(en_at_event));
+            k.store_c(0, &mut w.a, bv(1));
+            assert!(k.gpend() || en_at_event == 0);
+            k.flush_guards(&mut w);
+        }
+        k.th[t as usize].queued
+    }
+
+    /// The guard sees the value at the event: `en = 1; a = 1; en = 0` fires, `en = 0; a = 1; en = 1`
+    /// does not. Run under Miri (`cargo +nightly miri test -p carcilator-rt guard_tests`), this is
+    /// also the check that the guard's `&mut M` aliases no live reference of the store.
+    #[test]
+    fn guard_is_evaluated_at_the_event() {
+        assert!(woken(1, 0, true));
+        assert!(!woken(0, 1, true));
+        assert!(woken(1, 1, true));
+        assert!(woken(1, 0, false));
     }
 }

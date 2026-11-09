@@ -2017,7 +2017,7 @@ impl<'a, 'b> Em<'a, 'b> {
             if let Some(g) = guard {
                 let _ = writeln!(
                     s,
-                    "for gt in terms[gt0..].iter_mut() {{ gt.guard = Some({g} as fn(&mut World, &mut Kernel<World>) -> BitVec as usize); }}"
+                    "for gt in terms[gt0..].iter_mut() {{ gt.guard = Some({g} as fn(&mut World, &mut Kernel<World>) -> BitVec as *const ()); }}"
                 );
             }
         }

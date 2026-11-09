@@ -126,6 +126,9 @@ pub(crate) struct Cx<'a> {
     pub async_memo: HashMap<usize, bool>,
     /// Some event control watches a class field: stores to the heap notify (`Kernel::notify_heap`).
     pub heap_terms: bool,
+    /// Some event control has an `iff` guard: a store is followed by `Kernel::flush_guards`, which
+    /// evaluates the guards the store made due with the caller's own `&mut World`.
+    pub has_guards: bool,
     /// The design disables named blocks or tasks: async machines track their scopes
     /// (`Kernel::scope_enter`) and check for a redirect after every suspension.
     pub unwinds: bool,
@@ -387,6 +390,7 @@ impl<'a> Cx<'a> {
             quad_memo: Default::default(),
             async_memo: HashMap::new(),
             heap_terms: crate::asyn::watches_heap(d),
+            has_guards: crate::asyn::has_iff_guards(d),
             typed: false,
             pure_fns: Default::default(),
         }
@@ -1573,6 +1577,22 @@ impl<'a, 'b> Em<'a, 'b> {
     /// discards the write (a net driver's value is still kept, so a release re-resolves to the
     /// current drivers), a partly forced one gets the forced bits put back.
     fn store_core(&self, pr: &PRes, nv: &str) -> String {
+        let mut s = self.store_core_raw(pr, nv);
+        s.push_str(self.gflush());
+        s
+    }
+
+    /// The statements after a store that run the `iff` guards the store made due (nothing in a
+    /// design without guards).
+    fn gflush(&self) -> &'static str {
+        if self.cx.has_guards {
+            "if k.gpend() { k.flush_guards(w); }\n"
+        } else {
+            ""
+        }
+    }
+
+    fn store_core_raw(&self, pr: &PRes, nv: &str) -> String {
         let can_part = !pr.val
             && !pr.nonbit
             && pr.elems.is_empty()
@@ -1697,6 +1717,7 @@ impl<'a, 'b> Em<'a, 'b> {
             if self.cx.dirty.contains(&(c as usize)) {
                 let _ = writeln!(fast, "k.dirty_in({c});");
             }
+            fast.push_str(self.gflush());
             return format!("{{ {fast} }}\n");
         }
         slow
@@ -1851,6 +1872,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 let _ = writeln!(s, "k.dirty_in({c});");
             }
         }
+        s.push_str(self.gflush());
         s
     }
 

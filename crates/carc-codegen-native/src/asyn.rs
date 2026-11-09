@@ -266,3 +266,22 @@ pub(crate) fn watches_heap(d: &carc_ir::Design) -> bool {
         || d.packages.iter().any(|x| scan(&x.bodies))
         || d.classes.iter().any(|x| scan(&x.bodies))
 }
+
+/// Does any event control of the design carry an `iff` guard (LRM 9.4.2.3)?
+pub(crate) fn has_iff_guards(d: &carc_ir::Design) -> bool {
+    let scan = |bodies: &carc_ir::IndexVec<carc_ir::BodyId, Body>| {
+        bodies.iter().any(|b| {
+            b.blocks.iter().any(|bl| {
+                matches!(&bl.term, Terminator::Wait { event, .. }
+                    if event.terms.iter().any(|t| t.iff.is_some()))
+            })
+        })
+    };
+    d.defs.iter().any(|x| {
+        x.procs.iter().any(|p| {
+            matches!(&p.sens, carc_ir::Sensitivity::Explicit(e)
+                if e.terms.iter().any(|t| t.iff.is_some()))
+        }) || scan(&x.bodies)
+    }) || d.packages.iter().any(|x| scan(&x.bodies))
+        || d.classes.iter().any(|x| scan(&x.bodies))
+}

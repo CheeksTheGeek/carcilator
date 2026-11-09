@@ -535,6 +535,18 @@ struct Waiter {
     terms: Terms,
 }
 
+/// An `iff` guard queued by a notification, see [`Kernel::gq`].
+#[derive(Clone, Copy)]
+struct GuardDue {
+    /// The waiter slot, valid while `wgen[wid]` equals `wver`.
+    wid: u32,
+    wver: u32,
+    /// The cell whose update was the event.
+    cell: u32,
+    /// The generated guard function (see [`Term::guard`]).
+    guard: usize,
+}
+
 /// A cell's list entry: the waiter that wants to hear about the cell, and, when its only term on
 /// the cell is a plain value comparison, a copy of that term's state, so that a notification
 /// that changes nothing the term watches is dismissed from the list alone, without touching the
@@ -697,9 +709,11 @@ pub struct Kernel<W> {
     /// on insertion instead of sorting a copy on every notification.
     cell_waiters: Vec<Vec<Ent>>,
     heap: u32,
-    /// The model state of the run in progress (set by every entry that receives it): an `iff`
-    /// guard is evaluated against it at the instant of an update, from inside the store.
-    wptr: *mut W,
+    /// `iff` guards due (LRM 9.4.2.3): a guarded term whose event just occurred is queued here by
+    /// the notification and evaluated by [`Kernel::flush_guards`], which the generated code
+    /// calls right after the store (the store's borrows have ended, so the guard gets a fresh
+    /// `&mut W` from the caller and no two live `&mut` alias).
+    gq: Vec<GuardDue>,
     /// The thread being run (`process::self()`).
     pub(crate) cur: u32,
     /// `1 +` the thread whose body is running, 0 between runs.
@@ -1137,7 +1151,7 @@ impl<W> Kernel<W> {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(50_000_000),
             loop_diag: std::env::var_os("CARC_RT_LOOPDIAG").is_some(),
-            wptr: std::ptr::null_mut(),
+            gq: Vec::new(),
             defer_notes: false,
             quiet: false,
             pending: Vec::new(),
@@ -1475,18 +1489,19 @@ impl<W> Kernel<W> {
     }
 
     fn run_sync(&mut self, w: &mut W, tid: u32) {
-        self.bind(w);
+        self.flush_guards(w);
         let (f, inst) = {
             let m = &self.th[tid as usize];
             (m.run, m.inst)
         };
         f(w, self, Tc { tid, inst });
+        self.flush_guards(w);
     }
 
     /// The Preponed region of the time step `ctx.time`, once per step (`drive.rs`
     /// `ensure_preponed`). Zero cost when no process is Preponed.
     pub fn run_preponed(&mut self, w: &mut W) {
-        self.bind(w);
+        self.flush_guards(w);
         if self.preponed_for == Some(self.ctx.time) {
             return;
         }
@@ -1570,7 +1585,7 @@ impl<W> Kernel<W> {
     }
 
     pub fn postponed(&mut self, w: &mut W) {
-        self.bind(w);
+        self.flush_guards(w);
         self.mature();
         if self.strobes.is_empty() && self.monitor.is_none() && self.postponed.is_empty() {
             return;
@@ -1580,6 +1595,7 @@ impl<W> Kernel<W> {
         }
         for f in std::mem::take(&mut self.strobes) {
             f(w, self);
+            self.flush_guards(w);
         }
         if !self.monitor_off
             && let Some(mut m) = self.monitor.take()
@@ -2075,24 +2091,45 @@ impl<W> Kernel<W> {
         self.cell_waiters[cell as usize].retain(|e| wg[e.wid as usize] == e.wver);
     }
 
-    /// Remember the model state for guard evaluation (see [`Kernel::wptr`]).
+    /// Is an `iff` guard waiting for [`Kernel::flush_guards`]?
     #[inline(always)]
-    fn bind(&mut self, w: &mut W) {
-        self.wptr = w;
+    pub fn gpend(&self) -> bool {
+        !self.gq.is_empty()
     }
 
-    /// Evaluate the `iff` guard `g` (a [`Term::guard`]) against the model state as it is now.
-    fn eval_guard(&mut self, g: usize) -> bool {
-        if self.wptr.is_null() {
-            return false;
+    /// Evaluate the `iff` guards the stores since the last call made due, against the model state
+    /// as it is now, and fire the waiters whose guard holds. The generated code calls it right
+    /// after a store (the guard sees the values as of the event, at statement granularity) and
+    /// the kernel after every piece of generated code it runs; the caller's own `w` is the
+    /// guard's, so nothing else is borrowed while it runs.
+    #[inline]
+    pub fn flush_guards(&mut self, w: &mut W) {
+        if !self.gq.is_empty() {
+            self.flush_guards_slow(w);
         }
+    }
+
+    #[cold]
+    fn flush_guards_slow(&mut self, w: &mut W) {
         type GuardFn<W> = fn(&mut W, &mut Kernel<W>) -> BitVec;
-        // SAFETY: `g` is the address of a generated function of exactly this type, for this
-        // model's `W` (the generator emits it next to the term); `wptr` is the live state of the
-        // run in progress, bound by the entry that is running.
-        let f: GuardFn<W> = unsafe { std::mem::transmute::<usize, GuardFn<W>>(g) };
-        let w = unsafe { &mut *self.wptr };
-        f(w, self).truth() == Bit::One
+        // a guard may store (a function call), which queues more
+        let mut fired: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
+        while !self.gq.is_empty() {
+            let due = std::mem::take(&mut self.gq);
+            for g in due {
+                let live = self.wgen[g.wid as usize] == g.wver && self.waiters[g.wid as usize].is_some();
+                if !live || fired.contains(&g.wid) {
+                    continue;
+                }
+                // SAFETY: `guard` is the address of a generated function of exactly this type, for
+                // this model's `W` (the generator emits it next to the term).
+                let f: GuardFn<W> = unsafe { std::mem::transmute::<usize, GuardFn<W>>(g.guard) };
+                if f(w, self).truth() == Bit::One {
+                    fired.push(g.wid);
+                    self.fire_waiter(g.wid, g.cell);
+                }
+            }
+        }
     }
 
     /// Does the notification `now` fire the term (and bring its remembered value up to date)?
@@ -2318,36 +2355,59 @@ impl<W> Kernel<W> {
             }
         }
         let thread = w.thread;
-        // `a iff g`: the guard is evaluated when `a` changes (LRM 9.4.2.3), here, with the
-        // values the update just left behind.
+        // `a iff g`: the guard is evaluated when `a` changes (LRM 9.4.2.3): queued here, run by
+        // `flush_guards` right after the store with the values the update just left behind.
         if !fire && !guarded.is_empty() {
-            for g in guarded {
-                if self.eval_guard(g) {
-                    fire = true;
-                    break;
+            if !self.quiet {
+                let wver = self.wgen[wid as usize];
+                for guard in guarded {
+                    self.gq.push(GuardDue {
+                        wid,
+                        wver,
+                        cell,
+                        guard,
+                    });
                 }
             }
+            return false;
         }
         if fire {
-            if self.quiet {
-                return false;
-            }
-            if !self.cell_stats.is_empty() {
-                self.cell_stats[cell as usize][2] += 1;
-            }
-            if self.th[thread as usize].persist {
-                if self.running != thread + 1 {
-                    self.wake(thread);
-                }
-                return false;
-            }
-            self.vacate(wid);
-            self.th[thread as usize].epoch += 1;
-            self.free_waiters.push(wid);
-            self.wake(thread);
-            return true;
+            return self.fire_waiter_th(wid, cell, thread);
         }
         false
+    }
+
+    /// The term of the waiter in slot `wid` (still armed) fired: wake its thread.
+    fn fire_waiter(&mut self, wid: u32, cell: u32) -> bool {
+        let Some(w) = self.waiters[wid as usize].as_ref() else {
+            return true;
+        };
+        let (thread, epoch) = (w.thread, w.epoch);
+        let m = &self.th[thread as usize];
+        if !m.alive || m.epoch != epoch {
+            return false;
+        }
+        self.fire_waiter_th(wid, cell, thread)
+    }
+
+    fn fire_waiter_th(&mut self, wid: u32, cell: u32, thread: u32) -> bool {
+        if self.quiet {
+            return false;
+        }
+        if !self.cell_stats.is_empty() {
+            self.cell_stats[cell as usize][2] += 1;
+        }
+        if self.th[thread as usize].persist {
+            if self.running != thread + 1 {
+                self.wake(thread);
+            }
+            return false;
+        }
+        self.vacate(wid);
+        self.th[thread as usize].epoch += 1;
+        self.free_waiters.push(wid);
+        self.wake(thread);
+        true
     }
 
     /// `#ticks` (already scaled to the time precision): resume the thread later.
@@ -2585,7 +2645,6 @@ impl<W> Kernel<W> {
     }
 
     fn run_thread(&mut self, w: &mut W, tid: u32) {
-        self.bind(w);
         self.th[tid as usize].queued = false;
         if !self.th[tid as usize].alive {
             return;
@@ -2665,6 +2724,7 @@ impl<W> Kernel<W> {
             // wake it, deferred or not.
             self.flush_notes();
         }
+        self.flush_guards(w);
         self.running = outer_running;
         prof::set(0);
     }
@@ -2739,7 +2799,6 @@ impl<W> Kernel<W> {
     }
 
     fn exec_item(&mut self, w: &mut W, it: Item<W>) {
-        self.bind(w);
         match it {
             // A run queued before the thread was redirected (`Kernel::redirect`) is stale.
             Item::Run(t, g) => {
@@ -2751,6 +2810,7 @@ impl<W> Kernel<W> {
                         self.comb_dirty = false;
                         prof::set(4);
                         f(w, self);
+                        self.flush_guards(w);
                         prof::set(0);
                     }
                     self.run_thread(w, t);
@@ -2759,11 +2819,13 @@ impl<W> Kernel<W> {
             Item::Write(f) => {
                 prof::set(3);
                 f(w, self);
+                self.flush_guards(w);
                 prof::set(0);
             }
             Item::WriteT(f, v, l) => {
                 prof::set(3);
                 f(w, self, v, l);
+                self.flush_guards(w);
                 prof::set(0);
             }
             Item::Tick(i) => {
@@ -2772,6 +2834,7 @@ impl<W> Kernel<W> {
                 {
                     self.comb_dirty = false;
                     f(w, self);
+                    self.flush_guards(w);
                 }
                 self.activations += 1;
                 self.stats[0] += 1;
@@ -2780,6 +2843,7 @@ impl<W> Kernel<W> {
                 t.armed = true;
                 if armed {
                     toggle(w, self);
+                    self.flush_guards(w);
                 }
                 // as the thread's `if k.finishing() { end } else { #d again }`
                 if !self.finishing() {
@@ -2797,7 +2861,7 @@ impl<W> Kernel<W> {
     /// Run the active, comb and inactive regions to exhaustion without touching the NBA region
     /// or the static `eval` (the drain loop of `carc-interp`'s `spawn_all`).
     pub fn drain(&mut self, w: &mut W) {
-        self.bind(w);
+        self.flush_guards(w);
         loop {
             if self
                 .status
@@ -2819,7 +2883,7 @@ impl<W> Kernel<W> {
 
     /// Run every region to quiescence (`carc-interp`'s `settle`).
     pub fn settle(&mut self, w: &mut W) {
-        self.bind(w);
+        self.flush_guards(w);
         loop {
             if self
                 .status
@@ -2854,6 +2918,7 @@ impl<W> Kernel<W> {
                     }
                     prof::set(4);
                     f(w, self);
+                    self.flush_guards(w);
                     prof::set(0);
                 }
                 // the NBA region holds the static commit and the event-driven writes together:
@@ -2884,7 +2949,7 @@ impl<W> Kernel<W> {
     /// `--x-initial-edge` (V3SchedTrigger): once the first settle has subscribed every waiter,
     /// wake each of them as if its trigger had seen an edge.
     fn fire_initial_edges(&mut self, w: &mut W) {
-        self.bind(w);
+        self.flush_guards(w);
         if !self.x_initial_edge || self.initial_edges_done {
             return;
         }
@@ -2919,7 +2984,7 @@ impl<W> Kernel<W> {
     /// the middle of a body or an `initial` block does not see it, and combinational threads were
     /// started already. With `--x-initial-edge` every waiter fires anyway.
     fn fire_initial_changes(&mut self, w: &mut W) {
-        self.bind(w);
+        self.flush_guards(w);
         if !self.change_init || self.x_initial_edge || self.initial_changes_done {
             return;
         }
@@ -2940,7 +3005,7 @@ impl<W> Kernel<W> {
     /// Run the static `eval` (and whatever it wakes) to quiescence once, as a model's `eval()`
     /// does: the entry point for a design that is entirely static, driven from outside.
     pub fn eval_static(&mut self, w: &mut W) {
-        self.bind(w);
+        self.flush_guards(w);
         // Each external `eval()` is a new time step: the zero-delay-loop budget starts over.
         self.activations = 0;
         self.static_dirty = true;
@@ -2960,7 +3025,7 @@ impl<W> Kernel<W> {
     /// `ctx.time` and run to quiescence (the static `eval` included), repeating until nothing is
     /// due. Unlike [`Self::run`] it never moves time itself.
     pub fn eval_timed(&mut self, w: &mut W) {
-        self.bind(w);
+        self.flush_guards(w);
         // DPI and VPI code called from the model reach the running context through `access`.
         let acc = self.vpi_access(w);
         super::vpi::with_access(acc, || self.eval_timed_inner(w));
@@ -2985,6 +3050,7 @@ impl<W> Kernel<W> {
         {
             self.static_dirty = false;
             f(w, self);
+            self.flush_guards(w);
         }
         self.static_dirty = true;
         // an external `eval()` loop has no later point that turns `late_static` into a second
@@ -3029,7 +3095,7 @@ impl<W> Kernel<W> {
 
     /// Run the `final` blocks (once).
     pub fn run_finals(&mut self, w: &mut W) {
-        self.bind(w);
+        self.flush_guards(w);
         // DPI and VPI code called from the model reach the running context through `access`.
         let acc = self.vpi_access(w);
         super::vpi::with_access(acc, || self.run_finals_inner(w));
@@ -3046,6 +3112,7 @@ impl<W> Kernel<W> {
             };
             let stopped = matches!(self.status, Some(Exit::Stop));
             f(w, self, Tc { tid, inst });
+            self.flush_guards(w);
             // A `$stop` in a `final` block aborts the run (`vl_fatal`): later ones do not run.
             if matches!(self.status, Some(Exit::Error(_)))
                 || (!stopped && matches!(self.status, Some(Exit::Stop)))
@@ -3060,7 +3127,7 @@ impl<W> Kernel<W> {
     /// to the earlier of the next delayed event and the next VPI deadline, and the run ends when
     /// no delayed event is left (`if (!topp->eventsPending()) break;`).
     pub fn run_vpi(&mut self, w: &mut W, hooks: super::vpi::Hooks) -> Exit {
-        self.bind(w);
+        self.flush_guards(w);
         use super::vpi::{Access, with_access};
         let acc = Access {
             w: (w as *mut W).cast(),
@@ -3078,6 +3145,7 @@ impl<W> Kernel<W> {
         {
             self.static_dirty = false;
             f(w, self);
+            self.flush_guards(w);
         }
         // no later point of this loop consumes `late_static`: the next `settle` is the evaluation
         self.late_static = false;
@@ -3132,7 +3200,7 @@ impl<W> Kernel<W> {
 
     /// Run the model to completion (after the generated init code created and woke the threads).
     pub fn run(&mut self, w: &mut W) -> Exit {
-        self.bind(w);
+        self.flush_guards(w);
         let exit = self.run_inner(w);
         self.dump_close();
         exit
@@ -3146,6 +3214,7 @@ impl<W> Kernel<W> {
         {
             self.static_dirty = false;
             f(w, self);
+            self.flush_guards(w);
         }
         if !self.time0.is_empty() {
             self.settle(w);
@@ -3209,6 +3278,7 @@ impl<W> Kernel<W> {
                 (m.run, m.inst)
             };
             f(w, self, Tc { tid, inst });
+            self.flush_guards(w);
             if matches!(self.status, Some(Exit::Error(_))) {
                 break;
             }

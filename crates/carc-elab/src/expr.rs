@@ -271,6 +271,21 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub allow_event_guard: bool,
     /// Number of `SignalEvent`s the last `event_expr` read.
     pub signal_events: u32,
+    /// The signals of the event control being read, as written (see `Lower::wait_event`).
+    pub lterms: Vec<LTerm<'d>>,
+    /// The event control needs the check loop of `wait_event`: an `iff` guard the caller does not
+    /// apply, or an expression instead of a signal.
+    pub need_plan: bool,
+    /// The check loop `wait_event` emits for the control `event_expr` just read.
+    pub pending_plan: Option<Vec<LTerm<'d>>>,
+}
+
+/// One signal of an event control: `[edge] expr [iff guard]`.
+#[derive(Clone)]
+pub(crate) struct LTerm<'d> {
+    pub expr: Expression<'d>,
+    pub edge: sv_lang::EdgeKind,
+    pub guard: Option<Expression<'d>>,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -319,6 +334,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             event_guard: None,
             allow_event_guard: false,
             signal_events: 0,
+            lterms: Vec::new(),
+            need_plan: false,
+            pending_plan: None,
         }
     }
 

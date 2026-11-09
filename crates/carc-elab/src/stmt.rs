@@ -624,7 +624,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             TK::SignalEvent | TK::EventList => {
                 if let Some(ev) = self.event_expr(tc, sp) {
                     self.set_loc(sp);
-                    self.b.wait(ev, after);
+                    self.wait_event(ev, after);
                     self.b.switch_to(after);
                 }
             }
@@ -729,7 +729,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         }
                         self.b.jump(resume);
                     }
-                    _ => self.b.wait(ev, resume),
+                    _ => self.wait_event(ev, resume),
                 }
                 self.b.switch_to(resume);
             }

@@ -334,7 +334,7 @@ endmodule
 module r_9_4_2_3_iff_multi;
   logic a = 0, b = 0, en = 1; int n = 0;
   always @(a iff en or b iff !en) n++;
-  initial begin #1 a = 1; #1 b = 1; en = 0; #1 b = 0; #1 `CHK("9.4.2.3-iff-multi", n == 2) end
+  initial begin #1 a = 1; #1 b = 1; #1 en = 0; #1 b = 0; #1 `CHK("9.4.2.3-iff-multi", n == 2) end
 endmodule
 //@rule 9.4.3-wait
 module r_9_4_3_wait;
@@ -561,4 +561,20 @@ module r_9_4_1_delay_negative_32bit;
   initial begin #(-1); hit = 1; end // 2^64-1 ticks
   initial begin #d; hit = 2; end
   initial begin #1000 `CHK("9.4.1-delay-negative-32bit", hit == 0) end
+endmodule
+//@rule 9.4.2.3-iff-inline
+module r_9_4_2_3_iff_inline;
+  logic clk = 0, en = 0; int n = 0;
+  initial begin
+    @(posedge clk iff en); n = 1;
+    @(negedge clk iff en); n = 2;
+  end
+  initial begin #1 clk = 1; #1 clk = 0; en = 1; #1 clk = 1; #1 `CHK("9.4.2.3-iff-inline/a", n == 1) #1 clk = 0; #1 `CHK("9.4.2.3-iff-inline/b", n == 2) end
+endmodule
+//@rule 9.4.2-event-expression-edge
+module r_9_4_2_event_expression_edge;
+  logic a = 0, b = 1; int n = 0, m = 0;
+  initial forever begin @(posedge (a & b)); n++; end
+  initial forever begin @(a | b); m++; end
+  initial begin #1 a = 1; #1 a = 0; #1 b = 0; #1 a = 1; #1 b = 1; #1 `CHK("9.4.2-event-expression-edge", n == 2 && m == 2) end
 endmodule

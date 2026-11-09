@@ -1,0 +1,24 @@
+# probe hier_expr
+PASS 14.5.hier-expr
+PASS 14.5.concat-expr
+PASS 14.5.slice-expr
+# probe events
+PASS 14.3.edge-clocking-event
+PASS 14.3.no-edge-clocking-event
+PASS 14.3.event-expr-or
+# probe global
+PASS 14.14.global-clock-event
+PASS 14.14.global-clocking-block-event
+# probe global_hier
+PASS 14.14.global-clock-nearest-enclosing
+# probe sync_event
+PASS 14.15.posedge-on-sampled
+PASS 14.15.change-on-sampled
+# probe sync_event_slice
+PASS 14.15.event-bit-select
+# probe block_event_order
+PASS 14.10.block-event-after-sample
+# probe trigger_region
+PASS 14.10.block-event-observed
+# probe program_clocking
+PASS 14.8.program-clocking-drive

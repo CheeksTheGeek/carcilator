@@ -91,6 +91,7 @@ fn main() {
         diag.abort_if_warnings();
         finish(&opts, &args, if ok { 0 } else { 1 });
     }
+    carcilator::rust_run::prefetch_runtime(&opts);
     let design = carc_front::compile_with_filter(
         &opts,
         &mut diag,

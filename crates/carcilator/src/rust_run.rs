@@ -446,6 +446,28 @@ pub fn rebuild(opts: &Options) -> i32 {
     0
 }
 
+/// Native build wanted: start filling the pool of prebuilt runtimes (`rtpool`) on a thread of its
+/// own while the front end, the elaboration and the generator run, so that a cold pool costs
+/// nothing but CPU. Called before the front end.
+pub fn prefetch_runtime(opts: &Options) {
+    if codegen_env().is_none()
+        || std::env::var_os("CARC_GEN_ONLY").is_some()
+        || check_file().is_some()
+        || opts.flag("interp")
+        || opts.flag("E")
+        || opts.lint_only
+        || !opts.lib_create.is_empty()
+        || !(opts.binary || native_driver(opts))
+    {
+        return;
+    }
+    let root = std::env::var("CARCILATOR_ROOT").map_or_else(
+        |_| carc_codegen_native::GenOptions::default().crates_root,
+        |r| PathBuf::from(r).join("crates"),
+    );
+    crate::rtpool::prefetch(&root);
+}
+
 /// Run the `--binary` flow for `design`; returns the process exit status.
 pub fn main_rust(opts: &Options, design: sv_lang::Design, diag: &mut Diag) -> i32 {
     if !opts.binary && native_driver(opts) {
@@ -650,14 +672,6 @@ fn main_rust_inner(opts: &Options, design: sv_lang::Design, diag: &mut Diag) -> 
     };
     let mdir = Path::new(&opts.mdir);
     let ws = mdir.join(format!(".{prefix}_rs2"));
-    // A cold pool of prebuilt runtimes fills while the generator runs (`rtpool`).
-    if opts.build && codegen_env().is_some() && std::env::var_os("CARC_GEN_ONLY").is_none() {
-        let root = std::env::var("CARCILATOR_ROOT").map_or_else(
-            |_| carc_codegen_native::GenOptions::default().crates_root,
-            |r| PathBuf::from(r).join("crates"),
-        );
-        crate::rtpool::prefetch(&root);
-    }
     // `CARCILATOR_CODEGEN=native` selects the standalone native generator; designs it does not
     // emit yet (`Unsupported`) fall back to the hybrid with a note on stderr.
     // `CARCILATOR_CODEGEN=native-only` reports them as unsupported instead (no hybrid).

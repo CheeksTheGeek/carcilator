@@ -431,6 +431,7 @@ mod tests {
         for row in &p {
             c.clauses.push(row.iter().map(|&v| lit(v, false)).collect());
         }
+        #[allow(clippy::needless_range_loop)]
         for h in 0..3 {
             for a in 0..4 {
                 for b in a + 1..4 {

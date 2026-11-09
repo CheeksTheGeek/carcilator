@@ -964,8 +964,8 @@ pub(super) fn solve_exact(
     }
     // the groups of variables in `solve before` order
     let mut groups: Vec<(i32, Vec<usize>)> = Vec::new();
-    for i in 0..vars.len() {
-        if sat_vars[i].is_empty() {
+    for (i, sv) in sat_vars.iter().enumerate() {
+        if sv.is_empty() {
             continue;
         }
         let l = level.get(i).copied().unwrap_or(0);

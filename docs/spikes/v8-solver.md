@@ -66,6 +66,35 @@ In-tree CDCL (`sat.rs`, ~400 lines): the runtime stays at libc + smallvec (every
 `carcilator-rt`; a SAT crate such as `splr` (MPL-2.0) or `varisat` (MIT/Apache) would be a new dependency of every
 model). No C toolchain dependency.
 
-## Not done / limits
+## Routing rule (18.5.9)
 
-See the hand-back of this lane and the end of this file (updated at the end of the work).
+The fast path draws variable by variable, which is not uniform over legal combinations when a constraint couples two
+random variables (`s -> d == 0`: it gave P(s)=1/2, the LRM says 1/17). `uniform_needs_exact` therefore sends a problem
+to the exact sampler first when: some hard constraint couples two active random variables, there is no `solve before`,
+no `dist`, no `randc`, and at most 24 random bits (where the XOR-cell sampler can really deliver uniformity). Larger
+problems use the fast path first; the exact path answers whatever the fast path could not (one random-phase CDCL solve
+when more than 24 bits are free: exact for satisfiability, only approximately uniform). `CARC_SOLVER_NOSAT=1`
+disables both uses (measurement knob); `CARC_SAT_TRACE=1` prints blast size and sampling time.
+
+## Measured
+
+Solver-gated Verilator tests (174, `z3` probe faked), interp / native passes: 109 / 111 with the exact solver off
+(`CARC_SOLVER_NOSAT`), 109 / 111 with it on (no test depended on completeness: the failures are elaborator gaps, not
+solver gaps), then 113 / 114 after the `with`-clause work below. No pass->fail in either engine.
+Adversarial cost (`tests/lrm/rand/exact_solver_18_3.sv`, two 64-bit hash-like variables, 94 free bits): about 200 ms per
+`randomize()` where the old search returned "unsatisfiable"; small coupled systems (`s -> d == 0`) are sub-millisecond.
+Simple constraints never reach SAT unless coupled and under 25 bits.
+
+## Not done
+
+* Operands wider than 120 bits: `Val` is `i128` through the program text, the elaborator and `Outcome`; the blaster is
+  width-generic, so the missing part is a wider constant/value representation (a `Vec<u64>` limb value) in the program
+  format and the interpreter/native marshalling. Still a build error.
+* Associative arrays, foreach/size over dynamic arrays of structs/handles, arrays of rand handles, static rand/
+  constraint_mode, `randomize(x)` of a non-rand member, null rand handle, `$urandom(seed)` repeatability audit,
+  randsequence return values: untouched (elaborator work in `carc-elab/src/randomize.rs`; 36 solver-gated tests remain
+  "unsupported" for these reasons).
+* Uniformity is exact only for solution sets of at most 24 projections and near-uniform (XOR cells) up to 24 free
+  bits; beyond that it is random-phase CDCL.
+* Done in this lane on the elaborator side: `item.index` and fixed-size-array reductions with `with` (also fixed the
+  receiver position: `arr.sum() with (...)` lists the `with` expression first and the array last).

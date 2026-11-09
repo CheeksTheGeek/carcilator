@@ -149,7 +149,15 @@ fn main() {
             diag.exit_if_errors();
             std::process::exit(1);
         };
-        let code = carcilator::rust_run::verilate_only(&opts, &design, &mut diag);
+        let mut code = carcilator::rust_run::verilate_only(&opts, &design, &mut diag);
+        // Verilation succeeded but a `--exe` build that was asked for cannot happen: say so
+        // (after elaboration, so a design error is reported as itself).
+        if code == 0
+            && let Some(msg) = carcilator::rust_run::exe_build_error(&opts)
+        {
+            eprintln!("{msg}");
+            code = 1;
+        }
         finish(&opts, &args, code);
     }
     if !opts.flag("reference-port") && std::env::var_os("CARCILATOR_REFERENCE_PORT").is_none() {

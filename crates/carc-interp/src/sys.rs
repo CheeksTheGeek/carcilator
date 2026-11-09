@@ -96,8 +96,10 @@ impl<'d> Interp<'d> {
 
     fn emit(&mut self, fd: Option<u32>, bytes: &[u8]) {
         match fd {
-            None | Some(1) => self.ctx.print(bytes),
-            Some(2) => {
+            // LRM 21.3.1: bit 31 set names one stream (`32'h8000_0001` stdout, `..._0002` stderr);
+            // otherwise a multichannel descriptor, of which the interpreter keeps only 1 and 2.
+            None | Some(1 | 0x8000_0001) => self.ctx.print(bytes),
+            Some(2 | 0x8000_0002) => {
                 let _ = std::io::stderr().write_all(bytes);
             }
             Some(n) => {
@@ -601,7 +603,13 @@ impl<'d> Interp<'d> {
                 };
                 let (start, finish) = (addr(1), addr(2));
                 if matches!(f, SysFn::ReadMem { .. }) {
+                    let had_finish = self.finish.is_some();
                     self.read_mem(fr, &name, p, *hex, start, finish)?;
+                    // VL_READMEM_N: the error is `VL_FATAL_MT` (print, `Aborting...`, exit): nothing
+                    // after the call runs, so the thread ends here (`$stop` lets its time step go on).
+                    if !had_finish && self.finish.is_some() {
+                        self.meta[_tid].finished_in_fork = true;
+                    }
                 } else {
                     self.write_mem(fr, &name, p, *hex, start, finish)?;
                 }

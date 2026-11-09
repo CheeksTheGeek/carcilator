@@ -114,12 +114,27 @@ fn regress_tier_hook_distinguishes_s_t_e() {
     assert_eq!(run_tier("E").0, "fail");
 }
 
+/// Carcilator needs no external SMT solver, so the driver's `have_solver` capability probe
+/// (`z3 --help || cvc5 --help`) must say yes in carcilator mode: a constraint test must be run
+/// (here: fail, the stub builds nothing), never skipped with "No constraint solver installed".
+#[test]
+fn regress_constraint_tests_not_skipped_for_carcilator() {
+    let sc = Scratch::new("solver");
+    let stub = sc.script("exit 0");
+    let t = "t_constraint_array_index_simple";
+    let mut o = sc.opts(&format!("^{t}$"), "carcilator", &[]);
+    o.carcilator_bin = Some(stub);
+    run(&o).unwrap();
+    assert_ne!(sc.rows()[t].status, "skip", "solver probe must say yes");
+}
+
 #[test]
 fn driver_patch_applies_to_reference_driver() {
     let src = fs::read_to_string("/root/verilator-og-reference/test_regress/driver.py").unwrap();
     let p = patch_driver(&src).unwrap();
     assert!(!p.contains(r#""perl", os.environ["VERILATOR_ROOT"]"#));
     assert!(p.contains("_carc_diag_hook"));
+    assert!(p.contains("CARC_HAVE_SOLVER"));
     assert!(patch_driver("nothing to patch").is_err());
 }
 

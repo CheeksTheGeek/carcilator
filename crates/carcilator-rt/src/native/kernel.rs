@@ -2485,6 +2485,11 @@ impl<W> Kernel<W> {
         self.status = Some(Exit::Stop);
     }
 
+    /// Has `$stop`/`$fatal`/a fatal runtime message ended the run ([`Self::stop_run`])?
+    pub fn stopped(&self) -> bool {
+        matches!(self.status, Some(Exit::Stop))
+    }
+
     /// Has a runtime error ended the run? (Generated code stops the running process then, as the
     /// interpreter's `Err` return does.)
     pub fn errored(&self) -> bool {

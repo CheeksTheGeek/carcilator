@@ -4466,6 +4466,9 @@ impl<'a, 'b> Em<'a, 'b> {
             self.out,
             "'{l}: {{ {lines} let nv = {nv}; {dr}{core} }}\n}}"
         );
+        // A fatal `$readmem` error (`VL_FATAL_MT`) ends the process at once, as the interpreter does.
+        let bail = self.bail();
+        let _ = writeln!(self.out, "if k.stopped() {{ {bail} }}");
         Ok(())
     }
 

@@ -493,6 +493,14 @@ pub fn patch_driver(src: &str) -> Result<String, String> {
         "        # Runs in context of child\n",
         "        # Runs in context of child\n        if os.environ.get('CARC_TEST_CPU_LIMIT') and resource:\n            _lim = int(os.environ['CARC_TEST_CPU_LIMIT'])\n            resource.setrlimit(resource.RLIMIT_CPU, (_lim, resource.getrlimit(resource.RLIMIT_CPU)[1]))\n",
     )?;
+    // 7. Capabilities.have_solver: the probe runs `z3 --help || cvc5 --help`. Carcilator solves
+    // constraints itself (carcilator-rt `solve`), so in carcilator mode the harness sets
+    // CARC_HAVE_SOLVER=1 and the capability is reported present.
+    s = replace_once(
+        &s,
+        "Capabilities._cached_have_solver = bool('usage' in out.casefold())",
+        "Capabilities._cached_have_solver = bool('usage' in out.casefold()) or bool(os.environ.get('CARC_HAVE_SOLVER'))",
+    )?;
     Ok(s)
 }
 
@@ -819,6 +827,7 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         .env("LC_ALL", "C")
         .env("VERILATOR_ROOT", &verilator_root)
         .env("CARC_TIER", required.letter())
+        .env_remove("CARC_HAVE_SOLVER")
         .env("CARC_DIAG_TESTS", &diag_list)
         .env("CARC_LOG_RETRIES", "1")
         .env("CARC_INTERP_TIMEOUT", "60")
@@ -829,6 +838,10 @@ pub fn run(opts: &Opts) -> Result<ExitCode, String> {
         .env("CCACHE_DIR", regress_root().join("ccache"))
         .env("TMPDIR", &tmp)
         .env("PYTHONDONTWRITEBYTECODE", "1");
+    if opts.simulator == Simulator::Carcilator {
+        // Carcilator has its own constraint solver: no z3/cvc5 needed (see `patch_driver`).
+        cmd.env("CARC_HAVE_SOLVER", "1");
+    }
     if let Some(f) = &opts.native_check {
         let _ = fs::remove_file(f);
         cmd.env("CARCILATOR_NATIVE_CHECK", f)

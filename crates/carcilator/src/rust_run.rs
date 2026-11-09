@@ -272,6 +272,37 @@ pub fn native_driver(opts: &Options) -> bool {
             ))
 }
 
+/// Why a `--exe` command line that the native generator is meant to build cannot be: a
+/// command that produces nothing must fail, not exit 0 (the driver's `make` would then die
+/// with "<prefix>.mk: No such file", far from the cause).
+pub fn exe_build_error(opts: &Options) -> Option<String> {
+    if !(codegen_env().is_some() || check_file().is_some())
+        || !opts.exe
+        || opts.main
+        || opts.binary
+        || native_driver(opts)
+    {
+        return None;
+    }
+    for f in &opts.cpp_files {
+        if !Path::new(&crate::dpi_lib::resolve(opts, f)).exists() {
+            return Some(format!("%Error: Cannot find the --exe file '{f}'"));
+        }
+    }
+    match crate::dpi_lib::classify(opts) {
+        Err(why) => Some(format!(
+            "%Error: Unsupported: --exe main is not supported by the native generator: {why}"
+        )),
+        Ok(p) if p.driver.is_none() && p.tb.is_none() && !p.vpi_main && p.cpp_main.is_none() => {
+            Some(format!(
+                "%Error: Unsupported: no main() found among the --exe files {:?}; the native generator has nothing to build",
+                opts.cpp_files
+            ))
+        }
+        Ok(_) => None,
+    }
+}
+
 /// `CARCILATOR_CODEGEN`: `Some(false)` for `native` (unsupported designs fall back to the
 /// hybrid), `Some(true)` for `native-only` (they fail), `None` otherwise.
 /// `--unroll-count` / `--unroll-stmts` bound the loops that are folded, like Verilator's unroller.

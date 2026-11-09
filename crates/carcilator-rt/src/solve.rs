@@ -3156,6 +3156,37 @@ impl Search<'_> {
     }
 }
 
+/// True when the joint distribution of the solutions matters and the exact sampler can deliver
+/// the uniform one cheaply: some constraint couples two random variables, nothing orders them
+/// (`solve before`), no `dist` weights or `randc` cycle apply, and the random bits are few.
+fn uniform_needs_exact(p: &Prob, hard: &[&Node]) -> bool {
+    if !p.dists.is_empty() || p.level.iter().any(|&l| l != 0) {
+        return false;
+    }
+    let mut bits = 0u32;
+    for v in &p.vars {
+        if v.active && !v.wide {
+            if v.randc {
+                return false;
+            }
+            bits += v.w;
+        }
+    }
+    if bits == 0 || bits > 24 {
+        return false;
+    }
+    hard.iter().any(|n| {
+        let mut vs = Vec::new();
+        collect_vars(n, &mut vs);
+        vs.sort_unstable();
+        vs.dedup();
+        vs.iter()
+            .filter(|&&v| p.vars.get(v as usize).is_some_and(|x| x.active))
+            .count()
+            >= 2
+    })
+}
+
 fn solve_prob(
     p: &Prob,
     extra_soft: &[usize],
@@ -3165,6 +3196,13 @@ fn solve_prob(
     let mut hard: Vec<&Node> = p.hard.iter().collect();
     for &i in extra_soft {
         hard.push(&p.softs[i].1);
+    }
+    if std::env::var_os("CARC_SOLVER_NOSAT").is_none() && uniform_needs_exact(p, &hard) {
+        // 18.5.9: coupled constraints over few bits are sampled uniformly over the legal
+        // combinations (drawing variable by variable is not uniform for them)
+        if let Some(r) = blast::solve_exact(&p.vars, &hard, &p.dists, &p.level, used, rng) {
+            return Some(r);
+        }
     }
     let mut watch = vec![Vec::new(); p.vars.len()];
     for (ci, n) in hard.iter().enumerate() {
@@ -3194,7 +3232,8 @@ fn solve_prob(
     } else {
         None
     };
-    if r.is_some() {
+    if r.is_some() || std::env::var_os("CARC_SOLVER_NOSAT").is_some() {
+        // (CARC_SOLVER_NOSAT: measurement knob, the search alone as before the exact solver)
         return r;
     }
     // The search is sound but incomplete: what it could not solve goes to the exact solver.

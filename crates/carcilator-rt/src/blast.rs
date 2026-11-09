@@ -22,6 +22,8 @@ const CONFLICTS: u64 = 200_000;
 /// Conflicts one sampling solve may use, and all the cells of one sample together.
 const CELL_CONFLICTS: u64 = 5_000;
 const SAMPLE_CONFLICTS: u64 = 12_000;
+/// Projections wider than this are not hashed (see [`sample`]).
+const MAX_HASH_BITS: usize = 24;
 const PIVOT: usize = 24;
 /// Clause budget of one problem.
 const MAX_CLAUSES: usize = 6_000_000;
@@ -784,6 +786,12 @@ fn sample(cnf: &Cnf, proj: &[u32], rng: &mut Rand<'_>) -> Option<Vec<bool>> {
         .collect();
     let proj = &proj[..];
     let seed = rng.0.next64();
+    if proj.len() > MAX_HASH_BITS {
+        // too many free bits to hash: one solve from random phases (every unconstrained bit is
+        // then uniform; coupled bits are only approximately so)
+        let one = enumerate(cnf, proj, 1, seed, &mut rem);
+        return one.models.into_iter().next();
+    }
     let first = enumerate(cnf, proj, PIVOT + 1, seed, &mut rem);
     if first.models.is_empty() {
         return None;
@@ -845,6 +853,8 @@ pub(super) fn solve_exact(
     used: &HashMap<u32, Vec<u64>>,
     rng: &mut dyn Rng64,
 ) -> Option<Vec<Val>> {
+    let t0 = std::time::Instant::now();
+    let trace = std::env::var_os("CARC_SAT_TRACE").is_some();
     let mut b = B::new();
     let mut bv: Vec<(Bv, bool)> = Vec::with_capacity(vars.len());
     let mut sat_vars: Vec<Vec<u32>> = vec![Vec::new(); vars.len()];
@@ -887,6 +897,14 @@ pub(super) fn solve_exact(
         if b.blown {
             return None;
         }
+    }
+    if trace {
+        eprintln!(
+            "blast: {} vars {} clauses {:?}",
+            b.cnf.nvars,
+            b.cnf.clauses.len(),
+            t0.elapsed()
+        );
     }
     let mut rand = Rand(rng);
     // dist: pick an item by weight (among those that keep the system satisfiable)
@@ -978,6 +996,9 @@ pub(super) fn solve_exact(
             }
         }
         model = Some(m);
+    }
+    if trace {
+        eprintln!("sampled {:?}", t0.elapsed());
     }
     let m = model?;
     let mut out = Vec::with_capacity(vars.len());

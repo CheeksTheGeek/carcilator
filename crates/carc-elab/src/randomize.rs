@@ -672,6 +672,9 @@ pub(crate) struct Pb<'d> {
     pub next_slot: u32,
     /// The iterator variable of an array reduction `with (...)`: symbol to (array, slot).
     pub items: HashMap<SymbolId, (u32, u32)>,
+    /// The iterator of a reduction over a fixed-size array being unrolled: symbol to
+    /// (the element's variable, its position).
+    pub fitems: HashMap<SymbolId, (u32, i128)>,
     /// The variable the receiver of `recv.randomize() with {...}` names: slang binds `this.x`
     /// in the block as `recv.x`.
     pub recv_sym: Option<SymbolId>,
@@ -705,6 +708,7 @@ impl<'d> Pb<'d> {
             loop_slots: HashMap::new(),
             next_slot: 0,
             items: HashMap::new(),
+            fitems: HashMap::new(),
             recv_sym: None,
             prefix: Vec::new(),
             exprs: Vec::new(),
@@ -825,9 +829,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         {
             return false;
         }
+        if e.kind() == EK::Call
+            && e.call_subroutine_name().as_deref() == Some("index")
+            && let Some(b) = e.operands().first().copied()
+            && b.kind() == EK::NamedValue
+            && let Some(s) = b.referenced_symbol()
+            && (pb.items.contains_key(&s.id()) || pb.fitems.contains_key(&s.id()))
+        {
+            return true;
+        }
         if e.kind() == EK::NamedValue
             && let Some(s) = e.referenced_symbol()
-            && (pb.loop_slots.contains_key(&s.id()) || pb.items.contains_key(&s.id()))
+            && (pb.loop_slots.contains_key(&s.id())
+                || pb.items.contains_key(&s.id())
+                || pb.fitems.contains_key(&s.id()))
         {
             return true;
         }
@@ -1024,6 +1039,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         {
             if let Some(&slot) = pb.loop_slots.get(&sym.id()) {
                 return Some(Node::new(w, s, K::Loop(slot)));
+            }
+            if let Some(&(v, _)) = pb.fitems.get(&sym.id()) {
+                return Some(Node::new(w, s, K::Var(v)));
             }
             if let Some(&(arr, slot)) = pb.items.get(&sym.id()) {
                 let idx = Node::new(32, true, K::Loop(slot));
@@ -1369,8 +1387,32 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let sp = e.source_range();
         let name = e.call_subroutine_name().unwrap_or_default();
         let args = e.operands();
-        // methods of a dynamic array or queue of random elements
-        if let Some(base) = args.first().copied()
+        // `item.index` of an array reduction's iterator (7.12.3): the loop position
+        if name == "index"
+            && let Some(base) = args.first().copied()
+            && base.kind() == EK::NamedValue
+            && let Some(sym) = base.referenced_symbol()
+        {
+            if let Some(&(_, slot)) = pb.items.get(&sym.id()) {
+                let l = Node::new(32, true, K::Loop(slot));
+                return Some(if w == 32 && s {
+                    l
+                } else {
+                    Node::new(w, s, K::Cast(Box::new(l)))
+                });
+            }
+            if let Some(&(_, pos)) = pb.fitems.get(&sym.id()) {
+                return Some(Node::konst(w, s, pos));
+            }
+        }
+        // methods of a dynamic array or queue of random elements (`arr.sum() with (...)` lists the
+        // `with` expression first and the array last)
+        let recv = if e.iterator_var().is_some() {
+            args.last()
+        } else {
+            args.first()
+        };
+        if let Some(base) = recv.copied()
             && let Some(id) = self.rand_ref(pb, base)
             && let Some((k, aw, asg)) = pb
                 .tab
@@ -1411,6 +1453,43 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 _ => {}
             }
+        }
+        // a reduction over a fixed-size array is unrolled over its element variables
+        if let Some(base) = recv.copied()
+            && matches!(name.as_str(), "sum" | "product" | "and" | "or" | "xor")
+            && let Some(id) = self.rand_ref(pb, base)
+            && pb.tab.props.get(&id).is_some_and(|p| p.dyn_arr.is_none())
+        {
+            let (first, dims, ew, es) = {
+                let p = pb.tab.props.get(&id)?;
+                (p.first, p.dims.clone(), p.w, p.signed)
+            };
+            if dims.len() != 1 {
+                return self.rbad(pb, sp, "reduction over a multi-dimensional random array");
+            }
+            let (op, ident): (Bin, i128) = match name.as_str() {
+                "sum" => (Bin::Add, 0),
+                "product" => (Bin::Mul, 1),
+                "and" => (Bin::And, -1),
+                "or" => (Bin::Or, 0),
+                _ => (Bin::Xor, 0),
+            };
+            let mut acc = Node::konst(w, s, ident);
+            for p in 0..dim_len(dims[0]) {
+                let elem = Node::new(ew, es, K::Var(first + p));
+                let term = match (e.iterator_var(), e.iterator_expr()) {
+                    (Some(item), Some(we)) => {
+                        pb.fitems.insert(item.id(), (first + p, p as i128));
+                        let t = self.rtr(pb, we);
+                        pb.fitems.remove(&item.id());
+                        t?
+                    }
+                    _ => elem,
+                };
+                let term = Node::new(w, s, K::Cast(Box::new(term)));
+                acc = Node::bin(op, w, s, acc, term);
+            }
+            return Some(acc);
         }
         let f = match name.as_str() {
             "$countones" => Some(Fun::CountOnes),

@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 17.3: checker instantiation inside fork-join is illegal

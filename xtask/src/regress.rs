@@ -611,7 +611,8 @@ fn make_shim_root(
         )
     } else {
         format!(
-            "#!/bin/sh\nexec '{}'{} \"$@\"\n",
+            // Verilator's tests expect `$dumpvars` without `--trace` to be ignored.
+            "#!/bin/sh\nexec '{}'{} --no-dump-lrm \"$@\"\n",
             bin.display(),
             if reference_port {
                 " --reference-port"

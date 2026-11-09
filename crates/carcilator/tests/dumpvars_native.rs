@@ -78,7 +78,7 @@ fn dumpvars_selects_the_trace_format() {
 
 #[test]
 fn dumpvars_without_trace_prints_info() {
-    let (out, dir) = run("notrace", DESIGN, &[]);
+    let (out, dir) = run("notrace", DESIGN, &["--no-dump-lrm"]);
     assert!(
         out.contains("-Info: t.sv:6: $dumpvar ignored, as Verilated without --trace")
             || out.contains("$dumpvar ignored, as Verilated without --trace"),

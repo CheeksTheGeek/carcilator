@@ -455,6 +455,16 @@ pub enum RandOut {
     Arr { idx: u32, w: u32 },
 }
 
+/// A clause 21.7.1 dump control task (see [`SysFn::DumpCtl`]).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum DumpOp {
+    Off,
+    On,
+    All,
+    Limit,
+    Flush,
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum SysFn {
     /// `$display`/`$write`/`$strobe`/`$monitor`. `fmt` is the Verilator-style format; arguments
@@ -669,16 +679,25 @@ pub enum SysFn {
     PrintTimescale,
     /// `$dumpfile(name)`: sets the context's dump file name (`VerilatedContext::dumpfile`).
     DumpFile,
-    /// `$dumpvars(...)`: the first one opens the model-internal dumper on the dump file
-    /// (`_traceDumpOpen`); the level and scope arguments are ignored, as Verilator ignores them
-    /// (`V3EmitCFunc.h` `AstDumpCtl`). `$dumpon`/`$dumpoff`/`$dumpall`/`$dumpflush`/`$dumplimit`
-    /// are `Ignored`, as in Verilator.
+    /// `$dumpvars(...)`. With `--trace*` (Verilator mode) the first one opens the model-internal
+    /// dumper on the dump file (`_traceDumpOpen`) and the level and scope arguments are ignored, as
+    /// Verilator ignores them (`V3EmitCFunc.h` `AstDumpCtl`). With `lrm` it is IEEE 1800-2023
+    /// 21.7.1.2: the optional value operand is the number of levels (0: all) and `targets` name
+    /// the scopes and variables (dotted hierarchical paths; none: every top scope); the first
+    /// one writes the four-state VCD header and the initial values at the end of the time step.
     DumpVars {
-        /// The model is built with `--trace*`; without it the call only prints
-        /// `-Info: <file>:<line>: $dumpvar ignored, as Verilated without --trace`.
+        /// The model is built with `--trace*`; without it (and without `lrm`) the call only
+        /// prints `-Info: <file>:<line>: $dumpvar ignored, as Verilated without --trace`.
         trace: bool,
+        /// LRM clause 21.7 mode: `trace` is false and no Verilator compatibility was asked for.
+        lrm: bool,
+        targets: Vec<String>,
     },
-    /// Accepted and ignored (`$dumpon`, `$dumpoff`, `$dumpall`, `$dumpflush`, `$dumplimit`).
+    /// `$dumpoff`, `$dumpon`, `$dumpall`, `$dumplimit(n)`, `$dumpflush` in LRM mode (21.7.1.3 to
+    /// 21.7.1.6): the operand of `Limit` is the size in bytes.
+    DumpCtl(DumpOp),
+    /// Accepted and ignored (`$dumpon`, `$dumpoff`, `$dumpall`, `$dumpflush`, `$dumplimit` with
+    /// `--trace*`, where Verilator ignores them).
     Ignored(String),
     /// `process::self()`: the argument is a freshly allocated process object that becomes the
     /// calling thread's process handle unless it already has one; returns the handle.

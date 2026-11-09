@@ -64,6 +64,9 @@ pub struct TraceOpts {
     pub no_top: bool,
     /// The format `$dumpvars` opens.
     pub format: TraceFormat,
+    /// IEEE 1800-2023 21.7 `$dumpvars` (no `--trace*`): the model carries an `lrm_table` for the
+    /// four-state VCD of `carcilator_rt::lrm_dump` instead of the Verilator-style `trace_table`.
+    pub lrm: bool,
     /// The model name the wrapper scope carries when it is not in the top instance's name
     /// (`vlSymsp->name()`): `--main-top-name` of a `--binary` build, empty by default (no
     /// wrapper; the top ports then sit in `$rootio`). `None`: `TOP`.
@@ -81,6 +84,7 @@ impl Default for TraceOpts {
             structs: false,
             no_top: false,
             format: TraceFormat::default(),
+            lrm: false,
             model_name: None,
         }
     }
@@ -399,6 +403,9 @@ pub(crate) fn table_code(
     field: &dyn Fn(usize, usize) -> Option<String>,
     packages: bool,
 ) -> String {
+    if o.lrm {
+        return lrm_table_code(d, field);
+    }
     let top = d.tops[0];
     let full = d.insts[top].name.as_str();
     let (wrap, topn) = match full.split_once('.') {
@@ -467,11 +474,55 @@ pub(crate) fn table_code(
     s
 }
 
+/// The `fn lrm_table` source for a clause 21.7 `$dumpvars`: the walk of `carc_ir::lrm_walk` with a
+/// getter over the `World` field of each variable (`None`: not laid out, read as all X).
+pub(crate) fn lrm_table_code(d: &Design, field: &dyn Fn(usize, usize) -> Option<String>) -> String {
+    use carc_ir::LrmWalk;
+    let mut s = String::from(
+        "fn lrm_table() -> &'static carcilator_rt::native::trace::LrmTable<World> {\n    use carcilator_rt::native::trace::{LrmTable, Sampled, put4, put4_event, put4_real};\n    static TABLE: std::sync::OnceLock<LrmTable<World>> = std::sync::OnceLock::new();\n    TABLE.get_or_init(|| {\n    let mut t: LrmTable<World> = LrmTable::default();\n",
+    );
+    for w in carc_ir::lrm_walk(d) {
+        match w {
+            LrmWalk::Push { name } => {
+                let _ = writeln!(s, "    t.push({name:?});");
+            }
+            LrmWalk::Pop => s.push_str("    t.pop();\n"),
+            LrmWalk::Var(v) => {
+                let get = match field(v.inst.index(), v.var.index()) {
+                    Some(f) if v.ty == "event" => {
+                        format!("|w: &World, s: &mut Sampled| put4_event(&w.{f}, s)")
+                    }
+                    Some(f) if v.real => {
+                        format!("|w: &World, s: &mut Sampled| put4_real(&w.{f}, s)")
+                    }
+                    Some(f) => format!("|w: &World, s: &mut Sampled| put4(&w.{f}, s)"),
+                    None => {
+                        let n = v.width.div_ceil(64);
+                        format!(
+                            "|_w: &World, s: &mut Sampled| {{ s.val.clear(); s.unk.clear(); s.unk.resize({n}, !0); }}"
+                        )
+                    }
+                };
+                let _ = writeln!(
+                    s,
+                    "    t.var({:?}, {:?}, {}, {}, {:?}, {get});",
+                    v.name, v.ty, v.real, v.width, v.range
+                );
+            }
+        }
+    }
+    s.push_str("    t\n    })\n}\n");
+    s
+}
+
 /// Model methods that expose the table (`VerilatedModel::trace` / `trace_dump`).
 pub(crate) const MODEL_METHODS: &str = "    fn trace<B: carcilator_rt::native::trace::Backend>(&mut self, tracer: &mut carcilator_rt::native::trace::Tracer<B>, _levels: u32) { trace_table().declare(tracer); }\n    fn trace_dump<B: carcilator_rt::native::trace::Backend>(&mut self, tracer: &mut carcilator_rt::native::trace::Tracer<B>) { trace_table().dump(tracer, &self.w); }\n";
 
 /// Insert [`MODEL_METHODS`] into the generated `impl VerilatedModel`.
-pub(crate) fn patch_model(main_rs: &str) -> String {
+pub(crate) fn patch_model(main_rs: &str, o: &crate::TraceOpts) -> String {
+    if o.lrm {
+        return main_rs.to_string();
+    }
     let pat = "    fn events_pending(&self) -> bool {";
     match main_rs.find(pat) {
         Some(p) => {

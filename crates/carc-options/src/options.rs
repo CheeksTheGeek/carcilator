@@ -230,6 +230,7 @@ const FLAG_DEFAULTS_TRUE: &[&str] = &[
     "skip-identical",
     "verilate",
     "trace-params",
+    "dump-lrm",
 ];
 
 /// Optimisations that default to off.

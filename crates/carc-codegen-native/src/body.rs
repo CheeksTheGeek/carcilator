@@ -8,9 +8,9 @@
 use crate::GenError;
 use crate::ty::{Res, Rt, bits_expr, dflt, is_val, rt, storage, unsup};
 use carc_ir::{
-    AggOp, Arg, ArgDir, BitsInfo, Block, Body, Callee, CaseItem, CaseMode, Const, Design, Edge,
-    EventExpr, FinishKind, Idx, InsideItem, Lifetime, Op, PackedView, Place, RealBinOp, RealUnOp,
-    Severity, SysFn, Terminator, Type, TypeId, ValueDef, ValueId, WriteKind, XBranch,
+    AggOp, Arg, ArgDir, BitsInfo, Block, Body, Callee, CaseItem, CaseMode, Const, Design, DumpOp,
+    Edge, EventExpr, FinishKind, Idx, InsideItem, Lifetime, Op, PackedView, Place, RealBinOp,
+    RealUnOp, Severity, SysFn, Terminator, Type, TypeId, ValueDef, ValueId, WriteKind, XBranch,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -5062,14 +5062,48 @@ impl<'a, 'b> Em<'a, 'b> {
             SysFn::DumpFile => {
                 let name = match vals.first() {
                     Some(c) => self.str_bytes(*c)?,
-                    None => "Vec::<u8>::new()".to_string(),
+                    // 21.7.1.1: the file name defaults to "dump.vcd".
+                    None => "b\"dump.vcd\".to_vec()".to_string(),
                 };
                 let _ = writeln!(
                     self.out,
                     "k.ctx.dumpfile = String::from_utf8_lossy(&{name}).into_owned();"
                 );
             }
-            SysFn::DumpVars { trace } => match (*trace, self.cx.trace_fmt) {
+            SysFn::DumpVars {
+                lrm: true, targets, ..
+            } => {
+                if self.cx.trace_fmt.is_none() {
+                    return unsup("$dumpvars in a model built without a trace table");
+                }
+                let levels = match vals.first() {
+                    Some(v) => format!("({}.low_u64() as u32)", self.vn(*v)),
+                    None => "0u32".to_string(),
+                };
+                let ts: Vec<String> = targets.iter().map(|t| rust_str(t)).collect();
+                let _ = writeln!(
+                    self.out,
+                    "k.lrm_vars(lrm_table(), {levels}, &[{}]);",
+                    ts.join(", ")
+                );
+            }
+            SysFn::DumpCtl(op) => {
+                let r = match op {
+                    DumpOp::Off => "Off".to_string(),
+                    DumpOp::On => "On".to_string(),
+                    DumpOp::All => "All".to_string(),
+                    DumpOp::Flush => "Flush".to_string(),
+                    DumpOp::Limit => match vals.first() {
+                        Some(v) => format!("Limit({}.low_u64())", self.vn(*v)),
+                        None => "Limit(0)".to_string(),
+                    },
+                };
+                let _ = writeln!(
+                    self.out,
+                    "k.lrm_ctl(carcilator_rt::native::trace::Req::{r});"
+                );
+            }
+            SysFn::DumpVars { trace, .. } => match (*trace, self.cx.trace_fmt) {
                 // `_traceDumpOpen`: the dumper opens on the first `$dumpvars` and dumps at the end
                 // of every eval from then on.
                 (true, Some(fmt)) => {

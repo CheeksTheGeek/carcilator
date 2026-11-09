@@ -108,7 +108,13 @@ pub fn prune_dead(sch: &mut Schedule, d: &Design, a: &Analysis, observe_all: boo
         return rep;
     }
     if bodies_have(d, &|op| {
-        matches!(op, Op::SysCall(SysFn::DumpVars { .. } | SysFn::DumpFile, _))
+        matches!(
+            op,
+            Op::SysCall(
+                SysFn::DumpVars { .. } | SysFn::DumpFile | SysFn::DumpCtl(_),
+                _
+            )
+        )
     }) {
         skip(&mut rep, "$dumpvars dumps every variable");
         return rep;

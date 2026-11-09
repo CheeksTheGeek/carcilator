@@ -799,15 +799,43 @@ impl<'d> Interp<'d> {
                 Value::Void
             }
             SysFn::DumpFile => {
-                if let Some(a) = ids.first() {
-                    self.ctx.dumpfile =
-                        String::from_utf8_lossy(&fr.vals[a.index()].string_bytes()).into_owned();
-                }
+                self.ctx.dumpfile = match ids.first() {
+                    Some(a) => {
+                        String::from_utf8_lossy(&fr.vals[a.index()].string_bytes()).into_owned()
+                    }
+                    // 21.7.1.1: the default file.
+                    None => "dump.vcd".to_string(),
+                };
                 Value::Void
             }
             // The interpreter has no waveform dumper (`--trace` needs the native generator): it
             // only reports what Verilator does around the open.
-            SysFn::DumpVars { trace } => {
+            SysFn::DumpVars {
+                lrm: true, targets, ..
+            } => {
+                let levels = match ids.first().map(|a| &fr.vals[a.index()]) {
+                    Some(Value::Bits(b)) => b.to_u64().unwrap_or(0) as u32,
+                    _ => 0,
+                };
+                self.lrm_vars(levels, targets.clone());
+                Value::Void
+            }
+            SysFn::DumpCtl(op) => {
+                use carcilator_rt::lrm_dump::lrm::Req;
+                let r = match op {
+                    DumpOp::Off => Req::Off,
+                    DumpOp::On => Req::On,
+                    DumpOp::All => Req::All,
+                    DumpOp::Flush => Req::Flush,
+                    DumpOp::Limit => Req::Limit(match ids.first().map(|a| &fr.vals[a.index()]) {
+                        Some(Value::Bits(b)) => b.to_u64().unwrap_or(0),
+                        _ => 0,
+                    }),
+                };
+                self.lrm.ctl(r);
+                Value::Void
+            }
+            SysFn::DumpVars { trace, .. } => {
                 if *trace {
                     let _ = self.ctx.dump_open_request();
                 } else {

@@ -124,7 +124,9 @@ pub struct Sampled {
     pub val: Vec<u64>,
     pub unk: Vec<u64>,
     pub real: f64,
-    /// The event fired in this time step.
+    /// Triggers of an event so far (`ValKind::Event`).
+    pub count: u64,
+    /// Set by the writer: the event fired since the last time step.
     pub event: bool,
 }
 
@@ -148,6 +150,7 @@ enum Old {
     None,
     Bits(Vec<u64>, Vec<u64>),
     Real(u64),
+    Count(u64),
 }
 
 /// The 4-state VCD dumper. See the module docs.
@@ -483,7 +486,7 @@ impl LrmVcd {
         match v.kind {
             ValKind::Bits => Old::Bits(s.val.clone(), s.unk.clone()),
             ValKind::Real => Old::Real(s.real.to_bits()),
-            ValKind::Event => Old::None,
+            ValKind::Event => Old::Count(s.count),
         }
     }
 
@@ -516,6 +519,8 @@ impl LrmVcd {
             } else {
                 sample(i, &mut buf);
                 self.old[i] = Self::snapshot(&v, &buf);
+                // An event has no value to checkpoint.
+                buf.event = false;
                 self.value_text(i, &v, &buf)
             };
             if let Some(l) = line {
@@ -589,7 +594,8 @@ impl LrmVcd {
                         (Old::Real(a), Old::Real(b)) => f64::from_bits(*a) != f64::from_bits(*b),
                         (a, b) => a != b,
                     };
-                    if changed || (v.kind == ValKind::Event && buf.event) {
+                    buf.event = changed && v.kind == ValKind::Event;
+                    if changed {
                         if let Some(l) = self.value_text(i, &v, &buf) {
                             changes.push_str(&l);
                             changes.push('\n');
@@ -611,6 +617,13 @@ impl LrmVcd {
             text = "$comment\n   Dump limit reached: dumping stopped.\n$end\n".to_string();
         }
         self.put(&text);
+    }
+
+    /// Empty the buffers into the file (`$dumpflush`).
+    pub fn flush(&mut self) {
+        if let Err(e) = self.out.flush() {
+            self.err.get_or_insert(e);
+        }
     }
 
     /// Flush the file; returns the first write error.

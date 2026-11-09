@@ -88,6 +88,7 @@ impl Interp<'_> {
                 self.run_postponed_procs()?;
                 self.settle()?;
             }
+            self.lrm_step();
             if self.finish.is_some() {
                 return Ok(());
             }

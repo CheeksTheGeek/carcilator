@@ -101,7 +101,11 @@ fn main_behind_an_include_wrapper_is_a_main() {
 #[test]
 fn exe_without_any_main_fails_loudly() {
     let tmp = scratch("nomain");
-    std::fs::write(tmp.join("obj_vlt/t/lib.cpp"), "int helper() { return 1; }\n").unwrap();
+    std::fs::write(
+        tmp.join("obj_vlt/t/lib.cpp"),
+        "int helper() { return 1; }\n",
+    )
+    .unwrap();
     let o = run(&tmp, "../obj_vlt/t/lib.cpp");
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
     let _ = std::fs::remove_dir_all(&tmp);
@@ -121,7 +125,15 @@ fn dpi_header_has_no_bogus_prototype() {
     .unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_carcilator"))
         .current_dir(&tmp)
-        .args(["--prefix", "Vt", "-cc", "-Mdir", "obj_vlt/t", "--dpi-hdr-only", "obj_vlt/t/t.v"])
+        .args([
+            "--prefix",
+            "Vt",
+            "-cc",
+            "-Mdir",
+            "obj_vlt/t",
+            "--dpi-hdr-only",
+            "obj_vlt/t/t.v",
+        ])
         .output()
         .unwrap();
     let hdr = std::fs::read_to_string(tmp.join("obj_vlt/t/Vt__Dpi.h")).unwrap_or_default();
@@ -140,7 +152,14 @@ fn interp_exe_main_writes_the_stub_makefile() {
     let o = Command::new(env!("CARGO_BIN_EXE_carcilator"))
         .current_dir(&tmp)
         .args([
-            "--interp", "--prefix", "Vt", "-cc", "-Mdir", "obj_vlt/t", "--exe", "--main",
+            "--interp",
+            "--prefix",
+            "Vt",
+            "-cc",
+            "-Mdir",
+            "obj_vlt/t",
+            "--exe",
+            "--main",
             "obj_vlt/t/t.v",
         ])
         .output()
@@ -170,15 +189,23 @@ fn interp_readmem_error_aborts_at_once() {
     .unwrap();
     let b = Command::new(env!("CARGO_BIN_EXE_carcilator"))
         .current_dir(&tmp)
-        .args(["--interp", "--binary", "--prefix", "Vt", "-Mdir", "obj", "t.sv"])
+        .args([
+            "--interp", "--binary", "--prefix", "Vt", "-Mdir", "obj", "t.sv",
+        ])
         .output()
         .unwrap();
     assert!(b.status.success(), "{}", String::from_utf8_lossy(&b.stderr));
-    let r = Command::new(tmp.join("obj/Vt")).current_dir(&tmp).output().unwrap();
+    let r = Command::new(tmp.join("obj/Vt"))
+        .current_dir(&tmp)
+        .output()
+        .unwrap();
     let out = String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr);
     let _ = std::fs::remove_dir_all(&tmp);
     assert_eq!(r.status.code(), Some(1), "{out}");
-    assert!(out.contains("beyond bounds of array\nAborting...\n"), "{out}");
+    assert!(
+        out.contains("beyond bounds of array\nAborting...\n"),
+        "{out}"
+    );
     assert!(!out.contains("AFTER"), "{out}");
 }
 
@@ -194,11 +221,16 @@ fn interp_fwrite_to_standard_stream_descriptors() {
     .unwrap();
     let b = Command::new(env!("CARGO_BIN_EXE_carcilator"))
         .current_dir(&tmp)
-        .args(["--interp", "--binary", "--prefix", "Vt", "-Mdir", "obj", "t.sv"])
+        .args([
+            "--interp", "--binary", "--prefix", "Vt", "-Mdir", "obj", "t.sv",
+        ])
         .output()
         .unwrap();
     assert!(b.status.success(), "{}", String::from_utf8_lossy(&b.stderr));
-    let r = Command::new(tmp.join("obj/Vt")).current_dir(&tmp).output().unwrap();
+    let r = Command::new(tmp.join("obj/Vt"))
+        .current_dir(&tmp)
+        .output()
+        .unwrap();
     let (out, err) = (
         String::from_utf8_lossy(&r.stdout).into_owned(),
         String::from_utf8_lossy(&r.stderr).into_owned(),

@@ -96,7 +96,11 @@ pub(crate) fn resolve(opts: &Options, file: &str) -> String {
 fn included_text(text: &str) -> String {
     text.lines()
         .filter_map(|l| {
-            let rest = l.trim_start().strip_prefix('#')?.trim_start().strip_prefix("include")?;
+            let rest = l
+                .trim_start()
+                .strip_prefix('#')?
+                .trim_start()
+                .strip_prefix("include")?;
             let path = rest.trim().strip_prefix('"')?.split('"').next()?;
             Path::new(path)
                 .is_absolute()

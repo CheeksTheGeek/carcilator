@@ -289,8 +289,16 @@ fn portless_initial_only_library_still_gets_its_model() {
     )
     .expect("design");
     run(carcilator().current_dir(&dir).args([
-        "-cc", "--prefix", "Vlib_sub", "-Mdir", "obj", "--lib-create", "sub", "--top-module",
-        "sub", "sub.sv",
+        "-cc",
+        "--prefix",
+        "Vlib_sub",
+        "-Mdir",
+        "obj",
+        "--lib-create",
+        "sub",
+        "--top-module",
+        "sub",
+        "sub.sv",
     ]));
     run(Command::new("make")
         .args(["-C"])

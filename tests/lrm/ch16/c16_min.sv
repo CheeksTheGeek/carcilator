@@ -38,3 +38,17 @@ module t;
   cover sequence (@(posedge clk) b[->2]) n++;                       // attempts at ticks 0, 1, 2 each match at tick 2
   initial begin #(10*18+7); chk("16.9.2.goto-attempt-may-start-on-false-tick", n == 3); $finish; end
 endmodule
+//// PROBE cover_seq_unbounded
+module t;
+  `CLKGEN
+  `SIG(a, 16'b1100000000000000)
+  `SIG(b, 16'b0001100000000000)
+  int n = 0, nb = 0;
+  cover sequence (@(posedge clk) a ##[1:$] b) n++;                  // 2 attempts x 2 matches = 4 (reported: distinct end ticks = 2)
+  cover sequence (@(posedge clk) a ##[1:4] b) nb++;                 // bounded control: 4
+  initial begin #(10*18+7);
+    chk("16.7.cover-sequence-unbounded-delay-counts-every-match", n == 4);
+    chk("16.7.cover-sequence-bounded-delay-counts-every-match", nb == 4);
+    $finish;
+  end
+endmodule

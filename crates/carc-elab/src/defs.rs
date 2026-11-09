@@ -1845,6 +1845,8 @@ fn build_def<'d>(
         eos: Vec::new(),
         cyc_drives: Vec::new(),
         dis_clears: Vec::new(),
+        deferred: Vec::new(),
+        deferred_labels: Default::default(),
         cyc_applied: Default::default(),
         cyc_seq: None,
         seq_events: Vec::new(),
@@ -1979,6 +1981,32 @@ fn build_def<'d>(
         def.procs.push(Process {
             kind: ProcKind::Always,
             sens: sens.map_or(Sensitivity::None, Sensitivity::Explicit),
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // Deferred assertions: reports mature in the Reactive region (`final`: Postponed).
+    for site in std::mem::take(&mut cx.deferred) {
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        let (kind, sens) = if site.is_final {
+            (ProcKind::Postponed, Sensitivity::None)
+        } else {
+            let ev = carc_ir::EventExpr {
+                terms: vec![carc_ir::EventTerm {
+                    edge: carc_ir::Edge::Change,
+                    place: carc_ir::Place::Var(site.gen_var),
+                    iff: None,
+                }],
+            };
+            (ProcKind::Reactive, Sensitivity::Explicit(ev))
+        };
+        lw.lower_deferred_report(site);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind,
+            sens,
             body: bid,
             loc: SrcLoc::NONE,
         });
@@ -2196,6 +2224,8 @@ fn build_pkg<'d>(
         eos: Vec::new(),
         cyc_drives: Vec::new(),
         dis_clears: Vec::new(),
+        deferred: Vec::new(),
+        deferred_labels: Default::default(),
         cyc_applied: Default::default(),
         cyc_seq: None,
         seq_events: Vec::new(),
@@ -2605,6 +2635,7 @@ fn lower_proc<'d>(
         lw.b.ret(None);
         lw.b.switch_to(run);
     }
+    lw.start_epoch();
     lw.stmt(st);
     if !lw.terminated {
         lw.cov_site(crate::codecov::SiteKind::ProcEnd, whole.source_range(), 0);

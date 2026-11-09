@@ -359,6 +359,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let sid = self.scope_id(id);
             self.b
                 .emit(vt, carc_ir::Op::Disable(carc_ir::Target::Scope(sid)));
+        } else if let Some(pends) = self.cx.deferred_labels.get(&id).cloned() {
+            // `disable a1;` of a block holding deferred assertions: their pending reports are
+            // flushed (16.4.4).
+            let u32t = self.b.types().bits(32, false, false);
+            for p in pends {
+                let z = self.b.uint(32, 0);
+                self.b.assign(Place::Var(p), z);
+            }
+            let _ = u32t;
         } else {
             self.unsup(sp, "disable of a block outside the current thread");
         }
@@ -521,6 +530,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.set_loc(sp);
                     self.b.delay(amt, resume);
                     self.b.switch_to(resume);
+                    self.bump_epoch();
                 }
             }
             TK::SignalEvent | TK::EventList => {
@@ -552,6 +562,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     _ => self.b.wait(ev, resume),
                 }
                 self.b.switch_to(resume);
+                self.bump_epoch();
             }
             TK::CycleDelay => {
                 if !self.cycle_delay(tc, sp) {
@@ -759,6 +770,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             None
         };
         let on = self.assert_ctl_get(AssertQuery::On, ty, dir);
+        if ty != SIMPLE_IMMEDIATE {
+            let is_final = ty == FINAL_DEFERRED;
+            self.when(on, |me| {
+                me.queue_deferred(cond, pass, fail, ty, dir, is_cover, is_final, user, sp);
+            });
+            return;
+        }
         self.when(on, |me| {
             let c = me.cond_of(cond);
             let (tb, fb, join) = (me.b.new_block(), me.b.new_block(), me.b.new_block());
@@ -786,6 +804,260 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             me.b.jump(join);
             me.b.switch_to(join);
         });
+    }
+
+    /// Does the design have a deferred assertion (`assert #0`, `assert final`)? Then every
+    /// process counts its resumptions, which flush its pending reports (16.4.2).
+    fn design_has_deferred(&self) -> bool {
+        static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *HAS.get_or_init(|| {
+            self.cx.design.syntax_trees().iter().any(|t| {
+                t.root()
+                    .descendants()
+                    .any(|d| d.kind() == sv_lang_kinds::SyntaxKind::DeferredAssertion)
+            })
+        })
+    }
+
+    /// The start of a process body: a new activation of it (a flush point).
+    pub(crate) fn start_epoch(&mut self) {
+        if self.cx.in_class || !self.design_has_deferred() {
+            return;
+        }
+        let u32t = self.b.types().bits(32, false, false);
+        let v = self.cx.samp.alloc("__Vproc_epoch".to_string(), u32t, None);
+        self.proc_epoch = Some(v);
+        self.bump_epoch();
+    }
+
+    /// The process resumed: reports it queued so far are flushed.
+    pub(crate) fn bump_epoch(&mut self) {
+        let Some(v) = self.proc_epoch else { return };
+        let u32t = self.b.types().bits(32, false, false);
+        let c = self.b.read(Place::Var(v), u32t);
+        let one = self.b.uint(32, 1);
+        let n = self.b.bin(BinOp::Add, c, one);
+        self.b.assign(Place::Var(v), n);
+    }
+
+    /// A deferred assertion (16.4): the condition is evaluated now, the report is queued, and it
+    /// runs in the Reactive region (`final`: Postponed) unless the process flushes it first. The
+    /// by-value actuals of the action call are evaluated now (16.4).
+    #[allow(clippy::too_many_arguments)]
+    fn queue_deferred(
+        &mut self,
+        cond: Expression<'d>,
+        pass: Option<Statement<'d>>,
+        fail: Option<Statement<'d>>,
+        ty: u8,
+        dir: u8,
+        is_cover: bool,
+        is_final: bool,
+        user: Option<u64>,
+        sp: sv_lang::SourceSpan,
+    ) {
+        let u32t = self.b.types().bits(32, false, false);
+        let n = self.cx.deferred.len();
+        let pend = self.cx.samp.alloc(format!("__Vdef{n}_pend"), u32t, None);
+        let queued_in = self.cx.samp.alloc(format!("__Vdef{n}_epoch"), u32t, None);
+        let gen_var = self.cx.samp.alloc(format!("__Vdef{n}_gen"), u32t, None);
+        if let Some((blk, ..)) = self.named_blocks.last().cloned() {
+            self.cx.deferred_labels.entry(blk).or_default().push(pend);
+        }
+        let counting = self.proc_epoch.is_none();
+        let c = self.cond_of(cond);
+        let (tb, fb, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.set_loc(sp);
+        self.b.branch(c, tb, fb);
+        let mut captured = Vec::new();
+        for (blk, act, state) in [(tb, pass, 1u64), (fb, fail, 2u64)] {
+            self.b.switch_to(blk);
+            if state == 2 && is_cover {
+                self.b.jump(join);
+                continue;
+            }
+            if let Some(a) = act {
+                self.capture_action_args(a, &mut captured);
+            }
+            if counting {
+                // One more pending report: failures in `pend`, passes in `queued_in`.
+                let cv = if state == 2 { pend } else { queued_in };
+                let c0 = self.b.read(Place::Var(cv), u32t);
+                let one = self.b.uint(32, 1);
+                let c1 = self.b.bin(BinOp::Add, c0, one);
+                self.b.assign(Place::Var(cv), c1);
+            } else {
+                let v = self.b.uint(32, state);
+                self.b.assign(Place::Var(pend), v);
+            }
+            self.b.jump(join);
+        }
+        self.b.switch_to(join);
+        if let Some(ep) = self.proc_epoch {
+            let e = self.b.read(Place::Var(ep), u32t);
+            self.b.assign(Place::Var(queued_in), e);
+        }
+        let epoch = self.proc_epoch;
+        let g = self.b.read(Place::Var(gen_var), u32t);
+        let one = self.b.uint(32, 1);
+        let g1 = self.b.bin(BinOp::Add, g, one);
+        self.b.assign(Place::Var(gen_var), g1);
+        self.cx.deferred.push(crate::expr::DeferredSite {
+            pend,
+            queued_in,
+            epoch,
+            counting,
+            gen_var,
+            pass,
+            fail,
+            ty,
+            dir,
+            is_cover,
+            is_final,
+            user,
+            span: sp,
+            captured,
+        });
+    }
+
+    /// Evaluate the by-value actuals of the call that is action `a` and keep them for the report.
+    fn capture_action_args(
+        &mut self,
+        a: Statement<'d>,
+        out: &mut Vec<(sv_lang::SourceSpan, carc_ir::VarId, carc_ir::TypeId)>,
+    ) {
+        let Some(call) = (a.kind() == SK::ExpressionStatement)
+            .then(|| a.expr())
+            .flatten()
+            .filter(|e| e.kind() == EK::Call)
+        else {
+            return;
+        };
+        let system = call.is_system_call() == Some(true);
+        let formals: Vec<sv_lang::Symbol<'d>> = if system {
+            Vec::new()
+        } else {
+            match call.call_subroutine() {
+                Some(sub) => sub.subroutine_arguments().collect(),
+                None => return,
+            }
+        };
+        for (i, arg) in call.operands().into_iter().enumerate() {
+            let by_ref = !system
+                && formals.get(i).is_none_or(|f| {
+                    matches!(
+                        f.formal_argument_direction(),
+                        sv_lang::ArgumentDirection::Ref | sv_lang::ArgumentDirection::Out
+                    )
+                });
+            if by_ref {
+                continue;
+            }
+            let Some(ty) = self.expr_ty(arg) else {
+                continue;
+            };
+            if self.b.types().bits_info(ty).is_none() {
+                continue;
+            }
+            let n = self.cx.samp.vars.len();
+            let var = self.cx.samp.alloc(format!("__Vdefarg{n}"), ty, None);
+            let v = self.expr(arg);
+            let v = self.fit(v, ty);
+            self.b.assign(Place::Var(var), v);
+            out.push((arg.source_range(), var, ty));
+        }
+    }
+
+    /// The body of the process that runs the report of a deferred assertion when it matures.
+    pub(crate) fn lower_deferred_report(&mut self, d: crate::expr::DeferredSite<'d>) {
+        use carc_ir::AssertQuery;
+        let u32t = self.b.types().bits(32, false, false);
+        for (sp, v, ty) in &d.captured {
+            self.captured.insert(*sp, (*v, *ty));
+        }
+        let pv = self.b.read(Place::Var(d.pend), u32t);
+        let zero = self.b.uint(32, 0);
+        if d.counting {
+            // Each pending failure and pass runs its action (no process to flush them).
+            let nf = pv;
+            let np = self.b.read(Place::Var(d.queued_in), u32t);
+            self.b.assign(Place::Var(d.pend), zero);
+            self.b.assign(Place::Var(d.queued_in), zero);
+            let (ty, dir, sp, user) = (d.ty, d.dir, d.span, d.user);
+            if !d.is_cover && (d.fail.is_some() || d.pass.is_none()) {
+                let g = self.assert_ctl_get(AssertQuery::FailOn, ty, dir);
+                let m = self.b.replicate(g, 32);
+                let n = self.b.bin(BinOp::And, nf, m);
+                self.repeat_n(n, &mut |me| match d.fail {
+                    Some(f) => me.stmt(f),
+                    None => {
+                        me.fire_assert_message(sp, "'assert' failed.");
+                    }
+                });
+            }
+            if d.pass.is_some() || user.is_some() {
+                let g = self.assert_ctl_get(AssertQuery::PassOnNonvacuous, ty, dir);
+                let m = self.b.replicate(g, 32);
+                let n = self.b.bin(BinOp::And, np, m);
+                self.repeat_n(n, &mut |me| {
+                    if let Some(id) = user {
+                        me.cov_hit_id(id);
+                    }
+                    if let Some(p) = d.pass {
+                        me.stmt(p);
+                    }
+                });
+            }
+            self.b.ret(None);
+            return;
+        }
+        let pending = self.b.bin(BinOp::Ne, pv, zero);
+        // A report queued in an earlier activation of its process was flushed.
+        let live = match d.epoch {
+            Some(ep) => {
+                let q = self.b.read(Place::Var(d.queued_in), u32t);
+                let e = self.b.read(Place::Var(ep), u32t);
+                let same = self.b.bin(BinOp::Eq, q, e);
+                self.b.bin(BinOp::LogAnd, pending, same)
+            }
+            None => pending,
+        };
+        let (go, done) = (self.b.new_block(), self.b.new_block());
+        self.b.branch(live, go, done);
+        self.b.switch_to(go);
+        let (ty, dir, sp, user) = (d.ty, d.dir, d.span, d.user);
+        let failed = {
+            let two = self.b.uint(32, 2);
+            self.b.bin(BinOp::Eq, pv, two)
+        };
+        let (fb, tb, after) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.branch(failed, fb, tb);
+        self.b.switch_to(fb);
+        if !d.is_cover && (d.fail.is_some() || d.pass.is_none()) {
+            let g = self.assert_ctl_get(AssertQuery::FailOn, ty, dir);
+            self.when(g, |me| match d.fail {
+                Some(f) => me.stmt(f),
+                None => {
+                    me.fire_assert_message(sp, "'assert' failed.");
+                }
+            });
+        }
+        self.b.jump(after);
+        self.b.switch_to(tb);
+        if let Some(id) = user {
+            self.cov_hit_id(id);
+        }
+        if let Some(p) = d.pass {
+            let g = self.assert_ctl_get(AssertQuery::PassOnNonvacuous, ty, dir);
+            self.when(g, |me| me.stmt(p));
+        }
+        self.b.jump(after);
+        self.b.switch_to(after);
+        // The report has run: it is no longer pending.
+        self.b.assign(Place::Var(d.pend), zero);
+        self.b.jump(done);
+        self.b.switch_to(done);
+        self.b.ret(None);
     }
 
     fn case(&mut self, s: Statement<'d>) {
@@ -1223,6 +1495,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.switch_to(wait_blk);
         self.b.wait(carc_ir::EventExpr { terms }, head);
         self.b.switch_to(resume);
+        self.bump_epoch();
         if let Some(body) = s.body() {
             self.stmt(body);
         }

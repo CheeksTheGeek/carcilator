@@ -53,6 +53,12 @@ pub(crate) struct Cx<'a, 'd> {
     /// `disable iff` conditions of concurrent assertions, which abort the live attempts at once,
     /// also between two clock ticks (16.12.14): a process per assertion clears its state.
     pub dis_clears: Vec<DisClear<'d>>,
+    /// Deferred assertions (`assert #0`, `assert final`) lowered so far: `defs` builds the process
+    /// that runs their reports in the Reactive (or Postponed) region.
+    pub deferred: Vec<DeferredSite<'d>>,
+    /// The pending-report variables of the deferred assertions a named block holds, so
+    /// `disable name` can cancel them (16.4.4).
+    pub deferred_labels: HashMap<SymbolId, Vec<carc_ir::VarId>>,
     /// Per clockvar: `(event number, issue number)` of the drive last applied by a matured
     /// cycle-delayed drive, so the later-issued of two that mature together wins.
     pub cyc_applied: HashMap<(usize, usize), (carc_ir::VarId, carc_ir::VarId)>,
@@ -161,6 +167,31 @@ pub(crate) struct DisClear<'d> {
     pub state: Vec<(carc_ir::VarId, u32)>,
 }
 
+/// A deferred assertion (`stmt.rs`): its pending report and what runs when it matures.
+pub(crate) struct DeferredSite<'d> {
+    /// `0`: nothing pending, `1`: a pass is pending, `2`: a failure is pending.
+    pub pend: carc_ir::VarId,
+    /// The process epoch the report was queued in; a later epoch means the process resumed
+    /// since and flushed it (16.4.2).
+    pub queued_in: carc_ir::VarId,
+    pub epoch: Option<carc_ir::VarId>,
+    /// No process epoch (the assertion is in a subroutine that several processes may call):
+    /// `pend` counts the pending failures and `queued_in` the pending passes instead.
+    pub counting: bool,
+    /// Counts the queued reports, to wake the Reactive process.
+    pub gen_var: carc_ir::VarId,
+    pub pass: Option<sv_lang::Statement<'d>>,
+    pub fail: Option<sv_lang::Statement<'d>>,
+    pub ty: u8,
+    pub dir: u8,
+    pub is_cover: bool,
+    pub is_final: bool,
+    pub user: Option<u64>,
+    pub span: sv_lang::SourceSpan,
+    /// Actual arguments of the action calls passed by value, evaluated when queued.
+    pub captured: Vec<(sv_lang::SourceSpan, carc_ir::VarId, TypeId)>,
+}
+
 /// A cycle-delayed clocking drive site (`clocking.rs`): `n` slots, slot `i` holding the drive
 /// that matures at the clocking event whose number is `n` ticks after its issue, modulo `n`.
 pub(crate) struct CycDrive {
@@ -207,6 +238,11 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub randseq_active: Vec<SymbolId>,
     /// Enclosing named sequential blocks of this thread and their exit blocks (`disable name`).
     pub named_blocks: Vec<(SymbolId, BlockId, bool)>,
+    /// The epoch counter of the process being lowered (it advances every time the process
+    /// resumes), when the design has deferred assertions.
+    pub proc_epoch: Option<carc_ir::VarId>,
+    /// Actual arguments whose values a deferred assertion captured when it queued its report.
+    pub captured: HashMap<sv_lang::SourceSpan, (carc_ir::VarId, TypeId)>,
     /// The label of the `cover` directive about to be lowered (a named block holding only it).
     pub cover_label: Option<String>,
     /// Names of the enclosing named blocks, outermost first: `%m` ends with them (`top.u.B.C`).
@@ -295,6 +331,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             exit_blk: None,
             randseq_active: Vec::new(),
             named_blocks: Vec::new(),
+            proc_epoch: None,
+            captured: HashMap::new(),
             cover_label: None,
             m_path: Vec::new(),
             m_base: None,
@@ -1833,6 +1871,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// Lower `e`; the result has exactly the CIR type of `e.expr_type()`.
     pub(crate) fn expr(&mut self, e: Expression<'d>) -> ValueId {
+        if !self.captured.is_empty()
+            && let Some(&(v, ty)) = self.captured.get(&e.source_range())
+        {
+            return self.b.read(Place::Var(v), ty);
+        }
         self.set_loc(e.source_range());
         let Some(t) = e.expr_type() else {
             self.unsup(e.source_range(), "expression without a type");

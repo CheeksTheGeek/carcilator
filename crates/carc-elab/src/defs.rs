@@ -1020,20 +1020,20 @@ impl<'d> P1<'d> {
                         continue;
                     };
                     // `alias a = b;` makes the nets one: they share a variable (10.11).
-                    if let Some(g) = alias_group.get(&m.id()).filter(|_| port.is_none()) {
-                        if let Some(&v) = alias_var.get(g) {
-                            if self.infos[di].var_ty[v.index()] == ty {
-                                let info = &mut self.infos[di];
-                                info.var_of.insert(m.id(), v);
-                                info.var_by_name.insert(name.clone(), v);
-                                continue;
-                            }
-                            self.note(format!(
-                                "Unsupported in carcilator: alias of nets of different types ('{}')",
-                                m.name()
-                            ));
+                    if let Some(g) = alias_group.get(&m.id()).filter(|_| port.is_none())
+                        && let Some(&v) = alias_var.get(g)
+                    {
+                        if self.infos[di].var_ty[v.index()] == ty {
+                            let info = &mut self.infos[di];
+                            info.var_of.insert(m.id(), v);
+                            info.var_by_name.insert(name.clone(), v);
                             continue;
                         }
+                        self.note(format!(
+                            "Unsupported in carcilator: alias of nets of different types ('{}')",
+                            m.name()
+                        ));
+                        continue;
                     }
                     let proc_tri = !is_net
                         && self

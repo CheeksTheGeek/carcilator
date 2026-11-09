@@ -70,6 +70,8 @@ pub(crate) struct ClassTable {
     pub cm: HashMap<ClassId, FieldId>,
     /// The virtual-table slot of the hidden `randomize` method of every class.
     pub rand_slot: HashMap<ClassId, u32>,
+    /// Classes that declare something to randomize in their own body.
+    pub own_rand: std::collections::HashSet<ClassId>,
     /// Embedded covergroup type to the synthesised `sample` method that evaluates its
     /// coverpoints with `this` (see `covergroup.rs`).
     pub cov: HashMap<SymbolId, (ClassId, FuncId)>,
@@ -78,6 +80,20 @@ pub(crate) struct ClassTable {
 }
 
 impl ClassTable {
+    /// Does a class derived from `c` randomize anything of its own?
+    pub(crate) fn has_rand_descendant(&self, c: ClassId) -> bool {
+        self.own_rand.iter().any(|&d| {
+            let mut cur = d;
+            while let Some(b) = self.base[cur.index()] {
+                if b == c {
+                    return true;
+                }
+                cur = b;
+            }
+            false
+        })
+    }
+
     /// The CIR type of the class `t`.
     pub(crate) fn type_of(&self, t: &Type<'_>) -> Result<TypeId, String> {
         match self.ty.get(&t.as_symbol().id()) {
@@ -535,6 +551,9 @@ impl<'d> ClassSet<'d> {
         let mut rand_fn = None;
         if self.table.any_rand && !self.table.std.contains_key(&cid) {
             let own = crate::randomize::class_has_own_rand(sym);
+            if own {
+                self.table.own_rand.insert(cid);
+            }
             if base.is_none() || own {
                 let func: FuncId = carc_ir::id(methods.len() + covergroups.len());
                 let slot = match base.and_then(|b| self.table.rand_slot.get(&b).copied()) {

@@ -25,7 +25,8 @@
 use crate::class::ClassInfo;
 use crate::expr::{Cx, Lower};
 use carc_ir::{
-    Arg, ArgDir, BodyBuilder, Callee, ClassId, Const, Func, FuncKind, Idx, Lifetime, Op, Place,
+    Arg, ArgDir, BodyBuilder, Callee, ClassId, Const, Func, FuncKind, Idx, Lifetime, LocalId, Op,
+    Place,
     RandOut, SrcLoc, SysFn, TypeId, TypeTable, ValueId, WriteKind,
 };
 use carcilator_rt::solve::{Bin, Block, Con, DItem, Fun, Item, K, MAXW, Node, Prog, Un, VarDecl};
@@ -91,6 +92,20 @@ pub(crate) struct RVar<'d> {
     pub randc: bool,
     /// The size variable of the dynamic array or queue with this number.
     pub size_of: Option<u32>,
+    /// The `rand` handles leading from the randomized object to the object that owns the
+    /// property (empty: the object itself), IEEE 1800-2023 18.5.8.
+    pub via: Vec<SSym<'d>>,
+}
+
+/// A `rand` class-handle property whose object is solved together with its owner (18.5.8):
+/// the constraints of both apply to one system.
+pub(crate) struct Nested<'d> {
+    /// The handle chain from the randomized object (the last is the handle itself).
+    pub via: Vec<SSym<'d>>,
+    /// The class the handle is declared with.
+    pub class: SSym<'d>,
+    /// `rand` handles of that class that are not solved with it (randomized after, separately).
+    pub subs: Vec<SSym<'d>>,
 }
 
 /// A dynamic array or queue of random elements.
@@ -120,14 +135,75 @@ pub(crate) struct RProp {
 pub(crate) struct VarTab<'d> {
     pub vars: Vec<RVar<'d>>,
     pub arrays: Vec<RArr<'d>>,
-    pub props: HashMap<SymbolId, RProp>,
+    pub props: HashMap<Vec<SymbolId>, RProp>,
     pub prop_syms: Vec<SSym<'d>>,
     /// Properties declared `rand` whose type the solver does not handle.
     pub unsupported: Vec<String>,
     /// `rand` class-handle properties: their objects are randomized after this one.
     pub subs: Vec<SSym<'d>>,
+    /// The objects solved together with this one, owners before the objects they own.
+    pub nested: Vec<Nested<'d>>,
+    /// Handle chain (symbol ids) to its position in `nested`.
+    pub handles: HashMap<Vec<SymbolId>, usize>,
     /// The members of an enum-typed property (a random enum takes only these values).
     pub enums: HashMap<SymbolId, Vec<i128>>,
+}
+
+/// Add the variables, constraints' owners and properties of the object the `rand` handle `m`
+/// (of class `h`) names, whose table is `inner`.
+fn merge_nested<'d>(tab: &mut VarTab<'d>, m: SSym<'d>, h: SSym<'d>, inner: VarTab<'d>) {
+    let nidx = tab.nested.len();
+    tab.nested.push(Nested {
+        via: vec![m],
+        class: h,
+        subs: inner.subs.clone(),
+    });
+    tab.handles.insert(vec![m.id()], nidx);
+    for (j, n) in inner.nested.iter().enumerate() {
+        let mut via = vec![m];
+        via.extend(n.via.iter().copied());
+        let k = tab.nested.len();
+        tab.nested.push(Nested {
+            via,
+            class: n.class,
+            subs: n.subs.clone(),
+        });
+        let key: Vec<SymbolId> = inner
+            .handles
+            .iter()
+            .find(|(_, i)| **i == j)
+            .map(|(k, _)| k.clone())
+            .unwrap_or_default();
+        let mut full = vec![m.id()];
+        full.extend(key);
+        tab.handles.insert(full, k);
+    }
+    // variables: the size variables of dynamic arrays are not merged
+    let mut remap: Vec<Option<u32>> = Vec::new();
+    for v in inner.vars {
+        if v.size_of.is_some() {
+            remap.push(None);
+            continue;
+        }
+        remap.push(Some(tab.vars.len() as u32));
+        let mut via = vec![m];
+        via.extend(v.via.iter().copied());
+        tab.vars.push(RVar { via, ..v });
+    }
+    for (k, p) in inner.props {
+        if p.dyn_arr.is_some() {
+            continue;
+        }
+        let Some(Some(first)) = remap.get(p.first as usize).copied() else {
+            continue;
+        };
+        let mut full = vec![m.id()];
+        full.extend(k);
+        tab.props.insert(full, RProp { first, ..p });
+    }
+    tab.enums.extend(inner.enums);
+    tab.unsupported
+        .extend(inner.unsupported.into_iter().map(|u| format!("{}.{u}", m.name())));
 }
 
 /// The values of the members of the enum type `el`.
@@ -195,6 +271,23 @@ pub(crate) struct BlockRef<'d> {
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// The random variables of the class `sym` and its bases.
     pub(crate) fn var_table(&mut self, sym: SSym<'d>) -> VarTab<'d> {
+        self.var_table_in(sym, &mut vec![sym.id()])
+    }
+
+    /// May the object a `rand` handle of class `h` names be solved together with its owner? Only
+    /// when no class derived from `h` randomizes anything of its own (the dynamic class of the
+    /// object is then known to have the constraints of `h`).
+    fn can_flatten(&self, h: SSym<'d>, stack: &[SymbolId]) -> bool {
+        if stack.len() > 3 || stack.contains(&h.id()) {
+            return false;
+        }
+        let Some(&cid) = self.cx.classes.id.get(&h.id()) else {
+            return false;
+        };
+        !self.cx.classes.has_rand_descendant(cid)
+    }
+
+    fn var_table_in(&mut self, sym: SSym<'d>, stack: &mut Vec<SymbolId>) -> VarTab<'d> {
         let mut tab = VarTab::default();
         for c in chain(sym) {
             for m in c.members() {
@@ -216,7 +309,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let pidx = tab.prop_syms.len();
                 if t.canonical().is_class() {
                     tab.prop_syms.push(m);
-                    tab.subs.push(m);
+                    let h = t.canonical().as_symbol();
+                    if self.can_flatten(h, stack) {
+                        stack.push(h.id());
+                        let inner = self.var_table_in(h, stack);
+                        stack.pop();
+                        merge_nested(&mut tab, m, h, inner);
+                    } else {
+                        tab.subs.push(m);
+                    }
                     continue;
                 }
                 let tc = t.canonical();
@@ -241,6 +342,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         signed: false,
                         randc: false,
                         size_of: Some(k),
+                        via: Vec::new(),
                     });
                     tab.arrays.push(RArr {
                         prop: m,
@@ -250,7 +352,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         size_var,
                     });
                     tab.props.insert(
-                        m.id(),
+                        vec![m.id()],
                         RProp {
                             first: size_var,
                             dyn_arr: Some(k),
@@ -302,10 +404,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         signed,
                         randc,
                         size_of: None,
+                        via: Vec::new(),
                     });
                 }
                 tab.props.insert(
-                    m.id(),
+                    vec![m.id()],
                     RProp {
                         first,
                         dyn_arr: None,
@@ -437,7 +540,7 @@ pub(crate) struct Pb<'d> {
     /// The program has an untranslatable construct (already reported).
     pub bad: bool,
     /// The solver variables of a `std::randomize` call: variable symbol to solver variable.
-    pub locals: HashMap<SymbolId, (u32, u32, bool)>,
+    pub locals: HashMap<Vec<SymbolId>, (u32, u32, bool)>,
     /// A construct the solver cannot take drops its block (with a run-time warning) instead of
     /// failing the build: used for the constraints of a class, which nothing may call.
     pub degrade: bool,
@@ -450,6 +553,8 @@ pub(crate) struct Pb<'d> {
     /// The variable the receiver of `recv.randomize() with {...}` names: slang binds `this.x`
     /// in the block as `recv.x`.
     pub recv_sym: Option<SymbolId>,
+    /// The handle chain of the nested object whose constraints are being translated.
+    pub prefix: Vec<SymbolId>,
     /// Calls of user functions with a random argument may be deferred (18.5.12): see `calls`.
     pub defer_ok: bool,
     /// The deferred calls: the call expression and the argument slot that holds its value in
@@ -476,6 +581,7 @@ impl<'d> Pb<'d> {
             next_slot: 0,
             items: HashMap::new(),
             recv_sym: None,
+            prefix: Vec::new(),
             defer_ok: false,
             calls: Vec::new(),
             frozen: Vec::new(),
@@ -577,24 +683,68 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// `Some((property id or local id, element position))` when `e` names a random variable.
-    fn rand_ref(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<SymbolId> {
+    fn rand_ref(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<Vec<SymbolId>> {
         match e.kind() {
             EK::NamedValue => {
                 let s = e.referenced_symbol()?;
-                (pb.tab.props.contains_key(&s.id()) || pb.locals.contains_key(&s.id()))
-                    .then(|| s.id())
+                if pb.locals.contains_key(&vec![s.id()]) {
+                    return Some(vec![s.id()]);
+                }
+                let mut k = pb.prefix.clone();
+                k.push(s.id());
+                pb.tab.props.contains_key(&k).then_some(k)
             }
             EK::MemberAccess => {
                 let base = e.operands().first().copied().or_else(|| e.operand())?;
+                let f = e.member_symbol()?;
                 let is_this = base.kind() == EK::NamedValue
                     && base.referenced_symbol().is_some_and(|s| {
                         s.name() == "this" || pb.recv_sym.as_ref().is_some_and(|r| *r == s.id())
                     });
-                let f = e.member_symbol()?;
-                (is_this && pb.tab.props.contains_key(&f.id())).then(|| f.id())
+                let mut k = if is_this {
+                    pb.prefix.clone()
+                } else {
+                    // a member of an object reached through `rand` handles (18.5.8)
+                    self.handle_key(pb, base)?
+                };
+                k.push(f.id());
+                pb.tab.props.contains_key(&k).then_some(k)
             }
             _ => None,
         }
+    }
+
+    /// The key of the `rand` class handle (solved with this object) that `e` names.
+    fn handle_key(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<Vec<SymbolId>> {
+        let mut e = e;
+        while e.kind() == EK::Conversion {
+            e = e.conversion_operand()?;
+        }
+        let mut k = match e.kind() {
+            EK::NamedValue => {
+                let s = e.referenced_symbol()?;
+                let mut k = pb.prefix.clone();
+                k.push(s.id());
+                k
+            }
+            EK::MemberAccess => {
+                let base = e.operands().first().copied().or_else(|| e.operand())?;
+                let f = e.member_symbol()?;
+                let is_this = base.kind() == EK::NamedValue
+                    && base.referenced_symbol().is_some_and(|s| {
+                        s.name() == "this" || pb.recv_sym.as_ref().is_some_and(|r| *r == s.id())
+                    });
+                let mut k = if is_this {
+                    pb.prefix.clone()
+                } else {
+                    self.handle_key(pb, base)?
+                };
+                k.push(f.id());
+                k
+            }
+            _ => return None,
+        };
+        pb.tab.handles.contains_key(&k).then(|| std::mem::take(&mut k))
     }
 
     /// The solver variable an expression denotes (a scalar, or an element with constant or
@@ -1294,7 +1444,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// The random property `e` names as a whole (a scalar or an array).
-    fn base_rand_ref(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<SymbolId> {
+    fn base_rand_ref(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<Vec<SymbolId>> {
         self.rand_ref(pb, e)
     }
 
@@ -1561,6 +1711,68 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
+    /// Resolve the nested object reached from `this` through the handles `via`: the handle is
+    /// left in a local, with a flag that says whether every handle on the way was non-null.
+    fn nested_handle(&mut self, this: ValueId, via: &[SSym<'d>]) -> NestedH {
+        let bt = self.b.types().bits(1, false, false);
+        let last = *via.last().expect("a handle chain");
+        let (cid, _, hty) = self.cx.classes.field[&last.id()];
+        let _ = cid;
+        let cls = match self.b.types().get(hty) {
+            carc_ir::Type::Class(c) => *c,
+            _ => unreachable!("a rand handle has a class type"),
+        };
+        let hl = self.b.local("$nh", hty);
+        let pres = self.b.local("$np", bt);
+        let zero = self.b.uint(1, 0);
+        self.b.write(Place::Local(pres), zero, WriteKind::Blocking);
+        let done = self.b.new_block();
+        let mut cur = this;
+        for h in via {
+            let (_, fid, fty) = self.cx.classes.field[&h.id()];
+            let hv = self.this_read(cur, fid, fty);
+            let null = self.b.konst(fty, Const::Null);
+            let isnull = self.handle_compare(hv, null, false, bt);
+            let cont = self.b.new_block();
+            self.b.branch(isnull, done, cont);
+            self.b.switch_to(cont);
+            cur = hv;
+        }
+        self.b.write(Place::Local(hl), cur, WriteKind::Blocking);
+        let one = self.b.uint(1, 1);
+        self.b.write(Place::Local(pres), one, WriteKind::Blocking);
+        self.b.jump(done);
+        self.b.switch_to(done);
+        NestedH { hl, pres, hty, cls }
+    }
+
+    /// Run `f` only when the nested object is present; a value of `w` bits (0 when absent).
+    fn when_present(
+        &mut self,
+        nh: &NestedH,
+        w: u32,
+        sg: bool,
+        f: impl FnOnce(&mut Self, ValueId) -> ValueId,
+    ) -> ValueId {
+        let t = self.b.types().bits(w, sg, false);
+        let tmp = self.b.local("$nv", t);
+        let z = self.b.uint(w.max(1), 0);
+        let z = self.convert(z, t);
+        self.b.write(Place::Local(tmp), z, WriteKind::Blocking);
+        let (thenb, joinb) = (self.b.new_block(), self.b.new_block());
+        let bt1 = self.b.types().bits(1, false, false);
+        let p = self.b.read(Place::Local(nh.pres), bt1);
+        self.b.branch(p, thenb, joinb);
+        self.b.switch_to(thenb);
+        let h = self.b.read(Place::Local(nh.hl), nh.hty);
+        let v = f(self, h);
+        let v = self.convert(v, t);
+        self.b.write(Place::Local(tmp), v, WriteKind::Blocking);
+        self.b.jump(joinb);
+        self.b.switch_to(joinb);
+        self.b.read(Place::Local(tmp), t)
+    }
+
     /// Read the field `fid` of `this`.
     fn this_read(&mut self, this: ValueId, fid: carc_ir::FieldId, ty: TypeId) -> ValueId {
         self.b.read(Place::ClassField(this, fid), ty)
@@ -1575,6 +1787,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         p
     }
+}
+
+/// A nested object (see `Nested`) resolved at run time.
+#[derive(Clone, Copy)]
+struct NestedH {
+    hl: LocalId,
+    pres: LocalId,
+    hty: TypeId,
+    cls: ClassId,
 }
 
 /// The hidden virtual `randomize` method of a class.
@@ -1598,13 +1819,31 @@ pub(crate) fn rand_method<'d>(
 
     let tab = lw.var_table(ci.sym);
     let (blocks, _names) = lw.class_blocks(ci.sym);
+    // the objects solved together with this one (18.5.8): resolved once, with their hooks
+    let nested_info: Vec<(Vec<SSym<'d>>, SSym<'d>)> =
+        tab.nested.iter().map(|n| (n.via.clone(), n.class)).collect();
+    let nested_ids: Vec<Vec<SymbolId>> = nested_info
+        .iter()
+        .map(|(v, _)| v.iter().map(|h| h.id()).collect())
+        .collect();
+    let mut nhs: Vec<NestedH> = Vec::new();
+    for (via, _) in &nested_info {
+        let nh = lw.nested_handle(this, via);
+        nhs.push(nh);
+    }
+    for nh in &nhs {
+        lw.when_present(nh, 1, false, |lw, h| {
+            lw.rand_hook(nh.cls, "pre_randomize", h);
+            lw.b.uint(1, 0)
+        });
+    }
     let mut pb = Pb::new(tab);
     pb.degrade = true;
     pb.defer_ok = true;
     // variables and their state arguments
     let nvars = pb.tab.vars.len();
     let mut cur_args: Vec<u32> = Vec::new();
-    let mut prop_mode: HashMap<usize, u32> = HashMap::new();
+    let mut prop_mode: HashMap<(usize, usize), u32> = HashMap::new();
     let rm_f = lw.hidden_field(ci.id, 1);
     let cm_f = lw.hidden_field(ci.id, 2);
     let rc_f = lw.hidden_field(ci.id, 0);
@@ -1612,8 +1851,9 @@ pub(crate) fn rand_method<'d>(
         |lw: &Lower<'_, '_, 'd, '_>, prop: SSym<'d>| lw.cx.classes.field.get(&prop.id()).copied();
     let mut var_fields: Vec<Option<(carc_ir::FieldId, TypeId)>> = Vec::new();
     for i in 0..nvars {
-        let (prop, pidx, path, w, s, randc, size_of) = {
+        let (prop, pidx, path, w, s, randc, size_of, ni) = {
             let v = &pb.tab.vars[i];
+            let ids: Vec<SymbolId> = v.via.iter().map(|h| h.id()).collect();
             (
                 v.prop,
                 v.pidx,
@@ -1622,6 +1862,7 @@ pub(crate) fn rand_method<'d>(
                 v.signed,
                 v.randc,
                 v.size_of,
+                nested_ids.iter().position(|n| *n == ids).filter(|_| !v.via.is_empty()),
             )
         };
         let Some((_, fid, fty)) = field_of(&lw, prop) else {
@@ -1630,9 +1871,14 @@ pub(crate) fn rand_method<'d>(
         };
         var_fields.push(Some((fid, fty)));
         // current value
-        let place = lw.elem_place(this, fid, &path);
         let ety = elem_type(&mut lw, fty, path.len());
-        let cur = if size_of.is_some() {
+        let cur = if let Some(ni) = ni {
+            lw.when_present(&nhs[ni], w, s, |lw, h| {
+                let place = lw.elem_place(h, fid, &path);
+                lw.b.read(place, ety)
+            })
+        } else if size_of.is_some() {
+            let place = lw.elem_place(this, fid, &path);
             // the size variable of a dynamic array: its current length
             lw.b.emit(
                 int_t,
@@ -1644,6 +1890,7 @@ pub(crate) fn rand_method<'d>(
                 },
             )
         } else {
+            let place = lw.elem_place(this, fid, &path);
             lw.b.read(place, ety)
         };
         let curn = lw.state_arg(&mut pb, cur, w, s);
@@ -1652,19 +1899,38 @@ pub(crate) fn rand_method<'d>(
         };
         cur_args.push(cur_idx);
         // rand_mode bit of the property
-        let mode_idx = *prop_mode.entry(pidx).or_insert_with(|| {
-            let bit = match rm_f {
-                Some(f) => {
-                    let sv = lw.this_read(this, f, st);
-                    let idx = lw.b.uint(32, (pidx * 2) as u64);
-                    let bt = lw.b.types().bits(1, false, false);
-                    lw.sys_emit(
-                        bt,
-                        SysFn::RandMode { set: false },
-                        vec![Arg::Val(sv), Arg::Val(idx)],
-                    )
+        let mode_idx = *prop_mode.entry((ni.unwrap_or(usize::MAX), pidx)).or_insert_with(|| {
+            let bit = match ni {
+                Some(ni) => {
+                    let nh = nhs[ni];
+                    let nrm = lw.hidden_field(nh.cls, 1);
+                    lw.when_present(&nh, 1, false, |lw, h| match nrm {
+                        Some(f) => {
+                            let sv = lw.this_read(h, f, st);
+                            let idx = lw.b.uint(32, (pidx * 2) as u64);
+                            let bt = lw.b.types().bits(1, false, false);
+                            lw.sys_emit(
+                                bt,
+                                SysFn::RandMode { set: false },
+                                vec![Arg::Val(sv), Arg::Val(idx)],
+                            )
+                        }
+                        None => lw.b.uint(1, 1),
+                    })
                 }
-                None => lw.b.uint(1, 1),
+                None => match rm_f {
+                    Some(f) => {
+                        let sv = lw.this_read(this, f, st);
+                        let idx = lw.b.uint(32, (pidx * 2) as u64);
+                        let bt = lw.b.types().bits(1, false, false);
+                        lw.sys_emit(
+                            bt,
+                            SysFn::RandMode { set: false },
+                            vec![Arg::Val(sv), Arg::Val(idx)],
+                        )
+                    }
+                    None => lw.b.uint(1, 1),
+                },
             };
             let n = lw.state_arg(&mut pb, bit, 1, false);
             match n.k {
@@ -1700,7 +1966,7 @@ pub(crate) fn rand_method<'d>(
             s: sg,
             size_var,
             cur,
-            mode: prop_mode.get(&pidx).copied(),
+            mode: prop_mode.get(&(usize::MAX, pidx)).copied(),
         });
     }
     // a random enum takes only its members
@@ -1741,7 +2007,7 @@ pub(crate) fn rand_method<'d>(
             let Some(vals) = pb.tab.enums.get(&pid).cloned() else {
                 continue;
             };
-            let Some(mode) = prop_mode.get(&pidx).copied() else {
+            let Some(mode) = prop_mode.get(&(usize::MAX, pidx)).copied() else {
                 continue;
             };
             let slot = pb.next_slot;
@@ -1806,6 +2072,72 @@ pub(crate) fn rand_method<'d>(
         let label = lw.block_label(blk.sym, Some(tree));
         pb.prog.blocks.push(Block { en, cons, label });
     }
+    // the constraints of the nested objects (18.5.8) join the same system
+    for (ni, (via, cls)) in nested_info.iter().enumerate() {
+        let nh = nhs[ni];
+        let (nblocks, _) = lw.class_blocks(*cls);
+        let ncm_f = lw.hidden_field(nh.cls, 2);
+        let a0 = pb.args.len();
+        let (thenb, joinb) = (lw.b.new_block(), lw.b.new_block());
+        let bt1 = lw.b.types().bits(1, false, false);
+        let pr = lw.b.read(Place::Local(nh.pres), bt1);
+        lw.b.branch(pr, thenb, joinb);
+        lw.b.switch_to(thenb);
+        let h = lw.b.read(Place::Local(nh.hl), nh.hty);
+        let hloc = lw.b.local("$nthis", nh.hty);
+        lw.b.write(Place::Local(hloc), h, WriteKind::Blocking);
+        let saved = (lw.this, lw.cur_class, lw.cur_class_sym);
+        lw.this = Some((hloc, nh.hty));
+        lw.cur_class = Some(nh.cls);
+        lw.cur_class_sym = Some(*cls);
+        pb.prefix = via.iter().map(|v| v.id()).collect();
+        let mut staged: Vec<Block> = Vec::new();
+        for blk in &nblocks {
+            let en = ncm_f.map(|f| {
+                let sv = lw.this_read(h, f, st);
+                let idx = lw.b.uint(32, (blk.cm * 2) as u64);
+                let bit = lw.sys_emit(
+                    bt1,
+                    SysFn::RandMode { set: false },
+                    vec![Arg::Val(sv), Arg::Val(idx)],
+                );
+                lw.state_arg(&mut pb, bit, 1, false)
+            });
+            let Some(tree) = blk.sym.constraint_block_constraints() else {
+                continue;
+            };
+            let mut cons = Vec::new();
+            lw.rcon(&mut pb, tree, &None, &mut cons);
+            if pb.bad {
+                pb.bad = false;
+                let why = pb.msgs.drain(..).collect::<Vec<_>>().join("; ");
+                warn_msgs.push(format!(
+                    "randomize(): constraint '{}' ignored: unsupported {why}",
+                    blk.sym.name()
+                ));
+                continue;
+            }
+            let label = lw.block_label(blk.sym, Some(tree));
+            staged.push(Block { en, cons, label });
+        }
+        pb.prefix.clear();
+        (lw.this, lw.cur_class, lw.cur_class_sym) = saved;
+        // values made inside the branch are spilled to locals for the code after the join
+        let mut spills = Vec::new();
+        for i in a0..pb.args.len() {
+            let v = pb.args[i];
+            let t = lw.b.ty(v);
+            let l = lw.b.local("$ns", t);
+            lw.b.write(Place::Local(l), v, WriteKind::Blocking);
+            spills.push((i, l, t));
+        }
+        lw.b.jump(joinb);
+        lw.b.switch_to(joinb);
+        for (i, l, t) in spills {
+            pb.args[i] = lw.b.read(Place::Local(l), t);
+        }
+        pb.prog.blocks.extend(staged);
+    }
     for m in &warn_msgs {
         let st = lw.b.types().string();
         let text = lw.b.konst(st, Const::Str(format!("%Warning: {m}\n")));
@@ -1855,15 +2187,29 @@ pub(crate) fn rand_method<'d>(
             let frozen: Vec<u32> = pb.frozen.iter().copied().filter(|v| (*v as usize) < nvars).collect();
             for v in frozen {
                 let Some((fid, fty)) = var_fields[v as usize] else { continue };
-                let (w, sg, path) = {
+                let (w, sg, path, ni) = {
                     let rv = &pb.tab.vars[v as usize];
-                    (rv.w, rv.signed, rv.path.clone())
+                    let ids: Vec<SymbolId> = rv.via.iter().map(|h| h.id()).collect();
+                    (
+                        rv.w,
+                        rv.signed,
+                        rv.path.clone(),
+                        nested_ids.iter().position(|n| *n == ids).filter(|_| !rv.via.is_empty()),
+                    )
                 };
-                let place = lw.elem_place(this, fid, &path);
                 let ety = elem_type(&mut lw, fty, path.len());
-                let cur = lw.b.read(place, ety);
                 let bt = lw.b.types().bits(w, sg, false);
-                let cur = lw.convert(cur, bt);
+                let cur = match ni {
+                    Some(ni) => lw.when_present(&nhs[ni], w, sg, |lw, h| {
+                        let place = lw.elem_place(h, fid, &path);
+                        lw.b.read(place, ety)
+                    }),
+                    None => {
+                        let place = lw.elem_place(this, fid, &path);
+                        let cur = lw.b.read(place, ety);
+                        lw.convert(cur, bt)
+                    }
+                };
                 args_b[cur_args[v as usize] as usize] = cur;
             }
             let calls = pb.calls.clone();
@@ -1921,9 +2267,15 @@ pub(crate) fn rand_method<'d>(
         }
         let mut off = 0u32;
         for (i, vf) in var_fields.iter().enumerate() {
-            let (w, path, is_size) = {
+            let (w, path, is_size, ni) = {
                 let v = &pb.tab.vars[i];
-                (v.w, v.path.clone(), v.size_of.is_some())
+                let ids: Vec<SymbolId> = v.via.iter().map(|h| h.id()).collect();
+                (
+                    v.w,
+                    v.path.clone(),
+                    v.size_of.is_some(),
+                    nested_ids.iter().position(|n| *n == ids).filter(|_| !v.via.is_empty()),
+                )
             };
             let Some((fid, fty)) = *vf else {
                 continue;
@@ -1940,10 +2292,21 @@ pub(crate) fn rand_method<'d>(
                 vec![Arg::Val(res)],
             );
             off += w.div_ceil(8).max(1);
-            let place = lw.elem_place(this, fid, &path);
             let ety = elem_type(&mut lw, fty, path.len());
             let v = lw.convert(v, ety);
-            lw.b.write(place, v, WriteKind::Blocking);
+            match ni {
+                Some(ni) => {
+                    lw.when_present(&nhs[ni], 1, false, |lw, h| {
+                        let place = lw.elem_place(h, fid, &path);
+                        lw.b.write(place, v, WriteKind::Blocking);
+                        lw.b.uint(1, 0)
+                    });
+                }
+                None => {
+                    let place = lw.elem_place(this, fid, &path);
+                    lw.b.write(place, v, WriteKind::Blocking);
+                }
+            }
         }
         // dynamic arrays and queues come back whole
         for k in 0..narr {
@@ -2001,6 +2364,12 @@ pub(crate) fn rand_method<'d>(
         lw.b.write(Place::Local(okl), nz, WriteKind::Blocking);
         lw.b.jump(nextb);
         lw.b.switch_to(nextb);
+    }
+    for nh in &nhs {
+        lw.when_present(nh, 1, false, |lw, h| {
+            lw.rand_hook(nh.cls, "post_randomize", h);
+            lw.b.uint(1, 0)
+        });
     }
     lw.rand_hook(ci.id, "post_randomize", this);
     let okv = lw.b.read(Place::Local(okl), int_t);
@@ -2234,11 +2603,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// The property `e` names as a whole, whether or not it is declared `rand`.
-    fn rand_ref_any(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<SymbolId> {
+    fn rand_ref_any(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<Vec<SymbolId>> {
         self.rand_ref(pb, e).or_else(|| match e.kind() {
             EK::MemberAccess => {
                 let f = e.member_symbol()?;
-                pb.tab.props.contains_key(&f.id()).then(|| f.id())
+                pb.tab.props.contains_key(&vec![f.id()]).then(|| vec![f.id()])
             }
             _ => None,
         })
@@ -2321,7 +2690,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     size_var: kvar,
                 });
                 pb.tab.props.insert(
-                    sym.id(),
+                    vec![sym.id()],
                     RProp {
                         first: kvar,
                         dyn_arr: Some(karr),
@@ -2368,7 +2737,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             if target.kind() == EK::NamedValue
                 && let Some(sym) = target.referenced_symbol()
             {
-                pb.locals.insert(sym.id(), (k, w, s));
+                pb.locals.insert(vec![sym.id()], (k, w, s));
             }
             targets.push(T::Scalar(place, pty, w));
         }

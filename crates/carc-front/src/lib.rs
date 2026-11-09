@@ -33,3 +33,18 @@ pub use compile::{
     AnalysisHook, ItemFilter, compile, compile_with, compile_with_filter, preprocess_only,
 };
 pub use diag_router::{DiagRouter, RoutePolicy};
+
+/// Run `f`, a call that makes slang format diagnostic messages (`Design::diagnostics()`,
+/// `Analysis::diagnostics()`), under a process-wide lock.
+///
+/// slang installs ONE `TypeArgFormatter` as the default for every `DiagnosticEngine` in the
+/// process; it keeps mutable hash sets (`seenTypes`, `typesToDisambiguate`) that each formatted
+/// message clears and refills. Two threads formatting messages with `const Type*` arguments at
+/// once race on them and abort in boost `unchecked_rehash` (see `docs/spikes/v8-idxsel.md`).
+pub fn with_diag_format_lock<R>(f: impl FnOnce() -> R) -> R {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    f()
+}

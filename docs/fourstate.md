@@ -149,3 +149,24 @@ native (VeeR-EL2: about 4 500 of 17 700 units stay on the event kernel, 1 380 of
 they need wide four-state operations in the four-state body (the `Q` type stops at 128 bits) and `bvq`-style element
 access in `body.rs`. Fast bodies for array readers need a per-word guard with an undo of blocking stores. Calls and
 four-state locals need a callee analysis before they get a fast body. Build time is not at 1.3x (see the table below).
+
+### Measured (lane v8-xspec1, 2026-11-09; native-only, CPUs 16-27 shared, load noisy)
+
+Built from the lane tip, `tools/bench/rtlmeter_carc.py`; build "user" is CPU seconds. `instructions:u` (min of 3) was not
+taken: the four-state runs did not finish in a useful time, so the CPU seconds of one run stand in.
+
+| design / test | `--two-state` | four-state default | ratio |
+|---|---|---|---|
+| XuanTie-E902 `cmark` build (user) | 36 s (wall 20 s) | 293 s (wall 135 s) | 8x (6.7x wall) |
+| XuanTie-E902 `cmark` run, CPU | 130 s | not finished after 1270 s (killed) | > 9.8x |
+| Vortex `sane` build (user) | 730 s (wall 246 s) | 3952 s (wall 1135 s) | 5.4x (4.6x wall) |
+| Vortex `sane` `sgemm` run, CPU | 28.6 s | timeout at 600 s | > 21x |
+| VeeR-EL2 `hello` with `--x-initial 0` run, CPU | 0.03 s | 7.97 s (was 24.4 s at v8-f4perf; stdout equals Verilator's) | 270x (was 810x) |
+| VeeR-EL2 `--x-initial 0` build (wall) | 32-48 s | 130 s (was 192 s) | 2.7-4x |
+
+Targets (CPU within 1.1x, build within 1.3x) are **not met**. VeeR-EL2's first plan keeps 16 945 of 17 761 units static
+(two-state: 16 956 of 17 772), the replans then settle at about 12 000 static units (the units over wider-than-64-bit
+variables, arrays that event-driven code touches and element values wider than 128 bits stay on the kernel). Build
+time grows because every unit over four-state values is emitted twice and the four-state body is `Q` code. The EL2 dhry,
+E902 and Vortex `instructions:u` comparisons need slice 2 (wide variables, arrays touched by the testbench) before they
+can finish.

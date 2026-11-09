@@ -12,7 +12,7 @@
 use crate::expr::Lower;
 use crate::sva::{CNT_W, Eng};
 use crate::sva_ast::Parser;
-use carc_ir::{BinOp, EventExpr, Place, TypeId, UnOp, ValueId, WriteKind};
+use carc_ir::{BinOp, EventExpr, Idx, Place, TypeId, UnOp, ValueId, WriteKind};
 use sv_lang::{Expression, Statement};
 use sv_lang_kinds::AssertionExprKind as AK;
 
@@ -184,6 +184,53 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.clocking_event(ci)
     }
 
+    /// `default disable iff [!]name;` declared in the module of assertion `s` (16.15), when the
+    /// assertion has no `disable iff` of its own: the variable and whether the condition is its
+    /// negation. Only a plain (possibly negated) variable name is recognised.
+    fn default_disable(&mut self, s: Statement<'d>) -> Option<(carc_ir::VarId, bool)> {
+        let trees = self.cx.design.syntax_trees();
+        for t in &trees {
+            let Some(mut n) = s.syntax(t) else { continue };
+            while let Some(p) = n.parent() {
+                n = p;
+            }
+            let text = n
+                .descendants()
+                .find(|d| d.kind() == sv_lang_kinds::SyntaxKind::DefaultDisableDeclaration)?
+                .text();
+            let cond = text
+                .trim()
+                .trim_end_matches(';')
+                .trim()
+                .strip_prefix("default")?
+                .trim()
+                .strip_prefix("disable")?
+                .trim()
+                .strip_prefix("iff")?
+                .trim();
+            let (neg, name) = match cond.strip_prefix(['!', '~']) {
+                Some(r) => (true, r.trim()),
+                None => (false, cond),
+            };
+            let name = name.trim_start_matches('(').trim_end_matches(')').trim();
+            let v = *self.cx.info().var_by_name.get(name)?;
+            return Some((v, neg));
+        }
+        None
+    }
+
+    /// The value of a default disable condition.
+    fn default_disable_value(&mut self, d: (carc_ir::VarId, bool)) -> ValueId {
+        let ty = self.cx.info().var_ty[d.0.index()];
+        let v = self.b.read(Place::Var(d.0), ty);
+        let c = self.cond_bit(v);
+        if d.1 {
+            self.b.un(UnOp::LogNot, c)
+        } else {
+            c
+        }
+    }
+
     /// The body of the process that aborts the attempts of an assertion whenever its `disable iff`
     /// condition becomes true, between clock ticks too (IEEE 1800-2023 16.12.14).
     pub(crate) fn lower_disable_clear(&mut self, dc: crate::expr::DisClear<'d>) {
@@ -191,6 +238,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         for &d in &dc.disable {
             let v = self.expr(d);
             let c = self.cond_bit(v);
+            dis = Some(match dis {
+                Some(x) => self.b.bin(BinOp::LogOr, x, c),
+                None => c,
+            });
+        }
+        if let Some(d) = dc.default {
+            let c = self.default_disable_value(d);
             dis = Some(match dis {
                 Some(x) => self.b.bin(BinOp::LogOr, x, c),
                 None => c,
@@ -422,6 +476,18 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 None => c,
             });
         }
+        let default_dis = if root.disable.is_empty() {
+            self.default_disable(s)
+        } else {
+            None
+        };
+        if let Some(d) = default_dis {
+            let c = self.default_disable_value(d);
+            dis = Some(match dis {
+                Some(x) => self.b.bin(BinOp::LogOr, x, c),
+                None => c,
+            });
+        }
         let dis = Some(match dis {
             Some(d) => self.b.bin(BinOp::LogOr, d, killed),
             None => killed,
@@ -475,9 +541,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             return;
         };
         // Between ticks the condition also aborts the attempts (a process of its own).
-        if !root.disable.is_empty() && !state.is_empty() {
+        if (!root.disable.is_empty() || default_dis.is_some()) && !state.is_empty() {
             self.cx.dis_clears.push(crate::expr::DisClear {
                 disable: root.disable.clone(),
+                default: default_dis,
                 state: state.clone(),
             });
         }

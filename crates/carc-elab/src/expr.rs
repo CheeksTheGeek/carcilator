@@ -156,6 +156,8 @@ impl<'a, 'd> Cx<'a, 'd> {
 /// The asynchronous abort of a concurrent assertion's attempts (`lower_disable_clear`).
 pub(crate) struct DisClear<'d> {
     pub disable: Vec<sv_lang::Expression<'d>>,
+    /// `default disable iff [!]name;` of the scope: the variable and whether it is negated.
+    pub default: Option<(carc_ir::VarId, bool)>,
     pub state: Vec<(carc_ir::VarId, u32)>,
 }
 

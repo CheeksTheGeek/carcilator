@@ -2938,14 +2938,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             };
         }
         if st.is_integral() && tc.is_integral() {
-            // The operand is extended according to the signedness of the type it is converted
-            // to (LRM 11.8.2): a signed operand of an unsigned expression is zero-extended.
-            let widens = self
-                .b
-                .types()
-                .bits_info(ty)
-                .zip(self.bi(v))
-                .is_some_and(|(t, s)| t.width > s.width && s.signed && !t.signed);
+            // A signed operand of an unsigned expression is zero-extended (LRM 11.8.2). Only a
+            // propagated conversion (kind 1) is such an operand; a cast or an assignment
+            // extends by the operand's own signedness (LRM 6.24.1, 10.7).
+            let widens = e.conversion_kind() == Some(1)
+                && self
+                    .b
+                    .types()
+                    .bits_info(ty)
+                    .zip(self.bi(v))
+                    .is_some_and(|(t, s)| t.width > s.width && s.signed && !t.signed);
             let v = if widens {
                 let i = self.b.info(v);
                 self.b.cast(v, false, i.four_state)

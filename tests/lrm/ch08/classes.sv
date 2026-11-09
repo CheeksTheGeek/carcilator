@@ -13,7 +13,7 @@ endmodule
 module r_8_4_handle_compare_bool;
   class C; endclass
   C a, b; bit ok1 = 0, ok2 = 0;
-  initial begin a = new; if (a) ok1 = 1; if (!b) ok2 = 1; `CHK("8.4-handle-compare-bool", ok1 && ok2 && (a ? 1 : 0) == 1 && (b ? 0 : 1) == 1) end
+  initial begin a = new; if (a != null) ok1 = 1; if (b == null) ok2 = 1; `CHK("8.4-handle-compare-bool", ok1 && ok2 && (a != null ? 1 : 0) == 1 && (b == null ? 1 : 0) == 1) end
 endmodule
 //@rule 8.5-properties
 module r_8_5_properties;

@@ -2090,6 +2090,7 @@ fn build_def<'d>(
         scope_ids: std::collections::HashMap::new(),
         ext_disabled: None,
         force_sites: Vec::new(),
+        expr_events: Vec::new(),
         force_act: Default::default(),
         force_epoch: Default::default(),
         vif_pts: std::collections::HashMap::new(),
@@ -2222,6 +2223,20 @@ fn build_def<'d>(
         def.procs.push(Process {
             kind: ProcKind::Always,
             sens: sens.map_or(Sensitivity::None, Sensitivity::Explicit),
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // Expressions used as events: a process that keeps a hidden variable equal to each.
+    for (v, e) in std::mem::take(&mut cx.expr_events) {
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        lw.lower_expr_event(v, e);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: ProcKind::AlwaysComb,
+            sens: Sensitivity::Implicit,
             body: bid,
             loc: SrcLoc::NONE,
         });
@@ -2420,6 +2435,7 @@ fn build_pkg<'d>(
         scope_ids: std::collections::HashMap::new(),
         ext_disabled: None,
         force_sites: Vec::new(),
+        expr_events: Vec::new(),
         force_act: Default::default(),
         force_epoch: Default::default(),
         vif_pts: std::collections::HashMap::new(),

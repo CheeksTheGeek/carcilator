@@ -58,6 +58,9 @@ pub(crate) struct Cx<'a, 'd> {
     /// `force lhs = rhs` sites that keep following `rhs` until released (LRM 10.6.2), lowered to
     /// one process each by `defs` once the item bodies are done.
     pub force_sites: Vec<ForceSite<'d>>,
+    /// Hidden variables that follow an expression used as an event (`@(a + b)`), and the
+    /// expression; `defs` builds the process that keeps each up to date.
+    pub expr_events: Vec<(carc_ir::VarId, Expression<'d>)>,
     /// Per forced lvalue (root symbol, selection key): the hidden variable naming the site in force.
     pub force_act: HashMap<(SymbolId, String), VarId>,
     /// Per forced root symbol: hidden variables (force epoch, assign epoch, force-active flag).
@@ -3408,6 +3411,40 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.set_loc(sp);
         let nb = e.is_nonblocking() == Some(true);
         let timing = e.assignment_timing().filter(|_| !self.cx.mode.no_timing);
+        // `a <= @(ev) b;`: the right-hand side is evaluated now, a child thread waits for the
+        // event and then schedules the update (LRM 9.4.5); the issuing thread goes on.
+        if nb
+            && multi.is_none()
+            && let Some(n) = timing
+            && let Some(tc) = n
+                .as_timing_control()
+                .filter(|t| matches!(t.kind(), TK::SignalEvent | TK::EventList))
+        {
+            let Some(ev) = self.event_expr(tc, sp) else {
+                return val;
+            };
+            let pty_v = self.b.ty(val);
+            let tmp = self.b.local("$nbev", pty_v);
+            self.b.write(Place::Local(tmp), val, WriteKind::Blocking);
+            let (child, resume, fired) = (
+                self.b.new_block(),
+                self.b.new_block(),
+                self.b.new_block(),
+            );
+            self.b.terminate(carc_ir::Terminator::Fork {
+                branches: vec![child],
+                join: carc_ir::JoinKind::JoinNone,
+                resume,
+            });
+            self.b.switch_to(child);
+            self.b.wait(ev, fired);
+            self.b.switch_to(fired);
+            let v = self.b.read(Place::Local(tmp), pty_v);
+            self.b.write(p, v, WriteKind::NonBlocking { delay: None });
+            self.b.jump(resume);
+            self.b.switch_to(resume);
+            return val;
+        }
         let kind = if nb {
             let delay = match timing {
                 None => None,

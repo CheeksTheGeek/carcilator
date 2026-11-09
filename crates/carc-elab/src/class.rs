@@ -615,6 +615,7 @@ pub(crate) fn build_class<'d>(
         scope_ids: std::collections::HashMap::new(),
         ext_disabled: None,
         force_sites: Vec::new(),
+        expr_events: Vec::new(),
         force_act: Default::default(),
         force_epoch: Default::default(),
         vif_pts: std::collections::HashMap::new(),

@@ -558,9 +558,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let blocking = !name.starts_with("try_");
                 let take = name.ends_with("get");
                 let (p, pty) = self.place(*args.first()?)?;
-                let Some((tag, qf, qty)) = self.tl_kind(pty, info) else {
-                    return None;
-                };
+                let (tag, qf, qty) = self.tl_kind(pty, info)?;
                 let res = self.b.local("res", int);
                 let zero = self.b.sint(32, 0);
                 self.b.assign(Place::Local(res), zero);

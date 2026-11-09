@@ -26,6 +26,9 @@ pub(crate) struct VifMulti {
     pub places: Vec<(Place, TypeId)>,
 }
 
+/// The subroutine, the places bound to its `ref` formals and the types of their address values.
+pub(crate) type CloneKey = (SymbolId, Vec<(SymbolId, Place)>, Vec<TypeId>);
+
 /// A copy of a subroutine whose `ref` formals are replaced by places of the caller's world.
 #[derive(Clone)]
 pub(crate) struct CloneReq<'d> {
@@ -81,7 +84,7 @@ pub(crate) struct Cx<'a, 'd> {
     /// Named blocks that a `disable` in another process or subroutine of the definition names.
     pub ext_disables: Option<HashSet<SymbolId>>,
     pub clone_reqs: Vec<CloneReq<'d>>,
-    pub clone_ids: HashMap<(SymbolId, Vec<(SymbolId, Place)>, Vec<TypeId>), carc_ir::FuncId>,
+    pub clone_ids: HashMap<CloneKey, carc_ir::FuncId>,
     /// The item being lowered can carry Z (`zset`): its expressions stay four-state in `nets4` mode.
     pub item_z: bool,
     /// Lowering an `initial`/`always` process (not a function or a continuous assignment).
@@ -3774,6 +3777,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         && f.declared_type()
                             .or_else(|| f.value_type())
                             .is_some_and(|t| t.canonical().is_event())))
+                && !names_dynamic_element(*a)
                 && let Some((p, cty)) = self.place(*a)
                 && matches!(
                     p.root(),
@@ -4279,5 +4283,34 @@ fn bounds_of(w: u32, signed: bool) -> (i128, i128) {
         (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
     } else {
         (0, (1i128 << w) - 1)
+    }
+}
+
+/// Does the actual `e` select an element of a dynamically sized array, queue or associative
+/// array? Such a `ref` argument may be outdated while the callee runs (LRM 13.5.2: the element
+/// goes on existing for the callee), so it stays a copy, not a place.
+fn names_dynamic_element(e: Expression<'_>) -> bool {
+    let mut cur = e;
+    loop {
+        match cur.kind() {
+            EK::ElementSelect | EK::RangeSelect => {
+                let ops = cur.operands();
+                let Some(&base) = ops.first() else {
+                    return false;
+                };
+                if base.expr_type().is_some_and(|t| {
+                    let t = t.canonical();
+                    t.is_queue() || t.is_associative_array() || t.is_dynamically_sized_array()
+                }) {
+                    return true;
+                }
+                cur = base;
+            }
+            EK::MemberAccess => match cur.operands().first() {
+                Some(&b) => cur = b,
+                None => return false,
+            },
+            _ => return false,
+        }
     }
 }

@@ -503,11 +503,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let now = self.sys_emit(t64, SysFn::Time, vec![]);
         let t0 = self.b.read(Place::Local(tstart), t64);
         let same = self.b.bin(BinOp::Eq, now, t0);
-        for k in 0..n {
-            let cur = self.b.read(Place::Local(seen[k]), bit);
+        for &sk in &seen {
+            let cur = self.b.read(Place::Local(sk), bit);
             let keep = self.b.bin(BinOp::And, cur, same);
             let keep = self.fit(keep, bit);
-            self.b.assign(Place::Local(seen[k]), keep);
+            self.b.assign(Place::Local(sk), keep);
         }
         self.b.assign(Place::Local(tstart), now);
         for (k, p) in places.iter().enumerate() {

@@ -35,8 +35,10 @@ module t;
   `CLKGEN
   `SIG(b, 16'b0110000000000000)
   int n = 0;
-  cover sequence (@(posedge clk) b[->2]) n++;                       // attempts at ticks 0, 1, 2 each match at tick 2
-  initial begin #(10*18+7); chk("16.9.2.goto-attempt-may-start-on-false-tick", n == 3); $finish; end
+  // IEEE 1800-2023 16.9.2: b[->2] is (!b[*0:$] ##1 b)[*2]. With b = 0,1,1,0,... the attempts at ticks 0 and 1
+  // match at tick 2 (the attempt at tick 2 would need a second true b, there is none): 2 matches, not 3.
+  cover sequence (@(posedge clk) b[->2]) n++;
+  initial begin #(10*18+7); chk("16.9.2.goto-attempt-may-start-on-false-tick", n == 2); $finish; end
 endmodule
 //// PROBE cover_seq_unbounded
 module t;

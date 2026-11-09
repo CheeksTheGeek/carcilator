@@ -117,7 +117,13 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 }
                 let mut fail_vec = None;
                 let bads = if latency(s).is_none() {
-                    Vec::new()
+                    // The attempts are merged: the sequence fails when no thread is left (the
+                    // first element of `b[+]` is false, a guard killed the last thread).
+                    let nm = self.lw.b.un(UnOp::Not, o.m);
+                    let nc = self.lw.b.un(UnOp::Not, o.cont);
+                    let t = self.lw.b.bin(BinOp::And, o.alive, nm);
+                    let fail = self.lw.b.bin(BinOp::And, t, nc);
+                    self.age_bits(fail, w)
                 } else if w > 1 && has_range(s) {
                     // Verilator rejects an attempt over a delay or repetition range only when its
                     // last endpoint has passed (V3AssertNfa keeps it in a ring until then), so an

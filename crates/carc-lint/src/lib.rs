@@ -13,6 +13,7 @@
 //! and returns the rest for the generic router.
 
 mod case;
+mod chk17;
 mod cmpconst;
 mod concat;
 mod constraint;
@@ -48,6 +49,7 @@ pub fn hook(
     diag: &mut Diag,
 ) -> Vec<Diagnostic> {
     let mut cx = Ctx::new(design, analysis, opts, diag);
+    chk17::run(&mut cx);
     seq::run(&mut cx);
     misc::run(&mut cx);
     case::run(&mut cx);

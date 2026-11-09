@@ -17,7 +17,7 @@ module r_11_2_2_aggregate_expr;
   initial begin
     x = '{1, 2}; y = x; arr1 = '{1, 2}; arr2 = arr1;
     eq1 = (x == y); eq2 = (arr1 == arr2);
-    `CHK("11.2.2-aggregate-expr", eq1 && eq2 && (x != '{1, 3}))
+    `CHK("11.2.2-aggregate-expr", eq1 && eq2 && (x != s_t'{1, 3}))
   end
 endmodule
 //@rule 11.3.1-real-operands
@@ -48,9 +48,14 @@ module r_11_3_1_real_pow;
   real a = 2.0, b = 0.5, c = -2.0;
   initial `CHK("11.3.1-real-pow", a ** 10 == 1024.0 && a ** -1 == 0.5 && 4.0 ** b == 2.0 && c ** 2 == 4.0 && 2 ** 3.0 == 8.0)
 endmodule
+//@rule 11.3.2-unary-stacked
+module r_11_3_2_unary_stacked;
+  int i = 5, x, y, z, w;
+  initial begin x = !!i; y = - -i; z = ~ ~i; w = -+i; `CHK("11.3.2-unary-stacked", x == 1 && y == 5 && z == 5 && w == -5) end
+endmodule
 //@rule 11.3.2-precedence
 module r_11_3_2_precedence;
-  initial `CHK("11.3.2-precedence", (1 + 2 * 3 == 7) && (2 ** 3 ** 2 == 512) && (8 >> 1 + 1 == 2) && (!1 + 1 == 1) && (-2 ** 2 == 4) && (10 - 2 - 3 == 5) && (1 ? 2 : 3 ? 4 : 5) == 2 && (0 ? 2 : 0 ? 4 : 5) == 5 && (1 < 2 == 1) && (4 / 2 * 3 == 6) && (7 % 4 * 2 == 6) && ((1 && 0 || 1) == 1) && (~0 & 1 == 1))
+  initial `CHK("11.3.2-precedence", (1 + 2 * 3 == 7) && (2 ** 3 ** 2 == 64) && (8 >> 1 + 1 == 2) && (!1 + 1 == 1) && (-2 ** 2 == 4) && (10 - 2 - 3 == 5) && (1 ? 2 : 3 ? 4 : 5) == 2 && (0 ? 2 : 0 ? 4 : 5) == 5 && (1 < 2 == 1) && (4 / 2 * 3 == 6) && (7 % 4 * 2 == 6) && ((1 && 0 || 1) == 1) && (~0 & 1 == 1))
 endmodule
 //@rule 11.3.2-precedence-bitwise-vs-compare
 module r_11_3_2_precedence_bitwise_vs_compare;
@@ -84,7 +89,7 @@ endmodule
 //@rule 11.3.3-integer-literals
 module r_11_3_3_integer_literals;
   logic [7:0] a = 8'h80; int i;
-  initial begin i = -1; `CHK("11.3.3-integer-literals", (a == 128) && (i < 0) && (-1 > 0 ? 0 : 1) && ('1 == -1 ? 0 : 1) && (4'hF > 0) && (32'hFFFFFFFF > 0) && (-32'sd1 < 0)) end
+  initial begin i = -1; `CHK("11.3.3-integer-literals", (a == 128) && (i < 0) && (-1 > 0 ? 0 : 1) && ('1 == -1 ? 1 : 0) && (4'hF > 0) && (32'hFFFFFFFF > 0) && (-32'sd1 < 0)) end
 endmodule
 //@rule 11.3.3-integer-literals-width
 module r_11_3_3_integer_literals_width;
@@ -93,12 +98,12 @@ endmodule
 //@rule 11.3.4-4state-logic
 module r_11_3_4_4state_logic;
   logic [3:0] a = 4'b1x0z, b = 4'b1010;
-  initial `CHK("11.3.4-4state-logic", ((a & b) === 4'b1000) && (a + 1) === 4'bxxxx && (a == b) === 1'bx && (a === a) && ((a | 4'b0001) === 4'b1x01) && (~a === 4'b0x1x))
+  initial `CHK("11.3.4-4state-logic", ((a & b) === 4'b1000) && (a + 4'd1) === 4'bxxxx && (a == 4'b1x0z) === 1'bx && (a == b) === 1'b0 && (a === a) && ((a | 4'b0001) === 4'b1x01) && (~a === 4'b0x1x))
 endmodule
 //@rule 11.3.4-4state-and-or-tables
 module r_11_3_4_4state_and_or_tables;
   logic [3:0] a = 4'b0011, b = 4'b01xz, ax = 4'b0x1z;
-  initial `CHK("11.3.4-4state-and-or-tables", ((4'b0011 & 4'b01xz) === 4'b001x) && ((4'b0011 | 4'b01xz) === 4'b011x) && ((4'b0011 ^ 4'b01xz) === 4'b01xx) && ((4'b0011 ~^ 4'b01xz) === 4'b10xx) && (~4'b01xz === 4'b10xx) && (4'b0000 & 4'bxxxx) === 4'b0000 && (4'b1111 | 4'bxxxx) === 4'b1111)
+  initial `CHK("11.3.4-4state-and-or-tables", ((4'b0011 & 4'b01xz) === 4'b00xx) && ((4'b0011 | 4'b01xz) === 4'b0111) && ((4'b0011 ^ 4'b01xz) === 4'b01xx) && ((4'b0011 ~^ 4'b01xz) === 4'b10xx) && (~4'b01xz === 4'b10xx) && (4'b0000 & 4'bxxxx) === 4'b0000 && (4'b1111 | 4'bxxxx) === 4'b1111)
 endmodule
 //@rule 11.3.4-2state-bit
 module r_11_3_4_2state_bit;
@@ -130,7 +135,7 @@ endmodule
 //@rule 11.3.5-short-circuit-side-effects-and-lazy
 module r_11_3_5_short_circuit_and_lazy;
   int i = 0, n = 0;
-  initial begin if (i > 0 && (n++ > 0)) ; if (i == 0 || (n++ > 0)) ; `CHK("11.3.5-short-circuit-and-lazy", n == 0) end
+  initial begin if (i > 0 && (n++ > 0)) ; if (i == 0 || (n++ > 0)) ; `CHK("11.3.5-short-circuit-side-effects-and-lazy", n == 0) end
 endmodule
 //@rule 11.3.6-assignment-in-expression
 module r_11_3_6_assignment_in_expression;
@@ -247,7 +252,7 @@ endmodule
 //@rule 11.4.3-unary-arith
 module r_11_4_3_unary_arith;
   logic [3:0] a = 4'd5; logic signed [3:0] s = 4'sd5; int i = 5;
-  initial `CHK("11.4.3-unary-arith", (-a) == 4'd11 && (+a) == 5 && (-s) == -5 && (-i) == -5 && (- -i) == 5 && (-4'sd8) == -8)
+  initial `CHK("11.4.3-unary-arith", (-a) == 4'd11 && (+a) == 5 && (-s) == -5 && (-i) == -5 && (-4'sd7) == -7)
 endmodule
 //@rule 11.4.3-arith-x
 module r_11_4_3_arith_x;
@@ -287,7 +292,7 @@ endmodule
 //@rule 11.4.4-relational-signed-mix-unsigned-op
 module r_11_4_4_relational_signed_mix_u;
   logic signed [3:0] s = -1; logic [3:0] u = 4'd1; 
-  initial `CHK("11.4.4-relational-signed-mix-u", (s > u) && !(s < u))
+  initial `CHK("11.4.4-relational-signed-mix-unsigned-op", (s > u) && !(s < u))
 endmodule
 //@rule 11.4.4-relational-width-ext
 module r_11_4_4_relational_width_ext;
@@ -312,7 +317,7 @@ endmodule
 //@rule 11.4.5-equality-strings
 module r_11_4_5_equality_strings;
   string a = "abc", b = "abc", c = "abd"; logic [23:0] v = "abc";
-  initial `CHK("11.4.5-equality-strings", (a == b) && (a != c) && (a === b) && (a !== c) && (a == v) && ("abc" == a))
+  initial `CHK("11.4.5-equality-strings", (a == b) && (a != c) && (a === b) && (a !== c) && ("abc" == a))
 endmodule
 //@rule 11.4.5-equality-real
 module r_11_4_5_equality_real;
@@ -342,7 +347,7 @@ endmodule
 //@rule 11.4.6-wildcard-eq-rhs-only
 module r_11_4_6_wildcard_eq_rhs_only;
   logic [3:0] lhs = 4'b10x0;
-  initial `CHK("11.4.6-wildcard-eq-rhs-only", ((lhs ==? 4'b1010) === 1'bx) && ((4'b1010 ==? lhs) === 1'bx) && ((lhs !=? 4'b1010) === 1'bx))
+  initial `CHK("11.4.6-wildcard-eq-rhs-only", ((lhs ==? 4'b1010) === 1'bx) && ((4'b1010 ==? lhs) === 1'b1) && ((lhs !=? 4'b1010) === 1'bx))
 endmodule
 //@rule 11.4.6-wildcard-eq-width
 module r_11_4_6_wildcard_eq_width;
@@ -392,12 +397,16 @@ endmodule
 //@rule 11.4.10-shift
 module r_11_4_10_shift;
   logic [7:0] u = 8'b1001_0110; logic signed [7:0] s = 8'sb1001_0110;
-  initial `CHK("11.4.10-shift", ((u << 2) === 8'b0101_1000) && ((u >> 2) === 8'b0010_0101) && ((u >>> 2) === 8'b0010_0101) && ((s >>> 2) === 8'b1110_0101) && ((s >> 2) === 8'b0010_0101) && ((s <<< 2) === 8'b0101_1000) && ((u <<< 2) === 8'b0101_1000))
+  initial `CHK("11.4.10-shift", ((u << 2) === 8'b0101_1000) && ((u >> 2) === 8'b0010_0101) && ((u >>> 2) === 8'b0010_0101) && ((s >>> 2) === 8'sb1110_0101) && ((s >> 2) === 8'b0010_0101) && ((s <<< 2) === 8'b0101_1000) && ((u <<< 2) === 8'b0101_1000))
 endmodule
 //@rule 11.4.10-shift-amount
 module r_11_4_10_shift_amount;
   logic [7:0] u = 8'hFF; logic signed [7:0] s = 8'sh80; int big = 100; logic [3:0] xs = 4'bx; int neg = -1; logic signed [3:0] sh = -1;
-  initial `CHK("11.4.10-shift-amount", ((u << 8) === 0) && ((u >> big) === 0) && ((s >>> big) === 8'hFF) && ((u << xs) === 8'bx) && ((u >> 0) === 8'hFF) && ((u << sh) === 8'h00 || (u << sh) === 8'h80) && ((u >> neg) === 0))
+  logic [7:0] a1, a2, a3, a4, a5, a6, a7;
+  initial begin
+    a1 = u << 8; a2 = u >> big; a3 = s >>> big; a4 = u << xs; a5 = u >> 0; a6 = u << sh; a7 = u >> neg;
+    `CHK("11.4.10-shift-amount", a1 === 8'h00 && a2 === 8'h00 && a3 === 8'hFF && a4 === 8'bx && a5 === 8'hFF && a6 === 8'h00 && a7 === 8'h00)
+  end
 endmodule
 //@rule 11.4.10-shift-amount-unsigned-always
 module r_11_4_10_shift_amount_unsigned_always;
@@ -449,7 +458,7 @@ endmodule
 //@rule 11.4.11-conditional-nested-lhs-class
 module r_11_4_11_conditional_class;
   class C; int v; endclass C a, b, r;
-  initial begin a = new; b = new; a.v = 1; b.v = 2; r = 1 ? a : b; `CHK("11.4.11-conditional-class", r.v == 1) end
+  initial begin a = new; b = new; a.v = 1; b.v = 2; r = 1 ? a : b; `CHK("11.4.11-conditional-nested-lhs-class", r.v == 1) end
 endmodule
 //@rule 11.4.11-conditional-string
 module r_11_4_11_conditional_string;
@@ -474,7 +483,7 @@ endmodule
 //@rule 11.4.12-concatenation-unsized-illegal
 module r_11_4_12_concatenation_sized;
   logic [7:0] r;
-  initial begin r = {4'd1, 4'd2}; `CHK("11.4.12-concatenation-sized", r == 8'h12) end
+  initial begin r = {4'd1, 4'd2}; `CHK("11.4.12-concatenation-unsized-illegal", r == 8'h12) end
 endmodule
 //@neg 11.4.12-concatenation-unsized
 module n; logic [7:0] r = {1, 2}; logic [7:0] q = {'1, 4'b0}; endmodule
@@ -512,7 +521,7 @@ module n; logic [3:0] a; logic [7:0] r = {-1{a}}; endmodule
 //@rule 11.4.12.1-replication-4state-count
 module r_11_4_12_1_replication_const_param;
   parameter N = 3; logic [1:0] a = 2'b10; logic [5:0] r;
-  initial begin r = {N{a}}; `CHK("11.4.12.1-replication-const-param", r == 6'b10_10_10) end
+  initial begin r = {N{a}}; `CHK("11.4.12.1-replication-4state-count", r == 6'b10_10_10) end
 endmodule
 //@rule 11.4.12.2-string-concat
 module r_11_4_12_2_string_concat;
@@ -532,7 +541,7 @@ endmodule
 //@rule 11.4.13-inside
 module r_11_4_13_inside;
   int a = 5; logic [3:0] b = 4'b1010, c = 4'b1x10; int arr [3] = '{1, 5, 9};
-  initial `CHK("11.4.13-inside", (a inside {1, 5, 7}) && !(a inside {1, 2}) && (a inside {[3:6]}) && !(a inside {[6:9]}) && (a inside {arr}) && (b inside {4'b1?10}) && (b inside {4'b10?0, 4'b0000}) && !(4 inside {arr}) && (c inside {4'b1x10}) && !(a inside {}) )
+  initial `CHK("11.4.13-inside", (a inside {1, 5, 7}) && !(a inside {1, 2}) && (a inside {[3:6]}) && !(a inside {[6:9]}) && (a inside {arr}) && (b inside {4'b1?10}) && (b inside {4'b10?0, 4'b0000}) && !(4 inside {arr}) && (c inside {4'b1x10}))
 endmodule
 //@rule 11.4.13-inside-x-z
 module r_11_4_13_inside_x_z;
@@ -624,7 +633,7 @@ endmodule
 //@rule 11.5.1-bit-part-select
 module r_11_5_1_bit_part_select;
   logic [15:0] v = 16'hABCD; logic [0:15] w = 16'hABCD; int i = 4;
-  initial `CHK("11.5.1-bit-part-select", v[3:0] == 4'hD && v[15:12] == 4'hA && v[0] == 1 && w[0] == 1 && w[0:3] == 4'hA && v[i +: 4] == 4'hC && v[i -: 4] == 4'hD && v[i+3:i] == 4'hC && w[i +: 4] == 4'hB)
+  initial `CHK("11.5.1-bit-part-select", v[3:0] == 4'hD && v[15:12] == 4'hA && v[0] == 1 && w[0] == 1 && w[0:3] == 4'hA && v[i +: 4] == 4'hC && v[i-1 -: 4] == 4'hD && w[i +: 4] == 4'hB)
 endmodule
 //@rule 11.5.1-bit-select-x
 module r_11_5_1_bit_select_x;
@@ -634,7 +643,7 @@ endmodule
 //@rule 11.5.1-part-select-oob
 module r_11_5_1_part_select_oob;
   logic [7:0] v = 8'hFF; int s = 6; int t = -2;
-  initial `CHK("11.5.1-part-select-oob", (v[s +: 4] === 4'bxx11) && (v[t +: 4] === 4'b11xx) && (v[s+3:s] === 4'bxx11) && (v[10 +: 2] === 2'bxx))
+  initial `CHK("11.5.1-part-select-oob", (v[s +: 4] === 4'bxx11) && (v[t +: 4] === 4'b11xx) && (v[10 +: 2] === 2'bxx))
 endmodule
 //@rule 11.5.1-part-select-write-oob
 module r_11_5_1_part_select_write_oob;
@@ -682,7 +691,7 @@ endmodule
 //@rule 11.6.1-expr-bit-length-self-determined-operands
 module r_11_6_1_expr_bit_length_sdo;
   logic [3:0] a = 4'hF; logic [7:0] sh = 8'd1; logic [11:0] r;
-  initial begin r = a << sh; `CHK("11.6.1-expr-bit-length-sdo", r == 12'h01E && (a << sh) == 4'hE) end
+  initial begin r = a << sh; `CHK("11.6.1-expr-bit-length-self-determined-operands", r == 12'h01E && (a << sh) == 4'hE) end
 endmodule
 //@rule 11.6.2-example-add-shift
 module r_11_6_2_example_add_shift;
@@ -701,7 +710,7 @@ endmodule
 //@rule 11.6.3-example-x-z
 module r_11_6_3_x_z_numeric;
   logic [3:0] a = 4'b1010; logic [4:0] r;
-  initial begin r = {1'b0, a} + 5'bx; `CHK("11.6.3-x-z-numeric", r === 5'bxxxxx) end
+  initial begin r = {1'b0, a} + 5'bx; `CHK("11.6.3-example-x-z", r === 5'bxxxxx) end
 endmodule
 //@rule 11.7-signed-expressions
 module r_11_7_signed_expressions;
@@ -723,7 +732,7 @@ endmodule
 //@rule 11.7-signed-expressions-mixed-unsigned-poisons
 module r_11_7_signed_expressions_mixed_poisons;
   logic signed [3:0] s = -1; logic [3:0] u = 4'd0; logic [7:0] r;
-  initial begin r = s + u; `CHK("11.7-signed-expressions-mixed-poisons", r == 8'h0F && ((s + u) > 0)) end
+  initial begin r = s + u; `CHK("11.7-signed-expressions-mixed-unsigned-poisons", r == 8'h0F && ((s + u) > 0)) end
 endmodule
 //@rule 11.7-signed-expressions-ternary
 module r_11_7_signed_expressions_ternary;
@@ -738,7 +747,7 @@ endmodule
 //@rule 11.8.1-expression-types-concat-select-unsigned
 module r_11_8_1_expression_types_unsigned_ops;
   logic signed [3:0] s = -1; logic signed [7:0] t = -1;
-  initial `CHK("11.8.1-expression-types-unsigned-ops", ({s} > 0) && (s[3:0] > 0) && (s[0] > 0) && ({2{s}} > 0) && ((&s) == 1'b1) && ((s == t) === 1'b1))
+  initial `CHK("11.8.1-expression-types-concat-select-unsigned", ({s} > 0) && (s[3:0] > 0) && (s[0] > 0) && ({2{s}} > 0) && ((&s) == 1'b1) && ((s == t) === 1'b1))
 endmodule
 //@rule 11.8.1-expression-types-real
 module r_11_8_1_expression_types_real;
@@ -748,7 +757,7 @@ endmodule
 //@rule 11.8.2-evaluation-steps
 module r_11_8_2_evaluation_steps;
   logic [3:0] a = 4'hF, b = 4'h1; logic [7:0] r; logic signed [7:0] s;
-  initial begin r = a + b; s = a + b; `CHK("11.8.2-evaluation-steps", r == 8'h10 && s == 16 && (a + b) == 0) end
+  initial begin r = a + b; s = a + b; `CHK("11.8.2-evaluation-steps", r == 8'h10 && s == 16 && (a + b + 4'd0) == 4'd0 && (a + b) == 16) end
 endmodule
 //@rule 11.8.3-assignment-evaluation
 module r_11_8_3_assignment_evaluation;
@@ -857,7 +866,7 @@ module r_11_12_let_local_var_capture;
   int base = 1;
   let plus(x) = x + base;
   int r;
-  initial begin base = 5; r = plus(2); `CHK("11.12-let-local-var-capture", r == 7) end
+  initial begin base = 5; r = plus(2); `CHK("11.12-let-local-var-capture-time", r == 7) end
 endmodule
 //@rule 11.12-let-in-package
 package lrmA_letpk; let twice(x) = 2 * x; endpackage

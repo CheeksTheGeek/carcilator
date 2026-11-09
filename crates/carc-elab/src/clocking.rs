@@ -81,41 +81,83 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.event_expr(tc, sp)
     }
 
-    /// `##N` (IEEE 1800-2023 14.11): wait `N` events of the default clocking block's event.
-    /// `##0` continues at once when the clocking event already occurred in this time step.
+    /// `##N` (IEEE 1800-2023 14.11): wait `N` events of the default clocking block. The wait is
+    /// on the block's event variable, which fires in the Observed region, so `##0` right after
+    /// a `##1` finds the clocking event already triggered in this time step and continues at once;
+    /// otherwise it waits for the next one.
     pub(crate) fn cycle_delay(&mut self, tc: sv_lang::TimingControl<'d>, sp: SourceSpan) -> bool {
         let Some(e) = tc.children().first().and_then(|c| c.as_expression()) else {
             self.unsup(sp, "cycle delay without an amount");
-            return false;
-        };
-        let Some(n) = Self::const_i64(e).filter(|&n| n >= 0) else {
-            self.unsup(sp, "non-constant cycle delay");
             return false;
         };
         let Some(ci) = self.default_clocking() else {
             self.unsup(sp, "cycle delay without a default clocking");
             return false;
         };
-        let Some(ev) = self.clocking_event(ci) else {
-            return false;
-        };
         let event = self.cx.info().clocking[ci].event;
+        let ev = EventExpr {
+            terms: vec![EventTerm {
+                edge: Edge::Event,
+                place: Place::Var(event),
+                iff: None,
+            }],
+        };
         self.set_loc(sp);
-        if n == 0 {
-            let bit = self.b.types().bits(1, false, false);
-            let tr = self.b.emit(bit, Op::Triggered(Place::Var(event)));
-            let (w, join) = (self.b.new_block(), self.b.new_block());
-            self.b.branch(tr, join, w);
-            self.b.switch_to(w);
-            self.b.wait(ev, join);
-            self.b.switch_to(join);
+        let bit = self.b.types().bits(1, false, false);
+        if let Some(n) = Self::const_i64(e) {
+            if n < 0 {
+                self.unsup(sp, "negative cycle delay");
+                return false;
+            }
+            if n == 0 {
+                let tr = self.b.emit(bit, Op::Triggered(Place::Var(event)));
+                let (w, join) = (self.b.new_block(), self.b.new_block());
+                self.b.branch(tr, join, w);
+                self.b.switch_to(w);
+                self.b.wait(ev, join);
+                self.b.switch_to(join);
+                return true;
+            }
+            for _ in 0..n {
+                let resume = self.b.new_block();
+                self.b.wait(ev.clone(), resume);
+                self.b.switch_to(resume);
+            }
             return true;
         }
-        for _ in 0..n {
-            let resume = self.b.new_block();
-            self.b.wait(ev.clone(), resume);
-            self.b.switch_to(resume);
-        }
+        // A run-time amount: wait that many events (`##0` waits for the next one unless the event
+        // already occurred in this time step).
+        let u32t = self.b.types().bits(32, false, false);
+        let amount = self.expr(e);
+        let amount = self.fit(amount, u32t);
+        let cnt = self.b.local("__Vcyc", u32t);
+        self.b.write(Place::Local(cnt), amount, WriteKind::Blocking);
+        let zero = self.b.uint(32, 0);
+        let is0 = self.b.bin(carc_ir::BinOp::Eq, amount, zero);
+        let tr = self.b.emit(bit, Op::Triggered(Place::Var(event)));
+        let ntr = self.b.un(carc_ir::UnOp::LogNot, tr);
+        let need = self.b.bin(carc_ir::BinOp::LogAnd, is0, ntr);
+        self.when(need, |lw| {
+            let one = lw.b.uint(32, 1);
+            lw.b.write(Place::Local(cnt), one, WriteKind::Blocking);
+        });
+        let (head, body, exit) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(head);
+        self.b.switch_to(head);
+        let c = self.b.read(Place::Local(cnt), u32t);
+        let zero = self.b.uint(32, 0);
+        let more = self.b.bin(carc_ir::BinOp::Gt, c, zero);
+        self.b.branch(more, body, exit);
+        self.b.switch_to(body);
+        let resume = self.b.new_block();
+        self.b.wait(ev, resume);
+        self.b.switch_to(resume);
+        let c = self.b.read(Place::Local(cnt), u32t);
+        let one = self.b.uint(32, 1);
+        let nx = self.b.bin(carc_ir::BinOp::Sub, c, one);
+        self.b.write(Place::Local(cnt), nx, WriteKind::Blocking);
+        self.b.jump(head);
+        self.b.switch_to(exit);
         true
     }
 

@@ -84,9 +84,21 @@ module r_9_4_2_3_iff_task;
 endmodule
 //@rule 9.4.2.3-iff-always-single
 module r_9_4_2_3_iff_always_single;
-  // one signal with one guard as the leading event of an always block stays on the static path, where the
-  // guard is read when the block runs, after the process that wrote `a` and `en` has finished (known gap)
+  // one signal with one guard as the leading event of an always block: the guard is read when `a` changes,
+  // not when the block runs after the process that wrote `a` and `en` has finished
   logic a = 0, en = 0; int n = 0;
   always @(a iff en) n++;
   initial begin #1 en = 1; a = 1; en = 0; #1 `CHK("9.4.2.3-iff-always-single", n == 1) end
+endmodule
+//@rule 9.4.2.3-iff-always-posedge
+module r_9_4_2_3_iff_always_posedge;
+  // the clock-gating form: the guard is the enable at the edge, a later write of the enable in the same step does not matter
+  logic clk = 0, en = 0; int n = 0, m = 0;
+  always @(posedge clk iff en) n++;
+  always @(posedge clk iff !en) m++;
+  initial begin
+    #1 en = 1; clk = 1; en = 0;
+    #1 clk = 0; en = 0; clk = 1; en = 1;
+    #1 `CHK("9.4.2.3-iff-always-posedge", n == 1 && m == 1)
+  end
 endmodule

@@ -1,0 +1,37 @@
+26.1|26.1.general|packages overview|api|n/a|general clause
+26.2|26.2.pkg-var-shared-state|package variables are shared static state|sim||
+26.2|26.2.pkg-var-init|package variable initialisers|sim||
+26.2|26.2.pkg-class|classes in packages|sim||
+26.2|26.2.package-decl|package declaration forms|parse|pass|sv-tests 26.2--package-decl passes
+26.2|26.2.pkg-func-state|package function with static state|sim|diag:c26/pkg_func_state|
+26.2|26.2.pkg-dup-name|duplicate package name is an error|diag|diag:c26/pkg_dup_name|only a warning
+26.2|26.2.pkg-cycle|packages importing each other|elab|diag:c26/pkg_cycle|
+26.2|26.2.pkg-dpi-import|DPI import inside a package|elab|diag:c26/pkg_dpi_import|
+26.3|26.3.scope-resolution|p::name|sim||sv-tests 26.3--package-ref passes
+26.3|26.3.wildcard-import-var|wildcard import of a variable|sim||
+26.3|26.3.import-func|imported function call|sim||
+26.3|26.3.pkg-func-qualified|qualified function call|sim||
+26.3|26.3.enum-import|enum constants imported by wildcard|sim||
+26.3|26.3.typedef-import|imported typedef|sim||
+26.3|26.3.pkg-param|package parameters/localparams|sim||
+26.3|26.3.explicit-import|explicit import p::name|sim||
+26.3|26.3.import-in-block|import inside a block scope|sim||
+26.3|26.3.dollar-unit|$unit:: names|sim||
+26.3|26.3.import-nonexistent|import of a nonexistent name is an error|diag|diag:c26/import_nonexistent|
+26.3|26.3.unknown-package|import from an unknown package is an error|diag|diag:c26/unknown_package|
+26.3|26.3.pkg-hier-ref-not-allowed|packages are not referenced with a dot|diag|diag:c26/pkg_hier_ref_not_allowed|
+26.4|26.4.pkg-in-module-header|package import in a module header used in the parameter and port lists|sim|exp:hdr: Q=3|probe pkg.sv
+26.5|26.5.wildcard-both-unambiguous|wildcard names are candidates only if referenced and unique|sim||
+26.5|26.5.qualified-resolves-ambiguity|qualified names resolve ambiguity|sim||
+26.5|26.5.local-shadows|a local declaration hides an import|sim||
+26.5|26.5.local-decl-wins-over-wildcard|a local declaration wins over the wildcard|sim||
+26.5|26.5.ambiguous-wildcard|referencing a name found in two wildcard imports is an error|diag|diag:c26/ambiguous_wildcard|
+26.5|26.5.explicit-import-conflict|two explicit imports of the same name is an error|diag|diag:c26/import_explicit_conflict|
+26.5|26.5.import-conflicts-local-decl|explicit import conflicts with a local declaration|diag|diag:c26/import_conflict_local_decl|
+26.5|26.5.import-after-use|a name used before a wildcard import brings in a conflicting declaration|diag|diag:c26/import_local_after_use|
+26.6|26.6.export-func-through|export p::name re-exports an import|sim||
+26.6|26.6.export-typedef-chain|re-exported typedef|sim||
+26.6|26.6.export-all|export *::*|sim||
+26.6|26.6.export-unimported|export of a name that was not imported is an error|diag|diag:c26/export_unimported|
+26.6|26.6.export-wildcard|export p::* exports names that were referenced|sim|diag:c26/pkg_wild_export_ok|
+26.7|26.7.std-package|the built-in std package (process, semaphore, mailbox, randomize)|sim|untested|used by UVM tests (sv-tests testbenches/*)

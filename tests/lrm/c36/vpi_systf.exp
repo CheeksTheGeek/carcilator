@@ -1,0 +1,3 @@
+PASS 36.5.user-sysfunc-return
+PASS 36.4.user-systask-called
+PASS 36.8.compiletf-has-args

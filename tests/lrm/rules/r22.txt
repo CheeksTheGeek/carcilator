@@ -1,0 +1,54 @@
+22.1|22.1.general|compiler directives overview|api|n/a|general clause
+22.2|22.2.directive-scope|a directive stays in effect across files in compilation order until changed|lex|untested|
+22.2|22.2.directive-in-comment-string|directives are not recognised inside comments or strings|lex|diag:c22/line_macro_in_str|
+22.3|22.3.resetall-no-timescale-state|`resetall resets timescale and other directive state|lex||sv-tests 22.3--resetall_* pass
+22.3|22.3.resetall-in-design-element|`resetall inside a module is illegal|diag|pass|sv-tests 22.3--resetall_illegal passes
+22.4|22.4.include-basic|`include "file" textually inserts the file|lex|pass|sv-tests 22.4--include_* (6) pass
+22.4|22.4.include-missing-file|`include of a missing file is an error|diag|diag:c22/missing_include|
+22.4|22.4.include-via-macro|`include with a macro expanding to a file name|lex|pass|sv-tests 22.4--include_via_define passes
+22.5|22.5.1.define-args|`define with arguments|lex||
+22.5|22.5.1.define-default-arg|macro arguments with default values|lex||
+22.5|22.5.1.stringify|`" ... `" stringification|lex||
+22.5|22.5.1.token-paste|`` token pasting|lex||
+22.5|22.5.1.multiline|backslash-newline continuation in a macro body|lex||
+22.5|22.5.1.nested-macro|macros calling macros|lex||
+22.5|22.5.1.paste-in-string|`` inside `" ... `"|lex||
+22.5|22.5.1.macro-arg-count|too few macro arguments is an error|diag|diag:c22/macro_arg_count|
+22.5|22.5.1.undefined-macro|use of an undefined macro is an error|diag|diag:c22/undefined_macro|
+22.5|22.5.1.recursive-macro|a recursive macro is an error|diag|diag:c22/define_in_define_recursion|
+22.5|22.5.1.redefinition|redefinition of a macro with a different body|diag|diag:c22/define_bad_redef|LRM allows it (last wins); reported as a fatal lint warning REDEFMACRO
+22.5|22.5.1.define-expansion-suite|define/expansion corner cases|lex|pass|sv-tests 22.5.1--define-expansion_1..26 and define* pass
+22.5|22.5.2.undef-basic|`undef removes a macro|lex|pass|sv-tests 22.5.2--undef-basic passes
+22.5|22.5.2.undef-nonexisting|`undef of an undefined macro is allowed|lex|diag:c22/undef_noexist|
+22.5|22.5.3.undefineall|`undefineall removes all macros|lex|pass|sv-tests 22.5.3--undefineall-* pass
+22.6|22.6.ifdef-undefined-skipped|`ifdef of an undefined name skips the branch|lex||
+22.6|22.6.elsif|`elsif|lex||
+22.6|22.6.ifdef-nested|nested `ifdef/`else/`endif|lex|pass|sv-tests 22.6--ifdef-* pass
+22.6|22.6.ifdef-unterminated|`ifdef without `endif is an error|diag|diag:c22/ifdef_unterminated|
+22.6|22.6.endif-orphan|`endif without `ifdef is an error|diag|diag:c22/endif_orphan|
+22.7|22.7.a-1ns-1ps|`timescale 1ns/1ps: delay rounding to the precision|sim||
+22.7|22.7.b-10ns-rounds-to-precision|`timescale 10ns/1ns scales and rounds delays|sim||
+22.7|22.7.b-time-in-units|$time in module units|sim||
+22.7|22.7.c-1us|`timescale 1us/1ns|sim||
+22.7|22.7.global-time-ns-order|different timescales in one design are ordered on the common time axis|sim||
+22.7|22.7.timescale-basic|`timescale forms accepted|lex|pass|sv-tests 22.7--timescale-* (6) pass
+22.7|22.7.bad-magnitude|`timescale 3ns/1ns (magnitude must be 1, 10 or 100) is an error|diag|diag:c22/timescale_bad|
+22.7|22.7.precision-greater-than-unit|precision larger than the unit is an error|diag|diag:c22/timescale_prec_gt_unit|
+22.7|22.7.missing-in-some-modules|modules without a timescale when others have one|diag|diag:c22/timescale_missing_in_some|tool-defined default; accepted with a warning
+22.8|22.8.default_nettype-none|`default_nettype none makes implicit nets an error|diag|diag:c22/nettype_none|reported as a warning (IMPLICIT), not an error
+22.8|22.8.default_nettype-basic|`default_nettype directive|lex|pass|sv-tests 22.8--default_nettype* pass
+22.8|22.8.implicit-wire|implicit nets default to wire|diag|diag:c22/nettype_wire|
+22.9|22.9.unconnected_drive-pull1|`unconnected_drive pull1 pulls unconnected input ports to 1|sim|diag:c22/unconnected_drive_pull1|
+22.9|22.9.directive-forms|`unconnected_drive/`nounconnected_drive accepted/rejected|lex|pass|sv-tests 22.9--unconnected_drive-* (5) pass
+22.10|22.10.celldefine|`celldefine/`endcelldefine|lex|diag:c22/celldefine|sv-tests 22.10--* pass
+22.11|22.11.pragma-known|standard pragmas reset/resetall|lex|diag:c22/pragma_reset|
+22.11|22.11.pragma-unknown-ignored|unrecognized pragma names have no effect|lex|diag:c22/pragma_unknown|rejected as an error (BADSTDPRAGMA)
+22.11|22.11.pragma-syntax|pragma expressions, numbers, nesting|lex|pass|sv-tests 22.11--pragma-* (6) pass
+22.12|22.12.line-directive|`line n "file" level sets the line number of the next line|lex||
+22.12|22.12.line-file|`line changes `__FILE__|lex||
+22.12|22.12.line-illegal|illegal `line forms are errors|diag|diag:c22/line_bad|sv-tests 22.12--line-illegal-* (5) pass
+22.13|22.13.__LINE__|`__LINE__ expands to the line number|lex||
+22.13|22.13.__FILE__|`__FILE__ expands to the file name string|lex||
+22.13|22.13.__FILE__-is-string|`__FILE__ is a string literal|lex||
+22.14|22.14.begin_keywords-old|`begin_keywords "1364-1995" frees newer keywords as identifiers|lex|diag:c22/begin_keywords_old|
+22.14|22.14.begin_keywords-bad-version|an unknown version string is an error|diag|diag:c22/begin_keywords_bad|

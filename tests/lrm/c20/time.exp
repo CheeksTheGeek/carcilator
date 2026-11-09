@@ -1,0 +1,12 @@
+PASS 20.3.time-rounds
+PASS 20.3.realtime-frac
+PASS 20.3.stime-32bit
+PASS 20.3.time-rounds-down
+PASS 20.3.realtime-ps
+PASS 20.3.time-is-64bit
+PASS 20.3.stime-is-32bit
+PASS 20.3.realtime-is-real
+TF[    2.900 ns]
+TF2[  2900ps]
+Time scale of (t) is 1ns / 1ps
+Time scale of (t) is 1ns / 1ps

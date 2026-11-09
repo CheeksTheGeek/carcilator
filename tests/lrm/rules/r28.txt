@@ -1,0 +1,65 @@
+28.1|28.1.general|gate- and switch-level modelling overview|api|n/a|general clause
+28.2|28.2.overview|gate primitives, drive strengths, delays|api|n/a|descriptive
+28.3|28.3.gate-instance-forms|gate declaration syntax: instance names, arrays of instances, strengths, delays|parse|untested|
+28.3|28.3.instance-array-of-gates|ranges of gate instances (g[3:0])|elab|untested|
+28.4|28.4.and-00|and/nand/or/nor/xor/xnor truth table 00|sim||
+28.4|28.4.and-10|truth table 10|sim||
+28.4|28.4.and-11|truth table 11|sim||
+28.4|28.4.and-x1|truth table with x|sim||
+28.4|28.4.and-x0|x with controlling value|sim||
+28.4|28.4.z-input-as-x|z at an input is treated as x|sim||
+28.4|28.4.three-input-and|multi-input gate|sim||
+28.4|28.4.three-input-and-1|multi-input gate all ones|sim||
+28.5|28.5.buf-not|buf and not|sim||
+28.5|28.5.buf-not-x|buf and not with x|sim||
+28.5|28.5.buf-z-to-x|buf/not map z input to x|sim||outputs z
+28.5|28.5.multi-output-buf|buf with several outputs|sim||
+28.5|28.5.multi-output-not|not with several outputs|sim||
+28.6|28.6.bufif-enabled|bufif1/bufif0/notif1/notif0 enabled|sim||
+28.6|28.6.bufif-disabled|disabled gives z|sim||
+28.6|28.6.bufif-en-x-data0-gives-L|enable x gives x (L/H partial states collapse to x in value form)|sim||
+28.7|28.7.nmos-on|nmos/rnmos conduct when control is 1|sim||
+28.7|28.7.nmos-off-z|nmos off gives z|sim||
+28.7|28.7.pmos-on|pmos/rpmos conduct when control is 0|sim||
+28.7|28.7.pmos-off-z|pmos off gives z|sim||
+28.7|28.7.resistive-strength-reduction|rnmos/rpmos reduce strength|sim|untested|
+28.8|28.8.tran-pass-switches|tran/tranif0/tranif1/rtran bidirectional pass switches|sim|untested|
+28.9|28.9.cmos-on|cmos on|sim||
+28.9|28.9.cmos-off|cmos off|sim||
+28.10|28.10.pullup-pulldown|pullup/pulldown sources|sim||
+28.11|28.11.strong1-beats-weak0|drive strengths strong1/weak0 resolve|sim||
+28.11|28.11.strong0-beats-pull1|strong0 beats pull1|sim||
+28.11|28.11.highz1-drives-z|(highz1, strong0) with a 1 drives z|sim||Unsupported: highz strength
+28.11|28.11.highz0-drives-z|(strong1, highz0) with a 0 drives z|sim||
+28.11|28.11.highz1-strong0-zero|(highz1, strong0) with a 0 drives strong0|sim||
+28.11|28.11.charge-strengths|small/medium/large charge storage strengths|sim|untested|
+28.12|28.12.equal-strength-conflict-x|equal-strength 0/1 conflict gives x|sim||
+28.12|28.12.pull0-beats-weak1|stronger drive wins|sim||
+28.12|28.12.z-resolves-to-other|z loses to any driver|sim||
+28.12|28.12.vector-unequal-strength-driver-pair|per-bit strength resolution on a vector net with two strength-specified assigns|sim||Unsupported: Unable to resolve unequal strength specifier
+28.13|28.13.strength-reduction-nonresistive|nonresistive devices reduce supply to strong|sim|untested|
+28.14|28.14.strength-reduction-resistive|resistive devices reduce strength by one level|sim|untested|
+28.15|28.15.wand-0-wins|wand resolution|sim||
+28.15|28.15.wor-1-wins|wor resolution|sim||
+28.15|28.15.wand-z-1|wand with a z driver|sim||
+28.15|28.15.tri0-pulldown|tri0 pulls to 0|sim||
+28.15|28.15.tri1-pullup|tri1 pulls to 1|sim||
+28.15|28.15.wire-conflict-x|wire with conflicting drivers is x|sim||
+28.15|28.15.supply0-supply1|supply nets|sim||
+28.15|28.15.trireg-charge-store|trireg stores charge|sim||
+28.15|28.15.trireg-holds-after-z|trireg keeps the last driven value when undriven|sim||
+28.15|28.15.triand-trior|triand/trior nets|sim|untested|
+28.15|28.15.net-strength-display|%v shows the resolved strength|sim|id:21.2.v-format-strong1|
+28.16|28.16.single-delay-not-yet|gate delay #3 before it elapses|sim||
+28.16|28.16.single-delay-3|gate delay #3|sim||
+28.16|28.16.rise-delay-2|rise delay|sim||
+28.16|28.16.fall-delay-5-not-yet|distinct fall delay before it elapses|sim||fall delay ignored (rise delay used)
+28.16|28.16.fall-delay-5|fall delay|sim||
+28.16|28.16.assign-delay-4-not-yet|continuous assignment delay|sim||
+28.16|28.16.assign-delay-4|continuous assignment delay elapsed|sim||
+28.16|28.16.net-delay-6|net declaration delay|sim||
+28.16|28.16.turnoff-delay-4-not-yet|turn-off delay of bufif|sim||
+28.16|28.16.turnoff-delay-4-z|turn-off delay|sim||
+28.16|28.16.inertial-pulse-filtered|a pulse shorter than the delay is swallowed (inertial delay)|sim||
+28.16|28.16.mintypmax-typ-not-yet|min:typ:max delay, typical selected|sim||Unsupported: MinTypMax expression
+28.16|28.16.mintypmax-typ-3|min:typ:max delay|sim||

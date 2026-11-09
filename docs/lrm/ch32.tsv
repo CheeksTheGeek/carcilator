@@ -1,0 +1,11 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+32.1	32.1.general	SDF back-annotation overview	api	n/a	n/a		general clause
+32.2	32.2.overview	SDF concepts	api	n/a	n/a		descriptive
+32.3	32.3.sdf-iopath-annotated-not-yet	$sdf_annotate annotates an IOPATH delay	sim	fail	fail	tests/lrm/c32/sdf.sv ; Verilator t_* /sdf/: 1 tests (interp pass 0, native pass 0; e.g. t_sdf_annotate_unsup)	blocked: specify blocks unsupported; [interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+32.3	32.3.sdf-iopath-annotated-6ns	annotated delay elapses	sim	fail	fail	tests/lrm/c32/sdf.sv ; Verilator t_* /sdf/: 1 tests (interp pass 0, native pass 0; e.g. t_sdf_annotate_unsup)	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+32.4	32.4.sdf-construct-mapping	mapping of SDF constructs (IOPATH, INTERCONNECT, TIMINGCHECK, PORT) to SystemVerilog	sim	untested	untested		blocked
+32.5	32.5.multiple-annotations	multiple annotations of one element	sim	untested	untested		blocked
+32.6	32.6.multiple-sdf-files	multiple SDF files	sim	untested	untested		blocked
+32.7	32.7.pulse-limit-annotation	pulse limit annotation	sim	untested	untested		blocked
+32.8	32.8.delay-value-mapping	SDF to SystemVerilog delay value mapping	sim	untested	untested		blocked
+32.9	32.9.sdf-annotate-system-task	$sdf_annotate task call syntax and arguments	sim	untested	untested		the call is rejected before it is reached when the module has a specify block

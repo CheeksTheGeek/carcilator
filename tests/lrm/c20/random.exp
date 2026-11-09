@@ -1,0 +1,6 @@
+PASS 20.14.random-signed32
+PASS 20.14.urandom_range-bounds
+PASS 20.14.urandom_range-swapped
+PASS 20.14.urandom_range-single-arg
+PASS 20.14.urandom_range-degenerate
+PASS 20.14.random-signed-values

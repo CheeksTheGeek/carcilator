@@ -1,0 +1,6 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+39.1	39.1.general	assertion API overview	api	n/a	n/a	Verilator t_* /vpi/: 80 tests (interp pass 6, native pass 35; e.g. t_flag_main_vpi,t_flag_main_vpi_badentry,t_flag_main_vpi_badlib)	general clause
+39.2	39.2.overview	assertion API concepts	api	n/a	n/a	Verilator t_* /vpi/: 80 tests (interp pass 6, native pass 35; e.g. t_flag_main_vpi,t_flag_main_vpi_badentry,t_flag_main_vpi_badlib)	descriptive
+39.3	39.3.static-information	assertion static info (vpiAssertion iteration, vpiProperty, vpiSequence)	api	untested	untested	Verilator t_* /vpi/: 80 tests (interp pass 6, native pass 35; e.g. t_flag_main_vpi,t_flag_main_vpi_badentry,t_flag_main_vpi_badlib)	no assertion objects are registered with the VPI layer
+39.4	39.4.dynamic-information	assertion attempt callbacks (cbAssertionStart/Success/Failure/...) and vpi_get_info	api	untested	untested	Verilator t_* /vpi/: 80 tests (interp pass 6, native pass 35; e.g. t_flag_main_vpi,t_flag_main_vpi_badentry,t_flag_main_vpi_badlib)	
+39.5	39.5.control-functions	vpi_control(vpiAssertionEnable/Disable/Kill/...)	api	untested	untested	Verilator t_* /vpi/: 80 tests (interp pass 6, native pass 35; e.g. t_flag_main_vpi,t_flag_main_vpi_badentry,t_flag_main_vpi_badlib)	

@@ -1,0 +1,14 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+40.1	40.1.general	coverage control overview	api	n/a	n/a		general clause
+40.2	40.2.overview	coverage API concepts	api	n/a	n/a		descriptive
+40.3	40.3.coverage_control-returns-defined-code	$coverage_control returns SV_COV_OK/NOCOV/ERROR/PARTIAL/OVERFLOW	sim	pass	pass	tests/lrm/c40/cov.sv ; Verilator t_* /cover/: 224 tests (interp pass 113, native pass 119; e.g. t_assert_basic_cover,t_assert_cover,t_assert_cover_off)	
+40.3	40.3.coverage_control-check-code	$coverage_control(SV_COV_CHECK,...)	sim	pass	pass	tests/lrm/c40/cov.sv ; Verilator t_* /cover/: 224 tests (interp pass 113, native pass 119; e.g. t_assert_basic_cover,t_assert_cover,t_assert_cover_off)	
+40.3	40.3.coverage_get_max-code	$coverage_get_max	sim	pass	pass	tests/lrm/c40/cov.sv ; Verilator t_* /cover/: 224 tests (interp pass 113, native pass 119; e.g. t_assert_basic_cover,t_assert_cover,t_assert_cover_off)	
+40.3	40.3.coverage_get-code	$coverage_get	sim	pass	pass	tests/lrm/c40/cov.sv ; Verilator t_* /cover/: 224 tests (interp pass 113, native pass 119; e.g. t_assert_basic_cover,t_assert_cover,t_assert_cover_off)	
+40.3	40.3.coverage_merge-code	$coverage_merge	sim	pass	pass	tests/lrm/c40/cov.sv ; Verilator t_* /cover/: 224 tests (interp pass 113, native pass 119; e.g. t_assert_basic_cover,t_assert_cover,t_assert_cover_off)	
+40.3	40.3.coverage_save-code	$coverage_save	sim	pass	pass	tests/lrm/c40/cov.sv ; Verilator t_* /cover/: 224 tests (interp pass 113, native pass 119; e.g. t_assert_basic_cover,t_assert_cover,t_assert_cover_off)	
+40.3	40.3.get_coverage-percentage-range	$get_coverage returns a percentage in [0,100]	sim	pass	pass	tests/lrm/c40/cov.sv ; Verilator t_* /cover/: 224 tests (interp pass 113, native pass 119; e.g. t_assert_basic_cover,t_assert_cover,t_assert_cover_off)	
+40.3	40.3.coverage_control-stop	$coverage_control(SV_COV_STOP,...)	sim	pass	pass	tests/lrm/c40/cov.sv ; Verilator t_* /cover/: 224 tests (interp pass 113, native pass 119; e.g. t_assert_basic_cover,t_assert_cover,t_assert_cover_off)	
+40.3	40.3.coverage-counts-are-real	$coverage_get returns real hit counts for statement/toggle/assertion coverage	sim	untested	untested	Verilator t_* /cover/: 224 tests (interp pass 113, native pass 119; e.g. t_assert_basic_cover,t_assert_cover,t_assert_cover_off)	the probe checks only return-code ranges because no coverage type is enabled
+40.4	40.4.fsm-recognition	FSM recognition rules and FSM coverage	sim	n/a	n/a		tool-defined recognition; no FSM coverage metric implemented
+40.5	40.5.vpi-coverage-extensions	vpiCoverage objects and vpi_get(vpiCovered/vpiCoveredCount...)	api	untested	untested		no coverage objects in the VPI layer

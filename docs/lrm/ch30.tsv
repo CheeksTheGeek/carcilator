@@ -1,0 +1,25 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+30.1	30.1.general	specify blocks overview	api	n/a	n/a		general clause
+30.2	30.2.overview	module paths and timing checks	api	n/a	n/a		descriptive
+30.3	30.3.empty-specify-accepted	a specify block (even empty) is accepted by the simulator	elab	fail	fail	Verilator t_* /specify|specparam/: 2 tests (interp pass 0, native pass 0; e.g. t_gate_basic_specify_bad,t_specparam)	Unsupported in carcilator: module item SpecifyBlock
+30.3	30.3.specparam-expr-not-yet	specparam values and expressions (specparam D2 = D*2)	sim	fail	fail	tests/lrm/c30/spec.sv ; Verilator t_* /specify|specparam/: 2 tests (interp pass 0, native pass 0; e.g. t_gate_basic_specify_bad,t_specparam)	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.3	30.3.specparam-expr-14	specparam expression used as a path delay	sim	fail	fail	tests/lrm/c30/spec.sv ; Verilator t_* /specify|specparam/: 2 tests (interp pass 0, native pass 0; e.g. t_gate_basic_specify_bad,t_specparam)	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.3	30.3.specparam-outside-specify	specparam declared in a module body	elab	fail	fail	Verilator t_* /specify|specparam/: 2 tests (interp pass 0, native pass 0; e.g. t_gate_basic_specify_bad,t_specparam)	Unsupported in carcilator: module item Specparam
+30.3	30.3.specify-parse-slang	specify syntax is parsed by the front end (lint-only)	parse	pass	pass	Verilator t_* /specify|specparam/: 2 tests (interp pass 0, native pass 0; e.g. t_gate_basic_specify_bad,t_specparam)	--lint-only accepts all c31 diag designs
+30.4	30.4.full-path-not-yet	module path (b *> z) full connection	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.4	30.4.full-path-delay-2	module path delay applied	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.4	30.4.list-path-not-yet	path with source list (a, b *> w)	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.4	30.4.list-path-delay-4	path list delay applied	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.4	30.4.parallel-path-source-must-be-net	(a => y) path source must be a net/port	diag	fail	fail		front end error "specify path source 'a' must be an input net"
+30.4	30.4.state-dependent-paths	if (cond) and ifnone state-dependent paths	sim	untested	untested		blocked by the specify gap
+30.4	30.4.edge-sensitive-paths	(posedge clk => (q : d)) edge-sensitive paths	sim	untested	untested		blocked by the specify gap
+30.5	30.5.rise-delay-not-yet	rise/fall pair on a path (tRise, tFall)	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.5	30.5.rise-delay-3	rise delay applied	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.5	30.5.fall-delay-not-yet	fall delay before it elapses	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.5	30.5.fall-delay-5	fall delay applied	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.5	30.5.min-typ-max-default-typ	(2:3:4) selects typical	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.5	30.5.min-typ-max-typ-is-3	typical value 3	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.5	30.5.six-twelve-delay-forms	1, 2, 3, 6, 12 delay value forms	sim	untested	untested		blocked by the specify gap
+30.6	30.6.module-path-delay-overrides-distributed-not-yet	module path delay combined with a distributed delay	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.6	30.6.module-path-delay-overrides-distributed	the larger of path and distributed delay applies	sim	fail	fail	tests/lrm/c30/spec.sv	[interp] model did not build/run: %Error-UNSUPPORTED: Unsupported in carcilator: module item SpecifyBlock ''
+30.7	30.7.pulse-filtering	PATHPULSE$ / pulsestyle_onevent / showcancelled and pulse limits	sim	untested	untested		blocked by the specify gap

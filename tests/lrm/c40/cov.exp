@@ -1,0 +1,8 @@
+PASS 40.3.coverage_control-returns-defined-code
+PASS 40.3.coverage_control-check-code
+PASS 40.3.coverage_get_max-code
+PASS 40.3.coverage_get-code
+PASS 40.3.coverage_merge-code
+PASS 40.3.coverage_save-code
+PASS 40.3.get_coverage-percentage-range
+PASS 40.3.coverage_control-stop

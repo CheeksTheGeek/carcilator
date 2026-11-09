@@ -1,0 +1,5 @@
+39.1|39.1.general|assertion API overview|api|n/a|general clause
+39.2|39.2.overview|assertion API concepts|api|n/a|descriptive
+39.3|39.3.static-information|assertion static info (vpiAssertion iteration, vpiProperty, vpiSequence)|api|untested|no assertion objects are registered with the VPI layer
+39.4|39.4.dynamic-information|assertion attempt callbacks (cbAssertionStart/Success/Failure/...) and vpi_get_info|api|untested|
+39.5|39.5.control-functions|vpi_control(vpiAssertionEnable/Disable/Kill/...)|api|untested|

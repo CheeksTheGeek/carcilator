@@ -1,0 +1,17 @@
+PASS 26.3.scope-resolution
+PASS 26.3.wildcard-import-var
+PASS 26.3.import-func
+PASS 26.3.pkg-func-qualified
+PASS 26.3.enum-import
+PASS 26.3.typedef-import
+PASS 26.3.pkg-param
+PASS 26.3.explicit-import
+PASS 26.2.pkg-var-shared-state
+PASS 26.2.pkg-var-init
+PASS 26.3.import-in-block
+PASS 26.2.pkg-class
+PASS 26.6.export-func-through
+PASS 26.6.export-typedef-chain
+PASS 26.6.export-all
+PASS 26.5.local-decl-wins-over-wildcard
+hdr: Q=3

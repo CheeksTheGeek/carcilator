@@ -1,0 +1,14 @@
+24.1|24.1.general|programs overview|api|n/a|general clause
+24.2|24.2.overview|program blocks run in the Reactive region and are meant for testbenches|api|n/a|descriptive
+24.3|24.3.program-delay|delays in program initial blocks|sim||
+24.3|24.3.program-final-block|final blocks in programs|sim||
+24.3|24.3.program-restrictions|programs shall not contain always blocks, nested modules/interfaces/programs|diag|untested|
+24.3|24.3.program-instantiation|programs instantiated in modules; ports of programs|elab|pass|sv-tests 24.3--program passes (parse+sim of one program)
+24.4|24.4.program-sees-post-NBA-value|a program samples design signals after the NBA region (reactive region)|sim||programs behave as modules (Active region)
+24.4|24.4.program-sees-post-NBA-value-2|same for a later clock edge|sim||
+24.4|24.4.program-drives-in-reactive|assignments from a program execute in the Reactive region (no race with the design)|sim|untested|
+24.5|24.5.blocking-tasks-in-cycle-mode|blocking tasks called from program code|sim|untested|
+24.6|24.6.anonymous-program|anonymous programs inside packages/$unit|parse|untested|
+24.7|24.7.sim-ends-when-all-program-initials-done|the simulation ends when all program initial blocks finish|sim||continues to run with a free-running clock (native: never terminates, probe times out)
+24.7|24.7.exit-ends-sim|$exit ends the simulation|sim||Unsupported: system call $exit
+24.7|24.7.exit-continues|statements after $exit are not executed|sim|neg:24.7.exit-continues|

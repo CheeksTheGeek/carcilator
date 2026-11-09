@@ -1,0 +1,24 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+25.1	25.1.general	interfaces overview	api	n/a	n/a		general clause
+25.2	25.2.overview	interface concepts	api	n/a	n/a		descriptive
+25.3	25.3.iface-signal-shared	interface signals shared between modules	sim	pass	pass	tests/lrm/c25/ifc.sv ; sv-tests 25.3-interface (1, all pass) ; Verilator t_* /interface/: 288 tests (interp pass 213, native pass 214; e.g. t_class_extern_virtual_interface,t_fork_dynscope_interface,t_gen_for_interface)	sv-tests 25.3-interface passes
+25.3	25.3.iface-array	arrays of interface instances	sim	pass	pass	tests/lrm/c25/ifc.sv ; sv-tests 25.3-interface (1, all pass) ; Verilator t_* /interface/: 288 tests (interp pass 213, native pass 214; e.g. t_class_extern_virtual_interface,t_fork_dynscope_interface,t_gen_for_interface)	
+25.3	25.3.parameterized-iface	interface parameters	sim	pass	pass	tests/lrm/c25/ifc.sv ; sv-tests 25.3-interface (1, all pass) ; Verilator t_* /interface/: 288 tests (interp pass 213, native pass 214; e.g. t_class_extern_virtual_interface,t_fork_dynscope_interface,t_gen_for_interface)	
+25.3	25.3.iface-in-iface	an interface instantiated in an interface	sim	pass	pass	tests/lrm/c25/diag/iface_in_iface.sv ; sv-tests 25.3-interface (1, all pass) ; Verilator t_* /interface/: 288 tests (interp pass 213, native pass 214; e.g. t_class_extern_virtual_interface,t_fork_dynscope_interface,t_gen_for_interface)	
+25.4	25.4.iface-port-array	array of interfaces as a port	sim	pass	pass	tests/lrm/c25/ifc.sv	
+25.4	25.4.iface-port-unconnected	unconnected interface port is an error	diag	pass	pass	tests/lrm/c25/diag/iface_port_unconnected.sv	
+25.4	25.4.generic-interface-port	generic "interface" port	sim	pass	pass	tests/lrm/c25/diag/generic_iface_port.sv	
+25.5	25.5.modport-slave-drives-ready	modport directions and use in module ports	sim	pass	pass	tests/lrm/c25/ifc.sv ; Verilator t_* /modport/: 50 tests (interp pass 34, native pass 34; e.g. t_iface_array_multidim_modport,t_interface1_modport,t_interface1_modport_nansi)	
+25.5	25.5.modport-violation	assigning an input modport signal is an error	diag	pass	pass	tests/lrm/c25/diag/modport_violation.sv ; Verilator t_* /modport/: 50 tests (interp pass 34, native pass 34; e.g. t_iface_array_multidim_modport,t_interface1_modport,t_interface1_modport_nansi)	
+25.5	25.5.modport-unknown-member	modport referencing an unknown signal is an error	diag	pass	pass	tests/lrm/c25/diag/modport_unknown_member.sv ; Verilator t_* /modport/: 50 tests (interp pass 34, native pass 34; e.g. t_iface_array_multidim_modport,t_interface1_modport,t_interface1_modport_nansi)	
+25.5	25.5.modport-not-in-iface	connecting to a nonexistent modport is an error	diag	pass	pass	tests/lrm/c25/diag/modport_not_in_iface.sv ; Verilator t_* /modport/: 50 tests (interp pass 34, native pass 34; e.g. t_iface_array_multidim_modport,t_interface1_modport,t_interface1_modport_nansi)	
+25.5	25.5.modport-expression	modport port expressions (.lo(v[1:0]))	sim	pass	pass	tests/lrm/c25/diag/modport_expr.sv ; Verilator t_* /modport/: 50 tests (interp pass 34, native pass 34; e.g. t_iface_array_multidim_modport,t_interface1_modport,t_interface1_modport_nansi)	
+25.5	25.5.modport-clocking	clocking blocks in modports	elab	untested	untested	Verilator t_* /modport/: 50 tests (interp pass 34, native pass 34; e.g. t_iface_array_multidim_modport,t_interface1_modport,t_interface1_modport_nansi)	
+25.6	25.6.iface-specify	specify blocks in interfaces	parse	fail	fail	tests/lrm/c25/diag/iface_specify.sv	rejected by the front end
+25.7	25.7.iface-task-via-modport	calling an imported interface task through a modport	sim	pass	pass	tests/lrm/c25/ifc.sv	
+25.7	25.7.iface-function	interface function	sim	pass	pass	tests/lrm/c25/ifc.sv	
+25.7	25.7.export-task	modport export task implemented in a module	sim	fail	fail	tests/lrm/c25/diag/iface_export_task.sv	
+25.8	25.8.parameterized-iface	parameterized interface instances with different widths	sim	pass	pass	tests/lrm/c25/ifc.sv	
+25.9	25.9.virtual-iface-assign-write	virtual interface handle: assign and write through it	sim	pass	pass	tests/lrm/c25/vi.sv ; Verilator t_* /virtual/: 61 tests (interp pass 38, native pass 38; e.g. t_class_extern_virtual_interface,t_class_param_virtual_bad,t_class_static_virtual_method_bad)	
+25.9	25.9.virtual-iface-compare	virtual interface compare with the interface instance	sim	pass	pass	tests/lrm/c25/vi.sv ; Verilator t_* /virtual/: 61 tests (interp pass 38, native pass 38; e.g. t_class_extern_virtual_interface,t_class_param_virtual_bad,t_class_static_virtual_method_bad)	
+25.10	25.10.hier-access-iface-signal	hierarchical access to interface members	sim	pass	pass	tests/lrm/c25/ifc.sv	

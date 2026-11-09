@@ -1,0 +1,31 @@
+PASS 21.3.fopen-w
+PASS 21.3.1.fd-msb-set
+PASS 21.3.fopen-r
+PASS 21.3.fgetc-newline
+PASS 21.3.fgetc-char
+PASS 21.3.ungetc
+PASS 21.3.ftell
+PASS 21.3.fseek-set
+PASS 21.3.fseek-read
+PASS 21.3.rewind
+PASS 21.3.fseek-end
+PASS 21.3.fgetc-eof
+PASS 21.3.feof
+PASS 21.3.fopen-fail-0
+PASS 21.3.fopen-append
+PASS 21.3.fflush
+PASS 21.3.1.mcd-single-bit-not-stdout
+both
+PASS 21.3.mcd-stdout-bit0
+to stdout fd
+to stderr fd
+to stdout mcd1
+PASS 21.3.fstrobe-final
+PASS 21.4.readmemh-untouched-below-@2
+PASS 21.4.readmemh-addr-underscore
+PASS 21.4.readmemh-x-digit
+PASS 21.4.readmemb
+PASS 21.4.readmemb-start
+PASS 21.4.readmemb-start-finish
+PASS 21.5.writememh
+PASS 21.5.writememb

@@ -1,0 +1,29 @@
+27.1|27.1.general|generate constructs overview|api|n/a|general clause
+27.2|27.2.overview|generate scheme|api|n/a|descriptive
+27.3|27.3.generate-region|generate/endgenerate region optional|parse|pass|exercised by gen.sv
+27.3|27.3.genvar-restrictions|genvar assigned only in a generate loop|diag|diag:c27/genvar_assign_outside|
+27.4|27.4.genloop-localparam|per-iteration localparam in a loop block|elab||
+27.4|27.4.genloop-per-iter-var|per-iteration variables|elab||
+27.4|27.4.genloop-assign|continuous assignments in a loop|sim||
+27.4|27.4.nested-loops|nested generate loops|elab||
+27.4|27.4.nonunit-step|loop with a descending, non-unit step|elab||
+27.4|27.4.insts-in-loop|module instances in a loop block|sim||
+27.4|27.4.loop-bound-const-func|loop bound from a constant function|elab||
+27.5|27.5.nested-if-in-loop|if-generate inside a loop|elab||
+27.4|27.4.genloop-instances|loop instances in the parent probe (hier.sv)|sim||
+27.4|27.4.nonconst-bound|non-constant loop bound is an error|diag|diag:c27/genloop_nonconst|
+27.4|27.4.nested-same-genvar|reusing the genvar of an enclosing loop is an error|diag|diag:c27/genloop_nested_same_genvar|accepted (separate scopes)
+27.4|27.4.zero-iterations|a loop with zero iterations elaborates nothing|elab|diag:c27/genloop_zero_iter|
+27.4|27.4.xref-into-loop|hierarchical reference into a loop block g[2].V|sim|diag:c27/gen_xref_into_loop|
+27.4|27.4.nonconst-xref-index|non-constant index of a generate array reference is an error|diag|diag:c27/genvar_index_nonconst_xref|
+27.4|27.4.duplicate-block-name|two generate blocks with the same name is an error|diag|diag:c27/gen_dup_block_name|
+27.4|27.4.label-mismatch|begin: a ... end: b mismatch is an error|diag|diag:c27/gen_block_label_end_mismatch|
+27.5|27.5.if-generate|if-generate|elab||
+27.5|27.5.if-generate-else|else branch|elab||
+27.5|27.5.case-generate|case-generate with default|elab||
+27.5|27.5.case-no-match|case-generate with no match elaborates nothing|elab|diag:c27/gen_case_no_match|
+27.5|27.5.nonconst-condition|non-constant generate condition is an error|diag|diag:c27/gen_if_nonconst_cond|
+27.5|27.5.inst-in-if|module instances in an if-generate|sim|diag:c27/gen_modinst_in_if|
+27.6|27.6.unnamed-block-hier-ref|unnamed generate blocks are named genblk<n>|elab||
+27.6|27.6.percent-m-unnamed-block|%m in an unnamed generate block prints genblk<n>|sim||
+27.6|27.6.genblk-name-collision|genblk0<n> naming when genblk<n> is already declared|elab|untested|

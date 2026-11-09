@@ -1,0 +1,40 @@
+29.1|29.1.general|UDP overview|api|n/a|general clause
+29.2|29.2.overview|UDP concepts|api|n/a|descriptive
+29.3|29.3.udp-two-outputs|a UDP has exactly one output|diag|diag:c29/udp_two_outputs|
+29.3|29.3.udp-output-first|output port is first in the list|diag|diag:c29/udp_output_not_first|
+29.3|29.3.udp-bad-table-symbol|invalid table symbol|diag|diag:c29/udp_bad_table_symbol|
+29.3|29.3.udp-wrong-entry-width|table entry width must match the port count|diag|diag:c29/udp_wrong_entry_width|
+29.3|29.3.udp-inout-port|inout port in a UDP is an error|diag|diag:c29/udp_inout_port|
+29.3|29.3.udp-ansi-style|ANSI-style UDP declaration|sim|diag:c29/udp_ansi_style|
+29.3|29.3.udp-ten-inputs|a UDP with ten inputs|elab|diag:c29/udp_ten_inputs|
+29.3|29.3.udp-dup-port|duplicate port names|diag|diag:c29/udp_ignore_dup_names|
+29.4|29.4.comb-table-00|combinational table lookup|sim||
+29.4|29.4.comb-table-11|table lookup|sim||
+29.4|29.4.comb-table-x0|x in the input resolved by an explicit entry|sim||
+29.4|29.4.comb-table-1x|x output when only x entry|sim||
+29.4|29.4.z-input-treated-as-x|z input handled as x|sim||
+29.4|29.4.mux-select-1|? wildcard in a table|sim||
+29.4|29.4.mux-select-0-question|? wildcard|sim||
+29.4|29.4.no-matching-entry-gives-x|no matching entry produces x|sim||
+29.4|29.4.udp-comb-with-state|combinational UDP with state field is an error|diag|diag:c29/udp_comb_with_state|
+29.5|29.5.latch-transparent|level-sensitive sequential UDP|sim||
+29.5|29.5.latch-hold-dash|- keeps the state|sim||
+29.5|29.5.latch-follow|latch follows when enabled|sim||
+29.5|29.5.udp-seq-missing-reg|a sequential UDP needs a reg output|diag|diag:c29/udp_seq_missing_reg|
+29.6|29.6.dff-posedge-captures|edge-sensitive UDP captures on (01)|sim||
+29.6|29.6.dff-data-change-no-effect|data change without a clock edge keeps the state|sim||
+29.6|29.6.dff-negedge-no-effect|other edges leave state unchanged|sim||
+29.6|29.6.dff-posedge-captures-0|capture of 0|sim||
+29.6|29.6.udp-two-edges-in-entry|only one edge per table entry|diag|diag:c29/udp_edge_two_edges_in_entry|
+29.6|29.6.edge-shorthand-r-f-p-n|r/f/p/n/* edge shorthands|sim|untested|only r, n, * used inside the probe tables (compiled, not checked)
+29.7|29.7.udp-initial-value-1|initial statement sets the output state|sim||
+29.7|29.7.initial-statement-sets-q|initial q = 1'b0|sim||
+29.7|29.7.udp-ansi-reg-initial|ANSI form output reg with initial value|sim|diag:c29/udp_ansi_reg_output_initial|
+29.7|29.7.udp-nonconst-initial|initial value must be a constant|diag|diag:c29/udp_nonconst_initial|
+29.8|29.8.udp-delay-not-yet|UDP instance delay|sim||
+29.8|29.8.udp-delay-3|#3 delay on a UDP instance|sim||
+29.8|29.8.udp-instance-wrong-ports|UDP instance with the wrong number of ports is an error|diag|diag:c29/udp_instance_wrong_ports|
+29.8|29.8.udp-instance-array|arrays of UDP instances|elab|untested|
+29.8|29.8.udp-wildcard-ports|.* is not allowed on primitive instances|diag|diag:c29/udp_wildcard_ports|
+29.9|29.9.mixed-edge-level|UDP mixing level- and edge-sensitive entries|sim|untested|table written in probe (mixed) but not driven
+29.10|29.10.level-dominance|level-sensitive entries dominate edge entries|sim|untested|

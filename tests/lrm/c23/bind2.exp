@@ -1,0 +1,3 @@
+PASS 23.11.bind-instance-form
+PASS 23.11.bind-module-colon-instance
+PASS 23.11.bind-interface-instance

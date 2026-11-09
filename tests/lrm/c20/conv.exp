@@ -1,0 +1,15 @@
+PASS 20.5.itor
+PASS 20.5.itor-neg
+PASS 20.5.rtoi-trunc
+PASS 20.5.rtoi-trunc-neg
+PASS 20.5.realtobits
+PASS 20.5.bitstoreal
+PASS 20.5.shortrealtobits
+PASS 20.5.bitstoshortreal
+PASS 20.5.signed
+PASS 20.5.unsigned
+PASS 20.5.signed-width
+PASS 20.5.rtoi-type-integer
+PASS 20.5.rtoi-int-max
+PASS 20.5.bitstoreal-nan-roundtrip
+PASS 20.5.cast-real-round

@@ -1,0 +1,15 @@
+36.1|36.1.general|PLI/VPI overview|api|n/a|general clause
+36.2|36.2.pli-history|history of the PLI|api|n/a|descriptive
+36.3|36.3.user-systf-names|user system task names start with $ and are unique|api|fail|vpi_register_systf is a stub; user system tasks are unsupported
+36.4|36.4.user-systask-called|a registered user system task is called from SV|sim||vpi_register_systf is unimplemented (Verilator-compatible)
+36.4|36.4.user-systf-arguments|vpiArgument iteration of the call handle|sim|id:36.8.compiletf-has-args|
+36.5|36.5.user-sysfunc-return|a user system function returns a value into the expression|sim||
+36.5|36.5.sysfunc-types|vpiIntFunc/vpiRealFunc/vpiTimeFunc/vpiSizedFunc|sim|untested|blocked on 36.3
+36.6|36.6.user-supplied-pli-applications|linking PLI applications with the simulator (+loadvpi, vlog_startup_routines)|api|pass|PLI sources on the command line are linked and vlog_startup_routines run (vpi1 probe)
+36.7|36.7.pli-include-files|vpi_user.h and sv_vpi_user.h provided|api|pass|crates/carcilator-vpi/include
+36.8|36.8.compiletf-has-args|compiletf routine called before simulation|sim||
+36.8|36.8.sizetf-calltf|sizetf and calltf routines|sim|untested|blocked on 36.3
+36.9|36.9.pli-mechanism|PLI mechanism: callbacks, handles, objects|api|n/a|descriptive; covered by 37-39 rows
+36.10|36.10.vpi-access-to-objects|access to SystemVerilog objects (module, net, reg, parameter, ...)|api|id:38.21.handle-by-name|
+36.11|36.11.routines-by-category|list of VPI routines by functional category|api|n/a|index of clause 38; see 38.x rows
+36.12|36.12.backwards-compatibility|VPI backwards compatibility with 1364 (vpiReg vs vpiBitVar etc.)|api|id:38.6.get-type-reg|

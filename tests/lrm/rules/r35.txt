@@ -1,0 +1,38 @@
+35.1|35.1.general|DPI overview|api|n/a|general clause
+35.2|35.2.overview|DPI-C and DPI-SV layers|api|n/a|descriptive
+35.3|35.3.two-layers|SV layer declarations independent of the foreign language layer|api|n/a|descriptive
+35.4|35.4.global-name-space|imported/exported names are in a global C name space; cname = alias|elab|id:35.5.import-rename-cname|
+35.4|35.4.import-rename-cname|import "DPI-C" c_name = function ... sv_name|elab|id:35.5.import-rename-cname|
+35.4|35.4.duplicate-export-name|two exports with the same C name is an error|diag|untested|
+35.5|35.5.import-int|import function int|sim||
+35.5|35.5.import-longint|longint arguments|sim||
+35.5|35.5.import-real|real arguments|sim||
+35.5|35.5.import-shortreal|shortreal arguments|sim||
+35.5|35.5.import-byte-unsigned|byte unsigned|sim||
+35.5|35.5.import-byte|byte|sim||
+35.5|35.5.import-shortint|shortint|sim||
+35.5|35.5.import-string-in|string input argument|sim||
+35.5|35.5.import-string-return|string return value|sim||
+35.5|35.5.import-output-arg|output arguments|sim||
+35.5|35.5.import-inout-arg|inout arguments|sim||
+35.5|35.5.import-bit|svBit|sim||
+35.5|35.5.import-logic-x|svLogic x|sim||
+35.5|35.5.import-logic-z|svLogic z|sim||
+35.5|35.5.import-packed-vector-bit64|bit[63:0] as svBitVecVal array|sim||
+35.5|35.5.import-pure|pure function|sim||
+35.5|35.5.import-rename-cname|c_identifier = function name|sim||
+35.5|35.5.open-array-fixed|open array (unsized) formal with a fixed array actual, svLeft/svRight/svSize/svGetArrElemPtr1|sim||
+35.5|35.5.open-array-dyn|open array with a dynamic array actual|sim||
+35.5|35.5.chandle-roundtrip|chandle return and argument|sim||
+35.5|35.5.context-import-scope|context import: svGetScope() is non-null|sim||
+35.5|35.5.context-scope-name|svGetNameFromScope gives the instance name|sim||scope name is "top.t" in the interpreter, LRM instance name is "t"
+35.5|35.5.longint-unsigned-arg|longint unsigned|sim||
+35.5|35.5.import-task|import task and the disable return value|sim|untested|
+35.5|35.5.packed-struct-arg|packed struct/array arguments|sim|untested|
+35.5|35.5.unpacked-struct-arg|unpacked struct/array arguments|elab|untested|
+35.5|35.5.svdpi-array-api|svGetBitselBit, svGetArrayPtr, svPutBitselBit, svPutLogicArrElem etc.|api|untested|
+35.6|35.6.calling-imported-functions|argument passing rules, copy-in/copy-out for output/inout|sim|id:35.5.import-inout-arg|
+35.6|35.6.imported-function-no-sv-side-effects|pure functions may be optimised away|sim|untested|
+35.7|35.7.export-function-called-from-c|C calling an exported SV function|sim||
+35.8|35.8.export-task-called-from-c|C calling an exported SV task|sim||
+35.9|35.9.disabling-dpi|disable of a task that is in an import call chain|sim|untested|

@@ -801,6 +801,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             .any(|c| self.mentions_rand(pb, c))
     }
 
+    /// Does `e` name a loop variable of a `foreach` being unrolled (its value is known here, but
+    /// CIR cannot evaluate it)?
+    fn mentions_loop(&self, pb: &Pb<'d>, e: Expression<'d>) -> bool {
+        if pb.loops.is_empty() {
+            return false;
+        }
+        if e.kind() == EK::NamedValue
+            && let Some(s) = e.referenced_symbol()
+        {
+            return pb.loops.contains_key(&s.id());
+        }
+        e.as_sem_node()
+            .children()
+            .into_iter()
+            .filter_map(|c| c.as_expression())
+            .any(|c| self.mentions_loop(pb, c))
+    }
+
     /// `Some((property id or local id, element position))` when `e` names a random variable.
     fn rand_ref(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<Vec<SymbolId>> {
         match e.kind() {
@@ -960,7 +978,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return Some(Node::new(w, s, K::Elem(arr, Box::new(idx))));
             }
         }
-        if !self.mentions_rand(pb, e) {
+        if !self.mentions_rand(pb, e) && !self.mentions_loop(pb, e) {
             if let Some(c) = const_of(e) {
                 return Some(Node::konst(w, s, c));
             }
@@ -1133,6 +1151,27 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.rtr(pb, ops[1])?
             };
             Some(Item::Range(lo, hi))
+        } else if it
+            .expr_type()
+            .is_some_and(|t| t.canonical().is_unpacked_array() || t.canonical().is_queue())
+        {
+            // `inside {arr}`: the elements of an array that holds no random variable
+            let sp = it.source_range();
+            let el = it.expr_type()?.canonical().element_type()?;
+            let Some((ew, es)) = geom(&el) else {
+                return self
+                    .rbad(pb, sp, "inside item of this type")
+                    .map(|_| unreachable!());
+            };
+            if self.mentions_rand(pb, it) || ew > MAXW {
+                return self
+                    .rbad(pb, sp, "inside over an array of random variables")
+                    .map(|_| unreachable!());
+            }
+            let v = self.expr(it);
+            pb.prog.args.push((ew | carcilator_rt::solve::ARG_ARRAY, es));
+            pb.args.push(v);
+            Some(Item::Arr((pb.args.len() - 1) as u32))
         } else {
             Some(Item::Val(self.rtr(pb, it)?))
         }
@@ -2855,6 +2894,60 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 );
                 targets.push(T::Size);
                 targets.push(T::Array(place, pty, karr, aw));
+                continue;
+            }
+            // a fixed-size unpacked array of integral elements: one variable per element
+            if let Some((dims, el)) = fixed_dims(&tt)
+                && !dims.is_empty()
+                && let Some((w, sg)) = geom(&el)
+                && w <= MAXW
+                && target.kind() == EK::NamedValue
+                && let Some(sym) = target.referenced_symbol()
+                && let Some((place, pty)) = self.place(target)
+                && dims.iter().map(|d| u64::from(dim_len(*d))).product::<u64>() <= 4096
+            {
+                let total: u64 = dims.iter().map(|d| u64::from(dim_len(*d))).product();
+                let first = pb.prog.vars.len() as u32;
+                for flat in 0..total {
+                    let mut path = Vec::new();
+                    let mut rest = flat;
+                    for d in dims.iter().rev() {
+                        let n = u64::from(dim_len(*d));
+                        path.push(dim_at(*d, (rest % n) as u32));
+                        rest /= n;
+                    }
+                    path.reverse();
+                    let mut ep = place.clone();
+                    for &i in &path {
+                        let iv = self.b.sint(32, i64::from(i));
+                        ep = BodyBuilder::index(ep, iv);
+                    }
+                    let ety = elem_type(self, pty, path.len());
+                    let cur = self.b.read(ep.clone(), ety);
+                    let curn = self.state_arg(&mut pb, cur, w, sg);
+                    let K::Arg(cur_idx) = curn.k else {
+                        unreachable!()
+                    };
+                    pb.prog.vars.push(VarDecl {
+                        w,
+                        s: sg,
+                        randc: false,
+                        cur: cur_idx,
+                        mode: None,
+                        size_of: None,
+                    });
+                    targets.push(T::Scalar(ep, ety, w));
+                }
+                pb.tab.props.insert(
+                    vec![sym.id()],
+                    RProp {
+                        first,
+                        dyn_arr: None,
+                        dims,
+                        w,
+                        signed: sg,
+                    },
+                );
                 continue;
             }
             let Some((w, s)) = geom(&tt) else {

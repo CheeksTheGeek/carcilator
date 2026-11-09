@@ -180,6 +180,9 @@ impl Bin {
 pub enum Item {
     Val(Node),
     Range(Node, Node),
+    /// Every element of an array argument (the argument's number): expanded into `Val` items
+    /// by [`expand_arr_items`] before the search.
+    Arr(u32),
 }
 
 /// Expression kinds.
@@ -444,6 +447,10 @@ impl Wr {
                             self.t("g");
                             self.node(l);
                             self.node(h);
+                        }
+                        Item::Arr(i) => {
+                            self.t("a");
+                            self.n(i128::from(*i));
                         }
                     }
                 }
@@ -811,6 +818,7 @@ impl Rd<'_> {
                 for _ in 0..n {
                     items.push(match self.word()? {
                         "e" => Item::Val(self.node()?),
+                        "a" => Item::Arr(self.num()? as u32),
                         _ => {
                             let l = self.node()?;
                             let h = self.node()?;
@@ -1030,6 +1038,7 @@ pub fn eval(n: &Node, vals: &[Val]) -> Val {
             Val::from(items.iter().any(|it| match it {
                 Item::Val(v) => eval(v, vals) == x,
                 Item::Range(l, h) => eval(l, vals) <= x && x <= eval(h, vals),
+                Item::Arr(_) => false,
             }))
         }
         K::Fun(f, a) => apply_fun(*f, eval(a, vals), a.w),
@@ -1610,6 +1619,7 @@ fn const_items(items: &[Item], doms: &[Dom]) -> Option<Dom> {
                     out.push((li.0, hi.0));
                 }
             }
+            Item::Arr(_) => return None,
         }
     }
     out.sort_unstable();
@@ -2158,6 +2168,7 @@ fn collect_vars(n: &Node, out: &mut Vec<u32>) {
                         collect_vars(l, out);
                         collect_vars(h, out);
                     }
+                    Item::Arr(_) => {}
                 }
             }
         }
@@ -2197,6 +2208,7 @@ fn resolve(n: &Node, args: &[Val]) -> Node {
                 .map(|it| match it {
                     Item::Val(v) => Item::Val(resolve(v, args)),
                     Item::Range(l, h) => Item::Range(resolve(l, args), resolve(h, args)),
+                    Item::Arr(i) => Item::Arr(*i),
                 })
                 .collect(),
         ),
@@ -2233,6 +2245,7 @@ fn mentions_arr(n: &Node) -> bool {
                 || items.iter().any(|it| match it {
                     Item::Val(v) => mentions_arr(v),
                     Item::Range(l, h) => mentions_arr(l) || mentions_arr(h),
+                    Item::Arr(_) => false,
                 })
         }
     }
@@ -2378,6 +2391,7 @@ fn expand(n: &Node, ex: &Exp, loops: &mut Vec<Option<Val>>) -> Node {
                 .map(|it| match it {
                     Item::Val(v) => Item::Val(expand(v, ex, loops)),
                     Item::Range(l, h) => Item::Range(expand(l, ex, loops), expand(h, ex, loops)),
+                    Item::Arr(i) => Item::Arr(*i),
                 })
                 .collect(),
         ),
@@ -3240,6 +3254,117 @@ fn unsat_core(inp: &Input<'_>) -> Vec<usize> {
         }
     }
     labelled.into_iter().filter(|&i| !skip[i]).collect()
+}
+
+fn map_items(n: &Node, arrs: &[Vec<Val>], p: &Prog) -> Node {
+    let b = |x: &Node| Box::new(map_items(x, arrs, p));
+    let k = match &n.k {
+        K::Const(_) | K::Var(_) | K::Arg(_) | K::Loop(_) => return n.clone(),
+        K::Un(o, a) => K::Un(*o, b(a)),
+        K::Bin(o, a, c) => K::Bin(*o, b(a), b(c)),
+        K::Cond(c, a, d) => K::Cond(b(c), b(a), b(d)),
+        K::Cast(a) => K::Cast(b(a)),
+        K::Sel(a, l) => K::Sel(b(a), b(l)),
+        K::Cat(v) => K::Cat(v.iter().map(|x| map_items(x, arrs, p)).collect()),
+        K::Rep(c, a) => K::Rep(*c, b(a)),
+        K::Fun(f, a) => K::Fun(*f, b(a)),
+        K::Elem(arr, i) => K::Elem(*arr, b(i)),
+        K::Red(op, arr, w) => K::Red(*op, *arr, w.as_ref().map(|(sl, e)| (*sl, b(e)))),
+        K::Inside(a, items) => {
+            let mut out = Vec::new();
+            for it in items {
+                match it {
+                    Item::Val(v) => out.push(Item::Val(map_items(v, arrs, p))),
+                    Item::Range(l, h) => {
+                        out.push(Item::Range(map_items(l, arrs, p), map_items(h, arrs, p)));
+                    }
+                    Item::Arr(i) => {
+                        let (w, sg) = p.args.get(*i as usize).copied().unwrap_or((32, false));
+                        let ew = w & !ARG_ARRAY;
+                        for &v in arrs.get(*i as usize).map_or(&[][..], |x| x.as_slice()) {
+                            out.push(Item::Val(Node::konst(ew, sg, v)));
+                        }
+                    }
+                }
+            }
+            K::Inside(b(a), out)
+        }
+    };
+    Node { w: n.w, s: n.s, k }
+}
+
+fn map_con(c: &Con, arrs: &[Vec<Val>], p: &Prog) -> Con {
+    let m = |n: &Node| map_items(n, arrs, p);
+    match c {
+        Con::Hard(n) => Con::Hard(m(n)),
+        Con::Soft(n) => Con::Soft(m(n)),
+        Con::Dist { guard, x, items } => Con::Dist {
+            guard: guard.as_ref().map(m),
+            x: m(x),
+            items: items
+                .iter()
+                .map(|d| DItem {
+                    lo: m(&d.lo),
+                    hi: d.hi.as_ref().map(m),
+                    weight: m(&d.weight),
+                    per_range: d.per_range,
+                })
+                .collect(),
+        },
+        Con::DisableSoft(v, g) => Con::DisableSoft(*v, g.as_ref().map(m)),
+        Con::Foreach { arr, slot, body } => Con::Foreach {
+            arr: *arr,
+            slot: *slot,
+            body: body.iter().map(|c| map_con(c, arrs, p)).collect(),
+        },
+        other => other.clone(),
+    }
+}
+
+fn has_arr_item(n: &Node) -> bool {
+    match &n.k {
+        K::Inside(a, items) => {
+            has_arr_item(a)
+                || items.iter().any(|it| match it {
+                    Item::Arr(_) => true,
+                    Item::Val(v) => has_arr_item(v),
+                    Item::Range(l, h) => has_arr_item(l) || has_arr_item(h),
+                })
+        }
+        K::Un(_, a) | K::Cast(a) | K::Rep(_, a) | K::Fun(_, a) | K::Elem(_, a) => has_arr_item(a),
+        K::Bin(_, a, b) | K::Sel(a, b) => has_arr_item(a) || has_arr_item(b),
+        K::Cond(a, b, c) => has_arr_item(a) || has_arr_item(b) || has_arr_item(c),
+        K::Cat(v) => v.iter().any(has_arr_item),
+        K::Red(_, _, w) => w.as_ref().is_some_and(|(_, e)| has_arr_item(e)),
+        K::Const(_) | K::Var(_) | K::Arg(_) | K::Loop(_) => false,
+    }
+}
+
+fn con_has_arr_item(c: &Con) -> bool {
+    match c {
+        Con::Hard(n) | Con::Soft(n) => has_arr_item(n),
+        Con::Dist { guard, x, items } => {
+            guard.as_ref().is_some_and(has_arr_item)
+                || has_arr_item(x)
+                || items.iter().any(|d| has_arr_item(&d.lo))
+        }
+        Con::DisableSoft(_, g) => g.as_ref().is_some_and(has_arr_item),
+        Con::Foreach { body, .. } => body.iter().any(con_has_arr_item),
+        _ => false,
+    }
+}
+
+/// `inside {arr}` over an array argument: one `Val` item per element of the array `arrs[i]`.
+/// `None` when the program has no such item.
+pub fn expand_arr_items(p: &Prog, arrs: &[Vec<Val>]) -> Option<Prog> {
+    if !p.blocks.iter().any(|b| b.cons.iter().any(con_has_arr_item)) {
+        return None;
+    }
+    let mut q = p.clone();
+    for b in &mut q.blocks {
+        b.cons = b.cons.iter().map(|c| map_con(c, arrs, p)).collect();
+    }
+    Some(q)
 }
 
 /// A parse cache keyed by program text.

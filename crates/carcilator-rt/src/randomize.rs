@@ -170,6 +170,15 @@ impl Context {
             spans.push(s);
             arr_args.push(ar);
         }
+        // `inside {array}` becomes one item per element
+        let progs: Vec<Arc<Prog>> = progs
+            .iter()
+            .zip(&arr_args)
+            .map(|(p, ar)| match crate::solve::expand_arr_items(p, ar) {
+                Some(q) => Arc::new(q),
+                None => p.clone(),
+            })
+            .collect();
         let hist = decode_rc(rc);
         let refs: Vec<&Prog> = progs.iter().map(|p| p.as_ref()).collect();
         let input = Input {

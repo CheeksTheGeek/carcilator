@@ -30,8 +30,8 @@ module t;
     begin
       // a |-> ##[2:6] b fails when the attempt of 6 ticks ago saw no b at 2..6.
       for (int k = 3; k <= 7; k++) begin
-        bit earlier = 0;
-        bit all_c = 1;
+        automatic bit earlier = 0;
+        automatic bit all_c = 1;
         for (int e = 3; e < k; e++) earlier |= hb[k-e];
         if (ha[k] && hb[0]) e_pair++;
         if (ha[k] && hb[0] && !earlier) e_fm++;
@@ -39,14 +39,14 @@ module t;
         if (k <= 6 && ha[k] && hb[0] && all_c) e_thr++;
       end
       begin
-        bit all_c = 1;
+        automatic bit all_c = 1;
         for (int e = 0; e <= 5; e++) all_c &= hc[e];
         if (ha[5] && hb[0] && all_c) e_thr_eq++;
       end
       // a ##1 d[*4:$]: some run of d ending now, at least 4 long, preceded by a.
       begin
-        bit hit = 0;
-        bit run = 1;
+        automatic bit hit = 0;
+        automatic bit run = 1;
         for (int j = 1; j < 30; j++) begin
           run &= hd[j-1];
           if (run && j >= 4 && ha[j]) hit = 1;

@@ -8,7 +8,7 @@ module t;
   initial begin
     e = B;
     for (int i = 0; i < 8; i++) begin
-      e_t prev = e;
+      automatic e_t prev = e;  // automatic: a static initializer runs once, before time 0 (IEEE 1800-2023 6.21)
       if ($cast(e, i)) begin
         ok++;
         if (e != e_t'(i[2:0]) || !(i == 1 || i == 2 || i == 5)) errors++;

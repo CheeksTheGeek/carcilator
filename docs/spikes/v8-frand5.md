@@ -2,7 +2,9 @@
 
 Base: lane v8-frand4 (`docs/spikes/v8-frand4.md`, 7586ece4). Measured with the 175 Verilator tests that gate on a solver
 (`z3 --help` probe faked), the clause-18 probes of lane v8-lrmB (4 files, 146 rules, both engines) and the probes in
-`tests/lrm/rand/` (`run.sh`: interpreter and native, every probe red first).
+`tests/lrm/rand/` (`run.sh`: interpreter and native). A static process keeps its key when the native optimiser removes a
+dead process before it: the keys are fixed after elaboration (`Design::compute_static_rng`) and `remap_static_rng` carries
+them through `carc-opt`'s process removal and `flatten`.
 
 ## Done
 
@@ -24,6 +26,16 @@ Base: lane v8-frand4 (`docs/spikes/v8-frand4.md`, 7586ece4). Measured with the 1
 | pass -> fail | | 0 interp, 0 native |
 | ch18 probes (146 rules), interp pass | 143 | 145 |
 | ch18 probes, native pass | 143 | 145 |
+
+Random stability must not cost run time (`instructions:u`, `perf stat`, RTLMeter flow, native, stdout identical to
+Verilator's in both): VeeR-EL2 dhry (17500 iterations) 388 977 511 355 (this lane) vs 388 977 508 801 (v8-frand4 build),
+OpenTitan hello 15 709 223 475 vs 15 709 224 685 (differences 0.0000007 % and 0.000008 %). The generated native source
+of both designs is identical except the RNG key constants (EL2: 9 constants, OpenTitan: 64), and the schedule census is
+identical (EL2 16956 static units / 3 of 17772 dynamic; OpenTitan 176082 static / 16 of 208645 dynamic).
+Scheduling filter (401 tests; baseline `docs/regress-status-v2.tsv` / `-native.tsv`): interpreter 268 pass, native 284 pass,
+0 pass -> fail in either. `cargo test --release --no-fail-fast` for carc-ir, carc-elab, carc-interp, carc-schedule,
+carcilator-rt, carc-codegen-native, carcilator: 948 passed, 0 failed. fmt and clippy `-D warnings` clean.
+`tests/lrm/rand/run.sh` (25 probes, interpreter and native): all ok.
 
 Newly passing Verilator tests (both engines): t_constraint_cls_arr_member, t_constraint_dist_randmode_dynamic_array,
 t_constraint_dynarray_struct, t_constraint_global_cls_arr, t_constraint_size_with_cls_arr, t_rand_undefined_var,

@@ -1118,7 +1118,27 @@ impl<'d> P1<'d> {
 
     /// Whether the clocking block was declared `default clocking`.
     fn is_default_clocking(&self, cb: SSym<'d>) -> bool {
-        self.clocking_starts_with(cb, "default")
+        if self.clocking_starts_with(cb, "default") {
+            return true;
+        }
+        // `default clocking name;` as a separate item of the enclosing scope (14.12).
+        for t in &self.trees {
+            let Some(mut n) = cb.syntax(t) else { continue };
+            while let Some(p) = n.parent() {
+                n = p;
+            }
+            let name = cb.name();
+            return n.descendants().any(|d| {
+                d.kind() == sv_lang_kinds::SyntaxKind::DefaultClockingReference
+                    && d.text()
+                        .trim()
+                        .trim_end_matches(';')
+                        .split_whitespace()
+                        .last()
+                        .is_some_and(|w| w == name)
+            });
+        }
+        false
     }
 
     /// Whether the declaration of clocking block `cb` starts with keyword `kw`.

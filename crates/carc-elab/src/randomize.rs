@@ -1630,9 +1630,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 .rbad(pb, sp, "associative array operand")
                 .map(|_| unreachable!());
         };
-        let Some((_, key, _)) = self.assoc_types(aty) else {
-            return None;
-        };
+        let (_, key, _) = self.assoc_types(aty)?;
         let kv = self.expr(sel);
         let is_str = matches!(self.b.types().get(key), carc_ir::Type::String);
         let kv = if is_str { kv } else { self.convert(kv, key) };

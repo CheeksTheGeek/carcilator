@@ -901,6 +901,26 @@ impl Options {
     }
 
     /// Post-parse defaults (`V3Options::parseOptsList` tail, `V3Options.cpp:1086`).
+    /// The LRM-or-Verilator defaults (`docs/divergences.md`, "LRM default and `--verilator-compat`").
+    /// Each behaviour an explicit option set stays as given; the rest follow `--verilator-compat`.
+    fn resolve_lrm_defaults(&mut self) {
+        let compat = self.flag("verilator-compat");
+        // (flag, value when `--verilator-compat` is given, value without it)
+        for (k, with_compat, plain) in [
+            ("four-state", false, true),
+            ("stop-fail", true, false),
+            ("cover-actions", false, true),
+            ("legacy-change-init", true, false),
+            ("comb-nba-blocking", true, false),
+            ("legacy-packed-inout", true, false),
+        ] {
+            if !self.flags.contains_key(k) {
+                self.flags
+                    .insert(k.to_string(), if compat { with_compat } else { plain });
+            }
+        }
+    }
+
     fn finish(&mut self) {
         if self.mdir.is_empty() {
             self.mdir = "obj_dir".into();
@@ -912,6 +932,7 @@ impl Options {
                 0
             };
         }
+        self.resolve_lrm_defaults();
         self.build_jobs_given = self.build_jobs != -1;
         if self.build_jobs == -1 {
             self.build_jobs = 1;
@@ -1500,6 +1521,12 @@ impl Options {
             }
             "-four-state" => {
                 self.flags.insert("four-state".into(), true);
+            }
+            "-two-state" => {
+                self.flags.insert("four-state".into(), false);
+            }
+            "-verilator-compat" => {
+                self.flags.insert("verilator-compat".into(), true);
             }
             "-reference-port" => {
                 self.flags.insert("reference-port".into(), true);

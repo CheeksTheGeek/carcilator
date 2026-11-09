@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Lane v8-lrmdef: plain runs follow IEEE 1800-2023, `--verilator-compat` selects Verilator's
+//! behaviour (docs/divergences.md, "LRM default and `--verilator-compat`"). Every row is built in the
+//! interpreter (`--interp`) and in pure native code (`CARCILATOR_CODEGEN=native-only`).
+use std::process::Command;
+
+static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Build `tests/sv/<file>` with `flags`, run it: (stdout+stderr of the run without `- ` report
+/// lines, exit status).
+fn run(file: &str, native: bool, flags: &[&str]) -> (String, i32) {
+    let tmp = std::env::var_os("TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!(
+            "carc-lrmdef-{}-{}-{}",
+            native,
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let sv = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/sv")
+        .join(file);
+    let mut c = Command::new(env!("CARGO_BIN_EXE_carcilator"));
+    c.current_dir(&tmp).env("LC_ALL", "C");
+    if native {
+        c.env("CARCILATOR_CODEGEN", "native-only");
+    } else {
+        c.arg("--interp");
+    }
+    let b = c
+        .args([
+            "--binary",
+            "--timing",
+            "-Wno-fatal",
+            "--prefix",
+            "Vt",
+            "-Mdir",
+            "obj",
+            "--top-module",
+            "t",
+        ])
+        .args(flags)
+        .arg(&sv)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&b.stderr).into_owned();
+    assert!(b.status.success(), "build: {text}");
+    assert!(
+        !text.contains("using the hybrid"),
+        "native codegen fell back: {text}"
+    );
+    let r = Command::new(tmp.join("obj/Vt")).output().unwrap();
+    let all = String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr);
+    let out: String = all
+        .lines()
+        .filter(|l| !l.starts_with("- "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let _ = std::fs::remove_dir_all(&tmp);
+    (out, r.status.code().unwrap_or(-1))
+}
+
+/// Both engines print exactly `want` and exit with `rc`.
+fn check(file: &str, flags: &[&str], want: &str, rc: i32) {
+    for native in [false, true] {
+        let (out, code) = run(file, native, flags);
+        let who = if native { "native" } else { "interp" };
+        assert_eq!(out, want, "{who} {file} {flags:?}");
+        assert_eq!(code, rc, "{who} rc {file} {flags:?}");
+    }
+}
+
+/// LRM 6.3, 6.8: four-state variables start as X, an undriven net is Z.
+#[test]
+fn four_state_values_are_the_default() {
+    check("lrm_def_four_state.sv", &[], "a=xxxx w=z i=0 b=0\n", 0);
+    check(
+        "lrm_def_four_state.sv",
+        &["--four-state"],
+        "a=xxxx w=z i=0 b=0\n",
+        0,
+    );
+    check(
+        "lrm_def_four_state.sv",
+        &["--fourstate"],
+        "a=xxxx w=z i=0 b=0\n",
+        0,
+    );
+}
+
+#[test]
+fn two_state_and_compat_select_verilators_values() {
+    let two = "a=0000 w=0 i=0 b=0\n";
+    check("lrm_def_four_state.sv", &["--two-state"], two, 0);
+    check("lrm_def_four_state.sv", &["--no-fourstate"], two, 0);
+    check("lrm_def_four_state.sv", &["--verilator-compat"], two, 0);
+    // an explicit option beats `--verilator-compat`, whatever the order
+    check(
+        "lrm_def_four_state.sv",
+        &["--verilator-compat", "--four-state"],
+        "a=xxxx w=z i=0 b=0\n",
+        0,
+    );
+    check(
+        "lrm_def_four_state.sv",
+        &["--four-state", "--verilator-compat"],
+        "a=xxxx w=z i=0 b=0\n",
+        0,
+    );
+}
+
+const ASSERT_CONTINUES: &str = "[0] %Error: lrm_def_assert_continues.sv:4: Assertion failed in t: 'assert' failed.\n\
+[0] %Error: lrm_def_assert_continues.sv:5: Assertion failed in t: 'assert' failed.\n\
+after\n\
+[1] %Error: lrm_def_assert_continues.sv:10: Assertion failed in t: 'assert' failed.\n\
+[3] %Error: lrm_def_assert_continues.sv:10: Assertion failed in t: 'assert' failed.\n\
+[5] %Error: lrm_def_assert_continues.sv:10: Assertion failed in t: 'assert' failed.\n\
+[7] %Error: lrm_def_assert_continues.sv:10: Assertion failed in t: 'assert' failed.\n\
+[9] %Error: lrm_def_assert_continues.sv:10: Assertion failed in t: 'assert' failed.\n\
+end\n";
+
+/// LRM 16.3, 16.14.1: a failed assertion without an else reports `$error`; simulation continues
+/// (immediate, deferred and concurrent).
+#[test]
+fn failed_assertion_reports_and_continues_by_default() {
+    check("lrm_def_assert_continues.sv", &[], ASSERT_CONTINUES, 0);
+    check(
+        "lrm_def_assert_continues.sv",
+        &["--no-stop-fail"],
+        ASSERT_CONTINUES,
+        0,
+    );
+}
+
+#[test]
+fn failed_assertion_stops_with_compat_or_stop_fail() {
+    let stops = "[0] %Error: lrm_def_assert_continues.sv:4: Assertion failed in t: 'assert' failed.\n\
+%Error: lrm_def_assert_continues.sv:4: Verilog $stop\nAborting...\n";
+    for flags in [&["--verilator-compat"][..], &["--stop-fail"]] {
+        for native in [false, true] {
+            let (out, code) = run("lrm_def_assert_continues.sv", native, flags);
+            // the `$stop` line carries the path of the source file; compare from its name on
+            let out: String = out
+                .lines()
+                .map(|l| match l.find("lrm_def_assert_continues.sv") {
+                    Some(i) if l.starts_with("%Error: /") => format!("%Error: {}\n", &l[i..]),
+                    _ => format!("{l}\n"),
+                })
+                .collect();
+            assert_eq!(out, stops, "native={native} {flags:?}");
+            assert_eq!(code, 1, "native={native} {flags:?}");
+        }
+    }
+    // an explicit `--no-stop-fail` beats `--verilator-compat`
+    check(
+        "lrm_def_assert_continues.sv",
+        &["--verilator-compat", "--no-stop-fail"],
+        ASSERT_CONTINUES,
+        0,
+    );
+}
+
+const COVER_HITS: &str = "cover hit\ncp hit\ncp hit\ncp hit\n";
+
+/// LRM 16.14.3: the pass action of a cover directive runs (immediate cover, `cover property`).
+#[test]
+fn cover_pass_actions_run_by_default() {
+    check("lrm_def_cover_actions.sv", &[], COVER_HITS, 0);
+}
+
+#[test]
+fn cover_pass_actions_are_dropped_in_compat_unless_coverage_user() {
+    check("lrm_def_cover_actions.sv", &["--verilator-compat"], "", 0);
+    check(
+        "lrm_def_cover_actions.sv",
+        &["--verilator-compat", "--coverage-user"],
+        COVER_HITS,
+        0,
+    );
+    check(
+        "lrm_def_cover_actions.sv",
+        &["--verilator-compat", "--cover-actions"],
+        COVER_HITS,
+        0,
+    );
+    check("lrm_def_cover_actions.sv", &["--no-cover-actions"], "", 0);
+}
+
+/// LRM 28.12: two strong drivers of opposite value give X; Verilator's two-state domain reads 1.
+#[test]
+fn equal_strength_conflict_is_x_by_default_and_one_in_compat() {
+    check("lrm_def_equal_strength.sv", &[], "w=x\n", 0);
+    check(
+        "lrm_def_equal_strength.sv",
+        &["--verilator-compat"],
+        "w=1\n",
+        0,
+    );
+}
+
+/// LRM 23.3.3: an `inout` port of packed-struct type is connected; Verilator #4925 drops it.
+#[test]
+fn packed_struct_inout_is_connected_by_default_and_dropped_in_compat() {
+    check("lrm_def_packed_inout.sv", &[], "10\n", 0);
+    check(
+        "lrm_def_packed_inout.sv",
+        &["--verilator-compat"],
+        "00\n",
+        0,
+    );
+    check(
+        "lrm_def_packed_inout.sv",
+        &["--legacy-packed-inout"],
+        "xx\n",
+        0,
+    );
+    check(
+        "lrm_def_packed_inout.sv",
+        &["--legacy-packed-inout", "--two-state"],
+        "00\n",
+        0,
+    );
+}

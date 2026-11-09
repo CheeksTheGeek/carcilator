@@ -186,5 +186,9 @@ fn unknown_condition_of_conditional_operator_evaluates_both_arms() {
 #[test]
 fn combinational_always_on_change_still_runs_at_time_zero() {
     // Verilator master (#8911) keeps this: V3Active makes the process combinational.
-    check("change_comb_time0.sv", &[], "y=4 n=0 z=0 m=4\n");
+    check(
+        "change_comb_time0.sv",
+        &["--two-state"],
+        "y=4 n=0 z=0 m=4\n",
+    );
 }

@@ -23,7 +23,7 @@ fn run(extra: &[&str]) -> String {
     let b = Command::new(env!("CARGO_BIN_EXE_carcilator"))
         .current_dir(&tmp)
         .env("CARCILATOR_CODEGEN", "native")
-        .args(["--binary", "--prefix", "Vt", "-Mdir", "obj"])
+        .args(["--binary", "--two-state", "--prefix", "Vt", "-Mdir", "obj"])
         .args(extra)
         .arg("t.sv")
         .output()

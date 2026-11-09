@@ -50,7 +50,7 @@ LEGACY_MODE = os.environ.get("LEGACY_CHANGE_INIT", "openpiton")
 
 def legacy_init(cfg):
     on = LEGACY_MODE == "all" or (LEGACY_MODE == "openpiton" and cfg.startswith("OpenPiton:"))
-    return ["--legacy-change-init"] if on else []
+    return ["--legacy-change-init"] if on else ["--no-legacy-change-init"]
 # Verilator runs `<=` in always_comb/always_latch/always @* as a blocking assignment (COMBDLY);
 # BlackParrot's `bsg_dlatch` depends on it (docs/divergences.md). COMB_NBA_BLOCKING=blackparrot builds
 # BlackParrot configs with `--comb-nba-blocking`, =all everywhere, =none (default) nowhere (the LRM rule).
@@ -59,7 +59,14 @@ COMB_NBA_MODE = os.environ.get("COMB_NBA_BLOCKING", "none")
 
 def comb_nba(cfg):
     on = COMB_NBA_MODE == "all" or (COMB_NBA_MODE == "blackparrot" and cfg.startswith("BlackParrot:"))
-    return ["--comb-nba-blocking"] if on else []
+    return ["--comb-nba-blocking"] if on else ["--no-comb-nba-blocking"]
+
+
+# The references are Verilator runs, so every build selects Verilator's behaviour for the choices the LRM
+# leaves to Carcilator's defaults (two-state, no stop on a failed assertion, cover actions per Verilator, ...).
+# `--verilator-compat` also turns on the two switches above; they are always named explicitly right after it
+# so that LEGACY_CHANGE_INIT / COMB_NBA_BLOCKING stay the only things that decide them.
+COMPAT = ["--verilator-compat"]
 
 
 # CARC_SILENT_SKIP=1 (skip clocked units that report on some path while silent) wins 3 % of the instructions on
@@ -310,7 +317,7 @@ def run_tests(fp, cfg, d, c, od, args):
             int_state = "skipped"
             mode_dead["interp"] = "skipped (native only)"
         if int_state is None:
-            b = sh([CARC, "--interp", "--binary", "--Mdir", f"{od}/int"] + args, od, T_BUILD,
+            b = sh([CARC, "--interp", "--binary", "--Mdir", f"{od}/int"] + COMPAT + ["--no-legacy-change-init", "--no-comb-nba-blocking"] + args, od, T_BUILD,
                    outfile=f"{od}/interp.build.log")
             f = classify(b)
             int_exe = f"{od}/int/Vsim"
@@ -343,7 +350,7 @@ def run_tests(fp, cfg, d, c, od, args):
                 env["CARC_SILENT_SKIP"] = "1"
             if NATIVE_ONLY:
                 env["CARC_NATIVE_LOG"] = "1"
-            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + legacy_init(cfg) + comb_nba(cfg) + args, od, T_BUILD, env=env,
+            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + COMPAT + legacy_init(cfg) + comb_nba(cfg) + args, od, T_BUILD, env=env,
                    outfile=f"{od}/native.build.log", scope=True)
             f = classify(b)
             exe = f"{od}/nat/Vsim"

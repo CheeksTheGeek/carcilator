@@ -25,6 +25,7 @@ fn run(name: &str, src: &str) -> (String, String, Option<i32>) {
         .args([
             "--interp",
             "--binary",
+            "--two-state",
             "-Wno-fatal",
             "--Mdir",
             "o",

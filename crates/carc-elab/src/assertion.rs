@@ -456,7 +456,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let matched = matched_ok;
         if is_cover {
             // Cover directives run the pass statement per match; failures are not reported.
-            if self.cx.mode.coverage_user && (pass.is_some() || user.is_some()) {
+            if self.cx.mode.cover_actions && (pass.is_some() || user.is_some()) {
                 if kind == Some(sv_lang::AssertionKind::CoverProperty) {
                     // `cover property` counts a tick once however many attempts succeed in it
                     // (`t_property_nfa_counts`: two attempts matching together count 1).

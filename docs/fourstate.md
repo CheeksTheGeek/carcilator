@@ -1,5 +1,9 @@
 # Four-state: defaults, semantics, cost (lane v8-4state)
 
+Since lane v8-lrmdef four-state is the default (`--two-state` or `--verilator-compat` select the
+two-state model; see the table at the top of `divergences.md`). Everything below that says "opt-in" or
+"with `--four-state`" describes the same code, now reached by default.
+
 ## Defaults that follow the LRM
 
 | Rule | Where | Test |

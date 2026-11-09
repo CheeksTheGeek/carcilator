@@ -21,6 +21,8 @@ fn run_mode(bin: &Path, sv: &Path, work: &Path, sched: bool) -> Result<String, S
     c.args([
         "--interp",
         "--binary",
+        // the goldens are Verilator's two-state output (the default of Carcilator is four-state)
+        "--two-state",
         timing,
         "-Wno-STMTDLY",
         "-Wno-ASSIGNDLY",

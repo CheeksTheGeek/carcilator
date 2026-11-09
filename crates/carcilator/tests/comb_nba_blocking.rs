@@ -22,6 +22,7 @@ fn run(interp: bool, flag: bool) -> (String, String) {
     c.current_dir(&tmp)
         .args([
             "--binary",
+            "--two-state",
             "--timing",
             "--prefix",
             "Vt",

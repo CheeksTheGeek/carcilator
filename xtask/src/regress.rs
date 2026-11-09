@@ -611,7 +611,7 @@ fn make_shim_root(
         )
     } else {
         format!(
-            "#!/bin/sh\nexec '{}'{} \"$@\"\n",
+            "#!/bin/sh\nexec '{}' --verilator-compat{} \"$@\"\n",
             bin.display(),
             if reference_port {
                 " --reference-port"

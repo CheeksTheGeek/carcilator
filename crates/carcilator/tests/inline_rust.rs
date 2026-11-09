@@ -48,6 +48,7 @@ fn build(
     }
     cmd.args([
         "--binary",
+        "--two-state",
         "--build",
         "--inline-rust",
         "--prefix",
@@ -326,7 +327,14 @@ fn literal_c_is_unchanged_without_the_option() {
     let b = Command::new(env!("CARGO_BIN_EXE_carcilator"))
         .current_dir(&work)
         .env("CARCILATOR_CODEGEN", "native")
-        .args(["--binary", "--build", "--prefix", "Vt", "-Mdir"])
+        .args([
+            "--binary",
+            "--two-state",
+            "--build",
+            "--prefix",
+            "Vt",
+            "-Mdir",
+        ])
         .arg(&out)
         .arg("t.v")
         .output()

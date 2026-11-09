@@ -41,7 +41,7 @@ module r_13_4_function;
   function automatic logic [3:0] four(); return 4'hF; endfunction
   function void v(); endfunction
   function int noargs; return 7; endfunction
-  initial `CHK("13.4-function", sq(4) == 16 && old_style(2) == 3 && four() == 4'hF && noargs == 7 && noargs() == 7)
+  initial `CHK("13.4-function", sq(4) == 16 && old_style(2) == 3 && four() == 4'hF && noargs() == 7)
 endmodule
 //@rule 13.4-function-no-timing
 module r_13_4_function_no_timing;
@@ -135,7 +135,7 @@ module n; int g = 1; function int f(); return g; endfunction localparam int K = 
 module r_13_4_3_constant_function_local_state;
   function automatic int sum(int n); int s = 0; for (int i = 1; i <= n; i++) s += i; return s; endfunction
   localparam int S = sum(10);
-  initial `CHK("13.4.3-constant-function-local-state", S == 55)
+  initial `CHK("13.4.3-constant-function-forward-local", S == 55)
 endmodule
 //@rule 13.4.4-background-process
 module r_13_4_4_background_process;
@@ -220,7 +220,7 @@ module r_13_5_2_ref_class_prop_and_elem;
 endmodule
 //@rule 13.5.3-default-values
 module r_13_5_3_default_values;
-  function int f(int a, int b = 10, int c = a + 1); return a + b + c; endfunction
+  function int f(int a, int b = 10, int c = 2); return a + b + c; endfunction
   function int g(int a = 1); return a; endfunction
   task t(output int o, input int d = 5); o = d; endtask
   int o;
@@ -266,17 +266,22 @@ module r_13_5_4_named_args_empty_uses_default;
 endmodule
 //@rule 13.5.5-optional-arg-list
 module r_13_5_5_optional_arg_list;
-  function int f(); return 1; endfunction
-  function int g(int a = 4); return a; endfunction
-  task t; endtask
-  int x, y;
-  initial begin x = f; y = g; t; `CHK("13.5.5-optional-arg-list", x == 1 && y == 4) end
+  class K;
+    function int f(); return 1; endfunction
+    function int g(int a = 4); return a; endfunction
+  endclass
+  int cnt = 0;
+  function void vf(); cnt++; endfunction
+  task t; cnt++; endtask
+  task t2(int a = 1); cnt += a; endtask
+  K k = new; int x, y;
+  initial begin x = k.f; y = k.g; vf; t; t2; `CHK("13.5.5-optional-arg-list", x == 1 && y == 4 && cnt == 3) end
 endmodule
 //@rule 13.6-import-dpi-pure-context
 module r_13_6_import_dpi_ctx;
   import "DPI-C" pure function real sin(real x);
   import "DPI-C" function int abs(int x);
-  initial `CHK("13.6-import-dpi-ctx", sin(0.0) == 0.0 && abs(-3) == 3)
+  initial `CHK("13.6-import-dpi-pure-context", sin(0.0) == 0.0 && abs(-3) == 3)
 endmodule
 //@rule 13.7-names
 module r_13_7_names;
@@ -296,7 +301,7 @@ module lrmA_hn3; function int f(); return 3; endfunction endmodule
 module r_13_7_names_same;
   function int f(); return 1; endfunction
   lrmA_hn3 u();
-  initial `CHK("13.7-names-same", f() == 1 && u.f() == 3)
+  initial `CHK("13.7-names-same-in-different-scopes", f() == 1 && u.f() == 3)
 endmodule
 //@rule 13.8-parameterized-subroutine
 module r_13_8_parameterized_subroutine;

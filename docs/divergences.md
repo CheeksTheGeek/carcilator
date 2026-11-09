@@ -832,3 +832,23 @@ It gates items 1 and 2 below; the others (3, 4, 5, 6) are plain fixes with no Ve
   scopes, `--trace-*` filters). Not done: the interpreter has no writer for the `--trace*` format (tests with a C++
   main cannot run there anyway); `$scope task/function/fork`; extended VCD (`$dumpports*`, 21.7.3-21.7.4).
   Rule counts (45 rows, 41 applicable simulation rules): before, no rule passed in either engine (the tasks were ignored; native `--trace-vcd` wrote a two-state Verilator-format file); after, 35 pass, 2 partial, 4 fail, 2 untested, 2 n/a in each engine. Rows: `docs/lrm/ch21-7-vcd.tsv`; tests: `crates/carcilator/tests/lrm_vcd.rs`, `tests/lrm/21.7`.
+
+## Integration v66 fixes (lane v8-v66fix)
+
+* **Verilator test goldens that encode Verilator's behaviour where the LRM differs** (they fail by design, see the
+  sections above): `t_prop_always`, `t_prop_always_wide`, `t_assert_always_unbounded`, `t_assert_cover`
+  (action blocks run in the Reactive region, one tick ahead of Verilator's counter), `t_property_nfa_counts`,
+  `t_property_nfa_throughout_count`, `t_property_until_implication`, `t_assert_consec_rep_large`,
+  `t_property_nfa_error_limit` (every attempt is reported: one extra error line), `t_wait_order` (`wait_order` is
+  supported, Verilator rejects it).
+* **Static variables with an initializer run it once, before time 0** (6.21, lane v8-fhier). A `bit x = e;` in an
+  unnamed block of an `initial`/`always` is not re-evaluated per iteration; tests that relied on the per-iteration
+  evaluation declare the variable `automatic` (`tests/sva/long_model.sv`, `enum_cast_model.sv`) or assign it.
+* **`rand` unpacked struct** (18.4): only the members declared `rand`/`randc` (or a nested structure type that
+  declares one) are random; a `rand` struct none of whose members is declared random is left untouched
+  (`t_randomize_unpacked_struct_no_rand_members`).
+* **`$random(seed)`** (interpreter): the `seed` variable is inout as in `VL_RANDOM_SEEDED_II` (seed the thread
+  stream with it, store the next seed back). The native generators still reject a place argument of `$random`.
+* **Regress shim** passes `--legacy-random-stream` (with `--no-dump-lrm`): Verilator's seed goldens
+  (`t_x_rand_stability*`, `t_runflag_seed`) are drawn from its single global stream. The interpreter model path
+  (`-cc --exe` driver) used to ignore the flag (the model's steps run on the shared context).

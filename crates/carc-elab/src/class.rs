@@ -184,7 +184,12 @@ impl<'d> ClassSet<'d> {
 
     /// Find the automatic locals below `n` that are passed to `ref` formals of module or package
     /// subroutines and give each a box class ([`ClassTable::boxed`]).
-    pub(crate) fn scan_ref_locals(&mut self, out: &mut Design, four: bool, n: sv_lang::SemNode<'d>) {
+    pub(crate) fn scan_ref_locals(
+        &mut self,
+        out: &mut Design,
+        four: bool,
+        n: sv_lang::SemNode<'d>,
+    ) {
         if let Some(e) = n.as_expression()
             && e.kind() == EK::Call
             && e.is_system_call() != Some(true)
@@ -208,10 +213,12 @@ impl<'d> ClassSet<'d> {
                             Some(b) => r = b,
                             None => break,
                         },
-                        EK::MemberAccess => match r.operands().first().copied().or_else(|| r.operand()) {
-                            Some(b) => r = b,
-                            None => break,
-                        },
+                        EK::MemberAccess => {
+                            match r.operands().first().copied().or_else(|| r.operand()) {
+                                Some(b) => r = b,
+                                None => break,
+                            }
+                        }
                         _ => break,
                     }
                 }

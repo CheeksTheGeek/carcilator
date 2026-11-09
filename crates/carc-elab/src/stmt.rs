@@ -137,7 +137,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Some(&(h, _, _)) => h,
             None => self.b.local(&format!("$box_{}", m.name()), cty),
         };
-        let o = self.b.emit(cty, carc_ir::Op::New { ty: cty, args: vec![] });
+        let o = self.b.emit(
+            cty,
+            carc_ir::Op::New {
+                ty: cty,
+                args: vec![],
+            },
+        );
         self.b.assign(carc_ir::Place::Local(fresh), o);
         self.boxes.insert(m.id(), (fresh, cty, vty));
     }

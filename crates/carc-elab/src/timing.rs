@@ -419,7 +419,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     || e.select_value().is_some_and(|b| self.dynamic_select(b))
             }
             K::RangeSelect => {
-                let var = |x: Option<Expression<'d>>| x.is_some_and(|x| x.constant_value().is_none());
+                let var =
+                    |x: Option<Expression<'d>>| x.is_some_and(|x| x.constant_value().is_none());
                 var(e.range_left())
                     || var(e.range_right())
                     || e.select_value().is_some_and(|b| self.dynamic_select(b))

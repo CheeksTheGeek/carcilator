@@ -265,6 +265,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let c = self.cond_bit(c);
                 let a = self.ev_value(a)?;
                 let b = self.ev_value(b)?;
+                // static events (`Type::Event` values) take the generic aggregate path
+                let (at, bt) = (self.b.ty(a), self.b.ty(b));
+                if !self.is_bits(at) || !self.is_bits(bt) {
+                    return None;
+                }
                 Some(self.b.mux(c, a, b))
             }
             EK::Conversion => {

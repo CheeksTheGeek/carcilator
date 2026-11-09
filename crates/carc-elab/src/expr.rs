@@ -1152,7 +1152,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         if let Some(&(h, cty, vty)) = self.boxes.get(&id) {
             let hv = self.b.read(Place::Local(h), cty);
-            return Some((Place::ClassField(hv, carc_ir::id::<carc_ir::FieldId>(0)), vty));
+            return Some((
+                Place::ClassField(hv, carc_ir::id::<carc_ir::FieldId>(0)),
+                vty,
+            ));
         }
         if let Some(&(l, t)) = self.locals.get(&id) {
             return Some((Place::Local(l), t));

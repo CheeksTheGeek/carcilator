@@ -173,6 +173,10 @@ impl<'d> ClassSet<'d> {
         self.table.base.push(base);
         self.nfields.push(0);
         self.pending.push((cid, sym));
+        // The interface classes it implements (or, for an interface class, extends).
+        for it in t.class_implemented_interfaces() {
+            self.declare(out, it.canonical().as_symbol());
+        }
         Some(cid)
     }
 
@@ -268,6 +272,120 @@ impl<'d> ClassSet<'d> {
             // laying a class out may have named new ones
             let batch = std::mem::take(&mut self.pending);
             all.extend(batch);
+        }
+        self.link_interfaces(out, &all);
+    }
+
+    /// Interface classes (8.26): a handle of an interface class type may hold an object of any
+    /// class that implements it, and each such class has the method at a different vtable slot.
+    /// Every method of an interface class therefore gets a slot of its own, numbered past the
+    /// longest ordinary vtable, and each class that (directly, through a base class, or through
+    /// an extended interface class) implements the interface fills that slot with the method it
+    /// resolves by name (the nearest definition in the class or its bases), or with the
+    /// interface's own pure-virtual stub when it has none (an abstract class).
+    fn link_interfaces(&mut self, out: &mut Design, all: &[(ClassId, SSym<'d>)]) {
+        let sym_of: HashMap<ClassId, SSym<'d>> = all.iter().copied().collect();
+        let is_iface = |c: ClassId| {
+            sym_of
+                .get(&c)
+                .and_then(|s| s.as_type())
+                .is_some_and(|t| t.class_is_interface())
+        };
+        if !all.iter().any(|(c, _)| is_iface(*c)) {
+            return;
+        }
+        // The closure of the interfaces a class lists, through the interface classes' own lists.
+        let direct = |me: &Self, c: ClassId| -> Vec<ClassId> {
+            sym_of
+                .get(&c)
+                .and_then(|s| s.as_type())
+                .map(|t| {
+                    t.class_implemented_interfaces()
+                        .filter_map(|i| me.table.class_of(&i))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let mut closure: HashMap<ClassId, Vec<ClassId>> = HashMap::new();
+        for &(c, _) in all {
+            let mut seen: Vec<ClassId> = Vec::new();
+            let mut stack: Vec<ClassId> = Vec::new();
+            let mut k = Some(c);
+            while let Some(x) = k {
+                stack.extend(direct(self, x));
+                k = self.table.base[x.index()];
+            }
+            while let Some(i) = stack.pop() {
+                if !seen.contains(&i) {
+                    seen.push(i);
+                    stack.extend(direct(self, i));
+                }
+            }
+            seen.sort_by_key(|i| i.index());
+            closure.insert(c, seen);
+        }
+        // One slot per instance method of an interface class.
+        let n = all
+            .iter()
+            .filter(|(c, _)| !is_iface(*c))
+            .map(|(c, _)| out.classes[*c].vtable.len())
+            .max()
+            .unwrap_or(0) as u32;
+        let mut ms: Vec<(ClassId, String, FuncId)> = Vec::new();
+        for ((c, name), id) in &self.table.own {
+            if !is_iface(*c) {
+                continue;
+            }
+            if let Some(m) = self.table.method.get(id)
+                && !m.is_static
+                && m.func.index() != 0
+            {
+                ms.push((*c, name.clone(), m.func));
+            }
+        }
+        ms.sort_by(|a, b| (a.0.index(), &a.1).cmp(&(b.0.index(), &b.1)));
+        ms.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+        let slot_of: HashMap<(ClassId, usize), u32> = ms
+            .iter()
+            .enumerate()
+            .map(|(k, (c, _, f))| ((*c, f.index()), n + k as u32))
+            .collect();
+        for m in self.table.method.values_mut() {
+            if let Some(&s) = slot_of.get(&(m.class, m.func.index())) {
+                m.slot = Some(s);
+            }
+        }
+        let total = n as usize + ms.len();
+        for &(c, _) in all {
+            let ifs = closure.get(&c).cloned().unwrap_or_default();
+            out.classes[c].ifaces = ifs.clone();
+            if is_iface(c) {
+                out.classes[c].vtable.clear();
+            }
+            if ifs.is_empty() && !is_iface(c) {
+                continue;
+            }
+            let mut vt = std::mem::take(&mut out.classes[c].vtable);
+            vt.resize(total, (c, carc_ir::id(0)));
+            for (i, name, f) in &ms {
+                if !ifs.contains(i) && *i != c {
+                    continue;
+                }
+                let mut entry = (*i, *f);
+                let mut k = Some(c);
+                while let Some(x) = k {
+                    if let Some(id) = self.table.own.get(&(x, name.clone()))
+                        && let Some(m) = self.table.method.get(id)
+                        && !m.is_static
+                    {
+                        entry = (m.class, m.func);
+                        break;
+                    }
+                    k = self.table.base[x.index()];
+                }
+                vt[slot_of[&(*i, f.index())] as usize] = entry;
+            }
+            out.classes[c].vtable = vt;
         }
     }
 
@@ -493,12 +611,20 @@ impl<'d> ClassSet<'d> {
                     m.subroutine_this_var().is_none()
                 };
             let mut slot = None;
-            if !is_ctor && !is_static {
+            // The methods of an interface class get their slots in `link_interfaces`; a method
+            // that implements one is not an override in the class's own table.
+            let in_iface = sym.as_type().is_some_and(|t| t.class_is_interface());
+            if !is_ctor && !is_static && !in_iface {
                 let ov = if proto {
                     m.method_prototype_override()
                 } else {
                     m.subroutine_override()
                 }
+                .filter(|o| {
+                    !o.parent()
+                        .and_then(|p| p.as_type())
+                        .is_some_and(|t| t.class_is_interface())
+                })
                 .and_then(|o| self.table.method.get(&o.id()).and_then(|x| x.slot));
                 if let Some(s) = ov {
                     vtable[s as usize] = (cid, func);
@@ -800,12 +926,26 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// Implicit `super.new(...)` (or the base constructor's defaults) and the property
     /// initialisers, at the start of a constructor without an explicit `super.new`.
     pub(crate) fn ctor_prologue(&mut self, ci: &ClassInfo<'d>) {
+        // A property initialiser names `this` through the class's own `this` variable (`Cls c =
+        // new(this);`), not through the constructor's.
+        if let Some(tv) = ci.sym.as_type().and_then(|t| t.class_this_var())
+            && let Some(lt) = self.this
+        {
+            self.locals.insert(tv.id(), lt);
+        }
+        // `extends Base(5)` is a plain call to the base constructor (its operands are the
+        // arguments); an explicit or implicit `super.new(...)` is a `NewClass`.
         let mut args = ci
             .sym
             .as_type()
             .and_then(|t| t.class_base_constructor_call())
-            .and_then(|e| e.new_class_constructor_call())
-            .map(|c| c.operands())
+            .map(|e| match e.kind() {
+                EK::Call => e.operands(),
+                _ => e
+                    .new_class_constructor_call()
+                    .map(|c| c.operands())
+                    .unwrap_or_default(),
+            })
             .unwrap_or_default();
         self.pad_extern_ctor_defaults(ci.sym, &mut args);
         let _ = self.base_ctor_call(ci.id, &args, sv_lang::SourceSpan::default());
@@ -826,6 +966,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         else {
             return;
         };
+        // A plain constructor: the call lists the arguments written; the defaulted formals
+        // are appended (LRM 8.15: the implicit `super.new()` uses the defaults).
+        if let Some(ctor) = class
+            .as_type()
+            .and_then(|t| t.class_base())
+            .and_then(|b| b.canonical().class_constructor())
+        {
+            for a in ctor.subroutine_arguments().skip(args.len()) {
+                let Some(d) = a.formal_argument_default_value() else {
+                    return;
+                };
+                args.push(d);
+            }
+            return;
+        }
         let Some(proto) = base.members().find(|m| {
             m.kind() == YK::MethodPrototype
                 && m.method_prototype_flags()

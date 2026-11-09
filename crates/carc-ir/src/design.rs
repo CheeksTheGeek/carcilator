@@ -579,6 +579,12 @@ pub struct Class {
     /// starts with its base's slots (same numbers); an override replaces the entry, a new virtual
     /// method appends a slot.
     pub vtable: Vec<(ClassId, FuncId)>,
+    /// Interface classes this class implements or extends, directly or through a base class or
+    /// another interface class (IEEE 1800-2023 8.26). A handle of an interface class type may
+    /// hold an object of any class that lists it. The interface class's own methods have
+    /// vtable slots in every such class (see `elab::class::link_interfaces`).
+    #[serde(default)]
+    pub ifaces: Vec<ClassId>,
     /// Methods. A non-static method's body has `this` as `params[0]` (type `Class(self)`); the
     /// remaining parameters are the declared arguments.
     pub funcs: IndexVec<FuncId, Func>,
@@ -597,6 +603,7 @@ impl Class {
             static_inits: Vec::new(),
             ctor: None,
             vtable: Vec::new(),
+            ifaces: Vec::new(),
             funcs: IndexVec::new(),
             bodies: IndexVec::new(),
         }
@@ -625,7 +632,7 @@ impl Design {
         let mut cur = Some(c);
         let mut steps = 0;
         while let Some(k) = cur {
-            if k == base {
+            if k == base || self.classes[k].ifaces.contains(&base) {
                 return true;
             }
             steps += 1;

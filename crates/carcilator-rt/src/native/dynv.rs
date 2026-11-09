@@ -435,6 +435,13 @@ pub fn new_object(class: usize, fields: Vec<Value>) -> Value {
     })))
 }
 
+/// `new h` (LRM 8.12): a new object of the same class with copied property values.
+pub fn copy_object(v: &Value) -> Result<Value, &'static str> {
+    let o = live(v)?;
+    let fields = o.fields.borrow().clone();
+    Ok(new_object(o.class, fields))
+}
+
 /// The class of a handle, or `None` for `null` and non-handles.
 pub fn class_of(v: &Value) -> Option<usize> {
     match v {

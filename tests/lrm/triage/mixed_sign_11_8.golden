@@ -1,0 +1,15 @@
+PASS 11.8-add
+PASS 11.8-sub
+PASS 11.8-mul
+PASS 11.8-div
+PASS 11.8-mod
+PASS 11.8-eq
+PASS 11.8-ne
+PASS 11.8-rel
+PASS 11.8-concat-selfdet
+PASS 11.8-cond-true
+PASS 11.8-cond-false
+PASS 11.8-signed-assign-extends
+PASS 11.8-all-signed-extends
+PASS 11.8-wide-ctx
+PASS 11.8-ashr-signed

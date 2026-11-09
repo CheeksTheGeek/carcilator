@@ -398,6 +398,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 carc_ir::Type::Queue { elem: se, .. } | carc_ir::Type::Dynamic { elem: se },
                 carc_ir::Type::Queue { elem: de, .. } | carc_ir::Type::Dynamic { elem: de },
             ) if se == de => self.b.emit(ty, Op::Build(vec![(v, true)])),
+            // A class handle of a derived class where the base (or an interface class) is wanted
+            // (the arms of `?:`, LRM 11.4.11): the same object under the wider type.
+            (carc_ir::Type::Class(_), carc_ir::Type::Class(c)) => {
+                self.b.emit(ty, Op::DownCast(v, c))
+            }
             _ => v,
         }
     }
@@ -482,6 +487,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let z = self.b.konst(t, Const::Real(0.0));
             let bt = self.b.types().bits(1, false, false);
             return self.b.emit(bt, Op::RealBin(RealBinOp::Ne, v, z));
+        }
+        if matches!(self.b.types().get(t), carc_ir::Type::String) {
+            // A string is its integral value (LRM 6.16, 11.4.11): false only when empty.
+            let int = self.b.types().bits(32, true, false);
+            let len = self.b.emit(int, Op::Str(carc_ir::StrOp::Len, vec![v]));
+            return self.b.un(UnOp::RedOr, len);
         }
         if matches!(self.b.types().get(t), carc_ir::Type::Class(_)) {
             // A handle is true when it is not null.
@@ -578,15 +589,25 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.b.types().get(at).clone(),
             self.b.types().get(bt).clone(),
         );
-        // queues and dynamic arrays: equal sizes and elements, at run time
-        if std::env::var_os("CARC_NO_QUEUE_EQ").is_none()
-            && matches!(
-                (&ta, &tb),
-                (
-                    carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. },
-                    carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
-                )
+        // queues, dynamic and associative arrays, structs, and nested unpacked arrays: equal
+        // shape and elements, at run time (LRM 11.4.5; the operands have equivalent types)
+        let agg = |t: &carc_ir::Type| {
+            matches!(
+                t,
+                carc_ir::Type::Queue { .. }
+                    | carc_ir::Type::Dynamic { .. }
+                    | carc_ir::Type::Assoc { .. }
+                    | carc_ir::Type::Struct { .. }
             )
+        };
+        let nested = |me: &mut Self, t: &carc_ir::Type| match t {
+            carc_ir::Type::Unpacked { elem, .. } => {
+                !me.is_bits(*elem) && !matches!(me.b.types().get(*elem), carc_ir::Type::String)
+            }
+            _ => false,
+        };
+        if std::env::var_os("CARC_NO_QUEUE_EQ").is_none()
+            && ((agg(&ta) || nested(self, &ta)) && (agg(&tb) || nested(self, &tb)))
         {
             let bit = self.b.types().bits(1, false, false);
             let eq = self.sys_emit(
@@ -677,6 +698,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         &mut self,
         lhs: Expression<'d>,
         rhs: Expression<'d>,
+        nb: bool,
     ) -> Option<ValueId> {
         if lhs.kind() != EK::RangeSelect {
             return None;
@@ -709,8 +731,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let si = self.b.sint(32, i64::from(rr.left) + k * dr);
             let x = self.b.read(BodyBuilder::index(Place::Local(tmp), si), elem);
             let di = self.b.sint(32, a + k * da);
-            self.b
-                .write(BodyBuilder::index(bp.clone(), di), x, WriteKind::Blocking);
+            let kind = if nb {
+                WriteKind::NonBlocking { delay: None }
+            } else {
+                WriteKind::Blocking
+            };
+            self.b.write(BodyBuilder::index(bp.clone(), di), x, kind);
         }
         Some(v)
     }
@@ -2028,7 +2054,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 // An arm that calls a subroutine runs only when taken (LRM 11.4.11).
                 let cov = self.cov_has_site(crate::codecov::SiteKind::CondThen, sp, 0);
-                if cov || !self.is_bits(ty) || crate::stmt::has_call(a) || crate::stmt::has_call(b)
+                if cov
+                    || !self.is_bits(ty)
+                    || crate::stmt::needs_lazy(a)
+                    || crate::stmt::needs_lazy(b)
                 {
                     return self.cond_aggregate(c, a, b, ty, sp);
                 }
@@ -2255,6 +2284,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 } else {
                     self.new_object(e, ty)
                 }
+            }
+            EK::CopyClass => {
+                let Some(src) = e.copy_class_source() else {
+                    return self.poison(ty);
+                };
+                let h = self.expr(src);
+                self.set_loc(sp);
+                self.sys_emit(ty, carc_ir::SysFn::ObjCopy, vec![carc_ir::Arg::Val(h)])
             }
             EK::NewCovergroup => self.cov_new(e, ty),
             EK::Call => self.call(e, ty),
@@ -2724,6 +2761,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             _ => None,
         };
         let Some(elem) = elem else {
+            if let carc_ir::Type::Unpacked { elem, range } = self.b.types().get(ty).clone() {
+                return self.fixed_array_concat(ops, ty, elem, range);
+            }
             self.unsup(
                 ops.first()
                     .map_or_else(Default::default, |o| o.source_range()),
@@ -2743,6 +2783,67 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             })
             .collect();
         self.b.emit(ty, Op::Build(items))
+    }
+
+    /// `{a, 5, b}` building a fixed-size unpacked array (LRM 10.10, 7.4): each operand is an
+    /// element or an unpacked array whose elements are spliced in, in order.
+    fn fixed_array_concat(
+        &mut self,
+        ops: &[Expression<'d>],
+        ty: TypeId,
+        elem: TypeId,
+        range: carc_ir::Range,
+    ) -> ValueId {
+        let dst = self.b.local("$acat", ty);
+        let step: i64 = if range.left >= range.right { -1 } else { 1 };
+        let total = i64::from(range.len());
+        let mut k: i64 = 0;
+        for o in ops {
+            let v = self.expr(*o);
+            let vt = self.b.ty(v);
+            let src = match self.b.types().get(vt).clone() {
+                carc_ir::Type::Unpacked {
+                    elem: se,
+                    range: sr,
+                } if vt != elem => Some((se, sr)),
+                _ => None,
+            };
+            match src {
+                None => {
+                    if k < total {
+                        let x = self.fit(v, elem);
+                        let i = self.b.sint(32, i64::from(range.left) + k * step);
+                        self.b.write(
+                            BodyBuilder::index(Place::Local(dst), i),
+                            x,
+                            WriteKind::Blocking,
+                        );
+                    }
+                    k += 1;
+                }
+                Some((se, sr)) => {
+                    let tmp = self.b.local("$acat_src", vt);
+                    self.b.write(Place::Local(tmp), v, WriteKind::Blocking);
+                    let sstep: i64 = if sr.left >= sr.right { -1 } else { 1 };
+                    for j in 0..i64::from(sr.len()) {
+                        if k >= total {
+                            break;
+                        }
+                        let si = self.b.sint(32, i64::from(sr.left) + j * sstep);
+                        let x = self.b.read(BodyBuilder::index(Place::Local(tmp), si), se);
+                        let x = self.fit(x, elem);
+                        let di = self.b.sint(32, i64::from(range.left) + k * step);
+                        self.b.write(
+                            BodyBuilder::index(Place::Local(dst), di),
+                            x,
+                            WriteKind::Blocking,
+                        );
+                        k += 1;
+                    }
+                }
+            }
+        }
+        self.b.read(Place::Local(dst), ty)
     }
 
     fn packed_select(
@@ -2837,6 +2938,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             };
         }
         if st.is_integral() && tc.is_integral() {
+            // The operand is extended according to the signedness of the type it is converted
+            // to (LRM 11.8.2): a signed operand of an unsigned expression is zero-extended.
+            let widens = self
+                .b
+                .types()
+                .bits_info(ty)
+                .zip(self.bi(v))
+                .is_some_and(|(t, s)| t.width > s.width && s.signed && !t.signed);
+            let v = if widens {
+                let i = self.b.info(v);
+                self.b.cast(v, false, i.four_state)
+            } else {
+                v
+            };
             self.convert(v, ty)
         } else if st.is_floating() && tc.is_floating() {
             v
@@ -3030,7 +3145,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if matches!(
             op,
             BinaryOp::LogicalAnd | BinaryOp::LogicalOr | BinaryOp::LogicalImplication
-        ) && crate::stmt::has_call(r)
+        ) && crate::stmt::needs_lazy(r)
             && !l.expr_type().is_some_and(|t| t.canonical().is_floating())
             && !r.expr_type().is_some_and(|t| t.canonical().is_floating())
         {
@@ -3186,6 +3301,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.unsup(it.source_range(), "range item in a string `inside`");
                 return self.poison(ty);
             }
+            if it.expr_type().is_some_and(|t| {
+                let t = t.canonical();
+                t.is_unpacked_array() || t.is_queue() || t.is_associative_array()
+            }) {
+                let av = self.expr(it);
+                acc = self.inside_arrays(lv, &[av], acc, sp);
+                continue;
+            }
             let v = self.expr(it);
             let v = self.as_string_value(v);
             self.set_loc(sp);
@@ -3221,7 +3344,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Open(Option<ValueId>, Option<ValueId>),
         }
         let mut raw = Vec::new();
+        let mut arrays: Vec<ValueId> = Vec::new();
         for it in e.inside_range_list() {
+            // An unpacked array (queue, dynamic, associative) in the set stands for its
+            // elements (LRM 11.4.13).
+            if it.kind() != EK::ValueRange
+                && it.expr_type().is_some_and(|t| {
+                    let t = t.canonical();
+                    t.is_unpacked_array() || t.is_queue() || t.is_associative_array()
+                })
+            {
+                arrays.push(self.expr(it));
+                continue;
+            }
             if it.kind() == EK::ValueRange {
                 let ops = it.operands();
                 if ops.len() != 2 {
@@ -3282,8 +3417,185 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         self.set_loc(sp);
         let bt = self.b.types().bits(1, false, self.cx.mode.four_state);
-        let v = self.b.emit(bt, Op::Inside(lv2, items));
+        let v = if items.is_empty() && !arrays.is_empty() {
+            self.b.uint(1, 0)
+        } else {
+            self.b.emit(bt, Op::Inside(lv2, items))
+        };
+        let v = if arrays.is_empty() {
+            v
+        } else {
+            self.inside_arrays(lv, &arrays, v, sp)
+        };
         self.fit(v, ty)
+    }
+
+    /// `lv inside {arrays...}` with `acc` already holding the result for the other items: a
+    /// run-time loop over each array's elements, `acc || (lv ==? element)`.
+    fn inside_arrays(
+        &mut self,
+        lv: ValueId,
+        arrays: &[ValueId],
+        acc: ValueId,
+        sp: SourceSpan,
+    ) -> ValueId {
+        use carc_ir::{AggOp, Type};
+        let bt = self.b.types().bits(1, false, self.cx.mode.four_state);
+        let int = self.b.types().bits(32, true, false);
+        let res = self.b.local("$in", bt);
+        let acc = self.fit(acc, bt);
+        self.b.write(Place::Local(res), acc, WriteKind::Blocking);
+        for &av in arrays {
+            let aty = self.b.ty(av);
+            let la = self.b.local("$in_arr", aty);
+            self.b.write(Place::Local(la), av, WriteKind::Blocking);
+            let base = Place::Local(la);
+            let (elem, key) = match self.b.types().get(aty).clone() {
+                Type::Unpacked { elem, .. } | Type::Dynamic { elem } | Type::Queue { elem, .. } => {
+                    (elem, None)
+                }
+                Type::Assoc { elem, key: Some(k) } => (elem, Some(k)),
+                _ => {
+                    self.unsup(sp, "inside over this array type");
+                    continue;
+                }
+            };
+            let vty = key.unwrap_or(int);
+            let var_l = self.b.local("$in_i", vty);
+            let var = Place::Local(var_l);
+            let (cond_blk, body_blk, step_blk, exit) = (
+                self.b.new_block(),
+                self.b.new_block(),
+                self.b.new_block(),
+                self.b.new_block(),
+            );
+            let range = match self.b.types().get(aty) {
+                Type::Unpacked { range, .. } => Some(*range),
+                _ => None,
+            };
+            self.set_loc(sp);
+            let init = match (key, range) {
+                (Some(_), _) => {
+                    let cur = self.b.read(var.clone(), vty);
+                    self.b.emit(
+                        vty,
+                        Op::Agg {
+                            op: AggOp::FirstKey,
+                            target: base.clone(),
+                            args: vec![cur],
+                            with: None,
+                        },
+                    )
+                }
+                (None, Some(r)) => self.b.sint(32, i64::from(r.left)),
+                (None, None) => self.b.sint(32, 0),
+            };
+            self.b.write(var.clone(), init, WriteKind::Blocking);
+            self.b.jump(cond_blk);
+            self.b.switch_to(cond_blk);
+            let cur = self.b.read(var.clone(), vty);
+            let c = match (key, range) {
+                (Some(_), _) => self.b.emit(
+                    bt,
+                    Op::Agg {
+                        op: AggOp::Exists,
+                        target: base.clone(),
+                        args: vec![cur],
+                        with: None,
+                    },
+                ),
+                (None, Some(r)) => {
+                    let rr = self.b.sint(32, i64::from(r.right));
+                    let op = if r.left >= r.right {
+                        BinOp::Ge
+                    } else {
+                        BinOp::Le
+                    };
+                    self.b.bin(op, cur, rr)
+                }
+                (None, None) => {
+                    let size = self.b.emit(
+                        int,
+                        Op::Agg {
+                            op: AggOp::Size,
+                            target: base.clone(),
+                            args: vec![],
+                            with: None,
+                        },
+                    );
+                    self.b.bin(BinOp::Lt, cur, size)
+                }
+            };
+            self.b.branch(c, body_blk, exit);
+            self.b.switch_to(body_blk);
+            let idx = self.b.read(var.clone(), vty);
+            let x = self.b.read(BodyBuilder::index(base.clone(), idx), elem);
+            let m = self.inside_elem_match(lv, x, sp);
+            let prev = self.b.read(Place::Local(res), bt);
+            let m = self.fit(m, bt);
+            let n = self.b.bin(BinOp::LogOr, prev, m);
+            self.b.write(Place::Local(res), n, WriteKind::Blocking);
+            self.b.jump(step_blk);
+            self.b.switch_to(step_blk);
+            let cur = self.b.read(var.clone(), vty);
+            if key.is_some() {
+                let next = self.b.emit(
+                    vty,
+                    Op::Agg {
+                        op: AggOp::NextKey,
+                        target: base,
+                        args: vec![cur],
+                        with: None,
+                    },
+                );
+                let moved = if self.is_bits(vty) {
+                    self.b.bin(BinOp::Ne, next, cur)
+                } else if matches!(self.b.types().get(vty), Type::Class(_)) {
+                    self.handle_compare(next, cur, true, bt)
+                } else {
+                    self.b.emit(bt, Op::Str(StrOp::Ne, vec![next, cur]))
+                };
+                self.b.write(var, next, WriteKind::Blocking);
+                self.b.branch(moved, cond_blk, exit);
+            } else {
+                let d = match range {
+                    Some(r) if r.left < r.right => 1,
+                    Some(_) => -1,
+                    None => 1,
+                };
+                let one = self.b.sint(32, d);
+                let n = self.b.bin(BinOp::Add, cur, one);
+                self.b.write(var, n, WriteKind::Blocking);
+                self.b.jump(cond_blk);
+            }
+            self.b.switch_to(exit);
+        }
+        self.b.read(Place::Local(res), bt)
+    }
+
+    /// `lv ==? x` for one element of an array in an `inside` set.
+    fn inside_elem_match(&mut self, lv: ValueId, x: ValueId, sp: SourceSpan) -> ValueId {
+        let bt = self.b.types().bits(1, false, self.cx.mode.four_state);
+        let (lt, xt) = (self.b.ty(lv), self.b.ty(x));
+        if matches!(self.b.types().get(lt), carc_ir::Type::String)
+            && matches!(self.b.types().get(xt), carc_ir::Type::String)
+        {
+            self.set_loc(sp);
+            return self.b.emit(bt, Op::Str(StrOp::Eq, vec![lv, x]));
+        }
+        let (Some(li), Some(xi)) = (self.bi(lv), self.bi(x)) else {
+            self.unsup(sp, "inside over an array of this element type");
+            return self.b.uint(1, 0);
+        };
+        let ct = self.b.types().bits(
+            li.width.max(xi.width),
+            li.signed && xi.signed,
+            li.four_state || xi.four_state,
+        );
+        let a = self.convert(lv, ct);
+        let b = self.convert(x, ct);
+        self.set_loc(sp);
+        self.b.emit(bt, Op::Inside(a, vec![InsideItem::Value(b)]))
     }
 
     /// `a = b` used as an expression (and the statement form, with the value dropped).
@@ -3334,8 +3646,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return v;
         }
         if e.assignment_op().is_none()
-            && e.is_nonblocking() != Some(true)
-            && let Some(v) = self.unpacked_slice_assign(lhs, rhs)
+            && e.assignment_timing().is_none()
+            && let Some(v) = self.unpacked_slice_assign(lhs, rhs, e.is_nonblocking() == Some(true))
         {
             return v;
         }

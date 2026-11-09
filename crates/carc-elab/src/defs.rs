@@ -2621,7 +2621,7 @@ fn lower_conns<'d>(
             let z_info = cinfo
                 .var_ty
                 .get(port.index())
-                .and_then(|t| (&*types).bits_info(*t).filter(|i| i.four_state));
+                .and_then(|t| types.bits_info(*t).filter(|i| i.four_state));
             if net_in && z_info.is_some() {
                 let pty = cinfo.var_ty[port.index()];
                 let w = z_info.map_or(1, |i| i.width);

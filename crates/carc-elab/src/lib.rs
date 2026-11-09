@@ -91,6 +91,10 @@ pub struct ElabOptions {
     /// `--trace`, `--trace-vcd`, `--trace-fst` or `--trace-saif`: `$dumpvars` opens the dumper.
     /// Without it Verilator prints `-Info: $dumpvar ignored, as Verilated without --trace`.
     pub trace: bool,
+    /// `$dumpvars` and the other clause 21.7.1 tasks dump a four-state VCD (IEEE 1800-2023) when
+    /// no `--trace*` option is given; false keeps Verilator's "ignored, as Verilated without
+    /// --trace" (`--verilator-dump-compat`).
+    pub dump_lrm: bool,
     /// `--coverage`: covergroups register in the coverage database and the run writes it.
     pub coverage: bool,
     /// `--coverage-user` (also implied by `--coverage`): the pass action of `cover` directives
@@ -126,6 +130,7 @@ impl Default for ElabOptions {
             no_stop_fail: false,
             model_prefix: "",
             trace: false,
+            dump_lrm: false,
             coverage: false,
             coverage_user: false,
             coverage_max_bins: 1024,

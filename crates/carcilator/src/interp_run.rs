@@ -53,6 +53,7 @@ pub fn elaborate(
             || opts.trace_enabled_vcd
             || opts.trace_enabled_fst
             || opts.trace_enabled_saif,
+        dump_lrm: opts.flag("dump-lrm"),
         coverage: opts.flag("coverage") || opts.flag("coverage-user"),
         coverage_user: opts.flag("coverage-user"),
         lint_only: opts.lint_only,

@@ -1,0 +1,6 @@
+timescale 1 ns
+var reg 2 top.md.m m [1:0]
+#0
+$dumpvars {
+  top.md.m=b1
+}

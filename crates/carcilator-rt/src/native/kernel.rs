@@ -671,6 +671,9 @@ pub struct Kernel<W> {
     pub files: super::fileio::Files,
     /// The model-internal dumper the first `$dumpvars` opened (`__Vm_dumperp`).
     dumper: Option<Box<dyn Dump<W>>>,
+    /// The clause 21.7 dump (`$dumpvars` without `--trace*`) and the model's variables.
+    lrm: crate::lrm_dump::LrmCtl,
+    lrm_get: Vec<fn(&W, &mut carcilator_trace::lrm::Sampled)>,
     /// Threads.
     pub th: Vec<Thread<W>>,
     waiters: Vec<Option<Waiter>>,
@@ -1078,6 +1081,8 @@ impl<W> Kernel<W> {
             ctx,
             files: super::fileio::Files::new(),
             dumper: None,
+            lrm: Default::default(),
+            lrm_get: Vec::new(),
             ticks: Vec::new(),
             th: Vec::new(),
             waiters: Vec::new(),
@@ -1614,6 +1619,22 @@ impl<W> Kernel<W> {
         }
     }
 
+    /// `$dumpvars(levels, targets)` of IEEE 1800-2023 21.7.1.2 (no `--trace*`): the first call
+    /// opens the file; the values are written at the end of the time step.
+    pub fn lrm_vars(&mut self, table: &super::trace::LrmTable<W>, levels: u32, targets: &[&str]) {
+        if self.lrm_get.is_empty() {
+            self.lrm_get = table.get.clone();
+        }
+        let targets = targets.iter().map(|s| (*s).to_string()).collect();
+        self.lrm
+            .vars(&mut self.ctx, || table.items.clone(), levels, targets);
+    }
+
+    /// `$dumpoff`, `$dumpon`, `$dumpall`, `$dumplimit`, `$dumpflush` (21.7.1.3 to 21.7.1.6).
+    pub fn lrm_ctl(&mut self, r: carcilator_trace::lrm::Req) {
+        self.lrm.ctl(r);
+    }
+
     /// The end of an `eval` (`eval_end_step`): dump the model at the current time when a
     /// `$dumpvars` opened the dumper.
     #[inline]
@@ -1621,11 +1642,16 @@ impl<W> Kernel<W> {
         if let Some(d) = &mut self.dumper {
             d.dump(w, self.ctx.time);
         }
+        if self.lrm.active() {
+            let get = &self.lrm_get;
+            self.lrm.step(self.ctx.time, &mut |i, s| (get[i])(w, s));
+        }
     }
 
     /// Close the dumper (`_traceDumpClose`, when the model is destroyed).
     pub fn dump_close(&mut self) {
         self.dumper = None;
+        self.lrm.close();
     }
 
     /// Register a `final` block.

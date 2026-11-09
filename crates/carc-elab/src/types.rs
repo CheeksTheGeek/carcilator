@@ -34,6 +34,8 @@ pub(crate) struct Mode {
     pub model_prefix: &'static str,
     /// `--trace*` (see `ElabOptions::trace`).
     pub trace: bool,
+    /// LRM 21.7 dump tasks (see `ElabOptions::dump_lrm`).
+    pub dump_lrm: bool,
     /// `--coverage`: covergroups write the coverage database at the end of the run.
     pub coverage: bool,
     /// `--coverage-user`: `cover` directives run their pass action.

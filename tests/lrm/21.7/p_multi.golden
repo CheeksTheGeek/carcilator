@@ -1,0 +1,10 @@
+timescale 1 ns
+var reg 2 top.b b [1:0]
+var reg 2 top.u.q q [1:0]
+#0
+$dumpvars {
+  top.b=b10
+  top.u.q=b1
+}
+#3
+top.b=b11

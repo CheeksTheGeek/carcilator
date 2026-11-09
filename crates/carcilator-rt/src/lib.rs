@@ -21,6 +21,7 @@ pub mod eval_loop;
 pub mod fileio;
 pub mod fmt;
 pub mod inline;
+pub mod lrm_dump;
 pub mod main_support;
 pub mod model;
 pub mod native;

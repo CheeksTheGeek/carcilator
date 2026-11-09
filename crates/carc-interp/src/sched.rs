@@ -1999,7 +1999,10 @@ impl<'d> Interp<'d> {
 
     /// Run the design to completion.
     pub fn run(&mut self) -> ExitStatus {
-        match self.run_inner() {
+        let r = self.run_inner();
+        // The dump file is complete when the run is (a `$finish` may end the process next).
+        self.lrm.close();
+        match r {
             Err(e) => ExitStatus::Error(e),
             Ok(()) => self.finish.clone().unwrap_or(ExitStatus::Quiescent),
         }
@@ -2026,6 +2029,7 @@ impl<'d> Interp<'d> {
                 self.run_postponed_procs()?;
                 self.settle()?;
             }
+            self.lrm_step();
             if self.prog_dirty {
                 // LRM 24.3: the simulation ends once every thread that originates in a program
                 // `initial` procedure has ended (an implicit `$finish`).

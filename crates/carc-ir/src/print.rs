@@ -499,7 +499,14 @@ impl Printer<'_> {
             SysFn::ReadMem { hex } => format!("readmem{}", if *hex { "h" } else { "b" }),
             SysFn::ValuePlusargs { fmt } => format!("value_plusargs({fmt:?})"),
             SysFn::DumpFile => "dumpfile".to_string(),
-            SysFn::DumpVars { trace } => format!("dumpvars(trace={trace})"),
+            SysFn::DumpVars {
+                trace,
+                lrm,
+                targets,
+            } => {
+                format!("dumpvars(trace={trace}, lrm={lrm}, {targets:?})")
+            }
+            SysFn::DumpCtl(op) => format!("dumpctl({op:?})"),
             SysFn::Ignored(n) => format!("ignored({n})"),
             other => format!("{other:?}").to_lowercase(),
         }

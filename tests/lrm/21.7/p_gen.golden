@@ -1,0 +1,6 @@
+timescale 1 ns
+var reg 2 top.gen[1].loc loc [1:0]
+#0
+$dumpvars {
+  top.gen[1].loc=b10
+}

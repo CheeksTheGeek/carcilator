@@ -3,8 +3,8 @@
 
 use crate::expr::Lower;
 use carc_ir::{
-    Arg, BinOp, DisplayKind, DistKind, FinishKind, Idx as _, Op, RealBinOp, RealUnOp, Severity,
-    StrOp, SysFn, Terminator, TypeId, ValueId, WriteKind,
+    Arg, BinOp, DisplayKind, DistKind, DumpOp, FinishKind, Idx as _, Op, RealBinOp, RealUnOp,
+    Severity, StrOp, SysFn, Terminator, TypeId, ValueId, WriteKind,
 };
 use std::collections::HashMap;
 use sv_lang::{Expression, SourceSpan};
@@ -818,16 +818,60 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     let a = vec![Arg::Val(self.as_string_value(v))];
                     self.sys_emit(void, SysFn::DumpFile, a)
                 });
+                let lrm = self.cx.mode.dump_lrm && name != "$dumpports";
                 match (name.as_str(), named) {
                     ("$dumpfile", Some(v)) => v,
+                    // 21.7.1.1: the file name defaults to "dump.vcd" (the runtime's empty-argument
+                    // `DumpFile`).
+                    ("$dumpfile", None) if lrm => self.sys_emit(void, SysFn::DumpFile, vec![]),
                     ("$dumpfile", None) => {
                         self.sys_emit(void, SysFn::Ignored(name.clone()), vec![])
                     }
                     _ => {
                         let trace = self.cx.mode.trace;
-                        self.sys_emit(void, SysFn::DumpVars { trace }, vec![])
+                        let (mut a, mut targets) = (Vec::new(), Vec::new());
+                        if lrm {
+                            // `$dumpvars(levels, scope_or_var, ...)`: the targets are names, not
+                            // values.
+                            if let Some(l) = args.first() {
+                                a.push(Arg::Val(self.expr(*l)));
+                            }
+                            for t in args.iter().skip(1) {
+                                if let Some(sym) = t.referenced_symbol() {
+                                    targets.push(sym.hierarchical_path());
+                                }
+                            }
+                        }
+                        self.sys_emit(
+                            void,
+                            SysFn::DumpVars {
+                                trace,
+                                lrm,
+                                targets,
+                            },
+                            a,
+                        )
                     }
                 }
+            }
+            "$dumpoff" | "$dumpon" | "$dumpall" | "$dumplimit" | "$dumpflush"
+                if self.cx.mode.dump_lrm =>
+            {
+                self.set_loc(sp);
+                let op = match name.as_str() {
+                    "$dumpoff" => DumpOp::Off,
+                    "$dumpon" => DumpOp::On,
+                    "$dumpall" => DumpOp::All,
+                    "$dumplimit" => DumpOp::Limit,
+                    _ => DumpOp::Flush,
+                };
+                let a: Vec<Arg> = args
+                    .first()
+                    .filter(|_| op == DumpOp::Limit)
+                    .map(|x| Arg::Val(self.expr(*x)))
+                    .into_iter()
+                    .collect();
+                self.sys_emit(void, SysFn::DumpCtl(op), a)
             }
             n if n.starts_with("$dump") || matches!(n, "$timeformat" | "$printtimescale") => {
                 if n == "$timeformat" {

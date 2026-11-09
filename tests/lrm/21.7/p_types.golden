@@ -1,0 +1,48 @@
+timescale 1 ns
+var parameter 32 top.P P [31:0]
+var parameter 4 top.LP LP [3:0]
+var integer 32 top.i i [31:0]
+var real 64 top.r r
+var realtime 64 top.rt rt
+var time 64 top.tm tm [63:0]
+var reg 4 top.rg rg [3:0]
+var reg 4 top.bt bt [3:0]
+var reg 8 top.sg sg [7:0]
+var wire 1 top.w w
+var tri 1 top.tr tr
+var wand 1 top.wa wa
+var wor 1 top.wo wo
+var triand 1 top.tra tra
+var trior 1 top.tro tro
+var tri0 1 top.t0 t0
+var tri1 1 top.t1 t1
+var supply0 1 top.s0 s0
+var supply1 1 top.s1 s1
+var trireg 1 top.trg trg
+var wire 1 top.uw uw
+var reg 8 top.ps ps [7:0]
+#0
+$dumpvars {
+  top.P=b101
+  top.LP=b1010
+  top.i=b111
+  top.r=r0.5
+  top.rt=r2.5
+  top.tm=b1001
+  top.rg=b1x0z
+  top.bt=b101
+  top.sg=b11111110
+  top.w=1
+  top.tr=z
+  top.wa=0
+  top.wo=1
+  top.tra=1
+  top.tro=0
+  top.t0=0
+  top.t1=1
+  top.s0=0
+  top.s1=1
+  top.trg=1
+  top.uw=1
+  top.ps=b10100101
+}

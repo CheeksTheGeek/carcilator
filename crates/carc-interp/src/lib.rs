@@ -8,6 +8,7 @@ mod display;
 pub mod dpi;
 mod drive;
 mod interp;
+mod lrm;
 pub mod model;
 pub mod native;
 pub mod pure;

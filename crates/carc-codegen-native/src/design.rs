@@ -366,7 +366,7 @@ fn emit_traced(
 ) -> Res<Emitted> {
     match crate::hier::emit(design, testbench, lay) {
         Ok(mut em) => {
-            em.main_rs = crate::trace::patch_model(&em.main_rs);
+            em.main_rs = crate::trace::patch_model(&em.main_rs, o);
             Ok(em)
         }
         Err(GenError::Unsupported(h)) if testbench.is_none() && design.insts.len() == 1 => {

@@ -15,6 +15,7 @@
 //! getters are plain function pointers over the generated `World`.
 
 use crate::native::bitvec::BitVec;
+pub use carcilator_trace::lrm::{Req, Sampled};
 pub use carcilator_trace::{
     Backend, EnumDecl, Form, PrefixType, SigDecl, SigDirection, SigKind, SigType, Tracer,
 };
@@ -172,6 +173,108 @@ impl<W> Table<W> {
             get(w, out);
             tracer.change(decl.code, out);
         }
+    }
+}
+
+/// The four-state planes of `b` for the clause 21.7 dumper ([`carcilator_trace::lrm`]).
+pub fn put4(b: &BitVec, s: &mut carcilator_trace::lrm::Sampled) {
+    s.val.clear();
+    s.val.extend_from_slice(b.val_plane());
+    s.unk.clear();
+    s.unk.extend_from_slice(b.unk_plane());
+}
+
+/// A real for the clause 21.7 dumper.
+pub fn put4_real(r: &f64, s: &mut carcilator_trace::lrm::Sampled) {
+    s.real = *r;
+}
+
+/// An event for the clause 21.7 dumper.
+pub fn put4_event(v: &super::dynv::Value, s: &mut carcilator_trace::lrm::Sampled) {
+    if let super::dynv::Value::Event { count, .. } = v {
+        s.count = *count;
+    }
+}
+
+/// The variables of a model a clause 21.7 `$dumpvars` can select: the scope tree and one getter
+/// per variable, in the order the dumper's items list them (`carc_ir::lrm_walk`).
+pub struct LrmTable<W> {
+    pub items: Vec<carcilator_trace::lrm::LrmItem>,
+    pub get: Vec<fn(&W, &mut carcilator_trace::lrm::Sampled)>,
+}
+
+impl<W> Default for LrmTable<W> {
+    fn default() -> Self {
+        LrmTable {
+            items: Vec::new(),
+            get: Vec::new(),
+        }
+    }
+}
+
+impl<W> LrmTable<W> {
+    /// `$scope module <name>`.
+    pub fn push(&mut self, name: &str, kind: &str) {
+        self.items.push(carcilator_trace::lrm::LrmItem::Push {
+            name: name.to_string(),
+            ty: if kind == "begin" {
+                carcilator_trace::lrm::ScopeType::Begin
+            } else {
+                carcilator_trace::lrm::ScopeType::Module
+            },
+        });
+    }
+
+    /// `$upscope`.
+    pub fn pop(&mut self) {
+        self.items.push(carcilator_trace::lrm::LrmItem::Pop);
+    }
+
+    /// One variable: `ty` is the VCD `var_type` keyword.
+    pub fn var(
+        &mut self,
+        name: &str,
+        ty: &str,
+        real: bool,
+        width: u32,
+        range: Option<(i32, i32)>,
+        get: fn(&W, &mut carcilator_trace::lrm::Sampled),
+    ) {
+        use carcilator_trace::lrm::{LrmItem, LrmVar, ValKind, VarType};
+        let ty = match ty {
+            "event" => VarType::Event,
+            "integer" => VarType::Integer,
+            "parameter" => VarType::Parameter,
+            "real" => VarType::Real,
+            "realtime" => VarType::Realtime,
+            "supply0" => VarType::Supply0,
+            "supply1" => VarType::Supply1,
+            "time" => VarType::Time,
+            "tri" => VarType::Tri,
+            "triand" => VarType::Triand,
+            "trior" => VarType::Trior,
+            "trireg" => VarType::Trireg,
+            "tri0" => VarType::Tri0,
+            "tri1" => VarType::Tri1,
+            "wand" => VarType::Wand,
+            "wire" => VarType::Wire,
+            "wor" => VarType::Wor,
+            _ => VarType::Reg,
+        };
+        self.items.push(LrmItem::Var(LrmVar {
+            name: name.to_string(),
+            ty,
+            kind: if real {
+                ValKind::Real
+            } else if ty == VarType::Event {
+                ValKind::Event
+            } else {
+                ValKind::Bits
+            },
+            width,
+            range,
+        }));
+        self.get.push(get);
     }
 }
 

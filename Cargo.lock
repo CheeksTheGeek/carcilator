@@ -253,6 +253,7 @@ dependencies = [
  "carc-util",
  "carcilator-dpi",
  "carcilator-rt",
+ "carcilator-trace",
  "getrandom",
  "sha2",
  "sv-lang",

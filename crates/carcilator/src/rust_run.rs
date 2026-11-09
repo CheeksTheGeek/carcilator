@@ -669,8 +669,12 @@ fn main_rust_inner(opts: &Options, design: sv_lang::Design, diag: &mut Diag) -> 
         mark_forceable(&mut d, &forceable);
     }
     // Traced variables are observable: dead-store elimination keeps them.
-    let traced =
-        opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif;
+    let lrm_dump = carc_ir::design_dumps_lrm(&d);
+    let traced = opts.trace
+        || opts.trace_enabled_vcd
+        || opts.trace_enabled_fst
+        || opts.trace_enabled_saif
+        || lrm_dump;
     let opt_stats = carc_opt::optimize(
         &mut d,
         &carc_opt::Options {
@@ -1062,8 +1066,15 @@ fn native_flow(
     // A Rust port of a test main (`test_regress_rs`) names the model "" like the C++ it replaces.
     gopts.vpi_flat_scope = parts.cpp_main.is_some() || parts.tb.is_some();
     gopts.cxx_main = parts.cpp_main.is_some();
-    if opts.trace || opts.trace_enabled_vcd || opts.trace_enabled_fst || opts.trace_enabled_saif {
+    let lrm_dump = carc_ir::design_dumps_lrm(d);
+    if opts.trace
+        || opts.trace_enabled_vcd
+        || opts.trace_enabled_fst
+        || opts.trace_enabled_saif
+        || lrm_dump
+    {
         gopts.trace = Some(carc_codegen_native::TraceOpts {
+            lrm: lrm_dump,
             depth: opts.int("trace-depth").max(0) as u32,
             params: opts.flag("trace-params"),
             max_width: opts.int("trace-max-width").max(0) as u32,

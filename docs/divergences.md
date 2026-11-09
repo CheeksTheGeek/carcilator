@@ -819,3 +819,16 @@ It gates items 1 and 2 below; the others (3, 4, 5, 6) are plain fixes with no Ve
    `cb.v <= ##N x` matures N clocking events later (later issue wins at one event); `##(expr)`;
    `##0` after the clocking event continues without waiting (the wait is on the block's event variable, which
    fires in the Observed region); `default clocking name;` as a separate item.
+
+* **`$dumpvars` without `--trace*` (lane v8-fvcd, default on).** IEEE 1800-2023 21.7.1 says `$dumpfile`, `$dumpvars`,
+  `$dumpoff`, `$dumpon`, `$dumpall`, `$dumplimit` and `$dumpflush` write a four-state VCD; Verilator prints
+  `-Info: ... $dumpvar ignored, as Verilated without --trace` and ignores the other tasks. Without any `--trace*`
+  option Carcilator follows the LRM in both engines (`carcilator_trace::lrm`, the shared writer; levels and scope or
+  variable arguments, `$dumpoff` as an x checkpoint, `x`/`z` bits with `--four-state`, vectors in shortest form,
+  file default `dump.vcd`); a design that calls `$dumpvars` is built with every variable laid out (like `--trace`),
+  one that does not is unchanged. The cost is compile-time and layout: a design that *contains* `$dumpvars`, even behind `if ($test$plusargs("dump"))` and never executed, is built with the `--trace` layout (every variable kept, no dead-logic pruning, no static-partition shortcuts), where Verilator pays nothing; a testbench that guards it with `ifndef VERILATOR` (RTLMeter Caliptra) is not affected. `--no-dump-lrm` restores Verilator's behaviour (the regress shim passes it). With
+  `--trace`, `--trace-vcd`, `--trace-fst` or `--trace-saif` the Verilator-format writer is kept (two-state values,
+  `$dumpvars` arguments and `$dumpoff`/`$dumpon` ignored, dump at the end of every eval, `$rootio`/model wrapper
+  scopes, `--trace-*` filters). Not done: the interpreter has no writer for the `--trace*` format (tests with a C++
+  main cannot run there anyway); `$scope task/function/fork`; extended VCD (`$dumpports*`, 21.7.3-21.7.4).
+  Rule counts (45 rows, 41 applicable simulation rules): before, no rule passed in either engine (the tasks were ignored; native `--trace-vcd` wrote a two-state Verilator-format file); after, 35 pass, 2 partial, 4 fail, 2 untested, 2 n/a in each engine. Rows: `docs/lrm/ch21-7-vcd.tsv`; tests: `crates/carcilator/tests/lrm_vcd.rs`, `tests/lrm/21.7`.

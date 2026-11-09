@@ -1,0 +1,46 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+21.7	21.7-1	A VCD file holds header information, variable definitions and value changes for the variables the dump tasks name	sim	pass	pass	lrm_vcd p_basic	needs no --trace*; default since v8-fvcd. `--no-dump-lrm` restores Verilator's `$dumpvar ignored, as Verilated without --trace`; `--trace*` keeps the Verilator-format writer (docs/divergences.md)
+21.7.1	21.7.1-1	4-state VCD: values 0 1 x z, no strength	sim	pass	pass	lrm_vcd p_basic p_types	x and z appear only with --four-state (the default two-state mode has no x/z to dump)
+21.7.1.1	21.7.1.1-1	$dumpfile(filename) names the file; filename is a string literal, string or integral holding a string	sim	pass	pass	lrm_vcd p_* ($dumpfile(".."))	only literal names are tested; the string/integral forms share the $fopen conversion (`as_string_value`)
+21.7.1.1	21.7.1.1-2	The filename defaults to "dump.vcd" when no $dumpfile runs (or $dumpfile() has no argument)	sim	pass	pass	lrm_vcd default_file_is_dump_vcd_*	
+21.7.1.1	21.7.1.1-3	$dumpfile alone dumps nothing	sim	pass	pass	lrm_vcd dumpfile_alone_dumps_nothing_*	no file is created until the first $dumpvars
+21.7.1.2	21.7.1.2-1	$dumpvars with no argument dumps all variables of the model	sim	pass	pass	lrm_vcd p_basic p_types d_hier	parameters are dumped too (var_type parameter)
+21.7.1.2	21.7.1.2-2	$dumpvars(0, scope) dumps the scope and every instance below it	sim	pass	pass	lrm_vcd p_lev0	
+21.7.1.2	21.7.1.2-3	$dumpvars(1, scope) dumps only the variables of that module; n levels reach n-1 instance levels below it	sim	pass	pass	lrm_vcd p_lev1 p_lev2	
+21.7.1.2	21.7.1.2-4	Arguments after the levels name module instances or individual variables (hierarchical names)	sim	pass	pass	lrm_vcd p_levvar p_multi p_gen	a variable inside a generate block is named top.gen[1].loc; slang rejects a generate block itself as an argument (the LRM grammar allows only module or variable identifiers)
+21.7.1.2	21.7.1.2-5	Level 0 applies only to instance arguments, not to individual variables	sim	pass	pass	lrm_vcd p_levvar	
+21.7.1.2	21.7.1.2-6	$dumpvars(levels) without a list applies to the top-level modules	sim	pass	pass	lrm_vcd p_levtop	the grammar allows it; the semantics are the natural extension
+21.7.1.2	21.7.1.2-7	$dumpvars may run several times; all runs are at the same simulation time and add to one dump	sim	pass	pass	lrm_vcd p_multi	
+21.7.1.2	21.7.1.2-8	A $dumpvars at a later time than the first is an error (not diagnosed)	diag	untested	untested		a later $dumpvars is ignored silently
+21.7.1.2	21.7.1.2-9	An argument that names no module or variable	diag	n/a	n/a		slang rejects it at elaboration (`expected module or variable name`)
+21.7.1.3	21.7.1.3-1	$dumpvars starts the dump at the end of the current simulation time unit	sim	pass	pass	lrm_vcd p_late p_basic	values are the settled values at the end of the time step
+21.7.1.3	21.7.1.3-2	$dumpoff dumps every selected variable as x and suspends the dump	sim	partial	partial	lrm_vcd p_ctl	a real or an event variable has no x value: it is left out of the $dumpoff section (both engines)
+21.7.1.3	21.7.1.3-3	$dumpon dumps the current values of every selected variable and resumes	sim	pass	pass	lrm_vcd p_ctl	
+21.7.1.3	21.7.1.3-4	No value change is dumped between $dumpoff and $dumpon	sim	pass	pass	lrm_vcd p_ctl	
+21.7.1.3	21.7.1.3-5	$dumpon/$dumpoff before the first $dumpvars have no effect	sim	pass	pass	lrm_vcd p_ctl	
+21.7.1.4	21.7.1.4-1	$dumpall checkpoints the current value of all selected variables	sim	pass	pass	lrm_vcd p_ctl	
+21.7.1.4	21.7.1.4-2	Variables that do not change in a time increment are not dumped	sim	pass	pass	lrm_vcd p_basic d_hier	
+21.7.1.5	21.7.1.5-1	$dumplimit(n): at n bytes the dump stops and a comment says so	sim	pass	pass	lrm_vcd dumplimit_stops_the_dump_*	the step that would cross the limit is not written and the comment is; the file can exceed n by the comment
+21.7.1.6	21.7.1.6-1	$dumpflush empties the buffer into the file; dumping goes on	sim	pass	pass	lrm_vcd dumpflush_empties_the_buffer_*	
+21.7.2.1	21.7.2.1-1	Header: $date, $version, $timescale before the definitions	sim	pass	pass	lrm_vcd (every probe checks the header)	$date is the wall clock; $timescale is the simulation precision as 1, 10 or 100 of s ms us ns ps fs
+21.7.2.1	21.7.2.1-2	$scope module/begin: instances are module scopes, generate blocks begin scopes	sim	pass	pass	lrm_vcd p_gen d_hier	
+21.7.2.1	21.7.2.1-3	$scope task, function and fork for variables of tasks, functions and named blocks	sim	fail	fail		only instance and generate-block variables are dumped; locals of tasks, functions and named sequential/parallel blocks are not
+21.7.2.1	21.7.2.1-4	$var var_type: parameter integer real realtime reg time and every net type; uwire is wire	sim	pass	pass	lrm_vcd p_types	`int`/`longint` print as `integer`/`reg` (the grammar has no `int`); `time` and `realtime` come from the declaration (VarAttrs::vcd_kw)
+21.7.2.1	21.7.2.1-5	$var event: an event is a variable	sim	pass	pass	lrm_vcd p_event d_hier	
+21.7.2.1	21.7.2.1-6	$var size and reference name[msb:lsb] with the declared range	sim	pass	pass	lrm_vcd p_vec p_basic	one-dimensional packed ranges keep their direction ([0:7]) and [0:0]; a multi-dimensional packed array is one [w-1:0] vector
+21.7.2.1	21.7.2.1-7	$version records the $dumpfile call	sim	partial	partial	lrm_vcd	the evaluated name is recorded, not the unevaluated expression text when the argument is not a literal
+21.7.2.1	21.7.2.1-8	Identifier codes are printable ASCII ! to ~ and distinct per variable	sim	pass	pass	lrm_vcd validate	one code per dumped variable; connected nets are not merged under one code (allowed, not required)
+21.7.2.1	21.7.2.1-9	Simulation time #n in increasing order; changes follow their time	sim	pass	pass	lrm_vcd validate	
+21.7.2.1	21.7.2.1-10	Memories (unpacked arrays), strings, classes, queues and strength are not dumped	sim	pass	pass	lrm_vcd p_vec p_types	
+21.7.2.1	21.7.2.1-11	Unpacked structs and arrays of structs	sim	untested	untested		packed structs are one vector (p_types); members of unpacked structs are not dumped
+21.7.2.2	21.7.2.2-1	Scalar change: value then code with no white space; vector: b digits, one space, code	sim	pass	pass	lrm_vcd validate	
+21.7.2.2	21.7.2.2-2	Vector values are written in their shortest form (Table 21-8, 21-9)	sim	pass	pass	lrm_vcd p_basic carcilator-trace shortening_follows_table_21_9	
+21.7.2.2	21.7.2.2-3	A real is r%.16g	sim	pass	pass	lrm_vcd p_basic p_types	
+21.7.2.2	21.7.2.2-4	An event is 1<code> at the step it triggers	sim	pass	pass	lrm_vcd p_event	
+21.7.2.3	21.7.2.3-1	$comment sections; $dumpvars/$dumpoff/$dumpon/$dumpall sections end with $end	sim	pass	pass	lrm_vcd (parser)	$dumpvars is preceded by a $comment giving the time it ran (LRM example)
+21.7.2.3	21.7.2.3-2	$dumpvars section lists the initial value of every dumped variable	sim	pass	pass	lrm_vcd p_basic p_late	
+21.7.2.3	21.7.2.3-3	Initial value of a four-state variable nothing wrote is x (6.8)	sim	pass	pass	lrm_vcd p_basic	with --four-state
+21.7.3	21.7.3-1	$dumpports / $dumpportsoff/on/all/limit/flush write an extended VCD	sim	fail	fail		$dumpports is accepted as a Verilator-mode $dumpvars alias; the port-only extended format (21.7.4) is not written; the other tasks are ignored
+21.7.3	21.7.3-2	$vcdclose	sim	fail	fail		unsupported
+21.7.4	21.7.4-1	Extended VCD file format (strengths, port directions, drivers)	sim	fail	fail		
+21.7	21.7-2	Verilator-extension writers (--trace-fst, --trace-saif, rollover, --trace-* options) are not part of the LRM	sim	n/a	n/a	t_trace_*	Verilator behaviour kept behind --trace*; see docs/divergences.md

@@ -584,15 +584,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.b.types().get(at).clone(),
             self.b.types().get(bt).clone(),
         );
-        // queues and dynamic arrays: equal sizes and elements, at run time
-        if std::env::var_os("CARC_NO_QUEUE_EQ").is_none()
-            && matches!(
-                (&ta, &tb),
-                (
-                    carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. },
-                    carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
-                )
+        // queues, dynamic and associative arrays, structs, and nested unpacked arrays: equal
+        // shape and elements, at run time (LRM 11.4.5; the operands have equivalent types)
+        let agg = |t: &carc_ir::Type| {
+            matches!(
+                t,
+                carc_ir::Type::Queue { .. }
+                    | carc_ir::Type::Dynamic { .. }
+                    | carc_ir::Type::Assoc { .. }
+                    | carc_ir::Type::Struct { .. }
             )
+        };
+        let nested = |me: &mut Self, t: &carc_ir::Type| match t {
+            carc_ir::Type::Unpacked { elem, .. } => !me.is_bits(*elem)
+                && !matches!(me.b.types().get(*elem), carc_ir::Type::String),
+            _ => false,
+        };
+        if std::env::var_os("CARC_NO_QUEUE_EQ").is_none()
+            && ((agg(&ta) || nested(self, &ta)) && (agg(&tb) || nested(self, &tb)))
         {
             let bit = self.b.types().bits(1, false, false);
             let eq = self.sys_emit(

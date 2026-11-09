@@ -1,0 +1,6 @@
+PASS 11.4.5-struct-eq
+PASS 11.4.5-struct-ne
+PASS 11.4.5-struct-caseeq
+PASS 11.4.5-assoc-eq
+PASS 11.4.5-assoc-ne
+PASS 11.4.5-array-equivalent-eq

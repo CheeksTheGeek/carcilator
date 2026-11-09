@@ -912,7 +912,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let name = ms
             .iter()
             .find(|(m, _)| m.id() == sym.id())
-            .map(|(m, pre)| format!("{pre}{}", m.name()));
+            .map(|(m, pre)| format!("{pre}{}", m.name()))
+            .or_else(|| crate::defs::scope_key(sym, body));
         let (Some(t), Some(name)) = (t, name) else {
             self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
             return None;

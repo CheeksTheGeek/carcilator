@@ -373,6 +373,133 @@ pub(crate) fn static_locals<'d>(sub: SSym<'d>) -> Vec<SSym<'d>> {
     out
 }
 
+/// The name a hierarchical path gives `sym` below the instance body `body`: generate-block and
+/// named-block names (and the subroutine's) then the symbol itself, `gen[1].outer.a`.
+/// Unnamed blocks add nothing; `None` when a scope is not an ordinary one.
+pub(crate) fn scope_key<'d>(sym: SSym<'d>, body: SSym<'d>) -> Option<String> {
+    let mut parts = vec![sym.name().to_string()];
+    let mut cur = sym.parent();
+    while let Some(s) = cur {
+        if s.id() == body.id() {
+            parts.reverse();
+            return Some(parts.join("."));
+        }
+        match s.kind() {
+            YK::StatementBlock | YK::Subroutine if !s.name().is_empty() => {
+                parts.push(s.name().to_string());
+            }
+            // An unnamed block adds nothing to a path.
+            YK::StatementBlock => {}
+            YK::GenerateBlock => {
+                let arr = s.parent().filter(|p| p.kind() == YK::GenerateBlockArray);
+                match arr {
+                    Some(a) => {
+                        let idx = s
+                            .generate_block_array_index()
+                            .and_then(|c| c.as_integer().and_then(|i| i.as_i64()))
+                            .unwrap_or(0);
+                        parts.push(format!("{}[{idx}]", a.name()));
+                        cur = a.parent();
+                        continue;
+                    }
+                    None => parts.push(s.name().to_string()),
+                }
+            }
+            _ => return None,
+        }
+        cur = s.parent();
+    }
+    None
+}
+
+/// Whether `v` is a static variable declared in a statement block or a subroutine's own scope:
+/// the kind a hierarchical name can reach from outside its process.
+fn is_block_static(v: SSym<'_>) -> bool {
+    v.kind() == YK::Variable
+        && v.variable_lifetime() == sv_lang::VariableLifetime::Static
+        && v
+            .parent()
+            .is_some_and(|p| matches!(p.kind(), YK::StatementBlock | YK::Subroutine))
+}
+
+/// Static variables of statement blocks inside procedural blocks and subroutines that the
+/// design names through a hierarchical reference (`t.outer.inner.b`), as (definition name,
+/// [`scope_key`]). They live in the definition instead of a process frame (LRM 23.6, 6.21).
+fn hier_block_vars(design: &sv_lang::Design) -> HashSet<(String, String)> {
+    let mut out = HashSet::new();
+    let mut stack: Vec<SSym<'_>> = design.top_instances().collect();
+    let mut seen_nodes: HashSet<SymbolId> = HashSet::new();
+    while let Some(inst) = stack.pop() {
+        let Some(body) = inst.instance_body() else {
+            continue;
+        };
+        let mut members = Vec::new();
+        flatten(body, "", &mut members);
+        let mut visit = |n: sv_lang::SemNode<'_>| {
+            let mut st = vec![n];
+            while let Some(n) = st.pop() {
+                if let Some(e) = n.as_expression()
+                    && e.kind() == sv_lang_kinds::ExpressionKind::HierarchicalValue
+                    && let Some(t) = e.referenced_symbol()
+                    && is_block_static(t)
+                    && seen_nodes.insert(t.id())
+                {
+                    let mut c = t.parent();
+                    while let Some(s) = c {
+                        if s.kind() == YK::InstanceBody {
+                            if let (Some(oi), Some(k)) =
+                                (s.instance_body_parent_instance(), scope_key(t, s))
+                            {
+                                let dn = oi
+                                    .instance_definition()
+                                    .map(|d| d.name().to_string())
+                                    .unwrap_or_else(|| oi.name().to_string());
+                                out.insert((dn, k));
+                            }
+                            break;
+                        }
+                        c = s.parent();
+                    }
+                }
+                st.extend(n.children());
+            }
+        };
+        for (m, _) in &members {
+            match m.kind() {
+                YK::Variable | YK::Net => {
+                    if let Some(i) = m.initializer() {
+                        visit(i.as_sem_node());
+                    }
+                }
+                YK::ContinuousAssign => {
+                    if let Some(a) = m.continuous_assign_assignment() {
+                        visit(a.as_sem_node());
+                    }
+                }
+                YK::ProceduralBlock | YK::Subroutine => {
+                    if let Some(b) = m.body() {
+                        visit(b.as_sem_node());
+                    }
+                }
+                YK::Instance => stack.push(*m),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// The statically-allocated variables declared in the statement blocks under `scope`.
+fn block_statics<'d>(scope: SSym<'d>, ret: &Option<SymbolId>, out: &mut Vec<SSym<'d>>) {
+    for m in scope.members() {
+        match m.kind() {
+            YK::StatementBlock => block_statics(m, ret, out),
+            YK::Variable if is_block_static(m) && Some(m.id()) != *ret => out.push(m),
+            _ => {}
+        }
+    }
+}
+
 /// The instance (not an interface) that owns `sym`, when it is not `body` itself.
 fn foreign_owner<'d>(sym: SSym<'d>, body: SSym<'d>) -> Option<SSym<'d>> {
     let mut cur = sym.parent();
@@ -389,6 +516,35 @@ fn foreign_owner<'d>(sym: SSym<'d>, body: SSym<'d>) -> Option<SSym<'d>> {
     None
 }
 
+/// The instances from the top down to `inst`, each with its name relative to its parent instance
+/// (generate-block names included: `gen[1].c`), the units of a route in the instance tree.
+fn inst_chain<'d>(inst: SSym<'d>) -> Vec<(SymbolId, String)> {
+    let mut chain = Vec::new();
+    let mut cur = Some(inst);
+    while let Some(i) = cur {
+        let path = i.hierarchical_path();
+        let parent = i
+            .parent()
+            .and_then(|mut p| loop {
+                if p.kind() == YK::InstanceBody {
+                    break p.instance_body_parent_instance();
+                }
+                p = p.parent()?;
+            });
+        let rel = match &parent {
+            Some(pi) => path
+                .strip_prefix(&format!("{}.", pi.hierarchical_path()))
+                .unwrap_or(&path)
+                .to_string(),
+            None => path.clone(),
+        };
+        chain.push((i.id(), rel));
+        cur = parent;
+    }
+    chain.reverse();
+    chain
+}
+
 /// The hierarchical references of one instance, each as the path from this instance to the
 /// target instance (`^n/name/name`: up `n` levels, then down by name).
 ///
@@ -399,8 +555,7 @@ fn foreign_owner<'d>(sym: SSym<'d>, body: SSym<'d>) -> Option<SSym<'d>> {
 fn hier_sig<'d>(inst: SSym<'d>, body: SSym<'d>) -> Vec<String> {
     let mut members = Vec::new();
     flatten(body, "", &mut members);
-    let here = inst.hierarchical_path();
-    let here: Vec<&str> = here.split('.').collect();
+    let here = inst_chain(inst);
     let mut sig = Vec::new();
     let mut seen: HashSet<SymbolId> = HashSet::new();
     let mut visit = |n: sv_lang::SemNode<'d>| {
@@ -417,14 +572,21 @@ fn hier_sig<'d>(inst: SSym<'d>, body: SSym<'d>) -> Vec<String> {
                     && let Some(owner) = foreign_owner(t, body)
                     && seen.insert(t.id())
                 {
-                    let there = owner.hierarchical_path();
-                    let there: Vec<&str> = there.split('.').collect();
-                    let common = here.iter().zip(&there).take_while(|(a, b)| a == b).count();
+                    let there = inst_chain(owner);
+                    let common = here
+                        .iter()
+                        .zip(&there)
+                        .take_while(|(a, b)| a.0 == b.0)
+                        .count();
                     sig.push(format!(
                         "{}^{}/{}",
                         t.name(),
                         here.len() - common,
-                        there[common..].join("/")
+                        there[common..]
+                            .iter()
+                            .map(|x| x.1.as_str())
+                            .collect::<Vec<_>>()
+                            .join("/")
                     ));
                 }
             }
@@ -501,6 +663,8 @@ struct P1<'d> {
     pkgs: PkgTable,
     pkg_infos: Vec<PkgInfo<'d>>,
     classes: ClassSet<'d>,
+    /// Block-local statics named by a hierarchical reference somewhere ([`hier_block_vars`]).
+    hier_block_vars: HashSet<(String, String)>,
 }
 
 impl<'d> P1<'d> {
@@ -630,6 +794,54 @@ impl<'d> P1<'d> {
     }
 
     /// Variables, functions and items of a new definition.
+    /// Give the static variables of `m`'s blocks that a hierarchical reference names a place in
+    /// the definition (see [`hier_block_vars`]); `scope_key` is their name.
+    fn promote_block_statics(&mut self, di: usize, did: DefId, body: SSym<'d>, m: SSym<'d>) {
+        let ret = (m.kind() == YK::Subroutine)
+            .then(|| m.subroutine_return_val_var().map(|r| r.id()))
+            .flatten();
+        let mut vars = Vec::new();
+        block_statics(m, &ret, &mut vars);
+        let defname = self.out.defs[did].name.to_string();
+        for l in vars {
+            if self.infos[di].var_of.contains_key(&l.id()) {
+                continue;
+            }
+            // The key is relative to the instance body; the generate prefix is in it already.
+            let key = scope_key(l, body);
+            let named = key
+                .as_ref()
+                .is_some_and(|k| self.hier_block_vars.contains(&(defname.clone(), k.clone())));
+            // A static with an initialiser takes it once (LRM 6.21), so it cannot be a frame
+            // variable the block re-initialises on every pass.
+            if !named && l.initializer().is_none() {
+                continue;
+            }
+            let Some(ty) = self.type_of(l, "variable", false) else {
+                continue;
+            };
+            let uniq = format!("{}__s{}", l.name(), self.out.defs[did].vars.len());
+            let name = if named { key.clone().unwrap_or_default() } else { uniq };
+            let v = self.out.defs[did].vars.push(Var {
+                name: Symbol::new(&name),
+                ty,
+                kind: VarKind::Variable {
+                    lifetime: Lifetime::Static,
+                },
+                init: None,
+                attrs: VarAttrs::default(),
+                loc: SrcLoc::NONE,
+            });
+            let info = &mut self.infos[di];
+            info.var_of.insert(l.id(), v);
+            if named {
+                info.var_by_name.insert(name, v);
+            }
+            info.var_ty.push(ty);
+            info.var_syms.push(Some(l));
+        }
+    }
+
     fn collect_def(&mut self, di: usize, body: SSym<'d>, members: &[(SSym<'d>, String)]) {
         let mut dirs: HashMap<String, PortDir> = HashMap::new();
         let mut port_order: Vec<String> = Vec::new();
@@ -687,6 +899,9 @@ impl<'d> P1<'d> {
                     }
                 }
                 _ => {}
+            }
+            if matches!(m.kind(), YK::StatementBlock | YK::Subroutine) {
+                self.promote_block_statics(di, did, body, *m);
             }
             if matches!(m.kind(), YK::Subroutine | YK::StatementBlock) {
                 if m.kind() == YK::Subroutine
@@ -853,6 +1068,9 @@ impl<'d> P1<'d> {
                     // Static locals live in the definition, so they keep their value between
                     // calls and take their initialiser once (LRM 6.21, 6.8).
                     for l in static_locals(*m) {
+                        if self.infos[di].var_of.contains_key(&l.id()) {
+                            continue;
+                        }
                         let Some(ty) = self.type_of(l, "variable", false) else {
                             continue;
                         };
@@ -1389,6 +1607,7 @@ fn elaborate_in(
         pkgs: PkgTable::default(),
         pkg_infos: Vec::new(),
         classes: ClassSet::default(),
+        hier_block_vars: hier_block_vars(design),
         design,
         out: Design::new(),
         infos: Vec::new(),

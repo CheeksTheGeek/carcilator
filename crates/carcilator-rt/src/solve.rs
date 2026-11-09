@@ -1763,28 +1763,52 @@ fn bwd(n: &Node, tlo: Val, thi: Val, rv: &mut Rev) -> Result<(), ()> {
             }
         }
         K::Sel(a, l) => {
-            // `x[lo +: w] == c` with constant `lo`: x lies in the ranges that carry `c` there.
+            // `x[lsb +: w] in [lo, hi]` with constant `lsb`: x lies in the ranges that carry a
+            // value of the interval there.
             let li = fwd(l, rv.doms);
-            if li.0 != li.1 || lo != hi || li.0 < 0 {
+            if li.0 != li.1 || li.0 < 0 {
                 return Ok(());
             }
             let Some(v) = peel_var(a, rv.doms) else {
                 return Ok(());
             };
-            let (lsb, c) = (li.0 as u32, lo);
+            let lsb = li.0 as u32;
             let top = a.w.min(MAXW);
-            if lsb + n.w > top || a.s {
+            if lsb + n.w > top || a.s || n.w == 0 || n.w >= 64 {
                 return Ok(());
             }
             let hi_bits = top - lsb - n.w;
             if hi_bits > 12 {
                 return Ok(());
             }
+            // the member values as unsigned field values
+            let m = 1i128 << n.w;
+            let (blo, bhi) = bounds(n.w, n.s);
+            let (lo, hi) = (lo.max(blo), hi.min(bhi));
+            if lo > hi {
+                return Err(());
+            }
+            let mut fields: Vec<(i128, i128)> = Vec::new();
+            if n.s && lo < 0 {
+                if hi < 0 {
+                    fields.push((lo + m, hi + m));
+                } else {
+                    fields.push((0, hi));
+                    fields.push((lo + m, m - 1));
+                }
+            } else {
+                fields.push((lo, hi));
+            }
             let mut d = Vec::new();
             for h in 0..(1u128 << hi_bits) {
-                let base = ((h << n.w) | (c as u128 & ((1u128 << n.w) - 1))) << lsb;
-                d.push((base as i128, (base | ((1u128 << lsb) - 1)) as i128));
+                for &(fl, fh) in &fields {
+                    let base_hi = (h << n.w) << lsb;
+                    let from = base_hi | ((fl as u128) << lsb);
+                    let to = base_hi | ((fh as u128) << lsb) | ((1u128 << lsb) - 1);
+                    d.push((from as i128, to as i128));
+                }
             }
+            d.sort_unstable();
             rv.restrict(v, &Dom(d))
         }
         K::Cat(_) | K::Rep(..) | K::Fun(..) | K::Elem(..) | K::Loop(_) | K::Red(..) => Ok(()),

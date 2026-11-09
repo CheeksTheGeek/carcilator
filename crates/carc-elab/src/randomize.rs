@@ -95,6 +95,11 @@ pub(crate) struct RVar<'d> {
     /// The `rand` handles leading from the randomized object to the object that owns the
     /// property (empty: the object itself), IEEE 1800-2023 18.5.8.
     pub via: Vec<SSym<'d>>,
+    /// Positions of the struct members leading from the property to this variable (18.4: a
+    /// `rand` unpacked structure is solved with its random members).
+    pub fpath: Vec<u32>,
+    /// The symbol whose enum type restricts the values (the property or the struct member).
+    pub ekey: SymbolId,
 }
 
 /// A `rand` class-handle property whose object is solved together with its owner (18.5.8):
@@ -145,6 +150,8 @@ pub(crate) struct VarTab<'d> {
     pub nested: Vec<Nested<'d>>,
     /// Handle chain (symbol ids) to its position in `nested`.
     pub handles: HashMap<Vec<SymbolId>, usize>,
+    /// Keys of the `rand` unpacked structs (and struct members) whose members are variables.
+    pub structs: std::collections::HashSet<Vec<SymbolId>>,
     /// The members of an enum-typed property (a random enum takes only these values).
     pub enums: HashMap<SymbolId, Vec<i128>>,
 }
@@ -204,6 +211,19 @@ fn merge_nested<'d>(tab: &mut VarTab<'d>, m: SSym<'d>, h: SSym<'d>, inner: VarTa
     tab.enums.extend(inner.enums);
     tab.unsupported
         .extend(inner.unsupported.into_iter().map(|u| format!("{}.{u}", m.name())));
+}
+
+/// Does the unpacked struct type declare a `rand`/`randc` member (at any depth)?
+fn struct_has_rand(st: &sv_lang::Type<'_>) -> bool {
+    st.fields().any(|f| {
+        f.field_rand_mode() != sv_lang::RandMode::None
+            || f.declared_type()
+                .or_else(|| f.value_type())
+                .is_some_and(|t| {
+                    let c = t.canonical();
+                    c.is_unpacked_struct() && struct_has_rand(&c)
+                })
+    })
 }
 
 /// The values of the members of the enum type `el`.
@@ -343,6 +363,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         randc: false,
                         size_of: Some(k),
                         via: Vec::new(),
+                        fpath: Vec::new(),
+                        ekey: m.id(),
                     });
                     tab.arrays.push(RArr {
                         prop: m,
@@ -361,6 +383,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                             signed,
                         },
                     );
+                    continue;
+                }
+                if tc.is_unpacked_struct() {
+                    tab.prop_syms.push(m);
+                    let all = !struct_has_rand(&tc);
+                    self.add_struct(&mut tab, m, pidx, &tc, vec![m.id()], Vec::new(), all);
                     continue;
                 }
                 let Some((dims, el)) = fixed_dims(&t) else {
@@ -405,6 +433,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         randc,
                         size_of: None,
                         via: Vec::new(),
+                        fpath: Vec::new(),
+                        ekey: m.id(),
                     });
                 }
                 tab.props.insert(
@@ -420,6 +450,95 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
         tab
+    }
+
+    /// The random members of the unpacked struct `st` (the value of property `m`, reached by the
+    /// members `fpath`) as variables. A member is random when it is declared `rand`/`randc`; a
+    /// struct type with no such member at all is random as a whole when its variable is `rand`.
+    #[allow(clippy::too_many_arguments)]
+    fn add_struct(
+        &mut self,
+        tab: &mut VarTab<'d>,
+        m: SSym<'d>,
+        pidx: usize,
+        st: &sv_lang::Type<'d>,
+        key: Vec<SymbolId>,
+        fpath: Vec<u32>,
+        all: bool,
+    ) {
+        tab.structs.insert(key.clone());
+        for (i, f) in st.fields().enumerate() {
+            let rm = f.field_rand_mode();
+            let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
+                continue;
+            };
+            if rm == sv_lang::RandMode::None && !all {
+                continue;
+            }
+            let randc = rm == sv_lang::RandMode::RandC;
+            let mut k = key.clone();
+            k.push(f.id());
+            let mut fp = fpath.clone();
+            fp.push(i as u32);
+            let fc = ft.canonical();
+            if fc.is_unpacked_struct() {
+                let nested_all = !struct_has_rand(&fc);
+                self.add_struct(tab, m, pidx, &fc, k, fp, nested_all);
+                continue;
+            }
+            let Some((dims, el)) = fixed_dims(&ft) else {
+                tab.unsupported
+                    .push(format!("{}.{} ({})", m.name(), f.name(), ft.to_sv_string()));
+                continue;
+            };
+            let total: u64 = dims.iter().map(|d| u64::from(dim_len(*d))).product();
+            let Some((w, signed)) = geom(&el) else {
+                tab.unsupported
+                    .push(format!("{}.{} ({})", m.name(), f.name(), ft.to_sv_string()));
+                continue;
+            };
+            if total > 4096 {
+                tab.unsupported
+                    .push(format!("{}.{} (large)", m.name(), f.name()));
+                continue;
+            }
+            if el.canonical().is_enum() {
+                tab.enums.insert(f.id(), enum_values(&el));
+            }
+            let first = tab.vars.len() as u32;
+            for flat in 0..total {
+                let mut path = Vec::new();
+                let mut rest = flat;
+                for d in dims.iter().rev() {
+                    let n = u64::from(dim_len(*d));
+                    path.push(dim_at(*d, (rest % n) as u32));
+                    rest /= n;
+                }
+                path.reverse();
+                tab.vars.push(RVar {
+                    prop: m,
+                    pidx,
+                    path,
+                    w,
+                    signed,
+                    randc,
+                    size_of: None,
+                    via: Vec::new(),
+                    fpath: fp.clone(),
+                    ekey: f.id(),
+                });
+            }
+            tab.props.insert(
+                k,
+                RProp {
+                    first,
+                    dyn_arr: None,
+                    dims,
+                    w,
+                    signed,
+                },
+            );
+        }
     }
 
     /// The constraint blocks of the class `sym`, base first; a derived block of the same name
@@ -744,7 +863,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             _ => return None,
         };
-        pb.tab.handles.contains_key(&k).then(|| std::mem::take(&mut k))
+        (pb.tab.handles.contains_key(&k) || pb.tab.structs.contains(&k)).then(|| std::mem::take(&mut k))
     }
 
     /// The solver variable an expression denotes (a scalar, or an element with constant or
@@ -969,6 +1088,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let (lo, _) = self.select_lo(pb, e, &bt)?;
                 let b = self.rtr(pb, base)?;
                 Some(Node::new(w, false, K::Sel(Box::new(b), Box::new(lo))))
+            }
+            EK::MemberAccess => {
+                // a member of a packed struct or union is a part select of it
+                let base = e.operands().first().copied().or_else(|| e.operand())?;
+                let f = e.member_symbol()?;
+                if !base.expr_type()?.canonical().is_integral() {
+                    return self.rbad(pb, sp, "MemberAccess over a random variable");
+                }
+                let off = f.field_bit_offset();
+                let b = self.rtr(pb, base)?;
+                let lo = Node::konst(32, false, i128::from(off));
+                Some(Node::new(w, s, K::Sel(Box::new(b), Box::new(lo))))
             }
             EK::Call => self.rtr_call(pb, e, w, s),
             _ => self.rbad(pb, sp, &format!("{:?} over a random variable", e.kind())),
@@ -1779,8 +1910,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// The place of one element of a random property of `this`.
-    fn elem_place(&mut self, this: ValueId, fid: carc_ir::FieldId, path: &[i32]) -> Place {
+    fn elem_place(
+        &mut self,
+        this: ValueId,
+        fid: carc_ir::FieldId,
+        fpath: &[u32],
+        path: &[i32],
+    ) -> Place {
         let mut p = Place::ClassField(this, fid);
+        for &f in fpath {
+            p = Place::Field(Box::new(p), f);
+        }
         for &i in path {
             let iv = self.b.sint(32, i64::from(i));
             p = BodyBuilder::index(p, iv);
@@ -1851,7 +1991,7 @@ pub(crate) fn rand_method<'d>(
         |lw: &Lower<'_, '_, 'd, '_>, prop: SSym<'d>| lw.cx.classes.field.get(&prop.id()).copied();
     let mut var_fields: Vec<Option<(carc_ir::FieldId, TypeId)>> = Vec::new();
     for i in 0..nvars {
-        let (prop, pidx, path, w, s, randc, size_of, ni) = {
+        let (prop, pidx, path, w, s, randc, size_of, ni, fpath) = {
             let v = &pb.tab.vars[i];
             let ids: Vec<SymbolId> = v.via.iter().map(|h| h.id()).collect();
             (
@@ -1863,22 +2003,24 @@ pub(crate) fn rand_method<'d>(
                 v.randc,
                 v.size_of,
                 nested_ids.iter().position(|n| *n == ids).filter(|_| !v.via.is_empty()),
+                v.fpath.clone(),
             )
         };
         let Some((_, fid, fty)) = field_of(&lw, prop) else {
             var_fields.push(None);
             continue;
         };
+        let fty = leaf_type(&mut lw, fty, &fpath);
         var_fields.push(Some((fid, fty)));
         // current value
         let ety = elem_type(&mut lw, fty, path.len());
         let cur = if let Some(ni) = ni {
             lw.when_present(&nhs[ni], w, s, |lw, h| {
-                let place = lw.elem_place(h, fid, &path);
+                let place = lw.elem_place(h, fid, &fpath, &path);
                 lw.b.read(place, ety)
             })
         } else if size_of.is_some() {
-            let place = lw.elem_place(this, fid, &path);
+            let place = lw.elem_place(this, fid, &fpath, &path);
             // the size variable of a dynamic array: its current length
             lw.b.emit(
                 int_t,
@@ -1890,7 +2032,7 @@ pub(crate) fn rand_method<'d>(
                 },
             )
         } else {
-            let place = lw.elem_place(this, fid, &path);
+            let place = lw.elem_place(this, fid, &fpath, &path);
             lw.b.read(place, ety)
         };
         let curn = lw.state_arg(&mut pb, cur, w, s);
@@ -1975,7 +2117,7 @@ pub(crate) fn rand_method<'d>(
         for i in 0..nvars {
             let (pid, w, sg, is_size) = {
                 let v = &pb.tab.vars[i];
-                (v.prop.id(), v.w, v.signed, v.size_of.is_some())
+                (v.ekey.clone(), v.w, v.signed, v.size_of.is_some())
             };
             if is_size {
                 continue;
@@ -2187,7 +2329,7 @@ pub(crate) fn rand_method<'d>(
             let frozen: Vec<u32> = pb.frozen.iter().copied().filter(|v| (*v as usize) < nvars).collect();
             for v in frozen {
                 let Some((fid, fty)) = var_fields[v as usize] else { continue };
-                let (w, sg, path, ni) = {
+                let (w, sg, path, ni, fpath) = {
                     let rv = &pb.tab.vars[v as usize];
                     let ids: Vec<SymbolId> = rv.via.iter().map(|h| h.id()).collect();
                     (
@@ -2195,17 +2337,18 @@ pub(crate) fn rand_method<'d>(
                         rv.signed,
                         rv.path.clone(),
                         nested_ids.iter().position(|n| *n == ids).filter(|_| !rv.via.is_empty()),
+                        rv.fpath.clone(),
                     )
                 };
                 let ety = elem_type(&mut lw, fty, path.len());
                 let bt = lw.b.types().bits(w, sg, false);
                 let cur = match ni {
                     Some(ni) => lw.when_present(&nhs[ni], w, sg, |lw, h| {
-                        let place = lw.elem_place(h, fid, &path);
+                        let place = lw.elem_place(h, fid, &fpath, &path);
                         lw.b.read(place, ety)
                     }),
                     None => {
-                        let place = lw.elem_place(this, fid, &path);
+                        let place = lw.elem_place(this, fid, &fpath, &path);
                         let cur = lw.b.read(place, ety);
                         lw.convert(cur, bt)
                     }
@@ -2267,7 +2410,7 @@ pub(crate) fn rand_method<'d>(
         }
         let mut off = 0u32;
         for (i, vf) in var_fields.iter().enumerate() {
-            let (w, path, is_size, ni) = {
+            let (w, path, is_size, ni, fpath) = {
                 let v = &pb.tab.vars[i];
                 let ids: Vec<SymbolId> = v.via.iter().map(|h| h.id()).collect();
                 (
@@ -2275,6 +2418,7 @@ pub(crate) fn rand_method<'d>(
                     v.path.clone(),
                     v.size_of.is_some(),
                     nested_ids.iter().position(|n| *n == ids).filter(|_| !v.via.is_empty()),
+                    v.fpath.clone(),
                 )
             };
             let Some((fid, fty)) = *vf else {
@@ -2297,13 +2441,13 @@ pub(crate) fn rand_method<'d>(
             match ni {
                 Some(ni) => {
                     lw.when_present(&nhs[ni], 1, false, |lw, h| {
-                        let place = lw.elem_place(h, fid, &path);
+                        let place = lw.elem_place(h, fid, &fpath, &path);
                         lw.b.write(place, v, WriteKind::Blocking);
                         lw.b.uint(1, 0)
                     });
                 }
                 None => {
-                    let place = lw.elem_place(this, fid, &path);
+                    let place = lw.elem_place(this, fid, &fpath, &path);
                     lw.b.write(place, v, WriteKind::Blocking);
                 }
             }
@@ -2387,6 +2531,16 @@ pub(crate) fn rand_method<'d>(
         },
         body,
     )
+}
+
+/// The type of the struct member reached from `ty` by the member positions `fpath`.
+fn leaf_type(lw: &mut Lower<'_, '_, '_, '_>, mut ty: TypeId, fpath: &[u32]) -> TypeId {
+    for &i in fpath {
+        if let carc_ir::Type::Struct { fields } = lw.b.types().get(ty).clone() {
+            ty = fields[i as usize].1;
+        }
+    }
+    ty
 }
 
 /// The element type after `depth` unpacked-array dimensions of `ty`.

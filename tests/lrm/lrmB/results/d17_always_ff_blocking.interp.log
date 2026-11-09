@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-fchk/tests/lrm/ch17/d17_always_ff_blocking.sv:2:54: only nonblocking assignments are allowed in a checker always_ff (IEEE 1800-2023 17.7.1)
+    2 | checker c(logic a, event clk); bit z; always_ff @clk z = a; endchecker
+      |                                                      ^~~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

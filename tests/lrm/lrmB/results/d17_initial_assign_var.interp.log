@@ -1,4 +1,4 @@
-%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch17/d17_initial_assign_var.sv:2:36: statement is not allowed in 'initial' procedure inside a checker
+%Error: /root/carcilator/.claude/worktrees/v8-fchk/tests/lrm/ch17/d17_initial_assign_var.sv:2:36: statement is not allowed in 'initial' procedure inside a checker
     2 | checker c(logic a); bit v; initial v = 1'b0; endchecker
       |                                    ^~~~~~~~~
         ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.

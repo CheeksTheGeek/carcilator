@@ -151,10 +151,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 let places = match multi {
                     Some(m) => m.places,
-                    None if is_value_expr(e) && self.cx.samp.enabled && !self.cx.in_class => match self.expr_event_var(e) {
-                        Some(p) => vec![p],
-                        None => return false,
-                    },
+                    None if is_value_expr(e) && self.cx.samp.enabled && !self.cx.in_class => {
+                        match self.expr_event_var(e) {
+                            Some(p) => vec![p],
+                            None => return false,
+                        }
+                    }
                     None => match self.place(e) {
                         Some(p) => vec![p],
                         None => return false,
@@ -248,13 +250,8 @@ fn is_value_expr(e: Expression<'_>) -> bool {
     use sv_lang_kinds::ExpressionKind as EK;
     let konst = |x: Option<Expression<'_>>| x.is_some_and(|x| x.constant_value().is_some());
     match e.kind() {
-        EK::NamedValue
-        | EK::HierarchicalValue
-        | EK::LValueReference
-        | EK::ArbitrarySymbol => false,
-        EK::ElementSelect => {
-            !konst(e.selector()) || e.select_value().is_none_or(is_value_expr)
-        }
+        EK::NamedValue | EK::HierarchicalValue | EK::LValueReference | EK::ArbitrarySymbol => false,
+        EK::ElementSelect => !konst(e.selector()) || e.select_value().is_none_or(is_value_expr),
         EK::RangeSelect => {
             !(konst(e.range_left()) && konst(e.range_right()))
                 || e.select_value().is_none_or(is_value_expr)

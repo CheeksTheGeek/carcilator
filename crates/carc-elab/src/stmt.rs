@@ -1613,6 +1613,29 @@ pub(crate) fn has_call(e: Expression<'_>) -> bool {
     }
 }
 
+/// True if evaluating `e` may have a side effect: a call, an assignment or an increment/decrement.
+/// The right operand of `&&`/`||`/`->` must be skipped when the left decides (LRM 11.4.7).
+pub(crate) fn has_side_effect(e: Expression<'_>) -> bool {
+    use sv_lang::UnaryOp as U;
+    match e.kind() {
+        EK::Call | EK::Assignment => true,
+        EK::UnaryOp
+            if matches!(
+                e.unary_op(),
+                Some(U::Preincrement | U::Predecrement | U::Postincrement | U::Postdecrement)
+            ) =>
+        {
+            true
+        }
+        EK::ConditionalOp => {
+            e.conditions().iter().any(|c| has_side_effect(c.expr()))
+                || e.true_value().is_some_and(has_side_effect)
+                || e.false_value().is_some_and(has_side_effect)
+        }
+        _ => e.operands().iter().any(|o| has_side_effect(*o)),
+    }
+}
+
 /// True if `s` contains a `fork`.
 fn has_fork(s: Statement<'_>) -> bool {
     if s.kind() == SK::Block && s.block_kind() != Some(sv_lang::StatementBlockKind::Sequential) {
@@ -1651,7 +1674,11 @@ fn scan_disables(
 }
 
 /// Collect the targets of `disable` statements that are not lexically inside the block they name.
-fn scan_outside_disables(s: Statement<'_>, within: &mut Vec<SymbolId>, out: &mut HashSet<SymbolId>) {
+fn scan_outside_disables(
+    s: Statement<'_>,
+    within: &mut Vec<SymbolId>,
+    out: &mut HashSet<SymbolId>,
+) {
     if s.kind() == SK::Disable
         && let Some(sym) = s.disable_target().and_then(|t| t.referenced_symbol())
         && !within.contains(&sym.id())

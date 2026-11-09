@@ -3077,7 +3077,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if matches!(
             op,
             BinaryOp::LogicalAnd | BinaryOp::LogicalOr | BinaryOp::LogicalImplication
-        ) && crate::stmt::has_call(r)
+        ) && crate::stmt::has_side_effect(r)
             && !l.expr_type().is_some_and(|t| t.canonical().is_floating())
             && !r.expr_type().is_some_and(|t| t.canonical().is_floating())
         {
@@ -3444,11 +3444,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let pty_v = self.b.ty(val);
             let tmp = self.b.local("$nbev", pty_v);
             self.b.write(Place::Local(tmp), val, WriteKind::Blocking);
-            let (child, resume, fired) = (
-                self.b.new_block(),
-                self.b.new_block(),
-                self.b.new_block(),
-            );
+            let (child, resume, fired) =
+                (self.b.new_block(), self.b.new_block(), self.b.new_block());
             self.b.terminate(carc_ir::Terminator::Fork {
                 branches: vec![child],
                 join: carc_ir::JoinKind::JoinNone,

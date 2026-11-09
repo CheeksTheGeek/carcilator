@@ -420,8 +420,7 @@ pub(crate) fn scope_key<'d>(sym: SSym<'d>, body: SSym<'d>) -> Option<String> {
 fn is_block_static(v: SSym<'_>) -> bool {
     v.kind() == YK::Variable
         && v.variable_lifetime() == sv_lang::VariableLifetime::Static
-        && v
-            .parent()
+        && v.parent()
             .is_some_and(|p| matches!(p.kind(), YK::StatementBlock | YK::Subroutine))
 }
 
@@ -583,14 +582,14 @@ fn inst_chain<'d>(inst: SSym<'d>) -> Vec<(SymbolId, String)> {
     let mut cur = Some(inst);
     while let Some(i) = cur {
         let path = i.hierarchical_path();
-        let parent = i
-            .parent()
-            .and_then(|mut p| loop {
+        let parent = i.parent().and_then(|mut p| {
+            loop {
                 if p.kind() == YK::InstanceBody {
                     break p.instance_body_parent_instance();
                 }
                 p = p.parent()?;
-            });
+            }
+        });
         let rel = match &parent {
             Some(pi) => path
                 .strip_prefix(&format!("{}.", pi.hierarchical_path()))
@@ -881,7 +880,11 @@ impl<'d> P1<'d> {
                 continue;
             };
             let uniq = format!("{}__s{}", l.name(), self.out.defs[did].vars.len());
-            let name = if named { key.clone().unwrap_or_default() } else { uniq };
+            let name = if named {
+                key.clone().unwrap_or_default()
+            } else {
+                uniq
+            };
             let v = self.out.defs[did].vars.push(Var {
                 name: Symbol::new(&name),
                 ty,
@@ -1137,6 +1140,8 @@ impl<'d> P1<'d> {
                     });
                     let info = &mut self.infos[di];
                     info.var_of.insert(m.id(), v);
+                    // A parameter is reachable by name through a virtual interface handle.
+                    info.var_by_name.insert(name.clone(), v);
                     info.var_ty.push(ty);
                     info.var_syms.push(None);
                 }

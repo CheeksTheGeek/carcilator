@@ -37,7 +37,9 @@ fn root_symbol<'d>(e: Expression<'d>) -> Option<sv_lang::Symbol<'d>> {
 /// The root symbol of a lvalue of constant selections and the key of the selection (`""` = whole).
 fn lval_key(e: Expression<'_>) -> Option<(SymbolId, String)> {
     match e.kind() {
-        EK::NamedValue | EK::HierarchicalValue => Some((e.referenced_symbol()?.id(), String::new())),
+        EK::NamedValue | EK::HierarchicalValue => {
+            Some((e.referenced_symbol()?.id(), String::new()))
+        }
         EK::ElementSelect => {
             let (root, k) = lval_key(e.select_value()?)?;
             let i = crate::expr::Lower::const_i64(e.selector()?)?;
@@ -49,7 +51,10 @@ fn lval_key(e: Expression<'_>) -> Option<(SymbolId, String)> {
                 crate::expr::Lower::const_i64(e.range_left()?)?,
                 crate::expr::Lower::const_i64(e.range_right()?)?,
             );
-            Some((root, format!("{k}[{l}:{r}:{}]", e.range_selection_kind().unwrap_or(0))))
+            Some((
+                root,
+                format!("{k}[{l}:{r}:{}]", e.range_selection_kind().unwrap_or(0)),
+            ))
         }
         EK::MemberAccess => {
             let base = e.operands().first().copied().or_else(|| e.operand())?;
@@ -103,9 +108,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             // A bit-vector net is re-resolved by the engines from all of its drivers.
             let Some(sym) = root_symbol(l) else { continue };
             let unpacked_net = sym.kind() == sv_lang_kinds::SymbolKind::Net
-                && l.expr_type().is_some_and(|t| t.canonical().is_unpacked_array())
+                && l.expr_type()
+                    .is_some_and(|t| t.canonical().is_unpacked_array())
                 || sym.kind() == sv_lang_kinds::SymbolKind::Net
-                    && sym.value_type().is_some_and(|t| t.canonical().is_unpacked_array());
+                    && sym
+                        .value_type()
+                        .is_some_and(|t| t.canonical().is_unpacked_array());
             if sym.kind() == sv_lang_kinds::SymbolKind::Net && !unpacked_net {
                 continue;
             }
@@ -184,7 +192,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let (root, key) = lval_key(lhs)?;
         let [fe, ae, fon] = self.force_root_vars(root.clone());
         // The `force` and `assign` layers name their sites separately.
-        let act = self.force_act_var(root.clone(), &format!("{}{key}", if assign { 'A' } else { 'F' }));
+        let act = self.force_act_var(
+            root.clone(),
+            &format!("{}{key}", if assign { 'A' } else { 'F' }),
+        );
         let whole = key.is_empty();
         let constant = rhs.constant_value().is_some();
         // Layer state first: a whole-variable force/assign ends the other sites of its layer.
@@ -233,7 +244,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             return false;
         };
         let [fe, ae, fon] = self.force_root_vars(root.clone());
-        let act = self.force_act_var(root.clone(), &format!("{}{key}", if assign { 'A' } else { 'F' }));
+        let act = self.force_act_var(
+            root.clone(),
+            &format!("{}{key}", if assign { 'A' } else { 'F' }),
+        );
         if key.is_empty() {
             self.force_bump(if assign { ae } else { fe });
         }

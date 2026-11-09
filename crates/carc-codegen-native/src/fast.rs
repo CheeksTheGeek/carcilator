@@ -637,10 +637,13 @@ pub(crate) fn nat_assoc(d: &Design, def: DefId, v: VarId) -> Option<AssocInfo> {
 /// native `Vec` field in position order (position 0 is the `left` element of the outermost
 /// dimension, the innermost dimension varies fastest).
 pub(crate) struct ArrInfo {
-    /// Element width.
+    /// Element width (of the storage: twice the logical width of a two-plane array).
     pub ew: u32,
     /// Total number of elements.
     pub len: usize,
+    /// A two-plane array of four-state elements (`quad_native_set`): the logical element width.
+    /// Each element is one packed field, value plane below the unknown plane (as [`nat_width`]).
+    pub qw: Option<u32>,
 }
 
 /// A whole unpacked array, or one row of a multi-dimensional one, as a value (`emit_agg`): the
@@ -802,11 +805,54 @@ pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
         any = true;
     }
     let i = d.types.bits_info(t)?;
+    if i.four_state {
+        // a two-plane array: only the plan's set (`stat.rs quad_native_set`), slow body only
+        let phys = 2 * i.width;
+        let bytes = len.saturating_mul(tbits(phys.max(1)) as usize / 8);
+        return (any
+            && i.width <= MAX_QUAD
+            && len <= MAX_ARR
+            && bytes <= MAX_ARR_BYTES
+            && QUAD_NATIVE.with(|c| c.borrow().contains(&(def.index(), v.index()))))
+        .then_some(ArrInfo {
+            ew: phys,
+            len,
+            qw: Some(i.width),
+        });
+    }
     let ok_w = (1..=128).contains(&i.width)
         || (i.width > 128 && i.width <= max_wide() && is_wide_native(def, v));
     let bytes = len.saturating_mul(tbits(i.width.max(1)) as usize / 8);
-    (any && len <= MAX_ARR && bytes <= MAX_ARR_BYTES && !i.four_state && ok_w)
-        .then_some(ArrInfo { ew: i.width, len })
+    (any && len <= MAX_ARR && bytes <= MAX_ARR_BYTES && ok_w).then_some(ArrInfo {
+        ew: i.width,
+        len,
+        qw: None,
+    })
+}
+
+/// Logical element width of a two-plane array variable (see [`ArrInfo::qw`]).
+pub(crate) fn quad_arr(d: &Design, def: DefId, v: VarId) -> Option<u32> {
+    nat_array(d, def, v).and_then(|a| a.qw)
+}
+
+/// Width of a four-state unpacked array's element, and its length, when the array could be a
+/// two-plane array (`stat.rs quad_native_set` decides).
+pub(crate) fn quad_arr_candidate(d: &Design, def: DefId, v: VarId) -> Option<(u32, usize)> {
+    let var = &d.defs[def].vars[v];
+    if matches!(var.kind, VarKind::Param { .. }) || is_excluded(def.index(), v.index()) {
+        return None;
+    }
+    let mut t = var.ty;
+    let mut len = 1usize;
+    let mut any = false;
+    while let Type::Unpacked { elem, range } = d.types.get(t) {
+        len = len.checked_mul(range.len() as usize)?;
+        t = *elem;
+        any = true;
+    }
+    let i = d.types.bits_info(t)?;
+    (any && i.four_state && (1..=MAX_QUAD).contains(&i.width) && len <= MAX_ARR)
+        .then_some((i.width, len))
 }
 
 /// The `const` item (named `A`) of an unpacked array parameter of two-state elements of at most
@@ -1061,6 +1107,7 @@ enum Pty {
     Raw,
 }
 
+#[derive(Clone)]
 struct Loc {
     root: Root,
     root_w: u32,
@@ -2598,6 +2645,15 @@ impl<'a> Fast<'a> {
                 pty: Pty::T(var.ty),
             });
         }
+        if quad_arr(self.d, def, v).is_some() {
+            // a two-plane array has no fast body (xspec slice 1) and needs the two-plane emitter
+            if xfast() {
+                return unsup("four-state array in the fast body");
+            }
+            if !self.quad {
+                return unsup("four-state value in the static path");
+            }
+        }
         if nat_array(self.d, def, v).is_some() {
             return Ok(Loc {
                 root: Root::Arr(st.to_string(), v.index(), def, Off::Const(0)),
@@ -2871,7 +2927,7 @@ impl<'a> Fast<'a> {
             // unknown plane above it). A select outside the variable would read X: no fast body.
             self.rd.push((pre.clone(), *v, *o));
             self.note_rd();
-            self.xq_select_ok(&l);
+            self.xq_select_ok(&l, p);
             let qw = l.root_w;
             let base = format!("({pre}.v{v} as {})", ty(qw));
             let e = self.sel_expr(&base, qw, &l.off, l.w);
@@ -2901,13 +2957,42 @@ impl<'a> Fast<'a> {
 
     /// A read of bits of a four-state variable that can lie outside it reads X (LRM 11.5.1): the fast
     /// body does not cover it.
-    fn xq_select_ok(&mut self, l: &Loc) {
+    fn xq_select_ok(&mut self, l: &Loc, p: &Place) {
         let ok = match &l.off {
             Off::Const(o) => *o >= 0 && (*o as u64) + u64::from(l.w) <= u64::from(l.root_w),
-            _ => false,
+            // `v[i]` / `v[i +: w]` of a plain vector with an unsigned index of so few bits that
+            // it cannot reach past the end
+            Off::Dyn(_) => match p {
+                Place::Index(b, i) | Place::Slice(b, i, _, _) => {
+                    matches!(**b, Place::Var(_))
+                        && self.idx_within(*i, l.w, l.root_w)
+                        && self.plain_vector(b)
+                }
+                _ => false,
+            },
+            Off::Never => false,
         };
         if !ok {
             xbirth(|| "select of a four-state variable that may lie outside it".into());
+        }
+    }
+
+    /// Is the variable a plain packed vector (bit `i` of the declaration is bit offset `i`)?
+    fn plain_vector(&self, p: &Place) -> bool {
+        let Place::Var(v) = p else { return false };
+        matches!(
+            self.d.types.get(self.d.defs[self.def].vars[*v].ty),
+            Type::Bits { view: None, .. }
+        )
+    }
+
+    /// Does the unsigned index value `i` stay below `len - w + 1`, whatever its value?
+    fn idx_within(&self, i: ValueId, w: u32, len: u32) -> bool {
+        match self.d.types.bits_info(self.body.values[i].ty) {
+            Some(b) if !b.signed && b.width <= 31 => {
+                (1u64 << b.width) - 1 + u64::from(w) <= u64::from(len)
+            }
+            _ => false,
         }
     }
 
@@ -3360,11 +3445,19 @@ impl<'a> Fast<'a> {
                 if !matches!(place, Place::Concat(_))
                     && !xfast()
                     && let Ok(l) = self.resolve(place)
-                    && matches!(l.root, Root::QF(..))
                 {
-                    let s = self.store_qf(&l, *value, nba)?;
-                    self.out.push_str(&s);
-                    return Ok(());
+                    if matches!(l.root, Root::QF(..)) {
+                        let s = self.store_qf(&l, *value, nba)?;
+                        self.out.push_str(&s);
+                        return Ok(());
+                    }
+                    if let Root::Arr(_, v, o, _) = &l.root
+                        && quad_arr(self.d, *o, VarId::new(*v)).is_some()
+                    {
+                        let s = self.store_qa(&l, *value, nba)?;
+                        self.out.push_str(&s);
+                        return Ok(());
+                    }
                 }
                 let (vw, val) = if self.is_q(*value) {
                     let (w, _, _) = self.qinfo(*value)?;
@@ -4324,7 +4417,8 @@ impl<'a> Fast<'a> {
                 let inside = self
                     .consts
                     .get(lsb)
-                    .is_some_and(|(c, _)| *c + u128::from(*width) <= u128::from(vw));
+                    .is_some_and(|(c, _)| *c + u128::from(*width) <= u128::from(vw))
+                    || self.idx_within(*lsb, *width, vw);
                 if four(self.body.values[*value].ty) && !inside {
                     xbirth(|| "part select of a four-state value that may lie outside it".into());
                 }

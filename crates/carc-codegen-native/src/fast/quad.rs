@@ -273,6 +273,33 @@ impl Fast<'_> {
                 };
                 self.cell_q(&cl, w, four)
             }
+            Root::Arr(pre, v, o, lin) if quad_arr(self.d, *o, VarId::new(*v)).is_some() => {
+                // an element of a two-plane array: an unknown element position (or one outside
+                // the array) reads X (LRM 7.4.6)
+                self.rd.push((pre.clone(), *v, *o));
+                let qw = quad_arr(self.d, *o, VarId::new(*v)).unwrap_or(1);
+                let elem = |p: &str| {
+                    format!(
+                        "{{ let e = {pre}.v{v}[{p}]; Q::new({qw}, e as u128, (e >> {qw}) as u128) }}"
+                    )
+                };
+                let base = match lin {
+                    Off::Never => format!("Q::all_x({qw})"),
+                    Off::Const(p) => elem(&format!("{p}usize")),
+                    Off::Dyn(e) => format!(
+                        "(match {e} {{ Some(p) => {}, None => Q::all_x({qw}) }})",
+                        elem("p as usize")
+                    ),
+                };
+                let cl = Loc {
+                    root: Root::Cell(base),
+                    root_w: qw,
+                    off: l.off.clone(),
+                    w: l.w,
+                    pty: l.pty,
+                };
+                self.cell_q(&cl, w, four)
+            }
             _ => unsup(
                 "four-state read of a place that is not a kernel cell or a two-plane variable",
             ),
@@ -322,6 +349,70 @@ impl Fast<'_> {
             Off::Never => String::new(),
             Off::Const(c) => put(&format!("{c}i64")),
             Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
+        })
+    }
+
+    /// Statement storing the four-state `value` into an element of a two-plane array (a blocking
+    /// store, or a queued non-blocking one): the packed element goes through the plain array
+    /// store. Bits of an element are refused (the unit then stays event-driven).
+    pub(super) fn store_qa(&mut self, l: &Loc, value: ValueId, nba: bool) -> Res<String> {
+        let Root::Arr(_, v, o, _) = &l.root else {
+            return unsup("not a two-plane array");
+        };
+        let Some(qw) = quad_arr(self.d, *o, VarId::new(*v)) else {
+            return unsup("not a two-plane array");
+        };
+        if self.proc.is_some() || (nba && self.fsig.is_some()) {
+            return unsup("four-state array stored by a process or function");
+        }
+        if !matches!(l.off, Off::Const(0)) || l.w != qw || l.root_w != qw {
+            return self.store_qa_bits(l, value, nba, qw);
+        }
+        let t = ty(2 * qw);
+        let q = self.qx(value)?;
+        let packed =
+            format!("{{ let q = ({q}).fit({qw}, true); (q.v as {t}) | ((q.u as {t}) << {qw}) }}");
+        let (pre, v, o, lin) = match &l.root {
+            Root::Arr(p, v, o, lin) => (p.clone(), *v, *o, lin.clone()),
+            _ => return unsup("not a two-plane array"),
+        };
+        let mut pl = l.clone();
+        pl.root_w = 2 * qw;
+        pl.w = 2 * qw;
+        self.store_arr((&pre, v, o, &lin), &pl, &packed, 2 * qw, nba)
+    }
+
+    /// Bits of an element of a two-plane array: both planes of the selected bits are replaced in
+    /// the packed element, in place (blocking) or queued with a mask over both planes (non-blocking).
+    /// A select outside the element, or an element position outside the array, drops the write.
+    fn store_qa_bits(&mut self, l: &Loc, value: ValueId, nba: bool, qw: u32) -> Res<String> {
+        let Root::Arr(pre, v, o, lin) = &l.root else {
+            return unsup("not a two-plane array");
+        };
+        let (pre, v, o) = (pre.clone(), *v, *o);
+        self.wr.push((pre.clone(), v, o, nba, false));
+        let (w, t) = (l.w, ty(2 * qw));
+        let q = self.qx(value)?;
+        let ones = mask_u128(!0, w);
+        let one = |p: &str, lb: &str| {
+            let apply = if nba {
+                format!("{pre}.q{v}.push(({p}, nv, mk));")
+            } else {
+                format!("let ex = &mut {pre}.v{v}[{p}]; *ex = (*ex & !mk) | nv;")
+            };
+            format!(
+                "{{ let q = ({q}).fit({w}, true); let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let mk: {t} = (({ones}u128 as {t}) << lb) | (({ones}u128 as {t}) << (lb + {qw})); let nv: {t} = ((q.v as {t}) << lb) | ((q.u as {t}) << (lb + {qw})); {apply} }} }}\n"
+            )
+        };
+        let at = |lb: &str| match lin {
+            Off::Never => String::new(),
+            Off::Const(p) => one(&format!("{p}usize"), lb),
+            Off::Dyn(le) => format!("if let Some(p) = {le} {{ {} }}\n", one("p as usize", lb)),
+        };
+        Ok(match &l.off {
+            Off::Never => String::new(),
+            Off::Const(c) => at(&format!("{c}i64")),
+            Off::Dyn(e) => format!("if let Some(lbo) = {e} {{ {} }}\n", at("lbo")),
         })
     }
 

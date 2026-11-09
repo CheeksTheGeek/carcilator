@@ -95,6 +95,10 @@ fn partially_written_memory() {
     reducer("xspec_partial_memory", true);
 }
 #[test]
+fn byte_lane_writes_into_a_four_state_memory() {
+    reducer("xspec_array_bits", true);
+}
+#[test]
 fn division_by_zero() {
     reducer("xspec_div_zero", true);
 }

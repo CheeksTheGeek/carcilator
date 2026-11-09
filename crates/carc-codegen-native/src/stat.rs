@@ -322,7 +322,6 @@ fn bit_disjoint_writers(
 fn dual_unit(
     d: &Design,
     def: carc_ir::DefId,
-    di: usize,
     name: &str,
     slow: String,
     ftext: &str,
@@ -1637,7 +1636,6 @@ fn plan_with(
                     (Ok((ftext, ..)), None) => dual_unit(
                         d,
                         def,
-                        di,
                         &name,
                         slow,
                         &ftext,
@@ -3436,12 +3434,19 @@ fn plan_with(
                 if var.init.is_some() {
                     return unsup("initialised unpacked array in the static path");
                 }
+                // a two-plane array starts as X (unknown plane all ones) or 0, as a `BitVec` would
+                let einit = match a.qw {
+                    Some(qw) if crate::ty::x_init() => {
+                        format!("0x{:x}{}", ((1u128 << qw) - 1) << qw, ty(a.ew))
+                    }
+                    _ => zero(a.ew),
+                };
                 if inline_array(&a) {
                     let _ = writeln!(fields, "    pub v{i}: [{}; {}],", tyd(a.ew), a.len);
-                    let _ = writeln!(inits, "            v{i}: [{}; {}],", zero(a.ew), a.len);
+                    let _ = writeln!(inits, "            v{i}: [{einit}; {}],", a.len);
                 } else {
                     let _ = writeln!(fields, "    pub v{i}: Vec<{}>,", tyd(a.ew));
-                    let _ = writeln!(inits, "            v{i}: vec![{}; {}],", zero(a.ew), a.len);
+                    let _ = writeln!(inits, "            v{i}: vec![{einit}; {}],", a.len);
                 }
                 if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
                     // wide elements queue (position, value, mask) as limb arrays
@@ -9712,6 +9717,7 @@ fn quad_native_set(
         }
     }
     let mut cand: BTreeSet<usize> = BTreeSet::new();
+    let mut arr_cand: BTreeSet<usize> = BTreeSet::new();
     for (vid, var) in dd.vars.iter_enumerated() {
         if (var.init.is_some() && !crate::fast::xspec_on())
             || var.attrs.public
@@ -9735,8 +9741,15 @@ fn quad_native_set(
         if crate::fast::quad_candidate(d, top_def, vid).is_some() {
             cand.insert(vid.index());
         }
+        // a four-state unpacked array (a memory): a two-plane array that only static units touch
+        if crate::fast::xspec_on()
+            && matches!(var.kind, VarKind::Variable { .. })
+            && crate::fast::quad_arr_candidate(d, top_def, vid).is_some()
+        {
+            arr_cand.insert(vid.index());
+        }
     }
-    if cand.is_empty() {
+    if cand.is_empty() && arr_cand.is_empty() {
         return out;
     }
     let is_static = |u: carc_analyze::UnitId| {
@@ -9823,6 +9836,13 @@ fn quad_native_set(
     // `bvq`/`ubq` (`body.rs`) and the static side notifies the waiters of one with its four-state
     // value, so such variables stay native (`CARC_NO_XSPEC=1` restores the exclusion).
     let xspec = crate::fast::xspec_on();
+    // arrays: event-driven code cannot reach one (no `BitVec` element access), a variable
+    // initialiser or a DPI use keeps it a kernel value
+    for v in arr_cand {
+        if !touched.contains(&v) && dd.vars[carc_ir::VarId::new(v)].init.is_none() {
+            out.insert((top_def.index(), v));
+        }
+    }
     for v in cand {
         if xspec || !touched.contains(&v) {
             out.insert((top_def.index(), v));

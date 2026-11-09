@@ -100,8 +100,10 @@ one instance of a module, so neither design drops its unknown planes).
 | VeeR-EL2 native build | 48 s | 627 s |
 | VeeR-EL2 `dhry` (+iterations=17500), CPU | 38.1 s, stdout identical to Verilator's | no result in 499 s (Verilator: 55 s) |
 | VeeR-EL2 `dhry` +iterations=1000, `instructions:u` | 2.095e9 | 7.80e11 reached when killed at 900 s with no output (at least 372x), never printed `Iterations:` |
-| OpenTitan `default` `hello` native build | 317 s | see below |
-| OpenTitan `hello`, CPU | 1.87 s, stdout identical to Verilator's (Verilator 15.5 s) | see below |
+| OpenTitan `default` schedule | 176082 static units, 16 of 208645 dynamic | 2 static units, 218891 of 228275 dynamic (28 forced dynamic) |
+| OpenTitan `default` native build | 317 s | 6602 s (a first attempt hit the 3000 s harness limit) |
+| OpenTitan `hello`, CPU | 1.87 s, stdout identical to Verilator's (Verilator 15.5 s) | no result in 165 s (harness) nor in 600 s (Verilator 13.2 s) |
+| OpenTitan `hello`, `instructions:u` | 1.57e10 | 1.65e12 reached when killed at 600 s with no output (at least 105x) |
 
 The four-state VeeR-EL2 run does not print its first `$display` in 120 s (`+iterations=1`), where two-state prints it at once, so
 the slowdown is not only the dynamic path's per-cycle cost: the model is either extremely slow from the first cycle or

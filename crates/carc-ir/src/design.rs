@@ -275,6 +275,9 @@ impl Design {
         }
         let mut procs = std::collections::HashMap::new();
         let mut inits = std::collections::HashMap::new();
+        // the variable initializers of each definition that create an object
+        let mut makes: std::collections::HashMap<DefId, Vec<(u32, u32, u32, usize)>> =
+            std::collections::HashMap::new();
         for (iid, inst) in self.insts.iter_enumerated() {
             let mut names = Vec::new();
             let mut at = Some(iid);
@@ -303,15 +306,22 @@ impl Design {
                 };
                 ents.push((space, p.loc.file, p.loc.line, p.loc.col, 0, pid.index()));
             }
-            for (vid, v) in def.vars.iter_enumerated() {
-                let Some(b) = v.init else { continue };
-                if def.bodies[b]
-                    .values
-                    .iter()
-                    .any(|vd| matches!(vd.op, crate::ops::Op::New { .. }))
-                {
-                    ents.push((1, v.loc.file, v.loc.line, v.loc.col, 1, vid.index()));
-                }
+            let creators = makes.entry(inst.def).or_insert_with(|| {
+                def.vars
+                    .iter_enumerated()
+                    .filter(|(_, v)| {
+                        v.init.is_some_and(|b| {
+                            def.bodies[b]
+                                .values
+                                .iter()
+                                .any(|vd| matches!(vd.op, crate::ops::Op::New { .. }))
+                        })
+                    })
+                    .map(|(vid, v)| (v.loc.file, v.loc.line, v.loc.col, vid.index()))
+                    .collect()
+            });
+            for &(f, l, c, vi) in creators.iter() {
+                ents.push((1, f, l, c, 1, vi));
             }
             ents.sort();
             let mut ord = [0u64; 3];
@@ -327,6 +337,61 @@ impl Design {
             }
         }
         (procs, inits)
+    }
+
+    /// Fix the static RNG keys now (see [`Design::static_rng_keys`]): later passes that renumber
+    /// or drop processes keep them with [`Design::remap_static_rng`], so a process draws the
+    /// same numbers whatever the optimiser removed before it.
+    pub fn compute_static_rng(&mut self) {
+        self.static_rng = None;
+        let (p, i) = self.static_rng_keys();
+        let flat = |m: std::collections::HashMap<(usize, usize), u64>| {
+            let mut v: Vec<(u32, u32, u64)> = m
+                .into_iter()
+                .map(|((a, b), k)| (a as u32, b as u32, k))
+                .collect();
+            v.sort_unstable();
+            v
+        };
+        self.static_rng = Some(StaticRng {
+            procs: flat(p),
+            inits: flat(i),
+        });
+    }
+
+    /// The processes of definition `def` were replaced by the ones listed: `new_to_old[i]` is
+    /// the old index of the new process `i`. Carry the keys of the instances of `def` over.
+    pub fn remap_static_rng(&mut self, def: DefId, new_to_old: &[usize]) {
+        let Some(sr) = self.static_rng.take() else {
+            return;
+        };
+        let insts: std::collections::HashSet<u32> = self
+            .insts
+            .iter_enumerated()
+            .filter(|(_, i)| i.def == def)
+            .map(|(id, _)| id.index() as u32)
+            .collect();
+        let mut old: std::collections::HashMap<(u32, u32), u64> = std::collections::HashMap::new();
+        let mut procs: Vec<(u32, u32, u64)> = Vec::new();
+        for (i, p, k) in sr.procs {
+            if insts.contains(&i) {
+                old.insert((i, p), k);
+            } else {
+                procs.push((i, p, k));
+            }
+        }
+        for &i in &insts {
+            for (new, &o) in new_to_old.iter().enumerate() {
+                if let Some(&k) = old.get(&(i, o as u32)) {
+                    procs.push((i, new as u32, k));
+                }
+            }
+        }
+        procs.sort_unstable();
+        self.static_rng = Some(StaticRng {
+            procs,
+            inits: sr.inits,
+        });
     }
 
     /// Where each `initial` block is started: slot (the process the walk over instances in index

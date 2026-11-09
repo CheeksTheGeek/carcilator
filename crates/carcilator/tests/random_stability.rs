@@ -147,3 +147,23 @@ fn instances_have_their_own_initialization_rng() {
         sub("t.s1").split_once("t.s1").unwrap().1
     );
 }
+
+/// A process the native optimiser removes (an `always_comb` whose result nothing reads) keeps
+/// its place in the creation order: the interpreter, which runs it, and native code, which does
+/// not, draw the same numbers.
+#[test]
+fn a_process_removed_by_the_optimiser_keeps_the_keys_of_the_others() {
+    let src = "module t;\n logic u, w;\n always_comb u = w;\n \
+ initial begin #1 $display(\"A %0d\", $urandom); end\n \
+ initial begin #2 $display(\"B %0d\", $urandom); end\nendmodule\n";
+    let i = run(src, false, &[], "di");
+    let n = run(src, true, &[], "dn");
+    assert!(
+        i.iter()
+            .filter(|l| l.starts_with("A ") || l.starts_with("B "))
+            .count()
+            == 2,
+        "{i:?}"
+    );
+    assert_eq!(i, n);
+}

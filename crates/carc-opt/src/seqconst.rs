@@ -1071,13 +1071,17 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
     } else {
         let mut newprocs: IndexVec<ProcId, Process> = IndexVec::new();
         let mut newid: Vec<Option<ProcId>> = vec![None; nprocs];
+        let mut kept: Vec<usize> = Vec::new();
         for (pid, p) in def2.procs.iter_enumerated() {
             if removed[pid.index()] {
                 continue;
             }
             newid[pid.index()] = Some(newprocs.push(p.clone()));
+            kept.push(pid.index());
         }
         def2.procs = newprocs;
+        d2.remap_static_rng(did, &kept);
+        let def2 = &mut d2.defs[did];
         def2.drives = def2
             .drives
             .iter()

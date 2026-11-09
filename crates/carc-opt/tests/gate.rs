@@ -58,6 +58,7 @@ fn input<'a>(
         observed,
         max_dup: 4,
         max_single: 200,
+        whole_only: false,
         census_only: false,
     }
 }

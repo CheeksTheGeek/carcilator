@@ -724,3 +724,20 @@ output until it suspends.
   Verilator (the `Total ticks` lines and the cycle counts agree); the RTLMeter harness enables it with
   `COMB_NBA_BLOCKING=blackparrot|all|none` (default none). Test: `crates/carcilator/tests/comb_nba_blocking.rs`
   (BlackParrot's posedge flop -> `~clk` NBA latch -> flop, output equal to the reference Verilator's).
+
+## Verilator deviates from the LRM, Carcilator follows the LRM (lane v8-vtri triage)
+
+Each row below is a Verilator `test_regress` test whose expected output contradicts a sentence of IEEE 1800-2023, checked
+against the LRM text (see `docs/lrm/verilator-regress-triage.md`). Carcilator fails these tests on purpose.
+
+* **Partially out-of-range part-select write** (`t_select_plus`, 11.5.1): "Part-selects that are partially out of range shall, when written, only affect the bits that are in range". The test expects Verilator's value.
+* **String literal into a byte array** (`t_string_byte`, 5.9): "If the size differs, it is left justified"; Verilator right-justifies.
+* **NBA before `sample()` in one block** (`t_covergroup_negative_ranges`, `t_covergroup_param_bins`, 4.4.2.4): a nonblocking update happens in the NBA region, after the Active-region `sample()`; the tests expect the new value.
+* **Non-edge event at time 0** (`t_interface_virtual_controlflow`, `_sched_act`, `_sched_ico`, `_sched_nba`, `_timing`, 9.4.2): "A non-edge implicit event shall be detected on any change in the value of the expression"; an uninitialised four-state variable does not change at time 0, Verilator fires an initial trigger.
+* **Program subroutine called from a module** (`t_timescale_nobackwards`, 24.3): "Calling program subroutines from within design modules is illegal and shall result in an error".
+* **UDP output not first** (`t_trace_primitive_cc_vcd`/`_fst`/`_saif`, 29.3): "The output port shall be the first port in the port list".
+* **`fork ... join` / `join_any` in a function** (`t_lint_functimectl_bad`, 13.4.4): only statements that do not block are allowed in a function; Verilator accepts the blocking forms.
+* **Release of a variable driven by `always_comb`** (`t_clocked_release_combo`, 10.6.2): the variable "shall maintain its current value until the next procedural assignment"; Verilator reverts it.
+* **Event triggered state** (`t_event_class_fire`, 15.5.3): `triggered` "persists throughout the time step"; the test expects Verilator's bug #8303 behaviour.
+* **Unresolved forward typedef** (`t_randomize_srandom_class_dep`, `t_uvm_dpi_v2020_3_1`, `_3_2`, 6.18): "shall be resolved within the same local scope"; Verilator accepts a `typedef class` that is never defined.
+* **Aggregate in an event expression** (`t_timing_intra_assign`, `_nolocalize`, 9.4.2): "Event expressions shall return singular values"; `@val` on an unpacked array is rejected by slang and accepted by Verilator.

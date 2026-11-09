@@ -1,6 +1,6 @@
 // LRM 11.4.11 + 6.16: a string used as a conditional predicate is converted to an integral value; the empty string is 0
 // (false) and any non-empty string is nonzero (true). The point of the probe: the compiler must not panic on it.
-
+module t;
   string s;
   int n;
   initial begin

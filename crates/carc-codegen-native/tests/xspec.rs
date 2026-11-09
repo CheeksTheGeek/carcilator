@@ -115,6 +115,10 @@ fn lvalue_concatenations_of_four_state_variables() {
     reducer("xspec_concat_store", true);
 }
 #[test]
+fn net_with_one_event_driven_driver() {
+    reducer("xspec_net_dyn", true);
+}
+#[test]
 fn z_on_undriven_net() {
     reducer("xspec_z_net", true);
 }

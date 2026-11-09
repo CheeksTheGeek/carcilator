@@ -645,10 +645,7 @@ impl Fast<'_> {
         let (qw, lw) = (l.root_w, l.w);
         if qw <= 128 {
             if whole {
-                return Ok(format!(
-                    "{RT}::stq_q(&mut {x}, {});\n",
-                    self.sq(value, qw)?
-                ));
+                return Ok(format!("{RT}::stq_q(&mut {x}, {});\n", self.sq(value, qw)?));
             }
             let q = self.sq(value, lw)?;
             let put = |lb: &str| {

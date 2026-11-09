@@ -9878,6 +9878,9 @@ fn quad_native_set(
     // `bvq`/`ubq` (`body.rs`) and the static side notifies the waiters of one with its four-state
     // value, so such variables stay native (`CARC_NO_XSPEC=1` restores the exclusion).
     let xspec = crate::fast::xspec_on();
+    // a net with one writer (`net_writers_ok`) that event-driven code drives takes that writer's
+    // plain store (no driver resolution): `CARC_NO_QNET_DYN=1` keeps such nets in the kernel
+    let no_dyn_nets = std::env::var_os("CARC_NO_QNET_DYN").is_some();
     let xspec_arr = xspec && std::env::var_os("CARC_NO_QARR_EVENTS").is_none();
     // arrays: a variable initialiser keeps it a kernel value (`CARC_NO_QARR_EVENTS=1`: event-driven
     // code cannot reach one either)
@@ -9896,13 +9899,18 @@ fn quad_native_set(
             && (matches!(
                 dd.vars[carc_ir::VarId::new(v)].kind,
                 VarKind::Variable { .. }
-            ) || !(dyn_written.borrow().contains(&v) || zdriven.contains(&v)));
+            ) || !(dyn_written.borrow().contains(&v) && no_dyn_nets || zdriven.contains(&v)));
         if (xspec && is_var) || !touched.contains(&v) {
             out.insert((top_def.index(), v));
         } else if log {
             eprintln!(
-                "carc-native: two-plane candidate `{}` is touched by event-driven code",
-                dd.vars[carc_ir::VarId::new(v)].name.as_str()
+                "carc-native: two-plane candidate `{}` is touched by event-driven code (port {}, conn-touched {}, dyn-written {}, z-driven {}, kind {:?})",
+                dd.vars[carc_ir::VarId::new(v)].name.as_str(),
+                matches!(dd.vars[carc_ir::VarId::new(v)].kind, VarKind::Port { .. }),
+                conn_touched.contains(&v),
+                dyn_written.borrow().contains(&v),
+                zdriven.contains(&v),
+                std::mem::discriminant(&dd.vars[carc_ir::VarId::new(v)].kind)
             );
         }
     }

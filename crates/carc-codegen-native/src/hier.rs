@@ -586,7 +586,7 @@ fn emit_proc<'a>(
         collect_rw(cx, inst, cx.own, body, &mut rw)?;
         let mut em = Em::new(cx, body, None);
         em.term_init = true;
-        let code = em.terms_code(ev)?;
+        let code = em.terms_code_g(ev, true)?;
         let hits = term_cells(&code).iter().any(|c| rw.writes.contains(c));
         if hits {
             snap = (
@@ -865,7 +865,7 @@ fn emit_proc<'a>(
         let need =
             (std::env::var_os("CARC_NO_ARM_READS").is_none()).then(|| em.term_address_values(ev));
         let consts = em.const_defs_for(Em::terms_use_handle(ev), need.as_deref())?;
-        let terms_code = em.terms_code(ev)?;
+        let terms_code = em.terms_code_g(ev, true)?;
         // Only what the terms read: the whole body's values and constants were declared here (a
         // 2 500-arm ROM `case` made this function 363 KB for two terms).
         let (slots, consts) = prune_terms_fn(slots, &consts, &terms_code);

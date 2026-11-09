@@ -812,7 +812,7 @@ pub(crate) fn build_class<'d>(
         let body = lw.b.finish();
         class.static_inits.push((idx, class.bodies.push(body)));
     }
-    crate::defs::finish_waits(&mut cx, &mut types, &mut class.bodies);
+    crate::defs::finish_waits(&mut cx, &mut types, &mut class.bodies, &mut []);
     ClassOut {
         class,
         types,

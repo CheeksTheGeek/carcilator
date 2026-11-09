@@ -2117,7 +2117,8 @@ impl<W> Kernel<W> {
         while !self.gq.is_empty() {
             let due = std::mem::take(&mut self.gq);
             for g in due {
-                let live = self.wgen[g.wid as usize] == g.wver && self.waiters[g.wid as usize].is_some();
+                let live =
+                    self.wgen[g.wid as usize] == g.wver && self.waiters[g.wid as usize].is_some();
                 if !live || fired.contains(&g.wid) {
                     continue;
                 }

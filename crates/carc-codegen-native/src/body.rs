@@ -2000,12 +2000,7 @@ impl<'a, 'b> Em<'a, 'b> {
         }))
     }
 
-    /// Statements building `terms: Vec<Term>` for an event expression.
-    pub fn terms_code(&mut self, ev: &EventExpr) -> Res<String> {
-        self.terms_code_g(ev, false)
-    }
-
-    /// [`Self::terms_code`]; with `guards`, an `iff` term gets the generated guard function that the
+    /// Statements building `terms: Vec<Term>` for an event expression; with `guards`, an `iff` term gets the generated guard function that the
     /// kernel evaluates when the term's event occurs (LRM 9.4.2.3).
     pub fn terms_code_g(&mut self, ev: &EventExpr, guards: bool) -> Res<String> {
         let mut s = String::from("let mut terms = Terms::new();\n");

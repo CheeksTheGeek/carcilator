@@ -2087,7 +2087,7 @@ fn build_def<'d>(
     }
     crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
     crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
-    finish_waits(&mut cx, &mut types, &mut def.bodies);
+    finish_waits(&mut cx, &mut types, &mut def.bodies, def.procs.as_mut_slice());
     let ptv = std::mem::take(&mut cx.ptv);
     DefOut {
         def,
@@ -2145,6 +2145,7 @@ pub(crate) fn finish_waits<'d>(
     cx: &mut Cx<'_, 'd>,
     types: &mut TypeTable,
     bodies: &mut carc_ir::IndexVec<carc_ir::BodyId, carc_ir::Body>,
+    procs: &mut [carc_ir::Process],
 ) {
     use crate::expr::WAIT_BODY_BASE;
     let pending = std::mem::take(&mut cx.waits);
@@ -2163,6 +2164,18 @@ pub(crate) fn finish_waits<'d>(
             cx.unsup(cond.source_range(), "wait on a local variable");
         }
         ids.push(bodies.push(body));
+    }
+    // the `iff` guards of the leading event controls of `always` blocks
+    for p in procs.iter_mut() {
+        if let Sensitivity::Explicit(e) = &mut p.sens {
+            for t in &mut e.terms {
+                if let Some(b) = &mut t.iff
+                    && b.index() >= WAIT_BODY_BASE
+                {
+                    *b = ids[b.index() - WAIT_BODY_BASE];
+                }
+            }
+        }
     }
     for body in bodies.iter_mut() {
         for blk in body.blocks.iter_mut() {
@@ -2288,7 +2301,7 @@ fn build_pkg<'d>(
         let body = lw.b.finish();
         pkg.vars[v].init = Some(pkg.bodies.push(body));
     }
-    finish_waits(&mut cx, &mut types, &mut pkg.bodies);
+    finish_waits(&mut cx, &mut types, &mut pkg.bodies, &mut []);
     PkgOut {
         pkg,
         types,
@@ -2675,17 +2688,31 @@ fn lower_proc<'d>(
     // `@(posedge clk iff en)`: the body runs only when the guard holds as the event fires. An
     // assertion reads the guard as the preponed (sampled) value.
     if let Some(g) = lw.event_guard.take() {
-        let c = if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion {
-            lw.sampled_bit(g)
+        let at_event = asrt.kind() != sv_lang_kinds::StatementKind::ConcurrentAssertion
+            && std::env::var_os("CARC_NO_IFF_AT_EVENT").is_none()
+            && matches!(sens, Sensitivity::Explicit(_));
+        if let (true, Sensitivity::Explicit(e)) = (at_event, &mut sens) {
+            // LRM 9.4.2.3: the guard is evaluated when the signal has its event, not when the body
+            // runs: the terms carry a guard body that the kernel evaluates at the update
+            let k = lw.cx.waits.len();
+            lw.cx.waits.push(g);
+            let id = carc_ir::id(crate::expr::WAIT_BODY_BASE + k);
+            for t in &mut e.terms {
+                t.iff = Some(id);
+            }
         } else {
-            let v = lw.expr(g);
-            lw.cond_bit(v)
-        };
-        let (run, skip) = (lw.b.new_block(), lw.b.new_block());
-        lw.b.branch(c, run, skip);
-        lw.b.switch_to(skip);
-        lw.b.ret(None);
-        lw.b.switch_to(run);
+            let c = if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion {
+                lw.sampled_bit(g)
+            } else {
+                let v = lw.expr(g);
+                lw.cond_bit(v)
+            };
+            let (run, skip) = (lw.b.new_block(), lw.b.new_block());
+            lw.b.branch(c, run, skip);
+            lw.b.switch_to(skip);
+            lw.b.ret(None);
+            lw.b.switch_to(run);
+        }
     }
     lw.stmt(st);
     if !lw.terminated {

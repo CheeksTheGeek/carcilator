@@ -708,3 +708,47 @@ pub fn qsel_wide(f: &[u64], w: u32, lsb: i64, width: u32) -> BitVec {
     }
     bvq_wide(w, f).sel(lsb, width)
 }
+
+/// Per-unit counts of the dual-body entries (`CARC_XSPEC_STATS=1` at generation time): how often
+/// the fast body and the four-state body ran, by unit number. Printed with `CARC_RT_STATS`.
+pub static XS_STATS: [std::sync::atomic::AtomicU64; 1 << 17] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 1 << 17];
+
+/// Count one run of unit `id` (`id & 0xffff`): its fast (`slow == false`) or four-state body.
+pub fn xs_hit(id: usize, slow: bool) {
+    XS_STATS[(id & 0xffff) * 2 + usize::from(slow)]
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Print the counts of [`xs_hit`], the most four-state runs first.
+pub fn xs_dump() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut t: Vec<(usize, u64, u64)> = (0..1usize << 16)
+        .map(|i| {
+            (
+                i,
+                XS_STATS[2 * i].load(Relaxed),
+                XS_STATS[2 * i + 1].load(Relaxed),
+            )
+        })
+        .filter(|x| x.1 + x.2 > 0)
+        .collect();
+    t.sort_by_key(|x| std::cmp::Reverse(x.2));
+    for (n, f, s) in t.iter().take(40) {
+        eprintln!("CARC_XSPEC unit={n} fast={f} four_state={s}");
+    }
+}
+
+impl Q {
+    /// [`Q::un`] as a call (not inlined): the four-state bodies of static units (`CARC_Q_OUTLINE=1` at generation
+    /// time selects it: faster to compile, slower to run).
+    #[inline(never)]
+    pub fn un_c(op: Uop, a: Q, w: u32, four: bool) -> Q {
+        Q::un(op, a, w, four)
+    }
+    /// [`Q::bin`] as a call (not inlined).
+    #[inline(never)]
+    pub fn bin_c(op: Bop, a: Q, sa: bool, b: Q, sb: bool, w: u32, four: bool) -> Q {
+        Q::bin(op, a, sa, b, sb, w, four)
+    }
+}

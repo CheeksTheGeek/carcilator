@@ -998,6 +998,7 @@ impl<W> Drop for Kernel<W> {
                 s[3],
                 s[4]
             );
+            super::quad::xs_dump();
             if !self.cell_stats.is_empty() {
                 let mut v: Vec<(usize, [u64; 3])> = self
                     .cell_stats

@@ -369,12 +369,23 @@ fn dual_unit(
     let slow = slow.replacen(&head, &format!("fn {name}_s("), 1);
     let ftext = ftext.replacen(&format!("pub fn {name}_f("), &format!("fn {name}_f("), 1);
     let call = args.join(", ");
+    let stats = std::env::var_os("CARC_XSPEC_STATS").is_some();
+    let hit = |slow: bool| {
+        if stats {
+            let id: String = name.rsplit('_').next().unwrap_or("0").to_string();
+            format!("carcilator_rt::native::quad::xs_hit({id}, {slow}); ")
+        } else {
+            String::new()
+        }
+    };
     let sel = if tests.is_empty() {
-        format!("{name}_f({call})")
+        format!("{}{name}_f({call})", hit(false))
     } else {
         format!(
-            "if {} {{ {name}_s({call}) }} else {{ {name}_f({call}) }}",
-            tests.join(" | ")
+            "if {} {{ {}{name}_s({call}) }} else {{ {}{name}_f({call}) }}",
+            tests.join(" | "),
+            hit(true),
+            hit(false)
         )
     };
     format!("{slow}\n{ftext}\n#[inline]\npub fn {name}({params}) {{\n{sel}\n}}\n")

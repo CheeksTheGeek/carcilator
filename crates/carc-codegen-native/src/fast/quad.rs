@@ -39,6 +39,17 @@ pub(crate) struct CellInfo {
 }
 
 impl Fast<'_> {
+    /// The `Q` function for operation `base`. `CARC_Q_OUTLINE=1` (generation time) makes a static
+    /// unit's four-state body call the shared out-of-line `<base>_c`: 6 % less rustc CPU on VeeR-EL2
+    /// but twice the instructions in the bodies that run (measured), so off by default.
+    fn q_call(&self, base: &str) -> String {
+        if self.proc.is_none() && std::env::var_os("CARC_Q_OUTLINE").is_some() {
+            format!("{base}_c")
+        } else {
+            base.to_string()
+        }
+    }
+
     /// Is `v` held as a `Q` (a four-state value of 1..=128 bits in quad mode)?
     pub(super) fn is_q(&self, v: ValueId) -> bool {
         self.quad
@@ -199,14 +210,16 @@ impl Fast<'_> {
                 self.setq(vid, &format!("Q::new({w}, {v:#x}u128, {u:#x}u128)"))?;
             }
             Op::Un(op, a) => {
-                let e = format!("Q::un(Uop::{op:?}, {}, {w}, {four})", self.qx(*a)?);
+                let f = self.q_call("un");
+                let e = format!("Q::{f}(Uop::{op:?}, {}, {w}, {four})", self.qx(*a)?);
                 self.setq(vid, &e)?;
             }
             Op::Bin(op, a, b) => {
                 let (_, sa, _) = self.qinfo(*a)?;
                 let (_, sb, _) = self.qinfo(*b)?;
+                let f = self.q_call("bin");
                 let e = format!(
-                    "Q::bin(Bop::{op:?}, {}, {sa}, {}, {sb}, {w}, {four})",
+                    "Q::{f}(Bop::{op:?}, {}, {sa}, {}, {sb}, {w}, {four})",
                     self.qx(*a)?,
                     self.qx(*b)?
                 );

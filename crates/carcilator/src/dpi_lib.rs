@@ -80,6 +80,13 @@ pub(crate) fn resolve(opts: &Options, file: &str) -> String {
             return p.display().to_string();
         }
     }
+    // The driver's `../obj_vlt/<t>/..` for a test whose own source is in the object directory: the
+    // `..` climbs out of the test's `t/` directory in Verilator's makefile (`VPATH`), which is the
+    // cwd's `obj_vlt` here.
+    let stripped = file.trim_start_matches("../");
+    if stripped != file && Path::new(stripped).exists() {
+        return stripped.to_owned();
+    }
     file.to_owned()
 }
 

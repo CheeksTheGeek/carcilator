@@ -141,6 +141,10 @@ fn main() {
             &opts, &args, &design, &mut diag,
         ));
     }
+    if let Some(msg) = carcilator::rust_run::exe_build_error(&opts) {
+        eprintln!("{msg}");
+        std::process::exit(1);
+    }
     if !opts.binary && !carcilator::rust_run::native_driver(&opts) {
         // Verilation only (`-cc`/`-sc` without a harness to build, `-E`, ...): the design is
         // elaborated and checked, nothing is generated or run.

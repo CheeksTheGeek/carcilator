@@ -354,8 +354,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     tab.optional.insert(tab.prop_syms.len());
                 }
                 if m.variable_lifetime() == sv_lang::VariableLifetime::Static {
-                    tab.unsupported.push(format!("{} (static)", m.name()));
-                    continue;
+                    // a `static rand` scalar or fixed array is one variable shared by every object
+                    let tc = t.canonical();
+                    if tc.is_class()
+                        || tc.is_unpacked_struct()
+                        || tc.is_queue()
+                        || tc.is_dynamically_sized_array()
+                        || tc.is_associative_array()
+                    {
+                        tab.unsupported.push(format!("{} (static)", m.name()));
+                        continue;
+                    }
                 }
                 let pidx = tab.prop_syms.len();
                 if t.canonical().is_class() {
@@ -2061,6 +2070,39 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.cx.classes.root_field(c, m)
     }
 
+    /// The string of mode bits (`vars`: `rand_mode`, else `constraint_mode`) of `obj`, or the one
+    /// all instances share for a `static` member (18.8, 18.9).
+    fn mode_str_place(&self, obj: ValueId, c: ClassId, vars: bool, stat: bool) -> Option<Place> {
+        if stat {
+            let m = if vars {
+                &self.cx.classes.srm
+            } else {
+                &self.cx.classes.scm
+            };
+            let (cc, i) = self.cx.classes.root_static(c, m)?;
+            Some(Place::ClassStatic(cc, i))
+        } else {
+            let f = self.hidden_field(c, if vars { 1 } else { 2 })?;
+            Some(Place::ClassField(obj, f))
+        }
+    }
+
+    /// The mode bit at `idx` as a 1-bit value (1 when the design keeps no mode bits).
+    fn mode_bit_of(&mut self, obj: ValueId, c: ClassId, vars: bool, stat: bool, idx: u64) -> ValueId {
+        let Some(place) = self.mode_str_place(obj, c, vars, stat) else {
+            return self.b.uint(1, 1);
+        };
+        let st = self.str_ty();
+        let sv = self.b.read(place, st);
+        let idx = self.b.uint(32, idx);
+        let bt = self.b.types().bits(1, false, false);
+        self.sys_emit(
+            bt,
+            SysFn::RandMode { set: false },
+            vec![Arg::Val(sv), Arg::Val(idx)],
+        )
+    }
+
     /// The user-defined (or inherited) `pre_randomize`/`post_randomize` of class `c`, as a call.
     fn rand_hook(&mut self, c: ClassId, name: &str, this: ValueId) {
         let mut cur = Some(c);
@@ -2154,14 +2196,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// The place of one element of a random property of `this`.
-    fn elem_place(
-        &mut self,
-        this: ValueId,
-        fid: carc_ir::FieldId,
-        fpath: &[u32],
-        path: &[i32],
-    ) -> Place {
-        let mut p = Place::ClassField(this, fid);
+    fn elem_place(&mut self, this: ValueId, fid: Fld, fpath: &[u32], path: &[i32]) -> Place {
+        let mut p = fid.place(this);
         for &f in fpath {
             p = Place::Field(Box::new(p), f);
         }
@@ -2170,6 +2206,22 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             p = BodyBuilder::index(p, iv);
         }
         p
+    }
+}
+
+/// Where a random property lives: a field of the object, or a `static` of its class.
+#[derive(Clone, Copy)]
+enum Fld {
+    Inst(carc_ir::FieldId),
+    Stat(ClassId, u32),
+}
+
+impl Fld {
+    fn place(self, this: ValueId) -> Place {
+        match self {
+            Fld::Inst(f) => Place::ClassField(this, f),
+            Fld::Stat(c, i) => Place::ClassStatic(c, i),
+        }
     }
 }
 
@@ -2231,12 +2283,25 @@ pub(crate) fn rand_method<'d>(
     let nvars = pb.tab.vars.len();
     let mut cur_args: Vec<u32> = Vec::new();
     let mut prop_mode: HashMap<(usize, usize), u32> = HashMap::new();
-    let rm_f = lw.hidden_field(ci.id, 1);
     let cm_f = lw.hidden_field(ci.id, 2);
     let rc_f = lw.hidden_field(ci.id, 0);
     let field_of =
         |lw: &Lower<'_, '_, 'd, '_>, prop: SSym<'d>| lw.cx.classes.field.get(&prop.id()).copied();
-    let mut var_fields: Vec<Option<(carc_ir::FieldId, TypeId)>> = Vec::new();
+    let fld_of = |lw: &Lower<'_, '_, 'd, '_>, prop: SSym<'d>| {
+        lw.cx
+            .classes
+            .field
+            .get(&prop.id())
+            .map(|&(_, f, t)| (Fld::Inst(f), t))
+            .or_else(|| {
+                lw.cx
+                    .classes
+                    .stat
+                    .get(&prop.id())
+                    .map(|&(c, i, t)| (Fld::Stat(c, i), t))
+            })
+    };
+    let mut var_fields: Vec<Option<(Fld, TypeId)>> = Vec::new();
     for i in 0..nvars {
         let (prop, pidx, path, w, s, randc, size_of, ni, fpath) = {
             let v = &pb.tab.vars[i];
@@ -2256,7 +2321,7 @@ pub(crate) fn rand_method<'d>(
                 v.fpath.clone(),
             )
         };
-        let Some((_, fid, fty)) = field_of(&lw, prop) else {
+        let Some((fid, fty)) = fld_of(&lw, prop) else {
             var_fields.push(None);
             continue;
         };
@@ -2294,37 +2359,15 @@ pub(crate) fn rand_method<'d>(
         let mode_idx = *prop_mode
             .entry((ni.unwrap_or(usize::MAX), pidx))
             .or_insert_with(|| {
+                let pstat = prop.variable_lifetime() == sv_lang::VariableLifetime::Static;
                 let bit = match ni {
                     Some(ni) => {
                         let nh = nhs[ni];
-                        let nrm = lw.hidden_field(nh.cls, 1);
-                        lw.when_present(&nh, 1, false, |lw, h| match nrm {
-                            Some(f) => {
-                                let sv = lw.this_read(h, f, st);
-                                let idx = lw.b.uint(32, (pidx * 2) as u64);
-                                let bt = lw.b.types().bits(1, false, false);
-                                lw.sys_emit(
-                                    bt,
-                                    SysFn::RandMode { set: false },
-                                    vec![Arg::Val(sv), Arg::Val(idx)],
-                                )
-                            }
-                            None => lw.b.uint(1, 1),
+                        lw.when_present(&nh, 1, false, |lw, h| {
+                            lw.mode_bit_of(h, nh.cls, true, pstat, (pidx * 2) as u64)
                         })
                     }
-                    None => match rm_f {
-                        Some(f) => {
-                            let sv = lw.this_read(this, f, st);
-                            let idx = lw.b.uint(32, (pidx * 2) as u64);
-                            let bt = lw.b.types().bits(1, false, false);
-                            lw.sys_emit(
-                                bt,
-                                SysFn::RandMode { set: false },
-                                vec![Arg::Val(sv), Arg::Val(idx)],
-                            )
-                        }
-                        None => lw.b.uint(1, 1),
-                    },
+                    None => lw.mode_bit_of(this, ci.id, true, pstat, (pidx * 2) as u64),
                 };
                 let bit = if pb.tab.optional.contains(&pidx) && ni.is_none() {
                     lw.b.uint(1, 0)
@@ -2439,19 +2482,15 @@ pub(crate) fn rand_method<'d>(
     // constraint blocks
     let mut warn_msgs: Vec<String> = Vec::new();
     for blk in &blocks {
-        let en = match cm_f {
-            Some(f) => {
-                let sv = lw.this_read(this, f, st);
-                let idx = lw.b.uint(32, (blk.cm * 2) as u64);
-                let bt = lw.b.types().bits(1, false, false);
-                let bit = lw.sys_emit(
-                    bt,
-                    SysFn::RandMode { set: false },
-                    vec![Arg::Val(sv), Arg::Val(idx)],
-                );
-                Some(lw.state_arg(&mut pb, bit, 1, false))
-            }
-            None => None,
+        let en = if cm_f.is_some() {
+            let bstat = blk
+                .sym
+                .constraint_block_flags()
+                .contains(sv_lang::ConstraintBlockFlags::STATIC);
+            let bit = lw.mode_bit_of(this, ci.id, false, bstat, (blk.cm * 2) as u64);
+            Some(lw.state_arg(&mut pb, bit, 1, false))
+        } else {
+            None
         };
         let Some(tree) = blk.sym.constraint_block_constraints() else {
             continue;
@@ -2492,14 +2531,12 @@ pub(crate) fn rand_method<'d>(
         pb.prefix = via.iter().map(|v| v.id()).collect();
         let mut staged: Vec<Block> = Vec::new();
         for blk in &nblocks {
-            let en = ncm_f.map(|f| {
-                let sv = lw.this_read(h, f, st);
-                let idx = lw.b.uint(32, (blk.cm * 2) as u64);
-                let bit = lw.sys_emit(
-                    bt1,
-                    SysFn::RandMode { set: false },
-                    vec![Arg::Val(sv), Arg::Val(idx)],
-                );
+            let en = ncm_f.map(|_| {
+                let bstat = blk
+                    .sym
+                    .constraint_block_flags()
+                    .contains(sv_lang::ConstraintBlockFlags::STATIC);
+                let bit = lw.mode_bit_of(h, nh.cls, false, bstat, (blk.cm * 2) as u64);
                 lw.state_arg(&mut pb, bit, 1, false)
             });
             let Some(tree) = blk.sym.constraint_block_constraints() else {
@@ -3363,7 +3400,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "rand_mode: receiver class");
             return self.poison(ty);
         };
-        let Some(f) = self.hidden_field(cid, if vars { 1 } else { 2 }) else {
+        let stat = target.is_some_and(|t| match t.kind() {
+            YK::ClassProperty => t.variable_lifetime() == sv_lang::VariableLifetime::Static,
+            _ => t
+                .constraint_block_flags()
+                .contains(sv_lang::ConstraintBlockFlags::STATIC),
+        });
+        let Some(mplace) = self.mode_str_place(h, cid, vars, stat) else {
             // no randomization state in this design
             return if formals_given {
                 self.b.uint(1, 0)
@@ -3392,7 +3435,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let st = self.str_ty();
         let idx_v = self.b.uint(32, idx);
-        let cur = self.this_read(h, f, st);
+        let cur = self.b.read(mplace.clone(), st);
         if formals_given {
             let Some(val) = val else {
                 return self.poison(ty);
@@ -3403,8 +3446,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 SysFn::RandMode { set: true },
                 vec![Arg::Val(cur), Arg::Val(idx_v), Arg::Val(v)],
             );
-            self.b
-                .write(Place::ClassField(h, f), new, WriteKind::Blocking);
+            self.b.write(mplace, new, WriteKind::Blocking);
+            // `obj.rand_mode(v)` also sets the modes the objects of the class share (`static`)
+            if target.is_none()
+                && let Some(sp) = self.mode_str_place(h, cid, vars, true)
+            {
+                let scur = self.b.read(sp.clone(), st);
+                let snew = self.sys_emit(
+                    st,
+                    SysFn::RandMode { set: true },
+                    vec![Arg::Val(scur), Arg::Val(idx_v), Arg::Val(v)],
+                );
+                self.b.write(sp, snew, WriteKind::Blocking);
+            }
             self.b.uint(1, 0)
         } else {
             let bt = self.b.types().bits(1, false, false);

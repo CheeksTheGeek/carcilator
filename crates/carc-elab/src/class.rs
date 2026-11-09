@@ -71,6 +71,11 @@ pub(crate) struct ClassTable {
     pub rc: HashMap<ClassId, FieldId>,
     pub rm: HashMap<ClassId, FieldId>,
     pub cm: HashMap<ClassId, FieldId>,
+    /// The hidden static `rand_mode` and `constraint_mode` bit strings of a base-most class,
+    /// `(class, index into its statics)` each: a `static` random member or constraint block
+    /// has one mode for all instances (18.8, 18.9).
+    pub srm: HashMap<ClassId, (ClassId, u32)>,
+    pub scm: HashMap<ClassId, (ClassId, u32)>,
     /// The virtual-table slot of the hidden `randomize` method of every class.
     pub rand_slot: HashMap<ClassId, u32>,
     /// Classes that declare something to randomize in their own body.
@@ -122,6 +127,18 @@ impl ClassTable {
         mut c: ClassId,
         m: &HashMap<ClassId, FieldId>,
     ) -> Option<FieldId> {
+        while let Some(b) = self.base[c.index()] {
+            c = b;
+        }
+        m.get(&c).copied()
+    }
+
+    /// A hidden static of the base-most class above `c`.
+    pub(crate) fn root_static(
+        &self,
+        mut c: ClassId,
+        m: &HashMap<ClassId, (ClassId, u32)>,
+    ) -> Option<(ClassId, u32)> {
         while let Some(b) = self.base[c.index()] {
             c = b;
         }
@@ -494,6 +511,12 @@ impl<'d> ClassSet<'d> {
             && !self.table.std.contains_key(&cid)
             && std::env::var_os("CARC_NO_CLASS_RNG").is_none()
         {
+            for (name, map) in [("__Vm_srm", &mut self.table.srm), ("__Vm_scm", &mut self.table.scm)]
+            {
+                let idx = stats.len() as u32;
+                stats.push((Symbol::new(name), out.types.string()));
+                map.insert(cid, (cid, idx));
+            }
             for (name, map) in [
                 ("__Vm_rc", &mut self.table.rc),
                 ("__Vm_rm", &mut self.table.rm),

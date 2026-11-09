@@ -27,6 +27,7 @@ pub fn drop_inert(d: &mut Design) -> usize {
         return 0;
     }
     let ext = crate::deadstore::externally_referenced(d);
+    let log = std::env::var_os("CARC_FOLLOWER_LOG").is_some();
     let mut dropped = 0;
     for di in d.defs.indices().collect::<Vec<_>>() {
         let def = &d.defs[di];
@@ -83,6 +84,7 @@ pub fn drop_inert(d: &mut Design) -> usize {
             let body = &def.bodies[pr.body];
             let mut follower = false;
             let mut keep = false;
+            let mut why: Vec<String> = Vec::new();
             for blk in body.blocks.iter() {
                 for &v in &blk.ops {
                     match &body.values[v].op {
@@ -94,10 +96,18 @@ pub fn drop_inert(d: &mut Design) -> usize {
                                 }
                                 if !bookkeeping(n) && written.contains(&x.index()) {
                                     keep = true;
+                                    if log {
+                                        why.push(format!("operand `{n}` is written"));
+                                    }
                                 }
                             }
                             Some(Place::Local(_)) => {}
-                            _ => keep = true,
+                            _ => {
+                                keep = true;
+                                if log {
+                                    why.push("operand is not a plain variable".to_string());
+                                }
+                            }
                         },
                         Op::Write { kind, .. } => {
                             if !matches!(
@@ -113,7 +123,14 @@ pub fn drop_inert(d: &mut Design) -> usize {
                                     && args.iter().all(|a| matches!(a, Arg::Val(_)));
                             if !rnd {
                                 keep = true;
+                                if log {
+                                    why.push("system call".to_string());
+                                }
                             }
+                        }
+                        Op::Call { .. } if log => {
+                            keep = true;
+                            why.push("call".to_string());
                         }
                         Op::Call { .. }
                         | Op::DpiCall { .. }
@@ -124,6 +141,11 @@ pub fn drop_inert(d: &mut Design) -> usize {
                         | Op::Triggered(_) => keep = true,
                         _ => {}
                     }
+                }
+            }
+            if follower && keep && !body.may_suspend() {
+                for w in &why {
+                    eprintln!("follower kept: {w}");
                 }
             }
             if follower && !keep && !body.may_suspend() {

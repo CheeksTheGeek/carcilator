@@ -1,0 +1,16 @@
+17.1	overview-informative	overview: informative	sim	n/a	n/a		informative
+17.2	checker-allowed-contexts	a checker may be declared in module, interface, program, checker, package, generate block, $unit	parse	untested	untested		
+17.2	checker-formal-direction-inference	omitted direction inherits the previous formal; first defaults to input	sim	untested	untested		
+17.2	checker-default-clocking-disable-inherited	default clocking / disable iff are inherited from the declaring scope	sim	untested	untested		
+17.3	checker-in-fork-illegal	instantiating a checker in fork-join is illegal	diag	untested	untested		probed as d17_checker_in_fork
+17.3	checker-output-reactive-assign	output arguments behave as continuous assignments executed in the Reactive region	sim	untested	untested		partly: 17.3.output-arg-*
+17.3	checker-instance-static-assertions-as-instantiation-point	static assertions of a checker are treated as if at the instantiation point	sim	untested	untested		
+17.4	inference-const-cast-actual	const-cast/automatic actuals may not be used in continuous assignments or procedural code in the checker	diag	untested	untested		
+17.5	checker-always-comb-latch-current-values	always_comb/always_latch use current values; always_ff uses sampled values	sim	untested	untested		always_ff sampling probed
+17.5	checker-clock-inference-examples	clocking_example: p1a/p2a/p3a clocking per 16.14.6	sim	untested	untested		
+17.6	covergroup-in-checker	covergroup declarations/instances inside a checker, sample() from a sequence match item	sim	untested	untested		
+17.7	checker-var-lifetime-static	checker variables are static	sim	untested	untested		
+17.7.2	assume-based-randomization	free variables randomized by checker assume statements; remain constant to the next assume-set clock event	sim	untested	untested		
+17.7.3	checker-scheduling	scheduling semantics of checker variable assignment and assertion evaluation	sim	untested	untested		
+17.8	checker-functions	functions in checkers cannot have side effects on checker variables	diag	untested	untested		
+17.9	complex-checker-example	the LRM complex checker example (17.9)	sim	untested	untested		

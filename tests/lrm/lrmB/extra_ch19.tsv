@@ -1,0 +1,20 @@
+19.1	general-informative	clause scope list	sim	n/a	n/a		informative
+19.2	overview-informative	overview: informative	sim	n/a	n/a		informative
+19.3	covergroup-placement	covergroup in module, program, interface, checker, package, class; not in procedural scope	sim	untested	untested		class/module probed
+19.4	embedded-covergroup-in-class-inheritance	embedded covergroup inheritance (19.4.1)	sim	untested	untested		
+19.5	coverpoint-bin-name-uniqueness	bins names unique within a coverpoint	diag	untested	untested		probed as d19_diag
+19.5.1	bins-with-covergroup-expressions	bins ranges that use covergroup arguments (19.5.1.1, 19.5.1.2)	sim	untested	untested		ctor_args probed
+19.5.3	auto-bins-count-rounding	auto_bin_max not a divisor of the value range: the last bin takes the remainder	sim	untested	untested		
+19.5.3	auto-bins-names	auto bin names auto[lo:hi]	api	untested	untested		visible only through the coverage database
+19.5.7	value-resolution	value resolution of coverpoint expressions and bin ranges (19.5.7)	sim	untested	untested		
+19.6.1	cross-select-expressions	binsof/intersect with &&, ||, !, with; cross bin set expressions (19.6.1.4)	sim	untested	untested		binsof/intersect probed
+19.6.3	cross-illegal-bins	illegal cross products report an error when hit	sim	untested	untested		
+19.7	option-assignments-time	option.* may be assigned procedurally after construction; type_option shall be constant	sim	untested	untested		
+19.7.1	type-option-weight-goal-strobe-merge	type_option.weight/goal/strobe/merge_instances/comment	sim	untested	untested		weight/merge probed
+19.8	sample-method-timing	sample() takes the values at the call; @@(begin/end) block events	sim	untested	untested		
+19.8	block-event-sampling	covergroup sampled on @@(begin task) / @@(end task)	sim	untested	untested		
+19.9	system-functions-get_coverage	$get_coverage, $set_coverage_db_name, $load_coverage_db, $coverage_control	sim	untested	untested		see Clause 40
+19.10	option-type-option-member-table	which options exist at which level (Table 19-1/19-2)	sim	untested	untested		
+19.11	coverage-computation-weights	cg = sum(w*cp)/sum(w); empty coverpoints and per-instance vs type	sim	untested	untested		probed through weight/cross probes
+19.11.1	coverpoint-coverage-computation	coverpoint = covered bins / (bins - ignored - illegal - default)	sim	untested	untested		probed through bins/ignore probes
+19.11.3	type-coverage-computation	type coverage merges bin hits of all instances (merge_instances)	sim	untested	untested		probed: type_coverage_* rows

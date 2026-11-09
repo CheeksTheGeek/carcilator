@@ -779,3 +779,43 @@ Definition with several instances is run by the event kernel instead. Test: `cra
   evaluated when the waiting process resumes, not at the instant of the update event.
 * **`wait_order` (15.5.4)** is supported; Verilator rejects it (`t_wait_order` expects that error).
 * **Delays of 2^64 - 1 ticks** (`#d` with `d = -1`, LRM 9.4.1) never expire; before they wrapped the time.
+
+## Assertion semantics: attempts, regions, deferred reports (lane v8-fsva)
+
+IEEE 1800-2023 is the default; the Verilator behaviour it replaces is selected by one hook,
+`Cx::lrm_assertions()` (`crates/carc-elab/src/expr.rs`), which the `--verilator-compat` switch of lane v8-lrmdef
+turns to `false` when the two lanes are merged (not wired in this lane: the option does not exist on its base).
+It gates items 1 and 2 below; the others (3, 4, 5, 6) are plain fixes with no Verilator-compatible mode.
+
+1. **Every attempt is evaluated and reported separately (16.9, 16.14.1, 16.14.3).** Three attempts of
+   `a |-> always [1:3] b` that fail at one tick run the `else` action three times, `cover property (a ##[1:4] b)`
+   counts every attempt that succeeds, `a |-> (p until q)` reports each live attempt, and an unbounded
+   `cover sequence` (`a ##[1:$] b`, `b[->2]`, `b[=2]`) counts every attempt's match (a multiplicity counter per
+   graph node instead of one merged bit; `sva.rs` `count_req`). Verilator reports such attempts once per tick
+   (`t_property_nfa_counts`, `t_property_nfa_throughout_count`, `t_property_until_implication`,
+   `t_assert_consec_rep_large`: the counts differ). `first_match` over an unbounded operand and composite boxes
+   still merge attempts (`c16_gen_andor::first_match-goto`).
+2. **Concurrent assertions, and the `$past` chains they read, run in the Reactive region (16.14.1).** The action
+   block therefore sees the values after the NBA updates of its clock edge (`$sampled()` gives the assertion's
+   view), so a testbench counter read in an action block is one tick ahead of Verilator's (`t_prop_always`,
+   `t_assert_always_unbounded`, `t_prop_always_wide`, `t_assert_cover`: `disable iff` and actions read the
+   post-NBA value). The native kernel drains the whole Reactive queue before it commits NBAs, as the
+   interpreter does.
+3. **Sampled value functions take a gating expression and a clocking event (16.9.3):** `$past(e, n, gate, @clk)`
+   advances its chain only at the ticks where `gate` holds; `$rose(x, @(posedge clk))`; `$past` of a four-state
+   variable with no initializer starts as `x` (`--four-state` only).
+4. **`disable iff` is asynchronous (16.12.14)**: a condition that pulses between two clock ticks drops the live
+   attempts (a process sensitive to the condition clears the assertion's state). `default disable iff name;`
+   applies to the assertions of its module when the condition is a plain, possibly negated, variable name (the
+   bindings do not expose the default-disable expression; a general expression is ignored as before).
+5. **Deferred assertions (16.4)** queue their report: the condition and the by-value actuals of the action call
+   are evaluated when the assertion executes, and the call runs in the Reactive region (`assert final`:
+   Postponed), reading `ref` actuals then. A process that resumes (re-enters its body, or returns from a wait)
+   flushes its pending reports; `disable <block>` flushes those of the assertions it holds. An assertion in a
+   subroutine (no process epoch) counts its reports instead of flushing them.
+6. **Clocking blocks (14):** an input skew greater than zero samples a delay line that follows the signal `skew`
+   time units behind (4.4.2.2: the value at the end of the time step `skew` before the clocking event);
+   `output negedge x` drives at that edge; `cb.v[3:0] <= x` drives only the selected bits;
+   `cb.v <= ##N x` matures N clocking events later (later issue wins at one event); `##(expr)`;
+   `##0` after the clocking event continues without waiting (the wait is on the block's event variable, which
+   fires in the Observed region); `default clocking name;` as a separate item.

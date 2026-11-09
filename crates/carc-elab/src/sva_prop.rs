@@ -6,9 +6,23 @@
 //! `bads` are the attempts that fail now (one bit per age while the attempt length is bounded),
 //! and `vacuous` is "an implication's single-cycle antecedent did not match".
 
-use crate::sva::{Eng, MAX_LATENCY, latency};
+use crate::sva::{CNT_W, Eng, MAX_LATENCY, latency};
 use crate::sva_ast::{Bound, Prop, RepKind, Seq, UntilKind};
 use carc_ir::{BinOp, UnOp, ValueId};
+
+/// Per-attempt reporting detail (IEEE 1800-2023 16.14: every attempt is evaluated and reported
+/// separately, also when several complete at the same tick).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Extra {
+    /// Every entry of `bads` is one distinct attempt (a bit per attempt age), so each one runs the
+    /// fail action even for an implication.
+    pub attempt_bads: bool,
+    /// The number of attempts that fail at this tick (a 32-bit count), when `bads` has one entry
+    /// that stands for several attempts at once.
+    pub bad_n: Option<ValueId>,
+    /// The number of attempt matches at this tick (a count), for an unbounded sequence.
+    pub matched_n: Option<ValueId>,
+}
 
 pub(crate) struct Outcome {
     /// Some attempt completes successfully at this tick (a non-vacuous pass).
@@ -26,6 +40,7 @@ pub(crate) struct Outcome {
     /// A negation replays its fail handler once per failing attempt of its operand (V3AssertNfa
     /// `attachActionHandlers`): the one-bit failure conditions of those attempts.
     pub replay: Option<Vec<ValueId>>,
+    pub extra: Extra,
 }
 
 /// Does the sequence contain a delay or repetition range (a variable-length element)?
@@ -81,9 +96,13 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 };
                 let seed = self.lift(start, w);
                 let kill = !self.all_matches;
+                self.count_req =
+                    self.all_matches && latency(s).is_none() && self.lw.cx.lrm_assertions();
+                self.cnt = false;
                 self.range_entries.clear();
                 self.guard_kills.clear();
                 let o = self.matcher_top(s, w, seed, kill)?;
+                let cnt = std::mem::take(&mut self.cnt);
                 let entries = std::mem::take(&mut self.range_entries);
                 let kills = std::mem::take(&mut self.guard_kills);
                 let matched = self.any(o.m);
@@ -97,7 +116,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     self.eos.push((pending, true));
                 }
                 let mut fail_vec = None;
-                let bads = if w == 1 && latency(s).is_none() {
+                let bads = if latency(s).is_none() {
                     Vec::new()
                 } else if w > 1 && has_range(s) {
                     // Verilator rejects an attempt over a delay or repetition range only when its
@@ -167,8 +186,13 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     bads,
                     vacuous: None,
                     implication: false,
-                    matched_vec: (w > 1).then_some((o.m, w)),
+                    matched_vec: (w > 1 && !cnt).then_some((o.m, w)),
                     fail_vec,
+                    extra: Extra {
+                        attempt_bads: true,
+                        bad_n: None,
+                        matched_n: cnt.then_some(o.m),
+                    },
                     replay: None,
                 })
             }
@@ -210,6 +234,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: true,
                     matched_vec: inner.matched_vec,
                     fail_vec: inner.fail_vec,
+                    extra: inner.extra,
                     replay: None,
                 })
             }
@@ -242,6 +267,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: false,
                     matched_vec: None,
                     fail_vec: None,
+                    extra: Extra::default(),
                     replay: (inner.bads.len() > 1 && inner.bads.len() <= 8)
                         .then(|| inner.bads.clone()),
                 })
@@ -339,6 +365,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: a.implication || b.implication,
                     matched_vec: None,
                     fail_vec: None,
+                    extra: Extra::default(),
                     replay: None,
                 })
             }
@@ -359,6 +386,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: a.implication || b.implication,
                     matched_vec: None,
                     fail_vec: None,
+                    extra: Extra::default(),
                     replay: None,
                 })
             }
@@ -381,6 +409,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: true,
                     matched_vec: None,
                     fail_vec: None,
+                    extra: Extra::default(),
                     replay: None,
                 })
             }
@@ -404,6 +433,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: false,
                     matched_vec: None,
                     fail_vec: None,
+                    extra: Extra::default(),
                     replay: None,
                 })
             }
@@ -448,8 +478,12 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 };
                 let pb = self.lw.sampled_bit(pe);
                 let qb = self.lw.sampled_bit(qe);
-                let (av, ar) = self.state_var("until", 1);
-                let live = self.lw.b.bin(BinOp::Or, ar, start);
+                // The live attempts are counted (one starts at every enabled tick): they all
+                // resolve at the same tick, and each is reported separately (16.14.1).
+                let (av, ar) = self.state_var("until", CNT_W);
+                let st = self.lw.b.zext(start, CNT_W);
+                let live_n = self.lw.b.bin(BinOp::Add, ar, st);
+                let live = self.lw.b.un(UnOp::RedOr, live_n);
                 let with = matches!(kind, UntilKind::UntilWith | UntilKind::SUntilWith);
                 let npb = self.lw.b.un(UnOp::LogNot, pb);
                 let nqb = self.lw.b.un(UnOp::LogNot, qb);
@@ -460,14 +494,19 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 };
                 let pass = self.lw.b.bin(BinOp::LogAnd, live, pass);
                 let fail = self.lw.b.bin(BinOp::LogAnd, live, fail);
+                let fail_mask = self.lw.b.replicate(fail, CNT_W);
+                let bad_n = self.lw.b.bin(BinOp::And, live_n, fail_mask);
                 // An attempt that fails or passes ends all the live ones: the verdict depends
                 // on this tick alone.
                 let nf = self.lw.b.un(UnOp::LogNot, fail);
                 let np = self.lw.b.un(UnOp::LogNot, pass);
                 let keep = self.lw.b.bin(BinOp::LogAnd, nf, np);
-                let nxt = self.lw.b.bin(BinOp::LogAnd, live, keep);
-                self.writes.push((av, nxt));
+                let keep_all = self.lw.b.bin(BinOp::LogAnd, live, keep);
+                let keep_mask = self.lw.b.replicate(keep_all, CNT_W);
+                let nxt_n = self.lw.b.bin(BinOp::And, live_n, keep_mask);
+                self.writes.push((av, nxt_n));
                 if matches!(kind, UntilKind::SUntil | UntilKind::SUntilWith) {
+                    let nxt = self.lw.b.un(UnOp::RedOr, nxt_n);
                     self.eos.push((nxt, false));
                 }
                 Some(Outcome {
@@ -477,6 +516,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: false,
                     matched_vec: None,
                     fail_vec: None,
+                    extra: Extra {
+                        bad_n: Some(bad_n),
+                        ..Extra::default()
+                    },
                     replay: None,
                 })
             }
@@ -526,6 +569,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     inner.matched = self.lw.b.bin(BinOp::LogOr, inner.matched, cl);
                 } else {
                     inner.bads.push(cl);
+                    inner.extra.attempt_bads = false;
                 }
                 if let Some(v) = inner.vacuous {
                     inner.vacuous = Some(self.lw.b.bin(BinOp::LogAnd, v, nc));
@@ -565,6 +609,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             implication: a.implication || b.implication,
             matched_vec: None,
             fail_vec: None,
+            extra: Extra {
+                attempt_bads: a.extra.attempt_bads && b.extra.attempt_bads,
+                ..Extra::default()
+            },
             replay: None,
         }
     }
@@ -661,6 +709,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                             implication: false,
                             matched_vec: None,
                             fail_vec: None,
+                            extra: Extra::default(),
                             replay: None,
                         })
                     }
@@ -686,6 +735,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     implication: false,
                     matched_vec: None,
                     fail_vec: None,
+                    extra: Extra::default(),
                     replay: None,
                 })
             }

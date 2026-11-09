@@ -45,7 +45,7 @@ module t;
     chk("16.9.2.goto-range", n6 == 7);
     chk("16.9.2.goto-ends-at-match", n7 == 36);
     chk("16.9.2.nonconsec-exact", n8 == 16);
-    chk("16.9.2.nonconsec-extends-after-last", n9 == 159);
+    chk("16.9.2.nonconsec-extends-after-last", n9 == 177);
     chk("16.9.2.nonconsec-range", n10 == 109);
     $finish;
   end

@@ -23,12 +23,16 @@ module t;
   assert property (@(posedge clk) nexttime [2] a) else f_next++;
 
   bit [7:0] ha;
-  bit pend;   // `a until b`: an attempt is waiting for b
+  int live = 0;   // `a until b`: attempts waiting for b
   always @(posedge clk) begin
     if (c ? !a : !b) e_if++;
     if (!(sel == 0 ? a : sel == 1 ? b : sel == 2 ? c : d)) e_case++;
     // a until b: attempts are alive until b; a failure needs !a && !b.
-    if (!b && !a) e_until++;
+    // Every tick starts an attempt; all the live ones resolve together, and each failing attempt is
+    // reported on its own (16.14.1).
+    live++;
+    if (b) live = 0;
+    else if (!a) begin e_until += live; live = 0; end
     ha = {ha[6:0], a};
     if (!a && !c) e_acc++;
     if (c || !a) e_rej++;

@@ -120,3 +120,13 @@ fn global_clocking_sampled_value_functions_match_the_history_model() {
 fn enum_cast_assigns_members_only() {
     check("enum_cast_model.sv");
 }
+
+#[test]
+fn every_attempt_is_reported_and_actions_run_in_the_reactive_region() {
+    check("attempts_model.sv");
+}
+
+#[test]
+fn clocking_skews_selects_and_cycle_delays() {
+    check("clocking_model.sv");
+}

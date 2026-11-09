@@ -35,8 +35,8 @@ module t;
   `CLKGEN
   `SIG(b, 16'b0110000000000000)
   int n = 0;
-  cover sequence (@(posedge clk) b[->2]) n++;                       // attempts at ticks 0, 1, 2 each match at tick 2
-  initial begin #(10*18+7); chk("16.9.2.goto-attempt-may-start-on-false-tick", n == 3); $finish; end
+  cover sequence (@(posedge clk) b[->2]) n++;                       // b is true at ticks 1 and 2: the attempts that started at ticks 0 and 1 both match at tick 2
+  initial begin #(10*18+7); chk("16.9.2.goto-attempt-may-start-on-false-tick", n == 2); $finish; end
 endmodule
 //// PROBE cover_seq_unbounded
 module t;

@@ -26,9 +26,10 @@ module t;
       // ##[1:3] (b ##1 c): endpoints at start+2..start+4 (b at 1..3 then c); expires at +4.
       if (ha[4] && cyc >= 6 && !((hb[3] && hc[2]) || (hb[2] && hc[1]) || (hb[1] && hc[0])))
         e_rngseq++;
-      // b[*2]: fails at the first b that is false: tick 0 or 1.
+      // b[*2]: fails at the first b that is false: tick 0 or 1. Each attempt is reported on its
+      // own (16.14.1), so the attempts of age 0 and 1 can both fail at one tick.
       if (ha[0] && !hb[0]) e_rep++;
-      else if (ha[1] && hb[1] && !hb[0]) e_rep++;
+      if (ha[1] && hb[1] && !hb[0]) e_rep++;
     end
     crc <= {crc[62:0], crc[63] ^ crc[2] ^ crc[0]};
     cyc <= cyc + 1;

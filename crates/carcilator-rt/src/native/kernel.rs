@@ -2818,12 +2818,16 @@ impl<W> Kernel<W> {
                 for it in q {
                     self.exec_item(w, it);
                 }
-            } else if let Some(it) = self
-                .observed
-                .pop_front()
-                .or_else(|| self.reactive.pop_front())
-            {
+            } else if let Some(it) = self.observed.pop_front() {
                 self.exec_item(w, it);
+            } else if !self.reactive.is_empty() {
+                // The Reactive region runs every process it holds before the next NBA commit
+                // (IEEE 1800-2023 4.4.2.7), so assertions of one tick read the `$past` chains
+                // before the chains advance.
+                let q = std::mem::take(&mut self.reactive);
+                for it in q {
+                    self.exec_item(w, it);
+                }
             } else {
                 return;
             }

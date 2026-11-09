@@ -40,6 +40,9 @@ use sv_lang::{Expression, SymbolId};
 /// The longest bounded sequence the age vectors are built for.
 pub(crate) const MAX_LATENCY: u32 = 20000;
 
+/// Width of a multiplicity counter of the counting mode (live attempts at a graph node).
+pub(crate) const CNT_W: u32 = 32;
+
 /// Longest match of `s` in ticks after its start; `None` when unbounded.
 pub(crate) fn latency(s: &Seq<'_>) -> Bound {
     match s {
@@ -178,6 +181,11 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     pub failed: bool,
     /// `cover sequence`: every match counts, so a match does not end the attempt.
     pub all_matches: bool,
+    /// The next top-level matcher counts the attempt matches (a multiplicity per node instead of a
+    /// merged bit) when its graph allows, so `cover sequence` reports every attempt's match.
+    pub count_req: bool,
+    /// The matcher that just ran counted (its `MOut` vectors are `CNT_W`-bit multiplicities).
+    pub cnt: bool,
     /// Unbounded sequence: attempts are merged (no age dimension).
     merged: bool,
     /// Width of the vectors of the matcher being built.
@@ -237,6 +245,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             ctr: 0,
             failed: false,
             all_matches: false,
+            count_req: false,
+            cnt: false,
             merged: false,
             cur_w: 1,
             entry_age: None,
@@ -298,6 +308,19 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
 
     fn not(&mut self, a: ValueId) -> ValueId {
         self.lw.b.un(UnOp::Not, a)
+    }
+
+    /// Threads arriving at one node: the union of the age vectors, or, when counting, the sum of
+    /// the multiplicities.
+    fn combine(&mut self, vs: &[ValueId], w: u32) -> ValueId {
+        if !self.cnt {
+            return self.or_all(vs, w);
+        }
+        let mut it = vs.iter().copied();
+        match it.next() {
+            None => self.zero(w),
+            Some(f) => it.fold(f, |a, b| self.lw.b.bin(BinOp::Add, a, b)),
+        }
     }
 
     pub(crate) fn or_all(&mut self, vs: &[ValueId], w: u32) -> ValueId {
@@ -996,6 +1019,22 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         self.entry_age = self.entry_age_next.take();
         let f = self.build(&mut g, s);
         self.top_exit_age = self.exit_age;
+        let (mut w, mut seed) = (w, seed);
+        // Counting mode: a merged graph of plain nodes carries the number of attempts at each node
+        // (IEEE 1800-2023 16.14: each attempt's match is its own).
+        let counting = std::mem::take(&mut self.count_req)
+            && self.merged
+            && guard.is_none()
+            && g.boxes.is_empty()
+            && g.rings.is_empty()
+            && g.ranges.is_empty()
+            && g.vlinks.is_empty()
+            && g.vticks.is_empty();
+        if counting {
+            w = CNT_W;
+            seed = self.lw.b.zext(seed, w);
+            self.cnt = true;
+        }
         let Some(f) = f else {
             // No non-empty match: nothing ever matches.
             let z = self.zero(w);
@@ -1145,7 +1184,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             if terms.is_empty() {
                 continue;
             }
-            let mut a = self.or_all(&terms, w);
+            let mut a = self.combine(&terms, w);
             // A thread the guard kills is still alive at this tick: its attempt fails now.
             raw[v as usize] = Some(a);
             if let Some(gm) = gmask {
@@ -1295,7 +1334,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         let mut regs_next: Vec<ValueId> = Vec::new();
         for v in 0..n {
             if reg[v].is_some() {
-                let t = self.or_all(&tin[v], w);
+                let t = self.combine(&tin[v], w);
                 let mut r = self.age(t, w);
                 if let Some(k) = keep {
                     r = self.and(r, k);

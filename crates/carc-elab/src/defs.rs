@@ -34,6 +34,9 @@ pub(crate) enum Item<'d> {
     ClockItem(usize, usize),
     /// The drive process of output or inout item `.1` of clocking block `.0`.
     ClockDrive(usize, usize),
+    /// The delay line of input item `.1` of clocking block `.0` with a positive input skew: it
+    /// keeps the signal `skew` time units behind, which the clocking event then samples.
+    ClockDelay(usize, usize),
     /// A built-in gate instance (`prim.rs`).
     Gate(SSym<'d>, &'static str),
     /// A combinational UDP instance: instance, primitive.
@@ -50,6 +53,9 @@ pub(crate) struct ClockInfo<'d> {
     pub sym: SSym<'d>,
     /// `event` variable: `@(cb)` and the `triggered` test of output drives.
     pub event: VarId,
+    /// How many times the clocking event has occurred (counted before the event variable fires):
+    /// when a cycle-delayed drive (`cb.v <= ##2 x`) matures.
+    pub evno: VarId,
     pub items: Vec<ClockItemInfo<'d>>,
     pub default: bool,
     /// `global clocking` (`$global_clock`, the `*_gclk` functions).
@@ -66,6 +72,8 @@ pub(crate) struct ClockItemInfo<'d> {
     pub out_var: Option<VarId>,
     /// Flag set by a drive, cleared when the drive takes effect.
     pub driven: Option<VarId>,
+    /// The delay line of an input with a positive skew (`Item::ClockDelay`).
+    pub delayed: Option<VarId>,
 }
 
 pub(crate) struct ChildInfo<'d> {
@@ -1354,6 +1362,8 @@ impl<'d> P1<'d> {
             v
         };
         let event = new_var(self, name.to_string(), ev_ty, None);
+        let u32t = self.out.types.bits(32, false, false);
+        let evno = new_var(self, format!("{name}.evno"), u32t, None);
         let bit = self.out.types.bits(1, false, false);
         let mut items = Vec::new();
         for m in cb.members() {
@@ -1370,6 +1380,8 @@ impl<'d> P1<'d> {
             let inout = matches!(dir, sv_lang::ArgumentDirection::InOut);
             let out_var = inout.then(|| new_var(self, format!("{nm}.drive"), ty, None));
             let driven = (out || inout).then(|| new_var(self, format!("{nm}.driven"), bit, None));
+            let delayed = (!out && Self::positive_input_skew(m, cb))
+                .then(|| new_var(self, format!("{nm}.delayed"), ty, None));
             self.infos[di].var_of.insert(m.id(), var);
             items.push(ClockItemInfo {
                 sym: m,
@@ -1377,6 +1389,7 @@ impl<'d> P1<'d> {
                 var,
                 out_var,
                 driven,
+                delayed,
             });
         }
         let ci = self.infos[di].clocking.len();
@@ -1389,6 +1402,7 @@ impl<'d> P1<'d> {
         self.infos[di].clocking.push(ClockInfo {
             sym: cb,
             event,
+            evno,
             items,
             default,
             global,
@@ -1397,6 +1411,9 @@ impl<'d> P1<'d> {
         for k in 0..n {
             let dir = self.infos[di].clocking[ci].items[k].dir;
             if !matches!(dir, sv_lang::ArgumentDirection::Out) {
+                if self.infos[di].clocking[ci].items[k].delayed.is_some() {
+                    self.infos[di].items.push(Item::ClockDelay(ci, k));
+                }
                 self.infos[di].items.push(Item::ClockItem(ci, k));
             }
             if !matches!(dir, sv_lang::ArgumentDirection::In) {
@@ -1405,9 +1422,47 @@ impl<'d> P1<'d> {
         }
     }
 
+    /// Does clockvar `m` of `cb` have an input skew that is a positive delay (14.4)?
+    fn positive_input_skew(m: SSym<'d>, cb: SSym<'d>) -> bool {
+        let mut sk = m.clock_var_input_skew();
+        if !sk.has_value() {
+            sk = cb.clocking_block_default_input_skew();
+        }
+        sk.delay
+            .and_then(|d| d.as_timing_control())
+            .is_some_and(|tc| {
+                tc.kind() == sv_lang_kinds::TimingControlKind::Delay
+                    && tc
+                        .children()
+                        .first()
+                        .and_then(|c| c.as_expression())
+                        .is_none_or(|e| crate::expr::Lower::const_i64(e) != Some(0))
+            })
+    }
+
     /// Whether the clocking block was declared `default clocking`.
     fn is_default_clocking(&self, cb: SSym<'d>) -> bool {
-        self.clocking_starts_with(cb, "default")
+        if self.clocking_starts_with(cb, "default") {
+            return true;
+        }
+        // `default clocking name;` as a separate item of the enclosing scope (14.12).
+        for t in &self.trees {
+            let Some(mut n) = cb.syntax(t) else { continue };
+            while let Some(p) = n.parent() {
+                n = p;
+            }
+            let name = cb.name();
+            return n.descendants().any(|d| {
+                d.kind() == sv_lang_kinds::SyntaxKind::DefaultClockingReference
+                    && d.text()
+                        .trim()
+                        .trim_end_matches(';')
+                        .split_whitespace()
+                        .last()
+                        .is_some_and(|w| w == name)
+            });
+        }
+        false
     }
 
     /// Whether the declaration of clocking block `cb` starts with keyword `kw`.
@@ -2113,6 +2168,12 @@ fn build_def<'d>(
         pkg_calls: Vec::new(),
         waits: Vec::new(),
         eos: Vec::new(),
+        cyc_drives: Vec::new(),
+        dis_clears: Vec::new(),
+        deferred: Vec::new(),
+        deferred_labels: Default::default(),
+        cyc_applied: Default::default(),
+        cyc_seq: None,
         seq_events: Vec::new(),
         allow_clones: true,
         clone_reqs: Vec::new(),
@@ -2272,6 +2333,32 @@ fn build_def<'d>(
             loc: SrcLoc::NONE,
         });
     }
+    // Deferred assertions: reports mature in the Reactive region (`final`: Postponed).
+    for site in std::mem::take(&mut cx.deferred) {
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        let (kind, sens) = if site.is_final {
+            (ProcKind::Postponed, Sensitivity::None)
+        } else {
+            let ev = carc_ir::EventExpr {
+                terms: vec![carc_ir::EventTerm {
+                    edge: carc_ir::Edge::Change,
+                    place: carc_ir::Place::Var(site.gen_var),
+                    iff: None,
+                }],
+            };
+            (ProcKind::Reactive, Sensitivity::Explicit(ev))
+        };
+        lw.lower_deferred_report(site);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind,
+            sens,
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
     // `force`/`assign` sites that keep following their expression (force.rs).
     for site in std::mem::take(&mut cx.force_sites) {
         let b = BodyBuilder::new(&mut types);
@@ -2282,6 +2369,36 @@ fn build_def<'d>(
         def.procs.push(Process {
             kind: ProcKind::Always,
             sens: Sensitivity::Implicit,
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // `disable iff` of concurrent assertions: clear the attempts when the condition holds, at
+    // any time.
+    for dc in std::mem::take(&mut cx.dis_clears) {
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        lw.lower_disable_clear(dc);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: ProcKind::Always,
+            sens: Sensitivity::Implicit,
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // Cycle-delayed clocking drives: a process per site applies the ones that mature at each
+    // clocking event.
+    for cd in std::mem::take(&mut cx.cyc_drives) {
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        let sens = lw.lower_cycle_drive(cd);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: ProcKind::Reactive,
+            sens: sens.map_or(Sensitivity::None, Sensitivity::Explicit),
             body: bid,
             loc: SrcLoc::NONE,
         });
@@ -2482,6 +2599,12 @@ fn build_pkg<'d>(
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
         eos: Vec::new(),
+        cyc_drives: Vec::new(),
+        dis_clears: Vec::new(),
+        deferred: Vec::new(),
+        deferred_labels: Default::default(),
+        cyc_applied: Default::default(),
+        cyc_seq: None,
         seq_events: Vec::new(),
         allow_clones: false,
         clone_reqs: Vec::new(),
@@ -2786,6 +2909,7 @@ fn lower_item<'d>(
         Item::ClockEvent(ci) => crate::clocking::lower_clock_event(cx, types, ci),
         Item::ClockItem(ci, k) => crate::clocking::lower_clock_input(cx, types, ci, k),
         Item::ClockDrive(ci, k) => crate::clocking::lower_clock_drive(cx, types, ci, k),
+        Item::ClockDelay(ci, k) => crate::clocking::lower_clock_delay(cx, types, ci, k),
         Item::Gate(i, g) => {
             let mut lw = Lower::new(cx, BodyBuilder::new(types));
             lw.lower_gate(i, g);
@@ -2888,6 +3012,10 @@ fn lower_proc<'d>(
     {
         lw.clock = Some(ev.clone());
         sens = Sensitivity::Explicit(ev);
+        // IEEE 1800-2023 16.14.1: the action blocks run in the Reactive region, with current values.
+        if kind == ProcKind::Always && lw.cx.lrm_assertions() {
+            kind = ProcKind::Reactive;
+        }
     } else if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion
         && lw.clock.is_none()
         && let Some(ci) = lw.default_clocking()
@@ -2896,6 +3024,9 @@ fn lower_proc<'d>(
         // IEEE 1800-2023 16.14.6: the default clocking is the inferred clock.
         lw.clock = Some(ev.clone());
         sens = Sensitivity::Explicit(ev);
+        if kind == ProcKind::Always && lw.cx.lrm_assertions() {
+            kind = ProcKind::Reactive;
+        }
     }
     // A module-level deferred immediate assertion (`assert #0 (c);`) arrives as an `always`
     // with no timing control; it is evaluated like `always_comb` (IEEE 1800-2023 16.4).
@@ -2922,6 +3053,7 @@ fn lower_proc<'d>(
         lw.b.ret(None);
         lw.b.switch_to(run);
     }
+    lw.start_epoch();
     lw.stmt(st);
     if !lw.terminated {
         lw.cov_site(crate::codecov::SiteKind::ProcEnd, whole.source_range(), 0);

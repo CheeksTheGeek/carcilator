@@ -61,6 +61,23 @@ pub(crate) struct Cx<'a, 'd> {
     /// End-of-simulation liveness flags of strong properties lowered so far: the flag variable
     /// and the assertion's span. `defs` builds one `final` process for each.
     pub eos: Vec<Eos<'d>>,
+    /// Cycle-delayed clocking drives (`cb.v <= ##2 x`) lowered so far: `defs` builds one process
+    /// per site that applies them when they mature.
+    pub cyc_drives: Vec<CycDrive>,
+    /// `disable iff` conditions of concurrent assertions, which abort the live attempts at once,
+    /// also between two clock ticks (16.12.14): a process per assertion clears its state.
+    pub dis_clears: Vec<DisClear<'d>>,
+    /// Deferred assertions (`assert #0`, `assert final`) lowered so far: `defs` builds the process
+    /// that runs their reports in the Reactive (or Postponed) region.
+    pub deferred: Vec<DeferredSite<'d>>,
+    /// The pending-report variables of the deferred assertions a named block holds, so
+    /// `disable name` can cancel them (16.4.4).
+    pub deferred_labels: HashMap<SymbolId, Vec<carc_ir::VarId>>,
+    /// Per clockvar: `(event number, issue number)` of the drive last applied by a matured
+    /// cycle-delayed drive, so the later-issued of two that mature together wins.
+    pub cyc_applied: HashMap<(usize, usize), (carc_ir::VarId, carc_ir::VarId)>,
+    /// The counter of cycle-delayed drives issued (their order).
+    pub cyc_seq: Option<carc_ir::VarId>,
     /// Sequence events (`@seq`) lowered so far: the hidden event variable and the sequence
     /// instance. `defs` builds one matching process for each.
     pub seq_events: Vec<(carc_ir::VarId, Expression<'d>)>,
@@ -193,6 +210,64 @@ pub(crate) struct ForceSite<'d> {
     pub assign: bool,
 }
 
+/// The asynchronous abort of a concurrent assertion's attempts (`lower_disable_clear`).
+pub(crate) struct DisClear<'d> {
+    pub disable: Vec<sv_lang::Expression<'d>>,
+    /// `default disable iff [!]name;` of the scope: the variable and whether it is negated.
+    pub default: Option<(carc_ir::VarId, bool)>,
+    pub state: Vec<(carc_ir::VarId, u32)>,
+}
+
+impl Cx<'_, '_> {
+    /// Assertion semantics of IEEE 1800-2023: each attempt is evaluated and reported on its own
+    /// (16.14), and assertions evaluate in the Reactive region, after the NBA updates of their
+    /// clock edge (16.14.1). Verilator merges attempts that end at one tick and evaluates in the
+    /// Active region; the `--verilator-compat` switch (docs/divergences.md) selects that by making
+    /// this return `false`.
+    pub(crate) fn lrm_assertions(&self) -> bool {
+        true
+    }
+}
+
+/// A deferred assertion (`stmt.rs`): its pending report and what runs when it matures.
+pub(crate) struct DeferredSite<'d> {
+    /// `0`: nothing pending, `1`: a pass is pending, `2`: a failure is pending.
+    pub pend: carc_ir::VarId,
+    /// The process epoch the report was queued in; a later epoch means the process resumed
+    /// since and flushed it (16.4.2).
+    pub queued_in: carc_ir::VarId,
+    pub epoch: Option<carc_ir::VarId>,
+    /// No process epoch (the assertion is in a subroutine that several processes may call):
+    /// `pend` counts the pending failures and `queued_in` the pending passes instead.
+    pub counting: bool,
+    /// Counts the queued reports, to wake the Reactive process.
+    pub gen_var: carc_ir::VarId,
+    pub pass: Option<sv_lang::Statement<'d>>,
+    pub fail: Option<sv_lang::Statement<'d>>,
+    pub ty: u8,
+    pub dir: u8,
+    pub is_cover: bool,
+    pub is_final: bool,
+    pub user: Option<u64>,
+    pub span: sv_lang::SourceSpan,
+    /// Actual arguments of the action calls passed by value, evaluated when queued.
+    pub captured: Vec<(sv_lang::SourceSpan, carc_ir::VarId, TypeId)>,
+}
+
+/// A cycle-delayed clocking drive site (`clocking.rs`): `n` slots, slot `i` holding the drive
+/// that matures at the clocking event whose number is `n` ticks after its issue, modulo `n`.
+pub(crate) struct CycDrive {
+    pub ci: usize,
+    pub k: usize,
+    /// `(valid, due event number, issue number, value)` of each slot.
+    pub slots: Vec<(
+        carc_ir::VarId,
+        carc_ir::VarId,
+        carc_ir::VarId,
+        carc_ir::VarId,
+    )>,
+}
+
 /// A strong property's end-of-simulation obligation (`lower_eos_final`).
 pub(crate) struct Eos<'d> {
     /// Set while attempts are still open.
@@ -240,6 +315,11 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub ref_alias: HashMap<SymbolId, (Place, TypeId)>,
     /// Enclosing named sequential blocks of this thread and their exit blocks (`disable name`).
     pub named_blocks: Vec<(SymbolId, BlockId, bool)>,
+    /// The epoch counter of the process being lowered (it advances every time the process
+    /// resumes), when the design has deferred assertions.
+    pub proc_epoch: Option<carc_ir::VarId>,
+    /// Actual arguments whose values a deferred assertion captured when it queued its report.
+    pub captured: HashMap<sv_lang::SourceSpan, (carc_ir::VarId, TypeId)>,
     /// The label of the `cover` directive about to be lowered (a named block holding only it).
     pub cover_label: Option<String>,
     /// Names of the enclosing named blocks, outermost first: `%m` ends with them (`top.u.B.C`).
@@ -345,6 +425,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             randseq_rules: Vec::new(),
             ref_alias: HashMap::new(),
             named_blocks: Vec::new(),
+            proc_epoch: None,
+            captured: HashMap::new(),
             cover_label: None,
             m_path: Vec::new(),
             m_base: None,
@@ -1934,6 +2016,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// Lower `e`; the result has exactly the CIR type of `e.expr_type()`.
     pub(crate) fn expr(&mut self, e: Expression<'d>) -> ValueId {
+        if !self.captured.is_empty()
+            && let Some(&(v, ty)) = self.captured.get(&e.source_range())
+        {
+            return self.b.read(Place::Var(v), ty);
+        }
         self.set_loc(e.source_range());
         let Some(t) = e.expr_type() else {
             self.unsup(e.source_range(), "expression without a type");
@@ -2107,7 +2194,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                             let v = self.expr(init);
                             self.fit(v, ty)
                         }
-                        None => self.poison(ty),
+                        // A four-state variable without an initializer starts as `x` (6.8).
+                        None => match self.b.types().get(ty) {
+                            carc_ir::Type::Bits {
+                                width,
+                                four_state: true,
+                                ..
+                            } if self.cx.mode.four_state => {
+                                let mut c = carc_ir::ConstBits::zero(*width);
+                                c.unknown.iter_mut().for_each(|u| *u = !0);
+                                c.normalize();
+                                self.b.konst(ty, Const::Bits(c))
+                            }
+                            _ => self.poison(ty),
+                        },
                     };
                 }
                 if let Some(&v) = self.assert_locals.get(&sym.id()) {
@@ -3734,7 +3834,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.poison(ty);
         };
         if e.assignment_op().is_none()
-            && let Some(v) = self.clockvar_drive(lhs, e.assignment_timing().is_some(), |s, t| {
+            && let Some(v) = self.clockvar_drive(lhs, e.assignment_timing(), |s, t| {
                 let v = s.expr(rhs);
                 s.fit(v, t)
             })

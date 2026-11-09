@@ -135,6 +135,12 @@ endmodule
 
 /// Same-edge copies store different constants to one variable (the last queued write wins, in
 /// process order) and use a shared blocking temporary with `$urandom`-free arithmetic.
+///
+/// The forced expression reads `tmp`, which the four same-edge copies write blockingly. IEEE
+/// 1800-2023 10.6.2 makes a forced variable follow its expression, so `tmp` is observable through
+/// the four site followers and its writers genuinely race: the four copies stay event-driven
+/// (before the follower lowering of v8-fhier the force was a one-shot and `tmp` was unobservable).
+/// `max_dyn` 10 = clock generator, display, 4 copies, 4 followers.
 #[test]
 fn copies_with_different_constant_nba_and_shared_temporaries() {
     check(
@@ -163,14 +169,16 @@ module top;
   initial #200 $finish;
 endmodule
 "#,
-        2,
+        10,
     );
 }
 
-/// A variable that 4 same-edge copies assign blockingly (different values) and nothing reads
-/// outside the copy that forces with it: its value is unobservable, so the copies do not conflict.
+/// A variable that 4 same-edge copies assign blockingly (different values) and only the forced
+/// expression of one copy reads. Under 10.6.2 that read is observable (the force follows `junk`),
+/// so the writers race and the copies stay event-driven: `max_dyn` 10 = clock generator, display,
+/// 4 copies, 4 followers (the lowering makes a follower per site, also in the dead `g == 2` arms).
 #[test]
-fn write_only_shared_variable_is_not_a_conflict() {
+fn racy_shared_temporary_read_by_a_follower_stays_dynamic() {
     check(
         "fs_unread",
         r#"
@@ -194,7 +202,7 @@ module top;
   initial #200 $finish;
 endmodule
 "#,
-        2,
+        10,
     );
 }
 

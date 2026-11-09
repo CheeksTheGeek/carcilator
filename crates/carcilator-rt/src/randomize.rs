@@ -51,7 +51,11 @@ fn val_to_bytes(v: Val, w: u32, out: &mut Vec<u8>) {
 
 /// The values, byte spans and array elements of the packed arguments of `p`.
 #[allow(clippy::type_complexity)]
-fn unpack(p: &Prog, packed: &[u8]) -> (Vec<Val>, Vec<(usize, usize)>, Vec<Vec<Val>>) {
+fn unpack(
+    p: &Prog,
+    packed: &[u8],
+) -> (Vec<Val>, Vec<(usize, usize)>, Vec<Vec<Val>>, Vec<Vec<u64>>) {
+    let mut wide: Vec<Vec<u64>> = Vec::new();
     let mut vals = Vec::new();
     let mut spans = Vec::new();
     let mut arrs = Vec::new();
@@ -76,6 +80,7 @@ fn unpack(p: &Prog, packed: &[u8]) -> (Vec<Val>, Vec<(usize, usize)>, Vec<Vec<Va
                 })
                 .collect();
             vals.push(0);
+            wide.push(Vec::new());
             spans.push((off, 4 + n * eb));
             off += 4 + n * eb;
             arrs.push(elems);
@@ -84,11 +89,27 @@ fn unpack(p: &Prog, packed: &[u8]) -> (Vec<Val>, Vec<(usize, usize)>, Vec<Vec<Va
         let n = nbytes(w);
         let b = packed.get(off..off + n).unwrap_or(&[]);
         vals.push(if w > MAXW { 0 } else { val_from_bytes(b, w, s) });
+        wide.push(if w > MAXW {
+            let mut l = vec![0u64; (w as usize).div_ceil(64)];
+            for (i, &x) in b.iter().enumerate() {
+                l[i / 8] |= u64::from(x) << ((i % 8) * 8);
+            }
+            // sign-extend a signed value into the limb tail
+            if s && w % 64 != 0 && b.len() * 8 >= w as usize {
+                let top = l.len() - 1;
+                if (l[top] >> ((w - 1) % 64)) & 1 == 1 {
+                    l[top] |= !0u64 << (w % 64);
+                }
+            }
+            l
+        } else {
+            Vec::new()
+        });
         spans.push((off, n));
         off += n;
         arrs.push(Vec::new());
     }
-    (vals, spans, arrs)
+    (vals, spans, arrs, wide)
 }
 
 fn decode_rc(b: &[u8]) -> Vec<(u32, Vec<u64>)> {
@@ -164,8 +185,10 @@ impl Context {
         let mut vals_unpacked = Vec::new();
         let mut spans = Vec::new();
         let mut arr_args = Vec::new();
+        let mut wide_args = Vec::new();
         for (p, a) in progs.iter().zip(&packed) {
-            let (v, s, ar) = unpack(p, a);
+            let (v, s, ar, wd) = unpack(p, a);
+            wide_args.push(wd);
             vals_unpacked.push(v);
             spans.push(s);
             arr_args.push(ar);
@@ -188,6 +211,7 @@ impl Context {
             nvars: 0,
             skip: &[],
             arr_args: &arr_args,
+            wide_args: &wide_args,
         };
         let obj_rng = if rng.is_empty() {
             None
@@ -226,7 +250,15 @@ impl Context {
                     )
                     .unwrap_or(&[]);
                 if d.w > MAXW {
-                    if outcome.ok && outcome.wide.contains(&k) {
+                    if let Some((_, limbs)) = outcome.wvals.iter().find(|(i, _)| *i == k)
+                        && outcome.ok
+                    {
+                        for i in 0..nbytes(d.w) {
+                            vals_bytes.push(
+                                (limbs.get(i / 8).copied().unwrap_or(0) >> ((i % 8) * 8)) as u8,
+                            );
+                        }
+                    } else if outcome.ok && outcome.wide.contains(&k) {
                         for _ in 0..nbytes(d.w) {
                             let b = match obj_rng.as_mut() {
                                 Some(r) => r.rand64(),

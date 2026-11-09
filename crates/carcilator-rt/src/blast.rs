@@ -344,6 +344,12 @@ impl B {
         let w = n.w as usize;
         match &n.k {
             K::Const(v) => self.konst(*v, w),
+            K::WConst(l) => (0..w)
+                .map(|i| {
+                    let b = l.get(i / 64).is_some_and(|x| (x >> (i % 64)) & 1 == 1);
+                    if b { T } else { F }
+                })
+                .collect(),
             K::Var(i) => {
                 let (b, s) = &vars[*i as usize];
                 self.ext(b, *s, w)
@@ -853,15 +859,52 @@ pub(super) fn solve_exact(
     used: &HashMap<u32, Vec<u64>>,
     rng: &mut dyn Rng64,
 ) -> Option<Vec<Val>> {
+    solve_exact_w(vars, hard, dists, level, used, rng, &mut Vec::new())
+}
+
+/// [`solve_exact`] that also returns, in `wide`, the limbs of every variable wider than
+/// [`MAXW`] that the constraints mention (those are bit-blasted like any other variable).
+pub(super) fn solve_exact_w(
+    vars: &[VarInfo],
+    hard: &[&Node],
+    dists: &[DistInfo],
+    level: &[i32],
+    used: &HashMap<u32, Vec<u64>>,
+    rng: &mut dyn Rng64,
+    wide: &mut Vec<(usize, Vec<u64>)>,
+) -> Option<Vec<Val>> {
     let t0 = std::time::Instant::now();
     let trace = std::env::var_os("CARC_SAT_TRACE").is_some();
     let mut b = B::new();
     let mut bv: Vec<(Bv, bool)> = Vec::with_capacity(vars.len());
     let mut sat_vars: Vec<Vec<u32>> = vec![Vec::new(); vars.len()];
+    // a wide variable no constraint mentions keeps its value (the caller draws its bits)
+    let mut mentioned: Vec<u32> = Vec::new();
+    if vars.iter().any(|v| v.wide) {
+        for n in hard {
+            collect_vars(n, &mut mentioned);
+        }
+        mentioned.sort_unstable();
+        mentioned.dedup();
+    }
+    let solved_wide = |i: usize, v: &VarInfo| v.wide && v.active && mentioned.contains(&(i as u32));
     for (i, v) in vars.iter().enumerate() {
         let w = v.w.max(1) as usize;
-        if !v.active || v.wide {
-            bv.push((b.konst(v.cur, w), v.s));
+        if !v.active || (v.wide && !solved_wide(i, v)) {
+            if v.wide {
+                let bits: Bv = (0..w)
+                    .map(|k| {
+                        if v.curw.get(k / 64).is_some_and(|x| (x >> (k % 64)) & 1 == 1) {
+                            T
+                        } else {
+                            F
+                        }
+                    })
+                    .collect();
+                bv.push((bits, v.s));
+            } else {
+                bv.push((b.konst(v.cur, w), v.s));
+            }
         } else {
             let bits: Bv = (0..w).map(|_| b.fresh()).collect();
             sat_vars[i] = bits.iter().map(|&l| l >> 1).collect();
@@ -869,7 +912,7 @@ pub(super) fn solve_exact(
         }
     }
     for (i, v) in vars.iter().enumerate() {
-        if !v.active || v.wide {
+        if !v.active || (v.wide && !solved_wide(i, v)) {
             continue;
         }
         let bits = bv[i].0.clone();
@@ -1001,10 +1044,22 @@ pub(super) fn solve_exact(
         eprintln!("sampled {:?}", t0.elapsed());
     }
     let m = model?;
+    wide.clear();
     let mut out = Vec::with_capacity(vars.len());
     for (i, v) in vars.iter().enumerate() {
         if sat_vars[i].is_empty() {
             out.push(v.cur);
+            continue;
+        }
+        if v.wide {
+            let mut limbs = vec![0u64; sat_vars[i].len().div_ceil(64)];
+            for (k, &sv) in sat_vars[i].iter().enumerate() {
+                if m[sv as usize] {
+                    limbs[k / 64] |= 1u64 << (k % 64);
+                }
+            }
+            wide.push((i, limbs));
+            out.push(0);
             continue;
         }
         let mut u: u128 = 0;
@@ -1181,6 +1236,7 @@ mod tests {
             active: true,
             randc: false,
             cur: 0,
+            curw: Vec::new(),
             wide: false,
             size: false,
         };
@@ -1259,6 +1315,7 @@ mod tests {
             active: true,
             randc: false,
             cur: 0,
+            curw: Vec::new(),
             wide: false,
             size: false,
         };

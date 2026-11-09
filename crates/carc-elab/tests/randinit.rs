@@ -60,6 +60,8 @@ fn run_file(
     };
     let mut ctx = Context::for_test();
     ctx.rand_reset = reset;
+    // the goldens are Verilator's draws from its one global stream
+    ctx.set_legacy_random_stream(true);
     let mut i = Interp::new(&d, rt, ctx);
     let st = i.run();
     assert!(

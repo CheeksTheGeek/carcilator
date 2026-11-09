@@ -1110,9 +1110,6 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let Some((w, s)) = geom(&t) else {
             return self.rbad(pb, sp, "operand of a non-integral type");
         };
-        if w > MAXW {
-            return self.rbad(pb, sp, "operand wider than 120 bits");
-        }
         // a foreach loop variable
         if e.kind() == EK::NamedValue
             && let Some(sym) = e.referenced_symbol()
@@ -1135,20 +1132,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
         if !self.mentions_rand(pb, e) && !self.mentions_loop(pb, e) {
-            if let Some(c) = const_of(e) {
+            // (a constant wider than the solver's integers goes through an argument, which the
+            // run-time resolves into a limb constant)
+            if w <= MAXW
+                && let Some(c) = const_of(e)
+            {
                 return Some(Node::konst(w, s, c));
             }
             let v = self.expr(e);
             return Some(self.state_arg(pb, v, w, s));
         }
         if let Some((v, vw, vs)) = self.var_of_expr(pb, e) {
-            if vw > MAXW {
-                return self.rbad(
-                    pb,
-                    sp,
-                    "random variable wider than 120 bits in a constraint",
-                );
-            }
             return Some(Node::new(vw, vs, K::Var(v)));
         }
         match e.kind() {

@@ -191,6 +191,9 @@ pub enum Item {
 #[derive(Clone, Debug)]
 pub enum K {
     Const(Val),
+    /// A constant that does not fit [`Val`] (a node wider than [`MAXW`]): its bits as
+    /// little-endian 64-bit limbs. Programs holding one go straight to the exact solver.
+    WConst(Vec<u64>),
     /// A random variable.
     Var(u32),
     /// A run-time operand (resolved into a constant before the search).
@@ -378,6 +381,14 @@ impl Wr {
                 self.t("c");
                 self.ty(n);
                 self.n(*v);
+            }
+            K::WConst(l) => {
+                self.t("m");
+                self.ty(n);
+                self.n(l.len() as i128);
+                for x in l {
+                    self.n(i128::from(*x));
+                }
             }
             K::Var(i) => {
                 self.t("v");
@@ -771,6 +782,14 @@ impl Rd<'_> {
         let s = self.num()? != 0;
         let k = match tag.as_str() {
             "c" => K::Const(self.num()?),
+            "m" => {
+                let n = self.num()? as usize;
+                let mut l = Vec::with_capacity(n);
+                for _ in 0..n {
+                    l.push(self.num()? as u64);
+                }
+                K::WConst(l)
+            }
             "v" => K::Var(self.num()? as u32),
             "a" => K::Arg(self.num()? as u32),
             "u" => {
@@ -995,6 +1014,7 @@ fn apply_fun(f: Fun, a: Val, aw: u32) -> Val {
 pub fn eval(n: &Node, vals: &[Val]) -> Val {
     match &n.k {
         K::Const(v) => *v,
+        K::WConst(_) => 0,
         K::Var(i) => vals[*i as usize],
         K::Arg(_) => 0,
         K::Un(op, a) => apply_un(*op, eval(a, vals), a.w, n),
@@ -1273,6 +1293,7 @@ fn peel_var(n: &Node, doms: &[Dom]) -> Option<usize> {
 fn fwd(n: &Node, doms: &[Dom]) -> Iv {
     match &n.k {
         K::Const(v) => (*v, *v),
+        K::WConst(_) => full_iv(n),
         K::Var(i) => {
             let d = &doms[*i as usize];
             if d.is_empty() {
@@ -1651,7 +1672,7 @@ fn bwd(n: &Node, tlo: Val, thi: Val, rv: &mut Rev) -> Result<(), ()> {
         return Err(());
     }
     match &n.k {
-        K::Const(_) | K::Arg(_) => Ok(()),
+        K::Const(_) | K::WConst(_) | K::Arg(_) => Ok(()),
         K::Var(i) => rv.narrow(*i as usize, lo, hi),
         K::Cast(a) => {
             let ai = fwd(a, rv.doms);
@@ -2117,6 +2138,8 @@ struct VarInfo {
     randc: bool,
     /// The value it holds when it is state.
     cur: Val,
+    /// The value of a variable wider than [`MAXW`] that is state: its bits as limbs.
+    curw: Vec<u64>,
     wide: bool,
     /// The size variable of an array: its domain stops at [`SIZE_CAP`].
     size: bool,
@@ -2142,12 +2165,16 @@ struct Prob {
     /// Variables that an equality with an expression of two or more other variables defines:
     /// drawn after them (they are determined by the rest).
     defined: Vec<bool>,
+    /// A node or variable wider than [`MAXW`] is in a constraint: only the exact solver can do it.
+    wide_nodes: bool,
+    /// The limbs of the wide variables the last exact solve decided.
+    wsol: std::cell::RefCell<Vec<(usize, Vec<u64>)>>,
 }
 
 fn collect_vars(n: &Node, out: &mut Vec<u32>) {
     match &n.k {
         K::Var(i) => out.push(*i),
-        K::Const(_) | K::Arg(_) => {}
+        K::Const(_) | K::WConst(_) | K::Arg(_) => {}
         K::Un(_, a) | K::Cast(a) | K::Rep(_, a) | K::Fun(_, a) | K::Elem(_, a) => {
             collect_vars(a, out)
         }
@@ -2183,12 +2210,23 @@ fn collect_vars(n: &Node, out: &mut Vec<u32>) {
     }
 }
 
+thread_local! {
+    /// The limbs of the wide arguments of the program whose constraints are being resolved.
+    static CUR_WIDE: std::cell::RefCell<Vec<Vec<u64>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Replace arguments by constants and fold constant sub-trees.
 fn resolve(n: &Node, args: &[Val]) -> Node {
     let b = |x: &Node| Box::new(resolve(x, args));
     let k = match &n.k {
         K::Const(v) => K::Const(*v),
+        K::WConst(l) => K::WConst(l.clone()),
         K::Var(i) => K::Var(*i),
+        K::Arg(i) if n.w > MAXW => K::WConst(CUR_WIDE.with(|w| {
+            let mut l = w.borrow().get(*i as usize).cloned().unwrap_or_default();
+            l.resize((n.w as usize).div_ceil(64), 0);
+            l
+        })),
         K::Arg(i) => K::Const(wrap(args.get(*i as usize).copied().unwrap_or(0), n.w, n.s)),
         K::Un(op, a) => K::Un(*op, b(a)),
         K::Bin(op, a, c) => K::Bin(*op, b(a), b(c)),
@@ -2232,7 +2270,7 @@ fn resolve(n: &Node, args: &[Val]) -> Node {
     let r = Node::new(n.w, n.s, k);
     let mut vs = Vec::new();
     collect_vars(&r, &mut vs);
-    if vs.is_empty() && !r.is_const() && !mentions_arr(&r) {
+    if vs.is_empty() && !r.is_const() && !mentions_arr(&r) && !tree_wide(&r) {
         let v = eval(&r, &[]);
         return Node::new(r.w, r.s, K::Const(v));
     }
@@ -2243,7 +2281,7 @@ fn resolve(n: &Node, args: &[Val]) -> Node {
 fn mentions_arr(n: &Node) -> bool {
     match &n.k {
         K::Elem(..) | K::Loop(_) | K::Red(..) => true,
-        K::Const(_) | K::Var(_) | K::Arg(_) => false,
+        K::Const(_) | K::WConst(_) | K::Var(_) | K::Arg(_) => false,
         K::Un(_, a) | K::Cast(a) | K::Rep(_, a) | K::Fun(_, a) => mentions_arr(a),
         K::Bin(_, a, b) | K::Sel(a, b) => mentions_arr(a) || mentions_arr(b),
         K::Cond(a, b, c) => mentions_arr(a) || mentions_arr(b) || mentions_arr(c),
@@ -2313,7 +2351,7 @@ struct Exp {
 fn expand(n: &Node, ex: &Exp, loops: &mut Vec<Option<Val>>) -> Node {
     let b = |x: &Node, loops: &mut Vec<Option<Val>>| Box::new(expand(x, ex, loops));
     let k = match &n.k {
-        K::Const(_) | K::Var(_) | K::Arg(_) => return n.clone(),
+        K::Const(_) | K::WConst(_) | K::Var(_) | K::Arg(_) => return n.clone(),
         K::Loop(sl) => {
             let v = loops.get(*sl as usize).copied().flatten().unwrap_or(0);
             return Node::konst(n.w, n.s, v);
@@ -2411,11 +2449,35 @@ fn expand(n: &Node, ex: &Exp, loops: &mut Vec<Option<Val>>) -> Node {
 fn fold(r: Node) -> Node {
     let mut vs = Vec::new();
     collect_vars(&r, &mut vs);
-    if vs.is_empty() && !r.is_const() && !mentions_arr(&r) {
+    if vs.is_empty() && !r.is_const() && !mentions_arr(&r) && !tree_wide(&r) {
         let v = eval(&r, &[]);
         return Node::new(r.w, r.s, K::Const(v));
     }
     r
+}
+
+/// Does any node of the tree have a value wider than [`Val`] holds (a wide variable, constant or
+/// operation)? Such a tree is never folded or searched: the exact solver blasts it.
+fn tree_wide(n: &Node) -> bool {
+    if n.w > MAXW || matches!(n.k, K::WConst(_)) {
+        return true;
+    }
+    match &n.k {
+        K::Const(_) | K::WConst(_) | K::Var(_) | K::Arg(_) | K::Loop(_) => false,
+        K::Un(_, a) | K::Cast(a) | K::Rep(_, a) | K::Fun(_, a) | K::Elem(_, a) => tree_wide(a),
+        K::Bin(_, a, b) | K::Sel(a, b) => tree_wide(a) || tree_wide(b),
+        K::Cond(a, b, c) => tree_wide(a) || tree_wide(b) || tree_wide(c),
+        K::Cat(v) => v.iter().any(tree_wide),
+        K::Inside(a, items) => {
+            tree_wide(a)
+                || items.iter().any(|it| match it {
+                    Item::Val(v) => tree_wide(v),
+                    Item::Range(l, h) => tree_wide(l) || tree_wide(h),
+                    Item::Arr(_) => false,
+                })
+        }
+        K::Red(_, _, w) => w.as_ref().is_some_and(|(_, e)| tree_wide(e)),
+    }
 }
 
 /// A problem that cannot be solved because a state-only constraint is false.
@@ -2428,6 +2490,8 @@ pub struct Outcome {
     pub vals: Vec<Val>,
     /// Random bits for variables wider than the solver handles (index into `vars`).
     pub wide: Vec<usize>,
+    /// Variables wider than [`MAXW`] that constraints mention, solved exactly: `(var, limbs)`.
+    pub wvals: Vec<(usize, Vec<u64>)>,
     /// The new randc history of each variable (`(var, used values)`).
     pub randc: Vec<(u32, Vec<u64>)>,
     /// Failure: the labelled blocks (numbered across the programs) of an unsatisfiable core.
@@ -2449,6 +2513,8 @@ pub struct Input<'a> {
     pub skip: &'a [bool],
     /// The element values of every array argument of each program (empty for the others).
     pub arr_args: &'a [Vec<Vec<Val>>],
+    /// The limbs of every argument wider than [`MAXW`] (empty for the others), per program.
+    pub wide_args: &'a [Vec<Vec<u64>>],
 }
 
 /// The constraint lists being collected.
@@ -2646,6 +2712,15 @@ impl Prob {
                     active: mode_on && size_ok,
                     randc: d.randc,
                     cur: wrap(cur, d.w, d.s),
+                    curw: if d.w > MAXW {
+                        inp.wide_args
+                            .get(pi)
+                            .and_then(|a| a.get(d.cur as usize))
+                            .cloned()
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    },
                     wide: d.w > MAXW,
                     size: d.size_of.is_some(),
                 });
@@ -2704,6 +2779,7 @@ impl Prob {
                         active: on && only.is_none(),
                         randc: false,
                         cur: wrap(cur.get(j).copied().unwrap_or(0), a.w, a.s),
+                        curw: Vec::new(),
                         wide: a.w > MAXW,
                         size: false,
                     });
@@ -2724,6 +2800,7 @@ impl Prob {
         let mut bi = 0usize;
         for (pi, p) in inp.progs.iter().enumerate() {
             let args = &inp.args[pi];
+            CUR_WIDE.with(|w| *w.borrow_mut() = inp.wide_args.get(pi).cloned().unwrap_or_default());
             for blk in &p.blocks {
                 bi += 1;
                 if inp.skip.get(bi - 1).copied().unwrap_or(false) {
@@ -2798,7 +2875,14 @@ impl Prob {
                 }
             }
         }
+        let wide_nodes = hard.iter().any(tree_wide)
+            || softs.iter().any(|(_, n)| tree_wide(n))
+            || dists
+                .iter()
+                .any(|d| d.guard.as_ref().is_some_and(tree_wide));
         Ok(Prob {
+            wide_nodes,
+            wsol: Default::default(),
             defined,
             vars,
             hard,
@@ -3197,6 +3281,15 @@ fn solve_prob(
     for &i in extra_soft {
         hard.push(&p.softs[i].1);
     }
+    if p.wide_nodes {
+        // the search's domains are `Val` intervals: a constraint over wider values is exact only
+        let mut ws = Vec::new();
+        let r = blast::solve_exact_w(&p.vars, &hard, &p.dists, &p.level, used, rng, &mut ws);
+        if r.is_some() {
+            *p.wsol.borrow_mut() = ws;
+        }
+        return r;
+    }
     if std::env::var_os("CARC_SOLVER_NOSAT").is_none() && uniform_needs_exact(p, &hard) {
         // 18.5.9: coupled constraints over few bits are sampled uniformly over the legal
         // combinations (drawing variable by variable is not uniform for them)
@@ -3357,13 +3450,14 @@ fn attempt(inp: &Input<'_>, rng: &mut dyn Rng64, sizes: Option<&[usize]>) -> Opt
     }
     let sol = sol?;
     let mut wide = Vec::new();
+    let wvals: Vec<(usize, Vec<u64>)> = prob.wsol.take();
     let mut randc: Vec<(u32, Vec<u64>)> = Vec::new();
     for (i, v) in prob.vars.iter().enumerate() {
         if i >= nvars_total {
             break;
         }
         vals[i] = sol[i];
-        if v.wide && v.active {
+        if v.wide && v.active && !wvals.iter().any(|(k, _)| *k == i) {
             wide.push(i);
         }
         if v.randc && v.active {
@@ -3387,6 +3481,7 @@ fn attempt(inp: &Input<'_>, rng: &mut dyn Rng64, sizes: Option<&[usize]>) -> Opt
         ok: true,
         vals,
         wide,
+        wvals,
         randc,
         core: Vec::new(),
         arrays,
@@ -3421,6 +3516,7 @@ fn failed(inp: &Input<'_>) -> Outcome {
         ok: false,
         vals,
         wide: Vec::new(),
+        wvals: Vec::new(),
         randc: inp.randc.to_vec(),
         core: unsat_core(inp),
         arrays,
@@ -3447,6 +3543,7 @@ fn unsat_core(inp: &Input<'_>) -> Vec<usize> {
             nvars: inp.nvars,
             skip,
             arr_args: inp.arr_args,
+            wide_args: inp.wide_args,
         };
         match Prob::build(&sub, None) {
             Err(Unsat) => false,
@@ -3467,7 +3564,7 @@ fn unsat_core(inp: &Input<'_>) -> Vec<usize> {
 fn map_items(n: &Node, arrs: &[Vec<Val>], p: &Prog) -> Node {
     let b = |x: &Node| Box::new(map_items(x, arrs, p));
     let k = match &n.k {
-        K::Const(_) | K::Var(_) | K::Arg(_) | K::Loop(_) => return n.clone(),
+        K::Const(_) | K::WConst(_) | K::Var(_) | K::Arg(_) | K::Loop(_) => return n.clone(),
         K::Un(o, a) => K::Un(*o, b(a)),
         K::Bin(o, a, c) => K::Bin(*o, b(a), b(c)),
         K::Cond(c, a, d) => K::Cond(b(c), b(a), b(d)),
@@ -3544,7 +3641,7 @@ fn has_arr_item(n: &Node) -> bool {
         K::Cond(a, b, c) => has_arr_item(a) || has_arr_item(b) || has_arr_item(c),
         K::Cat(v) => v.iter().any(has_arr_item),
         K::Red(_, _, w) => w.as_ref().is_some_and(|(_, e)| has_arr_item(e)),
-        K::Const(_) | K::Var(_) | K::Arg(_) | K::Loop(_) => false,
+        K::Const(_) | K::WConst(_) | K::Var(_) | K::Arg(_) | K::Loop(_) => false,
     }
 }
 
@@ -3635,6 +3732,7 @@ mod tests {
                 nvars: 0,
                 skip: &[],
                 arr_args: &[],
+                wide_args: &[],
             },
             &mut r,
         )
@@ -3658,6 +3756,73 @@ mod tests {
         let t = p.to_text();
         let q = Prog::parse(&t).unwrap();
         assert_eq!(t, q.to_text());
+    }
+
+    #[test]
+    fn variables_and_constants_wider_than_120_bits() {
+        // x 200 bits: x[199:136] == 0xabcd, x > 2^199 - 1 is false, x + 1 != 0, ^x == 1
+        let x = var(0, 200, false);
+        let sel = |lo: i128, w: u32| {
+            Node::new(
+                w,
+                false,
+                K::Sel(Box::new(x.clone()), Box::new(Node::konst(8, false, lo))),
+            )
+        };
+        let big = Node::new(200, false, K::WConst(vec![0, 0, 0, 1 << 7]));
+        let p = prog(
+            &[(200, false, false)],
+            vec![
+                Con::Hard(Node::bin(
+                    Bin::Eq,
+                    1,
+                    false,
+                    sel(136, 64),
+                    c(0xabcd, 64, false),
+                )),
+                Con::Hard(Node::bin(Bin::Lt, 1, false, x.clone(), big.clone())),
+                Con::Hard(Node::new(1, false, K::Un(Un::RXor, Box::new(x.clone())))),
+                Con::Hard(Node::bin(Bin::Gt, 1, false, sel(0, 64), c(7, 64, false))),
+            ],
+        );
+        let t = p.to_text();
+        assert_eq!(t, Prog::parse(&t).unwrap().to_text());
+        let mut seen = std::collections::HashSet::new();
+        for seed in 0..20 {
+            let mut o = run(&p, seed, &[]);
+            assert!(o.ok);
+            let l = o.wvals.pop().expect("a wide solution").1;
+            assert_eq!(l.len(), 4);
+            let hi = (u128::from(l[3]) << 64 | u128::from(l[2])) >> 8;
+            assert_eq!(hi as u64, 0xabcd);
+            assert!(l[3] >> 7 == 0, "below 2^199");
+            assert!(l[0] > 7);
+            let ones: u32 = l.iter().map(|x| x.count_ones()).sum();
+            assert_eq!(ones % 2, 1);
+            seen.insert(l[0]);
+        }
+        assert!(seen.len() > 10);
+        // unsatisfiable: x < 5 && x > 9
+        let q = prog(
+            &[(200, false, false)],
+            vec![
+                Con::Hard(Node::bin(
+                    Bin::Lt,
+                    1,
+                    false,
+                    x.clone(),
+                    Node::new(200, false, K::WConst(vec![5, 0, 0, 0])),
+                )),
+                Con::Hard(Node::bin(
+                    Bin::Gt,
+                    1,
+                    false,
+                    x.clone(),
+                    Node::new(200, false, K::WConst(vec![9, 0, 0, 0])),
+                )),
+            ],
+        );
+        assert!(!run(&q, 1, &[]).ok);
     }
 
     #[test]

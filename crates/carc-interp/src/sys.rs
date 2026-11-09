@@ -1047,7 +1047,9 @@ impl<'d> Interp<'d> {
                 .print_warn_error("%Warning", FileLine::new(name, line as i32), msg);
         }
         if let Some((line, msg)) = fatal {
-            self.stop_run(name, line as i32, msg);
+            // VL_READMEM_N: `VL_FATAL_MT` prints, says `Aborting...` and exits at once: nothing
+            // after the call runs (unlike `$stop`, which ends the run at its time step).
+            self.ctx.fatal(FileLine::new(name, line as i32), msg);
         }
         Ok(())
     }

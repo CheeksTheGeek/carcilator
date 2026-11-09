@@ -1,0 +1,12 @@
+timescale 1 ns
+var event 1 top.e e
+var reg 1 top.a a
+#0
+$dumpvars {
+  top.a=0
+}
+#5
+top.e=1
+#10
+top.e=1
+top.a=1

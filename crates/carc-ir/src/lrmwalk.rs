@@ -8,13 +8,13 @@
 //! dumped"). A variable named `__...` is a compiler temporary and one marked `no_trace` is
 //! excluded by the user.
 
-use crate::{DefKind, Design, Idx, InstId, NetKind, PackedView, PortDir, Type, VarId, VarKind};
+use crate::{Design, Idx, InstId, NetKind, PackedView, PortDir, Type, VarId, VarKind};
 
 /// One step of the walk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LrmWalk {
-    /// `$scope module <name>`.
-    Push { name: String },
+    /// `$scope <kind> <name>`: `module` for an instance, `begin` for a generate block.
+    Push { name: String, kind: &'static str },
     /// `$upscope`.
     Pop,
     /// One `$var`.
@@ -79,6 +79,7 @@ fn describe(d: &Design, inst: InstId, v: VarId) -> Option<LrmWalkVar> {
             range: None,
         });
     }
+    let realtime = var.attrs.vcd_kw == 2;
     let (real, width, signed, four, range) = if matches!(t.get(ty), Type::Real(_)) {
         (true, 64, true, false, None)
     } else {
@@ -97,6 +98,11 @@ fn describe(d: &Design, inst: InstId, v: VarId) -> Option<LrmWalkVar> {
             _ if bi.width > 1 => Some((bi.width as i32 - 1, 0)),
             _ => None,
         };
+        // The declared range keeps its direction and a one-bit vector stays a vector.
+        let range = match var.attrs.vcd_range {
+            Some((l, r)) if (l - r).unsigned_abs() + 1 == bi.width => Some((l, r)),
+            _ => range,
+        };
         (false, bi.width, bi.signed, bi.four_state, range)
     };
     let kw = match &var.kind {
@@ -111,35 +117,108 @@ fn describe(d: &Design, inst: InstId, v: VarId) -> Option<LrmWalkVar> {
         VarKind::Variable { .. } if width == 32 && signed && four && range == Some((31, 0)) => {
             "integer"
         }
+        VarKind::Variable { .. } if var.attrs.vcd_kw == 1 && width == 64 => "time",
         VarKind::Variable { .. } => "reg",
     };
     Some(LrmWalkVar {
         inst,
         var: v,
         name: name.to_string(),
-        ty: if real && kw == "wire" { "real" } else { kw },
+        ty: match (real, kw) {
+            (true, "wire") => "real",
+            (true, "real") if realtime => "realtime",
+            _ => kw,
+        },
         real,
         width,
         range: if real { None } else { range },
     })
 }
 
+/// A scope of the instance being walked: an instance relative name `gen[0].u` is the scope `gen[0]`
+/// (a generate block, `begin`) holding the scope `u`, and a variable `gen[0].g` lives in `gen[0]`.
+#[derive(Default)]
+struct Node {
+    name: String,
+    vars: Vec<LrmWalkVar>,
+    /// Child scopes in order of first appearance: `(node, instance)`.
+    kids: Vec<Node>,
+    inst: Option<InstId>,
+}
+
+impl Node {
+    fn child(&mut self, name: &str) -> &mut Node {
+        let at = match self
+            .kids
+            .iter()
+            .position(|k| k.name == name && k.inst.is_none())
+        {
+            Some(i) => i,
+            None => {
+                self.kids.push(Node {
+                    name: name.to_string(),
+                    ..Node::default()
+                });
+                self.kids.len() - 1
+            }
+        };
+        &mut self.kids[at]
+    }
+
+    fn emit(&self, d: &Design, kind: &'static str, out: &mut Vec<LrmWalk>) {
+        out.push(LrmWalk::Push {
+            name: self.name.clone(),
+            kind,
+        });
+        for v in &self.vars {
+            out.push(LrmWalk::Var(v.clone()));
+        }
+        for k in &self.kids {
+            match k.inst {
+                Some(i) => walk_inst(d, i, &k.name, out),
+                None => k.emit(d, "begin", out),
+            }
+        }
+        out.push(LrmWalk::Pop);
+    }
+}
+
 fn walk_inst(d: &Design, inst: InstId, name: &str, out: &mut Vec<LrmWalk>) {
-    out.push(LrmWalk::Push {
-        name: name.to_string(),
-    });
     let def = &d.defs[d.insts[inst].def];
-    let _ = DefKind::Interface; // interfaces are scopes like modules (`$scope module`)
+    let mut root = Node {
+        name: name.to_string(),
+        ..Node::default()
+    };
+    // Descend the generate-block components of a dotted name, returning the node it lives in and
+    // the last component.
+    fn place<'a>(root: &'a mut Node, full: &'a str) -> (&'a mut Node, &'a str) {
+        let mut parts = full.split('.').collect::<Vec<_>>();
+        let last = parts.pop().unwrap_or(full);
+        let mut at = root;
+        for p in parts {
+            at = at.child(p);
+        }
+        // `last` borrows from `full`, which outlives `root`'s borrow.
+        (at, last)
+    }
     for v in 0..def.vars.len() {
-        if let Some(w) = describe(d, inst, VarId::new(v)) {
-            out.push(LrmWalk::Var(w));
+        if let Some(mut w) = describe(d, inst, VarId::new(v)) {
+            let full = w.name.clone();
+            let (node, last) = place(&mut root, &full);
+            w.name = last.to_string();
+            node.vars.push(w);
         }
     }
     for &c in &d.insts[inst].children {
-        let cn = d.insts[c].name.as_str().to_string();
-        walk_inst(d, c, &cn, out);
+        let full = d.insts[c].name.as_str().to_string();
+        let (node, last) = place(&mut root, &full);
+        node.kids.push(Node {
+            name: last.to_string(),
+            inst: Some(c),
+            ..Node::default()
+        });
     }
-    out.push(LrmWalk::Pop);
+    root.emit(d, "module", out);
 }
 
 /// The dumpable design: every top instance with its variables and children.

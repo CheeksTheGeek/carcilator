@@ -1,0 +1,29 @@
+timescale 1 ns
+var reg 4 top.c c [3:0]
+var reg 1 top.s s
+#0
+$dumpvars {
+  top.c=b1
+  top.s=0
+}
+#10
+top.c=b10
+#20
+$dumpoff {
+  top.c=bx
+  top.s=x
+}
+#40
+$dumpon {
+  top.c=b100
+  top.s=1
+}
+#50
+top.c=b101
+#60
+$dumpall {
+  top.c=b101
+  top.s=1
+}
+#70
+top.s=0

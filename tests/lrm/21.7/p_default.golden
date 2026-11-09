@@ -1,0 +1,8 @@
+timescale 1 ns
+var reg 1 top.a a
+#0
+$dumpvars {
+  top.a=0
+}
+#1
+top.a=1

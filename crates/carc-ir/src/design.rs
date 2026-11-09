@@ -848,6 +848,12 @@ pub struct VarAttrs {
     /// Declared with the `bit` keyword (VPI reports `vpiBitVar`; every other integral type is
     /// `vpiReg`, as `VLVF_BITVAR` in `V3EmitCSyms.cpp:327`).
     pub bit_var: bool,
+    /// Declared `time` (1) or `realtime` (2): the VCD `var_type` keyword of clause 21.7.2.1 (the
+    /// IR types of `time` and `realtime` are the same as `logic [63:0]` and `real`).
+    pub vcd_kw: u8,
+    /// The declared `[msb:lsb]` of a one-dimensional packed vector, as the VCD `$var` reference
+    /// prints it (the IR type keeps only the width): `reg [0:7]`, `reg [0:0]`.
+    pub vcd_range: Option<(i32, i32)>,
     /// `public_flat_rd` (and `--public-flat-r`): VPI may read but not write it.
     pub public_rd: bool,
     /// `/*verilator forceable*/` or `.vlt` `forceable`: the `<name>__VforceEn` / `<name>__VforceVal`

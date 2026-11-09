@@ -1,0 +1,16 @@
+timescale 1 ns
+var reg 100 top.w w [99:0]
+var reg 1 top.one one [0:0]
+var reg 8 top.up up [0:7]
+var reg 8 top.pk pk [7:0]
+#0
+$dumpvars {
+  top.w=b1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001
+  top.one=b1
+  top.up=b101
+  top.pk=b10010011
+}
+#1
+top.w=b0
+top.one=b0
+top.up=b11111111

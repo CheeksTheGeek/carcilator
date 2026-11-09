@@ -483,8 +483,8 @@ pub(crate) fn lrm_table_code(d: &Design, field: &dyn Fn(usize, usize) -> Option<
     );
     for w in carc_ir::lrm_walk(d) {
         match w {
-            LrmWalk::Push { name } => {
-                let _ = writeln!(s, "    t.push({name:?});");
+            LrmWalk::Push { name, kind } => {
+                let _ = writeln!(s, "    t.push({name:?}, {kind:?});");
             }
             LrmWalk::Pop => s.push_str("    t.pop();\n"),
             LrmWalk::Var(v) => {

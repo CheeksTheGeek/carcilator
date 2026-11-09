@@ -41,3 +41,6 @@ path = "src/lib.rs"
 [[bin]]
 name = "carcilator"
 path = "src/main.rs"
+
+[dev-dependencies]
+carcilator-trace.workspace = true

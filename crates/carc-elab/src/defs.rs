@@ -767,6 +767,14 @@ impl<'d> P1<'d> {
                         },
                     };
                     let attrs = VarAttrs {
+                        vcd_range: m
+                            .declared_type()
+                            .or_else(|| m.value_type())
+                            .and_then(|t| declared_vcd_range(&t)),
+                        vcd_kw: m
+                            .declared_type()
+                            .or_else(|| m.value_type())
+                            .map_or(0, |t| declared_vcd_kw(&t)),
                         bit_var: m
                             .declared_type()
                             .or_else(|| m.value_type())
@@ -2773,6 +2781,28 @@ fn lower_conns<'d>(
         | PortBinding::Unconnected { port } => port.index(),
     });
     out
+}
+
+/// `[left:right]` of a one-dimensional packed array declaration (`VarAttrs::vcd_range`).
+fn declared_vcd_range(t: &sv_lang::Type) -> Option<(i32, i32)> {
+    if !t.is_packed_array() || t.element_type()?.is_packed_array() {
+        return None;
+    }
+    let r = t.fixed_range();
+    Some((r.left, r.right))
+}
+
+/// 1 for a `time` declaration, 2 for `realtime` (`VarAttrs::vcd_kw`), else 0.
+fn declared_vcd_kw(t: &sv_lang::Type) -> u8 {
+    if t.is_floating() && t.floating_kind() == sv_lang::FloatKind::RealTime {
+        2
+    } else if t.is_predefined_integer()
+        && t.predefined_integer_kind() == sv_lang::PredefinedIntegerKind::Time
+    {
+        1
+    } else {
+        0
+    }
 }
 
 /// Is `t` (through packed array dimensions) the `bit` scalar? Only that keyword makes a VPI

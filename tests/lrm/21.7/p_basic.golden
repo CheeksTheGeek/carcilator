@@ -1,0 +1,28 @@
+timescale 1 ns
+var reg 8 top.v v [7:0]
+var reg 1 top.s s
+var real 64 top.r r
+var integer 32 top.i i [31:0]
+var reg 4 top.four four [3:0]
+var reg 3 top.u u [2:0]
+var reg 1 top.su su
+#0
+$dumpvars {
+  top.v=b1010
+  top.s=0
+  top.r=r1.5
+  top.i=b11111111111111111111111111111111
+  top.four=bz
+  top.u=bx
+  top.su=x
+}
+#5
+top.v=bx10
+top.s=1
+top.four=b0x10
+#10
+top.v=b1
+top.r=r2.25e-05
+#15
+top.v=bzxx00
+top.s=z

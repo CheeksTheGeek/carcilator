@@ -38,9 +38,13 @@ pub fn items_of(walk: &[LrmWalk]) -> (Vec<LrmItem>, Vec<LrmWalkVar>) {
     let mut vars = Vec::new();
     for w in walk {
         match w {
-            LrmWalk::Push { name } => items.push(LrmItem::Push {
+            LrmWalk::Push { name, kind } => items.push(LrmItem::Push {
                 name: name.clone(),
-                ty: ScopeType::Module,
+                ty: if *kind == "begin" {
+                    ScopeType::Begin
+                } else {
+                    ScopeType::Module
+                },
             }),
             LrmWalk::Pop => items.push(LrmItem::Pop),
             LrmWalk::Var(v) => {

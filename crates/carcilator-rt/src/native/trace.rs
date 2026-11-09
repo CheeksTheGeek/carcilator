@@ -214,10 +214,14 @@ impl<W> Default for LrmTable<W> {
 
 impl<W> LrmTable<W> {
     /// `$scope module <name>`.
-    pub fn push(&mut self, name: &str) {
+    pub fn push(&mut self, name: &str, kind: &str) {
         self.items.push(carcilator_trace::lrm::LrmItem::Push {
             name: name.to_string(),
-            ty: carcilator_trace::lrm::ScopeType::Module,
+            ty: if kind == "begin" {
+                carcilator_trace::lrm::ScopeType::Begin
+            } else {
+                carcilator_trace::lrm::ScopeType::Module
+            },
         });
     }
 

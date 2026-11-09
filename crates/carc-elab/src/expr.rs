@@ -601,8 +601,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             )
         };
         let nested = |me: &mut Self, t: &carc_ir::Type| match t {
-            carc_ir::Type::Unpacked { elem, .. } => !me.is_bits(*elem)
-                && !matches!(me.b.types().get(*elem), carc_ir::Type::String),
+            carc_ir::Type::Unpacked { elem, .. } => {
+                !me.is_bits(*elem) && !matches!(me.b.types().get(*elem), carc_ir::Type::String)
+            }
             _ => false,
         };
         if std::env::var_os("CARC_NO_QUEUE_EQ").is_none()
@@ -2053,7 +2054,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 // An arm that calls a subroutine runs only when taken (LRM 11.4.11).
                 let cov = self.cov_has_site(crate::codecov::SiteKind::CondThen, sp, 0);
-                if cov || !self.is_bits(ty) || crate::stmt::needs_lazy(a) || crate::stmt::needs_lazy(b)
+                if cov
+                    || !self.is_bits(ty)
+                    || crate::stmt::needs_lazy(a)
+                    || crate::stmt::needs_lazy(b)
                 {
                     return self.cond_aggregate(c, a, b, ty, sp);
                 }
@@ -2798,7 +2802,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let v = self.expr(*o);
             let vt = self.b.ty(v);
             let src = match self.b.types().get(vt).clone() {
-                carc_ir::Type::Unpacked { elem: se, range: sr } if vt != elem => Some((se, sr)),
+                carc_ir::Type::Unpacked {
+                    elem: se,
+                    range: sr,
+                } if vt != elem => Some((se, sr)),
                 _ => None,
             };
             match src {
@@ -2931,6 +2938,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             };
         }
         if st.is_integral() && tc.is_integral() {
+            // The operand is extended according to the signedness of the type it is converted
+            // to (LRM 11.8.2): a signed operand of an unsigned expression is zero-extended.
+            let widens = self
+                .b
+                .types()
+                .bits_info(ty)
+                .zip(self.bi(v))
+                .is_some_and(|(t, s)| t.width > s.width && s.signed && !t.signed);
+            let v = if widens {
+                let i = self.b.info(v);
+                self.b.cast(v, false, i.four_state)
+            } else {
+                v
+            };
             self.convert(v, ty)
         } else if st.is_floating() && tc.is_floating() {
             v
@@ -3433,10 +3454,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 Type::Unpacked { elem, .. } | Type::Dynamic { elem } | Type::Queue { elem, .. } => {
                     (elem, None)
                 }
-                Type::Assoc {
-                    elem,
-                    key: Some(k),
-                } => (elem, Some(k)),
+                Type::Assoc { elem, key: Some(k) } => (elem, Some(k)),
                 _ => {
                     self.unsup(sp, "inside over this array type");
                     continue;
@@ -3488,7 +3506,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 ),
                 (None, Some(r)) => {
                     let rr = self.b.sint(32, i64::from(r.right));
-                    let op = if r.left >= r.right { BinOp::Ge } else { BinOp::Le };
+                    let op = if r.left >= r.right {
+                        BinOp::Ge
+                    } else {
+                        BinOp::Le
+                    };
                     self.b.bin(op, cur, rr)
                 }
                 (None, None) => {

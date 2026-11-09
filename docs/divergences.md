@@ -804,6 +804,10 @@ in an array, nested) into the enclosing definition, one copy of every member per
   (`Lower::global_clock_event`); a definition that uses `$global_clock` or a `*_gclk` function is not shared between
   instances (`hier_sig`), since the binding differs per parent (`ch14/c14_misc.sv::global_hier`,
   `crates/carcilator/tests/sva/gclk_hier_model.sv`).
+* **Hierarchical names in assertions are sampled (16.5.1).** With the assertions in the Reactive region (lane v8-fsva) a
+  variable of another instance read through a hierarchical name (`top.u.c`, Caliptra's SVA module) was read after the
+  nonblocking update of the tick, one tick late; it now goes through a Preponed shadow kept by the reading definition
+  (`Cx::hier_shadow_of`; `rtlmeter_frontend::sampled_functions_under_a_hierarchical_clock`).
 * **`seq.triggered`** reads the hidden event the sequence's matcher triggers (`@seq` machinery).
 
 Remaining gaps, with the smallest failing probe:

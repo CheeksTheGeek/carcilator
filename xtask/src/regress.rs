@@ -611,8 +611,15 @@ fn make_shim_root(
         )
     } else {
         format!(
-            "#!/bin/sh\nexec '{}' --verilator-compat{} \"$@\"\n",
+            "#!/bin/sh\nexec '{}'{}{} \"$@\"\n",
             bin.display(),
+            // The goldens are Verilator's: select its behaviour. `CARC_REGRESS_LRM=1` runs the
+            // suite with the LRM defaults instead (to count what the defaults change).
+            if std::env::var_os("CARC_REGRESS_LRM").is_some_and(|v| v == "1") {
+                ""
+            } else {
+                " --verilator-compat"
+            },
             if reference_port {
                 " --reference-port"
             } else if interp {

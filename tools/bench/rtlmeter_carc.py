@@ -66,7 +66,9 @@ def comb_nba(cfg):
 # leaves to Carcilator's defaults (two-state, no stop on a failed assertion, cover actions per Verilator, ...).
 # `--verilator-compat` also turns on the two switches above; they are always named explicitly right after it
 # so that LEGACY_CHANGE_INIT / COMB_NBA_BLOCKING stay the only things that decide them.
-COMPAT = ["--verilator-compat"]
+# RTLMETER_COMPAT=0 leaves the LRM defaults on, =two-state passes only `--two-state` (the four-state cost
+# measurement of lane v8-lrmdef).
+COMPAT = {"0": [], "two-state": ["--two-state"]}.get(os.environ.get("RTLMETER_COMPAT", ""), ["--verilator-compat"])
 
 
 # CARC_SILENT_SKIP=1 (skip clocked units that report on some path while silent) wins 3 % of the instructions on

@@ -295,6 +295,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             SK::RandSequence => self.randsequence(s),
             SK::Timed => self.timed(s),
             SK::EventTrigger => self.event_trigger(s),
+            SK::WaitOrder => self.wait_order(s),
             SK::ProceduralAssign => self.proc_assign(s),
             SK::ProceduralDeassign => self.proc_deassign(s),
             SK::ImmediateAssertion => self.immediate_assert(s),
@@ -428,12 +429,141 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.write(p, z, kind);
     }
 
-    fn event_trigger(&mut self, s: Statement<'d>) {
+    /// `wait_order (e0, e1, ...) [then] [else fail]` (LRM 15.5.4): wait for the events to trigger
+    /// in the order written. Each wake-up looks at which events are `.triggered` and not yet
+    /// counted: the expected one advances the position (the last one succeeds), a later one fails
+    /// at once, an earlier one (a repeat) is ignored. Events already triggered in the time step
+    /// the statement starts in do not count.
+    fn wait_order(&mut self, s: Statement<'d>) {
+        use carc_ir::{BinOp, Edge, EventExpr, EventTerm, Op, Place, SysFn, UnOp};
         let sp = s.source_range();
-        if s.timing_control().is_some() {
-            self.unsup(sp, "event trigger with a delay");
+        let evs = s.wait_order_events();
+        let mut places = Vec::new();
+        for e in &evs {
+            match self.place(*e) {
+                Some((p, _)) => places.push(p),
+                None => {
+                    self.unsup(sp, "wait_order event");
+                    return;
+                }
+            }
+        }
+        let n = places.len();
+        if n == 0 {
             return;
         }
+        let bit = self.b.types().bits(1, false, false);
+        let int = self.b.types().bits(32, true, false);
+        let t64 = self.b.types().bits(64, false, false);
+        self.set_loc(sp);
+        let exp = self.b.local("$wo_exp", int);
+        let z = self.b.sint(32, 0);
+        self.b.assign(Place::Local(exp), z);
+        let tstart = self.b.local("$wo_t", t64);
+        let now = self.sys_emit(t64, SysFn::Time, vec![]);
+        self.b.assign(Place::Local(tstart), now);
+        let seen: Vec<_> = (0..n)
+            .map(|k| self.b.local(&format!("$wo_seen{k}"), bit))
+            .collect();
+        for (k, p) in places.iter().enumerate() {
+            let t = self.b.emit(bit, Op::Triggered(p.clone()));
+            self.b.assign(Place::Local(seen[k]), t);
+        }
+        let (lp, woke, success, fail, end) = (
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+        );
+        self.b.jump(lp);
+        self.b.switch_to(lp);
+        let terms = places
+            .iter()
+            .map(|p| EventTerm {
+                edge: Edge::Event,
+                place: p.clone(),
+                iff: None,
+            })
+            .collect();
+        self.b.wait(EventExpr { terms }, woke);
+        self.b.switch_to(woke);
+        // a new time step: what was triggered in the earlier one no longer counts as seen
+        let now = self.sys_emit(t64, SysFn::Time, vec![]);
+        let t0 = self.b.read(Place::Local(tstart), t64);
+        let same = self.b.bin(BinOp::Eq, now, t0);
+        for k in 0..n {
+            let cur = self.b.read(Place::Local(seen[k]), bit);
+            let keep = self.b.bin(BinOp::And, cur, same);
+            let keep = self.fit(keep, bit);
+            self.b.assign(Place::Local(seen[k]), keep);
+        }
+        self.b.assign(Place::Local(tstart), now);
+        for (k, p) in places.iter().enumerate() {
+            let tk = self.b.emit(bit, Op::Triggered(p.clone()));
+            let sk = self.b.read(Place::Local(seen[k]), bit);
+            let nsk = self.b.un(UnOp::LogNot, sk);
+            let fresh = self.b.bin(BinOp::LogAnd, tk, nsk);
+            let (hit, next) = (self.b.new_block(), self.b.new_block());
+            self.b.branch(fresh, hit, next);
+            self.b.switch_to(hit);
+            let one = self.b.uint(1, 1);
+            self.b.assign(Place::Local(seen[k]), one);
+            let e = self.b.read(Place::Local(exp), int);
+            let kv = self.b.sint(32, k as i64);
+            let is_exp = self.b.bin(BinOp::Eq, e, kv);
+            let (adv, other) = (self.b.new_block(), self.b.new_block());
+            self.b.branch(is_exp, adv, other);
+            self.b.switch_to(adv);
+            let nx = self.b.sint(32, k as i64 + 1);
+            self.b.assign(Place::Local(exp), nx);
+            if k + 1 == n {
+                self.b.jump(success);
+            } else {
+                self.b.jump(next);
+            }
+            self.b.switch_to(other);
+            let e = self.b.read(Place::Local(exp), int);
+            let kv = self.b.sint(32, k as i64);
+            let later = self.b.bin(BinOp::Lt, e, kv);
+            self.b.branch(later, fail, next);
+            self.b.switch_to(next);
+        }
+        self.b.jump(lp);
+        self.b.switch_to(success);
+        if let Some(t) = s.wait_order_if_true() {
+            self.stmt(t);
+        }
+        if !self.terminated {
+            self.b.jump(end);
+        }
+        self.b.switch_to(fail);
+        self.terminated = false;
+        match s.wait_order_if_false() {
+            Some(f) => self.stmt(f),
+            None => {
+                let void = self.b.types().void();
+                self.sys_emit(
+                    void,
+                    SysFn::Severity {
+                        sev: carc_ir::Severity::Error,
+                        fmt: "wait_order failed: the events did not trigger in the specified order"
+                            .into(),
+                    },
+                    vec![],
+                );
+            }
+        }
+        if !self.terminated {
+            self.b.jump(end);
+        }
+        self.terminated = false;
+        self.b.switch_to(end);
+    }
+
+    fn event_trigger(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        let delayed = s.timing_control();
         let Some(target) = s
             .as_sem_node()
             .children()
@@ -454,7 +584,46 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else {
             carc_ir::Op::Trigger(pl)
         };
+        let Some(tc) = delayed else {
+            self.b.emit(vt, op);
+            return;
+        };
+        // `->> #d e` / `->> @(ev) e` (LRM 15.5.1): the trigger is scheduled after the delay or
+        // the event and this process goes on at once, so a child thread waits for it.
+        let (resume, branch) = (self.b.new_block(), self.b.new_block());
+        self.b.terminate(Terminator::Fork {
+            branches: vec![branch],
+            join: carc_ir::JoinKind::JoinNone,
+            resume,
+        });
+        let outer = std::mem::take(&mut self.named_blocks);
+        self.fork_depth += 1;
+        self.b.switch_to(branch);
+        let after = self.b.new_block();
+        match tc.kind() {
+            TK::Delay => {
+                let ch = tc.children();
+                if let Some(e) = ch.first().and_then(|c| c.as_expression()) {
+                    let amt = self.delay_value(e);
+                    self.set_loc(sp);
+                    self.b.delay(amt, after);
+                    self.b.switch_to(after);
+                }
+            }
+            TK::SignalEvent | TK::EventList => {
+                if let Some(ev) = self.event_expr(tc, sp) {
+                    self.set_loc(sp);
+                    self.b.wait(ev, after);
+                    self.b.switch_to(after);
+                }
+            }
+            _ => self.unsup(sp, "this timing control on an event trigger"),
+        }
         self.b.emit(vt, op);
+        self.b.jump(resume);
+        self.fork_depth -= 1;
+        self.named_blocks = outer;
+        self.b.switch_to(resume);
     }
 
     /// `fork ... join*`: each statement of the block is a child thread starting in its own block

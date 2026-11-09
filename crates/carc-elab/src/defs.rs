@@ -799,6 +799,21 @@ impl<'d> P1<'d> {
                         info.wire_ports.insert(v);
                     }
                     info.var_of.insert(m.id(), v);
+                    // `event e2 = e1;` makes `e2` another name of the same synchronisation
+                    // object (LRM 15.5.5): in a declaration it is a static alias.
+                    if !is_net
+                        && m.declared_type()
+                            .or_else(|| m.value_type())
+                            .is_some_and(|t| t.canonical().is_event())
+                        && let Some(src) = m
+                            .initializer()
+                            .filter(|i| i.kind() == sv_lang_kinds::ExpressionKind::NamedValue)
+                            .and_then(|i| i.referenced_symbol())
+                        && let Some(&sv) = info.var_of.get(&src.id())
+                        && sv != v
+                    {
+                        info.var_of.insert(m.id(), sv);
+                    }
                     info.var_by_name.insert(name.clone(), v);
                     info.var_ty.push(ty);
                     info.var_syms.push(Some(*m));

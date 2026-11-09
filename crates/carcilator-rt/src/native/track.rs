@@ -14,91 +14,43 @@ pub fn snap<T, const N: usize>(first: &T) -> [u8; N] {
     unsafe { std::ptr::read_unaligned(std::ptr::from_ref(first).cast::<[u8; N]>()) }
 }
 
-/// Do the `n` bytes at `pa` and `pb` differ? Inline for `n <= 128` (a few 16-byte vector loads
-/// with the differences ORed together, the tail loaded overlapped), `bcmp` above that. For a
-/// compile-time `n` every branch folds away. `bcmp` itself costs a PLT call, an indirect branch
-/// and its own size dispatch per compare, which on a design with thousands of wide cluster outputs
-/// was a fifth of the instructions.
-///
-/// # Safety
-/// `pa` and `pb` are valid for reads of `n` bytes.
-#[inline(always)]
-unsafe fn ne_span(pa: *const u8, pb: *const u8, n: usize) -> bool {
-    use std::ptr::read_unaligned as rd;
-    // SAFETY: every load below stays inside `0..n` of both pointers (the tail loads end at `n`).
-    unsafe {
-        if n > 128 {
-            return std::slice::from_raw_parts(pa, n) != std::slice::from_raw_parts(pb, n);
-        }
-        if n >= 16 {
-            #[cfg(target_arch = "x86_64")]
-            {
-                use std::arch::x86_64::{
-                    __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_or_si128,
-                    _mm_setzero_si128, _mm_xor_si128,
-                };
-                let mut acc = _mm_setzero_si128();
-                let mut j = 0;
-                while j + 16 <= n {
-                    let x = _mm_loadu_si128(pa.add(j).cast::<__m128i>());
-                    let y = _mm_loadu_si128(pb.add(j).cast::<__m128i>());
-                    acc = _mm_or_si128(acc, _mm_xor_si128(x, y));
-                    j += 16;
-                }
-                if j < n {
-                    let x = _mm_loadu_si128(pa.add(n - 16).cast::<__m128i>());
-                    let y = _mm_loadu_si128(pb.add(n - 16).cast::<__m128i>());
-                    acc = _mm_or_si128(acc, _mm_xor_si128(x, y));
-                }
-                return _mm_movemask_epi8(_mm_cmpeq_epi8(acc, _mm_setzero_si128())) != 0xffff;
-            }
-            #[cfg(not(target_arch = "x86_64"))]
-            {
-                let mut acc = 0u64;
-                let mut j = 0;
-                while j + 8 <= n {
-                    acc |= rd::<u64>(pa.add(j).cast()) ^ rd::<u64>(pb.add(j).cast());
-                    j += 8;
-                }
-                if j < n {
-                    acc |= rd::<u64>(pa.add(n - 8).cast()) ^ rd::<u64>(pb.add(n - 8).cast());
-                }
-                return acc != 0;
-            }
-        }
-        if n >= 8 {
-            let x = rd::<u64>(pa.cast()) ^ rd::<u64>(pb.cast());
-            let y = rd::<u64>(pa.add(n - 8).cast()) ^ rd::<u64>(pb.add(n - 8).cast());
-            return (x | y) != 0;
-        }
-        if n >= 4 {
-            let x = rd::<u32>(pa.cast()) ^ rd::<u32>(pb.cast());
-            let y = rd::<u32>(pa.add(n - 4).cast()) ^ rd::<u32>(pb.add(n - 4).cast());
-            return (x | y) != 0;
-        }
-        if n >= 2 {
-            let x = rd::<u16>(pa.cast()) ^ rd::<u16>(pb.cast());
-            let y = rd::<u16>(pa.add(n - 2).cast()) ^ rd::<u16>(pb.add(n - 2).cast());
-            return (x | y) != 0;
-        }
-        n == 1 && *pa != *pb
-    }
-}
-
 /// Do the bytes `lo..hi` of `a` and `b` (two values of one type) differ? (The pieces of a wide
-/// output whose readers are woken by byte range.)
+/// output whose readers are woken by byte range, and a whole wide value.)
+///
+/// A value of 8-byte alignment is compared one aligned limb at a time, the partial first and last
+/// limbs masked. Not by vector loads: the cluster has just written the value with limb or vector
+/// stores, and a 16-byte (or overlapped tail) load that spans two of them cannot be forwarded from
+/// the store buffer on Zen (`ls_bad_status2.stli_other`), it waits for the stores to commit. The
+/// aligned limb loads each sit inside one store. Above 16 limbs `bcmp` is the faster compare.
+/// For a compile-time range every branch folds away. (The earlier `bcmp` call cost a PLT jump and
+/// its own overlapped vector loads; BlackParrot 1x1 `stli_other` 812 M against Verilator's 295 M.)
 #[inline(always)]
 pub fn ne_range<T>(a: &T, b: &T, lo: usize, hi: usize) -> bool {
     let n = std::mem::size_of::<T>();
     debug_assert!(lo <= hi && hi <= n);
-    // SAFETY: `a` and `b` are valid for `size_of::<T>()` bytes, read as plain bytes.
-    unsafe {
-        ne_span(
-            std::ptr::from_ref(a).cast::<u8>().add(lo),
-            std::ptr::from_ref(b).cast::<u8>().add(lo),
-            hi - lo,
-        )
+    if std::mem::align_of::<T>() < 8 || n % 8 != 0 || (hi - lo) / 8 > 16 {
+        return ne_range_mem(a, b, lo, hi);
     }
+    let pa = std::ptr::from_ref(a).cast::<u64>();
+    let pb = std::ptr::from_ref(b).cast::<u64>();
+    let mut acc = 0u64;
+    let mut i = lo / 8;
+    while i * 8 < hi {
+        // bytes of limb `i` that lie in `lo..hi`
+        let from = lo.saturating_sub(i * 8);
+        let to = (hi - i * 8).min(8);
+        let mask = if to - from == 8 {
+            u64::MAX
+        } else {
+            ((1u64 << ((to - from) * 8)) - 1) << (from * 8)
+        };
+        // SAFETY: `i * 8 < hi <= n`, both values are valid and 8-aligned for `n` bytes; the
+        // volatile loads keep LLVM from merging neighbouring limbs into straddling vector loads.
+        let d = unsafe { pa.add(i).read_volatile() ^ pb.add(i).read_volatile() };
+        acc |= d & mask;
+        i += 1;
+    }
+    acc != 0
 }
 
 /// The previous `ne_range` (`slice != slice`, a `bcmp` call): `CARC_NO_WIDE_CMP=1`.
@@ -115,7 +67,7 @@ pub fn ne_range_mem<T>(a: &T, b: &T, lo: usize, hi: usize) -> bool {
 }
 
 /// `a != b` for a wide value kept as an array of limbs (no padding, plain integers), without the
-/// `bcmp` call the array comparison compiles to.
+/// `bcmp` call the array comparison compiles to (and with its loads aligned: see [`ne_range`]).
 #[inline(always)]
 pub fn ne_wide<T>(a: &T, b: &T) -> bool {
     ne_range(a, b, 0, std::mem::size_of::<T>())
@@ -168,6 +120,23 @@ mod tests {
     #[test]
     fn ne_range_and_ne_wide_agree_with_slice_compare() {
         // every length 0..=140 at every offset class, a difference at each byte in turn
+        #[repr(C, align(8))]
+        #[derive(Clone, Copy)]
+        struct A8<const N: usize>([u8; N]);
+        fn check8<const N: usize>() {
+            let a = A8([0x5au8; N]);
+            for lo in 0..=N {
+                for hi in lo..=N {
+                    assert!(!ne_range(&a, &a, lo, hi), "equal N={N} {lo}..{hi}");
+                    for i in 0..N {
+                        let mut b = a;
+                        b.0[i] ^= 0x80;
+                        let want = (lo..hi).contains(&i);
+                        assert_eq!(ne_range(&a, &b, lo, hi), want, "A8 N={N} {lo}..{hi} byte {i}");
+                    }
+                }
+            }
+        }
         fn check<const N: usize>() {
             let a = [0x5au8; N];
             for lo in 0..=N.min(20) {
@@ -189,6 +158,12 @@ mod tests {
                 assert!(!ne_wide(&a, &a));
             }
         }
+        check8::<8>();
+        check8::<48>();
+        check8::<56>();
+        check8::<64>();
+        check8::<136>();
+        check8::<160>();
         check::<1>();
         check::<7>();
         check::<9>();

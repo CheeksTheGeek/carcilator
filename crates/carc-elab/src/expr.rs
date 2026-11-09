@@ -52,6 +52,16 @@ pub(crate) struct Cx<'a, 'd> {
     pub seq_events: Vec<(carc_ir::VarId, Expression<'d>)>,
     /// Scope numbers of the named blocks of this definition (`Target::Scope`).
     pub scope_ids: HashMap<SymbolId, u32>,
+    /// Named blocks of this definition that some `disable` outside the block names (another
+    /// process, or the same one after it): they are entered as scopes (LRM 9.6.2). Built on first use.
+    pub ext_disabled: Option<HashSet<SymbolId>>,
+    /// `force lhs = rhs` sites that keep following `rhs` until released (LRM 10.6.2), lowered to
+    /// one process each by `defs` once the item bodies are done.
+    pub force_sites: Vec<ForceSite<'d>>,
+    /// Per forced lvalue (root symbol, selection key): the hidden variable naming the site in force.
+    pub force_act: HashMap<(SymbolId, String), VarId>,
+    /// Per forced root symbol: hidden variables (force epoch, assign epoch, force-active flag).
+    pub force_epoch: HashMap<SymbolId, [VarId; 3]>,
     /// Virtual interface variables resolved to the one instance they can designate
     /// (`Cx::vif_target`); `None` when they can designate several or the analysis gives up.
     pub vif_pts: HashMap<SymbolId, Option<usize>>,
@@ -140,6 +150,21 @@ impl<'a, 'd> Cx<'a, 'd> {
             diag: None,
         });
     }
+}
+
+/// A `force` or procedural `assign` that follows its right-hand side (see `Cx::force_sites`).
+pub(crate) struct ForceSite<'d> {
+    /// 1-based site number, stored in `act` while this site is the one in force.
+    pub id: i64,
+    pub act: carc_ir::VarId,
+    pub snap: carc_ir::VarId,
+    pub epoch: carc_ir::VarId,
+    /// The root variable's force-active flag (an `assign` yields while it is set).
+    pub fon: carc_ir::VarId,
+    pub lhs: Expression<'d>,
+    pub rhs: Expression<'d>,
+    /// `assign`/`deassign` (10.6.1) instead of `force`/`release` (10.6.2).
+    pub assign: bool,
 }
 
 /// A strong property's end-of-simulation obligation (`lower_eos_final`).

@@ -37,6 +37,7 @@ mod covergroup;
 mod defs;
 mod enummeth;
 mod expr;
+mod force;
 mod fsmcov;
 mod loc;
 mod prim;

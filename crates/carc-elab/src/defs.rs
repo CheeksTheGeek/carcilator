@@ -2009,6 +2009,10 @@ fn build_def<'d>(
         eos: Vec::new(),
         seq_events: Vec::new(),
         scope_ids: std::collections::HashMap::new(),
+        ext_disabled: None,
+        force_sites: Vec::new(),
+        force_act: Default::default(),
+        force_epoch: Default::default(),
         vif_pts: std::collections::HashMap::new(),
         samp: Default::default(),
         drive: None,
@@ -2139,6 +2143,20 @@ fn build_def<'d>(
         def.procs.push(Process {
             kind: ProcKind::Always,
             sens: sens.map_or(Sensitivity::None, Sensitivity::Explicit),
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // `force`/`assign` sites that keep following their expression (force.rs).
+    for site in std::mem::take(&mut cx.force_sites) {
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        lw.lower_force_site(site);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: ProcKind::Always,
+            sens: Sensitivity::Implicit,
             body: bid,
             loc: SrcLoc::NONE,
         });
@@ -2321,6 +2339,10 @@ fn build_pkg<'d>(
         saw_z: false,
         pkg_calls: Vec::new(),
         scope_ids: std::collections::HashMap::new(),
+        ext_disabled: None,
+        force_sites: Vec::new(),
+        force_act: Default::default(),
+        force_epoch: Default::default(),
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
         eos: Vec::new(),

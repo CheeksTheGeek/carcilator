@@ -7,7 +7,9 @@ use crate::interp::*;
 use crate::sched::Outcome;
 use crate::value::*;
 use carc_ir::*;
+use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::rc::Rc;
 
 type Res<T> = Result<T, String>;
 
@@ -94,6 +96,97 @@ impl<'d> Interp<'d> {
         Items { list }
     }
 
+    /// `AggOp::BoxElem`: the element at `target` becomes a box (kept, if it already is one) and the
+    /// box is the result.
+    fn box_elem(&mut self, fr: &Frame<'d>, vd: &ValueDef, target: &Place) -> Res<Value> {
+        let env = fr.env();
+        let Type::Class(cls) = self.d.types.get(vd.ty) else {
+            return Err("element box of a non-class type".into());
+        };
+        let cls = *cls;
+        let make = |inner: Value| {
+            let o = Rc::new(Object {
+                class: cls,
+                fields: Rc::new(RefCell::new(vec![inner])),
+                boxed: true,
+                refs: std::cell::Cell::new(1),
+            });
+            Value::Handle(Some(o))
+        };
+        LIVE_BOXES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let ety = self.d.class_fields(cls).first().map(|f| f.1);
+        let Some((loc, _)) = self.resolve(&env, target)? else {
+            // an element that does not exist: the callee gets a box of its own
+            let d = ety.map_or(Value::Void, |t| unknown_value(&self.d.types, t));
+            return Ok(make(d));
+        };
+        let cur = match &loc.root {
+            Root::Cell(c) => get_steps_in(&self.cells[*c].value, &loc.steps, false),
+            Root::Local(rc, i) => get_steps_in(&rc.borrow()[*i], &loc.steps, false),
+        };
+        match cur {
+            Some(Value::Handle(Some(o))) if o.boxed => {
+                o.refs.set(o.refs.get() + 1);
+                Ok(Value::Handle(Some(o)))
+            }
+            Some(v) => {
+                let b = make(v);
+                match &loc.root {
+                    Root::Cell(c) => {
+                        set_steps_in(&mut self.cells[*c].value, &loc.steps, b.clone(), true)
+                    }
+                    Root::Local(rc, i) => {
+                        set_steps_in(&mut rc.borrow_mut()[*i], &loc.steps, b.clone(), true)
+                    }
+                }
+                Ok(b)
+            }
+            None => {
+                let d = ety.map_or(Value::Void, |t| unknown_value(&self.d.types, t));
+                Ok(make(d))
+            }
+        }
+    }
+
+    /// `AggOp::UnboxElem`: the reference ends; the last one puts the value back in the container.
+    fn unbox_elem(&mut self, fr: &Frame<'d>, target: &Place, args: &[ValueId]) -> Res<Value> {
+        let env = fr.env();
+        let Value::Handle(Some(b)) = &fr.vals[args[0].index()] else {
+            return Ok(Value::Void);
+        };
+        let b = b.clone();
+        let _ = LIVE_BOXES.fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |n| n.checked_sub(1),
+        );
+        b.refs.set(b.refs.get().saturating_sub(1));
+        if b.refs.get() > 0 {
+            return Ok(Value::Void);
+        }
+        let Some((loc, _)) = self.resolve(&env, target)? else {
+            return Ok(Value::Void);
+        };
+        let root = match &loc.root {
+            Root::Cell(c) => &mut self.cells[*c].value,
+            Root::Local(rc, i) => {
+                let mut l = rc.borrow_mut();
+                if let Some(mut cont) = get_steps_in(&l[*i], &loc.steps, false)
+                    && unbox_in(&mut cont, &b)
+                {
+                    set_steps_in(&mut l[*i], &loc.steps, cont, true);
+                }
+                return Ok(Value::Void);
+            }
+        };
+        if let Some(mut cont) = get_steps_in(root, &loc.steps, false)
+            && unbox_in(&mut cont, &b)
+        {
+            set_steps_in(root, &loc.steps, cont, true);
+        }
+        Ok(Value::Void)
+    }
+
     /// Execute one aggregate intrinsic. `Ok(Value::Void)` for the statement forms.
     pub(crate) fn exec_agg(
         &mut self,
@@ -105,6 +198,11 @@ impl<'d> Interp<'d> {
         with: Option<BodyId>,
     ) -> Res<Value> {
         let env = fr.env();
+        match op {
+            AggOp::BoxElem => return self.box_elem(fr, vd, target),
+            AggOp::UnboxElem => return self.unbox_elem(fr, target, args),
+            _ => {}
+        }
         let types = &self.d.types;
         let resolved = self.resolve(&env, target)?;
         let Some((loc, pty)) = resolved else {
@@ -124,6 +222,31 @@ impl<'d> Interp<'d> {
                 unknown_value(types, cty)
             }
             v => v,
+        };
+        // While an element is held by a `ref` formal its box sits in the container: the methods that
+        // reorder or resize the container keep the boxes, the others see the values.
+        let cur = if boxes_live()
+            && !matches!(
+                op,
+                AggOp::PushBack
+                    | AggOp::PushFront
+                    | AggOp::PopBack
+                    | AggOp::PopFront
+                    | AggOp::Insert
+                    | AggOp::Delete
+                    | AggOp::DeleteAll
+                    | AggOp::Reverse
+                    | AggOp::Shuffle
+                    | AggOp::Size
+                    | AggOp::Exists
+                    | AggOp::FirstKey
+                    | AggOp::LastKey
+                    | AggOp::NextKey
+                    | AggOp::PrevKey
+            ) {
+            unbox_deep(&cur)
+        } else {
+            cur
         };
         let is_assoc = matches!(types.get(cty), Type::Assoc { .. });
         let key_signed = match types.get(cty) {
@@ -175,7 +298,8 @@ impl<'d> Interp<'d> {
                     a.remove(0)
                 };
                 self.store(&loc, pty, Value::Array(a), None);
-                Ok(e)
+                // the popped element leaves its box behind
+                Ok(if boxes_live() { unbox_deep(&e) } else { e })
             }
             AggOp::Insert => {
                 let Value::Array(mut a) = cur else {

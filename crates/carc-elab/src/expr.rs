@@ -3823,10 +3823,55 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             && std::env::var_os("CARC_NO_REF_CLONES").is_none();
         let mut binds: Vec<(SymbolId, Place)> = Vec::new();
         let mut hole_vals: Vec<ValueId> = Vec::new();
+        let mut unboxes: Vec<(Place, ValueId)> = Vec::new();
         for (i, a) in actuals.iter().enumerate() {
             let dir = formals.get(i).map_or(sv_lang::ArgumentDirection::In, |f| {
                 f.formal_argument_direction()
             });
+            // an element of a queue, dynamic array or associative array: the callee holds a box that
+            // stands in for the element while the call lasts (`AggOp::BoxElem`, LRM 13.5.2)
+            if by_ref_ok
+                && dir == sv_lang::ArgumentDirection::Ref
+                && let Some(f) = formals.get(i)
+                && is_dynamic_element(*a)
+                && std::env::var_os("CARC_NO_ELEM_BOXES").is_none()
+                && let Some(ety) = a.expr_type().and_then(|t| self.lty(&t).ok())
+                && let Some(&bcls) = self.cx.classes.elem_boxes.get(&ety)
+                && self.real_mismatch(Some(*f), ety).is_none()
+                && let Some((p @ Place::Index(..), _)) = self.place(*a)
+                && matches!(
+                    p.root(),
+                    Some(
+                        Place::Var(_)
+                            | Place::Hier(..)
+                            | Place::Pkg(..)
+                            | Place::ClassField(..)
+                            | Place::ClassStatic(..)
+                    )
+                )
+            {
+                self.set_loc(sp);
+                let bx = self.b.emit(
+                    bcls,
+                    Op::Agg {
+                        op: AggOp::BoxElem,
+                        target: p.clone(),
+                        args: vec![],
+                        with: None,
+                    },
+                );
+                if let Place::Index(base, _) = p {
+                    unboxes.push((*base, bx));
+                }
+                let mut tmpl = Place::ClassField(bx, carc_ir::id::<carc_ir::FieldId>(0));
+                tmpl.values_mut(&mut |v| {
+                    let k = hole_vals.len();
+                    hole_vals.push(*v);
+                    *v = carc_ir::id::<ValueId>(k);
+                });
+                binds.push((f.id(), tmpl));
+                continue;
+            }
             if by_ref_ok
                 && let Some(f) = formals.get(i)
                 && (dir == sv_lang::ArgumentDirection::Ref
@@ -3939,6 +3984,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             Some((h, cs)) => self.vif_dispatch(h, cs, args, ty),
             None => self.b.emit(ty, Op::Call { callee, args }),
         };
+        // the references to queue / array elements end with the call
+        for (cont, bx) in unboxes {
+            let void = self.b.types().void();
+            self.b.emit(
+                void,
+                Op::Agg {
+                    op: AggOp::UnboxElem,
+                    target: cont,
+                    args: vec![bx],
+                    with: None,
+                },
+            );
+        }
         for (p, tmp, tty, cty) in copy_back {
             let v = self.b.read(Place::Local(tmp), tty);
             let v = if tty == cty {
@@ -4346,6 +4404,18 @@ fn bounds_of(w: u32, signed: bool) -> (i128, i128) {
 /// Does the actual `e` select an element of a dynamically sized array, queue or associative
 /// array? Such a `ref` argument may be outdated while the callee runs (LRM 13.5.2: the element
 /// goes on existing for the callee), so it stays a copy, not a place.
+/// Is `e` itself an element select of a queue, dynamic array or associative array (`q[i]`, not a
+/// member or part of one)?
+pub(crate) fn is_dynamic_element(e: Expression<'_>) -> bool {
+    e.kind() == EK::ElementSelect
+        && e.operands().first().is_some_and(|base| {
+            base.expr_type().is_some_and(|t| {
+                let t = t.canonical();
+                t.is_queue() || t.is_associative_array() || t.is_dynamically_sized_array()
+            })
+        })
+}
+
 fn names_dynamic_element(e: Expression<'_>) -> bool {
     let mut cur = e;
     loop {

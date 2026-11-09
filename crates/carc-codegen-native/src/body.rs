@@ -3011,6 +3011,59 @@ impl<'a, 'b> Em<'a, 'b> {
         self.after_call()
     }
 
+    /// `AggOp::BoxElem` / `UnboxElem` (`carc-interp` `box_elem`, `unbox_elem`): a `ref` formal's
+    /// reference to a queue, dynamic-array or associative-array element.
+    fn emit_elem_box(
+        &mut self,
+        vid: ValueId,
+        vd: &ValueDef,
+        op: AggOp,
+        target: &Place,
+        args: &[ValueId],
+    ) -> Res<()> {
+        let pr = self.resolve(target)?;
+        if !pr.val && !(op == AggOp::UnboxElem && pr.dsteps.is_empty()) {
+            return unsup("a reference to an element of a container held natively");
+        }
+        let l = format!("p{}", self.next_label());
+        let lines = pr.resolve_lines(&l);
+        match op {
+            AggOp::BoxElem => {
+                let Type::Class(c) = self.types().get(vd.ty) else {
+                    return unsup("element box of a non-class type");
+                };
+                let cls = c.index();
+                let Type::Class(_) = self.types().get(vd.ty) else {
+                    unreachable!()
+                };
+                let Pty::T(ety) = pr.pty else {
+                    return unsup("element reference of an untyped place");
+                };
+                let d = dflt(self.types(), ety, true);
+                let lines = lines.replace(
+                    &format!("break '{l} }}"),
+                    &format!("break '{l} dynv::new_box({cls}, {d}) }}"),
+                );
+                let code = format!(
+                    "'{l}: {{ {lines} dynv::box_elem(&mut {}, {}, {cls}, {d}) }}",
+                    pr.base(),
+                    pr.steps()
+                );
+                self.assign(vid, &code);
+            }
+            _ => {
+                let b = self.val_of(args[0])?;
+                let _ = writeln!(
+                    self.out,
+                    "'{l}: {{ {lines} dynv::unbox_elem(&mut {}, {}, &{b}); }}",
+                    pr.base(),
+                    pr.steps()
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// `Op::Agg` without a `with` clause (`carc-interp` `exec_agg`, via the `dynv` helpers).
     fn emit_agg(
         &mut self,
@@ -3023,6 +3076,9 @@ impl<'a, 'b> Em<'a, 'b> {
     ) -> Res<()> {
         if with.is_some() {
             return unsup("array method with clause");
+        }
+        if matches!(op, AggOp::BoxElem | AggOp::UnboxElem) {
+            return self.emit_elem_box(vid, vd, op, target, args);
         }
         let types = self.types();
         let pr = self.resolve(target)?;
@@ -3251,6 +3307,26 @@ impl<'a, 'b> Em<'a, 'b> {
                     | AggOp::PrevKey
             )
             && std::env::var_os("CARC_NO_AGG_PEEK").is_none();
+        // While an element is held by a `ref` formal its box sits in the container: the methods that
+        // reorder or resize the container keep the boxes, the others see the values.
+        let unbox_cur = !matches!(
+            op,
+            AggOp::PushBack
+                | AggOp::PushFront
+                | AggOp::PopBack
+                | AggOp::PopFront
+                | AggOp::Insert
+                | AggOp::Delete
+                | AggOp::DeleteAll
+                | AggOp::Reverse
+                | AggOp::Shuffle
+                | AggOp::Size
+                | AggOp::Exists
+                | AggOp::FirstKey
+                | AggOp::LastKey
+                | AggOp::NextKey
+                | AggOp::PrevKey
+        );
         let code = if in_place {
             format!(
                 "'{l}: {{ {lines} match dynv::peek_steps(&{}, {}, |cur: &Value| if cur.is_void() {{ None }} else {{ Some({tail}) }}).flatten() {{ Some(r) => r, None => {{ let cur: Value = {}; {tail} }} }} }}",
@@ -3259,7 +3335,12 @@ impl<'a, 'b> Em<'a, 'b> {
                 dflt(types, cty, true)
             )
         } else {
-            format!("'{l}: {{ {lines} let cur: Value = {get}; {body} {tail} }}")
+            let un = if unbox_cur {
+                "let cur = dynv::unbox_for_read(cur); "
+            } else {
+                ""
+            };
+            format!("'{l}: {{ {lines} let cur: Value = {get}; {un}{body} {tail} }}")
         };
         if rrt == Rt::Void {
             let _ = writeln!(self.out, "{code};");

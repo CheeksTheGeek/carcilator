@@ -79,6 +79,9 @@ pub(crate) struct ClassTable {
     /// box object so the callee can address it (`Place::ClassField` of the box handle). Local
     /// symbol to `(box class type, type of the value)`.
     pub boxed: HashMap<SymbolId, (TypeId, TypeId)>,
+    /// Box class (type) per element value type, for the elements of queues, dynamic and associative
+    /// arrays that are passed to a `ref` formal (`AggOp::BoxElem`).
+    pub elem_boxes: HashMap<TypeId, TypeId>,
 }
 
 impl ClassTable {
@@ -182,6 +185,23 @@ impl<'d> ClassSet<'d> {
         Some(cid)
     }
 
+    /// The one-field box class of the value type `vty`.
+    fn box_class_of(&mut self, out: &mut Design, vty: TypeId) -> TypeId {
+        match self.box_class.get(&vty) {
+            Some(&c) => c,
+            None => {
+                let mut c = Class::new("__Vbox", None);
+                c.fields.push((carc_ir::Symbol::new("v"), vty));
+                let cid = out.classes.push(c);
+                let cty = out.types.intern(carc_ir::Type::Class(cid));
+                self.table.base.push(None);
+                self.nfields.push(1);
+                self.box_class.insert(vty, cty);
+                cty
+            }
+        }
+    }
+
     /// Find the automatic locals below `n` that are passed to `ref` formals of module or package
     /// subroutines and give each a box class ([`ClassTable::boxed`]).
     pub(crate) fn scan_ref_locals(
@@ -204,6 +224,17 @@ impl<'d> ClassSet<'d> {
             let actuals = e.operands();
             for (f, a) in formals.iter().zip(actuals.iter()) {
                 if f.formal_argument_direction() != sv_lang::ArgumentDirection::Ref {
+                    continue;
+                }
+                // an element of a queue, dynamic array or associative array: its box class
+                if crate::expr::is_dynamic_element(*a)
+                    && let Some(t) = a.expr_type()
+                {
+                    self.declare_type(out, &t);
+                    if let Ok(vty) = lower_type(&mut out.types, &t, four, &self.table) {
+                        let cty = self.box_class_of(out, vty);
+                        self.table.elem_boxes.insert(vty, cty);
+                    }
                     continue;
                 }
                 let mut r = *a;
@@ -244,19 +275,7 @@ impl<'d> ClassSet<'d> {
                 let Ok(vty) = lower_type(&mut out.types, &t, four, &self.table) else {
                     continue;
                 };
-                let cty = match self.box_class.get(&vty) {
-                    Some(&c) => c,
-                    None => {
-                        let mut c = Class::new("__Vbox", None);
-                        c.fields.push((carc_ir::Symbol::new("v"), vty));
-                        let cid = out.classes.push(c);
-                        let cty = out.types.intern(carc_ir::Type::Class(cid));
-                        self.table.base.push(None);
-                        self.nfields.push(1);
-                        self.box_class.insert(vty, cty);
-                        cty
-                    }
-                };
+                let cty = self.box_class_of(out, vty);
                 self.table.boxed.insert(sym.id(), (cty, vty));
             }
         }

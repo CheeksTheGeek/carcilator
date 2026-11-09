@@ -275,3 +275,27 @@ fn main() {
     assert!(out.contains("q=5 dbl=10"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// t_multitop_inst_name_*: a library with no ports and no static unit (only an `initial`) has no
+/// static partition to plan; the `V<top>` class the C ABI wraps must still be generated (the
+/// build used to die with "cannot find type ContextRef / Vsub").
+#[test]
+fn portless_initial_only_library_still_gets_its_model() {
+    let dir = scratch("portless");
+    let mdir = dir.join("obj");
+    std::fs::write(
+        dir.join("sub.sv"),
+        "module sub;\n  initial $display(\"In '%m'\");\nendmodule\n",
+    )
+    .expect("design");
+    run(carcilator().current_dir(&dir).args([
+        "-cc", "--prefix", "Vlib_sub", "-Mdir", "obj", "--lib-create", "sub", "--top-module",
+        "sub", "sub.sv",
+    ]));
+    run(Command::new("make")
+        .args(["-C"])
+        .arg(&mdir)
+        .args(["-f", "Vlib_sub.mk", "libsub.a"]));
+    assert!(mdir.join("libsub.a").exists(), "libsub.a missing");
+    let _ = std::fs::remove_dir_all(Path::new(&dir));
+}

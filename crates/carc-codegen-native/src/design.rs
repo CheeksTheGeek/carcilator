@@ -760,8 +760,15 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
     let keep = crate::stat::AnalysisCache::new(design);
     let mut excluded_rounds = 0;
     let planned = loop {
-        let planned = match crate::stat::plan(design, true, testbench.is_some(), false, lay.max_ops)
-        {
+        // A testbench or the `--lib-create` glue wraps the typed `V<top>` model, which only a plan
+        // describes: a design with nothing static (only `initial` blocks) still gets one.
+        let planned = match crate::stat::plan(
+            design,
+            true,
+            testbench.is_some() || lay.needs_model,
+            false,
+            lay.max_ops,
+        ) {
             Ok(Some(p)) if !p.lazy.is_empty() => match emit_with(design, Some(p), testbench, lay) {
                 Err(GenError::Unsupported(m)) if m == LAZY_RETRY => {
                     crate::stat::plan(design, false, testbench.is_some(), false, lay.max_ops)

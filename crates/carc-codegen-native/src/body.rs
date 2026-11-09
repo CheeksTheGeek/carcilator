@@ -4585,6 +4585,13 @@ impl<'a, 'b> Em<'a, 'b> {
                 let e = format!("k.ctx.time as f64 / {tf}u64 as f64");
                 self.assign(vid, &e);
             }
+            SysFn::Urandom if !vals.is_empty() => {
+                let e = format!(
+                    "BitVec::from_u64({out_w}, u64::from(k.ctx.urandom_seeded_ii({}.to_u64().unwrap_or(0) as u32)))",
+                    self.vn(vals[0])
+                );
+                self.assign(vid, &e);
+            }
             SysFn::Random | SysFn::Urandom => {
                 let e = format!("BitVec::from_u64({out_w}, u64::from(k.ctx.random_i()))");
                 self.assign(vid, &e);

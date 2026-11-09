@@ -4019,6 +4019,14 @@ impl<'a> Fast<'a> {
                 let e = format!("(({cx}.time + {tf}u64 / 2) / {tf}u64)");
                 self.set(vid, &conv(&e, 64, w));
             }
+            SysFn::Urandom if !vals.is_empty() => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let e = format!(
+                    "u64::from({cx}.urandom_seeded_ii({} as u32))",
+                    self.vn(vals[0])
+                );
+                self.set(vid, &conv(&e, 64, w));
+            }
             SysFn::Random | SysFn::Urandom => {
                 // One draw of the shared generator, in program order, like the event-driven
                 // body (`body.rs`): a static unit runs only when it is due (it is a unit with a

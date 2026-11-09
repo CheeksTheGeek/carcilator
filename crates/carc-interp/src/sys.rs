@@ -233,6 +233,11 @@ impl<'d> Interp<'d> {
             SysFn::RealTime => {
                 Value::Real(self.ctx.time as f64 / self.tfactor(fr.inst).max(1) as f64)
             }
+            // `$urandom(seed)` (18.13.1): the same seed always gives the same value
+            SysFn::Urandom if int_arg(0).is_some() => Value::u(
+                out_w,
+                u64::from(self.ctx.urandom_seeded_ii(int_arg(0).unwrap_or(0) as u32)),
+            ),
             SysFn::Random | SysFn::Urandom => Value::u(out_w, u64::from(self.ctx.random_i())),
             SysFn::RngEnsure | SysFn::RngSet => {
                 let bytes = |k: usize| match ids.get(k).map(|v| &fr.vals[v.index()]) {

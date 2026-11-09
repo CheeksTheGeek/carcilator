@@ -30,6 +30,7 @@
 mod agg;
 mod assertctl;
 mod assertion;
+mod checker;
 mod class;
 mod clocking;
 mod codecov;

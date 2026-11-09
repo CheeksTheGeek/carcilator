@@ -37,6 +37,9 @@ pub(crate) enum Item<'d> {
     /// The delay line of input item `.1` of clocking block `.0` with a positive input skew: it
     /// keeps the signal `skew` time units behind, which the clocking event then samples.
     ClockDelay(usize, usize),
+    /// The continuous assignment of output formal `.2` of checker instance `.0` (connection
+    /// `.1`) to its actual argument (`checker.rs`).
+    CheckerOut(SSym<'d>, usize, SSym<'d>),
     /// A built-in gate instance (`prim.rs`).
     Gate(SSym<'d>, &'static str),
     /// A combinational UDP instance: instance, primitive.
@@ -294,6 +297,12 @@ pub(crate) fn flatten<'d>(scope: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>
                 let mut tmp = Vec::new();
                 flatten_array(m, prefix, &mut tmp);
                 out.extend(tmp);
+            }
+            // A checker instance (IEEE 1800-2023 17.3) is a scope of the enclosing definition:
+            // its variables, processes and assertions are one copy per instantiation.
+            YK::CheckerInstance => {
+                out.push((m, prefix.to_string()));
+                flatten(m, &format!("{prefix}{}.", m.name()), out);
             }
             _ => out.push((m, prefix.to_string())),
         }
@@ -642,6 +651,8 @@ impl<'d> P1<'d> {
         let mut dirs: HashMap<String, PortDir> = HashMap::new();
         let mut port_order: Vec<String> = Vec::new();
         let mut port_inits: HashMap<String, Expression<'d>> = HashMap::new();
+        // Initial values of checker output formals (17.2), by formal.
+        let mut out_inits: HashMap<SymbolId, Expression<'d>> = HashMap::new();
         for m in body.members() {
             if m.kind() == YK::Port {
                 let d = match m.port_direction() {
@@ -705,7 +716,7 @@ impl<'d> P1<'d> {
                 self.classes.declare_scope(&mut self.out, *m);
             }
             match m.kind() {
-                YK::Variable | YK::Net => {
+                YK::Variable | YK::Net | YK::FormalArgument => {
                     let is_net = m.kind() == YK::Net;
                     let port = if prefix.is_empty() {
                         dirs.get(m.name()).copied()
@@ -815,6 +826,9 @@ impl<'d> P1<'d> {
                     {
                         info.port_inits.insert(v, *i);
                     }
+                    if let Some(i) = out_inits.get(&m.id()) {
+                        info.port_inits.insert(v, *i);
+                    }
                     if is_net && (m.initializer().is_some() || info.port_inits.contains_key(&v)) {
                         info.items.push(Item::NetInit(*m, v));
                         if !crate::prim::pair_is_default(&m.net_drive_strength()) {
@@ -897,7 +911,22 @@ impl<'d> P1<'d> {
                 }
                 YK::PrimitiveInstance => self.add_primitive(di, *m),
                 YK::ProceduralBlock => self.infos[di].items.push(Item::Proc(*m)),
+                YK::CheckerInstance => {
+                    for (i, f) in crate::checker::formals(*m) {
+                        if f.kind() == YK::FormalArgument
+                            && let Some(init) = m
+                                .checker_instance_connections()
+                                .nth(i)
+                                .and_then(|c| c.output_initial_expr())
+                        {
+                            out_inits.insert(f.id(), init);
+                        }
+                    }
+                    self.infos[di].items.extend(crate::checker::out_items(*m));
+                }
                 YK::Instance
+                | YK::Checker
+                | YK::AssertionPort
                 | YK::Port
                 | YK::Modport
                 | YK::ModportPort
@@ -2488,6 +2517,7 @@ fn lower_item<'d>(
             (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
         }
         Item::Proc(s) => lower_proc(cx, types, s),
+        Item::CheckerOut(i, k, f) => crate::checker::lower_checker_out(cx, types, i, k, f),
         Item::ClockEvent(ci) => crate::clocking::lower_clock_event(cx, types, ci),
         Item::ClockItem(ci, k) => crate::clocking::lower_clock_input(cx, types, ci, k),
         Item::ClockDrive(ci, k) => crate::clocking::lower_clock_drive(cx, types, ci, k),
@@ -2668,7 +2698,7 @@ fn own_iface_alias(info: &DefInfo<'_>, inst: SymbolId, key: &str, member: &str) 
 
 /// The target of a port connection: the left operand of the assignment slang wraps an inout or
 /// output connection in.
-fn lvalue_of(e: sv_lang::Expression<'_>) -> sv_lang::Expression<'_> {
+pub(crate) fn lvalue_of(e: sv_lang::Expression<'_>) -> sv_lang::Expression<'_> {
     if e.kind() == sv_lang_kinds::ExpressionKind::Assignment {
         e.operands().first().copied().unwrap_or(e)
     } else {

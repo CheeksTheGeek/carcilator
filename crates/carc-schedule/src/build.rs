@@ -41,6 +41,10 @@ fn forces_are_static(
     u: &carc_analyze::Unit,
     static_force: &HashSet<(usize, usize)>,
 ) -> bool {
+    // (The follower of a `force`/`assign` site, a combinational `always @*` that re-applies the
+    // expression, stays event-driven: a static comb unit that force-writes part of a variable
+    // another comb unit drives is one dirty-driven step with that driver, which then runs again
+    // at a `release` and overwrites the released value.)
     if static_force.is_empty()
         || u.class != UnitClass::Clocked
         || std::env::var_os("CARC_NO_FORCE_UNITS").is_some()
@@ -316,6 +320,11 @@ fn array_loop_settle() -> bool {
 
 fn loop_split_enabled() -> bool {
     std::env::var_os("CARC_NO_LOOP_SPLIT").is_none()
+}
+
+/// `CARC_NO_FOLLOWER_PRIVATE=1`: the reads of a force follower make the operands observable again.
+fn follower_reads_counted() -> bool {
+    std::env::var_os("CARC_NO_FOLLOWER_PRIVATE").is_some()
 }
 
 /// A loop cut down to the units on bit-level feedback paths (`Sched::loop_groups`).
@@ -946,6 +955,23 @@ impl<'a> Sched<'a> {
                 members.len()
             );
         }
+    }
+
+    /// A hidden variable of the `force`/`assign` lowering (`carc-elab` `force.rs`: site number,
+    /// epoch snapshot, epochs, `force` flag). Its writers set it to values that only the site
+    /// followers read, and a follower re-applies an expression whose operands are tracked on
+    /// their own, so the order of its blocking writes against a reader is not observable.
+    fn is_force_state(&self, c: CellId) -> bool {
+        let CellKind::Var(inst, v) = self.g.cells[c].kind else {
+            return false;
+        };
+        let n = self.d.defs[self.d.insts[inst].def].vars[v].name.as_str();
+        ["__Vfact", "__Vfsnap", "__Vfepoch", "__Vaepoch", "__Vfon"]
+            .iter()
+            .any(|p| {
+                n.strip_prefix(p)
+                    .is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit()))
+            })
     }
 
     fn cell_name(&self, c: CellId) -> String {
@@ -1844,9 +1870,16 @@ impl<'a> Sched<'a> {
         // run in, nothing observes the stored value (`random_key_size` of the Caliptra testbench,
         // assigned by 384 generate copies and read only inside the one that forces with it).
         // `CARC_NO_UNREAD_PRIVATE=1` switches the rule off.
+        // The follower of a `force`/`assign` site (a combinational unit that re-applies the
+        // expression, `carc-elab` `force.rs`) reads the expression's operands: it runs after
+        // the clocked writers settled and ends with the last write whatever their order, so its
+        // read does not make an operand observable either.
         let nonread = {
             let mut buf = carc_analyze::AccessBuf::default();
             for u in units.iter() {
+                if u.flags.forces && u.class.is_comb_like() && !follower_reads_counted() {
+                    continue;
+                }
                 let rs = u
                     .reads
                     .iter()
@@ -1967,7 +2000,9 @@ impl<'a> Sched<'a> {
         for (uid, u) in units.iter_enumerated() {
             if u.class.is_edge() {
                 for a in u.writes.subtract(&u.writes_nba).iter() {
-                    if is_private(a.slot, a.lo, a.hi) {
+                    if is_private(a.slot, a.lo, a.hi)
+                        || self.is_force_state(CellId::new(a.slot.index()))
+                    {
                         continue;
                     }
                     cand.entry(a.slot).or_default().push((uid.index(), *a));

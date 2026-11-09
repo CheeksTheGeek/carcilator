@@ -64,7 +64,10 @@ fn labelled_concurrent_assertion() {
     assert!(!build.contains("%Error"), "{build}");
     assert_eq!(
         out,
-        "[45] %Error: t.sv:4: Assertion failed in top.u.LBL: too big 4\n\
+        // The action block of a concurrent assertion runs in the Reactive region (IEEE 1800-2023
+        // 16.14.1), after the nonblocking update of the tick that failed it: `c` is 5, the
+        // assertion saw the sampled 4.
+        "[45] %Error: t.sv:4: Assertion failed in top.u.LBL: too big 5\n\
          %Error: t.sv:4: Verilog $stop\nAborting...\n"
     );
 }

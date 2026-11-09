@@ -271,6 +271,28 @@ impl<'d> Interp<'d> {
                 out_w,
                 u64::from(self.ctx.urandom_seeded_ii(int_arg(0).unwrap_or(0) as u32)),
             ),
+            // `$random(seed)` (18.13.2): the seed variable is inout. Its value seeds the draw and
+            // the next seed is stored back (`VL_RANDOM_SEEDED_II`), so a testbench that reseeds
+            // the thread stream elsewhere still sees a sequence of distinct values.
+            SysFn::Random if matches!(args.first(), Some(Arg::Place(_))) => {
+                let Some(Arg::Place(p)) = args.first() else {
+                    unreachable!()
+                };
+                match self.resolve(&fr.env(), p)? {
+                    Some((loc, pty)) => {
+                        let mut seed = match self.get_loc(&loc) {
+                            Value::Bits(b) => b.low_u64() as u32,
+                            _ => 0,
+                        };
+                        let r = self.ctx.random_seeded_ii(&mut seed);
+                        let v = self
+                            .coerce_pty(pty, Value::Bits(BitVec::from_u64(32, u64::from(seed))));
+                        self.store(&loc, pty, v, None);
+                        Value::u(out_w, u64::from(r))
+                    }
+                    None => Value::u(out_w, u64::from(self.ctx.random_i())),
+                }
+            }
             SysFn::Random | SysFn::Urandom => Value::u(out_w, u64::from(self.ctx.random_i())),
             SysFn::RngEnsure | SysFn::RngSet => {
                 let bytes = |k: usize| match ids.get(k).map(|v| &fr.vals[v.index()]) {

@@ -1047,9 +1047,26 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         })
     }
 
+    /// Does the statement contain a deferred assertion itself? Only such a process queues
+    /// reports that its resumptions flush; counting them in every process of a design that has
+    /// one would make each `always_comb` keep state (BlackParrot: 4900 units left the static
+    /// schedule).
+    fn has_deferred_stmt(s: Statement<'d>) -> bool {
+        if s.kind() == SK::ImmediateAssertion
+            && (s.is_deferred_assertion() == Some(true) || s.is_final_assertion() == Some(true))
+        {
+            return true;
+        }
+        s.as_sem_node()
+            .children()
+            .iter()
+            .filter_map(|c| c.as_statement())
+            .any(Self::has_deferred_stmt)
+    }
+
     /// The start of a process body: a new activation of it (a flush point).
-    pub(crate) fn start_epoch(&mut self) {
-        if self.cx.in_class || !self.design_has_deferred() {
+    pub(crate) fn start_epoch(&mut self, body: Statement<'d>) {
+        if self.cx.in_class || !self.design_has_deferred() || !Self::has_deferred_stmt(body) {
             return;
         }
         let u32t = self.b.types().bits(32, false, false);

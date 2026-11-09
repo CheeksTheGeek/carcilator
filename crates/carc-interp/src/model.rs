@@ -92,11 +92,16 @@ impl InterpModel {
     ) -> InterpModel {
         ctx.check_new_model(name);
         opts.top_name = Some(name.to_owned());
+        let legacy = opts.legacy_random_stream;
         let mut it = Interp::new(d, opts, Context::new());
         if let Some(h) = DPI_FACTORY.with(|f| f.borrow().as_ref().map(|f| f(ctx))) {
             it.set_dpi_host(h);
         }
         ctx.with(|c| {
+            // the model's steps run on the shared context, not the construction-time one
+            if legacy {
+                c.set_legacy_random_stream(true);
+            }
             c.set_time_precision(i32::from(d.timescale.precision.0));
             c.set_time_unit(i32::from(d.timescale.unit.0));
         });

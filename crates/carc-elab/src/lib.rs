@@ -36,6 +36,7 @@ mod codecov;
 mod covergroup;
 mod defs;
 mod enummeth;
+mod events;
 mod expr;
 mod fsmcov;
 mod loc;

@@ -39,3 +39,20 @@ PASS 15.5.4.wait_order-success
 PASS 15.5.4.wait_order-fail-else
 # probe wait_order_repeat
 PASS 15.5.4.wait_order-repeat-preceding
+# probe null_waiters
+PASS 15.5.5.2.null-waiters-never-wake
+# probe decl_alias_reassign
+PASS 15.5.5.1.decl-alias-keeps-old-object
+PASS 15.5.5.1.decl-alias-old-object-triggers
+# probe array_elem
+PASS 15.5.5.1.array-element-merge
+PASS 15.5.5.1.array-element-own-object
+# probe event_arg
+PASS 15.5.5.1.event-argument-of-merged
+# probe cond_arm
+PASS 15.5.5.1.conditional-source
+# probe two_instances
+PASS 15.5.5.1.instance-0-own-object
+PASS 15.5.5.1.instance-1-merged
+# probe trigger_through_assign_chain
+PASS 15.5.5.1.chain-trigger-via-last

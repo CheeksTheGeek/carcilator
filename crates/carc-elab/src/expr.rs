@@ -2007,6 +2007,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     fn expr_inner(&mut self, e: Expression<'d>, t: &Type<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
+        // an event used as a value: the object number of a dynamic event (`events.rs`)
+        if t.canonical().is_event()
+            && let Some(v) = self.ev_value(e)
+        {
+            return v;
+        }
         match e.kind() {
             EK::StringLiteral => {
                 if t.canonical().is_string() {
@@ -2874,6 +2880,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if st.is_null() && tc.is_class() {
             return self.b.konst(ty, Const::Null);
         }
+        if st.is_null() && tc.is_event() {
+            // the null event: object 0
+            let ht = self.b.types().bits(32, false, false);
+            return self.b.konst(ht, Const::uint(32, 0));
+        }
         if st.is_null() && tc.is_chandle() {
             self.set_loc(sp);
             return self.b.konst(ty, Const::uint(64, 0));
@@ -3097,7 +3108,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         {
             return self.short_circuit(op, l, r, sp);
         }
-        let (a, b) = if is_vif(l) || is_vif(r) {
+        let is_ev = |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_event());
+        let (a, b) = if is_ev(l) || is_ev(r) {
+            // events compare as objects: the object numbers, `null` being 0
+            let h = |me: &mut Self, x: Expression<'d>| match me.ev_value(x) {
+                Some(v) => v,
+                None => me.expr(x),
+            };
+            (h(self, l), h(self, r))
+        } else if is_vif(l) || is_vif(r) {
             // `vif == null`: the null side is the zero handle.
             let h = |me: &mut Self, x: Expression<'d>| {
                 if x.expr_type().is_some_and(|t| t.canonical().is_null()) {
@@ -3119,8 +3138,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             (self.expr(l), self.expr(r))
         };
         self.set_loc(sp);
-        if l.expr_type()
-            .is_some_and(|t| t.canonical().is_class() || t.canonical().is_null())
+        if !is_ev(l)
+            && !is_ev(r)
+            && l.expr_type()
+                .is_some_and(|t| t.canonical().is_class() || t.canonical().is_null())
         {
             let ne = matches!(op, BinaryOp::Inequality | BinaryOp::CaseInequality);
             return self.handle_compare(a, b, ne, ty);
@@ -3428,6 +3449,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let mut val = self.expr(rhs);
         if compound {
             self.lv_stack.pop();
+        }
+        // `e1 = e2` of dynamic events: the variable becomes a reference to the object `e2`
+        // names now (`events.rs`: stored as the object number plus one)
+        if !compound
+            && lhs.expr_type().is_some_and(|t| t.canonical().is_event())
+            && !matches!(self.b.types().get(pty), carc_ir::Type::Event)
+        {
+            let one = self.b.uint(32, 1);
+            val = self.b.bin(BinOp::Add, val, one);
         }
         // A procedural assignment of a Z literal makes its target a tri-state driver
         // (V3Tristate): the variable becomes a net the processes drive (`zset`).

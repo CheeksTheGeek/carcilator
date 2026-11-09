@@ -173,6 +173,14 @@ pub(crate) struct DefInfo<'d> {
     /// `output x`): a connection of such an output to a net of the parent merges the two nets
     /// (IEEE 1800-2023 23.3.3.1, net collapsing).
     pub wire_ports: HashSet<VarId>,
+    /// Event variables used as objects (`events.rs`), by symbol.
+    pub ev_dyn: HashSet<SymbolId>,
+    /// Dynamic event variable to its first object in the pool (`__Vevpool`).
+    pub ev_base: HashMap<VarId, u32>,
+    /// Objects handed out so far (object 0 is `null`).
+    pub ev_next: u32,
+    /// The pool of event objects, when the definition has dynamic events.
+    pub ev_pool: Option<VarId>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -598,6 +606,10 @@ impl<'d> P1<'d> {
                     port_inits: HashMap::new(),
                     udp_init: Vec::new(),
                     wire_ports: HashSet::new(),
+                    ev_dyn: HashSet::new(),
+                    ev_base: HashMap::new(),
+                    ev_next: 1,
+                    ev_pool: None,
                 });
                 (i, true)
             }
@@ -672,6 +684,7 @@ impl<'d> P1<'d> {
             self.out.defs[carc_ir::id::<DefId>(di)].time_precision = TimeUnit(pr);
         }
         let did: DefId = carc_ir::id(di);
+        self.infos[di].ev_dyn = crate::events::dynamic_events(members);
         for (m, prefix) in members {
             let name = format!("{prefix}{}", m.name());
             match m.kind() {
@@ -743,6 +756,13 @@ impl<'d> P1<'d> {
                     let Some(ty) = self.type_of(*m, "variable", keep4) else {
                         continue;
                     };
+                    // an event used as an object is a handle into the definition's pool
+                    let (ty, ev_objs) = match crate::events::handle_type(&mut self.out.types, ty) {
+                        Some((h, n)) if !is_net && self.infos[di].ev_dyn.contains(&m.id()) => {
+                            (h, Some(n))
+                        }
+                        _ => (ty, None),
+                    };
                     let proc_tri = !is_net
                         && self
                             .mode
@@ -799,9 +819,14 @@ impl<'d> P1<'d> {
                         info.wire_ports.insert(v);
                     }
                     info.var_of.insert(m.id(), v);
+                    if let Some(n) = ev_objs {
+                        info.ev_base.insert(v, info.ev_next);
+                        info.ev_next += n;
+                    }
                     // `event e2 = e1;` makes `e2` another name of the same synchronisation
                     // object (LRM 15.5.5): in a declaration it is a static alias.
                     if !is_net
+                        && ev_objs.is_none()
                         && m.declared_type()
                             .or_else(|| m.value_type())
                             .is_some_and(|t| t.canonical().is_event())
@@ -939,6 +964,32 @@ impl<'d> P1<'d> {
                     m.name()
                 )),
             }
+        }
+        // The pool of event objects the dynamic events of this definition refer to.
+        if self.infos[di].ev_next > 1 {
+            let n = self.infos[di].ev_next;
+            let ev = self.out.types.event();
+            let ty = self.out.types.unpacked(
+                ev,
+                carc_ir::Range {
+                    left: 0,
+                    right: n as i32 - 1,
+                },
+            );
+            let v = self.out.defs[did].vars.push(Var {
+                name: Symbol::new("__Vevpool"),
+                ty,
+                kind: VarKind::Variable {
+                    lifetime: Lifetime::Static,
+                },
+                init: None,
+                attrs: VarAttrs::default(),
+                loc: SrcLoc::NONE,
+            });
+            let info = &mut self.infos[di];
+            info.ev_pool = Some(v);
+            info.var_ty.push(ty);
+            info.var_syms.push(None);
         }
         // Funcs need placeholders so FuncIds are valid before the bodies exist; the worker pushes
         // the real ones in the same order.
@@ -1888,7 +1939,21 @@ fn build_def<'d>(
         let b = BodyBuilder::new(&mut types);
         let mut lw = Lower::new(&mut cx, b);
         lw.expr4 = lw.cx.expr4_item();
-        let v = lw.expr(init);
+        let v = if info.ev_base.contains_key(&carc_ir::id::<VarId>(vi)) {
+            // a dynamic event starts as a reference to the object of `init` (or `null`)
+            let mut x = init;
+            while x.kind() == sv_lang_kinds::ExpressionKind::Conversion {
+                match x.operands().first().copied().or_else(|| x.operand()) {
+                    Some(y) => x = y,
+                    None => break,
+                }
+            }
+            let obj = lw.ev_value(x).unwrap_or_else(|| lw.expr(init));
+            let one = lw.b.uint(32, 1);
+            lw.b.bin(carc_ir::BinOp::Add, obj, one)
+        } else {
+            lw.expr(init)
+        };
         lw.expr4 = false;
         let v = lw.fit(v, ty);
         // Line coverage counts a module variable's initialiser as an `initial` block.

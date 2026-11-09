@@ -451,8 +451,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let evs = s.wait_order_events();
         let mut places = Vec::new();
         for e in &evs {
-            match self.place(*e) {
-                Some((p, _)) => places.push(p),
+            match self.ev_object(*e) {
+                Some((p, _, _)) => places.push(p),
                 None => {
                     self.unsup(sp, "wait_order event");
                     return;
@@ -584,7 +584,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "event trigger without a target");
             return;
         };
-        let Some((pl, _)) = self.place(target) else {
+        let Some((pl, _, obj)) = self.ev_object(target) else {
             self.unsup(sp, "event trigger target");
             return;
         };
@@ -595,8 +595,25 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else {
             carc_ir::Op::Trigger(pl)
         };
+        // triggering `null` does nothing (LRM 15.5.5.2)
+        let emit = |this: &mut Self, op: carc_ir::Op| match obj {
+            None => {
+                this.b.emit(vt, op);
+            }
+            Some(o) => {
+                let ht = this.b.types().bits(32, false, false);
+                let z = this.b.konst(ht, carc_ir::Const::uint(32, 0));
+                let live = this.b.bin(carc_ir::BinOp::Ne, o, z);
+                let (go, done) = (this.b.new_block(), this.b.new_block());
+                this.b.branch(live, go, done);
+                this.b.switch_to(go);
+                this.b.emit(vt, op);
+                this.b.jump(done);
+                this.b.switch_to(done);
+            }
+        };
         let Some(tc) = delayed else {
-            self.b.emit(vt, op);
+            emit(self, op);
             return;
         };
         // `->> #d e` / `->> @(ev) e` (LRM 15.5.1): the trigger is scheduled after the delay or
@@ -630,7 +647,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             _ => self.unsup(sp, "this timing control on an event trigger"),
         }
-        self.b.emit(vt, op);
+        emit(self, op);
         self.b.jump(resume);
         self.fork_depth -= 1;
         self.named_blocks = outer;

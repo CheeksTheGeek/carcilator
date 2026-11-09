@@ -68,7 +68,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let mut loop_terms = Vec::new();
         for lt in &plan {
             let first = self.b.body().values.len();
-            let v = self.expr(lt.expr);
+            let v = self.lterm_value(lt.expr);
             let ty = self.b.ty(v);
             let l = self.b.local("$ev_snap", ty);
             self.b.assign(Place::Local(l), v);
@@ -117,7 +117,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let bit = self.b.types().bits(1, false, false);
         let mut any = self.b.uint(1, 0);
         for (lt, (l, ty)) in plan.iter().zip(snaps) {
-            let cur = self.expr(lt.expr);
+            let cur = self.lterm_value(lt.expr);
             let old = self.b.read(Place::Local(l), ty);
             let is_bits = self.b.types().bits_info(ty).is_some();
             let fired = match lt.edge {
@@ -353,6 +353,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 let places = match multi {
                     Some(m) => m.places,
+                    None if e.expr_type().is_some_and(|t| t.canonical().is_event()) => {
+                        match self.ev_object(e) {
+                            Some((p, ty, _)) => vec![(p, ty)],
+                            None => return false,
+                        }
+                    }
                     None => match self.place(e) {
                         Some(p) => vec![p],
                         None => return false,
@@ -386,6 +392,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 false
             }
         }
+    }
+
+    /// The value an event control's signal has now; an event is read through its object
+    /// (`events.rs`), not by its number.
+    fn lterm_value(&mut self, e: Expression<'d>) -> carc_ir::ValueId {
+        if e.expr_type().is_some_and(|t| t.canonical().is_event())
+            && let Some((p, ty, _)) = self.ev_object(e)
+        {
+            return self.b.read(p, ty);
+        }
+        self.expr(e)
     }
 
     /// Does the address of the signal `e` depend on a value that can change while a process

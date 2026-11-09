@@ -240,11 +240,51 @@ pub(crate) fn lower_clock_input<'d>(
                 let v = lw.fit(v, ty);
                 lw.b.assign(Place::Var(var), v);
             }
-            Skew::Delay(_) => lw.unsup(sp, "clocking input skew greater than zero"),
+            Skew::Delay(_) => {
+                // The delay line holds the signal as it was `skew` time units ago; it has
+                // settled in the NBA region, before the Observed one.
+                kind = ProcKind::Observed;
+                let dly = lw.cx.info().clocking[ci].items[k].delayed;
+                match dly {
+                    Some(d) => {
+                        let v = lw.b.read(Place::Var(d), ty);
+                        lw.b.assign(Place::Var(var), v);
+                    }
+                    None => lw.unsup(sp, "clocking input skew greater than zero"),
+                }
+            }
         }
     }
     lw.b.ret(None);
     (kind, sens, lw.b.finish())
+}
+
+/// Delay line of an input clockvar with a positive skew (`Item::ClockDelay`): the signal, as it
+/// was `skew` time units before now, is what the clocking event samples (IEEE 1800-2023 14.4).
+pub(crate) fn lower_clock_delay<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    ci: usize,
+    k: usize,
+) -> (ProcKind, Sensitivity, Body) {
+    let b = BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    let skew = lw.effective_input_skew(ci, k);
+    let target = lw.clockvar_target(ci, k);
+    let dly = lw.cx.info().clocking[ci].items[k].delayed;
+    if let (Some(Skew::Delay(e)), Some(t), Some(d)) = (skew, target, dly) {
+        let ty = lw.cx.info().var_ty[d.index()];
+        let v = lw.expr(t);
+        let v = lw.fit(v, ty);
+        let amt = lw.delay_value(e);
+        lw.b.write(
+            Place::Var(d),
+            v,
+            WriteKind::NonBlocking { delay: Some(amt) },
+        );
+    }
+    lw.b.ret(None);
+    (ProcKind::AlwaysComb, Sensitivity::Implicit, lw.b.finish())
 }
 
 /// Drive process of an output or inout clockvar (`Item::ClockDrive`).

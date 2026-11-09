@@ -34,6 +34,9 @@ pub(crate) enum Item<'d> {
     ClockItem(usize, usize),
     /// The drive process of output or inout item `.1` of clocking block `.0`.
     ClockDrive(usize, usize),
+    /// The delay line of input item `.1` of clocking block `.0` with a positive input skew: it
+    /// keeps the signal `skew` time units behind, which the clocking event then samples.
+    ClockDelay(usize, usize),
     /// A built-in gate instance (`prim.rs`).
     Gate(SSym<'d>, &'static str),
     /// A combinational UDP instance: instance, primitive.
@@ -66,6 +69,8 @@ pub(crate) struct ClockItemInfo<'d> {
     pub out_var: Option<VarId>,
     /// Flag set by a drive, cleared when the drive takes effect.
     pub driven: Option<VarId>,
+    /// The delay line of an input with a positive skew (`Item::ClockDelay`).
+    pub delayed: Option<VarId>,
 }
 
 pub(crate) struct ChildInfo<'d> {
@@ -1046,6 +1051,8 @@ impl<'d> P1<'d> {
             let inout = matches!(dir, sv_lang::ArgumentDirection::InOut);
             let out_var = inout.then(|| new_var(self, format!("{nm}.drive"), ty, None));
             let driven = (out || inout).then(|| new_var(self, format!("{nm}.driven"), bit, None));
+            let delayed = (!out && Self::positive_input_skew(m, cb))
+                .then(|| new_var(self, format!("{nm}.delayed"), ty, None));
             self.infos[di].var_of.insert(m.id(), var);
             items.push(ClockItemInfo {
                 sym: m,
@@ -1053,6 +1060,7 @@ impl<'d> P1<'d> {
                 var,
                 out_var,
                 driven,
+                delayed,
             });
         }
         let ci = self.infos[di].clocking.len();
@@ -1073,12 +1081,33 @@ impl<'d> P1<'d> {
         for k in 0..n {
             let dir = self.infos[di].clocking[ci].items[k].dir;
             if !matches!(dir, sv_lang::ArgumentDirection::Out) {
+                if self.infos[di].clocking[ci].items[k].delayed.is_some() {
+                    self.infos[di].items.push(Item::ClockDelay(ci, k));
+                }
                 self.infos[di].items.push(Item::ClockItem(ci, k));
             }
             if !matches!(dir, sv_lang::ArgumentDirection::In) {
                 self.infos[di].items.push(Item::ClockDrive(ci, k));
             }
         }
+    }
+
+    /// Does clockvar `m` of `cb` have an input skew that is a positive delay (14.4)?
+    fn positive_input_skew(m: SSym<'d>, cb: SSym<'d>) -> bool {
+        let mut sk = m.clock_var_input_skew();
+        if !sk.has_value() {
+            sk = cb.clocking_block_default_input_skew();
+        }
+        sk.delay
+            .and_then(|d| d.as_timing_control())
+            .is_some_and(|tc| {
+                tc.kind() == sv_lang_kinds::TimingControlKind::Delay
+                    && tc
+                        .children()
+                        .first()
+                        .and_then(|c| c.as_expression())
+                        .is_none_or(|e| crate::expr::Lower::const_i64(e) != Some(0))
+            })
     }
 
     /// Whether the clocking block was declared `default clocking`.
@@ -2368,6 +2397,7 @@ fn lower_item<'d>(
         Item::ClockEvent(ci) => crate::clocking::lower_clock_event(cx, types, ci),
         Item::ClockItem(ci, k) => crate::clocking::lower_clock_input(cx, types, ci, k),
         Item::ClockDrive(ci, k) => crate::clocking::lower_clock_drive(cx, types, ci, k),
+        Item::ClockDelay(ci, k) => crate::clocking::lower_clock_delay(cx, types, ci, k),
         Item::Gate(i, g) => {
             let mut lw = Lower::new(cx, BodyBuilder::new(types));
             lw.lower_gate(i, g);

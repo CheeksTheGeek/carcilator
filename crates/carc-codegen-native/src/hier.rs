@@ -1224,8 +1224,23 @@ pub(crate) fn emit_planned(
         let nfields =
             ifields.lines().count() + gfields.values().map(|b| b.lines().count()).sum::<usize>();
         let mut group_structs = String::new();
+        let mut init_tabs: std::collections::HashMap<
+            usize,
+            std::collections::HashMap<String, usize>,
+        > = Default::default();
         for (j, body) in &gfields {
-            let _ = writeln!(group_structs, "pub struct WI{i}g{j} {{\n{body}}}\n");
+            match crate::inittab::prepare_group(body) {
+                Some((b, slots)) => {
+                    let _ = writeln!(
+                        group_structs,
+                        "#[repr(C)]\npub struct WI{i}g{j} {{\n{b}}}\n"
+                    );
+                    init_tabs.insert(*j, slots);
+                }
+                None => {
+                    let _ = writeln!(group_structs, "pub struct WI{i}g{j} {{\n{body}}}\n");
+                }
+            }
             let _ = writeln!(ifields, "    pub g{j}: WI{i}g{j},");
         }
         inst_structs.push_str(&group_structs);
@@ -1269,6 +1284,7 @@ pub(crate) fn emit_planned(
                     &format!("wi{i}_init"),
                     &entries,
                     lay.max_ops,
+                    &init_tabs,
                 );
                 inst_structs.push_str(&fns);
                 format!(
@@ -1688,7 +1704,13 @@ pub(crate) fn emit_planned(
     if let Some(e) = &sd_new {
         extras.push(("sd", e));
     }
-    let (new_fn, init_fns) = crate::design::world_new(&all_inits, &extras, &cx.consts, lay.max_ops);
+    let (new_fn, init_fns) = crate::design::world_new(
+        &all_inits,
+        &extras,
+        &cx.consts,
+        lay.max_ops,
+        &Default::default(),
+    );
     let sd_field = plan.map_or(String::new(), |p| format!("    pub sd: D{},\n", p.top_def));
     let _ = write!(
         s,

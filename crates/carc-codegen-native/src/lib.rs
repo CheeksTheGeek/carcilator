@@ -32,6 +32,7 @@ mod fuse;
 mod gate;
 mod hier;
 mod idxsel;
+mod inittab;
 pub mod inline_rust;
 mod nbalatch;
 mod parity;

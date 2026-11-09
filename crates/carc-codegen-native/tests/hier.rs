@@ -5,6 +5,10 @@ use common::*;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+/// The tests that switch generator env vars (`CARC_*`) one at a time: the variables are
+/// process-wide and `cargo test` runs the tests of this binary on several threads.
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
@@ -1225,6 +1229,7 @@ endmodule
 /// interpreter's and `CARC_NO_WI_GROUP=1` gives one flat struct.
 #[test]
 fn big_instance_storage_is_grouped() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let src = r#"
 module child #(parameter int K = 3) (input logic clk, input logic [7:0] a, output logic [7:0] y);
   logic [7:0] r = 0;
@@ -1278,5 +1283,151 @@ endmodule
     assert!(
         !flat.contains("pub g0: WI"),
         "switch did not turn grouping off"
+    );
+}
+
+/// Constant initial storage of a grouped instance is a table (`ops::init_bitvecs`, hex varints in
+/// one string) instead of a `write` statement per field: wide, four-state and zero-width-gap
+/// parameters and variables, with `string`/`real` variables sharing groups with the `BitVec`
+/// ones (those keep their statements; the group is `#[repr(C)]` with the `BitVec`s first). Native
+/// output equals the interpreter's with the table, with groups of 1 and 2 fields, and without it
+/// (`CARC_NO_INIT_TABLE=1`).
+#[test]
+fn constant_initial_storage_is_a_table() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let src = r#"
+module child #(parameter logic [99:0] P = 100'hx1234_5678_9abc_def0_1234_5678,
+               parameter bit [7:0] Q = 8'h3c, parameter int R = 5,
+               parameter logic [3:0] Z = 4'bz01x)
+  (input logic clk, output logic [99:0] y);
+  logic [99:0] r;
+  bit [130:0] wide;
+  logic [2:0] sm;
+  string s;
+  real f;
+  always @(posedge clk) r <= (r === 100'bx) ? P : r + R;
+  assign y = r;
+  initial begin
+    s = "child";
+    f = 1.5;
+    $display("%s %m P=%h Q=%h R=%0d Z=%b wide=%h r=%h sm=%b f=%f", s, P, Q, R, Z, wide, r, sm, f);
+  end
+endmodule
+module top;
+  logic clk = 0;
+  logic [99:0] y0, y1;
+  child #(.R(3)) c0 (.clk(clk), .y(y0));
+  child #(.P(100'h7f_0000_0000_0000_0000_0001), .Q(8'hff), .Z(4'b1010)) c1 (.clk(clk), .y(y1));
+  always #1 clk = ~clk;
+  initial begin
+    repeat (6) begin
+      @(posedge clk); #0 $display("%h %h", y0, y1);
+    end
+    $finish;
+  end
+endmodule
+"#;
+    let d = elaborate_src("init_tab", src);
+    let want = interp(&d);
+    for (group, name) in [("1", "init_tab_g1"), ("2", "init_tab_g2")] {
+        // SAFETY: tests of this binary run with --test-threads 1 (CARC env switches)
+        unsafe { std::env::set_var("CARC_WI_GROUP", group) };
+        let got = run_generated_hier(&d, name);
+        let on = last_source();
+        unsafe { std::env::remove_var("CARC_WI_GROUP") };
+        assert_eq!(
+            want, got,
+            "table (groups of {group}) differs from the interpreter"
+        );
+        assert!(
+            on.contains("ops::init_bitvecs("),
+            "no table (groups of {group}): {}",
+            on.lines()
+                .filter(|l| l.contains("WI") || l.contains("winit") || l.contains("_init"))
+                .take(30)
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        assert!(
+            on.contains("#[repr(C)]\npub struct WI"),
+            "group is not repr(C)"
+        );
+    }
+    unsafe { std::env::set_var("CARC_WI_GROUP", "2") };
+    unsafe { std::env::set_var("CARC_NO_INIT_TABLE", "1") };
+    let got = run_generated_hier(&d, "init_tab_off");
+    let off = last_source();
+    unsafe { std::env::remove_var("CARC_WI_GROUP") };
+    unsafe { std::env::remove_var("CARC_NO_INIT_TABLE") };
+    assert_eq!(want, got);
+    assert!(
+        !off.contains("ops::init_bitvecs("),
+        "switch did not turn the table off"
+    );
+}
+
+/// The same for the flat model's `WG<j>` field groups (`CARC_WGROUP`): wide four-state and
+/// two-state state of a statically scheduled design lives in the world.
+#[test]
+fn constant_initial_world_storage_is_a_table() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let src = r#"
+module top(input logic clk);
+  parameter logic [199:0] P = 200'hx1234_5678_9abc_def0_1234_5678_9abc_def0_1234_5678;
+  parameter bit [70:0] Q = 71'h7f_0000_0000_0000_0001;
+  logic [199:0] a;
+  bit [199:0] b;
+  logic [2:0] c;
+  logic [64:0] d;
+  logic [199:0] e = P;
+  always @(posedge clk) begin
+    a <= (a === 200'bx) ? P : a + 200'd3;
+    b <= b + {129'd0, Q};
+    d <= {c, 62'd7} ^ d;
+    c <= c + 3'd1;
+  end
+  always @(posedge clk) e <= {e[198:0], e[199]} ^ a;
+endmodule
+module tb;
+  logic clk = 0;
+  top t(.clk(clk));
+  always #1 clk = ~clk;
+  initial begin
+    repeat (7) begin
+      @(posedge clk); #0 $display("%h %h %b %h %h", t.a, t.b, t.c, t.d, t.e);
+    end
+    $finish;
+  end
+endmodule
+"#;
+    let d = elaborate_src("init_tab_world", src);
+    let want = interp(&d);
+    // SAFETY: tests of this binary run with --test-threads 1 (CARC env switches)
+    unsafe { std::env::set_var("CARC_WGROUP", "1") };
+    let got = run_generated(&d, "init_tab_world_on");
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_INIT_TABLE", "1") };
+    let got_off = run_generated(&d, "init_tab_world_off");
+    let off = last_source();
+    unsafe { std::env::remove_var("CARC_WGROUP") };
+    unsafe { std::env::remove_var("CARC_NO_INIT_TABLE") };
+    assert_eq!(want, got, "table differs from the interpreter");
+    assert_eq!(want, got_off);
+    assert!(
+        on.contains("ops::init_bitvecs("),
+        "no table: {}",
+        on.lines()
+            .filter(|l| l.contains("struct W") || l.contains("winit"))
+            .take(20)
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    assert!(
+        on.contains("#[repr(C)]\npub struct WG"),
+        "group is not repr(C)"
+    );
+    assert!(
+        !off.contains("ops::init_bitvecs("),
+        "switch did not turn the table off"
     );
 }

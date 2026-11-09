@@ -85,6 +85,113 @@ pub fn fit(mut b: BitVec, width: u32, four_state: bool) -> BitVec {
     b
 }
 
+/// Initial values of consecutive `BitVec` fields, from the table `carc-codegen-native` writes
+/// (`inittab.rs`): the constant storage of a big design as data instead of one write statement
+/// per field. `tab` is lower-case hex of a byte stream of records, each
+/// `skip kind w [w2] [val limbs] [unk limbs]` with every number a LEB128 varint:
+/// `skip` is the gap to the next field after the previous record (the first counts from field
+/// 0), `kind` 0 = zero, 6 = a two-state value of at most 64 bits (`w`, the value), 1 = `ops::fit(from_planes(w, ..), w, false)`, 2 = the same with a second
+/// width `w2`, 3 = all-X, 4 = all-Z, 5 = all-ones. A plane has `max(1, ceil(w / 64))` limbs.
+/// The values are the ones the statements would build: the same constructors are called.
+///
+/// # Safety
+/// `base` points at `BitVec` slots that are not initialised yet (they are overwritten without a
+/// drop) and are at least as many as the table names.
+pub unsafe fn init_bitvecs(base: *mut BitVec, tab: &str) {
+    const LUT: [u8; 256] = {
+        let mut t = [0u8; 256];
+        let mut i = 0;
+        while i < 10 {
+            t[b'0' as usize + i] = i as u8;
+            i += 1;
+        }
+        let mut i = 0;
+        while i < 6 {
+            t[b'a' as usize + i] = 10 + i as u8;
+            i += 1;
+        }
+        t
+    };
+    struct Rd<'a> {
+        b: &'a [u8],
+        i: usize,
+    }
+    impl Rd<'_> {
+        #[inline(always)]
+        fn byte(&mut self) -> u8 {
+            let (h, l) = (self.b[self.i], self.b[self.i + 1]);
+            self.i += 2;
+            (LUT[h as usize] << 4) | LUT[l as usize]
+        }
+        #[inline(always)]
+        fn var(&mut self) -> u64 {
+            let b = self.byte();
+            if b < 0x80 {
+                return u64::from(b);
+            }
+            let mut r = u64::from(b & 0x7f);
+            let mut sh = 7;
+            loop {
+                let b = self.byte();
+                r |= u64::from(b & 0x7f) << sh;
+                if b & 0x80 == 0 {
+                    return r;
+                }
+                sh += 7;
+            }
+        }
+    }
+    let mut r = Rd {
+        b: tab.as_bytes(),
+        i: 0,
+    };
+    let mut next = 0usize;
+    let mut val = [0u64; 8];
+    let mut unk = [0u64; 8];
+    let mut vbig: Vec<u64> = Vec::new();
+    let mut ubig: Vec<u64> = Vec::new();
+    while r.i < r.b.len() {
+        let idx = next + r.var() as usize;
+        next = idx + 1;
+        let kind = r.var();
+        let w = r.var() as u32;
+        let bv = match kind {
+            0 => BitVec::zero_init(w),
+            6 => BitVec::small_val(w, r.var()),
+            1 | 2 => {
+                let w2 = if kind == 2 { r.var() as u32 } else { w };
+                let n = (w as usize).div_ceil(64).max(1);
+                let (v, u): (&[u64], &[u64]) = if n <= 8 {
+                    for x in &mut val[..n] {
+                        *x = r.var();
+                    }
+                    for x in &mut unk[..n] {
+                        *x = r.var();
+                    }
+                    (&val[..n], &unk[..n])
+                } else {
+                    vbig.clear();
+                    ubig.clear();
+                    for _ in 0..n {
+                        vbig.push(r.var());
+                    }
+                    for _ in 0..n {
+                        ubig.push(r.var());
+                    }
+                    (&vbig, &ubig)
+                };
+                fit(BitVec::from_exact_planes(w, v, u), w2, false)
+            }
+            3 => BitVec::all_x(w),
+            4 => BitVec::all_z(w),
+            5 => BitVec::ones(w),
+            _ => unreachable!("bad init table record"),
+        };
+        // SAFETY: the caller guarantees the slot exists and holds no live value
+        unsafe { base.add(idx).write(bv) };
+    }
+}
+
 /// The X value of a type (an out-of-range read): all-X for four-state, zero for two-state.
 pub fn unknown(width: u32, four_state: bool) -> BitVec {
     if four_state {

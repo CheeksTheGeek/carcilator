@@ -619,8 +619,9 @@ fn make_shim_root(
         )
     } else {
         format!(
-            // Verilator's tests expect `$dumpvars` without `--trace` to be ignored.
-            "#!/bin/sh\nexec '{}'{} --no-dump-lrm \"$@\"\n",
+            // Verilator's tests expect `$dumpvars` without `--trace` to be ignored and draw from
+            // its single global random stream (`x_rand_stability` goldens, seed tests).
+            "#!/bin/sh\nexec '{}'{} --no-dump-lrm --legacy-random-stream \"$@\"\n",
             bin.display(),
             if reference_port {
                 " --reference-port"

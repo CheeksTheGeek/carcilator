@@ -783,24 +783,29 @@ output until it suspends.
 
 * **`iff` evaluated at the event (9.4.2.3).** The LRM says the guard "is evaluated when `a` changes and not when
   `enable` changes". A control of plain signals with guards (`@(a iff en or b iff !en)`, `@(posedge clk iff en)`
-  inside a process, a guard on a named event, a guard over module or package variables) is now one wait whose terms
-  carry the guard as a body (`EventTerm::iff`): the interpreter runs it in `check_waiter` at the update, a native
-  model registers a generated `fn(&mut W, &mut Kernel<W>)` with the term (`Term::guard`) and the kernel calls it from
-  inside the store that notifies the term, with the model state the store just left (`Kernel::eval_guard`,
-  `wptr`, bound by every entry that receives `&mut W`). The guard is therefore the value at the instant of the
-  update, not at the moment the woken process runs. `CARC_NO_IFF_AT_EVENT=1` restores the wake-up check.
+  inside a process, a guard on a named event, a guard over module or package variables, and since v8-fkern2 the
+  leading event of an `always` block) is one wait whose terms carry the guard as a body (`EventTerm::iff`): the
+  interpreter runs it in `check_waiter` at the update; a native model registers a generated
+  `fn(&mut W, &mut Kernel<W>)` with the term (`Term::guard`). The notification only queues the due guard
+  (`Kernel::gq`); the generated code runs it right after the store (`if k.gpend() { k.flush_guards(w); }`, emitted only
+  in a design that has a guard, `Cx::has_guards`) with the `&mut World` of the function that made the store, so the
+  guard sees the value at the instant of the update (statement granularity: `en = 1; a = 1; en = 0;` fires, one store
+  per statement), and the kernel flushes after every piece of generated code it runs (process, static unit, NBA
+  write, tick), which covers stores that the emitter did not follow with a flush (stores inside a static unit or a
+  wide-put fast path are guarded when that unit ends). `CARC_NO_IFF_AT_EVENT=1` restores the wake-up check.
+  Soundness: no raw pointer to the model is kept (the old `wptr` is gone) and the guard's `&mut W` is a reborrow of
+  the caller's own `w` after the store call has returned, so no two live `&mut` alias; `guard_tests` in
+  `crates/carcilator-rt/src/native/kernel.rs` runs the store, flush, guard shape under Miri (stacked and tree borrows;
+  the same test with the guard reached through a stale pointer while a field borrow is live is reported as UB).
   Still checked when the process resumes (the old behaviour): an `iff` on an event *expression*
   (`@(a & b iff en)`, `@(a[i] iff en)`), where the loop wakes on the operands and a guard evaluated at an operand's
-  update would leave the loop's remembered value stale; a guard that names a local of the waiting process or a class
-  property through `this`, which a separate guard body cannot see; and a **single** guard on the leading event of an
-  `always` block (`always @(posedge clk iff en)`, `always @(a iff en)`), which keeps the static partition (the guard is
-  the first statement of the process body) because planning those as event waits would take them out of it. Probe
-  `9.4.2.3-iff-always-single` (ch09/iff.sv) is red for that case, both engines. A combinational process
-  (`always_comb`, `always @*`) writing the event signal reports its stores when it ends (deferred notification), so a
-  guard on such a signal is evaluated then. Soundness: `eval_guard` forms a `&mut W` from the pointer the entry bound
-  while the generated store that called `notify` still holds a `&mut` to one field of it; the store does not touch the
-  field again after `notify`, which is what keeps this sound in practice, but a future emitter that keeps a borrow of
-  the model across a notifying store would make it undefined behaviour.
+  update would leave the loop's remembered value stale; and a guard that names a local of the waiting process or a
+  class property through `this`, which a separate guard body cannot see. A guard on the leading event of an `always`
+  block (`always @(posedge clk iff en)`, `always @(a iff en)`) is LRM-exact in both engines; the native generator
+  runs such a block as a kernel waiter (a persistent one) instead of a unit of the static partition, because the
+  static partition samples its triggers after the writing process has finished and cannot see the guard's value at
+  the event. A combinational process (`always_comb`, `always @*`) writing the event signal reports its stores when it
+  ends (deferred notification), so a guard on such a signal is evaluated then.
 * **`ref` to elements of queues, dynamic and associative arrays (13.5.2).** A `ref` actual that is one element
   (`q[i]`, `d[i]`, `a["k"]`, also an element that is itself a queue) is passed with `AggOp::BoxElem`: the element
   becomes a one-field box object (`Object::boxed`) that stays in the container and holds the value, and the callee's

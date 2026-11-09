@@ -446,6 +446,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let (fmt, a) = self.fmt_and_args(&args, first, 'd');
                 self.fire_message(sp, sev, &fmt, a)
             }
+            // The default disable condition of the instantiation scope (17.4, 16.14.7).
+            "$inferred_disable" => {
+                let v = self.inferred_disable();
+                self.fit(v, ty)
+            }
             "$time" => self.sys_emit(ty, SysFn::Time, vec![]),
             "$stime" => self.sys_emit(ty, SysFn::STime, vec![]),
             "$realtime" => self.sys_emit(ty, SysFn::RealTime, vec![]),
@@ -839,12 +844,6 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             | "$rose_gclk" | "$fell_gclk" | "$stable_gclk" | "$changed_gclk" | "$future_gclk"
             | "$rising_gclk" | "$falling_gclk" | "$steady_gclk" | "$changing_gclk" => {
                 self.sampled_call(&name, e, ty)
-            }
-            // The disable condition of the enclosing `default disable iff`; slang already wraps
-            // the property in it, so the value read here is "not disabled".
-            "$inferred_disable" => {
-                let z = self.b.uint(1, 0);
-                self.fit(z, ty)
             }
             "triggered" => match args.first().and_then(|r| self.place(*r)) {
                 Some((p, _)) => self.b.emit(ty, Op::Triggered(p)),

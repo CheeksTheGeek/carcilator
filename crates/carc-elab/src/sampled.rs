@@ -425,6 +425,8 @@ pub(crate) fn finish_samples<'d>(
         let body = lw.b.finish();
         push_proc(out, ProcKind::Always, Sensitivity::Explicit(ev), body);
     }
+    // Free checker variables get new random values before the shadows are refreshed.
+    crate::checker::free_var_process(cx, types, out);
     // The preponed refresh of the shadows (created last: the chains above may add shadows).
     let shadows: Vec<(VarId, VarId)> = {
         let mut s: Vec<_> = cx.samp.shadows.iter().map(|(&a, &b)| (a, b)).collect();

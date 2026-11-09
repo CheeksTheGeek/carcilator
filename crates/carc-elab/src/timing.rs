@@ -70,6 +70,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         Some(EventExpr { terms })
     }
 
+    pub(crate) fn event_terms_of(
+        &mut self,
+        tc: TimingControl<'d>,
+        span: SourceSpan,
+        out: &mut Vec<EventTerm>,
+    ) -> bool {
+        self.event_terms(tc, span, out)
+    }
+
     fn event_terms(
         &mut self,
         tc: TimingControl<'d>,
@@ -123,6 +132,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     };
                     out.extend(ev.terms);
                     return true;
+                }
+                // `@clock` with the default `event clock = $inferred_clock` of a checker (17.4).
+                if e.kind() == sv_lang_kinds::ExpressionKind::Call
+                    && e.call_subroutine_name().as_deref() == Some("$inferred_clock")
+                {
+                    return self.inferred_clock(span, out);
                 }
                 // `@seq`: a hidden event, triggered by a process that matches the sequence.
                 if e.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance {

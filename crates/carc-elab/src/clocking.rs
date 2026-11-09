@@ -163,12 +163,55 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     /// The `global clocking` block of this definition.
     pub(crate) fn global_clocking(&self) -> Option<usize> {
-        self.cx.info().clocking.iter().position(|c| c.global)
+        self.pick_clocking(|c| c.global)
     }
 
-    /// The default clocking block of this definition.
+    /// The default clocking block that applies where the process being lowered is: the one of the
+    /// innermost checker that declares one, else the definition's (17.2: a checker inherits the
+    /// clocking of its declaration scope and may redefine it).
     pub(crate) fn default_clocking(&self) -> Option<usize> {
-        self.cx.info().clocking.iter().position(|c| c.default)
+        self.pick_clocking(|c| c.default)
+    }
+
+    /// The default clocking in force at the instantiation point of checker instance `inst`.
+    pub(crate) fn default_clocking_outside(&self, inst: sv_lang::Symbol<'d>) -> Option<usize> {
+        self.pick_clocking_from(crate::checker::enclosing_instance(inst), |c| {
+            c.default
+                && crate::checker::enclosing_instance(c.sym).map(|x| x.id()) != Some(inst.id())
+        })
+    }
+
+    fn pick_clocking(&self, want: impl Fn(&crate::defs::ClockInfo<'d>) -> bool) -> Option<usize> {
+        self.pick_clocking_from(self.cx.checker_inst, want)
+    }
+
+    fn pick_clocking_from(
+        &self,
+        from: Option<sv_lang::Symbol<'d>>,
+        want: impl Fn(&crate::defs::ClockInfo<'d>) -> bool,
+    ) -> Option<usize> {
+        use crate::checker::enclosing_instance;
+        let info = self.cx.info();
+        let cands: Vec<usize> = (0..info.clocking.len())
+            .filter(|&i| want(&info.clocking[i]))
+            .collect();
+        if cands.len() <= 1 {
+            return cands.first().copied();
+        }
+        let mut level = from;
+        loop {
+            let at = level.map(|l| l.id());
+            if let Some(&c) = cands
+                .iter()
+                .find(|&&c| enclosing_instance(info.clocking[c].sym).map(|x| x.id()) == at)
+            {
+                return Some(c);
+            }
+            match level {
+                Some(l) => level = enclosing_instance(l),
+                None => return cands.first().copied(),
+            }
+        }
     }
 
     fn effective_input_skew(&mut self, ci: usize, k: usize) -> Option<Skew<'d>> {

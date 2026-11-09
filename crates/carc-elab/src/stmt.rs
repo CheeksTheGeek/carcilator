@@ -92,6 +92,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// Initialise the variables declared directly in a block.
     pub(crate) fn block_inits(&mut self, blk: sv_lang::Symbol<'d>) {
+        self.block_checkers(blk);
         for m in blk.members() {
             if m.kind() != YK::Variable {
                 continue;
@@ -299,6 +300,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             SK::ProceduralDeassign => self.proc_deassign(s),
             SK::ImmediateAssertion => self.immediate_assert(s),
             SK::ConcurrentAssertion => self.concurrent_assert(s),
+            SK::ProceduralChecker => self.procedural_checker(s),
             // slang demotes a statement it binds with only a warning to an invalid one, and every
             // enclosing block with it: `force a.b[g].c = 1` of a variable select (Caliptra tb
             // services, BadProceduralForce) is accepted by Verilator. Elaboration runs only when

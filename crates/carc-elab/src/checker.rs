@@ -14,9 +14,198 @@
 use crate::defs::{Item, lvalue_of};
 use crate::expr::Cx;
 use crate::expr::Lower;
-use carc_ir::{Body, BodyBuilder, Idx, Place, ProcKind, Sensitivity, TypeTable, WriteKind};
-use sv_lang::Symbol as SSym;
-use sv_lang_kinds::SymbolKind as YK;
+use carc_ir::{
+    BinOp, Body, BodyBuilder, Idx, Place, ProcKind, Sensitivity, SysFn, TypeTable, ValueId,
+    VarId, WriteKind,
+};
+use sv_lang::{Statement, SyntaxTree, Symbol as SSym};
+use sv_lang_kinds::{SymbolKind as YK, SyntaxKind as SK};
+
+/// Is checker instance `inst` instantiated in procedural code (a `CheckerInstanceStatement`)?
+pub(crate) fn is_procedural(trees: &[SyntaxTree], inst: SSym<'_>) -> bool {
+    // An instantiation at the start of a begin-end block parses as a declaration of the block.
+    let mut p = inst.parent();
+    while let Some(x) = p {
+        if x.kind() == YK::StatementBlock {
+            return true;
+        }
+        p = x.parent();
+    }
+    trees.iter().any(|t| {
+        let mut n = inst.syntax(t);
+        while let Some(x) = n {
+            if x.kind() == SK::CheckerInstanceStatement {
+                return true;
+            }
+            n = x.parent();
+        }
+        false
+    })
+}
+
+/// The checker instance that holds `member` (the innermost one), if any.
+pub(crate) fn enclosing_instance<'d>(member: SSym<'d>) -> Option<SSym<'d>> {
+    let mut cur = member.parent();
+    while let Some(s) = cur {
+        match s.kind() {
+            YK::CheckerInstanceBody => return s.checker_instance_body_parent_instance(),
+            YK::CheckerInstance => return Some(s),
+            _ => cur = s.parent(),
+        }
+    }
+    None
+}
+
+/// The reach variable of the procedurally instantiated checker that holds `member`, if any.
+pub(crate) fn reach_of(
+    reach: &std::collections::HashMap<sv_lang::SymbolId, VarId>,
+    member: SSym<'_>,
+) -> Option<VarId> {
+    if reach.is_empty() {
+        return None;
+    }
+    let mut cur = member.parent();
+    while let Some(s) = cur {
+        let inst = if s.kind() == YK::CheckerInstanceBody {
+            s.checker_instance_body_parent_instance()
+        } else if s.kind() == YK::CheckerInstance {
+            Some(s)
+        } else {
+            None
+        };
+        if let Some(v) = inst.and_then(|i| reach.get(&i.id())) {
+            return Some(*v);
+        }
+        cur = s.parent();
+    }
+    None
+}
+
+/// Record the clocking event of always procedure `proc_` for every checker instance it reaches
+/// (`$inferred_clock`, 16.14.7): instances instantiated by a statement or declared in a block.
+pub(crate) fn proc_clocks<'d>(
+    proc_: SSym<'d>,
+    out: &mut std::collections::HashMap<sv_lang::SymbolId, sv_lang::TimingControl<'d>>,
+) {
+    use sv_lang::ProceduralBlockKind as P;
+    use sv_lang_kinds::StatementKind as K;
+    if !matches!(
+        proc_.procedural_block_procedure_kind(),
+        P::Always | P::AlwaysFF
+    ) {
+        return;
+    }
+    let Some(body) = proc_.body() else { return };
+    let (Some(tc), K::Timed) = (body.timing_control(), body.kind()) else {
+        return;
+    };
+    let mut stack = vec![body.as_sem_node()];
+    while let Some(n) = stack.pop() {
+        if let Some(st) = n.as_statement() {
+            if st.kind() == K::ProceduralChecker {
+                for i in st.procedural_checker_instances() {
+                    out.insert(i.id(), tc);
+                }
+            }
+            if st.kind() == K::Block
+                && let Some(b) = st.block_symbol()
+            {
+                for m in b.members() {
+                    if m.kind() == YK::CheckerInstance {
+                        out.insert(m.id(), tc);
+                    }
+                }
+            }
+        }
+        stack.extend(n.children());
+    }
+}
+
+impl<'d> Lower<'_, '_, 'd, '_> {
+    /// The events of `$inferred_clock` (16.14.7) for the checker instance being lowered: the
+    /// clocking event of the always procedure that instantiates it, else the default clocking.
+    pub(crate) fn inferred_clock(
+        &mut self,
+        span: sv_lang::SourceSpan,
+        out: &mut Vec<carc_ir::EventTerm>,
+    ) -> bool {
+        let mut inst = self.cx.checker_inst;
+        while let Some(i) = inst {
+            if let Some(tc) = self.cx.info().checker_clock.get(&i.id()).copied() {
+                return self.event_terms_of(tc, span, out);
+            }
+            inst = enclosing_instance(i);
+        }
+        let ev = self
+            .cx
+            .checker_inst
+            .and_then(|i| self.default_clocking_outside(i))
+            .or_else(|| self.default_clocking())
+            .and_then(|ci| self.clocking_event(ci));
+        match ev {
+            Some(ev) => {
+                out.extend(ev.terms);
+                true
+            }
+            None => {
+                self.unsup(span, "$inferred_clock without a clocking in the instantiation context");
+                false
+            }
+        }
+    }
+
+    /// `$inferred_disable` (16.14.7): the default disable condition of the instantiation scope,
+    /// else 1'b0.
+    pub(crate) fn inferred_disable(&mut self) -> ValueId {
+        let trees = self.cx.design.syntax_trees();
+        let text = crate::defdis::text_for(&trees, |_| None, self.cx.checker_inst);
+        let info = self.cx.info();
+        let d = text.and_then(|t| crate::defdis::parse(&t, &|n| info.var_by_name.get(n).copied()));
+        match d {
+            Some(d) => self.dis_value(&d),
+            None => self.b.uint(1, 0),
+        }
+    }
+
+    /// A procedural checker instantiation is reached: remember the time step, so the static
+    /// assertions of the instance start their attempts in it (17.3).
+    pub(crate) fn procedural_checker(&mut self, s: Statement<'d>) {
+        for inst in s.procedural_checker_instances() {
+            self.mark_reached(inst);
+        }
+    }
+
+    /// Instances declared in block `blk` are reached when the block is entered.
+    pub(crate) fn block_checkers(&mut self, blk: SSym<'d>) {
+        for m in blk.members() {
+            if m.kind() == YK::CheckerInstance {
+                self.mark_reached(m);
+            }
+        }
+    }
+
+    fn mark_reached(&mut self, inst: SSym<'d>) {
+        let Some(&v) = self.cx.info().checker_reach.get(&inst.id()) else {
+            return;
+        };
+        let t64 = self.b.types().bits(64, false, false);
+        let now = self.sys_emit(t64, SysFn::Time, vec![]);
+        let one = self.b.uint(64, 1);
+        let now = self.b.bin(BinOp::Add, now, one);
+        self.b.write(Place::Var(v), now, WriteKind::Blocking);
+    }
+
+    /// 1 while the procedural instantiation behind the process being lowered was reached in this
+    /// time step.
+    pub(crate) fn checker_reached(&mut self, v: VarId) -> ValueId {
+        let t64 = self.b.types().bits(64, false, false);
+        let now = self.sys_emit(t64, SysFn::Time, vec![]);
+        let one = self.b.uint(64, 1);
+        let now = self.b.bin(BinOp::Add, now, one);
+        let at = self.b.read(Place::Var(v), t64);
+        self.b.bin(BinOp::Eq, at, now)
+    }
+}
 
 /// The formals of checker instance `inst` in declaration order, paired with the index of their
 /// connection (`checker_instance_connections`).
@@ -66,4 +255,119 @@ pub(crate) fn lower_checker_out<'d>(
     }
     lw.b.ret(None);
     (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
+}
+
+/// A checker free variable (`rand`, 17.7): `const` ones keep their initial value, the others are
+/// re-randomised at every time step unless a checker procedure assigns them (17.7.2).
+#[derive(Clone, Copy)]
+pub(crate) struct FreeVar<'d> {
+    pub konst: bool,
+    pub sym: SSym<'d>,
+}
+
+impl<'d> Lower<'_, '_, 'd, '_> {
+    /// An unconstrained random value of type `ty` (17.7.2: free variables start with one unless
+    /// initialised in their declaration).
+    pub(crate) fn random_bits(&mut self, ty: carc_ir::TypeId) -> Option<ValueId> {
+        let w = self.b.types().bits_info(ty)?.width;
+        let u32t = self.b.types().bits(32, false, false);
+        let parts: Vec<ValueId> = (0..w.div_ceil(32))
+            .map(|_| self.sys_emit(u32t, SysFn::Urandom, vec![]))
+            .collect();
+        let v = if parts.len() == 1 {
+            parts[0]
+        } else {
+            self.b.concat(&parts)
+        };
+        Some(self.fit(v, ty))
+    }
+}
+
+/// The body that initialises free variable `v` of type `ty` with a random value.
+pub(crate) fn random_init<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    ty: carc_ir::TypeId,
+) -> Option<Body> {
+    let mut lw = Lower::new(cx, BodyBuilder::new(types));
+    let v = lw.random_bits(ty)?;
+    lw.b.ret(Some(v));
+    Some(lw.b.finish())
+}
+
+/// Symbols assigned by a checker procedure (their free variables are inactive, 17.7.2).
+fn assigned_symbols(items: &[Item<'_>]) -> std::collections::HashSet<sv_lang::SymbolId> {
+    use sv_lang_kinds::ExpressionKind as EK;
+    let mut out = std::collections::HashSet::new();
+    for it in items {
+        let Item::Proc(p) = it else { continue };
+        let Some(body) = p.body() else { continue };
+        let mut stack = vec![body.as_sem_node()];
+        while let Some(n) = stack.pop() {
+            if let Some(e) = n.as_expression()
+                && e.kind() == EK::Assignment
+                && let Some(&lhs) = e.operands().first()
+            {
+                let mut l = lhs;
+                while let Some(b) = l.select_value() {
+                    l = b;
+                }
+                if let Some(s) = l.referenced_symbol() {
+                    out.insert(s.id());
+                }
+            }
+            stack.extend(n.children());
+        }
+    }
+    out
+}
+
+/// The process that gives every active, non-constant free variable a new random value before the
+/// events of each time step (17.7.2: an implicit assume set clock event in every time step).
+/// The first time step keeps the initial value of a variable that has one.
+pub(crate) fn free_var_process<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    out: &mut carc_ir::Definition,
+) {
+    if cx.info().free_vars.is_empty() {
+        return;
+    }
+    let assigned = assigned_symbols(&cx.info().items);
+    let mut vars: Vec<(VarId, carc_ir::TypeId, bool)> = cx
+        .info()
+        .free_vars
+        .iter()
+        .filter(|(_, f)| !f.konst && !assigned.contains(&f.sym.id()))
+        .map(|(v, f)| (*v, cx.info().var_ty[v.index()], f.sym.initializer().is_some()))
+        .collect();
+    if vars.is_empty() {
+        return;
+    }
+    vars.sort_by_key(|(v, _, _)| v.index());
+    let bit = types.bits(1, false, false);
+    let started = cx.samp.alloc("__Vfree_started".to_string(), bit, None);
+    let mut lw = Lower::new(cx, BodyBuilder::new(types));
+    let st = lw.b.read(Place::Var(started), bit);
+    let (run, done) = (lw.b.new_block(), lw.b.new_block());
+    // Variables with an initial value keep it in the first time step only.
+    lw.b.branch(st, run, done);
+    lw.b.switch_to(run);
+    for (v, ty, _) in &vars {
+        if let Some(r) = lw.random_bits(*ty) {
+            lw.b.write(Place::Var(*v), r, WriteKind::Blocking);
+        }
+    }
+    lw.b.jump(done);
+    lw.b.switch_to(done);
+    let one = lw.b.uint(1, 1);
+    lw.b.write(Place::Var(started), one, WriteKind::Blocking);
+    lw.b.ret(None);
+    let body = out.bodies.push(lw.b.finish());
+    out.procs.push(carc_ir::Process {
+        kind: ProcKind::Preponed,
+        sens: Sensitivity::None,
+        body,
+        loc: carc_ir::SrcLoc::NONE,
+    });
 }

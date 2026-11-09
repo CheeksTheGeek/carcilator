@@ -184,6 +184,14 @@ pub(crate) struct DefInfo<'d> {
     /// `output x`): a connection of such an output to a net of the parent merges the two nets
     /// (IEEE 1800-2023 23.3.3.1, net collapsing).
     pub wire_ports: HashSet<VarId>,
+    /// Procedurally instantiated checker instance (17.3) to the variable holding the time (plus
+    /// one) at which the instantiation was last reached.
+    pub checker_reach: HashMap<SymbolId, VarId>,
+    /// Procedurally instantiated checker instance to the clocking event of the always procedure
+    /// that instantiates it (`$inferred_clock`).
+    pub checker_clock: HashMap<SymbolId, sv_lang::TimingControl<'d>>,
+    /// Checker free variables (`rand`, 17.7).
+    pub free_vars: HashMap<VarId, crate::checker::FreeVar<'d>>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -304,7 +312,23 @@ pub(crate) fn flatten<'d>(scope: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>
                 out.push((m, prefix.to_string()));
                 flatten(m, &format!("{prefix}{}.", m.name()), out);
             }
+            // Only the checker instances declared in a begin-end block of a procedure (the other
+            // members of such a block are allocated when a process uses them).
+            YK::StatementBlock => flatten_block_checkers(m, prefix, out),
             _ => out.push((m, prefix.to_string())),
+        }
+    }
+}
+
+fn flatten_block_checkers<'d>(blk: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>, String)>) {
+    for m in blk.members() {
+        match m.kind() {
+            YK::CheckerInstance => {
+                out.push((m, prefix.to_string()));
+                flatten(m, &format!("{prefix}{}.", m.name()), out);
+            }
+            YK::StatementBlock => flatten_block_checkers(m, prefix, out),
+            _ => {}
         }
     }
 }
@@ -611,6 +635,9 @@ impl<'d> P1<'d> {
                     port_inits: HashMap::new(),
                     udp_init: Vec::new(),
                     wire_ports: HashSet::new(),
+                    checker_reach: HashMap::new(),
+                    checker_clock: HashMap::new(),
+                    free_vars: HashMap::new(),
                 });
                 (i, true)
             }
@@ -687,6 +714,7 @@ impl<'d> P1<'d> {
             self.out.defs[carc_ir::id::<DefId>(di)].time_precision = TimeUnit(pr);
         }
         let did: DefId = carc_ir::id(di);
+        let has_checkers = members.iter().any(|(m, _)| m.kind() == YK::CheckerInstance);
         for (m, prefix) in members {
             let name = format!("{prefix}{}", m.name());
             match m.kind() {
@@ -817,6 +845,14 @@ impl<'d> P1<'d> {
                     info.var_by_name.insert(name.clone(), v);
                     info.var_ty.push(ty);
                     info.var_syms.push(Some(*m));
+                    if m.kind() == YK::Variable
+                        && m.variable_flags()
+                            .contains(sv_lang::VariableFlags::CHECKER_FREE_VARIABLE)
+                    {
+                        let konst = m.variable_flags().contains(sv_lang::VariableFlags::CONST);
+                        info.free_vars
+                            .insert(v, crate::checker::FreeVar { konst, sym: *m });
+                    }
                     if port.is_some() {
                         info.ports.push(v);
                         info.port_by_name.insert(m.name().to_string(), v);
@@ -910,7 +946,12 @@ impl<'d> P1<'d> {
                     self.infos[di].items.push(Item::Cont(*m));
                 }
                 YK::PrimitiveInstance => self.add_primitive(di, *m),
-                YK::ProceduralBlock => self.infos[di].items.push(Item::Proc(*m)),
+                YK::ProceduralBlock => {
+                    if has_checkers {
+                        crate::checker::proc_clocks(*m, &mut self.infos[di].checker_clock);
+                    }
+                    self.infos[di].items.push(Item::Proc(*m));
+                }
                 YK::CheckerInstance => {
                     for (i, f) in crate::checker::formals(*m) {
                         if f.kind() == YK::FormalArgument
@@ -923,6 +964,25 @@ impl<'d> P1<'d> {
                         }
                     }
                     self.infos[di].items.extend(crate::checker::out_items(*m));
+                    if crate::checker::is_procedural(&self.trees, *m) {
+                        let ty = self.out.types.bits(64, false, false);
+                        let nm = format!("{name}.__Vreach");
+                        let v = self.out.defs[did].vars.push(Var {
+                            name: Symbol::new(&nm),
+                            ty,
+                            kind: VarKind::Variable {
+                                lifetime: Lifetime::Static,
+                            },
+                            init: None,
+                            attrs: VarAttrs::default(),
+                            loc: SrcLoc::NONE,
+                        });
+                        let info = &mut self.infos[di];
+                        info.var_ty.push(ty);
+                        info.var_syms.push(None);
+                        info.var_by_name.insert(nm, v);
+                        info.checker_reach.insert(m.id(), v);
+                    }
                 }
                 YK::Instance
                 | YK::Checker
@@ -1886,6 +1946,8 @@ fn build_def<'d>(
         in_class: false,
         item_z: false,
         proc_item: false,
+        checker_reach: None,
+        checker_inst: None,
         ptv: Vec::new(),
         cov: mode
             .code_cov
@@ -1942,9 +2004,16 @@ fn build_def<'d>(
             .initializer()
             .or_else(|| info.port_inits.get(&carc_ir::id::<VarId>(vi)).copied())
         else {
+            let ty = info.var_ty[vi];
+            // A free checker variable without an initialiser starts random (17.7.2).
+            if info.free_vars.contains_key(&carc_ir::id::<VarId>(vi))
+                && let Some(body) = crate::checker::random_init(&mut cx, &mut types, ty)
+            {
+                def.vars[carc_ir::id::<VarId>(vi)].init = Some(def.bodies.push(body));
+                continue;
+            }
             // An unpacked struct whose members have default values (7.2.2: `bit [3:0] lo = c;`)
             // starts with them.
-            let ty = info.var_ty[vi];
             if let Some(body) = struct_member_defaults(&mut cx, &mut types, *vs, ty) {
                 def.vars[carc_ir::id::<VarId>(vi)].init = Some(def.bodies.push(body));
             }
@@ -2263,6 +2332,8 @@ fn build_pkg<'d>(
         in_class: false,
         item_z: false,
         proc_item: false,
+        checker_reach: None,
+        checker_inst: None,
         ptv: Vec::new(),
         cov: None,
     };
@@ -2564,6 +2635,8 @@ fn lower_proc<'d>(
         P::AlwaysLatch => ProcKind::AlwaysLatch,
         P::AlwaysFF => ProcKind::AlwaysFF,
     };
+    cx.checker_reach = None;
+    cx.checker_inst = crate::checker::enclosing_instance(s);
     let b = BodyBuilder::new(types);
     let mut lw = Lower::new(cx, b);
     // A procedural block that reads or writes a net or variable holding Z keeps its expressions
@@ -2619,6 +2692,11 @@ fn lower_proc<'d>(
             _ => break,
         }
     }
+    // A static assertion of a procedurally instantiated checker starts attempts only in the time
+    // steps that reach the instantiation (17.3).
+    if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion {
+        lw.cx.checker_reach = crate::checker::reach_of(&lw.cx.info().checker_reach, s);
+    }
     if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion
         && let Some(ev) = lw.assertion_clock(asrt)
     {
@@ -2666,6 +2744,11 @@ fn lower_proc<'d>(
         lw.b.switch_to(run);
     }
     lw.start_epoch();
+    // IEEE 1800-2023 17.5: in a checker's `always_ff` every expression but those of the event
+    // control reads sampled values.
+    if kind == ProcKind::AlwaysFF && lw.cx.checker_inst.is_some() && lw.cx.samp.enabled {
+        lw.sampled = true;
+    }
     lw.stmt(st);
     if !lw.terminated {
         lw.cov_site(crate::codecov::SiteKind::ProcEnd, whole.source_range(), 0);

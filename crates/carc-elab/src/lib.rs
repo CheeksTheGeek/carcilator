@@ -35,6 +35,7 @@ mod class;
 mod clocking;
 mod codecov;
 mod covergroup;
+mod defdis;
 mod defs;
 mod enummeth;
 mod expr;

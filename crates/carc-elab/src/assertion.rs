@@ -12,7 +12,7 @@
 use crate::expr::Lower;
 use crate::sva::{CNT_W, Eng};
 use crate::sva_ast::Parser;
-use carc_ir::{BinOp, EventExpr, Idx, Place, TypeId, UnOp, ValueId, WriteKind};
+use carc_ir::{BinOp, EventExpr, Place, TypeId, UnOp, ValueId, WriteKind};
 use sv_lang::{Expression, Statement};
 use sv_lang_kinds::AssertionExprKind as AK;
 
@@ -185,47 +185,18 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.clocking_event(ci)
     }
 
-    /// `default disable iff [!]name;` declared in the module of assertion `s` (16.15), when the
-    /// assertion has no `disable iff` of its own: the variable and whether the condition is its
-    /// negation. Only a plain (possibly negated) variable name is recognised.
-    fn default_disable(&mut self, s: Statement<'d>) -> Option<(carc_ir::VarId, bool)> {
+    /// The `default disable iff` condition that applies to assertion `s` (16.15), when the
+    /// assertion has no `disable iff` of its own.
+    fn default_disable(&mut self, s: Statement<'d>) -> Option<crate::defdis::DisExpr> {
         let trees = self.cx.design.syntax_trees();
-        for t in &trees {
-            let Some(mut n) = s.syntax(t) else { continue };
-            while let Some(p) = n.parent() {
-                n = p;
-            }
-            let text = n
-                .descendants()
-                .find(|d| d.kind() == sv_lang_kinds::SyntaxKind::DefaultDisableDeclaration)?
-                .text();
-            let cond = text
-                .trim()
-                .trim_end_matches(';')
-                .trim()
-                .strip_prefix("default")?
-                .trim()
-                .strip_prefix("disable")?
-                .trim()
-                .strip_prefix("iff")?
-                .trim();
-            let (neg, name) = match cond.strip_prefix(['!', '~']) {
-                Some(r) => (true, r.trim()),
-                None => (false, cond),
-            };
-            let name = name.trim_start_matches('(').trim_end_matches(')').trim();
-            let v = *self.cx.info().var_by_name.get(name)?;
-            return Some((v, neg));
-        }
-        None
+        let text = crate::defdis::text_for(&trees, |t| s.syntax(t), self.cx.checker_inst)?;
+        let info = self.cx.info();
+        crate::defdis::parse(&text, &|n| info.var_by_name.get(n).copied())
     }
 
     /// The value of a default disable condition.
-    fn default_disable_value(&mut self, d: (carc_ir::VarId, bool)) -> ValueId {
-        let ty = self.cx.info().var_ty[d.0.index()];
-        let v = self.b.read(Place::Var(d.0), ty);
-        let c = self.cond_bit(v);
-        if d.1 { self.b.un(UnOp::LogNot, c) } else { c }
+    fn default_disable_value(&mut self, d: &crate::defdis::DisExpr) -> ValueId {
+        self.dis_value(d)
     }
 
     /// The body of the process that aborts the attempts of an assertion whenever its `disable iff`
@@ -240,7 +211,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 None => c,
             });
         }
-        if let Some(d) = dc.default {
+        if let Some(d) = &dc.default {
             let c = self.default_disable_value(d);
             dis = Some(match dis {
                 Some(x) => self.b.bin(BinOp::LogOr, x, c),
@@ -478,7 +449,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         } else {
             None
         };
-        if let Some(d) = default_dis {
+        if let Some(d) = &default_dis {
             let c = self.default_disable_value(d);
             dis = Some(match dis {
                 Some(x) => self.b.bin(BinOp::LogOr, x, c),
@@ -489,7 +460,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             Some(d) => self.b.bin(BinOp::LogOr, d, killed),
             None => killed,
         });
-        let start_on = self.assert_ctl_get(AssertQuery::On, CONCURRENT, dir);
+        let mut start_on = self.assert_ctl_get(AssertQuery::On, CONCURRENT, dir);
+        // A static assertion of a procedural checker instance starts attempts only in the time
+        // steps that reach the instantiation (17.3).
+        if let Some(r) = self.cx.checker_reach {
+            let reached = self.checker_reached(r);
+            start_on = self.b.bin(BinOp::LogAnd, start_on, reached);
+        }
 
         let (off, on, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         match dis {
@@ -541,7 +518,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if (!root.disable.is_empty() || default_dis.is_some()) && !state.is_empty() {
             self.cx.dis_clears.push(crate::expr::DisClear {
                 disable: root.disable.clone(),
-                default: default_dis,
+                default: default_dis.clone(),
                 state: state.clone(),
             });
         }

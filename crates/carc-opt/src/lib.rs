@@ -63,6 +63,7 @@ pub mod dce;
 pub mod deadstore;
 pub mod declsw;
 pub mod fold;
+pub mod follower;
 pub mod gate;
 pub mod guardq;
 pub mod gvn;
@@ -346,6 +347,7 @@ fn body_infos(def: &Definition, dead: Arc<[bool]>, dead_storage: bool) -> Vec<Bo
 /// `opts.parallel` or the thread count.
 pub fn optimize(d: &mut Design, opts: &Options) -> Stats {
     let mut total = Stats::default();
+    follower::drop_inert(d);
     let rounds = if opts.dead_storage { 2 } else { 1 };
     for _ in 0..rounds {
         let s = optimize_once(d, opts);

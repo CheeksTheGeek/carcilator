@@ -71,7 +71,9 @@ module top;
   hw_t hw;
   logic clk = 0; always #5 clk = ~clk;
   logic [7:0] wd = 0; logic mw = 0;
-  logic [31:0] seed [7:0];
+  // never written after its declaration: the forced expression has no operand that can change, so
+  // the force needs no follower (carc-opt `follower`)
+  logic [7:0][31:0] seed = {32'd22, 32'd19, 32'd16, 32'd13, 32'd10, 32'd7, 32'd4, 32'd1};
   logic [31:0] cnt = 0;
   logic flag = 1, inj = 0;
   always @(posedge clk) begin
@@ -98,7 +100,6 @@ module top;
       end
     end
   end
-  initial begin for (int i = 0; i < 8; i++) seed[i] = i * 3 + 1; end
   initial begin #600 $finish; end
 endmodule
 "#,

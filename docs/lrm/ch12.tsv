@@ -1,0 +1,96 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+12.1	12.1-general	General	sim	n/a	n/a		introductory text, no normative rules
+12.2	12.2-general	Overview	sim	n/a	n/a		introductory text, no normative rules
+12.3	12.3-syntax-block-decls	Declarations are legal at the start of begin-end blocks, including nested blocks	parse	pass	pass	tests/lrm/ch12/stmts.sv	
+12.3	12.3-syntax-null-statement	Null statements are legal wherever a statement is, including as an if branch	parse	pass	pass	tests/lrm/ch12/stmts.sv	
+12.3	12.3-syntax-statement-in-begin-end-labels	Named begin-end blocks may carry end labels, and nested named blocks may appear as statements	parse	pass	pass	tests/lrm/ch12/stmts.sv	
+12.4	12.4-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch12/12.4--if.sv, ch12/12.4--if_else.sv; Verilator t_* 4 (interp 4, native 4 pass): t_if_deep, t_if_same_bad, t_if_swap, t_iff	Verilator-parity verdicts, sv-tests@b4b52ab
+12.4	12.4-if-condition-expr-bool	An if condition is true when its expression is nonzero, and an x-valued comparison is false	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.4	12.4-if-dangling-else	An else binds to the nearest unmatched if	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.4	12.4-if-else	An if runs the then branch when its condition is true, otherwise the else branch, with else-if chains	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.4	12.4-if-real-string-cond	A real condition is true when nonzero, and a zero real is false	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.4	12.4-if-x-z-false	An x or z condition is treated as false, so the else branch executes	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.4.1	12.4.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch12/12.4.1--if_else_if.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.4.1	12.4.1-priority-if	A priority if runs the first matching branch and skips the rest	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.4.1	12.4.1-unique-if	A unique if with one matching branch runs that branch	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.4.2	12.4.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 3 (interp 3/3, native 3/3): ch12/12.4.2--priority_if.sv, ch12/12.4.2--unique0_if.sv, ch12/12.4.2--unique_if.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.4.2.1	12.4.2.1-unique-if-violation-multiple	A unique if with several matching branches runs only the first matching branch	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.4.2.1	12.4.2.1-unique-if-violation-warning	A unique if with several matching branches reports a violation and runs only the first branch	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.4.2.2	12.4.2.2-unique-if-implicit-else-vio	A unique if with no matching branch and no else reports a violation and runs no branch	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.4.2.2	12.4.2.2-unique-if-no-match	A unique0 if with no matching branch and no else runs nothing	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5	12.5-case	case runs the first item matching the selector, supporting comma lists, default and string items	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5	12.5-case-default-position	The default case item runs only when no other item matches, regardless of its position	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5	12.5-case-expr-eval-once	The case selector expression is evaluated once even though several items are compared	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5	12.5-case-first-match	The first matching case item is executed and later duplicate items are ignored	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5	12.5-case-item-eval-order	Case item expressions are evaluated in order, and matching stops at the first hit	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5	12.5-case-width-extend	Case items extend to the widest operand, and mixing signed and unsigned operands makes the comparison unsigned	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5	12.5-case-width-extend-unsigned	A case item with a wider literal compares against the zero-extended selector value	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5	12.5-case-x-no-match-2	A case with an x selector does not match a definite pattern, so default runs	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5	12.5-case-x-z-exact	case compares x and z bits exactly, so an item with x matches the same pattern	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5	12.5-casex	casex treats x and z bits in either operand as don't-care when matching	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5	12.5-casez	casez treats z bits in either operand as don't-care when matching	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5	12.5-casez-x-not-wild	In casez an x bit is not a wildcard and must match exactly	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5	12.5-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 1 (interp 1/1, native 1/1): ch12/12.5--case.sv; Verilator t_* 52 (interp 37, native 38 pass): t_case_66bits, t_case_66bits_no_const_eager, t_case_66bits_noexpand, t_case_auto1...	Verilator-parity verdicts, sv-tests@b4b52ab
+12.5.1	12.5.1-case-do-not-care	The question-mark bits of a casez item act as don't-care positions	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5.1	12.5.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch12/12.5.1--casex.sv, ch12/12.5.1--casez.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.5.2	12.5.2-case-true-idiom-priority	The case true idiom selects the first true item in source order, giving priority behavior	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5.2	12.5.2-constant-case	A case on a constant true selector picks the first item whose constant expression is true	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5.2	12.5.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch12/12.5.2--case_const.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.5.3	12.5.3-priority-case	priority case runs the first matching item and skips later ones	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5.3	12.5.3-unique-case	unique case runs the single item that matches	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5.3	12.5.3-unique-case-overlap-first	With overlapping unique casez items, the first matching item still executes	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5.3	12.5.3-unique0-case	unique0 case with no matching item and no default runs nothing	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5.3.1	12.5.3.1-unique-case-violation	unique case with no matching item and no default is a violation that does not stop execution	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5.3.2	12.5.3.2-case-violation-priority-no-match	priority case with no matching item and no default is a violation that execution continues past	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5.3.2	12.5.3.2-unique-case-with-xz	A unique case with an x selector matches no definite item, so default runs	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5.4	12.5.4-case-inside	case inside matches the selector against ranges and value lists in order	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5.4	12.5.4-case-inside-array-and-queue	case inside accepts an array or queue as its item list	sim	fail	fail	tests/lrm/ch12/stmts.sv	compile/run error: %Error: internal: CIR verification failed: def1 (r_12_5_4_case_inside_array_and_queue) body2 bb0 terminator: case item %1 must be a bit-vector | %Error: Exiting due to 1 error(s)
+12.5.4	12.5.4-case-inside-unique	unique case inside runs the item whose range contains the selector	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5.4	12.5.4-case-inside-x	case inside with unknown selector bits skips items that cannot match and takes a wildcard item	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.5.4	12.5.4-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch12/12.5.4--case_set.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.6	12.6-general	Pattern matching conditional statements	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (12.6.1 ...)
+12.6.1	12.6.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 3 (interp 3/3, native 3/3): ch12/12.6.1--case_pattern.sv, ch12/12.6.1--casex_pattern.sv, ch12/12.6.1--casez_pattern.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.6.1	12.6.1-pattern-case	case matches with tagged patterns binds variables and checks guards written with &&&	sim	fail	fail	tests/lrm/ch12/stmts.sv	compile/run error: %Error-UNSUPPORTED: w_g2/stmts/interp_12_6_1_pattern_case/p.sv:5:9: Unsupported in carcilator: TaggedUnion expression |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: compile/run er
+12.6.1	12.6.1-pattern-case-constant-pattern	case matches allows constant patterns and a wildcard default pattern	sim	fail	fail	tests/lrm/ch12/stmts.sv	compile/run error: %Error-UNSUPPORTED: w_g2/stmts/interp_12_6_1_pattern_case_constant_pattern/p.sv:5:5: Unsupported in carcilator: PatternCase statement |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native
+12.6.1	12.6.1-pattern-case-struct-pattern	case matches decomposes a struct with a struct pattern, binding its members	sim	fail	fail	tests/lrm/ch12/stmts.sv	compile/run error: %Error-UNSUPPORTED: w_g2/stmts/interp_12_6_1_pattern_case_struct_pattern/p.sv:6:5: Unsupported in carcilator: PatternCase statement |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: 
+12.6.2	12.6.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch12/12.6.2--if_pattern.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.6.2	12.6.2-pattern-if	if matches with a tagged pattern binds the variable for the then branch	sim	fail	fail	tests/lrm/ch12/stmts.sv	compile/run error: %Error-UNSUPPORTED: w_g2/stmts/interp_12_6_2_pattern_if/p.sv:5:9: Unsupported in carcilator: TaggedUnion expression |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: compile/run erro
+12.6.2	12.6.2-pattern-if-and-and-and	An if pattern guard using &&& fails the branch when false, so the next alternative is tried	sim	fail	fail	tests/lrm/ch12/stmts.sv	compile/run error: %Error-UNSUPPORTED: w_g2/stmts/interp_12_6_2_pattern_if_and_and_and/p.sv:5:9: Unsupported in carcilator: TaggedUnion expression |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: comp
+12.6.3	12.6.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch12/12.6.3--conditional_pattern.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.6.3	12.6.3-pattern-cond-op	The conditional operator with matches binds the pattern variable in its true branch	sim	fail	fail	tests/lrm/ch12/stmts.sv	compile/run error: %Error: w_g2/stmts/interp_12_6_3_pattern_cond_op/p.sv:4:35: value of type 'u_t' cannot be assigned to type 'int' | %Error: w_g2/stmts/interp_12_6_3_pattern_cond_op/p.sv:4:39: expected ')' | native: compile/run error: %Error: w_g2/stmts/nativ
+12.7	12.7-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	Verilator t_* 7 (interp 7, native 7 pass): t_do_while, t_do_while_continue_bad, t_do_while_jumps, t_dos...	Verilator-parity verdicts, sv-tests@b4b52ab
+12.7.1	12.7.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch12/12.7.1--for.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.7.1	12.7.1-for	for loops run init, test and step in order and support several loop variables with comma steps	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.1	12.7.1-for-closure-per-iteration	An automatic variable in a fork inside a loop captures that iteration's value	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.1	12.7.1-for-decl-scope	A for loop variable declared in the loop is scoped to the loop and does not shadow the outer variable	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.1	12.7.1-for-multiple-init-types	A for loop with several declarations in its initializer runs with its own scoped variables	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.1	12.7.1-for-var-modified-in-body	Modifying the loop variable inside the body changes the iteration count	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.2	12.7.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch12/12.7.2--repeat.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.7.2	12.7.2-repeat	repeat runs the body the given count of times, while x or negative counts run zero times	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.2	12.7.2-repeat-expr-eval-once	The repeat count expression is evaluated once before the loop	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.3	12.7.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 2 (interp 2/2, native 2/2): ch12/12.7.3--foreach-synth.sv, ch12/12.7.3--foreach.sv; Verilator t_* 14 (interp 8, native 8 pass): t_foreach, t_foreach_array, t_foreach_bad, t_foreach_blkname...	Verilator-parity verdicts, sv-tests@b4b52ab
+12.7.3	12.7.3-foreach	foreach visits every element of arrays, multidimensional arrays, dynamic arrays and queues	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.3	12.7.3-foreach-assoc	foreach over an associative array visits each key with its value	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.3	12.7.3-foreach-index-readonly-scope	The foreach loop index is a new local that shadows an outer variable of the same name	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.3	12.7.3-foreach-modify-elements	foreach may modify the array elements it iterates over	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.3	12.7.3-foreach-multidim-dynamic	foreach over a jagged multidimensional dynamic array visits every sub-element pair	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.3	12.7.3-foreach-order-ascending-descending	foreach visits indices in declared order for both ascending and descending ranges	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.3	12.7.3-foreach-packed	foreach over a packed array iterates its elements and multidimensional index pairs	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.3	12.7.3-foreach-skip-dim	foreach with an empty index skips that dimension	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.3	12.7.3-foreach-string-chars	foreach over a string visits each character as an element	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.4	12.7.4-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch12/12.7.4--while.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.7.4	12.7.4-while	while runs while its condition is true and skips the body when the condition is x or false	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.5	12.7.5-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch12/12.7.5--dowhile.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.7.5	12.7.5-do-while	A do-while body runs at least once before the condition is tested	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.7.6	12.7.6-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch12/12.7.6--forever.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.7.6	12.7.6-forever	forever loops until a break statement exits it	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.8	12.8-break-continue	break exits the innermost loop and continue skips to the next iteration	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.8	12.8-break-continue-loops	break and continue work in while, do-while, repeat and forever loops	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.8	12.8-break-in-disable-block	Disabling an enclosing named block from inside nested loops exits all of them (break-like)	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.8	12.8-break-in-fork	break exits a for loop after the current iteration, which is still counted	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.8	12.8-break-outside-loop	break is illegal outside a loop	diag	pass	pass	tests/lrm/ch12/stmts.sv	
+12.8	12.8-continue-outside-loop	continue is illegal outside a loop	diag	pass	pass	tests/lrm/ch12/stmts.sv	
+12.8	12.8-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 4 (interp 4/4, native 4/4): ch12/12.8--break.sv, ch12/12.8--continue.sv, ch12/12.8--return.sv, ch12/12.8--return_val.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+12.8	12.8-return	return exits a function or task early, carrying a value in functions and none in tasks	sim	pass	pass	tests/lrm/ch12/stmts.sv	
+12.8	12.8-return-value-in-task	A task cannot return a value	diag	pass	pass	tests/lrm/ch12/stmts.sv	
+12.8	12.8-return-void	return in a void function exits early without a value	sim	pass	pass	tests/lrm/ch12/stmts.sv	

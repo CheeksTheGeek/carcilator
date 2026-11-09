@@ -31,7 +31,7 @@ endmodule
 //@rule 12.4-if-real-string-cond
 module r_12_4_if_real_string_cond;
   real r = 0.5, z = 0.0; int n = 0; 
-  initial begin if (r) n++; if (z) n += 10; if (!z) n += 100; `CHK("12.4-if-real-cond", n == 101) end
+  initial begin if (r) n++; if (z) n += 10; if (!z) n += 100; `CHK("12.4-if-real-string-cond", n == 101) end
 endmodule
 //@rule 12.4-if-condition-expr-bool
 module r_12_4_if_condition_expr_bool;
@@ -326,7 +326,7 @@ endmodule
 //@rule 12.7.1-for-var-modified-in-body
 module r_12_7_1_for_var_modified_in_body;
   int n = 0;
-  initial begin for (int i = 0; i < 10; i++) begin n++; i += 2; end `CHK("12.7.1-for-var-modified-in-body", n == 3) end
+  initial begin for (int i = 0; i < 10; i++) begin n++; i += 2; end `CHK("12.7.1-for-var-modified-in-body", n == 4) end
 endmodule
 //@rule 12.7.1-for-closure-per-iteration
 module r_12_7_1_for_closure_per_iteration;
@@ -367,7 +367,7 @@ module r_12_7_3_foreach_order;
   initial begin
     foreach (a[i]) oa = {oa, $sformatf("%0d", i)};
     foreach (b[i]) ob = {ob, $sformatf("%0d", i)};
-    `CHK("12.7.3-foreach-order", oa == "3210" && ob == "0123")
+    `CHK("12.7.3-foreach-order-ascending-descending", oa == "3210" && ob == "0123")
   end
 endmodule
 //@rule 12.7.3-foreach-skip-dim
@@ -391,7 +391,7 @@ endmodule
 //@rule 12.7.3-foreach-index-readonly-scope
 module r_12_7_3_foreach_index_scope;
   int a [3] = '{1, 2, 3}; int i = 99; int s = 0;
-  initial begin foreach (a[i]) s += i; `CHK("12.7.3-foreach-index-scope", s == 3 && i == 99) end
+  initial begin foreach (a[i]) s += i; `CHK("12.7.3-foreach-index-readonly-scope", s == 3 && i == 99) end
 endmodule
 //@rule 12.7.3-foreach-modify-elements
 module r_12_7_3_foreach_modify_elements;
@@ -406,7 +406,7 @@ endmodule
 //@rule 12.7.3-foreach-string-chars
 module r_12_7_3_foreach_string;
   string s = "abc"; int n = 0;
-  initial begin foreach (s[i]) n += s[i]; `CHK("12.7.3-foreach-string", n == "a" + "b" + "c") end
+  initial begin foreach (s[i]) n += s[i]; `CHK("12.7.3-foreach-string-chars", n == "a" + "b" + "c") end
 endmodule
 //@rule 12.7.4-while
 module r_12_7_4_while;
@@ -473,10 +473,12 @@ endmodule
 module r_12_8_break_in_disable_block;
   int n = 0;
   initial begin
-    for (int i = 0; i < 3; i++) begin : body
-      for (int j = 0; j < 3; j++) begin : inner
-        if (j == 1) disable body;
-        n++;
+    begin : outer
+      for (int i = 0; i < 3; i++) begin : body
+        for (int j = 0; j < 3; j++) begin : inner
+          if (j == 1) disable outer;
+          n++;
+        end
       end
     end
     `CHK("12.8-break-in-disable-block", n == 1)
@@ -503,6 +505,6 @@ module r_12_3_syntax_labels;
   initial begin : main
     a = 1;
     begin : sub a = a + 1; end : sub
-    `CHK("12.3-syntax-labels", a == 2)
+    `CHK("12.3-syntax-statement-in-begin-end-labels", a == 2)
   end : main
 endmodule

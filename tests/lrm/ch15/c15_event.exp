@@ -1,0 +1,41 @@
+# probe trigger
+PASS 15.5.1.trigger-unblocks
+# probe trigger_before_wait
+PASS 15.5.2.late-waiter-blocked
+# probe alias_arg
+PASS 15.5.3.alias-and-event-arg
+# probe triggered
+PASS 15.5.3.triggered-wait
+PASS 15.5.3.triggered-true-same-step
+PASS 15.5.3.triggered-false-next-step
+# probe triggered_null
+PASS 15.5.3.triggered-null-false
+# probe nb_trigger
+PASS 15.5.1.nb-trigger-not-immediate
+PASS 15.5.1.nb-trigger-effect
+# probe nb_trigger_delay
+PASS 15.5.1.nb-trigger-delay
+# probe event_array
+PASS 15.5.1.event-array-index-sampled
+# probe merge
+PASS 15.5.5.1.merge-trigger-either
+PASS 15.5.5.1.merge-chain
+# probe reassign
+PASS 15.5.5.1.reassign-old-waiter-stays
+# probe null_event
+PASS 15.5.5.2.trigger-null-noop
+PASS 15.5.5.3.eq-null
+PASS 15.5.5.3.neq-null
+PASS 15.5.5.3.case-eq-null
+# probe event_bool
+PASS 15.5.5.3.bool-null-false
+PASS 15.5.5.3.bool-nonnull-true
+# probe event_eq
+PASS 15.5.5.3.eq-event
+PASS 15.5.5.3.neq-event
+# probe wait_order_ok
+PASS 15.5.4.wait_order-success
+# probe wait_order_fail
+PASS 15.5.4.wait_order-fail-else
+# probe wait_order_repeat
+PASS 15.5.4.wait_order-repeat-preceding

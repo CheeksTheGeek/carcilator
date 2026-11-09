@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 15.5.5.3: relational operator on events is not allowed

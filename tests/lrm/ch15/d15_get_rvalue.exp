@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 15.4.5: get() argument must be a valid lvalue

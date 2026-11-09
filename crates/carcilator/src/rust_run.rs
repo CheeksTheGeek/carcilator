@@ -867,6 +867,7 @@ fn native_flow(
         crate_prefix: "n".into(),
         x_initial_edge: opts.flag("x-initial-edge"),
         change_init: opts.flag("legacy-change-init"),
+        legacy_random_stream: opts.flag("legacy-random-stream"),
         ..Default::default()
     };
     if let Ok(root) = std::env::var("CARCILATOR_ROOT") {

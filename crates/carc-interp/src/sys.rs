@@ -244,7 +244,10 @@ impl<'d> Interp<'d> {
                     Some(Value::Str(b)) => b.clone(),
                     _ => Vec::new(),
                 };
-                Value::Str(if *f == SysFn::RngEnsure {
+                Value::Str(if *f == SysFn::RngEnsure && ids.is_empty() {
+                    // `new`: the object's RNG, seeded now from the creating process (18.14.3).
+                    self.ctx.rng_new()
+                } else if *f == SysFn::RngEnsure {
                     self.ctx.rng_ensure(&bytes(0))
                 } else {
                     self.ctx.rng_set(&bytes(0), &bytes(1))

@@ -1513,6 +1513,12 @@ fn plan_with(
         // `$countones` and kin need no context outside the clocked groups: no `c` argument, no
         // warning scope
         let pure_only = !ctx_ok && crate::fast::only_pure_sys(body);
+        if crate::fast::draws_rng(d, def, None, body) {
+            // a draw belongs to a process (18.14.1): the event kernel runs it as one
+            unit_failed((di, ui), "random draw in a static unit (per-process RNG)");
+            failed_units = true;
+            continue;
+        }
         if needs_ctx(d, def, None, body) && !pure_only {
             if !ctx_ok {
                 // the unit stays on the event kernel (replanned)

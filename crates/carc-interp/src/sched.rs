@@ -770,7 +770,10 @@ impl<'d> Interp<'d> {
         }
         self.meta[tid].running = true;
         self.finish_at_entry = self.finish.is_some();
-        let out = self.exec(tid, &mut frames).map_err(|e| {
+        let outer_rng = self.ctx.rng_enter(tid as u32 + 1);
+        let out = self.exec(tid, &mut frames);
+        self.ctx.cur_rng = outer_rng;
+        let out = out.map_err(|e| {
             // Name the process the error came from (the last op it ran).
             let Some(f) = frames.last() else { return e };
             let blk = &f.body.blocks[f.block];
@@ -1386,6 +1389,8 @@ impl<'d> Interp<'d> {
                 ..Meta::default()
             });
             self.frames[cid] = vec![f];
+            // The branch's RNG is seeded from the forking process's (18.14.1).
+            self.ctx.rng_fork(cid as u32 + 1);
             self.meta[tid].children.push(cid);
             self.wake(cid);
         }
@@ -2380,6 +2385,11 @@ impl<'d> Interp<'d> {
             sched_key,
             ..Meta::default()
         });
+        if let Some((i, p)) = key {
+            // The stable identity of the process seeds its RNG (18.14.1).
+            self.ctx
+                .rng_set_key(tid as u32 + 1, ((i.index() as u64) << 32) | p as u64);
+        }
         match (kind, sens) {
             (ProcKindX::Final, _) => {
                 self.meta[tid].alive = false;
@@ -2405,7 +2415,10 @@ impl<'d> Interp<'d> {
             self.meta[tid].alive = true;
             let mut frames = vec![self.fresh_frame(Owner::Def(pi.def), pi.inst, pi.body)];
             let stopped = matches!(self.finish, Some(ExitStatus::Stop));
-            self.exec(tid, &mut frames)?;
+            let outer_rng = self.ctx.rng_enter(tid as u32 + 1);
+            let r = self.exec(tid, &mut frames);
+            self.ctx.cur_rng = outer_rng;
+            r?;
             // A `$stop` in a `final` block aborts the run (`vl_fatal`): later ones do not run.
             if !stopped && matches!(self.finish, Some(ExitStatus::Stop)) {
                 break;

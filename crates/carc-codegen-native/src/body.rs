@@ -4598,7 +4598,9 @@ impl<'a, 'b> Em<'a, 'b> {
             }
             SysFn::RngEnsure => {
                 let Some(a) = vals.first() else {
-                    return unsup("rng_ensure without a state");
+                    // no operand: the RNG of an object being constructed (18.14.3)
+                    self.assign(vid, "k.ctx.rng_new()");
+                    return Ok(());
                 };
                 let a = self.str_bytes(*a)?;
                 self.assign(vid, &format!("k.ctx.rng_ensure(&{a})"));

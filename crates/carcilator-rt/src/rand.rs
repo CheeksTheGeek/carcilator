@@ -150,10 +150,106 @@ pub(crate) fn pick_random_seed() -> u64 {
     if seed == 0 { 1 } else { seed }
 }
 
+/// The RNG of one process (IEEE 1800-2023 18.14.1). A static process has only a `key` (its
+/// instance and process index) and is seeded from it on first use; a dynamic child (a `fork`
+/// branch) is seeded from its parent's RNG when it is created.
+#[derive(Clone, Debug, Default)]
+pub struct ProcRng {
+    rng: Option<VlRng>,
+    key: u64,
+}
+
 impl Context {
-    /// The (lazily reseeded) thread RNG: `VlRNG::vl_thread_rng`.
+    /// Use one global random stream for every process (`--legacy-random-stream`: Verilator's
+    /// single `vl_thread_rng`) instead of the per-process RNGs of 18.14.
+    pub fn set_legacy_random_stream(&mut self, on: bool) {
+        self.rng_legacy = on;
+        self.cur_rng = 0;
+    }
+
+    /// The scheduler resumes the process in `slot` (thread id + 1; 0: no process).
+    #[inline(always)]
+    pub fn rng_enter(&mut self, slot: u32) -> u32 {
+        std::mem::replace(&mut self.cur_rng, if self.rng_legacy { 0 } else { slot })
+    }
+
+    /// Give the static process in `slot` its stable key (any value; engines use the instance and
+    /// process index so both draw the same numbers).
+    pub fn rng_set_key(&mut self, slot: u32, key: u64) {
+        if self.rng_legacy {
+            return;
+        }
+        let s = slot as usize;
+        if self.proc_rngs.len() <= s {
+            self.proc_rngs.resize_with(s + 1, ProcRng::default);
+        }
+        self.proc_rngs[s] = ProcRng {
+            rng: None,
+            key: key | (1 << 63),
+        };
+    }
+
+    /// A process is created by the running one (`fork`): its RNG is seeded from the creating
+    /// process's RNG (18.14.1), which advances it.
+    pub fn rng_fork(&mut self, child: u32) {
+        if self.rng_legacy {
+            return;
+        }
+        let r = VlRng::from_parent(self.thread_rng());
+        let s = child as usize;
+        if self.proc_rngs.len() <= s {
+            self.proc_rngs.resize_with(s + 1, ProcRng::default);
+        }
+        self.proc_rngs[s] = ProcRng {
+            rng: Some(r),
+            key: 0,
+        };
+    }
+
+    /// The slot's RNG, seeded on first use from its key and the default seed.
+    #[cold]
+    #[inline(never)]
+    fn proc_rng(&mut self, slot: usize) -> &mut VlRng {
+        if self.proc_rngs.len() <= slot {
+            self.proc_rngs.resize_with(slot + 1, ProcRng::default);
+        }
+        if self.proc_rngs[slot].rng.is_none() {
+            let base = match self.rng_base {
+                Some(b) => b,
+                None => {
+                    let b = seed_default64(self.rand_seed);
+                    self.rng_base = Some(b);
+                    b
+                }
+            };
+            let key = match self.proc_rngs[slot].key {
+                0 => slot as u64,
+                k => k,
+            };
+            let seed = splitmix64(base ^ key.wrapping_mul(0x9e37_79b9_7f4a_7c15)).1;
+            self.proc_rngs[slot].rng = Some(VlRng::new(seed));
+        }
+        self.proc_rngs[slot].rng.as_mut().expect("seeded")
+    }
+
+    /// The RNG of an object created now (18.14.3): seeded from the creating process's RNG. Empty
+    /// (not seeded yet; the first use does it) with `--legacy-random-stream`.
+    pub fn rng_new(&mut self) -> Vec<u8> {
+        if self.rng_legacy {
+            return Vec::new();
+        }
+        VlRng::from_parent(self.thread_rng())
+            .get_randstate()
+            .into_bytes()
+    }
+
+    /// The running process's RNG (18.14.1), or `VlRNG::vl_thread_rng` (the one global stream).
     #[inline]
     pub fn thread_rng(&mut self) -> &mut VlRng {
+        if self.cur_rng != 0 {
+            let slot = self.cur_rng as usize;
+            return self.proc_rng(slot);
+        }
         if !self.rng_valid {
             self.reseed_thread_rng();
         }

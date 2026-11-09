@@ -256,6 +256,8 @@ impl<W: 'static> Kernel<W> {
     /// [`NONE`]); the caller sets its future and wakes it.
     pub fn alloc_child(&mut self, parent: u32, group: u32, inst: u32) -> u32 {
         let t = self.new_thread(coro_run::<W>, inst, false);
+        // A process the running one creates takes its RNG seed from the creator's (18.14.1).
+        self.ctx.rng_fork(t + 1);
         self.co.slot(t);
         self.co.slot(parent);
         self.co.group[t as usize] = group;

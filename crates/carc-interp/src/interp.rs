@@ -29,6 +29,9 @@ pub struct RtOptions {
     pub top_name: Option<String>,
     /// `--x-initial-edge`: every sensitivity trigger fires once at initialisation.
     pub x_initial_edge: bool,
+    /// `--legacy-random-stream`: one global RNG stream for all processes (Verilator's
+    /// `vl_thread_rng`), not the per-process RNGs of IEEE 1800-2023 18.14.
+    pub legacy_random_stream: bool,
 }
 
 /// How the run ended.
@@ -343,6 +346,9 @@ pub struct Interp<'d> {
 impl<'d> Interp<'d> {
     /// Build the interpreter state for `d`.
     pub fn new(d: &'d Design, opts: RtOptions, mut ctx: Context) -> Self {
+        if opts.legacy_random_stream {
+            ctx.set_legacy_random_stream(true);
+        }
         ctx.set_time_precision(i32::from(d.timescale.precision.0));
         ctx.set_time_unit(i32::from(d.timescale.unit.0));
         let mut it = Interp {

@@ -852,6 +852,26 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// Implicit `super.new(...)` (or the base constructor's defaults) and the property
     /// initialisers, at the start of a constructor without an explicit `super.new`.
+    /// The per-object RNG is seeded when the object is created, from the creating process's RNG
+    /// (IEEE 1800-2023 18.14.3), so a later `randomize` call from another process does not move
+    /// that process's stream. Only the base-most class owns the RNG property, and only designs
+    /// that randomize anything pay for it.
+    pub(crate) fn seed_object_rng(&mut self, cid: ClassId) {
+        let Some(&f) = self.cx.classes.rng.get(&cid) else {
+            return;
+        };
+        if !self.cx.classes.any_rand {
+            return;
+        }
+        let st = self.b.types().string();
+        let Some(this) = self.this_value(sv_lang::SourceSpan::default()) else {
+            return;
+        };
+        let s = self.sys_emit(st, carc_ir::SysFn::RngEnsure, vec![]);
+        self.b
+            .write(Place::ClassField(this, f), s, WriteKind::Blocking);
+    }
+
     pub(crate) fn ctor_prologue(&mut self, ci: &ClassInfo<'d>) {
         let mut args = ci
             .sym
@@ -862,6 +882,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             .unwrap_or_default();
         self.pad_extern_ctor_defaults(ci.sym, &mut args);
         let _ = self.base_ctor_call(ci.id, &args, sv_lang::SourceSpan::default());
+        self.seed_object_rng(ci.id);
         self.emit_inits(&ci.props);
     }
 

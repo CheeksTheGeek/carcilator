@@ -738,11 +738,43 @@ output until it suspends.
   is a `string` message. Messages of other types (unpacked aggregates, events) are rejected at elaboration.
 * **`ref` arguments (13.5.2).** A `ref` (and an `event`) actual that is a variable, class property or package variable,
   or a member / fixed-array element of one, is passed by reference: the call goes to a clone of the subroutine whose
-  formal is the caller's place (indices and handles evaluated at the call). Actuals that are locals of the caller,
-  elements of dynamic arrays / queues / associative arrays (outdated references, 13.5.2), class methods and package
-  functions keep the copy-in/copy-out of before. `CARC_NO_REF_CLONES=1` turns the clones off.
+  formal is the caller's place (indices and handles evaluated at the call). Package functions and tasks called from a
+  module are cloned into the calling definition the same way (v8-fproc2). An `automatic` local of a module-level
+  subroutine or process that is passed to a `ref` formal lives in a one-field box object created each time its
+  declaration is reached (`ClassTable::boxed`, `Lower::alloc_box`), so the callee's place is `ClassField(box, 0)`
+  and the call is a clone like any other; `CARC_NO_REF_BOXES=1` turns the boxes off. Still copy-in/copy-out:
+  elements of dynamic arrays / queues / associative arrays (LRM 13.5.2 outdated references: a live binding by
+  index would read the wrong element after a `push_front` and lose the value an outdated reference must keep,
+  `t_queue_persistence_*`), class methods (a virtual call cannot be cloned), `static` locals of processes, and
+  actuals of subroutines declared in a class. `CARC_NO_REF_CLONES=1` turns the clones off.
 * **`iff` guards and event expressions (9.4.2).** `@(a iff g or b iff h)`, an `iff` guard outside an `always`
   leading event, and `@(a & b)` / `@(posedge expr)` wait in a loop that compares values at wake-up; the guard is
   evaluated when the waiting process resumes, not at the instant of the update event.
 * **`wait_order` (15.5.4)** is supported; Verilator rejects it (`t_wait_order` expects that error).
 * **Delays of 2^64 - 1 ticks** (`#d` with `d = -1`, LRM 9.4.1) never expire; before they wrapped the time.
+
+## Events as objects, index-sensitive event controls (lane v8-fproc2)
+
+* **Named events (15.5.5).** An event variable of a module that the module also assigns (`e1 = e2`, `e = null`),
+  compares (`==`, `!=`, `===`, `!==`, with `null` or another event), tests as a boolean or aliases in a declaration
+  (`event e2 = e1`) is an object reference (`crates/carc-elab/src/events.rs`): the definition gets a pool
+  `__Vevpool` of event objects (object 0 is `null`, never triggered), the variable is a 32-bit handle (`0` = its own
+  object, otherwise object `w - 1`), `e1 = e2` stores `obj(e2) + 1`, `->`, `@`, `.triggered` and `wait_order` act on
+  `pool[obj(e)]` (sampled when evaluated; a trigger of `null` is a no-op, a wait on `null` never ends). Waiters of the
+  old object stay on it after a reassignment (15.5.5.1). Events never assigned or compared keep the plain
+  `Type::Event` path, so designs without such events generate identical code. Not covered, the event keeps the old
+  static behaviour: events that are class properties, package variables, automatic locals or reached through a
+  hierarchical name (`u.e1 = e2`), and `event e2 = e1` where `e1` is only used in a later definition. An `event`
+  argument of a task is an alias bound at the call (clone), so it follows the handle the actual holds at that time.
+* **`@(a[i])`, `@(v[i])`, `@(posedge v[i +: 2])`, `@(h.f)` (9.4.2).** The event expression changes when its index
+  or its handle changes, so such controls (non-constant select, or a class handle in a member access) wait in the
+  comparing loop of `wait_event` that `@(a & b)` already used: the signals the expression reads (the array or vector,
+  the index variables, the handle) are collected again on every round, so a change of `i` retriggers and the wait is
+  re-armed on the element `a[i]` now selects. An `always @(a[i])` therefore has no static sensitivity list and is
+  lowered as a process with that loop (it leaves the static partition). Selects with constant or genvar indices are
+  unchanged. Named-event arrays keep sampling their index when the wait starts (`@(ev_arr[i])`, 15.5.1).
+* **Hierarchical references into a block (9.3.4).** `outer.mid.w` naming a variable of an enclosing or nested named
+  block of the running process is that process's local. A reference from another process (`blk.x` from a different
+  `initial`) is still unsupported.
+* **`%p` of a process handle (21.2.1.7).** The LRM leaves the format of a class handle implementation-dependent
+  (only `null` is fixed), so `t_process` (`'{m_process:process}`, Verilator's internal member name) is not matched.

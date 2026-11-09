@@ -20,6 +20,14 @@
 use super::*;
 use carc_ir::XBranch;
 
+/// What a store into a two-plane variable takes its bits from.
+pub(crate) enum QSrc {
+    /// An SSA value.
+    Val(ValueId),
+    /// A `BitVec` expression (a part of the value of an lvalue concatenation).
+    Bv(String),
+}
+
 /// Where a non-native variable of the emitted instance lives: the `World` field of its kernel
 /// cell, the bit range of that cell the variable names (a port that aliases part of a net) and
 /// the width of the variable.
@@ -537,6 +545,56 @@ impl Fast<'_> {
     /// stores of a unit that keeps the variable in a local (`direct`, `sunk`) and stores of
     /// dynamic processes or functions are refused (the unit then stays event-driven).
     pub(super) fn store_qf(&mut self, l: &Loc, value: ValueId, nba: bool) -> Res<String> {
+        self.store_qf_src(l, &QSrc::Val(value), nba)
+    }
+
+    /// The `Q` of a store source fitted to `w <= 128` bits.
+    fn sq(&self, s: &QSrc, w: u32) -> Res<String> {
+        match s {
+            QSrc::Val(v) => self.qx_fit(*v, w),
+            QSrc::Bv(e) => Ok(format!("Q::from_bv(&ops::fit({e}, {w}, true))")),
+        }
+    }
+
+    /// The `BitVec` of a store source.
+    fn sbv(&self, s: &QSrc) -> Res<String> {
+        match s {
+            QSrc::Val(v) => self.bvx(*v),
+            QSrc::Bv(e) => Ok(e.clone()),
+        }
+    }
+
+    /// A store of `value` into the places of an lvalue concatenation `{a, b} = value` when one of
+    /// them is a two-plane variable: every part takes its bits of the value (the first part the
+    /// most significant ones).
+    pub(super) fn store_concat_q(
+        &mut self,
+        parts: &[Place],
+        value: ValueId,
+        nba: bool,
+    ) -> Res<String> {
+        let mut ls = Vec::new();
+        for q in parts {
+            if matches!(q, Place::Concat(_)) {
+                return unsup("nested lvalue concatenation of four-state variables");
+            }
+            ls.push(self.resolve(q)?);
+        }
+        let vbv = self.bvx(value)?;
+        let mut sh: u32 = ls.iter().map(|l| l.w).sum();
+        let mut out = String::new();
+        for l in &ls {
+            sh -= l.w;
+            if !matches!(l.root, Root::QF(..)) {
+                return unsup("lvalue concatenation of a two-plane variable and another place");
+            }
+            let piece = format!("ops::extract(&{vbv}, Some({sh}i64), {0}, {0}, true)", l.w);
+            out.push_str(&self.store_qf_src(l, &QSrc::Bv(piece), nba)?);
+        }
+        Ok(out)
+    }
+
+    fn store_qf_src(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
         let Root::QF(pre, v, o) = &l.root else {
             return unsup("not a two-plane variable");
         };
@@ -559,11 +617,7 @@ impl Fast<'_> {
             return self.store_qf_wide(&x, l, value, whole);
         }
         let t = ty(2 * w);
-        let q = if self.is_wq(value) || self.wider_than_q(value) {
-            self.qx_fit(value, l.w)?
-        } else {
-            self.qx(value)?
-        };
+        let q = self.sq(value, l.w)?;
         if whole {
             return Ok(format!(
                 "{{ let q = ({q}).fit({w}, true); {x} = (q.v as {t}) | ((q.u as {t}) << {w}); }}\n"
@@ -586,17 +640,17 @@ impl Fast<'_> {
 
     /// [`Fast::store_qf`] of a wide two-plane field `x` (the `K` value limbs, then the `K` unknown
     /// limbs): the whole variable, or bits of it (a select outside the variable drops the write).
-    fn store_qf_wide(&mut self, x: &str, l: &Loc, value: ValueId, whole: bool) -> Res<String> {
+    fn store_qf_wide(&mut self, x: &str, l: &Loc, value: &QSrc, whole: bool) -> Res<String> {
         const RT: &str = "carcilator_rt::native::quad";
         let (qw, lw) = (l.root_w, l.w);
         if qw <= 128 {
             if whole {
                 return Ok(format!(
                     "{RT}::stq_q(&mut {x}, {});\n",
-                    self.qx_fit(value, qw)?
+                    self.sq(value, qw)?
                 ));
             }
-            let q = self.qx_fit(value, lw)?;
+            let q = self.sq(value, lw)?;
             let put = |lb: &str| {
                 format!(
                     "{{ let o = {RT}::q_wide({qw}, &{x}).set_slice({lb}, {q}); {RT}::stq_q(&mut {x}, o); }}\n"
@@ -608,7 +662,7 @@ impl Fast<'_> {
                 Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
             });
         }
-        let bv = format!("ops::fit({}.clone(), {lw}, true)", self.bvx(value)?);
+        let bv = format!("ops::fit({}.clone(), {lw}, true)", self.sbv(value)?);
         if whole {
             return Ok(format!("{RT}::stq_wide(&mut {x}, &{bv}, {qw});\n"));
         }

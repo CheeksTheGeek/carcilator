@@ -111,6 +111,10 @@ fn memory_written_and_watched_by_the_testbench() {
     reducer("xspec_array_events", true);
 }
 #[test]
+fn lvalue_concatenations_of_four_state_variables() {
+    reducer("xspec_concat_store", true);
+}
+#[test]
 fn z_on_undriven_net() {
     reducer("xspec_z_net", true);
 }

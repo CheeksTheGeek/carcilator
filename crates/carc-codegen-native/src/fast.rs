@@ -3195,6 +3195,9 @@ impl<'a> Fast<'a> {
 
     /// Does the place resolve to a two-plane variable?
     pub(super) fn qf_place(&mut self, p: &Place) -> bool {
+        if let Place::Concat(ps) = p {
+            return ps.iter().any(|q| self.qf_place(q));
+        }
         matches!(
             self.resolve(p),
             Ok(Loc {
@@ -3604,6 +3607,15 @@ impl<'a> Fast<'a> {
                 };
                 if nba && self.dly_target(place) {
                     return self.emit_delayed_nba(place, *value, None);
+                }
+                if self.quad
+                    && !xfast()
+                    && let Place::Concat(ps) = place
+                    && ps.iter().any(|q| self.qf_place(q))
+                {
+                    let st = self.store_concat_q(ps, *value, nba)?;
+                    self.out.push_str(&st);
+                    return Ok(());
                 }
                 if !matches!(place, Place::Concat(_))
                     && !xfast()

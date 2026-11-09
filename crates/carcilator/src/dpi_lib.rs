@@ -90,6 +90,22 @@ pub(crate) fn resolve(opts: &Options, file: &str) -> String {
     file.to_owned()
 }
 
+/// The text of the files `text` includes by an absolute path (`#include "/abs/x.cpp"`, the
+/// one-line wrapper the regression driver writes for a test's own C++): one level, so that a
+/// `main` behind the wrapper is found.
+fn included_text(text: &str) -> String {
+    text.lines()
+        .filter_map(|l| {
+            let rest = l.trim_start().strip_prefix('#')?.trim_start().strip_prefix("include")?;
+            let path = rest.trim().strip_prefix('"')?.split('"').next()?;
+            Path::new(path)
+                .is_absolute()
+                .then(|| std::fs::read_to_string(path).ok())?
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// True when C/C++ `text` defines a function named `main`.
 fn defines_main(text: &str) -> bool {
     let b = text.as_bytes();
@@ -156,7 +172,7 @@ pub(crate) fn classify(opts: &Options) -> Result<Parts, String> {
             parts.tb = Some(stem.to_owned());
             continue;
         }
-        if defines_main(&text) {
+        if defines_main(&text) || defines_main(&included_text(&text)) {
             // `--exe` with a hand-written `main`: it still has to be compiled, as the test's code.
             if opts.exe && !opts.binary && parts.cpp_main.is_none() {
                 parts.cpp_main = Some(path.clone());

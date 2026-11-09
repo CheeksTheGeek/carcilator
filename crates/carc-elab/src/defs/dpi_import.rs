@@ -19,8 +19,9 @@ pub(crate) struct DpiHeader {
 
 /// Parse the text of a `import "DPI-C" [context|pure] [c_name =] function|task ...` declaration.
 pub(crate) fn parse_header(text: &str) -> DpiHeader {
-    // The node text starts with its leading trivia (comments such as `//=====`).
-    let text = &text[text.find("import").unwrap_or(0)..];
+    // The node text starts with its leading trivia (comments such as `//=====`, which may
+    // themselves say "imported"): start at the keyword `import` that is followed by the string.
+    let text = &text[import_keyword(text)..];
     let spaced = text.replace('=', " = ").replace('(', " ( ");
     let mut toks = spaced.split_whitespace();
     let mut c_name = None;
@@ -36,6 +37,18 @@ pub(crate) fn parse_header(text: &str) -> DpiHeader {
         prev = t;
     }
     DpiHeader { c_name, pure_fn }
+}
+
+/// Offset of the `import` keyword of the declaration: a whole word followed by `"`.
+fn import_keyword(text: &str) -> usize {
+    let b = text.as_bytes();
+    text.match_indices("import")
+        .map(|(i, _)| i)
+        .find(|&i| {
+            let before = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+            before && text[i + 6..].trim_start().starts_with('"')
+        })
+        .unwrap_or(0)
 }
 
 /// The C class of a DPI argument or return of slang type `t` (LRM H.7; Verilator's
@@ -379,6 +392,17 @@ mod tests {
             "\n  //=====\n  // Imports\n  import \"DPI-C\" function void f(input int i);",
         );
         assert_eq!(h.c_name, None);
+    }
+
+    #[test]
+    fn comment_saying_imported_is_not_the_keyword() {
+        // t_dpi_arg_*_unpack: the trivia holds `//====` lines after the word "imported".
+        let h = parse_header(
+            "\n  //=====\n  // Invoke all imported functions\n  //=====\n\n  import \"DPI-C\" context function void check_exports();",
+        );
+        assert_eq!(h.c_name, None);
+        let h = parse_header("// imported = x\nimport \"DPI-C\" c_f = function int f();");
+        assert_eq!(h.c_name.as_deref(), Some("c_f"));
     }
 
     #[test]

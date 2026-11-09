@@ -76,3 +76,57 @@ fn missing_exe_file_fails_loudly() {
     assert!(!o.status.success(), "silent success building nothing");
     assert!(err.contains("nothing__main.cpp"), "{err}");
 }
+
+/// t_vpi_lib_name: the `--exe` file is a one-line wrapper that `#include`s the test's C++ by
+/// absolute path; the `main` is in the included file.
+#[test]
+fn main_behind_an_include_wrapper_is_a_main() {
+    let tmp = scratch("wrapper");
+    let real = tmp.join("real.cpp");
+    std::fs::write(&real, "int main(int, char**) { return 0; }\n").unwrap();
+    std::fs::write(
+        tmp.join("obj_vlt/t/Vt__main.cpp"),
+        format!("#include \"{}\"\n", real.display()),
+    )
+    .unwrap();
+    let o = run(&tmp, "../obj_vlt/t/Vt__main.cpp");
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    let mk = tmp.join("obj_vlt/t/Vt.mk").exists();
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(o.status.success(), "{err}");
+    assert!(mk, "stub Vt.mk: {err}");
+}
+
+/// `--exe` files without any `main` and no generated driver main: nothing can be built.
+#[test]
+fn exe_without_any_main_fails_loudly() {
+    let tmp = scratch("nomain");
+    std::fs::write(tmp.join("obj_vlt/t/lib.cpp"), "int helper() { return 1; }\n").unwrap();
+    let o = run(&tmp, "../obj_vlt/t/lib.cpp");
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(!o.status.success(), "silent success building nothing");
+    assert!(err.contains("main"), "{err}");
+}
+
+/// t_dpi_arg_*_unpack: a comment saying "imported" before an `import "DPI-C"` made the header
+/// writer emit `extern void =();`.
+#[test]
+fn dpi_header_has_no_bogus_prototype() {
+    let tmp = scratch("dpihdr");
+    std::fs::write(
+        tmp.join("obj_vlt/t/t.v"),
+        "module t;\n  //====\n  // Invoke all imported functions\n  //====\n\n  import \"DPI-C\" context function void chk();\n  initial begin chk(); $finish; end\nendmodule\n",
+    )
+    .unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_carcilator"))
+        .current_dir(&tmp)
+        .args(["--prefix", "Vt", "-cc", "-Mdir", "obj_vlt/t", "--dpi-hdr-only", "obj_vlt/t/t.v"])
+        .output()
+        .unwrap();
+    let hdr = std::fs::read_to_string(tmp.join("obj_vlt/t/Vt__Dpi.h")).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(hdr.contains("extern void chk();"), "{hdr}");
+    assert!(!hdr.contains("="), "{hdr}");
+}

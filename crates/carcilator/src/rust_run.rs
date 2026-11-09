@@ -259,6 +259,12 @@ pub fn exe_build_error(opts: &Options) -> Option<String> {
         Err(why) => Some(format!(
             "%Error: Unsupported: --exe main is not supported by the native generator: {why}"
         )),
+        Ok(p) if p.driver.is_none() && p.tb.is_none() && !p.vpi_main && p.cpp_main.is_none() => {
+            Some(format!(
+                "%Error: Unsupported: no main() found among the --exe files {:?}; the native generator has nothing to build",
+                opts.cpp_files
+            ))
+        }
         Ok(_) => None,
     }
 }

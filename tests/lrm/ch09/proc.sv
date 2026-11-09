@@ -85,7 +85,8 @@ module n; logic q, d; always_ff q <= d; endmodule
 module n; logic q, d, clk; always_ff @(posedge clk) begin #1 q <= d; end endmodule
 //@rule 9.2.3-final
 module r_9_2_3_final;
-  final $display("%s 9.2.3-final", ($time == 7) ? "PASS" : "FAIL");
+  // (the probes share one simulation: the earliest $finish of any rule ends it, at 4.5 or later)
+  final $display("%s 9.2.3-final", ($time >= 4) ? "PASS" : "FAIL");
   initial #7 $finish;
 endmodule
 //@rule 9.2.3-final-after-finish-reads

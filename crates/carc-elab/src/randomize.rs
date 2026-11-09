@@ -1190,7 +1190,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     .rbad(pb, it.source_range(), "inside range")
                     .map(|_| unreachable!());
             }
-            let open = |e: Expression<'d>| e.kind() == EK::UnboundedLiteral;
+            let open = |e: Expression<'d>| crate::expr::is_unbounded(e);
             let (lo_b, hi_b) = carcilator_rt::solve::bounds(w, s);
             let lo = if open(ops[0]) {
                 Node::konst(w, s, lo_b)
@@ -2381,19 +2381,11 @@ pub(crate) fn rand_method<'d>(
         }
         pb.prog.blocks.extend(staged);
     }
+    // a constraint the solver cannot take is a build error: randomize() must never succeed with
+    // a constraint ignored
     for m in &warn_msgs {
-        let st = lw.b.types().string();
-        let text = lw.b.konst(st, Const::Str(format!("%Warning: {m}\n")));
-        let void = lw.b.types().void();
-        lw.sys_emit(
-            void,
-            SysFn::Display {
-                kind: carc_ir::DisplayKind::Write,
-                fmt: "%s".into(),
-                fd: false,
-            },
-            vec![Arg::Val(text)],
-        );
+        let sp = lw.last_span.unwrap_or_default();
+        lw.unsup(sp, m);
     }
     // 18.5.12: constraints on the value of a function call with random arguments are solved in a
     // second pass, with the arguments fixed to the values of the first

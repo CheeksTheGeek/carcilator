@@ -4136,7 +4136,7 @@ fn nested_default_pattern(e: Expression<'_>, t: &Type<'_>) -> bool {
 }
 
 /// `$` (possibly under a conversion): an unbounded `inside` range bound.
-fn is_unbounded(e: Expression<'_>) -> bool {
+pub(crate) fn is_unbounded(e: Expression<'_>) -> bool {
     let mut x = e;
     while x.kind() == EK::Conversion {
         match x.conversion_operand() {

@@ -67,6 +67,8 @@ pub(crate) struct Layout<'a> {
     pub x_initial_edge: bool,
     /// See `GenOptions::change_init`.
     pub change_init: bool,
+    /// See `GenOptions::legacy_random_stream`.
+    pub legacy_random_stream: bool,
     /// See `GenOptions::no_drop_fields`.
     pub no_drop_fields: usize,
     /// `GenOptions::main_tail` is set: it is written against the `V<top>` model class (the
@@ -316,6 +318,8 @@ fn with_empty_root(design: &Design) -> Design {
 
 pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<Emitted> {
     crate::ty::set_x_init(design.x_initial, lay.x_initial_edge);
+    crate::fast::set_legacy_rng(lay.legacy_random_stream);
+    crate::fast::set_rng_keys(design);
     crate::stat::set_observe_all(lay.trace.is_some() || lay.vpi);
     // Native two-plane variables are reached by static units only: not by a signal table, VPI,
     // a C++ or Rust testbench model (which address variables as kernel cells or typed ports).
@@ -1103,6 +1107,7 @@ fn emit_with(
     testbench: Option<&str>,
     lay: &Layout,
 ) -> Res<Emitted> {
+    crate::fast::set_rng_keys(design);
     let inst = design.tops[0];
     let def = &design.defs[design.insts[inst].def];
     let tf = {
@@ -1514,6 +1519,7 @@ fn emit_with(
         }
 
         let st = matches!(sk, Spawn::AlwaysSens);
+        let rk = crate::fast::rng_key_for(inst.index(), n);
         match sk {
             // A split unit's thread is the continuation: created, never armed; the static
             // evaluation resumes it (`Kernel::delay_cont` / `subscribe_cont`).
@@ -1521,7 +1527,7 @@ fn emit_with(
                 let sn = split.map_or(0, |x| x.n);
                 let _ = writeln!(
                     spawns,
-                    "    {{ let t = k.new_thread(p{n}, 0, {st}); w.sd.sptid{sn} = t; }}"
+                    "    {{ let t = k.new_thread(p{n}, 0, {st}); k.rng_key(t, {rk}u64); w.sd.sptid{sn} = t; }}"
                 );
             }
             Spawn::Final => {
@@ -1534,13 +1540,13 @@ fn emit_with(
             {
                 let _ = writeln!(
                     spawns,
-                    "    {{ let t = k.new_thread(p{n}, 0, {st}); k.time0.push(t); }}"
+                    "    {{ let t = k.new_thread(p{n}, 0, {st}); k.rng_key(t, {rk}u64); k.time0.push(t); }}"
                 );
             }
             Spawn::AlwaysSens => {
                 let _ = writeln!(
                     spawns,
-                    "    {{ let t = k.new_thread(p{n}, 0, {st}); a{n}(&mut w, &mut k, t, None); }}"
+                    "    {{ let t = k.new_thread(p{n}, 0, {st}); k.rng_key(t, {rk}u64); a{n}(&mut w, &mut k, t, None); }}"
                 );
             }
             Spawn::Comb => {
@@ -1554,11 +1560,13 @@ fn emit_with(
                 let lv = crate::fast::comb_level_stmt(0, n);
                 let _ = writeln!(
                     spawns,
-                    "    {{ let t = k.{ctor}(p{n}, 0);{lv} k.wake(t); }}"
+                    "    {{ let t = k.{ctor}(p{n}, 0); k.rng_key(t, {rk}u64);{lv} k.wake(t); }}"
                 );
             }
             _ => {
-                let line = format!("    {{ let t = k.new_thread(p{n}, 0, {st}); k.wake(t); }}\n");
+                let line = format!(
+                    "    {{ let t = k.new_thread(p{n}, 0, {st}); k.rng_key(t, {rk}u64); k.wake(t); }}\n"
+                );
                 if matches!(sk, Spawn::Initial) {
                     let timed = design.process_is_timed(inst, pid, &mut timed_memo);
                     initial_marks.push(spawns.len());
@@ -1720,7 +1728,7 @@ fn emit_with(
     let ncells = def.vars.len();
     let tp = i32::from(design.timescale.precision.0);
     let xie = format!(
-        "{}{}",
+        "{}{}{}",
         if lay.x_initial_edge {
             "    k.x_initial_edge = true;\n"
         } else {
@@ -1728,6 +1736,11 @@ fn emit_with(
         },
         if lay.change_init {
             "    k.change_init = true;\n"
+        } else {
+            ""
+        },
+        if lay.legacy_random_stream {
+            "    k.ctx.set_legacy_random_stream(true);\n"
         } else {
             ""
         }

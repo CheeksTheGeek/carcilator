@@ -65,11 +65,21 @@ pub(crate) struct ClassTable {
     /// `__Vm_rc` (randc history), `__Vm_rm` (`rand_mode` bits) and `__Vm_cm` (`constraint_mode`
     /// bits) string properties and a virtual hidden `randomize` method.
     pub any_rand: bool,
+    /// Identifiers in the argument lists of `randomize(...)` calls anywhere in the design
+    /// (18.11: those members are random for that call even when not declared `rand`).
+    pub inline_names: std::collections::HashSet<String>,
     pub rc: HashMap<ClassId, FieldId>,
     pub rm: HashMap<ClassId, FieldId>,
     pub cm: HashMap<ClassId, FieldId>,
+    /// The hidden static `rand_mode` and `constraint_mode` bit strings of a base-most class,
+    /// `(class, index into its statics)` each: a `static` random member or constraint block
+    /// has one mode for all instances (18.8, 18.9).
+    pub srm: HashMap<ClassId, (ClassId, u32)>,
+    pub scm: HashMap<ClassId, (ClassId, u32)>,
     /// The virtual-table slot of the hidden `randomize` method of every class.
     pub rand_slot: HashMap<ClassId, u32>,
+    /// Classes that declare something to randomize in their own body.
+    pub own_rand: std::collections::HashSet<ClassId>,
     /// Embedded covergroup type to the synthesised `sample` method that evaluates its
     /// coverpoints with `this` (see `covergroup.rs`).
     pub cov: HashMap<SymbolId, (ClassId, FuncId)>,
@@ -78,6 +88,20 @@ pub(crate) struct ClassTable {
 }
 
 impl ClassTable {
+    /// Does a class derived from `c` randomize anything of its own?
+    pub(crate) fn has_rand_descendant(&self, c: ClassId) -> bool {
+        self.own_rand.iter().any(|&d| {
+            let mut cur = d;
+            while let Some(b) = self.base[cur.index()] {
+                if b == c {
+                    return true;
+                }
+                cur = b;
+            }
+            false
+        })
+    }
+
     /// The CIR type of the class `t`.
     pub(crate) fn type_of(&self, t: &Type<'_>) -> Result<TypeId, String> {
         match self.ty.get(&t.as_symbol().id()) {
@@ -103,6 +127,18 @@ impl ClassTable {
         mut c: ClassId,
         m: &HashMap<ClassId, FieldId>,
     ) -> Option<FieldId> {
+        while let Some(b) = self.base[c.index()] {
+            c = b;
+        }
+        m.get(&c).copied()
+    }
+
+    /// A hidden static of the base-most class above `c`.
+    pub(crate) fn root_static(
+        &self,
+        mut c: ClassId,
+        m: &HashMap<ClassId, (ClassId, u32)>,
+    ) -> Option<(ClassId, u32)> {
         while let Some(b) = self.base[c.index()] {
             c = b;
         }
@@ -248,7 +284,7 @@ impl<'d> ClassSet<'d> {
     }
 
     /// Lay out every declared class: fields, statics, methods and virtual tables.
-    pub(crate) fn define(&mut self, out: &mut Design, four: bool) {
+    pub(crate) fn define(&mut self, out: &mut Design, four: bool, design: &sv_lang::Design) {
         // Discover every class first (laying one out may name more), so that the hidden
         // randomization members are decided for the whole design before any class is laid out.
         let mut all: Vec<(ClassId, SSym<'d>)> = Vec::new();
@@ -260,10 +296,16 @@ impl<'d> ClassSet<'d> {
                 all.push((cid, sym));
             }
         }
+        let names = crate::randomize::inline_arg_names(design);
         self.table.any_rand = crate::randomize::enabled()
-            && all
-                .iter()
-                .any(|(_, s)| crate::randomize::class_uses_rand(*s));
+            && all.iter().any(|(_, s)| {
+                crate::randomize::class_uses_rand(*s)
+                    || s.members()
+                        .any(|m| m.kind() == YK::ClassProperty && names.contains(m.name()))
+            });
+        if self.table.any_rand {
+            self.table.inline_names = names;
+        }
         let mut i = 0;
         while i < all.len() {
             let (cid, sym) = all[i];
@@ -587,6 +629,14 @@ impl<'d> ClassSet<'d> {
             && std::env::var_os("CARC_NO_CLASS_RNG").is_none()
         {
             for (name, map) in [
+                ("__Vm_srm", &mut self.table.srm),
+                ("__Vm_scm", &mut self.table.scm),
+            ] {
+                let idx = stats.len() as u32;
+                stats.push((Symbol::new(name), out.types.string()));
+                map.insert(cid, (cid, idx));
+            }
+            for (name, map) in [
                 ("__Vm_rc", &mut self.table.rc),
                 ("__Vm_rm", &mut self.table.rm),
                 ("__Vm_cm", &mut self.table.cm),
@@ -661,6 +711,9 @@ impl<'d> ClassSet<'d> {
         let mut rand_fn = None;
         if self.table.any_rand && !self.table.std.contains_key(&cid) {
             let own = crate::randomize::class_has_own_rand(sym);
+            if own {
+                self.table.own_rand.insert(cid);
+            }
             if base.is_none() || own {
                 let func: FuncId = carc_ir::id(methods.len() + covergroups.len());
                 let slot = match base.and_then(|b| self.table.rand_slot.get(&b).copied()) {
@@ -930,6 +983,26 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// Implicit `super.new(...)` (or the base constructor's defaults) and the property
     /// initialisers, at the start of a constructor without an explicit `super.new`.
+    /// The per-object RNG is seeded when the object is created, from the creating process's RNG
+    /// (IEEE 1800-2023 18.14.3), so a later `randomize` call from another process does not move
+    /// that process's stream. Only the base-most class owns the RNG property, and only designs
+    /// that randomize anything pay for it.
+    pub(crate) fn seed_object_rng(&mut self, cid: ClassId) {
+        let Some(&f) = self.cx.classes.rng.get(&cid) else {
+            return;
+        };
+        if !self.cx.classes.any_rand {
+            return;
+        }
+        let st = self.b.types().string();
+        let Some(this) = self.this_value(sv_lang::SourceSpan::default()) else {
+            return;
+        };
+        let s = self.sys_emit(st, carc_ir::SysFn::RngEnsure, vec![]);
+        self.b
+            .write(Place::ClassField(this, f), s, WriteKind::Blocking);
+    }
+
     pub(crate) fn ctor_prologue(&mut self, ci: &ClassInfo<'d>) {
         // A property initialiser names `this` through the class's own `this` variable (`Cls c =
         // new(this);`), not through the constructor's.
@@ -954,6 +1027,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             .unwrap_or_default();
         self.pad_extern_ctor_defaults(ci.sym, &mut args);
         let _ = self.base_ctor_call(ci.id, &args, sv_lang::SourceSpan::default());
+        self.seed_object_rng(ci.id);
         self.emit_inits(&ci.props);
     }
 

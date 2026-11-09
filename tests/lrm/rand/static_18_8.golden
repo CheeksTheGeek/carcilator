@@ -1,0 +1,9 @@
+PASS 18.9.static-constraint-mode-initial
+PASS 18.9.static-constraint-mode-shared
+PASS 18.8.static-rand-solved-with-constraints
+PASS 18.8.static-rand-value-shared
+PASS 18.8.static-rand_mode-initial
+PASS 18.8.static-rand_mode-shared
+PASS 18.8.static-rand_mode-off-keeps-value
+PASS 18.8.static-rand_mode-reenabled-through-other-instance
+PASS 18.8.object-rand_mode-covers-static

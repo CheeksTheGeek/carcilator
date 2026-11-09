@@ -1,0 +1,7 @@
+PASS 18.5.wide-range-inequalities
+PASS 18.5.wide-sum-state-constant
+PASS 18.5.wide-signed
+PASS 18.5.wide-select-reduction-inside
+PASS 18.4.wide-varies
+PASS 18.8.wide-rand-mode-off-keeps-value
+PASS 18.5.wide-multiply-128

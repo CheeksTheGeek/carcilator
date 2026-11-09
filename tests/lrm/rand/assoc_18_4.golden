@@ -1,0 +1,6 @@
+PASS 18.5.8.assoc-foreach-inside
+PASS 18.5.assoc-constant-string-keys
+PASS 18.5.8.assoc-enum-keys
+PASS 18.4.assoc-size-and-key-lookup
+PASS 18.4.assoc-keys-and-size-unchanged
+PASS 18.4.assoc-elements-vary

@@ -29,6 +29,9 @@ pub struct RtOptions {
     pub top_name: Option<String>,
     /// `--x-initial-edge`: every sensitivity trigger fires once at initialisation.
     pub x_initial_edge: bool,
+    /// `--legacy-random-stream`: one global RNG stream for all processes (Verilator's
+    /// `vl_thread_rng`), not the per-process RNGs of IEEE 1800-2023 18.14.
+    pub legacy_random_stream: bool,
 }
 
 /// How the run ended.
@@ -304,6 +307,10 @@ pub struct Interp<'d> {
     /// Static properties of each class.
     pub(crate) class_statics: Vec<Locals>,
     pub(crate) next_driver: usize,
+    /// The RNG key of every process (`Design::proc_rng_keys`).
+    pub(crate) rng_keys: std::collections::HashMap<(usize, usize), u64>,
+    /// The RNG key of the process being spawned (`spawn_all` sets it, `spawn` takes it).
+    pub(crate) next_rng_key: Option<u64>,
     /// Non-default drive strengths by driver id (LRM 28.11); empty in strength-free designs.
     pub(crate) strengths: HashMap<usize, DriveStrength>,
     pub(crate) finish: Option<ExitStatus>,
@@ -343,6 +350,9 @@ pub struct Interp<'d> {
 impl<'d> Interp<'d> {
     /// Build the interpreter state for `d`.
     pub fn new(d: &'d Design, opts: RtOptions, mut ctx: Context) -> Self {
+        if opts.legacy_random_stream {
+            ctx.set_legacy_random_stream(true);
+        }
         ctx.set_time_precision(i32::from(d.timescale.precision.0));
         ctx.set_time_unit(i32::from(d.timescale.unit.0));
         let mut it = Interp {
@@ -371,6 +381,8 @@ impl<'d> Interp<'d> {
             statics: HashMap::new(),
             class_statics: Vec::new(),
             next_driver: 0,
+            rng_keys: d.proc_rng_keys(),
+            next_rng_key: None,
             strengths: HashMap::new(),
             finish: None,
             finish_at_entry: false,

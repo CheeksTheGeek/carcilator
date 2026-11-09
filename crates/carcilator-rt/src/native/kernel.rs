@@ -1380,6 +1380,12 @@ impl<W> Kernel<W> {
         (self.th.len() - 1) as u32
     }
 
+    /// The stable identity of a static process (its instance and process index): its RNG seed
+    /// derives from it (18.14.1), so both engines draw the same numbers.
+    pub fn rng_key(&mut self, tid: u32, key: u64) {
+        self.ctx.rng_set_key(tid + 1, key);
+    }
+
     /// Create a combinational thread (see [`Thread::comb`]).
     pub fn new_comb_thread(&mut self, run: ThreadFn<W>, inst: u32) -> u32 {
         let t = self.new_thread(run, inst, false);
@@ -1436,7 +1442,9 @@ impl<W> Kernel<W> {
             let m = &self.th[tid as usize];
             (m.run, m.inst)
         };
+        let prev = self.ctx.rng_enter(tid + 1);
         f(w, self, Tc { tid, inst });
+        self.ctx.cur_rng = prev;
     }
 
     /// The Preponed region of the time step `ctx.time`, once per step (`drive.rs`
@@ -2570,7 +2578,9 @@ impl<W> Kernel<W> {
         };
         let outer = std::mem::replace(&mut self.defer_notes, defer);
         let outer_running = std::mem::replace(&mut self.running, tid + 1);
+        let outer_rng = self.ctx.rng_enter(tid + 1);
         f(w, self, Tc { tid, inst });
+        self.ctx.cur_rng = outer_rng;
         self.defer_notes = outer;
         if defer {
             // Still `running`: the thread's own stores update its remembered terms but do not

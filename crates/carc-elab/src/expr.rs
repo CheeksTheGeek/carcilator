@@ -184,6 +184,12 @@ pub(crate) struct Eos<'d> {
 }
 
 /// Lowers one body.
+/// What a rule keeps of the return values of the productions it names (18.17.7): the variable
+/// slang declares for each production (an array when the rule names it more than once), the
+/// number of occurrences and the next one to fill.
+pub(crate) type RandSeqRuleVars<'d> =
+    std::collections::HashMap<SymbolId, (sv_lang::Symbol<'d>, u32, u32)>;
+
 pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub b: BodyBuilder<'t>,
     pub cx: &'x mut Cx<'a, 'd>,
@@ -205,6 +211,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub exit_blk: Option<BlockId>,
     /// The `randsequence` productions being expanded, innermost last (recursion is unsupported).
     pub randseq_active: Vec<SymbolId>,
+    /// The rule variables (18.17.7) of the rules being lowered, innermost last.
+    pub randseq_rules: Vec<RandSeqRuleVars<'d>>,
     /// Enclosing named sequential blocks of this thread and their exit blocks (`disable name`).
     pub named_blocks: Vec<(SymbolId, BlockId, bool)>,
     /// The label of the `cover` directive about to be lowered (a named block holding only it).
@@ -294,6 +302,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             ret: None,
             exit_blk: None,
             randseq_active: Vec::new(),
+            randseq_rules: Vec::new(),
             named_blocks: Vec::new(),
             cover_label: None,
             m_path: Vec::new(),
@@ -4528,7 +4537,7 @@ fn nested_default_pattern(e: Expression<'_>, t: &Type<'_>) -> bool {
 }
 
 /// `$` (possibly under a conversion): an unbounded `inside` range bound.
-fn is_unbounded(e: Expression<'_>) -> bool {
+pub(crate) fn is_unbounded(e: Expression<'_>) -> bool {
     let mut x = e;
     while x.kind() == EK::Conversion {
         match x.conversion_operand() {

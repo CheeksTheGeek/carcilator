@@ -481,7 +481,7 @@ pub enum SysFn {
     UrandomRange,
     /// The per-object RNG of a class instance, held in a hidden string property as its
     /// `get_randstate` text (empty: not seeded yet). `RngEnsure(state) -> string` seeds an
-    /// empty state from the thread RNG; `RngSeed(seed) -> string` is `srandom`;
+    /// empty state from the thread RNG (with no operand: a new object's RNG, seeded at construction); `RngSeed(seed) -> string` is `srandom`;
     /// `RngSet(old, new) -> string` is `set_randstate` (keeps `old` and warns on a bad string).
     RngEnsure,
     RngSeed,

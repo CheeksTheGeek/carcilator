@@ -243,6 +243,7 @@ fn run(d: &carc_ir::Design, plusargs: &[String], copts: &Options, dpi: Option<&s
     let opts = RtOptions {
         x_initial,
         x_initial_edge: copts.flag("x-initial-edge"),
+        legacy_random_stream: copts.flag("legacy-random-stream"),
         plusargs: plusargs
             .iter()
             .filter(|a| a.starts_with('+'))
@@ -360,6 +361,7 @@ fn run_driver(
     let opts = RtOptions {
         x_initial,
         x_initial_edge: copts.flag("x-initial-edge"),
+        legacy_random_stream: copts.flag("legacy-random-stream"),
         plusargs: plusargs
             .iter()
             .filter(|a| a.starts_with('+'))

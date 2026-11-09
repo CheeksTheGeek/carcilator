@@ -1340,6 +1340,85 @@ pub(crate) fn needs_ctx(d: &Design, def: DefId, pkg: Option<carc_ir::PkgId>, bod
     go(d, def, pkg, body, 0)
 }
 
+thread_local! {
+    static LEGACY_RNG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+thread_local! {
+    static RNG_KEYS: std::cell::RefCell<std::collections::HashMap<(usize, usize), u64>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The RNG keys of the design's processes (`Design::proc_rng_keys`), for the spawn code.
+pub(crate) fn set_rng_keys(d: &Design) {
+    RNG_KEYS.with(|k| *k.borrow_mut() = d.proc_rng_keys());
+}
+
+/// The RNG key of process `n` of instance `inst`.
+pub(crate) fn rng_key_for(inst: usize, n: usize) -> u64 {
+    RNG_KEYS.with(|k| {
+        k.borrow()
+            .get(&(inst, n))
+            .copied()
+            .unwrap_or(((inst as u64) << 32) | n as u64)
+    })
+}
+
+/// `--legacy-random-stream`: draws come from one global stream, so a static unit may draw.
+pub(crate) fn set_legacy_rng(on: bool) {
+    LEGACY_RNG.with(|c| c.set(on));
+}
+
+/// Does `body`, or a function it calls, draw random numbers or touch a process's RNG? Under the
+/// per-process RNGs of IEEE 1800-2023 18.14 such a unit runs as a process of the event kernel
+/// (which knows which process draws), not as a static unit shared by every instance.
+pub(crate) fn draws_rng(d: &Design, def: DefId, pkg: Option<carc_ir::PkgId>, body: &Body) -> bool {
+    if LEGACY_RNG.with(std::cell::Cell::get) {
+        return false;
+    }
+    fn go(d: &Design, def: DefId, pkg: Option<carc_ir::PkgId>, body: &Body, depth: u32) -> bool {
+        use carc_ir::SysFn;
+        if body.values.iter().any(|v| {
+            matches!(
+                &v.op,
+                Op::SysCall(
+                    SysFn::Random
+                        | SysFn::Urandom
+                        | SysFn::UrandomRange
+                        | SysFn::RngEnsure
+                        | SysFn::ProcRandstate
+                        | SysFn::ProcSetRandstate
+                        | SysFn::ProcSrandom
+                        | SysFn::RandSolve { .. },
+                    _
+                )
+            )
+        }) {
+            return true;
+        }
+        if depth > 16 {
+            return true;
+        }
+        body.values.iter().any(|v| {
+            let Op::Call { callee, .. } = &v.op else {
+                return false;
+            };
+            let (p, f) = match (callee, pkg) {
+                (Callee::Func(f), None) => (None, f),
+                (Callee::Func(f), Some(p)) => (Some(p), f),
+                (Callee::Pkg(p, f), _) => (Some(*p), f),
+                _ => return false,
+            };
+            let (func, bodies) = match p {
+                None => (&d.defs[def].funcs[*f], &d.defs[def].bodies),
+                Some(p) => (&d.packages[p].funcs[*f], &d.packages[p].bodies),
+            };
+            go(d, def, p, &bodies[func.body], depth + 1)
+        })
+    }
+    go(d, def, pkg, body, 0)
+}
+
 fn dname(pre: &str, v: usize) -> String {
     format!("nb{}_{v}", pre.replace('.', "_"))
 }
@@ -4017,6 +4096,14 @@ impl<'a> Fast<'a> {
             SysFn::Time | SysFn::STime => {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 let e = format!("(({cx}.time + {tf}u64 / 2) / {tf}u64)");
+                self.set(vid, &conv(&e, 64, w));
+            }
+            SysFn::Urandom if !vals.is_empty() => {
+                let (w, _) = w_of(self.d, vd.ty)?;
+                let e = format!(
+                    "u64::from({cx}.urandom_seeded_ii({} as u32))",
+                    self.vn(vals[0])
+                );
                 self.set(vid, &conv(&e, 64, w));
             }
             SysFn::Random | SysFn::Urandom => {

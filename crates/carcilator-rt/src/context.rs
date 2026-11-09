@@ -140,6 +140,20 @@ pub struct Context {
     pub(crate) rand_seed: i32,
     pub(crate) rng: VlRng,
     pub(crate) rng_valid: bool,
+    /// Per-process RNGs (IEEE 1800-2023 18.14.1), indexed by the scheduler's slot (thread id + 1).
+    pub(crate) proc_rngs: Vec<crate::rand::ProcRng>,
+    /// Per-process RNGs of static units that draw numbers (slots `0x8000_0000 | index`).
+    pub(crate) unit_rngs: Vec<crate::rand::ProcRng>,
+    /// The slot of each such unit by its number (0: not looked up yet).
+    pub(crate) unit_slots: Vec<u32>,
+    /// The slot of the running process (0: none, the initialisation RNG `rng`).
+    pub cur_rng: u32,
+    /// One global stream shared by every process (Verilator's `vl_thread_rng`), not per-process
+    /// RNGs: `--legacy-random-stream`.
+    pub(crate) rng_legacy: bool,
+    pub(crate) rng_base: Option<u64>,
+    /// Slot of the process with a key (`rng_set_key`, `rng_scope_key`).
+    pub(crate) rng_keys: std::collections::HashMap<u64, u32>,
     pub(crate) prog_cache: crate::solve::ProgCache,
     pub(crate) no_unsatconstr: bool,
     start: std::time::Instant,
@@ -187,6 +201,13 @@ impl Context {
             rand_seed: 1,
             rng: VlRng::new(0),
             rng_valid: false,
+            proc_rngs: Vec::new(),
+            unit_rngs: Vec::new(),
+            unit_slots: Vec::new(),
+            cur_rng: 0,
+            rng_legacy: false,
+            rng_base: None,
+            rng_keys: std::collections::HashMap::new(),
             prog_cache: Default::default(),
             no_unsatconstr: false,
             start: std::time::Instant::now(),
@@ -323,6 +344,13 @@ impl Context {
     pub fn set_rand_seed(&mut self, seed: i32) {
         self.rand_seed = seed;
         self.rng_valid = false;
+        self.rng_base = None;
+        // processes reseed from their keys on next use (forked ones keep what they drew)
+        for p in self.proc_rngs.iter_mut().chain(self.unit_rngs.iter_mut()) {
+            if p.key != 0 {
+                p.rng = None;
+            }
+        }
     }
 
     // ----- time -------------------------------------------------------------------------

@@ -4588,13 +4588,22 @@ impl<'a, 'b> Em<'a, 'b> {
                 let e = format!("k.ctx.time as f64 / {tf}u64 as f64");
                 self.assign(vid, &e);
             }
+            SysFn::Urandom if !vals.is_empty() => {
+                let e = format!(
+                    "BitVec::from_u64({out_w}, u64::from(k.ctx.urandom_seeded_ii({}.to_u64().unwrap_or(0) as u32)))",
+                    self.vn(vals[0])
+                );
+                self.assign(vid, &e);
+            }
             SysFn::Random | SysFn::Urandom => {
                 let e = format!("BitVec::from_u64({out_w}, u64::from(k.ctx.random_i()))");
                 self.assign(vid, &e);
             }
             SysFn::RngEnsure => {
                 let Some(a) = vals.first() else {
-                    return unsup("rng_ensure without a state");
+                    // no operand: the RNG of an object being constructed (18.14.3)
+                    self.assign(vid, "k.ctx.rng_new()");
+                    return Ok(());
                 };
                 let a = self.str_bytes(*a)?;
                 self.assign(vid, &format!("k.ctx.rng_ensure(&{a})"));

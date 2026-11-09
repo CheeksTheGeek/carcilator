@@ -71,6 +71,7 @@ const TABLE: &[(&str, Kind, bool)] = &[
     ("-reference-port", Kind::Call, false),  // carcilator-only: select the frozen v1 pipeline
     ("-sched", Kind::Call, false),            // carcilator-only: scheduled interpreter mode
     ("-legacy-change-init", Kind::OnOff, false),  // carcilator-only: `always @(a or b)` change terms fire once at time 0 (Verilator 5.053)
+    ("-legacy-random-stream", Kind::OnOff, false),  // carcilator-only: one global RNG stream for all processes (Verilator's vl_thread_rng) instead of IEEE 1800-2023 18.14 per-process RNGs
     ("-comb-nba-blocking", Kind::OnOff, false),  // carcilator-only: `<=` in always_comb/always_latch/always @* runs as `=` (Verilator COMBDLY)
     ("-inline-rust", Kind::OnOff, false),  // carcilator-only: `$c`/`$cpure` bodies are Rust, not C++ (docs/rust-api.md)
     ("-build-dep-bin", Kind::Val, false),  // V3Options.cpp:1327

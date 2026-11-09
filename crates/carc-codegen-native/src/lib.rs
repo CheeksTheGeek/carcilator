@@ -111,6 +111,8 @@ pub struct GenOptions {
     /// at time 0, so the block runs without any change (master keeps that only for combinational
     /// blocks).
     pub change_init: bool,
+    /// `--legacy-random-stream`: one global RNG stream for all processes (Verilator's).
+    pub legacy_random_stream: bool,
     /// A per-instance storage struct with more fields than this is held in `ManuallyDrop` (its
     /// drop glue is one function with an unwind edge per field: minutes of rustc/LLVM time).
     pub no_drop_fields: usize,
@@ -141,6 +143,7 @@ impl Default for GenOptions {
             trace: None,
             x_initial_edge: false,
             change_init: false,
+            legacy_random_stream: false,
             no_drop_fields: 1024,
         }
     }
@@ -223,6 +226,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         trace: opts.trace.as_ref(),
         x_initial_edge: opts.x_initial_edge,
         change_init: opts.change_init,
+        legacy_random_stream: opts.legacy_random_stream,
         no_drop_fields: opts.no_drop_fields,
         needs_model: !opts.main_tail.is_empty(),
     };
@@ -247,6 +251,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         trace: opts.trace.as_ref(),
         x_initial_edge: opts.x_initial_edge,
         change_init: opts.change_init,
+        legacy_random_stream: opts.legacy_random_stream,
         no_drop_fields: opts.no_drop_fields,
         needs_model: !opts.main_tail.is_empty(),
     };

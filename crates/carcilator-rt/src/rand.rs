@@ -150,10 +150,170 @@ pub(crate) fn pick_random_seed() -> u64 {
     if seed == 0 { 1 } else { seed }
 }
 
+/// The RNG of one process (IEEE 1800-2023 18.14.1). A static process has only a `key` (its
+/// instance and process index) and is seeded from it on first use; a dynamic child (a `fork`
+/// branch) is seeded from its parent's RNG when it is created.
+#[derive(Clone, Debug, Default)]
+pub struct ProcRng {
+    pub(crate) rng: Option<VlRng>,
+    pub(crate) key: u64,
+}
+
+/// Slots at or above this are static units that draw numbers (see `Context::rng_scope_unit`).
+const UNIT_SLOT: u32 = 0x8000_0000;
+
+/// Puts the previous process's RNG slot back when a static unit that drew numbers ends.
+pub struct RngScope(*mut Context, u32);
+
+impl Drop for RngScope {
+    fn drop(&mut self) {
+        // SAFETY: the guard lives inside the call of the unit that borrowed the context.
+        unsafe { (*self.0).cur_rng = self.1 };
+    }
+}
+
 impl Context {
-    /// The (lazily reseeded) thread RNG: `VlRNG::vl_thread_rng`.
+    /// Use one global random stream for every process (`--legacy-random-stream`: Verilator's
+    /// single `vl_thread_rng`) instead of the per-process RNGs of 18.14.
+    pub fn set_legacy_random_stream(&mut self, on: bool) {
+        self.rng_legacy = on;
+        self.cur_rng = 0;
+    }
+
+    /// The scheduler resumes the process in `slot` (thread id + 1; 0: no process).
+    #[inline(always)]
+    pub fn rng_enter(&mut self, slot: u32) -> u32 {
+        std::mem::replace(&mut self.cur_rng, if self.rng_legacy { 0 } else { slot })
+    }
+
+    /// Run as the static process with `key` (a unit of the static schedule that draws numbers;
+    /// `idx` numbers such units): its RNG is the one the process of that key owns (the
+    /// event-driven thread with the same key, when it has one). The guard puts the previous
+    /// process back.
+    #[inline]
+    pub fn rng_scope_unit(&mut self, idx: u32, key: u64) -> RngScope {
+        let prev = self.cur_rng;
+        if !self.rng_legacy {
+            let slot = match self.unit_slots.get(idx as usize) {
+                Some(&s) if s != 0 => s,
+                _ => self.unit_slot_slow(idx, key),
+            };
+            self.cur_rng = slot;
+        }
+        RngScope(self, prev)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn unit_slot_slow(&mut self, idx: u32, key: u64) -> u32 {
+        let key = key | (1 << 63);
+        let slot = match self.rng_keys.get(&key) {
+            Some(&s) => s,
+            None => {
+                let s = UNIT_SLOT | self.unit_rngs.len() as u32;
+                self.rng_keys.insert(key, s);
+                *self.slot_mut(s) = ProcRng { rng: None, key };
+                s
+            }
+        };
+        if self.unit_slots.len() <= idx as usize {
+            self.unit_slots.resize(idx as usize + 1, 0);
+        }
+        self.unit_slots[idx as usize] = slot;
+        slot
+    }
+
+    /// The state of a slot: threads (`thread id + 1`) are dense; static units that draw get
+    /// slots above [`UNIT_SLOT`].
+    #[inline]
+    fn slot_mut(&mut self, slot: u32) -> &mut ProcRng {
+        let (v, i) = if slot & UNIT_SLOT != 0 {
+            (&mut self.unit_rngs, (slot & !UNIT_SLOT) as usize)
+        } else {
+            (&mut self.proc_rngs, slot as usize)
+        };
+        if v.len() <= i {
+            v.resize_with(i + 1, ProcRng::default);
+        }
+        &mut v[i]
+    }
+
+    /// Give the static process in `slot` its stable key (any value; engines derive it from the
+    /// process's source location so both draw the same numbers).
+    pub fn rng_set_key(&mut self, slot: u32, key: u64) {
+        if self.rng_legacy {
+            return;
+        }
+        let key = key | (1 << 63);
+        // a static unit of the same process may have drawn already: its stream goes on
+        let old = self.rng_keys.insert(key, slot);
+        let carried = match old {
+            Some(o) if o != slot => self.slot_mut(o).rng.take(),
+            _ => None,
+        };
+        *self.slot_mut(slot) = ProcRng { rng: carried, key };
+        // the unit that drew keeps using the thread's slot from now on
+        for s in &mut self.unit_slots {
+            if old == Some(*s) {
+                *s = slot;
+            }
+        }
+    }
+
+    /// A process is created by the running one (`fork`): its RNG is seeded from the creating
+    /// process's RNG (18.14.1), which advances it.
+    pub fn rng_fork(&mut self, child: u32) {
+        if self.rng_legacy {
+            return;
+        }
+        let r = VlRng::from_parent(self.thread_rng());
+        *self.slot_mut(child) = ProcRng {
+            rng: Some(r),
+            key: 0,
+        };
+    }
+
+    /// The slot's RNG, seeded on first use from its key and the default seed.
+    #[cold]
+    #[inline(never)]
+    fn proc_rng(&mut self, slot: u32) -> &mut VlRng {
+        if self.slot_mut(slot).rng.is_none() {
+            let base = match self.rng_base {
+                Some(b) => b,
+                None => {
+                    let b = seed_default64(self.rand_seed);
+                    self.rng_base = Some(b);
+                    b
+                }
+            };
+            let key = match self.slot_mut(slot).key {
+                0 => u64::from(slot),
+                k => k,
+            };
+            let seed = splitmix64(base ^ key.wrapping_mul(0x9e37_79b9_7f4a_7c15)).1;
+            self.slot_mut(slot).rng = Some(VlRng::new(seed));
+        }
+        self.slot_mut(slot).rng.as_mut().expect("seeded")
+    }
+
+    /// The RNG of an object created now (18.14.3): seeded from the creating process's RNG. Empty
+    /// (not seeded yet; the first use does it) with `--legacy-random-stream`.
+    pub fn rng_new(&mut self) -> Vec<u8> {
+        if self.rng_legacy {
+            return Vec::new();
+        }
+        VlRng::from_parent(self.thread_rng())
+            .get_randstate()
+            .into_bytes()
+    }
+
+    /// The running process's RNG (18.14.1), or `VlRNG::vl_thread_rng` (the one global stream).
     #[inline]
     pub fn thread_rng(&mut self) -> &mut VlRng {
+        if self.cur_rng != 0 {
+            let slot = self.cur_rng;
+            return self.proc_rng(slot);
+        }
         if !self.rng_valid {
             self.reseed_thread_rng();
         }

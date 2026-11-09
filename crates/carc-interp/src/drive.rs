@@ -114,7 +114,9 @@ impl Interp<'_> {
 
     /// Run the `final` blocks (`Vtop::final`).
     pub fn finish_run(&mut self) -> Result<(), String> {
-        self.run_finals()
+        let r = self.run_finals();
+        self.lrm.close();
+        r
     }
 
     /// How the run ended so far: `Finish`/`Stop`/`Error` once requested, else `Quiescent`.

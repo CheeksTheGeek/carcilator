@@ -572,12 +572,7 @@ impl LrmVcd {
                     Req::All if self.on => {
                         text.push_str(&self.section("$dumpall", t, sample, false));
                     }
-                    Req::Flush => {
-                        self.put(&std::mem::take(&mut text));
-                        if let Err(e) = self.out.flush() {
-                            self.err.get_or_insert(e);
-                        }
-                    }
+                    // `Flush` never gets here: `LrmCtl::ctl` flushes at the call (21.7.1.6).
                     _ => {}
                 }
             }

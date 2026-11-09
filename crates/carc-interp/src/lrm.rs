@@ -71,11 +71,12 @@ pub fn items_of(walk: &[LrmWalk]) -> (Vec<LrmItem>, Vec<LrmWalkVar>) {
 impl Interp<'_> {
     /// `$dumpvars(levels, targets)` (the first one opens the file).
     pub(crate) fn lrm_vars(&mut self, levels: u32, targets: Vec<String>) {
-        let d = self.d;
-        let (items, vars) = items_of(&lrm_walk(d));
-        if self.lrm_vars.is_empty() {
-            self.lrm_vars = vars;
+        if self.lrm.is_open() {
+            self.lrm.vars(&mut self.ctx, Vec::new, levels, targets);
+            return;
         }
+        let (items, vars) = items_of(&lrm_walk(self.d));
+        self.lrm_vars = vars;
         self.lrm.vars(&mut self.ctx, move || items, levels, targets);
     }
 

@@ -730,9 +730,9 @@ output until it suspends.
   option Carcilator follows the LRM in both engines (`carcilator_trace::lrm`, the shared writer; levels and scope or
   variable arguments, `$dumpoff` as an x checkpoint, `x`/`z` bits with `--four-state`, vectors in shortest form,
   file default `dump.vcd`); a design that calls `$dumpvars` is built with every variable laid out (like `--trace`),
-  one that does not is unchanged. `--no-dump-lrm` restores Verilator's behaviour (the regress shim passes it). With
+  one that does not is unchanged. The cost is compile-time and layout: a design that *contains* `$dumpvars`, even behind `if ($test$plusargs("dump"))` and never executed, is built with the `--trace` layout (every variable kept, no dead-logic pruning, no static-partition shortcuts), where Verilator pays nothing; a testbench that guards it with `ifndef VERILATOR` (RTLMeter Caliptra) is not affected. `--no-dump-lrm` restores Verilator's behaviour (the regress shim passes it). With
   `--trace`, `--trace-vcd`, `--trace-fst` or `--trace-saif` the Verilator-format writer is kept (two-state values,
   `$dumpvars` arguments and `$dumpoff`/`$dumpon` ignored, dump at the end of every eval, `$rootio`/model wrapper
   scopes, `--trace-*` filters). Not done: the interpreter has no writer for the `--trace*` format (tests with a C++
   main cannot run there anyway); `$scope task/function/fork`; extended VCD (`$dumpports*`, 21.7.3-21.7.4).
-  Rows: `docs/lrm/ch21-7-vcd.tsv`; tests: `crates/carcilator/tests/lrm_vcd.rs`, `tests/lrm/21.7`.
+  Rule counts (45 rows, 41 applicable simulation rules): before, no rule passed in either engine (the tasks were ignored; native `--trace-vcd` wrote a two-state Verilator-format file); after, 35 pass, 2 partial, 4 fail, 2 untested, 2 n/a in each engine. Rows: `docs/lrm/ch21-7-vcd.tsv`; tests: `crates/carcilator/tests/lrm_vcd.rs`, `tests/lrm/21.7`.

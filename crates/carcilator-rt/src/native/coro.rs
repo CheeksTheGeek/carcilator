@@ -256,6 +256,10 @@ impl<W: 'static> Kernel<W> {
     /// [`NONE`]); the caller sets its future and wakes it.
     pub fn alloc_child(&mut self, parent: u32, group: u32, inst: u32) -> u32 {
         let t = self.new_thread(coro_run::<W>, inst, false);
+        self.th[t as usize].prog = self.th[parent as usize].prog;
+        if self.th[parent as usize].region == super::kernel::REGION_REACTIVE {
+            self.th[t as usize].region = super::kernel::REGION_REACTIVE;
+        }
         self.co.slot(t);
         self.co.slot(parent);
         self.co.group[t as usize] = group;
@@ -329,6 +333,7 @@ impl<W: 'static> Kernel<W> {
     /// The future of `tid` completed (`sched.rs` `thread_done`).
     pub(crate) fn thread_finished(&mut self, tid: u32) {
         self.th[tid as usize].alive = false;
+        self.prog_dirty |= self.th[tid as usize].prog != u32::MAX;
         self.proc_ended(tid);
         self.child_done(tid);
     }
@@ -343,6 +348,7 @@ impl<W: 'static> Kernel<W> {
             let t = &mut self.th[tid as usize];
             t.alive = false;
             t.epoch += 1;
+            self.prog_dirty |= self.th[tid as usize].prog != u32::MAX;
             self.co.futs[tid as usize] = None;
             self.co.killed[tid as usize] = true;
             self.proc_ended(tid);
@@ -350,6 +356,19 @@ impl<W: 'static> Kernel<W> {
         }
         for c in kids {
             self.kill(c);
+        }
+    }
+
+    /// `$exit` by `tid`: end every thread of its program (a thread outside programs: ignored).
+    pub fn prog_exit(&mut self, tid: u32) {
+        let p = self.th[tid as usize].prog;
+        if p == u32::MAX {
+            return;
+        }
+        for t in 0..self.th.len() as u32 {
+            if self.th[t as usize].prog == p && self.th[t as usize].alive {
+                self.kill(t);
+            }
         }
     }
 

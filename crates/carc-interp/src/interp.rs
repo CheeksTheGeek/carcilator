@@ -183,6 +183,10 @@ pub(crate) struct Meta<'d> {
     pub queued: bool,
     pub epoch: u64,
     pub program: bool,
+    /// The program instance whose `initial` procedure this thread, or its ancestor, is (LRM
+    /// 24.7: the simulation ends when every such thread has ended; `$exit` ends the ones of one
+    /// program).
+    pub prog_inst: Option<usize>,
     /// Woken into the Observed region (`ProcKind::Observed`).
     pub observed: bool,
     pub driver: Option<usize>,
@@ -310,6 +314,10 @@ pub struct Interp<'d> {
     /// True when the thread being run started after `$finish`/`$stop` had already been requested
     /// (finals run in that state); only a thread that requests the finish itself stops at once.
     pub(crate) finish_at_entry: bool,
+    /// Some program `initial` procedure was started (LRM 24.3: the run then ends with them).
+    pub(crate) prog_started: bool,
+    /// A thread of a program ended since the last check.
+    pub(crate) prog_dirty: bool,
     pub(crate) activations: u64,
     /// Execution-loop iterations in the current time step (zero-delay loop guard).
     pub(crate) steps: u64,
@@ -374,6 +382,8 @@ impl<'d> Interp<'d> {
             strengths: HashMap::new(),
             finish: None,
             finish_at_entry: false,
+            prog_started: false,
+            prog_dirty: false,
             activations: 0,
             steps: 0,
             finals: Vec::new(),

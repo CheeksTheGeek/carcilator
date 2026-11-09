@@ -888,7 +888,16 @@ fn emit_proc<'a>(
     }
     let _ = ty;
     let i = inst;
-    let reg = match region {
+    // A program's `initial` procedure runs in the Reactive region, and so do its descendants
+    // (LRM 24.3); the run ends with them (24.7).
+    let in_program =
+        sk == Spawn::Initial && d.defs[d.insts[InstId::new(inst)].def].kind == DefKind::Program;
+    let region = if in_program {
+        ProcKind::Reactive
+    } else {
+        region
+    };
+    let mut reg = match region {
         ProcKind::Observed => format!(
             "k.set_region(t, {});",
             "carcilator_rt::native::kernel::REGION_OBSERVED"
@@ -899,6 +908,9 @@ fn emit_proc<'a>(
         ),
         _ => String::new(),
     };
+    if in_program {
+        reg.push_str(&format!(" k.set_program(t, {i});"));
+    }
     if asy {
         let mk = |stat: bool, comb: bool| {
             format!(
@@ -913,7 +925,7 @@ fn emit_proc<'a>(
                 format!("    {{ {} a{tag}{n}(w, k, t, None); }}\n", mk(true, false))
             }
             Spawn::Comb => format!("    {{ {} k.wake(t); }}\n", mk(false, true)),
-            _ => format!("    {{ {} k.wake(t); }}\n", mk(false, false)),
+            _ => format!("    {{ {} {reg} k.wake(t); }}\n", mk(false, false)),
         });
     }
     if let Some(sp) = split {
@@ -1149,9 +1161,6 @@ pub(crate) fn emit_planned(
         // fields of the groups of a big instance: group number to its field lines
         let mut gfields: std::collections::BTreeMap<usize, String> = Default::default();
         let def = &design.defs[inst.def];
-        if def.kind == DefKind::Program {
-            return unsup("program block");
-        }
         let i = iid.index();
         for (vid, var) in def.vars.iter_enumerated() {
             let v = vid.index();

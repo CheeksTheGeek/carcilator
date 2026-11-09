@@ -563,6 +563,10 @@ impl<'d> P1<'d> {
                 let i = self.infos.len();
                 let kind = if sym.instance_is_interface() {
                     DefKind::Interface
+                } else if sym.instance_definition().and_then(|d| d.definition_kind())
+                    == Some(sv_lang::DefinitionKind::Program)
+                {
+                    DefKind::Program
                 } else {
                     DefKind::Module
                 };

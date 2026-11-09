@@ -440,6 +440,10 @@ pub struct Thread<W> {
     /// combinational units ahead of it, [`Kernel::set_level`]); the comb queues run the
     /// shallowest woken thread first.
     pub level: u32,
+    /// The program instance whose `initial` procedure this thread, or an ancestor of it, is
+    /// (`u32::MAX`: none). LRM 24.3: the run ends when every such thread has ended; `$exit`
+    /// ends the ones of one program.
+    pub prog: u32,
 }
 
 /// The comb regions' queue: woken threads by level, first in first out within a level. A thread
@@ -688,6 +692,10 @@ pub struct Kernel<W> {
     /// Observed and Reactive regions (`carc-interp` `regions.observed`/`regions.reactive`).
     observed: VecDeque<Item<W>>,
     reactive: VecDeque<Item<W>>,
+    /// Some program `initial` procedure was started (LRM 24.3: the run ends with them).
+    prog_started: bool,
+    /// A thread of a program ended since the last check.
+    pub(crate) prog_dirty: bool,
     /// Preponed processes (`$sampled` shadow refresh): run at the start of every time step.
     preponed: Vec<u32>,
     /// Postponed processes (clocking-block output skew): run at the end of every time step.
@@ -1081,6 +1089,8 @@ impl<W> Kernel<W> {
             nba: VecDeque::new(),
             observed: VecDeque::new(),
             reactive: VecDeque::new(),
+            prog_started: false,
+            prog_dirty: false,
             preponed: Vec::new(),
             postponed: Vec::new(),
             preponed_for: None,
@@ -1376,6 +1386,7 @@ impl<W> Kernel<W> {
             persist: false,
             cont: u32::MAX,
             level: 0,
+            prog: u32::MAX,
         });
         (self.th.len() - 1) as u32
     }
@@ -1416,6 +1427,15 @@ impl<W> Kernel<W> {
     /// reactive flag of `spawn`).
     pub fn set_region(&mut self, tid: u32, region: u8) {
         self.th[tid as usize].region = region;
+    }
+
+    /// Make `tid` the `initial` procedure of program instance `inst`: it runs in the Reactive
+    /// region, and its end (with its descendants') ends the run (LRM 24.3, 24.7).
+    pub fn set_program(&mut self, tid: u32, inst: u32) {
+        let m = &mut self.th[tid as usize];
+        m.region = REGION_REACTIVE;
+        m.prog = inst;
+        self.prog_started = true;
     }
 
     /// Register a Preponed process (run synchronously at the start of every time step, before
@@ -1628,6 +1648,7 @@ impl<W> Kernel<W> {
     /// A thread finished for good (`initial`, `final`).
     pub fn end(&mut self, tid: u32) {
         self.th[tid as usize].alive = false;
+        self.prog_dirty |= self.th[tid as usize].prog != u32::MAX;
         self.proc_ended(tid);
     }
 
@@ -3058,6 +3079,14 @@ impl<W> Kernel<W> {
         loop {
             self.settle(w);
             self.postponed(w);
+            if self.prog_dirty {
+                // LRM 24.3: the run ends once every thread that originates in a program
+                // `initial` procedure has ended (an implicit `$finish`).
+                self.prog_dirty = false;
+                if self.status.is_none() && !self.th.iter().any(|t| t.prog != u32::MAX && t.alive) {
+                    self.ctx.got_finish = true;
+                }
+            }
             // `VerilatedContext::gotFinish(true)` from inline code (`inline.rs`) ends the run like
             // `$finish` does, without its message (Verilator's main loop tests `gotFinish`).
             if self.ctx.got_finish && self.status.is_none() {

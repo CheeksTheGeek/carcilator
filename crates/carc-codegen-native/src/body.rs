@@ -5124,6 +5124,12 @@ impl<'a, 'b> Em<'a, 'b> {
                     }
                 }
             }
+            SysFn::ProgExit => {
+                if !matches!(self.mode, Mode::Process) {
+                    return unsup("$exit outside a process body");
+                }
+                let _ = writeln!(self.out, "k.prog_exit(tc.tid); {}", self.bail());
+            }
             SysFn::ProcSelf => {
                 let Some(a) = vals.first() else {
                     return unsup("process::self without an object");

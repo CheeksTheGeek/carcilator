@@ -687,6 +687,10 @@ pub enum SysFn {
     ProcStatus,
     /// `p.kill()`: end the process and its descendants.
     ProcKill,
+    /// `$exit` (LRM 24.7): ends every initial procedure of the calling thread's program, and
+    /// their descendants. A call from a thread that does not originate in a program initial
+    /// procedure is ignored.
+    ProgExit,
     /// A covergroup operation of the runtime coverage database (`carcilator_rt::cov::op`): `op`
     /// is the operation code, `text` its constant strings (`\u{1f}`-separated), the value
     /// arguments are widened to 128 bits. The result type says what comes back (an `int`, a real

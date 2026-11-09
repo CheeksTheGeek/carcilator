@@ -423,6 +423,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.write(dst, v, WriteKind::Blocking);
                 self.b.uint(1, 0)
             }
+            "$exit" => self.sys_emit(void, SysFn::ProgExit, vec![]),
             "$finish" | "$stop" => {
                 let level = args
                     .first()

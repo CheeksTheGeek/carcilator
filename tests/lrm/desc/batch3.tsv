@@ -1,0 +1,270 @@
+7.2-struct-basic	sim	unpacked struct members hold assigned int, logic vector, real and string values
+7.2-struct-default-init	sim	unpacked struct members start at zero when 2-state and at x when 4-state
+7.2.1-packed-layout	sim	packed struct members are laid out MSB-first and the struct reads as one vector
+7.2.1-packed-signed	sim	signed packed struct compares and converts as signed while the unsigned one does not
+7.2.1-packed-member-write	sim	writing a packed struct member or bit updates the matching bits of the whole struct
+7.2.1-packed-nested	sim	nested packed structs occupy the expected bit fields of the enclosing struct
+7.2.1-packed-ops	sim	arithmetic, bitwise and concatenation operators treat a packed struct as a plain vector
+7.2.1-packed-in-array	sim	packed structs work as unpacked array elements and as elements of a packed array
+7.2.1-packed-real-member	diag	a packed struct may not contain a real member
+7.2.1-packed-string-member	diag	a packed struct may not contain a string member
+7.2.1-packed-unpacked-member	diag	a packed struct may not contain an unpacked array member
+7.2.2-assign-pattern-struct	sim	assignment patterns with braces assign struct members positionally or with a typed pattern
+7.2.2-struct-copy	sim	struct assignment copies unpacked array members by value so the copy is independent
+7.2.2-struct-compare	sim	struct equality holds when every member compares equal
+7.2.2-struct-compare-ne	sim	struct inequality holds when any member differs
+7.2.3-member-default	sim	declared struct member initializers apply when the struct variable is created
+7.2.3-member-default-expr	elab	struct member default initializers may be constant expressions over parameters
+7.2.3-member-default-override-pattern	sim	a default key in a struct assignment pattern fills members not otherwise named
+7.2.3-packed-member-default	diag	packed struct members may not have default initializers
+7.3-unpacked-union	sim	unpacked union members share storage so a write to one is visible through another
+7.3.1-packed-union	sim	packed union members alias the same bits and the union width equals its members width
+7.3.1-packed-union-write-alias	sim	writing a packed union member updates the aliased bits of the whole union value
+7.3.1-packed-union-size-mismatch	diag	all members of a packed union must have the same bit width
+7.3.1-packed-union-soft	parse	a soft qualifier on a union declaration is accepted syntax
+7.3.1-packed-union-signed	sim	signed packed union compares as signed and its members see the same bit pattern
+7.3.1-packed-union-4state-2state	sim	a 2-state view of a packed union member maps unknown bits to zero while the 4-state view keeps them
+7.3.2-tagged-union	sim	assigning a tagged union sets the tag and matches only the active member
+7.3.2-tagged-union-case-matches	sim	case matches selects the arm for the active tag and binds its payload
+7.3.2-tagged-union-if-matches	sim	if matches binds the payload and a guard on it decides the then branch
+7.3.2-tagged-union-member-access	sim	a tagged union member can be read by dot access when it is the active tag
+7.3.2-tagged-union-wrong-member	sim	reading a tagged union member other than the active tag is an error and not a value
+7.3.2-tagged-packed	sim	a tagged packed union supports matches and member access at its packed width
+7.3.2-tagged-nested-pattern	sim	a struct pattern inside a tagged union arm destructures its fields in case matches
+7.4.1-packed-array	sim	multi-dimensional packed arrays index their elements and the total bit width is the product
+7.4.1-packed-array-write	sim	writing a packed array element or bit of an element updates the flat bit vector
+7.4.1-packed-multi	sim	multi-dimensional packed arrays index the flat vector across nested dimensions
+7.4.1-packed-slice	sim	packed array part-selects, including indexed up and down forms, select element ranges
+7.4.1-packed-dirs	sim	an ascending packed dimension puts index zero at the most significant element
+7.4.1-packed-dim-size	api	bits and size of a packed vector and of a 1-bit unpacked array return the declared size
+7.4.2-unpacked-array	sim	unpacked arrays with several range forms index from their declared bounds including multi-dim
+7.4.2-unpacked-sizes	elab	unpacked array size and bounds follow the declared range in ascending and descending forms
+7.4.2-unpacked-init	sim	unpacked elements start at zero when 2-state and at x when 4-state
+7.4.2-unpacked-oob-read	sim	an out-of-bounds unpacked array read returns the default value of the element type
+7.4.2-unpacked-oob-read-x-index	sim	an unknown index into an unpacked array reads the default element value
+7.4.2-unpacked-oob-write	sim	an out-of-bounds unpacked array write is ignored and in-range elements are unchanged
+7.4.2-packed-oob-read	sim	an out-of-bounds packed bit or part-select read returns x
+7.4.2-packed-oob-partial	sim	a partly out-of-bounds packed part-select returns x only for the out-of-range bits
+7.4.2-packed-oob-write	sim	an out-of-bounds packed bit write has no effect on the vector
+7.4.3-array-ops	sim	unpacked array equality and assignment compare and copy element by element
+7.4.3-array-slice-unpacked	sim	an unpacked array range slice copies the selected elements into the destination
+7.4.3-array-slice-write	sim	assigning to an unpacked array slice writes only the sliced elements
+7.4.3-array-slice-dyn-position	sim	an indexed-up slice of an unpacked array accepts a run-time start position
+7.4.3-array-copy-element-types	sim	whole packed-element array assignment copies every element of the same type
+7.4.4-memory	sim	a memory of packed words can be written in a loop and read back including bit-selects
+7.4.4-memory-wide-word-bit	sim	a bit write into one memory word changes only that word
+7.4.5-multidim	sim	multi-dimensional unpacked and packed arrays index each dimension independently
+7.4.5-multidim-copy-row	sim	copying a row of a multi-dimensional unpacked array assigns the row elements
+7.4.6-indexing	sim	indexed part-selects with variable base and bit-selects return the expected bits
+7.4.6-indexed-part-select-dir	sim	indexed part-select of an ascending range addresses bits relative to the declared low index
+7.4.6-part-select-write	sim	writing constant and indexed part-selects updates only the selected bits
+7.4.6-x-index-select	sim	a bit-select whose index has an unknown bit yields x
+7.4.6-x-index-write	sim	a bit write whose index has an unknown bit leaves the target vector unchanged
+7.4.6-part-select-nonconst-width	diag	a colon part-select requires constant bounds and rejects variable bounds
+7.4.6-part-select-reversed	diag	a part-select must run in the same direction as the declared range
+7.4.6-signed-index	sim	an unpacked array with a negative range accepts negative indices for read and write
+7.5-dyn-array	sim	a dynamic array is empty until new allocates its storage
+7.5.1-new	sim	new allocates a dynamic array and new with a source copies its existing elements
+7.5.1-new-shrink	sim	new with a source to a smaller size keeps only the leading elements
+7.5.1-new-init-values	sim	new-allocated dynamic array elements start at the default value of the element type
+7.5.1-new-from-same	sim	resizing a dynamic array from itself keeps existing elements and zero-fills new ones
+7.5.2-size	api	size method and size system function return the element count of a dynamic array
+7.5.3-delete	api	delete with no arguments empties a dynamic array
+7.5-dyn-array-copy	sim	assigning one dynamic array to another copies the contents so later writes do not alias
+7.5-dyn-array-literal	sim	an assignment pattern initializes a dynamic array with its literal elements and size
+7.5-dyn-array-nested	sim	nested dynamic arrays allocate each inner array independently
+7.5-dyn-array-oob	sim	an out-of-bounds dynamic array read returns the default and the write is ignored
+7.5-dyn-array-eq	sim	dynamic arrays compare equal when they hold the same elements in order
+7.6-array-assign-fixed-dyn	sim	fixed and dynamic arrays of the same element type assign to each other in both directions
+7.6-array-assign-dyn-size-mismatch	sim	assigning a dynamic array of a different size to a fixed array is a size mismatch
+7.6-array-assign-queue	sim	a queue assigns to a dynamic array or fixed array by copying its elements
+7.6-array-assign-elem-conv	sim	copying a byte array element by element into an int array converts each value
+7.6-array-assign-different-elem-type	diag	whole-array assignment between arrays of different element types is not legal
+7.7-array-args	sim	fixed and dynamic array arguments bind to array formals and ref or output formals update the caller
+7.7-array-args-ref-effect	sim	a ref array argument writes persist in the caller and an output array is copied back
+7.7-array-return	sim	a function can return a fixed-size array typedef built in its body
+7.7-array-arg-by-value-copy	sim	an array passed by value is copied so callee writes do not change the caller
+7.11-query-functions	api	array query functions report left, right, low, high, increment, size and dimension counts
+7.11-query-functions-dim-params	api	array query functions with a dimension argument report bounds and size of that dimension
+7.11-bits	api	bits returns the total bit width of a value, type or struct
+7.11-array-query-type	api	array query functions accept a type name and report its declared bounds
+7.11-array-query-queue	api	array query functions on a queue report a range from zero to size minus one
+7.8-assoc-basic	sim	associative arrays with int, string and wide logic keys store values and count entries
+7.8.1-assoc-wildcard	sim	a wildcard-index associative array keeps distinct entries for sparse integral keys
+7.8.2-assoc-string-index	sim	string-keyed associative arrays compare keys by content including the empty string
+7.8.3-assoc-class-index	sim	class-keyed associative arrays use object handles as keys including null
+7.8.4-assoc-int-index	sim	integer-indexed associative arrays of several int widths index by value including negatives
+7.8.4-assoc-signed-order	api	first on an integer-indexed associative array returns the smallest signed key
+7.8.5-assoc-userdef-index	sim	associative arrays with enum and packed struct index types key by the packed value
+7.8.5-assoc-packed-array-index	sim	an associative array with a packed multi-dimensional index type accepts keys of that width
+7.8.6-assoc-invalid-read	sim	reading a missing associative key returns the default value of the element type
+7.8.6-assoc-read-no-create	sim	reading a missing associative key does not create an entry
+7.8.6-assoc-default-literal	sim	a default key in an associative assignment pattern supplies values for unlisted keys
+7.8.7-assoc-methods-num-delete	api	num and size count entries and delete with a key removes only that entry
+7.8.7-assoc-delete-all	api	delete with no arguments removes every entry of an associative array
+7.8.7-assoc-delete-missing	api	delete of a missing key leaves the associative array unchanged
+7.8.7-assoc-exists	api	exists returns 1 for present keys and 0 for absent keys
+7.8.7-assoc-first-last	api	first returns 0 when empty and otherwise sets the key to the smallest entry
+7.8.7-assoc-last	api	last sets the key to the largest entry and returns 1 when the array is non-empty
+7.8.7-assoc-next-prev	api	next moves the key to the following entry in index order
+7.8.7-assoc-next-end	api	next returns 0 and leaves the index at the last key when no later entry exists
+7.8.7-assoc-prev	api	prev moves the key to the preceding entry in index order
+7.8.7-assoc-prev-start	api	prev returns 0 and leaves the index at the first key when no earlier entry exists
+7.8.7-assoc-next-nonmember	api	next from a key not present in the array returns the next existing entry
+7.8.7-assoc-string-first-order	api	first on a string-keyed array returns the lexicographically smallest key
+7.8.7-assoc-string-iterate	api	first and next visit string keys in lexicographic order, each exactly once
+7.8.7-assoc-foreach	sim	foreach over an associative array visits every entry exactly once
+7.8.7-assoc-foreach-order	sim	foreach over an integer-keyed associative array visits keys in ascending order
+7.8.7-assoc-method-arg-narrow	api	first returns minus one when the key does not fit the width of its argument
+7.8.8-assoc-literal	sim	a key-value assignment pattern initializes an associative array
+7.8-assoc-copy	sim	assigning associative arrays copies the entries so later writes do not alias
+7.8-assoc-of-assoc	sim	an associative array of associative arrays supports nested keyed writes and counts
+7.8-assoc-struct-value	sim	an associative array of structs supports member writes through an indexed key
+7.8-assoc-queue-value	sim	an associative array of queues supports queue methods on an indexed element
+7.8-assoc-write-creates	sim	compound assignment and increment on a missing associative key create it from zero
+7.8-assoc-xz-index	sim	a write with an unknown associative index is accepted and creates at most one entry
+7.10-queue-basic	sim	an unsized queue starts empty and an initializer sets elements with dollar as last index
+7.10.1-queue-ops	sim	queue concatenation builds queues from elements and queues and empty braces give an empty queue
+7.10.1-queue-concat-update	sim	assigning a concatenation back to the same queue prepends or appends elements
+7.10.1-queue-slice	sim	a queue slice returns the inclusive range and dollar denotes the last element
+7.10.1-queue-slice-oob	sim	a queue slice past the end is clipped to the existing elements
+7.10.1-queue-slice-neg-start	sim	a queue slice with a negative start is clipped to the first element
+7.10.1-queue-slice-xz	sim	a queue slice with an unknown bound yields an empty queue
+7.10.1-queue-write-dollar-plus1	sim	writing one past the last queue index appends and writes further out are ignored
+7.10.1-queue-slice-reverse	sim	a queue slice whose left bound exceeds the right bound is empty
+7.10.1-queue-oob	sim	out-of-range queue reads return the default and out-of-range writes are ignored
+7.10.1-queue-index-dollar	sim	dollar with arithmetic indexes the last and second-to-last queue elements for writes
+7.10.1-queue-empty-dollar	sim	reading the dollar index of an empty queue returns the default value
+7.10.2.1-size	api	size method and size system function return the element count of a queue
+7.10.2.2-insert	api	insert places an element at the given index and shifts later elements up
+7.10.2.2-insert-oob	api	insert with an out-of-range index leaves the queue unchanged
+7.10.2.3-delete-idx	api	delete with an index removes that element and shifts the rest down
+7.10.2.3-delete-all	api	delete with no arguments empties a queue
+7.10.2.3-delete-oob	api	delete with an out-of-range index leaves the queue unchanged
+7.10.2.4-pop-front	api	pop_front removes and returns the first element
+7.10.2.5-pop-back	api	pop_back removes and returns the last element
+7.10.2.4-pop-empty	api	popping an empty queue returns the default value and leaves it empty
+7.10.2.6-push-front	api	push_front inserts an element at the front of a queue
+7.10.2.7-push-back	api	push_back appends an element to the end of a queue
+7.10.3-queue-ref-persist	sim	a queue element passed by ref can be written by the callee after the queue changes
+7.10.4-queue-update	sim	a queue slice and concatenation can rebuild a queue from its own elements
+7.10.4-queue-update-ops	sim	self-referential concatenation and slicing yield a queue whose copy is independent
+7.10.5-bounded-queue	sim	a bounded queue drops push_back elements beyond its maximum index
+7.10.5-bounded-queue-assign	sim	assigning a larger queue to a bounded queue truncates it to the bound
+7.10.5-bounded-queue-insert	sim	inserting into a bounded queue shifts elements and discards the one past the bound
+7.10-queue-of-struct-class	sim	queues of structs copy values while queues of class handles share the object
+7.10-queue-foreach-order	sim	foreach over a queue visits elements from index zero upward
+7.10-queue-eq	sim	queue equality holds when sizes match and elements are equal in order
+7.10-queue-string-elems	sim	a queue of strings supports push_front, push_back and indexed reads
+7.10-queue-assign-from-dyn	sim	assigning a dynamic array to a queue copies its elements into an independent queue
+7.12.1-find	api	find returns a queue of all elements matching the with predicate
+7.12.1-find-index	api	find_index returns the indices of all matching elements in order
+7.12.1-find-first	api	find_first returns the first matching element and an empty queue when none match
+7.12.1-find-first-index	api	find_first_index returns the first matching index or an empty queue when none match
+7.12.1-find-last	api	find_last returns the last matching element
+7.12.1-find-last-index	api	find_last_index returns the index of the last matching element
+7.12.1-min-max	api	min and max return the smallest and largest element, and an empty queue for an empty array
+7.12.1-min-max-with	api	min with a with clause returns the element that minimizes the expression
+7.12.1-min-max-with-val	api	max with a with clause returns the element whose expression value is largest
+7.12.1-unique	api	unique returns the distinct element values in first-occurrence order
+7.12.1-unique-index	api	unique_index returns the indices of the first occurrence of each distinct value
+7.12.1-unique-with	api	unique with a with clause keeps one element per distinct value of the expression
+7.12.1-find-on-queue-struct	api	find on a queue of structs returns matching elements and find_index reads item members
+7.12.1-find-fixed-assoc	api	find on a fixed array and find_index on an associative array return matches and keys
+7.12.2-reverse	api	reverse reverses a dynamic array's elements in place
+7.12.2-sort	api	sort orders array and queue elements ascending in place
+7.12.2-rsort	api	rsort orders elements descending in place
+7.12.2-sort-with	api	sort with a key expression orders elements by the value of that expression
+7.12.2-sort-fixed	api	sort works in place on fixed-size arrays
+7.12.2-sort-signed	api	sort orders signed element types as signed values
+7.12.2-shuffle	api	shuffle permutes the elements without changing the multiset of values
+7.12.2-sort-struct-with	api	sort on a queue of structs with a with clause orders by the named member
+7.12.3-sum	api	sum adds the elements, gives zero for an empty array, and wraps at element width
+7.12.3-sum-with	api	sum with a with clause adds the expression values at the width of that expression
+7.12.3-sum-with-bool	api	sum with a boolean expression counts the elements that satisfy it
+7.12.3-product	api	product returns the product of all elements
+7.12.3-and-or-xor	api	and, or and xor reduce the elements bitwise into one value
+7.12.3-reduction-with	api	xor with a with clause reduces the expression values bitwise
+7.12.3-sum-4state	api	sum of a 4-state array yields a 4-state result at the element width
+7.12.3-sum-width-element	api	sum of narrow elements is computed at the element width so the total wraps
+7.12.4-iterator-index	api	item index inside a with clause gives each element's position in the array
+7.12.4-iterator-index-dim	api	nested with clauses use item index and the inner array item of each dimension
+7.12.4-iterator-custom-name	api	an iterator renamed in the method argument still exposes its index
+7.12.4-index-on-assoc	api	item index on an associative array yields the element key
+7.12-method-on-queue-chain	api	array methods chain so unique output can be sorted and summed
+7.12-map-with-string	api	sum with a with clause over strings adds the string lengths
+7.12-method-with-func-call	api	a with clause may call a user function on the iterator item
+8.4-object-handles	sim	class handles compare equal to null and to the same object and unequal to other objects
+8.4-handle-compare-bool	sim	an object handle is true when non-null and false when null in boolean contexts
+8.5-properties	sim	class properties take declared initial values and an unassigned 4-state property is x
+8.5-property-init-order	sim	property initializers run in declaration order during object construction
+8.6-methods	sim	class methods access object properties and a task can return outputs after a delay
+8.7-constructor	sim	a constructor with default arguments accepts positional and named argument forms
+8.7-constructor-default	sim	new with empty parentheses runs the constructor with default property values
+8.7-new-null-on-fail	sim	each new allocates a distinct object whose properties are independent
+8.8-typed-constructor	sim	a derived class can be constructed through its own scope and cast back from the base handle
+8.8-typed-constructor-args	sim	constructor arguments pass through super.new to the base constructor
+8.9-static-property	sim	static properties are shared across instances and visible through handles and the class
+8.9-static-property-init	elab	a static property initializer may refer to an earlier static property
+8.9-static-no-object	sim	a static property can be written through the class scope without creating an object
+8.10-static-method	sim	static methods are called through the class scope and can update static state
+8.10-static-method-this	diag	a static method may not access a non-static property of its class
+8.10-static-method-call-via-handle	sim	a static method may be called through an object handle
+8.11-this	sim	this refers to the current object so a parameter can initialize a same-named property
+8.12-copy-shallow	sim	new with a source object copies properties while sub-object handles stay shared
+8.12-copy-no-constructor	sim	copying with new does not run the constructor and copies the source property values
+8.12-copy-subclass-slice	sim	copying through a base handle keeps the derived class type and its extra fields
+8.13-inheritance	sim	a derived class inherits base properties and methods that a base handle can see
+8.13-multilevel	sim	properties are inherited through several extends levels and visible through a base handle
+8.14-override	sim	a non-virtual method uses the static type while a virtual method dispatches on the object type
+8.14-override-property	sim	a derived property with the same name hides the base property for base-typed handles
+8.15-super	sim	super.new and super method calls reach the base class constructor and method
+8.15-super-property	sim	super.property reads the base property even when the derived class shadows it
+8.16-casting	sim	a dynamic cast succeeds for a compatible downcast and fails for an unrelated class
+8.16-casting-upcast-assign	sim	a derived handle assigns to a base handle without a cast
+8.16-downcast-assign-illegal	diag	a base-class handle may not be assigned to a derived-class handle without a cast
+8.17-chaining	sim	constructors run from base to derived through super.new chaining
+8.17-chaining-args	sim	the extends clause supplies arguments to the base class constructor
+8.18-local-protected	sim	local members are visible inside their class and protected members to subclasses
+8.18-local-access	diag	a local property may not be accessed from outside its class
+8.18-protected-access	diag	a protected property may not be accessed from outside its class hierarchy
+8.18-local-from-derived	diag	a derived class may not access a base class local property
+8.18-local-method-same-class-other-object	sim	a method may access local members of another object of the same class
+8.19-const-property	sim	const properties may be set in the constructor and read afterwards
+8.19-const-static	elab	static const properties with constant initializers are compile-time constants via class scope
+8.19-const-assign	diag	a const property may not be assigned after its declaration
+8.19-const-ctor-twice-no	diag	a const property without an initializer may not be assigned outside the constructor
+8.20-virtual-methods	sim	a virtual method dispatches to the derived override even when called from a base method
+8.20-virtual-task	sim	a virtual task dispatches to the derived implementation and its delay advances time
+8.20-virtual-implicit-in-derived	sim	an override in a deeper derived class dispatches without repeating the virtual keyword
+8.20-virtual-default-args	sim	default argument values come from the static handle type while dispatch follows the object
+8.20-virtual-covariant-return	sim	an overriding virtual method may return a subclass of the base return type
+8.21-abstract	sim	a concrete base method can call a pure virtual method implemented by the derived class
+8.21-abstract-instantiate	diag	an abstract virtual class may not be instantiated
+8.21-pure-virtual-unimplemented	diag	a concrete class extending an abstract class must implement all its pure virtual methods
+8.21-pure-in-nonabstract	diag	pure virtual methods may appear only in abstract classes
+8.21-abstract-partial	sim	a virtual class may extend another and leave pure methods for a later concrete subclass
+8.22-polymorphism	sim	a base handle array dispatches each element to its subclass area method
+8.23-scope-resolution	elab	class scope resolution reaches static members, typedefs, localparams and parameters
+8.23-scope-resolution-super-this	elab	class scope resolution finds a static property inherited from a base class
+8.24-out-of-block	parse	out-of-block definitions of extern methods and static functions use the class scope prefix
+8.24-out-of-block-ctor	parse	an out-of-block definition of an extern constructor uses the class scope prefix
+8.25-parameterized	elab	parameterized classes apply default and specified parameters to sizes and types
+8.25-parameterized-static	elab	each specialization of a parameterized class has its own static property storage
+8.25-parameterized-type-identity	elab	specializations with equal parameter values are the same type
+8.25-parameterized-extends	elab	a parameterized derived class can pass its type parameter to a parameterized base class
+8.25-parameterized-scope	elab	scope resolution into a specialized class uses its parameter values in typedefs and calls
+8.25.1-extending-param-class	elab	a non-parameterized class can extend a specialization of a parameterized base class
+8.26-interface-class	sim	one class can implement several interface classes and be used through each handle type
+8.26.2-interface-class-extends	sim	an interface class can extend another and an implementation satisfies both
+8.26.3-interface-class-types	elab	typedefs and parameters of an interface class are usable through its scope in implementations
+8.26.5-interface-class-cast	sim	a dynamic cast from an interface handle succeeds for an implementing class and fails otherwise
+8.26.7-interface-class-conflict-resolve	sim	two interface classes with the same method name are both satisfied by one implementation
+8.26-interface-class-extends-and-implements	sim	a class may extend a base class and implement an interface class at the same time
+8.27-typedef-class	parse	a forward typedef class declaration allows a class to reference one declared later
+8.28-class-vs-struct	sim	class handles share one object on assignment while structs copy their values
+8.29-memory-management	sim	many objects can be created in a loop and released by clearing the handle
+8.3-class-members-mix	parse	a class may contain nested classes, enums, covergroups, events, rand properties and constraints
+8.2-class-in-package	elab	a class declared in a package is referenced with package scope and its static property reads
+8.6-method-recursion-and-args	sim	class methods can recurse and take ref arguments that update the caller variables
+8.5-property-handle-of-self-type	sim	a class property can hold a handle to its own class, forming a linked structure

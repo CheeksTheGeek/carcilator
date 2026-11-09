@@ -1,0 +1,80 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+10.1	10.1-general	General	sim	n/a	n/a		introductory text, no normative rules
+10.2	10.2-general	Overview	sim	n/a	n/a		introductory text, no normative rules
+10.3	10.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch10/10.3--proc-assignment--bad.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+10.3.1	10.3.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch10/10.3.1--net-decl-assignment.sv, ch10/10.3.1--one-net.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+10.3.1	10.3.1-net-decl-assign	A net declaration assignment continuously drives the net from its initializer	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.3.2	10.3.2-assign	A continuous assign drives several nets and reevaluates when its operands change	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.3.2	10.3.2-assign-concat-lhs	A continuous assign may drive a concatenation of nets on its left side	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.3.2	10.3.2-assign-select-lhs	Separate continuous assigns may each drive a different part-select of the same net	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.3.2	10.3.2-assign-var-lhs	A continuous assign to a variable updates it whenever its right side changes	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.3.2	10.3.2-assign-width-extend	A continuous assign zero-extends an unsigned RHS and sign-extends a signed one, truncating if wider	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.3.2	10.3.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch10/10.3.2--cont-assignment.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+10.3.3	10.3.3-assign-delay	A delayed continuous assign propagates a change to its net only after the specified delay	sim	fail	fail	tests/lrm/ch10/assign.sv	
+10.3.3	10.3.3-assign-delay-inertial	A continuous assign delay is inertial, so a pulse shorter than the delay is filtered out	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.3.3	10.3.3-assign-delay-pulse-swallowed	A pulse narrower than the inertial delay produces no output transition	sim	fail	fail	tests/lrm/ch10/assign.sv	
+10.3.3	10.3.3-assign-delay-rise-fall	Rise and fall delays of a continuous assign apply separately to 0-to-1 and 1-to-0 transitions	sim	fail	fail	tests/lrm/ch10/assign.sv	
+10.3.3	10.3.3-assign-delay-three	A three-value delay selects the turn-off delay when the output goes to z	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.3.3	10.3.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch10/10.3.3--cont-assignment-delay.sv, ch10/10.3.3--cont-assignment-net-delay.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+10.3.4	10.3.4-assign-strength	A stronger continuous drive beats a weaker one; equal strong opposing drives resolve to x	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.3.4	10.3.4-assign-strength-resolve	Two equal-strength conflicting continuous drivers resolve to x when they disagree	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.4	10.4-general	Procedural assignments	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (10.4.1 ...)
+10.4.1	10.4.1-blocking	Blocking assignments execute in order, each one seeing the results of the previous ones	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.4.1	10.4.1-blocking-assign-in-expr	A blocking assignment can appear inside an expression and yields the value it assigned	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.4.1	10.4.1-blocking-lhs-eval-order	The left-side index and the right side of a blocking assignment may be evaluated in either order	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.4.1	10.4.1-blocking-multiple-lhs	A blocking assignment to a concatenation distributes the bits across the left-hand variables	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.4.1	10.4.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch10/10.4.1--blocking-assignment.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+10.4.2	10.4.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch10/10.4.2--non-blocking-assignment.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+10.4.2	10.4.2-nonblocking	A nonblocking assignment updates its target only after the current active events in the time step	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.4.2	10.4.2-nonblocking-concat-lhs	A nonblocking assignment may target a concatenation of variables	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.4.2	10.4.2-nonblocking-delay	A nonblocking intra-assignment delay schedules the update, leaving the old value until the delay expires	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.4.2	10.4.2-nonblocking-in-function-task	A nonblocking assignment inside a task schedules its update after the task call, not during it	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.4.2	10.4.2-nonblocking-struct-member	Nonblocking assignments may target individual struct members	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.4.2	10.4.2-nonblocking-swap-arrays	Nonblocking assignments swap two array elements using values read before any update	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.5	10.5-variable-decl-assign	Variable declaration initializers set values before the initial block runs, and static ones persist	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.5	10.5-variable-decl-assign-in-block	An automatic variable declared with an initializer in a loop body is initialized afresh on each iteration	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.5	10.5-variable-decl-assign-runs-once	A declaration initializer that calls a function runs that call once, not per time step	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.6	10.6-general	Procedural continuous assignments	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (10.6.1 ...)
+10.6.1	10.6.1-assign-deassign	A procedural continuous assign drives a variable until deassign, which keeps its last value	sim	fail	fail	tests/lrm/ch10/assign.sv	
+10.6.1	10.6.1-assign-overrides-proc	A procedural continuous assign overrides a later procedural assignment to the same variable	sim	fail	fail	tests/lrm/ch10/assign.sv	
+10.6.1	10.6.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch10/10.6.1--assign-deassign.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+10.6.2	10.6.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 1 (interp 1/1, native 1/1): ch10/10.6.2--force-release.sv; Verilator t_* 69 (interp 24, native 34 pass): t_force, t_force_array_element_index, t_force_assign, t_force_assign_comb...	Verilator-parity verdicts, sv-tests@b4b52ab
+10.6.2	10.6.2-force	A force overrides a variable's value until release, and release leaves the value unchanged	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.6.2	10.6.2-force-always-comb-var	A forced variable driven by always_comb keeps the forced value until it is released	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.6.2	10.6.2-force-bitselect-net	A force on one bit of a net overrides only that bit	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.6.2	10.6.2-force-expression-reevaluated	A force with an expression RHS re-evaluates that expression while the force is active	sim	fail	fail	tests/lrm/ch10/assign.sv	
+10.6.2	10.6.2-force-net-release	A forced net keeps the forced value until release, then resumes following its continuous driver	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.6.2	10.6.2-force-release-reg-keeps	Releasing a forced variable keeps the forced value until the next assignment	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.6.2	10.6.2-force-var-bitselect	A force on one bit of a variable overrides only that bit	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.7	10.7-extension-real	Integer and real assignments convert values, with real-to-integer conversion rounding to nearest	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.7	10.7-extension-sign-from-rhs	Widening an assignment extends by the RHS signedness, so a signed RHS sign-extends	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.7	10.7-extension-truncation	Assigning to a narrower target truncates high bits, and extension follows the RHS signedness	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.7	10.7-extension-x-z	Zero extension of an unsigned x or z value fills the upper bits with zeros	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.7	10.7-extension-x-z-signed	Sign extension of a signed x or z value replicates its msb x or z into the upper bits	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.8	10.8-assignment-like-contexts	Function arguments are converted to the formal width and type as in an assignment	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.8	10.8-assignment-like-contexts-port	An output port connection takes the assignment-like width of the value it drives	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.8	10.8-assignment-like-param	Parameter and localparam values are converted to their declared types as in an assignment	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.8	10.8-assignment-like-return	A function return value is converted to the declared return type as in an assignment	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.9	10.9-general	Assignment patterns	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (10.9.1 ...)
+10.9.1	10.9.1-array-pattern	Assignment patterns fill unpacked arrays positionally, including nested arrays and a default	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.9.1	10.9.1-array-pattern-element-type-key	An array pattern keyed by element type assigns that value to every element of that type	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.9.1	10.9.1-array-pattern-index-keys	Array pattern index keys assign specific elements, and default fills the remaining ones	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.9.1	10.9.1-array-pattern-mixed-default	An array pattern with an index key and a default assigns the key element and fills the rest with default	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.9.1	10.9.1-array-pattern-repeat	The array pattern replication operator repeats a list of values across the array	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.9.1	10.9.1-array-pattern-type-prefix	An array pattern with a type prefix builds an array of that typedef type	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.9.1	10.9.1-packed-array-pattern	An assignment pattern can initialize a packed array from a list of element values	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.9.2	10.9.2-struct-pattern	Struct assignment patterns fill members positionally, by name, or with a default	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.9.2	10.9.2-struct-pattern-expr-contexts	Struct assignment patterns are valid as function arguments with a type prefix or implicit type	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.9.2	10.9.2-struct-pattern-in-array	Struct patterns can initialize each element of an array of structs	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.9.2	10.9.2-struct-pattern-nested	Nested struct patterns initialize inner struct members recursively	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.9.2	10.9.2-struct-pattern-type-keys	A struct pattern type key assigns the value to all members of that type	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.9.2	10.9.2-struct-pattern-type-prefix	A struct pattern with a type prefix builds a value of that struct type	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.10	10.10-unpacked-concat	Unpacked array concatenation builds an array from elements and arrays, including queues and dynamic arrays	sim	fail	fail	tests/lrm/ch10/assign.sv	compile/run error: %Error-UNSUPPORTED: w_g2/assign/interp_10_10_unpacked_concat/p.sv:5:10: Unsupported in carcilator: concatenation building a fixed-size array |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 |
+10.10	10.10-unpacked-concat-string	Unpacked concatenation accepts string elements to build a string queue	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.10.1	10.10.1-unpacked-concat-elements	Unpacked concatenation accepts queue and array operands, and string elements	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.10.1	10.10.1-unpacked-concat-empty	An empty unpacked concatenation assigns an empty queue or dynamic array	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.10.2	10.10.2-unpacked-concat-vs-packed	Braces form a packed vector when assigned to a packed target and an unpacked queue otherwise	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.10.3	10.10.3-unpacked-concat-nesting	A braced string or vector concatenation is a single item of an unpacked array concatenation (the LRM 10.10.3 example)	sim	pass	pass	tests/lrm/ch10/assign.sv	
+10.11	10.11-net-alias	A net alias joins two nets so both carry the same value	sim	fail	fail	tests/lrm/ch10/assign.sv	compile/run error: %Error-UNSUPPORTED: Unsupported in carcilator: module item NetAlias '' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053
+10.11	10.11-net-alias-partial	A net alias may join a whole net to a concatenation of other nets	sim	fail	fail	tests/lrm/ch10/assign.sv	compile/run error: %Error-UNSUPPORTED: Unsupported in carcilator: module item NetAlias '' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053
+10.11	10.11-net-alias-three	A net alias can join three nets so all of them carry the same value	sim	fail	fail	tests/lrm/ch10/assign.sv	compile/run error: %Error-UNSUPPORTED: Unsupported in carcilator: module item NetAlias '' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053

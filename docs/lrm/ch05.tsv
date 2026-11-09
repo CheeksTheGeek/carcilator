@@ -1,0 +1,89 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+5.1	5.1-general	General	sim	n/a	n/a		introductory text, no normative rules
+5.2	5.2-general	Lexical tokens	sim	n/a	n/a		descriptive list of token kinds; each kind is probed in its own subclause
+5.3	5.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 7 (interp 7/7, native 7/7): ch5/5.9-string-basics.sv, generic/empty/empty_test_0.sv, generic/empty/empty_test_1.sv, generic/empty/empty_test_2.sv, generic/empty/empty_test_3.sv...	Verilator-parity verdicts, sv-tests@b4b52ab
+5.3	5.3-string-ws	whitespace inside a string literal is kept as characters and counted in its length	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.3	5.3-ws	spaces tabs and newlines between tokens are ignored so an expression may span lines freely	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.4	5.4-comments	line and block comments hide text, and comment markers inside the other comment form have no effect	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.4	5.4-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 7 (interp 7/7, native 7/7): ch5/5.4--coments.sv, generic/empty/empty_test_0.sv, generic/empty/empty_test_1.sv, generic/empty/empty_test_2.sv, generic/empty/empty_test_3.sv...	Verilator-parity verdicts, sv-tests@b4b52ab
+5.4	5.4-nonest	block comments do not nest, so the first closing comment marker ends the comment	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.5	5.5-general	Operators	sim	n/a	n/a		operator token list; operator semantics are in clause 11
+5.6	5.6-case-sens	identifiers are case sensitive so names differing only in case are distinct	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.6	5.6-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch5/5.6--identifiers.sv, ch5/5.6--wrong-identifiers.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+5.6	5.6-ident	identifier may use letters digits underscore and dollar after a letter or underscore start	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.6	5.6-ident-digit-first	identifier beginning with a digit is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.6.1	5.6.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch5/5.6.1--escaped-identifiers.sv, ch5/5.6.1--nonescaped-access.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+5.6.1	5.6.1-escaped	escaped identifier may contain otherwise illegal characters and is referenced with its backslash	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.6.1	5.6.1-escaped-kw	escaped identifier may use a reserved keyword spelling as an ordinary name	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.6.1	5.6.1-escaped-same	escaped identifier with the same spelling as a plain identifier refers to the same object	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.6.2	5.6.2-keyword-as-ident	reserved keyword used as a plain identifier is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.6.3	5.6.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch5/5.6.3--system-functions.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+5.6.3	5.6.3-systask	display write bits clog2 and signed system tasks and functions return their defined results	api	pass	pass	tests/lrm/ch05/lex.sv	
+5.6.3	5.6.3-unknown-systask	call to an unknown system task name is rejected	diag	n/a	n/a	tests/lrm/ch05/lex.sv	tool-defined: 5.6.3 does not require a diagnostic for an unknown system task
+5.6.4	5.6.4-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 90 (interp 90/90, native 90/90): ch5/5.6.4--compiler-directives-begin-keywords.sv, ch5/5.6.4--compiler-directives-celldefine.sv, ch5/5.6.4--compiler-directives-debug-line.sv, ch5/5.6.4--compiler-directives-debug.sv, ch5/5.6.4--compiler-directives-default-nettype.sv...	Verilator-parity verdicts, sv-tests@b4b52ab
+5.6.4	5.6.4-directive	compiler define macro is replaced by its text wherever the macro name is used	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7	5.7-general	Numbers	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (5.7.1 ...)
+5.7.1	5.7.1-bad-digit-binary	digit 2 in a binary literal is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-bad-digit-hex	letter G in a hexadecimal literal is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-bad-digit-octal	digit 8 in an octal literal is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-bases	base letters b o d h in either case with the same digits give identical literal values	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 64 (interp 64/64, native 64/64): ch5/5.7.1--integers-left-padding-bit.sv, ch5/5.7.1--integers-left-padding.sv, ch5/5.7.1--integers-signed-illegal.sv, ch5/5.7.1--integers-signed.sv, ch5/5.7.1--integers-sized.sv...	Verilator-parity verdicts, sv-tests@b4b52ab
+5.7.1	5.7.1-neg	unary minus on a sized literal produces the two's complement value at the operand width	sim	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-signed	signed based literal is read as two's complement so its top bit gives a negative value	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-signed-ext	signed narrow value sign-extends when assigned to a wider unsigned target	sim	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-signed-space	space between the s and the base letter of a signed literal is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-space	whitespace is allowed between the size and the base tick and between the base and its digits	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-space-before-base-size-zero	zero size in a sized literal is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-trunc	excess high digits of a sized based literal are truncated to the declared size	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-unbased	unbased unsized literals zero one x z fill every bit of the target width	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-unbased-width	unbased unsized one fills the context width when used in an expression with a wider operand	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-underscore	underscores are ignored inside numbers, including directly after the base tick	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-unsized-base	unsized based literal is 32 bits wide and zero-extends its digits to that width	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-unsized-dec	unsized decimal literal is a 32-bit signed integer value	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-unsized-xz	unsized x and z literals fill every bit of a wider target with x or z	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-xz	x z and question mark digits fill bits; a leading x or z digit extends the literal with that value	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-xz-ext	sized literal with a leading x or z digit left-extends with x or z to fill the declared width	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.1	5.7.1-zero-ext	sized literal narrower than its declared width is zero-extended to that width	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.2	5.7.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 58 (interp 58/58, native 58/58): ch5/5.7.2-real-constants-illegal.sv, ch5/5.7.2-real-constants.sv, ch5/5.7.2-real-token.sv, generic/number/number_test_0.sv, generic/number/number_test_1.sv...	Verilator-parity verdicts, sv-tests@b4b52ab
+5.7.2	5.7.2-no-digit-before-exp	real literal with a decimal point directly followed by the exponent is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.2	5.7.2-no-lead-exp	real literal with no leading digit before its exponent is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.2	5.7.2-no-leading-digit	real literal with no digit before the decimal point is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.2	5.7.2-no-trailing-digit	real literal with no digit after the decimal point is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.2	5.7.2-real-forms	real literals with decimal point, exponent, and underscores take their decimal values	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.2	5.7.2-real-more	real literal with a zero exponent and underscores in the integer part gives the expected value	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.7.2	5.7.2-real-round	assigning a real to an integer rounds to nearest with halves away from zero	sim	pass	pass	tests/lrm/ch05/lex.sv	
+5.8	5.8-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch5/5.8-time-literals.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+5.8	5.8-time-lit	time literal with a sub-unit suffix is scaled to the module time precision	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.8	5.8-time-round	delay of one and a half nanoseconds rounds to two at one nanosecond precision	sim	fail	fail	tests/lrm/ch05/lex.sv	
+5.8	5.8-time-units	time literals with ns us ms and ps suffixes convert to the module time unit values	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.9	5.9-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 4 (interp 4/4, native 4/4): ch5/5.9-string-assignment.sv, ch5/5.9-string-basics.sv, ch5/5.9-string-broken-line.sv, ch5/5.9-string-word-assignment.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+5.9	5.9-newline-escape	backslash before a newline inside a string continues the literal without adding the newline	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.9	5.9-newline-in-string	plain string literal containing a raw newline is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.9	5.9-string-assign	string literal assigned to a packed vector is right-justified and truncated on the left	sim	pass	pass	tests/lrm/ch05/lex.sv	
+5.9	5.9-string-width	string literal is eight bits per character and an empty string is eight bits wide	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.9	5.9-triple-quote	triple-quoted string may contain raw newlines and embedded double quotes	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.9.1	5.9.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch5/5.9.1-string-special-chars.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+5.9.1	5.9.1-escapes	string escapes n t backslash quote v f a and backslash-digit forms yield their control characters	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.9.1	5.9.1-octal-hex	octal and hex escapes in strings yield the character with that code	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.9.1	5.9.1-other-escape	unknown backslash escape yields the escaped character itself, including percent	lex	pass	pass	tests/lrm/ch05/lex.sv	
+5.10	5.10-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 4 (interp 4/4, native 4/4): ch5/5.10-structure-arrays-illegal.sv, ch5/5.10-structure-arrays.sv, ch5/5.10-structure-replication.sv, ch5/5.10-structures.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+5.10	5.10-struct-lit	structure assignment pattern assigns members by position, by member name, and by default	sim	pass	pass	tests/lrm/ch05/lex.sv	
+5.10	5.10-struct-missing-member	structure pattern naming only some members with no default is rejected	diag	fail	fail	tests/lrm/ch05/lex.sv	accepted illegal code
+5.10	5.10-struct-nested	nested structure assignment pattern with inner braces fills the members of an inner structure	sim	pass	pass	tests/lrm/ch05/lex.sv	
+5.10	5.10-struct-packed-lit	packed structure assignment pattern with member names fills each packed field	sim	pass	pass	tests/lrm/ch05/lex.sv	
+5.10	5.10-struct-too-many	positional structure pattern with more values than members is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.10	5.10-struct-unknown-member	structure pattern naming a member that does not exist is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.11	5.11-array-lit	unpacked array assignment pattern fills elements by position, replication, default and index keys	sim	pass	pass	tests/lrm/ch05/lex.sv	
+5.11	5.11-array-repl-nested	replicated nested array pattern fills every element of a two-dimensional unpacked array	sim	pass	pass	tests/lrm/ch05/lex.sv	
+5.11	5.11-array-typekey	type-key array pattern assigns one value to every element of the array	sim	pass	pass	tests/lrm/ch05/lex.sv	
+5.11	5.11-array-wrong-count	positional array pattern with fewer values than elements and no default is rejected	diag	pass	pass	tests/lrm/ch05/lex.sv	
+5.11	5.11-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 3 (interp 3/3, native 3/3): ch5/5.11-arrays-key-index.sv, ch5/5.11-arrays-replication.sv, ch5/5.11-arrays.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+5.12	5.12-attr-call	attribute instance is accepted between a function name and its argument list	parse	pass	pass	tests/lrm/ch05/lex.sv	
+5.12	5.12-attr-case-if	attribute instances are accepted on case and if statements	parse	pass	pass	tests/lrm/ch05/lex.sv	
+5.12	5.12-attr-decl-stmt	attribute instances are accepted before declarations and before statements and are ignored	parse	pass	pass	tests/lrm/ch05/lex.sv	
+5.12	5.12-attr-default-value	attribute instance with a default-value assignment and several attributes is accepted	parse	pass	pass	tests/lrm/ch05/lex.sv	
+5.12	5.12-attr-operator	attribute instance is accepted before an operand inside an arithmetic or conditional expression	parse	pass	pass	tests/lrm/ch05/lex.sv	
+5.12	5.12-attr-ports	attribute instances are accepted before module declarations and port declarations	parse	pass	pass	tests/lrm/ch05/lex.sv	
+5.12	5.12-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 5 (interp 5/5, native 5/5): ch5/5.12-attributes-case.sv, ch5/5.12-attributes-conditional.sv, ch5/5.12-attributes-module.sv, ch5/5.12-attributes-operator.sv, ch5/5.12-attributes-variable.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+5.13	5.13-builtin-methods	string len, enum next and name, and queue size methods work with and without parentheses	api	pass	pass	tests/lrm/ch05/lex.sv	
+5.13	5.13-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch5/5.13-builtin-methods-strings.sv	Verilator-parity verdicts, sv-tests@b4b52ab

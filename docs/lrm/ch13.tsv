@@ -1,0 +1,72 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+13.1	13.1-general	General	sim	n/a	n/a		introductory text, no normative rules
+13.2	13.2-subroutine-in-generate	Functions declared in generate blocks are called through their block-qualified name per iteration	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.2	13.2-subroutine-local-decl-init	Local declarations inside a function may use initializers that depend on earlier local declarations	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.2	13.2-subroutine-nested-call-recursion-task	A recursive automatic task calls itself to depth and records each invocation in order	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.2	13.2-subroutine-output-aliasing	Multiple output arguments of a task are each assigned to their own actual variables	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.3	13.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch13/13.3--task-label.sv, ch13/13.3--task.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+13.3	13.3-task	Tasks take input and output arguments and may contain delays, returning results through outputs	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.3	13.3-task-endtask-label	Tasks and functions may carry end labels that match their names	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.3	13.3-task-inout-copy	An inout argument is copied in at the call and copied out at return, so the caller sees changes at return	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.3	13.3-task-output-written-at-return	A task output argument is copied to the actual only when the task returns, not during execution	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.3.1	13.3.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch13/13.3.1--task-automatic.sv, ch13/13.3.1--task-static.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+13.3.1	13.3.1-static-task	Static tasks keep variable state across calls, while automatic tasks reinitialize their locals	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.3.2	13.3.2-task-concurrency-automatic	Concurrent calls of an automatic task each keep their own local variables	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.3.2	13.3.2-task-concurrency-static-shared	Concurrent calls of a static task share its local variables, so the last write wins	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.4	13.4-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch13/13.4--function-label.sv, ch13/13.4--function.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+13.4	13.4-function	Functions return values, support old-style and implicit-return forms; void and nonvoid functions with () calls	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.4	13.4-function-calls-task	A function may not call a task	diag	pass	pass	tests/lrm/ch13/subr.sv	
+13.4	13.4-function-no-timing	A function call takes zero simulation time and its side effects are visible immediately	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.4	13.4-function-output-with-void-no-block	A non-void function with an output argument called as a bare statement is rejected	diag	partial	partial	tests/lrm/ch13/subr.sv	rejected only as a fatal-by-default warning: %Error: Exiting due to 1 warning(s)
+13.4	13.4-function-with-delay	A function body must not contain delay controls	diag	pass	pass	tests/lrm/ch13/subr.sv	
+13.4	13.4-function-with-event-control	A function body must not contain event controls	diag	pass	pass	tests/lrm/ch13/subr.sv	
+13.4.1	13.4.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 3 (interp 3/3, native 3/3): ch13/13.4.1--function-return-assignment.sv, ch13/13.4.1--function-return.sv, ch13/13.4.1--function-void-return.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+13.4.1	13.4.1-return-implicit-type	A function with no explicit return type returns a one-bit value, while declared widths are kept	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.4.1	13.4.1-return-struct-array	Functions may return structs and unpacked arrays by value	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.4.1	13.4.1-return-values	Functions return values by assigning the function name or by return, and fall-through gives the default	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.4.1	13.4.1-return-values-uninit-int	A function without a return value gives the default of its type: zero for int, x for integer	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.4.1	13.4.1-void-cast-call	A void cast discards a non-void function result while the call still executes	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.4.1	13.4.1-void-function	A void function called as a statement runs its side effects	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.4.2	13.4.2-automatic-function-recursion	Automatic functions may recurse and compute the correct result for recursive calls	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.4.2	13.4.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 3 (interp 3/3, native 3/3): ch13/13.4.2--function-automatic.sv, ch13/13.4.2--function-recursive.sv, ch13/13.4.2--function-static.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+13.4.2	13.4.2-static-function	A static function keeps its static locals between calls, while an automatic function's locals reset	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.4.3	13.4.3-constant-function	Constant functions evaluate at elaboration, and their results size declared constants and widths	elab	pass	pass	tests/lrm/ch13/subr.sv	
+13.4.3	13.4.3-constant-function-calls-nonconst	A constant expression may not call a function that reads a non-constant variable	diag	fail	fail	tests/lrm/ch13/subr.sv	accepted illegal code
+13.4.3	13.4.3-constant-function-forward-local	A constant function with local loop variables computes a constant used by a localparam	elab	pass	pass	tests/lrm/ch13/subr.sv	
+13.4.3	13.4.3-constant-function-with-params	A constant function may use module parameters while it is evaluated at elaboration	elab	pass	pass	tests/lrm/ch13/subr.sv	
+13.4.3	13.4.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch13/13.4.3--const-function.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+13.4.4	13.4.4-background-process	A function may fork background processes that continue after the function returns	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.4.4	13.4.4-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch13/13.4.4--fork-invalid.sv, ch13/13.4.4--fork-valid.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+13.5	13.5-arg-default-direction-input	An argument with no direction defaults to input and is passed by value	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5	13.5-arg-direction-kinds	input, output, inout and ref arguments copy in, copy out, or pass by reference as specified	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5	13.5-arg-direction-sticky	A direction in an argument list carries forward to later arguments until a new direction appears	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5	13.5-call-args-eval	Call arguments are evaluated once, left to right, before the call	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5	13.5-function-arg-evaluated-once	A function call argument expression is evaluated exactly once per call	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5	13.5-function-call-as-statement-ignore	A function called as a statement executes its body and discards its return value	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5	13.5-function-output-arg	A function with input, output and inout arguments updates its outputs and returns its value	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.1	13.5.1-input-width-conversion-values	Input arguments are converted to the formal type, sign-extending, zero-extending or truncating	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.1	13.5.1-pass-by-value	Input arguments are passed by value, so changes inside the subroutine do not reach the caller	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.2	13.5.2-const-ref	const ref arguments pass by reference without copying and are read-only inside the subroutine	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.2	13.5.2-const-ref-write	Writing to a const ref argument is illegal	diag	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.2	13.5.2-pass-by-ref	Ref arguments alias the actual variable, so changes inside the subroutine are visible to the caller	sim	fail	fail	tests/lrm/ch13/subr.sv	
+13.5.2	13.5.2-ref-class-prop-and-elem	Ref arguments can bind to class properties, array elements and queue elements	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.2	13.5.2-ref-in-static	A ref argument is illegal in a non-automatic subroutine	diag	fail	fail	tests/lrm/ch13/subr.sv	accepted illegal code
+13.5.2	13.5.2-ref-nonvariable-actual	A ref formal cannot bind to a net, since only variables may be passed by reference	diag	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.2	13.5.2-ref-sees-changes	A ref argument sees writes made to the actual variable while the task is suspended	sim	fail	fail	tests/lrm/ch13/subr.sv	
+13.5.3	13.5.3-default-values	Omitted arguments take their declared defaults	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.3	13.5.3-default-values-eval-per-call	A default argument expression is evaluated at each call that omits the argument	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.3	13.5.3-default-values-missing-arg	A missing argument with no default value is an error	diag	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.3	13.5.3-default-values-scope	Default argument expressions resolve names in the subroutine scope, not the caller's scope	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.3	13.5.3-default-values-skipped-positional	An empty positional argument skips to take the default for that formal	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.4	13.5.4-named-args	Named arguments bind by name in any order and mix with defaults	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.4	13.5.4-named-args-empty-uses-default	An empty named argument uses that formal's default value	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.4	13.5.4-named-args-unknown	A named argument must match an existing formal name	diag	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.4	13.5.4-named-duplicate	The same formal may not be bound by name twice	diag	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.4	13.5.4-named-then-positional	Positional arguments may not follow named arguments	diag	pass	pass	tests/lrm/ch13/subr.sv	
+13.5.5	13.5.5-optional-arg-list	Empty parentheses are optional for void functions, tasks and class methods with no required arguments	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.6	13.6-import-dpi-pure-context	DPI-C imported functions are callable from procedural code, and pure ones from constant contexts	api	fail	pass	tests/lrm/ch13/subr.sv	compile/run error: %Error-CARC-INTERP: unsupported: DPI import call (no DPI host installed or re-entrant call) (at w_h/subr/interp_13_6_import_dpi_pure_context/p.sv:5) (starting processes)
+13.7	13.7-names	A subroutine can be referenced by hierarchical path and by its unqualified name in its defining scope	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.7	13.7-names-hier-task-call	A task or function in another module instance is called through a hierarchical name	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.7	13.7-names-same-in-different-scopes	The same subroutine name in different scopes resolves to the local one in each scope	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.8	13.8-parameterized-subroutine	Static functions of a parameterized class are called via their specialization, with defaults if unspecified	sim	pass	pass	tests/lrm/ch13/subr.sv	
+13.8	13.8-parameterized-subroutine-pkg	Static functions of a parameterized class in a package are callable through specialized class names	sim	pass	pass	tests/lrm/ch13/subr.sv	

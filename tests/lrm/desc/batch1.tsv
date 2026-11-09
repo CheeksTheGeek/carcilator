@@ -1,0 +1,159 @@
+3.3-module-instances	elab	parameter override by position and by name sets each child instance parameter before port connection
+3.3-module-instance-array	elab	instance array of modules replicates the instance with ports connected per element
+3.3-module-nested	elab	module declared inside another module is elaborated as a nested instance with its own ports
+3.3-hier-name	elab	hierarchical names reach a child instance variable via the instance name or qualified top module name
+3.3-port-kinds	sim	input output inout ref and var port keywords carry values and drive through the instance
+3.3-port-wildcard	elab	wildcard port connection binds every port to the same-named signal in the enclosing scope
+3.3-port-implicit-name	elab	implicit named port connection binds ports to same-named signals with no explicit expression
+3.4-program	sim	program block initial runs in the reactive region and waits on clock edges in the design
+3.4-program-ends-sim	sim	final block in a program runs at end of simulation after the program initial delay has elapsed
+3.5-interface	sim	interface instance connects producer and consumer through modport directions and shared signals
+3.5-interface-param-port	elab	parameterized interface instance width is seen by a connected module through the port
+3.5-virtual-interface	sim	virtual interface handle can be reassigned to different interface instances and accesses their data
+3.6-checker	parse	checker declaration with formal arguments and local variables is accepted and instantiated
+3.7-udp-comb	sim	combinational UDP output follows the matching row of its truth table when inputs change
+3.7-udp-seq	sim	sequential UDP edge-sensitive row holds its state and changes output only on the specified edge
+3.7-gate-prims	sim	built-in and or xor not gate primitives compute their logic values on their inputs
+3.8-subroutines	sim	subroutine default argument is used when omitted and inout argument writes back to the caller
+3.9-package	sim	package parameter, enum and function are reached by wildcard import or scoped name; function updates state
+3.9-package-import-item	sim	explicit import of a single package item binds only that name and a local declaration overrides it
+3.9-package-export	sim	export of package items makes them visible through a package that imports them
+3.9-package-in-pkg-order	sim	function in a package returns a packed struct type declared in that same package
+3.9-package-wildcard-conflict-local	sim	local declaration takes precedence over a name brought in by a wildcard package import
+3.9-package-ambiguous-wildcard	diag	name supplied by two wildcard package imports and used unqualified is an error
+3.10-config	elab	config block selects which design and instance bindings a module is elaborated with
+3.11-hierarchy-upward	sim	child module reads a variable of an enclosing parent through a hierarchical name at run time
+3.11-root-ref	elab	dollar root followed by the top name reaches a variable in a nested instance through the hierarchy
+3.11-gen-hier	elab	generate loop block name indexed to reach per-iteration variables through the hierarchy
+3.11-block-names	sim	named begin block exposes its local variables and nested named blocks through hierarchical names
+3.12-compilation-unit-scope	sim	compilation unit variables typedefs and functions are visible in modules and reached via dollar unit
+3.12-unit-var-shared	sim	compilation unit variable is one shared object that a module can write and another can read
+3.13-namespaces-local	sim	function-local declaration shadows the same-named module variable only inside that function
+3.13-namespace-type-vs-var	parse	type name and variable name occupy separate namespaces so a typedef and a variable can coexist
+3.13-namespace-scope-lookup	sim	declaration in an inner named block shadows an outer variable of the same name within that block
+3.13-forward-ref-task	parse	function may be called in the same module before its declaration appears in source
+3.13-duplicate-decl	diag	two declarations of the same name in one scope is an error
+3.13-undeclared-ident	diag	use of an identifier that was never declared in scope is an error
+3.14-timescale	elab	timescale directive sets time unit and precision used for delays in the module that follows
+3.14.1-rounding	sim	delay of half a time unit rounds to the module precision, so one time unit elapses
+3.14.2-timeunit-decl	elab	timeunit and timeprecision declarations inside a module set its time unit and precision
+3.14.2-timeunit-slash	elab	timeunit declaration with a slash sets both the unit and the precision in one statement
+3.14.2-printtimescale	api	printtimescale system task reports the time unit and precision of the enclosing module
+3.14.3-time-units-sim	sim	modules with different time units each scale their own delays relative to their own unit
+3.14.3-time-units-two-mods	sim	two modules with different time units report the same real delay value in their own units
+3.14.3-delay-order-across-units	sim	delays in modules with different time units are ordered by absolute simulation time
+3.14.2-timeformat	api	timeformat system task sets the units, precision, suffix and width used when printing a time value
+4.4-blocking-order	sim	blocking assignments in one block run in statement order so each later statement sees earlier results
+4.4.2.4-nba-after-active	sim	nonblocking update is applied after the active region so a same-step read sees the old value
+4.4.2.4-nba-swap	sim	two nonblocking assignments swap values because all right-hand sides are sampled before updates
+4.4.2.4-nba-last-wins	sim	several nonblocking assignments to one variable in a time step leave the last written value
+4.4.2.4-nba-rhs-sampled	sim	nonblocking right-hand side is evaluated when the statement executes, not when the update lands
+4.4.2.4-nba-lhs-index-sampled	sim	nonblocking array index on the left side is evaluated when the statement executes
+4.4.2.4-nba-partselect	sim	nonblocking part-select assignments to disjoint parts of one vector all take effect
+4.4.2.4-nba-bitselect-merge	sim	nonblocking bit-select assignments to separate bits of one vector all take effect
+4.4.2.3-inactive-hash0	sim	zero-delay wait moves a process to the inactive region after other active processes in the time slot
+4.4.2.3-inactive-before-nba	sim	after a zero delay the nonblocking update has not yet been applied so the old value is read
+4.4.2.2-active-order-blocking-vs-nba-event	sim	blocking read in one always block on a clock edge sees the old value of a nonblocking-updated variable
+4.4.2.4-nba-triggers-active	sim	a nonblocking update to a watched variable triggers its sensitive process once per change
+4.4.2.4-nba-chain-same-step	sim	change propagated through nonblocking chained always blocks completes within the same time step
+4.4.2.4-nba-same-time-cascade	sim	nonblocking-triggered cascade of always blocks runs at the same simulation time as its source change
+4.4.2.1-preponed-sample	sim	clocking block input samples in the preponed region so it sees values from before the clock edge
+4.4.2.6-reactive-program	sim	program code resumes in the reactive region after module nonblocking updates on the same clock edge
+4.4.2.9-postponed-strobe	sim	strobe prints its arguments after all updates of the time step including nonblocking updates
+4.4.2.9-display-vs-strobe	sim	display prints immediately so it shows the pre-nonblocking value while strobe shows the later value
+4.4.2.9-monitor	sim	monitor prints at the end of a time step when a monitored argument has changed value
+4.5-cont-assign-active	sim	continuous assignment updates its net in the active region, visible after a zero delay
+4.5-cont-assign-nba-ordering	sim	continuous assignment reading a nonblocking-updated signal sees the old value before the update
+4.6-determinism-statements	sim	sequential blocking statements in one process give a deterministic result
+4.6-fork-join-order	sim	statements in one begin-end block inside a fork run in source order
+4.7-nondeterminism-either-order	sim	two initial blocks writing one variable at time zero may run in either order so both results are legal
+4.8-race-always-nba-fix	sim	always blocks using nonblocking updates avoid the read-write race and advance a counter as expected
+4.9.1-continuous-assign-event	sim	change on a continuously assigned net generates an event that wakes a sensitive always block
+4.9.2-proc-continuous	sim	procedural continuous assign drives a variable until deassign, after which it keeps its last value
+4.9.2-force-release	sim	force overrides a variable's procedural assignments until a release statement
+4.9.2-force-release-var-value	sim	releasing a forced variable keeps the forced value until the next assignment
+4.9.2-force-net	sim	force on a net overrides its driver and after release the net returns to the driver value
+4.9.3-blocking-intra-delay	sim	blocking assignment with intra-assignment delay samples the right side first and assigns after the delay
+4.9.4-nba-intra-delay	sim	nonblocking intra-assignment delay samples the right side now and updates the target after the delay
+4.9.4-nba-intra-delay-time	sim	nonblocking intra-assignment delay leaves the target unchanged until the delay has elapsed
+4.9.4-nba-intra-event	sim	nonblocking intra-assignment event control samples RHS at statement time, updates on the event
+4.9.4-nba-repeat-intra	sim	nonblocking repeat event control samples RHS at statement time and updates after the event count
+4.9.6-port-connection	sim	continuous assignment through a child module port wakes a parent always block on each change
+4.9.7-subroutine-active	sim	automatic function call runs its body in the active region and its side effects are immediate
+4.9.5-switch-processing	sim	tranif1 switch passes its input to its output while enabled
+4.9.5-nmos-pmos	sim	nmos and pmos switches pass the input when enabled and drive high impedance when disabled
+4.5-always-comb-time0	sim	always_comb runs once at time zero and updates its output from the current inputs
+4.5-always-ff-no-time0	sim	always_ff does not run at time zero so its output stays unchanged without a clock edge
+4.5-time0-always-event	sim	always block with an event control does not run at time zero without a change on its signal
+4.5-time0-initialization	sim	variable initialized at declaration to a non-x value does not produce a posedge at time zero
+4.5-x-to-1-edge	sim	transition from x to 1 counts as a posedge that triggers the sensitive always block
+4.3-event-no-change	sim	assigning the same value again does not generate an event for a sensitive process
+5.3-ws	lex	spaces tabs and newlines between tokens are ignored so an expression may span lines freely
+5.3-string-ws	lex	whitespace inside a string literal is kept as characters and counted in its length
+5.4-comments	lex	line and block comments hide text, and comment markers inside the other comment form have no effect
+5.4-nonest	lex	block comments do not nest, so the first closing comment marker ends the comment
+5.6-ident	lex	identifier may use letters digits underscore and dollar after a letter or underscore start
+5.6-case-sens	lex	identifiers are case sensitive so names differing only in case are distinct
+5.6.1-escaped	lex	escaped identifier may contain otherwise illegal characters and is referenced with its backslash
+5.6.1-escaped-same	lex	escaped identifier with the same spelling as a plain identifier refers to the same object
+5.6.1-escaped-kw	lex	escaped identifier may use a reserved keyword spelling as an ordinary name
+5.6.2-keyword-as-ident	diag	reserved keyword used as a plain identifier is rejected
+5.6-ident-digit-first	diag	identifier beginning with a digit is rejected
+5.6.3-unknown-systask	diag	call to an unknown system task name is rejected
+5.6.3-systask	api	display write bits clog2 and signed system tasks and functions return their defined results
+5.6.4-directive	lex	compiler define macro is replaced by its text wherever the macro name is used
+5.7.1-unsized-dec	lex	unsized decimal literal is a 32-bit signed integer value
+5.7.1-bases	lex	base letters b o d h in either case with the same digits give identical literal values
+5.7.1-space	lex	whitespace is allowed between the size and the base tick and between the base and its digits
+5.7.1-unsized-base	lex	unsized based literal is 32 bits wide and zero-extends its digits to that width
+5.7.1-xz	lex	x z and question mark digits fill bits; a leading x or z digit extends the literal with that value
+5.7.1-xz-ext	lex	sized literal with a leading x or z digit left-extends with x or z to fill the declared width
+5.7.1-trunc	lex	excess high digits of a sized based literal are truncated to the declared size
+5.7.1-zero-ext	lex	sized literal narrower than its declared width is zero-extended to that width
+5.7.1-unsized-xz	lex	unsized x and z literals fill every bit of a wider target with x or z
+5.7.1-signed	lex	signed based literal is read as two's complement so its top bit gives a negative value
+5.7.1-signed-ext	sim	signed narrow value sign-extends when assigned to a wider unsigned target
+5.7.1-neg	sim	unary minus on a sized literal produces the two's complement value at the operand width
+5.7.1-underscore	lex	underscores are ignored inside numbers, including directly after the base tick
+5.7.1-unbased	lex	unbased unsized literals zero one x z fill every bit of the target width
+5.7.1-unbased-width	lex	unbased unsized one fills the context width when used in an expression with a wider operand
+5.7.1-bad-digit-binary	diag	digit 2 in a binary literal is rejected
+5.7.1-bad-digit-octal	diag	digit 8 in an octal literal is rejected
+5.7.1-bad-digit-hex	diag	letter G in a hexadecimal literal is rejected
+5.7.1-space-before-base-size-zero	diag	zero size in a sized literal is rejected
+5.7.1-signed-space	diag	space between the s and the base letter of a signed literal is rejected
+5.7.2-real-forms	lex	real literals with decimal point, exponent, and underscores take their decimal values
+5.7.2-real-more	lex	real literal with a zero exponent and underscores in the integer part gives the expected value
+5.7.2-real-round	sim	assigning a real to an integer rounds to nearest with halves away from zero
+5.7.2-no-leading-digit	diag	real literal with no digit before the decimal point is rejected
+5.7.2-no-trailing-digit	diag	real literal with no digit after the decimal point is rejected
+5.7.2-no-digit-before-exp	diag	real literal with a decimal point directly followed by the exponent is rejected
+5.7.2-no-lead-exp	diag	real literal with no leading digit before its exponent is rejected
+5.8-time-lit	lex	time literal with a sub-unit suffix is scaled to the module time precision
+5.8-time-units	lex	time literals with ns us ms and ps suffixes convert to the module time unit values
+5.8-time-round	sim	delay of one and a half nanoseconds rounds to two at one nanosecond precision
+5.9-string-width	lex	string literal is eight bits per character and an empty string is eight bits wide
+5.9-string-assign	sim	string literal assigned to a packed vector is right-justified and truncated on the left
+5.9.1-escapes	lex	string escapes n t backslash quote v f a and backslash-digit forms yield their control characters
+5.9.1-octal-hex	lex	octal and hex escapes in strings yield the character with that code
+5.9.1-other-escape	lex	unknown backslash escape yields the escaped character itself, including percent
+5.9-newline-escape	lex	backslash before a newline inside a string continues the literal without adding the newline
+5.9-triple-quote	lex	triple-quoted string may contain raw newlines and embedded double quotes
+5.9-newline-in-string	diag	plain string literal containing a raw newline is rejected
+5.10-struct-lit	sim	structure assignment pattern assigns members by position, by member name, and by default
+5.10-struct-nested	sim	nested structure assignment pattern with inner braces fills the members of an inner structure
+5.10-struct-packed-lit	sim	packed structure assignment pattern with member names fills each packed field
+5.10-struct-missing-member	diag	structure pattern naming only some members with no default is rejected
+5.10-struct-too-many	diag	positional structure pattern with more values than members is rejected
+5.10-struct-unknown-member	diag	structure pattern naming a member that does not exist is rejected
+5.11-array-lit	sim	unpacked array assignment pattern fills elements by position, replication, default and index keys
+5.11-array-repl-nested	sim	replicated nested array pattern fills every element of a two-dimensional unpacked array
+5.11-array-typekey	sim	type-key array pattern assigns one value to every element of the array
+5.11-array-wrong-count	diag	positional array pattern with fewer values than elements and no default is rejected
+5.12-attr-decl-stmt	parse	attribute instances are accepted before declarations and before statements and are ignored
+5.12-attr-operator	parse	attribute instance is accepted before an operand inside an arithmetic or conditional expression
+5.12-attr-case-if	parse	attribute instances are accepted on case and if statements
+5.12-attr-call	parse	attribute instance is accepted between a function name and its argument list
+5.12-attr-default-value	parse	attribute instance with a default-value assignment and several attributes is accepted
+5.12-attr-ports	parse	attribute instances are accepted before module declarations and port declarations
+5.13-builtin-methods	api	string len, enum next and name, and queue size methods work with and without parentheses

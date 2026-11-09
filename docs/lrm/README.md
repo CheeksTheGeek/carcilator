@@ -73,7 +73,7 @@ only through module/reg/real/iterate/callback handles. `pass` for 20-26 includes
    `$assertoff(0, scope)` is not selective and `$assertkill` does not stop later attempts (`c20/assertctl.sv`);
    `$printtimescale` omits the parentheses of the LRM format.
 10. **Directive details (22)**: `` `line n "f" 0`` does not change `` `__FILE__`` (`c22/pp.sv`); an unknown `` `pragma`` name is
-    an error (LRM: no effect) (`c22/diag/pragma_unknown.sv`); `` `timescale 10ns/1ns`` with `#1.24` rounds wrongly
+    an error (LRM: no effect) (`c22/diag/pragma_unknown.sv`); `` `timescale 10ns/1ns`` module b of `c22/ts.sv` (delay `#1.24` expected to round to 1.2 units) fails; cause not investigated
     (`c22/ts.sv`).
 11. **Naming/scope**: DPI `svGetNameFromScope` returns `top.t` for module `t` (`c35/dpi1.sv`); DPI open arrays
     (`input int a []`) abort the interpreter (`c35/dpi_open.sv`); `%m` in an unnamed generate block (`c27/gen.sv`).

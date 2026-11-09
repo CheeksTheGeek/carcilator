@@ -170,3 +170,40 @@ variables, arrays that event-driven code touches and element values wider than 1
 time grows because every unit over four-state values is emitted twice and the four-state body is `Q` code. The EL2 dhry,
 E902 and Vortex `instructions:u` comparisons need slice 2 (wide variables, arrays touched by the testbench) before they
 can finish.
+
+## Speculative two-state, slice 2 (lane v8-xspec2)
+
+**Wide four-state values (item 1).** A four-state variable of 65..5632 bits that only static units and
+kernel-side code reach is a native two-plane field `[u64; 2K]` (`K = ceil(width / 64)`): the `K` limbs of the
+value plane, then the `K` limbs of the unknown plane, both masked to the width (`fast::qf_phys`; up to 64 bits the
+packed integer of slice 1 stays). The fast body reads the value limbs in place (`w_get` on `&s.v<N>[..K]`, no copy
+for a select) and a store writes the value limbs and zeroes the unknown limbs of the written bits; the may-X test
+of the unit prologue is `s.v<N>[K..].iter().any(|x| *x != 0)` (`fast::qf_unk_test`). The four-state body holds a
+four-state value of more than 128 bits as a `BitVec` and computes it with the `ops::*` calls the event-driven
+emitter uses (`quad.rs emit_op_wq`; a `Q` or a wide two-state operand enters through `bv_known`/`to_bv`, a narrow
+result leaves through `Q::from_bv`); reads of a select go through `qsel_wide` (only the limbs the select covers),
+stores through `stq_wide`/`stq_q`. Event-driven code reaches such a field through `bvq_wide`/`ubq_wide`
+(`fast::qf_bv`/`qf_ub` replace the six `bvq`/`ubq` sites of slice 1; the fast "put into a wide field" store of
+`body.rs` is skipped for two-plane fields, which was a real bug: a testbench `tbw[10] = 1'bx` lost its X). Edge
+triggers on a whole wide field are refused (the variable leaves the native set). Lvalue concatenations over two-plane
+variables are stored part by part from the value's `BitVec` (`store_concat_q`; 91 of the VeeR-EL2 units that had
+no four-state body were of this shape). `CARC_NO_QWIDE=1` (generation time) restores the 64-bit limit.
+
+**Event-driven access to two-plane arrays (item 2).** `body.rs` reads and writes the elements of a two-plane array with
+`bvq`/`ubq` (element read, bit select, store core, whole-array `natv`/`nats`, `$writemem`), the waiters are told
+four-state `BitVec`s (`term_nelem_big`, `arr_sync` `notify_elem_big`), and `quad_native_set` no longer excludes arrays
+the testbench touches (`CARC_NO_QARR_EVENTS=1` restores that); a shape the general emitter cannot express still
+replans the array out through `NATARR`. A net with one writer that runs on the event kernel is a two-plane field too
+(its plain store is the resolution; `CARC_NO_QNET_DYN=1` keeps such nets in the kernel): VeeR-EL2 went from 115 to 107
+rejected candidates for that rule and 533 to 86 dynamic units together with the concatenation stores.
+
+**Not done.** Item 3 (fast bodies for array readers: a per-array may-X flag with a rescan after a four-state store, bodies
+that read an element of a two-plane array still have only the four-state body); item 4 (build time) beyond a measurement:
+the four-state bodies are 8.9 MB of the 26.5 MB generated for VeeR-EL2 (two-state: 12.0 MB) and cost about 4x the CPU per
+byte of the rest; calling `Q::un`/`Q::bin` out of line (`CARC_Q_OUTLINE=1`) saves 6 % of rustc CPU and doubles the
+instructions of the bodies that run, so it is off; item 5 (calls: 55 of the 86 remaining dynamic units of VeeR-EL2 call a
+function with four-state arguments, the PMP checks; the four-state body would need functions with `Q` parameters and locals).
+`CARC_XSPEC_STATS=1` (generation time) counts the runs of every dual unit's fast and four-state body
+(`CARC_RT_STATS=1` prints the top 40): on VeeR-EL2 dhry the four-state bodies are 20 % of the entries of the most
+four-state-heavy units, and those units read a variable that stays X or Z (`--x-initial 0` leaves undriven nets Z).
+

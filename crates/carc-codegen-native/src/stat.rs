@@ -9715,7 +9715,9 @@ fn wide_native_set(
 /// A net or port may be a two-plane field with one driver unit; with none it starts as Z (or a
 /// pulled value), which only the kernel cell knows (speculative two-state keeps it there).
 fn net_writers_ok(n: usize) -> bool {
-    if crate::fast::xspec_on() {
+    // (a net nobody drives starts as Z in its field: `fast::qf_init`; `CARC_NO_QNET_UNDRIVEN=1`
+    // keeps it in the kernel)
+    if crate::fast::xspec_on() && std::env::var_os("CARC_NO_QNET_UNDRIVEN").is_some() {
         n == 1
     } else {
         n <= 1

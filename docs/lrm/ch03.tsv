@@ -1,0 +1,58 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+3.1	3.1-general	General	sim	n/a	n/a		introductory text, no normative rules
+3.2	3.2-general	Design elements	sim	n/a	n/a		descriptive list of design element kinds; each kind is probed under its own subclause
+3.3	3.3-hier-name	hierarchical names reach a child instance variable via the instance name or qualified top module name	elab	pass	pass	tests/lrm/ch03/design.sv	
+3.3	3.3-module-instance-array	instance array of modules replicates the instance with ports connected per element	elab	pass	pass	tests/lrm/ch03/design.sv	
+3.3	3.3-module-instances	parameter override by position and by name sets each child instance parameter before port connection	elab	pass	pass	tests/lrm/ch03/design.sv	
+3.3	3.3-module-nested	module declared inside another module is elaborated as a nested instance with its own ports	elab	pass	pass	tests/lrm/ch03/design.sv	
+3.3	3.3-port-implicit-name	implicit named port connection binds ports to same-named signals with no explicit expression	elab	pass	pass	tests/lrm/ch03/design.sv	
+3.3	3.3-port-kinds	input output inout ref and var port keywords carry values and drive through the instance	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.3	3.3-port-wildcard	wildcard port connection binds every port to the same-named signal in the enclosing scope	elab	pass	pass	tests/lrm/ch03/design.sv	
+3.4	3.4-program	program block initial runs in the reactive region and waits on clock edges in the design	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.4	3.4-program-ends-sim	final block in a program runs at end of simulation after the program initial delay has elapsed	sim	fail	fail	tests/lrm/ch03/design.sv	
+3.5	3.5-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	Verilator t_* 267 (interp 212, native 212 pass): t_iface_array_multidim, t_iface_array_multidim_3d, t_iface_array_multidim_3d_port, t_iface_array_multidim_hier...	Verilator-parity verdicts, sv-tests@b4b52ab
+3.5	3.5-interface	interface instance connects producer and consumer through modport directions and shared signals	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.5	3.5-interface-param-port	parameterized interface instance width is seen by a connected module through the port	elab	pass	pass	tests/lrm/ch03/design.sv	
+3.5	3.5-virtual-interface	virtual interface handle can be reassigned to different interface instances and accesses their data	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.6	3.6-checker	checker declaration with formal arguments and local variables is accepted and instantiated	parse	fail	fail	tests/lrm/ch03/design.sv	compile/run error: %Error-UNSUPPORTED: Unsupported in carcilator: module item CheckerInstance 'c' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053
+3.7	3.7-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	Verilator t_* 47 (interp 24, native 24 pass): t_gate_array, t_gate_array_multidim_bad, t_gate_basic, t_gate_basic_specify_bad...	Verilator-parity verdicts, sv-tests@b4b52ab
+3.7	3.7-gate-prims	built-in and or xor not gate primitives compute their logic values on their inputs	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.7	3.7-udp-comb	combinational UDP output follows the matching row of its truth table when inputs change	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.7	3.7-udp-seq	sequential UDP edge-sensitive row holds its state and changes output only on the specified edge	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.8	3.8-subroutines	subroutine default argument is used when omitted and inout argument writes back to the caller	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.9	3.9-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	Verilator t_* 26 (interp 17, native 17 pass): t_package, t_package_abs, t_package_alone_bad, t_package_class_same_name...	Verilator-parity verdicts, sv-tests@b4b52ab
+3.9	3.9-package	package parameter, enum and function are reached by wildcard import or scoped name; function updates state	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.9	3.9-package-ambiguous-wildcard	name supplied by two wildcard package imports and used unqualified is an error	diag	pass	pass	tests/lrm/ch03/design.sv	
+3.9	3.9-package-export	export of package items makes them visible through a package that imports them	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.9	3.9-package-import-item	explicit import of a single package item binds only that name and a local declaration overrides it	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.9	3.9-package-in-pkg-order	function in a package returns a packed struct type declared in that same package	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.9	3.9-package-wildcard-conflict-local	local declaration takes precedence over a name brought in by a wildcard package import	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.10	3.10-config	config block selects which design and instance bindings a module is elaborated with	elab	pass	pass	tests/lrm/ch03/design.sv	
+3.11	3.11-block-names	named begin block exposes its local variables and nested named blocks through hierarchical names	sim	fail	fail	tests/lrm/ch03/design.sv	compile/run error: %Error-UNSUPPORTED: w_g1/design/interp_3_11_block_names/p.sv:7:9: Unsupported in carcilator: hierarchical reference to 'v' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: compile/r
+3.11	3.11-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	Verilator t_* 37 (interp 7, native 11 pass): t_hier_block, t_hier_block0_bad, t_hier_block1_bad, t_hier_block_binary...	Verilator-parity verdicts, sv-tests@b4b52ab
+3.11	3.11-gen-hier	generate loop block name indexed to reach per-iteration variables through the hierarchy	elab	pass	pass	tests/lrm/ch03/design.sv	
+3.11	3.11-hierarchy-upward	child module reads a variable of an enclosing parent through a hierarchical name at run time	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.11	3.11-root-ref	dollar root followed by the top name reaches a variable in a nested instance through the hierarchy	elab	pass	pass	tests/lrm/ch03/design.sv	
+3.12	3.12-compilation-unit-scope	compilation unit variables typedefs and functions are visible in modules and reached via dollar unit	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.12	3.12-unit-var-shared	compilation unit variable is one shared object that a module can write and another can read	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.12.1	3.12.1-compilation-unit	Declarations outside any module live in the compilation-unit scope $unit and are visible to the modules that follow	elab	pass	pass	tests/lrm/ch03/units.sv	
+3.13	3.13-duplicate-decl	two declarations of the same name in one scope is an error	diag	pass	pass	tests/lrm/ch03/design.sv	
+3.13	3.13-forward-ref-task	function may be called in the same module before its declaration appears in source	parse	pass	pass	tests/lrm/ch03/design.sv	
+3.13	3.13-namespace-scope-lookup	declaration in an inner named block shadows an outer variable of the same name within that block	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.13	3.13-namespace-type-vs-var	type name and variable name occupy separate namespaces so a typedef and a variable can coexist	parse	pass	pass	tests/lrm/ch03/design.sv	
+3.13	3.13-namespaces-local	function-local declaration shadows the same-named module variable only inside that function	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.13	3.13-undeclared-ident	use of an identifier that was never declared in scope is an error	diag	pass	pass	tests/lrm/ch03/design.sv	
+3.14	3.14-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	Verilator t_* 105 (interp 56, native 66 pass): t_time, t_time_literals, t_time_param, t_time_passed...	Verilator-parity verdicts, sv-tests@b4b52ab
+3.14	3.14-timescale	timescale directive sets time unit and precision used for delays in the module that follows	elab	pass	pass	tests/lrm/ch03/design.sv	
+3.14.1	3.14.1-rounding	delay of half a time unit rounds to the module precision, so one time unit elapses	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.14.2	3.14.2-printtimescale	printtimescale system task reports the time unit and precision of the enclosing module	api	pass	pass	tests/lrm/ch03/design.sv	
+3.14.2	3.14.2-timeformat	timeformat system task sets the units, precision, suffix and width used when printing a time value	api	pass	pass	tests/lrm/ch03/design.sv	
+3.14.2	3.14.2-timeunit-decl	timeunit and timeprecision declarations inside a module set its time unit and precision	elab	pass	pass	tests/lrm/ch03/design.sv	
+3.14.2	3.14.2-timeunit-slash	timeunit declaration with a slash sets both the unit and the precision in one statement	elab	pass	pass	tests/lrm/ch03/design.sv	
+3.14.2.1	3.14.2.1-timescale-directive	The timescale directive sets unit and precision for following modules and a delay rounds to that precision	sim	pass	pass	tests/lrm/ch03/units.sv	
+3.14.2.2	3.14.2.2-timeunit-keywords	timeunit and timeprecision set a module's own time unit and precision, visible through $timeunit and $timeprecision	sim	pass	pass	tests/lrm/ch03/units.sv	
+3.14.2.2	3.14.2.2-timeunit-query	$timeunit and $timeprecision report the module time unit and precision as powers of ten	sim	fail	fail	tests/lrm/ch03/units.sv	compile/run error: %Error-UNSUPPORTED: w_j/units/interp_3_14_2_2_timeunit_query/p.sv:4:0: Unsupported in carcilator: system call $timeunit |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: compile/run 
+3.14.2.3	3.14.2.3-timeunit-overrides-timescale	A timeunit declaration inside a module takes precedence over the timescale directive	sim	pass	pass	tests/lrm/ch03/units.sv	
+3.14.3	3.14.3-delay-order-across-units	delays in modules with different time units are ordered by absolute simulation time	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.14.3	3.14.3-time-units-sim	modules with different time units each scale their own delays relative to their own unit	sim	pass	pass	tests/lrm/ch03/design.sv	
+3.14.3	3.14.3-time-units-two-mods	two modules with different time units report the same real delay value in their own units	sim	pass	pass	tests/lrm/ch03/design.sv	

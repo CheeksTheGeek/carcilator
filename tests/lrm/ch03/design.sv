@@ -46,9 +46,10 @@ module r_3_3_port_wildcard;
   initial begin #1 `CHK("3.3-port-wildcard", b === 0) end
 endmodule
 //@rule 3.3-port-implicit-name
+module lrmA_pw2(input logic a, output logic b); assign b = ~a; endmodule
 module r_3_3_port_implicit_name;
   logic a = 1, b;
-  lrmA_pw u(.a, .b);
+  lrmA_pw2 u(.a, .b);
   initial begin #1 `CHK("3.3-port-implicit-name", b === 0) end
 endmodule
 //@rule 3.4-program

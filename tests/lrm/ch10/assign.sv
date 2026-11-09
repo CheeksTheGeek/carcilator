@@ -37,9 +37,12 @@ module r_10_3_2_assign_width_extend;
 endmodule
 //@rule 10.3.3-assign-delay
 module r_10_3_3_assign_delay;
-  logic a = 0; wire #3 w = a; wire #(2, 5) w2 = a; realtime t_w, t_w2r, t_w2f;
+  logic a = 0; wire #3 w = a; wire #(2, 5) w2 = a;
   initial begin
-    #1 a = 1; #2 `CHK("10.3.3-assign-delay/a", w !== 1) ; #1 `CHK("10.3.3-assign-delay/b", w === 1)
+    #2 a = 1; #1 `CHK("10.3.3-assign-delay/early", w !== 1 && w2 !== 1) ;
+    #3 `CHK("10.3.3-assign-delay/rise", w === 1 && w2 === 1) ;
+    #4 a = 0; #2 `CHK("10.3.3-assign-delay/fall-w", w === 0 && w2 === 1) ;
+    #4 `CHK("10.3.3-assign-delay/fall-w2", w2 === 0)
   end
 endmodule
 //@rule 10.3.3-assign-delay-rise-fall
@@ -70,9 +73,10 @@ module r_10_3_3_assign_delay_three;
 endmodule
 //@rule 10.3.4-assign-strength
 module r_10_3_4_assign_strength;
-  wire w; assign (strong1, weak0) w = 1'b1; assign (weak1, strong0) w = 1'b0;
-  wire w2; assign (supply0, supply1) w2 = 1'b1; 
-  initial begin #1 `CHK("10.3.4-assign-strength", w === 1'b0 && w2 === 1'b1) end
+  wire w; assign (strong1, weak0) w = 1'b1; assign (weak1, weak0) w = 1'b0;
+  wire w2; assign (supply0, supply1) w2 = 1'b1;
+  wire w3; assign (strong1, strong0) w3 = 1'b1; assign (strong1, strong0) w3 = 1'b0;
+  initial begin #1 `CHK("10.3.4-assign-strength", w === 1'b1 && w2 === 1'b1 && w3 === 1'bx) end
 endmodule
 //@rule 10.3.4-assign-strength-resolve
 module r_10_3_4_assign_strength_resolve;
@@ -130,7 +134,7 @@ endmodule
 module r_10_4_2_nonblocking_in_task;
   int a = 0;
   task t; a <= 3; endtask
-  initial begin t; `CHK("10.4.2-nonblocking-in-task/a", a == 0) ; #1 `CHK("10.4.2-nonblocking-in-task/b", a == 3) end
+  initial begin t; `CHK("10.4.2-nonblocking-in-function-task/a", a == 0) ; #1 `CHK("10.4.2-nonblocking-in-function-task/b", a == 3) end
 endmodule
 //@rule 10.5-variable-decl-assign
 module r_10_5_variable_decl_assign;
@@ -142,13 +146,13 @@ module r_10_5_variable_decl_assign_once;
   int n = 0;
   function automatic int f(); n++; return n; endfunction
   int a = f();
-  initial begin #1 `CHK("10.5-variable-decl-assign-once", a == 1 && n == 1) end
+  initial begin #1 `CHK("10.5-variable-decl-assign-runs-once", a == 1 && n == 1) end
 endmodule
 //@rule 10.5-variable-decl-assign-in-block
 module r_10_5_variable_decl_assign_in_block;
   int s = 0;
   initial begin
-    for (int i = 0; i < 3; i++) begin int k = i; s += k; end
+    for (int i = 0; i < 3; i++) begin automatic int k = i; s += k; end
     `CHK("10.5-variable-decl-assign-in-block", s == 3)
   end
 endmodule
@@ -243,7 +247,7 @@ endmodule
 module lrmA_ctxp(input logic [7:0] i, output logic [3:0] o); assign o = i[3:0] + 1; endmodule
 module r_10_8_assignment_like_port;
   logic [3:0] n = 4'hF; wire [3:0] o; lrmA_ctxp u(.i(n), .o(o));
-  initial begin #1 `CHK("10.8-assignment-like-port", o === 4'h0) end
+  initial begin #1 `CHK("10.8-assignment-like-contexts-port", o === 4'h0) end
 endmodule
 //@rule 10.8-assignment-like-return
 module r_10_8_assignment_like_return;
@@ -356,8 +360,12 @@ module r_10_10_2_unpacked_concat_vs_packed;
 endmodule
 //@rule 10.10.3-unpacked-concat-nesting
 module r_10_10_3_unpacked_concat_nesting;
-  int a [] = {1, 2}; int b [][]; int q [$];
-  initial begin q = {a, {3, 4}}; `CHK("10.10.3-unpacked-concat-nesting", q.size() == 4 && q[3] == 4) end
+  string S1 = "S1", S2 = "S2"; typedef string T_SQ[$]; T_SQ SQ;
+  initial begin
+    SQ = '{"element 0", "element 1"};
+    SQ = {S1, SQ, {"element 3 is ", S2}};
+    `CHK("10.10.3-unpacked-concat-nesting", SQ.size() == 4 && SQ[0] == "S1" && SQ[3] == "element 3 is S2")
+  end
 endmodule
 //@rule 10.10-unpacked-concat-string
 module r_10_10_unpacked_concat_string;

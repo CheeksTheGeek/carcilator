@@ -10,7 +10,7 @@ endmodule
 module r_9_2_1_initial_once;
   int n = 0;
   initial n++;
-  initial begin #5 `CHK("9.2.1-initial-once", n == 1) end
+  initial begin #5 `CHK("9.2.1-initial-runs-once", n == 1) end
 endmodule
 //@rule 9.2.2.1-always
 module r_9_2_2_1_always;
@@ -29,7 +29,7 @@ endmodule
 module r_9_2_2_2_always_comb;
   logic [3:0] a = 1, b = 2, y;
   always_comb y = a + b;
-  initial begin #1 `CHK("9.2.2.2-always-comb-a", y == 3) ; a = 5; #1 `CHK("9.2.2.2-always-comb-b", y == 7) end
+  initial begin #1 `CHK("9.2.2.2-always-comb/a", y == 3) ; a = 5; #1 `CHK("9.2.2.2-always-comb/b", y == 7) end
 endmodule
 //@rule 9.2.2.2-always-comb-time0
 module r_9_2_2_2_always_comb_time0;
@@ -48,7 +48,7 @@ endmodule
 module r_9_2_2_2_1_always_comb_sens_array;
   int m [2] = '{1, 2}; int i = 0, y;
   always_comb y = m[i];
-  initial begin #1 i = 1; #1 `CHK("9.2.2.2.1-always-comb-sens-array-a", y == 2) ; m[1] = 7; #1 `CHK("9.2.2.2.1-always-comb-sens-array-b", y == 7) end
+  initial begin #1 i = 1; #1 `CHK("9.2.2.2.1-always-comb-sens-array/a", y == 2) ; m[1] = 7; #1 `CHK("9.2.2.2.1-always-comb-sens-array/b", y == 7) end
 endmodule
 //@rule 9.2.2.2.1-always-comb-no-sens-written
 module r_9_2_2_2_1_always_comb_no_sens_written;
@@ -92,7 +92,7 @@ endmodule
 module r_9_2_3_final_reads;
   int cnt = 0;
   always #1 cnt++;
-  final $display("%s 9.2.3-final-reads", (cnt >= 4) ? "PASS" : "FAIL");
+  final $display("%s 9.2.3-final-after-finish-reads", (cnt >= 4) ? "PASS" : "FAIL");
   initial #4.5 $finish;
 endmodule
 //@rule 9.3.1-seq-block
@@ -288,8 +288,8 @@ endmodule
 //@rule 9.4.2-event-expression-change
 module r_9_4_2_event_expression_change;
   int a = 1, b = 2; int n = 0;
-  always @(a + b) n++;
-  initial begin #1 a = 2; b = 1; #1 a = 3; #1 `CHK("9.4.2-event-expression-change", n == 1) end
+  always @(a & b) n++;
+  initial begin a = 1; b = 0; #1 a = 0; #1 b = 1; #1 a = 1; #1 `CHK("9.4.2-event-expression-change", n == 1) end
 endmodule
 //@rule 9.4.2.1-event-or
 module r_9_4_2_1_event_or;
@@ -315,14 +315,14 @@ endmodule
 module r_9_4_2_2_star_array_index;
   int m [2] = '{10, 20}; int i = 0, y;
   always @* y = m[i];
-  initial begin #1 i = 1; #1 `CHK("9.4.2.2-star-array-index", y == 20) end
+  initial begin #1 i = 1; #1 `CHK("9.4.2.2-implicit-event-star-array-index", y == 20) end
 endmodule
 //@rule 9.4.2.2-implicit-event-star-no-func-body
 module r_9_4_2_2_star_func_body;
   int a = 1, g = 10, y;
   function automatic int f(int x); return x + g; endfunction
   always @* y = f(a);
-  initial begin #1 g = 20; #1 `CHK("9.4.2.2-star-func-body", y == 11) end
+  initial begin #1 a = 2; #1 g = 20; #1 `CHK("9.4.2.2-implicit-event-star-no-func-body", y == 12) end
 endmodule
 //@rule 9.4.2.3-iff
 module r_9_4_2_3_iff;
@@ -382,7 +382,7 @@ module r_9_4_5_intra_vs_delay;
   int a = 0, b = 1, c = 0;
   initial begin a = #2 b; end
   initial begin #1 b = 5; #2 c = a; end
-  initial begin #6 `CHK("9.4.5-intra-vs-delay", a == 1 && c == 1) end
+  initial begin #6 `CHK("9.4.5-no-intra-race", a == 1 && c == 1) end
 endmodule
 //@rule 9.5-process-threads
 module r_9_5_process_threads;
@@ -408,7 +408,7 @@ endmodule
 module r_9_6_1_wait_fork_only_own;
   int cnt = 0; realtime t;
   initial begin fork #10 cnt++; join_none end
-  initial begin #1; fork #2 cnt += 10; join_none wait fork; t = $realtime; `CHK("9.6.1-wait-fork-only-own", t == 3.0 && cnt == 10) end
+  initial begin #1; fork #2 cnt += 10; join_none wait fork; t = $realtime; `CHK("9.6.1-wait-fork-only-own-children", t == 3.0 && cnt == 10) end
 endmodule
 //@rule 9.6.2-disable-block
 module r_9_6_2_disable_block;
@@ -441,7 +441,7 @@ module r_9_6_2_disable_named_continue;
       if (i % 2) disable body;
       s += i;
     end
-    `CHK("9.6.2-disable-named-continue", s == 0 + 2 + 4)
+    `CHK("9.6.2-disable-named-continue-break", s == 0 + 2 + 4)
   end
 endmodule
 //@rule 9.6.2-disable-fork-block

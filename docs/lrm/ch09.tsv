@@ -1,0 +1,107 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+9.1	9.1-general	General	sim	n/a	n/a		introductory text, no normative rules
+9.2	9.2-general	Structured procedures	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (9.2.1 ...)
+9.2.1	9.2.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.2.1--initial.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.2.1	9.2.1-initial	Each initial block runs exactly once at time zero, and separate initial blocks all execute	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.1	9.2.1-initial-runs-once	An initial block containing a postincrement runs only once, not repeatedly	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2	9.2.2-general	Always procedures	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (9.2.2.1 ...)
+9.2.2.1	9.2.2.1-always	An always block with a clock toggle re-runs on each posedge, giving the expected count	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2.1	9.2.2.1-always-timing-sensitive	An always block with a delay inside re-executes each time its body completes, paced by the delay	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2.1	9.2.2.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.2.2.1--always.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.2.2.2	9.2.2.2-always-comb	always_comb re-evaluates its output whenever any input it reads changes	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2.2	9.2.2.2-always-comb-multi-driver	A variable driven by always_comb must not be driven from more than one always_comb block	diag	partial	partial	tests/lrm/ch09/proc.sv	rejected only as a fatal-by-default warning: %Error: Exiting due to 1 warning(s)
+9.2.2.2	9.2.2.2-always-comb-time0	always_comb executes once at time zero even with no input change	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2.2	9.2.2.2-always-comb-with-timing	An always_comb body must not contain timing controls	diag	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2.2	9.2.2.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.2.2.2--always_comb.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.2.2.2.1	9.2.2.2.1-always-comb-no-sens-written	always_comb is not sensitive to variables it writes itself, so its own assignments do not retrigger it	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2.2.1	9.2.2.2.1-always-comb-sens-array	always_comb is sensitive to array elements read through a variable index	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2.2.1	9.2.2.2.1-always-comb-sens-func	always_comb is sensitive to variables read inside a called function	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2.2.1	9.2.2.2.1-always-comb-sens-partselect	always_comb is sensitive to the part-select bits it reads	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2.2.2	9.2.2.2.2-general	always_comb compared to always @*	sim	untested	untested		no probe yet
+9.2.2.3	9.2.2.3-always-latch	always_latch holds its output value while the enable condition is false	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2.3	9.2.2.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.2.2.3--always_latch.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.2.2.4	9.2.2.4-always-ff	always_ff nonblocking assignments update on the clock edge for both posedge and negedge blocks	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2.4	9.2.2.4-always-ff-blocking-wait	An always_ff body must not place a delay before its nonblocking assignment	diag	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2.4	9.2.2.4-always-ff-no-event	always_ff requires an event control in its timing control	diag	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.2.4	9.2.2.4-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.2.2.4--always_ff.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.2.3	9.2.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.2.3--final.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.2.3	9.2.3-final	A final block runs at end of simulation after the finish, observing the finish time	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.2.3	9.2.3-final-after-finish-reads	final blocks run after the finish and can read state accumulated up to that point	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.3	9.3-general	Block statements	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (9.3.1 ...)
+9.3.1	9.3.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.3.1--sequential_block.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.3.1	9.3.1-seq-block	A named sequential block scopes its local variables and executes its statements in order	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.3.2	9.3.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 3 (interp 3/3, native 3/3): ch9/9.3.2--parallel_block_join.sv, ch9/9.3.2--parallel_block_join_any.sv, ch9/9.3.2--parallel_block_join_none.sv; Verilator t_* 35 (interp 32, native 32 pass): t_fork, t_fork_bbox, t_fork_block_item_declaration, t_fork_cfunc_finish...	Verilator-parity verdicts, sv-tests@b4b52ab
+9.3.2	9.3.2-fork-decl	A declaration at the top of a fork branch is local to that fork	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.3.2	9.3.2-fork-join	fork-join waits for all branches, so the parent resumes at the latest branch finish time	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.3.2	9.3.2-fork-join-any	fork-join_any resumes the parent when the first branch finishes, leaving the others running	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.3.2	9.3.2-fork-join-any-nested	A nested join_any inside a fork branch completes according to its own first-finishing branch	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.3.2	9.3.2-fork-join-none	fork-join_none resumes the parent immediately, before the forked branches run	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.3.2	9.3.2-fork-join-none-parent-first	With join_none the parent statements run before the forked branch statements	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.3.2	9.3.2-fork-multi-stmt-branch	A fork branch may contain several sequential statements with delays between them	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.3.3	9.3.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 3 (interp 3/3, native 3/3): ch9/9.3.3--block_start_finish.sv, ch9/9.3.3--event.sv, ch9/9.3.3--fork_return.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.3.3	9.3.3-start-finish-times	The elapsed time of a delayed sequence equals the sum of its delays	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.3.4	9.3.4-block-names	Nested named blocks expose their local variables through hierarchical block-name references	sim	fail	fail	tests/lrm/ch09/proc.sv	compile/run error: %Error-UNSUPPORTED: w_g2/proc/interp_9_3_4_block_names/p.sv:8:36: Unsupported in carcilator: hierarchical reference to 'v' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: compile/r
+9.3.4	9.3.4-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch9/9.3.4--block_names_par.sv, ch9/9.3.4--block_names_seq.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.3.4	9.3.4-end-label	A block end label that matches its begin label is accepted and the block runs normally	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.3.4	9.3.4-end-label-mismatch	A block end label that differs from its begin label is an error	diag	pass	pass	tests/lrm/ch09/proc.sv	
+9.3.5	9.3.5-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch9/9.3.5--statement_labels_par.sv, ch9/9.3.5--statement_labels_seq.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.3.5	9.3.5-label-disable	Disabling a named block stops execution of the rest of that block	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.3.5	9.3.5-statement-labels	Labels on statements are legal and the labeled statements execute normally	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4	9.4-general	Procedural timing controls	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (9.4.1 ...)
+9.4.1	9.4.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 4 (interp 4/4, native 4/4): ch9/9.2.2.1--always.sv, ch9/9.4.1--delay_control-sim.sv, ch9/9.4.1--delay_control-two-blocks-sim.sv, ch9/9.4.1--delay_control.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.4.1	9.4.1-delay	A delay expression of any integral value advances simulation time by that many time units	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.1	9.4.1-delay-expr-types	Real and integral delay expressions are rounded to the time unit and summed into the total delay	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.1	9.4.1-delay-negative	A negative delay is treated as a huge unsigned delay, so the following statement is not reached	sim	fail	fail	tests/lrm/ch09/proc.sv	
+9.4.1	9.4.1-delay-xz	A delay whose value has x or z bits is treated as a zero delay	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.1	9.4.1-delay-zero	A zero delay yields to other processes in the same time step instead of continuing inline	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.2	9.4.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 5 (interp 5/5, native 5/5): ch9/9.4.2--event_control_edge.sv, ch9/9.4.2--event_control_negedge.sv, ch9/9.4.2--event_control_posedge.sv, ch9/9.4.2--event_control_sim.sv, ch9/9.4.2--event_control_sim_minimal.sv; Verilator t_* 23 (interp 14, native 14 pass): t_event, t_event_array_fire, t_event_assoc, t_event_class_fire...	Verilator-parity verdicts, sv-tests@b4b52ab
+9.4.2	9.4.2-edge-on-vector-lsb	A posedge on a vector triggers only on transitions of its least significant bit	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.2	9.4.2-edge-transitions	posedge and negedge trigger on the correct x, z, 0 and 1 transitions, and edge triggers on either	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.2	9.4.2-event-control	posedge, negedge and any-change event controls each trigger on their own transitions	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.2	9.4.2-event-expression-change	An event expression fires when the value of the whole expression changes	sim	fail	fail	tests/lrm/ch09/proc.sv	compile/run error: %Error-UNSUPPORTED: w_g2/proc/interp_9_4_2_event_expression_change/p.sv:4:12: Unsupported in carcilator: BinaryOp as an assignment target |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | na
+9.4.2	9.4.2-event-named	Triggering a named event wakes every process waiting on that event	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.2.1	9.4.2.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch9/9.4.2.1--event_comma_op.sv, ch9/9.4.2.1--event_or_op.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.4.2.1	9.4.2.1-event-or	The or operator in an event list makes any listed event wake the process	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.2.2	9.4.2.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.4.2.2--event_implicit.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.4.2.2	9.4.2.2-implicit-event-star	Implicit @* sensitivity covers all signals read by the statement, including in always @(*)	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.2.2	9.4.2.2-implicit-event-star-array-index	Implicit @* is sensitive to the array element selected by a variable index	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.2.2	9.4.2.2-implicit-event-star-no-func-body	Implicit @* does not look into function bodies, so changes inside a called function do not retrigger	sim	fail	fail	tests/lrm/ch09/proc.sv	
+9.4.2.2	9.4.2.2-implicit-event-star-no-written	Implicit @* does not sensitize to variables written within the block	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.2.3	9.4.2.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.4.2.3--event_conditional.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.4.2.3	9.4.2.3-iff	An iff qualifier gates an event so it fires only when the condition is true at the edge	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.2.3	9.4.2.3-iff-multi	iff qualifiers apply per event in a list, each gating its own event	sim	fail	fail	tests/lrm/ch09/proc.sv	compile/run error: %Error-UNSUPPORTED: w_g2/proc/interp_9_4_2_3_iff_multi/p.sv:4:10: Unsupported in carcilator: event 'iff' guard |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: compile/run error: %E
+9.4.2.4	9.4.2.4-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.4.2.4--event_sequence.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.4.3	9.4.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 1 (interp 1/1, native 1/1): ch9/9.4.3--event_sequence_controls.sv; Verilator t_* 12 (interp 10, native 10 pass): t_wait, t_wait_0, t_wait_0_kill, t_wait_0_leaky...	Verilator-parity verdicts, sv-tests@b4b52ab
+9.4.3	9.4.3-wait	wait(expr) blocks until the expression becomes true	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.3	9.4.3-wait-already-true	A wait on an already true condition continues without blocking	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.3	9.4.3-wait-statement	A wait statement executes its body once the condition is true at that time	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.3	9.4.3-wait-x	A wait on an x condition does not continue, since x is not true	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.4	9.4.4-general	Level-sensitive sequence controls	sim	untested	untested		no probe yet
+9.4.5	9.4.5-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 7 (interp 7/7, native 7/7): ch9/9.4.5--event_blocking_assignment_delay.sv, ch9/9.4.5--event_nonblocking_assignment_delay.sv, ch9/9.4.5--event_nonblocking_assignment_event.sv, ch9/9.4.5--event_nonblocking_assignment_repeat.sv, ch9/9.4.5--event_nonblocking_assignment_repeat_int.sv...	Verilator-parity verdicts, sv-tests@b4b52ab
+9.4.5	9.4.5-intra-assignment	An intra-assignment delay or event control samples the RHS first, then waits, then assigns	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.5	9.4.5-intra-assignment-repeat	A repeat event control in an intra-assignment waits for the given count of events before assigning	sim	fail	fail	tests/lrm/ch09/proc.sv	compile/run error: %Error-UNSUPPORTED: w_g2/proc/interp_9_4_5_intra_assignment_repeat/p.sv:4:17: Unsupported in carcilator: event control in an assignment |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | nati
+9.4.5	9.4.5-intra-assignment-zero	An intra-assignment zero delay still samples the RHS and assigns after the zero delay	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.4.5	9.4.5-no-intra-race	An intra-assignment delay samples the RHS at statement start, not when the assignment happens	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.5	9.5-process-threads	Each forked task call runs as its own process concurrently with the parent	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.6	9.6-general	Process control	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (9.6.1 ...)
+9.6.1	9.6.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.6.1--wait_fork.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.6.1	9.6.1-wait-fork	wait fork blocks until all child processes of the current process finish	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.6.1	9.6.1-wait-fork-no-children	wait fork with no child processes returns immediately	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.6.1	9.6.1-wait-fork-only-own-children	wait fork waits only for the current process's own children, not for sibling processes	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.6.2	9.6.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 2 (interp 2/2, native 2/2): ch9/9.6.2--disable.sv, ch9/9.6.2--disable_other.sv; Verilator t_* 41 (interp 27, native 29 pass): t_disable, t_disable_bad, t_disable_begin_instances, t_disable_begin_self_fork...	Verilator-parity verdicts, sv-tests@b4b52ab
+9.6.2	9.6.2-disable-already-finished	Disabling an already finished named block is legal and has no effect	sim	fail	fail	tests/lrm/ch09/proc.sv	compile/run error: %Error-UNSUPPORTED: w_g2/proc/interp_9_6_2_disable_already_finished/p.sv:3:33: Unsupported in carcilator: disable of a block outside the current thread |                     ... For error description see https://verilator.org/warn/UNSUPPORTE
+9.6.2	9.6.2-disable-block	Disabling a named block kills it, so its remaining statements never execute	sim	fail	fail	tests/lrm/ch09/proc.sv	compile/run error: %Error-UNSUPPORTED: w_g2/proc/interp_9_6_2_disable_block/p.sv:7:20: Unsupported in carcilator: disable of a block outside the current thread |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 |
+9.6.2	9.6.2-disable-block-from-inside	A block can disable itself from inside a loop, which exits the loop	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.6.2	9.6.2-disable-fork-block	Disabling a named fork branch kills it before its delayed assignment runs	sim	fail	fail	tests/lrm/ch09/proc.sv	compile/run error: %Error-UNSUPPORTED: w_g2/proc/interp_9_6_2_disable_fork_block/p.sv:6:8: Unsupported in carcilator: disable of a block outside the current thread |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.0
+9.6.2	9.6.2-disable-named-continue-break	Disabling a named loop body acts like continue, skipping to the next iteration	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.6.2	9.6.2-disable-task	Disabling a running task stops it before its remaining statements execute	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.6.3	9.6.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch9/9.6.3--disable_fork.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+9.6.3	9.6.3-disable-fork	disable fork kills all active child processes of the current process	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.6.3	9.6.3-disable-fork-after-join-any	disable fork after join_any kills only the branches that are still running	sim	pass	pass	tests/lrm/ch09/proc.sv	
+9.7	9.7-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 4 (interp 4/4, native 4/4): ch9/9.7--process_cls_await.sv, ch9/9.7--process_cls_kill.sv, ch9/9.7--process_cls_self.sv, ch9/9.7--process_cls_suspend_resume.sv; Verilator t_* 24 (interp 15, native 15 pass): t_process, t_process_always, t_process_bad, t_process_compare...	Verilator-parity verdicts, sv-tests@b4b52ab
+9.7	9.7-process-await	process.await blocks until the target process finishes, after which its status is FINISHED	api	pass	pass	tests/lrm/ch09/proc.sv	
+9.7	9.7-process-class	process::self returns a handle whose status is RUNNING while the process executes	api	pass	pass	tests/lrm/ch09/proc.sv	
+9.7	9.7-process-kill	process.kill terminates the target so it never completes, and its status becomes KILLED	api	pass	pass	tests/lrm/ch09/proc.sv	
+9.7	9.7-process-self-compare	process::self returns the same handle within a process and a different handle for another process	api	pass	pass	tests/lrm/ch09/proc.sv	
+9.7	9.7-process-status-waiting	A process delayed on a timing control reports WAITING status	api	pass	pass	tests/lrm/ch09/proc.sv	
+9.7	9.7-process-suspend-resume	process.suspend halts a process reporting SUSPENDED until process.resume lets it continue	api	fail	fail	tests/lrm/ch09/proc.sv	compile/run error: %Error-UNSUPPORTED: w_g2/proc/interp_9_7_process_suspend_resume/p.sv:6:8: Unsupported in carcilator: call of 'suspend' [Subroutine] (package, class or hierarchical subroutine) |                     ... For error description see https://veril

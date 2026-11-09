@@ -898,28 +898,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.hier_place_in(sym, span, None)
     }
 
-    /// [`Cx::hier_place`] with the owning instance given (`Some`) instead of taken from the
-    /// symbol's body: a member reached through a `virtual` interface handle belongs to the
-    /// handle type's own body, not to an instance of the tree.
-    fn hier_place_in(
+    /// The instance (index), its definition and the variable name a hierarchical name designates.
+    pub(crate) fn hier_target(
         &mut self,
         sym: Symbol<'d>,
         span: SourceSpan,
         owner: Option<usize>,
-    ) -> Option<(Place, TypeId)> {
-        let mut sym = sym;
-        if sym.kind() == YK::ModportPort {
-            sym = match sym.modport_port_internal_symbol() {
-                Some(s) => s,
-                // `modport m(input .a(sig_a))`: the port is named by an explicit expression.
-                None => sym
-                    .modport_port_explicit_connection()?
-                    .referenced_symbol()?,
-            };
-        }
-        if let Some(&v) = self.cx.info().iface_var_of.get(&sym.id()) {
-            return Some((Place::Var(v), self.var_ty(v)));
-        }
+    ) -> Option<(usize, usize, String)> {
         let mut cur = sym.parent();
         let body = loop {
             match cur {
@@ -946,13 +931,46 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
             return None;
         };
-        let tdef = self.cx.tree.def[t];
+        Some((t, self.cx.tree.def[t], name))
+    }
+
+    /// [`Cx::hier_place`] with the owning instance given (`Some`) instead of taken from the
+    /// symbol's body: a member reached through a `virtual` interface handle belongs to the
+    /// handle type's own body, not to an instance of the tree.
+    fn hier_place_in(
+        &mut self,
+        sym: Symbol<'d>,
+        span: SourceSpan,
+        owner: Option<usize>,
+    ) -> Option<(Place, TypeId)> {
+        let mut sym = sym;
+        if sym.kind() == YK::ModportPort {
+            sym = match sym.modport_port_internal_symbol() {
+                Some(s) => s,
+                // `modport m(input .a(sig_a))`: the port is named by an explicit expression.
+                None => sym
+                    .modport_port_explicit_connection()?
+                    .referenced_symbol()?,
+            };
+        }
+        if let Some(&v) = self.cx.info().iface_var_of.get(&sym.id()) {
+            return Some((Place::Var(v), self.var_ty(v)));
+        }
+        let (t, tdef, name) = self.hier_target(sym, span, owner)?;
         let Some(&v) = self.cx.all[tdef].var_by_name.get(&name) else {
             self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
             return None;
         };
         let ty = self.cx.all[tdef].var_ty[v.index()];
         let from = self.cx.info().rep_inst;
+        // Class code runs in no instance: its names are absolute.
+        if self.cx.in_class {
+            let Some(path) = self.cx.tree.abs_path(t) else {
+                self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
+                return None;
+            };
+            return Some((Place::Hier(path, v), ty));
+        }
         if t == from {
             return Some((Place::Var(v), ty));
         }

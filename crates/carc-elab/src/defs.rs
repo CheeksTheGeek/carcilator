@@ -124,7 +124,10 @@ impl InstTree {
     pub(crate) fn rel_path(&self, from: usize, to: usize) -> Option<HierPath> {
         let up = self.chain(from);
         let down = self.chain(to);
-        let (n, a) = up.iter().enumerate().find(|(_, a)| down.contains(a))?;
+        // Separate top modules have no common ancestor: go by the top (`$root`-style).
+        let Some((n, a)) = up.iter().enumerate().find(|(_, a)| down.contains(a)) else {
+            return self.abs_path(to);
+        };
         let at = down.iter().position(|x| x == a)?;
         let mut steps = Vec::new();
         for w in (0..at).rev() {
@@ -385,7 +388,7 @@ pub(crate) fn scope_key<'d>(sym: SSym<'d>, body: SSym<'d>) -> Option<String> {
             return Some(parts.join("."));
         }
         match s.kind() {
-            YK::StatementBlock | YK::Subroutine if !s.name().is_empty() => {
+            YK::StatementBlock | YK::Subroutine | YK::ClockingBlock if !s.name().is_empty() => {
                 parts.push(s.name().to_string());
             }
             // An unnamed block adds nothing to a path.

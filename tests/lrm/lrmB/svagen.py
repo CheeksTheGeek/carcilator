@@ -73,9 +73,11 @@ class NonC(S):
         h = '$' if s.hi is None else s.hi
         return '%s[=%s]' % (s.n, s.lo if s.lo == s.hi else '%s:%s' % (s.lo, h))
     def ends(s, i):
+        # A nonconsecutive match may end on any quiet tick after its last b, so it runs to the end
+        # of the observed window (N + 3 ticks, b low after the trace).
         r, cnt = set(), 0
-        for j in range(i, N):
-            if SIG[s.n][j]: cnt += 1
+        for j in range(i, N + 3):
+            if j < N and SIG[s.n][j]: cnt += 1
             if cnt >= s.lo and (s.hi is None or cnt <= s.hi) and cnt >= 1: r.add(j)
         return r
 class Bin(S):
@@ -122,6 +124,10 @@ class PS(P):   # a sequence used as a property: true iff the sequence has a matc
     def __init__(s, q): s.q = q
     def render(s): return s.q.render()
     def holds(s, i): return bool(s.q.ends(i))
+class PPending(P):   # `1 ##1 b[->n]` as a consequent: an attempt still waiting for its b's when the run ends is weak, not failed
+    def __init__(s, q): s.q = q
+    def render(s): return s.q.render()
+    def holds(s, i): return True
 class PNot(P):
     def __init__(s, p): s.p = p
     def render(s): return '(not %s)' % s.p.render()
@@ -302,7 +308,7 @@ def main(outdir):
         acase('16.12.7.impl-equals-delay1', ia(PS(Cat(T(), 1, 1, b)))),
         acase('16.12.7.impl-consequent-first-match', ia(PS(First(Cat(T(), 1, 4, b))))),
         acase('16.12.7.impl-consequent-repeat', ia(PS(Rep(b, 2, 2)))),
-        acase('16.12.7.impl-consequent-goto', ia(PS(Cat(T(), 1, 1, Goto('b', 2, 2))))),
+        acase('16.12.7.impl-consequent-goto', ia(PPending(Cat(T(), 1, 1, Goto('b', 2, 2))))),
     ]
     cases['prop_ops'] = [
         acase('16.12.3.not', ia(PNot(PS(Cat(b, 1, 1, c))))),

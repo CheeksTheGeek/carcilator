@@ -978,7 +978,7 @@ fn native_flow(
     // A Rust port of a test main (`test_regress_rs`) names the model "" like the C++ it replaces.
     gopts.vpi_flat_scope = parts.cpp_main.is_some() || parts.tb.is_some();
     gopts.cxx_main = parts.cpp_main.is_some();
-    let lrm_dump = carc_ir::design_dumps_lrm(&d);
+    let lrm_dump = carc_ir::design_dumps_lrm(d);
     if opts.trace
         || opts.trace_enabled_vcd
         || opts.trace_enabled_fst

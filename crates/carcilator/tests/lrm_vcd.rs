@@ -64,6 +64,15 @@ fn check(name: &str, e: Engine, file: &str) {
     let v = parse(&text);
     let errs = v.validate();
     assert!(errs.is_empty(), "{name} {e:?}: {errs:?}\n{text}");
+    // 21.7.2.3: $date and $version (which records the $dumpfile call) lead the file.
+    assert!(v.date.is_some(), "{name} {e:?}: no $date");
+    assert!(
+        v.version
+            .as_deref()
+            .is_some_and(|s| s.contains("$dumpfile(\"")),
+        "{name} {e:?}: {:?}",
+        v.version
+    );
     let golden = std::fs::read_to_string(probe_dir().join(format!("{name}.golden"))).unwrap();
     assert_eq!(v.canonical(), golden, "{name} {e:?}\n{text}");
     let _ = std::fs::remove_dir_all(dir);

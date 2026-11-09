@@ -749,7 +749,9 @@ mod dump_tests {
     }
 
     /// Variable values by index: `vals[i]` as `(val, unk)`.
-    fn run(reqs: &[(u64, Vec<Req>, [(u64, u64); 4])]) -> String {
+    type Step = (u64, Vec<Req>, [(u64, u64); 4]);
+
+    fn run(reqs: &[Step]) -> String {
         let sink = Rc::new(RefCell::new(Vec::new()));
         let mut d = LrmVcd::new(
             Box::new(Sink(sink.clone())),

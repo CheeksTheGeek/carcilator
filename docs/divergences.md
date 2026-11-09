@@ -724,3 +724,15 @@ output until it suspends.
   Verilator (the `Total ticks` lines and the cycle counts agree); the RTLMeter harness enables it with
   `COMB_NBA_BLOCKING=blackparrot|all|none` (default none). Test: `crates/carcilator/tests/comb_nba_blocking.rs`
   (BlackParrot's posedge flop -> `~clk` NBA latch -> flop, output equal to the reference Verilator's).
+* **`$dumpvars` without `--trace*` (lane v8-fvcd, default on).** IEEE 1800-2023 21.7.1 says `$dumpfile`, `$dumpvars`,
+  `$dumpoff`, `$dumpon`, `$dumpall`, `$dumplimit` and `$dumpflush` write a four-state VCD; Verilator prints
+  `-Info: ... $dumpvar ignored, as Verilated without --trace` and ignores the other tasks. Without any `--trace*`
+  option Carcilator follows the LRM in both engines (`carcilator_trace::lrm`, the shared writer; levels and scope or
+  variable arguments, `$dumpoff` as an x checkpoint, `x`/`z` bits with `--four-state`, vectors in shortest form,
+  file default `dump.vcd`); a design that calls `$dumpvars` is built with every variable laid out (like `--trace`),
+  one that does not is unchanged. `--no-dump-lrm` restores Verilator's behaviour (the regress shim passes it). With
+  `--trace`, `--trace-vcd`, `--trace-fst` or `--trace-saif` the Verilator-format writer is kept (two-state values,
+  `$dumpvars` arguments and `$dumpoff`/`$dumpon` ignored, dump at the end of every eval, `$rootio`/model wrapper
+  scopes, `--trace-*` filters). Not done: the interpreter has no writer for the `--trace*` format (tests with a C++
+  main cannot run there anyway); `$scope task/function/fork`; extended VCD (`$dumpports*`, 21.7.3-21.7.4).
+  Rows: `docs/lrm/ch21-7-vcd.tsv`; tests: `crates/carcilator/tests/lrm_vcd.rs`, `tests/lrm/21.7`.

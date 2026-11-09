@@ -102,7 +102,7 @@ impl Interp<'_> {
                     s.unk.clear();
                     s.unk.extend_from_slice(b.unk_plane());
                 }
-                Value::Real(r) => s.real = f64::clone(&r),
+                Value::Real(r) => s.real = *r,
                 Value::Event { count, .. } => s.count = *count,
                 _ => {
                     s.val.clear();

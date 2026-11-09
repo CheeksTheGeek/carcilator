@@ -6071,6 +6071,107 @@ fn plan_with(
         let prof_step_path = std::env::var_os("CARC_PROF_STEP");
         let prof_step = prof_step_path.is_some() && cl_bf;
         let mut step_map = String::new();
+        // `CARC_PROF_WIDECHG=<file>` (measurement only): per change-detection site of the comb
+        // clusters (whole compare, byte-range compare, bit-piece compare, block diff) how often it
+        // ran and found a change. `<file>` is the map (`id cluster kind var bits extra readers`),
+        // `<file>.wc` the counts `id runs changed` at exit.
+        let prof_wc_path = std::env::var_os("CARC_PROF_WIDECHG");
+        let prof_wc = prof_wc_path.is_some() && cl_bf;
+        let mut wc_n = 0usize;
+        let mut wc_map = String::new();
+        let wc_always = std::env::var_os("CARC_WC_ALWAYS").is_some();
+        let mut wc_wrap = |kind: &str,
+                           c: usize,
+                           v: String,
+                           bits: u32,
+                           extra: String,
+                           rd: (u32, bool),
+                           e: String|
+         -> String {
+            let rd_fwd = rd.1;
+            let rd = rd.0;
+            let e = if wc_always && rd_fwd && bits > 128 && kind != "block" {
+                "true".to_string()
+            } else {
+                e
+            };
+            if !prof_wc {
+                return e;
+            }
+            let id = wc_n;
+            wc_n += 1;
+            let _ = writeln!(wc_map, "{id} {c} {kind} {v} {bits} {extra} {rd}");
+            if kind == "block" {
+                format!("wcb({id}, {e})")
+            } else {
+                format!("wcc({id}, {e})")
+            }
+        };
+        // The ranges (in units of `unit` bits, merged, at most four) of variable `v` that the steps `lo..hi`
+        // can write, from the analysis' write sets; `None` when a writer is not known by its write set
+        // (every bit may change). Bits outside them cannot differ between the entry and the end of the
+        // cluster, so the change detection looks at these only (`CARC_NO_NARROW_CMP=1` off).
+        let write_ranges = |v: usize,
+                            lo: usize,
+                            hi: usize,
+                            unit: u64,
+                            size: usize|
+         -> Option<Vec<(usize, usize)>> {
+            let key = format!("s.v{v}");
+            let mut wr: Vec<(usize, usize)> = Vec::new();
+            for i in lo..hi {
+                if !ios[i].1.contains(&key) {
+                    continue;
+                }
+                for u in dsteps[i].units() {
+                    let inst = &insts[&u.inst];
+                    let da = &an.defs[inst.def];
+                    let mut any = false;
+                    if inst.def == top_def {
+                        for a in da.units[u.unit].writes.iter() {
+                            if matches!(&da.slots.slots[a.slot].kind,
+                                carc_analyze::slots::SlotKind::Var(vv) if vv.index() == v)
+                            {
+                                any = true;
+                                wr.push((
+                                    (a.lo / unit) as usize,
+                                    (a.hi.div_ceil(unit) as usize).min(size),
+                                ));
+                            }
+                        }
+                    }
+                    if !any {
+                        return None;
+                    }
+                }
+            }
+            wr.retain(|(a, b)| a < b);
+            wr.sort_unstable();
+            let mut out: Vec<(usize, usize)> = Vec::new();
+            for (a, b) in wr {
+                match out.last_mut() {
+                    Some(l) if a <= l.1 => l.1 = l.1.max(b),
+                    _ => out.push((a, b)),
+                }
+            }
+            while out.len() > 4 {
+                let i = (1..out.len())
+                    .min_by_key(|&i| out[i].0 - out[i - 1].1)
+                    .unwrap_or(1);
+                out[i - 1].1 = out[i].1;
+                out.remove(i);
+            }
+            Some(out)
+        };
+        let narrow_cmp = std::env::var_os("CARC_NO_NARROW_CMP").is_none();
+        // (number of reader bits, whether every reader cluster comes after `c`) of a mark set
+        let rdinfo = |parts: &BTreeMap<(&str, usize), u64>, c: usize| -> (u32, bool) {
+            let n = parts.values().map(|m| m.count_ones()).sum();
+            let fwd = parts.iter().all(|((k, w), m)| {
+                *k != "dm" || (0..64).all(|b| m >> b & 1 == 0 || w * 64 + b > c)
+            });
+            (n, fwd)
+        };
         let mut cl_map = String::new();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
         let mut skip_masks_out: Option<String> =
@@ -6212,6 +6313,7 @@ fn plan_with(
                 Vec<(usize, usize, BTreeMap<(&str, usize), u64>)>,
             )> = Vec::new();
             let mut sliced_chk: HashMap<usize, Vec<(usize, usize, usize)>> = HashMap::new();
+            let mut sliced_wr: HashMap<usize, (u64, Option<Vec<(usize, usize)>>)> = HashMap::new();
             // per group: the guarded `cm` bits by word, as an expression of the state
             let mut group_gd: Vec<BTreeMap<usize, String>> = Vec::new();
             if cl_bf {
@@ -6228,42 +6330,14 @@ fn plan_with(
                         && !self_remark(*v)
                     {
                         // the bytes this cluster can write (None: all of them)
-                        let key = format!("s.v{v}");
-                        let mut wr: Option<Vec<(usize, usize)>> = Some(Vec::new());
                         let size = pcs.last().map_or(0, |p| p.b1);
                         let unit: u64 = if bit_pieces && nat_top[v] <= 128 {
                             1
                         } else {
                             8
                         };
-                        for i in lo..hi {
-                            if !ios[i].1.contains(&key) {
-                                continue;
-                            }
-                            for u in dsteps[i].units() {
-                                let inst = &insts[&u.inst];
-                                let da = &an.defs[inst.def];
-                                let mut any = false;
-                                if inst.def == top_def {
-                                    for a in da.units[u.unit].writes.iter() {
-                                        if matches!(&da.slots.slots[a.slot].kind,
-                                            carc_analyze::slots::SlotKind::Var(vv) if vv.index() == *v)
-                                        {
-                                            any = true;
-                                            if let Some(w) = wr.as_mut() {
-                                                w.push((
-                                                    (a.lo / unit) as usize,
-                                                    (a.hi.div_ceil(unit) as usize).min(size),
-                                                ));
-                                            }
-                                        }
-                                    }
-                                }
-                                if !any {
-                                    wr = None;
-                                }
-                            }
-                        }
+                        let wr = write_ranges(*v, lo, hi, unit, size);
+                        sliced_wr.insert(j, (unit, wr.clone()));
                         #[allow(clippy::type_complexity)]
                         let mut items: Vec<(
                             usize,
@@ -6332,7 +6406,18 @@ fn plan_with(
                         if !groups[gi].1.contains(j) {
                             groups[gi].1.push(*j);
                         }
-                        chk.push((*b0, *b1, gi));
+                        match sliced_wr.get(j) {
+                            Some((8, Some(w))) if narrow_cmp => {
+                                // only the bytes of the piece that the cluster can write
+                                for &(a, b) in w {
+                                    let (x0, x1) = (a.max(*b0), b.min(*b1));
+                                    if x0 < x1 {
+                                        chk.push((x0, x1, gi));
+                                    }
+                                }
+                            }
+                            _ => chk.push((*b0, *b1, gi)),
+                        }
                     }
                     sliced_chk.insert(*j, chk);
                 }
@@ -6367,8 +6452,81 @@ fn plan_with(
                     );
                 }
             }
+            // Write-time change detection (`widechg.rs`): the wide outputs whose every writer is a fused
+            // unit body with recognised stores set their flags where they store; no entry copy, no
+            // compare after the last writer.
+            let wchg_max: usize = std::env::var("CARC_WCHG_MAX")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(2);
+            let mut wscan: HashMap<usize, Vec<crate::widechg::Occ>> = HashMap::new();
+            let mut wtrack: HashMap<usize, crate::widechg::Track> = HashMap::new();
+            if late && crate::widechg::enabled() {
+                let cand: BTreeSet<usize> = outs
+                    .iter()
+                    .copied()
+                    .filter(|v| {
+                        nat_top.get(v).is_some_and(|w| *w > 128)
+                            && !is_arr(*v)
+                            && !self_remark(*v)
+                            && crate::fast::quad_w(d, top_def, carc_ir::VarId::new(*v)).is_none()
+                    })
+                    .collect();
+                if !cand.is_empty() {
+                    for i in lo..hi {
+                        if let Some(ub) = fuse_unit.get(&i)
+                            && ub.vars.iter().any(|v| cand.contains(v))
+                        {
+                            wscan.insert(i, crate::widechg::scan(&ub.text, &|v| cand.contains(&v)));
+                        }
+                    }
+                    for (j, v) in outs.iter().enumerate() {
+                        if !cand.contains(v) {
+                            continue;
+                        }
+                        let key = format!("s.v{v}");
+                        let writers: Vec<usize> =
+                            (lo..hi).filter(|i| ios[*i].1.contains(&key)).collect();
+                        let mut wrote = false;
+                        let mut nputs = 0usize;
+                        let ok = !writers.is_empty()
+                            && writers.iter().all(|i| fuse_unit.contains_key(i))
+                            && (lo..hi).all(|i| {
+                                wscan.get(&i).is_none_or(|os| {
+                                    os.iter().filter(|o| o.var == *v).all(|o| match o.kind {
+                                        crate::widechg::Kind::Bad => false,
+                                        crate::widechg::Kind::Read => true,
+                                        crate::widechg::Kind::Assign { .. } => {
+                                            wrote = true;
+                                            true
+                                        }
+                                        _ => {
+                                            wrote = true;
+                                            nputs += 1;
+                                            true
+                                        }
+                                    })
+                                })
+                            });
+                        if !ok || !wrote || nputs > wchg_max {
+                            continue;
+                        }
+                        let tr = match sliced_chk.get(&j) {
+                            Some(chk) => crate::widechg::Track {
+                                pieces: chk.clone(),
+                                whole: false,
+                            },
+                            None => crate::widechg::Track {
+                                pieces: vec![(0, 0, group_of[&j])],
+                                whole: true,
+                            },
+                        };
+                        wtrack.insert(*v, tr);
+                    }
+                }
+            }
             for (j, v) in outs.iter().enumerate() {
-                if is_arr(*v) || in_region(*v) {
+                if is_arr(*v) || in_region(*v) || wtrack.contains_key(v) {
                     continue;
                 }
                 let key = format!("s.v{v}");
@@ -6379,7 +6537,40 @@ fn plan_with(
                     if let (Some(f), Some(l)) = (first, last) {
                         let _ = write!(pre.entry(f).or_default(), "let o{j} = s.v{v}; ");
                         let wv = nat_top[v];
+                        // several pieces of a value of at most 64 bytes: one vector compare gives a byte
+                        // mask and each piece tests its bits (`CARC_NO_NARROW_CMP=1` keeps a compare per piece)
+                        let by_mask = narrow_cmp
+                            && !(bit_pieces && wv <= 128)
+                            && chk.len() >= 2
+                            && crate::fast::tbits(wv) / 8 <= 64
+                            && wv > 128;
+                        if by_mask {
+                            let _ = write!(
+                                post.entry(l).or_default(),
+                                "let dm{j} = carcilator_rt::native::track::diff_t(&s.v{v}, &o{j}); "
+                            );
+                        }
                         for (b0, b1, gi) in chk {
+                            if by_mask {
+                                let n = *b1 - *b0;
+                                let mask: u64 = if n >= 64 {
+                                    !0
+                                } else {
+                                    ((1u64 << n) - 1) << *b0
+                                };
+                                let rd = rdinfo(&groups[*gi].0, c);
+                                let e = wc_wrap(
+                                    "slice-mask",
+                                    c,
+                                    format!("v{v}"),
+                                    wv,
+                                    format!("{b0}-{b1}"),
+                                    rd,
+                                    format!("dm{j} & {mask:#x}u64 != 0"),
+                                );
+                                let _ = write!(post.entry(l).or_default(), "f{gi} |= {e}; ");
+                                continue;
+                            }
                             if bit_pieces && wv <= 128 {
                                 // bit pieces: a masked xor
                                 let mask = if *b1 - *b0 >= 128 {
@@ -6387,32 +6578,105 @@ fn plan_with(
                                 } else {
                                     ((1u128 << (*b1 - *b0)) - 1) << *b0
                                 };
-                                let _ = write!(
-                                    post.entry(l).or_default(),
-                                    "f{gi} |= (s.v{v} ^ o{j}) & {} != 0; ",
-                                    crate::fast::lit(mask, wv)
+                                let rd = rdinfo(&groups[*gi].0, c);
+                                let e = wc_wrap(
+                                    "slice-bit",
+                                    c,
+                                    format!("v{v}"),
+                                    wv,
+                                    format!("{b0}-{b1}"),
+                                    rd,
+                                    format!(
+                                        "(s.v{v} ^ o{j}) & {} != 0",
+                                        crate::fast::lit(mask, wv)
+                                    ),
                                 );
+                                let _ = write!(post.entry(l).or_default(), "f{gi} |= {e}; ");
                             } else {
-                                let _ = write!(
-                                    post.entry(l).or_default(),
-                                    "f{gi} |= carcilator_rt::native::track::ne_range(&s.v{v}, &o{j}, {b0}, {b1}); "
+                                let rd = rdinfo(&groups[*gi].0, c);
+                                let e = wc_wrap(
+                                    "slice-byte",
+                                    c,
+                                    format!("v{v}"),
+                                    wv,
+                                    format!("{b0}-{b1}"),
+                                    rd,
+                                    format!(
+                                        "carcilator_rt::native::track::ne_range(&s.v{v}, &o{j}, {b0}, {b1})"
+                                    ),
                                 );
+                                let _ = write!(post.entry(l).or_default(), "f{gi} |= {e}; ");
                             }
                         }
                     }
                     continue;
                 }
+                // a wide output that the cluster writes in small parts: only those bytes are compared
+                let narrowed: Option<Vec<(usize, usize)>> = if narrow_cmp && nat_top[v] > 128 {
+                    let size = crate::fast::tbits(nat_top[v]) as usize / 8;
+                    write_ranges(*v, lo, hi, 8, size)
+                        .filter(|w| w.iter().map(|(a, b)| b - a).sum::<usize>() * 2 <= size)
+                } else {
+                    None
+                };
+                let (cmp_kind, cmp_extra, cmp_e) = match &narrowed {
+                    Some(w) => (
+                        "narrow",
+                        w.iter()
+                            .map(|(a, b)| format!("{a}-{b}"))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                        w.iter()
+                            .map(|(a, b)| {
+                                format!(
+                                    "carcilator_rt::native::track::ne_range(&s.v{v}, &o{j}, {a}, {b})"
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" | "),
+                    ),
+                    None if nat_top[v] > 128 && narrow_cmp => (
+                        "whole",
+                        "-".to_string(),
+                        format!("carcilator_rt::native::track::ne_all(&s.v{v}, &o{j})"),
+                    ),
+                    None => ("whole", "-".to_string(), format!("s.v{v} != o{j}")),
+                };
                 match (late && !self_remark(*v), first, last) {
                     (true, Some(f), Some(l)) => {
                         let gi = group_of[&j];
+                        let rd = rdinfo(&groups[gi].0, c);
+                        let e = wc_wrap(
+                            cmp_kind,
+                            c,
+                            format!("v{v}"),
+                            nat_top[v],
+                            cmp_extra,
+                            rd,
+                            cmp_e,
+                        );
                         let _ = write!(pre.entry(f).or_default(), "let o{j} = s.v{v}; ");
-                        let _ = write!(post.entry(l).or_default(), "f{gi} |= s.v{v} != o{j}; ");
+                        let _ = write!(post.entry(l).or_default(), "f{gi} |= {e}; ");
                     }
                     _ => {
                         let _ = write!(a, "let o{j} = s.v{v}; ");
                         if late {
                             let gi = group_of[&j];
-                            let _ = write!(end_cmp, "f{gi} |= s.v{v} != o{j}; ");
+                            let rd = rdinfo(&groups[gi].0, c);
+                            let e = wc_wrap(
+                                if narrowed.is_some() {
+                                    "narrow-end"
+                                } else {
+                                    "whole-end"
+                                },
+                                c,
+                                format!("v{v}"),
+                                nat_top[v],
+                                cmp_extra,
+                                rd,
+                                cmp_e,
+                            );
+                            let _ = write!(end_cmp, "f{gi} |= {e}; ");
                         }
                     }
                 }
@@ -6466,10 +6730,16 @@ fn plan_with(
                     a.push_str(t);
                 }
                 if let Some(ub) = fuse_unit.get(&i) {
+                    let txt = match wscan.get(&i) {
+                        Some(os) if !wtrack.is_empty() => {
+                            std::borrow::Cow::Owned(crate::widechg::rewrite(&ub.text, os, &wtrack))
+                        }
+                        _ => std::borrow::Cow::Borrowed(ub.text.as_str()),
+                    };
                     let _ = writeln!(
                         a,
                         "'u{i}: {{\n{}}}",
-                        crate::fuse::rewrite(&ub.text, &locals, &format!("u{i}"))
+                        crate::fuse::rewrite(&txt, &locals, &format!("u{i}"))
                     );
                 } else if let (Some(&_b), CombStep::Unit(u)) = (lm_bit.get(&i), st) {
                     // a Level unit: the memo compare only when a term changed outside this
@@ -6522,11 +6792,19 @@ fn plan_with(
                 for &k in &cl_blocks[c] {
                     let b = &blocks[k];
                     let first = b.vars[0].0;
-                    let _ = write!(
-                        a,
-                        "let rm{k} = carcilator_rt::native::track::diff(&rb{k}, &carcilator_rt::native::track::snap::<_, {}>(&s.v{first})); ",
-                        b.size()
+                    let e = wc_wrap(
+                        "block",
+                        c,
+                        format!("b{k}"),
+                        b.size() * 8,
+                        format!("{}vars", b.vars.len()),
+                        (0, false),
+                        format!(
+                            "carcilator_rt::native::track::diff(&rb{k}, &carcilator_rt::native::track::snap::<_, {}>(&s.v{first}))",
+                            b.size()
+                        ),
                     );
+                    let _ = write!(a, "let rm{k} = {e}; ");
                 }
                 for ((gi, k), bits) in &gb {
                     let _ = write!(a, "f{gi} |= (rm{k} & {bits:#x}u64) != 0; ");
@@ -6909,7 +7187,7 @@ fn plan_with(
                 1u64 << (c % 64)
             ));
         }
-        if prof_cl || prof_step || prof_wake.is_some() {
+        if prof_cl || prof_step || prof_wake.is_some() || prof_wc {
             // one import for the three measurement dumps (`CARC_PROF_CL`, `_STEP`, `_WAKE`)
             code.push_str("use std::sync::atomic::{AtomicU64, Ordering};\n");
         }
@@ -6921,6 +7199,32 @@ fn plan_with(
                 "static CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nfn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ carcilator_rt::native::kernel::at_exit(ccdump); }} }}\n",
                 2 * ncl,
                 2 * ncl
+            );
+        }
+        if let (true, Some(p)) = (prof_wc, prof_wc_path.as_ref()) {
+            let _ = std::fs::write(p, &wc_map);
+            let out = format!("{}.wc", p.to_string_lossy());
+            let n = wc_n.max(1);
+            let _ = writeln!(
+                code,
+                r#"static WCC: [AtomicU64; {m}] = [const {{ AtomicU64::new(0) }}; {m}];
+static WCREG: AtomicU64 = AtomicU64::new(0);
+fn wcdump() {{
+    let mut o = String::new();
+    for i in 0..{n} {{ o.push_str(&format!("{{i}} {{}} {{}}\n", WCC[2 * i].load(Ordering::Relaxed), WCC[2 * i + 1].load(Ordering::Relaxed))); }}
+    let _ = std::fs::write({out:?}, o);
+}}
+#[inline(always)]
+fn wcc(i: usize, x: bool) -> bool {{
+    if WCREG.swap(1, Ordering::Relaxed) == 0 {{ carcilator_rt::native::kernel::at_exit(wcdump); }}
+    WCC[2 * i].store(WCC[2 * i].load(Ordering::Relaxed) + 1, Ordering::Relaxed);
+    WCC[2 * i + 1].store(WCC[2 * i + 1].load(Ordering::Relaxed) + u64::from(x), Ordering::Relaxed);
+    x
+}}
+#[inline(always)]
+fn wcb(i: usize, m: u64) -> u64 {{ wcc(i, m != 0); m }}
+"#,
+                m = 2 * n
             );
         }
         if let (true, Some(p)) = (prof_step, prof_step_path.as_ref()) {

@@ -3616,3 +3616,85 @@ fn cluster_rule_changes_bits_not_results() {
         "CARC_CLJ=0 and CARC_CLS=1000 are the old rule"
     );
 }
+
+/// v8-widechg: a wide output written by fused unit bodies sets its flags where it stores (`w_put_c`,
+/// `w_ins_c`, a compare before a whole assignment) instead of copying the value at entry and comparing it after
+/// the last writer. Native equals the interpreter with the write-time detection on and off, the
+/// generated source has the write-time form only when it is on, and a combinational loop through a
+/// wide variable (a self-remark output keeps the snapshot compare) settles the same way.
+#[test]
+fn wide_outputs_detect_changes_where_they_are_written() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/widechg.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let mut tracked = Vec::new();
+    for off in [false, true] {
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "8");
+            std::env::set_var("CARC_WCHG_MAX", "16");
+            if !off {
+                std::env::set_var("CARC_WRITE_CHG", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("widechg_{off}"));
+        let src = last_source();
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_WCHG_MAX");
+            std::env::remove_var("CARC_WRITE_CHG");
+        }
+        assert_eq!(
+            want, got,
+            "native (write-time detection off: {off}) differs"
+        );
+        tracked
+            .push(src.matches("w_put_c(&mut s.").count() + src.matches("w_ins_c(&mut s.").count());
+    }
+    assert!(
+        tracked[0] > 0,
+        "the opt-in build has no write-time change detection: {tracked:?}"
+    );
+    assert_eq!(
+        tracked[1], 0,
+        "the default build must keep the snapshot compare"
+    );
+}
+
+/// v8-widechg: a wide output with several reader sets (the pieces of a sliced variable) is compared by
+/// one vector compare that gives a byte mask (`track::diff_t`), a whole wide output by an inline vector
+/// compare (`track::ne_all`) instead of libc `bcmp`, and the bytes a cluster cannot write are not compared
+/// (`CARC_NO_NARROW_CMP=1` is the old form). Native equals the interpreter in both, the self-remark loop
+/// of `widechg.sv` included.
+#[test]
+fn wide_outputs_are_compared_by_byte_mask() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/widechg.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let mut forms = Vec::new();
+    for old in [false, true] {
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "1");
+            if old {
+                std::env::set_var("CARC_NO_NARROW_CMP", "1");
+            }
+        }
+        let got = run_generated(&d, &format!("widemask_{old}"));
+        let src = last_source();
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_NO_NARROW_CMP");
+        }
+        assert_eq!(want, got, "native (old compare {old}) differs");
+        forms.push(src.matches("track::diff_t(&s.").count());
+    }
+    assert!(
+        forms[0] > 0,
+        "the default build compares without diff_t: {forms:?}"
+    );
+    assert_eq!(
+        forms[1], 0,
+        "CARC_NO_NARROW_CMP=1 must keep the old compare"
+    );
+}

@@ -471,6 +471,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             WriteKind::ProcDeassign
         };
         self.b.write(p, z, kind);
+        if is_release {
+            self.release_redrive(t);
+        }
     }
 
     fn event_trigger(&mut self, s: Statement<'d>) {

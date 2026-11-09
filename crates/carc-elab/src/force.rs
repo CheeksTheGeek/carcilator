@@ -24,6 +24,16 @@ use carc_ir::{BinOp, Place, TypeId, VarId, WriteKind};
 use sv_lang::{Expression, SymbolId};
 use sv_lang_kinds::ExpressionKind as EK;
 
+/// The symbol a lvalue of selections names.
+fn root_symbol<'d>(e: Expression<'d>) -> Option<sv_lang::Symbol<'d>> {
+    match e.kind() {
+        EK::NamedValue | EK::HierarchicalValue => e.referenced_symbol(),
+        EK::ElementSelect | EK::RangeSelect => root_symbol(e.select_value()?),
+        EK::MemberAccess => root_symbol(e.operands().first().copied().or_else(|| e.operand())?),
+        _ => None,
+    }
+}
+
 /// The root symbol of a lvalue of constant selections and the key of the selection (`""` = whole).
 fn lval_key(e: Expression<'_>) -> Option<(SymbolId, String)> {
     match e.kind() {
@@ -62,6 +72,51 @@ fn apply_kind(assign: bool) -> WriteKind {
 }
 
 impl<'d> Lower<'_, '_, 'd, '_> {
+    /// After `release lhs`: a variable (or an unpacked-array net element, which the engines do not
+    /// resolve) that a continuous assignment drives takes that assignment's value again (10.6.2).
+    pub(crate) fn release_redrive(&mut self, lhs: Expression<'d>) {
+        if !self.followable() {
+            return;
+        }
+        let Some((root, key)) = lval_key(lhs) else {
+            return;
+        };
+        let mut members = Vec::new();
+        crate::defs::flatten(self.cx.info().body, "", &mut members);
+        for (m, _) in members {
+            if m.kind() != sv_lang_kinds::SymbolKind::ContinuousAssign {
+                continue;
+            }
+            let Some(a) = m.continuous_assign_assignment() else {
+                continue;
+            };
+            let ops = a.operands();
+            let (Some(&l), Some(&r)) = (ops.first(), ops.get(1)) else {
+                continue;
+            };
+            let Some((r2, k2)) = lval_key(l) else {
+                continue;
+            };
+            if r2 != root || !(key.is_empty() || key == k2) {
+                continue;
+            }
+            // A bit-vector net is re-resolved by the engines from all of its drivers.
+            let Some(sym) = root_symbol(l) else { continue };
+            let unpacked_net = sym.kind() == sv_lang_kinds::SymbolKind::Net
+                && l.expr_type().is_some_and(|t| t.canonical().is_unpacked_array())
+                || sym.kind() == sv_lang_kinds::SymbolKind::Net
+                    && sym.value_type().is_some_and(|t| t.canonical().is_unpacked_array());
+            if sym.kind() == sv_lang_kinds::SymbolKind::Net && !unpacked_net {
+                continue;
+            }
+            if let Some((p, pty)) = self.place(l) {
+                let v = self.expr(r);
+                let v = self.fit(v, pty);
+                self.b.write(p, v, WriteKind::Blocking);
+            }
+        }
+    }
+
     fn force_int(&mut self) -> TypeId {
         self.b.types().bits(32, true, false)
     }

@@ -926,6 +926,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// Implicit `super.new(...)` (or the base constructor's defaults) and the property
     /// initialisers, at the start of a constructor without an explicit `super.new`.
     pub(crate) fn ctor_prologue(&mut self, ci: &ClassInfo<'d>) {
+        // A property initialiser names `this` through the class's own `this` variable (`Cls c =
+        // new(this);`), not through the constructor's.
+        if let Some(tv) = ci.sym.as_type().and_then(|t| t.class_this_var())
+            && let Some(lt) = self.this
+        {
+            self.locals.insert(tv.id(), lt);
+        }
         // `extends Base(5)` is a plain call to the base constructor (its operands are the
         // arguments); an explicit or implicit `super.new(...)` is a `NewClass`.
         let mut args = ci

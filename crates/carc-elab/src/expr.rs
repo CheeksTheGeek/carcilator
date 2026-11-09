@@ -78,6 +78,8 @@ pub(crate) struct Cx<'a, 'd> {
     /// package variable, a class property or an element of those). Only the definition's own
     /// lowering makes clones (`defs::lower_definition`), which drains this list.
     pub allow_clones: bool,
+    /// Named blocks that a `disable` in another process or subroutine of the definition names.
+    pub ext_disables: Option<HashSet<SymbolId>>,
     pub clone_reqs: Vec<CloneReq<'d>>,
     pub clone_ids: HashMap<(SymbolId, Vec<(SymbolId, Place)>, Vec<TypeId>), carc_ir::FuncId>,
     /// The item being lowered can carry Z (`zset`): its expressions stay four-state in `nets4` mode.

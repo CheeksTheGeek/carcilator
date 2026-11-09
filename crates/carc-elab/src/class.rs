@@ -634,6 +634,7 @@ pub(crate) fn build_class<'d>(
         seq_events: Vec::new(),
         allow_clones: false,
         clone_reqs: Vec::new(),
+        ext_disables: None,
         clone_ids: std::collections::HashMap::new(),
         samp: Default::default(),
         drive: None,

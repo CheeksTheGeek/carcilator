@@ -5144,6 +5144,17 @@ impl<'a, 'b> Em<'a, 'b> {
                 let e = format!("BitVec::from_u64({out_w}, k.proc_status(&{}))", self.vn(*a));
                 self.assign(vid, &e);
             }
+            SysFn::ProcSuspend | SysFn::ProcResume => {
+                let Some(a) = vals.first() else {
+                    return unsup("process suspend/resume without an object");
+                };
+                let m = if matches!(f, SysFn::ProcSuspend) {
+                    "proc_suspend"
+                } else {
+                    "proc_resume"
+                };
+                let _ = writeln!(self.out, "k.{m}(&{});", self.vn(*a));
+            }
             SysFn::ProcKill => {
                 let Some(a) = vals.first() else {
                     return unsup("process kill without an object");

@@ -521,3 +521,30 @@ module r_9_7_process_self_compare;
     `CHK("9.7-process-self-compare", p1 == p2 && p1 != p3)
   end
 endmodule
+//@rule 9.7-process-suspend-delayed-wake
+module r_9_7_process_suspend_delayed_wake;
+  process p; int v = 0; event e;
+  initial begin
+    fork begin p = process::self(); @e; v = 1; end join_none
+    #1 p.suspend(); -> e; #1 `CHK("9.7-process-suspend-delayed-wake/a", v == 0 && p.status() == process::SUSPENDED)
+    p.resume(); #1 `CHK("9.7-process-suspend-delayed-wake/b", v == 1 && p.status() == process::FINISHED)
+  end
+endmodule
+//@rule 9.6.2-disable-class-task-from-other-process
+module r_9_6_2_disable_class_task_from_other_process;
+  int a = 0, b = 0;
+  task automatic t1; #5 a = 1; endtask
+  task automatic t2; #5 b = 1; endtask
+  initial begin fork t1; t2; join_none #20 `CHK("9.6.2-disable-class-task-from-other-process", a == 0 && b == 1) end
+  initial begin #2 disable t1; end
+endmodule
+//@rule 9.6.2-disable-fork-nested-block-repeat
+module r_9_6_2_disable_fork_nested_block_repeat;
+  int n = 0;
+  initial begin
+    fork begin : blk1 #3 n++; end join_none
+    fork begin : blk2 #3 n += 10; end join_none
+    #1 disable blk1; disable blk1; disable blk2;
+    #5 `CHK("9.6.2-disable-fork-nested-block-repeat", n == 0)
+  end
+endmodule

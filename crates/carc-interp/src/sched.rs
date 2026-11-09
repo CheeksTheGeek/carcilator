@@ -742,6 +742,10 @@ impl<'d> Interp<'d> {
         if !self.meta[tid].alive {
             return Ok(());
         }
+        if self.meta[tid].suspended {
+            self.meta[tid].susp_pending = true;
+            return Ok(());
+        }
         // a violation report flush point (LRM 12.5.3.1): the process resumes
         if !self.viol.is_empty() {
             self.viol.retain(|e| e.0 != tid);

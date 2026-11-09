@@ -187,6 +187,10 @@ pub(crate) struct Meta<'d> {
     /// 24.7: the simulation ends when every such thread has ended; `$exit` ends the ones of one
     /// program).
     pub prog_inst: Option<usize>,
+    /// `process::suspend` was called on the thread; it does not run until `resume`.
+    pub suspended: bool,
+    /// A run of the suspended thread was held back; `resume` queues it again.
+    pub susp_pending: bool,
     /// Woken into the Observed region (`ProcKind::Observed`).
     pub observed: bool,
     pub driver: Option<usize>,

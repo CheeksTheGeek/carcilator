@@ -137,8 +137,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     pub(crate) fn stmt(&mut self, s: Statement<'d>) {
         if self.disable_scan.is_none() {
-            let (mut all, mut in_fork) = (HashSet::new(), HashSet::new());
-            scan_disables(s, false, &mut all, &mut in_fork);
+            let (mut all, mut in_fork, mut fork_blocks) =
+                (HashSet::new(), HashSet::new(), HashSet::new());
+            scan_disables(s, false, &mut all, &mut in_fork, &mut fork_blocks);
+            // a block inside a fork branch that is disabled from outside the branch
+            in_fork.extend(all.intersection(&fork_blocks).cloned());
+            // a block disabled by another process or subroutine (LRM 9.6.2)
+            if !self.cx.in_class {
+                let ext = self.cx.external_disables().clone();
+                all.extend(ext.iter().cloned());
+                in_fork.extend(ext.iter().cloned());
+            }
             self.disable_scan = Some((all, in_fork));
         }
         self.set_loc(s.source_range());
@@ -360,6 +369,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let sid = self.scope_id(id);
             self.b
                 .emit(vt, carc_ir::Op::Disable(carc_ir::Target::Scope(sid)));
+        } else if sym.kind() == sv_lang_kinds::SymbolKind::StatementBlock {
+            // A block this thread already left (and nobody else runs in): no effect (LRM 9.6.2).
         } else {
             self.unsup(sp, "disable of a block outside the current thread");
         }
@@ -1752,7 +1763,14 @@ fn scan_disables(
     in_fork: bool,
     all: &mut HashSet<SymbolId>,
     forked: &mut HashSet<SymbolId>,
+    fork_blocks: &mut HashSet<SymbolId>,
 ) {
+    if in_fork
+        && s.kind() == SK::Block
+        && let Some(b) = s.block_symbol().filter(|b| !b.name().is_empty())
+    {
+        fork_blocks.insert(b.id());
+    }
     if s.kind() == SK::Disable
         && let Some(sym) = s.disable_target().and_then(|t| t.referenced_symbol())
     {
@@ -1766,7 +1784,7 @@ fn scan_disables(
             && s.block_kind() != Some(sv_lang::StatementBlockKind::Sequential));
     for n in s.as_sem_node().children() {
         if let Some(c) = n.as_statement() {
-            scan_disables(c, in_fork, all, forked);
+            scan_disables(c, in_fork, all, forked, fork_blocks);
         }
     }
 }
@@ -1779,4 +1797,74 @@ fn statements_all(s: Statement<'_>) -> Vec<Statement<'_>> {
         .into_iter()
         .filter_map(|n| n.as_statement())
         .collect()
+}
+
+impl<'a, 'd> crate::expr::Cx<'a, 'd> {
+    /// The named blocks of this definition that a `disable` in another process or subroutine
+    /// names (computed once). Such a block must be entered as a scope so that the other thread
+    /// can end it.
+    pub(crate) fn external_disables(&mut self) -> &HashSet<SymbolId> {
+        if self.ext_disables.is_none() {
+            let mut blocks = std::collections::HashMap::new();
+            let mut dis: std::collections::HashMap<SymbolId, HashSet<usize>> =
+                std::collections::HashMap::new();
+            let mut p = 0;
+            walk_disable_members(self.info().body, &mut p, &mut blocks, &mut dis);
+            let ext = dis
+                .into_iter()
+                .filter(|(b, ps)| blocks.get(b).is_some_and(|own| ps.iter().any(|q| q != own)))
+                .map(|(b, _)| b)
+                .collect();
+            self.ext_disables = Some(ext);
+        }
+        self.ext_disables.as_ref().expect("computed")
+    }
+}
+
+/// Number the processes and subroutines below `body` and record, per named block, the one that
+/// declares it and, per `disable` target, the ones that name it.
+fn walk_disable_members<'d>(
+    body: sv_lang::Symbol<'d>,
+    p: &mut usize,
+    blocks: &mut std::collections::HashMap<SymbolId, usize>,
+    dis: &mut std::collections::HashMap<SymbolId, HashSet<usize>>,
+) {
+    for m in body.members() {
+        match m.kind() {
+            sv_lang_kinds::SymbolKind::ProceduralBlock | sv_lang_kinds::SymbolKind::Subroutine => {
+                if let Some(st) = m.body() {
+                    collect_disables(st, *p, blocks, dis);
+                }
+                *p += 1;
+            }
+            sv_lang_kinds::SymbolKind::GenerateBlock
+            | sv_lang_kinds::SymbolKind::GenerateBlockArray => {
+                walk_disable_members(m, p, blocks, dis);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_disables(
+    s: Statement<'_>,
+    p: usize,
+    blocks: &mut std::collections::HashMap<SymbolId, usize>,
+    dis: &mut std::collections::HashMap<SymbolId, HashSet<usize>>,
+) {
+    if s.kind() == SK::Block
+        && let Some(b) = s.block_symbol().filter(|b| !b.name().is_empty())
+    {
+        blocks.entry(b.id()).or_insert(p);
+    }
+    if s.kind() == SK::Disable
+        && let Some(sym) = s.disable_target().and_then(|t| t.referenced_symbol())
+    {
+        dis.entry(sym.id()).or_default().insert(p);
+    }
+    for n in s.as_sem_node().children() {
+        if let Some(c) = n.as_statement() {
+            collect_disables(c, p, blocks, dis);
+        }
+    }
 }

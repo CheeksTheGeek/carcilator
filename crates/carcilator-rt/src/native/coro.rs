@@ -558,10 +558,29 @@ impl<W: 'static> Kernel<W> {
             4
         } else if !self.th[t as usize].alive {
             0
+        } else if self.th[t as usize].suspended {
+            3
         } else if t == self.cur {
             1
         } else {
             2
+        }
+    }
+
+    /// `p.suspend()`.
+    pub fn proc_suspend(&mut self, p: &Value) {
+        let Ok(t) = self.proc_tid(p) else { return };
+        if self.th[t as usize].alive {
+            self.th[t as usize].suspended = true;
+        }
+    }
+
+    /// `p.resume()`.
+    pub fn proc_resume(&mut self, p: &Value) {
+        let Ok(t) = self.proc_tid(p) else { return };
+        let m = &mut self.th[t as usize];
+        if m.alive && std::mem::take(&mut m.suspended) && std::mem::take(&mut m.susp_pending) {
+            self.wake(t);
         }
     }
 

@@ -444,6 +444,10 @@ pub struct Thread<W> {
     /// (`u32::MAX`: none). LRM 24.3: the run ends when every such thread has ended; `$exit`
     /// ends the ones of one program.
     pub prog: u32,
+    /// `process::suspend` was called on the thread; it does not run until `resume`.
+    pub suspended: bool,
+    /// A run of the suspended thread was held back; `resume` queues it again.
+    pub susp_pending: bool,
 }
 
 /// The comb regions' queue: woken threads by level, first in first out within a level. A thread
@@ -1387,6 +1391,8 @@ impl<W> Kernel<W> {
             cont: u32::MAX,
             level: 0,
             prog: u32::MAX,
+            suspended: false,
+            susp_pending: false,
         });
         (self.th.len() - 1) as u32
     }
@@ -2520,6 +2526,10 @@ impl<W> Kernel<W> {
     fn run_thread(&mut self, w: &mut W, tid: u32) {
         self.th[tid as usize].queued = false;
         if !self.th[tid as usize].alive {
+            return;
+        }
+        if self.th[tid as usize].suspended {
+            self.th[tid as usize].susp_pending = true;
             return;
         }
         // a violation report flush point (LRM 12.5.3.1): the process resumes

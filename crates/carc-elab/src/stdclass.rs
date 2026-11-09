@@ -223,6 +223,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 Some(self.fit(v, ty))
             }
             "kill" => Some(sys(self, SysFn::ProcKill, void)),
+            "suspend" => Some(sys(self, SysFn::ProcSuspend, void)),
+            "resume" => Some(sys(self, SysFn::ProcResume, void)),
             "get_randstate" => {
                 let st = self.b.types().string();
                 Some(sys(self, SysFn::ProcRandstate, st))

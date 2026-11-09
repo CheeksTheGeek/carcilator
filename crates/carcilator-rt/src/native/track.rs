@@ -15,16 +15,144 @@ pub fn snap<T, const N: usize>(first: &T) -> [u8; N] {
 }
 
 /// Do the bytes `lo..hi` of `a` and `b` (two values of one type) differ? (The pieces of a wide
-/// output whose readers are woken by byte range.)
+/// output whose readers are woken by byte range.) Branch-free for a constant range: 16-byte vector
+/// loads xor-ed and or-ed (the last one overlapping the previous when the length is not a multiple of
+/// 16), 8/4/2/1-byte loads below 16 bytes; libc `bcmp` (a call, 40-50 instructions for 33-64 bytes)
+/// is not involved. `CARC_NO_*` switches do not exist for this: the result is exact. v8-widechg.
 #[inline(always)]
 pub fn ne_range<T>(a: &T, b: &T, lo: usize, hi: usize) -> bool {
     let n = std::mem::size_of::<T>();
     debug_assert!(lo <= hi && hi <= n);
-    // SAFETY: `a` and `b` are valid for `size_of::<T>()` bytes, read as plain bytes.
+    let len = hi - lo;
+    // SAFETY: `a` and `b` are valid for `size_of::<T>()` bytes and every load below lies in
+    // `lo..hi`, read unaligned as plain bytes.
     unsafe {
-        let x = std::slice::from_raw_parts(std::ptr::from_ref(a).cast::<u8>(), n);
-        let y = std::slice::from_raw_parts(std::ptr::from_ref(b).cast::<u8>(), n);
-        x[lo..hi] != y[lo..hi]
+        let pa = std::ptr::from_ref(a).cast::<u8>().add(lo);
+        let pb = std::ptr::from_ref(b).cast::<u8>().add(lo);
+        ne_bytes(pa, pb, len)
+    }
+}
+
+/// Bit `i` set when byte `i` of `a` and `b` (two values of one type of 16 to 64 bytes) differ: one
+/// vector compare per 16 bytes, the last one overlapping the previous when the size is not a multiple
+/// of 16. The pieces of a wide output with several reader sets test the mask instead of comparing
+/// byte ranges one by one.
+#[inline(always)]
+pub fn diff_t<T>(a: &T, b: &T) -> u64 {
+    let n = std::mem::size_of::<T>();
+    debug_assert!((16..=64).contains(&n));
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::{__m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8};
+        let (pa, pb) = (
+            std::ptr::from_ref(a).cast::<u8>(),
+            std::ptr::from_ref(b).cast::<u8>(),
+        );
+        let eq = |j: usize| -> u64 {
+            // SAFETY: `j + 16 <= n`, both values are valid for `n` bytes; SSE2 is the x86_64 baseline.
+            let e = unsafe {
+                _mm_movemask_epi8(_mm_cmpeq_epi8(
+                    _mm_loadu_si128(pa.add(j).cast::<__m128i>()),
+                    _mm_loadu_si128(pb.add(j).cast::<__m128i>()),
+                ))
+            } as u32;
+            u64::from(!e & 0xffff) << j
+        };
+        let mut m = 0u64;
+        let mut j = 0;
+        while j + 16 <= n {
+            m |= eq(j);
+            j += 16;
+        }
+        if j < n {
+            m |= eq(n - 16);
+        }
+        m
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        // SAFETY: both values are valid for `n` bytes.
+        let (x, y) = unsafe {
+            (
+                std::slice::from_raw_parts(std::ptr::from_ref(a).cast::<u8>(), n),
+                std::slice::from_raw_parts(std::ptr::from_ref(b).cast::<u8>(), n),
+            )
+        };
+        let mut m = 0u64;
+        for j in 0..n {
+            m |= u64::from(x[j] != y[j]) << j;
+        }
+        m
+    }
+}
+
+/// Do `a` and `b` differ (all their bytes, `ne_range` over the whole value)?
+#[inline(always)]
+pub fn ne_all<T>(a: &T, b: &T) -> bool {
+    ne_range(a, b, 0, std::mem::size_of::<T>())
+}
+
+/// Do the `len` bytes at `pa` and `pb` differ?
+///
+/// # Safety
+/// Both pointers are valid for reads of `len` bytes.
+#[inline(always)]
+unsafe fn ne_bytes(pa: *const u8, pb: *const u8, len: usize) -> bool {
+    use std::ptr::read_unaligned as rd;
+    // SAFETY: the caller guarantees `len` readable bytes; every offset below is within `0..len`.
+    unsafe {
+        if len > 64 {
+            // a long range: libc's vector compare is shorter than an unrolled SSE2 one
+            let x = std::slice::from_raw_parts(pa, len);
+            let y = std::slice::from_raw_parts(pb, len);
+            return x != y;
+        }
+        if len >= 16 {
+            #[cfg(target_arch = "x86_64")]
+            {
+                use std::arch::x86_64::{
+                    __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_or_si128,
+                    _mm_setzero_si128, _mm_xor_si128,
+                };
+                let ld = |p: *const u8, i: usize| _mm_loadu_si128(p.add(i).cast::<__m128i>());
+                let mut acc = _mm_xor_si128(ld(pa, 0), ld(pb, 0));
+                let mut i = 16;
+                while i + 16 <= len {
+                    acc = _mm_or_si128(acc, _mm_xor_si128(ld(pa, i), ld(pb, i)));
+                    i += 16;
+                }
+                if i < len {
+                    let t = len - 16;
+                    acc = _mm_or_si128(acc, _mm_xor_si128(ld(pa, t), ld(pb, t)));
+                }
+                return _mm_movemask_epi8(_mm_cmpeq_epi8(acc, _mm_setzero_si128())) != 0xffff;
+            }
+            #[cfg(not(target_arch = "x86_64"))]
+            {
+                let x = std::slice::from_raw_parts(pa, len);
+                let y = std::slice::from_raw_parts(pb, len);
+                return x != y;
+            }
+        }
+        if len >= 8 {
+            let t = len - 8;
+            return (rd(pa.cast::<u64>()) ^ rd(pb.cast::<u64>()))
+                | (rd(pa.add(t).cast::<u64>()) ^ rd(pb.add(t).cast::<u64>()))
+                != 0;
+        }
+        if len >= 4 {
+            let t = len - 4;
+            return (rd(pa.cast::<u32>()) ^ rd(pb.cast::<u32>()))
+                | (rd(pa.add(t).cast::<u32>()) ^ rd(pb.add(t).cast::<u32>()))
+                != 0;
+        }
+        if len >= 2 {
+            let t = len - 2;
+            return (rd(pa.cast::<u16>()) ^ rd(pb.cast::<u16>()))
+                | (rd(pa.add(t).cast::<u16>()) ^ rd(pb.add(t).cast::<u16>()))
+                != 0;
+        }
+        len == 1 && *pa != *pb
     }
 }
 
@@ -92,5 +220,51 @@ mod tests {
         s.e = 9;
         let m = diff(&before, &snap(&s.a));
         assert_ne!(m & (1 << 30), 0);
+    }
+
+    #[test]
+    fn ne_range_equals_the_slice_compare_for_every_range() {
+        const N: usize = 80;
+        let a: [u8; N] = std::array::from_fn(|i| (i * 7 + 3) as u8);
+        for lo in 0..=N {
+            for hi in lo..=N {
+                // equal everywhere, then one differing byte at every position
+                assert!(!ne_range(&a, &a, lo, hi), "{lo}..{hi} equal");
+                for k in 0..N {
+                    let mut b = a;
+                    b[k] ^= 0x40;
+                    assert_eq!(
+                        ne_range(&a, &b, lo, hi),
+                        (lo..hi).contains(&k),
+                        "{lo}..{hi} byte {k}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn diff_t_flags_exactly_the_differing_bytes() {
+        for n in [17usize, 24, 32, 33, 46, 56, 64] {
+            // sizes are types: use arrays of u8 through a macro-free dispatch
+            fn run<const N: usize>() {
+                let a: [u8; N] = std::array::from_fn(|i| (i * 5 + 1) as u8);
+                assert_eq!(diff_t(&a, &a), 0);
+                for k in 0..N {
+                    let mut b = a;
+                    b[k] ^= 1;
+                    assert_eq!(diff_t(&a, &b), 1u64 << k, "N={N} byte {k}");
+                }
+            }
+            match n {
+                17 => run::<17>(),
+                24 => run::<24>(),
+                32 => run::<32>(),
+                33 => run::<33>(),
+                46 => run::<46>(),
+                56 => run::<56>(),
+                _ => run::<64>(),
+            }
+        }
     }
 }

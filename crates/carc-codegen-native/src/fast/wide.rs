@@ -1086,6 +1086,54 @@ pub fn w_put(dst: &mut [u64], wv: u32, l: i64, w: u32, v: u128) {
         w_ins(dst, wv, l, w, &w_from::<2>(v));
     }
 }
+/// `w_put` that says whether a stored limb differs from the one it replaced (write-time change
+/// detection of a cluster output, `widechg.rs`).
+#[inline(always)]
+pub fn w_put_c(dst: &mut [u64], wv: u32, l: i64, w: u32, v: u128) -> bool {
+    if l >= 0 && l + i64::from(w) <= i64::from(wv) {
+        let q = (l >> 6) as usize;
+        let b = (l & 63) as u32;
+        let m: u128 = if w >= 128 { !0 } else { (1u128 << w) - 1 };
+        let v = v & m;
+        let win = m << b;
+        let cur = u128::from(dst[q]) | if q + 1 < dst.len() { u128::from(dst[q + 1]) << 64 } else { 0 };
+        let nw = (cur & !win) | ((v << b) & win);
+        let mut ch = nw != cur;
+        dst[q] = nw as u64;
+        if q + 1 < dst.len() { dst[q + 1] = (nw >> 64) as u64; }
+        if b != 0 && w + b > 128 {
+            let (m3, v3) = ((m >> (128 - b)) as u64, (v >> (128 - b)) as u64);
+            let o3 = dst[q + 2];
+            let n3 = (o3 & !m3) | (v3 & m3);
+            ch |= n3 != o3;
+            dst[q + 2] = n3;
+        }
+        ch
+    } else {
+        w_ins_c(dst, wv, l, w, &w_from::<2>(v))
+    }
+}
+/// `w_ins` that says whether a stored limb differs from the one it replaced.
+#[inline(always)]
+pub fn w_ins_c(dst: &mut [u64], wv: u32, l: i64, w: u32, src: &[u64]) -> bool {
+    let lo = if l < 0 { 0 } else { l };
+    let hi = { let e = l.saturating_add(i64::from(w)); if e < i64::from(wv) { e } else { i64::from(wv) } };
+    let mut p = lo;
+    let mut ch = false;
+    while p < hi {
+        let q = (p / 64) as usize;
+        let b = (p % 64) as u32;
+        let n = { let (x, y) = (i64::from(64 - b), hi - p); if x < y { x } else { y } } as u32;
+        let v = w_limb(src, w, p - l);
+        let m = if n == 64 { !0u64 } else { (1u64 << n) - 1 };
+        let o = dst[q];
+        let nd = (o & !(m << b)) | ((v & m) << b);
+        ch |= nd != o;
+        dst[q] = nd;
+        p += i64::from(n);
+    }
+    ch
+}
 /// Replace bits `[l +: w]` of `dst` (a `wv`-bit value) by the low `w` bits of `src`; bits outside the
 /// vector are ignored.
 #[inline(always)]

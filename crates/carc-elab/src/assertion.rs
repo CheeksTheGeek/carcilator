@@ -191,7 +191,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let trees = self.cx.design.syntax_trees();
         let text = crate::defdis::text_for(&trees, |t| s.syntax(t), self.cx.checker_inst)?;
         let info = self.cx.info();
-        crate::defdis::parse(&text, &|n| info.var_by_name.get(n).copied())
+        let d = crate::defdis::parse(&text, &|n| info.var_by_name.get(n).copied());
+        if d.is_none() {
+            // Not silently ignored: the assertion would fire while the design is in reset.
+            self.unsup(
+                s.source_range(),
+                &format!("default disable iff ({text}): this condition form"),
+            );
+        }
+        d
     }
 
     /// The value of a default disable condition.

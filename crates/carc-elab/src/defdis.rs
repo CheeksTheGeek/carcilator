@@ -17,18 +17,18 @@ use sv_lang_kinds::SyntaxKind as SK;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DisExpr {
     Var(VarId),
-    Const(bool),
+    Const(u64),
     Not(Box<DisExpr>),
     And(Box<DisExpr>, Box<DisExpr>),
     Or(Box<DisExpr>, Box<DisExpr>),
-    /// `var == const` (or `!=` when the flag is set).
-    Eq(VarId, bool, bool),
+    /// `var <op> const` (`==`, `!=`, `<`, `<=`, `>`, `>=`).
+    Cmp(VarId, BinOp, u64),
 }
 
 #[derive(Debug, PartialEq)]
 enum Tok {
     Id(String),
-    Num(bool),
+    Num(u64),
     Op(&'static str),
 }
 
@@ -36,7 +36,7 @@ fn lex(s: &str) -> Option<Vec<Tok>> {
     let b: Vec<char> = s.chars().collect();
     let mut i = 0;
     let mut out = Vec::new();
-    const OPS: [&str; 10] = ["!==", "===", "!=", "==", "&&", "||", "!", "~", "(", ")"];
+    const OPS: [&str; 14] = ["!==", "===", "!=", "==", "<=", ">=", "&&", "||", "<", ">", "!", "~", "(", ")"];
     while i < b.len() {
         let c = b[i];
         if c.is_whitespace() {
@@ -63,24 +63,50 @@ fn lex(s: &str) -> Option<Vec<Tok>> {
                 i += 1;
             }
             let t: String = b[st..i].iter().collect();
-            // The digits after the base letter (`1'b0` -> `0`, `'1` -> `1`); a bare number is decimal.
-            let digits = match t.rfind('\'') {
+            // `8'hFF` -> 255, `'1` -> 1, a bare number is decimal.
+            let (radix, digits) = match t.rfind('\'') {
                 Some(p) => {
                     let r = t[p + 1..].trim_start_matches(['s', 'S']);
                     match r.chars().next() {
-                        Some(c) if "bBdDhHoO".contains(c) && r.len() > 1 => &r[1..],
-                        _ => r,
+                        Some(c) if "bBdDhHoO".contains(c) && r.len() > 1 => (
+                            match c.to_ascii_lowercase() {
+                                'b' => 2,
+                                'o' => 8,
+                                'h' => 16,
+                                _ => 10,
+                            },
+                            &r[1..],
+                        ),
+                        _ => (10, r),
                     }
                 }
-                None => t.as_str(),
+                None => (10, t.as_str()),
             };
-            let nz = digits.chars().any(|c| c != '0' && c != '_');
-            out.push(Tok::Num(nz));
+            let v = u64::from_str_radix(&digits.replace('_', ""), radix).ok()?;
+            out.push(Tok::Num(v));
             continue;
         }
         return None;
     }
     Some(out)
+}
+
+/// `l <op> r` of a variable and a constant (either order).
+fn cmp(l: DisExpr, op: BinOp, r: DisExpr) -> Option<DisExpr> {
+    match (l, r) {
+        (DisExpr::Var(v), DisExpr::Const(c)) => Some(DisExpr::Cmp(v, op, c)),
+        (DisExpr::Const(c), DisExpr::Var(v)) => {
+            let flipped = match op {
+                BinOp::Lt => BinOp::Gt,
+                BinOp::Le => BinOp::Ge,
+                BinOp::Gt => BinOp::Lt,
+                BinOp::Ge => BinOp::Le,
+                o => o,
+            };
+            Some(DisExpr::Cmp(v, flipped, c))
+        }
+        _ => None,
+    }
 }
 
 struct P<'a> {
@@ -116,19 +142,37 @@ impl P<'_> {
     }
 
     fn eq(&mut self) -> Option<DisExpr> {
-        let l = self.un()?;
-        for (o, neg) in [("==", false), ("===", false), ("!=", true), ("!==", true)] {
-            if self.op(o) {
-                let r = self.un()?;
-                return match (l, r) {
-                    (DisExpr::Var(v), DisExpr::Const(c)) | (DisExpr::Const(c), DisExpr::Var(v)) => {
-                        Some(DisExpr::Eq(v, c, neg))
-                    }
-                    _ => None,
-                };
-            }
+        let mut l = self.rel()?;
+        loop {
+            let op = [
+                ("==", BinOp::Eq),
+                ("===", BinOp::Eq),
+                ("!=", BinOp::Ne),
+                ("!==", BinOp::Ne),
+            ]
+            .into_iter()
+            .find(|(o, _)| self.op(o))
+            .map(|(_, b)| b);
+            let Some(op) = op else { return Some(l) };
+            l = cmp(l, op, self.rel()?)?;
         }
-        Some(l)
+    }
+
+    fn rel(&mut self) -> Option<DisExpr> {
+        let mut l = self.un()?;
+        loop {
+            let op = [
+                ("<=", BinOp::Le),
+                (">=", BinOp::Ge),
+                ("<", BinOp::Lt),
+                (">", BinOp::Gt),
+            ]
+            .into_iter()
+            .find(|(o, _)| self.op(o))
+            .map(|(_, b)| b);
+            let Some(op) = op else { return Some(l) };
+            l = cmp(l, op, self.un()?)?;
+        }
     }
 
     fn un(&mut self) -> Option<DisExpr> {
@@ -246,7 +290,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let x = self.b.read(Place::Var(*v), ty);
                 self.cond_bit(x)
             }
-            DisExpr::Const(c) => self.b.uint(1, u64::from(*c)),
+            DisExpr::Const(c) => self.b.uint(1, u64::from(*c != 0)),
             DisExpr::Not(e) => {
                 let c = self.dis_value(e);
                 self.b.un(UnOp::LogNot, c)
@@ -259,14 +303,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let (a, b) = (self.dis_value(a), self.dis_value(b));
                 self.b.bin(BinOp::LogOr, a, b)
             }
-            DisExpr::Eq(v, c, neg) => {
-                let x = self.dis_value(&DisExpr::Var(*v));
-                // `v == 1'b1` is the condition itself, `v == 1'b0` its negation.
-                if *c != *neg {
-                    x
-                } else {
-                    self.b.un(UnOp::LogNot, x)
-                }
+            DisExpr::Cmp(v, op, c) => {
+                let ty = self.cx.info().var_ty[v.index()];
+                let x = self.b.read(Place::Var(*v), ty);
+                let k = self.b.uint(64, *c);
+                let k = self.fit(k, ty);
+                self.b.bin(*op, x, k)
             }
         }
     }

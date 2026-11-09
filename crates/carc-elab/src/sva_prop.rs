@@ -246,7 +246,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             }
             Prop::Not(q) => {
                 let inner = self.prop_out(q, start)?;
-                let mut fails = inner.bads.iter().copied();
+                // An unbounded sequence under `not` cannot be shown to fail (its attempts are
+                // merged), so the negation passes wherever the sequence does not match.
+                let unbounded_seq = matches!(&**q, Prop::Seq(s) | Prop::Strength(s) if latency(s).is_none());
+                let mut fails = inner.bads.iter().copied().filter(|_| !unbounded_seq);
                 let first = fails.next();
                 let any_fail =
                     first.map(|f| fails.fold(f, |a, b| self.lw.b.bin(BinOp::LogOr, a, b)));

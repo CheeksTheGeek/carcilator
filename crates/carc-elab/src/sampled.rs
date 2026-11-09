@@ -371,7 +371,9 @@ pub(crate) fn finish_samples<'d>(
         }
         lw.b.ret(None);
         let body = lw.b.finish();
-        push_proc(out, ProcKind::Always, Sensitivity::Explicit(clock), body);
+        // Assertions evaluate in the Reactive region (after Active and NBA), so the chain advances
+        // there too: its non-blocking writes land after the assertions of this tick have read it.
+        push_proc(out, ProcKind::Reactive, Sensitivity::Explicit(clock), body);
     }
     // Clocked covergroups: one process per type samples the instances this module instance built.
     let clocks = std::mem::take(&mut cx.samp.cov_clocks);

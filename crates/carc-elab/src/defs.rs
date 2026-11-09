@@ -2470,6 +2470,10 @@ fn lower_proc<'d>(
     {
         lw.clock = Some(ev.clone());
         sens = Sensitivity::Explicit(ev);
+        // IEEE 1800-2023 16.14.1: the action blocks run in the Reactive region, with current values.
+        if kind == ProcKind::Always {
+            kind = ProcKind::Reactive;
+        }
     } else if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion
         && lw.clock.is_none()
         && let Some(ci) = lw.default_clocking()
@@ -2478,6 +2482,9 @@ fn lower_proc<'d>(
         // IEEE 1800-2023 16.14.6: the default clocking is the inferred clock.
         lw.clock = Some(ev.clone());
         sens = Sensitivity::Explicit(ev);
+        if kind == ProcKind::Always {
+            kind = ProcKind::Reactive;
+        }
     }
     // A module-level deferred immediate assertion (`assert #0 (c);`) arrives as an `always`
     // with no timing control; it is evaluated like `always_comb` (IEEE 1800-2023 16.4).

@@ -674,6 +674,9 @@ pub(crate) struct Pb<'d> {
     pub recv_sym: Option<SymbolId>,
     /// The handle chain of the nested object whose constraints are being translated.
     pub prefix: Vec<SymbolId>,
+    /// `std::randomize` arguments that are expressions (`obj.x`, `a[i]`): the expression and
+    /// the variable it stands for.
+    pub exprs: Vec<(Expression<'d>, (u32, u32, bool))>,
     /// Calls of user functions with a random argument may be deferred (18.5.12): see `calls`.
     pub defer_ok: bool,
     /// The deferred calls: the call expression and the argument slot that holds its value in
@@ -701,11 +704,40 @@ impl<'d> Pb<'d> {
             items: HashMap::new(),
             recv_sym: None,
             prefix: Vec::new(),
+            exprs: Vec::new(),
             defer_ok: false,
             calls: Vec::new(),
             frozen: Vec::new(),
             phase_arg: None,
         }
+    }
+}
+
+/// Do two expressions denote the same object (same members, same indices)?
+fn expr_same(a: Expression<'_>, b: Expression<'_>) -> bool {
+    if a.kind() != b.kind() {
+        return false;
+    }
+    match a.kind() {
+        EK::NamedValue => a.referenced_symbol().map(|s| s.id()) == b.referenced_symbol().map(|s| s.id()),
+        EK::MemberAccess => {
+            let ba = a.operands().first().copied().or_else(|| a.operand());
+            let bb = b.operands().first().copied().or_else(|| b.operand());
+            a.member_symbol().map(|s| s.id()) == b.member_symbol().map(|s| s.id())
+                && matches!((ba, bb), (Some(x), Some(y)) if expr_same(x, y))
+        }
+        EK::ElementSelect => {
+            matches!((a.select_value(), b.select_value()), (Some(x), Some(y)) if expr_same(x, y))
+                && matches!((a.selector(), b.selector()), (Some(x), Some(y)) if expr_same(x, y))
+        }
+        EK::Conversion => matches!(
+            (a.conversion_operand(), b.conversion_operand()),
+            (Some(x), Some(y)) if expr_same(x, y)
+        ),
+        _ => match (const_of(a), const_of(b)) {
+            (Some(x), Some(y)) => x == y,
+            _ => false,
+        },
     }
 }
 
@@ -779,7 +811,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// Is `e` (or anything below it) a random variable of the program?
     fn mentions_rand(&self, pb: &Pb<'d>, e: Expression<'d>) -> bool {
-        if self.rand_ref(pb, e).is_some() {
+        if self.rand_ref(pb, e).is_some() || self.expr_target(pb, e).is_some() {
             return true;
         }
         if e.kind() == EK::NamedValue
@@ -799,6 +831,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             .into_iter()
             .filter_map(|c| c.as_expression())
             .any(|c| self.mentions_rand(pb, c))
+    }
+
+    /// The variable of a `std::randomize` argument expression that `e` repeats.
+    fn expr_target(&self, pb: &Pb<'d>, e: Expression<'d>) -> Option<(u32, u32, bool)> {
+        if pb.exprs.is_empty() || !matches!(e.kind(), EK::MemberAccess | EK::ElementSelect) {
+            return None;
+        }
+        pb.exprs
+            .iter()
+            .find(|(x, _)| expr_same(*x, e))
+            .map(|(_, v)| *v)
     }
 
     /// Does `e` name a loop variable of a `foreach` being unrolled (its value is known here, but
@@ -887,6 +930,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// The solver variable an expression denotes (a scalar, or an element with constant or
     /// loop-variable indices).
     fn var_of_expr(&mut self, pb: &mut Pb<'d>, e: Expression<'d>) -> Option<(u32, u32, bool)> {
+        if let Some(t) = self.expr_target(pb, e) {
+            return Some(t);
+        }
         if let Some(id) = self.rand_ref(pb, e) {
             if let Some(&(v, w, s)) = pb.locals.get(&id) {
                 return Some((v, w, s));
@@ -2985,6 +3031,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 && let Some(sym) = target.referenced_symbol()
             {
                 pb.locals.insert(vec![sym.id()], (k, w, s));
+            } else {
+                pb.exprs.push((target, (k, w, s)));
             }
             targets.push(T::Scalar(place, pty, w));
         }

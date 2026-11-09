@@ -2826,16 +2826,20 @@ type Known = Option<(u128, u128, u32, bool)>;
 /// Collect the bit patterns that the unconditional constraint `n` fixes (`x[l +: w] == c`,
 /// `x & m == c`, `x % 2^k == c`, joined by `&&`): drawing a value that already has those bits
 /// keeps alignment-style constraints from exhausting the search.
-fn known_bits(n: &Node, vars: &[VarInfo], out: &mut Vec<Known>) {
+fn known_bits(n: &Node, target: usize, vars: &[VarInfo], doms: &[Dom], out: &mut Known) {
+    // a constant for now: a literal, or something the propagation has narrowed to one value
     let konst = |x: &Node| match &x.k {
         K::Const(c) => Some(*c),
-        _ => None,
+        _ => {
+            let iv = fwd(x, doms);
+            (iv.0 == iv.1).then_some(iv.0)
+        }
     };
     let full = |w: u32| if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
     match &n.k {
         K::Bin(Bin::LAnd, a, b) => {
-            known_bits(a, vars, out);
-            known_bits(b, vars, out);
+            known_bits(a, target, vars, doms, out);
+            known_bits(b, target, vars, doms, out);
         }
         K::Bin(Bin::Eq, a, b) => {
             let (x, c) = match (konst(a), konst(b)) {
@@ -2844,17 +2848,20 @@ fn known_bits(n: &Node, vars: &[VarInfo], out: &mut Vec<Known>) {
                 _ => return,
             };
             let mut add = |v: usize, mask: u128, val: u128| {
+                if v != target {
+                    return;
+                }
                 let Some(vi) = vars.get(v) else { return };
                 if !vi.active || vi.wide {
                     return;
                 }
                 let m = mask & full(vi.w);
-                let cur = out[v].map_or((0, 0), |k| (k.0, k.1));
+                let cur = out.map_or((0, 0), |k| (k.0, k.1));
                 // a conflict between two patterns is left to the search
                 if cur.0 & m & (cur.1 ^ val) != 0 {
                     return;
                 }
-                out[v] = Some((cur.0 | m, (cur.1 & !m) | (val & m), vi.w, vi.s));
+                *out = Some((cur.0 | m, (cur.1 & !m) | (val & m), vi.w, vi.s));
             };
             match &x.k {
                 K::Sel(a, l) => {
@@ -2878,6 +2885,24 @@ fn known_bits(n: &Node, vars: &[VarInfo], out: &mut Vec<Known>) {
                         add(v, m, cu);
                     }
                 }
+                K::Bin(op @ (Bin::Shl | Bin::Shr), a, b) => {
+                    // `(x << k) == c`: the low `w - k` bits of x are `c >> k`; `(x >> k) == c`:
+                    // the bits of x from `k` up are `c`
+                    if let (Some(v), Some(k)) = (peel_plain_var(a), konst(b))
+                        && (0..i128::from(a.w)).contains(&k)
+                        && a.w < 120
+                        && !a.s
+                    {
+                        let k = k as u32;
+                        let cu = ubits(c, x.w);
+                        if *op == Bin::Shl && cu & full(k) == 0 {
+                            let m = full(a.w - k);
+                            add(v, m, (cu >> k) & m);
+                        } else if *op == Bin::Shr && cu >> (a.w - k) == 0 {
+                            add(v, full(a.w - k) << k, cu << k);
+                        }
+                    }
+                }
                 K::Bin(Bin::Mod, a, b) => {
                     if let (Some(v), Some(k)) = (peel_plain_var(a), konst(b))
                         && k > 0
@@ -2896,7 +2921,7 @@ fn known_bits(n: &Node, vars: &[VarInfo], out: &mut Vec<Known>) {
 }
 
 struct Search<'a> {
-    known: Vec<Known>,
+    vars: &'a [VarInfo],
     dists: &'a [DistInfo],
     level: &'a [i32],
     watch: Vec<Vec<usize>>,
@@ -3001,10 +3026,14 @@ impl Search<'_> {
             }
         }
         let x = d.nth(below(self.rng, d.size()));
-        if let Some(Some((m, val, w, sg))) = self.known.get(v) {
+        let mut known: Known = None;
+        for n in &self.hard {
+            known_bits(n, v, self.vars, doms, &mut known);
+        }
+        if let Some((m, val, w, sg)) = known {
             // the same value with the pinned bits forced
-            let u = (ubits(x, *w) & !m) | val;
-            let y = wrap(u as i128, *w, *sg);
+            let u = (ubits(x, w) & !m) | val;
+            let y = wrap(u as i128, w, sg);
             if d.contains(y) {
                 return y;
             }
@@ -3106,12 +3135,8 @@ fn solve_prob(
             }
         }
     }
-    let mut known: Vec<Known> = vec![None; p.vars.len()];
-    for n in &hard {
-        known_bits(n, &p.vars, &mut known);
-    }
     let mut s = Search {
-        known,
+        vars: &p.vars,
         dists: &p.dists,
         level: &p.level,
         watch,

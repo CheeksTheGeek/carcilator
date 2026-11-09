@@ -4659,6 +4659,18 @@ impl<'a, 'b> Em<'a, 'b> {
                     ),
                 );
             }
+            SysFn::ObjCopy => {
+                let Some(a) = vals.first() else {
+                    return unsup("obj_copy operand");
+                };
+                let n = self.vn(vid);
+                let src = self.vn(*a);
+                let bail = self.bail();
+                let _ = writeln!(
+                    self.out,
+                    "{n} = match dynv::copy_object(&{src}) {{ Ok(c) => c, Err(m) => {{ k.fail(m.to_string()); {bail} }} }};"
+                );
+            }
             SysFn::ArrEq => {
                 let (Some(a), Some(b)) = (vals.first(), vals.get(1)) else {
                     return unsup("arr_eq operands");

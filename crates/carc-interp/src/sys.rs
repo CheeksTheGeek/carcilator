@@ -277,6 +277,16 @@ impl<'d> Interp<'d> {
                     *w,
                 )
             }
+            SysFn::ObjCopy => match ids.first().map(|v| &fr.vals[v.index()]) {
+                Some(Value::Handle(Some(o))) => {
+                    let fields = o.fields.borrow().clone();
+                    Value::Handle(Some(Rc::new(Object {
+                        class: o.class,
+                        fields: Rc::new(std::cell::RefCell::new(fields)),
+                    })))
+                }
+                _ => return Err("null object dereference".into()),
+            },
             SysFn::ArrEq => {
                 let eq = match (ids.first(), ids.get(1)) {
                     (Some(a), Some(b)) => fr.vals[a.index()] == fr.vals[b.index()],

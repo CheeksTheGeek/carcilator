@@ -2271,6 +2271,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.new_object(e, ty)
                 }
             }
+            EK::CopyClass => {
+                let Some(src) = e.copy_class_source() else {
+                    return self.poison(ty);
+                };
+                let h = self.expr(src);
+                self.set_loc(sp);
+                self.sys_emit(ty, carc_ir::SysFn::ObjCopy, vec![carc_ir::Arg::Val(h)])
+            }
             EK::NewCovergroup => self.cov_new(e, ty),
             EK::Call => self.call(e, ty),
             k => {

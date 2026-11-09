@@ -532,6 +532,9 @@ pub enum SysFn {
     /// `ArrEq(a, b) -> bit`: two queues or dynamic arrays of the same type hold equal sizes and
     /// elements (`==`, `===`).
     ArrEq,
+    /// `ObjCopy(h) -> handle`: a new object of the run-time class of `h` with a copy of its
+    /// property values, no constructor run (`new h`, LRM 8.12). A null `h` is a fatal error.
+    ObjCopy,
     /// `StreamStr(stream) -> string`: the whole bytes of the stream as a string (a stream
     /// assigned to a `string`).
     StreamStr,

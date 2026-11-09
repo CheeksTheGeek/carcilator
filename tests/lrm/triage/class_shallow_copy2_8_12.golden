@@ -1,0 +1,4 @@
+PASS 8.12-runtime-class
+PASS 8.12-props-no-ctor
+PASS 8.12-shallow
+PASS 8.12-derived-prop

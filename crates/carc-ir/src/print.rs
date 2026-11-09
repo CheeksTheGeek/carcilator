@@ -479,6 +479,7 @@ impl Printer<'_> {
             SysFn::RandPack => "rand_pack".into(),
             SysFn::StreamStr => "stream_str".into(),
             SysFn::ArrEq => "arr_eq".into(),
+            SysFn::ObjCopy => "obj_copy".into(),
             SysFn::StreamPack { slice } => format!("stream_pack({slice})"),
             SysFn::StreamReorder { slice } => format!("stream_reorder({slice})"),
             SysFn::StreamTake { off, w } => format!("stream_take({off}, {w})"),

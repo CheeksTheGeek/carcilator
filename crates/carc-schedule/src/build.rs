@@ -961,7 +961,10 @@ impl<'a> Sched<'a> {
         let n = self.d.defs[self.d.insts[inst].def].vars[v].name.as_str();
         ["__Vfact", "__Vfsnap", "__Vfepoch", "__Vaepoch", "__Vfon"]
             .iter()
-            .any(|p| n.strip_prefix(p).is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit())))
+            .any(|p| {
+                n.strip_prefix(p)
+                    .is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit()))
+            })
     }
 
     fn cell_name(&self, c: CellId) -> String {

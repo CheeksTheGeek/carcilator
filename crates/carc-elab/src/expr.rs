@@ -697,6 +697,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         &mut self,
         lhs: Expression<'d>,
         rhs: Expression<'d>,
+        nb: bool,
     ) -> Option<ValueId> {
         if lhs.kind() != EK::RangeSelect {
             return None;
@@ -729,8 +730,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let si = self.b.sint(32, i64::from(rr.left) + k * dr);
             let x = self.b.read(BodyBuilder::index(Place::Local(tmp), si), elem);
             let di = self.b.sint(32, a + k * da);
-            self.b
-                .write(BodyBuilder::index(bp.clone(), di), x, WriteKind::Blocking);
+            let kind = if nb {
+                WriteKind::NonBlocking { delay: None }
+            } else {
+                WriteKind::Blocking
+            };
+            self.b.write(BodyBuilder::index(bp.clone(), di), x, kind);
         }
         Some(v)
     }
@@ -3619,8 +3624,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return v;
         }
         if e.assignment_op().is_none()
-            && e.is_nonblocking() != Some(true)
-            && let Some(v) = self.unpacked_slice_assign(lhs, rhs)
+            && e.assignment_timing().is_none()
+            && let Some(v) = self.unpacked_slice_assign(lhs, rhs, e.is_nonblocking() == Some(true))
         {
             return v;
         }

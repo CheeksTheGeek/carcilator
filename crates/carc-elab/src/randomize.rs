@@ -430,8 +430,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 if tc.is_unpacked_struct() {
                     tab.prop_syms.push(m);
-                    let all = !struct_has_rand(&tc);
-                    self.add_struct(&mut tab, m, pidx, &tc, vec![m.id()], Vec::new(), all);
+                    self.add_struct(&mut tab, m, pidx, &tc, vec![m.id()], Vec::new());
                     continue;
                 }
                 let Some((dims, el)) = fixed_dims(&t) else {
@@ -496,9 +495,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// The random members of the unpacked struct `st` (the value of property `m`, reached by the
-    /// members `fpath`) as variables. A member is random when it is declared `rand`/`randc`; a
-    /// struct type with no such member at all is random as a whole when its variable is `rand`.
-    #[allow(clippy::too_many_arguments)]
+    /// members `fpath`) as variables. A member is random only when it is declared `rand`/`randc`
+    /// (18.4: "all of that structure's random members are solved concurrently"); a `rand`
+    /// structure none of whose members is declared random is left untouched.
     fn add_struct(
         &mut self,
         tab: &mut VarTab<'d>,
@@ -507,7 +506,6 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         st: &sv_lang::Type<'d>,
         key: Vec<SymbolId>,
         fpath: Vec<u32>,
-        all: bool,
     ) {
         tab.structs.insert(key.clone());
         for (i, f) in st.fields().enumerate() {
@@ -515,8 +513,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
                 continue;
             };
-            if rm == sv_lang::RandMode::None && !all {
-                continue;
+            // a member without `rand` is random only through a structure type that declares a
+            // random member itself (18.4: "by having a rand or randc modifier in the declaration
+            // of its type")
+            if rm == sv_lang::RandMode::None {
+                let c = ft.canonical();
+                if !(c.is_unpacked_struct() && struct_has_rand(&c)) {
+                    continue;
+                }
             }
             let randc = rm == sv_lang::RandMode::RandC;
             let mut k = key.clone();
@@ -525,8 +529,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             fp.push(i as u32);
             let fc = ft.canonical();
             if fc.is_unpacked_struct() {
-                let nested_all = !struct_has_rand(&fc);
-                self.add_struct(tab, m, pidx, &fc, k, fp, nested_all);
+                self.add_struct(tab, m, pidx, &fc, k, fp);
                 continue;
             }
             let Some((dims, el)) = fixed_dims(&ft) else {

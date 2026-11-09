@@ -1,0 +1,3 @@
+PASS 18.4.assoc-key-as-value
+PASS 18.4.assoc-key-state-constraint-false
+PASS 18.4.assoc-key-state-constraint-true

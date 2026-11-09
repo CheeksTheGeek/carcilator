@@ -1,0 +1,11 @@
+# probe kinds
+PASS 15.4.9.tl-count
+PASS 15.4.9.tl-class-mismatch
+PASS 15.4.9.tl-class-handle
+PASS 15.4.9.tl-real
+PASS 15.4.9.tl-wide
+PASS 15.4.9.tl-fourstate
+PASS 15.4.9.tl-string-literal
+# probe blocked
+PASS 15.4.9.tl-bound-blocks
+PASS 15.4.9.tl-bound-release

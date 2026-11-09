@@ -105,3 +105,22 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE derive_implicit
+module t;
+  class my_sem extends semaphore; int extra = 7; endclass
+  class my_mb extends mailbox #(int);
+    function new(); super.new(1); endfunction
+    function int twice(); int v; void'(try_get(v)); return 2 * v; endfunction
+  endclass
+  my_sem m; my_mb mb;
+  initial begin
+    m = new;
+    chk("15.2.derived-implicit-ctor-zero-keys", m.try_get(1) == 0 && m.extra == 7);
+    m.put(3);
+    chk("15.2.derived-semaphore-put-get", m.try_get(3) > 0 && m.try_get(1) == 0);
+    mb = new;
+    mb.put(4);
+    chk("15.4.derived-mailbox-bound-and-method", mb.try_put(5) == 0 && mb.twice() == 8);
+    $finish;
+  end
+endmodule

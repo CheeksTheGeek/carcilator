@@ -27,3 +27,7 @@ PASS 15.3.handle-shares-bucket
 PASS 15.3.2.negative-put-error
 # probe derive
 PASS 15.2.semaphore-is-class-derivable
+# probe derive_implicit
+PASS 15.2.derived-implicit-ctor-zero-keys
+PASS 15.2.derived-semaphore-put-get
+PASS 15.4.derived-mailbox-bound-and-method

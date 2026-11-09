@@ -642,20 +642,35 @@ fn workspace_toml_with(bytes: usize, off: bool) -> String {
 #[must_use]
 pub fn rustflags_for(workspace: &Path, existing: &str) -> String {
     let base = rustflags(existing);
+    match unroll_flag(workspace, &base) {
+        None => base,
+        Some(f) if base.is_empty() => f,
+        Some(f) => format!("{base} {f}"),
+    }
+}
+
+/// The `-C llvm-args=-unroll-threshold=<n>` flag of the generated workspace at `workspace`: `Some` when its manifest
+/// carries the marker ([`UNROLL_MARK`]), the threshold is not switched off and `existing` does not set one itself.
+#[must_use]
+pub fn unroll_flag(workspace: &Path, existing: &str) -> Option<String> {
     let marked = std::fs::read_to_string(workspace.join("Cargo.toml"))
         .is_ok_and(|t| t.starts_with(UNROLL_MARK));
     let n = std::env::var("CARC_UNROLL_THRESHOLD")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(UNROLL_THRESHOLD);
-    if !marked || n == 0 || base.contains("unroll-threshold") {
-        return base;
+    if !marked || n == 0 || existing.contains("unroll-threshold") {
+        return None;
     }
-    if base.is_empty() {
-        format!("-C llvm-args=-unroll-threshold={n}")
-    } else {
-        format!("{base} -C llvm-args=-unroll-threshold={n}")
-    }
+    Some(format!("-C llvm-args=-unroll-threshold={n}"))
+}
+
+/// The manifest of the workspace that builds the runtime crate alone (`carcilator::rtpool`): a generated design's
+/// workspace manifest, with the one member `anchor` instead of `c/*`, so that the runtime crate gets the same profile
+/// (opt-level 2, 16 codegen units, ...) and cargo reuses the build in the design's target directory.
+#[must_use]
+pub fn rt_pool_manifest() -> String {
+    WORKSPACE_TOML.replace("members = [\"c/*\"]", "members = [\"anchor\"]")
 }
 
 const WORKSPACE_TOML: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"c/*\"]\n\n[profile.release]\nopt-level = 2\ncodegen-units = 16\nlto = \"off\"\ndebug = false\nincremental = false\n";

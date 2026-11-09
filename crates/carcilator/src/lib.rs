@@ -12,6 +12,7 @@ pub mod interp_run;
 pub mod libcreate;
 pub mod makejson;
 pub mod pipeline;
+pub mod rtpool;
 pub mod rust_run;
 pub mod stats;
 

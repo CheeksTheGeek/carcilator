@@ -191,21 +191,55 @@ pub(crate) fn cargo_build(
     if std::env::var_os("CARC_CARGO_TIMINGS").is_some() {
         cmd.arg("--timings");
     }
-    let mut flags = std::env::var("RUSTFLAGS").unwrap_or_default();
-    if let Some(n) = rustc_threads(workspace) {
-        // rustc's parallel front end (type check and borrow check of the bodies run on `n`
-        // threads) needs the nightly flag; `RUSTC_BOOTSTRAP` allows it on the pinned stable.
-        if !flags.is_empty() {
-            flags.push(' ');
+    let user_flags = std::env::var("RUSTFLAGS").unwrap_or_default();
+    let threads = rustc_threads(workspace);
+    // rustc's parallel front end (type check and borrow check of the bodies run on `n` threads)
+    // needs the nightly flag; `RUSTC_BOOTSTRAP` allows it on the pinned stable.
+    let prebuilt = if crate::rtpool::enabled() {
+        crate::rtpool::seed(workspace, package, target, &user_flags)
+    } else {
+        None
+    };
+    if let Some(pre) = prebuilt {
+        // The design-dependent flags go to the generated crates only (`rustflags` of the profile),
+        // so the runtime and its dependencies build the same way for every design and come from
+        // the pool (`rtpool`). `RUSTFLAGS` is the same for every design too.
+        let mut member: Vec<String> = threads
+            .map(|n| format!("-Zthreads={n}"))
+            .into_iter()
+            .collect();
+        member.extend(carc_codegen_native::unroll_flag(
+            workspace,
+            &carc_codegen_native::rustflags(&user_flags),
+        ));
+        cmd.env("RUSTC_BOOTSTRAP", "1")
+            .env("RUSTFLAGS", carc_codegen_native::rustflags(&user_flags))
+            .args(["-Z", "profile-rustflags"])
+            .arg("--config")
+            .arg(format!(
+                "profile.release.rustflags={}",
+                crate::rtpool::toml_array(&member)
+            ))
+            .arg("--config")
+            .arg(format!(
+                "profile.release.package.\"*\".rustflags={}",
+                crate::rtpool::toml_array(&pre.rt_flags)
+            ));
+    } else {
+        let mut flags = user_flags;
+        if let Some(n) = threads {
+            if !flags.is_empty() {
+                flags.push(' ');
+            }
+            flags.push_str(&format!("-Zthreads={n}"));
+            cmd.env("RUSTC_BOOTSTRAP", "1");
         }
-        flags.push_str(&format!("-Zthreads={n}"));
-        cmd.env("RUSTC_BOOTSTRAP", "1");
+        // direct calls between the generated crates (`carc_codegen_native::rustflags_for`)
+        cmd.env(
+            "RUSTFLAGS",
+            carc_codegen_native::rustflags_for(workspace, &flags),
+        );
     }
-    // direct calls between the generated crates (`carc_codegen_native::rustflags_for`)
-    cmd.env(
-        "RUSTFLAGS",
-        carc_codegen_native::rustflags_for(workspace, &flags),
-    );
     let out = cmd
         .output()
         .map_err(|e| format!("%Error: cannot run cargo: {e}"))?;
@@ -616,6 +650,14 @@ fn main_rust_inner(opts: &Options, design: sv_lang::Design, diag: &mut Diag) -> 
     };
     let mdir = Path::new(&opts.mdir);
     let ws = mdir.join(format!(".{prefix}_rs2"));
+    // A cold pool of prebuilt runtimes fills while the generator runs (`rtpool`).
+    if opts.build && codegen_env().is_some() && std::env::var_os("CARC_GEN_ONLY").is_none() {
+        let root = std::env::var("CARCILATOR_ROOT").map_or_else(
+            |_| carc_codegen_native::GenOptions::default().crates_root,
+            |r| PathBuf::from(r).join("crates"),
+        );
+        crate::rtpool::prefetch(&root);
+    }
     // `CARCILATOR_CODEGEN=native` selects the standalone native generator; designs it does not
     // emit yet (`Unsupported`) fall back to the hybrid with a note on stderr.
     // `CARCILATOR_CODEGEN=native-only` reports them as unsupported instead (no hybrid).

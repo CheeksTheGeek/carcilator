@@ -412,10 +412,11 @@ impl Context {
         self.random_i()
     }
 
-    /// `VL_URANDOM_SEEDED_II` (`$urandom(seed)`).
+    /// `$urandom(seed)` (18.13.1): the same seed always gives the same value, from a generator
+    /// of its own: the calling thread's stream is neither reseeded nor advanced (a testbench
+    /// that calls `$urandom(s)` every cycle must not make its other draws repeat, `t_rand_dist_seed`).
     pub fn urandom_seeded_ii(&mut self, seed: u32) -> u32 {
-        self.set_rand_seed(seed as i32);
-        self.random_i()
+        VlRng::new(splitmix64(u64::from(seed)).1).rand64() as u32
     }
 
     /// `VL_URANDOM_RANGE_I` (`verilated_funcs.h:91`).

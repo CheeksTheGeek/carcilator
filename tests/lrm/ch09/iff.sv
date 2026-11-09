@@ -82,3 +82,11 @@ module r_9_4_2_3_iff_task;
   initial begin w(); w(); end
   initial begin #1 en = 1; a = 1; en = 0; #1 a = 0; en = 1; #1 en = 0; #1 `CHK("9.4.2.3-iff-task", n == 1) end
 endmodule
+//@rule 9.4.2.3-iff-always-single
+module r_9_4_2_3_iff_always_single;
+  // one signal with one guard as the leading event of an always block stays on the static path, where the
+  // guard is read when the block runs, after the process that wrote `a` and `en` has finished (known gap)
+  logic a = 0, en = 0; int n = 0;
+  always @(a iff en) n++;
+  initial begin #1 en = 1; a = 1; en = 0; #1 `CHK("9.4.2.3-iff-always-single", n == 1) end
+endmodule

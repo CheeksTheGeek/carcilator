@@ -72,7 +72,7 @@ not rerun it (marked *).
 | XuanTie-E902 (cmark) | 3 | 1201.903 G | 1209.122 G | +0.6 % | 407.49 G | 415.04 G | +1.9 % | |
 | OpenPiton 2x2 (token) | 7 | 191.629 G | 191.307 G | -0.2 % | 121.77 G | 122.07 G | +0.2 % (noise) | |
 | BlackParrot 1x1 (dhry) | 7 | 323.491 G | 324.309 G | +0.3 % | 137.76 G | 139.02 G | +0.9 % (noise) | |
-| XiangShan default-chisel6 (dhry 100 it) | see section 5 | | | | | | | |
+| XiangShan default-chisel6 (dhry 100 it) | 3 | 70.358 G | 65.328 G | **-7.1 %** | 165.38 G | 148.68 G | **-10.1 %** | 0.46x* (V 320.3 G) |
 
 (mini-chisel6 at the full 975 iterations, `CARC_CLS=16`: 217.30 G -> 204.20 G instructions, 249.17 G -> 230.33 G cycles.)
 
@@ -90,7 +90,7 @@ cycle sign flipped between sessions: +3.2 %, -5.8 %, +1.9 %). BlackParrot and Op
   v8-guard's `guarded_data_reads_wake_only_while_the_guard_holds` still runs `CARC_CLJ=50` and the guard.
 * Scheduling filter (401 tests), xtask comparator against v8-vx2's TSVs: interpreter 268 pass, native 284 pass, native with
   `CARC_GUARD_WAKE=1 CARC_GD_MIN=1` (new rule is the default) 284 pass; 0 pass -> fail in all three.
-* `cargo test --release -p carc-codegen-native -p carc-analyze`: all binaries pass (see hand-back); fmt and clippy `-D warnings` clean.
+* `cargo test --release -p carc-codegen-native -p carc-analyze`: 76 binaries, 561 tests, 0 failed (after the reducer fix); fmt and clippy `-D warnings` clean.
 
 ## 5. Not done / what would pay
 

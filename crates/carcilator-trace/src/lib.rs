@@ -6,11 +6,13 @@
 
 pub mod cfmt;
 pub mod fst;
+pub mod lrm;
 pub mod prefix;
 pub mod saif;
 pub mod tracer;
 pub mod types;
 pub mod vcd;
+pub mod vcdparse;
 
 pub use tracer::{Backend, EnumDecl, TraceConfig, Tracer};
 pub use types::*;

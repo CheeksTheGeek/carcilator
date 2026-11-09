@@ -93,7 +93,9 @@ module t;
     for (int i = 0; i < 50; i++) begin void'(b.randomize()); if (b.b > 100 || b.b < 5) cnt++; end
     if (cnt == 0) $display("FAIL constraint_mode(0) had no effect");
     b.ka.constraint_mode(1);
-    b.b = 77; b.rand_mode(0);
+    // every variable inactive: the constraints are checked on the current values (18.8), so `a`
+    // must satisfy ka and kc
+    b.a = 12; b.b = 77; b.rand_mode(0);
     ok = b.randomize();
     if (ok != 1 || b.b != 77) $display("FAIL rand_mode(0) b=%0d ok=%0d", b.b, ok);
     b.rand_mode(1);

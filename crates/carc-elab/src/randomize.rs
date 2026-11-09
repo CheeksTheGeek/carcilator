@@ -159,7 +159,6 @@ pub(crate) enum Step<'d> {
 /// one per leaf, all with the one size of the array.
 pub(crate) struct RGroup<'d> {
     pub prop: SSym<'d>,
-    pub pidx: usize,
     /// The columns, in `VarTab::arrays`.
     pub cols: Vec<u32>,
     pub fixed: bool,
@@ -488,10 +487,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     None
                 };
                 if (tc.is_queue() || tc.is_dynamically_sized_array() || tc.is_associative_array())
-                    && let Some(el) = nested
-                        .as_ref()
-                        .map(|n| n.0.clone())
-                        .or_else(|| tc.element_type())
+                    && let Some(el) = nested.as_ref().map(|n| n.0).or_else(|| tc.element_type())
                     && let Some((w, signed)) = geom(&el)
                     && w <= MAXW
                 {
@@ -855,7 +851,6 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         tab.elems.insert(vec![m.id()]);
         tab.groups.push(RGroup {
             prop: m,
-            pidx,
             cols,
             fixed,
             queue,
@@ -3459,6 +3454,49 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
+    /// Does the class `c` (or a base) define the user hook `name`?
+    fn has_hook(&self, c: ClassId, name: &str) -> bool {
+        let mut cur = Some(c);
+        while let Some(k) = cur {
+            if self.cx.classes.own.contains_key(&(k, name.to_string())) {
+                return true;
+            }
+            cur = self.cx.classes.base[k.index()];
+        }
+        false
+    }
+
+    /// Call the hook `name` of the class of every non-null element of the array of handles at
+    /// `arr` (type `aty`).
+    fn elem_hooks(&mut self, arr: &Place, aty: TypeId, cls: ClassId, name: &str) {
+        let Some(elem) = self.arr_elem(aty) else {
+            return;
+        };
+        let int_t = self.b.types().bits(32, true, false);
+        let bt = self.b.types().bits(1, false, false);
+        let n = self.b.emit(
+            int_t,
+            Op::Agg {
+                op: carc_ir::AggOp::Size,
+                target: arr.clone(),
+                args: Vec::new(),
+                with: None,
+            },
+        );
+        let arr2 = arr.clone();
+        self.for_n(n, |lw, i| {
+            let h = lw.b.read(BodyBuilder::index(arr2.clone(), i), elem);
+            let null = lw.b.konst(elem, Const::Null);
+            let isnull = lw.handle_compare(h, null, false, bt);
+            let (call, skip) = (lw.b.new_block(), lw.b.new_block());
+            lw.b.branch(isnull, skip, call);
+            lw.b.switch_to(call);
+            lw.rand_hook(cls, name, h);
+            lw.b.jump(skip);
+            lw.b.switch_to(skip);
+        });
+    }
+
     /// Resolve the nested object reached from `this` through the handles `via`: the handle is
     /// left in a local, with a flag that says whether every handle on the way was non-null.
     fn nested_handle(&mut self, this: ValueId, via: &[SSym<'d>]) -> NestedH {
@@ -3606,6 +3644,22 @@ pub(crate) fn rand_method<'d>(
             lw.rand_hook(nh.cls, "pre_randomize", h);
             lw.b.uint(1, 0)
         });
+    }
+    // the objects in arrays of handles are randomized with this one (18.4): their hooks run too
+    let elem_hook_arrays: Vec<(carc_ir::FieldId, TypeId, ClassId)> = tab
+        .groups
+        .iter()
+        .filter_map(|g| {
+            let cls = g.cls?;
+            let cid = *lw.cx.classes.id.get(&cls.id())?;
+            let &(_, fid, fty) = lw.cx.classes.field.get(&g.prop.id())?;
+            Some((fid, fty, cid))
+        })
+        .collect();
+    for &(fid, fty, cid) in &elem_hook_arrays {
+        if lw.has_hook(cid, "pre_randomize") {
+            lw.elem_hooks(&Place::ClassField(this, fid), fty, cid, "pre_randomize");
+        }
     }
     let mut pb = Pb::new(tab);
     pb.degrade = true;
@@ -4261,6 +4315,11 @@ pub(crate) fn rand_method<'d>(
             lw.b.uint(1, 0)
         });
     }
+    for &(fid, fty, cid) in &elem_hook_arrays {
+        if lw.has_hook(cid, "post_randomize") {
+            lw.elem_hooks(&Place::ClassField(this, fid), fty, cid, "post_randomize");
+        }
+    }
     lw.rand_hook(ci.id, "post_randomize", this);
     let okv = lw.b.read(Place::Local(okl), int_t);
     lw.b.ret(Some(okv));
@@ -4876,9 +4935,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     _ => break,
                 }
             }
-            if sels.is_empty() {
-                cur = first;
-            } else {
+            if !sels.is_empty() {
                 sels.reverse();
                 first = cur;
             }

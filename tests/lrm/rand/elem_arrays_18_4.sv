@@ -13,7 +13,10 @@ class E;
   rand bit [7:0] val;
   rand bit [3:0] tag;
   int state;
+  int pre_calls, post_calls;
   constraint ec { val inside {[10:20]}; }
+  function void pre_randomize(); pre_calls++; endfunction
+  function void post_randomize(); post_calls++; endfunction
 endclass
 class CDyn;
   rand S v[];
@@ -113,6 +116,8 @@ module t;
       if (!good) break;
     end
     chk("18.5.8.array-of-handles-constraints", good);
+    chk("18.4.array-of-handles-pre-post-randomize-per-element",
+        ch.e[0].pre_calls == 20 && ch.e[2].pre_calls == 20 && ch.e[1].post_calls == 20);
     repeat (20) begin
       ok = chd.randomize();
       good = ok && chd.e.size() == 2 && chd.e[0].state == 60 && chd.e[1].state == 61

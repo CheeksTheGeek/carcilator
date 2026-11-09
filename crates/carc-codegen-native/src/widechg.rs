@@ -153,8 +153,7 @@ pub(crate) fn scan(text: &str, cand: &dyn Fn(usize) -> bool) -> Vec<Occ> {
 fn classify(text: &str, i: usize, end: usize) -> Kind {
     let b = text.as_bytes();
     let pre = &text[..i];
-    if pre.ends_with("&mut ") {
-        let before = &pre[..pre.len() - 5];
+    if let Some(before) = pre.strip_suffix("&mut ") {
         let ins = before.ends_with("w_ins(");
         if !(ins || before.ends_with("w_put(")) || b.get(end) != Some(&b',') {
             return Kind::Bad;

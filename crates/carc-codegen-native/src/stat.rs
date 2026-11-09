@@ -6313,6 +6313,7 @@ fn plan_with(
                 Vec<(usize, usize, BTreeMap<(&str, usize), u64>)>,
             )> = Vec::new();
             let mut sliced_chk: HashMap<usize, Vec<(usize, usize, usize)>> = HashMap::new();
+            #[allow(clippy::type_complexity)]
             let mut sliced_wr: HashMap<usize, (u64, Option<Vec<(usize, usize)>>)> = HashMap::new();
             // per group: the guarded `cm` bits by word, as an expression of the state
             let mut group_gd: Vec<BTreeMap<usize, String>> = Vec::new();

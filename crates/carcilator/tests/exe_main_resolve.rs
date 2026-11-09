@@ -181,3 +181,29 @@ fn interp_readmem_error_aborts_at_once() {
     assert!(out.contains("beyond bounds of array\nAborting...\n"), "{out}");
     assert!(!out.contains("AFTER"), "{out}");
 }
+
+/// LRM 21.3.1: a file descriptor with bit 31 set names one stream: `32'h8000_0001` is stdout and
+/// `32'h8000_0002` stderr (t_display_mcd). The interpreter dropped writes to them.
+#[test]
+fn interp_fwrite_to_standard_stream_descriptors() {
+    let tmp = scratch("fdstd");
+    std::fs::write(
+        tmp.join("t.sv"),
+        "module t;\n  initial begin\n    $fwrite(32'h8000_0001, \"To stdout\\n\");\n    $fwrite(32'h8000_0002, \"To stderr\\n\");\n    $finish;\n  end\nendmodule\n",
+    )
+    .unwrap();
+    let b = Command::new(env!("CARGO_BIN_EXE_carcilator"))
+        .current_dir(&tmp)
+        .args(["--interp", "--binary", "--prefix", "Vt", "-Mdir", "obj", "t.sv"])
+        .output()
+        .unwrap();
+    assert!(b.status.success(), "{}", String::from_utf8_lossy(&b.stderr));
+    let r = Command::new(tmp.join("obj/Vt")).current_dir(&tmp).output().unwrap();
+    let (out, err) = (
+        String::from_utf8_lossy(&r.stdout).into_owned(),
+        String::from_utf8_lossy(&r.stderr).into_owned(),
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(out.contains("To stdout\n"), "stdout: {out}");
+    assert!(err.contains("To stderr\n"), "stderr: {err}");
+}

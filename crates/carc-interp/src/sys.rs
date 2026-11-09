@@ -96,8 +96,10 @@ impl<'d> Interp<'d> {
 
     fn emit(&mut self, fd: Option<u32>, bytes: &[u8]) {
         match fd {
-            None | Some(1) => self.ctx.print(bytes),
-            Some(2) => {
+            // LRM 21.3.1: bit 31 set names one stream (`32'h8000_0001` stdout, `..._0002` stderr);
+            // otherwise a multichannel descriptor, of which the interpreter keeps only 1 and 2.
+            None | Some(1 | 0x8000_0001) => self.ctx.print(bytes),
+            Some(2 | 0x8000_0002) => {
                 let _ = std::io::stderr().write_all(bytes);
             }
             Some(n) => {

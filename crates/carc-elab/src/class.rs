@@ -216,12 +216,18 @@ impl<'d> ClassSet<'d> {
             && let Some(sub) = e.call_subroutine()
             && !sub.subroutine_flags().contains(MethodFlags::BUILT_IN)
             && !sub.subroutine_flags().contains(MethodFlags::DPI_IMPORT)
-            && sub
+            && (sub
                 .parent()
                 .is_some_and(|p| !matches!(p.kind(), YK::ClassType))
+                // a class method is cloned into the calling definition (`Lower::call`)
+                || std::env::var_os("CARC_NO_REF_METHOD_CLONES").is_none())
         {
             let formals: Vec<SSym<'d>> = sub.subroutine_arguments().collect();
-            let actuals = e.operands();
+            let mut actuals = e.operands();
+            // a method call lists the receiver first
+            if actuals.len() > formals.len() {
+                actuals.remove(0);
+            }
             for (f, a) in formals.iter().zip(actuals.iter()) {
                 if f.formal_argument_direction() != sv_lang::ArgumentDirection::Ref {
                     continue;
@@ -729,6 +735,7 @@ pub(crate) fn build_class<'d>(
         tree,
         pkgs,
         classes,
+        class_infos: &[],
         me: 0,
         msgs: Vec::new(),
         locs: Locs::new(design),

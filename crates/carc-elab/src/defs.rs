@@ -1562,6 +1562,7 @@ fn elaborate_in(
             &tree,
             &pkgs,
             &classes.table,
+            &classes.infos,
             i,
             def,
             seed_types.clone(),
@@ -1845,6 +1846,7 @@ fn build_def<'d>(
     tree: &InstTree,
     pkgs: &PkgTable,
     classes: &ClassTable,
+    class_infos: &[crate::class::ClassInfo<'d>],
     me: usize,
     mut def: Definition,
     mut types: TypeTable,
@@ -1857,6 +1859,7 @@ fn build_def<'d>(
         tree,
         pkgs,
         classes,
+        class_infos,
         me,
         msgs: Vec::new(),
         locs: Locs::new(design),
@@ -2053,7 +2056,30 @@ fn build_def<'d>(
     let mut ci = 0;
     while ci < cx.clone_reqs.len() {
         let req = cx.clone_reqs[ci].clone();
-        let (mut func, body) = lower_func_ex(&mut cx, &mut types, req.sym, None, Some(&req));
+        // a class method: its class as the method context (`this` is the leading parameter)
+        let stub = req
+            .sym
+            .parent()
+            .filter(|p| p.kind() == YK::ClassType)
+            .and_then(|p| {
+                let (&id, &ty) = (cx.classes.id.get(&p.id())?, cx.classes.ty.get(&p.id())?);
+                Some(crate::class::ClassInfo {
+                    id,
+                    sym: p,
+                    ty,
+                    props: Vec::new(),
+                    statics: Vec::new(),
+                    methods: Vec::new(),
+                    covergroups: Vec::new(),
+                    rand_fn: None,
+                })
+            });
+        let mcx = stub.as_ref().map(|info| crate::class::MethodCx {
+            info,
+            is_ctor: false,
+        });
+        let (mut func, body) =
+            lower_func_ex(&mut cx, &mut types, req.sym, mcx.as_ref(), Some(&req));
         func.body = def.bodies.push(body);
         let id = def.funcs.push(func);
         debug_assert_eq!(id, req.id);
@@ -2209,6 +2235,7 @@ fn build_pkg<'d>(
         tree,
         pkgs,
         classes,
+        class_infos: &[],
         // Only used for definition-scope lookups, which never match a package symbol.
         me: 0,
         msgs: Vec::new(),

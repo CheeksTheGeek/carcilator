@@ -46,6 +46,9 @@ pub(crate) struct Cx<'a, 'd> {
     pub tree: &'a crate::defs::InstTree,
     pub pkgs: &'a crate::defs::PkgTable,
     pub classes: &'a crate::class::ClassTable,
+    /// Every class with its methods (virtual dispatch of by-reference calls, `Lower::virtual_chain`);
+    /// empty where calls are not cloned.
+    pub class_infos: &'a [crate::class::ClassInfo<'d>],
     pub me: usize,
     pub msgs: Vec<Msg>,
     pub locs: Locs<'d>,
@@ -3818,10 +3821,34 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let mut copy_back = Vec::new();
         let n_explicit = self.explicit_arg_count(e);
         // `ref` (and event) actuals bound by reference: see `Cx::allow_clones`.
+        // A class method that is not called through the virtual table (`c.t(v)` with `t` not
+        // virtual, or `super.t(v)`) is cloned into the calling definition like a package function,
+        // with the receiver as its leading argument.
+        let method_clones = std::env::var_os("CARC_NO_REF_METHOD_CLONES").is_none();
+        // A virtual call is a chain of tests on the receiver's class, each leading to the clone of the
+        // method that class runs (`virtual_chain`).
+        let chain = match callee {
+            Callee::Virtual(_, slot)
+                if self.cx.allow_clones
+                    && method_clones
+                    && formals.iter().any(|f| {
+                        f.formal_argument_direction() == sv_lang::ArgumentDirection::Ref
+                    }) =>
+            {
+                self.virtual_chain(sub, slot)
+            }
+            _ => None,
+        };
         let by_ref_ok = self.cx.allow_clones
-            && (own.is_some() || matches!(callee, Callee::Pkg(..)))
+            && (own.is_some()
+                || matches!(callee, Callee::Pkg(..))
+                || (method_clones
+                    && (matches!(callee, Callee::Method(..) | Callee::Static(..))
+                        || chain.is_some())))
             && std::env::var_os("CARC_NO_REF_CLONES").is_none();
         let mut binds: Vec<(SymbolId, Place)> = Vec::new();
+        // the position of each bound formal (an overriding method has formals of its own)
+        let mut bind_pos: Vec<usize> = Vec::new();
         let mut hole_vals: Vec<ValueId> = Vec::new();
         let mut unboxes: Vec<(Place, ValueId)> = Vec::new();
         for (i, a) in actuals.iter().enumerate() {
@@ -3870,6 +3897,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     *v = carc_ir::id::<ValueId>(k);
                 });
                 binds.push((f.id(), tmpl));
+                bind_pos.push(i);
                 continue;
             }
             if by_ref_ok
@@ -3900,6 +3928,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     *v = carc_ir::id::<ValueId>(k);
                 });
                 binds.push((f.id(), tmpl));
+                bind_pos.push(i);
                 continue;
             }
             if dir == sv_lang::ArgumentDirection::In {
@@ -3957,31 +3986,99 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         self.set_loc(sp);
         let mut callee = callee;
+        // `(class tested, clone)` per implementation of a virtual call, most derived first
+        let mut targets: Vec<(Option<carc_ir::ClassId>, carc_ir::FuncId)> = Vec::new();
         if !binds.is_empty() {
             let hole_tys: Vec<TypeId> = hole_vals.iter().map(|v| self.b.ty(*v)).collect();
-            let key = (sub.id(), binds.clone(), hole_tys.clone());
-            let fid = match self.cx.clone_ids.get(&key) {
-                Some(f) => *f,
-                None => {
-                    let base = self.cx.info().func_syms.len();
-                    let f = carc_ir::id::<carc_ir::FuncId>(base + self.cx.clone_reqs.len());
-                    self.cx.clone_reqs.push(CloneReq {
-                        id: f,
-                        sym: sub,
-                        binds,
-                        hole_tys,
-                    });
-                    self.cx.clone_ids.insert(key, f);
-                    f
+            let clone_of = |this: &mut Self, msym: Symbol<'d>| -> carc_ir::FuncId {
+                // the bound formals of `msym`, by position
+                let mine: Vec<Symbol<'d>> = msym.subroutine_arguments().collect();
+                let binds_m: Vec<(SymbolId, Place)> = binds
+                    .iter()
+                    .zip(&bind_pos)
+                    .filter_map(|((_, p), k)| Some((mine.get(*k)?.id(), p.clone())))
+                    .collect();
+                let key = (msym.id(), binds_m.clone(), hole_tys.clone());
+                match this.cx.clone_ids.get(&key) {
+                    Some(f) => *f,
+                    None => {
+                        let base = this.cx.info().func_syms.len();
+                        let f = carc_ir::id::<carc_ir::FuncId>(base + this.cx.clone_reqs.len());
+                        this.cx.clone_reqs.push(CloneReq {
+                            id: f,
+                            sym: msym,
+                            binds: binds_m,
+                            hole_tys: hole_tys.clone(),
+                        });
+                        this.cx.clone_ids.insert(key, f);
+                        f
+                    }
                 }
             };
-            callee = Callee::Func(fid);
-            let mut a2: Vec<Arg> = hole_vals.iter().map(|v| Arg::Val(*v)).collect();
+            if let (Some(chain), Callee::Virtual(..)) = (&chain, &callee) {
+                for (cls, msym) in chain {
+                    let f = clone_of(self, *msym);
+                    targets.push((Some(*cls), f));
+                }
+            }
+            let f = clone_of(self, sub);
+            targets.push((None, f));
+            // the receiver of a method clone is its leading argument (`this`)
+            let recv_arg = match &callee {
+                Callee::Method(h, ..) | Callee::Virtual(h, _) => Some(*h),
+                _ => None,
+            };
+            callee = Callee::Func(f);
+            let mut a2: Vec<Arg> = recv_arg.into_iter().map(Arg::Val).collect();
+            a2.extend(hole_vals.iter().map(|v| Arg::Val(*v)));
             a2.extend(args);
             args = a2;
         }
         let call = match multi {
             Some((h, cs)) => self.vif_dispatch(h, cs, args, ty),
+            None if targets.len() > 1 => {
+                // virtual: the first test that holds picks the clone
+                let recv = match args.first() {
+                    Some(Arg::Val(h)) => *h,
+                    _ => return self.poison(ty),
+                };
+                let void = self.b.types().void();
+                let res = (ty != void).then(|| self.b.local("$vcall", ty));
+                let join = self.b.new_block();
+                let bit = self.b.types().bits(1, false, false);
+                for (cls, f) in &targets {
+                    let skip = match cls {
+                        Some(c) => {
+                            let hit = self.b.emit(bit, Op::InstanceOf(recv, *c));
+                            let (then_blk, else_blk) = (self.b.new_block(), self.b.new_block());
+                            self.b.branch(hit, then_blk, else_blk);
+                            self.b.switch_to(then_blk);
+                            Some(else_blk)
+                        }
+                        None => None,
+                    };
+                    let v = self.b.emit(
+                        ty,
+                        Op::Call {
+                            callee: Callee::Func(*f),
+                            args: args.clone(),
+                        },
+                    );
+                    if let Some(r) = res {
+                        self.b.write(Place::Local(r), v, WriteKind::Blocking);
+                    }
+                    self.b.jump(join);
+                    if let Some(e) = skip {
+                        self.b.switch_to(e);
+                    }
+                }
+                self.b.switch_to(join);
+                match res {
+                    Some(r) => self.b.read(Place::Local(r), ty),
+                    // a void call: nothing reads the value
+                    None => recv,
+                }
+            }
             None => self.b.emit(ty, Op::Call { callee, args }),
         };
         // the references to queue / array elements end with the call
@@ -4007,6 +4104,49 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.b.write(p, v, WriteKind::Blocking);
         }
         call
+    }
+
+    /// The overriders of the virtual method `sub` (virtual-table slot `slot`) as `(class, method)`, the
+    /// most derived class first: a receiver of the first class in the list it is an instance of runs
+    /// that method, any other receiver runs `sub`. `None` when a candidate is only a prototype.
+    fn virtual_chain(
+        &self,
+        sub: Symbol<'d>,
+        slot: u32,
+    ) -> Option<Vec<(carc_ir::ClassId, Symbol<'d>)>> {
+        let table = self.cx.classes;
+        let base = table.method.get(&sub.id())?.class;
+        let derives = |mut c: carc_ir::ClassId, anc: carc_ir::ClassId| {
+            let mut depth = 0usize;
+            loop {
+                if c == anc {
+                    return Some(depth);
+                }
+                c = table.base.get(c.index()).copied().flatten()?;
+                depth += 1;
+            }
+        };
+        let mut out: Vec<(usize, carc_ir::ClassId, Symbol<'d>)> = Vec::new();
+        for ci in self.cx.class_infos {
+            let Some(depth) = derives(ci.id, base).filter(|d| *d > 0) else {
+                continue;
+            };
+            for m in ci.methods.iter().flatten() {
+                let own = table
+                    .method
+                    .get(&m.id())
+                    .is_some_and(|x| x.slot == Some(slot) && x.class == ci.id);
+                if !own {
+                    continue;
+                }
+                if m.kind() != YK::Subroutine {
+                    return None;
+                }
+                out.push((depth, ci.id, *m));
+            }
+        }
+        out.sort_by(|a, b| b.0.cmp(&a.0));
+        Some(out.into_iter().map(|(_, c, m)| (c, m)).collect())
     }
 
     /// The CIR type of formal `f` when it is real and the actual's type `actual` is integral or

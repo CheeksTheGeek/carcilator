@@ -2752,6 +2752,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             _ => None,
         };
         let Some(elem) = elem else {
+            if let carc_ir::Type::Unpacked { elem, range } = self.b.types().get(ty).clone() {
+                return self.fixed_array_concat(ops, ty, elem, range);
+            }
             self.unsup(
                 ops.first()
                     .map_or_else(Default::default, |o| o.source_range()),
@@ -2771,6 +2774,64 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             })
             .collect();
         self.b.emit(ty, Op::Build(items))
+    }
+
+    /// `{a, 5, b}` building a fixed-size unpacked array (LRM 10.10, 7.4): each operand is an
+    /// element or an unpacked array whose elements are spliced in, in order.
+    fn fixed_array_concat(
+        &mut self,
+        ops: &[Expression<'d>],
+        ty: TypeId,
+        elem: TypeId,
+        range: carc_ir::Range,
+    ) -> ValueId {
+        let dst = self.b.local("$acat", ty);
+        let step: i64 = if range.left >= range.right { -1 } else { 1 };
+        let total = i64::from(range.len());
+        let mut k: i64 = 0;
+        for o in ops {
+            let v = self.expr(*o);
+            let vt = self.b.ty(v);
+            let src = match self.b.types().get(vt).clone() {
+                carc_ir::Type::Unpacked { elem: se, range: sr } if vt != elem => Some((se, sr)),
+                _ => None,
+            };
+            match src {
+                None => {
+                    if k < total {
+                        let x = self.fit(v, elem);
+                        let i = self.b.sint(32, i64::from(range.left) + k * step);
+                        self.b.write(
+                            BodyBuilder::index(Place::Local(dst), i),
+                            x,
+                            WriteKind::Blocking,
+                        );
+                    }
+                    k += 1;
+                }
+                Some((se, sr)) => {
+                    let tmp = self.b.local("$acat_src", vt);
+                    self.b.write(Place::Local(tmp), v, WriteKind::Blocking);
+                    let sstep: i64 = if sr.left >= sr.right { -1 } else { 1 };
+                    for j in 0..i64::from(sr.len()) {
+                        if k >= total {
+                            break;
+                        }
+                        let si = self.b.sint(32, i64::from(sr.left) + j * sstep);
+                        let x = self.b.read(BodyBuilder::index(Place::Local(tmp), si), se);
+                        let x = self.fit(x, elem);
+                        let di = self.b.sint(32, i64::from(range.left) + k * step);
+                        self.b.write(
+                            BodyBuilder::index(Place::Local(dst), di),
+                            x,
+                            WriteKind::Blocking,
+                        );
+                        k += 1;
+                    }
+                }
+            }
+        }
+        self.b.read(Place::Local(dst), ty)
     }
 
     fn packed_select(

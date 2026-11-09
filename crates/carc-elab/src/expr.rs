@@ -398,6 +398,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 carc_ir::Type::Queue { elem: se, .. } | carc_ir::Type::Dynamic { elem: se },
                 carc_ir::Type::Queue { elem: de, .. } | carc_ir::Type::Dynamic { elem: de },
             ) if se == de => self.b.emit(ty, Op::Build(vec![(v, true)])),
+            // A class handle of a derived class where the base (or an interface class) is wanted
+            // (the arms of `?:`, LRM 11.4.11): the same object under the wider type.
+            (carc_ir::Type::Class(_), carc_ir::Type::Class(c)) => {
+                self.b.emit(ty, Op::DownCast(v, c))
+            }
             _ => v,
         }
     }

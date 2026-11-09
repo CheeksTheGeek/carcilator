@@ -38,6 +38,9 @@ pub(crate) struct Sampling<'d> {
     pub vars: Vec<(String, TypeId, Option<Expression<'d>>)>,
     /// Source variable to its sampled shadow.
     pub shadows: HashMap<VarId, VarId>,
+    /// Variables of other instances (read through a hierarchical name): path, variable, type and
+    /// the shadow this definition keeps of it.
+    pub hier_shadows: Vec<(carc_ir::HierPath, VarId, TypeId, VarId)>,
     pub pasts: Vec<PastReq<'d>>,
     /// Clocked covergroups of the definition: type, runtime type name, clocking event
     /// (`crate::covergroup`).
@@ -61,6 +64,28 @@ impl<'d> Sampling<'d> {
 }
 
 impl<'d> Cx<'_, 'd> {
+    /// The shadow holding the sampled value of the variable `v` of another instance, named by
+    /// `path` (a hierarchical reference read by an assertion samples like a local one).
+    pub(crate) fn hier_shadow_of(
+        &mut self,
+        path: &carc_ir::HierPath,
+        v: VarId,
+        ty: TypeId,
+    ) -> VarId {
+        if let Some((_, _, _, s)) = self
+            .samp
+            .hier_shadows
+            .iter()
+            .find(|(p, x, _, _)| p == path && *x == v)
+        {
+            return *s;
+        }
+        let n = self.samp.hier_shadows.len();
+        let s = self.samp.alloc(format!("__Vhsampled{n}"), ty, None);
+        self.samp.hier_shadows.push((path.clone(), v, ty, s));
+        s
+    }
+
     /// The shadow variable holding the sampled value of `v`.
     pub(crate) fn shadow_of(&mut self, v: VarId) -> VarId {
         if let Some(&s) = self.samp.shadows.get(&v) {
@@ -431,11 +456,16 @@ pub(crate) fn finish_samples<'d>(
         s.sort_by_key(|&(a, _)| a.index());
         s
     };
-    if !shadows.is_empty() {
+    let hier = std::mem::take(&mut cx.samp.hier_shadows);
+    if !shadows.is_empty() || !hier.is_empty() {
         let mut b = BodyBuilder::new(types);
         for (src, sh) in shadows {
             let ty = cx.info().var_ty[src.index()];
             let v = b.read(Place::Var(src), ty);
+            b.write(Place::Var(sh), v, WriteKind::Blocking);
+        }
+        for (path, src, ty, sh) in hier {
+            let v = b.read(Place::Hier(path, src), ty);
             b.write(Place::Var(sh), v, WriteKind::Blocking);
         }
         b.ret(None);

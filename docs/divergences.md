@@ -741,3 +741,13 @@ against the LRM text (see `docs/lrm/verilator-regress-triage.md`). Carcilator fa
 * **Event triggered state** (`t_event_class_fire`, 15.5.3): `triggered` "persists throughout the time step"; the test expects Verilator's bug #8303 behaviour.
 * **Unresolved forward typedef** (`t_randomize_srandom_class_dep`, `t_uvm_dpi_v2020_3_1`, `_3_2`, 6.18): "shall be resolved within the same local scope"; Verilator accepts a `typedef class` that is never defined.
 * **Aggregate in an event expression** (`t_timing_intra_assign`, `_nolocalize`, 9.4.2): "Event expressions shall return singular values"; `@val` on an unpacked array is rejected by slang and accepted by Verilator.
+
+## Random stability (lane v8-frand4, IEEE 1800-2023 18.14)
+
+| Where | Verilator | Carcilator default | Why |
+|---|---|---|---|
+| Random number streams | One global `vl_thread_rng` shared by every process: an extra `$urandom` in one `initial` block changes every later draw of every other block. A class object's RNG is seeded at its first use. | Every process owns an RNG (18.14.1): a static process is seeded from a stable key (its source location and its ordinal among processes with that location, mixed with the default seed), a `fork` branch from its parent's RNG when it is created (18.14.2), an object's RNG from the creating process's RNG at `new` (18.14.3). `process::srandom/get_randstate/set_randstate` act on the running process. | 18.14: "Each thread shall have its own independent RNG"; adding a draw in one process must not change what another sees. **`--legacy-random-stream`** (both engines) restores the single global stream and the first-use object seeding; RTLMeter's Caliptra expectations and `crates/carc-elab/tests/randinit.rs` (Verilator's `x_rand_stability` goldens) need it. |
+
+Static units of the native schedule that draw numbers run as their process (a guard selects the process's RNG); a unit of a
+Definition with several instances is run by the event kernel instead. Test: `crates/carcilator/tests/random_stability.rs`,
+`tests/lrm/rand/stability_18_14`.

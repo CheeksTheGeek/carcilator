@@ -57,6 +57,17 @@ def legacy_init(cfg):
 COMB_NBA_MODE = os.environ.get("COMB_NBA_BLOCKING", "none")
 
 
+# Verilator draws every process's random numbers from one global stream; carcilator's default is the
+# LRM's per-process RNGs (18.14). Caliptra's expected output depends on Verilator's stream, so its configs
+# build with `--legacy-random-stream`. LEGACY_RANDOM=all applies it everywhere, =none nowhere.
+LEGACY_RANDOM = os.environ.get("LEGACY_RANDOM", "caliptra")
+
+
+def legacy_random(cfg):
+    on = LEGACY_RANDOM == "all" or (LEGACY_RANDOM == "caliptra" and cfg.startswith("Caliptra:"))
+    return ["--legacy-random-stream"] if on else []
+
+
 def comb_nba(cfg):
     on = COMB_NBA_MODE == "all" or (COMB_NBA_MODE == "blackparrot" and cfg.startswith("BlackParrot:"))
     return ["--comb-nba-blocking"] if on else []
@@ -343,7 +354,7 @@ def run_tests(fp, cfg, d, c, od, args):
                 env["CARC_SILENT_SKIP"] = "1"
             if NATIVE_ONLY:
                 env["CARC_NATIVE_LOG"] = "1"
-            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + legacy_init(cfg) + comb_nba(cfg) + args, od, T_BUILD, env=env,
+            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + legacy_init(cfg) + legacy_random(cfg) + comb_nba(cfg) + args, od, T_BUILD, env=env,
                    outfile=f"{od}/native.build.log", scope=True)
             f = classify(b)
             exe = f"{od}/nat/Vsim"

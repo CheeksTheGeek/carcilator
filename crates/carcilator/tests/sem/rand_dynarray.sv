@@ -35,7 +35,10 @@ module t;
     // elements of an unconstrained-size array are random
     begin
       bit seen_diff = 0;
-      bit [7:0] first = d.fixed_len[0];
+      bit [7:0] first;
+      // a declaration initializer of a static block variable runs before time 0 (IEEE 1800-2023
+      // 6.21), when `d` is still null: the first sample is a statement
+      first = d.fixed_len[0];
       for (int r = 0; r < 20; r++) begin void'(d.randomize()); if (d.fixed_len[0] != first) seen_diff = 1; end
       if (!seen_diff) begin bad++; $display("fixed_len elements never changed"); end
     end

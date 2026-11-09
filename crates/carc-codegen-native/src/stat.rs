@@ -104,6 +104,13 @@ struct Inst {
 /// A writer unit key `(inst, unit)` and whether all its writes to the variable are non-blocking.
 type UnitFlag = ((usize, usize), bool);
 
+/// Units that report on some path (`$display`, `$error`, ...) are skippable while their last run
+/// printed nothing and their inputs are unchanged (v8-vx, v8-compat, default since v8-bp3).
+/// `CARC_NO_SILENT_SKIP=1` makes them "always" units again.
+pub(crate) fn silent_skip_enabled() -> bool {
+    std::env::var_os("CARC_NO_SILENT_SKIP").is_none()
+}
+
 fn walk(
     d: &Design,
     inst: InstId,
@@ -4230,9 +4237,10 @@ fn plan_with(
             };
             &d.defs[dfn].bodies[bid]
         };
-        // opt-in (`CARC_SILENT_SKIP=1`): measured -3.3 % instructions on BlackParrot, -0.3 % on Vortex,
-        // but +0.9 % on E902 (docs/spikes/v8-vx.md), so not a default
-        let silent_on = std::env::var_os("CARC_SILENT_SKIP").is_some();
+        // On by default since v8-bp3 (`CARC_NO_SILENT_SKIP=1` refuses): -3.1 % instructions / -7.3 %
+        // cycles on BlackParrot, -0.4 % on Vortex, exactly 0 on E902/EH1/EL2 with the counter rule
+        // (docs/spikes/v8-compat.md), +0.17 % on OpenTitan.
+        let silent_on = silent_skip_enabled();
         // the clocked units that may be skipped when nothing they read changed, with what they read
         // Several units write one variable, each its own slice (an unrolled pipeline: `q[i] <= q[i-1]`
         // per stage): a re-run of one restores only its own bits, so each may still be skipped when
@@ -7143,7 +7151,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             }
         }
     }
-    let no_silent_skip = std::env::var_os("CARC_SILENT_SKIP").is_none();
+    let no_silent_skip = !silent_skip_enabled();
     let unit_body_of = |def: usize, unit: usize| -> &carc_ir::Body {
         let dfn = carc_ir::DefId::new(def);
         let u = &an.defs[dfn].units[carc_analyze::UnitId::new(unit)];
@@ -7392,7 +7400,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             };
             // A unit that reports on some path (`$error`...) is skipped while its inputs are unchanged,
             // except after a run that printed: it then keeps its bit, so that a failing assertion is
-            // reported at every edge it fails at (`CARC_SILENT_SKIP=1` enables it; off by default).
+            // reported at every edge it fails at (`CARC_NO_SILENT_SKIP=1` refuses it).
             let inner = match clk_bit.get(&ukey) {
                 Some(b) if silent_units.contains(&ukey) => format!(
                     "{{ let fx = c.fx; {inner} if c.fx != fx {{ s.cm[{}] |= {:#x}u64; }} }}",

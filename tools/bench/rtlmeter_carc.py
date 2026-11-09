@@ -62,13 +62,14 @@ def comb_nba(cfg):
     return ["--comb-nba-blocking"] if on else []
 
 
-# CARC_SILENT_SKIP=1 (skip clocked units that report on some path while silent) wins 3 % of the instructions on
-# BlackParrot but costs OpenTitan 0.2 % (docs/spikes/v8-compat.md), so it is opt-in: SILENT_SKIP=blackparrot|all|none.
-SILENT_MODE = os.environ.get("SILENT_SKIP", "none")
+# Skipping clocked units that report on some path while silent is the generator's default since v8-bp3 (3 % of the
+# instructions and 7 % of the cycles on BlackParrot, OpenTitan +0.17 % instructions: docs/spikes/v8-compat.md).
+# SILENT_SKIP=none runs with CARC_NO_SILENT_SKIP=1 (the old default) for A/B.
+SILENT_MODE = os.environ.get("SILENT_SKIP", "default")
 
 
 def silent_skip(cfg):
-    return SILENT_MODE == "all" or (SILENT_MODE == "blackparrot" and cfg.startswith("BlackParrot:"))
+    return SILENT_MODE == "none"
 
 
 CODEGEN = os.environ.get("CODEGEN", "native-only" if NATIVE_ONLY else "native")
@@ -340,7 +341,7 @@ def run_tests(fp, cfg, d, c, od, args):
         if nat_state is None:
             env = dict(ENV, CARCILATOR_CODEGEN=CODEGEN)
             if silent_skip(cfg):
-                env["CARC_SILENT_SKIP"] = "1"
+                env["CARC_NO_SILENT_SKIP"] = "1"
             if NATIVE_ONLY:
                 env["CARC_NATIVE_LOG"] = "1"
             b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + legacy_init(cfg) + comb_nba(cfg) + args, od, T_BUILD, env=env,

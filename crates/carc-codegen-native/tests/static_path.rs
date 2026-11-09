@@ -2807,10 +2807,11 @@ fn disjoint_slice_writers_of_one_register_are_skippable() {
 
 /// v8-vx: a clocked unit that reports on some path (a checker `$display`, an immediate assertion's
 /// `$error`) is skippable while its inputs are unchanged and its last run printed nothing
-/// (`CARC_SILENT_SKIP=1`, opt-in). It runs at every edge while it reports, and `$assertoff`/`$asserton` make
-/// it run again. `silentskip.sv` checks native == interpreter in both modes (a persistent failure
-/// reported at every edge, assertions switched off and on with unchanged inputs). Red first: without the
-/// switch the checker and the assertion are "always" units (`s.cm[w] |= 0x..` at the top of `crun`).
+/// (the default since v8-bp3; `CARC_NO_SILENT_SKIP=1` refuses). It runs at every edge while it reports, and
+/// `$assertoff`/`$asserton` make it run again. `silentskip.sv` checks native == interpreter in both modes (a
+/// persistent failure reported at every edge, assertions switched off and on with unchanged inputs). Red first:
+/// with the old opt-in default the checker and the assertion are "always" units (`s.cm[w] |= 0x..` at the top
+/// of `crun`) in both modes.
 #[test]
 fn reporting_units_skip_while_silent() {
     let _env = env_lock();
@@ -2825,14 +2826,14 @@ fn reporting_units_skip_while_silent() {
         unsafe {
             // (the sequencer unit reads the free-running `cyc`: the counter rule of v8-compat has its own test)
             std::env::set_var("CARC_NO_COUNTER_RULE", "1");
-            if !off {
-                std::env::set_var("CARC_SILENT_SKIP", "1");
+            if off {
+                std::env::set_var("CARC_NO_SILENT_SKIP", "1");
             }
         }
         let got = run_generated(&d, &format!("silentskip_{off}"));
         unsafe {
             std::env::remove_var("CARC_NO_COUNTER_RULE");
-            std::env::remove_var("CARC_SILENT_SKIP");
+            std::env::remove_var("CARC_NO_SILENT_SKIP");
         }
         assert_eq!(
             want, got,
@@ -2868,7 +2869,7 @@ fn reporting_units_skip_while_silent() {
     );
 }
 
-/// v8-compat: with `CARC_SILENT_SKIP=1` a reporting unit that reads a free-running counter (`cyc >= limit`) is
+/// v8-compat: with silent skip (the default since v8-bp3) a reporting unit that reads a free-running counter (`cyc >= limit`) is
 /// dirty at every edge and stays an "always" unit; `CARC_NO_COUNTER_RULE=1` skips it like any other. Native ==
 /// interpreter in both modes (`silentcounter.sv`). Red first: without the rule both runs have the same
 /// number of always-run units.
@@ -2880,7 +2881,7 @@ fn reporting_unit_reading_a_counter_stays_always() {
     let want = interp(&d);
     unsafe {
         std::env::set_var("CARC_CLCLK", "1");
-        std::env::set_var("CARC_SILENT_SKIP", "1");
+        std::env::remove_var("CARC_NO_SILENT_SKIP");
     }
     let mut always = Vec::new();
     for rule in [true, false] {
@@ -2908,7 +2909,6 @@ fn reporting_unit_reading_a_counter_stays_always() {
     }
     unsafe {
         std::env::remove_var("CARC_CLCLK");
-        std::env::remove_var("CARC_SILENT_SKIP");
     }
     assert_eq!(
         always[0] + 1,

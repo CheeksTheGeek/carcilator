@@ -300,7 +300,7 @@ module t;
       b : { n += 10; return; };
       c : { n += 100; };
     endsequence
-    chk("18.17.6.return-skips-rest-of-production", n == 101);
+    chk("18.17.6.return-skips-rest-of-production", n == 111);
     $finish;
   end
 endmodule

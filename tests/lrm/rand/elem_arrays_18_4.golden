@@ -1,0 +1,7 @@
+PASS 18.4.dyn-array-of-struct-size-and-members
+PASS 18.4.queue-of-struct-resized
+PASS 18.4.fixed-array-of-struct
+PASS 18.4.inline-foreach-struct-array
+PASS 18.5.8.array-of-handles-constraints
+PASS 18.4.dyn-array-of-handles-shrinks
+PASS 18.4.queue-of-handles-grows-with-null

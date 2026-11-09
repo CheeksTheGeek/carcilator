@@ -3126,7 +3126,15 @@ impl Search<'_> {
                 return None;
             }
             let d = doms[v].clone();
-            let x = self.draw(v, &d, &doms);
+            let mut x = self.draw(v, &d, &doms);
+            if (6..10).contains(&tries) {
+                // after a few misses try the corner values: many systems that random draws
+                // cannot hit (a product that wraps, a mask) are satisfied by 0, 1 or a bound
+                let c = [0, 1, d.lo(), d.hi()][(tries - 6) as usize];
+                if d.contains(c) {
+                    x = c;
+                }
+            }
             let mut d2 = doms.clone();
             d2[v] = Dom::single(x);
             if self.propagate(&mut d2, Some(vec![v]))

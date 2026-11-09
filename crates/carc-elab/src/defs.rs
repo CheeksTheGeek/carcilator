@@ -1465,7 +1465,7 @@ fn elaborate_in(
             .used
             .load(std::sync::atomic::Ordering::Relaxed);
         let four = mode.four_state;
-        p.classes.define(&mut p.out, four);
+        p.classes.define(&mut p.out, four, p.design);
         p.classes
             .table
             .used

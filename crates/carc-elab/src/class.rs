@@ -65,6 +65,9 @@ pub(crate) struct ClassTable {
     /// `__Vm_rc` (randc history), `__Vm_rm` (`rand_mode` bits) and `__Vm_cm` (`constraint_mode`
     /// bits) string properties and a virtual hidden `randomize` method.
     pub any_rand: bool,
+    /// Identifiers in the argument lists of `randomize(...)` calls anywhere in the design
+    /// (18.11: those members are random for that call even when not declared `rand`).
+    pub inline_names: std::collections::HashSet<String>,
     pub rc: HashMap<ClassId, FieldId>,
     pub rm: HashMap<ClassId, FieldId>,
     pub cm: HashMap<ClassId, FieldId>,
@@ -260,7 +263,7 @@ impl<'d> ClassSet<'d> {
     }
 
     /// Lay out every declared class: fields, statics, methods and virtual tables.
-    pub(crate) fn define(&mut self, out: &mut Design, four: bool) {
+    pub(crate) fn define(&mut self, out: &mut Design, four: bool, design: &sv_lang::Design) {
         // Discover every class first (laying one out may name more), so that the hidden
         // randomization members are decided for the whole design before any class is laid out.
         let mut all: Vec<(ClassId, SSym<'d>)> = Vec::new();
@@ -272,10 +275,17 @@ impl<'d> ClassSet<'d> {
                 all.push((cid, sym));
             }
         }
+        let names = crate::randomize::inline_arg_names(design);
         self.table.any_rand = crate::randomize::enabled()
-            && all
-                .iter()
-                .any(|(_, s)| crate::randomize::class_uses_rand(*s));
+            && all.iter().any(|(_, s)| {
+                crate::randomize::class_uses_rand(*s)
+                    || s.members().any(|m| {
+                        m.kind() == YK::ClassProperty && names.contains(m.name())
+                    })
+            });
+        if self.table.any_rand {
+            self.table.inline_names = names;
+        }
         let mut i = 0;
         while i < all.len() {
             let (cid, sym) = all[i];

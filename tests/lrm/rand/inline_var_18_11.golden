@@ -1,0 +1,4 @@
+PASS 18.11.nonrand-member-becomes-random
+PASS 18.11.listed-var-with-constraint-others-state
+PASS 18.11.listed-var-random-despite-rand_mode-off
+PASS 18.11.class-constraint-still-applies-to-listed

@@ -153,6 +153,9 @@ pub(crate) struct VarTab<'d> {
     pub structs: std::collections::HashSet<Vec<SymbolId>>,
     /// The members of an enum-typed property (a random enum takes only these values).
     pub enums: HashMap<SymbolId, Vec<i128>>,
+    /// Properties (by position in `prop_syms`) that are not declared `rand`, listed because an
+    /// argument list of `randomize` names them (18.11): never random on their own.
+    pub optional: std::collections::HashSet<usize>,
 }
 
 /// Add the variables, constraints' owners and properties of the object the `rand` handle `m`
@@ -317,14 +320,39 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if m.kind() != YK::ClassProperty {
                     continue;
                 }
-                let rm = m.class_property_rand_mode();
+                let mut rm = m.class_property_rand_mode();
+                let mut optional = false;
                 if rm == sv_lang::RandMode::None {
-                    continue;
+                    // 18.11: `randomize(x)` makes a non-random member random. Such a member is a
+                    // variable that stays fixed unless an argument list names it.
+                    let named = self.cx.classes.inline_names.contains(m.name());
+                    let simple = m
+                        .declared_type()
+                        .or_else(|| m.value_type())
+                        .is_some_and(|t| {
+                            let tc = t.canonical();
+                            !tc.is_class()
+                                && !tc.is_unpacked_struct()
+                                && !tc.is_queue()
+                                && !tc.is_dynamically_sized_array()
+                                && !tc.is_associative_array()
+                        });
+                    if !named
+                        || !simple
+                        || m.variable_lifetime() == sv_lang::VariableLifetime::Static
+                    {
+                        continue;
+                    }
+                    rm = sv_lang::RandMode::Rand;
+                    optional = true;
                 }
                 let randc = rm == sv_lang::RandMode::RandC;
                 let Some(t) = m.declared_type().or_else(|| m.value_type()) else {
                     continue;
                 };
+                if optional {
+                    tab.optional.insert(tab.prop_syms.len());
+                }
                 if m.variable_lifetime() == sv_lang::VariableLifetime::Static {
                     tab.unsupported.push(format!("{} (static)", m.name()));
                     continue;
@@ -628,6 +656,50 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             .map(|t| strip_comments(&t))
             .unwrap_or_default()
     }
+}
+
+/// The identifiers in the argument lists of every `randomize(...)` call of the design (a
+/// superset: also `std::randomize` and calls in comments are harmless extras).
+pub(crate) fn inline_arg_names(design: &sv_lang::Design) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for t in design.syntax_trees() {
+        let text = strip_comments(&t.text());
+        let b = text.as_bytes();
+        let mut from = 0;
+        while let Some(i) = text[from..].find("randomize") {
+            let mut k = from + i + "randomize".len();
+            from = k;
+            while k < b.len() && b[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            if k >= b.len() || b[k] != b'(' {
+                continue;
+            }
+            let (mut depth, mut j) = (0i32, k);
+            while j < b.len() {
+                match b[j] {
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            for w in text[k + 1..j.min(b.len())]
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .filter(|w| !w.is_empty() && !w.as_bytes()[0].is_ascii_digit())
+            {
+                if w != "null" {
+                    out.insert(w.to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
 fn collapse_ws(s: &str) -> String {
@@ -2253,6 +2325,11 @@ pub(crate) fn rand_method<'d>(
                         }
                         None => lw.b.uint(1, 1),
                     },
+                };
+                let bit = if pb.tab.optional.contains(&pidx) && ni.is_none() {
+                    lw.b.uint(1, 0)
+                } else {
+                    bit
                 };
                 let n = lw.state_arg(&mut pb, bit, 1, false);
                 match n.k {

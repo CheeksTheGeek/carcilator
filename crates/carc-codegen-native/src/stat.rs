@@ -4575,7 +4575,7 @@ fn plan_with(
         let cls: usize = std::env::var("CARC_CLS")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(16);
+            .unwrap_or(32);
         let similar = |a: &[usize], b: &[usize]| -> bool { clj == 0 || overlap(a, b) >= clj };
         // `CARC_NATIVE_LOG`: overlap and size census of the units that could join an open cluster
         let census_on = std::env::var_os("CARC_NATIVE_LOG").is_some();

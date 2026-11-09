@@ -1565,6 +1565,44 @@ pub(crate) fn has_call(e: Expression<'_>) -> bool {
     }
 }
 
+/// True if evaluating `e` can have an effect or fault that must not happen when the operator
+/// skips it (LRM 11.3.5, 11.4.7, 11.4.11): a call, an assignment or `++`/`--` operator, or a
+/// member select through a class handle (a null handle is a fatal error).
+pub(crate) fn needs_lazy(e: Expression<'_>) -> bool {
+    match e.kind() {
+        EK::Call | EK::Assignment => true,
+        EK::UnaryOp
+            if matches!(
+                e.unary_op(),
+                Some(
+                    sv_lang::UnaryOp::Preincrement
+                        | sv_lang::UnaryOp::Predecrement
+                        | sv_lang::UnaryOp::Postincrement
+                        | sv_lang::UnaryOp::Postdecrement
+                )
+            ) =>
+        {
+            true
+        }
+        EK::MemberAccess
+            if e.operands()
+                .first()
+                .copied()
+                .or_else(|| e.operand())
+                .and_then(|b| b.expr_type())
+                .is_some_and(|t| t.canonical().is_class()) =>
+        {
+            true
+        }
+        EK::ConditionalOp => {
+            e.conditions().iter().any(|c| needs_lazy(c.expr()))
+                || e.true_value().is_some_and(needs_lazy)
+                || e.false_value().is_some_and(needs_lazy)
+        }
+        _ => e.operands().iter().any(|o| needs_lazy(*o)),
+    }
+}
+
 /// True if `s` contains a `fork`.
 fn has_fork(s: Statement<'_>) -> bool {
     if s.kind() == SK::Block && s.block_kind() != Some(sv_lang::StatementBlockKind::Sequential) {

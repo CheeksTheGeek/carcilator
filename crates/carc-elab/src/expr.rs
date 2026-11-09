@@ -483,6 +483,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let bt = self.b.types().bits(1, false, false);
             return self.b.emit(bt, Op::RealBin(RealBinOp::Ne, v, z));
         }
+        if matches!(self.b.types().get(t), carc_ir::Type::String) {
+            // A string is its integral value (LRM 6.16, 11.4.11): false only when empty.
+            let int = self.b.types().bits(32, true, false);
+            let len = self.b.emit(int, Op::Str(carc_ir::StrOp::Len, vec![v]));
+            return self.b.un(UnOp::RedOr, len);
+        }
         if matches!(self.b.types().get(t), carc_ir::Type::Class(_)) {
             // A handle is true when it is not null.
             let null = self.b.konst(t, Const::Null);
@@ -2028,7 +2034,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 // An arm that calls a subroutine runs only when taken (LRM 11.4.11).
                 let cov = self.cov_has_site(crate::codecov::SiteKind::CondThen, sp, 0);
-                if cov || !self.is_bits(ty) || crate::stmt::has_call(a) || crate::stmt::has_call(b)
+                if cov || !self.is_bits(ty) || crate::stmt::needs_lazy(a) || crate::stmt::needs_lazy(b)
                 {
                     return self.cond_aggregate(c, a, b, ty, sp);
                 }
@@ -3030,7 +3036,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if matches!(
             op,
             BinaryOp::LogicalAnd | BinaryOp::LogicalOr | BinaryOp::LogicalImplication
-        ) && crate::stmt::has_call(r)
+        ) && crate::stmt::needs_lazy(r)
             && !l.expr_type().is_some_and(|t| t.canonical().is_floating())
             && !r.expr_type().is_some_and(|t| t.canonical().is_floating())
         {

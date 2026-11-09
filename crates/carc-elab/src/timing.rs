@@ -304,15 +304,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 // `@(a & b)`: an expression, not a signal. The event occurs when its value changes
                 // (or has the edge); the signals it reads are waited on, `wait_event` compares.
-                if !matches!(
+                if matches!(
                     e.kind(),
-                    sv_lang_kinds::ExpressionKind::NamedValue
-                        | sv_lang_kinds::ExpressionKind::HierarchicalValue
-                        | sv_lang_kinds::ExpressionKind::ElementSelect
-                        | sv_lang_kinds::ExpressionKind::RangeSelect
-                        | sv_lang_kinds::ExpressionKind::MemberAccess
-                        | sv_lang_kinds::ExpressionKind::Call
-                        | sv_lang_kinds::ExpressionKind::AssertionInstance
+                    sv_lang_kinds::ExpressionKind::BinaryOp
+                        | sv_lang_kinds::ExpressionKind::UnaryOp
+                        | sv_lang_kinds::ExpressionKind::ConditionalOp
+                        | sv_lang_kinds::ExpressionKind::Concatenation
                 ) {
                     self.need_plan = true;
                     let first = self.b.body().values.len();

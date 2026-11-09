@@ -335,7 +335,7 @@ endmodule
 module r_9_4_2_3_iff_multi;
   logic a = 0, b = 0, en = 1; int n = 0;
   always @(a iff en or b iff !en) n++;
-  initial begin #1 a = 1; #1 b = 1; #1 en = 0; #1 b = 0; #1 `CHK("9.4.2.3-iff-multi", n == 2) end
+  initial begin #1 a = 1; #1 b = 1; en = 0; #1 b = 0; #1 `CHK("9.4.2.3-iff-multi", n == 2) end
 endmodule
 //@rule 9.4.3-wait
 module r_9_4_3_wait;

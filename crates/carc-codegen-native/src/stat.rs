@@ -329,14 +329,14 @@ fn add_flush(text: &mut String, name: &str, id: u32) {
 
 /// A unit that draws random numbers runs as the process it is (a guard puts the previous
 /// process's RNG back when it ends).
-fn add_rng_scope(text: &mut String, name: &str, key: u64) {
+fn add_rng_scope(text: &mut String, name: &str, idx: usize, key: u64) {
     let sig = format!("pub fn {name}(");
     if let Some(i) = text.find(&sig)
         && let Some(j) = text[i..].find("{\n")
     {
         text.insert_str(
             i + j + 2,
-            &format!("let _rg = c.rng_scope_key({key}u64);\n"),
+            &format!("let _rg = c.rng_scope_unit({idx}, {key}u64);\n"),
         );
     }
 }
@@ -1393,7 +1393,8 @@ fn plan_with(
     let mut uniq: BTreeSet<(usize, usize)> = BTreeSet::new();
     // Clocked units that print or finish take the context as an extra argument `c`.
     let mut sys_units: BTreeSet<(usize, usize)> = BTreeSet::new();
-    let mut rng_units: HashMap<(usize, usize), u64> = HashMap::new();
+    // static units that draw: their number (the context keeps the RNG slot by it) and RNG key
+    let mut rng_units: HashMap<(usize, usize), (usize, u64)> = HashMap::new();
     let sys_cfg = |di: usize| -> (u64, i32, Option<String>) {
         let def = &d.defs[carc_ir::DefId::new(di)];
         let e = i32::from(def.time_unit.0) - i32::from(d.timescale.precision.0);
@@ -1542,7 +1543,8 @@ fn plan_with(
             };
             match (one, unit.origin) {
                 (Some(ii), UnitOrigin::Proc(p)) => {
-                    rng_units.insert((di, ui), crate::fast::rng_key_for(ii, p.index()));
+                    let n = rng_units.len();
+                    rng_units.insert((di, ui), (n, crate::fast::rng_key_for(ii, p.index())));
                 }
                 _ => {
                     unit_failed((di, ui), "random draw in a static unit (per-process RNG)");
@@ -1776,8 +1778,8 @@ fn plan_with(
                 );
             }
         }
-        if let Some(key) = rng_units.get(&(di, ui)) {
-            add_rng_scope(&mut text, &name, *key);
+        if let Some((n, key)) = rng_units.get(&(di, ui)) {
+            add_rng_scope(&mut text, &name, *n, *key);
         }
         add_flush(&mut text, &name, ((di as u32) << 20) | ui as u32);
         unit_text.insert((di, ui), (text, n));
@@ -2775,8 +2777,8 @@ fn plan_with(
             let (mut text, n, rd, wr, rd_facts) =
                 f.function_io_g(&format!("u{di}_{ui}"), FMode::Unit, None)?;
             fn_gd.insert((di, ui), read_guards(&rd, &rd_facts, top_def));
-            if let Some(key) = rng_units.get(&(di, ui)) {
-                add_rng_scope(&mut text, &format!("u{di}_{ui}"), *key);
+            if let Some((n, key)) = rng_units.get(&(di, ui)) {
+                add_rng_scope(&mut text, &format!("u{di}_{ui}"), *n, *key);
             }
             add_flush(
                 &mut text,

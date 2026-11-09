@@ -159,6 +159,9 @@ pub struct ProcRng {
     pub(crate) key: u64,
 }
 
+/// Slots at or above this are static units that draw numbers (see `Context::rng_scope_unit`).
+const UNIT_SLOT: u32 = 0x8000_0000;
+
 /// Puts the previous process's RNG slot back when a static unit that drew numbers ends.
 pub struct RngScope(*mut Context, u32);
 
@@ -183,33 +186,60 @@ impl Context {
         std::mem::replace(&mut self.cur_rng, if self.rng_legacy { 0 } else { slot })
     }
 
-    /// Run as the static process with `key` (a unit of the static schedule that draws numbers):
-    /// its RNG is the one the process of that key owns (the event-driven thread with the same key,
-    /// when it has one). The guard puts the previous process back.
-    pub fn rng_scope_key(&mut self, key: u64) -> RngScope {
+    /// Run as the static process with `key` (a unit of the static schedule that draws numbers;
+    /// `idx` numbers such units): its RNG is the one the process of that key owns (the
+    /// event-driven thread with the same key, when it has one). The guard puts the previous
+    /// process back.
+    #[inline]
+    pub fn rng_scope_unit(&mut self, idx: u32, key: u64) -> RngScope {
         let prev = self.cur_rng;
         if !self.rng_legacy {
-            let key = key | (1 << 63);
-            let slot = match self.rng_keys.get(&key) {
-                Some(&s) => s,
-                None => {
-                    let s = 0x8000_0000 | self.rng_keys.len() as u32;
-                    self.rng_keys.insert(key, s);
-                    self.rng_set_key_raw(s, key);
-                    s
-                }
+            let slot = match self.unit_slots.get(idx as usize) {
+                Some(&s) if s != 0 => s,
+                _ => self.unit_slot_slow(idx, key),
             };
             self.cur_rng = slot;
         }
         RngScope(self, prev)
     }
 
-    fn rng_set_key_raw(&mut self, slot: u32, key: u64) {
-        self.proc_rngs.insert(slot, ProcRng { rng: None, key });
+    #[cold]
+    #[inline(never)]
+    fn unit_slot_slow(&mut self, idx: u32, key: u64) -> u32 {
+        let key = key | (1 << 63);
+        let slot = match self.rng_keys.get(&key) {
+            Some(&s) => s,
+            None => {
+                let s = UNIT_SLOT | self.unit_rngs.len() as u32;
+                self.rng_keys.insert(key, s);
+                *self.slot_mut(s) = ProcRng { rng: None, key };
+                s
+            }
+        };
+        if self.unit_slots.len() <= idx as usize {
+            self.unit_slots.resize(idx as usize + 1, 0);
+        }
+        self.unit_slots[idx as usize] = slot;
+        slot
     }
 
-    /// Give the static process in `slot` its stable key (any value; engines use the instance and
-    /// process index so both draw the same numbers).
+    /// The state of a slot: threads (`thread id + 1`) are dense; static units that draw get
+    /// slots above [`UNIT_SLOT`].
+    #[inline]
+    fn slot_mut(&mut self, slot: u32) -> &mut ProcRng {
+        let (v, i) = if slot & UNIT_SLOT != 0 {
+            (&mut self.unit_rngs, (slot & !UNIT_SLOT) as usize)
+        } else {
+            (&mut self.proc_rngs, slot as usize)
+        };
+        if v.len() <= i {
+            v.resize_with(i + 1, ProcRng::default);
+        }
+        &mut v[i]
+    }
+
+    /// Give the static process in `slot` its stable key (any value; engines derive it from the
+    /// process's source location so both draw the same numbers).
     pub fn rng_set_key(&mut self, slot: u32, key: u64) {
         if self.rng_legacy {
             return;
@@ -217,13 +247,15 @@ impl Context {
         let key = key | (1 << 63);
         // a static unit of the same process may have drawn already: its stream goes on
         let old = self.rng_keys.insert(key, slot);
-        self.rng_set_key_raw(slot, key);
-        if let Some(o) = old
-            && o != slot
-            && let Some(r) = self.proc_rngs.get_mut(&o).and_then(|p| p.rng.take())
-        {
-            if let Some(p) = self.proc_rngs.get_mut(&slot) {
-                p.rng = Some(r);
+        let carried = match old {
+            Some(o) if o != slot => self.slot_mut(o).rng.take(),
+            _ => None,
+        };
+        *self.slot_mut(slot) = ProcRng { rng: carried, key };
+        // the unit that drew keeps using the thread's slot from now on
+        for s in &mut self.unit_slots {
+            if old == Some(*s) {
+                *s = slot;
             }
         }
     }
@@ -235,20 +267,17 @@ impl Context {
             return;
         }
         let r = VlRng::from_parent(self.thread_rng());
-        self.proc_rngs.insert(
-            child,
-            ProcRng {
-                rng: Some(r),
-                key: 0,
-            },
-        );
+        *self.slot_mut(child) = ProcRng {
+            rng: Some(r),
+            key: 0,
+        };
     }
 
     /// The slot's RNG, seeded on first use from its key and the default seed.
     #[cold]
     #[inline(never)]
     fn proc_rng(&mut self, slot: u32) -> &mut VlRng {
-        if self.proc_rngs.get(&slot).is_none_or(|p| p.rng.is_none()) {
+        if self.slot_mut(slot).rng.is_none() {
             let base = match self.rng_base {
                 Some(b) => b,
                 None => {
@@ -257,17 +286,14 @@ impl Context {
                     b
                 }
             };
-            let key = match self.proc_rngs.get(&slot).map_or(0, |p| p.key) {
+            let key = match self.slot_mut(slot).key {
                 0 => u64::from(slot),
                 k => k,
             };
             let seed = splitmix64(base ^ key.wrapping_mul(0x9e37_79b9_7f4a_7c15)).1;
-            self.proc_rngs.entry(slot).or_default().rng = Some(VlRng::new(seed));
+            self.slot_mut(slot).rng = Some(VlRng::new(seed));
         }
-        self.proc_rngs
-            .get_mut(&slot)
-            .and_then(|p| p.rng.as_mut())
-            .expect("seeded")
+        self.slot_mut(slot).rng.as_mut().expect("seeded")
     }
 
     /// The RNG of an object created now (18.14.3): seeded from the creating process's RNG. Empty

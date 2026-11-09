@@ -1671,6 +1671,40 @@ fn bwd(n: &Node, tlo: Val, thi: Val, rv: &mut Rev) -> Result<(), ()> {
                     Ok(())
                 }
             }
+            Un::RAnd | Un::ROr | Un::RNand | Un::RNor => {
+                // a reduction to a known truth value pins the operand (all ones / zero) or
+                // excludes that value from one end of its range
+                let truth = if lo >= 1 {
+                    true
+                } else if hi <= 0 {
+                    false
+                } else {
+                    return Ok(());
+                };
+                let and_like = matches!(op, Un::RAnd | Un::RNand);
+                let inv = matches!(op, Un::RNand | Un::RNor);
+                let want = truth != inv; // the underlying AND/OR is true
+                let (bl, bh) = bounds(a.w, a.s);
+                let ones = if a.s { -1 } else { bh };
+                match (and_like, want) {
+                    (true, true) => bwd(a, ones, ones, rv),
+                    (true, false) => {
+                        if a.s {
+                            bwd(a, bl, -2, rv)
+                        } else {
+                            bwd(a, bl, bh - 1, rv)
+                        }
+                    }
+                    (false, false) => bwd(a, 0, 0, rv),
+                    (false, true) => {
+                        if a.s {
+                            Ok(())
+                        } else {
+                            bwd(a, 1, bh, rv)
+                        }
+                    }
+                }
+            }
             _ => Ok(()),
         },
         K::Bin(op, a, b) => bwd_bin(*op, a, b, n, lo, hi, rv),
@@ -3298,6 +3332,32 @@ mod tests {
             seen.insert(o.vals[0]);
         }
         assert!(seen.len() > 30);
+    }
+
+    #[test]
+    fn reduction_to_known_bit_wide_operand() {
+        // `o == |v`, `a == &v`, `n == ~|v` with a 64-bit `v` and 1-bit results: the operand is
+        // pinned (zero / all ones) by propagation, so the search cannot exhaust its budget
+        for (op, w) in [(Un::ROr, 64), (Un::RAnd, 64), (Un::RNor, 64), (Un::RNand, 100)] {
+            let red = Node::new(1, false, K::Un(op, Box::new(var(1, w, false))));
+            let p = prog(
+                &[(1, false, false), (w, false, false)],
+                vec![Con::Hard(Node::bin(Bin::Eq, 1, false, var(0, 1, false), red))],
+            );
+            for seed in 0..40 {
+                let o = run(&p, seed, &[]);
+                assert!(o.ok, "{op:?} seed {seed}");
+                let full = (1i128 << w) - 1;
+                let v = o.vals[1];
+                let expect = match op {
+                    Un::ROr => v != 0,
+                    Un::RAnd => v == full,
+                    Un::RNor => v == 0,
+                    _ => v != full,
+                };
+                assert_eq!(o.vals[0] == 1, expect, "{op:?} seed {seed}");
+            }
+        }
     }
 
     #[test]

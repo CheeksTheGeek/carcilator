@@ -30,6 +30,7 @@ mod fast;
 mod fieldorder;
 mod fuse;
 mod gate;
+mod guard;
 mod hier;
 mod idxsel;
 mod inittab;

@@ -3518,3 +3518,101 @@ fn initial_written_registers_are_skippable_units() {
         "the unit must be dispatched through cm with the pass: {forced:?}"
     );
 }
+
+/// v8-guard: a register that reads a free-running counter only under an enable is woken by the
+/// counter only while the enable holds (`guard.rs`). Native equals the interpreter with and without
+/// the pass (`CARC_GUARD_WAKE=1`, and `CARC_NO_GUARD_WAKE=1` wins), and only with the pass does the commit of the counter test
+/// the guards (`)) as u64).wrapping_neg() & 0x` in the mark of `cm`).
+#[test]
+fn guarded_data_reads_wake_only_while_the_guard_holds() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/guardwake.sv");
+    let mut tests = Vec::new();
+    let mut want = None;
+    unsafe { std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1") };
+    // (the reducer has few readers per variable: test them all)
+    unsafe { std::env::set_var("CARC_GD_MIN", "1") };
+    unsafe { std::env::set_var("CARC_GUARD_WAKE", "1") };
+    for off in [true, false] {
+        unsafe {
+            if off {
+                std::env::set_var("CARC_NO_GUARD_WAKE", "1");
+            }
+        }
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("guardwake_{off}"));
+        unsafe { std::env::remove_var("CARC_NO_GUARD_WAKE") };
+        assert_eq!(w, got, "native (no_guard_wake {off}) differs");
+        tests.push(
+            last_source()
+                .matches(")) as u64).wrapping_neg() & 0x")
+                .count(),
+        );
+    }
+    // off by default: without `CARC_GUARD_WAKE` no guard is tested either
+    unsafe { std::env::remove_var("CARC_GUARD_WAKE") };
+    {
+        let d = elaborate_file(&path);
+        let got = run_generated(&d, "guardwake_default");
+        assert_eq!(want.as_ref().unwrap(), &got, "native (default) differs");
+        let n = last_source()
+            .matches(")) as u64).wrapping_neg() & 0x")
+            .count();
+        assert_eq!(n, 0, "the guard wake must be off by default");
+    }
+    unsafe { std::env::set_var("CARC_GUARD_WAKE", "1") };
+    // the wake-correlated clustering (`CARC_CLJ`) and the units without the test of the comb clusters
+    for (k, v) in [
+        ("CARC_CLJ", "50"),
+        ("CARC_GD_NO_COMB", "1"),
+        ("CARC_GDCL", "4"),
+    ] {
+        unsafe { std::env::set_var(k, v) };
+        let d = elaborate_file(&path);
+        let got = run_generated(&d, &format!("guardwake_{k}"));
+        unsafe { std::env::remove_var(k) };
+        assert_eq!(want.as_ref().unwrap(), &got, "native with {k}={v} differs");
+    }
+    unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
+    unsafe { std::env::remove_var("CARC_GD_MIN") };
+    unsafe { std::env::remove_var("CARC_GUARD_WAKE") };
+    assert!(want.unwrap().1.contains("acc="), "the design must print");
+    assert_eq!(tests[0], 0, "with the switch no guard is tested: {tests:?}");
+    assert!(
+        tests[1] >= 4,
+        "the counter's commit must test the guards of its readers: {tests:?}"
+    );
+}
+
+/// v8-clj: the cluster rule (`CARC_CLJ`, `CARC_CLS`) changes the dispatch bits, never the result.
+/// Big units with disjoint reads get a bit each by default; `CARC_CLJ=0` (any unit joins) and
+/// `CARC_CLS=1000` (every unit counts as tiny) give the old clusters. Native equals the interpreter
+/// in all three and the generated code differs between the default and the old rule.
+#[test]
+fn cluster_rule_changes_bits_not_results() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/clusterjoin.sv");
+    unsafe { std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1") };
+    let mut want = None;
+    let mut srcs = Vec::new();
+    for (k, v) in [("X", "1"), ("CARC_CLJ", "0"), ("CARC_CLS", "1000")] {
+        unsafe { std::env::set_var(k, v) };
+        let d = elaborate_file(&path);
+        let w = want.get_or_insert_with(|| interp(&d)).clone();
+        let got = run_generated(&d, &format!("clusterjoin_{k}"));
+        unsafe { std::env::remove_var(k) };
+        assert_eq!(w, got, "native with {k}={v} differs");
+        srcs.push(last_source());
+    }
+    unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
+    assert!(want.unwrap().1.contains("acc="), "the design must print");
+    assert_ne!(
+        srcs[0], srcs[1],
+        "the default must not cluster unrelated big units"
+    );
+    assert_eq!(
+        srcs[1], srcs[2],
+        "CARC_CLJ=0 and CARC_CLS=1000 are the old rule"
+    );
+}

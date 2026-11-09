@@ -30,6 +30,7 @@ pub mod probdist;
 pub mod rand;
 pub mod randomize;
 pub mod readmem;
+pub mod sat;
 pub mod scanf;
 pub mod solve;
 pub mod stream;

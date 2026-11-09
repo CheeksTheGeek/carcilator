@@ -26,6 +26,8 @@
 //! sound, never complete.
 
 use crate::rand::VlRng;
+#[path = "blast.rs"]
+mod blast;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -3187,10 +3189,17 @@ fn solve_prob(
         budget: 20_000 + 400 * p.vars.len() as u64,
     };
     let mut doms = p.initial_doms(used);
-    if !s.propagate(&mut doms, None) {
-        return None;
+    let r = if s.propagate(&mut doms, None) {
+        s.dfs(doms)
+    } else {
+        None
+    };
+    if r.is_some() {
+        return r;
     }
-    s.dfs(doms)
+    // The search is sound but incomplete: what it could not solve goes to the exact solver.
+    let hard = s.hard.clone();
+    blast::solve_exact(&p.vars, &hard, &p.dists, &p.level, used, s.rng)
 }
 
 /// The largest size the solver gives a dynamic array or queue.

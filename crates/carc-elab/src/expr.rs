@@ -2037,7 +2037,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 // An arm that calls a subroutine runs only when taken (LRM 11.4.11).
                 let cov = self.cov_has_site(crate::codecov::SiteKind::CondThen, sp, 0);
-                if cov || !self.is_bits(ty) || crate::stmt::has_call_or_deref(a)
+                if cov
+                    || !self.is_bits(ty)
+                    || crate::stmt::has_call_or_deref(a)
                     || crate::stmt::has_call_or_deref(b)
                 {
                     return self.cond_aggregate(c, a, b, ty, sp);

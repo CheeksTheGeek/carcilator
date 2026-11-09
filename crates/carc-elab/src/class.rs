@@ -296,9 +296,8 @@ impl<'d> ClassSet<'d> {
         self.table.any_rand = crate::randomize::enabled()
             && all.iter().any(|(_, s)| {
                 crate::randomize::class_uses_rand(*s)
-                    || s.members().any(|m| {
-                        m.kind() == YK::ClassProperty && names.contains(m.name())
-                    })
+                    || s.members()
+                        .any(|m| m.kind() == YK::ClassProperty && names.contains(m.name()))
             });
         if self.table.any_rand {
             self.table.inline_names = names;
@@ -511,8 +510,10 @@ impl<'d> ClassSet<'d> {
             && !self.table.std.contains_key(&cid)
             && std::env::var_os("CARC_NO_CLASS_RNG").is_none()
         {
-            for (name, map) in [("__Vm_srm", &mut self.table.srm), ("__Vm_scm", &mut self.table.scm)]
-            {
+            for (name, map) in [
+                ("__Vm_srm", &mut self.table.srm),
+                ("__Vm_scm", &mut self.table.scm),
+            ] {
                 let idx = stats.len() as u32;
                 stats.push((Symbol::new(name), out.types.string()));
                 map.insert(cid, (cid, idx));

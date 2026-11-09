@@ -2093,7 +2093,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// The mode bit at `idx` as a 1-bit value (1 when the design keeps no mode bits).
-    fn mode_bit_of(&mut self, obj: ValueId, c: ClassId, vars: bool, stat: bool, idx: u64) -> ValueId {
+    fn mode_bit_of(
+        &mut self,
+        obj: ValueId,
+        c: ClassId,
+        vars: bool,
+        stat: bool,
+        idx: u64,
+    ) -> ValueId {
         let Some(place) = self.mode_str_place(obj, c, vars, stat) else {
             return self.b.uint(1, 1);
         };

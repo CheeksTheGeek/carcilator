@@ -123,7 +123,32 @@ module m_scope;
   end
 endmodule
 
+// 17.2, 17.3: nested checkers pass outputs up, actuals may be expressions, instances may be arrays.
+module m_nest;
+  bit clk = 0; always #5 clk = ~clk; bit [3:0] x = 3; bit y = 0, a = 0; int f = 0;
+  checker inner(logic [3:0] v, event ck, output bit hit);
+    assert property (@ck v == 4'd4) hit = 1; else hit = 0;
+  endchecker
+  checker outer(logic [3:0] w, event ck, output bit h2);
+    bit hh;
+    inner i1(w + 4'd1, ck, hh);
+    always_comb h2 = hh;
+  endchecker
+  checker cf(logic x, event ck);
+    assert property (@ck x) else f++;
+  endchecker
+  outer o(x, posedge clk, y);
+  cf arr[2](a, posedge clk);
+  initial begin
+    #12 chk("nested-output-1", y == 1);
+    x = 4; #10 chk("nested-output-0", y == 0);
+    // ticks 5, 15 fail in both elements of the array
+    chk("instance-array", f == 4);
+  end
+endmodule
+
 module t;
+  m_nest n();
   m_out o(); m_proc p(); m_proc2 q(); m_free f(); m_scope s();
   initial begin #600 $display("PASS"); $finish; end
 endmodule

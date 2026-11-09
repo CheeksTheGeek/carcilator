@@ -499,6 +499,11 @@ fn flatten_array<'d>(arr: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>, Strin
     for (i, e) in arr.instance_array_elements().enumerate() {
         if e.kind() == YK::InstanceArray {
             flatten_array(e, &format!("{prefix}{}[{i}].", arr.name()), out);
+        } else if e.kind() == YK::CheckerInstance {
+            // An array of checker instances: each element is a scope of its own.
+            let p = format!("{prefix}{}[{i}].", arr.name());
+            out.push((e, format!("{prefix}{}[{i}]#", arr.name())));
+            flatten(e, &p, out);
         } else {
             out.push((e, format!("{prefix}{}[{i}]#", arr.name())));
         }

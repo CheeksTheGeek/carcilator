@@ -1953,6 +1953,7 @@ fn build_def<'d>(
         proc_item: false,
         checker_reach: None,
         checker_inst: None,
+        defdis_cache: Default::default(),
         ptv: Vec::new(),
         cov: mode
             .code_cov
@@ -2339,6 +2340,7 @@ fn build_pkg<'d>(
         proc_item: false,
         checker_reach: None,
         checker_inst: None,
+        defdis_cache: Default::default(),
         ptv: Vec::new(),
         cov: None,
     };

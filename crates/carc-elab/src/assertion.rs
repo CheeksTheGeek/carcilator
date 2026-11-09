@@ -189,7 +189,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// assertion has no `disable iff` of its own.
     fn default_disable(&mut self, s: Statement<'d>) -> Option<crate::defdis::DisExpr<'d>> {
         let trees = self.cx.design.syntax_trees();
-        let text = crate::defdis::text_for(&trees, |t| s.syntax(t), self.cx.checker_inst)?;
+        let inst = self.cx.checker_inst;
+        let text =
+            crate::defdis::text_for(&trees, &mut self.cx.defdis_cache, |t| s.syntax(t), inst)?;
         let names = crate::defdis::name_lookup(self);
         let d = crate::defdis::parse(&text, &names);
         if d.is_none() {

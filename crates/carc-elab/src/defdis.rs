@@ -251,14 +251,21 @@ fn declared_in(a: &sv_lang::Node<'_>) -> Option<String> {
 }
 
 /// The condition text of the default disable that applies at syntax node `n` of tree `t`.
-fn text_at(t: &SyntaxTree, node: Option<sv_lang::Node<'_>>) -> Option<String> {
-    let _ = t;
+/// Declaration text per scope node: `(tree, start, end)` of the node.
+pub(crate) type DisCache = std::collections::HashMap<(usize, usize, usize), Option<String>>;
+
+fn text_at(ti: usize, node: Option<sv_lang::Node<'_>>, cache: &mut DisCache) -> Option<String> {
     let mut n = node;
     while let Some(x) = n {
-        if is_scope(x.kind())
-            && let Some(s) = declared_in(&x)
-        {
-            return Some(s);
+        if is_scope(x.kind()) {
+            let r = x.byte_range();
+            let hit = cache
+                .entry((ti, r.start, r.end))
+                .or_insert_with(|| declared_in(&x))
+                .clone();
+            if hit.is_some() {
+                return hit;
+            }
         }
         n = x.parent();
     }
@@ -269,19 +276,20 @@ fn text_at(t: &SyntaxTree, node: Option<sv_lang::Node<'_>>) -> Option<String> {
 /// to the scope they are instantiated in.
 pub(crate) fn text_for(
     trees: &[SyntaxTree],
+    cache: &mut DisCache,
     start: impl Fn(&SyntaxTree) -> Option<sv_lang::Node<'_>>,
     mut inst: Option<SSym<'_>>,
 ) -> Option<String> {
-    for t in trees {
+    for (ti, t) in trees.iter().enumerate() {
         if let Some(n) = start(t)
-            && let Some(s) = text_at(t, Some(n))
+            && let Some(s) = text_at(ti, Some(n), cache)
         {
             return Some(s);
         }
     }
     while let Some(i) = inst {
-        for t in trees {
-            if let Some(s) = text_at(t, i.syntax(t)) {
+        for (ti, t) in trees.iter().enumerate() {
+            if let Some(s) = text_at(ti, i.syntax(t), cache) {
                 return Some(s);
             }
         }

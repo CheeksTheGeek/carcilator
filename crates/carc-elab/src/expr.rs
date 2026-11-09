@@ -89,6 +89,8 @@ pub(crate) struct Cx<'a, 'd> {
     /// The checker instance holding the process being lowered (innermost), for `$inferred_clock`,
     /// `$inferred_disable` and the default disable of the instantiation scope (17.4).
     pub checker_inst: Option<sv_lang::Symbol<'d>>,
+    /// `default disable iff` text per scope node (`defdis.rs`).
+    pub defdis_cache: crate::defdis::DisCache,
     /// Variables of this definition that a procedural assignment drives with Z (`zset`).
     pub ptv: Vec<(Option<carc_ir::HierPath>, carc_ir::VarId)>,
     /// Code coverage points of this definition (`--coverage-line` and friends); `None` when off.

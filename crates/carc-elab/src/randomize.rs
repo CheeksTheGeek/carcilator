@@ -208,6 +208,8 @@ pub(crate) struct VarTab<'d> {
     pub optional: std::collections::HashSet<usize>,
     /// The arrays of structs or class handles (their columns share a size).
     pub groups: Vec<RGroup<'d>>,
+    /// The variables that are `real` (fixed-point, see `geom_or_real`).
+    pub reals: std::collections::HashSet<usize>,
     /// Keys of the properties that are such arrays.
     pub elems: std::collections::HashSet<Vec<SymbolId>>,
 }
@@ -252,6 +254,11 @@ fn merge_nested<'d>(tab: &mut VarTab<'d>, m: SSym<'d>, h: SSym<'d>, inner: VarTa
         let mut via = vec![m];
         via.extend(v.via.iter().copied());
         tab.vars.push(RVar { via, ..v });
+    }
+    for r in &inner.reals {
+        if let Some(Some(n)) = remap.get(*r) {
+            tab.reals.insert(*n as usize);
+        }
     }
     for (k, p) in inner.props {
         if p.dyn_arr.is_some() {
@@ -340,6 +347,26 @@ fn geom(t: &sv_lang::Type<'_>) -> Option<(u32, bool)> {
     let c = t.canonical();
     (c.is_integral() && !c.is_floating()).then(|| (c.bit_width() as u32, c.is_signed()))
 }
+
+/// Is `t` the 64-bit `real` type?
+fn is_real(t: &sv_lang::Type<'_>) -> bool {
+    let c = t.canonical();
+    c.is_floating() && c.to_sv_string() == "real"
+}
+
+/// `(width, signed)` of the solver variable for an integral type or `real`. A random real is a
+/// fixed-point number: its value times [`REAL_SCALE`], in 64 bits (range about +-5e11, a
+/// resolution of 6e-8), because the solver reasons about integers.
+fn geom_or_real(t: &sv_lang::Type<'_>) -> Option<(u32, bool)> {
+    if is_real(t) {
+        Some((64, true))
+    } else {
+        geom(t)
+    }
+}
+
+/// Fixed-point scale of a random real (see [`geom_or_real`]).
+const REAL_SCALE: f64 = 16_777_216.0;
 
 /// A select between a random property and the member `rand_mode` names (18.8).
 enum Sel<'d> {
@@ -526,7 +553,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     continue;
                 };
                 let total: u64 = dims.iter().map(|d| u64::from(dim_len(*d))).product();
-                let Some((w, signed)) = geom(&el) else {
+                let Some((w, signed)) = geom_or_real(&el) else {
                     tab.prop_syms.push(m);
                     tab.unsupported
                         .push(format!("{} ({})", m.name(), t.to_sv_string()));
@@ -543,6 +570,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     tab.enums.insert(m.id(), vals);
                 }
                 let first = tab.vars.len() as u32;
+                if is_real(&el) {
+                    for j in 0..total {
+                        tab.reals.insert((first as u64 + j) as usize);
+                    }
+                }
                 for flat in 0..total {
                     let mut path = Vec::new();
                     let mut rest = flat;
@@ -710,7 +742,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             stack.pop();
             cls = Some(h);
             for (i, v) in inner.vars.iter().enumerate() {
-                if v.size_of.is_some() || !v.via.is_empty() || !v.path.is_empty() {
+                if v.size_of.is_some()
+                    || !v.via.is_empty()
+                    || !v.path.is_empty()
+                    || inner.reals.contains(&i)
+                {
                     continue;
                 }
                 let Some(ik) = inner
@@ -1463,6 +1499,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     pub(crate) fn rtr(&mut self, pb: &mut Pb<'d>, e: Expression<'d>) -> Option<Node> {
         let sp = e.source_range();
         let t = e.expr_type()?;
+        if is_real(&t) {
+            return self.rtr_real(pb, e);
+        }
         let Some((w, s)) = geom(&t) else {
             return self.rbad(pb, sp, "operand of a non-integral type");
         };
@@ -1656,6 +1695,75 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             EK::Call => self.rtr_call(pb, e, w, s),
             _ => self.rbad(pb, sp, &format!("{:?} over a random variable", e.kind())),
+        }
+    }
+
+    /// A `real` value as a fixed-point integer (the value times [`REAL_SCALE`]).
+    fn real_to_fixed(&mut self, v: ValueId) -> ValueId {
+        let real = self.b.types().real();
+        let it = self.b.types().bits(64, true, false);
+        let sc = self.b.konst(real, Const::Real(REAL_SCALE));
+        let m = self
+            .b
+            .emit(real, Op::RealBin(carc_ir::RealBinOp::Mul, v, sc));
+        self.b.emit(it, Op::RealToInt(m))
+    }
+
+    /// A fixed-point integer back to a value of the real type `ty`.
+    fn fixed_to_real(&mut self, v: ValueId, ty: TypeId) -> ValueId {
+        let real = self.b.types().real();
+        let r = self.b.emit(real, Op::IntToReal(v));
+        let sc = self.b.konst(real, Const::Real(REAL_SCALE));
+        let d = self
+            .b
+            .emit(real, Op::RealBin(carc_ir::RealBinOp::Div, r, sc));
+        self.convert(d, ty)
+    }
+
+    /// A `real` expression as a fixed-point solver node: a constant or state value is converted
+    /// when the call starts, a random real is its variable, and sums, differences, negation and
+    /// conversions of integral values are translated.
+    fn rtr_real(&mut self, pb: &mut Pb<'d>, e: Expression<'d>) -> Option<Node> {
+        let sp = e.source_range();
+        if !self.mentions_rand(pb, e) && !self.mentions_loop(pb, e) {
+            let v = self.expr(e);
+            let f = self.real_to_fixed(v);
+            return Some(self.state_arg(pb, f, 64, true));
+        }
+        if let Some((v, vw, vs)) = self.var_of_expr(pb, e) {
+            return Some(Node::new(vw, vs, K::Var(v)));
+        }
+        match e.kind() {
+            EK::Conversion => {
+                let op = e.conversion_operand()?;
+                let ot = op.expr_type()?;
+                if is_real(&ot) {
+                    return self.rtr_real(pb, op);
+                }
+                if geom(&ot).is_some() {
+                    let inner = self.rtr(pb, op)?;
+                    let wide = Node::new(64, true, K::Cast(Box::new(inner)));
+                    let k = Node::konst(64, true, REAL_SCALE as i128);
+                    return Some(Node::bin(Bin::Mul, 64, true, wide, k));
+                }
+                self.rbad(pb, sp, "conversion to real")
+            }
+            EK::UnaryOp if e.unary_op() == Some(UnaryOp::Minus) => {
+                let a = self.rtr_real(pb, e.operand()?)?;
+                Some(Node::new(64, true, K::Un(Un::Neg, Box::new(a))))
+            }
+            EK::UnaryOp if e.unary_op() == Some(UnaryOp::Plus) => self.rtr_real(pb, e.operand()?),
+            EK::BinaryOp if matches!(e.binary_op(), Some(BinaryOp::Add | BinaryOp::Subtract)) => {
+                let a = self.rtr_real(pb, e.left()?)?;
+                let b = self.rtr_real(pb, e.right()?)?;
+                let op = if e.binary_op() == Some(BinaryOp::Add) {
+                    Bin::Add
+                } else {
+                    Bin::Sub
+                };
+                Some(Node::bin(op, 64, true, a, b))
+            }
+            _ => self.rbad(pb, sp, "operator on a random real"),
         }
     }
 
@@ -3573,6 +3681,11 @@ pub(crate) fn rand_method<'d>(
             let place = lw.elem_place(this, fid, &fpath, &path);
             lw.b.read(place, ety)
         };
+        let cur = if pb.tab.reals.contains(&i) {
+            lw.real_to_fixed(cur)
+        } else {
+            cur
+        };
         let curn = lw.state_arg(&mut pb, cur, w, s);
         let K::Arg(cur_idx) = curn.k else {
             unreachable!()
@@ -4047,7 +4160,13 @@ pub(crate) fn rand_method<'d>(
             );
             off += w.div_ceil(8).max(1);
             let ety = elem_type(&mut lw, fty, path.len());
-            let v = lw.convert(v, ety);
+            let v = if pb.tab.reals.contains(&i) {
+                let it = lw.b.types().bits(64, true, false);
+                let sv = lw.convert(v, it);
+                lw.fixed_to_real(sv, ety)
+            } else {
+                lw.convert(v, ety)
+            };
             match ni {
                 Some(ni) => {
                     lw.when_present(&nhs[ni], 1, false, |lw, h| {

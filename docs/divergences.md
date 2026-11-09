@@ -748,8 +748,8 @@ output until it suspends.
   `t_queue_persistence_*`), class methods (a virtual call cannot be cloned), `static` locals of processes, and
   actuals of subroutines declared in a class. `CARC_NO_REF_CLONES=1` turns the clones off.
 * **`iff` guards and event expressions (9.4.2).** `@(a iff g or b iff h)`, an `iff` guard outside an `always`
-  leading event, and `@(a & b)` / `@(posedge expr)` wait in a loop that compares values at wake-up; the guard is
-  evaluated when the waiting process resumes, not at the instant of the update event.
+  leading event, and `@(a & b)` / `@(posedge expr)` wait in a loop that compares values at wake-up. (The guard of
+  the plain-signal forms is now evaluated at the event, see "Event guards and references to elements" below.)
 * **`wait_order` (15.5.4)** is supported; Verilator rejects it (`t_wait_order` expects that error).
 * **Delays of 2^64 - 1 ticks** (`#d` with `d = -1`, LRM 9.4.1) never expire; before they wrapped the time.
 
@@ -778,3 +778,52 @@ output until it suspends.
   `initial`) is still unsupported.
 * **`%p` of a process handle (21.2.1.7).** The LRM leaves the format of a class handle implementation-dependent
   (only `null` is fixed), so `t_process` (`'{m_process:process}`, Verilator's internal member name) is not matched.
+
+## Event guards and references to elements (lane v8-fkern)
+
+* **`iff` evaluated at the event (9.4.2.3).** The LRM says the guard "is evaluated when `a` changes and not when
+  `enable` changes". A control of plain signals with guards (`@(a iff en or b iff !en)`, `@(posedge clk iff en)`
+  inside a process, a guard on a named event, a guard over module or package variables) is now one wait whose terms
+  carry the guard as a body (`EventTerm::iff`): the interpreter runs it in `check_waiter` at the update, a native
+  model registers a generated `fn(&mut W, &mut Kernel<W>)` with the term (`Term::guard`) and the kernel calls it from
+  inside the store that notifies the term, with the model state the store just left (`Kernel::eval_guard`,
+  `wptr`, bound by every entry that receives `&mut W`). The guard is therefore the value at the instant of the
+  update, not at the moment the woken process runs. `CARC_NO_IFF_AT_EVENT=1` restores the wake-up check.
+  Still checked when the process resumes (the old behaviour): an `iff` on an event *expression*
+  (`@(a & b iff en)`, `@(a[i] iff en)`), where the loop wakes on the operands and a guard evaluated at an operand's
+  update would leave the loop's remembered value stale; a guard that names a local of the waiting process or a class
+  property through `this`, which a separate guard body cannot see; and a **single** guard on the leading event of an
+  `always` block (`always @(posedge clk iff en)`, `always @(a iff en)`), which keeps the static partition (the guard is
+  the first statement of the process body) because planning those as event waits would take them out of it. Probe
+  `9.4.2.3-iff-always-single` (ch09/iff.sv) is red for that case, both engines. A combinational process
+  (`always_comb`, `always @*`) writing the event signal reports its stores when it ends (deferred notification), so a
+  guard on such a signal is evaluated then. Soundness: `eval_guard` forms a `&mut W` from the pointer the entry bound
+  while the generated store that called `notify` still holds a `&mut` to one field of it; the store does not touch the
+  field again after `notify`, which is what keeps this sound in practice, but a future emitter that keeps a borrow of
+  the model across a notifying store would make it undefined behaviour.
+* **`ref` to elements of queues, dynamic and associative arrays (13.5.2).** A `ref` actual that is one element
+  (`q[i]`, `d[i]`, `a["k"]`, also an element that is itself a queue) is passed with `AggOp::BoxElem`: the element
+  becomes a one-field box object (`Object::boxed`) that stays in the container and holds the value, and the callee's
+  place is `ClassField(box, 0)`. The box moves with the element through `push_front`, `insert`, `delete`, `pop_*`,
+  `reverse`, and outlives it: after a `delete`, a `pop_front` or `d = new[n]` the callee keeps working on the box, which
+  the container no longer holds (an *outdated reference*; the LRM leaves it implementation-defined whether a tool
+  warns, none does). Reads and writes of an element that holds a box go through it (`get_steps`/`set_steps`/`peek_steps`
+  in both engines), the array methods that look at values (`find`, `sum`, `min`, `max`, `unique`, `sort`, slices, `pop_*`
+  results) see the values, and when the last reference ends (`AggOp::UnboxElem`, after the call) the box in the
+  container is replaced by its value, so the container is a plain one again. `CARC_NO_ELEM_BOXES=1` restores the copy-in /
+  copy-out. Not covered, they keep copy-in / copy-out: a member or sub-element of an element (`q[i].f`, `q[i][j]` of a
+  fixed array), an element of a container reached through a class property or a native-held array, and
+  `sort`/`rsort`/`shuffle`/`unique` while a reference is held (they work on the values, so the box becomes outdated).
+  While a box is in a container, a copy of the whole container made in that window (`q2 = q`) shares the box.
+  Cost for a design that never passes an element by reference: none in generated code (no op emitted); the runtime
+  checks one global counter (`LIVE_BOXES`) in the array methods and in `pop`.
+* **`ref` through class methods (13.5.2).** A call of a class method with a `ref` actual (module variable, class
+  property, automatic local, element of an array, package variable) is lowered like the call of a package function:
+  the method is cloned into the calling definition with the receiver as its leading argument and the formals bound to
+  the caller's places (`CloneReq`; the clone is the method lowered with the class as its method context). A virtual
+  call is a chain of `instanceof` tests on the receiver, most derived overrider first, each to the clone of the
+  override that class runs (`Lower::virtual_chain`); a class with only a prototype in the chain is left to copy-in /
+  copy-out. `CARC_NO_REF_METHOD_CLONES=1` restores the copy. Not covered: a call from inside a class method (the class
+  bodies do not clone), `static` locals of processes (as for module subroutines), and an `extern` method whose
+  prototype is in the dispatch chain.
+

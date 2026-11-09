@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch17/d17_module_in_checker.sv:2:12: member not allowed in checker declaration
+    2 | checker c; module m; endmodule endchecker
+      |            ^~~~~~~~~~~~~~~~~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

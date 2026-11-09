@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 15.5.3: event used as boolean via triggered misuse: if (posedge e) illegal

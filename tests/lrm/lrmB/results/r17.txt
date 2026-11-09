@@ -1,0 +1,134 @@
+c17_checker__context_inference interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'cctx'
+c17_checker__context_inference native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'cctx'
+c17_checker__counter_model interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'counter_model'
+c17_checker__counter_model native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'counter_model'
+c17_checker__default_input_and_output_init interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'my_check4'
+c17_checker__default_input_and_output_init native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'my_check4'
+c17_checker__final_proc interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'cf'
+c17_checker__final_proc native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'cf'
+c17_checker__function_in_checker interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'cfn'
+c17_checker__function_in_checker native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'cfn'
+c17_checker__generate_in_checker interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'cg'
+c17_checker__generate_in_checker native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'cg'
+c17_checker__initial_assert interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'ci'
+c17_checker__initial_assert native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'ci'
+c17_checker__nested_checker interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'outer'
+c17_checker__nested_checker native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'outer'
+c17_checker__output_arg interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'mutex'
+c17_checker__output_arg native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'mutex'
+c17_checker__procedural_instance interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'c1'
+c17_checker__procedural_instance native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'c1'
+c17_checker__rand_const interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'cr'
+c17_checker__rand_const native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'cr'
+c17_checker__static_basic interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'my_check1'
+c17_checker__static_basic native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'my_check1'
+c17_checker__variables_always_ff interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'cc'
+c17_checker__variables_always_ff native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'cc'
+c17_checker__wildcard_ports interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'chk3'
+c17_checker__wildcard_ports native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'chk3'
+d17_always_ff_blocking interp ERR-MISSED
+d17_always_ff_blocking native ERR-MISSED
+d17_assign_input interp ERR-MISSED
+d17_assign_input native ERR-MISSED
+d17_automatic_ref interp ERR-MISSED
+d17_automatic_ref native ERR-MISSED
+d17_checker_in_fork interp ERR-OK
+d17_checker_in_fork native ERR-OK
+d17_dir_no_type interp ERR-OK
+d17_dir_no_type native ERR-OK
+d17_free_blocking interp ERR-MISSED
+d17_free_blocking native ERR-MISSED
+d17_free_cont_assign interp ERR-MISSED
+d17_free_cont_assign native ERR-MISSED
+d17_hier_ref_checker_var interp ERR-MISSED
+d17_hier_ref_checker_var native ERR-MISSED
+d17_initial_assign_var interp ERR-OK
+d17_initial_assign_var native ERR-OK
+d17_module_in_checker interp ERR-OK
+d17_module_in_checker native ERR-OK
+d17_net_in_checker interp ERR-OK
+d17_net_in_checker native ERR-OK
+d17_output_untyped interp ERR-OK
+d17_output_untyped native ERR-OK
+RULE c16_imm__deferred_basic interp PASS 16.4.deferred-cover
+RULE c16_imm__deferred_basic interp PASS 16.4.deferred-fail-reported-once
+RULE c16_imm__deferred_basic interp PASS 16.4.deferred-pass-reported
+c16_imm__deferred_basic interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__deferred_basic native PASS 16.4.deferred-cover
+RULE c16_imm__deferred_basic native PASS 16.4.deferred-fail-reported-once
+RULE c16_imm__deferred_basic native PASS 16.4.deferred-pass-reported
+c16_imm__deferred_basic native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__function_cond interp PASS 16.3.fail-action-triggers-event
+RULE c16_imm__function_cond interp PASS 16.3.function-in-expression
+c16_imm__function_cond interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__function_cond native PASS 16.3.fail-action-triggers-event
+RULE c16_imm__function_cond native PASS 16.3.function-in-expression
+c16_imm__function_cond native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__simple interp PASS 16.3.action-runs-immediately
+RULE c16_imm__simple interp PASS 16.3.assume-pass-action
+RULE c16_imm__simple interp PASS 16.3.assume-runs-fail-action
+RULE c16_imm__simple interp PASS 16.3.cover-fail-no-action
+RULE c16_imm__simple interp PASS 16.3.cover-pass
+RULE c16_imm__simple interp PASS 16.3.fail-action
+RULE c16_imm__simple interp PASS 16.3.nonzero-is-true
+RULE c16_imm__simple interp PASS 16.3.pass-action
+RULE c16_imm__simple interp PASS 16.3.pass-omitted-else-only
+RULE c16_imm__simple interp PASS 16.3.x-is-false
+RULE c16_imm__simple interp PASS 16.3.z-is-false
+c16_imm__simple interp PASS=11 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__simple native PASS 16.3.action-runs-immediately
+RULE c16_imm__simple native PASS 16.3.assume-pass-action
+RULE c16_imm__simple native PASS 16.3.assume-runs-fail-action
+RULE c16_imm__simple native PASS 16.3.cover-fail-no-action
+RULE c16_imm__simple native PASS 16.3.cover-pass
+RULE c16_imm__simple native PASS 16.3.fail-action
+RULE c16_imm__simple native PASS 16.3.nonzero-is-true
+RULE c16_imm__simple native PASS 16.3.pass-action
+RULE c16_imm__simple native PASS 16.3.pass-omitted-else-only
+RULE c16_imm__simple native PASS 16.3.x-is-false
+RULE c16_imm__simple native PASS 16.3.z-is-false
+c16_imm__simple native PASS=11 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__two_processes interp PASS 16.4.5.independent-per-process-queues
+c16_imm__two_processes interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__two_processes native PASS 16.4.5.independent-per-process-queues
+c16_imm__two_processes native PASS=1 FAIL=0 MISSING=0 rc=0
+c17_checker__named_ports interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'chk2'
+c17_checker__named_ports native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'chk2'
+RULE c19_cov__cg_no_coverpoint_sample interp PASS 19.11.coverage-before-sampling-zero
+c19_cov__cg_no_coverpoint_sample interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cg_no_coverpoint_sample native PASS 19.11.coverage-before-sampling-zero
+c19_cov__cg_no_coverpoint_sample native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_auto_bins interp PASS 19.6.cross-of-auto-bins-16
+c19_cov__cross_auto_bins interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_auto_bins native PASS 19.6.cross-of-auto-bins-16
+c19_cov__cross_auto_bins native PASS=1 FAIL=0 MISSING=0 rc=0
+c19_cov__cross_coverage_value interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c19_cov__cross_coverage_value.sv:10:42: Unsupported in carc
+c19_cov__cross_coverage_value native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c19_cov__cross_coverage_value.sv:10:42: Unsupported in carc
+RULE c19_cov__cross_ignore interp PASS 19.6.1.cross-ignore_bins-binsof
+c19_cov__cross_ignore interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_ignore native PASS 19.6.1.cross-ignore_bins-binsof
+c19_cov__cross_ignore native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_intersect interp FAIL 19.6.1.cross-intersect-bin-hit
+RULE c19_cov__cross_intersect interp FAIL 19.6.1.cross-intersect-second-product
+c19_cov__cross_intersect interp PASS=0 FAIL=2 MISSING=0 rc=0
+RULE c19_cov__cross_intersect native FAIL 19.6.1.cross-intersect-bin-hit
+RULE c19_cov__cross_intersect native FAIL 19.6.1.cross-intersect-second-product
+c19_cov__cross_intersect native PASS=0 FAIL=2 MISSING=0 rc=0
+RULE c19_cov__cross_user_bins interp PASS 19.6.1.cross-user-bins-and
+RULE c19_cov__cross_user_bins interp PASS 19.6.1.cross-user-bins-or
+c19_cov__cross_user_bins interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_user_bins native PASS 19.6.1.cross-user-bins-and
+RULE c19_cov__cross_user_bins native PASS 19.6.1.cross-user-bins-or
+c19_cov__cross_user_bins native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__merge_instances_option interp PASS 19.11.type-coverage-union-of-instances
+c19_cov__merge_instances_option interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__merge_instances_option native PASS 19.11.type-coverage-union-of-instances
+c19_cov__merge_instances_option native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__sample_args interp PASS 19.8.1.sample-with-arguments
+c19_cov__sample_args interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__sample_args native PASS 19.8.1.sample-with-arguments
+c19_cov__sample_args native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__strobe interp PASS 19.8.strobe-samples-final-values
+c19_cov__strobe interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__strobe native PASS 19.8.strobe-samples-final-values
+c19_cov__strobe native PASS=1 FAIL=0 MISSING=0 rc=0

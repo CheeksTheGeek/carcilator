@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 14.14: two global clocking in one module

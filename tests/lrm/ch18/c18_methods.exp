@@ -1,0 +1,73 @@
+# probe return_value
+PASS 18.6.1.randomize-returns-1-on-success
+PASS 18.6.1.randomize-returns-0-on-failure
+PASS 18.6.1.failure-leaves-values-unchanged
+# probe pre_post
+PASS 18.6.2.pre-then-post-order
+PASS 18.6.2.post-sees-new-value
+# probe post_not_on_fail
+PASS 18.6.2.pre-called-even-if-fail
+PASS 18.6.2.post-not-called-on-fail
+# probe hooks_inherit
+PASS 18.6.2.pre-randomize-super-call
+# probe hooks_nested
+PASS 18.6.2.nested-object-hooks-called
+# probe post_modifies
+PASS 18.6.2.post-randomize-computes-derived
+# probe check_mode
+PASS 18.6.3.randomize-null-checks-satisfied
+PASS 18.6.3.randomize-null-detects-violation
+PASS 18.6.3.randomize-null-leaves-values
+# probe inline_with
+PASS 18.7.inline-with-adds-to-class-constraints
+# probe inline_local
+PASS 18.7.local-scope-in-inline-constraint
+# probe inline_scope_default
+PASS 18.7.local-qualifier-reads-caller-variable
+# probe inline_in_method
+PASS 18.7.inline-in-class-method-names-resolve-to-class
+# probe rand_mode_off
+PASS 18.8.rand_mode-off-variable-not-randomized
+PASS 18.8.rand_mode-on-again
+# probe rand_mode_read
+PASS 18.8.rand_mode-getter
+# probe rand_mode_object
+PASS 18.8.rand_mode-object-off-all-members
+PASS 18.8.rand_mode-object-on-getter
+# probe rand_mode_array_elem
+PASS 18.8.rand_mode-array-element
+# probe rand_mode_constraint_inactive
+PASS 18.8.inactive-var-acts-as-state-in-constraint
+# probe rand_mode_inactive_ok
+PASS 18.8.inactive-var-state-satisfies
+# probe constraint_mode_off
+PASS 18.9.constraint_mode-off
+PASS 18.9.constraint_mode-on-again
+PASS 18.9.constraint_mode-getter
+# probe constraint_mode_all
+PASS 18.9.constraint_mode-object-all-off
+PASS 18.9.constraint_mode-object-all-on
+# probe constraint_mode_one_of_two
+PASS 18.9.constraint_mode-one-block-off
+# probe dynamic_if
+PASS 18.10.constraint-follows-state-variable
+# probe inline_var_list
+PASS 18.11.randomize-arg-list-only-listed-random
+# probe inline_var_nonrand
+PASS 18.11.randomize-arg-makes-nonrand-var-random
+# probe inline_var_with
+PASS 18.11.randomize-arg-with-constraint
+# probe inline_ignores_mode
+PASS 18.11.randomize-arg-overrides-rand_mode-off
+# probe std_randomize
+PASS 18.12.std-randomize-succeeds
+PASS 18.12.std-randomize-with
+# probe std_randomize_constrained
+PASS 18.12.std-randomize-multi-var-constraint
+# probe std_randomize_scope_local
+PASS 18.12.1.scope-variables-in-with-constraint
+# probe std_randomize_check
+PASS 18.12.std-randomize-ok-range
+PASS 18.12.std-randomize-infeasible-returns-0
+# probe std_randomize_nonrand_struct_fail
+PASS 18.12.std-randomize-empty-list-is-check

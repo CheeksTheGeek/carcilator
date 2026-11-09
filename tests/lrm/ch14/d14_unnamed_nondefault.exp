@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 14.3: only default clocking blocks may be unnamed

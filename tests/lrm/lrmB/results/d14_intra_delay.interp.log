@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch14/d14_intra_delay.sv:4:18: clocking signals cannot be driven with a timing control other than a cycle delay
+    4 |  initial cb.d <= #4 1; endmodule
+      |                  ^~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

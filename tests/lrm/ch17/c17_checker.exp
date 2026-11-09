@@ -1,0 +1,30 @@
+# probe static_basic
+PASS 17.3.static-checker-instance-checks
+# probe output_arg
+PASS 17.3.output-arg-pass-value
+PASS 17.3.output-arg-fail-value
+# probe default_input_and_output_init
+PASS 17.2.output-init-value
+PASS 17.2.default-input-value-used
+# probe named_ports
+PASS 17.3.named-port-connection
+# probe wildcard_ports
+PASS 17.3.wildcard-port-connection
+# probe procedural_instance
+PASS 17.3.procedural-checker-runs-when-reached
+# probe variables_always_ff
+PASS 17.5.always_ff-checker-variable
+# probe counter_model
+PASS 17.7.checker-variable-counter
+# probe initial_assert
+PASS 17.5.checker-initial-procedure
+# probe final_proc
+# probe function_in_checker
+PASS 17.8.function-in-checker
+# probe context_inference
+PASS 17.4.inferred-clock-and-disable
+# probe generate_in_checker
+PASS 17.2.checker-generate-for
+# probe nested_checker
+PASS 17.2.checker-instantiates-checker
+# probe rand_const

@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 18.5.2: pure constraint only in an abstract (virtual) class

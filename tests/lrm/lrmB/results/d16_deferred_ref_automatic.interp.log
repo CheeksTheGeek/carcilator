@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch16/d16_deferred_ref_automatic.sv:3:58: cannot pass automatic variable 'v' to 'ref' argument 'a' in a deferred assertion action
+    3 |  initial begin automatic int v = 0; assert #0 (x) else r(v); end
+      |                                                          ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

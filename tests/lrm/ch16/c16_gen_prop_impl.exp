@@ -1,0 +1,11 @@
+# probe prop_impl
+PASS 16.12.7.overlapped-impl
+PASS 16.12.7.nonoverlapped-impl
+PASS 16.12.7.impl-delay-range
+PASS 16.12.7.impl-seq-antecedent-multi-match
+PASS 16.12.7.impl-seq-antecedent-overlap
+PASS 16.12.7.vacuous-pass-no-fail
+PASS 16.12.7.impl-equals-delay1
+PASS 16.12.7.impl-consequent-first-match
+PASS 16.12.7.impl-consequent-repeat
+PASS 16.12.7.impl-consequent-goto

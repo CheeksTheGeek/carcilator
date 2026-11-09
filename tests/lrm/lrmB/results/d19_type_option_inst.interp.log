@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch19/d19_type_option_inst.sv:2:67: reference to non-constant variable 'n' is not allowed in a constant expression
+    2 | module t; int n; bit [3:0] v; covergroup cg; type_option.weight = n; coverpoint v; endgroup endmodule
+      |                                                                   ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

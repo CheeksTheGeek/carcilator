@@ -1,0 +1,35 @@
+18.1	general-informative	clause scope list	sim	n/a	n/a		informative
+18.2	overview-informative	overview: informative	sim	n/a	n/a		informative
+18.3	constraint-solver-uniform-distribution	solutions are uniformly distributed over the solution space unless dist/solve-before applies	sim	untested	untested		probed through dist/solve-before only
+18.3	constraint-real-and-integral-only	constraints may only use integral or real operands for random subexpressions	diag	untested	untested		
+18.4	rand-struct-unpacked-members	unpacked struct members individually rand/randc; unpacked union cannot be rand	diag	untested	untested		
+18.4	rand-associative-array	associative arrays declared rand (elements only for existing indices)	sim	untested	untested		
+18.5	constraint-prototype-forms	extern/pure/implicit forms combined with static/virtual	sim	untested	untested		
+18.5	constraint-block-body-items	constraint_expression forms: expression, soft, uniqueness, ->, if, foreach, disable soft	parse	untested	untested		
+18.5.3	set-membership-array	inside with an array (unpacked) as the set	sim	untested	untested		
+18.5.4	dist-inside-implication-weights	dist weights with implication/conditionals	sim	untested	untested		distribution in implication not probed
+18.5.8.2	array-reduction-and-or-xor-product	sum/product/and/or/xor reductions in iterative constraints	sim	untested	untested		sum probed
+18.5.9	global-constraint-randc-excluded	global constraints on randc members	sim	untested	untested		
+18.5.10	solve-before-multiple-lists	solve a, b before c, d	sim	untested	untested		
+18.5.13	guard-eval-nonrandom	guard expressions with unrandomized state and null	sim	untested	untested		probed: 18.5.13.*
+18.5.14.1	soft-constraint-priority-nesting	priority among soft constraints in class hierarchy, nested objects and inline	sim	untested	untested		derived/order/inline probed
+18.6	randomize-method-virtual-final	randomize() is virtual and cannot be overridden by the user	diag	untested	untested		
+18.6.1	randomize-with-no-rand-vars-ok	randomize() with no rand variables returns 1	sim	untested	untested		
+18.6.3	randomize-null-checker-all-types	randomize(null) as a checker for rand and randc members	sim	untested	untested		partly probed
+18.7	inline-constraint-scoping-object-vs-local	names in with {} resolve into the object first, then the caller scope; local:: forces the caller	sim	untested	untested		local::/object scope probed
+18.7	inline-constraint-on-null-checker	randomize(null) with {...} acts as a checker for the inline constraint	sim	untested	untested		
+18.8	rand_mode-on-nonrand-error	rand_mode on a non-rand variable is a compile error	diag	untested	untested		
+18.9	constraint_mode-no-such-block	constraint_mode on an undeclared block is a compile error	diag	untested	untested		
+18.10	dynamic-modification-randc-cannot-change	rand_mode cannot turn a randc into a non-cyclic variable	sim	untested	untested		
+18.11	randomize-inline-var-args-class-vars-only	argument list restricted to class variables for object randomize()	diag	untested	untested		
+18.11.1	inline-constraint-checker	randomize(null) with inline constraints (18.11.1)	sim	untested	untested		sv-tests 18.11.1 rows
+18.12	std-randomize-local-vars-array-struct	std::randomize on arrays and structs	sim	untested	untested		
+18.13	srandom-process-and-object	srandom on an object and on process; $urandom seeding rules	sim	untested	untested		partly probed
+18.13.6	random-number-functions-deprecated	$random vs $urandom distinct generators	sim	untested	untested		
+18.14	random-stability-initialization-order	hierarchical seeding: module/object/thread RNG initialisation order; identical run-to-run	sim	untested	untested		needs run-to-run comparison
+18.14.1	thread-stability	adding a thread does not shift the random streams of existing threads	sim	untested	untested		needs run-to-run comparison
+18.14.2	object-stability	adding an object does not shift the streams of other objects	sim	untested	untested		needs run-to-run comparison
+18.15	manual-seed-hierarchy	manually seeding randomize() by srandom of the object	sim	untested	untested		probed
+18.16	randcase-unsigned-sum-overflow	randcase weights sum beyond 32 bits	sim	untested	untested		Verilator sv-sim divergence noted in memory
+18.17	randsequence-rand-join-weights	rand join (0.5) partial interleave	sim	untested	untested		
+18.17.5	randsequence-rand-join-ratio	rand join with a real-number ratio	sim	untested	untested		

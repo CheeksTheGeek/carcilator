@@ -1,0 +1,30 @@
+# probe rand_basic
+PASS 18.4.1.randomize-succeeds
+PASS 18.4.1.rand-var-varies
+PASS 18.4.1.non-rand-var-untouched
+# probe randc_cycle
+PASS 18.4.2.randc-permutation-per-cycle
+# probe randc_constrained
+PASS 18.4.2.randc-with-constraint-cycles
+# probe enum_rand
+PASS 18.4.rand-enum-only-valid-values
+PASS 18.4.rand-enum-all-values-reached
+# probe rand_array
+PASS 18.4.rand-dynamic-array-size-constraint
+PASS 18.4.rand-queue-size-constraint
+PASS 18.4.rand-fixed-array-elements-vary
+# probe rand_struct
+PASS 18.4.rand-packed-struct-members
+# probe rand_object
+PASS 18.4.rand-object-member-randomized
+PASS 18.4.nonrand-object-handle-not-randomized
+# probe null_handle
+PASS 18.4.null-rand-handle-ignored
+# probe signed_ranges
+PASS 18.4.signed-constraints
+# probe wide
+PASS 18.4.wide-variable-constraints
+PASS 18.4.wide-variable-varies
+# probe rand_real
+PASS 18.3.rand-real-range
+PASS 18.3.rand-real-uniform

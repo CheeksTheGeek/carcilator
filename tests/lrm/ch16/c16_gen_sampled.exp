@@ -1,0 +1,30 @@
+# probe sampled_0
+PASS 16.9.3.rose
+# probe sampled_1
+PASS 16.9.3.fell
+# probe sampled_2
+PASS 16.9.3.stable
+# probe sampled_3
+PASS 16.9.3.changed
+# probe sampled_4
+PASS 16.9.3.rose-uses-lsb-of-vector
+# probe sampled_5
+PASS 16.9.3.changed-vector
+# probe sampled_6
+PASS 16.9.3.past-1
+# probe sampled_7
+PASS 16.9.3.past-3
+# probe sampled_8
+PASS 16.9.3.past-gated
+# probe sampled_9
+PASS 16.9.3.past-gated-2
+# probe sampled_10
+PASS 16.9.3.past-of-expression
+# probe sampled_11
+PASS 16.9.3.sampled-in-assertion
+# probe sampled_12
+PASS 16.9.3.rose-explicit-clock
+# probe sampled_13
+PASS 16.9.3.past-empty-ticks-arg
+# probe sampled_14
+PASS 16.9.3.stable-in-expression

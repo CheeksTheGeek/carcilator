@@ -800,12 +800,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// Implicit `super.new(...)` (or the base constructor's defaults) and the property
     /// initialisers, at the start of a constructor without an explicit `super.new`.
     pub(crate) fn ctor_prologue(&mut self, ci: &ClassInfo<'d>) {
+        // `extends Base(5)` is a plain call to the base constructor (its operands are the
+        // arguments); an explicit or implicit `super.new(...)` is a `NewClass`.
         let mut args = ci
             .sym
             .as_type()
             .and_then(|t| t.class_base_constructor_call())
-            .and_then(|e| e.new_class_constructor_call())
-            .map(|c| c.operands())
+            .map(|e| match e.kind() {
+                EK::Call => e.operands(),
+                _ => e
+                    .new_class_constructor_call()
+                    .map(|c| c.operands())
+                    .unwrap_or_default(),
+            })
             .unwrap_or_default();
         self.pad_extern_ctor_defaults(ci.sym, &mut args);
         let _ = self.base_ctor_call(ci.id, &args, sv_lang::SourceSpan::default());
@@ -826,6 +833,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         else {
             return;
         };
+        // A plain constructor: the call lists the arguments written; the defaulted formals
+        // are appended (LRM 8.15: the implicit `super.new()` uses the defaults).
+        if let Some(ctor) = class
+            .as_type()
+            .and_then(|t| t.class_base())
+            .and_then(|b| b.canonical().class_constructor())
+        {
+            for a in ctor.subroutine_arguments().skip(args.len()) {
+                let Some(d) = a.formal_argument_default_value() else {
+                    return;
+                };
+                args.push(d);
+            }
+            return;
+        }
         let Some(proto) = base.members().find(|m| {
             m.kind() == YK::MethodPrototype
                 && m.method_prototype_flags()

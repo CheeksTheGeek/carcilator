@@ -1,0 +1,4 @@
+PASS 8.15-implicit-no-ctor
+PASS 8.15-implicit-with-ctor
+PASS 8.7-extends-args
+PASS 8.7-extends-args-ctor

@@ -273,6 +273,20 @@ fn bit_disjoint_writers(
     let mut dbits: Vec<(u64, u64)> = Vec::new();
     for u in dyn_units {
         let Some(u) = u else { return false };
+        // An event-driven unit that only forces/releases the variable (a follower of a `force`
+        // site, or a forcing process that is dynamic for another variable) leaves the bits to the
+        // force mask, as the static ones below do.
+        if std::env::var_os("CARC_NO_FORCE_MIXED").is_none()
+            && let Some(carc_analyze::Unit {
+                origin: carc_analyze::UnitOrigin::Proc(p),
+                ..
+            }) = da.units.get(carc_analyze::UnitId::new(*u))
+        {
+            let dd = &d.defs[top_def];
+            if forced_only_cells(top_def, &dd.bodies[dd.procs[*p].body]).contains(&v) {
+                continue;
+            }
+        }
         let Some(b) = bits(*u) else { return false };
         dbits.extend(b);
     }

@@ -3062,7 +3062,7 @@ fn lower_proc<'d>(
         lw.b.ret(None);
         lw.b.switch_to(run);
     }
-    lw.start_epoch();
+    lw.start_epoch(st);
     lw.stmt(st);
     if !lw.terminated {
         lw.cov_site(crate::codecov::SiteKind::ProcEnd, whole.source_range(), 0);

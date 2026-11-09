@@ -41,10 +41,12 @@ fn forces_are_static(
     u: &carc_analyze::Unit,
     static_force: &HashSet<(usize, usize)>,
 ) -> bool {
-    // A clocked unit that forces/releases, or the follower of a `force`/`assign` site (a
-    // combinational `always @*` that re-applies the expression when an operand changes).
+    // (The follower of a `force`/`assign` site, a combinational `always @*` that re-applies the
+    // expression, stays event-driven: a static comb unit that force-writes part of a variable
+    // another comb unit drives is one dirty-driven step with that driver, which then runs again
+    // at a `release` and overwrites the released value.)
     if static_force.is_empty()
-        || !(u.class == UnitClass::Clocked || u.class.is_comb_like())
+        || u.class != UnitClass::Clocked
         || std::env::var_os("CARC_NO_FORCE_UNITS").is_some()
     {
         return false;
@@ -318,6 +320,11 @@ fn array_loop_settle() -> bool {
 
 fn loop_split_enabled() -> bool {
     std::env::var_os("CARC_NO_LOOP_SPLIT").is_none()
+}
+
+/// `CARC_NO_FOLLOWER_PRIVATE=1`: the reads of a force follower make the operands observable again.
+fn follower_reads_counted() -> bool {
+    std::env::var_os("CARC_NO_FOLLOWER_PRIVATE").is_some()
 }
 
 /// A loop cut down to the units on bit-level feedback paths (`Sched::loop_groups`).
@@ -1863,9 +1870,16 @@ impl<'a> Sched<'a> {
         // run in, nothing observes the stored value (`random_key_size` of the Caliptra testbench,
         // assigned by 384 generate copies and read only inside the one that forces with it).
         // `CARC_NO_UNREAD_PRIVATE=1` switches the rule off.
+        // The follower of a `force`/`assign` site (a combinational unit that re-applies the
+        // expression, `carc-elab` `force.rs`) reads the expression's operands: it runs after
+        // the clocked writers settled and ends with the last write whatever their order, so its
+        // read does not make an operand observable either.
         let nonread = {
             let mut buf = carc_analyze::AccessBuf::default();
             for u in units.iter() {
+                if u.flags.forces && u.class.is_comb_like() && !follower_reads_counted() {
+                    continue;
+                }
                 let rs = u
                     .reads
                     .iter()

@@ -257,6 +257,57 @@ pub(crate) fn bv_of(w: u32, place: &str) -> String {
     }
 }
 
+/// The `BitVec` of the two-plane field `place` of logical width `qw` (see [`qf_phys`]).
+pub(crate) fn qf_bv(qw: u32, place: &str) -> String {
+    if qw > MAX_QUAD {
+        format!("carcilator_rt::native::quad::bvq_wide({qw}, &{place})")
+    } else {
+        format!("bvq({qw}, {place} as u128)")
+    }
+}
+
+/// The two-plane field value of the `BitVec` expression `b` (a reference) for a variable of
+/// logical width `qw`.
+pub(crate) fn qf_ub(qw: u32, b: &str) -> String {
+    if qw > MAX_QUAD {
+        format!(
+            "carcilator_rt::native::quad::ubq_wide::<{}>({b}, {qw})",
+            2 * kw(qw)
+        )
+    } else {
+        format!("ubq({b}, {qw}) as {}", ty(2 * qw))
+    }
+}
+
+/// Is any unknown-plane bit of the two-plane field `pre.v<v>` set?
+pub(crate) fn qf_unk_test(pre: &str, v: usize, qw: u32) -> String {
+    if qw > MAX_QUAD {
+        format!("({pre}.v{v}[{}..].iter().any(|x| *x != 0))", kw(qw))
+    } else {
+        format!("(({pre}.v{v} >> {qw}) != 0)")
+    }
+}
+
+/// The initial value of a two-plane field when the design starts from X: unknown plane all ones, and
+/// the value plane too for a net nobody drives (Z).
+pub(crate) fn qf_init(qw: u32, z: bool, x: bool) -> String {
+    if qw > MAX_QUAD {
+        return format!(
+            "carcilator_rt::native::quad::qf_init::<{}>({qw}, {x}, {z})",
+            2 * kw(qw)
+        );
+    }
+    if !x {
+        return zero(2 * qw);
+    }
+    let ones = (1u128 << qw) - 1;
+    format!(
+        "0x{:x}{}",
+        (ones << qw) | if z { ones } else { 0 },
+        ty(2 * qw)
+    )
+}
+
 /// The native field value (of width `w`) of the `BitVec` expression `b` (a reference).
 pub(crate) fn ub_to(w: u32, b: &str) -> String {
     if w > 128 {
@@ -318,6 +369,17 @@ thread_local! {
 
 /// Widest four-state variable held as a native two-plane field: both planes pack into a `u128`.
 pub(crate) const MAX_QUAD: u32 = 64;
+
+/// Widest four-state variable held as a native two-plane field (wide layout, [`qf_phys`]).
+pub(crate) const MAX_QWIDE: u32 = 5632;
+
+/// Width in bits of the storage of a two-plane variable of logical width `qw`. Up to
+/// [`MAX_QUAD`] bits both planes pack into one integer (value plane low, unknown plane above);
+/// wider variables are `[u64; 2K]` (`K = kw(qw)`): the `K` limbs of the value plane, then the `K`
+/// limbs of the unknown plane, each plane masked to the width.
+pub(crate) fn qf_phys(qw: u32) -> u32 {
+    if qw <= MAX_QUAD { 2 * qw } else { 128 * kw(qw) }
+}
 
 thread_local! {
     /// The emitter is producing the speculative fast body of a unit (`CARC_NO_XSPEC` unset): four-state
@@ -397,7 +459,16 @@ pub(crate) fn quad_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
         return None;
     }
     let i = d.types.bits_info(var.ty)?;
-    (i.four_state && (1..=MAX_QUAD).contains(&i.width)).then_some(i.width)
+    (i.four_state && (1..=quad_max()).contains(&i.width)).then_some(i.width)
+}
+
+/// Widest two-plane variable: [`MAX_QWIDE`] (`CARC_NO_QWIDE=1` at generation time: [`MAX_QUAD`]).
+pub(crate) fn quad_max() -> u32 {
+    if std::env::var_os("CARC_NO_QWIDE").is_some() {
+        MAX_QUAD
+    } else {
+        MAX_QWIDE
+    }
 }
 
 /// Width of a variable stored as a native field, or `None` when it is not (parameters are
@@ -408,7 +479,7 @@ pub(crate) fn quad_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
 /// returned width is that of the field.
 pub(crate) fn nat_width(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     if let Some(w) = quad_w(d, def, v) {
-        return Some(2 * w);
+        return Some(qf_phys(w));
     }
     nat_width_2s(d, def, v)
 }
@@ -2929,6 +3000,22 @@ impl<'a> Fast<'a> {
             self.note_rd();
             self.xq_select_ok(&l, p);
             let qw = l.root_w;
+            if qw > MAX_QUAD {
+                let k = kw(qw);
+                let e = if qw > 128 {
+                    let sl = format!("{pre}.v{v}[..{k}]");
+                    if matches!(l.off, Off::Const(0)) && l.w == qw {
+                        format!("(<[u64; {k}]>::try_from(&{sl}).unwrap())")
+                    } else {
+                        wide::sel_expr_w(&sl, qw, &l.off, l.w)
+                    }
+                } else {
+                    let base =
+                        format!("(({pre}.v{v}[0] as u128) | (({pre}.v{v}[1] as u128) << 64))");
+                    self.sel_expr(&base, qw, &l.off, l.w)
+                };
+                return Ok(conv(&e, l.w, vw));
+            }
             let base = format!("({pre}.v{v} as {})", ty(qw));
             let e = self.sel_expr(&base, qw, &l.off, l.w);
             return Ok(conv(&e, l.w, vw));
@@ -2936,6 +3023,16 @@ impl<'a> Fast<'a> {
         if matches!(l.root, Root::QF(..)) && self.proc.is_some() && xspec_on() {
             // a typed process would read the unknown plane as 0: the general emitter keeps it
             return unsup("two-state read of a two-plane variable in a process");
+        }
+        if let Root::QF(..) = &l.root
+            && l.root_w > MAX_QUAD
+        {
+            let e = self.place_wbv(&l, vw, false)?;
+            return Ok(if vw > 128 {
+                format!("carcilator_rt::native::quad::bv_arr::<{}>(&{e})", kw(vw))
+            } else {
+                format!("(Q::from_bv(&{e}).to_int({vw}) as {})", ty(vw))
+            });
         }
         if matches!(l.root, Root::Cell(_) | Root::QF(..)) {
             let e = self.place_q(&l, vw, false)?;
@@ -3018,11 +3115,14 @@ impl<'a> Fast<'a> {
             return unsup("four-state variable stored by a process or function");
         }
         let (qw, w) = (l.root_w, l.w);
-        let phys = 2 * qw;
+        let phys = qf_phys(qw);
         let whole = matches!(l.off, Off::Const(0)) && w == qw;
         self.wr
             .push((pre.to_string(), v, o, nba, self.multi || !whole));
         let x = self.root_expr(&l.root, nba);
+        if qw > MAX_QUAD {
+            return Ok(Self::store_qk_wide(&x, qw, &l.off, w, val, vw));
+        }
         let nv = conv(val, vw, w);
         let t = ty(phys);
         // the written bits become known: their unknown-plane bits are cleared with the value bits
@@ -3046,6 +3146,62 @@ impl<'a> Fast<'a> {
                 )
             }
         })
+    }
+
+    /// [`Fast::store_qk`] for a wide two-plane field `x` (`[u64; 2K]`): the value limbs take the
+    /// value, the unknown limbs of the written bits become zero.
+    fn store_qk_wide(x: &str, qw: u32, off: &Off, w: u32, val: &str, vw: u32) -> String {
+        let k = kw(qw);
+        let nv = conv(val, vw, w);
+        let arr = |n: &str| {
+            if w > 128 {
+                n.to_string()
+            } else {
+                format!("w_from::<{}>(({n}) as u128)", kw(w))
+            }
+        };
+        let (vp, up) = (format!("{x}[..{k}]"), format!("{x}[{k}..]"));
+        let put = |o: &str| {
+            if w <= 128 {
+                format!(
+                    "w_put(&mut {vp}, {qw}, {o}, {w}, ({nv}) as u128); w_put(&mut {up}, {qw}, {o}, {w}, 0);"
+                )
+            } else {
+                format!(
+                    "w_ins(&mut {vp}, {qw}, {o}, {w}, &{}); w_ins(&mut {up}, {qw}, {o}, {w}, &[0u64; {}]);",
+                    arr(&nv),
+                    kw(w)
+                )
+            }
+        };
+        match off {
+            Off::Never => String::new(),
+            Off::Const(0) if w == qw => {
+                format!("{{ {vp}.copy_from_slice(&{}); {up}.fill(0); }}\n", arr(&nv))
+            }
+            Off::Const(c) if *c < 0 || (*c as u64) + u64::from(w) > u64::from(qw) => String::new(),
+            Off::Const(c) => format!("{{ {} }}\n", put(&c.to_string())),
+            Off::Dyn(e) => format!(
+                "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {} }} }}\n",
+                put("lb")
+            ),
+        }
+    }
+
+    /// Does the place resolve to a wide (more than [`MAX_QUAD`] bits) two-plane variable?
+    pub(super) fn wide_qf_place(&mut self, p: &Place) -> bool {
+        matches!(self.resolve(p), Ok(Loc { root: Root::QF(..), root_w, .. }) if root_w > MAX_QUAD)
+    }
+
+    /// Does the place resolve to a two-plane variable?
+    pub(super) fn qf_place(&mut self, p: &Place) -> bool {
+        matches!(
+            self.resolve(p),
+            Ok(Loc {
+                root: Root::QF(..),
+                ..
+            })
+        )
     }
 
     /// Statement storing `val` (an expression of width `vw`) into the place.
@@ -3421,6 +3577,9 @@ impl<'a> Fast<'a> {
             Op::Const(Const::Str(t)) => {
                 self.strs.insert(vid, t.clone());
             }
+            Op::Read(p) if self.is_wq(vid) || (self.quad && self.wide_qf_place(p)) => {
+                self.read_wq(vid, p)?
+            }
             Op::Read(p) if self.is_q(vid) => self.read_q(vid, p)?,
             Op::Read(p) => {
                 let (w, _) = w_of(self.d, vd.ty)?;
@@ -3462,6 +3621,11 @@ impl<'a> Fast<'a> {
                         self.out.push_str(&s);
                         return Ok(());
                     }
+                }
+                if self.is_wq(*value) {
+                    return unsup(
+                        "wide four-state value stored to a place that is not a two-plane variable",
+                    );
                 }
                 let (vw, val) = if self.is_q(*value) {
                     let (w, _, _) = self.qinfo(*value)?;
@@ -4770,7 +4934,7 @@ impl<'a> Fast<'a> {
                 then_,
                 else_,
                 x_is,
-            } if self.is_q(*cond) => {
+            } if self.is_q(*cond) || self.is_wq(*cond) => {
                 let s = self.branch_q(*cond, *then_, *else_, x_is);
                 let _ = writeln!(self.out, "{s}");
             }
@@ -5114,11 +5278,9 @@ impl<'a> Fast<'a> {
                 }
                 // System tasks have no value; string constants are used by name.
                 let numeric_wide = is_wide_const(self.d, vd)
-                    && self
-                        .d
-                        .types
-                        .bits_info(vd.ty)
-                        .is_some_and(|i| !i.four_state && i.width <= max_wide());
+                    && self.d.types.bits_info(vd.ty).is_some_and(|i| {
+                        (!i.four_state || self.quad || xfast()) && i.width <= max_wide()
+                    });
                 // a whole unpacked array value is the array itself (`emit_agg`): no local
                 if matches!(self.d.types.get(vd.ty), Type::Unpacked { .. }) {
                     continue;
@@ -5138,10 +5300,20 @@ impl<'a> Fast<'a> {
                     let _ = writeln!(text, "let mut v{}: Q = Q::new({w}, 0, 0);", id.index());
                     continue;
                 }
+                if self.is_wq(id) {
+                    let _ = writeln!(
+                        text,
+                        "let mut v{}: BitVec = BitVec::placeholder();",
+                        id.index()
+                    );
+                    continue;
+                }
                 // Four-state typed values are declared by width; using one is judged at the use.
                 let (w, _) = match self.d.types.bits_info(vd.ty) {
                     Some(i) if i.four_state && (1..=128).contains(&i.width) => (i.width, i.signed),
-                    Some(i) if !i.four_state && (129..=max_wide()).contains(&i.width) => {
+                    Some(i)
+                        if (!i.four_state || xfast()) && (129..=max_wide()).contains(&i.width) =>
+                    {
                         (i.width, i.signed)
                     }
                     _ => w_of(self.d, vd.ty)?,
@@ -5737,7 +5909,7 @@ impl<'a> Fast<'a> {
             if !(matches!(l.off, Off::Const(0)) && l.w == l.root_w) {
                 return unsup("trigger on a part of a four-state variable");
             }
-            return Ok((format!("{pre}.v{v}"), 2 * l.root_w));
+            return Ok((format!("{pre}.v{v}"), qf_phys(l.root_w)));
         }
         let base = match &l.root {
             Root::Const(_) => return unsup("trigger on a parameter"),

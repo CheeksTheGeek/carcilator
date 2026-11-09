@@ -1404,17 +1404,17 @@ impl<'a, 'b> Em<'a, 'b> {
     /// The logical width of native variable `i` of the current instance when it is a two-plane
     /// field (value plane below, unknown plane above: `fast::nat_width` is twice this).
     fn nq(&self, i: usize) -> Option<u32> {
-        crate::fast::quad_w(
-            self.cx.d,
-            self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def,
-            carc_ir::VarId::new(i),
-        )
+        let def = self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def;
+        crate::fast::quad_w(self.cx.d, def, carc_ir::VarId::new(i)).or_else(|| {
+            // a two-plane array: the logical element width (elements are packed fields)
+            crate::fast::quad_arr(self.cx.d, def, carc_ir::VarId::new(i))
+        })
     }
 
     /// `BitVec` expression of the native field `place` (variable `i`, physical width `w`).
     fn nat_bv(&self, i: usize, w: u32, place: &str) -> String {
         match self.nq(i) {
-            Some(qw) => format!("bvq({qw}, {place} as u128)"),
+            Some(qw) => crate::fast::qf_bv(qw, place),
             None => crate::fast::bv_of(w, place),
         }
     }
@@ -1422,7 +1422,7 @@ impl<'a, 'b> Em<'a, 'b> {
     /// The native field value of the `BitVec` expression `b` (a reference) for variable `i`.
     fn nat_ub(&self, i: usize, w: u32, b: &str) -> String {
         match self.nq(i) {
-            Some(qw) => format!("ubq({b}, {qw}) as {}", crate::fast::ty(w)),
+            Some(qw) => crate::fast::qf_ub(qw, b),
             None => crate::fast::ub_to(w, b),
         }
     }
@@ -1488,10 +1488,10 @@ impl<'a, 'b> Em<'a, 'b> {
         }
         if let Some((v, ew, _, _)) = self.whole_native(p) {
             // a whole native array as a value
-            let el = if ew > 128 {
-                format!("bvw({ew}, x)")
-            } else {
-                format!("bv({ew}, *x as u128)")
+            let el = match self.nq(v) {
+                Some(qw) => format!("bvq({qw}, *x as u128)"),
+                None if ew > 128 => format!("bvw({ew}, x)"),
+                None => format!("bv({ew}, *x as u128)"),
             };
             return Ok(format!("natv(&w.sd.v{v}, |x| {el})"));
         }
@@ -1512,7 +1512,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 &format!("break '{l} }}"),
                 &format!("break '{l} bv({}, 0) }}", pr.width.max(ew)),
             );
-            let el = crate::fast::bv_of(ew, &format!("w.sd.v{i}[e0]"));
+            let el = self.nat_bv(i, ew, &format!("w.sd.v{i}[e0]"));
             let fin = if pr.lsb.is_some() {
                 format!("{el}.sel(lb, {})", pr.width)
             } else {
@@ -1687,6 +1687,8 @@ impl<'a, 'b> Em<'a, 'b> {
         if mode == CoreMode::Plain
             && let Some((i, w)) = pr.native
             && w > 128
+            // (a wide two-plane field is `[u64; 2K]` with an unknown plane: the generic store)
+            && self.nq(i).is_none()
             && !pr.narr
             && pr.net.is_none()
             && !pr.val
@@ -1947,7 +1949,11 @@ impl<'a, 'b> Em<'a, 'b> {
             {
                 let l = format!("p{}", self.next_label());
                 let lines = pr.resolve_lines(&l);
-                let term = if ew > 128 {
+                let term = if let Some(qw) = self.nq(i) {
+                    format!(
+                        "term_nelem_big({c}, {edge}, e0 as u32, bvq({qw}, w.sd.v{i}[e0] as u128))"
+                    )
+                } else if ew > 128 {
                     format!("term_nelem_big({c}, {edge}, e0 as u32, bvw({ew}, &w.sd.v{i}[e0]))")
                 } else {
                     format!("term_nelem({c}, {edge}, e0 as u32, {ew}, w.sd.v{i}[e0] as u128)")
@@ -3474,7 +3480,7 @@ impl<'a, 'b> Em<'a, 'b> {
             )
         {
             // a whole native array stored element by element
-            let set = crate::fast::ub_to(ew, "b");
+            let set = self.nat_ub(v, ew, "b");
             let dirty = if self.cx.dirty.contains(&(cell as usize)) {
                 format!(" k.dirty_in({cell});")
             } else {
@@ -4543,7 +4549,7 @@ impl<'a, 'b> Em<'a, 'b> {
             let Some((_, ew)) = pr.native else {
                 return unsup(format!("$writemem of a native array (NATARR:{v})"));
             };
-            let get = crate::fast::bv_of(ew, &format!("w.sd.v{v}[d]"));
+            let get = self.nat_bv(v, ew, &format!("w.sd.v{v}[d]"));
             let _ = writeln!(
                 self.out,
                 "{{ let get = |d: usize| w.sd.v{v}.get(d).map(|_| {get}); carcilator_rt::native::memio::writemem_native(k, &{name}, {hex}, {start}, {finish}, {left}, {right}, &get); }}"

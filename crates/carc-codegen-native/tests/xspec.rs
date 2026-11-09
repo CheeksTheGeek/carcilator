@@ -103,9 +103,12 @@ fn division_by_zero() {
     reducer("xspec_div_zero", true);
 }
 #[test]
-#[ignore = "slice 2: the array is written by an initial block (event-driven code cannot reach a two-plane array)"]
 fn out_of_range_index() {
     reducer("xspec_oob_index", true);
+}
+#[test]
+fn memory_written_and_watched_by_the_testbench() {
+    reducer("xspec_array_events", true);
 }
 #[test]
 fn z_on_undriven_net() {
@@ -116,9 +119,12 @@ fn casex_with_x() {
     reducer("xspec_casex_x", true);
 }
 #[test]
-#[ignore = "slice 2: four-state variables wider than 64 bits are not native"]
 fn wide_x() {
     reducer("xspec_wide_x", true);
+}
+#[test]
+fn wide_four_state_operations() {
+    reducer("xspec_wide_ops", true);
 }
 #[test]
 fn x_through_comb_loop() {

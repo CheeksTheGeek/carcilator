@@ -1274,7 +1274,7 @@ fn emit_with(
                                 cx.d.insts[carc_ir::InstId::new(cx.cur)].def,
                                 carc_ir::VarId::new(*c),
                             ) {
-                                Some(qw) => format!("bvq({qw}, w.sd.v{c} as u128)"),
+                                Some(qw) => crate::fast::qf_bv(qw, &format!("w.sd.v{c}")),
                                 None => crate::fast::bv_of(*nw, &format!("w.sd.v{c}")),
                             },
                             None => format!("w.{}", wfield(*c, cx.wgroup)),
@@ -1625,10 +1625,9 @@ fn emit_with(
                             design.insts[inst].def,
                             carc_ir::VarId::new(i)
                         ) {
-                            Some(qw) => format!(
-                                "ubq(&ops::fit(v, {w}, {four}), {qw}) as {}",
-                                crate::fast::ty(2 * qw)
-                            ),
+                            Some(qw) => {
+                                crate::fast::qf_ub(qw, &format!("&ops::fit(v, {w}, {four})"))
+                            }
                             None => crate::fast::ub_to(w, &format!("&ops::fit(v, {w}, {four})")),
                         }
                     );

@@ -361,7 +361,7 @@ fn dual_unit(
         if *o == def && pre == "s" && first.iter().any(|x| x.index() == *v) {
             continue;
         }
-        let t = format!("(({pre}.v{v} >> {qw}) != 0)");
+        let t = crate::fast::qf_unk_test(pre, *v, qw);
         if !tests.contains(&t) {
             tests.push(t);
         }
@@ -3471,19 +3471,11 @@ fn plan_with(
                 // LRM 6.8) or 0, as the `BitVec` cell would (`ty::storage`): the unknown plane
                 // sits above the value plane.
                 let qinit = quad_w(d, def, vid).map(|qw| {
-                    if crate::ty::x_init() {
-                        // a net nobody has driven yet is Z (value and unknown plane set), a
-                        // variable X
-                        let ones = (1u128 << qw) - 1;
-                        let v = if matches!(var.kind, carc_ir::VarKind::Net { .. }) {
-                            ones
-                        } else {
-                            0
-                        };
-                        format!("0x{:x}{}", (ones << qw) | v, ty(w))
-                    } else {
-                        zero(w)
-                    }
+                    crate::fast::qf_init(
+                        qw,
+                        matches!(var.kind, carc_ir::VarKind::Net { .. }),
+                        crate::ty::x_init(),
+                    )
                 });
                 // An undriven `tri1`/`supply1` net reads all ones (a `tri0` zero, the default).
                 let init = match &var.kind {
@@ -7551,7 +7543,14 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let _ = writeln!(
                 ps_replay,
                 "        if s.ps{v} != s.v{v} && k.watched({v}) {{ {} }}",
-                if *w > 128 {
+                if let Some(qw) = quad_w(d, top_def, carc_ir::VarId::new(*v)) {
+                    // a two-plane field: the waiters see the four-state values
+                    format!(
+                        "k.replay_change_bv({v}, &{}, &{});",
+                        crate::fast::qf_bv(qw, &format!("s.ps{v}")),
+                        crate::fast::qf_bv(qw, &format!("s.v{v}"))
+                    )
+                } else if *w > 128 {
                     format!("k.replay_change_bv({v}, &bvw({w}, &s.ps{v}), &bvw({w}, &s.v{v}));")
                 } else {
                     format!("k.replay_change({v}, {w}, s.ps{v} as u128, s.v{v} as u128);")
@@ -8369,7 +8368,9 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         // the element-wise report of a waited-on array (also called by the stores of event-driven
         // code): the waiters are told what changed against the copy they were last told
         // (an element above 128 bits is a `[u64; K]`: the waiters get it as a `BitVec`)
-        let notify = if a.ew > 128 {
+        let notify = if let Some(qw) = a.qw {
+            format!("k.notify_elem_big({v}, e as u32, &bvq({qw}, x as u128));")
+        } else if a.ew > 128 {
             format!("k.notify_elem_big({v}, e as u32, &bvw({}, &x));", a.ew)
         } else {
             format!("k.notify_elem({v}, e as u32, {}, x as u128);", a.ew)
@@ -9172,7 +9173,8 @@ fn trigger_q4(
     let Place::Var(v) = &t.place else {
         return None;
     };
-    quad_w(d, insts[&t.unit.inst].def, *v)
+    // an edge of a wide two-plane field is not sampled (`trigger_expr` refuses it)
+    quad_w(d, insts[&t.unit.inst].def, *v).filter(|w| *w <= crate::fast::MAX_QUAD)
 }
 
 /// An edge on a four-state bit (LRM 9.4.2, table 9-2) between two samples of its state (0 is 0,
@@ -9220,7 +9222,10 @@ fn trigger_expr(
     if let Some(v) = root
         && t.edge != Edge::Change
         && quad_w(d, inst.def, carc_ir::VarId::new(v)).is_some()
-        && !(crate::fast::xspec_on() && matches!(t.place, Place::Var(_)))
+        && !(crate::fast::xspec_on()
+            && matches!(t.place, Place::Var(_))
+            && quad_w(d, inst.def, carc_ir::VarId::new(v))
+                .is_some_and(|w| w <= crate::fast::MAX_QUAD))
     {
         refuse_quad(d, inst.def, v);
         return unsup("edge trigger on a four-state variable");
@@ -9873,10 +9878,13 @@ fn quad_native_set(
     // `bvq`/`ubq` (`body.rs`) and the static side notifies the waiters of one with its four-state
     // value, so such variables stay native (`CARC_NO_XSPEC=1` restores the exclusion).
     let xspec = crate::fast::xspec_on();
-    // arrays: event-driven code cannot reach one (no `BitVec` element access), a variable
-    // initialiser or a DPI use keeps it a kernel value
+    let xspec_arr = xspec && std::env::var_os("CARC_NO_QARR_EVENTS").is_none();
+    // arrays: a variable initialiser keeps it a kernel value (`CARC_NO_QARR_EVENTS=1`: event-driven
+    // code cannot reach one either)
     for v in arr_cand {
-        if !touched.contains(&v) && dd.vars[carc_ir::VarId::new(v)].init.is_none() {
+        // event-driven code reaches the elements through `bvq`/`ubq` (`body.rs`) and the waiters
+        // are told by `arr_sync`; a shape it cannot express replans the array out (`NATARR`)
+        if (xspec_arr || !touched.contains(&v)) && dd.vars[carc_ir::VarId::new(v)].init.is_none() {
             out.insert((top_def.index(), v));
         }
     }
@@ -9909,7 +9917,10 @@ fn quad_native_set(
 fn notify_call(d: &Design, top_def: carc_ir::DefId, v: usize, w: &u32, cur: &str) -> String {
     // a two-plane field: the waiters get the four-state value, not the packed integer
     if let Some(qw) = quad_w(d, top_def, carc_ir::VarId::new(v)) {
-        return format!("k.notify({v}, &bvq({qw}, {cur}{v} as u128));");
+        return format!(
+            "k.notify({v}, &{});",
+            crate::fast::qf_bv(qw, &format!("{cur}{v}"))
+        );
     }
     if *w > 128 {
         format!("k.notify({v}, &bvw({w}, &{cur}{v}));")

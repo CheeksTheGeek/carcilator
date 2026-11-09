@@ -593,7 +593,13 @@ impl<'d> Interp<'d> {
                 };
                 let (start, finish) = (addr(1), addr(2));
                 if matches!(f, SysFn::ReadMem { .. }) {
+                    let had_finish = self.finish.is_some();
                     self.read_mem(fr, &name, p, *hex, start, finish)?;
+                    // VL_READMEM_N: the error is `VL_FATAL_MT` (print, `Aborting...`, exit): nothing
+                    // after the call runs, so the thread ends here (`$stop` lets its time step go on).
+                    if !had_finish && self.finish.is_some() {
+                        self.meta[_tid].finished_in_fork = true;
+                    }
                 } else {
                     self.write_mem(fr, &name, p, *hex, start, finish)?;
                 }
@@ -1049,9 +1055,7 @@ impl<'d> Interp<'d> {
                 .print_warn_error("%Warning", FileLine::new(name, line as i32), msg);
         }
         if let Some((line, msg)) = fatal {
-            // VL_READMEM_N: `VL_FATAL_MT` prints, says `Aborting...` and exits at once: nothing
-            // after the call runs (unlike `$stop`, which ends the run at its time step).
-            self.ctx.fatal(FileLine::new(name, line as i32), msg);
+            self.stop_run(name, line as i32, msg);
         }
         Ok(())
     }

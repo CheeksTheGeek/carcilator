@@ -103,3 +103,50 @@ needs a clause I could not confirm, and `rand` dynamic arrays with `foreach` pas
 * The native engine was exercised only for the reproducers and 6 solver-skipped tests; the interpreter was used for the
   rest of the probing. Rows tagged `[interp-only]` mean the native engine passes.
 * Corpus counts are crude greps (see above).
+
+## Harness and tool-flow fixes (lane v8-fharn)
+
+Fixed in the harness or the driver flow, each with a red-first test (`xtask/tests/regress_smoke.rs`,
+`crates/carcilator/tests/exe_main_resolve.rs`, `crates/carcilator/tests/libcreate.rs`, a unit test in `carc-elab`):
+
+1. **Constraint tests skipped.** `xtask regress` now patches the driver's `Capabilities.have_solver` to say yes when
+   `CARC_HAVE_SOLVER` is set, and sets it in carcilator mode (both simulators; never for the reference Verilator).
+   The 177 skipped tests now run: interpreter 97 pass / 63 fail / 17 unsupported, native the same per test. The 80
+   non-passing ones are the real clause 18 gaps already listed under cause 1 above.
+2. **`Vt_x.mk: No such file` (24 native tests).** Root cause: the driver passes `--exe ../obj_vlt/<t>/V<t>__main.cpp`;
+   for a test whose source is also generated into the object directory (`top_filename = obj_dir + ...`, 15 of the
+   24) the path resolves neither from the cwd, from `-Mdir` nor from the source's directory, so `classify` found no
+   driver main, `native_driver()` was false and the run fell into "verilation only": exit 0, empty log, no `.mk`.
+   `resolve` now also tries the path with its leading `../` stripped. Two more shapes of the same silence were
+   closed: a `--exe` file that is a one-line wrapper `#include`ing the real C++ by absolute path (t_vpi_lib_name) now
+   has its `main` found, and a native/`native-only` `--exe` command that still cannot build anything (missing file,
+   no `main`, unsupported driver-main feature such as `--savable`) now exits 1 with an `%Error` naming the cause
+   (`exe_build_error`). The interpreter's `--exe --main` path also wrote no stub `.mk` (t_class_nested,
+   t_mailbox_notiming, t_timing_zerodly_2, t_trace_param_override); it does now.
+3. **`extern void =();`.** The DPI header writer read the declaration text from the first occurrence of the substring
+   `import`, which in t_dpi_arg_*_unpack is the word "imported" in a comment; the next `=` of a `//====` line became
+   the C name. It now starts at the keyword `import` followed by a string. **`cannot find type ContextRef`**
+   (t_multitop_inst_name_*): a `--lib-create` library with no ports and only an `initial` has no static unit, the plan
+   was dropped (`Ok(None)`) and with it the `V<top>` class the C ABI glue wraps; the plan is now kept when the glue
+   needs the model.
+4. **`--interp` and C++ harnesses (34 tests).** Out of scope, by design: the interpreter is the oracle and the C++
+   shim (`carcilator-vpi`) compiles a test's C++ against the generated native model; there is no C++ model class to
+   link under `--interp`. They are already reported as `unsupported` (not `fail`) with
+   `%Error-UNSUPPORTED: --interp cannot run a C++ harness (--exe without --binary/--main)`; the existing test
+   `driver_main_exe::hand_written_cpp_stays_unsupported` pins the message.
+5. **Interpreter-only failures** (166 rows where the interpreter does not pass and native does; the brief says 128,
+   the TSV has 166 including the 34 above and the 4 `.mk` flakes), classified by cause:
+
+| tests | cause | verdict |
+|---|---|---|
+| 34 | C++ harness (`--exe`) | unsupported-for-interp by design (item 4) |
+| 35 + 13 | `--trace-vcd/fst/saif`: the interpreter's driver main opens the dump and writes the header, but registers no signals | oracle gap, not small (a trace writer over interpreter state); the largest remaining bucket |
+| 24 + 3 + 1 | tests that read Verilator-generated files (C++, json, stats, `--make json`, `--dpi-hdr-only`) | n/a for interp: nothing is generated |
+| 8 + 6 + 4 | VPI/DPI C++ harnesses, `+verilator+vpi+` plusargs, `$c` escapes | n/a for interp (no C++/`$c` host) |
+| 7 | DPI open-array / dynamic-array arguments (`cannot pass Dynamic`) | oracle bug; needs the interpreter's DPI host to marshal `svOpenArrayHandle`; not small |
+| 4 | no stub `.mk` for `--exe --main` | **fixed** |
+| 3 | `$readmem` error printed `Aborting...` but the process ran on | **fixed** (the error is `VL_FATAL`: exit at once) |
+| 1 | `$fwrite(32'h8000_0001/2, ...)` dropped | **fixed** (LRM 21.3.1 single-stream descriptors; the interpreter's own fd table still lacks multichannel descriptors for files) |
+| 1 | t_opt_table_display: order of two `always @(posedge clk)` blocks in one time step | not an LRM rule (undefined order); Verilator order differs, leave |
+| 2 | long benchmark loops killed by the 60 s interpreter timeout | expected |
+| 1 | t_dpi_arg_output_type: packed 2-state array output argument | oracle bug, not investigated |

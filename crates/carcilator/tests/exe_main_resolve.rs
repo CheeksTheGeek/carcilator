@@ -239,3 +239,21 @@ fn interp_fwrite_to_standard_stream_descriptors() {
     assert!(out.contains("To stdout\n"), "stdout: {out}");
     assert!(err.contains("To stderr\n"), "stderr: {err}");
 }
+
+/// t_tri_array: a design error must be reported as itself even though the driver's `--exe` main
+/// was never generated (the error stops Verilator before it writes one).
+#[test]
+fn design_error_wins_over_missing_exe_file() {
+    let tmp = scratch("errwins");
+    std::fs::write(
+        tmp.join("obj_vlt/t/t.v"),
+        "module Pad(inout pad, input ena, input data);\n  assign pad = ena ? data : 1'bz;\nendmodule\nmodule t(input clk);\n  tri pad[3:0];\n  wire [3:0] d = 4'h5, e = 4'h3;\n  for (genvar g = 0; g < 4; ++g) begin : gp\n    Pad p1(.pad(pad[g]), .ena(e[g]), .data(d[g]));\n    Pad p0(.pad(pad[g]), .ena(!e[g]), .data(!d[g]));\n  end\nendmodule\n",
+    )
+    .unwrap();
+    let o = run(&tmp, "../obj_vlt/t/missing__main.cpp");
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(!o.status.success(), "{err}");
+    assert!(err.contains("UNSUPPORTED"), "{err}");
+    assert!(!err.contains("--exe file"), "{err}");
+}

@@ -50,6 +50,9 @@ pub(crate) struct Cx<'a, 'd> {
     /// Cycle-delayed clocking drives (`cb.v <= ##2 x`) lowered so far: `defs` builds one process
     /// per site that applies them when they mature.
     pub cyc_drives: Vec<CycDrive>,
+    /// `disable iff` conditions of concurrent assertions, which abort the live attempts at once,
+    /// also between two clock ticks (16.12.14): a process per assertion clears its state.
+    pub dis_clears: Vec<DisClear<'d>>,
     /// Per clockvar: `(event number, issue number)` of the drive last applied by a matured
     /// cycle-delayed drive, so the later-issued of two that mature together wins.
     pub cyc_applied: HashMap<(usize, usize), (carc_ir::VarId, carc_ir::VarId)>,
@@ -148,6 +151,12 @@ impl<'a, 'd> Cx<'a, 'd> {
             diag: None,
         });
     }
+}
+
+/// The asynchronous abort of a concurrent assertion's attempts (`lower_disable_clear`).
+pub(crate) struct DisClear<'d> {
+    pub disable: Vec<sv_lang::Expression<'d>>,
+    pub state: Vec<(carc_ir::VarId, u32)>,
 }
 
 /// A cycle-delayed clocking drive site (`clocking.rs`): `n` slots, slot `i` holding the drive

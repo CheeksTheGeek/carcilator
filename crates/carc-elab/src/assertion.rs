@@ -184,6 +184,30 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.clocking_event(ci)
     }
 
+    /// The body of the process that aborts the attempts of an assertion whenever its `disable iff`
+    /// condition becomes true, between clock ticks too (IEEE 1800-2023 16.12.14).
+    pub(crate) fn lower_disable_clear(&mut self, dc: crate::expr::DisClear<'d>) {
+        let mut dis: Option<ValueId> = None;
+        for &d in &dc.disable {
+            let v = self.expr(d);
+            let c = self.cond_bit(v);
+            dis = Some(match dis {
+                Some(x) => self.b.bin(BinOp::LogOr, x, c),
+                None => c,
+            });
+        }
+        if let Some(d) = dis {
+            let state = dc.state;
+            self.when(d, |lw| {
+                for (p, w) in state {
+                    let z = lw.b.uint(w, 0);
+                    lw.b.write(Place::Var(p), z, WriteKind::Blocking);
+                }
+            });
+        }
+        self.b.ret(None);
+    }
+
     /// The body of the process that triggers the hidden event `ev` of the sequence event `@seq`
     /// whenever the sequence `e` has a match at its clock. Returns the clocking event.
     pub(crate) fn lower_seq_event(
@@ -450,6 +474,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             self.b.switch_to(join);
             return;
         };
+        // Between ticks the condition also aborts the attempts (a process of its own).
+        if !root.disable.is_empty() && !state.is_empty() {
+            self.cx.dis_clears.push(crate::expr::DisClear {
+                disable: root.disable.clone(),
+                state: state.clone(),
+            });
+        }
         // Disabled: every live attempt is dropped without an action.
         let cur = self.b.cur();
         self.b.switch_to(off);

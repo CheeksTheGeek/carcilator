@@ -1844,6 +1844,7 @@ fn build_def<'d>(
         waits: Vec::new(),
         eos: Vec::new(),
         cyc_drives: Vec::new(),
+        dis_clears: Vec::new(),
         cyc_applied: Default::default(),
         cyc_seq: None,
         seq_events: Vec::new(),
@@ -1978,6 +1979,21 @@ fn build_def<'d>(
         def.procs.push(Process {
             kind: ProcKind::Always,
             sens: sens.map_or(Sensitivity::None, Sensitivity::Explicit),
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // `disable iff` of concurrent assertions: clear the attempts when the condition holds, at
+    // any time.
+    for dc in std::mem::take(&mut cx.dis_clears) {
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        lw.lower_disable_clear(dc);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: ProcKind::Always,
+            sens: Sensitivity::Implicit,
             body: bid,
             loc: SrcLoc::NONE,
         });
@@ -2179,6 +2195,7 @@ fn build_pkg<'d>(
         waits: Vec::new(),
         eos: Vec::new(),
         cyc_drives: Vec::new(),
+        dis_clears: Vec::new(),
         cyc_applied: Default::default(),
         cyc_seq: None,
         seq_events: Vec::new(),

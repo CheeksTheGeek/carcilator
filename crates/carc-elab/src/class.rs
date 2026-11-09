@@ -617,6 +617,7 @@ pub(crate) fn build_class<'d>(
         waits: Vec::new(),
         eos: Vec::new(),
         cyc_drives: Vec::new(),
+        dis_clears: Vec::new(),
         cyc_applied: Default::default(),
         cyc_seq: None,
         seq_events: Vec::new(),

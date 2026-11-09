@@ -1116,6 +1116,9 @@ impl Dom {
         }
         self.0 = out;
     }
+    fn contains(&self, v: Val) -> bool {
+        self.0.iter().any(|&(l, h)| l <= v && v <= h)
+    }
     fn nth(&self, mut k: u128) -> Val {
         for &(l, h) in &self.0 {
             let n = (h - l) as u128 + 1;
@@ -2817,7 +2820,83 @@ fn peel_plain_var(n: &Node) -> Option<usize> {
     }
 }
 
+/// Bits of a variable that an unconditional hard constraint pins: `(mask, value, width, signed)`.
+type Known = Option<(u128, u128, u32, bool)>;
+
+/// Collect the bit patterns that the unconditional constraint `n` fixes (`x[l +: w] == c`,
+/// `x & m == c`, `x % 2^k == c`, joined by `&&`): drawing a value that already has those bits
+/// keeps alignment-style constraints from exhausting the search.
+fn known_bits(n: &Node, vars: &[VarInfo], out: &mut Vec<Known>) {
+    let konst = |x: &Node| match &x.k {
+        K::Const(c) => Some(*c),
+        _ => None,
+    };
+    let full = |w: u32| if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
+    match &n.k {
+        K::Bin(Bin::LAnd, a, b) => {
+            known_bits(a, vars, out);
+            known_bits(b, vars, out);
+        }
+        K::Bin(Bin::Eq, a, b) => {
+            let (x, c) = match (konst(a), konst(b)) {
+                (None, Some(c)) => (&**a, c),
+                (Some(c), None) => (&**b, c),
+                _ => return,
+            };
+            let mut add = |v: usize, mask: u128, val: u128| {
+                let Some(vi) = vars.get(v) else { return };
+                if !vi.active || vi.wide {
+                    return;
+                }
+                let m = mask & full(vi.w);
+                let cur = out[v].map_or((0, 0), |k| (k.0, k.1));
+                // a conflict between two patterns is left to the search
+                if cur.0 & m & (cur.1 ^ val) != 0 {
+                    return;
+                }
+                out[v] = Some((cur.0 | m, (cur.1 & !m) | (val & m), vi.w, vi.s));
+            };
+            match &x.k {
+                K::Sel(a, l) => {
+                    if let (Some(v), K::Const(lsb)) = (peel_plain_var(a), &l.k)
+                        && (0..120).contains(lsb)
+                        && x.w < 120
+                    {
+                        let m = full(x.w) << *lsb as u32;
+                        add(v, m, (ubits(c, x.w) << *lsb as u32) & m);
+                    }
+                }
+                K::Bin(Bin::And, a, b) => {
+                    let (v, m) = match (peel_plain_var(a), konst(b), peel_plain_var(b), konst(a)) {
+                        (Some(v), Some(m), _, _) => (v, m),
+                        (_, _, Some(v), Some(m)) => (v, m),
+                        _ => return,
+                    };
+                    let m = ubits(m, x.w);
+                    let cu = ubits(c, x.w);
+                    if cu & !m == 0 {
+                        add(v, m, cu);
+                    }
+                }
+                K::Bin(Bin::Mod, a, b) => {
+                    if let (Some(v), Some(k)) = (peel_plain_var(a), konst(b))
+                        && k > 0
+                        && (k & (k - 1)) == 0
+                        && (0..k).contains(&c)
+                        && !vars.get(v).is_some_and(|vi| vi.s)
+                    {
+                        add(v, (k - 1) as u128, c as u128);
+                    }
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+
 struct Search<'a> {
+    known: Vec<Known>,
     dists: &'a [DistInfo],
     level: &'a [i32],
     watch: Vec<Vec<usize>>,
@@ -2921,7 +3000,16 @@ impl Search<'_> {
                 }
             }
         }
-        d.nth(below(self.rng, d.size()))
+        let x = d.nth(below(self.rng, d.size()));
+        if let Some(Some((m, val, w, sg))) = self.known.get(v) {
+            // the same value with the pinned bits forced
+            let u = (ubits(x, *w) & !m) | val;
+            let y = wrap(u as i128, *w, *sg);
+            if d.contains(y) {
+                return y;
+            }
+        }
+        x
     }
 
     fn dfs(&mut self, mut doms: Vec<Dom>) -> Option<Vec<Val>> {
@@ -3018,7 +3106,12 @@ fn solve_prob(
             }
         }
     }
+    let mut known: Vec<Known> = vec![None; p.vars.len()];
+    for n in &hard {
+        known_bits(n, &p.vars, &mut known);
+    }
     let mut s = Search {
+        known,
         dists: &p.dists,
         level: &p.level,
         watch,
@@ -3506,6 +3599,40 @@ mod tests {
                 };
                 assert_eq!(o.vals[0] == 1, expect, "{op:?} seed {seed}");
             }
+        }
+    }
+
+    #[test]
+    fn pinned_bit_patterns_do_not_exhaust_the_search() {
+        // e[63:32] == c1 && e[15:0] == c2 on 64 bits; (b & 0xFFF) == 0; c % 4096 == 0 with a
+        // lower bound: alignment-style constraints are satisfiable on every seed
+        let sel = |v: Node, lsb: i128, w: u32| {
+            Node::new(w, false, K::Sel(Box::new(v), Box::new(c(lsb, 32, false))))
+        };
+        let eq = |a: Node, b: Node| Con::Hard(Node::bin(Bin::Eq, 1, false, a, b));
+        let p = prog(
+            &[(64, false, false), (32, false, false), (32, false, false)],
+            vec![
+                eq(sel(var(0, 64, false), 32, 32), c(0xdead_beef, 32, false)),
+                eq(sel(var(0, 64, false), 0, 16), c(0x1234, 16, false)),
+                eq(
+                    Node::bin(Bin::And, 32, false, var(1, 32, false), c(0xfff, 32, false)),
+                    c(0, 32, false),
+                ),
+                eq(
+                    Node::bin(Bin::Mod, 32, false, var(2, 32, false), c(4096, 32, false)),
+                    c(0, 32, false),
+                ),
+                Con::Hard(Node::bin(Bin::Gt, 1, false, var(2, 32, false), c(0x1000, 32, false))),
+            ],
+        );
+        for seed in 0..100 {
+            let o = run(&p, seed, &[]);
+            assert!(o.ok, "seed {seed}");
+            assert_eq!(o.vals[0] >> 32, 0xdead_beef);
+            assert_eq!(o.vals[0] & 0xffff, 0x1234);
+            assert_eq!(o.vals[1] & 0xfff, 0);
+            assert!(o.vals[2] % 4096 == 0 && o.vals[2] > 0x1000);
         }
     }
 

@@ -47,6 +47,14 @@ pub(crate) struct Cx<'a, 'd> {
     /// End-of-simulation liveness flags of strong properties lowered so far: the flag variable
     /// and the assertion's span. `defs` builds one `final` process for each.
     pub eos: Vec<Eos<'d>>,
+    /// Cycle-delayed clocking drives (`cb.v <= ##2 x`) lowered so far: `defs` builds one process
+    /// per site that applies them when they mature.
+    pub cyc_drives: Vec<CycDrive>,
+    /// Per clockvar: `(event number, issue number)` of the drive last applied by a matured
+    /// cycle-delayed drive, so the later-issued of two that mature together wins.
+    pub cyc_applied: HashMap<(usize, usize), (carc_ir::VarId, carc_ir::VarId)>,
+    /// The counter of cycle-delayed drives issued (their order).
+    pub cyc_seq: Option<carc_ir::VarId>,
     /// Sequence events (`@seq`) lowered so far: the hidden event variable and the sequence
     /// instance. `defs` builds one matching process for each.
     pub seq_events: Vec<(carc_ir::VarId, Expression<'d>)>,
@@ -140,6 +148,15 @@ impl<'a, 'd> Cx<'a, 'd> {
             diag: None,
         });
     }
+}
+
+/// A cycle-delayed clocking drive site (`clocking.rs`): `n` slots, slot `i` holding the drive
+/// that matures at the clocking event whose number is `n` ticks after its issue, modulo `n`.
+pub(crate) struct CycDrive {
+    pub ci: usize,
+    pub k: usize,
+    /// `(valid, due event number, issue number, value)` of each slot.
+    pub slots: Vec<(carc_ir::VarId, carc_ir::VarId, carc_ir::VarId, carc_ir::VarId)>,
 }
 
 /// A strong property's end-of-simulation obligation (`lower_eos_final`).
@@ -3330,7 +3347,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.poison(ty);
         };
         if e.assignment_op().is_none()
-            && let Some(v) = self.clockvar_drive(lhs, e.assignment_timing().is_some(), |s, t| {
+            && let Some(v) = self.clockvar_drive(lhs, e.assignment_timing(), |s, t| {
                 let v = s.expr(rhs);
                 s.fit(v, t)
             })

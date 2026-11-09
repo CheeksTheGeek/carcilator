@@ -211,10 +211,122 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     /// `cb.x <= v` / `cb.x = v` on a clockvar: write the clockvar and mark it driven. Returns
     /// whether the lvalue was a clockvar of this definition.
+    /// Record a drive of value `v` of clockvar `k` that matures `n` clocking events from now.
+    fn issue_cycle_drive(&mut self, ci: usize, k: usize, n: u32, v: ValueId, ty: carc_ir::TypeId) {
+        let u32t = self.b.types().bits(32, false, false);
+        let bit = self.b.types().bits(1, false, false);
+        let id = self.cx.cyc_drives.len();
+        let seq = match self.cx.cyc_seq {
+            Some(s) => s,
+            None => {
+                let s = self.cx.samp.alloc("__Vcyc_seq".to_string(), u32t, None);
+                self.cx.cyc_seq = Some(s);
+                s
+            }
+        };
+        let slots: Vec<_> = (0..n)
+            .map(|i| {
+                let nm = |t: &str| format!("__Vcyc{id}_{i}_{t}");
+                (
+                    self.cx.samp.alloc(nm("v"), bit, None),
+                    self.cx.samp.alloc(nm("due"), u32t, None),
+                    self.cx.samp.alloc(nm("seq"), u32t, None),
+                    self.cx.samp.alloc(nm("val"), ty, None),
+                )
+            })
+            .collect();
+        let evno = self.cx.info().clocking[ci].evno;
+        let now = self.b.read(Place::Var(evno), u32t);
+        let nn = self.b.uint(32, u64::from(n));
+        let due = self.b.bin(carc_ir::BinOp::Add, now, nn);
+        let sq = self.b.read(Place::Var(seq), u32t);
+        let one = self.b.uint(32, 1);
+        let sq = self.b.bin(carc_ir::BinOp::Add, sq, one);
+        self.b.assign(Place::Var(seq), sq);
+        let slot = self.b.bin(carc_ir::BinOp::Mod, due, nn);
+        for (i, &(vl, du, sqv, vv)) in slots.iter().enumerate() {
+            let ik = self.b.uint(32, i as u64);
+            let hit = self.b.bin(carc_ir::BinOp::Eq, slot, ik);
+            self.when(hit, |lw| {
+                let t = lw.b.uint(1, 1);
+                lw.b.assign(Place::Var(vl), t);
+                lw.b.assign(Place::Var(du), due);
+                lw.b.assign(Place::Var(sqv), sq);
+                lw.b.assign(Place::Var(vv), v);
+            });
+        }
+        self.cx.cyc_drives.push(crate::expr::CycDrive { ci, k, slots });
+    }
+
+    /// The process of a cycle-delayed drive site: at each clocking event, apply the slots that
+    /// mature now (the later-issued one wins when several do), by driving the clockvar. Returns
+    /// the clocking event.
+    pub(crate) fn lower_cycle_drive(&mut self, cd: crate::expr::CycDrive) -> Option<EventExpr> {
+        let crate::expr::CycDrive { ci, k, slots } = cd;
+        let u32t = self.b.types().bits(32, false, false);
+        let bit = self.b.types().bits(1, false, false);
+        let (event, evno) = {
+            let c = &self.cx.info().clocking[ci];
+            (c.event, c.evno)
+        };
+        let it = &self.cx.info().clocking[ci].items[k];
+        let (var, driven) = (it.out_var.unwrap_or(it.var), it.driven);
+        let ty = self.cx.info().var_ty[var.index()];
+        let (applied_ev, applied_sq) = match self.cx.cyc_applied.get(&(ci, k)) {
+            Some(&p) => p,
+            None => {
+                let a = self.cx.samp.alloc(format!("__Vcyc_ev{ci}_{k}"), u32t, None);
+                let b = self.cx.samp.alloc(format!("__Vcyc_sq{ci}_{k}"), u32t, None);
+                self.cx.cyc_applied.insert((ci, k), (a, b));
+                (a, b)
+            }
+        };
+        let now = self.b.read(Place::Var(evno), u32t);
+        // A new clocking event: nothing has been applied for it yet. Every site's process
+        // normalises the same way, so the order they run in does not matter.
+        let aev = self.b.read(Place::Var(applied_ev), u32t);
+        let fresh = self.b.bin(carc_ir::BinOp::Ne, aev, now);
+        self.when(fresh, |lw| {
+            lw.b.assign(Place::Var(applied_ev), now);
+            let z = lw.b.uint(32, 0);
+            lw.b.assign(Place::Var(applied_sq), z);
+        });
+        for (vl, du, sqv, vv) in slots {
+            let v = self.b.read(Place::Var(vl), bit);
+            let d = self.b.read(Place::Var(du), u32t);
+            let due_now = self.b.bin(carc_ir::BinOp::Eq, d, now);
+            let go = self.b.bin(carc_ir::BinOp::LogAnd, v, due_now);
+            let sq = self.b.read(Place::Var(sqv), u32t);
+            let last = self.b.read(Place::Var(applied_sq), u32t);
+            let newer = self.b.bin(carc_ir::BinOp::Gt, sq, last);
+            self.when(go, |lw| {
+                lw.when(newer, |lw| {
+                    let val = lw.b.read(Place::Var(vv), ty);
+                    lw.b.assign(Place::Var(var), val);
+                    if let Some(dr) = driven {
+                        let one = lw.b.uint(1, 1);
+                        lw.b.assign(Place::Var(dr), one);
+                    }
+                    lw.b.assign(Place::Var(applied_sq), sq);
+                });
+                let zero = lw.b.uint(1, 0);
+                lw.b.assign(Place::Var(vl), zero);
+            });
+        }
+        self.b.ret(None);
+        Some(EventExpr {
+            terms: vec![EventTerm {
+                edge: Edge::Event,
+                place: Place::Var(event),
+                iff: None,
+            }],
+        })
+    }
+
     pub(crate) fn clockvar_drive(
         &mut self,
         lhs: sv_lang::Expression<'d>,
-        timed: bool,
+        timing: Option<sv_lang::SemNode<'d>>,
         val: impl FnOnce(&mut Self, carc_ir::TypeId) -> ValueId,
     ) -> Option<ValueId> {
         // `cb.bits[3:0] <= v`: a select of a clockvar drives only those bits.
@@ -243,8 +355,33 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             );
             return Some(self.b.uint(1, 0));
         };
-        if timed {
-            self.unsup(sp, "intra-assignment delay in a clocking drive");
+        // `cb.v <= ##N x`: the drive matures N clocking events from now (`##0`: at once).
+        let mut cycles = 0u32;
+        if let Some(t) = timing {
+            let n = t
+                .as_timing_control()
+                .filter(|tc| tc.kind() == TK::CycleDelay)
+                .and_then(|tc| tc.children().first().and_then(|c| c.as_expression()))
+                .and_then(Self::const_i64)
+                .and_then(|n| u32::try_from(n).ok());
+            match n {
+                Some(n) => cycles = n,
+                None => {
+                    self.unsup(sp, "intra-assignment delay in a clocking drive");
+                    return Some(self.b.uint(1, 0));
+                }
+            }
+        }
+        if cycles > 0 {
+            if select {
+                self.unsup(sp, "cycle-delayed drive of a select of a clockvar");
+                return Some(self.b.uint(1, 0));
+            }
+            let ty = self.cx.info().var_ty[var.index()];
+            let v = val(self, ty);
+            self.set_loc(sp);
+            self.issue_cycle_drive(ci, k, cycles, v, ty);
+            return Some(v);
         }
         let ty = self.cx.info().var_ty[var.index()];
         let (place, ty) = if select {
@@ -285,6 +422,13 @@ pub(crate) fn lower_clock_event<'d>(
     let mut lw = Lower::new(cx, b);
     let ev = lw.clocking_event(ci);
     let event = lw.cx.info().clocking[ci].event;
+    // Count the event before it fires, so processes it wakes see the new number.
+    let evno = lw.cx.info().clocking[ci].evno;
+    let u32t = lw.b.types().bits(32, false, false);
+    let n = lw.b.read(Place::Var(evno), u32t);
+    let one = lw.b.uint(32, 1);
+    let n1 = lw.b.bin(carc_ir::BinOp::Add, n, one);
+    lw.b.assign(Place::Var(evno), n1);
     let vt = lw.b.types().void();
     lw.b.emit(vt, Op::Trigger(Place::Var(event)));
     lw.b.ret(None);

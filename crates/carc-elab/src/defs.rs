@@ -53,6 +53,9 @@ pub(crate) struct ClockInfo<'d> {
     pub sym: SSym<'d>,
     /// `event` variable: `@(cb)` and the `triggered` test of output drives.
     pub event: VarId,
+    /// How many times the clocking event has occurred (counted before the event variable fires):
+    /// when a cycle-delayed drive (`cb.v <= ##2 x`) matures.
+    pub evno: VarId,
     pub items: Vec<ClockItemInfo<'d>>,
     pub default: bool,
     /// `global clocking` (`$global_clock`, the `*_gclk` functions).
@@ -1035,6 +1038,8 @@ impl<'d> P1<'d> {
             v
         };
         let event = new_var(self, name.to_string(), ev_ty, None);
+        let u32t = self.out.types.bits(32, false, false);
+        let evno = new_var(self, format!("{name}.evno"), u32t, None);
         let bit = self.out.types.bits(1, false, false);
         let mut items = Vec::new();
         for m in cb.members() {
@@ -1073,6 +1078,7 @@ impl<'d> P1<'d> {
         self.infos[di].clocking.push(ClockInfo {
             sym: cb,
             event,
+            evno,
             items,
             default,
             global,
@@ -1817,6 +1823,9 @@ fn build_def<'d>(
         pkg_calls: Vec::new(),
         waits: Vec::new(),
         eos: Vec::new(),
+        cyc_drives: Vec::new(),
+        cyc_applied: Default::default(),
+        cyc_seq: None,
         seq_events: Vec::new(),
         scope_ids: std::collections::HashMap::new(),
         vif_pts: std::collections::HashMap::new(),
@@ -1948,6 +1957,21 @@ fn build_def<'d>(
         let bid = def.bodies.push(body);
         def.procs.push(Process {
             kind: ProcKind::Always,
+            sens: sens.map_or(Sensitivity::None, Sensitivity::Explicit),
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // Cycle-delayed clocking drives: a process per site applies the ones that mature at each
+    // clocking event.
+    for cd in std::mem::take(&mut cx.cyc_drives) {
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        let sens = lw.lower_cycle_drive(cd);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: ProcKind::Reactive,
             sens: sens.map_or(Sensitivity::None, Sensitivity::Explicit),
             body: bid,
             loc: SrcLoc::NONE,
@@ -2134,6 +2158,9 @@ fn build_pkg<'d>(
         vif_pts: std::collections::HashMap::new(),
         waits: Vec::new(),
         eos: Vec::new(),
+        cyc_drives: Vec::new(),
+        cyc_applied: Default::default(),
+        cyc_seq: None,
         seq_events: Vec::new(),
         samp: Default::default(),
         drive: None,

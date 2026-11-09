@@ -193,3 +193,48 @@ Per chapter (tests, then pass counts):
 | testbenches | 11 | 1 | 0 | 9 |
 | uvm | 1 | 1 | 1 | 1 |
 | TOTAL | 1028 | 962 | 984 | 1014 |
+
+## LRM defaults (lane v8-lrmdef, 2026-11-09)
+
+Plain runs now follow the LRM: four-state values, a failed assertion (and `$error`) reports and the run continues,
+cover pass actions run, packed-struct `inout` ports are connected (`docs/divergences.md`, top table). This runner
+uses the defaults (no `--verilator-compat`). All 1028 tests, `tools/svtests/run_suite.py`, native-only and
+interpreter, compared with the main 68bbbf1 table above.
+
+| chapter | tests | Verilator | native 68bbbf1 | native LRM defaults | interp 68bbbf1 | interp LRM defaults |
+|---|---|---|---|---|---|---|
+| chapter-5 | 50 | 50 | 50 | 50 | 50 | 50 |
+| chapter-6 | 84 | 79 | 82 | 82 | 82 | 82 |
+| chapter-7 | 104 | 101 | 101 | 101 | 101 | 101 |
+| chapter-8 | 53 | 49 | 53 | 53 | 53 | 53 |
+| chapter-9 | 46 | 42 | 46 | 46 | 46 | 46 |
+| chapter-10 | 10 | 10 | 10 | 10 | 10 | 10 |
+| chapter-11 | 88 | 82 | 87 | 87 | 87 | 87 |
+| chapter-12 | 27 | 22 | 27 | 27 | 27 | 27 |
+| chapter-13 | 15 | 15 | 15 | 15 | 15 | 15 |
+| chapter-14 | 5 | 5 | 5 | 5 | 5 | 5 |
+| chapter-15 | 5 | 5 | 5 | 5 | 5 | 5 |
+| chapter-16 | 52 | 24 | 25 | 25 | 46 | 44 |
+| chapter-18 | 134 | 134 | 134 | 134 | 134 | 134 |
+| chapter-20 | 47 | 46 | 47 | 47 | 47 | 47 |
+| chapter-21 | 29 | 29 | 29 | 29 | 29 | 29 |
+| chapter-22 | 75 | 75 | 75 | 75 | 75 | 75 |
+| chapter-23 | 3 | 3 | 3 | 3 | 3 | 3 |
+| chapter-24 | 1 | 1 | 1 | 1 | 1 | 1 |
+| chapter-25 | 1 | 1 | 1 | 1 | 1 | 1 |
+| chapter-26 | 2 | 2 | 2 | 2 | 2 | 2 |
+| generic | 184 | 184 | 184 | 184 | 184 | 184 |
+| sanity.sv | 1 | 1 | 1 | 1 | 1 | 1 |
+| testbenches | 11 | 1 | 0 | 0 | 9 | 9 |
+| uvm | 1 | 1 | 1 | 1 | 1 | 1 |
+| TOTAL | 1028 | 962 | 984 | 984 | 1014 | 1012 |
+
+* Interpreter 1014 -> 1012: `16.2--assert0-uvm.sv` and `16.2--assert-final-uvm.sv` now fail. The interface register `a` is
+  never written before the deferred assertion `assert #0 (m_if.a != m_if.b)` runs, so it is X (LRM 6.8) and the
+  assertion fails (LRM 16.3: only a true condition passes); the run continues and prints a `%Error` line, which
+  the sv-tests log parser counts as failure. With `--verilator-compat` both pass.
+* Native 984 -> 984: the native-only UVM failures are those of the 68bbbf1 section (28 UVM tests that the interpreter
+  passes); in this run they appear as the 300 s test timeout (and, at four parallel jobs in a 12 GB scope, as an OOM-killed
+  `rustc` of the generated crate): the generated crate of a UVM design is large in four-state (`docs/fourstate.md`, cost).
+  The set is the same as in the 68bbbf1 run; whether the build would finish without the limit was not measured.
+* `testbenches/uvm_*` interp: 9 of 11 as before.

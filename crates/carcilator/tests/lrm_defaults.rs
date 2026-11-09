@@ -115,15 +115,16 @@ fn two_state_and_compat_select_verilators_values() {
 const ASSERT_CONTINUES: &str = "[0] %Error: lrm_def_assert_continues.sv:4: Assertion failed in t: 'assert' failed.\n\
 [0] %Error: lrm_def_assert_continues.sv:5: Assertion failed in t: 'assert' failed.\n\
 after\n\
-[1] %Error: lrm_def_assert_continues.sv:10: Assertion failed in t: 'assert' failed.\n\
-[3] %Error: lrm_def_assert_continues.sv:10: Assertion failed in t: 'assert' failed.\n\
-[5] %Error: lrm_def_assert_continues.sv:10: Assertion failed in t: 'assert' failed.\n\
-[7] %Error: lrm_def_assert_continues.sv:10: Assertion failed in t: 'assert' failed.\n\
-[9] %Error: lrm_def_assert_continues.sv:10: Assertion failed in t: 'assert' failed.\n\
-end\n";
+[1] %Error: lrm_def_assert_continues.sv:11: Assertion failed in t: 'assert' failed.\n\
+[3] %Error: lrm_def_assert_continues.sv:11: Assertion failed in t: 'assert' failed.\n\
+[5] %Error: lrm_def_assert_continues.sv:11: Assertion failed in t: 'assert' failed.\n\
+[7] %Error: lrm_def_assert_continues.sv:11: Assertion failed in t: 'assert' failed.\n\
+[9] %Error: lrm_def_assert_continues.sv:11: Assertion failed in t: 'assert' failed.\n\
+end\n\
+[10] %Error: lrm_def_assert_continues.sv:8: Assertion failed in t: explicit\n";
 
-/// LRM 16.3, 16.14.1: a failed assertion without an else reports `$error`; simulation continues
-/// (immediate, deferred and concurrent).
+/// LRM 16.3, 16.14.1, 20.10: a failed assertion without an else reports `$error`; simulation continues
+/// (immediate, deferred and concurrent), and so does a plain `$error` call.
 #[test]
 fn failed_assertion_reports_and_continues_by_default() {
     check("lrm_def_assert_continues.sv", &[], ASSERT_CONTINUES, 0);

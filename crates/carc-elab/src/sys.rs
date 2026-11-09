@@ -249,7 +249,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         fmt: &str,
         args: Vec<Arg>,
     ) -> ValueId {
-        self.fire_message_stop(sp, sev, fmt, args, true)
+        // `$error` stops only where a failed assertion does (`--stop-fail`, `--verilator-compat`); LRM 20.10
+        // makes it a severity, not a stop. `$fatal` always ends the run.
+        let stop = !self.cx.mode.no_stop_fail;
+        self.fire_message_stop(sp, sev, fmt, args, stop)
     }
 
     /// The message of a failing assertion: no `$stop` under `--no-stop-fail`.

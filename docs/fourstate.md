@@ -85,3 +85,26 @@ edge sampling in `stat.rs`, the unknown plane through `sync_out`/`take_dirty`/`n
 boundary), and a guarded fast variant per unit for the known case. That is a rewrite of the two-state
 assumptions of `fast.rs` (2.9k lines) and `stat.rs` (2.9k lines), which lane v8-speed6 is changing at
 the same time; it was not attempted here.
+
+## Cost of four-state by default (lane v8-lrmdef, 2026-11-09)
+
+Same binary, `tools/bench/rtlmeter_carc.py` with `NATIVE_ONLY=1`, native-only codegen, CPUs 28-31 shared with other lanes
+(machine load 25-38, so wall times are inflated; `instructions:u` is not). Default (four-state, `RTLMETER_COMPAT=0`)
+against `--two-state` (`RTLMETER_COMPAT=two-state`). `CARC_XFREE_WHY=1` on both designs, default mode:
+`four-state kept: more than one instance` (the X-free proof of `carc_analyze::xfree` refuses any design with more than
+one instance of a module, so neither design drops its unknown planes).
+
+| | `--two-state` | default (four-state) |
+|---|---|---|
+| VeeR-EL2 `default`, schedule | 16956 static units of 17772 | 2 static units of 18797 (17574 dynamic, 16936 forced dynamic) after four replans |
+| VeeR-EL2 native build | 48 s | 627 s |
+| VeeR-EL2 `dhry` (+iterations=17500), CPU | 38.1 s, stdout identical to Verilator's | no result in 499 s (Verilator: 55 s) |
+| VeeR-EL2 `dhry` +iterations=1000, `instructions:u` | 2.095e9 | 7.80e11 reached when killed at 900 s with no output (at least 372x), never printed `Iterations:` |
+| OpenTitan `default` `hello` native build | 317 s | see below |
+| OpenTitan `hello`, CPU | 1.87 s, stdout identical to Verilator's (Verilator 15.5 s) | see below |
+
+The four-state VeeR-EL2 run does not print its first `$display` in 120 s (`+iterations=1`), where two-state prints it at once, so
+the slowdown is not only the dynamic path's per-cycle cost: the model is either extremely slow from the first cycle or
+stalls on an X it should not hold (VeeR is written for four-state simulators). Not diagnosed here; this is the first thing
+the follow-up four-state cost lane has to look at, together with the generator reasons printed in `native.build.log`
+(`variable ... is not a native field (cause: four-state, N bits, not in the two-plane set)`, `four-state value in the static path`).

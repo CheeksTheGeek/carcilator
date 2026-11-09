@@ -307,6 +307,10 @@ pub struct Interp<'d> {
     /// Static properties of each class.
     pub(crate) class_statics: Vec<Locals>,
     pub(crate) next_driver: usize,
+    /// The RNG key of every process (`Design::proc_rng_keys`).
+    pub(crate) rng_keys: std::collections::HashMap<(usize, usize), u64>,
+    /// The RNG key of the process being spawned (`spawn_all` sets it, `spawn` takes it).
+    pub(crate) next_rng_key: Option<u64>,
     /// Non-default drive strengths by driver id (LRM 28.11); empty in strength-free designs.
     pub(crate) strengths: HashMap<usize, DriveStrength>,
     pub(crate) finish: Option<ExitStatus>,
@@ -377,6 +381,8 @@ impl<'d> Interp<'d> {
             statics: HashMap::new(),
             class_statics: Vec::new(),
             next_driver: 0,
+            rng_keys: d.proc_rng_keys(),
+            next_rng_key: None,
             strengths: HashMap::new(),
             finish: None,
             finish_at_entry: false,

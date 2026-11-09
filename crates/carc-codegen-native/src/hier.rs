@@ -888,6 +888,7 @@ fn emit_proc<'a>(
     }
     let _ = ty;
     let i = inst;
+    let rk = crate::fast::rng_key_for(inst, n);
     let reg = match region {
         ProcKind::Observed => format!(
             "k.set_region(t, {});",
@@ -902,7 +903,7 @@ fn emit_proc<'a>(
     if asy {
         let mk = |stat: bool, comb: bool| {
             format!(
-                "let t = k.new_async_thread({i}, {stat}, {comb}); k.rng_key(t, {i}, {n}); k.set_future(t, q{tag}{n}(Tc {{ tid: t, inst: {i} }}));"
+                "let t = k.new_async_thread({i}, {stat}, {comb}); k.rng_key(t, {rk}u64); k.set_future(t, q{tag}{n}(Tc {{ tid: t, inst: {i} }}));"
             )
         };
         return Ok(match sk {
@@ -918,7 +919,7 @@ fn emit_proc<'a>(
     }
     if let Some(sp) = split {
         return Ok(format!(
-            "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); k.rng_key(t, {i}, {n}); w.sd.sptid{} = t; }}\n",
+            "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); k.rng_key(t, {rk}u64); w.sd.sptid{} = t; }}\n",
             sp.n
         ));
     }
@@ -928,12 +929,12 @@ fn emit_proc<'a>(
         Spawn::Final => format!("    k.new_final(p{tag}{n}, {i});\n"),
         Spawn::AlwaysSens if time0 => {
             format!(
-                "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); k.rng_key(t, {i}, {n}); {reg} w.time0.push(t); }}\n"
+                "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); k.rng_key(t, {rk}u64); {reg} w.time0.push(t); }}\n"
             )
         }
         Spawn::AlwaysSens => {
             format!(
-                "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); k.rng_key(t, {i}, {n}); {reg} a{tag}{n}(w, k, t, None); }}\n"
+                "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); k.rng_key(t, {rk}u64); {reg} a{tag}{n}(w, k, t, None); }}\n"
             )
         }
         Spawn::Comb => {
@@ -944,11 +945,11 @@ fn emit_proc<'a>(
             };
             let lv = crate::fast::comb_level_stmt(i, n);
             format!(
-                "    {{ let t = k.{ctor}(p{tag}{n}, {i}); k.rng_key(t, {i}, {n});{lv} {reg} k.wake(t); }}\n"
+                "    {{ let t = k.{ctor}(p{tag}{n}, {i}); k.rng_key(t, {rk}u64);{lv} {reg} k.wake(t); }}\n"
             )
         }
         _ => format!(
-            "    {{ let t = k.new_thread(p{tag}{n}, {i}, false); k.rng_key(t, {i}, {n}); {reg} k.wake(t); }}\n"
+            "    {{ let t = k.new_thread(p{tag}{n}, {i}, false); k.rng_key(t, {rk}u64); {reg} k.wake(t); }}\n"
         ),
     })
 }
@@ -1039,6 +1040,7 @@ pub(crate) fn emit_planned(
     if design.tops.is_empty() {
         return unsup("no top");
     }
+    crate::fast::set_rng_keys(design);
     if let Some(p) = plan
         && (design.insts.len() != 1
             || testbench.is_some()

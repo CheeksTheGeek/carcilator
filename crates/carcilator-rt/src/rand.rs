@@ -155,8 +155,18 @@ pub(crate) fn pick_random_seed() -> u64 {
 /// branch) is seeded from its parent's RNG when it is created.
 #[derive(Clone, Debug, Default)]
 pub struct ProcRng {
-    rng: Option<VlRng>,
-    key: u64,
+    pub(crate) rng: Option<VlRng>,
+    pub(crate) key: u64,
+}
+
+/// Puts the previous process's RNG slot back when a static unit that drew numbers ends.
+pub struct RngScope(*mut Context, u32);
+
+impl Drop for RngScope {
+    fn drop(&mut self) {
+        // SAFETY: the guard lives inside the call of the unit that borrowed the context.
+        unsafe { (*self.0).cur_rng = self.1 };
+    }
 }
 
 impl Context {
@@ -173,20 +183,49 @@ impl Context {
         std::mem::replace(&mut self.cur_rng, if self.rng_legacy { 0 } else { slot })
     }
 
+    /// Run as the static process with `key` (a unit of the static schedule that draws numbers):
+    /// its RNG is the one the process of that key owns (the event-driven thread with the same key,
+    /// when it has one). The guard puts the previous process back.
+    pub fn rng_scope_key(&mut self, key: u64) -> RngScope {
+        let prev = self.cur_rng;
+        if !self.rng_legacy {
+            let key = key | (1 << 63);
+            let slot = match self.rng_keys.get(&key) {
+                Some(&s) => s,
+                None => {
+                    let s = 0x8000_0000 | self.rng_keys.len() as u32;
+                    self.rng_keys.insert(key, s);
+                    self.rng_set_key_raw(s, key);
+                    s
+                }
+            };
+            self.cur_rng = slot;
+        }
+        RngScope(self, prev)
+    }
+
+    fn rng_set_key_raw(&mut self, slot: u32, key: u64) {
+        self.proc_rngs.insert(slot, ProcRng { rng: None, key });
+    }
+
     /// Give the static process in `slot` its stable key (any value; engines use the instance and
     /// process index so both draw the same numbers).
     pub fn rng_set_key(&mut self, slot: u32, key: u64) {
         if self.rng_legacy {
             return;
         }
-        let s = slot as usize;
-        if self.proc_rngs.len() <= s {
-            self.proc_rngs.resize_with(s + 1, ProcRng::default);
+        let key = key | (1 << 63);
+        // a static unit of the same process may have drawn already: its stream goes on
+        let old = self.rng_keys.insert(key, slot);
+        self.rng_set_key_raw(slot, key);
+        if let Some(o) = old
+            && o != slot
+            && let Some(r) = self.proc_rngs.get_mut(&o).and_then(|p| p.rng.take())
+        {
+            if let Some(p) = self.proc_rngs.get_mut(&slot) {
+                p.rng = Some(r);
+            }
         }
-        self.proc_rngs[s] = ProcRng {
-            rng: None,
-            key: key | (1 << 63),
-        };
     }
 
     /// A process is created by the running one (`fork`): its RNG is seeded from the creating
@@ -196,24 +235,20 @@ impl Context {
             return;
         }
         let r = VlRng::from_parent(self.thread_rng());
-        let s = child as usize;
-        if self.proc_rngs.len() <= s {
-            self.proc_rngs.resize_with(s + 1, ProcRng::default);
-        }
-        self.proc_rngs[s] = ProcRng {
-            rng: Some(r),
-            key: 0,
-        };
+        self.proc_rngs.insert(
+            child,
+            ProcRng {
+                rng: Some(r),
+                key: 0,
+            },
+        );
     }
 
     /// The slot's RNG, seeded on first use from its key and the default seed.
     #[cold]
     #[inline(never)]
-    fn proc_rng(&mut self, slot: usize) -> &mut VlRng {
-        if self.proc_rngs.len() <= slot {
-            self.proc_rngs.resize_with(slot + 1, ProcRng::default);
-        }
-        if self.proc_rngs[slot].rng.is_none() {
+    fn proc_rng(&mut self, slot: u32) -> &mut VlRng {
+        if self.proc_rngs.get(&slot).is_none_or(|p| p.rng.is_none()) {
             let base = match self.rng_base {
                 Some(b) => b,
                 None => {
@@ -222,14 +257,17 @@ impl Context {
                     b
                 }
             };
-            let key = match self.proc_rngs[slot].key {
-                0 => slot as u64,
+            let key = match self.proc_rngs.get(&slot).map_or(0, |p| p.key) {
+                0 => u64::from(slot),
                 k => k,
             };
             let seed = splitmix64(base ^ key.wrapping_mul(0x9e37_79b9_7f4a_7c15)).1;
-            self.proc_rngs[slot].rng = Some(VlRng::new(seed));
+            self.proc_rngs.entry(slot).or_default().rng = Some(VlRng::new(seed));
         }
-        self.proc_rngs[slot].rng.as_mut().expect("seeded")
+        self.proc_rngs
+            .get_mut(&slot)
+            .and_then(|p| p.rng.as_mut())
+            .expect("seeded")
     }
 
     /// The RNG of an object created now (18.14.3): seeded from the creating process's RNG. Empty
@@ -247,7 +285,7 @@ impl Context {
     #[inline]
     pub fn thread_rng(&mut self) -> &mut VlRng {
         if self.cur_rng != 0 {
-            let slot = self.cur_rng as usize;
+            let slot = self.cur_rng;
             return self.proc_rng(slot);
         }
         if !self.rng_valid {

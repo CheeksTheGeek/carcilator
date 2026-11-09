@@ -41,5 +41,5 @@ pub use context::{Context, FatalAction, FileLine, Sink, TimeFormat};
 pub use eval_loop::{Model, Region, eval_step};
 pub use fmt::{Arg, FmtSpec};
 pub use model::{ContextRef, PortAccess, PortDir, PortInfo, TraceFile, VerilatedModel};
-pub use rand::{ProcRng, VlRng};
+pub use rand::{ProcRng, RngScope, VlRng};
 pub use trigger::TriggerVec;

@@ -1382,9 +1382,8 @@ impl<W> Kernel<W> {
 
     /// The stable identity of a static process (its instance and process index): its RNG seed
     /// derives from it (18.14.1), so both engines draw the same numbers.
-    pub fn rng_key(&mut self, tid: u32, inst: usize, n: usize) {
-        self.ctx
-            .rng_set_key(tid + 1, ((inst as u64) << 32) | n as u64);
+    pub fn rng_key(&mut self, tid: u32, key: u64) {
+        self.ctx.rng_set_key(tid + 1, key);
     }
 
     /// Create a combinational thread (see [`Thread::comb`]).

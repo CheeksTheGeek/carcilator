@@ -2158,6 +2158,9 @@ impl<'d> Interp<'d> {
                     if matches!(p.kind, ProcKind::Preponed | ProcKind::Postponed) {
                         continue;
                     }
+                    // an `initial` slot taken by another instance's block keeps the slot's RNG
+                    // key, as the flattened design (native code) numbers its processes by slot
+                    self.next_rng_key = self.rng_keys.get(&(iid.index(), pid.index())).copied();
                     let (iid, inst, def, pid, p) = match initial_at.get(&(iid, pid.index())) {
                         Some(&(i2, p2)) if p.kind == ProcKind::Initial => {
                             let inst2 = &d.insts[i2];
@@ -2242,6 +2245,7 @@ impl<'d> Interp<'d> {
                         }
                         let driver = Some(self.fresh_driver());
                         let pprog = d.defs[pdef].kind == DefKind::Program;
+                        self.next_rng_key = None;
                         self.spawn(
                             parent,
                             pdef,
@@ -2385,10 +2389,9 @@ impl<'d> Interp<'d> {
             sched_key,
             ..Meta::default()
         });
-        if let Some((i, p)) = key {
+        if let Some(k) = self.next_rng_key.take() {
             // The stable identity of the process seeds its RNG (18.14.1).
-            self.ctx
-                .rng_set_key(tid as u32 + 1, ((i.index() as u64) << 32) | p as u64);
+            self.ctx.rng_set_key(tid as u32 + 1, k);
         }
         match (kind, sens) {
             (ProcKindX::Final, _) => {

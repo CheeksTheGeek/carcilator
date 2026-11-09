@@ -327,6 +327,20 @@ fn add_flush(text: &mut String, name: &str, id: u32) {
     }
 }
 
+/// A unit that draws random numbers runs as the process it is (a guard puts the previous
+/// process's RNG back when it ends).
+fn add_rng_scope(text: &mut String, name: &str, key: u64) {
+    let sig = format!("pub fn {name}(");
+    if let Some(i) = text.find(&sig)
+        && let Some(j) = text[i..].find("{\n")
+    {
+        text.insert_str(
+            i + j + 2,
+            &format!("let _rg = c.rng_scope_key({key}u64);\n"),
+        );
+    }
+}
+
 /// Record the units of the clocked groups that wait on trigger `ti` as unable to run statically.
 fn fail_trigger_users(sch: &Schedule, ti: usize, insts: &HashMap<InstId, Inst>) {
     for g in &sch.clocked {
@@ -1089,6 +1103,7 @@ fn plan_with(
         let _ = std::fs::write(path, carc_ir::print::print(d));
     }
     crate::fast::set_wide_native(Default::default());
+    crate::fast::set_rng_keys(d);
     if d.tops.len() != 1 {
         return unsup("more than one top");
     }
@@ -1378,6 +1393,7 @@ fn plan_with(
     let mut uniq: BTreeSet<(usize, usize)> = BTreeSet::new();
     // Clocked units that print or finish take the context as an extra argument `c`.
     let mut sys_units: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut rng_units: HashMap<(usize, usize), u64> = HashMap::new();
     let sys_cfg = |di: usize| -> (u64, i32, Option<String>) {
         let def = &d.defs[carc_ir::DefId::new(di)];
         let e = i32::from(def.time_unit.0) - i32::from(d.timescale.precision.0);
@@ -1514,10 +1530,26 @@ fn plan_with(
         // warning scope
         let pure_only = !ctx_ok && crate::fast::only_pure_sys(body);
         if crate::fast::draws_rng(d, def, None, body) {
-            // a draw belongs to a process (18.14.1): the event kernel runs it as one
-            unit_failed((di, ui), "random draw in a static unit (per-process RNG)");
-            failed_units = true;
-            continue;
+            // A draw belongs to a process (18.14.1). A unit of a Definition with one instance runs
+            // as that process (its RNG key is the instance and process index); anything else is
+            // run by the event kernel, which knows which process draws.
+            let one = {
+                let mut it = d.insts.iter_enumerated().filter(|(_, i)| i.def == def);
+                match (it.next(), it.next()) {
+                    (Some((ii, _)), None) => Some(ii.index()),
+                    _ => None,
+                }
+            };
+            match (one, unit.origin) {
+                (Some(ii), UnitOrigin::Proc(p)) => {
+                    rng_units.insert((di, ui), crate::fast::rng_key_for(ii, p.index()));
+                }
+                _ => {
+                    unit_failed((di, ui), "random draw in a static unit (per-process RNG)");
+                    failed_units = true;
+                    continue;
+                }
+            }
         }
         if needs_ctx(d, def, None, body) && !pure_only {
             if !ctx_ok {
@@ -1743,6 +1775,9 @@ fn plan_with(
                     "#[inline(never)]\npub fn {name}(s: &mut D{di}) {{\n{pc}{cur}    if !s.lvi{ui} {{\n        s.lvi{ui} = true;{upd}{first_call}\n    }} else if {cond} {{\n        {pr}{upd}\n        {inner}(s);\n    }}\n}}\n"
                 );
             }
+        }
+        if let Some(key) = rng_units.get(&(di, ui)) {
+            add_rng_scope(&mut text, &name, *key);
         }
         add_flush(&mut text, &name, ((di as u32) << 20) | ui as u32);
         unit_text.insert((di, ui), (text, n));
@@ -2740,6 +2775,9 @@ fn plan_with(
             let (mut text, n, rd, wr, rd_facts) =
                 f.function_io_g(&format!("u{di}_{ui}"), FMode::Unit, None)?;
             fn_gd.insert((di, ui), read_guards(&rd, &rd_facts, top_def));
+            if let Some(key) = rng_units.get(&(di, ui)) {
+                add_rng_scope(&mut text, &format!("u{di}_{ui}"), *key);
+            }
             add_flush(
                 &mut text,
                 &format!("u{di}_{ui}"),

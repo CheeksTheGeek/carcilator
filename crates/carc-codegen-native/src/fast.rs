@@ -1344,6 +1344,26 @@ thread_local! {
     static LEGACY_RNG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+thread_local! {
+    static RNG_KEYS: std::cell::RefCell<std::collections::HashMap<(usize, usize), u64>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The RNG keys of the design's processes (`Design::proc_rng_keys`), for the spawn code.
+pub(crate) fn set_rng_keys(d: &Design) {
+    RNG_KEYS.with(|k| *k.borrow_mut() = d.proc_rng_keys());
+}
+
+/// The RNG key of process `n` of instance `inst`.
+pub(crate) fn rng_key_for(inst: usize, n: usize) -> u64 {
+    RNG_KEYS.with(|k| {
+        k.borrow()
+            .get(&(inst, n))
+            .copied()
+            .unwrap_or(((inst as u64) << 32) | n as u64)
+    })
+}
+
 /// `--legacy-random-stream`: draws come from one global stream, so a static unit may draw.
 pub(crate) fn set_legacy_rng(on: bool) {
     LEGACY_RNG.with(|c| c.set(on));

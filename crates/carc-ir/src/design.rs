@@ -213,6 +213,33 @@ impl Design {
         self.vl_rank = rank;
     }
 
+    /// The RNG key of every process, `(instance, process index) -> key` (IEEE 1800-2023 18.14.1:
+    /// each process owns an RNG seeded from a stable identity). The key is the source location of
+    /// the process and its ordinal among the processes with that location in instance order, so a
+    /// design that was flattened (`inline`) gives its processes the keys the hierarchy gives them.
+    pub fn proc_rng_keys(&self) -> std::collections::HashMap<(usize, usize), u64> {
+        let mut seen: std::collections::HashMap<SrcLoc, u64> = std::collections::HashMap::new();
+        let mut out = std::collections::HashMap::new();
+        for (iid, inst) in self.insts.iter_enumerated() {
+            for (pid, p) in self.defs[inst.def].procs.iter_enumerated() {
+                let ord = seen.entry(p.loc).or_default();
+                let mut h = 0xcbf2_9ce4_8422_2325u64;
+                for x in [
+                    u64::from(p.loc.file),
+                    u64::from(p.loc.line),
+                    u64::from(p.loc.col),
+                    *ord,
+                ] {
+                    h = (h ^ x).wrapping_mul(0x0000_0100_0000_01b3);
+                    h ^= h >> 29;
+                }
+                *ord += 1;
+                out.insert((iid.index(), pid.index()), h & !(1 << 63));
+            }
+        }
+        out
+    }
+
     /// Where each `initial` block is started: slot (the process the walk over instances in index
     /// order reaches n-th) to the process that takes the slot. Verilator runs every untimed
     /// `initial` (`_eval_initial`) before any timed one (the coroutines `Vtiming__<n>` that

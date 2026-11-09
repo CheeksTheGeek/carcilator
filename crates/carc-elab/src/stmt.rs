@@ -1538,13 +1538,22 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(s.source_range(), "repeat count of this type");
             return;
         };
+        // LRM 12.7.2: an unknown count is treated as zero (a count with any x/z bit is unknown).
+        let unk = i.four_state.then(|| {
+            let bt = self.b.types().bits(1, false, false);
+            self.sys_emit(bt, SysFn::IsUnknown, vec![Arg::Val(v)])
+        });
         let v = if i.four_state {
             let two = self.b.types().bits(i.width, i.signed, false);
             self.convert(v, two)
         } else {
             v
         };
-        let v = self.convert(v, t);
+        let mut v = self.convert(v, t);
+        if let Some(u) = unk {
+            let zero = self.b.sint(64, 0);
+            v = self.b.mux(u, zero, v);
+        }
         let l = self.b.local("repeat", t);
         self.b.write(Place::Local(l), v, WriteKind::Blocking);
         self.loop_shape(None, None, body, false, Some((l, t)));

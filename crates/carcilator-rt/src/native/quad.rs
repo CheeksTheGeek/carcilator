@@ -277,12 +277,14 @@ impl Q {
         let rel = !b.u & mk(w);
         let bad_x = rel & a.u;
         let bad_d = rel & !a.u & (a.v ^ b.v);
-        let bad = bad_x | bad_d;
-        if bad == 0 {
-            return Q::bit1(Bit::One);
-        }
-        let low = bad & bad.wrapping_neg();
-        Q::bit1(if bad_x & low != 0 { Bit::X } else { Bit::Zero })
+        // one known mismatch anywhere is 0 (as for `==`, 11.4.6); else an X/Z left bit against a non-wildcard is X
+        Q::bit1(if bad_d != 0 {
+            Bit::Zero
+        } else if bad_x != 0 {
+            Bit::X
+        } else {
+            Bit::One
+        })
     }
     /// Known-value ordering of two vectors of equal width: -1, 0, 1.
     #[inline(always)]

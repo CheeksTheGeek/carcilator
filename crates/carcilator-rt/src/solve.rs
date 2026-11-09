@@ -2858,7 +2858,13 @@ fn known_bits(n: &Node, target: usize, vars: &[VarInfo], doms: &[Dom], out: &mut
             (iv.0 == iv.1).then_some(iv.0)
         }
     };
-    let full = |w: u32| if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
+    let full = |w: u32| {
+        if w >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << w) - 1
+        }
+    };
     match &n.k {
         K::Bin(Bin::LAnd, a, b) => {
             known_bits(a, target, vars, doms, out);
@@ -3641,11 +3647,22 @@ mod tests {
     fn reduction_to_known_bit_wide_operand() {
         // `o == |v`, `a == &v`, `n == ~|v` with a 64-bit `v` and 1-bit results: the operand is
         // pinned (zero / all ones) by propagation, so the search cannot exhaust its budget
-        for (op, w) in [(Un::ROr, 64), (Un::RAnd, 64), (Un::RNor, 64), (Un::RNand, 100)] {
+        for (op, w) in [
+            (Un::ROr, 64),
+            (Un::RAnd, 64),
+            (Un::RNor, 64),
+            (Un::RNand, 100),
+        ] {
             let red = Node::new(1, false, K::Un(op, Box::new(var(1, w, false))));
             let p = prog(
                 &[(1, false, false), (w, false, false)],
-                vec![Con::Hard(Node::bin(Bin::Eq, 1, false, var(0, 1, false), red))],
+                vec![Con::Hard(Node::bin(
+                    Bin::Eq,
+                    1,
+                    false,
+                    var(0, 1, false),
+                    red,
+                ))],
             );
             for seed in 0..40 {
                 let o = run(&p, seed, &[]);
@@ -3684,7 +3701,13 @@ mod tests {
                     Node::bin(Bin::Mod, 32, false, var(2, 32, false), c(4096, 32, false)),
                     c(0, 32, false),
                 ),
-                Con::Hard(Node::bin(Bin::Gt, 1, false, var(2, 32, false), c(0x1000, 32, false))),
+                Con::Hard(Node::bin(
+                    Bin::Gt,
+                    1,
+                    false,
+                    var(2, 32, false),
+                    c(0x1000, 32, false),
+                )),
             ],
         );
         for seed in 0..100 {

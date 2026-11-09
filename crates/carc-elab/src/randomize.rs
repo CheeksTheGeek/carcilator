@@ -26,8 +26,7 @@ use crate::class::ClassInfo;
 use crate::expr::{Cx, Lower};
 use carc_ir::{
     Arg, ArgDir, BodyBuilder, Callee, ClassId, Const, Func, FuncKind, Idx, Lifetime, LocalId, Op,
-    Place,
-    RandOut, SrcLoc, SysFn, TypeId, TypeTable, ValueId, WriteKind,
+    Place, RandOut, SrcLoc, SysFn, TypeId, TypeTable, ValueId, WriteKind,
 };
 use carcilator_rt::solve::{Bin, Block, Con, DItem, Fun, Item, K, MAXW, Node, Prog, Un, VarDecl};
 use std::collections::{HashMap, HashSet};
@@ -209,8 +208,12 @@ fn merge_nested<'d>(tab: &mut VarTab<'d>, m: SSym<'d>, h: SSym<'d>, inner: VarTa
         tab.props.insert(full, RProp { first, ..p });
     }
     tab.enums.extend(inner.enums);
-    tab.unsupported
-        .extend(inner.unsupported.into_iter().map(|u| format!("{}.{u}", m.name())));
+    tab.unsupported.extend(
+        inner
+            .unsupported
+            .into_iter()
+            .map(|u| format!("{}.{u}", m.name())),
+    );
 }
 
 /// Does the unpacked struct type declare a `rand`/`randc` member (at any depth)?
@@ -719,7 +722,9 @@ fn expr_same(a: Expression<'_>, b: Expression<'_>) -> bool {
         return false;
     }
     match a.kind() {
-        EK::NamedValue => a.referenced_symbol().map(|s| s.id()) == b.referenced_symbol().map(|s| s.id()),
+        EK::NamedValue => {
+            a.referenced_symbol().map(|s| s.id()) == b.referenced_symbol().map(|s| s.id())
+        }
         EK::MemberAccess => {
             let ba = a.operands().first().copied().or_else(|| a.operand());
             let bb = b.operands().first().copied().or_else(|| b.operand());
@@ -924,7 +929,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             _ => return None,
         };
-        (pb.tab.handles.contains_key(&k) || pb.tab.structs.contains(&k)).then(|| std::mem::take(&mut k))
+        (pb.tab.handles.contains_key(&k) || pb.tab.structs.contains(&k))
+            .then(|| std::mem::take(&mut k))
     }
 
     /// The solver variable an expression denotes (a scalar, or an element with constant or
@@ -1215,7 +1221,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     .map(|_| unreachable!());
             }
             let v = self.expr(it);
-            pb.prog.args.push((ew | carcilator_rt::solve::ARG_ARRAY, es));
+            pb.prog
+                .args
+                .push((ew | carcilator_rt::solve::ARG_ARRAY, es));
             pb.args.push(v);
             Some(Item::Arr((pb.args.len() - 1) as u32))
         } else {
@@ -2045,8 +2053,11 @@ pub(crate) fn rand_method<'d>(
     let tab = lw.var_table(ci.sym);
     let (blocks, _names) = lw.class_blocks(ci.sym);
     // the objects solved together with this one (18.5.8): resolved once, with their hooks
-    let nested_info: Vec<(Vec<SSym<'d>>, SSym<'d>)> =
-        tab.nested.iter().map(|n| (n.via.clone(), n.class)).collect();
+    let nested_info: Vec<(Vec<SSym<'d>>, SSym<'d>)> = tab
+        .nested
+        .iter()
+        .map(|n| (n.via.clone(), n.class))
+        .collect();
     let nested_ids: Vec<Vec<SymbolId>> = nested_info
         .iter()
         .map(|(v, _)| v.iter().map(|h| h.id()).collect())
@@ -2087,7 +2098,10 @@ pub(crate) fn rand_method<'d>(
                 v.signed,
                 v.randc,
                 v.size_of,
-                nested_ids.iter().position(|n| *n == ids).filter(|_| !v.via.is_empty()),
+                nested_ids
+                    .iter()
+                    .position(|n| *n == ids)
+                    .filter(|_| !v.via.is_empty()),
                 v.fpath.clone(),
             )
         };
@@ -2126,14 +2140,30 @@ pub(crate) fn rand_method<'d>(
         };
         cur_args.push(cur_idx);
         // rand_mode bit of the property
-        let mode_idx = *prop_mode.entry((ni.unwrap_or(usize::MAX), pidx)).or_insert_with(|| {
-            let bit = match ni {
-                Some(ni) => {
-                    let nh = nhs[ni];
-                    let nrm = lw.hidden_field(nh.cls, 1);
-                    lw.when_present(&nh, 1, false, |lw, h| match nrm {
+        let mode_idx = *prop_mode
+            .entry((ni.unwrap_or(usize::MAX), pidx))
+            .or_insert_with(|| {
+                let bit = match ni {
+                    Some(ni) => {
+                        let nh = nhs[ni];
+                        let nrm = lw.hidden_field(nh.cls, 1);
+                        lw.when_present(&nh, 1, false, |lw, h| match nrm {
+                            Some(f) => {
+                                let sv = lw.this_read(h, f, st);
+                                let idx = lw.b.uint(32, (pidx * 2) as u64);
+                                let bt = lw.b.types().bits(1, false, false);
+                                lw.sys_emit(
+                                    bt,
+                                    SysFn::RandMode { set: false },
+                                    vec![Arg::Val(sv), Arg::Val(idx)],
+                                )
+                            }
+                            None => lw.b.uint(1, 1),
+                        })
+                    }
+                    None => match rm_f {
                         Some(f) => {
-                            let sv = lw.this_read(h, f, st);
+                            let sv = lw.this_read(this, f, st);
                             let idx = lw.b.uint(32, (pidx * 2) as u64);
                             let bt = lw.b.types().bits(1, false, false);
                             lw.sys_emit(
@@ -2143,28 +2173,14 @@ pub(crate) fn rand_method<'d>(
                             )
                         }
                         None => lw.b.uint(1, 1),
-                    })
+                    },
+                };
+                let n = lw.state_arg(&mut pb, bit, 1, false);
+                match n.k {
+                    K::Arg(i) => i,
+                    _ => 0,
                 }
-                None => match rm_f {
-                    Some(f) => {
-                        let sv = lw.this_read(this, f, st);
-                        let idx = lw.b.uint(32, (pidx * 2) as u64);
-                        let bt = lw.b.types().bits(1, false, false);
-                        lw.sys_emit(
-                            bt,
-                            SysFn::RandMode { set: false },
-                            vec![Arg::Val(sv), Arg::Val(idx)],
-                        )
-                    }
-                    None => lw.b.uint(1, 1),
-                },
-            };
-            let n = lw.state_arg(&mut pb, bit, 1, false);
-            match n.k {
-                K::Arg(i) => i,
-                _ => 0,
-            }
-        });
+            });
         pb.prog.vars.push(VarDecl {
             w,
             s,
@@ -2384,7 +2400,12 @@ pub(crate) fn rand_method<'d>(
     let two_phase = !pb.calls.is_empty();
     let mut args_b: Vec<ValueId> = Vec::new();
     if two_phase {
-        let frozen: Vec<u32> = pb.frozen.iter().copied().filter(|v| (*v as usize) < nvars).collect();
+        let frozen: Vec<u32> = pb
+            .frozen
+            .iter()
+            .copied()
+            .filter(|v| (*v as usize) < nvars)
+            .collect();
         for &v in &frozen {
             let old = pb.prog.vars[v as usize].mode;
             let init = match old {
@@ -2411,9 +2432,16 @@ pub(crate) fn rand_method<'d>(
     for phase in 0..(if two_phase { 2 } else { 1 }) {
         if phase == 1 {
             // the frozen variables hold the first solution now; evaluate the calls on it
-            let frozen: Vec<u32> = pb.frozen.iter().copied().filter(|v| (*v as usize) < nvars).collect();
+            let frozen: Vec<u32> = pb
+                .frozen
+                .iter()
+                .copied()
+                .filter(|v| (*v as usize) < nvars)
+                .collect();
             for v in frozen {
-                let Some((fid, fty)) = var_fields[v as usize] else { continue };
+                let Some((fid, fty)) = var_fields[v as usize] else {
+                    continue;
+                };
                 let (w, sg, path, ni, fpath) = {
                     let rv = &pb.tab.vars[v as usize];
                     let ids: Vec<SymbolId> = rv.via.iter().map(|h| h.id()).collect();
@@ -2421,7 +2449,10 @@ pub(crate) fn rand_method<'d>(
                         rv.w,
                         rv.signed,
                         rv.path.clone(),
-                        nested_ids.iter().position(|n| *n == ids).filter(|_| !rv.via.is_empty()),
+                        nested_ids
+                            .iter()
+                            .position(|n| *n == ids)
+                            .filter(|_| !rv.via.is_empty()),
                         rv.fpath.clone(),
                     )
                 };
@@ -2468,7 +2499,9 @@ pub(crate) fn rand_method<'d>(
         let iargs = lw.b.read(Place::Local(iargs_l), st);
         let res = lw.sys_emit(
             st,
-            SysFn::RandSolve { class: text.clone() },
+            SysFn::RandSolve {
+                class: text.clone(),
+            },
             vec![
                 Arg::Val(rng_cur),
                 Arg::Val(rc_cur),
@@ -2502,7 +2535,10 @@ pub(crate) fn rand_method<'d>(
                     v.w,
                     v.path.clone(),
                     v.size_of.is_some(),
-                    nested_ids.iter().position(|n| *n == ids).filter(|_| !v.via.is_empty()),
+                    nested_ids
+                        .iter()
+                        .position(|n| *n == ids)
+                        .filter(|_| !v.via.is_empty()),
                     v.fpath.clone(),
                 )
             };
@@ -2846,7 +2882,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.rand_ref(pb, e).or_else(|| match e.kind() {
             EK::MemberAccess => {
                 let f = e.member_symbol()?;
-                pb.tab.props.contains_key(&vec![f.id()]).then(|| vec![f.id()])
+                pb.tab
+                    .props
+                    .contains_key(&vec![f.id()])
+                    .then(|| vec![f.id()])
             }
             _ => None,
         })

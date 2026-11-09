@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 16.4: a deferred assertion action block may only be a single subroutine call (no begin-end)

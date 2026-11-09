@@ -1,0 +1,38 @@
+# probe prop_ops_0
+PASS 16.12.3.not
+# probe prop_ops_1
+PASS 16.12.4.or
+# probe prop_ops_2
+PASS 16.12.5.and
+# probe prop_ops_3
+PASS 16.12.6.if-else
+# probe prop_ops_4
+PASS 16.12.8.implies
+# probe prop_ops_5
+PASS 16.12.8.iff
+# probe prop_ops_6
+PASS 16.12.9.followed-by-overlapped
+# probe prop_ops_7
+PASS 16.12.9.followed-by-nonoverlapped
+# probe prop_ops_8
+PASS 16.12.10.nexttime
+# probe prop_ops_9
+PASS 16.12.10.nexttime-n
+# probe prop_ops_10
+PASS 16.12.10.s_nexttime
+# probe prop_ops_11
+PASS 16.12.11.always-range
+# probe prop_ops_12
+PASS 16.12.11.always-range-from-zero
+# probe prop_ops_13
+PASS 16.12.13.s_eventually-range
+# probe prop_ops_14
+PASS 16.12.12.until
+# probe prop_ops_15
+PASS 16.12.12.until_with
+# probe prop_ops_16
+PASS 16.12.12.s_until
+# probe prop_ops_17
+PASS 16.12.12.s_until_with
+# probe prop_ops_18
+PASS 16.12.12.until-sequence-operands

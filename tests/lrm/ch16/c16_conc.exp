@@ -1,0 +1,47 @@
+# probe preponed
+PASS 16.5.1.sampled-is-preponed-value
+# probe default_sampled
+PASS 16.5.1.default-sampled-logic-x
+PASS 16.5.1.default-sampled-bit-0
+# probe sampled_action
+PASS 16.9.3.sampled-in-action-block
+# probe gated_clock
+PASS 16.5.2.clock-iff-gate
+PASS 16.5.2.ungated-clock
+# probe disable_iff
+PASS 16.15.disable-iff-suppresses-fail
+PASS 16.15.control-without-disable
+# probe disable_iff_async
+PASS 16.12.disable-iff-between-edges
+# probe actions
+PASS 16.14.1.pass-action-count
+PASS 16.14.1.fail-action-count
+# probe default_error
+PASS 16.14.1.default-error-continues
+# probe cover_prop_vs_seq
+PASS 16.14.3.cover-property-once-per-attempt
+PASS 16.14.3.cover-sequence-all-matches
+# probe cover_pass_stmt
+PASS 16.14.3.cover-pass-statement
+# probe restrict_no_action
+PASS 16.14.4.restrict-not-checked-in-simulation
+# probe assume_fail
+PASS 16.14.2.assume-fail-action
+# probe always_form
+PASS 16.14.5.always-assert-property
+# probe initial_attempt
+PASS 16.14.6.initial-procedural-one-attempt
+# probe procedural_clock_inference
+PASS 16.14.6.inferred-clock-from-always
+# probe default_clocking
+PASS 16.16.default-clocking-for-assertion
+# probe default_disable
+PASS 16.15.default-disable-iff
+# probe abort_sync
+PASS 16.12.14.sync_accept_on
+# probe reject_on
+PASS 16.12.14.sync_reject_on
+# probe case_prop
+PASS 16.12.16.case-property
+# probe recursive
+PASS 16.12.17.recursive-property

@@ -1,0 +1,154 @@
+RULE c15_event__alias_arg interp MISSING 15.5.3.alias-and-event-arg
+c15_event__alias_arg interp PASS=0 FAIL=0 MISSING=1 rc=0
+RULE c15_event__alias_arg native MISSING 15.5.3.alias-and-event-arg
+c15_event__alias_arg native PASS=0 FAIL=0 MISSING=1 rc=0
+RULE c15_event__event_array interp PASS 15.5.1.event-array-index-sampled
+c15_event__event_array interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c15_event__event_array native PASS 15.5.1.event-array-index-sampled
+c15_event__event_array native PASS=1 FAIL=0 MISSING=0 rc=0
+c15_event__event_bool interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__event_bool.sv:4:14: Unsupported in carcilator: c
+c15_event__event_bool native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__event_bool.sv:4:14: Unsupported in carcilator: c
+c15_event__event_eq interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__event_eq.sv:6:30: Unsupported in carcilator: bin
+c15_event__event_eq native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__event_eq.sv:6:30: Unsupported in carcilator: bin
+RULE c15_event__merge interp FAIL 15.5.5.1.merge-chain
+RULE c15_event__merge interp FAIL 15.5.5.1.merge-trigger-either
+c15_event__merge interp PASS=0 FAIL=2 MISSING=0 rc=0
+RULE c15_event__merge native FAIL 15.5.5.1.merge-chain
+RULE c15_event__merge native FAIL 15.5.5.1.merge-trigger-either
+c15_event__merge native PASS=0 FAIL=2 MISSING=0 rc=0
+RULE c15_event__nb_trigger interp PASS 15.5.1.nb-trigger-effect
+RULE c15_event__nb_trigger interp PASS 15.5.1.nb-trigger-not-immediate
+c15_event__nb_trigger interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c15_event__nb_trigger native PASS 15.5.1.nb-trigger-effect
+RULE c15_event__nb_trigger native PASS 15.5.1.nb-trigger-not-immediate
+c15_event__nb_trigger native PASS=2 FAIL=0 MISSING=0 rc=0
+c15_event__nb_trigger_delay interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__nb_trigger_delay.sv:9:13: Unsupported in carcila
+c15_event__nb_trigger_delay native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__nb_trigger_delay.sv:9:13: Unsupported in carcila
+c15_event__null_event interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__null_event.sv:4:14: Unsupported in carcilator: c
+c15_event__null_event native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__null_event.sv:4:14: Unsupported in carcilator: c
+RULE c15_event__reassign interp FAIL 15.5.5.1.reassign-old-waiter-stays
+c15_event__reassign interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c15_event__reassign native FAIL 15.5.5.1.reassign-old-waiter-stays
+c15_event__reassign native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c15_event__trigger interp PASS 15.5.1.trigger-unblocks
+c15_event__trigger interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c15_event__trigger native PASS 15.5.1.trigger-unblocks
+c15_event__trigger native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c15_event__trigger_before_wait interp PASS 15.5.2.late-waiter-blocked
+c15_event__trigger_before_wait interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c15_event__trigger_before_wait native PASS 15.5.2.late-waiter-blocked
+c15_event__trigger_before_wait native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c15_event__triggered interp PASS 15.5.3.triggered-false-next-step
+RULE c15_event__triggered interp PASS 15.5.3.triggered-true-same-step
+RULE c15_event__triggered interp PASS 15.5.3.triggered-wait
+c15_event__triggered interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c15_event__triggered native PASS 15.5.3.triggered-false-next-step
+RULE c15_event__triggered native PASS 15.5.3.triggered-true-same-step
+RULE c15_event__triggered native PASS 15.5.3.triggered-wait
+c15_event__triggered native PASS=3 FAIL=0 MISSING=0 rc=0
+c15_event__triggered_null interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__triggered_null.sv:4:14: Unsupported in carcilato
+c15_event__triggered_null native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__triggered_null.sv:4:14: Unsupported in carcilato
+c15_event__wait_order_fail interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__wait_order_fail.sv:7:13: Unsupported in carcilat
+c15_event__wait_order_fail native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__wait_order_fail.sv:7:13: Unsupported in carcilat
+c15_event__wait_order_ok interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__wait_order_ok.sv:7:13: Unsupported in carcilator
+c15_event__wait_order_ok native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__wait_order_ok.sv:7:13: Unsupported in carcilator
+c15_event__wait_order_repeat interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__wait_order_repeat.sv:7:13: Unsupported in carcil
+c15_event__wait_order_repeat native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_event__wait_order_repeat.sv:7:13: Unsupported in carcil
+c15_mbx__basic interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_mbx__basic.sv:7:29: Unsupported in carcilator: call of 
+c15_mbx__basic native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_mbx__basic.sv:7:29: Unsupported in carcilator: call of 
+c15_mbx__blocking_get interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_mbx__blocking_get.sv:9:18: Unsupported in carcilator: c
+c15_mbx__blocking_get native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_mbx__blocking_get.sv:9:18: Unsupported in carcilator: c
+c15_mbx__bounded interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_mbx__bounded.sv:7:32: Unsupported in carcilator: call o
+c15_mbx__bounded native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_mbx__bounded.sv:7:32: Unsupported in carcilator: call o
+RULE c15_mbx__exchange_processes interp PASS 15.4.producer-consumer-bounded
+c15_mbx__exchange_processes interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c15_mbx__exchange_processes native PASS 15.4.producer-consumer-bounded
+c15_mbx__exchange_processes native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c15_mbx__handles interp MISSING 15.4.handle-copy
+RULE c15_mbx__handles interp MISSING 15.4.handle-ne
+c15_mbx__handles interp PASS=0 FAIL=0 MISSING=2 rc=1
+c15_mbx__handles native BUILDFAIL(rc=1) %Error-UNSUPPORTED: carcilator: unsupported by the native generator: class object in a single-instance design 
+RULE c15_mbx__objects interp PASS 15.4.object-handle-message
+c15_mbx__objects interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c15_mbx__objects native PASS 15.4.object-handle-message
+c15_mbx__objects native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c15_mbx__parameterized interp PASS 15.4.9.param-int
+RULE c15_mbx__parameterized interp PASS 15.4.9.param-string
+c15_mbx__parameterized interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c15_mbx__parameterized native PASS 15.4.9.param-int
+RULE c15_mbx__parameterized native PASS 15.4.9.param-string
+c15_mbx__parameterized native PASS=2 FAIL=0 MISSING=0 rc=0
+c15_mbx__peek_multi interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_mbx__peek_multi.sv:8:20: Unsupported in carcilator: cal
+c15_mbx__peek_multi native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_mbx__peek_multi.sv:8:20: Unsupported in carcilator: cal
+RULE c15_mbx__struct interp PASS 15.4.struct-message
+c15_mbx__struct interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c15_mbx__struct native PASS 15.4.struct-message
+c15_mbx__struct native PASS=1 FAIL=0 MISSING=0 rc=0
+c15_mbx__typeless interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_mbx__typeless.sv:7:5: Unsupported in carcilator: call o
+c15_mbx__typeless native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c15_mbx__typeless.sv:7:5: Unsupported in carcilator: call o
+RULE c15_sem__blocking_get interp PASS 15.3.3.get-blocks
+RULE c15_sem__blocking_get interp PASS 15.3.3.get-n-gets-n
+RULE c15_sem__blocking_get interp PASS 15.3.3.get-n-needs-n
+RULE c15_sem__blocking_get interp PASS 15.3.3.get-unblocks
+c15_sem__blocking_get interp PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c15_sem__blocking_get native PASS 15.3.3.get-blocks
+RULE c15_sem__blocking_get native PASS 15.3.3.get-n-gets-n
+RULE c15_sem__blocking_get native PASS 15.3.3.get-n-needs-n
+RULE c15_sem__blocking_get native PASS 15.3.3.get-unblocks
+c15_sem__blocking_get native PASS=4 FAIL=0 MISSING=0 rc=0
+c15_sem__derive interp BUILDFAIL(rc=1) %Error: internal: CIR verification failed: cls1 (my_sem) body0 bb0 %2: call passes 1 arguments (plus this), ca
+c15_sem__derive native BUILDFAIL(rc=1) %Error: internal: CIR verification failed: cls1 (my_sem) body0 bb0 %2: call passes 1 arguments (plus this), ca
+RULE c15_sem__fifo interp PASS 15.3.3.fifo-waiters
+c15_sem__fifo interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c15_sem__fifo native PASS 15.3.3.fifo-waiters
+c15_sem__fifo native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c15_sem__fifo_head interp PASS 15.3.3.fifo-head-blocks-later
+RULE c15_sem__fifo_head interp PASS 15.3.3.fifo-head-served-first
+c15_sem__fifo_head interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c15_sem__fifo_head native PASS 15.3.3.fifo-head-blocks-later
+RULE c15_sem__fifo_head native PASS 15.3.3.fifo-head-served-first
+c15_sem__fifo_head native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c15_sem__handle interp PASS 15.3.handle-copy
+RULE c15_sem__handle interp PASS 15.3.handle-shares-bucket
+RULE c15_sem__handle interp PASS 15.3.null-handle
+c15_sem__handle interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c15_sem__handle native PASS 15.3.handle-copy
+RULE c15_sem__handle native PASS 15.3.handle-shares-bucket
+RULE c15_sem__handle native PASS 15.3.null-handle
+c15_sem__handle native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c15_sem__keys interp PASS 15.3.1.default-zero-keys
+RULE c15_sem__keys interp PASS 15.3.1.exceed-initial
+RULE c15_sem__keys interp PASS 15.3.1.negative-initial-after-put
+RULE c15_sem__keys interp PASS 15.3.1.negative-initial-blocks
+RULE c15_sem__keys interp PASS 15.3.1.negative-initial-positive
+RULE c15_sem__keys interp PASS 15.3.2.put-default-1
+RULE c15_sem__keys interp PASS 15.3.2.put-n
+RULE c15_sem__keys interp PASS 15.3.4.try_get-default-1
+RULE c15_sem__keys interp PASS 15.3.4.try_get-insufficient
+RULE c15_sem__keys interp PASS 15.3.4.try_get-n
+c15_sem__keys interp PASS=10 FAIL=0 MISSING=0 rc=0
+RULE c15_sem__keys native PASS 15.3.1.default-zero-keys
+RULE c15_sem__keys native PASS 15.3.1.exceed-initial
+RULE c15_sem__keys native PASS 15.3.1.negative-initial-after-put
+RULE c15_sem__keys native PASS 15.3.1.negative-initial-blocks
+RULE c15_sem__keys native PASS 15.3.1.negative-initial-positive
+RULE c15_sem__keys native PASS 15.3.2.put-default-1
+RULE c15_sem__keys native PASS 15.3.2.put-n
+RULE c15_sem__keys native PASS 15.3.4.try_get-default-1
+RULE c15_sem__keys native PASS 15.3.4.try_get-insufficient
+RULE c15_sem__keys native PASS 15.3.4.try_get-n
+c15_sem__keys native PASS=10 FAIL=0 MISSING=0 rc=0
+RULE c15_sem__negative_put interp FAIL 15.3.2.negative-put-error
+c15_sem__negative_put interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c15_sem__negative_put native FAIL 15.3.2.negative-put-error
+c15_sem__negative_put native PASS=0 FAIL=1 MISSING=0 rc=0
+d15_event_relational interp ERR-OK
+d15_event_relational native ERR-OK
+d15_get_rvalue interp ERR-OK
+d15_get_rvalue native ERR-OK
+d15_param_get_type interp ERR-OK
+d15_param_get_type native ERR-OK
+d15_param_mbx_type interp ERR-OK
+d15_param_mbx_type native ERR-OK
+d15_posedge_event interp ERR-OK
+d15_posedge_event native ERR-OK

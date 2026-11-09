@@ -1,0 +1,328 @@
+RULE c19_cov__at_least interp PASS 19.7.at_least-not-yet
+RULE c19_cov__at_least interp PASS 19.7.at_least-reached
+c19_cov__at_least interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__at_least native PASS 19.7.at_least-not-yet
+RULE c19_cov__at_least native PASS 19.7.at_least-reached
+c19_cov__at_least native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__auto_bin_max interp PASS 19.5.auto_bin_max-4-bins
+RULE c19_cov__auto_bin_max interp PASS 19.5.auto_bin_max-ranges-of-64
+c19_cov__auto_bin_max interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__auto_bin_max native PASS 19.5.auto_bin_max-4-bins
+RULE c19_cov__auto_bin_max native PASS 19.5.auto_bin_max-ranges-of-64
+c19_cov__auto_bin_max native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__auto_bin_max_group interp PASS 19.7.group-level-auto_bin_max
+c19_cov__auto_bin_max_group interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__auto_bin_max_group native PASS 19.7.group-level-auto_bin_max
+c19_cov__auto_bin_max_group native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__auto_bins interp PASS 19.5.auto-bins-4bit-16-bins
+RULE c19_cov__auto_bins interp PASS 19.5.auto-bins-full
+c19_cov__auto_bins interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__auto_bins native PASS 19.5.auto-bins-4bit-16-bins
+RULE c19_cov__auto_bins native PASS 19.5.auto-bins-full
+c19_cov__auto_bins native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__bin_arrays interp PASS 19.5.1.bin-array-fixed-count
+RULE c19_cov__bin_arrays interp PASS 19.5.1.bin-array-fixed-count-second-bin
+RULE c19_cov__bin_arrays interp PASS 19.5.1.bin-array-one-bin-per-value
+c19_cov__bin_arrays interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__bin_arrays native PASS 19.5.1.bin-array-fixed-count
+RULE c19_cov__bin_arrays native PASS 19.5.1.bin-array-fixed-count-second-bin
+RULE c19_cov__bin_arrays native PASS 19.5.1.bin-array-one-bin-per-value
+c19_cov__bin_arrays native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__bin_iff interp PASS 19.5.bin-iff-false
+RULE c19_cov__bin_iff interp PASS 19.5.bin-iff-true
+c19_cov__bin_iff interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__bin_iff native PASS 19.5.bin-iff-false
+RULE c19_cov__bin_iff native PASS 19.5.bin-iff-true
+c19_cov__bin_iff native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__bins_with interp FAIL 19.5.bins-with-clause-4-bins
+RULE c19_cov__bins_with interp FAIL 19.5.bins-with-excludes-odd
+c19_cov__bins_with interp PASS=0 FAIL=2 MISSING=0 rc=0
+RULE c19_cov__bins_with native FAIL 19.5.bins-with-clause-4-bins
+RULE c19_cov__bins_with native FAIL 19.5.bins-with-excludes-odd
+c19_cov__bins_with native PASS=0 FAIL=2 MISSING=0 rc=0
+RULE c19_cov__bool_cp interp PASS 19.5.single-bit-coverpoint-2-bins
+c19_cov__bool_cp interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__bool_cp native PASS 19.5.single-bit-coverpoint-2-bins
+c19_cov__bool_cp native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cg_weight interp PASS 19.7.group-weight-does-not-change-instance-coverage
+c19_cov__cg_weight interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cg_weight native PASS 19.7.group-weight-does-not-change-instance-coverage
+c19_cov__cg_weight native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__clocked_event interp PASS 19.3.clocking-event-samples-automatically
+c19_cov__clocked_event interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__clocked_event native PASS 19.3.clocking-event-samples-automatically
+c19_cov__clocked_event native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__clocked_not_sampled_between interp PASS 19.3.no-sample-without-event
+c19_cov__clocked_not_sampled_between interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__clocked_not_sampled_between native PASS 19.3.no-sample-without-event
+c19_cov__clocked_not_sampled_between native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__coverpoint_expr interp PASS 19.5.coverpoint-expression
+c19_cov__coverpoint_expr interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__coverpoint_expr native PASS 19.5.coverpoint-expression
+c19_cov__coverpoint_expr native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cp_iff interp PASS 19.5.iff-guard-false
+RULE c19_cov__cp_iff interp PASS 19.5.iff-guard-true
+c19_cov__cp_iff interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cp_iff native PASS 19.5.iff-guard-false
+RULE c19_cov__cp_iff native PASS 19.5.iff-guard-true
+c19_cov__cp_iff native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_basic interp PASS 19.6.cross-all
+RULE c19_cov__cross_basic interp PASS 19.6.cross-weighted-average
+c19_cov__cross_basic interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_basic native PASS 19.6.cross-all
+RULE c19_cov__cross_basic native PASS 19.6.cross-weighted-average
+c19_cov__cross_basic native PASS=2 FAIL=0 MISSING=0 rc=0
+c19_cov__cross_expr interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c19_cov__cross_expr.sv:10:64: Unsupported in carcilator: ca
+c19_cov__cross_expr native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c19_cov__cross_expr.sv:10:64: Unsupported in carcilator: ca
+RULE c19_cov__ctor_args interp PASS 19.3.covergroup-constructor-arguments
+c19_cov__ctor_args interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__ctor_args native PASS 19.3.covergroup-constructor-arguments
+c19_cov__ctor_args native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__default_bin interp PASS 19.5.default-bin-not-in-coverage-calculation
+RULE c19_cov__default_bin interp PASS 19.5.default-bin-total-excludes-default
+c19_cov__default_bin interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__default_bin native PASS 19.5.default-bin-not-in-coverage-calculation
+RULE c19_cov__default_bin native PASS 19.5.default-bin-total-excludes-default
+c19_cov__default_bin native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__enum_cp interp PASS 19.5.enum-coverpoint-auto-bin-per-value
+c19_cov__enum_cp interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__enum_cp native PASS 19.5.enum-coverpoint-auto-bin-per-value
+c19_cov__enum_cp native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__explicit_bins interp PASS 19.5.explicit-bin-covered-by-any-value
+RULE c19_cov__explicit_bins interp PASS 19.5.explicit-bins-all
+RULE c19_cov__explicit_bins interp PASS 19.5.value-outside-bins-ignored
+c19_cov__explicit_bins interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__explicit_bins native PASS 19.5.explicit-bin-covered-by-any-value
+RULE c19_cov__explicit_bins native PASS 19.5.explicit-bins-all
+RULE c19_cov__explicit_bins native PASS 19.5.value-outside-bins-ignored
+c19_cov__explicit_bins native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__get_coverage_args interp FAIL 19.9.get_coverage-covered-total-out
+RULE c19_cov__get_coverage_args interp PASS 19.9.get_coverage-percentage
+c19_cov__get_coverage_args interp PASS=1 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__get_coverage_args native FAIL 19.9.get_coverage-covered-total-out
+RULE c19_cov__get_coverage_args native PASS 19.9.get_coverage-percentage
+c19_cov__get_coverage_args native PASS=1 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__goal_comment interp PASS 19.7.goal-does-not-change-percentage
+RULE c19_cov__goal_comment interp FAIL 19.7.option-comment-readable
+RULE c19_cov__goal_comment interp PASS 19.7.option-goal-readable
+c19_cov__goal_comment interp PASS=2 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__goal_comment native PASS 19.7.goal-does-not-change-percentage
+RULE c19_cov__goal_comment native FAIL 19.7.option-comment-readable
+RULE c19_cov__goal_comment native PASS 19.7.option-goal-readable
+c19_cov__goal_comment native PASS=2 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__ignore_bins interp PASS 19.5.ignore_bins-removed-from-total
+RULE c19_cov__ignore_bins interp PASS 19.5.ignore_bins-rest-covered
+RULE c19_cov__ignore_bins interp PASS 19.5.ignore_bins-value-not-counted
+c19_cov__ignore_bins interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__ignore_bins native PASS 19.5.ignore_bins-removed-from-total
+RULE c19_cov__ignore_bins native PASS 19.5.ignore_bins-rest-covered
+RULE c19_cov__ignore_bins native PASS 19.5.ignore_bins-value-not-counted
+c19_cov__ignore_bins native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__illegal_bins interp PASS 19.5.illegal_bins-excluded-from-total
+c19_cov__illegal_bins interp PASS=1 FAIL=0 MISSING=0 rc=1
+RULE c19_cov__illegal_bins native PASS 19.5.illegal_bins-excluded-from-total
+c19_cov__illegal_bins native PASS=1 FAIL=0 MISSING=0 rc=1
+RULE c19_cov__illegal_transition interp PASS 19.5.2.illegal-transition-bins-excluded
+c19_cov__illegal_transition interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__illegal_transition native PASS 19.5.2.illegal-transition-bins-excluded
+c19_cov__illegal_transition native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__in_class interp PASS 19.4.covergroup-embedded-in-class-per-object
+c19_cov__in_class interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__in_class native PASS 19.4.covergroup-embedded-in-class-per-object
+c19_cov__in_class native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__inst_name interp FAIL 19.9.set_inst_name-option-name
+c19_cov__inst_name interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__inst_name native FAIL 19.9.set_inst_name-option-name
+c19_cov__inst_name native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__open_range interp PASS 19.5.dollar-in-bin-ranges
+c19_cov__open_range interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__open_range native PASS 19.5.dollar-in-bin-ranges
+c19_cov__open_range native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__option_cp_level interp PASS 19.7.coverpoint-level-at_least
+c19_cov__option_cp_level interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__option_cp_level native PASS 19.7.coverpoint-level-at_least
+c19_cov__option_cp_level native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__per_instance interp PASS 19.4.per-instance-coverage-separate-1
+RULE c19_cov__per_instance interp PASS 19.4.per-instance-coverage-separate-2
+RULE c19_cov__per_instance interp FAIL 19.4.type-coverage-merges-instances
+c19_cov__per_instance interp PASS=2 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__per_instance native PASS 19.4.per-instance-coverage-separate-1
+RULE c19_cov__per_instance native PASS 19.4.per-instance-coverage-separate-2
+RULE c19_cov__per_instance native FAIL 19.4.type-coverage-merges-instances
+c19_cov__per_instance native PASS=2 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__ref_arg interp FAIL 19.4.covergroup-ref-argument-tracks-variable
+c19_cov__ref_arg interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__ref_arg native FAIL 19.4.covergroup-ref-argument-tracks-variable
+c19_cov__ref_arg native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__sample_in_always interp PASS 19.8.procedural-sample-call
+c19_cov__sample_in_always interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__sample_in_always native PASS 19.8.procedural-sample-call
+c19_cov__sample_in_always native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__signed_cp interp PASS 19.5.signed-ranges
+c19_cov__signed_cp interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__signed_cp native PASS 19.5.signed-ranges
+c19_cov__signed_cp native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__start_stop interp PASS 19.9.start-resumes-collection
+RULE c19_cov__start_stop interp PASS 19.9.stop-disables-collection
+c19_cov__start_stop interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__start_stop native PASS 19.9.start-resumes-collection
+RULE c19_cov__start_stop native PASS 19.9.stop-disables-collection
+c19_cov__start_stop native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__transition_array interp FAIL 19.5.2.transition-bin-array-3-bins
+c19_cov__transition_array interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__transition_array native FAIL 19.5.2.transition-bin-array-3-bins
+c19_cov__transition_array native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__transition_bins interp PASS 19.5.2.second-transition
+RULE c19_cov__transition_bins interp PASS 19.5.2.transition-incomplete
+RULE c19_cov__transition_bins interp PASS 19.5.2.transition-requires-consecutive-samples
+RULE c19_cov__transition_bins interp PASS 19.5.2.transition-sequence-hit
+c19_cov__transition_bins interp PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__transition_bins native PASS 19.5.2.second-transition
+RULE c19_cov__transition_bins native PASS 19.5.2.transition-incomplete
+RULE c19_cov__transition_bins native PASS 19.5.2.transition-requires-consecutive-samples
+RULE c19_cov__transition_bins native PASS 19.5.2.transition-sequence-hit
+c19_cov__transition_bins native PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__transition_goto interp FAIL 19.5.2.goto-repetition-transition
+c19_cov__transition_goto interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__transition_goto native FAIL 19.5.2.goto-repetition-transition
+c19_cov__transition_goto native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__transition_nonconsec interp FAIL 19.5.2.nonconsecutive-repetition-transition
+c19_cov__transition_nonconsec interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__transition_nonconsec native FAIL 19.5.2.nonconsecutive-repetition-transition
+c19_cov__transition_nonconsec native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__transition_ranges interp PASS 19.5.2.transition-range-sets
+c19_cov__transition_ranges interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__transition_ranges native PASS 19.5.2.transition-range-sets
+c19_cov__transition_ranges native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__transition_repeat interp PASS 19.5.2.consecutive-repetition
+RULE c19_cov__transition_repeat interp FAIL 19.5.2.consecutive-repetition-incomplete
+c19_cov__transition_repeat interp PASS=1 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__transition_repeat native PASS 19.5.2.consecutive-repetition
+RULE c19_cov__transition_repeat native FAIL 19.5.2.consecutive-repetition-incomplete
+c19_cov__transition_repeat native PASS=1 FAIL=1 MISSING=0 rc=0
+RULE c19_cov__type_coverage_not_averaged interp PASS 19.11.type-coverage-covered-bins-union
+c19_cov__type_coverage_not_averaged interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__type_coverage_not_averaged native PASS 19.11.type-coverage-covered-bins-union
+c19_cov__type_coverage_not_averaged native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__type_option interp PASS 19.7.type_option-accepted
+c19_cov__type_option interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__type_option native PASS 19.7.type_option-accepted
+c19_cov__type_option native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__weight interp PASS 19.7.weight-weighted-average
+c19_cov__weight interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__weight native PASS 19.7.weight-weighted-average
+c19_cov__weight native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__weight_cross interp PASS 19.7.cross-weight-zero
+c19_cov__weight_cross interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__weight_cross native PASS 19.7.cross-weight-zero
+c19_cov__weight_cross native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__weight_zero interp PASS 19.7.weight-zero-excluded
+c19_cov__weight_zero interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__weight_zero native PASS 19.7.weight-zero-excluded
+c19_cov__weight_zero native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__wildcard_bins interp PASS 19.5.wildcard-bin-match
+RULE c19_cov__wildcard_bins interp PASS 19.5.wildcard-bin-no-match
+RULE c19_cov__wildcard_bins interp PASS 19.5.wildcard-bin-second
+c19_cov__wildcard_bins interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__wildcard_bins native PASS 19.5.wildcard-bin-match
+RULE c19_cov__wildcard_bins native PASS 19.5.wildcard-bin-no-match
+RULE c19_cov__wildcard_bins native PASS 19.5.wildcard-bin-second
+c19_cov__wildcard_bins native PASS=3 FAIL=0 MISSING=0 rc=0
+d19_binsof_unknown interp ERR-OK
+d19_binsof_unknown native ERR-OK
+d19_cg_in_procedural interp ERR-OK
+d19_cg_in_procedural native ERR-OK
+d19_cross_unknown_cp interp ERR-OK
+d19_cross_unknown_cp native ERR-OK
+d19_diag interp ERR-OK
+d19_diag native ERR-OK
+d19_option_unknown interp ERR-OK
+d19_option_unknown native ERR-OK
+d19_sample_arg_type interp ERR-OK
+d19_sample_arg_type native ERR-OK
+d19_type_option_inst interp ERR-OK
+d19_type_option_inst native ERR-OK
+d19_with_function_event interp ERR-OK
+d19_with_function_event native ERR-OK
+RULE c16_imm__deferred_basic interp PASS 16.4.deferred-cover
+RULE c16_imm__deferred_basic interp PASS 16.4.deferred-fail-reported-once
+RULE c16_imm__deferred_basic interp PASS 16.4.deferred-pass-reported
+c16_imm__deferred_basic interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__deferred_basic native PASS 16.4.deferred-cover
+RULE c16_imm__deferred_basic native PASS 16.4.deferred-fail-reported-once
+RULE c16_imm__deferred_basic native PASS 16.4.deferred-pass-reported
+c16_imm__deferred_basic native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__function_cond interp PASS 16.3.fail-action-triggers-event
+RULE c16_imm__function_cond interp PASS 16.3.function-in-expression
+c16_imm__function_cond interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__function_cond native PASS 16.3.fail-action-triggers-event
+RULE c16_imm__function_cond native PASS 16.3.function-in-expression
+c16_imm__function_cond native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__simple interp PASS 16.3.action-runs-immediately
+RULE c16_imm__simple interp PASS 16.3.assume-pass-action
+RULE c16_imm__simple interp PASS 16.3.assume-runs-fail-action
+RULE c16_imm__simple interp PASS 16.3.cover-fail-no-action
+RULE c16_imm__simple interp PASS 16.3.cover-pass
+RULE c16_imm__simple interp PASS 16.3.fail-action
+RULE c16_imm__simple interp PASS 16.3.nonzero-is-true
+RULE c16_imm__simple interp PASS 16.3.pass-action
+RULE c16_imm__simple interp PASS 16.3.pass-omitted-else-only
+RULE c16_imm__simple interp PASS 16.3.x-is-false
+RULE c16_imm__simple interp PASS 16.3.z-is-false
+c16_imm__simple interp PASS=11 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__simple native PASS 16.3.action-runs-immediately
+RULE c16_imm__simple native PASS 16.3.assume-pass-action
+RULE c16_imm__simple native PASS 16.3.assume-runs-fail-action
+RULE c16_imm__simple native PASS 16.3.cover-fail-no-action
+RULE c16_imm__simple native PASS 16.3.cover-pass
+RULE c16_imm__simple native PASS 16.3.fail-action
+RULE c16_imm__simple native PASS 16.3.nonzero-is-true
+RULE c16_imm__simple native PASS 16.3.pass-action
+RULE c16_imm__simple native PASS 16.3.pass-omitted-else-only
+RULE c16_imm__simple native PASS 16.3.x-is-false
+RULE c16_imm__simple native PASS 16.3.z-is-false
+c16_imm__simple native PASS=11 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__two_processes interp PASS 16.4.5.independent-per-process-queues
+c16_imm__two_processes interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__two_processes native PASS 16.4.5.independent-per-process-queues
+c16_imm__two_processes native PASS=1 FAIL=0 MISSING=0 rc=0
+c17_checker__named_ports interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'chk2'
+c17_checker__named_ports native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: module item Checker 'chk2'
+RULE c19_cov__cg_no_coverpoint_sample interp PASS 19.11.coverage-before-sampling-zero
+c19_cov__cg_no_coverpoint_sample interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cg_no_coverpoint_sample native PASS 19.11.coverage-before-sampling-zero
+c19_cov__cg_no_coverpoint_sample native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_auto_bins interp PASS 19.6.cross-of-auto-bins-16
+c19_cov__cross_auto_bins interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_auto_bins native PASS 19.6.cross-of-auto-bins-16
+c19_cov__cross_auto_bins native PASS=1 FAIL=0 MISSING=0 rc=0
+c19_cov__cross_coverage_value interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c19_cov__cross_coverage_value.sv:10:42: Unsupported in carc
+c19_cov__cross_coverage_value native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c19_cov__cross_coverage_value.sv:10:42: Unsupported in carc
+RULE c19_cov__cross_ignore interp PASS 19.6.1.cross-ignore_bins-binsof
+c19_cov__cross_ignore interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_ignore native PASS 19.6.1.cross-ignore_bins-binsof
+c19_cov__cross_ignore native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_user_bins interp PASS 19.6.1.cross-user-bins-and
+RULE c19_cov__cross_user_bins interp PASS 19.6.1.cross-user-bins-or
+c19_cov__cross_user_bins interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_user_bins native PASS 19.6.1.cross-user-bins-and
+RULE c19_cov__cross_user_bins native PASS 19.6.1.cross-user-bins-or
+c19_cov__cross_user_bins native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__merge_instances_option interp PASS 19.11.type-coverage-union-of-instances
+c19_cov__merge_instances_option interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__merge_instances_option native PASS 19.11.type-coverage-union-of-instances
+c19_cov__merge_instances_option native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__sample_args interp PASS 19.8.1.sample-with-arguments
+c19_cov__sample_args interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__sample_args native PASS 19.8.1.sample-with-arguments
+c19_cov__sample_args native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__strobe interp PASS 19.8.strobe-samples-final-values
+c19_cov__strobe interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__strobe native PASS 19.8.strobe-samples-final-values
+c19_cov__strobe native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_intersect interp PASS 19.6.1.cross-intersect-bin-hit-auto-retained
+RULE c19_cov__cross_intersect interp PASS 19.6.1.cross-intersect-same-bin-again
+c19_cov__cross_intersect interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c19_cov__cross_intersect native PASS 19.6.1.cross-intersect-bin-hit-auto-retained
+RULE c19_cov__cross_intersect native PASS 19.6.1.cross-intersect-same-bin-again
+c19_cov__cross_intersect native PASS=2 FAIL=0 MISSING=0 rc=0

@@ -1,0 +1,270 @@
+c14_cycle__default_other_block interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_cycle__default_other_block.sv:10:17: Unsupported in carc
+c14_cycle__default_other_block native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_cycle__default_other_block.sv:10:17: Unsupported in carc
+c14_cycle__drive_cycle interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_cycle__drive_cycle.sv:13:5: Unsupported in carcilator: i
+c14_cycle__drive_cycle native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_cycle__drive_cycle.sv:13:5: Unsupported in carcilator: i
+c14_cycle__drive_zero interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_cycle__drive_zero.sv:11:5: Unsupported in carcilator: in
+c14_cycle__drive_zero native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_cycle__drive_zero.sv:11:5: Unsupported in carcilator: in
+c14_cycle__expr interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_cycle__expr.sv:10:5: Unsupported in carcilator: non-cons
+c14_cycle__expr native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_cycle__expr.sv:10:5: Unsupported in carcilator: non-cons
+RULE c14_cycle__fraction interp PASS 14.11.fraction-of-cycle
+c14_cycle__fraction interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_cycle__fraction native PASS 14.11.fraction-of-cycle
+c14_cycle__fraction native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_cycle__literal interp PASS 14.11.cycle-delay-1
+RULE c14_cycle__literal interp PASS 14.11.cycle-delay-3
+c14_cycle__literal interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_cycle__literal native PASS 14.11.cycle-delay-1
+RULE c14_cycle__literal native PASS 14.11.cycle-delay-3
+c14_cycle__literal native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_cycle__prefix_drive interp PASS 14.16.cycle-prefix-then-drive
+RULE c14_cycle__prefix_drive interp PASS 14.16.cycle-prefix-then-drive-2
+c14_cycle__prefix_drive interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_cycle__prefix_drive native PASS 14.16.cycle-prefix-then-drive
+RULE c14_cycle__prefix_drive native PASS 14.16.cycle-prefix-then-drive-2
+c14_cycle__prefix_drive native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_cycle__zero_after_event interp FAIL 14.11.zero-after-event-no-suspend
+c14_cycle__zero_after_event interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c14_cycle__zero_after_event native FAIL 14.11.zero-after-event-no-suspend
+c14_cycle__zero_after_event native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c14_cycle__zero_before_event interp PASS 14.11.zero-before-event-suspends
+c14_cycle__zero_before_event interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_cycle__zero_before_event native PASS 14.11.zero-before-event-suspends
+c14_cycle__zero_before_event native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__bit_slice interp FAIL 14.16.bit-slice-drive
+c14_drive__bit_slice interp PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c14_drive__bit_slice native FAIL 14.16.bit-slice-drive
+c14_drive__bit_slice native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c14_drive__blocking_proc_assign_ok interp PASS 14.16.2.proc-assign-to-output-signal
+c14_drive__blocking_proc_assign_ok interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__blocking_proc_assign_ok native PASS 14.16.2.proc-assign-to-output-signal
+c14_drive__blocking_proc_assign_ok native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__inout interp PASS 14.16.1.inout-drive-changes-signal
+RULE c14_drive__inout interp PASS 14.16.1.inout-drive-not-in-sampled-input
+RULE c14_drive__inout interp PASS 14.16.1.inout-resample-sees-driven-value
+c14_drive__inout interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__inout native PASS 14.16.1.inout-drive-changes-signal
+RULE c14_drive__inout native PASS 14.16.1.inout-drive-not-in-sampled-input
+RULE c14_drive__inout native PASS 14.16.1.inout-resample-sees-driven-value
+c14_drive__inout native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__last_wins interp PASS 14.16.2.last-drive-wins
+c14_drive__last_wins interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__last_wins native PASS 14.16.2.last-drive-wins
+c14_drive__last_wins native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__off_edge interp PASS 14.16.off-edge-next-event
+RULE c14_drive__off_edge interp PASS 14.16.off-edge-not-before-edge
+RULE c14_drive__off_edge interp PASS 14.16.off-edge-not-immediate
+c14_drive__off_edge interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__off_edge native PASS 14.16.off-edge-next-event
+RULE c14_drive__off_edge native PASS 14.16.off-edge-not-before-edge
+RULE c14_drive__off_edge native PASS 14.16.off-edge-not-immediate
+c14_drive__off_edge native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__skew0 interp PASS 14.16.not-immediate
+RULE c14_drive__skew0 interp PASS 14.16.skew0-same-step
+c14_drive__skew0 interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__skew0 native PASS 14.16.not-immediate
+RULE c14_drive__skew0 native PASS 14.16.skew0-same-step
+c14_drive__skew0 native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__skew_edge interp FAIL 14.16.negedge-not-yet
+RULE c14_drive__skew_edge interp FAIL 14.16.output-negedge-skew
+c14_drive__skew_edge interp PASS=0 FAIL=2 MISSING=0 rc=0
+RULE c14_drive__skew_edge native FAIL 14.16.negedge-not-yet
+RULE c14_drive__skew_edge native FAIL 14.16.output-negedge-skew
+c14_drive__skew_edge native PASS=0 FAIL=2 MISSING=0 rc=0
+RULE c14_drive__skew_n interp PASS 14.16.skew2
+RULE c14_drive__skew_n interp PASS 14.16.skew2-not-before
+c14_drive__skew_n interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__skew_n native PASS 14.16.skew2
+RULE c14_drive__skew_n native PASS 14.16.skew2-not-before
+c14_drive__skew_n native PASS=2 FAIL=0 MISSING=0 rc=0
+c14_iface__iface_clocking_inside interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_iface__iface_clocking_inside.sv:15:5: Unsupported in car
+c14_iface__iface_clocking_inside native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_iface__iface_clocking_inside.sv:15:5: Unsupported in car
+RULE c14_iface__iface_program interp PASS 14.9.iface-input-sample
+RULE c14_iface__iface_program interp PASS 14.9.iface-input-sample2
+RULE c14_iface__iface_program interp PASS 14.9.iface-output-drive
+c14_iface__iface_program interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c14_iface__iface_program native PASS 14.9.iface-input-sample
+RULE c14_iface__iface_program native PASS 14.9.iface-input-sample2
+RULE c14_iface__iface_program native PASS 14.9.iface-output-drive
+c14_iface__iface_program native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__block_event_order interp PASS 14.10.block-event-after-sample
+c14_misc__block_event_order interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__block_event_order native PASS 14.10.block-event-after-sample
+c14_misc__block_event_order native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__events interp PASS 14.3.edge-clocking-event
+RULE c14_misc__events interp PASS 14.3.event-expr-or
+RULE c14_misc__events interp PASS 14.3.no-edge-clocking-event
+c14_misc__events interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__events native PASS 14.3.edge-clocking-event
+RULE c14_misc__events native PASS 14.3.event-expr-or
+RULE c14_misc__events native PASS 14.3.no-edge-clocking-event
+c14_misc__events native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__global interp PASS 14.14.global-clock-event
+RULE c14_misc__global interp PASS 14.14.global-clocking-block-event
+c14_misc__global interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__global native PASS 14.14.global-clock-event
+RULE c14_misc__global native PASS 14.14.global-clocking-block-event
+c14_misc__global native PASS=2 FAIL=0 MISSING=0 rc=0
+c14_misc__global_hier interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_misc__global_hier.sv:7:38: Unsupported in carcilator: $g
+c14_misc__global_hier native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_misc__global_hier.sv:7:38: Unsupported in carcilator: $g
+RULE c14_misc__hier_expr interp PASS 14.5.concat-expr
+RULE c14_misc__hier_expr interp PASS 14.5.hier-expr
+RULE c14_misc__hier_expr interp PASS 14.5.slice-expr
+c14_misc__hier_expr interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__hier_expr native PASS 14.5.concat-expr
+RULE c14_misc__hier_expr native PASS 14.5.hier-expr
+RULE c14_misc__hier_expr native PASS 14.5.slice-expr
+c14_misc__hier_expr native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__program_clocking interp PASS 14.8.program-clocking-drive
+c14_misc__program_clocking interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__program_clocking native PASS 14.8.program-clocking-drive
+c14_misc__program_clocking native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__sync_event interp PASS 14.15.change-on-sampled
+RULE c14_misc__sync_event interp PASS 14.15.posedge-on-sampled
+c14_misc__sync_event interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__sync_event native PASS 14.15.change-on-sampled
+RULE c14_misc__sync_event native PASS 14.15.posedge-on-sampled
+c14_misc__sync_event native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__sync_event_slice interp PASS 14.15.event-bit-select
+c14_misc__sync_event_slice interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__sync_event_slice native PASS 14.15.event-bit-select
+c14_misc__sync_event_slice native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__trigger_region interp PASS 14.10.block-event-observed
+c14_misc__trigger_region interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_misc__trigger_region native PASS 14.10.block-event-observed
+c14_misc__trigger_region native PASS=1 FAIL=0 MISSING=0 rc=0
+c14_multi__cycle_delays interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_multi__cycle_delays.sv:12:5: Unsupported in carcilator: 
+c14_multi__cycle_delays native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w/c14_multi__cycle_delays.sv:12:5: Unsupported in carcilator: 
+RULE c14_multi__edge_clocking interp PASS 14.16.2.edge-clocking-neg
+RULE c14_multi__edge_clocking interp PASS 14.16.2.edge-clocking-pos
+c14_multi__edge_clocking interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_multi__edge_clocking native PASS 14.16.2.edge-clocking-neg
+RULE c14_multi__edge_clocking native PASS 14.16.2.edge-clocking-pos
+c14_multi__edge_clocking native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_multi__two_blocks interp PASS 14.16.2.multi-clocking-holds-last
+RULE c14_multi__two_blocks interp PASS 14.16.2.multi-clocking-negedge-drive
+RULE c14_multi__two_blocks interp PASS 14.16.2.multi-clocking-pe-drive
+c14_multi__two_blocks interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c14_multi__two_blocks native PASS 14.16.2.multi-clocking-holds-last
+RULE c14_multi__two_blocks native PASS 14.16.2.multi-clocking-negedge-drive
+RULE c14_multi__two_blocks native PASS 14.16.2.multi-clocking-pe-drive
+c14_multi__two_blocks native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c14_sample__default1step interp PASS 14.13.1step-preponed
+RULE c14_sample__default1step interp PASS 14.13.hold-between-events
+RULE c14_sample__default1step interp PASS 14.13.resample-next-event
+c14_sample__default1step interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c14_sample__default1step native PASS 14.13.1step-preponed
+RULE c14_sample__default1step native PASS 14.13.hold-between-events
+RULE c14_sample__default1step native PASS 14.13.resample-next-event
+c14_sample__default1step native PASS=3 FAIL=0 MISSING=0 rc=0
+c14_sample__default_skew_item interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: clocking input skew greater than zero
+c14_sample__default_skew_item native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: clocking input skew greater than zero
+c14_sample__explicit_skew interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: clocking input skew greater than zero
+c14_sample__explicit_skew native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: clocking input skew greater than zero
+RULE c14_sample__inout_input_sample interp PASS 14.3.inout-reads-input
+c14_sample__inout_input_sample interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_sample__inout_input_sample native PASS 14.3.inout-reads-input
+c14_sample__inout_input_sample native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_sample__skew0 interp PASS 14.13.skew0-observed
+c14_sample__skew0 interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_sample__skew0 native PASS 14.13.skew0-observed
+c14_sample__skew0 native PASS=1 FAIL=0 MISSING=0 rc=0
+c14_sample__skew_param interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: clocking input skew greater than zero
+c14_sample__skew_param native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: clocking input skew greater than zero
+c14_sample__skew_time_unit interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: clocking input skew greater than zero
+c14_sample__skew_time_unit native BUILDFAIL(rc=1) %Error-UNSUPPORTED: Unsupported in carcilator: clocking input skew greater than zero
+RULE c14_sample__two_blocks_one_signal interp PASS 14.6.shared-signal-own-clock
+c14_sample__two_blocks_one_signal interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c14_sample__two_blocks_one_signal native PASS 14.6.shared-signal-own-clock
+c14_sample__two_blocks_one_signal native PASS=1 FAIL=0 MISSING=0 rc=0
+d14_blocking_drive interp ERR-OK
+d14_blocking_drive native ERR-OK
+d14_concat_drive interp ERR-OK
+d14_concat_drive native ERR-OK
+d14_cont_assign interp ERR-OK
+d14_cont_assign native ERR-OK
+d14_cyc_intra_assign interp ERR-OK
+d14_cyc_intra_assign native ERR-OK
+d14_default_not_clocking interp ERR-OK
+d14_default_not_clocking native ERR-OK
+d14_default_not_inherited interp ERR-OK
+d14_default_not_inherited native ERR-OK
+d14_dup_default_skew interp ERR-OK
+d14_dup_default_skew native ERR-OK
+d14_force interp ERR-OK
+d14_force native ERR-OK
+d14_global_in_generate interp ERR-OK
+d14_global_in_generate native ERR-OK
+d14_in_function interp ERR-OK
+d14_in_function native ERR-OK
+d14_in_package interp ERR-OK
+d14_in_package native ERR-OK
+d14_intra_delay interp ERR-OK
+d14_intra_delay native ERR-OK
+d14_nested interp ERR-OK
+d14_nested native ERR-OK
+d14_no_default_cd interp ERR-OK
+d14_no_default_cd native ERR-OK
+d14_no_global_clock interp ERR-OK
+d14_no_global_clock native ERR-OK
+d14_nonconst_skew interp ERR-OK
+d14_nonconst_skew native ERR-OK
+d14_nonexist_signal interp ERR-OK
+d14_nonexist_signal native ERR-OK
+d14_read_output interp ERR-OK
+d14_read_output native ERR-OK
+d14_two_default interp ERR-OK
+d14_two_default native ERR-OK
+d14_two_global interp ERR-OK
+d14_two_global native ERR-OK
+d14_unnamed_nondefault interp ERR-OK
+d14_unnamed_nondefault native ERR-OK
+d14_write_input interp ERR-OK
+d14_write_input native ERR-OK
+RULE c14_drive__net_driver interp PASS 14.16.net-driven
+RULE c14_drive__net_driver interp PASS 14.16.net-driver-initial-z
+c14_drive__net_driver interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__net_driver native PASS 14.16.net-driven
+RULE c14_drive__net_driver native PASS 14.16.net-driver-initial-z
+c14_drive__net_driver native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__net_resolution interp PASS 14.16.net-clocking-driver-strong
+RULE c14_drive__net_resolution interp PASS 14.16.net-weak-vs-z
+c14_drive__net_resolution interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c14_drive__net_resolution native PASS 14.16.net-clocking-driver-strong
+RULE c14_drive__net_resolution native PASS 14.16.net-weak-vs-z
+c14_drive__net_resolution native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__simple interp PASS 16.3.action-runs-immediately
+RULE c16_imm__simple interp PASS 16.3.assume-pass-action
+RULE c16_imm__simple interp PASS 16.3.assume-runs-fail-action
+RULE c16_imm__simple interp PASS 16.3.cover-fail-no-action
+RULE c16_imm__simple interp PASS 16.3.cover-pass
+RULE c16_imm__simple interp PASS 16.3.fail-action
+RULE c16_imm__simple interp PASS 16.3.nonzero-is-true
+RULE c16_imm__simple interp PASS 16.3.pass-action
+RULE c16_imm__simple interp PASS 16.3.pass-omitted-else-only
+RULE c16_imm__simple interp PASS 16.3.x-is-false
+RULE c16_imm__simple interp PASS 16.3.z-is-false
+c16_imm__simple interp PASS=11 FAIL=0 MISSING=0 rc=0
+RULE c16_imm__simple native PASS 16.3.action-runs-immediately
+RULE c16_imm__simple native PASS 16.3.assume-pass-action
+RULE c16_imm__simple native PASS 16.3.assume-runs-fail-action
+RULE c16_imm__simple native PASS 16.3.cover-fail-no-action
+RULE c16_imm__simple native PASS 16.3.cover-pass
+RULE c16_imm__simple native PASS 16.3.fail-action
+RULE c16_imm__simple native PASS 16.3.nonzero-is-true
+RULE c16_imm__simple native PASS 16.3.pass-action
+RULE c16_imm__simple native PASS 16.3.pass-omitted-else-only
+RULE c16_imm__simple native PASS 16.3.x-is-false
+RULE c16_imm__simple native PASS 16.3.z-is-false
+c16_imm__simple native PASS=11 FAIL=0 MISSING=0 rc=0
+RULE c16_conc__default_sampled interp PASS 16.5.1.default-sampled-bit-0
+RULE c16_conc__default_sampled interp FAIL 16.5.1.default-sampled-logic-x
+c16_conc__default_sampled interp PASS=1 FAIL=1 MISSING=0 rc=0
+RULE c16_conc__default_sampled native PASS 16.5.1.default-sampled-bit-0
+RULE c16_conc__default_sampled native FAIL 16.5.1.default-sampled-logic-x
+c16_conc__default_sampled native PASS=1 FAIL=1 MISSING=0 rc=0
+RULE c18_rng__randsequence_break_return interp PASS 18.17.6.break-aborts-sequence
+RULE c18_rng__randsequence_break_return interp PASS 18.17.6.return-skips-rest-of-production
+c18_rng__randsequence_break_return interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_rng__randsequence_break_return native PASS 18.17.6.break-aborts-sequence
+RULE c18_rng__randsequence_break_return native PASS 18.17.6.return-skips-rest-of-production
+c18_rng__randsequence_break_return native PASS=2 FAIL=0 MISSING=0 rc=0

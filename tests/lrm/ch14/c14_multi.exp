@@ -1,0 +1,11 @@
+# probe cycle_delays
+PASS 14.16.2.cd-matures-cycle1
+PASS 14.16.2.cd-not-early
+PASS 14.16.2.cd-same-cycle-last-wins
+# probe two_blocks
+PASS 14.16.2.multi-clocking-negedge-drive
+PASS 14.16.2.multi-clocking-holds-last
+PASS 14.16.2.multi-clocking-pe-drive
+# probe edge_clocking
+PASS 14.16.2.edge-clocking-pos
+PASS 14.16.2.edge-clocking-neg

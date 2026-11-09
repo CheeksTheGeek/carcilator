@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch15/d15_param_get_type.sv:2:59: argument of type 'string' connects to 'ref' port of inequivalent type 'int'
+    2 | module t; mailbox #(int) m = new; string s; initial m.get(s); endmodule
+      |                                                           ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

@@ -1,0 +1,12 @@
+# probe repeat
+PASS 16.9.2.consec-exact
+PASS 16.9.2.consec-range
+PASS 16.9.2.consec-unbounded
+PASS 16.9.2.consec-in-concat
+PASS 16.9.2.consec-of-sequence
+PASS 16.9.2.goto-exact
+PASS 16.9.2.goto-range
+PASS 16.9.2.goto-ends-at-match
+PASS 16.9.2.nonconsec-exact
+PASS 16.9.2.nonconsec-extends-after-last
+PASS 16.9.2.nonconsec-range

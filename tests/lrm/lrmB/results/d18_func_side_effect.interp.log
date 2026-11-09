@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch18/d18_func_side_effect.sv:2:91: cannot call a function with ref or output arguments in constraints
+    2 | class C; rand int x; function int f(ref int a); return a; endfunction constraint c { x == f(x); } endclass
+      |                                                                                           ^~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

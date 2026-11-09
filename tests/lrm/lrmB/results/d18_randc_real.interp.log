@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch18/d18_randc_real.sv:2:21: 'real' is not a valid type for a 'randc' property
+    2 | class C; randc real r; endclass
+      |                     ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

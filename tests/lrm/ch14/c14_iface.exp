@@ -1,0 +1,6 @@
+# probe iface_program
+PASS 14.9.iface-input-sample
+PASS 14.9.iface-output-drive
+PASS 14.9.iface-input-sample2
+# probe iface_clocking_inside
+PASS 14.9.clocking-in-interface

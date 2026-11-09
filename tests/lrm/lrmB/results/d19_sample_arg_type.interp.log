@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch19/d19_sample_arg_type.sv:2:97: too few arguments for 'sample'; expected 1 but 0 were provided
+    2 | module t; covergroup cg with function sample(int x); coverpoint x; endgroup cg c = new; initial c.sample(); endmodule
+      |                                                                                                 ^~~~~~~~
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

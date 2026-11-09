@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 14.16: concatenation not allowed as clockvar_expression

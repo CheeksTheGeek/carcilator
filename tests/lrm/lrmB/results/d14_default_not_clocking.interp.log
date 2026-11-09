@@ -1,0 +1,5 @@
+%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch14/d14_default_not_clocking.sv:3:19: 'x' is not a clocking block
+    3 |  default clocking x; endmodule
+      |                   ^
+        ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.
+%Error: Exiting due to 1 error(s)

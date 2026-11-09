@@ -1,0 +1,455 @@
+9.2.1-initial	sim	Each initial block runs exactly once at time zero, and separate initial blocks all execute
+9.2.1-initial-runs-once	sim	An initial block containing a postincrement runs only once, not repeatedly
+9.2.2.1-always	sim	An always block with a clock toggle re-runs on each posedge, giving the expected count
+9.2.2.1-always-timing-sensitive	sim	An always block with a delay inside re-executes each time its body completes, paced by the delay
+9.2.2.2-always-comb	sim	always_comb re-evaluates its output whenever any input it reads changes
+9.2.2.2-always-comb-time0	sim	always_comb executes once at time zero even with no input change
+9.2.2.2.1-always-comb-sens-func	sim	always_comb is sensitive to variables read inside a called function
+9.2.2.2.1-always-comb-sens-array	sim	always_comb is sensitive to array elements read through a variable index
+9.2.2.2.1-always-comb-no-sens-written	sim	always_comb is not sensitive to variables it writes itself, so its own assignments do not retrigger it
+9.2.2.2.1-always-comb-sens-partselect	sim	always_comb is sensitive to the part-select bits it reads
+9.2.2.2-always-comb-multi-driver	diag	A variable driven by always_comb must not be driven from more than one always_comb block
+9.2.2.2-always-comb-with-timing	diag	An always_comb body must not contain timing controls
+9.2.2.3-always-latch	sim	always_latch holds its output value while the enable condition is false
+9.2.2.4-always-ff	sim	always_ff nonblocking assignments update on the clock edge for both posedge and negedge blocks
+9.2.2.4-always-ff-no-event	diag	always_ff requires an event control in its timing control
+9.2.2.4-always-ff-blocking-wait	diag	An always_ff body must not place a delay before its nonblocking assignment
+9.2.3-final	sim	A final block runs at end of simulation after the finish, observing the finish time
+9.2.3-final-after-finish-reads	sim	final blocks run after the finish and can read state accumulated up to that point
+9.3.1-seq-block	sim	A named sequential block scopes its local variables and executes its statements in order
+9.3.2-fork-join	sim	fork-join waits for all branches, so the parent resumes at the latest branch finish time
+9.3.2-fork-join-any	sim	fork-join_any resumes the parent when the first branch finishes, leaving the others running
+9.3.2-fork-join-none	sim	fork-join_none resumes the parent immediately, before the forked branches run
+9.3.2-fork-join-none-parent-first	sim	With join_none the parent statements run before the forked branch statements
+9.3.2-fork-decl	sim	A declaration at the top of a fork branch is local to that fork
+9.3.2-fork-multi-stmt-branch	sim	A fork branch may contain several sequential statements with delays between them
+9.3.2-fork-join-any-nested	sim	A nested join_any inside a fork branch completes according to its own first-finishing branch
+9.3.3-start-finish-times	sim	The elapsed time of a delayed sequence equals the sum of its delays
+9.3.4-block-names	sim	Nested named blocks expose their local variables through hierarchical block-name references
+9.3.4-end-label	sim	A block end label that matches its begin label is accepted and the block runs normally
+9.3.4-end-label-mismatch	diag	A block end label that differs from its begin label is an error
+9.3.5-statement-labels	sim	Labels on statements are legal and the labeled statements execute normally
+9.3.5-label-disable	sim	Disabling a named block stops execution of the rest of that block
+9.4.1-delay	sim	A delay expression of any integral value advances simulation time by that many time units
+9.4.1-delay-expr-types	sim	Real and integral delay expressions are rounded to the time unit and summed into the total delay
+9.4.1-delay-xz	sim	A delay whose value has x or z bits is treated as a zero delay
+9.4.1-delay-negative	sim	A negative delay is treated as a huge unsigned delay, so the following statement is not reached
+9.4.1-delay-zero	sim	A zero delay yields to other processes in the same time step instead of continuing inline
+9.4.2-event-control	sim	posedge, negedge and any-change event controls each trigger on their own transitions
+9.4.2-edge-transitions	sim	posedge and negedge trigger on the correct x, z, 0 and 1 transitions, and edge triggers on either
+9.4.2-edge-on-vector-lsb	sim	A posedge on a vector triggers only on transitions of its least significant bit
+9.4.2-event-named	sim	Triggering a named event wakes every process waiting on that event
+9.4.2-event-expression-change	sim	An event expression fires when the value of the whole expression changes
+9.4.2.1-event-or	sim	The or operator in an event list makes any listed event wake the process
+9.4.2.2-implicit-event-star	sim	Implicit @* sensitivity covers all signals read by the statement, including in always @(*)
+9.4.2.2-implicit-event-star-no-written	sim	Implicit @* does not sensitize to variables written within the block
+9.4.2.2-implicit-event-star-array-index	sim	Implicit @* is sensitive to the array element selected by a variable index
+9.4.2.2-implicit-event-star-no-func-body	sim	Implicit @* does not look into function bodies, so changes inside a called function do not retrigger
+9.4.2.3-iff	sim	An iff qualifier gates an event so it fires only when the condition is true at the edge
+9.4.2.3-iff-multi	sim	iff qualifiers apply per event in a list, each gating its own event
+9.4.3-wait	sim	wait(expr) blocks until the expression becomes true
+9.4.3-wait-already-true	sim	A wait on an already true condition continues without blocking
+9.4.3-wait-statement	sim	A wait statement executes its body once the condition is true at that time
+9.4.3-wait-x	sim	A wait on an x condition does not continue, since x is not true
+9.4.5-intra-assignment	sim	An intra-assignment delay or event control samples the RHS first, then waits, then assigns
+9.4.5-intra-assignment-repeat	sim	A repeat event control in an intra-assignment waits for the given count of events before assigning
+9.4.5-intra-assignment-zero	sim	An intra-assignment zero delay still samples the RHS and assigns after the zero delay
+9.4.5-no-intra-race	sim	An intra-assignment delay samples the RHS at statement start, not when the assignment happens
+9.5-process-threads	sim	Each forked task call runs as its own process concurrently with the parent
+9.6.1-wait-fork	sim	wait fork blocks until all child processes of the current process finish
+9.6.1-wait-fork-no-children	sim	wait fork with no child processes returns immediately
+9.6.1-wait-fork-only-own-children	sim	wait fork waits only for the current process's own children, not for sibling processes
+9.6.2-disable-block	sim	Disabling a named block kills it, so its remaining statements never execute
+9.6.2-disable-block-from-inside	sim	A block can disable itself from inside a loop, which exits the loop
+9.6.2-disable-task	sim	Disabling a running task stops it before its remaining statements execute
+9.6.2-disable-named-continue-break	sim	Disabling a named loop body acts like continue, skipping to the next iteration
+9.6.2-disable-fork-block	sim	Disabling a named fork branch kills it before its delayed assignment runs
+9.6.2-disable-already-finished	sim	Disabling an already finished named block is legal and has no effect
+9.6.3-disable-fork	sim	disable fork kills all active child processes of the current process
+9.6.3-disable-fork-after-join-any	sim	disable fork after join_any kills only the branches that are still running
+9.7-process-class	api	process::self returns a handle whose status is RUNNING while the process executes
+9.7-process-await	api	process.await blocks until the target process finishes, after which its status is FINISHED
+9.7-process-kill	api	process.kill terminates the target so it never completes, and its status becomes KILLED
+9.7-process-suspend-resume	api	process.suspend halts a process reporting SUSPENDED until process.resume lets it continue
+9.7-process-status-waiting	api	A process delayed on a timing control reports WAITING status
+9.7-process-self-compare	api	process::self returns the same handle within a process and a different handle for another process
+10.3.1-net-decl-assign	sim	A net declaration assignment continuously drives the net from its initializer
+10.3.2-assign	sim	A continuous assign drives several nets and reevaluates when its operands change
+10.3.2-assign-concat-lhs	sim	A continuous assign may drive a concatenation of nets on its left side
+10.3.2-assign-select-lhs	sim	Separate continuous assigns may each drive a different part-select of the same net
+10.3.2-assign-var-lhs	sim	A continuous assign to a variable updates it whenever its right side changes
+10.3.2-assign-width-extend	sim	A continuous assign zero-extends an unsigned RHS and sign-extends a signed one, truncating if wider
+10.3.3-assign-delay	sim	A delayed continuous assign propagates a change to its net only after the specified delay
+10.3.3-assign-delay-rise-fall	sim	Rise and fall delays of a continuous assign apply separately to 0-to-1 and 1-to-0 transitions
+10.3.3-assign-delay-inertial	sim	A continuous assign delay is inertial, so a pulse shorter than the delay is filtered out
+10.3.3-assign-delay-pulse-swallowed	sim	A pulse narrower than the inertial delay produces no output transition
+10.3.3-assign-delay-three	sim	A three-value delay selects the turn-off delay when the output goes to z
+10.3.4-assign-strength	sim	A stronger continuous drive beats a weaker one; equal strong opposing drives resolve to x
+10.3.4-assign-strength-resolve	sim	Two equal-strength conflicting continuous drivers resolve to x when they disagree
+10.4.1-blocking	sim	Blocking assignments execute in order, each one seeing the results of the previous ones
+10.4.1-blocking-multiple-lhs	sim	A blocking assignment to a concatenation distributes the bits across the left-hand variables
+10.4.1-blocking-lhs-eval-order	sim	The left-side index and the right side of a blocking assignment may be evaluated in either order
+10.4.1-blocking-assign-in-expr	sim	A blocking assignment can appear inside an expression and yields the value it assigned
+10.4.2-nonblocking	sim	A nonblocking assignment updates its target only after the current active events in the time step
+10.4.2-nonblocking-delay	sim	A nonblocking intra-assignment delay schedules the update, leaving the old value until the delay expires
+10.4.2-nonblocking-concat-lhs	sim	A nonblocking assignment may target a concatenation of variables
+10.4.2-nonblocking-swap-arrays	sim	Nonblocking assignments swap two array elements using values read before any update
+10.4.2-nonblocking-struct-member	sim	Nonblocking assignments may target individual struct members
+10.4.2-nonblocking-in-function-task	sim	A nonblocking assignment inside a task schedules its update after the task call, not during it
+10.5-variable-decl-assign	sim	Variable declaration initializers set values before the initial block runs, and static ones persist
+10.5-variable-decl-assign-runs-once	sim	A declaration initializer that calls a function runs that call once, not per time step
+10.5-variable-decl-assign-in-block	sim	An automatic variable declared with an initializer in a loop body is initialized afresh on each iteration
+10.6.1-assign-deassign	sim	A procedural continuous assign drives a variable until deassign, which keeps its last value
+10.6.1-assign-overrides-proc	sim	A procedural continuous assign overrides a later procedural assignment to the same variable
+10.6.2-force	sim	A force overrides a variable's value until release, and release leaves the value unchanged
+10.6.2-force-net-release	sim	A forced net keeps the forced value until release, then resumes following its continuous driver
+10.6.2-force-expression-reevaluated	sim	A force with an expression RHS re-evaluates that expression while the force is active
+10.6.2-force-bitselect-net	sim	A force on one bit of a net overrides only that bit
+10.6.2-force-var-bitselect	sim	A force on one bit of a variable overrides only that bit
+10.6.2-force-release-reg-keeps	sim	Releasing a forced variable keeps the forced value until the next assignment
+10.6.2-force-always-comb-var	sim	A forced variable driven by always_comb keeps the forced value until it is released
+10.7-extension-truncation	sim	Assigning to a narrower target truncates high bits, and extension follows the RHS signedness
+10.7-extension-sign-from-rhs	sim	Widening an assignment extends by the RHS signedness, so a signed RHS sign-extends
+10.7-extension-x-z	sim	Zero extension of an unsigned x or z value fills the upper bits with zeros
+10.7-extension-x-z-signed	sim	Sign extension of a signed x or z value replicates its msb x or z into the upper bits
+10.7-extension-real	sim	Integer and real assignments convert values, with real-to-integer conversion rounding to nearest
+10.8-assignment-like-contexts	sim	Function arguments are converted to the formal width and type as in an assignment
+10.8-assignment-like-contexts-port	sim	An output port connection takes the assignment-like width of the value it drives
+10.8-assignment-like-return	sim	A function return value is converted to the declared return type as in an assignment
+10.8-assignment-like-param	sim	Parameter and localparam values are converted to their declared types as in an assignment
+10.9.1-array-pattern	sim	Assignment patterns fill unpacked arrays positionally, including nested arrays and a default
+10.9.1-array-pattern-index-keys	sim	Array pattern index keys assign specific elements, and default fills the remaining ones
+10.9.1-array-pattern-repeat	sim	The array pattern replication operator repeats a list of values across the array
+10.9.1-array-pattern-type-prefix	sim	An array pattern with a type prefix builds an array of that typedef type
+10.9.1-array-pattern-element-type-key	sim	An array pattern keyed by element type assigns that value to every element of that type
+10.9.1-array-pattern-mixed-default	sim	An array pattern with an index key and a default assigns the key element and fills the rest with default
+10.9.1-packed-array-pattern	sim	An assignment pattern can initialize a packed array from a list of element values
+10.9.2-struct-pattern	sim	Struct assignment patterns fill members positionally, by name, or with a default
+10.9.2-struct-pattern-type-keys	sim	A struct pattern type key assigns the value to all members of that type
+10.9.2-struct-pattern-nested	sim	Nested struct patterns initialize inner struct members recursively
+10.9.2-struct-pattern-in-array	sim	Struct patterns can initialize each element of an array of structs
+10.9.2-struct-pattern-type-prefix	sim	A struct pattern with a type prefix builds a value of that struct type
+10.9.2-struct-pattern-expr-contexts	sim	Struct assignment patterns are valid as function arguments with a type prefix or implicit type
+10.10-unpacked-concat	sim	Unpacked array concatenation builds an array from elements and arrays, including queues and dynamic arrays
+10.10.1-unpacked-concat-elements	sim	Unpacked concatenation accepts queue and array operands, and string elements
+10.10.1-unpacked-concat-empty	sim	An empty unpacked concatenation assigns an empty queue or dynamic array
+10.10.2-unpacked-concat-vs-packed	sim	Braces form a packed vector when assigned to a packed target and an unpacked queue otherwise
+10.10.3-unpacked-concat-nesting	sim	A braced string or vector concatenation is a single item of an unpacked array concatenation (the LRM 10.10.3 example)
+10.10-unpacked-concat-string	sim	Unpacked concatenation accepts string elements to build a string queue
+10.11-net-alias	sim	A net alias joins two nets so both carry the same value
+10.11-net-alias-partial	sim	A net alias may join a whole net to a concatenation of other nets
+10.11-net-alias-three	sim	A net alias can join three nets so all of them carry the same value
+11.2.1-constant-expr	elab	Constant expressions with clog2, string length and casts evaluate at elaboration to parameter values
+11.2.1-constant-expr-sysfunc	elab	Constant system functions such as bits, countones, onehot and sqrt evaluate in constant expressions
+11.2.2-aggregate-expr	sim	Equality on structs and unpacked arrays compares members, and inequality against a literal works
+11.3.1-real-operands	sim	Real operands support arithmetic, power, logical and comparison operators with the expected results
+11.3.1-real-ops-unary-incr	sim	Real variables support increment and compound assignment operators
+11.3.1-real-bitwise	diag	Bitwise operators are illegal on real operands
+11.3.1-real-shift	diag	Shift operators are illegal on real operands
+11.3.1-real-reduction	diag	Reduction operators are illegal on real operands
+11.3.1-real-case-equality	diag	Case equality operators are illegal on real operands
+11.3.1-real-mixed	sim	Real and integral operands mix, while integer division truncates when both operands are integers
+11.3.1-real-pow	sim	The real power operator handles integer and real exponents, including negative exponents
+11.3.2-precedence	sim	Precedence: multiplication before addition, left-associative power, shifts before relational
+11.3.2-precedence-bitwise-vs-compare	sim	Equality binds tighter than bitwise and and or, so the comparison result is the bitwise operand
+11.3.2-precedence-shift-arith	sim	Arithmetic binds tighter than shift, so shift amounts include the additive and multiplicative sums
+11.3.2-precedence-unary-binary	sim	Unary operators bind tighter than binary ones, so negation and reduction apply before binary operators
+11.3.2-assoc-conditional-right	sim	The conditional operator associates to the right, so chained ternaries pick the first true branch
+11.3.2-implication-equivalence	sim	Implication and equivalence operators produce the logic-table result for each operand pair
+11.3.2-implication-right-assoc	sim	Implication associates to the right, so a implies b implies c equals a implies (b implies c)
+11.3.3-integer-literals	lex	Sized and unsized integer literals, including high-bit values, compare correctly with their signedness
+11.3.3-integer-literals-width	lex	Unsized integer literals are 32 bits wide, while sized literals keep their declared widths
+11.3.4-4state-logic	sim	Four-state bitwise, arithmetic and comparison operators propagate x for unknown operand bits
+11.3.4-4state-and-or-tables	sim	Four-state and, or, xor and xnor tables give 0 or 1 when one operand dominates and x otherwise
+11.3.4-2state-bit	sim	Assigning four-state values to a two-state variable converts unknown bits to zero
+11.3.5-short-circuit	sim	Logical and, or and conditional operators skip evaluating the operand they do not need
+11.3.5-short-circuit-cond-op-x	sim	With an x condition the conditional operator evaluates both branches and merges their bits
+11.3.5-short-circuit-logical-and-x	sim	Logical and and or with x operands follow the four-state truth table, short-circuiting on definite values
+11.3.5-short-circuit-side-effects-and-lazy	sim	Logical operators skip the side effects of an unevaluated right operand
+11.3.6-assignment-in-expression	sim	Assignment operators inside expressions update their target and yield the value in conditions and indexes
+11.3.6-assignment-in-expression-types	sim	An assignment expression yields the value of its left operand after width conversion
+11.3.6-compound-assign-value	sim	A compound assignment expression yields the updated left-hand value
+11.4.1-assign-ops	sim	Each compound assignment operator updates the variable with its corresponding binary operation
+11.4.1-assign-ops-lhs-once	sim	A compound assignment evaluates its left-hand index expression only once
+11.4.1-assign-ops-width	sim	A compound assignment operates at the target width, wrapping any overflow
+11.4.1-assign-ops-context-width	sim	The right side of a compound assignment is evaluated at the target's context width
+11.4.1-assign-ops-signed	sim	Arithmetic right shift assignment on signed values keeps the sign, while unsigned fills with zeros
+11.4.2-incr-decr	sim	Increment and decrement update before or after the value depending on prefix or postfix position
+11.4.2-incr-decr-types	sim	Increment and decrement wrap at the type width for packed, byte and bit types, and apply to reals
+11.4.2-incr-decr-element	sim	Increment and decrement apply to array elements, queue elements and struct members
+11.4.2-incr-decr-4state-x	sim	Incrementing or decrementing an x value leaves it x for four-state types
+11.4.2-incr-decr-in-loop-for	sim	Increment and decrement used as for-loop steps run the loop the expected number of times
+11.4.3-arithmetic	sim	Integer division truncates toward zero and the remainder takes the sign of the dividend
+11.4.3-div-by-zero	sim	Division or modulo by zero with four-state operands yields all x
+11.4.3-div-by-zero-2state	sim	Division by zero with two-state operands yields zero
+11.4.3-power-int	sim	Integer power follows the table for zero, negative and one bases, including zero to the zero power
+11.4.3-power-int-x	sim	Power with an x or z operand yields all x
+11.4.3-unary-arith	sim	Unary minus and plus apply to unsigned, signed and integer operands with two's complement semantics
+11.4.3-arith-x	sim	Any x or z bit in an arithmetic operand makes the whole arithmetic result x
+11.4.3-arith-overflow-wrap	sim	Arithmetic results wrap at the context width, for unsigned, signed and byte types alike
+11.4.3.1-arith-expr-mixed-sign-unsigned	sim	An expression mixing signed and unsigned operands is evaluated as unsigned, zero-extending the signed one
+11.4.3.1-arith-expr-signed-signed	sim	Two signed operands are sign-extended to the expression width before arithmetic
+11.4.3.1-arith-expr-context-width	sim	Arithmetic operands are extended to the context width before the operation, keeping carries
+11.4.4-relational	sim	Relational operators return x when either operand has x or z bits, and otherwise compare by value
+11.4.4-relational-signed-mix	sim	A comparison is unsigned when either operand is unsigned, so a signed negative value compares large
+11.4.4-relational-signed-mix-unsigned-op	sim	With mixed signed and unsigned operands, a signed value greater than an unsigned one compares unsigned
+11.4.4-relational-width-ext	sim	Relational operators extend operands to a common width before comparing
+11.4.5-equality	sim	Logical equality yields x on x or z operands, while case equality compares all four states exactly
+11.4.5-equality-mismatched-size	sim	Equality with differing widths extends the shorter operand (sign-extending only when the propagated type is signed), and x bits make logical equality x
+11.4.5-equality-case-xz-extension	sim	Case equality with unknown bits compares the zero-extended operands bit by bit
+11.4.5-equality-strings	sim	String equality compares contents for logical and case equality, and literals compare by value
+11.4.5-equality-real	sim	Real equality compares by value against both integer and real operands
+11.4.5-equality-unpacked-aggregates	sim	Equality and case equality on unpacked arrays compare all elements
+11.4.5-equality-class-handles	sim	Class handle equality compares object identity, and null compares equal to null
+11.4.5-equality-enum-int	sim	An enum value compares equal to its integer encoding and to its own name
+11.4.6-wildcard-eq	sim	Wildcard equality treats x and z bits of the right operand as don't-care, while left x bits can yield x
+11.4.6-wildcard-eq-rhs-only	sim	Only right-operand x and z bits are wildcards: a left-operand x bit gives x, a right-operand x bit matches
+11.4.6-wildcard-eq-width	sim	Wildcard equality zero-extends operands to the wider width before the don't-care comparison
+11.4.7-logical	sim	Logical not, and and or yield x or 0/1 per the logical truth table, treating nonzero bits as true
+11.4.7-logical-real-string	sim	Logical operators accept real operands, treating a nonzero real as true
+11.4.7-logical-implication	sim	Logical implication and equivalence on vectors reduce each operand to one truth value
+11.4.8-bitwise	sim	Bitwise not, and, or, xor and xnor operate bit by bit on equal-width operands
+11.4.8-bitwise-width-sign	sim	Bitwise operators extend the narrower operand by its signedness, zero-extending unsigned operands
+11.4.9-reduction	sim	Reduction operators collapse all bits to one value according to the reduction truth table
+11.4.9-reduction-x-cases	sim	Reduction and and or with x bits give x unless a definite 0 or 1 dominates
+11.4.9-reduction-1bit	sim	A reduction operator on a one-bit operand returns that bit unchanged
+11.4.10-shift	sim	Logical shifts fill with zeros, and arithmetic right shift of a signed value fills with the sign bit
+11.4.10-shift-amount	sim	An x or z shift amount gives all x; oversized shifts give zero or sign fill; the amount is unsigned
+11.4.10-shift-amount-unsigned-always	sim	The shift amount is always unsigned, so a negative amount becomes a large shift that clears the value
+11.4.10-shift-context-width	sim	Shift results take the context width, so bits shifted left are kept when the target is wider
+11.4.10-shift-signed-expression-context	sim	A right shift in a signed expression is arithmetic
+11.4.11-conditional	sim	The conditional operator returns the selected branch, and an x selector merges both branches bitwise
+11.4.11-conditional-x-z-merge	sim	With an x selector the conditional merges branches bit by bit, giving x where they differ
+11.4.11-conditional-types	sim	A conditional with mixed signed, unsigned and real operands converts both to a common type
+11.4.11-conditional-signed-both	sim	A conditional with two signed operands keeps a signed result, so a negative value stays negative
+11.4.11-conditional-lazy	sim	The conditional operator evaluates only the selected branch
+11.4.11-conditional-nested-lhs-class	sim	The conditional operator on class handles selects the chosen object handle
+11.4.11-conditional-string	sim	The conditional operator on strings selects the chosen string value
+11.4.11-conditional-width-context	sim	Conditional branches are evaluated at the assignment context width
+11.4.12-concatenation	sim	Concatenation joins operands most significant first, widths add, and the result is unsigned
+11.4.12-concatenation-lhs	sim	A concatenation on the left side distributes bits from the right side across its targets
+11.4.12-concatenation-unsized-illegal	sim	A concatenation of sized literal operands places each operand's bits in order
+11.4.12-concatenation-unsized	diag	Unsized literals are illegal as concatenation operands
+11.4.12-concatenation-single	sim	A single-operand concatenation yields that operand's value
+11.4.12-concatenation-unsigned	sim	A concatenation result is unsigned even when all of its operands are signed
+11.4.12-concatenation-select	sim	A concatenation can be used in a select or shift like any packed vector
+11.4.12.1-replication-values	sim	Replication repeats an operand or operand list the given number of times, so its width is count times width
+11.4.12.1-replication-zero	sim	A zero-count replication inside a concatenation contributes no bits
+11.4.12.1-replication-nonconst	diag	A replication count must be a constant expression
+11.4.12.1-replication-zero-alone	diag	A zero-count replication cannot form a whole concatenation by itself
+11.4.12.1-replication-negative	diag	A replication count must not be negative
+11.4.12.1-replication-4state-count	elab	A replication count given by a constant parameter repeats the operand pattern at elaboration
+11.4.12.2-string-concat	sim	String concatenation and replication build strings, with packed operands converted to bytes
+11.4.12.2-string-concat-lhs-mixed	sim	A concatenation with a string on the left converts packed operands into string bytes
+11.4.12.2-string-replication	sim	Replication of a string repeats its characters, and a zero count gives an empty string
+11.4.13-inside	sim	The inside operator tests membership in value lists, ranges, wildcard items and unpacked arrays
+11.4.13-inside-x-z	sim	The inside operator yields x when x or z bits prevent a definite match
+11.4.13-inside-wildcard-lhs-x	sim	A wildcard set element matches despite unknown bits in the left operand
+11.4.13-inside-ranges	sim	The inside operator checks value ranges with inclusive bounds, and dollar gives open-ended ranges
+11.4.13-inside-unpacked-array-elements	sim	The inside operator accepts unpacked arrays and queues as set elements
+11.4.13-inside-types-width	sim	The inside operator compares operands of different widths and signedness by value
+11.4.14-streaming	sim	Streaming operators reverse or reorder bits and bytes according to the given slice size
+11.4.14-streaming-lhs	sim	A streaming operator on the left side distributes the right operand bits into reordered targets
+11.4.14.1-streaming-concat	sim	Streaming concatenation with a slice size reorders its operands, while plain right streaming keeps order
+11.4.14.2-streaming-generic	sim	Streaming with a generic operand reorders bytes or whole values when sliced by byte size
+11.4.14.2-streaming-type-slice	sim	Streaming with a type slice reverses the order of bytes within a word
+11.4.14.3-streaming-as-lvalue-struct	sim	Streaming on the left of a packed struct distributes right operand bits into the struct fields
+11.4.14.3-streaming-unpacked-struct-members	sim	Streaming an unpacked struct packs its members in declaration order
+11.4.14.4-streaming-dynamic	sim	Streaming into and out of dynamic arrays and queues packs and unpacks their elements
+11.4.14.4-streaming-dynamic-lhs-resize	sim	Streaming into a queue on the left resizes the queue to fit the packed right operand
+11.4.14.4-streaming-with	sim	Streaming with a with-range streams only the selected elements of an array
+11.5.1-bit-part-select	sim	Bit and part selects index by declared bounds, including indexed up and down selects on both range orders
+11.5.1-bit-select-x	sim	A bit select with an x or out-of-range index returns x
+11.5.1-part-select-oob	sim	Part selects that extend past the vector bounds read x for the out-of-range bits
+11.5.1-part-select-write-oob	sim	Writing a part select past the vector bounds writes only the in-range bits
+11.5.1-select-signed-result	sim	A part select of a signed vector is unsigned, so the selected result is not negative
+11.5.2-array-addressing	sim	Unpacked array elements are addressed by index expression, including nested and bit-of-element selects
+11.5.2-array-oob-x	sim	Reading an out-of-range array element or indexing with x yields x or the default value
+11.5.3-longest-static-prefix	sim	Sensitivity to an array element with a constant index ignores writes to other elements
+11.5.3-longest-static-prefix-nonconst	sim	Sensitivity to an array element with a variable index follows the index when it changes
+11.6.1-expr-bit-length	sim	Expression bit length is set by the operands and context under the self-determined width rules
+11.6.1-expr-bit-length-self-determined-operands	sim	A shift amount is self-determined and does not widen the shifted operand
+11.6.2-example-add-shift	sim	Adding before shifting uses the wider context, keeping the carry bit of the sum
+11.6.3-example-self-determined	sim	A self-determined subexpression such as a bitwise not is sized by its own operand, not the assignment
+11.6.3-example-x-z	sim	Adding a sized literal with x bits to a zero-extended operand yields all x
+11.7-signed-expressions	sim	Signed expressions follow signed rules for multiply and shift, and $signed or $unsigned casts control sign
+11.7-signed-expressions-literal	sim	Sized signed literals sign-extend, and unsized literals behave as signed 32-bit values
+11.7-signed-expressions-sign-ext	sim	Signed values sign-extend when widened in an expression, while unsigned values zero-extend
+11.7-signed-expressions-mixed-unsigned-poisons	sim	An unsigned operand makes the whole expression unsigned, so a signed operand is zero-extended
+11.7-signed-expressions-ternary	sim	The ternary operator is signed only if both branches are signed, so one unsigned branch makes it unsigned
+11.8.1-expression-types	sim	Expression signedness comes from the combined operands, so a signed value compared with unsigned is unsigned
+11.8.1-expression-types-concat-select-unsigned	sim	Concatenations, selects and reductions are unsigned, so comparisons against zero are unsigned
+11.8.1-expression-types-real	sim	Mixing real and integer operands yields a real result, so the arithmetic is not truncated
+11.8.2-evaluation-steps	sim	Expression width is fixed before evaluation: a sum of 4-bit operands wraps at the 8-bit assignment width but is not truncated at 4 bits in a 32-bit comparison context
+11.8.3-assignment-evaluation	sim	Assignment evaluates the RHS at its propagated width, then converts it to the target type
+11.8.4-signed-xz-ext-msb	sim	Sign-extending an x or z msb replicates it into all upper bits
+11.8.4-signed-xz-msb-known	sim	Sign-extending a signed value with a known msb replicates that msb and keeps x bits in place
+11.9-tagged-union-expr	sim	A tagged union expression yields a value whose tag matches and whose member holds the value
+11.10-string-literal-expr	lex	String literals are unsigned packed byte vectors, left-padded with zeros, that compare as integers
+11.10.1-string-literal-ops	lex	String literals in packed vectors support slicing and comparison, with shorter values left-padded
+11.10.1-string-literal-ops-concat-pad	lex	String literals in a concatenation contribute their bytes, padded on the left to the target width
+11.10.2-string-padding	lex	A string literal assigned to a wider packed vector is right-justified with zero padding on the left
+11.10.3-empty-string	lex	An empty string literal is a single zero byte, has length zero as a string, and zero-extends
+11.11-min-typ-max	sim	A min:typ:max delay selects its typical value for the delay
+11.11-min-typ-max-const-expr	elab	A min:typ:max delay may use constant parameters, and its middle value is the typical delay
+11.11-min-typ-max-in-expr	sim	A min:typ:max expression used as a value yields its typical value
+11.11-min-typ-max-rise-fall	sim	Min:typ:max rise and fall delays apply separately to 0-to-1 and 1-to-0 transitions
+11.12-let	sim	let declarations define parameterized expression macros with defaults, expanded in place of the call
+11.12-let-typed	sim	Typed let arguments and results are coerced to their declared types at expansion
+11.12-let-untyped-context	sim	An untyped let expansion takes its width from the assignment context
+11.12-let-scope	sim	A let expression resolves its names in its declaration scope, not in the calling scope
+11.12-let-local-var-capture-time	sim	A let that references a module variable reads its current value at each expansion
+11.12-let-in-package	sim	A let declared in a package can be imported and used by other modules
+12.4-if-else	sim	An if runs the then branch when its condition is true, otherwise the else branch, with else-if chains
+12.4-if-x-z-false	sim	An x or z condition is treated as false, so the else branch executes
+12.4-if-dangling-else	sim	An else binds to the nearest unmatched if
+12.4-if-real-string-cond	sim	A real condition is true when nonzero, and a zero real is false
+12.4-if-condition-expr-bool	sim	An if condition is true when its expression is nonzero, and an x-valued comparison is false
+12.4.1-unique-if	sim	A unique if with one matching branch runs that branch
+12.4.1-priority-if	sim	A priority if runs the first matching branch and skips the rest
+12.4.2.1-unique-if-violation-multiple	sim	A unique if with several matching branches runs only the first matching branch
+12.4.2.1-unique-if-violation-warning	sim	A unique if with several matching branches reports a violation and runs only the first branch
+12.4.2.2-unique-if-no-match	sim	A unique0 if with no matching branch and no else runs nothing
+12.4.2.2-unique-if-implicit-else-vio	sim	A unique if with no matching branch and no else reports a violation and runs no branch
+12.5-case	sim	case runs the first item matching the selector, supporting comma lists, default and string items
+12.5-case-first-match	sim	The first matching case item is executed and later duplicate items are ignored
+12.5-case-default-position	sim	The default case item runs only when no other item matches, regardless of its position
+12.5-case-x-z-exact	sim	case compares x and z bits exactly, so an item with x matches the same pattern
+12.5-case-x-no-match-2	sim	A case with an x selector does not match a definite pattern, so default runs
+12.5-case-width-extend	sim	Case items extend to the widest operand, and mixing signed and unsigned operands makes the comparison unsigned
+12.5-case-width-extend-unsigned	sim	A case item with a wider literal compares against the zero-extended selector value
+12.5-case-expr-eval-once	sim	The case selector expression is evaluated once even though several items are compared
+12.5-case-item-eval-order	sim	Case item expressions are evaluated in order, and matching stops at the first hit
+12.5-casez	sim	casez treats z bits in either operand as don't-care when matching
+12.5-casez-x-not-wild	sim	In casez an x bit is not a wildcard and must match exactly
+12.5-casex	sim	casex treats x and z bits in either operand as don't-care when matching
+12.5.1-case-do-not-care	sim	The question-mark bits of a casez item act as don't-care positions
+12.5.2-constant-case	sim	A case on a constant true selector picks the first item whose constant expression is true
+12.5.2-case-true-idiom-priority	sim	The case true idiom selects the first true item in source order, giving priority behavior
+12.5.3-unique-case	sim	unique case runs the single item that matches
+12.5.3-priority-case	sim	priority case runs the first matching item and skips later ones
+12.5.3-unique0-case	sim	unique0 case with no matching item and no default runs nothing
+12.5.3-unique-case-overlap-first	sim	With overlapping unique casez items, the first matching item still executes
+12.5.3.1-unique-case-violation	sim	unique case with no matching item and no default is a violation that does not stop execution
+12.5.3.2-case-violation-priority-no-match	sim	priority case with no matching item and no default is a violation that execution continues past
+12.5.3.2-unique-case-with-xz	sim	A unique case with an x selector matches no definite item, so default runs
+12.5.4-case-inside	sim	case inside matches the selector against ranges and value lists in order
+12.5.4-case-inside-unique	sim	unique case inside runs the item whose range contains the selector
+12.5.4-case-inside-x	sim	case inside with unknown selector bits skips items that cannot match and takes a wildcard item
+12.5.4-case-inside-array-and-queue	sim	case inside accepts an array or queue as its item list
+12.6.1-pattern-case	sim	case matches with tagged patterns binds variables and checks guards written with &&&
+12.6.1-pattern-case-constant-pattern	sim	case matches allows constant patterns and a wildcard default pattern
+12.6.1-pattern-case-struct-pattern	sim	case matches decomposes a struct with a struct pattern, binding its members
+12.6.2-pattern-if	sim	if matches with a tagged pattern binds the variable for the then branch
+12.6.2-pattern-if-and-and-and	sim	An if pattern guard using &&& fails the branch when false, so the next alternative is tried
+12.6.3-pattern-cond-op	sim	The conditional operator with matches binds the pattern variable in its true branch
+12.7.1-for	sim	for loops run init, test and step in order and support several loop variables with comma steps
+12.7.1-for-decl-scope	sim	A for loop variable declared in the loop is scoped to the loop and does not shadow the outer variable
+12.7.1-for-multiple-init-types	sim	A for loop with several declarations in its initializer runs with its own scoped variables
+12.7.1-for-var-modified-in-body	sim	Modifying the loop variable inside the body changes the iteration count
+12.7.1-for-closure-per-iteration	sim	An automatic variable in a fork inside a loop captures that iteration's value
+12.7.2-repeat	sim	repeat runs the body the given count of times, while x or negative counts run zero times
+12.7.2-repeat-expr-eval-once	sim	The repeat count expression is evaluated once before the loop
+12.7.3-foreach	sim	foreach visits every element of arrays, multidimensional arrays, dynamic arrays and queues
+12.7.3-foreach-order-ascending-descending	sim	foreach visits indices in declared order for both ascending and descending ranges
+12.7.3-foreach-skip-dim	sim	foreach with an empty index skips that dimension
+12.7.3-foreach-packed	sim	foreach over a packed array iterates its elements and multidimensional index pairs
+12.7.3-foreach-assoc	sim	foreach over an associative array visits each key with its value
+12.7.3-foreach-index-readonly-scope	sim	The foreach loop index is a new local that shadows an outer variable of the same name
+12.7.3-foreach-modify-elements	sim	foreach may modify the array elements it iterates over
+12.7.3-foreach-multidim-dynamic	sim	foreach over a jagged multidimensional dynamic array visits every sub-element pair
+12.7.3-foreach-string-chars	sim	foreach over a string visits each character as an element
+12.7.4-while	sim	while runs while its condition is true and skips the body when the condition is x or false
+12.7.5-do-while	sim	A do-while body runs at least once before the condition is tested
+12.7.6-forever	sim	forever loops until a break statement exits it
+12.8-break-continue	sim	break exits the innermost loop and continue skips to the next iteration
+12.8-break-continue-loops	sim	break and continue work in while, do-while, repeat and forever loops
+12.8-return	sim	return exits a function or task early, carrying a value in functions and none in tasks
+12.8-return-void	sim	return in a void function exits early without a value
+12.8-break-outside-loop	diag	break is illegal outside a loop
+12.8-continue-outside-loop	diag	continue is illegal outside a loop
+12.8-return-value-in-task	diag	A task cannot return a value
+12.8-break-in-fork	sim	break exits a for loop after the current iteration, which is still counted
+12.8-break-in-disable-block	sim	Disabling an enclosing named block from inside nested loops exits all of them (break-like)
+12.3-syntax-null-statement	parse	Null statements are legal wherever a statement is, including as an if branch
+12.3-syntax-block-decls	parse	Declarations are legal at the start of begin-end blocks, including nested blocks
+12.3-syntax-statement-in-begin-end-labels	parse	Named begin-end blocks may carry end labels, and nested named blocks may appear as statements
+13.3-task	sim	Tasks take input and output arguments and may contain delays, returning results through outputs
+13.3-task-endtask-label	sim	Tasks and functions may carry end labels that match their names
+13.3.1-static-task	sim	Static tasks keep variable state across calls, while automatic tasks reinitialize their locals
+13.3.2-task-concurrency-automatic	sim	Concurrent calls of an automatic task each keep their own local variables
+13.3.2-task-concurrency-static-shared	sim	Concurrent calls of a static task share its local variables, so the last write wins
+13.4-function	sim	Functions return values, support old-style and implicit-return forms; void and nonvoid functions with () calls
+13.4-function-no-timing	sim	A function call takes zero simulation time and its side effects are visible immediately
+13.4-function-with-delay	diag	A function body must not contain delay controls
+13.4-function-with-event-control	diag	A function body must not contain event controls
+13.4-function-calls-task	diag	A function may not call a task
+13.4-function-output-with-void-no-block	diag	A non-void function with an output argument called as a bare statement is rejected
+13.4.1-return-values	sim	Functions return values by assigning the function name or by return, and fall-through gives the default
+13.4.1-return-values-uninit-int	sim	A function without a return value gives the default of its type: zero for int, x for integer
+13.4.1-void-function	sim	A void function called as a statement runs its side effects
+13.4.1-void-cast-call	sim	A void cast discards a non-void function result while the call still executes
+13.4.1-return-struct-array	sim	Functions may return structs and unpacked arrays by value
+13.4.1-return-implicit-type	sim	A function with no explicit return type returns a one-bit value, while declared widths are kept
+13.4.2-static-function	sim	A static function keeps its static locals between calls, while an automatic function's locals reset
+13.4.2-automatic-function-recursion	sim	Automatic functions may recurse and compute the correct result for recursive calls
+13.4.3-constant-function	elab	Constant functions evaluate at elaboration, and their results size declared constants and widths
+13.4.3-constant-function-with-params	elab	A constant function may use module parameters while it is evaluated at elaboration
+13.4.3-constant-function-calls-nonconst	diag	A constant expression may not call a function that reads a non-constant variable
+13.4.3-constant-function-forward-local	elab	A constant function with local loop variables computes a constant used by a localparam
+13.4.4-background-process	sim	A function may fork background processes that continue after the function returns
+13.5-call-args-eval	sim	Call arguments are evaluated once, left to right, before the call
+13.5-arg-direction-kinds	sim	input, output, inout and ref arguments copy in, copy out, or pass by reference as specified
+13.5-arg-default-direction-input	sim	An argument with no direction defaults to input and is passed by value
+13.5-arg-direction-sticky	sim	A direction in an argument list carries forward to later arguments until a new direction appears
+13.5.1-pass-by-value	sim	Input arguments are passed by value, so changes inside the subroutine do not reach the caller
+13.5.1-input-width-conversion-values	sim	Input arguments are converted to the formal type, sign-extending, zero-extending or truncating
+13.5.2-pass-by-ref	sim	Ref arguments alias the actual variable, so changes inside the subroutine are visible to the caller
+13.5.2-const-ref	sim	const ref arguments pass by reference without copying and are read-only inside the subroutine
+13.5.2-const-ref-write	diag	Writing to a const ref argument is illegal
+13.5.2-ref-in-static	diag	A ref argument is illegal in a non-automatic subroutine
+13.5.2-ref-nonvariable-actual	diag	A ref formal cannot bind to a net, since only variables may be passed by reference
+13.5.2-ref-sees-changes	sim	A ref argument sees writes made to the actual variable while the task is suspended
+13.5.2-ref-class-prop-and-elem	sim	Ref arguments can bind to class properties, array elements and queue elements
+13.5.3-default-values	sim	Omitted arguments take their declared defaults
+13.5.3-default-values-skipped-positional	sim	An empty positional argument skips to take the default for that formal
+13.5.3-default-values-eval-per-call	sim	A default argument expression is evaluated at each call that omits the argument
+13.5.3-default-values-scope	sim	Default argument expressions resolve names in the subroutine scope, not the caller's scope
+13.5.3-default-values-missing-arg	diag	A missing argument with no default value is an error
+13.5.4-named-args	sim	Named arguments bind by name in any order and mix with defaults
+13.5.4-named-args-unknown	diag	A named argument must match an existing formal name
+13.5.4-named-then-positional	diag	Positional arguments may not follow named arguments
+13.5.4-named-duplicate	diag	The same formal may not be bound by name twice
+13.5.4-named-args-empty-uses-default	sim	An empty named argument uses that formal's default value
+13.5.5-optional-arg-list	sim	Empty parentheses are optional for void functions, tasks and class methods with no required arguments
+13.6-import-dpi-pure-context	api	DPI-C imported functions are callable from procedural code, and pure ones from constant contexts
+13.7-names	sim	A subroutine can be referenced by hierarchical path and by its unqualified name in its defining scope
+13.7-names-hier-task-call	sim	A task or function in another module instance is called through a hierarchical name
+13.7-names-same-in-different-scopes	sim	The same subroutine name in different scopes resolves to the local one in each scope
+13.8-parameterized-subroutine	sim	Static functions of a parameterized class are called via their specialization, with defaults if unspecified
+13.8-parameterized-subroutine-pkg	sim	Static functions of a parameterized class in a package are callable through specialized class names
+13.2-subroutine-in-generate	sim	Functions declared in generate blocks are called through their block-qualified name per iteration
+13.2-subroutine-local-decl-init	sim	Local declarations inside a function may use initializers that depend on earlier local declarations
+13.2-subroutine-nested-call-recursion-task	sim	A recursive automatic task calls itself to depth and records each invocation in order
+13.2-subroutine-output-aliasing	sim	Multiple output arguments of a task are each assigned to their own actual variables
+13.3-task-output-written-at-return	sim	A task output argument is copied to the actual only when the task returns, not during execution
+13.3-task-inout-copy	sim	An inout argument is copied in at the call and copied out at return, so the caller sees changes at return
+13.5-function-arg-evaluated-once	sim	A function call argument expression is evaluated exactly once per call
+13.5-function-call-as-statement-ignore	sim	A function called as a statement executes its body and discards its return value
+13.5-function-output-arg	sim	A function with input, output and inout arguments updates its outputs and returns its value
+11.3.2-unary-stacked	parse	A unary operator may be applied directly to another unary expression (!!x, - -x, ~ ~x)
+3.12.1-compilation-unit	elab	Declarations outside any module live in the compilation-unit scope $unit and are visible to the modules that follow
+3.14.2.2-timeunit-keywords	sim	timeunit and timeprecision set a module's own time unit and precision, visible through $timeunit and $timeprecision
+3.14.2.1-timescale-directive	sim	The timescale directive sets unit and precision for following modules and a delay rounds to that precision
+3.14.2.3-timeunit-overrides-timescale	sim	A timeunit declaration inside a module takes precedence over the timescale directive
+6.3.1-logic-values	sim	Four-state values 0, 1, x and z are kept distinct in vectors, undriven nets are z, and == on x or z bits is x
+6.11.3-signed-unsigned-types	sim	byte, shortint, int and integer are signed, time is unsigned, and the unsigned qualifier overrides the default
+6.12.1-real-conversion	sim	Converting a real to an integer rounds to nearest, ties away from zero
+6.20.1-parameter-syntax	elab	Header parameter lists with defaults that use earlier parameters, type parameters and localparam are honoured per instance
+6.20.7-dollar-constant	sim	The dollar constant is an open bound in inside ranges and the last-element index of a queue
+7.12.5-array-map	sim	The map method returns an array with each element replaced by the with expression
+3.14.2.2-timeunit-query	sim	$timeunit and $timeprecision report the module time unit and precision as powers of ten
+8.30.2-weak-new	sim	A weak reference is constructed from a strongly held object handle
+8.30.3-weak-get	sim	get returns the referent object while a strong reference exists
+8.30.4-weak-clear	sim	clear detaches the weak reference so get returns null while the object stays alive
+8.30.5-weak-get-id	sim	get_id returns a nonzero value stable per object and zero for a null handle

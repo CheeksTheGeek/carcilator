@@ -30,6 +30,14 @@ for l in open(VERD):
     p = l.rstrip('\n').split('\t')
     if len(p) >= 3: verd[(p[0], p[1])] = (p[2], p[3] if len(p) > 3 else '')
 
+# manual verdict overrides (id<TAB>status<TAB>note): both modes, applied last; used for rules whose probe cannot decide
+OVR = os.path.join(HERE, 'overrides.tsv')
+if os.path.exists(OVR):
+    for l in open(OVR):
+        p = l.rstrip('\n').split('\t')
+        if len(p) >= 3 and not p[0].startswith('#'):
+            for m in ('interp', 'native'): verd[(p[0], m)] = (p[1], p[2])
+
 def clause_of(pid):
     c = pid.split('-')[0]
     if c not in title:
@@ -41,8 +49,8 @@ def clause_of(pid):
 
 # --- corpora
 def load(path):
-    rows = [l.rstrip('\n').split('\t') for l in open(path)]
-    return rows[1:]
+    rows = [l.rstrip('\n').split('\t') for l in open(path) if not l.startswith('#')]
+    return [r for r in rows[1:] if len(r) >= 3]
 svt = {'interp': {}, 'native': {}, 'verilator': {}}
 tags = collections.defaultdict(set)
 for mode, fn in (('interp', 'svtests-Carcilator_interp-all.tsv'), ('native', 'svtests-Carcilator_native-all.tsv'), ('verilator', 'svtests-Verilator-all.tsv')):
@@ -95,9 +103,15 @@ NA = {
  '4.10': 'PLI callback control points (VPI); out of scope of the language core',
  '5.6.4': 'compiler directives are specified in clause 22',
  '3.10': None,
+ '3.2': 'descriptive list of design element kinds; each kind is probed under its own subclause',
+ '4.2': 'descriptive overview of simulation; the normative rules are in 4.3-4.9',
+ '4.4.1': 'descriptive grouping of regions into active and reactive sets; exercised by the 4.4.2.x rows',
+ '5.2': 'descriptive list of token kinds; each kind is probed in its own subclause',
+ '5.5': 'operator token list; operator semantics are in clause 11',
+ '6.2': 'descriptive overview of data kinds; rules are in 6.3-6.24',
 }
 def na_reason(cl):
-    if cl.endswith('.1') and title.get(cl) == 'General': return 'introductory text, no normative rules'
+    if title.get(cl) in ('General', 'Overview'): return 'introductory text, no normative rules'
     for p, r in NA.items():
         if r and under(cl, p): return r
     return None
@@ -133,7 +147,10 @@ for cl in order:
     if cr:
         add(cl, cl + '-corpus', 'existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)', 'sim', cr[0], cr[1], cr[2], 'Verilator-parity verdicts, sv-tests@b4b52ab')
     if not rs and not cr:
-        if nar: add(cl, cl + '-general', title[cl], 'sim', 'n/a', 'n/a', '', nar)
+        kids = [c for c in order if c.startswith(cl + '.')]
+        if kids and not nar:
+            add(cl, cl + '-general', title[cl], 'sim', 'n/a', 'n/a', '', 'heading clause: its rules are the rows of its subclauses (' + kids[0] + ' ...)')
+        elif nar: add(cl, cl + '-general', title[cl], 'sim', 'n/a', 'n/a', '', nar)
         else: add(cl, cl + '-general', title[cl], 'sim', 'untested', 'untested', '', 'no probe yet')
     elif not rs and nar:
         pass

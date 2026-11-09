@@ -1,0 +1,206 @@
+6.11-widths	elab	built-in integer type widths: shortint 16, int 32, longint 64, byte 8, bit/logic/reg 1, integer 32, time 64
+6.11.1-signedness	sim	integer types are signed by default, while bit, logic, reg and time vectors hold unsigned values
+6.11.1-signed-unsigned-kw	sim	explicit signed and unsigned modifiers on integer types set the sign of stored values
+6.11.2-2state-init	sim	two-state variables start at zero
+6.11-time-4state	sim	time and integer variables start as unknown in four-state semantics
+6.11-packed-array-signed	sim	signedness of a packed multi-dimensional array applies to the whole packed vector
+6.12-real	sim	real is 64 bits and shortreal 32 bits; shortreal cast of a real rounds to single precision
+6.12-real-default	sim	real and shortreal variables default to 0.0
+6.12-real-int-conv	sim	real-to-integer assignment rounds to nearest, ties away from zero
+6.12-real-x-to-int	sim	integral source with unknown bits assigned to real reads those bits as zero
+6.12-real-bitselect	diag	bit-select of a real variable is rejected
+6.12-real-modulo	diag	modulo operator on real operands is rejected
+6.12-real-bitwise	diag	bitwise AND on real operands is rejected
+6.12-real-ops	sim	arithmetic, comparison, power, negation and logical operators work on real operands
+6.12-shortreal-ops	sim	shortreal arithmetic works on single-precision operands
+6.13-void	sim	void functions run as statements and void cast discards a function's return value
+6.14-chandle	sim	chandle variables default to null and compare equal by identity
+6.14-chandle-int-assign	diag	an integer cannot be assigned to a chandle variable
+6.14-chandle-arith	diag	arithmetic on a chandle operand is rejected
+6.15-class-handle	sim	assigning a class handle copies the reference so both names alias the same object
+6.3-four-state	sim	uninitialized logic is X, wire is Z, integer is X, while bit and int default to 0
+6.3.2-xz-to-2state	sim	X and Z bits become 0 when a four-state value is assigned to a two-state variable
+6.5-var-vs-net	sim	a continuous assign drives a net while a variable keeps its last procedural assignment
+6.5-var-multi-cont	diag	a variable may not be driven by more than one continuous assignment
+6.5-var-cont-and-proc	diag	a variable cannot be driven by both a continuous assign and an initial block
+6.5-var-cont-and-always	diag	a variable cannot be driven by both a continuous assign and an always block
+6.5-var-multi-proc	sim	a variable can be written from several initial blocks and holds the last value written
+6.6.1-wire-resolve	sim	multiple wire drivers resolve per strength table: conflicting 0 and 1 give X, Z yields to a driven value
+6.6.1-tri	sim	tri net behaves like wire, so a Z driver yields to a 0 driver
+6.6.2-uwire	sim	uwire net with a single driver carries the driven value
+6.6.2-uwire-two-drivers	diag	uwire net may not have more than one driver
+6.6.3-wand-wor	sim	wand and wor nets resolve drivers by AND and OR; triand and trior ignore Z drivers
+6.6.4-trireg	sim	trireg net holds its last driven value as charge when all drivers go to Z
+6.6.4-trireg-init	sim	trireg net starts as X before any driver assigns it
+6.6.5-tri0-tri1	sim	undriven tri0 nets pull to 0 and undriven tri1 nets pull to 1
+6.6.6-supply	sim	supply0 and supply1 nets are constant 0 and 1 and drive connected nets
+6.6.7-nettype	sim	user nettype with a resolution function combines all of its drivers through that function
+6.6.7-nettype-simple	sim	nettype of real without a resolution function carries the driven real value
+6.7-net-init-delay	sim	net declaration assignment with a delay shows the driven value only after the delay elapses
+6.7-net-delay-propagate	sim	a delayed net change becomes visible only after its propagation delay has elapsed
+6.7.1-decl-assign	sim	net declaration assignments take effect at time zero and may read other declared nets
+6.8-var-init	sim	variable declaration initializers set the starting value of int, logic, real, string and byte
+6.8-var-init-time0	sim	variable initializer at time zero does not trigger always blocks sensitive to that variable
+6.8-var-keyword	sim	var keyword declares a variable with an explicit type, width and signedness
+6.9.1-vector-dirs	sim	ascending and descending packed ranges index bits in declared order; $left and $right give the bounds
+6.9.2-vectored-scalared	sim	scalared and vectored net keywords still carry ordinary bit-wise values from continuous drivers
+6.10-implicit-net	sim	an undeclared identifier in a continuous assign creates an implicit 1-bit wire
+6.10-implicit-port-net	sim	an undeclared identifier used as a port connection creates an implicit net
+6.10-default-nettype-none	diag	with default_nettype none, an undeclared identifier in a continuous assign is an error
+6.10-implicit-width1	sim	an implicit net is 1 bit wide, so driving it from a wide vector keeps only the lowest bit
+6.16-basic	sim	string variables copy by value and support equality, lexical ordering and len()
+6.16-init-empty	sim	an uninitialized string variable is empty with length zero
+6.16-concat-repl	sim	string concatenation and replication build new strings
+6.16-index	sim	string indexing yields a byte, and assigning to an index replaces that character
+6.16-index-oob	sim	out-of-range string index read yields zero and an out-of-range write is ignored
+6.16-null-char	lex	a backslash-zero escape in a string literal is dropped and adds no character to the string
+6.16-assign-int	sim	integral value assigned to a string maps its bytes to characters, and a literal packs characters into integers
+6.16-int-from-string	sim	string assigned to an integral variable uses its rightmost bytes, zero-extended on the left
+6.16.1-len	api	len() returns the number of characters, and zero for an empty string
+6.16.2-putc	api	putc replaces one character in range and ignores out-of-range indices and zero characters
+6.16.3-getc	api	getc returns the character at an index, or zero when the index is out of range
+6.16.4-toupper	api	toupper returns an uppercase copy and leaves the original string unchanged
+6.16.5-tolower	api	tolower returns a lowercase copy and leaves the original string unchanged
+6.16.6-compare	api	compare is a case-sensitive lexical comparison returning zero, negative or positive
+6.16.7-icompare	api	icompare is a case-insensitive lexical comparison
+6.16.8-substr	api	substr returns the characters between two indices, or an empty string for an invalid range
+6.16.9-atoi	api	atoi parses leading decimal digits, skipping underscores, and returns zero when there are none
+6.16.9-atoi-no-sign-ws	api	atoi returns zero for a leading minus sign or leading whitespace
+6.16.9-atohex	api	atohex parses hexadecimal digits, skipping underscores, and returns zero when there are none
+6.16.9-atooct	api	atooct parses octal digits and stops at the first non-octal character
+6.16.9-atobin	api	atobin parses binary digits and stops at the first non-binary character
+6.16.10-atoreal	api	atoreal parses a decimal real with optional sign and exponent, returning zero when not numeric
+6.16.11-itoa	api	itoa stores the decimal text of an integer in the string
+6.16.11-itoa-neg	api	itoa stores a negative integer with its leading minus sign
+6.16.12-hextoa	api	hextoa stores the lowercase hexadecimal text of an integral value
+6.16.13-octtoa	api	octtoa stores the octal text of an integral value
+6.16.14-bintoa	api	bintoa stores the binary text of an integral value
+6.16.15-realtoa	api	realtoa stores text for a real value that parses back to the same number
+6.16-compare-ops	sim	string relational and equality operators compare lexically, including against string literals
+6.16-inside-expr	sim	string values work in the ternary operator and in inside set membership
+6.16-format-string	api	sformatf formats decimal, string and hexadecimal fields into a string
+6.16-assign-literal-nonstring	sim	string assigned to an integer takes character codes; a one-character string assigned to a byte gives its code
+6.16-string-array	sim	arrays, queues and associative arrays of strings hold strings, and unset elements read as empty
+6.17-event-basic	sim	triggering an event with the arrow operator wakes a process waiting on it each time it fires
+6.17-event-triggered	sim	triggered is one in the time step of the trigger and zero otherwise
+6.17-event-triggered-same-step	sim	a process waiting on triggered sees an event fired earlier in the same time step
+6.17-event-alias	sim	assigning one event variable to another makes both names refer to the same event
+6.17-event-null	sim	an event variable can be set to null, and it then compares unequal to a fresh event
+6.17-event-compare	sim	event handles compare equal when aliased and unequal otherwise
+6.17-event-nonblocking-trigger	sim	nonblocking event trigger still wakes a process waiting on the event
+6.19-enum-default	sim	unnamed enum members take values from zero and continue after explicit values; enum is 32 bits by default
+6.19-enum-base	sim	enum base type sets width and signedness, and a four-state base allows X member values
+6.19-enum-dup-value	diag	two enum members may not share the same value
+6.19-enum-dup-auto	diag	an auto-numbered enum member may not duplicate an earlier explicit value
+6.19-enum-value-too-wide	diag	an enum member value that does not fit the base type is rejected
+6.19-enum-x-no-4state	diag	an X member value in an enum with a two-state base type is rejected
+6.19-enum-auto-after-x	diag	auto-numbering a member after an unknown member value is rejected
+6.19-enum-unsized-literal-width	diag	an enum member sized literal wider than the base type is rejected
+6.19.2-enum-ranges	sim	enum name ranges expand to numbered members in range order, continuing automatic numbering
+6.19.2-enum-ranges-val	sim	an enum range with an explicit start value numbers its members upward from that value
+6.19.3-enum-assign	sim	enum variables accept enum values and explicit integer casts, and enum values assign to int
+6.19.3-enum-int-assign	diag	an integer may not be assigned to an enum variable without a cast
+6.19.3-enum-diff-type-assign	diag	enum values of two different enum types may not be assigned to each other
+6.19.3-enum-cast-out-of-range	sim	casting an out-of-range integer to an enum keeps its bits, and its name method returns empty
+6.19.4-enum-numeric	sim	enum values take part in integer arithmetic and comparison as their numeric values
+6.19.4-enum-numeric-signed	sim	a signed enum with a negative member value keeps its sign in comparisons
+6.19.4-enum-in-case-concat	sim	enum values work in concatenation, case items and integer arithmetic
+6.19.5.1-first	api	first() and .first return the value of the first enum member
+6.19.5.2-last	api	last() and .last return the value of the last enum member
+6.19.5.3-next	api	next() steps one member forward and next(N) steps N members forward
+6.19.5.3-next-wrap	api	next() from the last member wraps to the first, and next(N) wraps modulo the member count
+6.19.5.3-next-zero	api	next(0) returns the same member
+6.19.5.3-next-invalid	api	next() from a value that names no member returns the zero-valued cast, which has an empty name
+6.19.5.4-prev	api	prev() steps one member backward and prev(N) steps N members backward
+6.19.5.4-prev-wrap-n	api	prev(N) from the first member wraps around modulo the member count
+6.19.5.5-num	api	num() and .num return the number of enum members
+6.19.5.6-name	api	name() and .name return the identifier of the member holding the value
+6.19.5.6-name-invalid	api	name() on a value that names no member returns the empty string
+6.19.5-method-static-enum	api	enum members accessed through the type scope support method calls on the constant
+6.19-enum-scope-pkg-like	sim	members accessed through the enum type scope compare equal to variables, and next() chains from a variable
+6.19-enum-as-array-index	sim	enum values can key an associative array and index a fixed array by their numeric value
+6.19-enum-compare-ops	sim	enum relational, equality and inside operators compare by numeric value
+6.19-enum-init-decl	sim	enum variable declaration initializer applies, and an uninitialized enum starts at the first member
+6.19-enum-wildcard-eq	sim	wildcard equality matches an enum value against a pattern with question-mark don't-care bits
+6.20.2-param-default	elab	parameter defaults take their declared type width and signedness
+6.20.2-param-untyped-width	elab	untyped parameter width comes from its literal value, and a string parameter is eight bits per character
+6.20.2-param-range-conv	elab	parameter values convert to the declared range and integer type, rounding reals to nearest
+6.20.2-param-expr	elab	parameter expressions and clog2 evaluate at elaboration and size packed ranges
+6.20.2-param-override-inst	elab	instance parameter overrides by position or by name, and unoverridden parameters keep defaults
+6.20.2-defparam	elab	defparam overrides a parameter of an instantiated module from outside that module
+6.20.2-param-port-list-order	elab	a later port-list parameter can reference an earlier one, so overriding changes dependent defaults
+6.20.3-type-param	elab	type parameters can be overridden by type, and the value parameter follows that type
+6.20.3-type-param-default	elab	a type parameter default sets the width of variables declared with it
+6.20.4-localparam	elab	a localparam computed from a parameter follows overrides of that parameter
+6.20.4-localparam-override	diag	a localparam cannot be overridden by parameter value assignment
+6.20.4-localparam-defparam	diag	a localparam cannot be overridden by defparam
+6.20.4-localparam-assign	diag	a localparam cannot be assigned a new value in procedural code
+6.20.4-localparam-in-body-type	elab	a localparam declared with a type in a module body takes that type's width
+6.20.5-specparam	elab	specparam declares a constant usable in ordinary expressions
+6.20.6-const	sim	const variables are read-only after declaration and usable in expressions
+6.20.6-const-assign	diag	a const variable may not be assigned after declaration
+6.20.6-const-no-init	diag	a const variable declaration must have an initializer
+6.20.6-const-nonconst-init	sim	a const initializer may be a non-constant expression evaluated once at time zero
+6.20-const-func-param	elab	a parameter initialized from a constant function call, and $bits of that parameter, are constant
+6.20-param-array	elab	parameters may be unpacked arrays set by assignment patterns, including nested arrays
+6.20-param-struct	elab	a parameter may have a struct type initialized by an assignment pattern
+6.20-param-unbounded	elab	an unbounded dollar parameter default is accepted and the instance override supplies the value
+6.20-param-in-class	elab	class type parameters size a member per specialization through a parameter expression
+6.20-param-genvar-gen	elab	localparams inside generate loops are per-iteration constants addressable by block name
+6.21-static-default	sim	variables in a non-automatic function are static and keep their values across calls
+6.21-automatic-func	sim	an automatic function gives each call fresh local variables
+6.21-automatic-recursion	sim	an automatic function may call itself recursively
+6.21-static-in-automatic	sim	a static local in an automatic function retains its value across calls
+6.21-automatic-in-static	sim	an automatic local in a static function is reinitialized on each call
+6.21-task-automatic	sim	automatic task locals are reinitialized on each call
+6.21-static-init-once	sim	the initializer of a static local runs once, on the first call only
+6.21-loop-automatic-block	sim	an automatic variable declared in a loop body is fresh on each iteration
+6.21-for-loop-static-init-block	sim	a local with an initializer inside a loop body is reinitialized on each iteration
+6.21-automatic-block-init-each	sim	a named automatic block's declaration initializer runs on each entry to the block
+6.21-static-init-block-retains	sim	a static local in a named loop block keeps its value across iterations
+6.21-module-automatic-lifetime	sim	a module declared automatic makes its functions automatic
+6.21-hier-ref-static	sim	a static function variable is reachable by hierarchical name and keeps its value
+6.21-automatic-fork-capture	sim	an automatic loop variable captured by a fork keeps its per-iteration value
+6.21-fork-loop-var-capture	sim	a for-loop variable used in a join_none fork is captured per iteration, so each branch sees its own value
+6.21-automatic-continuous-assign	diag	a continuous assign cannot reference a variable declared inside a procedural block
+6.22.1-type-match-ops	sim	type equality treats a typedef and its base type as equal, but bit and logic types as distinct
+6.22.1-type-match-sign	sim	type equality distinguishes signedness and packed range direction
+6.22.2-equivalent-assign	sim	packed structs of equivalent shape are assignment compatible through their bit representation
+6.22.2-unpacked-array-equivalent	sim	unpacked arrays with different index ranges but equal size are assignable element by element
+6.22.3-assign-compat	sim	assignment converts between integral, real and string types with rounding and truncation
+6.22.3-struct-diff-unpacked	diag	unpacked structs of different named types cannot be assigned to each other
+6.22.3-class-unrelated	diag	class handles of unrelated class types cannot be assigned to each other
+6.22.3-array-size-mismatch	diag	unpacked fixed arrays of different sizes cannot be assigned to each other
+6.22.3-string-to-real	diag	a string value cannot be assigned to a real variable
+6.22.4-cast-compat	sim	casts between enum, integer, real and short integer convert values numerically
+6.22.5-incompat-class-handle-null	sim	an uninitialized class handle variable is null
+6.22.6-nominal	sim	typedef names of the same type compare equal, and a packed struct differs from a plain logic vector
+6.23-type-operator	sim	the type operator yields an expression's type, usable as a declaration type
+6.23-type-operator-param	sim	the type operator can supply a type parameter value
+6.23-type-operator-in-cast	sim	the type operator can be used as the target of a cast
+6.24.1-cast-type	sim	size-type casts round real to nearest and truncate or extend integer values
+6.24.1-cast-size	sim	size casts zero-extend or truncate, and signed sources cast with sign extension
+6.24.1-cast-sign	sim	signed and unsigned casts reinterpret bits without changing width
+6.24.1-cast-sign-ext	sim	a signed cast of an 8-bit value sign-extends when assigned to a wider vector
+6.24.1-cast-const	sim	the const cast treats a variable as a constant inside an expression
+6.24.1-cast-4to2state	sim	casting a four-state value to a two-state type maps its unknown bits to zero
+6.24.1-cast-struct-packed	sim	a packed struct can be cast to and from a bit vector of its width
+6.24.1-cast-in-expr-ctx	sim	casts widen operands before arithmetic so carries and shifted bits are kept
+6.24.1-cast-string	sim	casts between integral values and string convert packed bytes to characters
+6.24.1-cast-real-shortreal	sim	a shortreal cast of a real rounds to single precision
+6.24.1-cast-real-to-bits	api	realtobits, bitstoreal and shortrealtobits convert between real values and raw bit patterns
+6.24.2-dyn-cast-enum	api	dynamic $cast into an enum succeeds for a member value and fails, leaving the target, for others
+6.24.2-dyn-cast-class	api	dynamic $cast down a class hierarchy succeeds only when the object is of that class
+6.24.2-dyn-cast-null	api	dynamic $cast of a null source succeeds and yields null
+6.24.2-dyn-cast-task-form	api	task form of $cast assigns a valid value to the target without returning a status
+6.24.2-dyn-cast-enum-from-enum	api	dynamic $cast between enum types succeeds only when the value names a member of the target
+6.24.3-bitstream-cast	sim	bit-stream cast to an unpacked struct maps bytes to members in declaration order
+6.24.3-bitstream-cast-array	sim	bit-stream cast to an unpacked fixed array of bytes unpacks bytes in element order
+6.24.3-bitstream-cast-dynarray	sim	bit-stream cast to a dynamic array sizes it to the source width in bytes
+6.25-param-type-class	sim	a parameterized class with a type parameter specializes its member type per instance
+6.18-typedef-forward	sim	typedef chains resolve to the underlying packed type, keeping its width and element access
+6.18-typedef-forward-decl	parse	forward typedefs of struct, enum, union and class names are accepted before their full definitions
+6.18-typedef-local-scope	sim	a typedef inside a procedural block is visible there while outer typedefs remain visible
+6.18-typedef-class-fwd-use	sim	a class can hold a handle to a class declared later after a forward typedef
+6.18-typedef-redecl	diag	a type name may not be redeclared in the same scope
+6.4-singular-aggregate	sim	Assignment patterns build singular structs and unpacked arrays, assignment copies them, and aggregates of equivalent type compare with ==

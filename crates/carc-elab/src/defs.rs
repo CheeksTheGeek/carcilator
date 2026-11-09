@@ -701,6 +701,13 @@ impl<'d> P1<'d> {
                 YK::ProceduralBlock | YK::Subroutine => {
                     if let Some(b) = m.body() {
                         self.classes.declare_calls(&mut self.out, b.as_sem_node());
+                        if std::env::var_os("CARC_NO_REF_BOXES").is_none() {
+                            self.classes.scan_ref_locals(
+                                &mut self.out,
+                                self.mode.four_state,
+                                b.as_sem_node(),
+                            );
+                        }
                     }
                 }
                 _ => {}

@@ -121,3 +121,59 @@ module r_13_5_2_ref_package_var;
     `CHK("13.5.2-ref-package-var", mid == 1 && pk::g == 3)
   end
 endmodule
+//@rule 13.5.2-ref-local-recursive-frames
+module r_13_5_2_ref_local_recursive_frames;
+  function automatic void inc(ref int x); x++; endfunction
+  function automatic int rec(int n);
+    int acc = n * 100;
+    if (n > 0) begin int r = rec(n - 1); inc(acc); return acc + r; end
+    inc(acc); return acc;
+  endfunction
+  initial `CHK("13.5.2-ref-local-recursive-frames", rec(2) == 201 + 101 + 1)
+endmodule
+//@rule 13.5.2-ref-local-loop-fresh-variable
+module r_13_5_2_ref_local_loop_fresh_variable;
+  int sum = 0;
+  task automatic add_later(ref int x, input int d); #d sum += x; endtask
+  task automatic caller;
+    for (int i = 1; i <= 3; i++) begin
+      int x = i * 10;
+      fork add_later(x, i); join_none
+      x = x + 1;
+    end
+    #10;
+  endtask
+  initial begin caller(); `CHK("13.5.2-ref-local-loop-fresh-variable", sum == 11 + 21 + 31) end
+endmodule
+//@rule 13.5.2-ref-local-aggregate-parts
+module r_13_5_2_ref_local_aggregate_parts;
+  typedef struct { int f; int g [2]; } s_t;
+  function automatic void set(ref int x, input int v); x = v; endfunction
+  function automatic bit caller;
+    s_t s; int arr [3]; logic [7:0] vec;
+    set(s.f, 3); set(s.g[1], 4); set(arr[2], 9);
+    return s.f == 3 && s.g[1] == 4 && arr[2] == 9;
+  endfunction
+  initial `CHK("13.5.2-ref-local-aggregate-parts", caller())
+endmodule
+//@rule 13.5.2-ref-local-passed-on
+module r_13_5_2_ref_local_passed_on;
+  function automatic void inc(ref int x); x++; endfunction
+  task automatic mid(ref int y); inc(y); #2 inc(y); endtask
+  task automatic caller;
+    int v = 5;
+    fork mid(v); begin #1 `CHK("13.5.2-ref-local-passed-on/a", v == 6) end join
+    `CHK("13.5.2-ref-local-passed-on/b", v == 7)
+  endtask
+  initial caller();
+endmodule
+//@rule 13.5.2-ref-local-string-and-real
+module r_13_5_2_ref_local_string_and_real;
+  function automatic void app(ref string s, ref real r); s = {s, "x"}; r = r * 2.0; endfunction
+  function automatic bit caller;
+    string s = "a"; real r = 1.5;
+    app(s, r); app(s, r);
+    return s == "axx" && r == 6.0;
+  endfunction
+  initial `CHK("13.5.2-ref-local-string-and-real", caller())
+endmodule

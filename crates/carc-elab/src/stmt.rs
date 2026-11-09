@@ -96,6 +96,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             if m.kind() != YK::Variable {
                 continue;
             }
+            self.alloc_box(m);
             let Some(init) = m.initializer() else {
                 continue;
             };
@@ -117,6 +118,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let v = self.fit(v, ty);
             self.b.write(p, v, WriteKind::Blocking);
         }
+    }
+
+    /// An automatic local passed to a `ref` formal lives in a box object created each time its
+    /// declaration is reached (LRM 13.5.2: the callee holds a reference to the variable).
+    fn alloc_box(&mut self, m: sv_lang::Symbol<'d>) {
+        let Some(&(cty, vty)) = self.cx.classes.boxed.get(&m.id()) else {
+            return;
+        };
+        let ty = m
+            .declared_type()
+            .or_else(|| m.value_type())
+            .and_then(|t| self.lty(&t).ok());
+        if ty != Some(vty) {
+            return;
+        }
+        let fresh = match self.boxes.get(&m.id()) {
+            Some(&(h, _, _)) => h,
+            None => self.b.local(&format!("$box_{}", m.name()), cty),
+        };
+        let o = self.b.emit(cty, carc_ir::Op::New { ty: cty, args: vec![] });
+        self.b.assign(carc_ir::Place::Local(fresh), o);
+        self.boxes.insert(m.id(), (fresh, cty, vty));
     }
 
     /// The scope number of the named block `blk` (statement `s`) if `disable` needs the

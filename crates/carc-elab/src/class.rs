@@ -75,6 +75,10 @@ pub(crate) struct ClassTable {
     pub cov: HashMap<SymbolId, (ClassId, FuncId)>,
     /// A class type was lowered for non-class code (class diagnostics count only then).
     pub used: AtomicBool,
+    /// Automatic locals that are passed to a `ref` formal (LRM 13.5.2): each lives in a one-field
+    /// box object so the callee can address it (`Place::ClassField` of the box handle). Local
+    /// symbol to `(box class type, type of the value)`.
+    pub boxed: HashMap<SymbolId, (TypeId, TypeId)>,
 }
 
 impl ClassTable {
@@ -137,6 +141,8 @@ pub(crate) struct ClassSet<'d> {
     pub table: ClassTable,
     pub infos: Vec<ClassInfo<'d>>,
     pending: Vec<(ClassId, SSym<'d>)>,
+    /// Box class (and its type) per value type, see [`ClassTable::boxed`].
+    box_class: HashMap<TypeId, TypeId>,
     /// Total flattened field count by class.
     nfields: Vec<u32>,
     pub msgs: Vec<Msg>,
@@ -174,6 +180,82 @@ impl<'d> ClassSet<'d> {
         self.nfields.push(0);
         self.pending.push((cid, sym));
         Some(cid)
+    }
+
+    /// Find the automatic locals below `n` that are passed to `ref` formals of module or package
+    /// subroutines and give each a box class ([`ClassTable::boxed`]).
+    pub(crate) fn scan_ref_locals(&mut self, out: &mut Design, four: bool, n: sv_lang::SemNode<'d>) {
+        if let Some(e) = n.as_expression()
+            && e.kind() == EK::Call
+            && e.is_system_call() != Some(true)
+            && let Some(sub) = e.call_subroutine()
+            && !sub.subroutine_flags().contains(MethodFlags::BUILT_IN)
+            && !sub.subroutine_flags().contains(MethodFlags::DPI_IMPORT)
+            && sub
+                .parent()
+                .is_some_and(|p| !matches!(p.kind(), YK::ClassType))
+        {
+            let formals: Vec<SSym<'d>> = sub.subroutine_arguments().collect();
+            let actuals = e.operands();
+            for (f, a) in formals.iter().zip(actuals.iter()) {
+                if f.formal_argument_direction() != sv_lang::ArgumentDirection::Ref {
+                    continue;
+                }
+                let mut r = *a;
+                loop {
+                    match r.kind() {
+                        EK::ElementSelect | EK::RangeSelect => match r.select_value() {
+                            Some(b) => r = b,
+                            None => break,
+                        },
+                        EK::MemberAccess => match r.operands().first().copied().or_else(|| r.operand()) {
+                            Some(b) => r = b,
+                            None => break,
+                        },
+                        _ => break,
+                    }
+                }
+                if r.kind() != EK::NamedValue {
+                    continue;
+                }
+                let Some(sym) = r.referenced_symbol() else {
+                    continue;
+                };
+                if sym.kind() != YK::Variable
+                    || sym.variable_lifetime() != sv_lang::VariableLifetime::Automatic
+                    || !sym
+                        .parent()
+                        .is_some_and(|p| matches!(p.kind(), YK::StatementBlock | YK::Subroutine))
+                    || self.table.boxed.contains_key(&sym.id())
+                {
+                    continue;
+                }
+                let Some(t) = sym.declared_type().or_else(|| sym.value_type()) else {
+                    continue;
+                };
+                self.declare_type(out, &t);
+                let Ok(vty) = lower_type(&mut out.types, &t, four, &self.table) else {
+                    continue;
+                };
+                let cty = match self.box_class.get(&vty) {
+                    Some(&c) => c,
+                    None => {
+                        let mut c = Class::new("__Vbox", None);
+                        c.fields.push((carc_ir::Symbol::new("v"), vty));
+                        let cid = out.classes.push(c);
+                        let cty = out.types.intern(carc_ir::Type::Class(cid));
+                        self.table.base.push(None);
+                        self.nfields.push(1);
+                        self.box_class.insert(vty, cty);
+                        cty
+                    }
+                };
+                self.table.boxed.insert(sym.id(), (cty, vty));
+            }
+        }
+        for c in n.children() {
+            self.scan_ref_locals(out, four, c);
+        }
     }
 
     /// Declare every class a type names (a variable's type, an element type, a struct member).

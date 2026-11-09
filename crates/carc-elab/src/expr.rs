@@ -186,6 +186,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Inside the expansion of a `with` clause: the local holding `item.index`.
     pub with_index: Option<(LocalId, TypeId)>,
     pub inited: HashSet<SymbolId>,
+    /// Automatic locals living in a box object (`ClassTable::boxed`): the local holding the box
+    /// handle, the box class type and the value type.
+    pub boxes: HashMap<SymbolId, (LocalId, TypeId, TypeId)>,
     /// Compound assignment: the current value of the left-hand side, for `LValueReference`.
     pub lv_stack: Vec<(Place, TypeId, ValueId)>,
     /// Set by an rvalue select: the outermost unpacked select clamps an out-of-range index to the
@@ -303,6 +306,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             locals: HashMap::new(),
             with_index: None,
             inited: HashSet::new(),
+            boxes: HashMap::new(),
             lv_stack: Vec::new(),
             clamp_mid: false,
             queue_stack: Vec::new(),
@@ -1145,6 +1149,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return Some((Place::Var(self.cx.shadow_of(v)), ty));
             }
             return Some((Place::Var(v), ty));
+        }
+        if let Some(&(h, cty, vty)) = self.boxes.get(&id) {
+            let hv = self.b.read(Place::Local(h), cty);
+            return Some((Place::ClassField(hv, carc_ir::id::<carc_ir::FieldId>(0)), vty));
         }
         if let Some(&(l, t)) = self.locals.get(&id) {
             return Some((Place::Local(l), t));

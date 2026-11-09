@@ -334,6 +334,7 @@ endmodule
 module r_9_4_2_3_iff_multi;
   logic a = 0, b = 0, en = 1; int n = 0;
   always @(a iff en or b iff !en) n++;
+  // LRM 9.4.2.3: iff is evaluated when the event occurs: at #2 b changes while en is still 1, so en = 0 later in that step must not let it count
   initial begin #1 a = 1; #1 b = 1; en = 0; #1 b = 0; #1 `CHK("9.4.2.3-iff-multi", n == 2) end
 endmodule
 //@rule 9.4.3-wait
@@ -370,7 +371,8 @@ endmodule
 module r_9_4_5_intra_assignment_repeat;
   int a = 0, b = 5; logic clk = 0;
   initial begin a = repeat (2) @(posedge clk) b; end
-  initial begin #1 clk = 1; #1 clk = 0; b = 6; #1 clk = 1; #1 `CHK("9.4.5-intra-assignment-repeat", a == 6) end
+  // LRM 9.4.5: the right-hand side is evaluated before the wait, so b = 6 later does not count
+  initial begin #1 clk = 1; #1 clk = 0; b = 6; #1 clk = 1; #1 `CHK("9.4.5-intra-assignment-repeat", a == 5) end
 endmodule
 //@rule 9.4.5-intra-assignment-zero
 module r_9_4_5_intra_assignment_zero;
@@ -520,4 +522,60 @@ module r_9_7_process_self_compare;
     fork p3 = process::self(); join
     `CHK("9.7-process-self-compare", p1 == p2 && p1 != p3)
   end
+endmodule
+//@rule 9.7-process-suspend-delayed-wake
+module r_9_7_process_suspend_delayed_wake;
+  process p; int v = 0; event e;
+  initial begin
+    fork begin p = process::self(); @e; v = 1; end join_none
+    #1 p.suspend(); -> e; #1 `CHK("9.7-process-suspend-delayed-wake/a", v == 0 && p.status() == process::SUSPENDED)
+    p.resume(); #1 `CHK("9.7-process-suspend-delayed-wake/b", v == 1 && p.status() == process::FINISHED)
+  end
+endmodule
+//@rule 9.6.2-disable-class-task-from-other-process
+module r_9_6_2_disable_class_task_from_other_process;
+  int a = 0, b = 0;
+  task automatic t1; #5 a = 1; endtask
+  task automatic t2; #5 b = 1; endtask
+  initial begin fork t1; t2; join_none #20 `CHK("9.6.2-disable-class-task-from-other-process", a == 0 && b == 1) end
+  initial begin #2 disable t1; end
+endmodule
+//@rule 9.6.2-disable-fork-nested-block-repeat
+module r_9_6_2_disable_fork_nested_block_repeat;
+  int n = 0;
+  initial begin
+    fork begin : blk1 #3 n++; end join_none
+    fork begin : blk2 #3 n += 10; end join_none
+    #1 disable blk1; disable blk1; disable blk2;
+    #5 `CHK("9.6.2-disable-fork-nested-block-repeat", n == 0)
+  end
+endmodule
+//@rule 9.4.5-intra-nb-event
+module r_9_4_5_intra_nb_event;
+  int a = 0, b = 5, c = 0; logic clk = 0;
+  initial begin a <= @(posedge clk) b; b = 6; c <= repeat (2) @(posedge clk) b; end
+  initial begin #1 clk = 1; #1 clk = 0; b = 7; #1 clk = 1; #1 `CHK("9.4.5-intra-nb-event", a == 5 && c == 6) end
+endmodule
+//@rule 9.4.1-delay-negative-32bit
+module r_9_4_1_delay_negative_32bit;
+  int hit = 0; longint d = -1;
+  initial begin #(-1); hit = 1; end // 2^64-1 ticks
+  initial begin #d; hit = 2; end
+  initial begin #1000 `CHK("9.4.1-delay-negative-32bit", hit == 0) end
+endmodule
+//@rule 9.4.2.3-iff-inline
+module r_9_4_2_3_iff_inline;
+  logic clk = 0, en = 0; int n = 0;
+  initial begin
+    @(posedge clk iff en); n = 1;
+    @(negedge clk iff en); n = 2;
+  end
+  initial begin #1 clk = 1; #1 clk = 0; en = 1; #1 clk = 1; #1 `CHK("9.4.2.3-iff-inline/a", n == 1) #1 clk = 0; #1 `CHK("9.4.2.3-iff-inline/b", n == 2) end
+endmodule
+//@rule 9.4.2-event-expression-edge
+module r_9_4_2_event_expression_edge;
+  logic a = 0, b = 1; int n = 0, m = 0;
+  initial forever begin @(posedge (a & b)); n++; end
+  initial forever begin @(a | b); m++; end
+  initial begin #1 a = 1; #1 a = 0; #1 b = 0; #1 a = 1; #1 b = 1; #1 `CHK("9.4.2-event-expression-edge", n == 2 && m == 2) end
 endmodule

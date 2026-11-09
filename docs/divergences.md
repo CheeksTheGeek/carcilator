@@ -757,3 +757,25 @@ against the LRM text (see `docs/lrm/verilator-regress-triage.md`). Carcilator fa
 Static units of the native schedule that draw numbers run as their process (a guard selects the process's RNG); a unit of a
 Definition with several instances is run by the event kernel instead. Test: `crates/carcilator/tests/random_stability.rs`,
 `tests/lrm/rand/stability_18_14`.
+
+## Process, synchronisation and program semantics (lane v8-fproc)
+
+* **Programs (24.3, 24.7).** Program `initial` procedures and their forked descendants run in the Reactive region and
+  the run ends (an implicit `$finish`, silent: no `- file:line: Verilog $finish` line) once every one of them has
+  ended; `$exit` ends the initial procedures of its own program. Verilator treats a program as a module. In native
+  code a program thread's `<=` and `#0` use the ordinary NBA and Inactive regions (the interpreter has Re-NBA and
+  Re-Inactive); the order can differ from the interpreter when a reactive thread writes with `<=`.
+* **Typeless `mailbox` (15.4.9).** One mailbox keeps tag, bit vector (at most 512 bits), real, string and class-handle
+  queues; a message is retrieved only into a variable of an equivalent type (width, signedness, four-state, class), else
+  `try_get`/`try_peek` return -1 and `get`/`peek` print `%Error` and return -1 without removing it. A string literal
+  is a `string` message. Messages of other types (unpacked aggregates, events) are rejected at elaboration.
+* **`ref` arguments (13.5.2).** A `ref` (and an `event`) actual that is a variable, class property or package variable,
+  or a member / fixed-array element of one, is passed by reference: the call goes to a clone of the subroutine whose
+  formal is the caller's place (indices and handles evaluated at the call). Actuals that are locals of the caller,
+  elements of dynamic arrays / queues / associative arrays (outdated references, 13.5.2), class methods and package
+  functions keep the copy-in/copy-out of before. `CARC_NO_REF_CLONES=1` turns the clones off.
+* **`iff` guards and event expressions (9.4.2).** `@(a iff g or b iff h)`, an `iff` guard outside an `always`
+  leading event, and `@(a & b)` / `@(posedge expr)` wait in a loop that compares values at wake-up; the guard is
+  evaluated when the waiting process resumes, not at the instant of the update event.
+* **`wait_order` (15.5.4)** is supported; Verilator rejects it (`t_wait_order` expects that error).
+* **Delays of 2^64 - 1 ticks** (`#d` with `d = -1`, LRM 9.4.1) never expire; before they wrapped the time.

@@ -179,6 +179,35 @@ impl<'d> Interp<'d> {
                     .clone()
                     .unwrap_or(Value::Handle(None))
             }
+            SysFn::ProgExit => {
+                if let Some(pi) = self.meta[_tid].prog_inst {
+                    for t in 1..self.meta.len() {
+                        if self.meta[t].prog_inst == Some(pi) && self.meta[t].alive {
+                            self.kill(t);
+                        }
+                    }
+                }
+                Value::Void
+            }
+            SysFn::ProcSuspend | SysFn::ProcResume => {
+                let Some(Value::Handle(Some(o))) = ids.first().map(|v| &fr.vals[v.index()]) else {
+                    return Err("null object dereference".into());
+                };
+                let t = match &o.fields.borrow()[0] {
+                    Value::Bits(b) => b.to_u64().unwrap_or(0) as usize,
+                    _ => 0,
+                };
+                if t > 0 && self.meta[t].alive {
+                    if *f == SysFn::ProcSuspend {
+                        self.meta[t].suspended = true;
+                    } else if std::mem::take(&mut self.meta[t].suspended)
+                        && std::mem::take(&mut self.meta[t].susp_pending)
+                    {
+                        self.wake(t);
+                    }
+                }
+                Value::Void
+            }
             SysFn::ProcStatus | SysFn::ProcKill => {
                 let Some(Value::Handle(Some(o))) = ids.first().map(|v| &fr.vals[v.index()]) else {
                     return Err("null object dereference".into());
@@ -198,6 +227,8 @@ impl<'d> Interp<'d> {
                         4
                     } else if !m.alive {
                         0
+                    } else if m.suspended {
+                        3
                     } else if t == _tid {
                         1
                     } else {

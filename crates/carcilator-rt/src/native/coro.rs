@@ -258,6 +258,10 @@ impl<W: 'static> Kernel<W> {
         let t = self.new_thread(coro_run::<W>, inst, false);
         // A process the running one creates takes its RNG seed from the creator's (18.14.1).
         self.ctx.rng_fork(t + 1);
+        self.th[t as usize].prog = self.th[parent as usize].prog;
+        if self.th[parent as usize].region == super::kernel::REGION_REACTIVE {
+            self.th[t as usize].region = super::kernel::REGION_REACTIVE;
+        }
         self.co.slot(t);
         self.co.slot(parent);
         self.co.group[t as usize] = group;
@@ -331,6 +335,7 @@ impl<W: 'static> Kernel<W> {
     /// The future of `tid` completed (`sched.rs` `thread_done`).
     pub(crate) fn thread_finished(&mut self, tid: u32) {
         self.th[tid as usize].alive = false;
+        self.prog_dirty |= self.th[tid as usize].prog != u32::MAX;
         self.proc_ended(tid);
         self.child_done(tid);
     }
@@ -345,6 +350,7 @@ impl<W: 'static> Kernel<W> {
             let t = &mut self.th[tid as usize];
             t.alive = false;
             t.epoch += 1;
+            self.prog_dirty |= self.th[tid as usize].prog != u32::MAX;
             self.co.futs[tid as usize] = None;
             self.co.killed[tid as usize] = true;
             self.proc_ended(tid);
@@ -352,6 +358,19 @@ impl<W: 'static> Kernel<W> {
         }
         for c in kids {
             self.kill(c);
+        }
+    }
+
+    /// `$exit` by `tid`: end every thread of its program (a thread outside programs: ignored).
+    pub fn prog_exit(&mut self, tid: u32) {
+        let p = self.th[tid as usize].prog;
+        if p == u32::MAX {
+            return;
+        }
+        for t in 0..self.th.len() as u32 {
+            if self.th[t as usize].prog == p && self.th[t as usize].alive {
+                self.kill(t);
+            }
         }
     }
 
@@ -541,10 +560,29 @@ impl<W: 'static> Kernel<W> {
             4
         } else if !self.th[t as usize].alive {
             0
+        } else if self.th[t as usize].suspended {
+            3
         } else if t == self.cur {
             1
         } else {
             2
+        }
+    }
+
+    /// `p.suspend()`.
+    pub fn proc_suspend(&mut self, p: &Value) {
+        let Ok(t) = self.proc_tid(p) else { return };
+        if self.th[t as usize].alive {
+            self.th[t as usize].suspended = true;
+        }
+    }
+
+    /// `p.resume()`.
+    pub fn proc_resume(&mut self, p: &Value) {
+        let Ok(t) = self.proc_tid(p) else { return };
+        let m = &mut self.th[t as usize];
+        if m.alive && std::mem::take(&mut m.suspended) && std::mem::take(&mut m.susp_pending) {
+            self.wake(t);
         }
     }
 

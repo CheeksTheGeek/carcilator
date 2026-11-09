@@ -699,6 +699,7 @@ impl<'d> Interp<'d> {
             return;
         }
         self.meta[tid].alive = false;
+        self.prog_dirty |= self.meta[tid].prog_inst.is_some();
         self.meta[tid].killed = true;
         self.meta[tid].epoch += 1;
         let kids = std::mem::take(&mut self.meta[tid].children);
@@ -739,6 +740,10 @@ impl<'d> Interp<'d> {
     pub(crate) fn run_thread(&mut self, tid: usize) -> Res<()> {
         self.meta[tid].queued = false;
         if !self.meta[tid].alive {
+            return Ok(());
+        }
+        if self.meta[tid].suspended {
+            self.meta[tid].susp_pending = true;
             return Ok(());
         }
         // a violation report flush point (LRM 12.5.3.1): the process resumes
@@ -822,6 +827,7 @@ impl<'d> Interp<'d> {
     }
 
     fn thread_done(&mut self, tid: usize) -> Res<()> {
+        self.prog_dirty |= self.meta[tid].prog_inst.is_some();
         if self.meta[tid].group.is_some() {
             self.meta[tid].alive = false;
             self.proc_ended(tid);
@@ -1130,13 +1136,14 @@ impl<'d> Interp<'d> {
                             &mut self.regions.inactive
                         };
                         q.push_back(Item::Run(tid, run_gen));
-                    } else {
-                        let t = self.ctx.time + ticks;
+                    } else if let Some(t) = self.ctx.time.checked_add(ticks) {
                         self.timeq
                             .entry(t)
                             .or_default()
                             .push(Item::Run(tid, run_gen));
                     }
+                    // else: a delay past the end of simulated time (LRM 9.4.1: a negative amount
+                    // is a huge unsigned one) never expires
                     return Ok(Outcome::Suspended);
                 }
                 Terminator::Wait { event, resume } => {
@@ -1365,6 +1372,7 @@ impl<'d> Interp<'d> {
             woke: false,
         });
         let (program, driver) = (self.meta[tid].program, self.meta[tid].driver);
+        let prog_inst = self.meta[tid].prog_inst;
         let mut anc = self.meta[tid].anc.clone();
         anc.extend(self.meta[tid].scopes.iter().map(|e| (e.scope, e.inst)));
         for &b in branches {
@@ -1382,6 +1390,7 @@ impl<'d> Interp<'d> {
             let cid = self.new_thread(Meta {
                 alive: true,
                 program,
+                prog_inst,
                 driver,
                 parent: Some(tid),
                 group: Some(gid),
@@ -2017,6 +2026,17 @@ impl<'d> Interp<'d> {
                 self.run_postponed_procs()?;
                 self.settle()?;
             }
+            if self.prog_dirty {
+                // LRM 24.3: the simulation ends once every thread that originates in a program
+                // `initial` procedure has ended (an implicit `$finish`).
+                self.prog_dirty = false;
+                if self.finish.is_none()
+                    && !self.meta.iter().any(|m| m.prog_inst.is_some() && m.alive)
+                {
+                    self.ctx.got_finish = true;
+                    self.finish = Some(ExitStatus::Finish);
+                }
+            }
             if self.finish.is_some() {
                 break;
             }
@@ -2379,9 +2399,13 @@ impl<'d> Interp<'d> {
         };
         let sched_key = self.static_key(def, key);
         let observed = std::mem::take(&mut self.next_observed);
+        let prog_inst = (kind == ProcKindX::Initial && self.d.defs[def].kind == DefKind::Program)
+            .then_some(inst.index());
+        self.prog_started |= prog_inst.is_some();
         let tid = self.new_thread(Meta {
             alive: true,
             program,
+            prog_inst,
             observed,
             driver,
             proc_info: Some(pi.clone()),

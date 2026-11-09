@@ -483,19 +483,34 @@ impl<'d> ClassSet<'d> {
             "process" => StdKind::Process,
             _ => return None,
         };
+        let mut typeless = false;
         let elem = if kind == StdKind::Mailbox {
             let put = sym.members().find(|m| m.name() == "put")?;
             let a = put.subroutine_arguments().next()?;
             let t = a.declared_type().or_else(|| a.value_type())?;
-            self.declare_type(out, &t);
-            match lower_type(&mut out.types, &t, four, &self.table) {
-                Ok(t) => Some(t),
-                Err(_) => return None,
+            if t.is_untyped_type() {
+                // `mailbox` without a parameter: the type of `put`'s argument is `untyped`.
+                typeless = true;
+            } else {
+                self.declare_type(out, &t);
+            }
+            if typeless {
+                None
+            } else {
+                match lower_type(&mut out.types, &t, four, &self.table) {
+                    Ok(t) => Some(t),
+                    Err(_) => return None,
+                }
             }
         } else {
             None
         };
-        Some(StdInfo { kind, elem })
+        Some(StdInfo {
+            kind,
+            elem,
+            typeless,
+            four,
+        })
     }
 
     fn define_one(&mut self, out: &mut Design, four: bool, cid: ClassId, sym: SSym<'d>) {
@@ -801,6 +816,10 @@ pub(crate) fn build_class<'d>(
         waits: Vec::new(),
         eos: Vec::new(),
         seq_events: Vec::new(),
+        allow_clones: false,
+        clone_reqs: Vec::new(),
+        ext_disables: None,
+        clone_ids: std::collections::HashMap::new(),
         samp: Default::default(),
         drive: None,
         in_class: true,
@@ -1088,6 +1107,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     ) -> Option<carc_ir::ValueId> {
         let base = self.cx.classes.base[cid.index()]?;
         let this = self.this_value(span)?;
+        if self.cx.classes.std.contains_key(&base) {
+            // A class derived from `semaphore`/`mailbox`: the built-in constructor is inline.
+            self.set_loc(span);
+            let bty = self.b.types().intern(carc_ir::Type::Class(base));
+            self.std_ctor(this, bty, args);
+            return Some(self.b.uint(1, 0));
+        }
         let mut vals = Vec::new();
         for a in args {
             let v = self.expr(*a);

@@ -51,6 +51,150 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         Some(self.delay_value(e))
     }
 
+    /// `wait` on `ev` and continue at `resume`. When the control `event_expr` just read has `iff`
+    /// guards the caller cannot apply, or an expression instead of a signal, the wait is a loop:
+    /// each wake-up checks whether a signal of the control really had its event (value change or
+    /// edge, compared with the value before the wait) with its guard true, and waits again if not.
+    pub(crate) fn wait_event(&mut self, ev: EventExpr, resume: carc_ir::BlockId) {
+        use carc_ir::{BinOp, Op, Place};
+        let Some(plan) = self.pending_plan.take() else {
+            self.b.wait(ev, resume);
+            return;
+        };
+        let (lp, woke) = (self.b.new_block(), self.b.new_block());
+        self.b.jump(lp);
+        self.b.switch_to(lp);
+        let mut snaps = Vec::new();
+        for lt in &plan {
+            let v = self.expr(lt.expr);
+            let ty = self.b.ty(v);
+            let l = self.b.local("$ev_snap", ty);
+            self.b.assign(Place::Local(l), v);
+            snaps.push((l, ty));
+        }
+        // Every change wakes the loop, so the value it keeps is the one just before the change
+        // and the edges are found by comparing.
+        let ev = EventExpr {
+            terms: ev
+                .terms
+                .into_iter()
+                .map(|mut t| {
+                    if t.edge != Edge::Event {
+                        t.edge = Edge::Change;
+                    }
+                    t
+                })
+                .collect(),
+        };
+        self.b.wait(ev, woke);
+        self.b.switch_to(woke);
+        let bit = self.b.types().bits(1, false, false);
+        let mut any = self.b.uint(1, 0);
+        for (lt, (l, ty)) in plan.iter().zip(snaps) {
+            let cur = self.expr(lt.expr);
+            let old = self.b.read(Place::Local(l), ty);
+            let is_bits = self.b.types().bits_info(ty).is_some();
+            let fired = match lt.edge {
+                sv_lang::EdgeKind::None if is_bits => self.b.bin(BinOp::CaseNe, cur, old),
+                sv_lang::EdgeKind::None => self.b.bin(BinOp::Ne, cur, old),
+                _ if !is_bits => {
+                    self.unsup(lt.expr.source_range(), "edge of a non-integral expression");
+                    self.b.uint(1, 0)
+                }
+                edge => {
+                    let z = self.b.uint(32, 0);
+                    let c0 = self.b.extract(cur, z, 1);
+                    let o0 = self.b.extract(old, z, 1);
+                    let (zero, one) = (self.b.uint(1, 0), self.b.uint(1, 1));
+                    let edge_of =
+                        |this: &mut Self, from: ValueId, to: ValueId, f: ValueId, t: ValueId| {
+                            // from === f && to !== f, or from is x/z and to === t
+                            let a = this.b.bin(BinOp::CaseEq, from, f);
+                            let b = this.b.bin(BinOp::CaseNe, to, f);
+                            let ab = this.b.bin(BinOp::LogAnd, a, b);
+                            let c = this.b.bin(BinOp::CaseNe, from, f);
+                            let d = this.b.bin(BinOp::CaseNe, from, t);
+                            let e = this.b.bin(BinOp::CaseEq, to, t);
+                            let cd = this.b.bin(BinOp::LogAnd, c, d);
+                            let cde = this.b.bin(BinOp::LogAnd, cd, e);
+                            this.b.bin(BinOp::LogOr, ab, cde)
+                        };
+                    match edge {
+                        sv_lang::EdgeKind::PosEdge => edge_of(self, o0, c0, zero, one),
+                        sv_lang::EdgeKind::NegEdge => edge_of(self, o0, c0, one, zero),
+                        _ => {
+                            let p = edge_of(self, o0, c0, zero, one);
+                            let n = edge_of(self, o0, c0, one, zero);
+                            self.b.bin(BinOp::LogOr, p, n)
+                        }
+                    }
+                }
+            };
+            let fired = self.fit(fired, bit);
+            let ok = match lt.guard {
+                Some(g) => {
+                    let gv = self.expr(g);
+                    let gv = self.cond_bit(gv);
+                    self.b.bin(BinOp::LogAnd, fired, gv)
+                }
+                None => fired,
+            };
+            let ok = self.fit(ok, bit);
+            any = self.b.bin(BinOp::LogOr, any, ok);
+        }
+        let _ = Op::Read;
+        self.b.branch(any, resume, lp);
+    }
+
+    /// The wait of an intra-assignment event control (LRM 9.4.5): `@(ev)`, or `repeat (n) @(ev)`,
+    /// which waits for `n` occurrences (none when `n` is not positive). False after reporting.
+    pub(crate) fn intra_event_wait(&mut self, tc: TimingControl<'d>, sp: SourceSpan) -> bool {
+        if tc.kind() != TK::RepeatedEvent {
+            let Some(ev) = self.event_expr(tc, sp) else {
+                return false;
+            };
+            let resume = self.b.new_block();
+            self.wait_event(ev, resume);
+            self.b.switch_to(resume);
+            return true;
+        }
+        let ch = tc.children();
+        let (Some(count), Some(inner)) = (
+            ch.first().and_then(|c| c.as_expression()),
+            ch.get(1).and_then(|c| c.as_timing_control()),
+        ) else {
+            self.unsup(sp, "repeated event control");
+            return false;
+        };
+        // the count keeps its own signedness: -3 waits when the variable is unsigned
+        let n = self.expr(count);
+        let int = self.b.ty(n);
+        let left = self.b.local("$repeat", int);
+        self.b.assign(carc_ir::Place::Local(left), n);
+        let (check, body, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(check);
+        self.b.switch_to(check);
+        let cur = self.b.read(carc_ir::Place::Local(left), int);
+        let z = self.b.sint(self.b.info(cur).width, 0);
+        let more = self.b.bin(carc_ir::BinOp::Gt, cur, z);
+        self.b.branch(more, body, done);
+        self.b.switch_to(body);
+        let Some(ev) = self.event_expr(inner, sp) else {
+            return false;
+        };
+        let resume = self.b.new_block();
+        self.wait_event(ev, resume);
+        self.b.switch_to(resume);
+        let cur = self.b.read(carc_ir::Place::Local(left), int);
+        let one = self.b.sint(self.b.info(cur).width, 1);
+        let dec = self.b.bin(carc_ir::BinOp::Sub, cur, one);
+        let dec = self.fit(dec, int);
+        self.b.assign(carc_ir::Place::Local(left), dec);
+        self.b.jump(check);
+        self.b.switch_to(done);
+        true
+    }
+
     /// Event terms of a `SignalEvent` / `EventList`; `None` after reporting.
     pub(crate) fn event_expr(
         &mut self,
@@ -60,12 +204,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let mut terms = Vec::new();
         self.event_guard = None;
         self.signal_events = 0;
+        self.lterms.clear();
+        self.need_plan = false;
+        self.pending_plan = None;
         if !self.event_terms(tc, span, &mut terms) {
             return None;
         }
-        if self.event_guard.is_some() && self.signal_events != 1 {
-            self.unsup(span, "event 'iff' guard on a multi-term event control");
-            return None;
+        if self.need_plan {
+            // the loop of `wait_event` applies the guards
+            self.event_guard = None;
+            self.pending_plan = Some(std::mem::take(&mut self.lterms));
+        } else if self.event_guard.is_some() && self.signal_events != 1 {
+            // several signals with one `iff`: the guard belongs to one of them
+            self.need_plan = true;
+            self.event_guard = None;
+            self.pending_plan = Some(std::mem::take(&mut self.lterms));
         }
         Some(EventExpr { terms })
     }
@@ -96,18 +249,26 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.unsup(span, "event without a signal");
                     return false;
                 };
+                let guard = ch.get(1).and_then(|c| c.as_expression());
                 if ch.len() > 1 {
-                    // `@(edge sig iff en)`: the caller guards the process body with `en`.
-                    match ch[1].as_expression() {
+                    // `@(edge sig iff en)`: the caller guards the process body with `en`; where
+                    // it cannot, `wait_event` checks the guard in a loop.
+                    match guard {
                         Some(g) if self.allow_event_guard && self.event_guard.is_none() => {
                             self.event_guard = Some(g);
                         }
-                        _ => {
+                        Some(_) => self.need_plan = true,
+                        None => {
                             self.unsup(span, "event 'iff' guard");
                             return false;
                         }
                     }
                 }
+                self.lterms.push(crate::expr::LTerm {
+                    expr: e,
+                    edge: tc.edge(),
+                    guard,
+                });
                 // A virtual interface handle that can designate several instances: wait on
                 // the member of every candidate (a change of another one wakes spuriously).
                 // `@($global_clock)`: the event of the `global clocking` block.
@@ -143,6 +304,40 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 // A constant never changes: it adds nothing to the event (LRM 9.4.2).
                 if e.constant_value().is_some() {
+                    return true;
+                }
+                // `@(a & b)`: an expression, not a signal. The event occurs when its value changes
+                // (or has the edge); the signals it reads are waited on, `wait_event` compares.
+                if matches!(
+                    e.kind(),
+                    sv_lang_kinds::ExpressionKind::BinaryOp
+                        | sv_lang_kinds::ExpressionKind::UnaryOp
+                        | sv_lang_kinds::ExpressionKind::ConditionalOp
+                        | sv_lang_kinds::ExpressionKind::Concatenation
+                ) {
+                    self.need_plan = true;
+                    let first = self.b.body().values.len();
+                    let _ = self.expr(e);
+                    let mut leaves: Vec<carc_ir::Place> = Vec::new();
+                    for vd in self.b.body().values.iter().skip(first) {
+                        if let carc_ir::Op::Read(p) = &vd.op
+                            && !matches!(p.root(), Some(carc_ir::Place::Local(_)))
+                            && !leaves.contains(p)
+                        {
+                            leaves.push(p.clone());
+                        }
+                    }
+                    if leaves.is_empty() {
+                        self.unsup(span, "event expression without a signal");
+                        return false;
+                    }
+                    for place in leaves {
+                        out.push(EventTerm {
+                            edge: Edge::Change,
+                            place,
+                            iff: None,
+                        });
+                    }
                     return true;
                 }
                 let multi = self.vif_multi(e);
@@ -237,6 +432,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             TK::ImplicitEvent => Some((Sensitivity::Implicit, inner)),
             TK::SignalEvent | TK::EventList => {
                 let ev = self.event_expr(tc, st.source_range())?;
+                if self.pending_plan.take().is_some() {
+                    // guards on several signals, or an event expression: the process waits in a
+                    // loop (`wait_event`) instead of having a sensitivity list
+                    return None;
+                }
                 Some((Sensitivity::Explicit(ev), inner))
             }
             _ => None,

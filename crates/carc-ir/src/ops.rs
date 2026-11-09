@@ -686,10 +686,19 @@ pub enum SysFn {
     /// `process::self()`: the argument is a freshly allocated process object that becomes the
     /// calling thread's process handle unless it already has one; returns the handle.
     ProcSelf,
-    /// `p.status()` -> `process::state` as an int (0 FINISHED, 1 RUNNING, 2 WAITING, 4 KILLED).
+    /// `p.status()` -> `process::state` as an int (0 FINISHED, 1 RUNNING, 2 WAITING, 3 SUSPENDED,
+    /// 4 KILLED).
     ProcStatus,
     /// `p.kill()`: end the process and its descendants.
     ProcKill,
+    /// `p.suspend()`: the process stops running until `resume`.
+    ProcSuspend,
+    /// `p.resume()`.
+    ProcResume,
+    /// `$exit` (LRM 24.7): ends every initial procedure of the calling thread's program, and
+    /// their descendants. A call from a thread that does not originate in a program initial
+    /// procedure is ignored.
+    ProgExit,
     /// A covergroup operation of the runtime coverage database (`carcilator_rt::cov::op`): `op`
     /// is the operation code, `text` its constant strings (`\u{1f}`-separated), the value
     /// arguments are widened to 128 bits. The result type says what comes back (an `int`, a real

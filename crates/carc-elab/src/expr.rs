@@ -26,6 +26,20 @@ pub(crate) struct VifMulti {
     pub places: Vec<(Place, TypeId)>,
 }
 
+/// The subroutine, the places bound to its `ref` formals and the types of their address values.
+pub(crate) type CloneKey = (SymbolId, Vec<(SymbolId, Place)>, Vec<TypeId>);
+
+/// A copy of a subroutine whose `ref` formals are replaced by places of the caller's world.
+#[derive(Clone)]
+pub(crate) struct CloneReq<'d> {
+    pub id: carc_ir::FuncId,
+    pub sym: Symbol<'d>,
+    /// Formal and the actual's place; the values the place computes its address from are
+    /// numbered holes (`ValueId` 0, 1, ...) that the clone takes as leading `input` parameters.
+    pub binds: Vec<(SymbolId, Place)>,
+    pub hole_tys: Vec<TypeId>,
+}
+
 pub(crate) struct Cx<'a, 'd> {
     pub design: &'d sv_lang::Design,
     pub all: &'a [DefInfo<'d>],
@@ -75,6 +89,15 @@ pub(crate) struct Cx<'a, 'd> {
     /// Lowering class methods: `me` names no definition, so module variables are found by
     /// searching every definition (`Lower::class_module_var`).
     pub in_class: bool,
+    /// By-reference arguments (LRM 13.5.2): the clones of subroutines made for call sites whose
+    /// `ref` actuals are places that stay valid inside the callee (a variable of the definition, a
+    /// package variable, a class property or an element of those). Only the definition's own
+    /// lowering makes clones (`defs::lower_definition`), which drains this list.
+    pub allow_clones: bool,
+    /// Named blocks that a `disable` in another process or subroutine of the definition names.
+    pub ext_disables: Option<HashSet<SymbolId>>,
+    pub clone_reqs: Vec<CloneReq<'d>>,
+    pub clone_ids: HashMap<CloneKey, carc_ir::FuncId>,
     /// The item being lowered can carry Z (`zset`): its expressions stay four-state in `nets4` mode.
     pub item_z: bool,
     /// Lowering an `initial`/`always` process (not a function or a continuous assignment).
@@ -213,6 +236,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub randseq_active: Vec<SymbolId>,
     /// The rule variables (18.17.7) of the rules being lowered, innermost last.
     pub randseq_rules: Vec<RandSeqRuleVars<'d>>,
+    /// Inside a subroutine clone: the formals bound to places of the caller's world.
+    pub ref_alias: HashMap<SymbolId, (Place, TypeId)>,
     /// Enclosing named sequential blocks of this thread and their exit blocks (`disable name`).
     pub named_blocks: Vec<(SymbolId, BlockId, bool)>,
     /// The label of the `cover` directive about to be lowered (a named block holding only it).
@@ -285,6 +310,21 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub allow_event_guard: bool,
     /// Number of `SignalEvent`s the last `event_expr` read.
     pub signal_events: u32,
+    /// The signals of the event control being read, as written (see `Lower::wait_event`).
+    pub lterms: Vec<LTerm<'d>>,
+    /// The event control needs the check loop of `wait_event`: an `iff` guard the caller does not
+    /// apply, or an expression instead of a signal.
+    pub need_plan: bool,
+    /// The check loop `wait_event` emits for the control `event_expr` just read.
+    pub pending_plan: Option<Vec<LTerm<'d>>>,
+}
+
+/// One signal of an event control: `[edge] expr [iff guard]`.
+#[derive(Clone)]
+pub(crate) struct LTerm<'d> {
+    pub expr: Expression<'d>,
+    pub edge: sv_lang::EdgeKind,
+    pub guard: Option<Expression<'d>>,
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -303,6 +343,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             exit_blk: None,
             randseq_active: Vec::new(),
             randseq_rules: Vec::new(),
+            ref_alias: HashMap::new(),
             named_blocks: Vec::new(),
             cover_label: None,
             m_path: Vec::new(),
@@ -333,6 +374,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             event_guard: None,
             allow_event_guard: false,
             signal_events: 0,
+            lterms: Vec::new(),
+            need_plan: false,
+            pending_plan: None,
         }
     }
 
@@ -1150,6 +1194,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         span: SourceSpan,
     ) -> Option<(Place, TypeId)> {
         let id = sym.id();
+        if let Some((p, t)) = self.ref_alias.get(&id) {
+            return Some((p.clone(), *t));
+        }
         if self.cx.in_class {
             let hit = self
                 .cx
@@ -3752,33 +3799,34 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.set_loc(sp);
         let nb = e.is_nonblocking() == Some(true);
         let timing = e.assignment_timing().filter(|_| !self.cx.mode.no_timing);
-        // `a <= @(ev) b;`: the right-hand side is evaluated now, a child thread waits for the
-        // event and then schedules the update (LRM 9.4.5); the issuing thread goes on.
-        if nb
-            && multi.is_none()
-            && let Some(n) = timing
-            && let Some(tc) = n
-                .as_timing_control()
-                .filter(|t| matches!(t.kind(), TK::SignalEvent | TK::EventList))
-        {
-            let Some(ev) = self.event_expr(tc, sp) else {
-                return val;
-            };
+        let ev_tc = timing.and_then(|n| n.as_timing_control()).filter(|t| {
+            matches!(
+                t.kind(),
+                TK::SignalEvent | TK::EventList | TK::RepeatedEvent
+            )
+        });
+        if nb && let Some(tc) = ev_tc {
+            // `a <= @(ev) b;` (also `repeat (n) @(ev)`): the value is taken now (kept in a local
+            // the child reads) and written in the NBA region of the time step the event occurs
+            // in (LRM 9.4.5); this process goes on at once, so a child thread waits for the event.
             let pty_v = self.b.ty(val);
             let tmp = self.b.local("$nbev", pty_v);
             self.b.write(Place::Local(tmp), val, WriteKind::Blocking);
-            let (child, resume, fired) =
-                (self.b.new_block(), self.b.new_block(), self.b.new_block());
+            let (resume, branch) = (self.b.new_block(), self.b.new_block());
             self.b.terminate(carc_ir::Terminator::Fork {
-                branches: vec![child],
+                branches: vec![branch],
                 join: carc_ir::JoinKind::JoinNone,
                 resume,
             });
-            self.b.switch_to(child);
-            self.b.wait(ev, fired);
-            self.b.switch_to(fired);
-            let v = self.b.read(Place::Local(tmp), pty_v);
-            self.b.write(p, v, WriteKind::NonBlocking { delay: None });
+            self.b.switch_to(branch);
+            if self.intra_event_wait(tc, sp) {
+                let v = self.b.read(Place::Local(tmp), pty_v);
+                if let Some(m) = multi {
+                    self.vif_multi_write(&m, v, WriteKind::NonBlocking { delay: None });
+                } else {
+                    self.b.write(p, v, WriteKind::NonBlocking { delay: None });
+                }
+            }
             self.b.jump(resume);
             self.b.switch_to(resume);
             return val;
@@ -3795,16 +3843,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else {
             if let Some(n) = timing {
                 // `a = @(ev) b;`: evaluate, wait for the event, then write.
-                let ev_tc = n
-                    .as_timing_control()
-                    .filter(|t| matches!(t.kind(), TK::SignalEvent | TK::EventList));
                 if let Some(tc) = ev_tc {
-                    let Some(ev) = self.event_expr(tc, sp) else {
+                    if !self.intra_event_wait(tc, sp) {
                         return val;
-                    };
-                    let resume = self.b.new_block();
-                    self.b.wait(ev, resume);
-                    self.b.switch_to(resume);
+                    }
                 } else if let Some(d) = self.delay_amount_of(n, sp) {
                     let resume = self.b.new_block();
                     self.b.delay(d, resume);
@@ -4092,10 +4134,46 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let mut args = Vec::new();
         let mut copy_back = Vec::new();
         let n_explicit = self.explicit_arg_count(e);
+        // `ref` (and event) actuals bound by reference: see `Cx::allow_clones`.
+        let by_ref_ok = self.cx.allow_clones
+            && own.is_some()
+            && std::env::var_os("CARC_NO_REF_CLONES").is_none();
+        let mut binds: Vec<(SymbolId, Place)> = Vec::new();
+        let mut hole_vals: Vec<ValueId> = Vec::new();
         for (i, a) in actuals.iter().enumerate() {
             let dir = formals.get(i).map_or(sv_lang::ArgumentDirection::In, |f| {
                 f.formal_argument_direction()
             });
+            if by_ref_ok
+                && let Some(f) = formals.get(i)
+                && (dir == sv_lang::ArgumentDirection::Ref
+                    || (dir == sv_lang::ArgumentDirection::In
+                        && f.declared_type()
+                            .or_else(|| f.value_type())
+                            .is_some_and(|t| t.canonical().is_event())))
+                && !names_dynamic_element(*a)
+                && let Some((p, cty)) = self.place(*a)
+                && matches!(
+                    p.root(),
+                    Some(
+                        Place::Var(_)
+                            | Place::Hier(..)
+                            | Place::Pkg(..)
+                            | Place::ClassField(..)
+                            | Place::ClassStatic(..)
+                    )
+                )
+                && self.real_mismatch(Some(*f), cty).is_none()
+            {
+                let mut tmpl = p;
+                tmpl.values_mut(&mut |v| {
+                    let k = hole_vals.len();
+                    hole_vals.push(*v);
+                    *v = carc_ir::id::<ValueId>(k);
+                });
+                binds.push((f.id(), tmpl));
+                continue;
+            }
             if dir == sv_lang::ArgumentDirection::In {
                 // A default argument is written in the callee's class scope: `this` there is
                 // the receiver, not the caller's `this`.
@@ -4150,6 +4228,30 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
         self.set_loc(sp);
+        let mut callee = callee;
+        if !binds.is_empty() {
+            let hole_tys: Vec<TypeId> = hole_vals.iter().map(|v| self.b.ty(*v)).collect();
+            let key = (sub.id(), binds.clone(), hole_tys.clone());
+            let fid = match self.cx.clone_ids.get(&key) {
+                Some(f) => *f,
+                None => {
+                    let base = self.cx.info().func_syms.len();
+                    let f = carc_ir::id::<carc_ir::FuncId>(base + self.cx.clone_reqs.len());
+                    self.cx.clone_reqs.push(CloneReq {
+                        id: f,
+                        sym: sub,
+                        binds,
+                        hole_tys,
+                    });
+                    self.cx.clone_ids.insert(key, f);
+                    f
+                }
+            };
+            callee = Callee::Func(fid);
+            let mut a2: Vec<Arg> = hole_vals.iter().map(|v| Arg::Val(*v)).collect();
+            a2.extend(args);
+            args = a2;
+        }
         let call = match multi {
             Some((h, cs)) => self.vif_dispatch(h, cs, args, ty),
             None => self.b.emit(ty, Op::Call { callee, args }),
@@ -4555,5 +4657,34 @@ fn bounds_of(w: u32, signed: bool) -> (i128, i128) {
         (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
     } else {
         (0, (1i128 << w) - 1)
+    }
+}
+
+/// Does the actual `e` select an element of a dynamically sized array, queue or associative
+/// array? Such a `ref` argument may be outdated while the callee runs (LRM 13.5.2: the element
+/// goes on existing for the callee), so it stays a copy, not a place.
+fn names_dynamic_element(e: Expression<'_>) -> bool {
+    let mut cur = e;
+    loop {
+        match cur.kind() {
+            EK::ElementSelect | EK::RangeSelect => {
+                let ops = cur.operands();
+                let Some(&base) = ops.first() else {
+                    return false;
+                };
+                if base.expr_type().is_some_and(|t| {
+                    let t = t.canonical();
+                    t.is_queue() || t.is_associative_array() || t.is_dynamically_sized_array()
+                }) {
+                    return true;
+                }
+                cur = base;
+            }
+            EK::MemberAccess => match cur.operands().first() {
+                Some(&b) => cur = b,
+                None => return false,
+            },
+            _ => return false,
+        }
     }
 }

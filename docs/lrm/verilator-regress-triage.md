@@ -145,7 +145,7 @@ Fixed in the harness or the driver flow, each with a red-first test (`xtask/test
 | 8 + 6 + 4 | VPI/DPI C++ harnesses, `+verilator+vpi+` plusargs, `$c` escapes | n/a for interp (no C++/`$c` host) |
 | 7 | DPI open-array / dynamic-array arguments (`cannot pass Dynamic`) | oracle bug; needs the interpreter's DPI host to marshal `svOpenArrayHandle`; not small |
 | 4 | no stub `.mk` for `--exe --main` | **fixed** |
-| 3 | `$readmem` error printed `Aborting...` but the process ran on | **fixed** (the error is `VL_FATAL`: exit at once) |
+| 3 | `$readmem` error printed `Aborting...` but the process ran on | **fixed** in both engines (the error is `VL_FATAL`: the thread ends at once; native `--binary` also kept running before) |
 | 1 | `$fwrite(32'h8000_0001/2, ...)` dropped | **fixed** (LRM 21.3.1 single-stream descriptors; the interpreter's own fd table still lacks multichannel descriptors for files) |
 | 1 | t_opt_table_display: order of two `always @(posedge clk)` blocks in one time step | not an LRM rule (undefined order); Verilator order differs, leave |
 | 2 | long benchmark loops killed by the 60 s interpreter timeout | expected |

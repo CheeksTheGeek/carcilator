@@ -3806,7 +3806,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let n_explicit = self.explicit_arg_count(e);
         // `ref` (and event) actuals bound by reference: see `Cx::allow_clones`.
         let by_ref_ok = self.cx.allow_clones
-            && own.is_some()
+            && (own.is_some() || matches!(callee, Callee::Pkg(..)))
             && std::env::var_os("CARC_NO_REF_CLONES").is_none();
         let mut binds: Vec<(SymbolId, Place)> = Vec::new();
         let mut hole_vals: Vec<ValueId> = Vec::new();

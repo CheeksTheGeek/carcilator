@@ -1,0 +1,63 @@
+# probe urandom
+PASS 18.13.1.urandom-varies
+# probe urandom_seed
+PASS 18.13.1.urandom-seed-deterministic
+PASS 18.13.1.urandom-seed-differs
+# probe urandom_range
+PASS 18.13.2.urandom_range-within-bounds
+PASS 18.13.2.urandom_range-endpoints-reached
+PASS 18.13.2.urandom_range-swapped-args
+# probe urandom_range_single
+PASS 18.13.2.urandom_range-zero-max
+# probe srandom
+PASS 18.13.3.srandom-same-seed-same-sequence
+PASS 18.13.3.successive-values-differ
+# probe srandom_different
+PASS 18.13.3.srandom-different-seed-different-value
+# probe randstate
+PASS 18.13.4.get-set-randstate-replays
+# probe randstate_process
+PASS 18.13.5.process-set-randstate-replays
+# probe process_srandom
+PASS 18.13.3.process-srandom
+# probe stability_same_construction
+PASS 18.14.3.objects-get-different-seeds
+# probe stability_thread
+PASS 18.14.2.threads-get-independent-streams
+# probe seeded_randomize
+PASS 18.15.manual-seeding-reproducible
+# probe randcase
+PASS 18.16.randcase-weights-1
+PASS 18.16.randcase-weights-2
+PASS 18.16.randcase-weights-3
+# probe randcase_zero
+PASS 18.16.randcase-zero-weight-never
+# probe randcase_expr_weight
+PASS 18.16.randcase-expression-weights
+# probe randcase_statement_block
+PASS 18.16.randcase-block-item
+# probe randsequence_basic
+PASS 18.17.randsequence-productions-in-order
+# probe randsequence_weights
+PASS 18.17.1.production-weights
+# probe randsequence_if_else
+PASS 18.17.2.if-else-production-true
+PASS 18.17.2.if-else-production-false
+# probe randsequence_case
+PASS 18.17.3.case-production
+PASS 18.17.3.case-production-default
+# probe randsequence_repeat
+PASS 18.17.4.repeat-production
+# probe randsequence_rand_join
+PASS 18.17.5.rand-join-all-run-once
+# probe randsequence_break_return
+PASS 18.17.6.break-aborts-sequence
+PASS 18.17.6.return-skips-rest-of-production
+# probe randsequence_value_passing
+PASS 18.17.7.production-argument-passing
+# probe randsequence_return_value
+PASS 18.17.7.production-return-value
+# probe randsequence_default_start
+PASS 18.17.randsequence-first-production-is-default-start
+# probe randsequence_nested_prod
+PASS 18.17.nested-productions

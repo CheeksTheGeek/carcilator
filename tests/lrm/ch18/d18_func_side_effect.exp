@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 18.5.12: functions in constraints shall not have output/ref/inout arguments

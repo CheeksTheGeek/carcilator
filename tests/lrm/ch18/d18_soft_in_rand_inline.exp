@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 18.5.14: soft constraint on a randc variable (soft not allowed for randc)

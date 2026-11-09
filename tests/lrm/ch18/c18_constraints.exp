@@ -1,0 +1,88 @@
+# probe inside_set
+PASS 18.5.3.inside-set-and-ranges
+PASS 18.5.3.not-inside
+PASS 18.5.3.inside-with-state-variable-bounds
+PASS 18.5.3.inside-all-items-reachable
+# probe inside_dollar
+PASS 18.5.3.inside-dollar-open-range
+# probe dist_weights
+PASS 18.5.4.dist-only-listed-values
+PASS 18.5.4.dist-eq-weights
+# probe dist_range_weights
+PASS 18.5.4.dist-range-total-weight
+PASS 18.5.4.dist-eq-vs-slash
+PASS 18.5.4.dist-range-uniform-within
+# probe dist_range_eq
+PASS 18.5.4.dist-range-eq-per-value
+# probe dist_with_constraint
+PASS 18.5.4.dist-with-other-constraint
+# probe uniqueness
+PASS 18.5.5.unique-array
+# probe unique_list
+PASS 18.5.5.unique-scalar-list
+# probe implication
+PASS 18.5.6.implication-holds
+PASS 18.5.6.implication-antecedent-false-free
+# probe implication_bidirectional
+PASS 18.5.6.implication-is-bidirectional-for-solver
+# probe if_else
+PASS 18.5.7.if-else-constraint
+PASS 18.5.7.if-else-both-branches-taken
+# probe if_else_chain
+PASS 18.5.7.if-else-if-chain
+# probe foreach
+PASS 18.5.8.1.foreach-constraint
+# probe foreach_adjacent
+PASS 18.5.8.1.foreach-index-arithmetic
+# probe foreach_dynamic
+PASS 18.5.8.1.foreach-dynamic-array
+# probe foreach_2d
+PASS 18.5.8.1.foreach-multidimensional
+# probe reduction
+PASS 18.5.8.2.array-reduction-sum
+# probe global_constraint
+PASS 18.5.9.global-constraint-across-objects
+# probe solve_before
+PASS 18.5.10.solve-before-distribution
+# probe no_solve_before
+PASS 18.5.10.no-solve-before-joint-uniform
+# probe static_constraint
+PASS 18.5.11.static-constraint-mode-shared
+# probe function_in_constraint
+PASS 18.5.12.function-call-in-constraint
+# probe function_state_var
+PASS 18.5.12.function-no-args-in-constraint
+# probe guards
+PASS 18.5.13.guard-prevents-null-dereference
+# probe guard_value
+PASS 18.5.13.guard-true-applies-constraint
+# probe soft_basic
+PASS 18.5.14.soft-satisfied-when-feasible
+# probe soft_discarded
+PASS 18.5.14.soft-discarded-on-conflict
+# probe soft_priority
+PASS 18.5.14.1.soft-derived-class-higher-priority
+# probe soft_priority_order
+PASS 18.5.14.1.soft-later-constraint-higher-priority
+# probe soft_inline
+PASS 18.5.14.1.soft-vs-inline-hard
+# probe soft_disable
+PASS 18.5.14.2.soft-conflict-with-disjunction
+# probe disable_soft
+PASS 18.5.14.2.disable-soft
+# probe inheritance
+PASS 18.5.2.constraint-inheritance-both-apply
+# probe override
+PASS 18.5.2.same-name-constraint-overrides
+# probe extern_constraint
+PASS 18.5.1.explicit-external-constraint
+# probe implicit_extern
+PASS 18.5.1.implicit-external-constraint
+# probe pure_constraint
+PASS 18.5.2.pure-constraint-implemented
+# probe expr_ops
+PASS 18.5.expression-operators-in-constraints
+# probe mult_and_shifts
+PASS 18.5.arithmetic-multiplication
+# probe modulo_div
+PASS 18.5.arithmetic-div-mod

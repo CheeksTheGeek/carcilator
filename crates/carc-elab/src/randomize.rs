@@ -759,6 +759,8 @@ pub(crate) struct Pb<'d> {
     /// The variable the receiver of `recv.randomize() with {...}` names: slang binds `this.x`
     /// in the block as `recv.x`.
     pub recv_sym: Option<SymbolId>,
+    /// The receiver when it is a member select (`a.b.randomize() with { a.b.x < 3 }`).
+    pub recv_expr: Option<Expression<'d>>,
     /// The handle chain of the nested object whose constraints are being translated.
     pub prefix: Vec<SymbolId>,
     /// `std::randomize` arguments that are expressions (`obj.x`, `a[i]`): the expression and
@@ -791,6 +793,7 @@ impl<'d> Pb<'d> {
             items: HashMap::new(),
             fitems: HashMap::new(),
             recv_sym: None,
+            recv_expr: None,
             prefix: Vec::new(),
             exprs: Vec::new(),
             defer_ok: false,
@@ -978,10 +981,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             EK::MemberAccess => {
                 let base = e.operands().first().copied().or_else(|| e.operand())?;
                 let f = e.member_symbol()?;
-                let is_this = base.kind() == EK::NamedValue
+                let is_this = (base.kind() == EK::NamedValue
                     && base.referenced_symbol().is_some_and(|s| {
                         s.name() == "this" || pb.recv_sym.as_ref().is_some_and(|r| *r == s.id())
-                    });
+                    }))
+                    || pb.recv_expr.is_some_and(|r| expr_same(r, base));
                 let mut k = if is_this {
                     pb.prefix.clone()
                 } else {
@@ -1011,10 +1015,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             EK::MemberAccess => {
                 let base = e.operands().first().copied().or_else(|| e.operand())?;
                 let f = e.member_symbol()?;
-                let is_this = base.kind() == EK::NamedValue
+                let is_this = (base.kind() == EK::NamedValue
                     && base.referenced_symbol().is_some_and(|s| {
                         s.name() == "this" || pb.recv_sym.as_ref().is_some_and(|r| *r == s.id())
-                    });
+                    }))
+                    || pb.recv_expr.is_some_and(|r| expr_same(r, base));
                 let mut k = if is_this {
                     pb.prefix.clone()
                 } else {
@@ -2946,6 +2951,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             );
         }
         let mut pb = Pb::new(tab);
+        pb.recv_expr = recv.filter(|r| r.kind() == EK::MemberAccess);
         pb.recv_sym = recv
             .filter(|r| r.kind() == EK::NamedValue)
             .and_then(|r| r.referenced_symbol())

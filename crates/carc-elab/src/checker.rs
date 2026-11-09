@@ -9,7 +9,14 @@
 //!
 //! * an **output formal** is a variable of the instance; the instantiation behaves as a continuous
 //!   assignment of it to the actual argument (17.3). `Item::CheckerOut` is that assignment;
-//! * the **initial value of an output formal** (`output int ctr = 0`) is its variable's initialiser.
+//! * the **initial value of an output formal** (`output int ctr = 0`) is its variable's initialiser;
+//! * a **procedural instance** (in an always procedure or at the start of a begin-end block) lets its
+//!   static assertions start attempts only in the time steps that reach it (`mark_reached`,
+//!   `checker_reached`, 17.3);
+//! * **context inference** (17.4): `$inferred_clock` (`proc_clocks`, `Lower::inferred_clock`) and
+//!   `$inferred_disable` (`Lower::inferred_disable`, `defdis.rs`) are calls slang leaves unresolved;
+//! * **free variables** (17.7): random initial values and a Preponed process that re-randomises the
+//!   active ones every time step (`free_var_process`).
 
 use crate::defs::{Item, lvalue_of};
 use crate::expr::Cx;

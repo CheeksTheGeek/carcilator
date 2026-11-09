@@ -15,10 +15,10 @@ use crate::defs::{Item, lvalue_of};
 use crate::expr::Cx;
 use crate::expr::Lower;
 use carc_ir::{
-    BinOp, Body, BodyBuilder, Idx, Place, ProcKind, Sensitivity, SysFn, TypeTable, ValueId,
-    VarId, WriteKind,
+    BinOp, Body, BodyBuilder, Idx, Place, ProcKind, Sensitivity, SysFn, TypeTable, ValueId, VarId,
+    WriteKind,
 };
-use sv_lang::{Statement, SyntaxTree, Symbol as SSym};
+use sv_lang::{Statement, Symbol as SSym, SyntaxTree};
 use sv_lang_kinds::{SymbolKind as YK, SyntaxKind as SK};
 
 /// Is checker instance `inst` instantiated in procedural code (a `CheckerInstanceStatement`)?
@@ -148,7 +148,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 true
             }
             None => {
-                self.unsup(span, "$inferred_clock without a clocking in the instantiation context");
+                self.unsup(
+                    span,
+                    "$inferred_clock without a clocking in the instantiation context",
+                );
                 false
             }
         }
@@ -159,8 +162,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     pub(crate) fn inferred_disable(&mut self) -> ValueId {
         let trees = self.cx.design.syntax_trees();
         let text = crate::defdis::text_for(&trees, |_| None, self.cx.checker_inst);
-        let info = self.cx.info();
-        let d = text.and_then(|t| crate::defdis::parse(&t, &|n| info.var_by_name.get(n).copied()));
+        let names = crate::defdis::name_lookup(self);
+        let d = text.and_then(|t| crate::defdis::parse(&t, &names));
         match d {
             Some(d) => self.dis_value(&d),
             None => self.b.uint(1, 0),
@@ -339,7 +342,13 @@ pub(crate) fn free_var_process<'d>(
         .free_vars
         .iter()
         .filter(|(_, f)| !f.konst && !assigned.contains(&f.sym.id()))
-        .map(|(v, f)| (*v, cx.info().var_ty[v.index()], f.sym.initializer().is_some()))
+        .map(|(v, f)| {
+            (
+                *v,
+                cx.info().var_ty[v.index()],
+                f.sym.initializer().is_some(),
+            )
+        })
         .collect();
     if vars.is_empty() {
         return;

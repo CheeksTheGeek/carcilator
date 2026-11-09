@@ -169,7 +169,7 @@ impl<'a, 'd> Cx<'a, 'd> {
 pub(crate) struct DisClear<'d> {
     pub disable: Vec<sv_lang::Expression<'d>>,
     /// The `default disable iff` condition of the scope.
-    pub default: Option<crate::defdis::DisExpr>,
+    pub default: Option<crate::defdis::DisExpr<'d>>,
     pub state: Vec<(carc_ir::VarId, u32)>,
 }
 

@@ -187,11 +187,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     /// The `default disable iff` condition that applies to assertion `s` (16.15), when the
     /// assertion has no `disable iff` of its own.
-    fn default_disable(&mut self, s: Statement<'d>) -> Option<crate::defdis::DisExpr> {
+    fn default_disable(&mut self, s: Statement<'d>) -> Option<crate::defdis::DisExpr<'d>> {
         let trees = self.cx.design.syntax_trees();
         let text = crate::defdis::text_for(&trees, |t| s.syntax(t), self.cx.checker_inst)?;
-        let info = self.cx.info();
-        let d = crate::defdis::parse(&text, &|n| info.var_by_name.get(n).copied());
+        let names = crate::defdis::name_lookup(self);
+        let d = crate::defdis::parse(&text, &names);
         if d.is_none() {
             // Not silently ignored: the assertion would fire while the design is in reset.
             self.unsup(
@@ -203,7 +203,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     }
 
     /// The value of a default disable condition.
-    fn default_disable_value(&mut self, d: &crate::defdis::DisExpr) -> ValueId {
+    fn default_disable_value(&mut self, d: &crate::defdis::DisExpr<'d>) -> ValueId {
         self.dis_value(d)
     }
 

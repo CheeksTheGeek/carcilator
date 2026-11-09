@@ -14,15 +14,17 @@ use sv_lang::{Symbol as SSym, SyntaxTree};
 use sv_lang_kinds::SyntaxKind as SK;
 
 /// A parsed default-disable condition.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum DisExpr {
+#[derive(Clone)]
+pub(crate) enum DisExpr<'d> {
     Var(VarId),
+    /// A formal argument of the enclosing checker: its actual argument expression.
+    Ex(sv_lang::Expression<'d>),
     Const(u64),
-    Not(Box<DisExpr>),
-    And(Box<DisExpr>, Box<DisExpr>),
-    Or(Box<DisExpr>, Box<DisExpr>),
-    /// `var <op> const` (`==`, `!=`, `<`, `<=`, `>`, `>=`).
-    Cmp(VarId, BinOp, u64),
+    Not(Box<DisExpr<'d>>),
+    And(Box<DisExpr<'d>>, Box<DisExpr<'d>>),
+    Or(Box<DisExpr<'d>>, Box<DisExpr<'d>>),
+    /// `operand <op> const` (`==`, `!=`, `<`, `<=`, `>`, `>=`); the operand is a `Var` or `Ex`.
+    Cmp(Box<DisExpr<'d>>, BinOp, u64),
 }
 
 #[derive(Debug, PartialEq)]
@@ -36,7 +38,9 @@ fn lex(s: &str) -> Option<Vec<Tok>> {
     let b: Vec<char> = s.chars().collect();
     let mut i = 0;
     let mut out = Vec::new();
-    const OPS: [&str; 14] = ["!==", "===", "!=", "==", "<=", ">=", "&&", "||", "<", ">", "!", "~", "(", ")"];
+    const OPS: [&str; 14] = [
+        "!==", "===", "!=", "==", "<=", ">=", "&&", "||", "<", ">", "!", "~", "(", ")",
+    ];
     while i < b.len() {
         let c = b[i];
         if c.is_whitespace() {
@@ -92,10 +96,12 @@ fn lex(s: &str) -> Option<Vec<Tok>> {
 }
 
 /// `l <op> r` of a variable and a constant (either order).
-fn cmp(l: DisExpr, op: BinOp, r: DisExpr) -> Option<DisExpr> {
+fn cmp<'d>(l: DisExpr<'d>, op: BinOp, r: DisExpr<'d>) -> Option<DisExpr<'d>> {
     match (l, r) {
-        (DisExpr::Var(v), DisExpr::Const(c)) => Some(DisExpr::Cmp(v, op, c)),
-        (DisExpr::Const(c), DisExpr::Var(v)) => {
+        (v @ (DisExpr::Var(_) | DisExpr::Ex(_)), DisExpr::Const(c)) => {
+            Some(DisExpr::Cmp(Box::new(v), op, c))
+        }
+        (DisExpr::Const(c), v @ (DisExpr::Var(_) | DisExpr::Ex(_))) => {
             let flipped = match op {
                 BinOp::Lt => BinOp::Gt,
                 BinOp::Le => BinOp::Ge,
@@ -103,19 +109,19 @@ fn cmp(l: DisExpr, op: BinOp, r: DisExpr) -> Option<DisExpr> {
                 BinOp::Ge => BinOp::Le,
                 o => o,
             };
-            Some(DisExpr::Cmp(v, flipped, c))
+            Some(DisExpr::Cmp(Box::new(v), flipped, c))
         }
         _ => None,
     }
 }
 
-struct P<'a> {
+struct P<'a, 'd> {
     t: Vec<Tok>,
     at: usize,
-    names: &'a dyn Fn(&str) -> Option<VarId>,
+    names: &'a dyn Fn(&str) -> Option<DisExpr<'d>>,
 }
 
-impl P<'_> {
+impl<'d> P<'_, 'd> {
     fn op(&mut self, o: &str) -> bool {
         if matches!(self.t.get(self.at), Some(Tok::Op(x)) if *x == o) {
             self.at += 1;
@@ -125,7 +131,7 @@ impl P<'_> {
         }
     }
 
-    fn or(&mut self) -> Option<DisExpr> {
+    fn or(&mut self) -> Option<DisExpr<'d>> {
         let mut l = self.and()?;
         while self.op("||") {
             l = DisExpr::Or(Box::new(l), Box::new(self.and()?));
@@ -133,7 +139,7 @@ impl P<'_> {
         Some(l)
     }
 
-    fn and(&mut self) -> Option<DisExpr> {
+    fn and(&mut self) -> Option<DisExpr<'d>> {
         let mut l = self.eq()?;
         while self.op("&&") {
             l = DisExpr::And(Box::new(l), Box::new(self.eq()?));
@@ -141,7 +147,7 @@ impl P<'_> {
         Some(l)
     }
 
-    fn eq(&mut self) -> Option<DisExpr> {
+    fn eq(&mut self) -> Option<DisExpr<'d>> {
         let mut l = self.rel()?;
         loop {
             let op = [
@@ -158,7 +164,7 @@ impl P<'_> {
         }
     }
 
-    fn rel(&mut self) -> Option<DisExpr> {
+    fn rel(&mut self) -> Option<DisExpr<'d>> {
         let mut l = self.un()?;
         loop {
             let op = [
@@ -175,7 +181,7 @@ impl P<'_> {
         }
     }
 
-    fn un(&mut self) -> Option<DisExpr> {
+    fn un(&mut self) -> Option<DisExpr<'d>> {
         if self.op("!") || self.op("~") {
             return Some(DisExpr::Not(Box::new(self.un()?)));
         }
@@ -187,14 +193,17 @@ impl P<'_> {
         self.at += 1;
         match t {
             Tok::Num(n) => Some(DisExpr::Const(*n)),
-            Tok::Id(n) => (self.names)(n).map(DisExpr::Var),
+            Tok::Id(n) => (self.names)(n),
             Tok::Op(_) => None,
         }
     }
 }
 
 /// Parse the text of a default-disable condition.
-pub(crate) fn parse(text: &str, names: &dyn Fn(&str) -> Option<VarId>) -> Option<DisExpr> {
+pub(crate) fn parse<'d>(
+    text: &str,
+    names: &dyn Fn(&str) -> Option<DisExpr<'d>>,
+) -> Option<DisExpr<'d>> {
     let t = lex(text)?;
     let mut p = P { t, at: 0, names };
     let e = p.or()?;
@@ -281,15 +290,61 @@ pub(crate) fn text_for(
     None
 }
 
+/// Resolves a name of a default-disable condition.
+pub(crate) type NameLookup<'d> = Box<dyn Fn(&str) -> Option<DisExpr<'d>> + 'd>;
+
+/// The names a default disable condition may use: the variables of the definition and, inside a
+/// checker, the formal arguments (their actual arguments).
+pub(crate) fn name_lookup<'d>(lw: &Lower<'_, '_, 'd, '_>) -> NameLookup<'d> {
+    let mut formals: std::collections::HashMap<String, sv_lang::Expression<'d>> =
+        std::collections::HashMap::new();
+    let mut inst = lw.cx.checker_inst;
+    while let Some(i) = inst {
+        let conns: Vec<_> = i.checker_instance_connections().collect();
+        for (k, f) in crate::checker::formals(i) {
+            if f.kind() == sv_lang_kinds::SymbolKind::AssertionPort
+                && let Some(e) = conns
+                    .get(k)
+                    .and_then(|c| c.actual())
+                    .and_then(|n| n.as_expression())
+            {
+                formals.entry(f.name().to_string()).or_insert(e);
+            }
+        }
+        inst = crate::checker::enclosing_instance(i);
+    }
+    let vars = lw.cx.info().var_by_name.clone();
+    Box::new(move |n: &str| {
+        formals
+            .get(n)
+            .map(|e| DisExpr::Ex(*e))
+            .or_else(|| vars.get(n).map(|v| DisExpr::Var(*v)))
+    })
+}
+
 impl<'d> Lower<'_, '_, 'd, '_> {
-    /// The value of a default-disable condition.
-    pub(crate) fn dis_value(&mut self, d: &DisExpr) -> ValueId {
+    fn dis_operand(&mut self, d: &DisExpr<'d>) -> Option<(ValueId, carc_ir::TypeId)> {
         match d {
             DisExpr::Var(v) => {
                 let ty = self.cx.info().var_ty[v.index()];
-                let x = self.b.read(Place::Var(*v), ty);
-                self.cond_bit(x)
+                Some((self.b.read(Place::Var(*v), ty), ty))
             }
+            DisExpr::Ex(e) => {
+                let ty = self.expr_ty(*e)?;
+                let v = self.expr(*e);
+                Some((v, ty))
+            }
+            _ => None,
+        }
+    }
+
+    /// The value of a default-disable condition.
+    pub(crate) fn dis_value(&mut self, d: &DisExpr<'d>) -> ValueId {
+        match d {
+            DisExpr::Var(_) | DisExpr::Ex(_) => match self.dis_operand(d) {
+                Some((x, _)) => self.cond_bit(x),
+                None => self.b.uint(1, 0),
+            },
             DisExpr::Const(c) => self.b.uint(1, u64::from(*c != 0)),
             DisExpr::Not(e) => {
                 let c = self.dis_value(e);
@@ -303,13 +358,14 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let (a, b) = (self.dis_value(a), self.dis_value(b));
                 self.b.bin(BinOp::LogOr, a, b)
             }
-            DisExpr::Cmp(v, op, c) => {
-                let ty = self.cx.info().var_ty[v.index()];
-                let x = self.b.read(Place::Var(*v), ty);
-                let k = self.b.uint(64, *c);
-                let k = self.fit(k, ty);
-                self.b.bin(*op, x, k)
-            }
+            DisExpr::Cmp(x, op, c) => match self.dis_operand(x) {
+                Some((x, ty)) => {
+                    let k = self.b.uint(64, *c);
+                    let k = self.fit(k, ty);
+                    self.b.bin(*op, x, k)
+                }
+                None => self.b.uint(1, 0),
+            },
         }
     }
 }

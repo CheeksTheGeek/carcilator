@@ -68,13 +68,12 @@ fn collect(chk: &Node<'_>) -> Names {
                     // `rand [const] type a = 0, b;`: the declarator names.
                     let body = t.trim_end_matches(';');
                     for part in body.split(',') {
-                        let decl = part.split('=').next().unwrap_or(part);
-                        let w = last_word(decl.trim_end_matches(|c: char| c == ']' || c == ' '));
-                        let w = if decl.contains('[') && decl.trim_end().ends_with(']') {
-                            last_word(decl.rsplit_once('[').map_or(decl, |x| x.0))
-                        } else {
-                            w
-                        };
+                        // The declarator name: before `=`, without unpacked dimensions.
+                        let mut decl = part.split('=').next().unwrap_or(part).trim_end();
+                        while decl.ends_with(']') {
+                            decl = decl.rsplit_once('[').map_or("", |x| x.0).trim_end();
+                        }
+                        let w = last_word(decl);
                         if !w.is_empty() {
                             n.free.insert(w.to_string());
                         }
@@ -112,7 +111,12 @@ fn check_checker(chk: &Node<'_>, file: &str, text: &Arc<str>, out: &mut Vec<Err>
                         && let Some(n) = lhs_name(&a)
                         && names.free.contains(&n)
                     {
-                        err(&a, &format!("continuous assignment to the free checker variable '{n}' is illegal (IEEE 1800-2023 17.7.1)"));
+                        err(
+                            &a,
+                            &format!(
+                                "continuous assignment to the free checker variable '{n}' is illegal (IEEE 1800-2023 17.7.1)"
+                            ),
+                        );
                     }
                 }
             }
@@ -122,14 +126,27 @@ fn check_checker(chk: &Node<'_>, file: &str, text: &Arc<str>, out: &mut Vec<Err>
                     match a.kind() {
                         SK::AssignmentExpression => {
                             if ff {
-                                err(&a, "only nonblocking assignments are allowed in a checker always_ff (IEEE 1800-2023 17.7.1)");
+                                err(
+                                    &a,
+                                    "only nonblocking assignments are allowed in a checker always_ff (IEEE 1800-2023 17.7.1)",
+                                );
                             }
                             if let Some(n) = lhs_name(&a) {
                                 if names.free.contains(&n) {
-                                    err(&a, &format!("blocking assignment to the free checker variable '{n}' is illegal (IEEE 1800-2023 17.7.1)"));
+                                    err(
+                                        &a,
+                                        &format!(
+                                            "blocking assignment to the free checker variable '{n}' is illegal (IEEE 1800-2023 17.7.1)"
+                                        ),
+                                    );
                                 }
                                 if names.inputs.contains(&n) {
-                                    err(&a, &format!("the input checker formal argument '{n}' shall not be modified (IEEE 1800-2023 17.2)"));
+                                    err(
+                                        &a,
+                                        &format!(
+                                            "the input checker formal argument '{n}' shall not be modified (IEEE 1800-2023 17.2)"
+                                        ),
+                                    );
                                 }
                             }
                         }
@@ -137,7 +154,12 @@ fn check_checker(chk: &Node<'_>, file: &str, text: &Arc<str>, out: &mut Vec<Err>
                             if let Some(n) = lhs_name(&a)
                                 && names.inputs.contains(&n)
                             {
-                                err(&a, &format!("the input checker formal argument '{n}' shall not be modified (IEEE 1800-2023 17.2)"));
+                                err(
+                                    &a,
+                                    &format!(
+                                        "the input checker formal argument '{n}' shall not be modified (IEEE 1800-2023 17.2)"
+                                    ),
+                                );
                             }
                         }
                         _ => {}

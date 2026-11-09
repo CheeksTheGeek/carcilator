@@ -46,3 +46,13 @@ PASS 17.6.covergroup-sample-from-sequence
 PASS 17.9.example1-window-open-covered
 PASS 17.9.example1-window-covered
 PASS 17.9.example1-violation-reported
+# probe instance_array
+PASS 17.3.checker-instance-array
+# probe nested_output
+PASS 17.3.checker-nested-output-pass
+PASS 17.3.checker-nested-output-fail
+# probe scheduling_triggered
+PASS 17.7.3.checker-scheduling-before
+PASS 17.7.3.checker-scheduling-triggered
+# probe assume_free
+PASS 17.7.2.assume-based-randomization

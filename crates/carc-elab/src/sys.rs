@@ -845,6 +845,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             | "$rising_gclk" | "$falling_gclk" | "$steady_gclk" | "$changing_gclk" => {
                 self.sampled_call(&name, e, ty)
             }
+            // `seq.triggered` (16.13.6): the hidden event of the sequence, which a process triggers at
+            // every match, is triggered for the rest of the time step.
+            "triggered"
+                if args.first().is_some_and(|a| {
+                    a.kind() == EK::AssertionInstance
+                        || a.expr_type().is_some_and(|t| t.is_sequence_type())
+                }) =>
+            {
+                match self.seq_event_var(args[0]) {
+                    Some(v) => self.b.emit(ty, Op::Triggered(carc_ir::Place::Var(v))),
+                    None => self.poison(ty),
+                }
+            }
             "triggered" => match args.first().and_then(|r| self.place(*r)) {
                 Some((p, _)) => self.b.emit(ty, Op::Triggered(p)),
                 None => self.poison(ty),

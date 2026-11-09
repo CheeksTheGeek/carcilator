@@ -296,3 +296,60 @@ module t;
     #20 $finish;
   end
 endmodule
+//// PROBE instance_array
+module t;
+  bit clk = 0; always #5 clk = ~clk; bit a = 0; int f = 0;
+  checker c(logic x, event ck);
+    assert property (@ck x) else f++;
+  endchecker
+  c arr[2](a, posedge clk);
+  // ticks 5 and 15 fail in both elements of the array
+  initial begin #22 chk("17.3.checker-instance-array", f == 4); $finish; end
+endmodule
+//// PROBE nested_output
+module t;
+  bit clk = 0; always #5 clk = ~clk; bit [3:0] x = 3; bit y = 0;
+  checker inner(logic [3:0] v, event ck, output bit hit);
+    assert property (@ck v == 4'd4) hit = 1; else hit = 0;
+  endchecker
+  checker outer(logic [3:0] w, event ck, output bit h2);
+    bit hh;
+    inner i1(w + 4'd1, ck, hh);
+    always_comb h2 = hh;
+  endchecker
+  outer o(x, posedge clk, y);
+  // the actual of inner is the expression w + 1; its output reaches the module through two levels
+  initial begin
+    #12 chk("17.3.checker-nested-output-pass", y == 1);
+    x = 4; #10 chk("17.3.checker-nested-output-fail", y == 0);
+    $finish;
+  end
+endmodule
+//// PROBE scheduling_triggered
+module t;
+  bit clk = 0; always #5 clk = ~clk; bit x = 1; bit a0;
+  checker sc(event ck, logic x, output bit a);
+    sequence s; @(posedge clk) x ##1 !x; endsequence
+    always_ff @ck a <= s.triggered;
+  endchecker
+  sc c(posedge clk, x, a0);
+  // x is 1 at tick 5 and 0 at tick 15: s ends at tick 15; the Re-NBA update of a lands in that time step
+  initial begin
+    #10 x = 0;
+    #1 chk("17.7.3.checker-scheduling-before", a0 == 0);
+    #5 chk("17.7.3.checker-scheduling-triggered", a0 == 1);
+    $finish;
+  end
+endmodule
+//// PROBE assume_free
+module t;
+  bit clk = 0; always #5 clk = ~clk; bit seen0, seen1;
+  checker cr(event clk, output bit s0, s1);
+    rand bit r;
+    m1: assume property (@clk r == 1'b1);
+    always_ff @clk begin if (r) s1 <= 1; else s0 <= 1; end
+  endchecker
+  cr c(posedge clk, seen0, seen1);
+  // the assume set {m1} constrains the free variable r: it is 1 whenever the assumption is solved
+  initial begin #400 chk("17.7.2.assume-based-randomization", seen1 && !seen0); $finish; end
+endmodule

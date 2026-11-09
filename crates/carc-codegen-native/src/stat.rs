@@ -313,6 +313,74 @@ fn bit_disjoint_writers(
     true
 }
 
+/// The unit `name` as two functions behind one entry: `slow` (the four-state emitter's code, now
+/// `<name>_s`) and `ftext` (the same unit as integer code, `<name>_f`), chosen by one test of the
+/// unknown planes of the two-plane variables the unit reads. On known inputs every operation equals
+/// its two-state counterpart and the fast body has no operation that creates X (`xbirth`), so both
+/// give the same result; a variable stored by the fast body gets a zero unknown plane.
+#[allow(clippy::too_many_arguments)]
+fn dual_unit(
+    d: &Design,
+    def: carc_ir::DefId,
+    di: usize,
+    name: &str,
+    slow: String,
+    ftext: &str,
+    rd: &[(String, usize, carc_ir::DefId)],
+    class: &carc_analyze::UnitClass,
+    body: &carc_ir::Body,
+) -> String {
+    let head = format!("pub fn {name}(");
+    let Some(i) = slow.find(&head) else {
+        return slow;
+    };
+    // the parameter list and what follows it: only the plain `{` body is wrapped
+    let Some(close) = slow[i..].find(") {\n").map(|j| i + j) else {
+        return slow;
+    };
+    let params = &slow[i + head.len()..close];
+    let args: Vec<&str> = params
+        .split(',')
+        .filter_map(|p| p.split(':').next())
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .collect();
+    let first = if matches!(
+        class,
+        carc_analyze::UnitClass::Comb | carc_analyze::UnitClass::Latch
+    ) {
+        body.written_first_vars()
+    } else {
+        Vec::new()
+    };
+    let mut tests: Vec<String> = Vec::new();
+    for (pre, v, o) in rd {
+        let vid = carc_ir::VarId::new(*v);
+        let Some(qw) = quad_w(d, *o, vid) else {
+            continue;
+        };
+        if *o == def && pre == "s" && first.iter().any(|x| x.index() == *v) {
+            continue;
+        }
+        let t = format!("(({pre}.v{v} >> {qw}) != 0)");
+        if !tests.contains(&t) {
+            tests.push(t);
+        }
+    }
+    let slow = slow.replacen(&head, &format!("fn {name}_s("), 1);
+    let ftext = ftext.replacen(&format!("pub fn {name}_f("), &format!("fn {name}_f("), 1);
+    let call = args.join(", ");
+    let sel = if tests.is_empty() {
+        format!("{name}_f({call})")
+    } else {
+        format!(
+            "if {} {{ {name}_s({call}) }} else {{ {name}_f({call}) }}",
+            tests.join(" | ")
+        )
+    };
+    format!("{slow}\n{ftext}\n#[inline]\npub fn {name}({params}) {{\n{sel}\n}}\n")
+}
+
 /// A unit that queues `unique`/`priority` reports flushes its own pending ones each time it runs
 /// (a violation report flush point, LRM 12.5.3.1).
 fn add_flush(text: &mut String, name: &str, id: u32) {
@@ -1551,6 +1619,43 @@ fn plan_with(
             emitted = fq.function_io_g(&name, FMode::Unit, None);
             if emitted.is_ok() {
                 quad_units.insert((di, ui));
+            }
+            // Speculative two-state: the same unit emitted as plain integer code, used when every
+            // four-state input is known (`dual_unit`).
+            if crate::fast::xspec_on()
+                && let Ok((slow, n, rd, wr, facts)) = emitted
+            {
+                let mut ff = mk(false);
+                for c in &cfgs {
+                    ff = c(ff);
+                }
+                crate::fast::set_xfast(true);
+                let fast = ff.function_io_g(&format!("{name}_f"), FMode::Unit, None);
+                crate::fast::set_xfast(false);
+                let birth = crate::fast::take_xbirth();
+                let slow = match (fast, birth) {
+                    (Ok((ftext, ..)), None) => dual_unit(
+                        d,
+                        def,
+                        di,
+                        &name,
+                        slow,
+                        &ftext,
+                        &rd,
+                        &an.defs[def].units[uid].class,
+                        body,
+                    ),
+                    (fast, birth) => {
+                        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                            eprintln!(
+                                "carc-native: unit {name} has no fast body: {}",
+                                birth.unwrap_or_else(|| format!("{:?}", fast.err()))
+                            );
+                        }
+                        slow
+                    }
+                };
+                emitted = Ok((slow, n, rd, wr, facts));
             }
         }
         let (mut text, n, mut rd, wr, rd_facts) = match emitted {
@@ -7195,6 +7300,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             return unsup("edge trigger on an unpacked array");
         }
         // an edge samples bit 0 of the value (of word 0 of a wide one)
+        let q4 = trigger_q4(d, &insts, t);
+        if q4.is_some() && split_trigs.values().any(|v| v.contains(&ti)) {
+            fail_trigger_users(&sch, ti, &insts);
+            return unsup("edge of a four-state variable in a split unit");
+        }
         let lsb = if tw > 128 { "c[0]" } else { "c" };
         // Only a variable with several consumers keeps its previous value from before the
         // settle; a lone trigger term samples the settled value (see `readers`).
@@ -7211,12 +7321,16 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             {
                 if t.edge == Edge::Change {
                     "c".to_string()
+                } else if let Some(qw) = q4 {
+                    format!("((c & 1) | (((c >> {qw}) & 1) << 1)) as u8")
                 } else {
                     format!("({lsb} & 1) as u8")
                 }
             }
         );
-        let lsb_cur = if tw > 128 {
+        let lsb_cur = if let Some(qw) = q4 {
+            format!("((({cur} & 1) | ((({cur} >> {qw}) & 1) << 1)) as u8)")
+        } else if tw > 128 {
             format!("((({cur})[0] & 1) as u8)")
         } else {
             format!("((({cur}) & 1) as u8)")
@@ -7246,14 +7360,25 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 }
             }
         }
+        let ptp = format!("s.tp{ti}");
+        let pos_e = if q4.is_some() {
+            q4_edge(true, &ptp, "c")
+        } else {
+            format!("({ptp} == 0 && c == 1)")
+        };
+        let neg_e = if q4.is_some() {
+            q4_edge(false, &ptp, "c")
+        } else {
+            format!("({ptp} == 1 && c == 0)")
+        };
         if sparse_on {
             let fire = &fire_of[ti];
             let stmt = match t.edge {
                 Edge::Pos => Some(format!(
-                    "{{ let c = {lsb_cur}; let t = ((s.tp{ti} == 0) & (c == 1) & !dfr) | xie; s.tp{ti} = if dfr {{ s.tp{ti} }} else {{ c }}; {fire}}} "
+                    "{{ let c = {lsb_cur}; let t = ({pos_e} & !dfr) | xie; s.tp{ti} = if dfr {{ s.tp{ti} }} else {{ c }}; {fire}}} "
                 )),
                 Edge::Neg => Some(format!(
-                    "{{ let c = {lsb_cur}; let t = ((s.tp{ti} == 1) & (c == 0) & !dfr) | xie; s.tp{ti} = if dfr {{ s.tp{ti} }} else {{ c }}; {fire}}} "
+                    "{{ let c = {lsb_cur}; let t = ({neg_e} & !dfr) | xie; s.tp{ti} = if dfr {{ s.tp{ti} }} else {{ c }}; {fire}}} "
                 )),
                 Edge::Change => Some(format!(
                     "{{ let c = {cur}; let t = (s.tp{ti} != c) | xie | cf; s.tp{ti} = c; {fire}}} "
@@ -7275,12 +7400,12 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         if let Some(b) = tgb_d {
             let stmt = match t.edge {
                 Edge::Pos => format!(
-                    "{{ let c = {lsb_cur}; let t = (s.tp{ti} == 0 && c == 1 && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} tf[{}] |= u64::from(t) << {}; }} ",
+                    "{{ let c = {lsb_cur}; let t = ({pos_e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} tf[{}] |= u64::from(t) << {}; }} ",
                     ti / 64,
                     ti % 64
                 ),
                 Edge::Neg => format!(
-                    "{{ let c = {lsb_cur}; let t = (s.tp{ti} == 1 && c == 0 && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} tf[{}] |= u64::from(t) << {}; }} ",
+                    "{{ let c = {lsb_cur}; let t = ({neg_e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} tf[{}] |= u64::from(t) << {}; }} ",
                     ti / 64,
                     ti % 64
                 ),
@@ -7303,13 +7428,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             Edge::Pos => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = (s.tp{ti} == 0 && c == 1 && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
+                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = ({pos_e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
                 );
             }
             Edge::Neg => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = (s.tp{ti} == 1 && c == 0 && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
+                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = ({neg_e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
                 );
             }
             Edge::Change => {
@@ -8261,7 +8386,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     let w = nat_top[v];
                     let b = format!(
                         "{{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }} }}",
-                        notify_call(*v, &w, "s.v")
+                        notify_call(d, top_def, *v, &w, "s.v")
                     );
                     let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
                     b
@@ -8308,7 +8433,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let _ = writeln!(
                 sync_out,
                 "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }}",
-                notify_call(*v, w, "s.v")
+                notify_call(d, top_def, *v, w, "s.v")
             );
             let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
         }
@@ -8496,7 +8621,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let _ = writeln!(
                 t,
                 "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }}",
-                notify_call(*v, w, "s.v")
+                notify_call(d, top_def, *v, w, "s.v")
             );
         }
         t
@@ -9021,6 +9146,33 @@ fn trigger_width(
     Ok(trigger_expr(d, an, insts, kids, t)?.1)
 }
 
+/// Logical width of the two-plane variable an edge trigger samples (`posedge x` of a whole
+/// four-state variable): the sample is its four-state bit 0 (see `Q4_POS`).
+fn trigger_q4(
+    d: &Design,
+    insts: &HashMap<InstId, Inst>,
+    t: &carc_schedule::Trigger,
+) -> Option<u32> {
+    if t.edge == Edge::Change || !crate::fast::xspec_on() {
+        return None;
+    }
+    let Place::Var(v) = &t.place else {
+        return None;
+    };
+    quad_w(d, insts[&t.unit.inst].def, *v)
+}
+
+/// An edge on a four-state bit (LRM 9.4.2, table 9-2) between two samples of its state (0 is 0,
+/// 1 is 1, 2 and 3 are X and Z): `0 -> 1/X/Z` and `X/Z -> 1` are positive edges, `1 -> 0/X/Z` and
+/// `X/Z -> 0` negative ones.
+fn q4_edge(pos: bool, tp: &str, c: &str) -> String {
+    if pos {
+        format!("((({tp} == 0) & ({c} != 0)) | (({tp} >= 2) & ({c} == 1)))")
+    } else {
+        format!("((({tp} == 1) & ({c} != 1)) | (({tp} >= 2) & ({c} == 0)))")
+    }
+}
+
 /// Expression reading a trigger's place from the state of its instance, and its width.
 fn trigger_expr(
     d: &Design,
@@ -9055,6 +9207,7 @@ fn trigger_expr(
     if let Some(v) = root
         && t.edge != Edge::Change
         && quad_w(d, inst.def, carc_ir::VarId::new(v)).is_some()
+        && !(crate::fast::xspec_on() && matches!(t.place, Place::Var(_)))
     {
         refuse_quad(d, inst.def, v);
         return unsup("edge trigger on a four-state variable");
@@ -9560,7 +9713,7 @@ fn quad_native_set(
     }
     let mut cand: BTreeSet<usize> = BTreeSet::new();
     for (vid, var) in dd.vars.iter_enumerated() {
-        if var.init.is_some()
+        if (var.init.is_some() && !crate::fast::xspec_on())
             || var.attrs.public
             || var.attrs.public_rd
             || var.attrs.forceable
@@ -9666,8 +9819,12 @@ fn quad_native_set(
         }
     }
     let log = std::env::var_os("CARC_NATIVE_LOG").is_some();
+    // Speculative two-state: event-driven code reads and writes a two-plane field through
+    // `bvq`/`ubq` (`body.rs`) and the static side notifies the waiters of one with its four-state
+    // value, so such variables stay native (`CARC_NO_XSPEC=1` restores the exclusion).
+    let xspec = crate::fast::xspec_on();
     for v in cand {
-        if !touched.contains(&v) {
+        if xspec || !touched.contains(&v) {
             out.insert((top_def.index(), v));
         } else if log {
             eprintln!(
@@ -9684,7 +9841,11 @@ fn quad_native_set(
 
 /// The kernel notification of a static output `s.v<v>` of width `w`: an integer without a
 /// `BitVec` up to 128 bits, the limb array converted above.
-fn notify_call(v: usize, w: &u32, cur: &str) -> String {
+fn notify_call(d: &Design, top_def: carc_ir::DefId, v: usize, w: &u32, cur: &str) -> String {
+    // a two-plane field: the waiters get the four-state value, not the packed integer
+    if let Some(qw) = quad_w(d, top_def, carc_ir::VarId::new(v)) {
+        return format!("k.notify({v}, &bvq({qw}, {cur}{v} as u128));");
+    }
     if *w > 128 {
         format!("k.notify({v}, &bvw({w}, &{cur}{v}));")
     } else {

@@ -319,6 +319,52 @@ thread_local! {
 /// Widest four-state variable held as a native two-plane field: both planes pack into a `u128`.
 pub(crate) const MAX_QUAD: u32 = 64;
 
+thread_local! {
+    /// The emitter is producing the speculative fast body of a unit (`CARC_NO_XSPEC` unset): four-state
+    /// values are two-state values (the prologue of the unit proved every input known), native two-plane
+    /// variables are read through their value plane and written with a zero unknown plane.
+    static XFAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Why the fast body created an unknown value (or cannot be shown not to): such a unit has no fast body.
+    static XBIRTH: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Is the speculative fast body being emitted?
+pub(crate) fn xfast() -> bool {
+    XFAST.with(|c| c.get())
+}
+
+/// Start or end the emission of a fast body; starting clears the X-birth record.
+pub(crate) fn set_xfast(on: bool) {
+    XFAST.with(|c| c.set(on));
+    if on {
+        XBIRTH.with(|c| *c.borrow_mut() = None);
+    }
+}
+
+/// The fast body may create X or Z here (or reads state that can only be judged at run time that
+/// way): it is not used. Only the first reason is kept.
+pub(crate) fn xbirth(why: impl FnOnce() -> String) {
+    if xfast() {
+        XBIRTH.with(|c| {
+            let mut c = c.borrow_mut();
+            if c.is_none() {
+                *c = Some(why());
+            }
+        });
+    }
+}
+
+/// The reason the last fast body has no X-free guarantee, if any.
+pub(crate) fn take_xbirth() -> Option<String> {
+    XBIRTH.with(|c| c.borrow_mut().take())
+}
+
+/// Is speculative two-state evaluation of units over four-state values on? (`CARC_NO_XSPEC=1`,
+/// generation time, keeps the two-plane emitter only.)
+pub(crate) fn xspec_on() -> bool {
+    std::env::var_os("CARC_NO_XSPEC").is_none()
+}
+
 /// Replace the set of native two-plane variables.
 pub(crate) fn set_quad_native(s: std::collections::HashSet<(usize, usize)>) {
     QUAD_NATIVE.with(|c| *c.borrow_mut() = s);
@@ -1346,7 +1392,9 @@ fn dname(pre: &str, v: usize) -> String {
 
 fn w_of(d: &Design, t: carc_ir::TypeId) -> Res<(u32, bool)> {
     match d.types.bits_info(t) {
-        Some(i) if !i.four_state && (1..=128).contains(&i.width) => Ok((i.width, i.signed)),
+        Some(i) if (!i.four_state || xfast()) && (1..=128).contains(&i.width) => {
+            Ok((i.width, i.signed))
+        }
         Some(i) if i.four_state => unsup("four-state value in the static path"),
         Some(i) => unsup(format!("value of width {} in the static path", i.width)),
         None => unsup(format!(
@@ -1403,7 +1451,7 @@ fn wl_of(d: &Design, t: carc_ir::TypeId) -> Res<(u32, bool)> {
     match d.types.bits_info(t) {
         // `CARC_NO_WIDE_FUNC=1` (generation time) restores the 128-bit limit for an A/B run
         Some(i)
-            if !i.four_state
+            if (!i.four_state || (xfast() && i.width <= 128))
                 && (1..=max_wide()).contains(&i.width)
                 && (i.width <= 128 || std::env::var_os("CARC_NO_WIDE_FUNC").is_none()) =>
         {
@@ -2384,6 +2432,9 @@ impl<'a> Fast<'a> {
             }
             Place::Local(l) => {
                 let t = self.body.locals[*l].ty;
+                if self.d.types.bits_info(t).is_some_and(|i| i.four_state) {
+                    xbirth(|| "four-state local variable (starts as X)".into());
+                }
                 if matches!(self.d.types.get(t), Type::Unpacked { .. }) {
                     local_array(self.d, t)?;
                     return Ok(Loc {
@@ -2570,7 +2621,7 @@ impl<'a> Fast<'a> {
             });
         }
         if let Some(qw) = quad_w(self.d, def, v) {
-            if !self.quad {
+            if !self.quad && !xfast() {
                 return unsup("four-state value in the static path");
             }
             return Ok(Loc {
@@ -2813,6 +2864,19 @@ impl<'a> Fast<'a> {
             );
             return Ok(conv(&e, a.ew, vw));
         }
+        if let Root::QF(pre, v, o) = &l.root
+            && xfast()
+        {
+            // The fast body: every input is known, so the field is the value plane (a zero
+            // unknown plane above it). A select outside the variable would read X: no fast body.
+            self.rd.push((pre.clone(), *v, *o));
+            self.note_rd();
+            self.xq_select_ok(&l);
+            let qw = l.root_w;
+            let base = format!("({pre}.v{v} as {})", ty(qw));
+            let e = self.sel_expr(&base, qw, &l.off, l.w);
+            return Ok(conv(&e, l.w, vw));
+        }
         if matches!(l.root, Root::Cell(_) | Root::QF(..)) {
             let e = self.place_q(&l, vw, false)?;
             return Ok(format!("(({e}).to_int({vw}) as {})", ty(vw)));
@@ -2833,6 +2897,66 @@ impl<'a> Fast<'a> {
         };
         let e = self.sel_expr(&base, l.root_w, &l.off, l.w);
         Ok(conv(&e, l.w, vw))
+    }
+
+    /// A read of bits of a four-state variable that can lie outside it reads X (LRM 11.5.1): the fast
+    /// body does not cover it.
+    fn xq_select_ok(&mut self, l: &Loc) {
+        let ok = match &l.off {
+            Off::Const(o) => *o >= 0 && (*o as u64) + u64::from(l.w) <= u64::from(l.root_w),
+            _ => false,
+        };
+        if !ok {
+            xbirth(|| "select of a four-state variable that may lie outside it".into());
+        }
+    }
+
+    /// The fast body stores `val` into a native two-plane variable: its value plane and a zero
+    /// unknown plane (whole variable), or bits of it with their unknown-plane bits cleared (partial).
+    /// An out-of-range partial write is ignored.
+    #[allow(clippy::too_many_arguments)]
+    fn store_qk(
+        &mut self,
+        pre: &str,
+        v: usize,
+        o: DefId,
+        l: &Loc,
+        val: &str,
+        vw: u32,
+        nba: bool,
+    ) -> Res<String> {
+        if self.proc.is_some() || (nba && self.fsig.is_some()) {
+            return unsup("four-state variable stored by a process or function");
+        }
+        let (qw, w) = (l.root_w, l.w);
+        let phys = 2 * qw;
+        let whole = matches!(l.off, Off::Const(0)) && w == qw;
+        self.wr
+            .push((pre.to_string(), v, o, nba, self.multi || !whole));
+        let x = self.root_expr(&l.root, nba);
+        let nv = conv(val, vw, w);
+        let t = ty(phys);
+        // the written bits become known: their unknown-plane bits are cleared with the value bits
+        Ok(match &l.off {
+            _ if whole => format!("{x} = ({nv}) as {t};\n"),
+            Off::Never => String::new(),
+            Off::Const(c) if *c < 0 || (*c as u64) + u64::from(w) > u64::from(qw) => String::new(),
+            Off::Const(c) => {
+                let m = mask_u128(!0, w) << c;
+                let m2 = m | (m << qw);
+                format!(
+                    "{x} = ({x} & !{}) | (({nv} as {t}) << {c});\n",
+                    lit(m2, phys)
+                )
+            }
+            Off::Dyn(e) => {
+                let m = mask_u128(!0, w);
+                format!(
+                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {x} = ({x} & !(m | (m << {qw}))) | (({nv} as {t}) << lb); }} }}\n",
+                    lit(m, phys)
+                )
+            }
+        })
     }
 
     /// Statement storing `val` (an expression of width `vw`) into the place.
@@ -2876,8 +3000,11 @@ impl<'a> Fast<'a> {
         if matches!(l.root, Root::Cell(_)) {
             return unsup("write to a kernel cell");
         }
-        if matches!(l.root, Root::QF(..)) {
-            return unsup("write of a four-state variable that is not a whole-variable store");
+        if let Root::QF(pre, v, o) = &l.root {
+            if !xfast() {
+                return unsup("write of a four-state variable that is not a whole-variable store");
+            }
+            return self.store_qk(pre, *v, *o, &l, val, vw, nba);
         }
         if matches!(l.root, Root::Const(_)) {
             return unsup("write to a parameter");
@@ -3153,6 +3280,9 @@ impl<'a> Fast<'a> {
         if self.q_involved(vid, vd) {
             return self.emit_op_q(vid, vd);
         }
+        if xfast() {
+            self.xfast_check(vd);
+        }
         if self.wide_op(vd) {
             return self.emit_wide(vid, vd);
         }
@@ -3185,6 +3315,8 @@ impl<'a> Fast<'a> {
                 self.wild.insert(vid, (val, unk, w));
                 if unk == 0 {
                     self.k4.insert(vid);
+                } else {
+                    xbirth(|| "constant with X or Z bits".into());
                 }
                 self.set(vid, &lit(val & !unk, w));
             }
@@ -3226,6 +3358,7 @@ impl<'a> Fast<'a> {
                     return self.emit_delayed_nba(place, *value, None);
                 }
                 if !matches!(place, Place::Concat(_))
+                    && !xfast()
                     && let Ok(l) = self.resolve(place)
                     && matches!(l.root, Root::QF(..))
                 {
@@ -4166,6 +4299,44 @@ impl<'a> Fast<'a> {
         let e = bin_expr(op, &self.vn(a), wa, sa, &self.vn(b), wb, sb, w)?;
         self.set(vid, &e);
         Ok(())
+    }
+
+    /// Operations of a fast body that can create X or Z from known operands (LRM 11.4.2 division by
+    /// zero, 11.5.1 select outside the value, a function's uninitialised result, calls the fast body
+    /// does not model): the unit keeps only its four-state body.
+    fn xfast_check(&mut self, vd: &ValueDef) {
+        let four = |t: carc_ir::TypeId| self.d.types.bits_info(t).is_some_and(|i| i.four_state);
+        match &vd.op {
+            Op::Bin(carc_ir::BinOp::Div | carc_ir::BinOp::Mod, _, b)
+                if four(vd.ty) && !self.consts.get(b).is_some_and(|c| c.0 != 0) =>
+            {
+                xbirth(|| "division by a divisor that may be zero".into());
+            }
+            Op::Bin(carc_ir::BinOp::Pow, _, _) if four(vd.ty) => {
+                xbirth(|| "power".into());
+            }
+            Op::Extract { value, lsb, width } => {
+                let vw = self
+                    .d
+                    .types
+                    .bits_info(self.body.values[*value].ty)
+                    .map_or(0, |i| i.width);
+                let inside = self
+                    .consts
+                    .get(lsb)
+                    .is_some_and(|(c, _)| *c + u128::from(*width) <= u128::from(vw));
+                if four(self.body.values[*value].ty) && !inside {
+                    xbirth(|| "part select of a four-state value that may lie outside it".into());
+                }
+            }
+            Op::Call { .. } | Op::DpiCall { .. } | Op::Dpi(..) => {
+                xbirth(|| "call".into());
+            }
+            Op::SysCall(_, _) if four(vd.ty) => {
+                xbirth(|| "system function with a four-state result".into());
+            }
+            _ => {}
+        }
     }
 
     /// Rust `bool` expression: does the (two-state) case value match the item under `mode`?
@@ -5949,6 +6120,17 @@ fn bv(w: u32, v: u128) -> BitVec {
     } else {
         BitVec::from_planes(w, &[v as u64, (v >> 64) as u64], &[0, 0])
     }
+}
+/// The `BitVec` of a native two-plane field of logical width `w` (value plane below, unknown plane above).
+#[inline(always)]
+fn bvq(w: u32, p: u128) -> BitVec {
+    carcilator_rt::native::quad::Q::new(w, p & ((1u128 << w) - 1), p >> w).to_bv()
+}
+/// The packed native two-plane field of a `BitVec` of width `w`.
+#[inline(always)]
+fn ubq(b: &BitVec, w: u32) -> u128 {
+    let q = carcilator_rt::native::quad::Q::from_bv(b).fit(w, true);
+    q.v | (q.u << w)
 }
 #[inline(always)]
 fn ub(b: &BitVec) -> u128 {

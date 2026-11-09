@@ -73,7 +73,9 @@ fn reducer(name: &str, expect_x: bool) {
         got.1
     );
     let (units4, dyn4) = (last_static_units(), last_dynamic_units());
-    eprintln!("CENSUS {name}: two-state {units2} static / {dyn2} dynamic; four-state {units4} / {dyn4}");
+    eprintln!(
+        "CENSUS {name}: two-state {units2} static / {dyn2} dynamic; four-state {units4} / {dyn4}"
+    );
     assert!(
         units4 >= units2 && dyn4 <= dyn2,
         "{name}: four-state has {units4} static / {dyn4} dynamic units, two-state {units2} / {dyn2}"
@@ -117,6 +119,74 @@ fn x_through_comb_loop() {
     reducer("xspec_comb_loop_x", true);
 }
 #[test]
+fn clocked_units_on_a_clock_through_x_and_z() {
+    reducer("xspec_edges_flops", false);
+}
+#[test]
 fn edges_through_x_and_z() {
     reducer("xspec_edges_x", false);
+}
+
+#[test]
+#[ignore]
+fn dump_source() {
+    let _env = env_lock();
+    let name = std::env::var("XSPEC_DUMP").unwrap_or_else(|_| "xspec_x_before_reset".into());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(
+        &path,
+        std::env::var_os("XSPEC_TWO").is_none(),
+        std::env::var_os("XSPEC_X0").is_some(),
+    );
+    let _ = run_generated(&d, &name);
+    std::fs::write(
+        std::env::var("XSPEC_OUT").unwrap_or_else(|_| "/dev/null".into()),
+        last_source(),
+    )
+    .unwrap();
+}
+
+/// The static units over four-state values carry two bodies behind one entry (a fast two-state body and
+/// the four-state one, chosen by the unknown planes of the inputs); `CARC_NO_XSPEC=1` (generation time)
+/// restores the single two-plane body and the old collapse of the schedule.
+#[test]
+fn units_have_a_fast_and_a_four_state_body() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xspec_x_before_reset.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xspec_dual");
+    assert_eq!(want, got);
+    let src = last_source();
+    let fast = src.matches("_f(s: &mut D0)").count();
+    let slow = src.matches("_s(s: &mut D0)").count();
+    assert!(
+        fast >= 3 && slow >= 3,
+        "{fast} fast and {slow} four-state bodies"
+    );
+    assert!(
+        src.contains(") != 0)"),
+        "no unknown-plane test in the entry"
+    );
+    let on = last_static_units();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_NO_XSPEC", "1") };
+    let got = run_generated(&d, "xspec_dual_off");
+    unsafe { std::env::remove_var("CARC_NO_XSPEC") };
+    assert_eq!(want, got);
+    assert!(!last_source().contains("_f(s: &mut D0)"));
+    assert!(
+        last_static_units() < on,
+        "the switch did not restore the old schedule"
+    );
+}
+
+#[test]
+#[ignore]
+fn show_output() {
+    let _env = env_lock();
+    let name = std::env::var("XSPEC_DUMP").unwrap_or_else(|_| "xspec_edges_flops".into());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    eprintln!("{}", interp_x(&d).1);
 }

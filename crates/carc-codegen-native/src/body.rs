@@ -1401,6 +1401,32 @@ impl<'a, 'b> Em<'a, 'b> {
         r
     }
 
+    /// The logical width of native variable `i` of the current instance when it is a two-plane
+    /// field (value plane below, unknown plane above: `fast::nat_width` is twice this).
+    fn nq(&self, i: usize) -> Option<u32> {
+        crate::fast::quad_w(
+            self.cx.d,
+            self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)].def,
+            carc_ir::VarId::new(i),
+        )
+    }
+
+    /// `BitVec` expression of the native field `place` (variable `i`, physical width `w`).
+    fn nat_bv(&self, i: usize, w: u32, place: &str) -> String {
+        match self.nq(i) {
+            Some(qw) => format!("bvq({qw}, {place} as u128)"),
+            None => crate::fast::bv_of(w, place),
+        }
+    }
+
+    /// The native field value of the `BitVec` expression `b` (a reference) for variable `i`.
+    fn nat_ub(&self, i: usize, w: u32, b: &str) -> String {
+        match self.nq(i) {
+            Some(qw) => format!("ubq({b}, {qw}) as {}", crate::fast::ty(w)),
+            None => crate::fast::ub_to(w, b),
+        }
+    }
+
     /// The place of variable `v` of instance `inst` (the declared type of `inst`'s own
     /// variable; the storage of whatever its port aliases).
     fn var_res(&self, inst: usize, v: usize) -> PRes {
@@ -1432,7 +1458,7 @@ impl<'a, 'b> Em<'a, 'b> {
             .and_then(|h| h.view.get(&(inst, v)).copied());
         let mut pr = PRes {
             root: match native {
-                Some((i, w)) => crate::fast::bv_of(w, &format!("w.sd.v{i}")),
+                Some((i, w)) => self.nat_bv(i, w, &format!("w.sd.v{i}")),
                 None => format!("w.{}", loc.field),
             },
             native,
@@ -1717,7 +1743,7 @@ impl<'a, 'b> Em<'a, 'b> {
             }
         };
         if let Some((i, w)) = pr.native {
-            let _ = writeln!(s, "let mut cur = {};", crate::fast::bv_of(w, &nat(i)));
+            let _ = writeln!(s, "let mut cur = {};", self.nat_bv(i, w, &nat(i)));
         }
         let flat_dyn = !pr.val && matches!(pr.pty, Pty::T(t) if matches!(self.rtv(t), Ok(Rt::Dyn)));
         let direct = if pr.val {
@@ -1794,7 +1820,7 @@ impl<'a, 'b> Em<'a, 'b> {
             );
         }
         let cell = if let Some((i, w)) = pr.native {
-            let _ = writeln!(s, "{} = {};", nat(i), crate::fast::ub_to(w, "&cur"));
+            let _ = writeln!(s, "{} = {};", nat(i), self.nat_ub(i, w, "&cur"));
             "cur".to_string()
         } else {
             pr.root.clone()
@@ -2395,6 +2421,10 @@ impl<'a, 'b> Em<'a, 'b> {
         let Some((i, vw)) = pr.native else {
             return Ok(None);
         };
+        // a two-plane field is read as a `BitVec` (`bvq`), not as an integer
+        if self.nq(i).is_some() {
+            return Ok(None);
+        }
         // a wide native field is read as a `BitVec` (`bvw`), not as an integer
         if vw > 128 {
             return Ok(None);
@@ -3257,6 +3287,11 @@ impl<'a, 'b> Em<'a, 'b> {
                     .index(),
                 i,
             )
+        {
+            return Ok(false);
+        }
+        if let Some((i, _)) = pr.native
+            && self.nq(i).is_some()
         {
             return Ok(false);
         }

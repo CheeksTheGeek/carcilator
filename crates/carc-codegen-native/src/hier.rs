@@ -208,11 +208,16 @@ fn place_cell(cx: &Cx, inst: usize, own: Own, pl: &Place) -> Option<(u32, String
         && let Some(w) = cx.native.get(&v)
     {
         // held by the static partition
-        return Some((
-            loc.cell,
-            crate::fast::bv_of(*w, &format!("w.sd.v{v}")),
-            loc.bits,
-        ));
+        let place = format!("w.sd.v{v}");
+        let e = match crate::fast::quad_w(
+            cx.d,
+            cx.d.insts[carc_ir::InstId::new(cx.cur)].def,
+            carc_ir::VarId::new(v),
+        ) {
+            Some(qw) => format!("bvq({qw}, {place} as u128)"),
+            None => crate::fast::bv_of(*w, &place),
+        };
+        return Some((loc.cell, e, loc.bits));
     }
     Some((loc.cell, format!("w.{}", loc.field), loc.bits))
 }
@@ -1943,7 +1948,19 @@ fn emit_init<'a>(
                 init_calls,
                 "    {{ let v = {name}(w, k); w.sd.v{} = {}; }}",
                 j.native.map_or(0, |x| x.0),
-                crate::fast::ub_to(w, &format!("&ops::fit(v, {w}, {four})"))
+                match j.native.and_then(|x| {
+                    crate::fast::quad_w(
+                        cx.d,
+                        cx.d.insts[carc_ir::InstId::new(cx.cur)].def,
+                        carc_ir::VarId::new(x.0),
+                    )
+                }) {
+                    Some(qw) => format!(
+                        "ubq(&ops::fit(v, {w}, {four}), {qw}) as {}",
+                        crate::fast::ty(2 * qw)
+                    ),
+                    None => crate::fast::ub_to(w, &format!("&ops::fit(v, {w}, {four})")),
+                }
             );
         }
         Rt::Bits { w, four, .. } => {

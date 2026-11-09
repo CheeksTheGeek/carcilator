@@ -288,7 +288,8 @@ impl Fast<'_> {
         let Root::QF(pre, v, o) = &l.root else {
             return unsup("not a two-plane variable");
         };
-        if !matches!(l.off, Off::Const(0)) || l.w != l.root_w {
+        let whole = matches!(l.off, Off::Const(0)) && l.w == l.root_w;
+        if !whole && !crate::fast::xspec_on() {
             return unsup("partial write of a four-state variable");
         }
         if self.proc.is_some()
@@ -298,14 +299,30 @@ impl Fast<'_> {
         {
             return unsup("four-state variable stored by a process, function or direct unit");
         }
-        self.wr.push((pre.clone(), *v, *o, nba, self.multi));
+        self.wr
+            .push((pre.clone(), *v, *o, nba, self.multi || !whole));
         let w = l.root_w;
         let t = ty(2 * w);
         let q = self.qx(value)?;
         let x = self.root_expr(&l.root, nba);
-        Ok(format!(
-            "{{ let q = ({q}).fit({w}, true); {x} = (q.v as {t}) | ((q.u as {t}) << {w}); }}\n"
-        ))
+        if whole {
+            return Ok(format!(
+                "{{ let q = ({q}).fit({w}, true); {x} = (q.v as {t}) | ((q.u as {t}) << {w}); }}\n"
+            ));
+        }
+        // Bits of the variable: both planes of the selected bits are replaced; a select outside
+        // the variable (or an unknown index) drops the write (LRM 11.5.1).
+        let lw = l.w;
+        let put = |lb: &str| {
+            format!(
+                "{{ let q = ({q}).fit({lw}, true); let o = Q::new({w}, {x} as u128, ({x} >> {w}) as u128).set_slice({lb}, q); {x} = (o.v as {t}) | ((o.u as {t}) << {w}); }}\n"
+            )
+        };
+        Ok(match &l.off {
+            Off::Never => String::new(),
+            Off::Const(c) => put(&format!("{c}i64")),
+            Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
+        })
     }
 
     /// The storage of a variable of the emitted instance that is not a native field, when the

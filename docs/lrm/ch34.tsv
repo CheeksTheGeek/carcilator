@@ -1,0 +1,10 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+34.1	34.1.general	protected envelopes overview	api	n/a	n/a		general clause
+34.2	34.2.overview	encryption/decryption concepts	api	n/a	n/a		descriptive
+34.3	34.3.processing-protected-envelopes	a tool that cannot decrypt reports an error; plain text is accepted	diag	partial	partial	tests/lrm/c34/diag/protect_begin_protected_noencoding.sv ; Verilator t_* /protect/: 21 tests (interp pass 10, native pass 11; e.g. t_class_extends_protect_ids,t_class_extends_this_protect_ids,t_class_local_protect_ids)	garbage data block gives only a warning/partial
+34.3	34.3.decrypt-envelope	decrypting an encrypted envelope given a key	sim	n/a	n/a	Verilator t_* /protect/: 21 tests (interp pass 10, native pass 11; e.g. t_class_extends_protect_ids,t_class_extends_this_protect_ids,t_class_local_protect_ids)	needs the vendor key; tool-defined
+34.4	34.4.protect-begin-end-passthrough	`pragma protect begin/end around plain text	lex	pass	pass	tests/lrm/c34/protect.sv	
+34.4	34.4.protect-viewport	viewport pragma is accepted	lex	pass	pass	tests/lrm/c34/diag/protect_viewport.sv	
+34.4	34.4.protect-reset	reset pragma	lex	pass	pass	tests/lrm/c34/diag/protect_reset.sv	
+34.4	34.4.protect-unknown-keyword	unknown protect keyword is ignored	lex	pass	pass	tests/lrm/c34/diag/protect_unknown_keyword.sv	
+34.5	34.5.protect-keywords	data_method, encoding, key_method, digest_* keywords parsed	lex	untested	untested		

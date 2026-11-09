@@ -1,0 +1,10 @@
+PASS 20.14.random-seed-deterministic
+PASS 20.14.random-seed-updated
+PASS 20.14.random-seq-deterministic
+PASS 20.14.urandom-seed-repeatable
+PASS 20.14.dist_uniform-bounds
+PASS 20.14.dist_normal-plausible
+PASS 20.14.dist_exponential-nonneg
+PASS 20.14.dist_poisson-nonneg
+PASS 20.14.dist_chi_square-nonneg
+PASS 20.14.dist_erlang-nonneg

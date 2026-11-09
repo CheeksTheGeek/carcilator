@@ -1,0 +1,4 @@
+PASS 26.5.wildcard-both-unambiguous
+PASS 26.5.qualified-resolves-ambiguity
+PASS 26.5.local-shadows
+PASS 26.3.dollar-unit

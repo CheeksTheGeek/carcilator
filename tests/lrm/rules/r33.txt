@@ -1,0 +1,14 @@
+33.1|33.1.general|configurations overview|api|n/a|general clause
+33.2|33.2.overview|library and config concepts|api|n/a|descriptive
+33.3|33.3.library-map-file|library declarations in a library map file (include, -incdir, file paths)|parse|untested|no library map option exercised
+33.3|33.3.library-search-order|cells found by library search order|elab|untested|
+33.4|33.4.default-liblist|config default liblist work|elab|exp:leaf-default|probe cfg.sv, cfg2.sv
+33.4|33.4.instance-use|instance clause with use work.cell|elab|exp:leaf-two|probe cfg.sv
+33.4|33.4.cell-use|cell clause rebinds a cell everywhere|elab|exp:lf-alt|probe cfg2.sv: five instances all rebound
+33.4|33.4.hierarchical-config|instance ... use <config>:config|elab|exp:lf-base|probe cfg3.sv; only top2.m2.b rebound
+33.4|33.4.liblist-clause|per-instance liblist|elab|untested|
+33.4|33.4.use-parameters|use ... #(.P(v)) parameter override in config|elab|untested|
+33.5|33.5.using-libraries-and-configs|compiling with several libraries and selecting a config as top|elab|untested|only one library (work) exercised
+33.6|33.6.config-examples|LRM configuration examples|elab|untested|
+33.7|33.7.display-library-binding|%l prints library.cell|sim|exp:l:work.t|
+33.8|33.8.library-mapping-examples|LRM library mapping examples|parse|untested|

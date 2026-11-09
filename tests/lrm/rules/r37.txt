@@ -1,0 +1,85 @@
+37.1|37.1.general|VPI object model overview|api|n/a|general clause
+37.2|37.2.vpi-handles|handles, vpi_free_object|api|untested|
+37.3|37.3.object-classifications|object class hierarchy (vpiObject, vpiScope, ...)|api|untested|
+37.4|37.4.diagram-key|key to the data model diagrams|api|n/a|descriptive
+37.5|37.5.module|module object: vpiName, vpiFullName, vpiType, iterate nets/regs/ports/modules|api|id:38.21.handle-by-name-module|
+37.6|37.6.interface|interface object|api|untested|interfaces are not registered as VPI scopes with members
+37.7|37.7.modport|modport object|api|untested|
+37.8|37.8.interface-task-function|interface task/function declaration object|api|untested|
+37.9|37.9.program|program object|api|untested|programs behave as modules
+37.10|37.10.instance|instance objects, vpiModule iteration from the null handle (top modules)|api|id:38.23.iterate-top-modules|
+37.11|37.11.instance-arrays|instance array objects|api|untested|
+37.12|37.12.scope|scope objects (generate blocks, named blocks, tasks, functions)|api|untested|
+37.13|37.13.io-declaration|IO declaration objects|api|untested|
+37.14|37.14.ports|port objects|api|untested|
+37.15|37.15.reference-objects|reference objects (vpiRefObj)|api|untested|
+37.16|37.16.nets|net objects|api|untested|nets are registered only under --public flat modes; wire vpiNet type not probed
+37.17|37.17.variables|variable objects (reg/logic/int/bit/real/string)|api|id:38.6.get-type-reg|a two-state logic reports vpiBitVar where the LRM class is vpiReg (docs/vpi.md)
+37.18|37.18.packed-array-variables|packed array variables|api|untested|
+37.19|37.19.variable-select|variable select (bit/part select objects)|api|untested|
+37.20|37.20.memory|memory (unpacked array) objects, vpi_handle_by_index|api|untested|
+37.21|37.21.variable-drivers-loads|variable drivers and loads|api|untested|
+37.22|37.22.object-range|object range (vpiLeftRange, vpiRightRange)|api|untested|
+37.23|37.23.nettype-declaration|nettype declarations|api|untested|
+37.24|37.24.generic-interconnect|generic interconnect nets|api|untested|
+37.25|37.25.typespec|typespec objects|api|untested|
+37.26|37.26.structures-unions|struct/union variables and members|api|untested|unpacked struct registered with vpiMember per docs/vpi.md
+37.27|37.27.named-events|named event objects|api|untested|
+37.28|37.28.parameter-objects|parameter, spec param, def param, param assign|api|untested|parameters registered when public (docs/vpi.md)
+37.29|37.29.virtual-interface|virtual interface objects|api|untested|
+37.30|37.30.interface-typespec|interface typespec|api|untested|
+37.31|37.31.class-definition|class definition objects|api|untested|
+37.32|37.32.class-typespec|class typespec|api|untested|
+37.33|37.33.class-variables-objects|class variables and class objects|api|untested|
+37.34|37.34.constraints|constraint, constraint ordering, distribution objects|api|n/a|not a simulator-visible model for a randomization-less backend; tool-defined
+37.35|37.35.primitive-terms|primitive and prim term objects|api|untested|
+37.36|37.36.udp-objects|UDP objects|api|untested|
+37.37|37.37.intermodule-path|inter-module path|api|n/a|requires specify/SDF support
+37.38|37.38.constraint-expression|constraint expression objects|api|n/a|see 37.34
+37.39|37.39.module-path|module path, path term|api|n/a|requires specify support
+37.40|37.40.timing-check|timing check objects|api|n/a|requires specify support
+37.41|37.41.task-function-declaration|task and function declaration objects|api|untested|
+37.42|37.42.task-function-call|task and function call objects (vpiSysTfCall)|api|n/a|blocked on user system tasks
+37.43|37.43.frames|frame objects|api|n/a|dynamic frames are not observable in a static native model
+37.44|37.44.threads|thread objects|api|n/a|processes are not VPI-visible
+37.45|37.45.delay-terminals|delay terminals|api|n/a|requires specify support
+37.46|37.46.net-drivers-loads|net drivers and loads|api|untested|
+37.47|37.47.continuous-assignment|continuous assignment objects|api|untested|
+37.48|37.48.clocking-block|clocking block objects|api|untested|
+37.49|37.49.assertion|assertion objects (vpiAssert, vpiCover)|api|untested|
+37.50|37.50.concurrent-assertion|concurrent assertion objects|api|untested|
+37.51|37.51.property-declaration|property declaration objects|api|untested|
+37.52|37.52.property-specification|property specification|api|untested|
+37.53|37.53.sequence-declaration|sequence declaration|api|untested|
+37.54|37.54.sequence-expression|sequence expression|api|untested|
+37.55|37.55.immediate-assertions|immediate assertions|api|untested|
+37.56|37.56.multiclock-sequence-expression|multiclock sequence expression|api|untested|
+37.57|37.57.let|let objects|api|untested|
+37.58|37.58.simple-expressions|simple expressions|api|untested|
+37.59|37.59.expressions|expressions (vpiOperation, vpiConstant)|api|untested|
+37.60|37.60.atomic-statement|atomic statements|api|n/a|statement objects are not exposed by a compiled model
+37.61|37.61.dynamic-prefixing|dynamic prefixing|api|n/a|
+37.62|37.62.event-statement|event statement|api|n/a|
+37.63|37.63.process|process objects (always/initial/final)|api|n/a|
+37.64|37.64.assignment|assignment objects|api|n/a|
+37.65|37.65.event-control|event control|api|n/a|
+37.66|37.66.while-repeat|while/repeat statements|api|n/a|
+37.67|37.67.waits|wait statements|api|n/a|
+37.68|37.68.delay-control|delay control|api|n/a|
+37.69|37.69.repeat-control|repeat control|api|n/a|
+37.70|37.70.forever|forever|api|n/a|
+37.71|37.71.if-else|if/if-else|api|n/a|
+37.72|37.72.case-pattern|case/pattern|api|n/a|
+37.73|37.73.expect|expect|api|n/a|
+37.74|37.74.for|for|api|n/a|
+37.75|37.75.do-while-foreach|do-while/foreach|api|n/a|
+37.76|37.76.alias-statement|alias statement|api|n/a|
+37.77|37.77.disables|disable statements|api|n/a|
+37.78|37.78.return-statement|return statement|api|n/a|
+37.79|37.79.assign-deassign-force-release|assign/deassign/force/release statement objects; force via vpi_put_value flag|api|n/a|statement objects not exposed; vpiForceFlag/vpiReleaseFlag are in 38.34
+37.80|37.80.callback|callback objects|api|id:38.36.cb-value-change-count|
+37.81|37.81.time-queue|time queue objects (vpiTimeQueue)|api|untested|
+37.82|37.82.active-time-format|active time format|api|untested|
+37.83|37.83.attribute|attribute objects|api|untested|
+37.84|37.84.iterator|iterator objects|api|id:38.23.iterate-top-modules|
+37.85|37.85.generates|generate objects|api|untested|

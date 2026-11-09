@@ -1,0 +1,17 @@
+PASS 21.3.fgets-line
+PASS 21.3.fscanf-h
+PASS 21.3.sscanf-multi
+PASS 21.3.sscanf-s
+PASS 21.3.sscanf-nomatch
+PASS 21.3.sscanf-b
+PASS 21.3.sscanf-o
+PASS 21.3.sscanf-c
+PASS 21.3.sscanf-skip
+PASS 21.3.sscanf-partial
+PASS 21.3.sscanf-empty-eof
+PASS 21.3.sscanf-width
+PASS 21.3.sscanf-width-limit
+PASS 21.3.fread-reg
+PASS 21.3.fread-bigendian
+PASS 21.3.7.ferror-none-zero
+PASS 21.3.7.ferror-none-str-cleared

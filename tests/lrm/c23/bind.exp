@@ -1,0 +1,5 @@
+PASS 23.11.bind-module-all-instances-t0
+PASS 23.11.bind-module-all-instances-t1
+PASS 23.11.bind-param-from-target-scope
+PASS 23.11.bind-port-hier-expr
+PASS 23.11.bind-bind-in-module-scope

@@ -1,0 +1,160 @@
+20.1|20.1.general|system tasks/functions are available as $name; tool-defined sets are allowed|api|n/a|general clause, no observable rule beyond subclauses
+20.2|20.2.finish-terminates|$finish ends the simulation (diagnostic levels 0/1/2)|sim|pass|time.sv ends at $finish; all sv-tests 20.2--finish pass
+20.2|20.2.finish-process-continues|statements after $finish in the calling process (LRM does not say whether they run)|sim|n/a|LRM silent; observed: remaining statements of the process still run (Verilator-like)
+20.2|20.2.stop|$stop suspends simulation (interactive mode is tool defined)|sim|n/a|tool-defined; sv-tests 20.2--stop passes
+20.2|20.2.exit|$exit in a program ends the simulation|sim|exp:PASS 24.7.exit-ends-sim|see 24.7
+20.3|20.3.time-rounds|$time returns the integer time in the module timescale unit, rounded|sim||
+20.3|20.3.realtime-frac|$realtime returns the real time with fractional part|sim||
+20.3|20.3.stime-32bit|$stime returns the low 32 bits of the time|sim||
+20.3|20.3.time-rounds-down|$time rounds to nearest unit|sim||
+20.3|20.3.realtime-ps|$realtime resolves to the time precision|sim||
+20.3|20.3.time-is-64bit|$time is a 64-bit value|sim||
+20.3|20.3.stime-is-32bit|$stime is a 32-bit value|sim||
+20.3|20.3.realtime-is-real|$realtime is a real|sim||
+20.4|20.4.printtimescale-format|$printtimescale prints "Time scale of (<name>) is <unit> / <precision>"|sim|exp:Time scale of (t) is 1ns / 1ps|LRM syntax has the parentheses
+20.4|20.4.timeformat-units-suffix-width|$timeformat sets %t units, precision, suffix, min field width|sim|exp:TF[    2.900 ns]|
+20.4|20.4.timeformat-ps|$timeformat(-12,0,"ps",8) pads to the minimum field width|sim|exp:TF2[  2900ps]|
+20.5|20.5.itor|$itor converts integer to real|sim||
+20.5|20.5.itor-neg|$itor of a negative value|sim||
+20.5|20.5.rtoi-trunc|$rtoi truncates toward zero|sim||
+20.5|20.5.rtoi-trunc-neg|$rtoi truncates negative values toward zero|sim||
+20.5|20.5.rtoi-type-integer|$rtoi returns a 32-bit integer|sim||
+20.5|20.5.rtoi-int-max|$rtoi at the integer range limit|sim||
+20.5|20.5.realtobits|$realtobits gives the IEEE 754 bits|sim||
+20.5|20.5.bitstoreal|$bitstoreal inverse|sim||
+20.5|20.5.bitstoreal-nan-roundtrip|NaN payload survives realtobits(bitstoreal)|sim||
+20.5|20.5.shortrealtobits|$shortrealtobits gives the 32-bit IEEE bits|sim||
+20.5|20.5.bitstoshortreal|$bitstoshortreal inverse|sim||
+20.5|20.5.signed|$signed reinterprets as signed, width kept|sim||
+20.5|20.5.unsigned|$unsigned reinterprets as unsigned|sim||
+20.5|20.5.signed-width|$signed keeps the operand width|sim||
+20.5|20.5.cast-real-round|int'(real) rounds to nearest, ties away from zero|sim||6.24.1 rule; kept with the conversion functions
+20.6|20.6.bits-vec|$bits of a vector|sim||
+20.6|20.6.bits-type|$bits of a packed struct type|sim||
+20.6|20.6.bits-int|$bits(int)|sim||
+20.6|20.6.bits-expr-no-eval|$bits of an expression uses its self-determined width without evaluating|sim||
+20.6|20.6.bits-fixed-unpacked|$bits of a fixed unpacked array|sim||
+20.6|20.6.bits-dyn|$bits of a dynamic array counts elements present|sim||
+20.6|20.6.bits-queue|$bits of a queue counts elements present|sim||
+20.6|20.6.bits-enum|$bits of an enum type|sim||
+20.6|20.6.bits-string-lit|$bits of a string literal|sim||
+20.6|20.6.typename-typedef-resolved|$typename resolves typedefs|sim||LRM text and examples disagree on "bit [2:0]" vs "bit[2:0]"; both accepted
+20.6|20.6.typename-signing-removed|$typename removes default signing|sim||
+20.6|20.6.typename-int|$typename(int)|sim||
+20.6|20.6.typename-real|$typename(real)|sim||
+20.6|20.6.typename-string|$typename(string)|sim||
+20.6|20.6.typename-struct-array|$typename of an unpacked array of a user struct|sim||
+20.6|20.6.typename-enum-values|$typename of an anonymous enum lists named constants with encoded values|sim||
+20.6|20.6.typename-dyn-array|$typename dynamic array uses $ placeholder|sim||
+20.6|20.6.typename-queue|$typename queue|sim||
+20.6|20.6.typename-assoc|$typename associative array|sim||
+20.6|20.6.typename-unsized-range|$typename unpacked array ranges|sim||
+20.6|20.6.isunbounded-param|$isunbounded($) is 1|sim||
+20.6|20.6.isunbounded-0|$isunbounded(3) is 0|sim||
+20.7|20.7.dimensions-vec|$dimensions of a vector|sim||
+20.7|20.7.dimensions-mixed|$dimensions counts unpacked then packed|sim||
+20.7|20.7.dimensions-scalar|$dimensions(int) is 1|sim||
+20.7|20.7.dimensions-dyn|$dimensions of a dynamic array of int is 2|sim||
+20.7|20.7.unpacked_dimensions|$unpacked_dimensions|sim||
+20.7|20.7.left-desc|$left/$right on a descending range|sim||
+20.7|20.7.left-asc|$left/$right on an ascending range|sim||
+20.7|20.7.low-high|$low/$high|sim||
+20.7|20.7.increment|$increment sign|sim||
+20.7|20.7.size|$size with and without dimension|sim||
+20.7|20.7.size-dyn|$size of a dynamic array|sim||
+20.7|20.7.size-queue|$size of a queue|sim||
+20.7|20.7.dim-order-packed-after-unpacked|dimension numbering: unpacked first, then packed|sim||
+20.7|20.7.dim-default-1|dimension defaults to 1|sim||
+20.7|20.7.size-on-type|array query on a type|sim||
+20.7|20.7.low-queue|$low/$high/$left/$right on a queue|sim||
+20.7|20.7.dim-out-of-range-x|a dimension out of range returns x (non-constant dimension)|sim||slang rejects the constant form at compile time
+20.7|20.7.dim-0-x|dimension 0 returns x|sim||
+20.7|20.7.dim-3-is-int-packed|dimension 3 of int arr[..][..] is the packed dimension of int|sim||
+20.8|20.8.clog2-0|$clog2(0) is 0|sim||
+20.8|20.8.clog2-1|$clog2(1) is 0|sim||
+20.8|20.8.clog2-2|$clog2(2) is 1|sim||
+20.8|20.8.clog2-5|$clog2(5) is 3|sim||
+20.8|20.8.clog2-wide|$clog2 of a 64-bit argument|sim||
+20.8|20.8.clog2-unsigned-arg|$clog2 treats the argument as unsigned|sim||
+20.8|20.8.ln|$ln|sim||
+20.8|20.8.log10|$log10|sim||
+20.8|20.8.exp|$exp|sim||
+20.8|20.8.sqrt|$sqrt|sim||
+20.8|20.8.pow|$pow|sim||
+20.8|20.8.floor|$floor|sim||
+20.8|20.8.ceil|$ceil|sim||
+20.8|20.8.sin|$sin|sim||
+20.8|20.8.cos|$cos|sim||
+20.8|20.8.tan|$tan|sim||
+20.8|20.8.asin|$asin|sim||
+20.8|20.8.acos|$acos|sim||
+20.8|20.8.atan|$atan|sim||
+20.8|20.8.atan2|$atan2|sim||
+20.8|20.8.hypot|$hypot|sim||
+20.8|20.8.sinh|$sinh|sim||
+20.8|20.8.cosh|$cosh|sim||
+20.8|20.8.tanh|$tanh|sim||
+20.8|20.8.asinh|$asinh|sim||
+20.8|20.8.acosh|$acosh|sim||
+20.8|20.8.atanh|$atanh|sim||
+20.8|20.8.int-arg-converted|integer argument converted to real|sim||
+20.8|20.8.pow-neg-exp|$pow with negative exponent|sim||
+20.8|20.8.result-real|math functions return real|sim||
+20.9|20.9.countbits-1|$countbits counts bits equal to a control bit|sim||
+20.9|20.9.countbits-0|$countbits of 0 bits|sim||
+20.9|20.9.countbits-x|$countbits of x bits|sim||
+20.9|20.9.countbits-z|$countbits of z bits|sim||
+20.9|20.9.countbits-multi|$countbits with several control bits|sim||
+20.9|20.9.countbits-xz-control|$countbits with x and z control bits|sim||
+20.9|20.9.countones|$countones|sim||
+20.9|20.9.countones-x-ignored|$countones ignores x/z|sim||
+20.9|20.9.onehot-t|$onehot true|sim||
+20.9|20.9.onehot-f|$onehot false|sim||
+20.9|20.9.onehot0|$onehot0|sim||
+20.9|20.9.isunknown|$isunknown|sim||
+20.9|20.9.countones-width|$countones returns int|sim||
+20.9|20.9.onehot-x|$onehot of a vector with x bits (result is not specified by the text)|sim|n/a|LRM unclear; dropped from the probe
+20.10|20.10.severity-messages-print|$info/$warning/$error/$fatal print their message|sim|pass|output format is tool-defined; sv-tests 20.10--info/warning/error/fatal pass
+20.10|20.10.fatal-terminates|$fatal terminates the simulation|sim|neg:20.10.fatal-terminates|probe severity.sv
+20.10|20.10.error-continues|$error does not stop simulation|sim|exp:after-error-continues|probe severity.sv
+20.10|20.10.fatal-finish-number|$fatal first argument is the $finish diagnostic level|sim|untested|
+20.11|20.11.assert-fail-detected|assertion failure runs the else branch|sim||
+20.11|20.11.assertoff-suppresses|$assertoff stops assertion checking|sim||
+20.11|20.11.asserton-reenables|$asserton re-enables|sim||
+20.11|20.11.assertoff-by-scope-selective|$assertoff(levels, scope/assertion) is selective|sim||
+20.11|20.11.assertkill|$assertkill aborts and disables|sim||
+20.11|20.11.assertcontrol|$assertcontrol(control_type,...) general form|sim|untested|
+20.11|20.11.assertpass-fail-nonvacuous-controls|$assertpasson/$assertpassoff/$assertfailon/$assertfailoff/$assertnonvacuouson/off|sim|untested|
+20.12|20.12.past-1|$past(x) returns the sampled value of the previous clock tick|sim||
+20.12|20.12.past-2|$past(x,2)|sim||
+20.12|20.12.stable|$stable|sim||
+20.12|20.12.changed|$changed|sim||
+20.12|20.12.rose-no-change|$rose|sim||
+20.12|20.12.sampled|$sampled|sim||
+20.12|20.12.rose-bit-lsb|$rose looks at the LSB only|sim||
+20.12|20.12.fell|$fell|sim|untested|
+20.12|20.12.past-gating-and-clock-args|$past with gating expression and explicit clock|sim|untested|
+20.12|20.12.global-clock-functions|$rose_gclk, $fell_gclk, $past_gclk, $future_gclk, $steady_gclk etc.|sim|untested|
+20.13|20.13.coverage-functions|$coverage_control/_get/_get_max/_merge/_save, $get_coverage, $set_coverage_db_name, $load_coverage_db exist and return defined codes|sim|id:40.3.coverage_control-returns-defined-code|see 40.3
+20.14|20.14.random-seed-deterministic|$random(seed) with equal seeds gives equal values|sim||
+20.14|20.14.random-seed-updated|$random(seed) updates the inout seed|sim||
+20.14|20.14.random-seq-deterministic|$random(seed) sequence is reproducible|sim||
+20.14|20.14.random-signed32|$random and $urandom are 32 bits|sim||
+20.14|20.14.urandom_range-bounds|$urandom_range(max,min) stays in [min,max]|sim||
+20.14|20.14.urandom_range-swapped|$urandom_range with min>max swaps|sim||
+20.14|20.14.urandom_range-single-arg|$urandom_range(max) range is 0..max|sim||
+20.14|20.14.urandom-seed-repeatable|$urandom(seed) with the same seed returns the same value|sim||
+20.14|20.14.dist_uniform-bounds|$dist_uniform stays within bounds|sim||
+20.14|20.14.dist_normal-plausible|$dist_normal mean/deviation|sim||
+20.14|20.14.dist_exponential-nonneg|$dist_exponential is nonnegative|sim||
+20.14|20.14.dist_poisson-nonneg|$dist_poisson|sim||
+20.14|20.14.dist_chi_square-nonneg|$dist_chi_square|sim||
+20.14|20.14.dist_erlang-nonneg|$dist_erlang|sim||
+20.14|20.14.urandom_range-degenerate|$urandom_range(n,n) is n|sim||
+20.14|20.14.random-signed-values|$random returns signed values|sim||
+20.14|20.14.random-algorithm|$random algorithm and sequence match Annex N reference|sim|untested|sv-tests 20.15--random only checks plausibility
+20.15|20.15.stochastic-queue-tasks|$q_initialize/$q_add/$q_remove/$q_full/$q_exam (stochastic analysis)|sim|n/a|deprecated stochastic queue routines; not part of simulation semantics for RTL
+20.16|20.16.pla-tasks|$async$and$array etc. PLA modelling tasks|sim|untested|
+20.17|20.17.system-ret0|$system returns the exit status of the command|sim||
+20.17|20.17.system-retcode|$system returns a nonzero exit status|sim||
+20.17|20.17.system-no-wait|$system runs the command synchronously|sim|untested|

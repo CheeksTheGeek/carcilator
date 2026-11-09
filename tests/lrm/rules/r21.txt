@@ -1,0 +1,124 @@
+21.1|21.1.general|I/O system tasks overview|api|n/a|general clause
+21.2|21.2.display-decimal-width|%d pads to the width of the largest value of the type; %0d minimal|sim|exp:d:         12|12|   12|12   |signed int literal is 11 wide
+21.2|21.2.display-decimal-signed|%d of negative values and signed types|sim|exp:d-neg:        -42|-42|  -5|
+21.2|21.2.display-binary|%b|sim|exp:b:10100101|10100101|
+21.2|21.2.display-octal|%o|sim|exp:o:245|245|
+21.2|21.2.display-hex|%h/%x lowercase digits|sim|exp:h:a5|a5|a5|
+21.2|21.2.display-hex-xz|%h with partially/fully unknown nibbles prints X/Z (mixed) and x/z|sim|exp:h-xz:XX|xz01x10z|
+21.2|21.2.display-hex-partial|%h nibble all x prints x among known digits|sim|exp:h-partial-x:0x5|
+21.2|21.2.display-decimal-x|%d of x/z values prints x/z, X/Z for partial|sim|exp:d-x:    x|x|    z|z|
+21.2|21.2.display-decimal-partial|%d of a partially unknown value prints X|sim|exp:d-partial:  X|X|
+21.2|21.2.display-hex-allz|%h of all-z|sim|exp:h-allz:zzzz|
+21.2|21.2.display-char|%c|sim|exp:c:A|B|
+21.2|21.2.display-string|%s with width/left-justify|sim|exp:s:abc|abc|   abc|abc   ||
+21.2|21.2.display-string-var|%s of string variable|sim|exp:s-str:hi|hi|
+21.2|21.2.display-string-vector|%s of a packed vector prints characters|sim|exp:s-vec:ABC||
+21.2|21.2.display-real-f|%f %e %g, width and precision|sim|exp:f:3.141590|3.141590|   3.142|3.14|3.1     ||
+21.2|21.2.display-real-e|%e|sim|exp:e:3.141590e+00|3.14e+00|
+21.2|21.2.display-real-g|%g|sim|exp:g:3.14159|1e+10|
+21.2|21.2.display-percent|%% prints a percent sign|sim|exp:pct:%|5%|
+21.2|21.2.display-escapes|\t \\ \" \ddd escapes in format strings|sim|exp:esc:a	b\c"dA|
+21.2|21.2.display-hier-name|%m prints the hierarchical name|sim|exp:m:t|
+21.2|21.2.display-library-binding|%l prints library.cell|sim|exp:l:work.t|
+21.2|21.2.display-assignment-pattern|%p prints in assignment-pattern format|sim|exp:p:"hi"|
+21.2|21.2.display-strength|%v prints the net strength and value (3 characters)|sim|exp:v:St1|reg: Verilator-style output is "St1 " with a trailing space
+21.2|21.2.display-width-wide|%d width of a 64-bit value|sim|exp:d-width-wide:                   5|
+21.2|21.2.display-width-12bit|%d width of a 12-bit value|sim|exp:d-width-12:   5|
+21.2|21.2.display-binary-nine|%b %h %o %d of a 9-bit value|sim|exp:b-nine:100000001|101|401|257|
+21.2|21.2.displayb|$displayb default radix|sim|exp:00000101 0011|
+21.2|21.2.displayo|$displayo default radix|sim|exp:011 03|
+21.2|21.2.displayh|$displayh default radix|sim|exp:ff 3|
+21.2|21.2.write|$write no newline|sim|exp:w1w2|
+21.2|21.2.writeb|$writeb|sim|exp:00000101|
+21.2|21.2.concat-string-arg|string concatenation as argument|sim|exp:str-concat:abcd|
+21.2|21.2.display-default-decimal|arguments without a format default to decimal ($display), padded like %d|sim|untested|
+21.2|21.2.strobe-final-value|$strobe prints at the end of the time step with final values|sim|exp:strobe a=7|
+21.2|21.2.display-immediate|$display prints at once with the current value|sim|exp:display a=6|
+21.2|21.2.monitor-fires-on-change|$monitor prints at the end of the time step when an argument changed|sim|exp:mon t=1 a=3 m=6|time argument is re-evaluated every print
+21.2|21.2.monitor-first-print|$monitor prints once when invoked|sim|exp:mon t=0 a=2 m=0|
+21.2|21.2.monitoroff|$monitoroff suspends printing|sim|exp:mon t=4 a=4 m=6|
+21.2|21.2.monitoron|$monitoron resumes and prints|sim|exp:mon t=5 a=5 m=6|
+21.2|21.2.monitor-replaced|a second $monitor replaces the first|sim|exp:second mon a=6|
+21.2|21.2.monitor-with-hier-args|$monitor with hierarchical and $time arguments|sim|untested|
+21.3|21.3.1.fopen-w|$fopen with mode "w" returns nonzero|sim|id:21.3.fopen-w|
+21.3|21.3.1.fd-msb-set|a file descriptor has bit 31 set|sim||fd values are small integers (3,4,...)
+21.3|21.3.1.mcd-single-bit-not-stdout|an mcd has one bit set, not bit 0, bit 31 clear|sim||returns 0b11
+21.3|21.3.1.preopened-descriptors|32'h8000_0000/1/2 are stdin/stdout/stderr|sim|exp:to stdout fd|output to 32'h8000_0001 is lost
+21.3|21.3.1.mcd-bit0-is-stdout|mcd bit 0 directs output to stdout, combinable by OR|sim|exp:both|
+21.3|21.3.1.mcd1-stdout|$fdisplay(1,...) writes to stdout|sim|exp:to stdout mcd1|
+21.3|21.3.1.fopen-fail-0|$fopen of an unopenable file returns 0|sim|id:21.3.fopen-fail-0|
+21.3|21.3.1.fopen-append|mode "a" appends|sim|id:21.3.fopen-append|
+21.3|21.3.1.fopen-r|mode "r"|sim|id:21.3.fopen-r|
+21.3|21.3.1.fclose|$fclose releases the descriptor|sim|untested|
+21.3|21.3.2.fdisplay-fwrite|$fdisplay/$fwrite/$fdisplayb write to the file|sim|id:21.3.fgets-line|
+21.3|21.3.2.fstrobe-final|$fstrobe writes the end-of-time-step value|sim|id:21.3.fstrobe-final|
+21.3|21.3.2.fmonitor|$fmonitor writes on change|sim|untested|
+21.3|21.3.3.sformat|$sformat formats into a string|sim|id:21.3.sformat|
+21.3|21.3.3.sformatf|$sformatf returns a formatted string|sim|id:21.3.sformatf|
+21.3|21.3.3.swrite|$swrite/$swriteb/$swriteh/$swriteo|sim|untested|
+21.3|21.3.4.fgetc|$fgetc reads a character, EOF is -1|sim|id:21.3.fgetc-char|
+21.3|21.3.4.fgetc-newline|$fgetc returns the newline|sim|id:21.3.fgetc-newline|
+21.3|21.3.4.fgetc-eof|$fgetc at end of file returns -1|sim|id:21.3.fgetc-eof|
+21.3|21.3.4.ungetc|$ungetc pushes a character back|sim|id:21.3.ungetc|
+21.3|21.3.4.fgets|$fgets reads a line and returns the number of characters|sim|id:21.3.fgets-line|
+21.3|21.3.4.fscanf-h|$fscanf %h|sim|id:21.3.fscanf-h|
+21.3|21.3.4.sscanf-multi|$sscanf %d %h %f|sim|id:21.3.sscanf-multi|
+21.3|21.3.4.sscanf-s|$sscanf %s|sim|id:21.3.sscanf-s|
+21.3|21.3.4.sscanf-nomatch|$sscanf returns 0 when the first conversion fails|sim|id:21.3.sscanf-nomatch|returns 1 and writes the target
+21.3|21.3.4.sscanf-b|$sscanf %b|sim|id:21.3.sscanf-b|
+21.3|21.3.4.sscanf-o|$sscanf %o|sim|id:21.3.sscanf-o|
+21.3|21.3.4.sscanf-c|$sscanf %c|sim|id:21.3.sscanf-c|
+21.3|21.3.4.sscanf-skip|$sscanf %*d assignment suppression|sim|id:21.3.sscanf-skip|
+21.3|21.3.4.sscanf-partial|$sscanf parses the leading digits "1x" as 1|sim|id:21.3.sscanf-partial|returns a=82
+21.3|21.3.4.sscanf-empty-eof|$sscanf of an empty string returns EOF|sim|id:21.3.sscanf-empty-eof|
+21.3|21.3.4.sscanf-width|$sscanf field width|sim|id:21.3.sscanf-width|
+21.3|21.3.4.sscanf-width-limit|$sscanf %2d reads two digits|sim|id:21.3.sscanf-width-limit|
+21.3|21.3.4.fread-reg|$fread into a register|sim|id:21.3.fread-reg|
+21.3|21.3.4.fread-bigendian|$fread is big-endian into a vector|sim|id:21.3.fread-bigendian|
+21.3|21.3.4.fread-array|$fread into an unpacked array returns the count|sim|id:21.3.fread-array|
+21.3|21.3.5.ftell|$ftell|sim|id:21.3.ftell|
+21.3|21.3.5.fseek-set|$fseek SEEK_SET|sim|id:21.3.fseek-set|
+21.3|21.3.5.fseek-read|$fseek then read|sim|id:21.3.fseek-read|
+21.3|21.3.5.rewind|$rewind|sim|id:21.3.rewind|
+21.3|21.3.5.fseek-end|$fseek from the end|sim|id:21.3.fseek-end|
+21.3|21.3.6.fflush|$fflush makes data visible|sim|id:21.3.fflush|
+21.3|21.3.7.ferror-none-zero|$ferror returns 0 when no error|sim||
+21.3|21.3.7.ferror-none-str-cleared|$ferror clears str when no error|sim||returns "Success"
+21.3|21.3.7.ferror-after-failure|$ferror returns the error code and text after a failed op|sim|untested|sv-tests 21.3--ferror passes
+21.3|21.3.8.feof|$feof at end of file|sim|id:21.3.feof|
+21.4|21.4.readmemh-untouched-below-@2|$readmem leaves elements before the first address untouched|sim||
+21.4|21.4.readmemh-addr-underscore|@address and underscores in data|sim||
+21.4|21.4.readmemh-x-digit|x digits in data|sim||
+21.4|21.4.readmemb|$readmemb with x/z|sim||
+21.4|21.4.readmemb-start|start address argument|sim||
+21.4|21.4.readmemb-start-finish|start and finish arguments|sim||
+21.4|21.4.readmem-comments|// and /* */ comments in files|sim|id:21.4.readmemh-addr-underscore|
+21.4|21.4.readmem-out-of-range|data beyond the array bounds is an error/warning|sim|untested|
+21.5|21.5.writememh|$writememh|sim||
+21.5|21.5.writememb|$writememb with address range and x values|sim||
+21.6|21.6.test-plusargs-absent|$test$plusargs returns 0 if absent|sim||
+21.6|21.6.test-plusargs-prefix|$test$plusargs matches a prefix|sim||
+21.6|21.6.value-plusargs-d|$value$plusargs %d|sim||
+21.6|21.6.value-plusargs-absent|$value$plusargs returns 0 when absent|sim||
+21.6|21.6.value-plusargs-s|$value$plusargs %s|sim||
+21.6|21.6.value-plusargs-h|$value$plusargs %h|sim||
+21.7|21.7.vcd-has-timescale|VCD header has $timescale|sim||probe vcd.sv (+ checker)
+21.7|21.7.vcd-has-date-version|$date and $version|sim||
+21.7|21.7.vcd-scope-module|$scope module|sim||
+21.7|21.7.vcd-nested-scope|nested instance scope|sim||
+21.7|21.7.vcd-var-reg-vector|$var reg with range|sim||
+21.7|21.7.vcd-var-real|$var real|sim||
+21.7|21.7.vcd-var-wire|$var wire|sim||
+21.7|21.7.vcd-enddefinitions|$enddefinitions|sim||
+21.7|21.7.vcd-initial-dumpvars|#0 $dumpvars initial values|sim||
+21.7|21.7.vcd-initial-x4|x values dumped|sim||
+21.7|21.7.vcd-vector-change|vector value change format|sim||
+21.7|21.7.vcd-real-change|real value change format|sim||
+21.7|21.7.vcd-dumpoff-x|$dumpoff dumps x|sim||
+21.7|21.7.vcd-no-changes-while-off|no changes while off|sim||
+21.7|21.7.vcd-dumpon|$dumpon|sim||
+21.7|21.7.vcd-dumpall|$dumpall|sim||
+21.7|21.7.vcd-time-markers|#time markers|sim||
+21.7|21.7.vcd-vector-no-leading-zeros|vector values drop leading zeros|sim||
+21.7|21.7.dumpports-extended-vcd|$dumpports and the extended VCD format|sim|untested|sv-tests 21.7--dumpports passes (accepts the call)
+21.7|21.7.dumplimit-dumpflush|$dumplimit, $dumpflush|sim|untested|

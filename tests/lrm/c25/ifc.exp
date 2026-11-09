@@ -1,0 +1,8 @@
+PASS 25.3.iface-signal-shared
+PASS 25.5.modport-slave-drives-ready
+PASS 25.7.iface-task-via-modport
+PASS 25.7.iface-function
+PASS 25.8.parameterized-iface
+PASS 25.4.iface-port-array
+PASS 25.10.hier-access-iface-signal
+PASS 25.3.iface-array

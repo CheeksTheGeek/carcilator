@@ -1,0 +1,17 @@
+PASS 28.11.strong1-beats-weak0
+PASS 28.11.strong0-beats-pull1
+PASS 28.12.equal-strength-conflict-x
+PASS 28.12.pull0-beats-weak1
+PASS 28.12.z-resolves-to-other
+PASS 28.15.wand-0-wins
+PASS 28.15.wor-1-wins
+PASS 28.15.wand-z-1
+PASS 28.15.tri0-pulldown
+PASS 28.15.tri1-pullup
+PASS 28.15.wire-conflict-x
+PASS 28.15.supply0-supply1
+PASS 28.15.trireg-charge-store
+PASS 28.15.trireg-holds-after-z
+PASS 21.2.v-format-strong1
+PASS 21.2.v-format-pull1
+PASS 21.2.v-format-weak1

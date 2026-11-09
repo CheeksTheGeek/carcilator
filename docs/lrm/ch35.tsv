@@ -1,0 +1,39 @@
+clause	rule_id	rule	kind	interp	native	evidence	note
+35.1	35.1.general	DPI overview	api	n/a	n/a		general clause
+35.2	35.2.overview	DPI-C and DPI-SV layers	api	n/a	n/a		descriptive
+35.3	35.3.two-layers	SV layer declarations independent of the foreign language layer	api	n/a	n/a		descriptive
+35.4	35.4.global-name-space	imported/exported names are in a global C name space; cname = alias	elab	pass	pass	tests/lrm/c35/dpi1.sv	
+35.4	35.4.import-rename-cname	import "DPI-C" c_name = function ... sv_name	elab	pass	pass	tests/lrm/c35/dpi1.sv	
+35.4	35.4.duplicate-export-name	two exports with the same C name is an error	diag	untested	untested		
+35.5	35.5.import-int	import function int	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-longint	longint arguments	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-real	real arguments	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-shortreal	shortreal arguments	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-byte-unsigned	byte unsigned	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-byte	byte	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-shortint	shortint	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-string-in	string input argument	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-string-return	string return value	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-output-arg	output arguments	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-inout-arg	inout arguments	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-bit	svBit	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-logic-x	svLogic x	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-logic-z	svLogic z	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-packed-vector-bit64	bit[63:0] as svBitVecVal array	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-pure	pure function	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-rename-cname	c_identifier = function name	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.open-array-fixed	open array (unsized) formal with a fixed array actual, svLeft/svRight/svSize/svGetArrElemPtr1	sim	fail	fail	tests/lrm/c35/dpi_open.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	[native] model did not build/run: %Error-UNSUPPORTED: carcilator: unsupported by the native generator: open array of a non-integral element type (hier: open array of a non-integral ele
+35.5	35.5.open-array-dyn	open array with a dynamic array actual	sim	fail	fail	tests/lrm/c35/dpi_open.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	[native] model did not build/run: %Error-UNSUPPORTED: carcilator: unsupported by the native generator: open array of a non-integral element type (hier: open array of a non-integral ele
+35.5	35.5.chandle-roundtrip	chandle return and argument	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.context-import-scope	context import: svGetScope() is non-null	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.context-scope-name	svGetNameFromScope gives the instance name	sim	fail	fail	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	scope name is "top.t" in the interpreter, LRM instance name is "t"
+35.5	35.5.longint-unsigned-arg	longint unsigned	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.import-task	import task and the disable return value	sim	untested	untested	Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.packed-struct-arg	packed struct/array arguments	sim	untested	untested	Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.unpacked-struct-arg	unpacked struct/array arguments	elab	untested	untested	Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.5	35.5.svdpi-array-api	svGetBitselBit, svGetArrayPtr, svPutBitselBit, svPutLogicArrElem etc.	api	untested	untested	Verilator t_* /dpi/: 89 tests (interp pass 28, native pass 45; e.g. t_compiler_include_dpi,t_compiler_include_dpi_split,t_dpi_2exp_bad)	
+35.6	35.6.calling-imported-functions	argument passing rules, copy-in/copy-out for output/inout	sim	pass	pass	tests/lrm/c35/dpi1.sv	
+35.6	35.6.imported-function-no-sv-side-effects	pure functions may be optimised away	sim	untested	untested		
+35.7	35.7.export-function-called-from-c	C calling an exported SV function	sim	pass	pass	tests/lrm/c35/dpi1.sv ; Verilator t_* /dpi_export|export/: 26 tests (interp pass 8, native pass 16; e.g. t_dpi_export,t_dpi_export_bad,t_dpi_export_context2_bad)	
+35.8	35.8.export-task-called-from-c	C calling an exported SV task	sim	pass	pass	tests/lrm/c35/dpi1.sv	
+35.9	35.9.disabling-dpi	disable of a task that is in an import call chain	sim	untested	untested		

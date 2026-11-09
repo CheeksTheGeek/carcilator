@@ -1,0 +1,7 @@
+PASS 20.12.past-1
+PASS 20.12.past-2
+PASS 20.12.stable
+PASS 20.12.changed
+PASS 20.12.rose-no-change
+PASS 20.12.sampled
+PASS 20.12.rose-bit-lsb

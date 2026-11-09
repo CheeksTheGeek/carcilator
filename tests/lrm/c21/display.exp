@@ -1,0 +1,33 @@
+d:         12|12|   12|12   
+d-neg:        -42|-42|  -5
+b:10100101|10100101
+o:245|245
+h:a5|a5|a5
+h-xz:XX|xz01x10z
+d-x:    x|x|    z|z
+d-partial:  X|X
+h-allz:zzzz
+c:A|B
+s:abc|abc|   abc|abc   |
+s-str:hi|hi
+s-vec:ABC|
+f:3.141590|3.141590|   3.142|3.14|3.1     |
+e:3.141590e+00|3.14e+00
+g:3.14159|1e+10
+pct:%|5%
+esc:a	b\c"dA
+m:t
+h-partial-x:0x5
+l:work.t
+p:"hi"
+v:St1
+d-width-wide:                   5
+d-width-12:   5
+b-nine:100000001|101|401|257
+00000101 0011
+011 03
+ff 3
+w1w2
+00000101
+str-concat:abcd
+hier:end

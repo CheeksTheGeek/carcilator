@@ -1,0 +1,57 @@
+38.1|38.1.general|VPI routine overview|api|n/a|general clause
+38.2|38.2.vpi_chk_error|vpi_chk_error returns the error state of the last call|api|untested|implemented in api.rs
+38.3|38.3.vpi_compare_objects|vpi_compare_objects|api|fail|stub (VL_VPI_UNIMP)
+38.4|38.4.vpi_control|vpi_control(vpiFinish/vpiStop/vpiReset/vpiSetInteractiveScope)|api|untested|vpiFinish and vpiStop implemented; vpiReset/vpiSetInteractiveScope report unsupported
+38.5|38.5.vpi_flush|vpi_flush|api|untested|implemented
+38.6|38.6.get-size|vpi_get(vpiSize)|api||
+38.6|38.6.get-type-reg|vpi_get(vpiType) of a reg is vpiReg|api||two-state/logic reports vpiBitVar
+38.7|38.7.vpi_get64|vpi_get64|api|fail|stub
+38.8|38.8.vpi_get_cb_info|vpi_get_cb_info|api|fail|stub
+38.9|38.9.vpi_get_data|vpi_get_data (save/restart data)|api|fail|stub; save/restart not supported by a compiled model (tool-defined)
+38.10|38.10.vpi_get_delays|vpi_get_delays|api|fail|stub
+38.11|38.11.get-name|vpi_get_str(vpiName)|api||
+38.11|38.11.get-fullname|vpi_get_str(vpiFullName)|api||
+38.12|38.12.vpi_get_systf_info|vpi_get_systf_info|api|fail|stub
+38.13|38.13.get-time-sim|vpi_get_time(NULL, vpiSimTime)|api||
+38.14|38.14.vpi_get_userdata|vpi_get_userdata|api|fail|stub
+38.15|38.15.get-value-int|vpi_get_value vpiIntVal|api||
+38.15|38.15.get-value-binstr|vpiBinStrVal|api||
+38.15|38.15.get-value-hexstr|vpiHexStrVal|api||
+38.15|38.15.get-value-decstr|vpiDecStrVal|api||
+38.15|38.15.get-value-octstr|vpiOctStrVal|api||
+38.15|38.15.get-value-vector|vpiVectorVal (aval/bval)|api||
+38.15|38.15.get-value-x-binstr|a 4-state value with x/z in a binary string|api||
+38.15|38.15.get-value-real|vpiRealVal|api||
+38.16|38.16.vpi_get_value_array|vpi_get_value_array|api|untested|implemented
+38.17|38.17.get-vlog-info|vpi_get_vlog_info|api||
+38.18|38.18.vpi_handle|vpi_handle(type, ref)|api|id:38.21.handle-by-name-module|
+38.19|38.19.vpi_handle_by_index|vpi_handle_by_index|api|untested|implemented
+38.20|38.20.vpi_handle_by_multi_index|vpi_handle_by_multi_index|api|untested|implemented
+38.21|38.21.handle-by-name|vpi_handle_by_name|api||
+38.21|38.21.handle-by-name-module|vpi_handle_by_name of a module|api||
+38.22|38.22.vpi_handle_multi|vpi_handle_multi|api|fail|not defined in the library
+38.23|38.23.iterate-top-modules|vpi_iterate(vpiModule, NULL) / vpi_scan|api||
+38.24|38.24.vpi_mcd_close|vpi_mcd_close|api|untested|implemented
+38.25|38.25.vpi_mcd_flush|vpi_mcd_flush|api|untested|implemented
+38.26|38.26.vpi_mcd_name|vpi_mcd_name|api|fail|stub
+38.27|38.27.vpi_mcd_open|vpi_mcd_open|api|untested|implemented
+38.28|38.28.vpi_mcd_printf|vpi_mcd_printf|api|untested|implemented via the C shim
+38.29|38.29.vpi_mcd_vprintf|vpi_mcd_vprintf|api|untested|implemented via the C shim
+38.30|38.30.vpi_printf|vpi_printf|api|pass|used by every VPI probe line
+38.31|38.31.vpi_put_data|vpi_put_data|api|fail|stub
+38.32|38.32.vpi_put_delays|vpi_put_delays|api|fail|stub
+38.33|38.33.vpi_put_userdata|vpi_put_userdata|api|fail|stub
+38.34|38.34.put-value-nodelay|vpi_put_value vpiNoDelay|api||
+38.34|38.34.put-value-delays-and-force|vpi_put_value with vpiInertialDelay/vpiTransportDelay/vpiForceFlag/vpiReleaseFlag|api|untested|force/release work on plain variables (docs/vpi.md); delay flags not probed
+38.35|38.35.vpi_put_value_array|vpi_put_value_array|api|untested|implemented
+38.36|38.36.cb-end-of-simulation|cbEndOfSimulation|api||
+38.36|38.36.cb-value-change-count|cbValueChange|api||
+38.36|38.36.cb-after-delay|cbAfterDelay|api||
+38.36|38.36.cb-start-of-simulation|cbStartOfSimulation|api||
+38.36|38.36.cb-readwritesynch|cbReadWriteSynch|api||
+38.36|38.36.cb-other-reasons|cbReadOnlySynch, cbNextSimTime, cbNBASynch, cbEndOfCompile, cbAtStartOfSimTime, cbStmt, cbForce, cbError|api|untested|
+38.37|38.37.vpi_register_systf|vpi_register_systf|api|id:36.5.user-sysfunc-return|stub
+38.38|38.38.release-handle|vpi_release_handle / vpi_free_object|api|pass|implemented; exercised by the probe's iterators
+38.39|38.39.vpi_remove_cb|vpi_remove_cb|api|untested|implemented
+38.40|38.40.vpi_scan|vpi_scan|api|id:38.23.iterate-top-modules|
+38.41|38.41.vpi_vprintf|vpi_vprintf|api|untested|implemented via the C shim

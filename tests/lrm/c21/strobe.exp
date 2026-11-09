@@ -1,0 +1,8 @@
+mon t=0 a=2 m=0
+mon t=1 a=3 m=6
+mon t=4 a=4 m=6
+mon t=5 a=5 m=6
+second mon a=5
+second mon a=6
+display a=6
+strobe a=7

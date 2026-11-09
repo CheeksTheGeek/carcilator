@@ -1,0 +1,56 @@
+23.1|23.1.general|module and hierarchy overview|api|n/a|general clause
+23.2|23.2.module-definition|module/macromodule declarations|parse|pass|sv-tests 23.2--module-definition, macromodule-definition, module-label pass
+23.2|23.2.ports-named|named port connection|elab|id:23.3.2.named|
+23.2|23.2.dup-module-definition|duplicate module definition is an error|diag|diag:c23/dup_module|reported only as a warning MODDUP
+23.2|23.2.nonansi-ansi-ports|ANSI and non-ANSI port lists|parse|pass|exercised by every other probe
+23.2|23.2.dotstar-no-match-error|.* with a port that has no name match and no default is an error|diag|diag:c23/dotstar_no_match|
+23.2|23.2.dotstar-default|.* leaves a port with a default value unconnected|sim|diag:c23/dotstar_default|
+23.2|23.2.input-assigned-in-module|an input port cannot be procedurally assigned|diag|diag:c23/input_assign_in_module|
+23.2|23.2.inout-connected-to-variable|an inout port connected to a variable is an error|diag|diag:c23/inout_to_var|accepted silently
+23.2|23.2.output-connected-to-expression|output port connected to an expression is an error|diag|diag:c23/output_to_expr|
+23.3|23.3.instance-array-name|instance arrays|elab||
+23.3|23.3.2.port-out|output port connection drives the net|sim||
+23.3|23.3.2.dot-star|implicit .* connection|sim||
+23.3|23.3.2.named|named connection|sim||
+23.3|23.3.2.positional|positional connection|sim||
+23.3|23.3.2.named-unconnected-output|empty named connection|sim||
+23.3|23.3.unknown-module|instance of an unknown module is an error|diag|diag:c23/unknown_module|
+23.3|23.3.dup-instance-name|duplicate instance names are an error|diag|diag:c23/dup_instance|
+23.3|23.3.too-many-positional|more positional connections than ports is an error|diag|diag:c23/too_many_ports|
+23.3|23.3.unknown-named-port|connection to a nonexistent port is an error|diag|diag:c23/bad_named_port|
+23.3|23.3.mix-positional-named|mixing positional and named is an error|diag|diag:c23/mix_pos_named|
+23.3|23.3.duplicate-port-connection|port connected twice is an error|diag|diag:c23/dup_port_conn|
+23.3|23.3.width-mismatch|port width mismatch is allowed (extension/truncation) with a warning|diag|diag:c23/width_mismatch|
+23.3|23.3.recursive-instantiation|infinite recursive instantiation is an error|diag|diag:c23/recursive_inst|
+23.4|23.4.nested-module-instance|nested module declarations and instances|elab||
+23.4|23.4.nested-module-scope|nested module visible only in its parent|diag|diag:c23/nested_module_scope|
+23.5|23.5.extern-module-decl|extern module declaration then definition|elab||
+23.5|23.5.extern-dotstar-port-decl|definition with (.*) ports|elab||
+23.6|23.6.hier-down|hierarchical name down into a child|sim||
+23.6|23.6.hier-down-2|multi-level hierarchical name|sim||
+23.6|23.6.hier-param|hierarchical reference to a parameter|sim||
+23.6|23.6.hier-func|hierarchical function call|sim||
+23.6|23.6.hier-func-in-child|hierarchical call into a child|sim||
+23.6|23.6.hier-nonexistent|reference to a nonexistent hierarchical name is an error|diag|diag:c23/hier_nonexistent|
+23.7|23.7.root-member-select|$root member select|sim||
+23.7|23.7.instance-array-select|member select through instance arrays|elab|id:23.3.instance-array-name|
+23.8|23.8.upward-name-ref|upward name referencing from a child to an ancestor|sim||
+23.8|23.8.upward-ok|upward reference by the top module name|diag|diag:c23/upward_ok|
+23.8|23.8.root-ok|$root.top.var from a child|diag|diag:c23/root_ok|
+23.9|23.9.root-qualified|$root-qualified name|sim||
+23.9|23.9.scope-rules-lookup-order|name lookup: local scope, then enclosing scopes, then $unit|elab|untested|
+23.10|23.10.param-override-named|#(.N(3)) named parameter override|sim||
+23.10|23.10.defparam|defparam override|sim||
+23.10|23.10.unknown-param|overriding a nonexistent parameter is an error|diag|diag:c23/unknown_param|
+23.10|23.10.defparam-missing|defparam to a nonexistent target is an error|diag|diag:c23/defparam_missing|
+23.10|23.10.param-nonconst|non-constant parameter default is an error|diag|diag:c23/param_nonconst|
+23.10|23.10.param-ordered|positional parameter override and parameter type override|elab|untested|
+23.11|23.11.bind-module-all-instances-t0|bind into every instance of a module|sim||
+23.11|23.11.bind-module-all-instances-t1|bind into a second instance|sim||
+23.11|23.11.bind-param-from-target-scope|bound instance parameters evaluate in the target scope|sim||
+23.11|23.11.bind-port-hier-expr|bound instance port expressions refer to target signals|sim||
+23.11|23.11.bind-bind-in-module-scope|bind inside a module|sim||
+23.11|23.11.bind-instance-form|bind to a hierarchical instance|sim||
+23.11|23.11.bind-module-colon-instance|bind module : instance form|sim||
+23.11|23.11.bind-interface-instance|bind an interface instance|sim||
+23.11|23.11.bind-unknown-target|bind to an unknown target is an error|diag|diag:c23/bind_unknown_target|

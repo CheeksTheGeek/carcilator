@@ -1565,6 +1565,31 @@ pub(crate) fn has_call(e: Expression<'_>) -> bool {
     }
 }
 
+/// True if evaluating `e` may call a subroutine or dereference a class handle, so that the
+/// operands of `&&`, `||`, `->` and `?:` must be evaluated only when the first does not already
+/// decide the result (a null handle is then never dereferenced, LRM 11.4.7 and 18.5.13).
+pub(crate) fn has_call_or_deref(e: Expression<'_>) -> bool {
+    match e.kind() {
+        EK::Call => true,
+        EK::MemberAccess
+            if e.operands()
+                .first()
+                .copied()
+                .or_else(|| e.operand())
+                .and_then(|b| b.expr_type())
+                .is_some_and(|t| t.canonical().is_class()) =>
+        {
+            true
+        }
+        EK::ConditionalOp => {
+            e.conditions().iter().any(|c| has_call_or_deref(c.expr()))
+                || e.true_value().is_some_and(has_call_or_deref)
+                || e.false_value().is_some_and(has_call_or_deref)
+        }
+        _ => e.operands().iter().any(|o| has_call_or_deref(*o)),
+    }
+}
+
 /// True if `s` contains a `fork`.
 fn has_fork(s: Statement<'_>) -> bool {
     if s.kind() == SK::Block && s.block_kind() != Some(sv_lang::StatementBlockKind::Sequential) {

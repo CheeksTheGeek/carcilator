@@ -1,0 +1,6 @@
+PASS 18.5.13.guard-null-handle-implication
+PASS 18.5.13.guard-null-handle-if
+PASS 18.5.13.guard-non-null-handle-applies
+PASS 11.4.7.and-skips-null-deref
+PASS 11.4.7.or-skips-null-deref
+PASS 11.4.11.cond-skips-null-deref

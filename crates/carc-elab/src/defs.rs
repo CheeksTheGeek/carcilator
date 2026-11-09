@@ -2146,6 +2146,16 @@ pub(crate) fn finish_waits<'d>(
                     *cond_body = ids[k - WAIT_BODY_BASE];
                 }
             }
+            // the `iff` guards of event controls are bodies of the same kind
+            if let carc_ir::Terminator::Wait { event, .. } = &mut blk.term {
+                for t in &mut event.terms {
+                    if let Some(b) = &mut t.iff
+                        && b.index() >= WAIT_BODY_BASE
+                    {
+                        *b = ids[b.index() - WAIT_BODY_BASE];
+                    }
+                }
+            }
         }
     }
 }

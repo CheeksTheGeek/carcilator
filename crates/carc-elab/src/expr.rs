@@ -296,6 +296,8 @@ pub(crate) struct LTerm<'d> {
     /// not when the control is read: the expression is not a plain signal, or its address depends
     /// on a value that can change while waiting.
     pub in_loop: bool,
+    /// The terms of the control that this signal event produced (a range of `EventExpr::terms`).
+    pub range: (usize, usize),
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {

@@ -1347,7 +1347,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// Does the expression name a variable local to the running subroutine or block (a task
     /// argument, a variable declared in the task)? A separate condition body cannot see those.
-    fn cond_uses_local(&self, cond: Expression<'d>) -> bool {
+    pub(crate) fn cond_uses_local(&self, cond: Expression<'d>) -> bool {
         let mut stack = vec![cond.as_sem_node()];
         while let Some(n) = stack.pop() {
             if let Some(e) = n.as_expression()

@@ -61,6 +61,30 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.b.wait(ev, resume);
             return;
         };
+        // An `iff` guard is evaluated when its signal has the event (LRM 9.4.2.3), not when the
+        // process resumes or when the guard's own variables change: with plain signals only, the
+        // terms carry guard bodies that the scheduler runs at the update, and no loop is needed.
+        // An event expression (`@(a & b iff en)`) or a guard naming a local of this process
+        // (a separate body cannot see locals) keeps the loop below, which checks guards at wake-up.
+        if std::env::var_os("CARC_NO_IFF_AT_EVENT").is_none()
+            && plan
+                .iter()
+                .all(|lt| !lt.in_loop && lt.guard.is_none_or(|g| !self.cond_uses_local(g)))
+        {
+            let mut ev = ev;
+            for lt in &plan {
+                if let Some(g) = lt.guard {
+                    let k = self.cx.waits.len();
+                    self.cx.waits.push(g);
+                    let id = carc_ir::id(crate::expr::WAIT_BODY_BASE + k);
+                    for t in &mut ev.terms[lt.range.0..lt.range.1] {
+                        t.iff = Some(id);
+                    }
+                }
+            }
+            self.b.wait(ev, resume);
+            return;
+        }
         let (lp, woke) = (self.b.new_block(), self.b.new_block());
         self.b.jump(lp);
         self.b.switch_to(lp);
@@ -269,129 +293,145 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 true
             }
             TK::SignalEvent => {
-                self.signal_events += 1;
-                let ch = tc.children();
-                let Some(e) = ch.first().and_then(|c| c.as_expression()) else {
-                    self.unsup(span, "event without a signal");
-                    return false;
-                };
-                let guard = ch.get(1).and_then(|c| c.as_expression());
-                if ch.len() > 1 {
-                    // `@(edge sig iff en)`: the caller guards the process body with `en`; where
-                    // it cannot, `wait_event` checks the guard in a loop.
-                    match guard {
-                        Some(g) if self.allow_event_guard && self.event_guard.is_none() => {
-                            self.event_guard = Some(g);
-                        }
-                        Some(_) => self.need_plan = true,
-                        None => {
-                            self.unsup(span, "event 'iff' guard");
-                            return false;
-                        }
-                    }
+                let (start, li) = (out.len(), self.lterms.len());
+                let ok = self.signal_event(tc, span, out);
+                if ok && let Some(l) = self.lterms.get_mut(li) {
+                    l.range = (start, out.len());
                 }
-                self.lterms.push(crate::expr::LTerm {
-                    expr: e,
-                    edge: tc.edge(),
-                    guard,
-                    in_loop: false,
-                });
-                // A virtual interface handle that can designate several instances: wait on
-                // the member of every candidate (a change of another one wakes spuriously).
-                // `@($global_clock)`: the event of the `global clocking` block.
-                if e.kind() == sv_lang_kinds::ExpressionKind::Call
-                    && e.call_subroutine_name().as_deref() == Some("$global_clock")
-                {
-                    let ev = self
-                        .global_clocking()
-                        .and_then(|ci| self.clocking_event(ci));
-                    let Some(ev) = ev else {
-                        self.unsup(span, "$global_clock without a global clocking declaration");
-                        return false;
-                    };
-                    out.extend(ev.terms);
-                    return true;
-                }
-                // `@seq`: a hidden event, triggered by a process that matches the sequence.
-                if e.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance {
-                    if !self.cx.samp.enabled {
-                        self.unsup(span, "sequence event here");
-                        return false;
-                    }
-                    let ety = self.b.types().event();
-                    let name = format!("__Vseqev{}", self.cx.seq_events.len());
-                    let v = self.cx.samp.alloc(name, ety, None);
-                    self.cx.seq_events.push((v, e));
-                    out.push(EventTerm {
-                        edge: Edge::Event,
-                        place: carc_ir::Place::Var(v),
-                        iff: None,
-                    });
-                    return true;
-                }
-                // `@(a & b)`, `@(a[i])`, `@(h.f)`: an expression, not a signal, or a signal whose
-                // address depends on a value that can change while waiting. The event occurs when
-                // the expression's value changes (or has the edge); `wait_event` waits on the
-                // signals it reads, recomputed on every round, and compares.
-                if matches!(
-                    e.kind(),
-                    sv_lang_kinds::ExpressionKind::BinaryOp
-                        | sv_lang_kinds::ExpressionKind::UnaryOp
-                        | sv_lang_kinds::ExpressionKind::ConditionalOp
-                        | sv_lang_kinds::ExpressionKind::Concatenation
-                ) || self.dynamic_select(e)
-                {
-                    self.need_plan = true;
-                    if let Some(l) = self.lterms.last_mut() {
-                        l.in_loop = true;
-                    }
-                    return true;
-                }
-                let multi = self.vif_multi(e);
-                if let Some(m) = &multi {
-                    self.vif_dispatch = Some((m.handle, m.places.len()));
-                }
-                let places = match multi {
-                    Some(m) => m.places,
-                    None if e.expr_type().is_some_and(|t| t.canonical().is_event()) => {
-                        match self.ev_object(e) {
-                            Some((p, ty, _)) => vec![(p, ty)],
-                            None => return false,
-                        }
-                    }
-                    None => match self.place(e) {
-                        Some(p) => vec![p],
-                        None => return false,
-                    },
-                };
-                let ty = places[0].1;
-                let is_event = matches!(self.b.types().get(ty), carc_ir::Type::Event);
-                let edges: &[Edge] = if is_event {
-                    &[Edge::Event]
-                } else {
-                    match tc.edge() {
-                        EdgeKind::None => &[Edge::Change],
-                        EdgeKind::PosEdge => &[Edge::Pos],
-                        EdgeKind::NegEdge => &[Edge::Neg],
-                        EdgeKind::BothEdges => &[Edge::Pos, Edge::Neg],
-                    }
-                };
-                for (place, _) in &places {
-                    for &edge in edges {
-                        out.push(EventTerm {
-                            edge,
-                            place: place.clone(),
-                            iff: None,
-                        });
-                    }
-                }
-                true
+                ok
             }
             _ => {
                 self.unsup(span, "this event control");
                 false
             }
         }
+    }
+
+    /// The terms of one `SignalEvent` (`edge expr [iff guard]`), appended to `out`.
+    fn signal_event(
+        &mut self,
+        tc: TimingControl<'d>,
+        span: SourceSpan,
+        out: &mut Vec<EventTerm>,
+    ) -> bool {
+        self.signal_events += 1;
+        let ch = tc.children();
+        let Some(e) = ch.first().and_then(|c| c.as_expression()) else {
+            self.unsup(span, "event without a signal");
+            return false;
+        };
+        let guard = ch.get(1).and_then(|c| c.as_expression());
+        if ch.len() > 1 {
+            // `@(edge sig iff en)`: the caller guards the process body with `en`; where
+            // it cannot, `wait_event` checks the guard in a loop.
+            match guard {
+                Some(g) if self.allow_event_guard && self.event_guard.is_none() => {
+                    self.event_guard = Some(g);
+                }
+                Some(_) => self.need_plan = true,
+                None => {
+                    self.unsup(span, "event 'iff' guard");
+                    return false;
+                }
+            }
+        }
+        self.lterms.push(crate::expr::LTerm {
+            expr: e,
+            edge: tc.edge(),
+            guard,
+            in_loop: false,
+            range: (0, 0),
+        });
+        // A virtual interface handle that can designate several instances: wait on
+        // the member of every candidate (a change of another one wakes spuriously).
+        // `@($global_clock)`: the event of the `global clocking` block.
+        if e.kind() == sv_lang_kinds::ExpressionKind::Call
+            && e.call_subroutine_name().as_deref() == Some("$global_clock")
+        {
+            let ev = self
+                .global_clocking()
+                .and_then(|ci| self.clocking_event(ci));
+            let Some(ev) = ev else {
+                self.unsup(span, "$global_clock without a global clocking declaration");
+                return false;
+            };
+            out.extend(ev.terms);
+            return true;
+        }
+        // `@seq`: a hidden event, triggered by a process that matches the sequence.
+        if e.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance {
+            if !self.cx.samp.enabled {
+                self.unsup(span, "sequence event here");
+                return false;
+            }
+            let ety = self.b.types().event();
+            let name = format!("__Vseqev{}", self.cx.seq_events.len());
+            let v = self.cx.samp.alloc(name, ety, None);
+            self.cx.seq_events.push((v, e));
+            out.push(EventTerm {
+                edge: Edge::Event,
+                place: carc_ir::Place::Var(v),
+                iff: None,
+            });
+            return true;
+        }
+        // `@(a & b)`, `@(a[i])`, `@(h.f)`: an expression, not a signal, or a signal whose
+        // address depends on a value that can change while waiting. The event occurs when
+        // the expression's value changes (or has the edge); `wait_event` waits on the
+        // signals it reads, recomputed on every round, and compares.
+        if matches!(
+            e.kind(),
+            sv_lang_kinds::ExpressionKind::BinaryOp
+                | sv_lang_kinds::ExpressionKind::UnaryOp
+                | sv_lang_kinds::ExpressionKind::ConditionalOp
+                | sv_lang_kinds::ExpressionKind::Concatenation
+        ) || self.dynamic_select(e)
+        {
+            self.need_plan = true;
+            if let Some(l) = self.lterms.last_mut() {
+                l.in_loop = true;
+            }
+            return true;
+        }
+        let multi = self.vif_multi(e);
+        if let Some(m) = &multi {
+            self.vif_dispatch = Some((m.handle, m.places.len()));
+        }
+        let places = match multi {
+            Some(m) => m.places,
+            None if e.expr_type().is_some_and(|t| t.canonical().is_event()) => {
+                match self.ev_object(e) {
+                    Some((p, ty, _)) => vec![(p, ty)],
+                    None => return false,
+                }
+            }
+            None => match self.place(e) {
+                Some(p) => vec![p],
+                None => return false,
+            },
+        };
+        let ty = places[0].1;
+        let is_event = matches!(self.b.types().get(ty), carc_ir::Type::Event);
+        let edges: &[Edge] = if is_event {
+            &[Edge::Event]
+        } else {
+            match tc.edge() {
+                EdgeKind::None => &[Edge::Change],
+                EdgeKind::PosEdge => &[Edge::Pos],
+                EdgeKind::NegEdge => &[Edge::Neg],
+                EdgeKind::BothEdges => &[Edge::Pos, Edge::Neg],
+            }
+        };
+        for (place, _) in &places {
+            for &edge in edges {
+                out.push(EventTerm {
+                    edge,
+                    place: place.clone(),
+                    iff: None,
+                });
+            }
+        }
+        true
     }
 
     /// The value an event control's signal has now; an event is read through its object

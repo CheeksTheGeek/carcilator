@@ -1980,76 +1980,127 @@ impl<'a, 'b> Em<'a, 'b> {
 
     /// Statements building `terms: Vec<Term>` for an event expression.
     pub fn terms_code(&mut self, ev: &EventExpr) -> Res<String> {
+        self.terms_code_g(ev, false)
+    }
+
+    /// [`Self::terms_code`]; with `guards`, an `iff` term gets the generated guard function that the
+    /// kernel evaluates when the term's event occurs (LRM 9.4.2.3).
+    pub fn terms_code_g(&mut self, ev: &EventExpr, guards: bool) -> Res<String> {
         let mut s = String::from("let mut terms = Terms::new();\n");
         for t in &ev.terms {
-            if t.iff.is_some() {
-                return unsup("event control with an iff guard");
-            }
-            let edge = match t.edge {
-                Edge::Change => "KEdge::Change",
-                Edge::Pos => "KEdge::Pos",
-                Edge::Neg => "KEdge::Neg",
-                // A named event is a `Value::Event` cell: its count changes on a trigger, so it fires
-                // like a change of a non-bit variable (`carc-interp` `check_waiter`).
-                Edge::Event => "KEdge::Change",
+            let guard = match t.iff {
+                None => None,
+                Some(_) if !guards => return unsup("event control with an iff guard"),
+                Some(b) => Some(self.emit_guard_fn(b)?),
             };
-            let pr = self.resolve(&t.place)?;
-            if let Some(code) = self.loc_term(&pr, edge, &t.place)? {
-                s.push_str(&code);
-                continue;
+            if guard.is_some() {
+                s.push_str("let gt0 = terms.len();\n");
             }
-            let (Some(c), true) = (pr.notify, pr.elems.is_empty()) else {
-                return unsup(format!(
-                    "event control on a non-bit variable, array element or local {:?} elems={}",
-                    t.place,
-                    pr.elems.len()
-                ));
-            };
-            if pr.nonbit {
-                // A bit-vector member of a composite (`posedge s.clk`): watched through its steps.
-                if pr.lsb.is_none()
-                    && !pr.dsteps.is_empty()
-                    && self.pty_bits(pr.pty).is_some()
-                    && !matches!(t.edge, Edge::Event)
-                {
-                    let st = pr.dsteps.join(", ");
-                    let _ = writeln!(
-                        s,
-                        "if let Some(sp) = [{st}].into_iter().collect::<Option<Vec<Step>>>() {{ terms.push(term_member({c}, {edge}, &dynv::ToVal::to_val(&{}), sp)); }}",
-                        pr.root
-                    );
-                    continue;
-                }
-                if !matches!(t.edge, Edge::Change | Edge::Event)
-                    || pr.lsb.is_some()
-                    || !pr.dsteps.is_empty()
-                {
-                    return unsup("edge or part select on a non-bit variable");
-                }
+            s.push_str(&self.term_code(t)?);
+            if let Some(g) = guard {
                 let _ = writeln!(
                     s,
-                    "terms.push(term_val({c}, dynv::ToVal::to_val(&{})));",
+                    "for gt in terms[gt0..].iter_mut() {{ gt.guard = Some({g} as fn(&mut World, &mut Kernel<World>) -> BitVec as usize); }}"
+                );
+            }
+        }
+        Ok(s)
+    }
+
+    /// The generated function of an `iff` guard body, evaluated against the model state when the
+    /// guarded term's event occurs; its name.
+    fn emit_guard_fn(&mut self, guard: carc_ir::BodyId) -> Res<String> {
+        let d = self.cx.d;
+        let cb = match self.cx.own {
+            Own::Def => &self.cx.def().bodies[guard],
+            Own::Pkg(pk) => &d.packages[carc_ir::PkgId::new(pk)].bodies[guard],
+            Own::Class(c) => &d.classes[carc_ir::ClassId::new(c)].bodies[guard],
+        };
+        let tg = self.cx.tag();
+        let n = self.cx.wait_conds;
+        self.cx.wait_conds += 1;
+        let name = format!("gd{tg}{n}");
+        let mut f = format!("fn {name}(w: &mut World, k: &mut Kernel<World>) -> BitVec {{\n");
+        let mut em = Em::new(&mut *self.cx, cb, None);
+        for (sn, t, init) in em.slots()? {
+            let _ = writeln!(f, "let mut {sn}: {t} = {init};");
+        }
+        let start = format!("let mut blk: usize = {};", cb.entry.index());
+        em.emit_blocks(Mode::Value, &start)?;
+        f.push_str(&em.out);
+        f.push_str("}\n\n");
+        self.cx.extra_funcs.push_str(&f);
+        self.cx.functions += 1;
+        Ok(name)
+    }
+
+    /// The statements pushing the terms of one event term onto `terms`.
+    fn term_code(&mut self, t: &carc_ir::EventTerm) -> Res<String> {
+        let mut s = String::new();
+        let edge = match t.edge {
+            Edge::Change => "KEdge::Change",
+            Edge::Pos => "KEdge::Pos",
+            Edge::Neg => "KEdge::Neg",
+            // A named event is a `Value::Event` cell: its count changes on a trigger, so it fires
+            // like a change of a non-bit variable (`carc-interp` `check_waiter`).
+            Edge::Event => "KEdge::Change",
+        };
+        let pr = self.resolve(&t.place)?;
+        if let Some(code) = self.loc_term(&pr, edge, &t.place)? {
+            s.push_str(&code);
+            return Ok(s);
+        }
+        let (Some(c), true) = (pr.notify, pr.elems.is_empty()) else {
+            return unsup(format!(
+                "event control on a non-bit variable, array element or local {:?} elems={}",
+                t.place,
+                pr.elems.len()
+            ));
+        };
+        if pr.nonbit {
+            // A bit-vector member of a composite (`posedge s.clk`): watched through its steps.
+            if pr.lsb.is_none()
+                && !pr.dsteps.is_empty()
+                && self.pty_bits(pr.pty).is_some()
+                && !matches!(t.edge, Edge::Event)
+            {
+                let st = pr.dsteps.join(", ");
+                let _ = writeln!(
+                    s,
+                    "if let Some(sp) = [{st}].into_iter().collect::<Option<Vec<Step>>>() {{ terms.push(term_member({c}, {edge}, &dynv::ToVal::to_val(&{}), sp)); }}",
                     pr.root
                 );
-                continue;
+                return Ok(s);
             }
-            match &pr.lsb {
-                None => {
-                    // a two-state native field of at most 128 bits: the plain `u128` term, no `BitVec`
-                    // built (or cloned) at every re-arm of the thread
-                    if let Some(v) = native_term_value(&pr.root) {
-                        let _ = writeln!(s, "terms.push(term_nu({c}, {edge}, {v} as u128));");
-                    } else {
-                        let _ = writeln!(s, "terms.push(term_cell({c}, {edge}, &{}));", pr.root);
-                    }
+            if !matches!(t.edge, Edge::Change | Edge::Event)
+                || pr.lsb.is_some()
+                || !pr.dsteps.is_empty()
+            {
+                return unsup("edge or part select on a non-bit variable");
+            }
+            let _ = writeln!(
+                s,
+                "terms.push(term_val({c}, dynv::ToVal::to_val(&{})));",
+                pr.root
+            );
+            return Ok(s);
+        }
+        match &pr.lsb {
+            None => {
+                // a two-state native field of at most 128 bits: the plain `u128` term, no `BitVec`
+                // built (or cloned) at every re-arm of the thread
+                if let Some(v) = native_term_value(&pr.root) {
+                    let _ = writeln!(s, "terms.push(term_nu({c}, {edge}, {v} as u128));");
+                } else {
+                    let _ = writeln!(s, "terms.push(term_cell({c}, {edge}, &{}));", pr.root);
                 }
-                Some(l) => {
-                    let _ = writeln!(
-                        s,
-                        "if let Some(lb) = {l} {{ terms.push(term_bits({c}, {edge}, &{}, lb, {})); }}",
-                        pr.root, pr.width
-                    );
-                }
+            }
+            Some(l) => {
+                let _ = writeln!(
+                    s,
+                    "if let Some(lb) = {l} {{ terms.push(term_bits({c}, {edge}, &{}, lb, {})); }}",
+                    pr.root, pr.width
+                );
             }
         }
         Ok(s)
@@ -5350,7 +5401,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 );
             }
             Terminator::Wait { event, resume } if self.asyn => {
-                let terms = self.terms_code(event)?;
+                let terms = self.terms_code_g(event, true)?;
                 let _ = writeln!(
                     self.out,
                     "{{ {terms} k.subscribe(tc.tid, terms); blk = {}; suspend().await; continue 'run; }}",
@@ -5375,7 +5426,7 @@ impl<'a, 'b> Em<'a, 'b> {
                     return unsup("event control in an initialiser");
                 }
                 let p = self.frame_pid()?;
-                let terms = self.terms_code(event)?;
+                let terms = self.terms_code_g(event, true)?;
                 let tg = self.cx.tag();
                 let _ = writeln!(
                     self.out,

@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 17.7.1: a checker variable may not be assigned in an initial procedure

@@ -1,0 +1,135 @@
+# probe auto_bins
+PASS 19.5.auto-bins-4bit-16-bins
+PASS 19.5.auto-bins-full
+# probe auto_bin_max
+PASS 19.5.auto_bin_max-4-bins
+PASS 19.5.auto_bin_max-ranges-of-64
+# probe explicit_bins
+PASS 19.5.explicit-bin-covered-by-any-value
+PASS 19.5.value-outside-bins-ignored
+PASS 19.5.explicit-bins-all
+# probe bin_arrays
+PASS 19.5.1.bin-array-one-bin-per-value
+PASS 19.5.1.bin-array-fixed-count
+PASS 19.5.1.bin-array-fixed-count-second-bin
+# probe default_bin
+PASS 19.5.default-bin-not-in-coverage-calculation
+PASS 19.5.default-bin-total-excludes-default
+# probe ignore_bins
+PASS 19.5.ignore_bins-removed-from-total
+PASS 19.5.ignore_bins-value-not-counted
+PASS 19.5.ignore_bins-rest-covered
+# probe illegal_bins
+PASS 19.5.illegal_bins-excluded-from-total
+# probe wildcard_bins
+PASS 19.5.wildcard-bin-match
+PASS 19.5.wildcard-bin-no-match
+PASS 19.5.wildcard-bin-second
+# probe bins_with
+PASS 19.5.bins-with-clause-4-bins
+PASS 19.5.bins-with-excludes-odd
+# probe transition_bins
+PASS 19.5.2.transition-incomplete
+PASS 19.5.2.transition-sequence-hit
+PASS 19.5.2.transition-requires-consecutive-samples
+PASS 19.5.2.second-transition
+# probe transition_ranges
+PASS 19.5.2.transition-range-sets
+# probe transition_repeat
+PASS 19.5.2.consecutive-repetition-incomplete
+PASS 19.5.2.consecutive-repetition
+# probe transition_goto
+PASS 19.5.2.goto-repetition-transition
+# probe transition_nonconsec
+PASS 19.5.2.nonconsecutive-repetition-transition
+# probe transition_array
+PASS 19.5.2.transition-bin-array-3-bins
+# probe illegal_transition
+PASS 19.5.2.illegal-transition-bins-excluded
+# probe cross_basic
+PASS 19.6.cross-weighted-average
+PASS 19.6.cross-all
+# probe cross_coverage_value
+PASS 19.6.cross-item-coverage
+PASS 19.6.coverpoint-item-coverage
+# probe cross_ignore
+PASS 19.6.1.cross-ignore_bins-binsof
+# probe cross_user_bins
+PASS 19.6.1.cross-user-bins-and
+PASS 19.6.1.cross-user-bins-or
+# probe cross_intersect
+PASS 19.6.1.cross-intersect-bin-hit-auto-retained
+PASS 19.6.1.cross-intersect-same-bin-again
+# probe cross_auto_bins
+PASS 19.6.cross-of-auto-bins-16
+# probe at_least
+PASS 19.7.at_least-not-yet
+PASS 19.7.at_least-reached
+# probe weight
+PASS 19.7.weight-weighted-average
+# probe weight_zero
+PASS 19.7.weight-zero-excluded
+# probe cg_weight
+PASS 19.7.group-weight-does-not-change-instance-coverage
+# probe goal_comment
+PASS 19.7.goal-does-not-change-percentage
+PASS 19.7.option-comment-readable
+PASS 19.7.option-goal-readable
+# probe per_instance
+PASS 19.4.per-instance-coverage-separate-1
+PASS 19.4.per-instance-coverage-separate-2
+PASS 19.4.type-coverage-merges-instances
+# probe type_option
+PASS 19.7.type_option-accepted
+# probe sample_args
+PASS 19.8.1.sample-with-arguments
+# probe clocked_event
+PASS 19.3.clocking-event-samples-automatically
+# probe clocked_not_sampled_between
+PASS 19.3.no-sample-without-event
+# probe cp_iff
+PASS 19.5.iff-guard-false
+PASS 19.5.iff-guard-true
+# probe bin_iff
+PASS 19.5.bin-iff-false
+PASS 19.5.bin-iff-true
+# probe start_stop
+PASS 19.9.stop-disables-collection
+PASS 19.9.start-resumes-collection
+# probe get_coverage_args
+PASS 19.9.get_coverage-covered-total-out
+PASS 19.9.get_coverage-percentage
+# probe inst_name
+PASS 19.9.set_inst_name-option-name
+# probe in_class
+PASS 19.4.covergroup-embedded-in-class-per-object
+# probe ctor_args
+PASS 19.3.covergroup-constructor-arguments
+# probe ref_arg
+PASS 19.4.covergroup-ref-argument-tracks-variable
+# probe coverpoint_expr
+PASS 19.5.coverpoint-expression
+# probe enum_cp
+PASS 19.5.enum-coverpoint-auto-bin-per-value
+# probe bool_cp
+PASS 19.5.single-bit-coverpoint-2-bins
+# probe signed_cp
+PASS 19.5.signed-ranges
+# probe open_range
+PASS 19.5.dollar-in-bin-ranges
+# probe cg_no_coverpoint_sample
+PASS 19.11.coverage-before-sampling-zero
+# probe option_cp_level
+PASS 19.7.coverpoint-level-at_least
+# probe auto_bin_max_group
+PASS 19.7.group-level-auto_bin_max
+# probe weight_cross
+PASS 19.7.cross-weight-zero
+# probe merge_instances_option
+PASS 19.11.type-coverage-union-of-instances
+# probe type_coverage_not_averaged
+PASS 19.11.type-coverage-covered-bins-union
+# probe strobe
+PASS 19.8.strobe-samples-final-values
+# probe sample_in_always
+PASS 19.8.procedural-sample-call

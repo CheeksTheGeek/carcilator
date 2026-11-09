@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 19.3: a covergroup cannot have both a clocking event and a sample function

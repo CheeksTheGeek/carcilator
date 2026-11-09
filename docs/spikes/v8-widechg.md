@@ -139,7 +139,7 @@ is equal except BlackParrot's known banner order.
 | | Verilator | 54.235 | 86.722 | 1 328.4 |
 
 BlackParrot against Verilator: instructions 1.266x -> 1.205x, cycles 1.53x -> 1.47x. E902's generated source differs from the base in 32
-cluster functions (a 228-byte variable now compared by mask) and in the prelude (`w_put_c`, `w_ins_c`, unused); none of them runs often enough
+cluster functions (the compare ranges of two wide variables are narrowed) and in the prelude (`w_put_c`, `w_ins_c`, unused); none of them runs often enough
 to move the instruction count. Instructions per 1000 iterations on BlackParrot (the diagnosis size): 36.534 G -> 34.822 G. Perf, 3000
 iterations: libc 16.0 % of the samples -> 2.5 %.
 

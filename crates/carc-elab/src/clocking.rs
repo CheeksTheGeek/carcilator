@@ -255,7 +255,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 lw.b.assign(Place::Var(vv), v);
             });
         }
-        self.cx.cyc_drives.push(crate::expr::CycDrive { ci, k, slots });
+        self.cx
+            .cyc_drives
+            .push(crate::expr::CycDrive { ci, k, slots });
     }
 
     /// The process of a cycle-delayed drive site: at each clocking event, apply the slots that

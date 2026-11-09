@@ -60,6 +60,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     /// The pass action: once per tick in which an attempt passes (V3AssertNfa gates the action
     /// on one match expression), or, for `cover sequence`, once per match (`per_match`).
+    #[allow(clippy::too_many_arguments)]
     fn pass_each(
         &mut self,
         vec: Option<(ValueId, u32)>,
@@ -224,11 +225,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let ty = self.cx.info().var_ty[d.0.index()];
         let v = self.b.read(Place::Var(d.0), ty);
         let c = self.cond_bit(v);
-        if d.1 {
-            self.b.un(UnOp::LogNot, c)
-        } else {
-            c
-        }
+        if d.1 { self.b.un(UnOp::LogNot, c) } else { c }
     }
 
     /// The body of the process that aborts the attempts of an assertion whenever its `disable iff`
@@ -586,7 +583,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if is_cover {
             // Cover directives run the pass statement per match; failures are not reported.
             if self.cx.mode.coverage_user && (pass.is_some() || user.is_some()) {
-                if kind == Some(sv_lang::AssertionKind::CoverProperty) && matched_vec.is_none() {
+                if kind == Some(sv_lang::AssertionKind::CoverProperty)
+                    && (matched_vec.is_none() || !self.cx.lrm_assertions())
+                {
                     // `cover property` counts a tick once however many attempts succeed in it
                     // (`t_property_nfa_counts`: two attempts matching together count 1).
                     self.when(matched, |lw| {
@@ -598,7 +597,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                         }
                     });
                 } else {
-                    self.pass_each(matched_vec, matched, pass_on, pass, user, true, extra.matched_n);
+                    self.pass_each(
+                        matched_vec,
+                        matched,
+                        pass_on,
+                        pass,
+                        user,
+                        true,
+                        extra.matched_n,
+                    );
                 }
             }
             self.b.jump(done);
@@ -647,7 +654,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             _ => {}
         };
         // Each failing attempt is reported (16.14.1), also when several fail at one tick.
-        let per_attempt = extra.attempt_bads || extra.bad_n.is_some();
+        let per_attempt = (extra.attempt_bads || extra.bad_n.is_some()) && self.cx.lrm_assertions();
         if (implication || fail.is_none()) && !per_attempt {
             self.when(fail_on, |lw| fail_action(lw));
         } else {
@@ -697,7 +704,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None);
                 }
                 (true, None) => self.when(pass_on, |lw| lw.stmt(p)),
-                (false, _) => self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None),
+                (false, _) => {
+                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None)
+                }
             }
         }
         self.b.jump(done);

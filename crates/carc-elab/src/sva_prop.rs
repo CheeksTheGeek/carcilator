@@ -96,7 +96,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 };
                 let seed = self.lift(start, w);
                 let kill = !self.all_matches;
-                self.count_req = self.all_matches && latency(s).is_none();
+                self.count_req =
+                    self.all_matches && latency(s).is_none() && self.lw.cx.lrm_assertions();
                 self.cnt = false;
                 self.range_entries.clear();
                 self.guard_kills.clear();

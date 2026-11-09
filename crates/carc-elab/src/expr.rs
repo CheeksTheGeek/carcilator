@@ -167,6 +167,17 @@ pub(crate) struct DisClear<'d> {
     pub state: Vec<(carc_ir::VarId, u32)>,
 }
 
+impl Cx<'_, '_> {
+    /// Assertion semantics of IEEE 1800-2023: each attempt is evaluated and reported on its own
+    /// (16.14), and assertions evaluate in the Reactive region, after the NBA updates of their
+    /// clock edge (16.14.1). Verilator merges attempts that end at one tick and evaluates in the
+    /// Active region; the `--verilator-compat` switch (docs/divergences.md) selects that by making
+    /// this return `false`.
+    pub(crate) fn lrm_assertions(&self) -> bool {
+        true
+    }
+}
+
 /// A deferred assertion (`stmt.rs`): its pending report and what runs when it matures.
 pub(crate) struct DeferredSite<'d> {
     /// `0`: nothing pending, `1`: a pass is pending, `2`: a failure is pending.
@@ -198,7 +209,12 @@ pub(crate) struct CycDrive {
     pub ci: usize,
     pub k: usize,
     /// `(valid, due event number, issue number, value)` of each slot.
-    pub slots: Vec<(carc_ir::VarId, carc_ir::VarId, carc_ir::VarId, carc_ir::VarId)>,
+    pub slots: Vec<(
+        carc_ir::VarId,
+        carc_ir::VarId,
+        carc_ir::VarId,
+        carc_ir::VarId,
+    )>,
 }
 
 /// A strong property's end-of-simulation obligation (`lower_eos_final`).

@@ -2595,7 +2595,7 @@ fn lower_proc<'d>(
         lw.clock = Some(ev.clone());
         sens = Sensitivity::Explicit(ev);
         // IEEE 1800-2023 16.14.1: the action blocks run in the Reactive region, with current values.
-        if kind == ProcKind::Always {
+        if kind == ProcKind::Always && lw.cx.lrm_assertions() {
             kind = ProcKind::Reactive;
         }
     } else if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion
@@ -2606,7 +2606,7 @@ fn lower_proc<'d>(
         // IEEE 1800-2023 16.14.6: the default clocking is the inferred clock.
         lw.clock = Some(ev.clone());
         sens = Sensitivity::Explicit(ev);
-        if kind == ProcKind::Always {
+        if kind == ProcKind::Always && lw.cx.lrm_assertions() {
             kind = ProcKind::Reactive;
         }
     }

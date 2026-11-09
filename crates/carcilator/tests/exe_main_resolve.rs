@@ -130,3 +130,28 @@ fn dpi_header_has_no_bogus_prototype() {
     assert!(hdr.contains("extern void chk();"), "{hdr}");
     assert!(!hdr.contains("="), "{hdr}");
 }
+
+/// `--interp -cc --exe --main` (t_class_nested, t_mailbox_notiming, ...): Verilator generates the
+/// main, the driver then runs `make ... <prefix>` which includes `<prefix>.mk`. The interpreter
+/// wrote the launcher but not the stub makefile, so `make` died with "Vt.mk: No such file".
+#[test]
+fn interp_exe_main_writes_the_stub_makefile() {
+    let tmp = scratch("interpmain");
+    let o = Command::new(env!("CARGO_BIN_EXE_carcilator"))
+        .current_dir(&tmp)
+        .args([
+            "--interp", "--prefix", "Vt", "-cc", "-Mdir", "obj_vlt/t", "--exe", "--main",
+            "obj_vlt/t/t.v",
+        ])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    let (mk, exe) = (
+        tmp.join("obj_vlt/t/Vt.mk").exists(),
+        tmp.join("obj_vlt/t/Vt").exists(),
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(o.status.success(), "{err}");
+    assert!(exe, "launcher missing");
+    assert!(mk, "stub Vt.mk for the driver's make step");
+}

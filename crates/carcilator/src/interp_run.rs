@@ -599,7 +599,7 @@ pub fn main_interp(
             opts.exe_name.clone()
         };
         let path = Path::new(&opts.mdir).join(&exe_name);
-        if driver.is_some() || tb.is_some() {
+        if driver.is_some() || tb.is_some() || (opts.exe && opts.main && !opts.binary) {
             // The driver then runs `make -f Makefile_obj ... <prefix>`, which includes
             // `<prefix>.mk`; the launcher is already the finished program.
             let mk = Path::new(&opts.mdir).join(format!("{prefix}.mk"));

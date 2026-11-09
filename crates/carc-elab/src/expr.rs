@@ -954,7 +954,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     if owner.is_none()
                         && s.kind() == YK::StatementBlock
                         && matches!(sym.kind(), YK::Variable | YK::FormalArgument)
-                        && self.cx.info().var_of.get(&sym.id()).is_none() =>
+                        && !self.cx.info().var_of.contains_key(&sym.id()) =>
                 {
                     return self.sym_place(sym, span);
                 }

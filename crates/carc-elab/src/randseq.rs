@@ -17,7 +17,7 @@
 //! per production of Verilator is not needed because nothing here needs a separate frame: a
 //! production's arguments are locals that the call site writes before the body.
 
-use crate::expr::Lower;
+use crate::expr::{Lower, RandSeqRuleVars};
 use carc_ir::{BinOp, CaseItem, CaseLabel, CaseMode, Const, Place, SysFn, Terminator};
 use carc_ir::{UniqPrio, ValueId, WriteKind};
 use sv_lang::{Expression, RandSeqProd, RandSeqProdKind, SourceSpan, Statement, Symbol, SymbolId};
@@ -35,7 +35,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.loops.push((exit, exit));
         let saved = self.randseq_active.clone();
         self.randseq_active.clear();
-        self.run_production(first, &[], sp);
+        let _ = self.run_production(first, &[], sp);
         self.randseq_active = saved;
         self.loops.pop();
         self.b.jump(exit);
@@ -43,14 +43,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// Inline production `p` called with `args`.
-    fn run_production(&mut self, p: Symbol<'d>, args: &[Expression<'d>], sp: SourceSpan) {
+    fn run_production(
+        &mut self,
+        p: Symbol<'d>,
+        args: &[Expression<'d>],
+        sp: SourceSpan,
+    ) -> Option<ValueId> {
         let id: SymbolId = p.id();
         if self.randseq_active.contains(&id) {
             self.unsup(
                 sp,
                 &format!("recursive randsequence production '{}'", p.name()),
             );
-            return;
+            return None;
         }
         for (formal, actual) in p.randseq_arguments().zip(args) {
             let Some((place, ty)) = self.sym_place(formal, actual.source_range()) else {
@@ -64,7 +69,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let exit = self.b.new_block();
         let (saved_exit, saved_ret) = (self.exit_blk, self.ret);
         self.exit_blk = Some(exit);
-        self.ret = None;
+        // 18.17.7: a production with a return type keeps the value of its `return` in a local
+        let ret_ty = p
+            .randseq_return_type()
+            .filter(|t| !t.is_void())
+            .and_then(|t| self.lty(&t).ok());
+        self.ret = ret_ty.map(|t| (self.b.local("$prod_ret", t), t));
+        let ret_here = self.ret;
 
         let n = p.randseq_rule_count();
         if n == 1 && p.randseq_rule_is_rand_join(0) {
@@ -85,6 +96,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.exit_blk = saved_exit;
         self.ret = saved_ret;
         self.randseq_active.pop();
+        ret_here.map(|(l, t)| self.b.read(Place::Local(l), t))
     }
 
     /// The weight of rule `i` as a `u32` (1 when it has none).
@@ -122,9 +134,60 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if let Some(cb) = p.randseq_rule_code_block(i) {
             self.code_block(cb);
         }
+        // the variables slang declares for the values of the productions this rule names
+        let mut counts: Vec<(Symbol<'d>, u32)> = Vec::new();
+        for item in p.randseq_rule_prods(i) {
+            count_named(item, &mut counts);
+        }
+        let mut vars = RandSeqRuleVars::new();
+        if let Some(b) = p.randseq_rule_block(i) {
+            for (prod, n) in counts {
+                if prod.randseq_return_type().is_none_or(|t| t.is_void()) {
+                    continue;
+                }
+                let var = b.members().find(|m| {
+                    m.kind() == sv_lang_kinds::SymbolKind::Variable && m.name() == prod.name()
+                });
+                if let Some(v) = var {
+                    vars.insert(prod.id(), (v, n, 0));
+                }
+            }
+        }
+        self.randseq_rules.push(vars);
         for item in p.randseq_rule_prods(i) {
             self.prod_item(item, sp);
         }
+        self.randseq_rules.pop();
+    }
+
+    /// Keep the value `v` a production just returned in the rule's variable for it.
+    fn keep_prod_value(&mut self, prod: Symbol<'d>, v: ValueId, sp: SourceSpan) {
+        let Some((var, n, k)) = self
+            .randseq_rules
+            .last_mut()
+            .and_then(|m| m.get_mut(&prod.id()))
+            .map(|e| {
+                e.2 += 1;
+                (e.0, e.1, e.2)
+            })
+        else {
+            return;
+        };
+        let Some((place, ty)) = self.sym_place(var, sp) else {
+            return;
+        };
+        let (place, ety) = if n > 1 {
+            // `v[1] .. v[n]`: the k-th occurrence in the rule
+            let idx = self.b.uint(32, u64::from(k));
+            match self.b.types().get(ty).clone() {
+                carc_ir::Type::Unpacked { elem, .. } => (Place::Index(Box::new(place), idx), elem),
+                _ => return,
+            }
+        } else {
+            (place, ty)
+        };
+        let v = self.fit(v, ety);
+        self.b.write(place, v, WriteKind::Blocking);
     }
 
     fn code_block(&mut self, cb: RandSeqProd<'d>) {
@@ -143,7 +206,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             RandSeqProdKind::Item => {
                 if let Some(t) = item.item_target() {
                     let args: Vec<_> = item.item_args().collect();
-                    self.run_production(t, &args, sp);
+                    if let Some(v) = self.run_production(t, &args, sp) {
+                        self.keep_prod_value(t, v, sp);
+                    }
                 }
             }
             RandSeqProdKind::CodeBlock => self.code_block(item),
@@ -440,5 +505,49 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         self.b.jump(head);
         self.b.switch_to(done);
+    }
+}
+
+/// The productions the element `item` names (in syntax order, through `if`, `repeat` and `case`),
+/// with how many times each is named.
+fn count_named<'d>(item: RandSeqProd<'d>, out: &mut Vec<(Symbol<'d>, u32)>) {
+    let mut add = |t: Symbol<'d>| match out.iter_mut().find(|(s, _)| s.id() == t.id()) {
+        Some(e) => e.1 += 1,
+        None => out.push((t, 1)),
+    };
+    match item.kind() {
+        RandSeqProdKind::Item => {
+            if let Some(t) = item.item_target() {
+                add(t);
+            }
+        }
+        RandSeqProdKind::CodeBlock => {}
+        RandSeqProdKind::IfElse => {
+            if let Some(t) = item.if_else_if_item() {
+                count_named(t, out);
+            }
+            if item.if_else_has_else_item()
+                && let Some(e) = item.if_else_else_item()
+            {
+                count_named(e, out);
+            }
+        }
+        RandSeqProdKind::Repeat => {
+            if let Some(b) = item.repeat_item() {
+                count_named(b, out);
+            }
+        }
+        RandSeqProdKind::Case => {
+            for k in 0..item.case_item_count() {
+                if let Some(it) = item.case_item_item(k) {
+                    count_named(it, out);
+                }
+            }
+            if item.case_has_default_item()
+                && let Some(d) = item.case_default_item()
+            {
+                count_named(d, out);
+            }
+        }
     }
 }

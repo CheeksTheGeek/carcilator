@@ -1,0 +1,4 @@
+PASS 18.17.7.production-return-value
+PASS 18.17.7.repeated-production-array
+PASS 18.17.7.production-argument-return
+PASS 18.17.7.two-productions

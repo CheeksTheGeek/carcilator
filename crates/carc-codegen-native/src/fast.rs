@@ -3805,6 +3805,24 @@ impl<'a> Fast<'a> {
         )
     }
 
+    /// Is the place (or a part of an lvalue concatenation) a four-state local held as a `Qn`?
+    pub(super) fn ql_place(&mut self, p: &Place) -> bool {
+        if let Place::Concat(ps) = p {
+            return ps.iter().any(|q| self.ql_place(q));
+        }
+        match self.resolve(p) {
+            Ok(Loc {
+                root: Root::QL(..), ..
+            }) => true,
+            // an element of a two-plane array is stored like a two-plane variable
+            Ok(Loc {
+                root: Root::Arr(_, v, o, _),
+                ..
+            }) => quad_arr(self.d, o, VarId::new(v)).is_some(),
+            _ => false,
+        }
+    }
+
     /// Statement storing `val` (an expression of width `vw`) into the place.
     fn store(&mut self, p: &Place, val: &str, vw: u32, nba: bool) -> Res<String> {
         if let Place::Concat(ps) = p {
@@ -4299,7 +4317,7 @@ impl<'a> Fast<'a> {
                 if self.quad
                     && !xfast()
                     && let Place::Concat(ps) = place
-                    && ps.iter().any(|q| self.qf_place(q))
+                    && ps.iter().any(|q| self.qf_place(q) || self.ql_place(q))
                 {
                     let st = self.store_concat_q(ps, *value, nba)?;
                     self.out.push_str(&st);

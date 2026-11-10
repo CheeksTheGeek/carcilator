@@ -739,6 +739,60 @@ pub fn xs_dump() {
     }
 }
 
+/// Attribution state (`CARC_XSPEC_STATS=2` at generation time): which two-plane variable made a dual
+/// unit take its four-state body, and how each variable's unknown plane behaved over the run.
+#[derive(Default)]
+struct XsAttr {
+    /// Per variable instance (address of its field): name, observations with a zero / non-zero unknown
+    /// plane, the number of zero-to-non-zero transitions, and the last observation.
+    vars: std::collections::HashMap<usize, (&'static str, u64, u64, u64, Option<bool>)>,
+    /// Per (unit, set of variable instances with a non-zero unknown plane): runs. Empty set = fast body.
+    runs: std::collections::HashMap<(&'static str, Vec<usize>), u64>,
+}
+
+static XS_ATTR: std::sync::Mutex<Option<XsAttr>> = std::sync::Mutex::new(None);
+
+/// Attribution entry of a dual unit: `tests` are (field address, variable name, unknown plane non-zero)
+/// for every two-plane variable the unit reads. Returns true when the four-state body must run.
+pub fn xs_run(unit: &'static str, tests: &[(usize, &'static str, bool)]) -> bool {
+    let mut g = XS_ATTR.lock().unwrap_or_else(|e| e.into_inner());
+    let a = g.get_or_insert_with(XsAttr::default);
+    let mut set: Vec<usize> = Vec::new();
+    for &(addr, name, nz) in tests {
+        let e = a.vars.entry(addr).or_insert((name, 0, 0, 0, None));
+        if nz {
+            e.2 += 1;
+            if e.4 == Some(false) {
+                e.3 += 1;
+            }
+            set.push(addr);
+        } else {
+            e.1 += 1;
+        }
+        e.4 = Some(nz);
+    }
+    set.sort_unstable();
+    let slow = !set.is_empty();
+    *a.runs.entry((unit, set)).or_insert(0) += 1;
+    slow
+}
+
+/// Print the attribution of [`xs_run`]: `XSVAR` per variable instance, `XSRUN` per unit and variable set.
+pub fn xs_attr_dump() {
+    let g = XS_ATTR.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(a) = g.as_ref() else { return };
+    for (addr, (name, z, nz, z2nz, last)) in &a.vars {
+        eprintln!(
+            "XSVAR addr={addr:x} name={name} zero={z} unknown={nz} zero_to_unknown={z2nz} last_unknown={}",
+            last.unwrap_or(false)
+        );
+    }
+    for ((unit, set), n) in &a.runs {
+        let s: Vec<String> = set.iter().map(|x| format!("{x:x}")).collect();
+        eprintln!("XSRUN unit={unit} vars={} runs={n}", s.join(","));
+    }
+}
+
 impl Q {
     /// [`Q::un`] as a call (not inlined): the four-state bodies of static units (`CARC_Q_OUTLINE=1` at generation
     /// time selects it: faster to compile, slower to run).

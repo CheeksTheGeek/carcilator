@@ -156,6 +156,11 @@ fn edges_through_x_and_z() {
 }
 
 #[test]
+fn testbench_written_variable_does_not_demote_its_readers() {
+    reducer("xspec_preset", true);
+}
+
+#[test]
 #[ignore]
 fn dump_source() {
     let _env = env_lock();

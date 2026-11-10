@@ -353,6 +353,8 @@ fn dual_unit(
         Vec::new()
     };
     let mut tests: Vec<String> = Vec::new();
+    // `CARC_XSPEC_STATS=2`: per test the attribution tuple (field address, variable name, test)
+    let mut attr: Vec<String> = Vec::new();
     for (pre, v, o) in rd {
         let vid = carc_ir::VarId::new(*v);
         let Some(qw) = quad_w(d, *o, vid) else {
@@ -363,6 +365,10 @@ fn dual_unit(
         }
         let t = crate::fast::qf_unk_test(pre, *v, qw);
         if !tests.contains(&t) {
+            attr.push(format!(
+                "(&{pre}.v{v} as *const _ as usize, \"{}.{}\", {t})",
+                d.defs[*o].name, d.defs[*o].vars[vid].name
+            ));
             tests.push(t);
         }
     }
@@ -378,7 +384,13 @@ fn dual_unit(
             String::new()
         }
     };
-    let sel = if tests.is_empty() {
+    let attribute = std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2");
+    let sel = if attribute && !tests.is_empty() {
+        format!(
+            "if carcilator_rt::native::quad::xs_run(\"{name}\", &[{}]) {{ {name}_s({call}) }} else {{ {name}_f({call}) }}",
+            attr.join(", ")
+        )
+    } else if tests.is_empty() {
         format!("{}{name}_f({call})", hit(false))
     } else {
         format!(
@@ -1204,6 +1216,21 @@ fn plan_with(
     if wide_threads {
         crate::fast::set_wide_native(wide_candidates(d, d.insts[top].def));
     }
+    // Four-state variables that are two-plane fields whatever the schedule is (a variable, or a net
+    // with one writer, that has no declaration initialiser): they cross the boundary like two-state
+    // ones. Before this the set was the previous plan's (empty at the first), every four-state
+    // variable was opaque, and one written by event-driven code (a testbench input, a DPI result)
+    // made all its readers dynamic: Vortex `sane` kept 1661 of 252958 units static, two-state 99 %.
+    // `CARC_NO_QUAD_PRESET=1` restores the old order.
+    if std::env::var_os("CARC_NO_QUAD_PRESET").is_none() {
+        let mut kids0: ChildMap = HashMap::new();
+        let pre = if walk(d, top, "s".into(), &mut HashMap::new(), &mut kids0).is_ok() {
+            quad_native_set(d, &an, None, top, d.insts[top].def, &kids0)
+        } else {
+            Default::default()
+        };
+        crate::fast::set_quad_native(pre);
+    }
     for (di, def) in d.defs.iter_enumerated() {
         for (vid, _) in def.vars.iter_enumerated() {
             if nat_width(d, di, vid).is_none()
@@ -1316,7 +1343,7 @@ fn plan_with(
     if !wide_threads {
         crate::fast::set_wide_native(wide_native_set(d, &an, &sch, top, top_def, &kids));
     }
-    crate::fast::set_quad_native(quad_native_set(d, &an, &sch, top, top_def, &kids));
+    crate::fast::set_quad_native(quad_native_set(d, &an, Some(&sch), top, top_def, &kids));
 
     // ---- which units are static ------------------------------------------------------------
     let mut statics: Vec<UnitRef> = Vec::new();
@@ -1643,6 +1670,20 @@ fn plan_with(
                 let fast = ff.function_io_g(&format!("{name}_f"), FMode::Unit, None);
                 crate::fast::set_xfast(false);
                 let birth = crate::fast::take_xbirth();
+                if std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2") {
+                    eprintln!(
+                        "XSU {name} def={} kind={:?} class={:?} writes={:?}",
+                        d.defs[def].name,
+                        unit.kind,
+                        unit.class,
+                        unit
+                            .writes
+                            .iter()
+                            .take(4)
+                            .map(|a| an.defs[def].slots.name(d, def, a.slot))
+                            .collect::<Vec<_>>()
+                    );
+                }
                 let slow = match (fast, birth) {
                     (Ok((ftext, ..)), None) => dual_unit(
                         d,
@@ -9724,10 +9765,15 @@ fn net_writers_ok(n: usize) -> bool {
     }
 }
 
+/// Is the variable's type a four-state one (for the `CARC_NATIVE_LOG` census)?
+fn var_is_four_state(d: &Design, var: &carc_ir::Var) -> bool {
+    d.types.bits_info(var.ty).is_some_and(|i| i.four_state)
+}
+
 fn quad_native_set(
     d: &Design,
     an: &carc_analyze::Analysis,
-    sch: &Schedule,
+    sch: Option<&Schedule>,
     top: InstId,
     top_def: carc_ir::DefId,
     kids: &ChildMap,
@@ -9787,7 +9833,21 @@ fn quad_native_set(
             VarKind::Port { .. }
                 if var.name.as_str().contains('.')
                     && net_writers_ok(writers.get(&vid.index()).copied().unwrap_or(0)) => {}
-            _ => continue,
+            _ => {
+                if sch.is_some() && std::env::var_os("CARC_NATIVE_LOG").is_some() && var_is_four_state(d, var) {
+                    eprintln!(
+                        "carc-native: two-plane rejected `{}`: {} kind, {} writer units",
+                        var.name.as_str(),
+                        match &var.kind {
+                            VarKind::Net { .. } => "net",
+                            VarKind::Port { .. } => "port",
+                            _ => "other",
+                        },
+                        writers.get(&vid.index()).copied().unwrap_or(0)
+                    );
+                }
+                continue;
+            }
         }
         if crate::fast::quad_candidate(d, top_def, vid).is_some() {
             cand.insert(vid.index());
@@ -9803,17 +9863,21 @@ fn quad_native_set(
     if cand.is_empty() && arr_cand.is_empty() {
         return out;
     }
+    // Without a schedule (the set the schedule itself is made with) no unit counts as static, so
+    // `touched` is a superset: the set is a subset of the one made after the schedule.
     let is_static = |u: carc_analyze::UnitId| {
-        matches!(
-            sch.placement(top, u),
-            Placement::Ico | Placement::Comb | Placement::Clocked(_)
-        )
+        sch.is_some_and(|sch| {
+            matches!(
+                sch.placement(top, u),
+                Placement::Ico | Placement::Comb | Placement::Clocked(_)
+            )
+        })
     };
     let mut conn_touched: BTreeSet<usize> = BTreeSet::new();
     let dyn_written: std::cell::RefCell<BTreeSet<usize>> = Default::default();
     let mut touched: BTreeSet<usize> = BTreeSet::new();
     // `CARC_NATIVE_LOG`: which event-driven units keep each wide candidate a kernel value
-    let log = std::env::var_os("CARC_NATIVE_LOG").is_some();
+    let log = sch.is_some() && std::env::var_os("CARC_NATIVE_LOG").is_some();
     let mut why: std::collections::BTreeMap<usize, (usize, String)> = Default::default();
     let scan = |body: &carc_ir::Body, touched: &mut BTreeSet<usize>| {
         let (mut w, mut ev) = (BTreeSet::new(), BTreeSet::new());
@@ -9832,10 +9896,8 @@ fn quad_native_set(
         touched.extend(ev);
     };
     for (pid, p) in dd.procs.iter_enumerated() {
-        let unit = sch.defs[top_def]
-            .proc_unit
-            .get(pid.index())
-            .copied()
+        let unit = sch
+            .and_then(|sch| sch.defs[top_def].proc_unit.get(pid.index()).copied())
             .flatten();
         if unit.is_some_and(is_static) {
             continue;
@@ -9886,7 +9948,7 @@ fn quad_native_set(
             scan(&dd.bodies[dd.funcs[e.func].body], &mut touched);
         }
     }
-    let log = std::env::var_os("CARC_NATIVE_LOG").is_some();
+    let log = sch.is_some() && std::env::var_os("CARC_NATIVE_LOG").is_some();
     // Speculative two-state: event-driven code reads and writes a two-plane field through
     // `bvq`/`ubq` (`body.rs`) and the static side notifies the waiters of one with its four-state
     // value, so such variables stay native (`CARC_NO_XSPEC=1` restores the exclusion).

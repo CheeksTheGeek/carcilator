@@ -172,6 +172,17 @@ fn bitvec_matches_v3number_golden() {
             }
         };
         let _ = (bs, asigned, one);
+        // V3Number stops `==?`/`!=?` at the first X/Z bit of the left operand (from bit 0); the LRM (11.4.6)
+        // compares "as for the logical equality", so a known mismatch anywhere is 0/1. We follow the LRM.
+        if matches!(op, "wild_eq" | "wild_neq")
+            && exp_s.ends_with('x')
+            && got.as_ref().is_some_and(|g| !g.has_unknown())
+        {
+            *skipped
+                .entry("wildcard equality: known mismatch beats x (LRM)")
+                .or_default() += 1;
+            continue;
+        }
         let Some(got) = got else {
             *skipped.entry("non-bit operand").or_default() += 1;
             continue;

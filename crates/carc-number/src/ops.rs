@@ -680,14 +680,14 @@ impl Number {
     pub fn op_wild_eq(&mut self, lhs: &Number, rhs: &Number) -> &mut Self {
         assert_logic(lhs);
         assert_logic(rhs);
+        // LRM 11.4.6: "compared as for the logical equality": a known mismatch anywhere beats an X/Z
+        // left bit seen earlier (Verilator's V3Number stops at the first X/Z bit).
         let mut outc = 1u8;
         for bit in 0..lhs.width.max(rhs.width) {
             if !rhs.bit_is_xz(bit) {
                 if lhs.bit_is_xz(bit) {
                     outc = b'x';
-                    break;
-                }
-                if lhs.bit_is(bit) != rhs.bit_is(bit) {
+                } else if lhs.bit_is(bit) != rhs.bit_is(bit) {
                     outc = 0;
                     break;
                 }
@@ -704,9 +704,7 @@ impl Number {
             if !rhs.bit_is_xz(bit) {
                 if lhs.bit_is_xz(bit) {
                     outc = b'x';
-                    break;
-                }
-                if lhs.bit_is(bit) != rhs.bit_is(bit) {
+                } else if lhs.bit_is(bit) != rhs.bit_is(bit) {
                     outc = 1;
                     break;
                 }

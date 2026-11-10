@@ -756,19 +756,21 @@ impl BitVec {
     pub fn wild_eq(&self, o: &BitVec) -> BitVec {
         let w = self.w.max(o.w);
         let (a, b) = (self.resize(w), o.resize(w));
+        // As for `==` (11.4.6: "compared as for the logical equality"): one known mismatch anywhere
+        // gives 0 whatever the other bits are; otherwise an X/Z left bit against a non-wildcard gives X.
+        let mut ambiguous = false;
         for i in 0..w {
             let (x, y) = (a.bit(i), b.bit(i));
             if y.is_unknown() {
                 continue;
             }
             if x.is_unknown() {
-                return Self::bit1(Bit::X);
-            }
-            if x != y {
+                ambiguous = true;
+            } else if x != y {
                 return Self::bit1(Bit::Zero);
             }
         }
-        Self::bit1(Bit::One)
+        Self::bit1(if ambiguous { Bit::X } else { Bit::One })
     }
     pub fn wild_neq(&self, o: &BitVec) -> BitVec {
         self.wild_eq(o).log_not()

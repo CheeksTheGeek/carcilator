@@ -3408,21 +3408,8 @@ fn lower_conns<'d>(
     let mut ordered = cdef_vars;
     ordered.sort_by_key(|(v, _)| v.index());
     for (port, name) in ordered {
-        // An explicitly open input (`.i()`) takes the port's default value (IEEE 1800-2023
-        // 23.3.3.2), as an omitted one does.
-        let open_default = || {
-            cinfo
-                .body
-                .members()
-                .find(|m| m.kind() == YK::Port && m.name() == name)
-                .filter(|m| m.port_direction() == sv_lang::ArgumentDirection::In)
-                .and_then(|m| m.port_initializer())
-        };
-        let Some(e) = by_name
-            .get(&name)
-            .copied()
-            .and_then(|e| e.or_else(open_default))
-        else {
+        // `.i()` (explicitly open) leaves the port unconnected and the default value unused (23.2.2.4).
+        let Some(e) = by_name.get(&name).copied().and_then(|e| e) else {
             // `unconnected_drive pull0/pull1 (in force where the child was declared) drives an
             // unconnected input to 0 / all ones (IEEE 1800-2023 22.8; slang records it on the
             // definition).
@@ -3446,6 +3433,36 @@ fn lower_conns<'d>(
                 lw.b.write(
                     Place::Hier(HierPath::child(ci as u32), port),
                     v,
+                    WriteKind::Blocking,
+                );
+                lw.b.ret(None);
+                let body = lw.b.finish();
+                let conn = def.bodies.push(body);
+                out.push(PortBinding::Connect { port, conn });
+                continue;
+            }
+            // An unconnected input of net kind carries 'z (23.3.3.3); a variable keeps its initial value.
+            let net_in = cinfo.body.members().any(|m| {
+                m.kind() == YK::Port
+                    && m.name() == name
+                    && m.port_direction() == sv_lang::ArgumentDirection::In
+                    && m.port_internal_symbol()
+                        .is_some_and(|i| i.kind() == YK::Net)
+            });
+            let z_info = cinfo
+                .var_ty
+                .get(port.index())
+                .and_then(|t| types.bits_info(*t).filter(|i| i.four_state));
+            if net_in && z_info.is_some() {
+                let pty = cinfo.var_ty[port.index()];
+                let w = z_info.map_or(1, |i| i.width);
+                let b = BodyBuilder::new(types);
+                let mut lw = Lower::new(cx, b);
+                let z = lw.b.lit(&format!("{w}'b{}", "z".repeat(w as usize)));
+                let z = lw.fit(z, pty);
+                lw.b.write(
+                    Place::Hier(HierPath::child(ci as u32), port),
+                    z,
                     WriteKind::Blocking,
                 );
                 lw.b.ret(None);

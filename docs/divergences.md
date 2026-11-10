@@ -283,8 +283,11 @@ step, and the harness-wide rules of the front end (slang leniencies).
 - `--no-timing` ignores `#` delays, intra-assignment/NBA delays and net delays, as V3Width.cpp:915-925
   and :7055-7067 do.
 - Pure continuous logic is settled before time-0 `initial` blocks run, matching V3Sched `createSettle`.
-- An open input (`.i()`) takes the port default value and `unconnected_drive pull0/pull1` drives
-  unconnected inputs (IEEE 1800-2023 23.3.3.2, 22.8; slang supplies the setting per definition).
+- `unconnected_drive pull0/pull1` drives unconnected inputs (IEEE 1800-2023 22.8; slang supplies the setting per
+  definition). An omitted input uses its port default; an explicit empty `.i()` does not (23.2.2.4, lane v8-xchain), and an
+  unconnected input of net kind (`input logic a`, `input wire w`) is `'z` (23.3.3.3), a variable port keeps its initial value.
+- `==?`/`!=?`/`inside` compare "as for the logical equality" (11.4.6): a known mismatch anywhere is 0/1, X only when
+  none exists; Verilator's V3Number (and `docs` golden rows) stop at the first X bit. `repeat (x)` runs zero times (12.7.2).
 
 ## Gate and UDP primitives (lane v2-elab6, `crates/carc-elab/src/prim.rs`)
 - Gates lower to continuous drivers of their output connections; Verilator's V3Tristate/V3Gate

@@ -1,0 +1,4 @@
+PASS chain-clean-after-reset
+PASS chain-undriven-x-reaches-take-halt
+PASS chain-undriven-x-halt-req
+PASS chain-driven-pins-stay-known

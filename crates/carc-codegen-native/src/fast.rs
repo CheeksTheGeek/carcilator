@@ -417,12 +417,14 @@ pub(crate) fn nb_sync(pre: &str, v: usize) -> String {
 
 /// The condition "the shadow's unknown plane may be non-zero" (the `nb` bit of `v`).
 pub(crate) fn nb_gate(pre: &str, v: usize) -> Option<String> {
-    xb_wm(v).map(|(w, m)| format!("{pre}.nb[{w}] & {m:#x} != 0"))
+    xb_wm(v).map(|(w, m)| format!("carcilator_rt::native::quad::xl({pre}.nb[{w}] & {m:#x} != 0)"))
 }
 
 /// The condition "the unknown plane of the variable or of its shadow may be non-zero".
 pub(crate) fn xnb_gate(pre: &str, v: usize) -> Option<String> {
-    xb_wm(v).map(|(w, m)| format!("({pre}.nb[{w}] | {pre}.xb[{w}]) & {m:#x} != 0"))
+    xb_wm(v).map(|(w, m)| {
+        format!("carcilator_rt::native::quad::xl(({pre}.nb[{w}] | {pre}.xb[{w}]) & {m:#x} != 0)")
+    })
 }
 
 /// `(word, mask)` of the bit of variable `v`.
@@ -437,7 +439,12 @@ pub(crate) fn xb_test(pre: &str, v: usize) -> Option<String> {
 
 /// The condition "the bitmap has a set bit and the one of `v` is set" (the unknown plane may be non-zero).
 pub(crate) fn xb_gate(pre: &str, v: usize) -> Option<String> {
-    xb_wm(v).map(|(w, m)| format!("{pre}.xn != 0 && ({pre}.xb[{w}] & {m:#x}) != 0"))
+    xb_wm(v).map(|(w, m)| format!("carcilator_rt::native::quad::xl(({pre}.xb[{w}] & {m:#x}) != 0)"))
+}
+
+/// The same condition without the rarity hint (for a branch-free select).
+pub(crate) fn xb_raw(pre: &str, v: usize) -> Option<String> {
+    xb_wm(v).map(|(w, m)| format!("({pre}.xb[{w}] & {m:#x}) != 0"))
 }
 
 /// The statement that makes the bit of split variable `v` of `pre` agree with its unknown plane (`qw` wide).
@@ -470,7 +477,7 @@ pub(crate) fn xb_known_store(pre: &str, v: usize, qw: u32, zero: bool, xbody: &s
             format!("{pre}.qx{v} = 0;")
         };
         format!(
-            "if {pre}.xn != 0 && carcilator_rt::native::quad::xb_clr(&mut {pre}.xb, &mut {pre}.xn, {b}) {{ {clr} }}"
+            "if carcilator_rt::native::quad::xb_clr(&mut {pre}.xb, &mut {pre}.xn, {b}) {{ {clr} }}"
         )
     } else {
         format!("if {g} {{ {xbody} {} }}", xb_sync(pre, v, qw))

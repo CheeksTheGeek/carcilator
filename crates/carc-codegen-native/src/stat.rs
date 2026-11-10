@@ -529,7 +529,7 @@ fn dual_unit(
     } else {
         format!(
             "if {} {{ {}{name}_s({call}) }} else {{ {}{fast_call} }}",
-            guard_text(&tests, &bit_tests, "s"),
+            guard_text(&tests, &bit_tests),
             hit(true),
             hit(false)
         )
@@ -543,19 +543,16 @@ fn dual_unit(
 }
 
 /// The condition that sends a unit or a cluster to its four-state body: the tests that read the X-present bitmap
-/// (`bit_tests`) only run when the count `xn` is non-zero; the others (plane scans) always run.
-fn guard_text(tests: &[String], bit_tests: &BTreeSet<String>, pre: &str) -> String {
+/// (`bit_tests`) and the plane scans are both plain tests (no count precheck: it was one more branch per site).
+fn guard_text(tests: &[String], bit_tests: &BTreeSet<String>) -> String {
     let (b, o): (Vec<&String>, Vec<&String>) = tests.iter().partition(|t| bit_tests.contains(*t));
     let join = |v: &[&String]| v.iter().map(|t| t.as_str()).collect::<Vec<_>>().join(" | ");
-    match (b.is_empty(), o.is_empty()) {
-        (_, true) => format!("{pre}.xn != 0 && ({}) != 0", join(&b)),
+    let c = match (b.is_empty(), o.is_empty()) {
+        (_, true) => format!("({}) != 0", join(&b)),
         (true, false) => format!("({}) != 0", join(&o)),
-        (false, false) => format!(
-            "(({pre}.xn != 0 && ({}) != 0) || ({}) != 0)",
-            join(&b),
-            join(&o)
-        ),
-    }
+        (false, false) => format!("((({}) != 0) || ({}) != 0)", join(&b), join(&o)),
+    };
+    format!("carcilator_rt::native::quad::xl({c})")
 }
 
 /// `CARC_XSPEC_STATS=2`: a unit with only a four-state body counts its entries (`xs_hit(id, true)`,
@@ -7634,25 +7631,35 @@ fn plan_with(
                     let _ = write!(a, "let mut f{gi} = false; ");
                 }
             }
-            // The unknown planes of the outputs: when no plane is unknown at the entry or the exit (`xn == 0`), none
-            // changed, and the value planes decide; else the unknown planes are compared too. The entry snapshot
-            // reads a plane only when `xn != 0` (a plane is zero otherwise).
-            if !xouts.is_empty() {
-                let mut ent = String::new();
-                let mut ex = String::new();
-                for (j, gi, v) in &xouts {
-                    let Some((px, t, z)) = crate::fast::plane_x(*v) else {
-                        continue;
-                    };
-                    let _ = write!(a, "let mut ox{j}: {t} = {z}; ");
-                    let _ = write!(ent, "ox{j} = carcilator_rt::native::quad::xld(&{px}); ");
+            // The unknown planes of the outputs: each is read only when the X-present bit of its variable is set
+            // (at the entry or at the exit); a clear bit means the plane is zero, so the value planes decide.
+            for (j, gi, v) in &xouts {
+                let Some((px, t, z)) = crate::fast::plane_x(*v) else {
+                    continue;
+                };
+                let g = crate::fast::xb_raw("s", *v).unwrap_or_else(|| "true".to_string());
+                if !z.starts_with('[') {
+                    // narrow plane: a branch-free pointer select to a static zero (many sites; a branch each
+                    // overflowed the branch predictor on EL2)
                     let _ = write!(
-                        ex,
-                        "f{gi} |= carcilator_rt::native::quad::xld(&{px}) != ox{j}; "
+                        a,
+                        "let ob{j} = {g}; let ox{j}: {t} = carcilator_rt::native::quad::xld(carcilator_rt::native::quad::xsel(ob{j}, &{px})); "
                     );
+                    let _ = write!(
+                        end_cmp,
+                        "f{gi} |= carcilator_rt::native::quad::xld(carcilator_rt::native::quad::xsel(ob{j} | ({g}), &{px})) != ox{j}; "
+                    );
+                    continue;
                 }
-                let _ = write!(a, "let xe0 = s.xn != 0; if xe0 {{ {ent}}} ");
-                let _ = write!(end_cmp, "if xe0 | (s.xn != 0) {{ {ex}}} ");
+                let _ = write!(a, "let mut ox{j}: {t} = {z}; let ob{j} = {g}; ");
+                let _ = write!(
+                    a,
+                    "if ob{j} {{ ox{j} = carcilator_rt::native::quad::xld(&{px}); }} "
+                );
+                let _ = write!(
+                    end_cmp,
+                    "if ob{j} | ({g}) {{ f{gi} |= carcilator_rt::native::quad::xld(&{px}) != ox{j}; }} "
+                );
             }
             // variables that live in this function only
             let locals: HashMap<usize, String> = fuse_locals[c]
@@ -7829,7 +7836,7 @@ fn plan_with(
                         let _ = write!(
                             a,
                             "if {} {{ {seq} }} else {{ {fast} }} ",
-                            guard_text(&tests, &bit_tests, "s")
+                            guard_text(&tests, &bit_tests)
                         );
                     }
                 }

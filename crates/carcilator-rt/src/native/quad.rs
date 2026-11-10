@@ -666,12 +666,40 @@ pub fn nb_put<const N: usize>(nb: &mut [u64; N], b: usize, on: bool) {
     }
 }
 
-/// Read an unknown plane (or shadow plane) on a path the bitmap says is rare. `#[cold]` and not inlined: the
-/// optimiser may not turn `if bit { plane } else { 0 }` into an unconditional load of the cold line.
-#[cold]
-#[inline(never)]
+/// Read an unknown plane (or shadow plane) on a path the bitmap gates. A volatile load, inlined: the optimiser may
+/// not turn `if bit { plane } else { 0 }` into an unconditional load of the cold line, and (unlike the out-of-line
+/// `#[cold]` call this was) it costs no call, return or taken branch.
+#[inline(always)]
 pub fn xld<T: Copy>(p: &T) -> T {
-    *p
+    // SAFETY: `p` is a valid, aligned reference.
+    unsafe { core::ptr::read_volatile(p) }
+}
+
+/// `b`, hinted as the rare outcome: the code of the `true` side is laid out away from the hot path, so the
+/// common outcome of an X-present test is a fall-through (a taken branch per test site breaks instruction
+/// prefetch and overflowed the branch predictor on EL2).
+#[inline(always)]
+pub fn xl(b: bool) -> bool {
+    if b {
+        core::hint::cold_path();
+        true
+    } else {
+        false
+    }
+}
+
+/// The unknown plane `p` when `bit`, else a static zero of the same type, by a pointer select (no branch). Read it
+/// with [`xld`] (volatile: the optimiser may not turn the select of pointers into a select of loads, which would
+/// touch the unknown plane's cache line when the bit is clear). `T` is at most 16 bytes.
+#[inline(always)]
+pub fn xsel<T: Copy>(bit: bool, p: &T) -> &T {
+    #[repr(align(16))]
+    struct Zero([u8; 16]);
+    static ZERO: Zero = Zero([0; 16]);
+    const { assert!(core::mem::size_of::<T>() <= 16 && core::mem::align_of::<T>() <= 16) };
+    // SAFETY: `ZERO` is 16 aligned zero bytes, a valid value of every plain integer type of at most 16 bytes.
+    let z = unsafe { &*(ZERO.0.as_ptr() as *const T) };
+    if bit { p } else { z }
 }
 
 /// Clear bit `b` of the X-present bitmap; true when it was set (the caller then zeroes the unknown plane).
@@ -681,6 +709,9 @@ pub fn xb_clr<const N: usize>(xb: &mut [u64; N], xn: &mut u64, b: usize) -> bool
     if xb[w] & m == 0 {
         return false;
     }
+    // the rare side: keeps the common path a fall-through (every fast store site has this test; a taken branch
+    // per site overflowed the branch predictor on EL2)
+    core::hint::cold_path();
     xb[w] ^= m;
     *xn -= 1;
     true

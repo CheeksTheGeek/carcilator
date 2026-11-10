@@ -466,7 +466,7 @@ fn units_have_a_fast_and_a_four_state_body() {
         "{fast} fast and {slow} four-state bodies"
     );
     assert!(
-        src.contains(") != 0 {"),
+        src.contains("quad::xl(") || src.contains(") != 0 {"),
         "no unknown-plane test in the entry"
     );
     let on = last_static_units();
@@ -576,7 +576,7 @@ fn x_present_bitmap_follows_the_planes() {
         "no bitmap check in the generated code"
     );
     assert!(
-        src.contains("xn != 0"),
-        "the guards do not read the bitmap count"
+        src.contains("xb["),
+        "the guards do not read the bitmap"
     );
 }

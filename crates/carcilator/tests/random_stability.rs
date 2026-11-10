@@ -167,3 +167,56 @@ fn a_process_removed_by_the_optimiser_keeps_the_keys_of_the_others() {
     );
     assert_eq!(i, n);
 }
+
+/// `--legacy-random-stream` reaches a native model run by the generated `-cc --exe --main` driver: its steps run
+/// on the driver's shared context, which has to take the stream mode from the model (it did not: the model drew
+/// from its per-process RNG, so `t_runflag_seed`, `t_x_rand_stability_trace` and `..._add_trace` failed natively).
+/// The numbers are Verilator's (`t_runflag_seed`: `$random` under `+verilator+seed+5` / `+6`).
+#[test]
+fn legacy_random_stream_reaches_a_native_model_run_by_the_driver_main() {
+    let tmp = work("drv");
+    std::fs::write(
+        tmp.join("t.sv"),
+        "module t;\n initial begin automatic integer r = $random; $display(\"r=%h\", r); $finish; end\nendmodule\n",
+    )
+    .unwrap();
+    std::fs::create_dir(tmp.join("obj")).unwrap();
+    let bin = env!("CARGO_BIN_EXE_carcilator");
+    let build = |legacy: bool, dir: &str| {
+        let mut c = Command::new(bin);
+        c.current_dir(&tmp)
+            .env("CARCILATOR_CODEGEN", "native-only")
+            .args([
+                "--cc", "--exe", "--build", "--main", "--timing", "-Mdir", dir,
+            ]);
+        if legacy {
+            c.arg("--legacy-random-stream");
+        }
+        let b = c.arg("t.sv").output().unwrap();
+        let log =
+            String::from_utf8_lossy(&b.stdout).into_owned() + &String::from_utf8_lossy(&b.stderr);
+        assert!(b.status.success(), "{log}");
+    };
+    let draw = |dir: &str, seed: u32| -> String {
+        let r = Command::new(tmp.join(dir).join("Vt"))
+            .arg(format!("+verilator+seed+{seed}"))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&r.stdout)
+            .lines()
+            .find(|l| l.starts_with("r="))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    build(true, "obj");
+    assert_eq!(draw("obj", 5), "r=2e564fe1");
+    assert_eq!(draw("obj", 6), "r=3dca891b");
+    std::fs::create_dir(tmp.join("obj2")).unwrap();
+    build(false, "obj2");
+    assert_ne!(
+        draw("obj2", 5),
+        "r=2e564fe1",
+        "the LRM default is per-process"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}

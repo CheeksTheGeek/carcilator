@@ -335,9 +335,21 @@ impl Context {
     /// Continue `from`'s random stream: the draws a model's initialisers made on its own
     /// construction-time context (`int x = $random();`) must not be drawn again by the shared
     /// context the model's steps run on.
+    ///
+    /// The whole random-number state moves: the initialisation stream, the per-process RNGs and their
+    /// keys, and the stream mode (`--legacy-random-stream` is a property of the generated model, set on
+    /// its own context at construction, and the steps run on the shared one: without it a `-cc --exe`
+    /// driver's native model drew from the per-process RNGs whatever the option said).
     pub fn adopt_rng(&mut self, from: &Context) {
         self.rng = from.rng.clone();
         self.rng_valid = from.rng_valid;
+        self.rng_legacy = from.rng_legacy;
+        self.rng_base = from.rng_base;
+        self.cur_rng = from.cur_rng;
+        self.proc_rngs = from.proc_rngs.clone();
+        self.unit_rngs = from.unit_rngs.clone();
+        self.unit_slots = from.unit_slots.clone();
+        self.rng_keys = from.rng_keys.clone();
     }
 
     /// `randSeed(int)`: sets the seed and makes the thread RNG reseed on next use.

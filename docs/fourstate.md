@@ -652,3 +652,75 @@ of line only in the cluster slow branch is neutral where X is rare but is bounde
 carc-codegen-native -p carcilator-rt` (663 passed). Scheduling-filter regress (401 tests), native: no pass->non-pass against
 `docs/regress-status-native.tsv`; with `CARC_REGRESS_LRM=1` the base d653a487 and this branch give the same 255 passes and the same
 failures.
+## Plane split, stage C: the cluster-level guard (lane v8-xsplitC)
+
+Stage B (per-unit bitmap tests, a store check per fast store) cost 11.5 G instructions on EL2 (`--x-initial 0`, +iterations=100;
+`--two-state` 3.53 G) because about 1.2 k unit runs per simulated cycle each paid a guard and a store check. Stage C puts one guard on
+the cluster and runs the cluster's fast bodies as fused two-state code behind it (`FastCl` in `stat.rs`).
+
+**Why dropping the store check hung (step 0).** The invariant is "a known store zeroes the unknown plane of the stored bits; the
+bit is only the summary". Without the clear a variable that was ever X keeps a stale unknown plane: its readers' guards read the bit
+and take the four-state body, which reads the stale plane and recomputes X; change detection compares the value planes (the unknown
+planes only when the bit is set, and then before and after are the same stale value), so nothing is woken. X is never replaced, spreads
+through the readers, and the testbench never sees its end condition. No unit spins; the program does not terminate. The cluster
+epilogue keeps the invariant: it clears exactly the variables whose store checks it cut, those are stored whole on every path
+(`fuse::defined_vars`; a conditional store would otherwise clear a live X), nothing reads a plane or bit between the store and the
+epilogue (the guard excludes what an earlier unit defines), and it flags the variable changed when its bit was set (X to known is a
+change even if the value plane is equal). `tests/sv/xspec_cluster_epi.sv` is the reducer; with `CARC_XEPI_OFF=1` (cuts the clear,
+unsound, generation time) it differs from the interpreter (`without_the_epilogue_the_cluster_reducer_fails`).
+
+**What the cluster function holds now.**
+* Guard: the bitmap bits of every variable the cluster reads from outside (minus what an earlier unit defines), merged by byte and by
+  8-byte word (`quad::xbw`, one masked load per word), OR-ed with the array and wide-limb tests, through `quad::xl` (rare hint).
+* Fast branch: the units' `_f` bodies inlined as labelled blocks with the branch's own locals (`fv<N>` = value plane of a variable only
+  the cluster uses), no per-unit test, no store check for the variables stored whole on every path (marks `/*XS<v>*/..check../*XE*/`
+  in `fast.rs`, cut by `strip_xmarks`); epilogue: one `xl(xb_any(..) != 0)`, then per variable `xb_clr` + `qx = 0` + the change flag.
+* Bail: a body that can create X (`Fast::bail`) becomes `bail = true; break 'fc;`; the branch is abandoned, every output is flagged
+  changed and the guarded slow sequence runs from its start. Only when the steps can run again (`redoable`: no unit reads, before
+  writing it, what a later unit writes; a unit that accumulates into its own output must pass `unit_redo_why`).
+  `without the redo` the reducer `xspec_cluster_bail.sv` fails.
+* Slow branch: the dual units in sequence, each with its own tests (unchanged); the outputs in the epilogue set are compared there only.
+* Outputs outside the epilogue set: one test of the bitmap bits of the set at the entry and at the exit, the planes are read and
+  compared only when it fires (C5: written, tested by the reducers, **not measured on a big design**).
+* Also: shadow copy-in of runs of two-plane variables tests `xb | nb` once per run (`fast::group_copy_in`); `quad::xbw` was first a
+  `copy_from_slice` (an out-of-line call and a libc `memcpy` per word: 11 % of EL2's instructions, found with perf); whole stores of
+  wide split variables are array assignments.
+* Switches: `CARC_NO_XFUSE=1` (old per-unit fast branch), `CARC_NO_XCLUSTER=1`, `CARC_XCL_STATS=1` (generation time: per cluster fast/slow
+  runs and which variable fired, printed with `CARC_RT_STATS=1`), `CARC_XEPI_OFF=1` (unsound, for the proof test).
+
+**Measured (EL2 `dhry` +iterations=100, `--x-initial 0`, CPU 30, min of 3, shared host: cycles noisy, instructions not).**
+
+| | instr:u | cycles | taken br / 20 it | cond br / 20 it |
+|---|---|---|---|---|
+| `--two-state` | 3.53 G | 1.14 G | 60 M | 61 M |
+| base 6a039651 (dual units, packed planes) | 6.83 G | 2.43 G | | |
+| stage A | 7.99 G | 3.23 G | 190 M | 200 M |
+| stage B-final 70ae9093 | 11.49 G | 4.45 G | | |
+| stage C (a82deafa) | **8.45 G** | **3.14 G** | **175 M** | 311 M |
+
+Acceptance of step 1 is **not met** (<= 1.1x two-state, i.e. 3.9 G; kill criterion 1.3x = 4.6 G): C is 2.4x. Taken branches are within stage
+A's 191 M. By 20-iteration `perf record` (M instructions): base 1937 (dc 1296, libc 199, slow bodies 94, static_eval 47, copy-in 44); stage A
+2537 (dc 1497, libc 198, slow 138, copy-in 122, static_eval 105, dirty walk 99); stage C 2489 (dc 1633, slow 151, libc 150,
+static_eval incl. copy-in 143, dirty walk 118); `--two-state` 1291 (dc 939, libc 56, dirty walk 34, static_eval 20). Stage A's extra over base
+was the cluster and entry code (+201 M), copy-in (+78 M), static_eval (+58 M) and the dirty walk (+99 M); stage C's fused clusters do not
+make dc cheaper than A's overall (+136 M) because the ten clusters without a fast branch (below) cost 263 M, against about 170 M in A.
+Where the rest sits:
+* 10 of 459 clusters have no fast branch (about 10 % of the instructions): units with only a four-state body (RAM-like `u0_12488`,
+  `u0_17380`, `u0_17091`: "part select that may lie outside" and not redoable), feedback loops inside a cluster (`reads <var>
+  before a later step writes it`), one bail unit that is not inlined (`CARC_NATIVE_LOG=1` prints the reason per cluster).
+* X that is live at `--x-initial 0`: the DCCM read data (`dccm_bank_dout`, `dccm_bank_ecc`, `lsu_result_m`, `sec_data_*_m`);
+  clusters 331, 349, 329 take the guarded slow branch on 55 %, 55 %, 60 % of their runs, 2.8 % of all cluster runs (264 k of 9.3 M).
+  The slow branch is the stage-B code. This is what "Stage D" (check at use) is for.
+* Conditional branches are 5x two-state's (311 M against 61 M per 20 iterations).
+* Per kind of check, dynamic: cluster guards: about 9.3 M tests per 100 iterations (one per cluster run); epilogue: one test per
+  cluster run that has one; non-epilogue outputs: 1611 sites, one test per set (C5, unmeasured); fast-store checks that remain inside
+  fast bodies: partial and conditional stores (6.8 k `xb_clr` sites in the cluster functions, most of them the cold epilogue clears).
+
+**EL2 at the LRM default does not run to the first output on any commit of the last day.** `el2d_c5` (stage C), `el2d_c0` (70ae9093) and
+`el2d_base` (6a039651, before the plane split) all print nothing in 90 s and are still running after 11 min (`+iterations=100`); with
+`CARC_RT_STATS=1` the simulated time advances normally (8 M static evaluations at time 40 M in 45 s, 26 k instructions per evaluation:
+the model is idle, the CPU never starts). The xmeas binary of 30f6e0c7 (`/mnt/ssd/carc-lanes/v8-xmeas/bench/el2_xd`) finishes the same
+test in 4.9 s CPU with the same `minstret = 46828, mcycle = 49176`. So the stall was introduced between 30f6e0c7 and 6a039651 (the xspec5
+merge, the typed `Qn` bodies, `fast/qfield.rs`), not by stages A to C. It needs a bisect (one default-mode EL2 build per commit). The
+three counts at the LRM default are therefore reported per evaluation only (stage C: 26.2 k instructions and 1.04 k taken branches per
+static evaluation over the first 8.75 M evaluations).

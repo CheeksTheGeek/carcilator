@@ -20,6 +20,14 @@
 use super::*;
 use carc_ir::XBranch;
 
+/// What a store into a two-plane variable takes its bits from.
+pub(crate) enum QSrc {
+    /// An SSA value.
+    Val(ValueId),
+    /// A `BitVec` expression (a part of the value of an lvalue concatenation).
+    Bv(String),
+}
+
 /// Where a non-native variable of the emitted instance lives: the `World` field of its kernel
 /// cell, the bit range of that cell the variable names (a port that aliases part of a net) and
 /// the width of the variable.
@@ -31,6 +39,17 @@ pub(crate) struct CellInfo {
 }
 
 impl Fast<'_> {
+    /// The `Q` function for operation `base`. `CARC_Q_OUTLINE=1` (generation time) makes a static
+    /// unit's four-state body call the shared out-of-line `<base>_c`: 6 % less rustc CPU on VeeR-EL2
+    /// but twice the instructions in the bodies that run (measured), so off by default.
+    fn q_call(&self, base: &str) -> String {
+        if self.proc.is_none() && std::env::var_os("CARC_Q_OUTLINE").is_some() {
+            format!("{base}_c")
+        } else {
+            base.to_string()
+        }
+    }
+
     /// Is `v` held as a `Q` (a four-state value of 1..=128 bits in quad mode)?
     pub(super) fn is_q(&self, v: ValueId) -> bool {
         self.quad
@@ -41,11 +60,77 @@ impl Fast<'_> {
                 .is_some_and(|i| i.four_state && (1..=128).contains(&i.width))
     }
 
+    /// Is `v` a four-state value wider than 128 bits in the four-state body? It is a `BitVec`
+    /// (`ops::*` calls, as the event-driven code computes it), not a `Q`.
+    pub(super) fn is_wq(&self, v: ValueId) -> bool {
+        self.quad
+            && self
+                .d
+                .types
+                .bits_info(self.body.values[v].ty)
+                .is_some_and(|i| i.four_state && i.width > 128 && i.width <= max_wide())
+    }
+
+    /// Does the value have more than 128 bits (two- or four-state)?
+    fn wider_than_q(&self, v: ValueId) -> bool {
+        self.d
+            .types
+            .bits_info(self.body.values[v].ty)
+            .is_some_and(|i| i.width > 128)
+    }
+
+    /// Width, signedness and four-stateness of a bit-vector value of 1..=max_wide bits.
+    pub(super) fn binfo(&self, v: ValueId) -> Res<(u32, bool, bool)> {
+        match self.d.types.bits_info(self.body.values[v].ty) {
+            Some(i) if (1..=max_wide()).contains(&i.width) => Ok((i.width, i.signed, i.four_state)),
+            _ => unsup("value that is not a bit vector in a four-state body"),
+        }
+    }
+
+    /// The value as a `BitVec` expression (`&` of it is a `&BitVec`): a `Q` or a wide four-state
+    /// value converted, a two-state value as a known one.
+    pub(super) fn bvx(&self, v: ValueId) -> Res<String> {
+        let (w, _, _) = self.binfo(v)?;
+        const RT: &str = "carcilator_rt::native::quad";
+        if self.is_wq(v) {
+            return Ok(self.vn(v));
+        }
+        if self.is_q(v) {
+            return Ok(format!("{}.to_bv()", self.vn(v)));
+        }
+        if let Some(a) = self.known_wide_src(v) {
+            return Ok(format!("{RT}::bv_known({w}, &{})", self.vn(a)));
+        }
+        if w > 128 {
+            Ok(format!("{RT}::bv_known({w}, &{})", self.vn(v)))
+        } else {
+            Ok(format!("{RT}::bv_int({w}, ({}) as u128)", self.vn(v)))
+        }
+    }
+
+    /// The `Q` of value `v` fitted to `w <= 128` bits.
+    fn qx_fit(&self, v: ValueId, w: u32) -> Res<String> {
+        if self.is_wq(v) {
+            return Ok(format!("Q::from_bv(&{}.resize({w}))", self.vn(v)));
+        }
+        if self.wider_than_q(v) {
+            return Ok(format!("Q::int({w}, w_lo(&{}))", self.vn(v)));
+        }
+        Ok(format!("{}.fit({w}, true)", self.qx(v)?))
+    }
+
     /// Width, signedness and four-stateness of a bit-vector value of 1..=128 bits.
     pub(super) fn qinfo(&self, v: ValueId) -> Res<(u32, bool, bool)> {
         match self.d.types.bits_info(self.body.values[v].ty) {
             Some(i) if (1..=128).contains(&i.width) => Ok((i.width, i.signed, i.four_state)),
-            _ => unsup("value that is not a bit vector of 1..=128 bits in a four-state body"),
+            other => unsup(format!(
+                "value that is not a bit vector of 1..=128 bits in a four-state body ({:?}: {})",
+                other.map(|i| i.width),
+                format!("{:?}", self.body.values[v].op)
+                    .chars()
+                    .take(60)
+                    .collect::<String>()
+            )),
         }
     }
 
@@ -80,11 +165,29 @@ impl Fast<'_> {
 
     /// Does the operation take or give a `Q`? (Reads and writes decide for themselves.)
     pub(super) fn q_involved(&self, vid: ValueId, vd: &ValueDef) -> bool {
-        if !self.quad || matches!(vd.op, Op::Read(_) | Op::Write { .. }) {
+        // (a display prints a `Q` or `BitVec` operand as it is: `emit_sys`)
+        if !self.quad
+            || matches!(
+                vd.op,
+                Op::Read(_) | Op::Write { .. } | Op::SysCall(carc_ir::SysFn::Display { .. }, _)
+            )
+            // (a system function with a four-state result and known operands: `Fast::set`)
+            || matches!(&vd.op, Op::SysCall(carc_ir::SysFn::Time, _))
+        {
             return false;
         }
-        let mut any = self.is_q(vid);
-        vd.op.operands(&mut |u| any |= self.is_q(u));
+        let mut any = self.is_q(vid) || self.is_wq(vid);
+        vd.op
+            .operands(&mut |u| any |= self.is_q(u) || self.is_wq(u));
+        any
+    }
+
+    /// Does the operation, which `q_involved`, need `BitVec` arithmetic: a four-state value wider
+    /// than 128 bits takes part, or a value wider than 128 bits meets a `Q`?
+    pub(super) fn wq_involved(&self, vid: ValueId, vd: &ValueDef) -> bool {
+        let mut any = self.is_wq(vid) || self.wider_than_q(vid);
+        vd.op
+            .operands(&mut |u| any |= self.is_wq(u) || self.wider_than_q(u));
         any
     }
 
@@ -106,6 +209,11 @@ impl Fast<'_> {
 
     /// The operations of a body with four-state values (see the module doc).
     pub(super) fn emit_op_q(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
+        if self.wq_involved(vid, vd)
+            && !matches!(&vd.op, Op::Extract { value, .. } if self.known_wide_src(*value).is_some())
+        {
+            return self.emit_op_wq(vid, vd);
+        }
         let (w, _, four) = self.qinfo(vid)?;
         match &vd.op {
             Op::Const(Const::Bits(b)) => {
@@ -117,14 +225,16 @@ impl Fast<'_> {
                 self.setq(vid, &format!("Q::new({w}, {v:#x}u128, {u:#x}u128)"))?;
             }
             Op::Un(op, a) => {
-                let e = format!("Q::un(Uop::{op:?}, {}, {w}, {four})", self.qx(*a)?);
+                let f = self.q_call("un");
+                let e = format!("Q::{f}(Uop::{op:?}, {}, {w}, {four})", self.qx(*a)?);
                 self.setq(vid, &e)?;
             }
             Op::Bin(op, a, b) => {
                 let (_, sa, _) = self.qinfo(*a)?;
                 let (_, sb, _) = self.qinfo(*b)?;
+                let f = self.q_call("bin");
                 let e = format!(
-                    "Q::bin(Bop::{op:?}, {}, {sa}, {}, {sb}, {w}, {four})",
+                    "Q::{f}(Bop::{op:?}, {}, {sa}, {}, {sb}, {w}, {four})",
                     self.qx(*a)?,
                     self.qx(*b)?
                 );
@@ -216,6 +326,157 @@ impl Fast<'_> {
         Ok(())
     }
 
+    /// Store the `BitVec` expression `e` as the value of `vid`, in the representation of its type: a
+    /// `BitVec` (wide four-state), a `Q`, or the value plane of a two-state result.
+    fn setbv(&mut self, vid: ValueId, e: &str) -> Res<()> {
+        let (w, _, four) = self.binfo(vid)?;
+        if self.is_wq(vid) {
+            if self.multi {
+                let _ = writeln!(self.out, "{} = {e};", self.vn(vid));
+            } else {
+                let _ = writeln!(self.out, "let {} = {e};", self.vn(vid));
+            }
+            return Ok(());
+        }
+        if w > 128 {
+            let k = kw(w);
+            self.set(
+                vid,
+                &format!("carcilator_rt::native::quad::bv_arr::<{k}>(&{e})"),
+            );
+            return Ok(());
+        }
+        if four {
+            return self.setq(vid, &format!("Q::from_bv(&{e})"));
+        }
+        self.set(vid, &format!("(Q::from_bv(&{e}).to_int({w}) as {})", ty(w)));
+        Ok(())
+    }
+
+    /// The operations of a body with a four-state value wider than 128 bits (or a value wider than
+    /// 128 bits next to a `Q`): `BitVec` values and the `ops::*` calls the event-driven emitter uses.
+    pub(super) fn emit_op_wq(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
+        let (w, _, four) = self.binfo(vid)?;
+        match &vd.op {
+            Op::Const(Const::Bits(b)) => {
+                let k = kw(w) as usize;
+                let limbs = |x: &[u64]| {
+                    (0..k)
+                        .map(|i| format!("{:#x}u64", x.get(i).copied().unwrap_or(0)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                let unk = if four { limbs(&b.unknown) } else { limbs(&[]) };
+                let e = format!("BitVec::from_planes({w}, &[{}], &[{unk}])", limbs(&b.value));
+                self.setbv(vid, &e)?;
+            }
+            Op::Un(op, a) => {
+                let e = format!("ops::un(Uop::{op:?}, &{}, {w}, {four})", self.bvx(*a)?);
+                self.setbv(vid, &e)?;
+            }
+            Op::Bin(op, a, b) => {
+                let (_, sa, _) = self.binfo(*a)?;
+                let (_, sb, _) = self.binfo(*b)?;
+                let e = format!(
+                    "ops::bin(Bop::{op:?}, &{}, {sa}, &{}, {sb}, {w}, {four})",
+                    self.bvx(*a)?,
+                    self.bvx(*b)?
+                );
+                self.setbv(vid, &e)?;
+            }
+            Op::Concat(vs) => {
+                let mut parts = Vec::new();
+                for v in vs {
+                    parts.push(format!("&{}", self.bvx(*v)?));
+                }
+                let e = format!("ops::concat(&[{}], {w}, {four})", parts.join(", "));
+                self.setbv(vid, &e)?;
+            }
+            Op::Replicate(a, n) => {
+                let e = format!("ops::replicate(&{}, {n}, {w}, {four})", self.bvx(*a)?);
+                self.setbv(vid, &e)?;
+            }
+            Op::Extract { value, lsb, width } => {
+                let idx = if self.is_q(*lsb) {
+                    let (_, sl, _) = self.qinfo(*lsb)?;
+                    format!("{}.index({sl})", self.vn(*lsb))
+                } else if self.is_wq(*lsb) || self.wider_than_q(*lsb) {
+                    return unsup("select at an index wider than 128 bits");
+                } else {
+                    Self::off_opt(&self.index_of(*lsb)?).unwrap_or_else(|| "None".into())
+                };
+                let e = format!(
+                    "ops::extract(&{}, {idx}, {width}, {w}, {four})",
+                    self.bvx(*value)?
+                );
+                self.setbv(vid, &e)?;
+            }
+            Op::ZExt(a) | Op::Trunc(a) | Op::Cast(a) => {
+                let e = format!("ops::fit({}.clone(), {w}, {four})", self.bvx(*a)?);
+                self.setbv(vid, &e)?;
+            }
+            Op::SExt(a) => {
+                let e = format!("ops::sext(&{}, {w}, {four})", self.bvx(*a)?);
+                self.setbv(vid, &e)?;
+            }
+            Op::Mux(c, a, b) => {
+                let e = format!(
+                    "ops::mux(&{}, &{}, &{}, {w}, {four})",
+                    self.bvx(*c)?,
+                    self.bvx(*a)?,
+                    self.bvx(*b)?
+                );
+                self.setbv(vid, &e)?;
+            }
+            other => return unsup(format!("op {other:?} on wide four-state values")),
+        }
+        Ok(())
+    }
+
+    /// `BitVec` expression of the bits a place of a wide two-plane variable selects, fitted to
+    /// `w`/`four` (an out-of-range select reads X of a four-state type, 0 of a two-state one).
+    pub(super) fn place_wbv(&mut self, l: &Loc, w: u32, four: bool) -> Res<String> {
+        let Root::QF(pre, v, o) = &l.root else {
+            return unsup("not a wide two-plane variable");
+        };
+        self.rd.push((pre.clone(), *v, *o));
+        let (qw, k) = (l.root_w, kw(l.root_w));
+        let unk = if four {
+            format!("BitVec::all_x({})", l.w)
+        } else {
+            format!("BitVec::zero({})", l.w)
+        };
+        let f = format!("{pre}.v{v}");
+        let whole = format!("carcilator_rt::native::quad::bvq_wide({qw}, &{f})");
+        let sel = |lb: &str| {
+            format!(
+                "carcilator_rt::native::quad::qsel_wide(&{f}, {qw}, {lb}, {})",
+                l.w
+            )
+        };
+        let _ = k;
+        let e = match &l.off {
+            Off::Never => unk,
+            Off::Const(0) if l.w == qw => whole,
+            Off::Const(o) => sel(&format!("{o}i64")),
+            Off::Dyn(e) => format!("(match {e} {{ Some(lb) => {}, None => {unk} }})", sel("lb")),
+        };
+        Ok(if l.w == w {
+            e
+        } else {
+            format!("ops::fit({e}, {w}, {four})")
+        })
+    }
+
+    /// A read of a value held as a `BitVec`, a `Q` taken from a wide two-plane variable, or a
+    /// two-state value wider than 128 bits taken from one.
+    pub(super) fn read_wq(&mut self, vid: ValueId, p: &Place) -> Res<()> {
+        let (w, _, four) = self.binfo(vid)?;
+        let l = self.resolve(p)?;
+        let e = self.place_wbv(&l, w, four)?;
+        self.setbv(vid, &e)
+    }
+
     /// `Q` expression of the bits a cell location selects; `w`/`four` are those of the value that
     /// reads them (an out-of-range select reads X of a four-state type, 0 of a two-state one).
     pub(super) fn cell_q(&self, l: &Loc, w: u32, four: bool) -> Res<String> {
@@ -273,6 +534,33 @@ impl Fast<'_> {
                 };
                 self.cell_q(&cl, w, four)
             }
+            Root::Arr(pre, v, o, lin) if quad_arr(self.d, *o, VarId::new(*v)).is_some() => {
+                // an element of a two-plane array: an unknown element position (or one outside
+                // the array) reads X (LRM 7.4.6)
+                self.rd.push((pre.clone(), *v, *o));
+                let qw = quad_arr(self.d, *o, VarId::new(*v)).unwrap_or(1);
+                let elem = |p: &str| {
+                    format!(
+                        "{{ let e = {pre}.v{v}[{p}]; Q::new({qw}, e as u128, (e >> {qw}) as u128) }}"
+                    )
+                };
+                let base = match lin {
+                    Off::Never => format!("Q::all_x({qw})"),
+                    Off::Const(p) => elem(&format!("{p}usize")),
+                    Off::Dyn(e) => format!(
+                        "(match {e} {{ Some(p) => {}, None => Q::all_x({qw}) }})",
+                        elem("p as usize")
+                    ),
+                };
+                let cl = Loc {
+                    root: Root::Cell(base),
+                    root_w: qw,
+                    off: l.off.clone(),
+                    w: l.w,
+                    pty: l.pty,
+                };
+                self.cell_q(&cl, w, four)
+            }
             _ => unsup(
                 "four-state read of a place that is not a kernel cell or a two-plane variable",
             ),
@@ -285,10 +573,61 @@ impl Fast<'_> {
     /// stores of a unit that keeps the variable in a local (`direct`, `sunk`) and stores of
     /// dynamic processes or functions are refused (the unit then stays event-driven).
     pub(super) fn store_qf(&mut self, l: &Loc, value: ValueId, nba: bool) -> Res<String> {
+        self.store_qf_src(l, &QSrc::Val(value), nba)
+    }
+
+    /// The `Q` of a store source fitted to `w <= 128` bits.
+    fn sq(&self, s: &QSrc, w: u32) -> Res<String> {
+        match s {
+            QSrc::Val(v) => self.qx_fit(*v, w),
+            QSrc::Bv(e) => Ok(format!("Q::from_bv(&ops::fit({e}, {w}, true))")),
+        }
+    }
+
+    /// The `BitVec` of a store source.
+    fn sbv(&self, s: &QSrc) -> Res<String> {
+        match s {
+            QSrc::Val(v) => self.bvx(*v),
+            QSrc::Bv(e) => Ok(e.clone()),
+        }
+    }
+
+    /// A store of `value` into the places of an lvalue concatenation `{a, b} = value` when one of
+    /// them is a two-plane variable: every part takes its bits of the value (the first part the
+    /// most significant ones).
+    pub(super) fn store_concat_q(
+        &mut self,
+        parts: &[Place],
+        value: ValueId,
+        nba: bool,
+    ) -> Res<String> {
+        let mut ls = Vec::new();
+        for q in parts {
+            if matches!(q, Place::Concat(_)) {
+                return unsup("nested lvalue concatenation of four-state variables");
+            }
+            ls.push(self.resolve(q)?);
+        }
+        let vbv = self.bvx(value)?;
+        let mut sh: u32 = ls.iter().map(|l| l.w).sum();
+        let mut out = String::new();
+        for l in &ls {
+            sh -= l.w;
+            if !matches!(l.root, Root::QF(..)) {
+                return unsup("lvalue concatenation of a two-plane variable and another place");
+            }
+            let piece = format!("ops::extract(&{vbv}, Some({sh}i64), {0}, {0}, true)", l.w);
+            out.push_str(&self.store_qf_src(l, &QSrc::Bv(piece), nba)?);
+        }
+        Ok(out)
+    }
+
+    fn store_qf_src(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
         let Root::QF(pre, v, o) = &l.root else {
             return unsup("not a two-plane variable");
         };
-        if !matches!(l.off, Off::Const(0)) || l.w != l.root_w {
+        let whole = matches!(l.off, Off::Const(0)) && l.w == l.root_w;
+        if !whole && !crate::fast::xspec_on() {
             return unsup("partial write of a four-state variable");
         }
         if self.proc.is_some()
@@ -298,14 +637,134 @@ impl Fast<'_> {
         {
             return unsup("four-state variable stored by a process, function or direct unit");
         }
-        self.wr.push((pre.clone(), *v, *o, nba, self.multi));
+        self.wr
+            .push((pre.clone(), *v, *o, nba, self.multi || !whole));
         let w = l.root_w;
-        let t = ty(2 * w);
-        let q = self.qx(value)?;
         let x = self.root_expr(&l.root, nba);
-        Ok(format!(
-            "{{ let q = ({q}).fit({w}, true); {x} = (q.v as {t}) | ((q.u as {t}) << {w}); }}\n"
-        ))
+        if w > MAX_QUAD {
+            return self.store_qf_wide(&x, l, value, whole);
+        }
+        let t = ty(2 * w);
+        let q = self.sq(value, l.w)?;
+        if whole {
+            return Ok(format!(
+                "{{ let q = ({q}).fit({w}, true); {x} = (q.v as {t}) | ((q.u as {t}) << {w}); }}\n"
+            ));
+        }
+        // Bits of the variable: both planes of the selected bits are replaced; a select outside
+        // the variable (or an unknown index) drops the write (LRM 11.5.1).
+        let lw = l.w;
+        let put = |lb: &str| {
+            format!(
+                "{{ let q = ({q}).fit({lw}, true); let o = Q::new({w}, {x} as u128, ({x} >> {w}) as u128).set_slice({lb}, q); {x} = (o.v as {t}) | ((o.u as {t}) << {w}); }}\n"
+            )
+        };
+        Ok(match &l.off {
+            Off::Never => String::new(),
+            Off::Const(c) => put(&format!("{c}i64")),
+            Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
+        })
+    }
+
+    /// [`Fast::store_qf`] of a wide two-plane field `x` (the `K` value limbs, then the `K` unknown
+    /// limbs): the whole variable, or bits of it (a select outside the variable drops the write).
+    fn store_qf_wide(&mut self, x: &str, l: &Loc, value: &QSrc, whole: bool) -> Res<String> {
+        const RT: &str = "carcilator_rt::native::quad";
+        let (qw, lw) = (l.root_w, l.w);
+        if qw <= 128 {
+            if whole {
+                return Ok(format!("{RT}::stq_q(&mut {x}, {});\n", self.sq(value, qw)?));
+            }
+            let q = self.sq(value, lw)?;
+            let put = |lb: &str| {
+                format!(
+                    "{{ let o = {RT}::q_wide({qw}, &{x}).set_slice({lb}, {q}); {RT}::stq_q(&mut {x}, o); }}\n"
+                )
+            };
+            return Ok(match &l.off {
+                Off::Never => String::new(),
+                Off::Const(c) => put(&format!("{c}i64")),
+                Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
+            });
+        }
+        let bv = format!("ops::fit({}.clone(), {lw}, true)", self.sbv(value)?);
+        if whole {
+            return Ok(format!("{RT}::stq_wide(&mut {x}, &{bv}, {qw});\n"));
+        }
+        let put = |lb: &str| {
+            format!(
+                "{{ let mut o = {RT}::bvq_wide({qw}, &{x}); o.set_slice({lb}, &{bv}); {RT}::stq_wide(&mut {x}, &o, {qw}); }}\n"
+            )
+        };
+        Ok(match &l.off {
+            Off::Never => String::new(),
+            Off::Const(c) => put(&format!("{c}i64")),
+            Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
+        })
+    }
+
+    /// Statement storing the four-state `value` into an element of a two-plane array (a blocking
+    /// store, or a queued non-blocking one): the packed element goes through the plain array
+    /// store. Bits of an element are refused (the unit then stays event-driven).
+    pub(super) fn store_qa(&mut self, l: &Loc, value: ValueId, nba: bool) -> Res<String> {
+        let Root::Arr(_, v, o, _) = &l.root else {
+            return unsup("not a two-plane array");
+        };
+        let Some(qw) = quad_arr(self.d, *o, VarId::new(*v)) else {
+            return unsup("not a two-plane array");
+        };
+        if self.proc.is_some() || (nba && self.fsig.is_some()) {
+            return unsup("four-state array stored by a process or function");
+        }
+        if !matches!(l.off, Off::Const(0)) || l.w != qw || l.root_w != qw {
+            return self.store_qa_bits(l, value, nba, qw);
+        }
+        let t = ty(2 * qw);
+        let q = self.qx(value)?;
+        let packed =
+            format!("{{ let q = ({q}).fit({qw}, true); (q.v as {t}) | ((q.u as {t}) << {qw}) }}");
+        let (pre, v, o, lin) = match &l.root {
+            Root::Arr(p, v, o, lin) => (p.clone(), *v, *o, lin.clone()),
+            _ => return unsup("not a two-plane array"),
+        };
+        let mut pl = l.clone();
+        pl.root_w = 2 * qw;
+        pl.w = 2 * qw;
+        self.store_arr((&pre, v, o, &lin), &pl, &packed, 2 * qw, nba)
+    }
+
+    /// Bits of an element of a two-plane array: both planes of the selected bits are replaced in
+    /// the packed element, in place (blocking) or queued with a mask over both planes (non-blocking).
+    /// A select outside the element, or an element position outside the array, drops the write.
+    fn store_qa_bits(&mut self, l: &Loc, value: ValueId, nba: bool, qw: u32) -> Res<String> {
+        let Root::Arr(pre, v, o, lin) = &l.root else {
+            return unsup("not a two-plane array");
+        };
+        let (pre, v, o) = (pre.clone(), *v, *o);
+        self.wr.push((pre.clone(), v, o, nba, false));
+        let (w, t) = (l.w, ty(2 * qw));
+        let q = self.qx(value)?;
+        let ones = mask_u128(!0, w);
+        let one = |p: &str, lb: &str| {
+            let apply = if nba {
+                format!("{pre}.q{v}.push(({p}, nv, mk));")
+            } else {
+                format!("let ex = &mut {pre}.v{v}[{p}]; *ex = (*ex & !mk) | nv;")
+            };
+            format!(
+                "{{ let q = ({q}).fit({w}, true); let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let mk: {t} = (({ones}u128 as {t}) << lb) | (({ones}u128 as {t}) << (lb + {qw})); let nv: {t} = ((q.v as {t}) << lb) | ((q.u as {t}) << (lb + {qw})); {apply} }} }}\n"
+            )
+        };
+        let at = |lb: &str| match lin {
+            Off::Never => String::new(),
+            Off::Const(p) => one(&format!("{p}usize"), lb),
+            Off::Dyn(le) => format!("if let Some(p) = {le} {{ {} }}\n", one("p as usize", lb)),
+        };
+        Ok(match &l.off {
+            Off::Never => String::new(),
+            Off::Const(c) => at(&format!("{c}i64")),
+            Off::Dyn(e) => format!("if let Some(lbo) = {e} {{ {} }}\n", at("lbo")),
+        })
     }
 
     /// The storage of a variable of the emitted instance that is not a native field, when the

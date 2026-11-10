@@ -430,7 +430,46 @@ fn fourstate_is_verilators_spelling_of_four_state() {
     assert!(parse("--fourstate t.v").flag("four-state"));
     assert!(parse("--four-state t.v").flag("four-state"));
     assert!(!parse("--fourstate --no-fourstate t.v").flag("four-state"));
-    assert!(!parse("t.v").flag("four-state"));
+    // LRM 6.3/6.8: four-state values are the default.
+    assert!(parse("t.v").flag("four-state"));
+}
+
+/// Every default is the LRM's; `--verilator-compat` flips them all, an explicit option wins.
+#[test]
+fn lrm_defaults_and_verilator_compat() {
+    // (flag, LRM default, with --verilator-compat)
+    let table = [
+        ("four-state", true, false),
+        ("stop-fail", false, true),
+        ("cover-actions", true, false),
+        ("legacy-change-init", false, true),
+        ("comb-nba-blocking", false, true),
+        ("legacy-packed-inout", false, true),
+    ];
+    for (k, lrm, compat) in table {
+        assert_eq!(parse("t.v").flag(k), lrm, "default of {k}");
+        assert_eq!(
+            parse("--verilator-compat t.v").flag(k),
+            compat,
+            "compat {k}"
+        );
+        // order of the options does not matter
+        assert_eq!(
+            parse("t.v --verilator-compat").flag(k),
+            compat,
+            "compat {k}"
+        );
+    }
+    assert!(!parse("--two-state t.v").flag("four-state"));
+    assert!(!parse("--four-state --two-state t.v").flag("four-state"));
+    assert!(parse("--verilator-compat --four-state t.v").flag("four-state"));
+    assert!(parse("--verilator-compat --stop-fail t.v").flag("stop-fail"));
+    assert!(!parse("--verilator-compat --no-stop-fail t.v").flag("stop-fail"));
+    assert!(parse("--stop-fail t.v").flag("stop-fail"));
+    assert!(!parse("--verilator-compat --no-legacy-change-init t.v").flag("legacy-change-init"));
+    assert!(parse("--legacy-change-init t.v").flag("legacy-change-init"));
+    assert!(parse("--verilator-compat --cover-actions t.v").flag("cover-actions"));
+    assert!(!parse("--no-fourstate t.v").flag("four-state"));
 }
 
 #[test]

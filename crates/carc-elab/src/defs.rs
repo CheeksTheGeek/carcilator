@@ -1887,6 +1887,8 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         dump_lrm: opts.dump_lrm && !opts.trace,
         coverage: opts.coverage,
         coverage_user: opts.coverage_user || opts.coverage,
+        cover_actions: opts.cover_actions || opts.coverage_user || opts.coverage,
+        legacy_packed_inout: opts.legacy_packed_inout,
         cov_max_bins: opts.coverage_max_bins,
         cov_merge: opts.coverage_merge_instances,
         code_cov: opts.code_cov,
@@ -3499,10 +3501,11 @@ fn lower_conns<'d>(
                 }
             }
             Some(sv_lang::ArgumentDirection::InOut)
-                if lvalue_of(e)
-                    .expr_type()
-                    .map(|t| t.canonical())
-                    .is_some_and(|t| t.is_struct() && !t.is_unpacked_struct()) =>
+                if lw.cx.mode.legacy_packed_inout
+                    && lvalue_of(e)
+                        .expr_type()
+                        .map(|t| t.canonical())
+                        .is_some_and(|t| t.is_struct() && !t.is_unpacked_struct()) =>
             {
                 // Verilator drops the connection of an `inout` port of packed struct type: the
                 // child's drivers never reach the parent and the parent's never reach the child

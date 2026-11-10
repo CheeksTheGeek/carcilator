@@ -73,6 +73,7 @@ fn library_builds_and_serves_the_dpi_c_abi() {
     std::fs::write(dir.join("cnt.sv"), DESIGN).expect("design");
     run(carcilator().current_dir(&dir).args([
         "-cc",
+        "--two-state",
         "--prefix",
         "Vcnt",
         "-Mdir",
@@ -150,6 +151,7 @@ endmodule
         std::fs::write(dir.join("cnt.sv"), design).expect("design");
         let mut args = vec![
             "-cc",
+            "--two-state",
             "--prefix",
             "Vcnt",
             "-Mdir",
@@ -216,6 +218,7 @@ fn rust_main_drives_the_library_crate_as_a_dependency() {
     std::fs::write(dir.join("cnt.sv"), DESIGN).expect("design");
     run(carcilator().current_dir(&dir).args([
         "-cc",
+        "--two-state",
         "--prefix",
         "Vcnt",
         "-Mdir",

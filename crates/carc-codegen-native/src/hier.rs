@@ -135,6 +135,9 @@ pub(crate) fn term_cells(code: &str) -> Vec<u32> {
 struct NatRead {
     var: usize,
     ew: u32,
+    /// A two-plane array: the logical element width (the elements are packed fields, told to the
+    /// waiters as four-state `BitVec`s).
+    qw: Option<u32>,
     pos: BTreeSet<usize>,
     whole: bool,
 }
@@ -208,11 +211,16 @@ fn place_cell(cx: &Cx, inst: usize, own: Own, pl: &Place) -> Option<(u32, String
         && let Some(w) = cx.native.get(&v)
     {
         // held by the static partition
-        return Some((
-            loc.cell,
-            crate::fast::bv_of(*w, &format!("w.sd.v{v}")),
-            loc.bits,
-        ));
+        let place = format!("w.sd.v{v}");
+        let e = match crate::fast::quad_w(
+            cx.d,
+            cx.d.insts[carc_ir::InstId::new(cx.cur)].def,
+            carc_ir::VarId::new(v),
+        ) {
+            Some(qw) => crate::fast::qf_bv(qw, &place),
+            None => crate::fast::bv_of(*w, &place),
+        };
+        return Some((loc.cell, e, loc.bits));
     }
     Some((loc.cell, format!("w.{}", loc.field), loc.bits))
 }
@@ -349,6 +357,14 @@ fn rw_terms(rw: &Rw) -> String {
             continue;
         }
         for p in &n.pos {
+            if let Some(qw) = n.qw {
+                let _ = writeln!(
+                    terms,
+                    "terms.push(term_nelem_big({c}, KEdge::Change, {p}, bvq({qw}, w.sd.v{}[{p}] as u128)));",
+                    n.var
+                );
+                continue;
+            }
             if n.ew > 128 {
                 let _ = writeln!(
                     terms,
@@ -408,9 +424,15 @@ fn collect_rw(cx: &Cx, inst: usize, own: Own, body: &Body, rw: &mut Rw) -> Res<(
                             "event kernel subscription to a native unpacked array: {why} (NATARR:{v})"
                         ));
                     };
+                    let qw = crate::fast::quad_arr(
+                        cx.d,
+                        cx.d.insts[InstId::new(cx.cur)].def,
+                        carc_ir::VarId::new(v),
+                    );
                     let e = rw.narr.entry(c).or_insert_with(|| NatRead {
                         var: v,
                         ew,
+                        qw,
                         pos: BTreeSet::new(),
                         whole: false,
                     });
@@ -2013,7 +2035,16 @@ fn emit_init<'a>(
                 init_calls,
                 "    {{ let v = {name}(w, k); w.sd.v{} = {}; }}",
                 j.native.map_or(0, |x| x.0),
-                crate::fast::ub_to(w, &format!("&ops::fit(v, {w}, {four})"))
+                match j.native.and_then(|x| {
+                    crate::fast::quad_w(
+                        cx.d,
+                        cx.d.insts[carc_ir::InstId::new(cx.cur)].def,
+                        carc_ir::VarId::new(x.0),
+                    )
+                }) {
+                    Some(qw) => crate::fast::qf_ub(qw, &format!("&ops::fit(v, {w}, {four})")),
+                    None => crate::fast::ub_to(w, &format!("&ops::fit(v, {w}, {four})")),
+                }
             );
         }
         Rt::Bits { w, four, .. } => {

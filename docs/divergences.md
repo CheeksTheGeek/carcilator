@@ -1,5 +1,31 @@
 # Deliberate divergences from Verilator
 
+## LRM default and `--verilator-compat` (lane v8-lrmdef, user decision 2026-11-09)
+
+Plain runs follow IEEE 1800-2023. `--verilator-compat` selects every Verilator behaviour that departs
+from it at once; each row also has its own switch (an explicit switch beats `--verilator-compat`,
+whatever the order of the options, so a single behaviour can be A/B-ed). The Verilator test_regress
+driver (`xtask regress`) and the RTLMeter harness (`tools/bench/rtlmeter_carc.py`) pass
+`--verilator-compat`, because they compare with Verilator's goldens and outputs; the sv-tests runner
+(`tools/svtests`) uses the defaults. Tests: `crates/carcilator/tests/lrm_defaults.rs`,
+`crates/carc-options/tests/options.rs` (`lrm_defaults_and_verilator_compat`).
+
+| Behaviour | LRM default | `--verilator-compat` | Switch |
+|---|---|---|---|
+| Value domain (6.3, 6.8, 4.2) | four-state: a variable nothing wrote starts as X, an undriven net is Z, X/Z literal bits stay | two-state: X/Z bits are 0 (`--x-assign`), everything starts at 0, `$isunknown` is 0 | `--four-state` / `--two-state` (`--fourstate` / `--no-fourstate`) |
+| Failed assertion without an else, immediate, deferred or concurrent (16.3, 16.14.1), and a `$error` call (20.10) | reports `$error` and the simulation continues (`$fatal` still ends the run) | the report is followed by `$stop` (exit status 1) | `--no-stop-fail` / `--stop-fail` |
+| Pass action of `cover property`, `cover sequence`, immediate `cover` (16.14.3) | runs (once per tick for `cover property`, once per match for `cover sequence`) | dropped unless `--coverage-user` or `--coverage` (V3Assert.cpp:777-779 deletes the directive) | `--cover-actions` / `--no-cover-actions` |
+| Two drivers of equal strength and opposite value (28.12) | X | 1: Verilator's two-state domain ORs the drivers of one strength (`V3Tristate`). Follows the value domain: any two-state net (`--two-state` as well) resolves this way, as a two-state net cannot hold X | `--four-state` / `--two-state` |
+| `inout` port of packed-struct type (23.3.3; Verilator #4925) | connected like any inout | the connection is dropped and the inner side floats (`t_tri_struct_packed` expects the `$stop`) | `--no-legacy-packed-inout` / `--legacy-packed-inout` |
+| Change terms of `always @(a or b)` at time 0 (9.4.2) | fire only on a change | fire once at time 0 (Verilator 5.053; master stopped doing so in #8911) | `--no-legacy-change-init` / `--legacy-change-init` |
+| `<=` in `always_comb`, `always_latch`, `always @*` (4.5, 4.6) | NBA region | executes as a blocking assignment, one `%Warning-COMBDLY` per process | `--no-comb-nba-blocking` / `--comb-nba-blocking` (`CARC_COMB_NBA_BLOCKING=1` too) |
+
+Not under the switch, because they are not choices of the run but properties of the checked-in
+design (they stay as the sections below describe): the interpreter's four-state comparison and
+reduction results (rows below), `unique`/`priority` reports (LRM already: no `$stop`), the `$finish`
+step, and the harness-wide rules of the front end (slang leniencies).
+
+
 | Area | Verilator | Carcilator | Why |
 |---|---|---|---|
 | Unsized literal width (`V3Number` parse) | unbounded: `max(32, digits*4)` bits | clamped to `--max-num-width` (65536), excess digits warn `Too many digits` | untrusted source must not force unbounded allocation |
@@ -18,8 +44,8 @@
 | Statements after `$finish` in the same time step | still executed, other processes of the step still run, later steps never run (observed with 5.053) | identical (the step completes, `final` blocks then run) | recorded because the LRM says `$finish` ends simulation immediately |
 | Procedural `assign`/`deassign` | not supported | `assign` acts as a blocking write, `deassign` is a no-op | LRM 10.6.1 deprecated; snapshot semantics only |
 | User-defined nettypes | not supported | resolved as `wire` | strengths and resolution functions are out of the M0 interpreter |
-| Two drivers of equal strength that disagree (`V3Tristate::removeNotStrongerAssignments`) | the weaker-or-equal assignments are removed and the remaining values OR together, so strong 0 against strong 1 reads 1 | same in both backends (`resolve_graded` in carc-interp, rt `net.rs`) | LRM 28.12 gives X; Verilator is two-state, and its testbenches expect 1 (lane v8-trifsm) |
-| Inout port of packed-struct type (Verilator issue #4925) | the port connection is dropped and the inner side floats | same: the connection is left unconnected | `t_tri_struct_packed` expects the resulting `$stop`; this is wrong per the LRM and is copied on purpose (lane v8-trifsm) |
+| Two drivers of equal strength that disagree (`V3Tristate::removeNotStrongerAssignments`) | the weaker-or-equal assignments are removed and the remaining values OR together, so strong 0 against strong 1 reads 1 | X by default (LRM 28.12); 1 under `--verilator-compat`/`--two-state` (`resolve_graded` in carc-interp, rt `net.rs`, both backends) | see the table at the top; Verilator is two-state, and its testbenches expect 1 (lane v8-trifsm) |
+| Inout port of packed-struct type (Verilator issue #4925) | the port connection is dropped and the inner side floats | connected by default (LRM 23.3.3); dropped under `--verilator-compat` / `--legacy-packed-inout` | `t_tri_struct_packed` expects the resulting `$stop`; wrong per the LRM, so only behind the switch (lane v8-trifsm, v8-lrmdef) |
 | Associative array key order (`VlAssocArray`, `std::map<T_Key,...>` over the unsigned `T_Key`) | `int a[int]` with key `-3` iterates after `100` (0, 5, 100, -3); `prev` from there misbehaves (observed with 5.053) | numeric and signed for signed key types: -3, 0, 5, 100 | LRM 7.8 orders by the index data type; Verilator compares the two's-complement bits as unsigned |
 | Number of `$urandom` draws before a given draw (RTLMeter Caliptra) | Verilator's dead-code elimination removes `$urandom()` calls whose results feed logic it deletes (Caliptra: `ss_ocp_lock_en = $urandom()`, whose SS_OCP_LOCK cone is dead), and it evaluates a `force v = <expr with no variable reads>` right-hand side once at time 0 | every `$urandom()` the design executes is drawn, in execution order; a `force` right-hand side is evaluated when the `force` runs. Caliptra's `BootFSM_BrkPoint = $urandom_range(1,0)` is draw 58 in Verilator and draw 59 here, so its `hello`/`hmac`/... print `Polling Flow Status...` instead of `Breakpoint not set; skipping BOOTFSM_GO step`: both are valid random outcomes of the same testbench | LRM 18.13-18.14: the value of `$urandom` depends on the thread's RNG and its prior calls; removing a call is an optimisation that changes the stream. Matching Verilator would need its exact dead-code rules. The time-0 force hoist is on `archive/lane/v8-cal5` (db87086, `CARC_NO_FORCE_RHS_HOIST`) and is not merged (lane v8-cal5) |
 | `shuffle()` (`VlQueue::shuffle`, `std::shuffle(..., VlURNG{})`) | permutation from the C++ library's algorithm | Fisher-Yates driven by the design's `$urandom` stream | LRM 7.12.2 allows any permutation; matching `std::shuffle` is not portable |
@@ -63,7 +89,7 @@
 | `%m` | instance path only (e.g. `tb.dut`) | same | recorded because the LRM prints the full hierarchical name including the scope kind |
 | Process wake order in one time step; NBA race resolution (`x <= x+3` vs `x <= y` in two always blocks) | decided by V3Order's rank graph | LRM-arbitrary; `RtOptions.wake_verilator_order` (on for the driver) wakes resumed coroutine threads first, then static `always @(...)` blocks last-defined first | a heuristic fitted to `pipeline3` and `arrays_nba`, not a port of V3Order |
 | Source locations of variables, instances, processes | real | line 0 (`SrcLoc::NONE`) | sv-lang has no Symbol location accessor yet; expression and statement locations are real |
-| Value model | two-state by default: X/Z literal bits are 0 (V3Unknown `--x-assign fast`), uninitialised is 0, `$isunknown` is 0, X conditions are false, `===` against a literal with X/Z is constant false | same by default (`--x-assign 1` makes literal X/Z bits 1; `unique` is treated as 0). `--four-state` (carcilator-only) selects the LRM model with `x-initial` X unless `--x-initial 0/fast`, and ignores `--x-assign` | Verilator's observable model; LRM mode kept for design checking |
+| Value model | two-state by default: X/Z literal bits are 0 (V3Unknown `--x-assign fast`), uninitialised is 0, `$isunknown` is 0, X conditions are false, `===` against a literal with X/Z is constant false | four-state (LRM 6.3/6.8) by default, with `x-initial` X unless `--x-initial 0/fast`; `--x-assign` is ignored. `--two-state` / `--verilator-compat` select Verilator's model (`--x-assign 1` makes literal X/Z bits 1; `unique` is treated as 0) | the LRM is the default since lane v8-lrmdef; Verilator's observable model is `--verilator-compat` |
 | Tri-state nets | a net with `tri`/`tri0`/`tri1`/`trireg` keyword, an inout port, or a `z` literal keeps four-state storage through resolution (V3Tristate); conflicting drivers resolve oddly (two enabled drivers `0011` and `1100` read `1111`: bitwise OR) | design re-elaborated with four-state nets and four-state driver expressions; resolution per LRM 28.12 (conflict is X, which reads 0 in two-state); `tri1`/`tri0` pull values and `z` on an undriven net match. `inout`/`ref` port connections are still unsupported | Verilator's conflict result is an implementation artifact of its tristate-to-mux pass |
 | Parameter with X/Z | `parameter P = 4'bx01z` displays `x01z` when read directly, but a variable initialised from it reads 0 where X/Z were | parameters are stored two-state (X/Z bits 0) in the default mode | rare; value model above |
 | All-constant `$display` arguments | constant-folded in four-state (`$display("%b", 4'bx01z+4'd1)` prints `xxxx`, `~4'bx01x` prints `x10x`), while the same expression on a variable prints the two-state value | two-state value always | a Verilator constant-folding artifact, not a model |
@@ -525,8 +551,9 @@ are a ring of `N` bits and one loop node, so `##1024` and `a[*1025]` cost O(1) v
   expression is evaluated one tick late and its other variables read the previous tick, from a chain
   that starts at zero (V3Assert `AssertDeFutureVisitor`). slang types `$past_gclk`/`$future_gclk` as
   one bit: correct on one-bit operands only. `$rose(x, $global_clock)` is rejected by slang itself.
-* **Cover actions**: a `cover property/sequence` (and immediate `cover`) pass action runs only with
-  `--coverage-user` or `--coverage`; without them Verilator deletes the directive. `cover property`
+* **Cover actions**: a `cover property/sequence` (and immediate `cover`) pass action runs by default (LRM
+  16.14.3); under `--verilator-compat` only with `--coverage-user` or `--coverage` (`--cover-actions`
+  selects it alone), because without them Verilator deletes the directive. `cover property`
   runs its action once per tick, `cover sequence` once per match.
 * **Pass/fail actions**: the pass action runs once per tick that has a match (not once per matching
   attempt); a tick with several failing attempts runs `{pass if matched; fail}` once per failing

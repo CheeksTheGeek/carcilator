@@ -584,3 +584,236 @@ impl Q {
         ops::case_range(&v.to_bv(), &lo.to_bv(), &hi.to_bv(), signed)
     }
 }
+
+// ---- wide two-plane native fields (more than 64 bits) -------------------------------------------
+//
+// A four-state variable of `w > 64` bits that the static units hold is `[u64; 2K]` (`K = ceil(w / 64)`):
+// the `K` limbs of the value plane, then the `K` limbs of the unknown plane, both masked to `w`
+// (`carc-codegen-native` `fast::qf_phys`).
+
+/// The `BitVec` of a wide two-plane field `f` (`2K` limbs) of logical width `w`.
+#[inline]
+pub fn bvq_wide(w: u32, f: &[u64]) -> BitVec {
+    let k = f.len() / 2;
+    BitVec::from_planes(w, &f[..k], &f[k..])
+}
+
+/// The wide two-plane field of a `BitVec` (fitted to `w`, X and Z kept).
+#[inline]
+pub fn ubq_wide<const N: usize>(b: &BitVec, w: u32) -> [u64; N] {
+    let mut r = [0u64; N];
+    stq_wide(&mut r, b, w);
+    r
+}
+
+/// Store `b` (fitted to `w` bits, X and Z kept) into the wide two-plane field `f`.
+#[inline]
+pub fn stq_wide(f: &mut [u64], b: &BitVec, w: u32) {
+    let k = f.len() / 2;
+    let (v, u) = (b.val_plane(), b.unk_plane());
+    let fits = b.width() == w;
+    let r;
+    let (v, u) = if fits {
+        (v, u)
+    } else {
+        r = b.resize(w);
+        (r.val_plane(), r.unk_plane())
+    };
+    let n = v.len().min(k);
+    f[..n].copy_from_slice(&v[..n]);
+    f[n..k].fill(0);
+    f[k..k + n].copy_from_slice(&u[..n]);
+    f[k + n..].fill(0);
+}
+
+/// The initial wide two-plane field: every bit X (value plane 0, unknown plane ones), or Z
+/// (both planes ones) when `z`; all zero when `x` is false.
+pub fn qf_init<const N: usize>(w: u32, x: bool, z: bool) -> [u64; N] {
+    let mut r = [0u64; N];
+    if x {
+        let k = N / 2;
+        let ones = BitVec::ones(w);
+        let p = ones.val_plane();
+        for i in 0..k.min(p.len()) {
+            r[k + i] = p[i];
+            if z {
+                r[i] = p[i];
+            }
+        }
+    }
+    r
+}
+
+/// The `Q` of a wide two-plane field of 65..=128 bits (`[v lo, v hi, u lo, u hi]`).
+#[inline(always)]
+pub fn q_wide(w: u32, f: &[u64]) -> Q {
+    Q::new(
+        w,
+        u128::from(f[0]) | (u128::from(f[1]) << 64),
+        u128::from(f[2]) | (u128::from(f[3]) << 64),
+    )
+}
+
+/// Store a `Q` of at most 128 bits into a wide two-plane field of 65..=128 bits.
+#[inline(always)]
+pub fn stq_q(f: &mut [u64], q: Q) {
+    f[0] = q.v as u64;
+    f[1] = (q.v >> 64) as u64;
+    f[2] = q.u as u64;
+    f[3] = (q.u >> 64) as u64;
+}
+
+/// The known `BitVec` of `w` bits whose limbs are `x` (missing limbs are zero).
+#[inline]
+pub fn bv_known(w: u32, x: &[u64]) -> BitVec {
+    BitVec::from_planes(w, x, &[])
+}
+
+/// The known `BitVec` of `w <= 128` bits holding `x`.
+#[inline]
+pub fn bv_int(w: u32, x: u128) -> BitVec {
+    BitVec::from_planes(w, &[x as u64, (x >> 64) as u64], &[])
+}
+
+/// The limbs of a two-state value of `N * 64` bits or fewer taken from `b` (X and Z read as 0).
+#[inline]
+pub fn bv_arr<const N: usize>(b: &BitVec) -> [u64; N] {
+    let mut r = [0u64; N];
+    let (v, u) = (b.val_plane(), b.unk_plane());
+    for i in 0..N.min(v.len()) {
+        r[i] = v[i] & !u[i];
+    }
+    r
+}
+
+/// Bits `[lsb +: width]` of the wide two-plane field `f` of logical width `w` (`BitVec::sel`: bits
+/// outside the variable read X).
+pub fn qsel_wide(f: &[u64], w: u32, lsb: i64, width: u32) -> BitVec {
+    let k = f.len() / 2;
+    if width > 0 && lsb >= 0 && lsb as u64 + u64::from(width) <= u64::from(w) {
+        let n = (width as usize).div_ceil(64);
+        let (mut v, mut u) = (vec![0u64; n], vec![0u64; n]);
+        for i in 0..n {
+            let o = lsb as usize + 64 * i;
+            let (l, sh) = (o / 64, (o % 64) as u32);
+            let (mut a, mut b) = (f[l] >> sh, f[k + l] >> sh);
+            if sh > 0 && l + 1 < k {
+                a |= f[l + 1] << (64 - sh);
+                b |= f[k + l + 1] << (64 - sh);
+            }
+            v[i] = a;
+            u[i] = b;
+        }
+        return BitVec::from_planes(width, &v, &u);
+    }
+    bvq_wide(w, f).sel(lsb, width)
+}
+
+/// Per-unit counts of the dual-body entries (`CARC_XSPEC_STATS=1` at generation time): how often
+/// the fast body and the four-state body ran, by unit number. Printed with `CARC_RT_STATS`.
+pub static XS_STATS: [std::sync::atomic::AtomicU64; 1 << 17] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 1 << 17];
+
+/// Count one run of unit `id` (`id & 0xffff`): its fast (`slow == false`) or four-state body.
+pub fn xs_hit(id: usize, slow: bool) {
+    XS_STATS[(id & 0xffff) * 2 + usize::from(slow)]
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Print the counts of [`xs_hit`], the most four-state runs first.
+pub fn xs_dump() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut t: Vec<(usize, u64, u64)> = (0..1usize << 16)
+        .map(|i| {
+            (
+                i,
+                XS_STATS[2 * i].load(Relaxed),
+                XS_STATS[2 * i + 1].load(Relaxed),
+            )
+        })
+        .filter(|x| x.1 + x.2 > 0)
+        .collect();
+    t.sort_by_key(|x| std::cmp::Reverse(x.2));
+    for (n, f, s) in t.iter().take(40) {
+        eprintln!("CARC_XSPEC unit={n} fast={f} four_state={s}");
+    }
+}
+
+/// Attribution state (`CARC_XSPEC_STATS=2` at generation time): which two-plane variable made a dual
+/// unit take its four-state body, and how each variable's unknown plane behaved over the run.
+#[derive(Default)]
+struct XsAttr {
+    /// Per variable instance (address of its field): name, observations with a zero / non-zero unknown
+    /// plane, the number of zero-to-non-zero transitions, and the last observation.
+    vars: std::collections::HashMap<usize, (&'static str, u64, u64, u64, Option<bool>)>,
+    /// Per (unit, set of variable instances with a non-zero unknown plane): runs. Empty set = fast body.
+    runs: std::collections::HashMap<(&'static str, Vec<usize>), u64>,
+}
+
+static XS_ATTR: std::sync::Mutex<Option<XsAttr>> = std::sync::Mutex::new(None);
+
+/// Attribution entry of a dual unit: `tests` are (field address, variable name, unknown plane non-zero)
+/// for every two-plane variable the unit reads. Returns true when the four-state body must run.
+pub fn xs_run(unit: &'static str, tests: &[(usize, &'static str, bool)]) -> bool {
+    let mut g = XS_ATTR.lock().unwrap_or_else(|e| e.into_inner());
+    let a = g.get_or_insert_with(XsAttr::default);
+    let mut set: Vec<usize> = Vec::new();
+    for &(addr, name, nz) in tests {
+        let e = a.vars.entry(addr).or_insert((name, 0, 0, 0, None));
+        if nz {
+            e.2 += 1;
+            if e.4 == Some(false) {
+                e.3 += 1;
+            }
+            set.push(addr);
+        } else {
+            e.1 += 1;
+        }
+        e.4 = Some(nz);
+    }
+    set.sort_unstable();
+    let slow = !set.is_empty();
+    *a.runs.entry((unit, set)).or_insert(0) += 1;
+    slow
+}
+
+/// Entry of a unit that has only a four-state body (`CARC_XSPEC_STATS=2`).
+pub fn xs_nofast(unit: &'static str, _id: usize) {
+    let mut g = XS_ATTR.lock().unwrap_or_else(|e| e.into_inner());
+    let a = g.get_or_insert_with(XsAttr::default);
+    *a.runs.entry((unit, vec![usize::MAX])).or_insert(0) += 1;
+}
+
+/// Print the attribution of [`xs_run`]: `XSVAR` per variable instance, `XSRUN` per unit and variable set.
+pub fn xs_attr_dump() {
+    let g = XS_ATTR.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(a) = g.as_ref() else { return };
+    for (addr, (name, z, nz, z2nz, last)) in &a.vars {
+        eprintln!(
+            "XSVAR addr={addr:x} name={name} zero={z} unknown={nz} zero_to_unknown={z2nz} last_unknown={}",
+            last.unwrap_or(false)
+        );
+    }
+    for ((unit, set), n) in &a.runs {
+        if set.first() == Some(&usize::MAX) {
+            eprintln!("XSNOFAST unit={unit} runs={n}");
+            continue;
+        }
+        let s: Vec<String> = set.iter().map(|x| format!("{x:x}")).collect();
+        eprintln!("XSRUN unit={unit} vars={} runs={n}", s.join(","));
+    }
+}
+
+impl Q {
+    /// [`Q::un`] as a call (not inlined): the four-state bodies of static units (`CARC_Q_OUTLINE=1` at generation
+    /// time selects it: faster to compile, slower to run).
+    #[inline(never)]
+    pub fn un_c(op: Uop, a: Q, w: u32, four: bool) -> Q {
+        Q::un(op, a, w, four)
+    }
+    /// [`Q::bin`] as a call (not inlined).
+    #[inline(never)]
+    pub fn bin_c(op: Bop, a: Q, sa: bool, b: Q, sb: bool, w: u32, four: bool) -> Q {
+        Q::bin(op, a, sa, b, sb, w, four)
+    }
+}

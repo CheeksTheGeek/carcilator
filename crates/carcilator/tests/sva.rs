@@ -31,6 +31,7 @@ fn run(file: &str, native: bool) -> String {
     let b = c
         .args([
             "--binary",
+            "--two-state",
             "--timing",
             "-Wno-fatal",
             // `cover` directives run their action blocks only with this (V3Assert.cpp:777).

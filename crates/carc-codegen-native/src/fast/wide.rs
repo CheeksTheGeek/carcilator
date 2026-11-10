@@ -22,7 +22,7 @@ impl Fast<'_> {
     pub(super) fn vwd(&self, v: ValueId) -> Res<(u32, bool)> {
         let t = self.body.values[v].ty;
         match self.d.types.bits_info(t) {
-            Some(i) if !i.four_state && (1..=max_wide()).contains(&i.width) => {
+            Some(i) if (!i.four_state || xfast()) && (1..=max_wide()).contains(&i.width) => {
                 Ok((i.width, i.signed))
             }
             _ => self.vw(v),
@@ -33,7 +33,7 @@ impl Fast<'_> {
         self.d
             .types
             .bits_info(self.body.values[v].ty)
-            .is_some_and(|i| !i.four_state && i.width > 128)
+            .is_some_and(|i| (!i.four_state || xfast()) && i.width > 128)
     }
 
     /// Does a place have a wide root or select?
@@ -55,10 +55,21 @@ impl Fast<'_> {
             .d
             .types
             .bits_info(vd.ty)
-            .is_some_and(|i| !i.four_state && i.width > 128);
+            .is_some_and(|i| (!i.four_state || xfast()) && i.width > 128);
         match &vd.op {
-            Op::Read(p) => res || self.place_wide(p),
-            Op::Write { place, value, .. } => self.is_wide_val(*value) || self.place_wide(place),
+            // the four-state body handles a two-plane variable itself (`quad.rs`)
+            Op::Read(p) => {
+                if self.quad && !xfast() && self.qf_place(p) {
+                    return false;
+                }
+                res || self.place_wide(p)
+            }
+            Op::Write { place, value, .. } => {
+                if self.quad && !xfast() && self.qf_place(place) {
+                    return false;
+                }
+                self.is_wide_val(*value) || self.place_wide(place)
+            }
             Op::Un(_, a)
             | Op::Replicate(a, _)
             | Op::ZExt(a)
@@ -145,17 +156,23 @@ impl Fast<'_> {
                     self.strs
                         .insert(vid, String::from_utf8_lossy(&bytes).into_owned());
                 }
+                let unk = |i: usize| b.unknown.get(i).copied().unwrap_or(0);
                 if b.unknown.iter().any(|u| *u != 0) {
-                    return unsup("constant with unknown bits");
+                    if !xfast() {
+                        return unsup("constant with unknown bits");
+                    }
+                    xbirth(|| "constant with X or Z bits".into());
                 }
                 let n = kw(w) as usize;
                 let mut words: Vec<String> = (0..n)
-                    .map(|i| format!("{:#x}u64", b.value.get(i).copied().unwrap_or(0)))
+                    .map(|i| format!("{:#x}u64", b.value.get(i).copied().unwrap_or(0) & !unk(i)))
                     .collect();
                 if w % 64 != 0
                     && let Some(l) = words.last_mut()
                 {
-                    let top = b.value.get(n - 1).copied().unwrap_or(0) & ((1u64 << (w % 64)) - 1);
+                    let top = b.value.get(n - 1).copied().unwrap_or(0)
+                        & !unk(n - 1)
+                        & ((1u64 << (w % 64)) - 1);
                     *l = format!("{top:#x}u64");
                 }
                 self.set(vid, &format!("[{}]", words.join(", ")));
@@ -541,6 +558,10 @@ impl Fast<'_> {
 
     pub(super) fn read_place_w(&mut self, p: &Place, vw: u32) -> Res<String> {
         let l = self.resolve(p)?;
+        if matches!(l.root, Root::QF(..)) {
+            // a wide two-plane field: its value plane (the fast body)
+            return self.read_place(p, vw);
+        }
         if self.whole_array(&l) {
             return unsup("whole unpacked array read");
         }
@@ -684,6 +705,9 @@ impl Fast<'_> {
             return Ok(out);
         }
         let l = self.resolve(p)?;
+        if matches!(l.root, Root::QF(..)) {
+            return self.store(p, val, vw, nba);
+        }
         if matches!(l.root, Root::Const(_)) {
             return unsup("write to a wide parameter");
         }

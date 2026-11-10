@@ -1,5 +1,9 @@
 # Four-state: defaults, semantics, cost (lane v8-4state)
 
+Since lane v8-lrmdef four-state is the default (`--two-state` or `--verilator-compat` select the
+two-state model; see the table at the top of `divergences.md`). Everything below that says "opt-in" or
+"with `--four-state`" describes the same code, now reached by default.
+
 ## Defaults that follow the LRM
 
 | Rule | Where | Test |
@@ -81,3 +85,229 @@ edge sampling in `stat.rs`, the unknown plane through `sync_out`/`take_dirty`/`n
 boundary), and a guarded fast variant per unit for the known case. That is a rewrite of the two-state
 assumptions of `fast.rs` (2.9k lines) and `stat.rs` (2.9k lines), which lane v8-speed6 is changing at
 the same time; it was not attempted here.
+
+## Cost of four-state by default (lane v8-lrmdef, 2026-11-09)
+
+Same binary, `tools/bench/rtlmeter_carc.py` with `NATIVE_ONLY=1`, native-only codegen, CPUs 28-31 shared with other lanes
+(machine load 25-38, so wall times are inflated; `instructions:u` is not). Default (four-state, `RTLMETER_COMPAT=0`)
+against `--two-state` (`RTLMETER_COMPAT=two-state`). `CARC_XFREE_WHY=1` on both designs, default mode:
+`four-state kept: more than one instance` (the X-free proof of `carc_analyze::xfree` refuses any design with more than
+one instance of a module, so neither design drops its unknown planes).
+
+| | `--two-state` | default (four-state) |
+|---|---|---|
+| VeeR-EL2 `default`, schedule | 16956 static units of 17772 | 2 static units of 18797 (17574 dynamic, 16936 forced dynamic) after four replans |
+| VeeR-EL2 native build | 48 s | 627 s |
+| VeeR-EL2 `dhry` (+iterations=17500), CPU | 38.1 s, stdout identical to Verilator's | no result in 499 s (Verilator: 55 s) |
+| VeeR-EL2 `dhry` +iterations=1000, `instructions:u` | 2.095e9 | 7.80e11 reached when killed at 900 s with no output (at least 372x), never printed `Iterations:` |
+| OpenTitan `default` schedule | 176082 static units, 16 of 208645 dynamic | 2 static units, 218891 of 228275 dynamic (28 forced dynamic) |
+| OpenTitan `default` native build | 317 s | 6602 s (a first attempt hit the 3000 s harness limit) |
+| OpenTitan `hello`, CPU | 1.87 s, stdout identical to Verilator's (Verilator 15.5 s) | no result in 165 s (harness) nor in 600 s (Verilator 13.2 s) |
+| OpenTitan `hello`, `instructions:u` | 1.57e10 | 1.65e12 reached when killed at 600 s with no output (at least 105x) |
+
+The four-state VeeR-EL2 run does not print its first `$display` in 120 s (`+iterations=1`), where two-state prints it at once, so
+the slowdown is not only the dynamic path's per-cycle cost: the model is either extremely slow from the first cycle or
+stalls on an X it should not hold (VeeR is written for four-state simulators). Not diagnosed here; this is the first thing
+the follow-up four-state cost lane has to look at, together with the generator reasons printed in `native.build.log`
+(`variable ... is not a native field (cause: four-state, N bits, not in the two-plane set)`, `four-state value in the static path`).
+
+## Speculative two-state (lane v8-xspec1, slice 1)
+
+`CARC_NO_XSPEC=1` (generation time) restores the scheme above; everything below is on by default.
+
+**Representation.** A four-state variable of at most 64 bits that only static units and kernel-side code reach
+keeps the packed two-plane field (`fast::nat_width`: value plane in the low half, unknown plane above, so
+a value compare, the dirty marks, `ip`/`np` shadows and NBA shadows see both planes). What changed: event-driven
+code now reads and writes such a field through `bvq`/`ubq` (`body.rs` `nat_bv`/`nat_ub`, `design.rs`/`hier.rs`
+waits and initialisers) and the static side tells the waiters its four-state value (`notify_call`), so a
+testbench variable (`clk`, `rst`, anything an `initial` writes or `$display` reads) no longer removes the variable
+from the native set, and a unit that cannot be emitted no longer demotes the variables it touches. Unpacked arrays
+of four-state elements of at most 64 bits are packed the same way (`ArrInfo::qw`), but only when no event-driven
+code touches the array and only with the four-state body.
+
+**Dual bodies.** A static unit that the two-state emitter refuses for four-state values is emitted twice:
+the four-state body (`Q` operations, as before; now also partial stores of a variable and of array elements) and a fast
+body (`Fast` with `xfast()`: four-state values are plain integers, a two-plane field is read through its value
+plane and written with a zero unknown plane). The entry `u<d>_<u>` tests `(s.v<N> >> w) != 0` for each two-plane
+variable the unit reads (a comb unit's first-written variables excluded) and calls `_s` or `_f` (`stat.rs dual_unit`).
+Units with an X-birth site have no fast body (`CARC_NATIVE_LOG` prints `has no fast body: <reason>`): an X/Z constant
+outside a case label, division or modulo by anything but a non-zero constant, `**`, a select that cannot be shown to lie
+inside the value (an unsigned index of `n` bits over a value of at least `2^n - 1 + w` bits is proved), a call, a
+four-state local, a system function with a four-state result, any access to a four-state array. Because there is no
+guard inside a body, no deopt has to undo a store: the choice is made before the body runs.
+
+**Edges.** `posedge`/`negedge` of a whole two-plane variable sample its four-state bit 0 (0, 1, X, Z as 0..3) and use
+LRM table 9-2 (`stat.rs q4_edge`); a select of a two-plane variable as an edge source still removes the variable.
+
+**Tests.** `crates/carc-codegen-native/tests/xspec.rs`: one reducer per row of the lane brief (X before reset, never-reset
+register, partly written memory, byte lanes, division by zero, out-of-range index, Z net, casex with X, wide X, X through
+a comb loop, edges through X/Z): native equals the interpreter with initial X, and the static/dynamic unit counts are
+no worse than `--two-state`'s. Open reducers: `out_of_range_index` (array written by an `initial`) and `wide_x` (65+ bits).
+
+**Not done (slice 2).** Four-state variables wider than 64 bits and arrays touched by event-driven code are not
+native (VeeR-EL2: about 4 500 of 17 700 units stay on the event kernel, 1 380 of them over values wider than 128 bits);
+they need wide four-state operations in the four-state body (the `Q` type stops at 128 bits) and `bvq`-style element
+access in `body.rs`. Fast bodies for array readers need a per-word guard with an undo of blocking stores. Calls and
+four-state locals need a callee analysis before they get a fast body. Build time is not at 1.3x (see the table below).
+
+### Measured (lane v8-xspec1, 2026-11-09; native-only, CPUs 16-27 shared, load noisy)
+
+Built from the lane tip, `tools/bench/rtlmeter_carc.py`; build "user" is CPU seconds. `instructions:u` (min of 3) was not
+taken: the four-state runs did not finish in a useful time, so the CPU seconds of one run stand in.
+
+| design / test | `--two-state` | four-state default | ratio |
+|---|---|---|---|
+| XuanTie-E902 `cmark` build (user) | 36 s (wall 20 s) | 293 s (wall 135 s) | 8x (6.7x wall) |
+| XuanTie-E902 `cmark` run, CPU | 130 s | not finished after 1270 s (killed) | > 9.8x |
+| Vortex `sane` build (user) | 730 s (wall 246 s) | 3952 s (wall 1135 s) | 5.4x (4.6x wall) |
+| Vortex `sane` `sgemm` run, CPU | 28.6 s | timeout at 600 s | > 21x |
+| VeeR-EL2 `hello` with `--x-initial 0` run, CPU | 0.03 s | 7.97 s (was 24.4 s at v8-f4perf; stdout equals Verilator's) | 270x (was 810x) |
+| VeeR-EL2 `--x-initial 0` build (wall) | 32-48 s | 130 s (was 192 s) | 2.7-4x |
+
+Targets (CPU within 1.1x, build within 1.3x) are **not met**. VeeR-EL2's first plan keeps 16 945 of 17 761 units static
+(two-state: 16 956 of 17 772), the replans then settle at about 12 000 static units (the units over wider-than-64-bit
+variables, arrays that event-driven code touches and element values wider than 128 bits stay on the kernel). Build
+time grows because every unit over four-state values is emitted twice and the four-state body is `Q` code. The EL2 dhry,
+E902 and Vortex `instructions:u` comparisons need slice 2 (wide variables, arrays touched by the testbench) before they
+can finish.
+
+## Speculative two-state, slice 2 (lane v8-xspec2)
+
+**Wide four-state values (item 1).** A four-state variable of 65..5632 bits that only static units and
+kernel-side code reach is a native two-plane field `[u64; 2K]` (`K = ceil(width / 64)`): the `K` limbs of the
+value plane, then the `K` limbs of the unknown plane, both masked to the width (`fast::qf_phys`; up to 64 bits the
+packed integer of slice 1 stays). The fast body reads the value limbs in place (`w_get` on `&s.v<N>[..K]`, no copy
+for a select) and a store writes the value limbs and zeroes the unknown limbs of the written bits; the may-X test
+of the unit prologue is `s.v<N>[K..].iter().any(|x| *x != 0)` (`fast::qf_unk_test`). The four-state body holds a
+four-state value of more than 128 bits as a `BitVec` and computes it with the `ops::*` calls the event-driven
+emitter uses (`quad.rs emit_op_wq`; a `Q` or a wide two-state operand enters through `bv_known`/`to_bv`, a narrow
+result leaves through `Q::from_bv`); reads of a select go through `qsel_wide` (only the limbs the select covers),
+stores through `stq_wide`/`stq_q`. Event-driven code reaches such a field through `bvq_wide`/`ubq_wide`
+(`fast::qf_bv`/`qf_ub` replace the six `bvq`/`ubq` sites of slice 1; the fast "put into a wide field" store of
+`body.rs` is skipped for two-plane fields, which was a real bug: a testbench `tbw[10] = 1'bx` lost its X). Edge
+triggers on a whole wide field are refused (the variable leaves the native set). Lvalue concatenations over two-plane
+variables are stored part by part from the value's `BitVec` (`store_concat_q`; 91 of the VeeR-EL2 units that had
+no four-state body were of this shape). `CARC_NO_QWIDE=1` (generation time) restores the 64-bit limit.
+
+**Event-driven access to two-plane arrays (item 2).** `body.rs` reads and writes the elements of a two-plane array with
+`bvq`/`ubq` (element read, bit select, store core, whole-array `natv`/`nats`, `$writemem`), the waiters are told
+four-state `BitVec`s (`term_nelem_big`, `arr_sync` `notify_elem_big`), and `quad_native_set` no longer excludes arrays
+the testbench touches (`CARC_NO_QARR_EVENTS=1` restores that); a shape the general emitter cannot express still
+replans the array out through `NATARR`. A net with one writer that runs on the event kernel is a two-plane field too
+(its plain store is the resolution; `CARC_NO_QNET_DYN=1` keeps such nets in the kernel): VeeR-EL2 went from 115 to 107
+rejected candidates for that rule and 533 to 86 dynamic units together with the concatenation stores.
+
+**Not done.** Item 3 (fast bodies for array readers: a per-array may-X flag with a rescan after a four-state store, bodies
+that read an element of a two-plane array still have only the four-state body); item 4 (build time) beyond a measurement:
+the four-state bodies are 8.9 MB of the 26.5 MB generated for VeeR-EL2 (two-state: 12.0 MB) and cost about 4x the CPU per
+byte of the rest; calling `Q::un`/`Q::bin` out of line (`CARC_Q_OUTLINE=1`) saves 6 % of rustc CPU and doubles the
+instructions of the bodies that run, so it is off; item 5 (calls: 55 of the 86 remaining dynamic units of VeeR-EL2 call a
+function with four-state arguments, the PMP checks; the four-state body would need functions with `Q` parameters and locals).
+`CARC_XSPEC_STATS=1` (generation time) counts the runs of every dual unit's fast and four-state body
+(`CARC_RT_STATS=1` prints the top 40): on VeeR-EL2 dhry the four-state bodies are 20 % of the entries of the most
+four-state-heavy units, and those units read a variable that stays X or Z (`--x-initial 0` leaves undriven nets Z).
+
+### Measured (lane v8-xspec2, 2026-11-09; native-only, CPUs 16-27 shared with other lanes and with this lane's own test runs)
+
+`tools/bench/rtlmeter_carc.py`, final commit; build "user" is CPU seconds. `instructions:u` is the min of 3 interleaved
+runs (identical to 6 digits). Four-state = LRM defaults (initial X) except VeeR-EL2, which is `--x-initial 0` as in slice 1.
+
+| design / test | `--two-state` | four-state | ratio |
+|---|---|---|---|
+| VeeR-EL2 static units (first plan / last plan) | 16956 of 17772 / same | 16945 of 17761 / 16872 (78 dynamic: 55 call a function with four-state arguments) | slice 1: 16945 / about 12000 |
+| VeeR-EL2 `--x-initial 0` build, wall / user | 29 s / 69 s | 153 s / 348 s (slice 1: 130 s wall) | 5.3x / 5.0x |
+| VeeR-EL2 dhry `+iterations=100`, `instructions:u` | 3.53e9 | 5.90e10 (the same run was 2.1e11 at the start of this lane) | 16.7x |
+| VeeR-EL2 dhry +iterations=17500, CPU | 34.7 s | not finished in 600 s | > 17x |
+| XuanTie-E902 `cmark` build, wall / user | 16.6 s / 32.2 s | 98 s / 243 s (slice 1: 135 s / 293 s) | 5.9x / 7.5x |
+| XuanTie-E902 `cmark` run | 165.7 s | not finished in 1673 s | > 10x |
+| Vortex `sane` build, wall / user | 177 s / 535 s | 2431 s / 8654 s | 13.7x / 16x |
+| Vortex `sane` sgemm run, CPU | 23.4 s | not finished in 600 s | > 25x |
+| OpenTitan `hello` | NOT RUN (the four-state build alone took 6602 s in lane v8-lrmdef) | NOT RUN | |
+
+Targets (CPU within 1.1x, build within 1.3x) are **not met**. What moved: wide four-state values, testbench-touched memories,
+part-select level terms, lvalue concatenations, `$display` of four-state values and nets with an event-driven writer no
+longer send their units to the event kernel (VeeR-EL2 dynamic units 533 to 78, dhry instructions 3.6x down). What is left:
+
+* VeeR-EL2: 55 units call functions with four-state arguments (the PMP checks); the remaining 36 activations per cycle
+  (672 000 per 18 000 cycles, two-state: 40 000) and the four-state bodies of units that read a variable that stays X or Z
+  explain the 17x. Calls need functions with `Q` parameters and locals (not started).
+* E902: the first plan keeps 13502 of 14810 units static, then replans (a unit cannot be emitted, a variable is written by both
+  dynamic and static code, an edge on a four-state variable in a split unit) remove arrays and 80/320/960/2560-bit
+  variables one cascade at a time and end at 5824 static units. Not diagnosed further.
+* Vortex: the hierarchical design is mostly dynamic (1661 of 252958 units static; the schedule marks 127 000 units
+  `ReadsDynamic` and 123 000 `FeedsDynamic` from a handful of roots: 128 `SideEffectsInComb`, one DPI unit), so four-state
+  values never reach the static path; the build user time (8654 s against 3952 s in slice 1) was taken while this lane's
+  regress and test runs shared the CPUs and has not been repeated alone.
+
+## Speculative two-state, slice 3 (lane v8-xspec3)
+
+### Phase A: attribution (CARC_XSPEC_STATS=2, generation time; `CARC_RT_STATS=1` prints it at exit)
+
+`XSU` (unit table, build log), `XSN` (units with no fast body and why), `XSVAR` / `XSRUN` / `XSNOFAST` (per variable instance:
+observations with a zero / non-zero unknown plane and zero-to-unknown transitions; per unit: runs by the set of variables that
+sent it to the four-state body). Class (a) = unknown whenever observed, (b) = unknown only before a first known value,
+(c) = unknown again after a known value.
+
+**EL2 dhry `+iterations=100`, `--x-initial 0`, 281.5 M fast-body entries of dual units, 1.87 M four-state-body entries (0.66 %):**
+all 1 874 883 four-state runs involve class (c) variables only (252 variable instances; (a) and (b): none observed;
+12 189 instances never unknown). The top units read DCCM bank data (`dccm_bank_dout/ecc`, `dccm_rdata_*_m`, 700 to 2 900
+known-to-unknown transitions each) and the I-cache write-back words (`wb_packeddout_pre`). So constant-X folding (class a) has
+nothing to fold on EL2 and was not built. Default (`--x-initial` X): the core does not reach dhry (X pessimism in reset, lane
+v8-xchain's area), the run never ends, no table.
+The four-state bodies of dual units are not the cost. Units with *no* fast body ran 21.2 M entries: 18.0 M "four-state array in the
+fast body" (PMP config arrays, 3 and 16 elements), 3.0 M "part select that may lie outside" (I-cache 142-bit words), 0.16 M "select
+of a variable that may lie outside". Activations: 1 484 801 vs 101 369 with `--two-state` (14.6x; 81 kernel threads vs 8; 78 dynamic
+units, 57 of them calls with four-state arguments), static evaluations 253 398 vs 106 412. Instructions:u 5.89e10 vs 3.5e9.
+Giving the PMP array readers a fast body (below) did not move instructions (5.99e10): those bodies were narrow `Q` code; the cost
+sits in `BitVec` code (from_planes, resize, set_slice, SmallVec alloc/free: about 40 % of self time) of wide four-state bodies, the
+kernel threads of the 78 dynamic units and the boundary notifications.
+
+**Vortex `sane` (A2).** 250 399 of 252 958 units were dynamic. Cause: `plan_with` built the schedule's `opaque` set from
+`nat_width`, which reads the set of native two-plane variables made *after* the schedule (empty on the first plan), so every
+four-state variable was opaque to the schedule. The 129 `SideEffectsInComb` units (fpnew `local_operands` / `final_exp`: functions
+with `$fatal` on a default arm no enum value reaches) are dynamic in both models; in two-state their readers cross the boundary through the
+native fields, in four-state the boundary was closed, so `ReadsDynamic` / `FeedsDynamic` spread over the glitchy 58-unit fpnew loops and
+everything behind them. Reproducer: `tests/sv/xspec_preset.sv` (0 static / 6 dynamic before, equal to two-state after).
+
+**E902 (A3).** First plan 13 502 static; the emitter then refuses units on 55 variables and the replans force 7 359 units dynamic
+(5 824 static at the end). Classes by failing units: arrays of four-state *nets* (`data_in_2d` 32-bit x2560, `prio_in_2d` 16-bit
+x1360, `*_sel_id_vec.data_in_2d` 12-bit x960, 4-bit x320), wide *nets driven in parts by 80 `assign v[i] = ..` units* (80, 320, 960,
+2560 bits; `kid_arb_int_all_vec`, `busif_kid_sel`, `id_vec`, `kid_busif_rdata_vec`), small part-driven nets (pmp_csr_sel 20 writer
+units, user_write_en 32 bits, gpio 8), arrays of 80-bit elements (`*_2d_rev`, 5 184 units). All rejected by `net_writers_ok`
+(one writer unit) or by `MAX_QUAD` for array elements.
+
+### Changes
+
+1. **Preset** (`stat.rs plan_with`): the set of two-plane variables that do not depend on the schedule is installed before the schedule
+   (`quad_native_set(.., None, ..)`; the post-schedule set is a superset). `CARC_NO_QUAD_PRESET=1` restores the old order.
+2. **Nets driven in disjoint parts, arrays of nets** are two-plane fields when every writer drives exact, non-overlapping bits of the
+   net (LRM 6.5: a bit with one driver takes its value; undriven bits start as Z; array of nets starts as Z). `CARC_NO_QNET_PARTS=1`.
+3. **Fast bodies for readers of small four-state arrays** (<= 64 elements, constant indexes, no stores): the entry scans the array's
+   unknown planes (`xarr_unk_test`); a known constant of the fast body is a constant index (it was not: every generate-indexed
+   array read lost its fast body).
+4. Census: `CARC_NATIVE_LOG` prints `two-plane rejected <var>: <kind>, <n> writer units`.
+
+Reducers (`tests/xspec.rs`, native equals interpreter, static count >= `--two-state`): `testbench_written_variable_does_not_demote_its_readers`,
+`nets_driven_in_parts_and_arrays_of_nets`, `units_reading_small_four_state_arrays_take_the_fast_body`,
+`generate_indexed_reads_of_array_ports_take_the_fast_body`.
+
+### Measured
+Native-only, CPUs 16-23 shared with this lane's own gates (wall times inflated), `--two-state` beside. EL2 is `--x-initial 0`.
+
+| design / test | `--two-state` | four-state before (xspec2) | four-state now |
+|---|---|---|---|
+| EL2 static units (last plan) | 16956 of 17772 | 16872 of 17761 | 16872 of 17761 |
+| EL2 dhry +iterations=100 instructions:u | 3.53e9 | 5.90e10 (16.7x) | 5.99e10 (17.0x) |
+| EL2 build wall / user | 26.6 s / 48 s | 153 s / 348 s | 115 s / 327 s |
+| EL2 dhry +iterations=17500 | 35.5 s | not finished | NOT RUN (17x, not within 3x) |
+| E902 static units (last plan) | 12818 of 13782 | 5824 of 14810 | 6788 of 14810 |
+| E902 cmark run CPU | 110 s | not finished in 1673 s | 1426 s, output = Verilator's (13x) |
+| E902 build wall / user | 28 s / 45 s | 98 s / 243 s | 105 s / 216 s (3.7x / 4.8x) |
+| Vortex sane static units (first plan) | 242205 of 243234 | 1661 of 252958 | 251929 of 252958 (final 238685) |
+| Vortex build wall / user | 184 s / 553 s | 2431 s / 8654 s | 2026 s / 4893 s (11x / 8.9x) |
+| Vortex sgemm run | 24.1 s | not finished in 600 s | not finished in 600 s |
+
+### Not done
+Arrays of four-state elements wider than 64 bits (E902 `*_2d_rev`, 5 184 units: now the first failing class), calls with four-state
+arguments (57 EL2 units, run on the kernel: the biggest remaining EL2 cost), selects whose index cannot be proved in range (3.0 M
+entries), nets driven by dynamic code and several drivers. Targets (CPU <= 1.1x, build <= 1.3x) are not met on any of the three designs.

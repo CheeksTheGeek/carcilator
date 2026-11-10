@@ -52,6 +52,7 @@ fn run(native: bool, no_void: bool) -> (String, String) {
     }
     let mut args = vec![
         "--binary",
+        "--two-state",
         "--build",
         "--prefix",
         "Vt",

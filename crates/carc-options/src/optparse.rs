@@ -67,7 +67,11 @@ const TABLE: &[(&str, Kind, bool)] = &[
     ("-binary", Kind::Call, false),  // V3Options.cpp:1319
     ("-build", Kind::Call, false),  // V3Options.cpp:1326
     ("-interp", Kind::Call, false),  // carcilator-only: elaborate to CIR and run the interpreter
-    ("-four-state", Kind::Call, false),  // carcilator-only: LRM four-state values (default is two-state)
+    ("-four-state", Kind::Call, false),  // carcilator-only: LRM four-state values (the default)
+    ("-two-state", Kind::Call, false),  // carcilator-only: two-state values as in Verilator
+    ("-verilator-compat", Kind::Call, false),  // carcilator-only: every Verilator behaviour that departs from the LRM
+    ("-cover-actions", Kind::OnOff, false),  // carcilator-only: pass actions of cover directives run (LRM 16.14.3)
+    ("-legacy-packed-inout", Kind::OnOff, false),  // carcilator-only: packed-struct inout connection dropped (Verilator #4925)
     ("-reference-port", Kind::Call, false),  // carcilator-only: select the frozen v1 pipeline
     ("-sched", Kind::Call, false),            // carcilator-only: scheduled interpreter mode
     ("-legacy-change-init", Kind::OnOff, false),  // carcilator-only: `always @(a or b)` change terms fire once at time 0 (Verilator 5.053)

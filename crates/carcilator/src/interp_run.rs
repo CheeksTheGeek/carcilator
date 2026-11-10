@@ -48,7 +48,9 @@ pub fn elaborate(
         x_assign_unique: opts.x_assign == "unique",
         no_timing: opts.timing == Some(false),
         no_assert: opts.flag_set("assert") == Some(false),
-        no_stop_fail: opts.flag_set("stop-fail") == Some(false),
+        no_stop_fail: !opts.flag("stop-fail"),
+        cover_actions: opts.flag("cover-actions"),
+        legacy_packed_inout: opts.flag("legacy-packed-inout"),
         trace: opts.trace
             || opts.trace_enabled_vcd
             || opts.trace_enabled_fst

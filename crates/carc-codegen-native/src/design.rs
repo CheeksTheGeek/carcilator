@@ -1281,7 +1281,14 @@ fn emit_with(
                             );
                         }
                         let cell = match plan.as_ref().and_then(|p| p.nat.get(c)) {
-                            Some(nw) => crate::fast::bv_of(*nw, &format!("w.sd.v{c}")),
+                            Some(nw) => match crate::fast::quad_w(
+                                design,
+                                cx.d.insts[carc_ir::InstId::new(cx.cur)].def,
+                                carc_ir::VarId::new(*c),
+                            ) {
+                                Some(qw) => crate::fast::qf_bv(qw, &format!("w.sd.v{c}")),
+                                None => crate::fast::bv_of(*nw, &format!("w.sd.v{c}")),
+                            },
                             None => format!("w.{}", wfield(*c, cx.wgroup)),
                         };
                         let _ =
@@ -1633,7 +1640,16 @@ fn emit_with(
                     let _ = writeln!(
                         init_calls,
                         "    {{ let v = init{i}(&mut w, &mut k); w.sd.v{i} = {}; }}",
-                        crate::fast::ub_to(w, &format!("&ops::fit(v, {w}, {four})"))
+                        match crate::fast::quad_w(
+                            design,
+                            design.insts[inst].def,
+                            carc_ir::VarId::new(i)
+                        ) {
+                            Some(qw) => {
+                                crate::fast::qf_ub(qw, &format!("&ops::fit(v, {w}, {four})"))
+                            }
+                            None => crate::fast::ub_to(w, &format!("&ops::fit(v, {w}, {four})")),
+                        }
                     );
                 } else {
                     let _ = writeln!(

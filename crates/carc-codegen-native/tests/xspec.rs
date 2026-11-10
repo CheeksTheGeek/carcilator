@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Speculative two-state (lane v8-xspec1): the four-state default must keep the static partition
+//! of the two-state model (`--two-state`) and equal the interpreter on designs that hold X and Z.
+mod common;
+use common::*;
+use std::path::PathBuf;
+
+/// The interpreter as the driver configures it for the design's value model.
+fn interp_x(d: &carc_ir::Design) -> (i32, String) {
+    use carc_interp::{ExitStatus, Interp, RtOptions, XInitial};
+    use carcilator_rt::context::Context;
+    let opts = RtOptions {
+        x_initial: if d.x_initial {
+            XInitial::X
+        } else {
+            XInitial::Zero
+        },
+        wake_verilator_order: true,
+        max_activations: 200_000,
+        ..RtOptions::default()
+    };
+    let mut i = Interp::new(d, opts, Context::for_test());
+    let code = match i.run() {
+        ExitStatus::Finish | ExitStatus::Quiescent => 0,
+        _ => 1,
+    };
+    (code, String::from_utf8_lossy(i.ctx.captured()).into_owned())
+}
+
+fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The design as the driver elaborates it: `four` selects the LRM value model (initial X) or
+/// Verilator's two-state one (`--two-state`).
+fn elaborate_with(path: &std::path::Path, four: bool, x0: bool) -> carc_ir::Design {
+    let extra: &[&str] = &[];
+    let mut args = vec!["--binary".to_string()];
+    args.extend(extra.iter().map(|s| s.to_string()));
+    args.push(path.display().to_string());
+    let opts = carc_options::options::Options::parse(&args).expect("options");
+    let mut diag = carc_util::Diag::new_buffered();
+    let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    let eo = carc_elab::ElabOptions {
+        four_state: four,
+        ..carc_elab::ElabOptions::default()
+    };
+    let mut d = carc_elab::elaborate_with(&sd, &mut diag, eo);
+    d.x_initial = four && !x0;
+    assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    carc_opt::optimize(&mut d, &carc_opt::Options::default());
+    carc_ir::verify(&d).expect("optimised design verifies");
+    d
+}
+
+/// Native equals the interpreter in the four-state default, the output holds an unknown value
+/// where `expect_x` says so, and the static partition equals the one of `--two-state`.
+fn reducer(name: &str, expect_x: bool) {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let two = elaborate_with(&path, false, false);
+    let _ = run_generated(&two, &format!("{name}_2s"));
+    let (units2, dyn2) = (last_static_units(), last_dynamic_units());
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(
+        !expect_x || got.1.contains('x') || got.1.contains('z'),
+        "{name}: no unknown value in the output:\n{}",
+        got.1
+    );
+    let (units4, dyn4) = (last_static_units(), last_dynamic_units());
+    eprintln!(
+        "CENSUS {name}: two-state {units2} static / {dyn2} dynamic; four-state {units4} / {dyn4}"
+    );
+    assert!(
+        units4 >= units2 && dyn4 <= dyn2,
+        "{name}: four-state has {units4} static / {dyn4} dynamic units, two-state {units2} / {dyn2}"
+    );
+}
+
+#[test]
+fn x_before_reset() {
+    reducer("xspec_x_before_reset", true);
+}
+#[test]
+fn never_reset_register() {
+    reducer("xspec_never_reset", true);
+}
+#[test]
+fn partially_written_memory() {
+    reducer("xspec_partial_memory", true);
+}
+#[test]
+fn byte_lane_writes_into_a_four_state_memory() {
+    reducer("xspec_array_bits", true);
+}
+#[test]
+fn division_by_zero() {
+    reducer("xspec_div_zero", true);
+}
+#[test]
+fn out_of_range_index() {
+    reducer("xspec_oob_index", true);
+}
+#[test]
+fn memory_written_and_watched_by_the_testbench() {
+    reducer("xspec_array_events", true);
+}
+#[test]
+fn lvalue_concatenations_of_four_state_variables() {
+    reducer("xspec_concat_store", true);
+}
+#[test]
+fn net_with_one_event_driven_driver() {
+    reducer("xspec_net_dyn", true);
+}
+#[test]
+fn level_sensitivity_to_parts_of_four_state_variables() {
+    reducer("xspec_part_trigger", true);
+}
+#[test]
+fn display_of_four_state_values_in_a_static_unit() {
+    reducer("xspec_display_x", true);
+}
+#[test]
+fn z_on_undriven_net() {
+    reducer("xspec_z_net", true);
+}
+#[test]
+fn casex_with_x() {
+    reducer("xspec_casex_x", true);
+}
+#[test]
+fn wide_x() {
+    reducer("xspec_wide_x", true);
+}
+#[test]
+fn wide_four_state_operations() {
+    reducer("xspec_wide_ops", true);
+}
+#[test]
+fn x_through_comb_loop() {
+    reducer("xspec_comb_loop_x", true);
+}
+#[test]
+fn clocked_units_on_a_clock_through_x_and_z() {
+    reducer("xspec_edges_flops", false);
+}
+#[test]
+fn edges_through_x_and_z() {
+    reducer("xspec_edges_x", false);
+}
+
+#[test]
+fn testbench_written_variable_does_not_demote_its_readers() {
+    reducer("xspec_preset", true);
+}
+
+#[test]
+fn nets_driven_in_parts_and_arrays_of_nets() {
+    reducer("xspec_net_parts", true);
+}
+
+#[test]
+fn units_reading_small_four_state_arrays_take_the_fast_body() {
+    reducer("xspec_array_read", true);
+    // the readers have fast bodies now: more than the entry of a reader of an array that is not tested
+    let src = last_source();
+    assert!(
+        src.contains(".iter().any(|e| (*e >> "),
+        "no unknown-plane test of an array in the entries"
+    );
+}
+
+#[test]
+fn generate_indexed_reads_of_array_ports_take_the_fast_body() {
+    reducer("xspec_array_port", true);
+    let src = last_source();
+    assert!(
+        src.matches(".iter().any(|e| (*e >> ").count() >= 6,
+        "the readers of the array ports have no array test in their entries"
+    );
+}
+
+#[test]
+#[ignore]
+fn dump_source() {
+    let _env = env_lock();
+    let name = std::env::var("XSPEC_DUMP").unwrap_or_else(|_| "xspec_x_before_reset".into());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(
+        &path,
+        std::env::var_os("XSPEC_TWO").is_none(),
+        std::env::var_os("XSPEC_X0").is_some(),
+    );
+    let _ = run_generated(&d, &name);
+    std::fs::write(
+        std::env::var("XSPEC_OUT").unwrap_or_else(|_| "/dev/null".into()),
+        last_source(),
+    )
+    .unwrap();
+}
+
+/// The static units over four-state values carry two bodies behind one entry (a fast two-state body and
+/// the four-state one, chosen by the unknown planes of the inputs); `CARC_NO_XSPEC=1` (generation time)
+/// restores the single two-plane body and the old collapse of the schedule.
+#[test]
+fn units_have_a_fast_and_a_four_state_body() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xspec_x_before_reset.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xspec_dual");
+    assert_eq!(want, got);
+    let src = last_source();
+    let fast = src.matches("_f(s: &mut D0)").count();
+    let slow = src.matches("_s(s: &mut D0)").count();
+    assert!(
+        fast >= 3 && slow >= 3,
+        "{fast} fast and {slow} four-state bodies"
+    );
+    assert!(
+        src.contains(") != 0)"),
+        "no unknown-plane test in the entry"
+    );
+    let on = last_static_units();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_NO_XSPEC", "1") };
+    let got = run_generated(&d, "xspec_dual_off");
+    unsafe { std::env::remove_var("CARC_NO_XSPEC") };
+    assert_eq!(want, got);
+    assert!(!last_source().contains("_f(s: &mut D0)"));
+    assert!(
+        last_static_units() < on,
+        "the switch did not restore the old schedule"
+    );
+}
+
+#[test]
+#[ignore]
+fn show_output() {
+    let _env = env_lock();
+    let name = std::env::var("XSPEC_DUMP").unwrap_or_else(|_| "xspec_edges_flops".into());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    eprintln!("{}", interp_x(&d).1);
+}

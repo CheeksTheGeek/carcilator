@@ -1001,7 +1001,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let kind = s.immediate_assertion_kind();
         let is_cover = kind == Some(sv_lang::AssertionKind::CoverProperty)
             || kind == Some(sv_lang::AssertionKind::CoverSequence);
-        if is_cover && !self.cx.mode.coverage_user {
+        if is_cover && !self.cx.mode.cover_actions {
             return;
         }
         let Some(cond) = s

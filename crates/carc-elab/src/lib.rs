@@ -88,6 +88,12 @@ pub struct ElabOptions {
     /// `--no-stop-fail`: a failing assertion reports but does not `$stop` (V3Assert
     /// `newFireAssertUnchecked`).
     pub no_stop_fail: bool,
+    /// LRM 16.14.3: the pass action of a `cover property`/`cover sequence`/immediate `cover` runs
+    /// (default). Off (Verilator, without `--coverage-user`): the directive is removed.
+    pub cover_actions: bool,
+    /// `--legacy-packed-inout` (Verilator issue #4925): the connection of an `inout` port of packed
+    /// struct type is dropped. Off: the port is connected (LRM 23.3.3).
+    pub legacy_packed_inout: bool,
     /// The model's instance name and a dot (`top.`) when the run gives the model a name: `%m` of
     /// a subroutine that no instance prefixes (package function, class method) starts with it.
     pub model_prefix: &'static str,
@@ -121,6 +127,9 @@ pub struct ElabOptions {
     pub time_override: (Option<i8>, Option<i8>),
 }
 
+/// The library default is Verilator's model (the state the codegen and interpreter tests exercise); the
+/// `carcilator` driver resolves the LRM defaults and `--verilator-compat` in `carc-options` and fills every
+/// field explicitly (`interp_run::elaborate`).
 impl Default for ElabOptions {
     fn default() -> Self {
         ElabOptions {
@@ -136,6 +145,8 @@ impl Default for ElabOptions {
             dump_lrm: false,
             coverage: false,
             coverage_user: false,
+            cover_actions: false,
+            legacy_packed_inout: true,
             coverage_max_bins: 1024,
             coverage_merge_instances: false,
             code_cov: CodeCov::default(),

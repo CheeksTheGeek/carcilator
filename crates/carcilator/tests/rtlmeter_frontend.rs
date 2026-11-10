@@ -25,6 +25,9 @@ fn run(name: &str, src: &str) -> (String, String, Option<i32>) {
         .args([
             "--interp",
             "--binary",
+            "--two-state",
+            // these tests expect Verilator's `$stop` after `$error` (LRM 20.10 does not stop)
+            "--stop-fail",
             "-Wno-fatal",
             "--Mdir",
             "o",

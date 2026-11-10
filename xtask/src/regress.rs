@@ -619,10 +619,15 @@ fn make_shim_root(
         )
     } else {
         format!(
-            // Verilator's tests expect `$dumpvars` without `--trace` to be ignored and draw from
-            // its single global random stream (`x_rand_stability` goldens, seed tests).
-            "#!/bin/sh\nexec '{}'{} --no-dump-lrm --legacy-random-stream \"$@\"\n",
+            "#!/bin/sh\nexec '{}'{}{} \"$@\"\n",
             bin.display(),
+            // The goldens are Verilator's: select its behaviour. `CARC_REGRESS_LRM=1` runs the
+            // suite with the LRM defaults instead (to count what the defaults change).
+            if std::env::var_os("CARC_REGRESS_LRM").is_some_and(|v| v == "1") {
+                ""
+            } else {
+                " --verilator-compat"
+            },
             if reference_port {
                 " --reference-port"
             } else if interp {

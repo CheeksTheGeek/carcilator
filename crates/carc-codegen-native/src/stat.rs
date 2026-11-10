@@ -8003,10 +8003,7 @@ fn plan_with(
                 for (j, gi, v) in set {
                     let (px, t, z) = crate::fast::plane_x(*v).expect("split variable");
                     let _ = write!(decls, "let mut ox{j}: {t} = {z}; ");
-                    let _ = write!(
-                        loads,
-                        "ox{j} = carcilator_rt::native::quad::xld(&{px}); "
-                    );
+                    let _ = write!(loads, "ox{j} = carcilator_rt::native::quad::xld(&{px}); ");
                     let _ = write!(
                         cmps,
                         "f{gi} |= carcilator_rt::native::quad::xld(&{px}) != ox{j}; "

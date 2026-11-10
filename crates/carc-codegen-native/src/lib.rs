@@ -718,17 +718,30 @@ fn write_if_changed(path: &Path, content: &[u8], count: &mut usize) -> std::io::
 /// executable. A model that executes tens of thousands of distinct call sites per simulated cycle
 /// is front-end bound and a synthetic 20 000-function benchmark runs 1.6-2x faster with direct
 /// calls (docs/spikes/v8-nvdla2.md). `CARC_FULL_RELRO=1` keeps rustc's default.
-
+///
+/// `CARC_EMIT_RELOCS=1` adds `-C link-arg=-Wl,--emit-relocs`: the executable keeps its relocations,
+/// which `llvm-bolt` needs to reorder whole functions (`tools/bench/bolt.sh`). Off by default (the
+/// relocation sections make the file about a third larger; the loaded image is unchanged).
 #[must_use]
 pub fn rustflags(existing: &str) -> String {
-    if std::env::var_os("CARC_FULL_RELRO").is_some() || existing.contains("relro-level") {
-        return existing.to_string();
+    rustflags_with(existing, std::env::var_os("CARC_EMIT_RELOCS").is_some())
+}
+
+fn rustflags_with(existing: &str, emit_relocs: bool) -> String {
+    let mut out = existing.to_string();
+    let mut add = |f: &str| {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(f);
+    };
+    if std::env::var_os("CARC_FULL_RELRO").is_none() && !existing.contains("relro-level") {
+        add("-C relro-level=partial");
     }
-    if existing.is_empty() {
-        "-C relro-level=partial".to_string()
-    } else {
-        format!("{existing} -C relro-level=partial")
+    if emit_relocs && !existing.contains("emit-relocs") {
+        add("-C link-arg=-Wl,--emit-relocs");
     }
+    out
 }
 
 /// Cargo profile used by [`build`].
@@ -783,6 +796,19 @@ mod unroll_tests {
     fn a_split_design_and_the_switch_have_no_marker() {
         assert_eq!(workspace_toml_with(SPLIT_MIN_BYTES, false), workspace_base());
         assert_eq!(workspace_toml_with(1 << 20, true), workspace_base());
+    }
+
+    #[test]
+    fn emit_relocs_is_opt_in() {
+        assert_eq!(rustflags_with("", false), "-C relro-level=partial");
+        assert_eq!(
+            rustflags_with("-C opt-level=1", true),
+            "-C opt-level=1 -C relro-level=partial -C link-arg=-Wl,--emit-relocs"
+        );
+        assert_eq!(
+            rustflags_with("-C link-arg=-Wl,--emit-relocs", true),
+            "-C link-arg=-Wl,--emit-relocs -C relro-level=partial"
+        );
     }
 
     #[test]

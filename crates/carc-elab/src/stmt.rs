@@ -92,6 +92,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// Initialise the variables declared directly in a block.
     pub(crate) fn block_inits(&mut self, blk: sv_lang::Symbol<'d>) {
+        self.block_checkers(blk);
         for m in blk.members() {
             if m.kind() != YK::Variable {
                 continue;
@@ -360,6 +361,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             SK::ProceduralDeassign => self.proc_deassign(s),
             SK::ImmediateAssertion => self.immediate_assert(s),
             SK::ConcurrentAssertion => self.concurrent_assert(s),
+            SK::ProceduralChecker => self.procedural_checker(s),
             // slang demotes a statement it binds with only a warning to an invalid one, and every
             // enclosing block with it: `force a.b[g].c = 1` of a variable select (Caliptra tb
             // services, BadProceduralForce) is accepted by Verilator. Elaboration runs only when
@@ -391,6 +393,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         {
             self.unsup(sp, "disable of a block of another instance");
             return;
+        }
+        // `disable a1;` of a block holding deferred assertions: their pending reports are flushed
+        // (16.4.4), whether or not the block is also entered as a scope.
+        if let Some(pends) = self.cx.deferred_labels.get(&id).cloned() {
+            for p in pends {
+                let z = self.b.uint(32, 0);
+                self.b.assign(Place::Var(p), z);
+            }
         }
         let vt = self.b.types().void();
         let enclosing = self
@@ -434,15 +444,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let sid = self.scope_id(id);
             self.b
                 .emit(vt, carc_ir::Op::Disable(carc_ir::Target::Scope(sid)));
-        } else if let Some(pends) = self.cx.deferred_labels.get(&id).cloned() {
-            // `disable a1;` of a block holding deferred assertions: their pending reports are
-            // flushed (16.4.4).
-            let u32t = self.b.types().bits(32, false, false);
-            for p in pends {
-                let z = self.b.uint(32, 0);
-                self.b.assign(Place::Var(p), z);
-            }
-            let _ = u32t;
+        } else if self.cx.deferred_labels.contains_key(&id) {
+            // `disable a1;` of a block holding deferred assertions: nothing else to do (above).
         } else if sym.kind() == sv_lang_kinds::SymbolKind::StatementBlock {
             // A block this thread already left (and nobody else runs in): no effect (LRM 9.6.2).
         } else {

@@ -5839,184 +5839,6 @@ fn plan_with(
             }
         }
     }
-    // ---- use-ordered field layout (`fieldorder.rs`); `CARC_LAYOUT=old` (generation time) keeps the declaration order ----
-    // rank of a variable: the cluster that writes it, else the first that reads it, else the first
-    // static unit (a clocked one) that touches it, else it is cold
-    let layout_rank: HashMap<usize, usize> =
-        if dirty_readers.is_some() && !std::env::var("CARC_LAYOUT").is_ok_and(|v| v == "old") {
-            let mut wr_at: HashMap<usize, usize> = HashMap::new();
-            let mut rd_at: HashMap<usize, usize> = HashMap::new();
-            for (i, io) in ios.iter().enumerate() {
-                for v in io.1.iter().filter_map(|x| var_of(x)) {
-                    wr_at.entry(v).or_insert(i / cs);
-                }
-                for v in io.0.iter().filter_map(|x| var_of(x)) {
-                    rd_at.entry(v).or_insert(i / cs);
-                }
-            }
-            let mut other: HashMap<usize, usize> = HashMap::new();
-            for (n, u) in statics.iter().enumerate() {
-                if u.inst != top {
-                    continue;
-                }
-                if let Some((rd, wr)) = fn_io.get(&(top_def.index(), u.unit.index())) {
-                    for (pre, v, o) in rd.iter().map(|t| (&t.0, t.1, t.2)) {
-                        if pre == "s" && o == top_def {
-                            other.entry(v).or_insert(ncl + n);
-                        }
-                    }
-                    for (pre, v, o) in wr.iter().map(|t| (&t.0, t.1, t.2)) {
-                        if pre == "s" && o == top_def {
-                            other.entry(v).or_insert(ncl + n);
-                        }
-                    }
-                }
-            }
-            let mut all: HashMap<usize, usize> = other;
-            for (v, c) in rd_at {
-                all.insert(v, c);
-            }
-            for (v, c) in wr_at {
-                all.insert(v, c);
-            }
-            all
-        } else {
-            HashMap::new()
-        };
-    if !layout_rank.is_empty()
-        && let Some(src) = def_code.get_mut(&tdi)
-        && let Some(n) = crate::fieldorder::sort_fields(src, tdi, &layout_rank)
-    {
-        *src = n;
-    }
-    if let Some(src) = def_code.get_mut(&tdi) {
-        if dirty_readers.is_some() {
-            *src = src.replacen(
-                "    pub init_done: bool,",
-                &format!("    pub dm: [u64; {dirty_nw}],\n    pub init_done: bool,"),
-                1,
-            );
-            *src = src.replacen(
-                "            init_done: false,",
-                &format!("            dm: [0; {dirty_nw}],\n            init_done: false,"),
-                1,
-            );
-        }
-        // one splice for all the arrays: a `replacen` per array copied the whole state struct text each
-        // time (OpenPiton 8x8: thousands of arrays)
-        let (mut fields, mut inits) = (String::new(), String::new());
-        for (v, la) in &loop_arr {
-            let (sty, sinit) = if la.inline {
-                (
-                    format!("[{}; {}]", la.ty, la.len),
-                    format!("[{}; {}]", la.zero, la.len),
-                )
-            } else {
-                (
-                    format!("Vec<{}>", la.ty),
-                    format!("vec![{}; {}]", la.zero, la.len),
-                )
-            };
-            let _ = writeln!(fields, "    pub sn{v}: {sty},");
-            let _ = writeln!(inits, "            sn{v}: {sinit},");
-        }
-        if !loop_arr.is_empty() {
-            *src = src.replacen(
-                "    pub init_done: bool,",
-                &format!("{fields}    pub init_done: bool,"),
-                1,
-            );
-            *src = src.replacen(
-                "            init_done: false,",
-                &format!("{inits}            init_done: false,"),
-                1,
-            );
-        }
-        if !blocks.is_empty() {
-            match crate::region::reorder(src, tdi, &blocks) {
-                Some(n) => *src = n,
-                None => {
-                    // the struct text is not in the expected format: keep the scalars
-                    blocks.clear();
-                    cl_blocks.iter_mut().for_each(Vec::clear);
-                    var_block.clear();
-                    unit_blocks.clear();
-                }
-            }
-        }
-        if lm_words > 0 {
-            *src = src.replacen(
-                "    pub init_done: bool,",
-                &format!("    pub lm: [u64; {lm_words}],\n    pub init_done: bool,"),
-                1,
-            );
-            *src = src.replacen(
-                "            init_done: false,",
-                &format!("            lm: [!0u64; {lm_words}],\n            init_done: false,"),
-                1,
-            );
-        }
-        if std::env::var_os("CARC_PROF_GEN").is_some() {
-            *src = src.replacen(
-                "    pub init_done: bool,",
-                "    pub pcnt: [u64; 4],\n    pub init_done: bool,",
-                1,
-            );
-            *src = src.replacen(
-                "            init_done: false,",
-                "            pcnt: [0; 4],\n            init_done: false,",
-                1,
-            );
-        }
-        if sparse_on {
-            *src = src.replacen(
-                "    pub init_done: bool,",
-                "    pub sp: bool,\n    pub init_done: bool,",
-                1,
-            );
-            *src = src.replacen(
-                "            init_done: false,",
-                "            sp: std::env::var_os(\"CARC_NO_SPARSE_TRIG\").is_none(),\n            init_done: false,",
-                1,
-            );
-        }
-        if tg_words > 0 {
-            *src = src.replacen(
-                "    pub init_done: bool,",
-                &format!("    pub tg: [u64; {tg_words}],\n    pub init_done: bool,"),
-                1,
-            );
-            *src = src.replacen(
-                "            init_done: false,",
-                &format!("            tg: [!0; {tg_words}],\n            init_done: false,"),
-                1,
-            );
-        }
-        if om_words > 0 {
-            *src = src.replacen(
-                "    pub init_done: bool,",
-                &format!("    pub om: [u64; {om_words}],\n    pub init_done: bool,"),
-                1,
-            );
-            *src = src.replacen(
-                "            init_done: false,",
-                &format!("            om: [0; {om_words}],\n            init_done: false,"),
-                1,
-            );
-        }
-        if clk_words > 0 {
-            *src = src.replacen(
-                "    pub init_done: bool,",
-                &format!("    pub cm: [u64; {clk_words}],\n    pub rn: [u64; {clk_words}],\n    pub init_done: bool,"),
-                1,
-            );
-            *src = src.replacen(
-                "            init_done: false,",
-                &format!("            cm: [!0u64; {clk_words}],\n            rn: [0; {clk_words}],\n            init_done: false,"),
-                1,
-            );
-        }
-    }
     // ---- cluster fusion (`fuse.rs`): which unit bodies are inlined into their cluster function and
     // which variables become locals of it. `CARC_NO_FUSE=1` (generation time) keeps every unit a
     // call and every variable stored.
@@ -6272,6 +6094,223 @@ fn plan_with(
                 stats[6],
                 stats[7],
                 stats[8]
+            );
+        }
+    }
+    // ---- use-ordered field layout (`fieldorder.rs`); `CARC_LAYOUT=old` (generation time) keeps the declaration order ----
+    // rank of a variable: the cluster that writes it, else the first that reads it, else the first
+    // static unit (a clocked one) that touches it, else it is cold
+    let layout_rank: HashMap<usize, usize> =
+        if dirty_readers.is_some() && !std::env::var("CARC_LAYOUT").is_ok_and(|v| v == "old") {
+            let mut wr_at: HashMap<usize, usize> = HashMap::new();
+            let mut rd_at: HashMap<usize, usize> = HashMap::new();
+            for (i, io) in ios.iter().enumerate() {
+                for v in io.1.iter().filter_map(|x| var_of(x)) {
+                    wr_at.entry(v).or_insert(i / cs);
+                }
+                for v in io.0.iter().filter_map(|x| var_of(x)) {
+                    rd_at.entry(v).or_insert(i / cs);
+                }
+            }
+            let mut other: HashMap<usize, usize> = HashMap::new();
+            for (n, u) in statics.iter().enumerate() {
+                if u.inst != top {
+                    continue;
+                }
+                if let Some((rd, wr)) = fn_io.get(&(top_def.index(), u.unit.index())) {
+                    for (pre, v, o) in rd.iter().map(|t| (&t.0, t.1, t.2)) {
+                        if pre == "s" && o == top_def {
+                            other.entry(v).or_insert(ncl + n);
+                        }
+                    }
+                    for (pre, v, o) in wr.iter().map(|t| (&t.0, t.1, t.2)) {
+                        if pre == "s" && o == top_def {
+                            other.entry(v).or_insert(ncl + n);
+                        }
+                    }
+                }
+            }
+            let mut all: HashMap<usize, usize> = other;
+            for (v, c) in rd_at {
+                all.insert(v, c);
+            }
+            for (v, c) in wr_at {
+                all.insert(v, c);
+            }
+            // a fusion local lives in a register of its cluster function: its field is never
+            // touched, so it is cold (it used to keep a hot slot between the fields of its cluster)
+            for v in fuse_locals.iter().flatten() {
+                all.remove(v);
+            }
+            all
+        } else {
+            HashMap::new()
+        };
+    // the variables a clocked unit reads or writes: those units run on every edge of their clock,
+    // so these fields are touched on every cycle; they go first (`fieldorder.rs`)
+    let layout_hot: std::collections::HashSet<usize> = if layout_rank.is_empty()
+        || std::env::var("CARC_LAYOUT_ARMS").is_ok_and(|v| v == "0")
+    {
+        std::collections::HashSet::new()
+    } else {
+        let clk: std::collections::HashSet<(usize, usize)> = sch
+            .clocked
+            .iter()
+            .flat_map(|g| g.units.iter())
+            .filter(|u| u.inst == top)
+            .map(|u| (top_def.index(), u.unit.index()))
+            .collect();
+        let mut hot = std::collections::HashSet::new();
+        for key in &clk {
+            if let Some((rd, wr)) = fn_io.get(key) {
+                for (pre, v, o) in rd.iter().map(|t| (&t.0, t.1, t.2)) {
+                    if pre == "s" && o == top_def {
+                        hot.insert(v);
+                    }
+                }
+                for (pre, v, o) in wr.iter().map(|t| (&t.0, t.1, t.2)) {
+                    if pre == "s" && o == top_def {
+                        hot.insert(v);
+                    }
+                }
+            }
+        }
+        for v in fuse_locals.iter().flatten() {
+            hot.remove(v);
+        }
+        hot
+    };
+    if !layout_rank.is_empty()
+        && let Some(src) = def_code.get_mut(&tdi)
+        && let Some(n) = crate::fieldorder::sort_fields(src, tdi, &layout_rank, &layout_hot)
+    {
+        *src = n;
+    }
+    if let Some(src) = def_code.get_mut(&tdi) {
+        if dirty_readers.is_some() {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("    pub dm: [u64; {dirty_nw}],\n    pub init_done: bool,"),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!("            dm: [0; {dirty_nw}],\n            init_done: false,"),
+                1,
+            );
+        }
+        // one splice for all the arrays: a `replacen` per array copied the whole state struct text each
+        // time (OpenPiton 8x8: thousands of arrays)
+        let (mut fields, mut inits) = (String::new(), String::new());
+        for (v, la) in &loop_arr {
+            let (sty, sinit) = if la.inline {
+                (
+                    format!("[{}; {}]", la.ty, la.len),
+                    format!("[{}; {}]", la.zero, la.len),
+                )
+            } else {
+                (
+                    format!("Vec<{}>", la.ty),
+                    format!("vec![{}; {}]", la.zero, la.len),
+                )
+            };
+            let _ = writeln!(fields, "    pub sn{v}: {sty},");
+            let _ = writeln!(inits, "            sn{v}: {sinit},");
+        }
+        if !loop_arr.is_empty() {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("{fields}    pub init_done: bool,"),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!("{inits}            init_done: false,"),
+                1,
+            );
+        }
+        if !blocks.is_empty() {
+            match crate::region::reorder(src, tdi, &blocks) {
+                Some(n) => *src = n,
+                None => {
+                    // the struct text is not in the expected format: keep the scalars
+                    blocks.clear();
+                    cl_blocks.iter_mut().for_each(Vec::clear);
+                    var_block.clear();
+                    unit_blocks.clear();
+                }
+            }
+        }
+        if lm_words > 0 {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("    pub lm: [u64; {lm_words}],\n    pub init_done: bool,"),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!("            lm: [!0u64; {lm_words}],\n            init_done: false,"),
+                1,
+            );
+        }
+        if std::env::var_os("CARC_PROF_GEN").is_some() {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                "    pub pcnt: [u64; 4],\n    pub init_done: bool,",
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                "            pcnt: [0; 4],\n            init_done: false,",
+                1,
+            );
+        }
+        if sparse_on {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                "    pub sp: bool,\n    pub init_done: bool,",
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                "            sp: std::env::var_os(\"CARC_NO_SPARSE_TRIG\").is_none(),\n            init_done: false,",
+                1,
+            );
+        }
+        if tg_words > 0 {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("    pub tg: [u64; {tg_words}],\n    pub init_done: bool,"),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!("            tg: [!0; {tg_words}],\n            init_done: false,"),
+                1,
+            );
+        }
+        if om_words > 0 {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("    pub om: [u64; {om_words}],\n    pub init_done: bool,"),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!("            om: [0; {om_words}],\n            init_done: false,"),
+                1,
+            );
+        }
+        if clk_words > 0 {
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("    pub cm: [u64; {clk_words}],\n    pub rn: [u64; {clk_words}],\n    pub init_done: bool,"),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!("            cm: [!0u64; {clk_words}],\n            rn: [0; {clk_words}],\n            init_done: false,"),
+                1,
             );
         }
     }

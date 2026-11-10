@@ -94,6 +94,7 @@ pub(crate) fn count_opt(st: &carc_opt::Stats) {
         ("common subexpressions removed", st.cse),
         ("local reads forwarded", st.forwarded),
         ("dead ops deleted", st.dead_ops),
+        ("branches converted to selects", st.if_converted),
         ("dead local stores deleted", st.dead_stores),
         ("dead variable writes deleted", st.dead_var_writes),
         ("pipeline iterations", st.iterations),

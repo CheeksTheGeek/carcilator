@@ -729,6 +729,15 @@ type MarkParts = BTreeMap<(&'static str, usize), u64>;
 /// An arm of a `crun` dispatch longer than this (bytes of source) is outlined.
 const CRUN_ARM_OUTLINE: usize = 4096;
 
+/// The dirty-bit dispatchers (`dw`, `crun`, `ccm`) test each bit in turn, in bit order, instead of
+/// jumping through a table on the first set bit (lane v8-bpperf3). Which bit is the first one set
+/// is data, so the indirect branch of the table mispredicted: VeeR-EL2 dhry 25 M of its 28 M branch
+/// misses were indirect, the tests leave 10 M in all, for 3 % more instructions and 3.7 % fewer
+/// cycles. `CARC_DISPATCH_TABLE=1` (generation time) keeps the tables for an A/B run.
+fn dispatch_seq() -> bool {
+    std::env::var_os("CARC_DISPATCH_TABLE").is_none()
+}
+
 fn merge_arms(arms: &[(usize, String)]) -> Vec<(usize, String)> {
     let mut out: Vec<(usize, String)> = Vec::new();
     for (b, t) in arms {
@@ -7478,6 +7487,33 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  while s.dm[{w}] != 0 {{\n{}\n  }}\n}}\n",
                     chunk.join("\n")
                 );
+            } else if dispatch_seq() {
+                // the clusters of the word in bit order, each behind its own
+                // test of the dirty bit (a direct call behind a conditional branch) instead of an
+                // indirect call through a table that is indexed by the first dirty bit
+                let (bd, bc) = if bounded {
+                    (
+                        "    let mut np = 0u32;\n",
+                        format!(
+                            "        np += 1;\n        if np > {lim} {{ dirty_fail(s, k); return; }}\n"
+                        ),
+                    )
+                } else {
+                    ("", String::new())
+                };
+                let mut body = String::new();
+                for b in 0..chunk.len() {
+                    let _ = writeln!(
+                        body,
+                        "        if s.dm[{w}] & {bit:#x}u64 != 0 {{ s.dm[{w}] &= !{bit:#x}u64; dc{}(s, k); }}",
+                        w * 64 + b,
+                        bit = 1u64 << b
+                    );
+                }
+                let _ = writeln!(
+                    code,
+                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{bd}    while s.dm[{w}] != 0 {{\n{bc}{body}    }}\n}}\n"
+                );
             } else if dw_table {
                 let tab: String = (0..chunk.len())
                     .map(|b| format!("dc{}, ", w * 64 + b))
@@ -8507,11 +8543,51 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             } else {
                 String::new()
             };
-            let _ = write!(
+            if dispatch_seq() {
+                // each arm behind its own test of its bit, in bit order (a
+                // bit that no arm handles is only cleared)
+                let mut body = String::new();
+                let mut armed = 0u64;
+                for (b, t) in merge_arms(&arm_run[w]) {
+                    let bit = 1u64 << b;
+                    armed |= bit;
+                    let rn = if rn_mask & bit != 0 {
+                        format!("s.rn[{w}] |= {bit:#x}u64; ")
+                    } else {
+                        String::new()
+                    };
+                    let call = if outline_arms && t.len() > outline_bytes {
+                        format!("cra{w}_{b}(s, k);")
+                    } else {
+                        t
+                    };
+                    let _ = writeln!(
+                        body,
+                        "    if s.cm[{w}] & fw & {bit:#x}u64 != 0 {{ s.cm[{w}] &= !{bit:#x}u64; {rn}{{ {call} }} }}"
+                    );
+                }
+                let _ = write!(
+                    code,
+                    "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}{body}    s.cm[{w}] &= !(fw & {:#x}u64);\n}}\n\n",
+                    !armed
+                );
+            } else {
+                let _ = write!(
                 code,
                 "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n{rn_line}        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
             );
+            }
             functions += 1;
+            if dispatch_seq() {
+                let mut body = String::new();
+                for (b, t) in merge_commit_arms(&arm_commit[w]) {
+                    let _ = writeln!(body, "    if m & {:#x}u64 != 0 {{\n{t}    }}", 1u64 << b);
+                }
+                let _ = write!(
+                    code,
+                    "#[inline(never)]\nfn ccm{w}(s: &mut D{tdi}) {{\n    let m = s.rn[{w}];\n    s.rn[{w}] = 0;\n{body}}}\n\n"
+                );
+            } else {
             let arms: String = merge_commit_arms(&arm_commit[w])
                 .iter()
                 .map(|(b, t)| format!("            {b} => {{\n{t}            }}\n"))
@@ -8520,6 +8596,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 code,
                 "#[inline(never)]\nfn ccm{w}(s: &mut D{tdi}) {{\n    let mut m = s.rn[{w}];\n    s.rn[{w}] = 0;\n    while m != 0 {{\n        let b = m.trailing_zeros();\n        m &= m - 1;\n        match b {{\n{arms}            _ => {{}}\n        }}\n    }}\n}}\n\n"
             );
+            }
             functions += 1;
         }
         if let Some(sg) = open_seg.take() {

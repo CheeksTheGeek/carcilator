@@ -526,7 +526,7 @@ impl Fast<'_> {
         }
         if self.is_q(vid)
             && let Root::QF(pre, v, o) = &l.root
-            && l.root_w > 128
+            && l.root_w > MAX_QUAD
             && l.w <= 128
             && !xfast()
             && std::env::var_os("CARC_NO_LAZY_WQ").is_none()

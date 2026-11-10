@@ -15,6 +15,8 @@
 //! have the same type: the generated code extends them first (`ext`/`sext`), as `ops::bin`
 //! does, and fits the result (`fit4`/`fit2`).
 
+#![allow(clippy::should_implement_trait, clippy::needless_range_loop)]
+
 use super::bitvec::{Bit, BitVec};
 use super::ops::{self, Bop, Uop};
 
@@ -281,9 +283,7 @@ impl<const K: usize> Pl for L<K> {
         for i in 0..K {
             let mut carry = 0u128;
             for j in 0..K - i {
-                let t = u128::from(self.0[i]) * u128::from(o.0[j])
-                    + u128::from(r[i + j])
-                    + carry;
+                let t = u128::from(self.0[i]) * u128::from(o.0[j]) + u128::from(r[i + j]) + carry;
                 r[i + j] = t as u64;
                 carry = t >> 64;
             }
@@ -947,10 +947,7 @@ impl<T: Pl, const W: u32> Qn<T, W> {
             b
         } else {
             let u = a.v.xor(b.v).or(a.u.xor(b.u)).or(a.u).and(Self::m());
-            Qn {
-                v: a.v.andn(u),
-                u,
-            }
+            Qn { v: a.v.andn(u), u }
         }
     }
     /// `ops::index`: the value as an index, `None` when it has unknown bits or does not fit.
@@ -982,7 +979,10 @@ impl<T: Pl, const W: u32> Qn<T, W> {
         let diff = self.v.xor(item.v).or(self.u.xor(item.u)).and(Self::m());
         match MODE {
             0 => diff.is_zero(),
-            1 => diff.andn(self.v.and(self.u)).andn(item.v.and(item.u)).is_zero(),
+            1 => diff
+                .andn(self.v.and(self.u))
+                .andn(item.v.and(item.u))
+                .is_zero(),
             2 => diff.andn(self.u).andn(item.u).is_zero(),
             _ => item
                 .u
@@ -1056,7 +1056,12 @@ pub fn qsel<U: Pl, const W2: u32>(f: &[u64], qw: u32, lsb: i64) -> Qn<U, W2> {
         let k = f.len() / 2;
         let (l, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
         let get = |base: usize, i: usize| -> u64 {
-            let lo = f.get(base + l + i).copied().filter(|_| l + i < k).unwrap_or(0) >> sh;
+            let lo = f
+                .get(base + l + i)
+                .copied()
+                .filter(|_| l + i < k)
+                .unwrap_or(0)
+                >> sh;
             let hi = if sh > 0 && l + i + 1 < k {
                 f[base + l + i + 1] << (64 - sh)
             } else {
@@ -1105,7 +1110,11 @@ pub fn qput<P: Pl, const WP: u32>(f: &mut [u64], qw: u32, lsb: i64, q: Qn<P, WP>
             let src = if plane == 0 { q.v } else { q.u };
             for i in 0..(WP as usize).div_ceil(64) {
                 let width = (WP - 64 * i as u32).min(64);
-                let m = if width == 64 { !0u64 } else { (1u64 << width) - 1 };
+                let m = if width == 64 {
+                    !0u64
+                } else {
+                    (1u64 << width) - 1
+                };
                 let x = src.limb(i) & m;
                 let l = l0 + i;
                 let e = &mut f[base + l];
@@ -1149,11 +1158,18 @@ pub fn qa_put_q<const N: usize, P: Pl, const WP: u32>(qw: u32, lb: i64, q: Qn<P,
 pub fn qa_mask_w<const N: usize>(qw: u32, lb: i64, w: u32) -> [u64; N] {
     let mut e = [0u64; N];
     let k = N / 2;
-    let (lo, hi) = (lb.max(0) as usize, ((lb + i64::from(w)).min(i64::from(qw)).max(0)) as usize);
+    let (lo, hi) = (
+        lb.max(0) as usize,
+        ((lb + i64::from(w)).min(i64::from(qw)).max(0)) as usize,
+    );
     for l in lo / 64..hi.div_ceil(64) {
         let (a, b) = (l * 64, l * 64 + 64);
         let (s, t) = (lo.max(a) - a, hi.min(b) - a);
-        let m = if t - s == 64 { !0u64 } else { ((1u64 << (t - s)) - 1) << s };
+        let m = if t - s == 64 {
+            !0u64
+        } else {
+            ((1u64 << (t - s)) - 1) << s
+        };
         e[l] = m;
         e[k + l] = m;
     }

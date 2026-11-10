@@ -177,7 +177,11 @@ impl Fast<'_> {
     /// The `Qn` of value `v` extended or cut to `w <= QMAX` bits (zero extension: `ops::fit` of a four-state type).
     pub(super) fn qx_fit(&self, v: ValueId, w: u32) -> Res<String> {
         if self.is_wq(v) {
-            return Ok(format!("{}::from_bv(&{}.resize({w}))", qpath(w), self.vn(v)));
+            return Ok(format!(
+                "{}::from_bv(&{}.resize({w}))",
+                qpath(w),
+                self.vn(v)
+            ));
         }
         if self.wider_than_q(v) {
             return Ok(format!("{}::from_known(&{})", qpath(w), self.vn(v)));
@@ -362,9 +366,9 @@ impl Fast<'_> {
                 let name = format!("{op:?}");
                 let m = wa.max(wb);
                 let e = match name.as_str() {
-                    "Add" | "Sub" | "Mul" | "Div" | "Mod" | "And" | "Or" | "Xor" | "Xnor" | "Eq"
-                    | "Ne" | "CaseEq" | "CaseNe" | "WildEq" | "WildNe" | "Lt" | "Le" | "Gt"
-                    | "Ge" => {
+                    "Add" | "Sub" | "Mul" | "Div" | "Mod" | "And" | "Or" | "Xor" | "Xnor"
+                    | "Eq" | "Ne" | "CaseEq" | "CaseNe" | "WildEq" | "WildNe" | "Lt" | "Le"
+                    | "Gt" | "Ge" => {
                         let (x, y) = (self.qext(*a, m, signed)?, self.qext(*b, m, signed)?);
                         let (f, from) = match name.as_str() {
                             "Add" => ("add", m),

@@ -5863,7 +5863,9 @@ impl<'a> Fast<'a> {
                             // a four-state value returned as a two-state result: the value plane
                             let (wv, _, _) = self.qinfo(*v)?;
                             if wv > 128 || rw > 128 {
-                                return unsup("wide four-state value returned as a two-state result");
+                                return unsup(
+                                    "wide four-state value returned as a two-state result",
+                                );
                             }
                             let e = format!("{}.known_v()", self.vn(*v));
                             let _ = writeln!(self.out, "return {};", conv(&e, wv, rw));

@@ -58,7 +58,11 @@ fn check_ops<T: Pl, const W: u32>(r: &mut Rng) {
         macro_rules! same {
             ($op:expr, $e:expr) => {{
                 let got: Qn<T, W> = $e;
-                let got = if four { got.fit4::<T, W>() } else { got.fit2::<T, W>() };
+                let got = if four {
+                    got.fit4::<T, W>()
+                } else {
+                    got.fit2::<T, W>()
+                };
                 assert_eq!(
                     got.to_bv(),
                     ops::bin($op, &ba, sa, &bb, sb, W, four),
@@ -128,16 +132,47 @@ fn check_ops<T: Pl, const W: u32>(r: &mut Rng) {
         assert_eq!(a.shrs(b2).to_bv(), want, "AShr signed W={W} a={ba} n={bs}");
         // unary
         let un = |op: Uop| ops::un(op, &ba, W, four);
-        let fitw = |q: Qn<T, W>| if four { q.fit4::<T, W>() } else { q.fit2::<T, W>() };
+        let fitw = |q: Qn<T, W>| {
+            if four {
+                q.fit4::<T, W>()
+            } else {
+                q.fit2::<T, W>()
+            }
+        };
         assert_eq!(fitw(a.neg()).to_bv(), un(Uop::Neg), "Neg {ba}");
         assert_eq!(fitw(a.not()).to_bv(), un(Uop::Not), "Not {ba}");
-        assert_eq!(fitw(a.red_and().ext::<T, W>()).to_bv(), un(Uop::RedAnd), "RedAnd {ba}");
-        assert_eq!(fitw(a.red_or().ext::<T, W>()).to_bv(), un(Uop::RedOr), "RedOr {ba}");
-        assert_eq!(fitw(a.red_xor().ext::<T, W>()).to_bv(), un(Uop::RedXor), "RedXor {ba}");
-        assert_eq!(fitw(a.red_and().not().ext::<T, W>()).to_bv(), un(Uop::RedNand));
-        assert_eq!(fitw(a.red_or().not().ext::<T, W>()).to_bv(), un(Uop::RedNor));
-        assert_eq!(fitw(a.red_xor().not().ext::<T, W>()).to_bv(), un(Uop::RedXnor));
-        assert_eq!(fitw(a.log_not().ext::<T, W>()).to_bv(), un(Uop::LogNot), "LogNot {ba}");
+        assert_eq!(
+            fitw(a.red_and().ext::<T, W>()).to_bv(),
+            un(Uop::RedAnd),
+            "RedAnd {ba}"
+        );
+        assert_eq!(
+            fitw(a.red_or().ext::<T, W>()).to_bv(),
+            un(Uop::RedOr),
+            "RedOr {ba}"
+        );
+        assert_eq!(
+            fitw(a.red_xor().ext::<T, W>()).to_bv(),
+            un(Uop::RedXor),
+            "RedXor {ba}"
+        );
+        assert_eq!(
+            fitw(a.red_and().not().ext::<T, W>()).to_bv(),
+            un(Uop::RedNand)
+        );
+        assert_eq!(
+            fitw(a.red_or().not().ext::<T, W>()).to_bv(),
+            un(Uop::RedNor)
+        );
+        assert_eq!(
+            fitw(a.red_xor().not().ext::<T, W>()).to_bv(),
+            un(Uop::RedXnor)
+        );
+        assert_eq!(
+            fitw(a.log_not().ext::<T, W>()).to_bv(),
+            un(Uop::LogNot),
+            "LogNot {ba}"
+        );
         assert_eq!(a.truth(), ba.truth(), "truth {ba}");
         assert_eq!(a.is_one(), ba.truth() == Bit::One);
         // select (in range, partly outside, negative), extract at an unknown offset
@@ -191,12 +226,21 @@ fn check_ops<T: Pl, const W: u32>(r: &mut Rng) {
         assert_eq!(got.to_bv(), want, "mux c={c} a={ba} b={bb}");
         // index
         for signed in [false, true] {
-            assert_eq!(a.index(signed), ops::index(&ba, signed), "index {ba} signed={signed}");
+            assert_eq!(
+                a.index(signed),
+                ops::index(&ba, signed),
+                "index {ba} signed={signed}"
+            );
         }
         // case matches
         macro_rules! cm {
             ($m:literal) => {
-                assert_eq!(a.case_match::<$m>(b), ops::case_match($m, &ba, &bb), "case_match {} {ba} {bb}", $m);
+                assert_eq!(
+                    a.case_match::<$m>(b),
+                    ops::case_match($m, &ba, &bb),
+                    "case_match {} {ba} {bb}",
+                    $m
+                );
             };
         }
         cm!(0);
@@ -211,7 +255,10 @@ fn check_ops<T: Pl, const W: u32>(r: &mut Rng) {
         // against Q where it exists
         if W <= 128 {
             let (qa, qb) = (Q::from_bv(&ba), Q::from_bv(&bb));
-            assert_eq!(a.and(b).to_bv(), Q::bin(Bop::And, qa, false, qb, false, W, true).to_bv());
+            assert_eq!(
+                a.and(b).to_bv(),
+                Q::bin(Bop::And, qa, false, qb, false, W, true).to_bv()
+            );
         }
     }
 }
@@ -238,10 +285,26 @@ fn check_conv<T: Pl, const W: u32, U: Pl, const W2: u32>(r: &mut Rng) {
         let ba = rand_bv(r, W);
         let a = Qn::<T, W>::from_bv(&ba);
         for four in [false, true] {
-            let got = if four { a.fit4::<U, W2>() } else { a.fit2::<U, W2>() };
-            assert_eq!(got.to_bv(), ops::fit(ba.clone(), W2, four), "fit {ba} -> {W2} four={four}");
-            let got = if four { a.sext_fit4::<U, W2>() } else { a.sext_fit2::<U, W2>() };
-            assert_eq!(got.to_bv(), ops::sext(&ba, W2, four), "sext {ba} -> {W2} four={four}");
+            let got = if four {
+                a.fit4::<U, W2>()
+            } else {
+                a.fit2::<U, W2>()
+            };
+            assert_eq!(
+                got.to_bv(),
+                ops::fit(ba.clone(), W2, four),
+                "fit {ba} -> {W2} four={four}"
+            );
+            let got = if four {
+                a.sext_fit4::<U, W2>()
+            } else {
+                a.sext_fit2::<U, W2>()
+            };
+            assert_eq!(
+                got.to_bv(),
+                ops::sext(&ba, W2, four),
+                "sext {ba} -> {W2} four={four}"
+            );
         }
         // concatenation of the value with another, and replication
         let bb = rand_bv(r, W2);
@@ -254,7 +317,10 @@ fn check_conv<T: Pl, const W: u32, U: Pl, const W2: u32>(r: &mut Rng) {
             "concat {ba} {bb}"
         );
         let rep = Qn::<L<10>, 640>::rep(a, 3);
-        assert_eq!(rep.to_bv().resize(W * 3), ops::replicate(&ba, 3, W * 3, true));
+        assert_eq!(
+            rep.to_bv().resize(W * 3),
+            ops::replicate(&ba, 3, W * 3, true)
+        );
     }
 }
 
@@ -283,7 +349,7 @@ fn shifts_by_amounts_of_other_types() {
         let ba = rand_bv(&mut r, 33);
         let a = Qn::<u64, 33>::from_bv(&ba);
         for nw in [3u32, 33, 70, 200] {
-            let bn = if r.next() % 4 == 0 {
+            let bn = if r.next().is_multiple_of(4) {
                 rand_bv(&mut r, nw)
             } else {
                 BitVec::from_u64(nw, r.next() % 80)
@@ -342,7 +408,19 @@ fn field_selects_and_puts() {
             let mut f = vec![0u64; 2 * k];
             f[..k].copy_from_slice(&bv.val_plane()[..k]);
             f[k..].copy_from_slice(&bv.unk_plane()[..k]);
-            for lsb in [-3i64, 0, 1, 31, 63, 64, 65, 100, i64::from(qw) - 33, i64::from(qw) - 1, i64::from(qw)] {
+            for lsb in [
+                -3i64,
+                0,
+                1,
+                31,
+                63,
+                64,
+                65,
+                100,
+                i64::from(qw) - 33,
+                i64::from(qw) - 1,
+                i64::from(qw),
+            ] {
                 macro_rules! go {
                     ($t:ty, $w:literal) => {{
                         assert_eq!(
@@ -396,7 +474,12 @@ fn queued_element_stores() {
                         let want: [u64; $n] = qa_put::<$n>(qw, lb, &s);
                         assert_eq!(got, want, "qa_put qw={qw} lb={lb} w={}", $w);
                         let gm: [u64; $n] = qa_mask_w::<$n>(qw, lb, $w);
-                        assert_eq!(gm, qa_mask::<$n>(qw, lb, $w), "qa_mask qw={qw} lb={lb} w={}", $w);
+                        assert_eq!(
+                            gm,
+                            qa_mask::<$n>(qw, lb, $w),
+                            "qa_mask qw={qw} lb={lb} w={}",
+                            $w
+                        );
                     }};
                 }
                 match (qw, w, n) {

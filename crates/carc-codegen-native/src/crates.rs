@@ -1432,7 +1432,8 @@ pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) 
         .map(|n| n.text)
         .collect();
     // crate 0: D; crates 1..: the bodies
-    let mut crates: Vec<Vec<u32>> = vec![(0..n_groups as u32).filter(|&g| in_d[g as usize]).collect()];
+    let mut crates: Vec<Vec<u32>> =
+        vec![(0..n_groups as u32).filter(|&g| in_d[g as usize]).collect()];
     let mut cur = 0usize;
     crates.push(Vec::new());
     for &g in &lows {
@@ -1465,36 +1466,37 @@ pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) 
         }
         main_adj.push((g, e));
     }
-    let imports = |edges: &mut dyn Iterator<Item = u32>, k_self: Option<usize>| -> (String, Vec<usize>) {
-        let mut used: std::collections::BTreeMap<usize, std::collections::BTreeSet<&str>> =
-            Default::default();
-        for h in edges {
-            let c = crate_of[h as usize];
-            if c != usize::MAX && Some(c) != k_self {
-                let set = used.entry(c).or_default();
-                for &i in &gnodes[h as usize] {
-                    set.extend(
-                        nodes[i]
-                            .name
-                            .iter()
-                            .chain(nodes[i].extra.iter())
-                            .map(String::as_str),
-                    );
+    let imports =
+        |edges: &mut dyn Iterator<Item = u32>, k_self: Option<usize>| -> (String, Vec<usize>) {
+            let mut used: std::collections::BTreeMap<usize, std::collections::BTreeSet<&str>> =
+                Default::default();
+            for h in edges {
+                let c = crate_of[h as usize];
+                if c != usize::MAX && Some(c) != k_self {
+                    let set = used.entry(c).or_default();
+                    for &i in &gnodes[h as usize] {
+                        set.extend(
+                            nodes[i]
+                                .name
+                                .iter()
+                                .chain(nodes[i].extra.iter())
+                                .map(String::as_str),
+                        );
+                    }
                 }
             }
-        }
-        let mut s = String::from(globals.as_str());
-        for (d, ns) in &used {
-            s.push_str(&format!("\nuse {}::{{", crate_name(*d)));
-            for (n, name) in ns.iter().enumerate() {
-                s.push_str(if n == 0 { "\n" } else { ",\n" });
-                s.push_str(name);
+            let mut s = String::from(globals.as_str());
+            for (d, ns) in &used {
+                s.push_str(&format!("\nuse {}::{{", crate_name(*d)));
+                for (n, name) in ns.iter().enumerate() {
+                    s.push_str(if n == 0 { "\n" } else { ",\n" });
+                    s.push_str(name);
+                }
+                s.push_str("\n};");
             }
-            s.push_str("\n};");
-        }
-        s.push('\n');
-        (s, used.keys().copied().collect())
-    };
+            s.push('\n');
+            (s, used.keys().copied().collect())
+        };
     let mut libs: Vec<Lib> = Vec::new();
     for (k, gs) in crates.iter().enumerate() {
         let mut edges = gs
@@ -1550,7 +1552,10 @@ pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) 
         });
     }
     // the binary: everything else, in source order
-    let mut edges: Vec<u32> = main_adj.iter().flat_map(|(_, e)| e.iter().copied()).collect();
+    let mut edges: Vec<u32> = main_adj
+        .iter()
+        .flat_map(|(_, e)| e.iter().copied())
+        .collect();
     edges.sort_unstable();
     edges.dedup();
     let (mut main_rs, main_deps) = imports(&mut edges.into_iter(), None);

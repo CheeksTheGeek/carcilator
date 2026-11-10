@@ -1777,40 +1777,35 @@ fn plan_with(
                 // (a system task, a queued write) and does not change what it reads.
                 let bail = crate::fast::take_xbail();
                 let mut fast = fast;
-                if bail && birth.is_none() {
-                    match &fast {
-                        Ok((ftext, _, frd, fwr, _)) => {
-                            let first_w: Vec<usize> = if matches!(
-                                an.defs[def].units[uid].class,
-                                carc_analyze::UnitClass::Comb | carc_analyze::UnitClass::Latch
-                            ) {
-                                body.written_first_vars()
-                                    .iter()
-                                    .map(|x| x.index())
-                                    .collect()
-                            } else {
-                                Vec::new()
-                            };
-                            let clash = fwr.iter().find(|w| {
-                                let (pre, v, o, nba, partial) = (&w.0, w.1, w.2, w.3, w.4);
-                                !nba && !(pre == "s"
-                                    && o == def
-                                    && first_w.contains(&v)
-                                    && !partial)
-                                    && frd.iter().any(|r| r.0 == *pre && r.1 == v && r.2 == o)
-                            });
-                            let effects = ftext.contains("c.")
-                                || ftext.contains("k.")
-                                || ftext.contains(".push(")
-                                || ftext.contains("dq.");
-                            if clash.is_some() || effects {
-                                birth = Some(
-                                    "run-time guard in a body that changes what it reads or has effects"
-                                        .to_string(),
-                                );
-                            }
-                        }
-                        Err(_) => {}
+                if bail
+                    && birth.is_none()
+                    && let Ok((ftext, _, frd, fwr, _)) = &fast
+                {
+                    let first_w: Vec<usize> = if matches!(
+                        an.defs[def].units[uid].class,
+                        carc_analyze::UnitClass::Comb | carc_analyze::UnitClass::Latch
+                    ) {
+                        body.written_first_vars()
+                            .iter()
+                            .map(|x| x.index())
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let clash = fwr.iter().any(|w| {
+                        let (pre, v, o, nba, partial) = (&w.0, w.1, w.2, w.3, w.4);
+                        !nba && !(pre == "s" && o == def && first_w.contains(&v) && !partial)
+                            && frd.iter().any(|r| r.0 == *pre && r.1 == v && r.2 == o)
+                    });
+                    let effects = ftext.contains("c.")
+                        || ftext.contains("k.")
+                        || ftext.contains(".push(")
+                        || ftext.contains("dq.");
+                    if clash || effects {
+                        birth = Some(
+                            "run-time guard in a body that changes what it reads or has effects"
+                                .to_string(),
+                        );
                     }
                 }
                 if bail

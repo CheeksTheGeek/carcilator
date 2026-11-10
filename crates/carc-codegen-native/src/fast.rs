@@ -3632,11 +3632,7 @@ impl<'a> Fast<'a> {
                         }
                     }
                 }
-                Op::Agg { target, .. } => {
-                    if mentions(target, l) {
-                        return false;
-                    }
-                }
+                Op::Agg { target, .. } if mentions(target, l) => return false,
                 _ => {}
             }
         }

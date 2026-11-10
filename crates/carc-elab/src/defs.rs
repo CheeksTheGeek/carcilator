@@ -323,9 +323,13 @@ pub(crate) fn flatten<'d>(scope: SSym<'d>, prefix: &str, out: &mut Vec<(SSym<'d>
                 out.push((m, prefix.to_string()));
                 flatten(m, &format!("{prefix}{}.", m.name()), out);
             }
-            // Only the checker instances declared in a begin-end block of a procedure (the other
-            // members of such a block are allocated when a process uses them).
-            YK::StatementBlock => flatten_block_checkers(m, prefix, out),
+            // The block itself is a member (block statics are promoted and its class types declared
+            // from it), and so are the checker instances declared in it (the other members of such a
+            // block are allocated when a process uses them).
+            YK::StatementBlock => {
+                out.push((m, prefix.to_string()));
+                flatten_block_checkers(m, prefix, out);
+            }
             _ => out.push((m, prefix.to_string())),
         }
     }

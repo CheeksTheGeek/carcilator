@@ -4020,8 +4020,28 @@ fn plan_with(
                     let _ = writeln!(inits, "            v{i}: {init},");
                 }
                 if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
-                    let _ = writeln!(fields, "    pub n{i}: {},", tyd(w));
-                    let _ = writeln!(inits, "            n{i}: {},", zero(w));
+                    match qwi.filter(|qw| crate::fast::nshadow_split(*qw)) {
+                        // the shadow of a narrow two-plane variable is two fields like the variable: the value
+                        // plane `nv<i>` and the unknown plane `nx<i>` (last in the struct)
+                        Some(qw) => {
+                            if def == top_def {
+                                crate::fast::nshadow_note(i);
+                            }
+                            let _ =
+                                writeln!(fields, "    pub nv{i}: {},", crate::fast::qplane_ty(qw));
+                            let _ = writeln!(
+                                qx_fields,
+                                "    pub nx{i}: {},",
+                                crate::fast::qplane_ty(qw)
+                            );
+                            let _ = writeln!(inits, "            nv{i}: 0,");
+                            let _ = writeln!(qx_inits, "            nx{i}: 0,");
+                        }
+                        None => {
+                            let _ = writeln!(fields, "    pub n{i}: {},", tyd(w));
+                            let _ = writeln!(inits, "            n{i}: {},", zero(w));
+                        }
+                    }
                 }
                 if def == top_def {
                     nat_top.insert(i, w);
@@ -4158,9 +4178,11 @@ fn plan_with(
                     }
                 }
                 let ws: Vec<String> = words.iter().map(|w| format!("{w:#x}")).collect();
-                fields = format!("    pub xn: u64,\n    pub xb: [u64; {nw}],\n{fields}");
+                fields = format!(
+                    "    pub xn: u64,\n    pub xb: [u64; {nw}],\n    pub nb: [u64; {nw}],\n{fields}"
+                );
                 inits = format!(
-                    "            xn: {cnt},\n            xb: [{}],\n{inits}",
+                    "            xn: {cnt},\n            xb: [{}],\n            nb: [0u64; {nw}],\n{inits}",
                     ws.join(", ")
                 );
             }
@@ -8561,11 +8583,16 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 })
             })
             .collect();
+        let nents: Vec<String> = crate::fast::nshadow_vars()
+            .iter()
+            .filter_map(|v| Some(format!("({}, s.nx{v} != 0)", crate::fast::xbit(*v)?)))
+            .collect();
         (
             true,
             format!(
-                "#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::xb_verify(&s.xb, s.xn, &[{}], what);\n}}\n",
-                ents.join(", ")
+                "#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::xb_verify(&s.xb, s.xn, &[{}], what);\n    carcilator_rt::native::quad::nb_verify(&s.nb, &[{}], what);\n}}\n",
+                ents.join(", "),
+                nents.join(", ")
             ),
         )
     } else {

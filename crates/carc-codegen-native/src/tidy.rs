@@ -360,7 +360,7 @@ fn is_ident(b: u8) -> bool {
 /// left in the one struct they made `#[derive(Clone)]` more than rustc could hold in 24 GB.
 fn movable(name: &str) -> bool {
     [
-        "lvi", "lp", "ip", "np", "tp", "rs", "re", "qv", "qx", "v", "n",
+        "lvi", "lp", "ip", "np", "tp", "rs", "re", "qv", "qx", "nv", "nx", "v", "n",
     ]
     .iter()
     .any(|p| {
@@ -754,7 +754,10 @@ pub(crate) fn drop_dead_fields(src: &str) -> Option<(String, usize)> {
                 || b[s] == b'n'
                 || (b[s] == b'q' && s + 1 < b.len() && matches!(b[s + 1], b'v' | b'x')))
         {
-            let p = if b[s] == b'q' { 2 } else { 1 };
+            let two = (b[s] == b'q' || b[s] == b'n')
+                && s + 1 < b.len()
+                && matches!(b[s + 1], b'v' | b'x');
+            let p = if two { 2 } else { 1 };
             let e = s + p + b[s + p..].iter().take_while(|c| c.is_ascii_digit()).count();
             if e > s + p && !(e < b.len() && is_ident(b[e])) {
                 named.insert(&src[s..e]);
@@ -796,7 +799,10 @@ pub(crate) fn drop_dead_fields(src: &str) -> Option<(String, usize)> {
             let var = ((name.starts_with('v') || name.starts_with('n'))
                 && name.len() > 1
                 && name[1..].bytes().all(|c| c.is_ascii_digit()))
-                || ((name.starts_with("qv") || name.starts_with("qx"))
+                || ((name.starts_with("qv")
+                    || name.starts_with("qx")
+                    || name.starts_with("nv")
+                    || name.starts_with("nx"))
                     && name.len() > 2
                     && name[2..].bytes().all(|c| c.is_ascii_digit()));
             if var && !in_block && !named.contains(name) {

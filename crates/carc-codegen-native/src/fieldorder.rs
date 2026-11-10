@@ -44,8 +44,9 @@ fn var_field(name: &str) -> Option<(usize, bool)> {
     // unknown plane `qx<i>` is not a scalar of the list and stays at the end of the struct
     let (shadow, rest) = match name.as_bytes().first()? {
         b'v' => (false, &name[1..]),
-        b'n' => (true, &name[1..]),
         b'q' if name.as_bytes().get(1) == Some(&b'v') => (false, &name[2..]),
+        b'n' if name.as_bytes().get(1) == Some(&b'v') => (true, &name[2..]),
+        b'n' => (true, &name[1..]),
         _ => return None,
     };
     if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {

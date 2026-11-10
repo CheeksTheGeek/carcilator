@@ -15,7 +15,7 @@
 //! There is no `v<N>` field left in the struct, so a packed access this pass misses is a rustc error; the pass
 //! also checks its own output and returns an error when one survives.
 
-use crate::fast::{MAX_QUAD, kw, ty};
+use crate::fast::{MAX_QUAD, kw, nshadow_split, ty};
 use std::collections::BTreeMap;
 
 fn is_ident(b: u8) -> bool {
@@ -28,22 +28,29 @@ fn packed_ty(qw: u32) -> &'static str {
 }
 
 /// The expression building the packed field of variable `n` (logical width `qw`) held in the receiver `r`.
-pub(crate) fn packed_read(r: &str, n: usize, qw: u32) -> String {
+pub(crate) fn packed_read(r: &str, n: usize, qw: u32, sh: bool) -> String {
+    // the planes of the variable (`qv`, `qx`) or of its non-blocking shadow (`nv`, `nx`)
+    let (pv, px) = if sh { ("nv", "nx") } else { ("qv", "qx") };
     if qw > MAX_QUAD {
         format!(
-            "carcilator_rt::native::quad::qpack::<{}>(&{r}.qv{n}, &{r}.qx{n})",
+            "carcilator_rt::native::quad::qpack::<{}>(&{r}.{pv}{n}, &{r}.{px}{n})",
             2 * kw(qw)
         )
     } else {
         let t = packed_ty(qw);
-        format!("(({r}.qv{n} as {t}) | (({r}.qx{n} as {t}) << {qw}))")
+        format!("(({r}.{pv}{n} as {t}) | (({r}.{px}{n} as {t}) << {qw}))")
     }
 }
 
 /// The statement storing the packed value `e` into the planes of variable `n` held in the receiver `r`.
-pub(crate) fn packed_write(r: &str, n: usize, qw: u32, e: &str) -> String {
-    // the X-present bit follows the unknown plane just written
-    let sync = crate::fast::xb_sync(r, n, qw);
+pub(crate) fn packed_write(r: &str, n: usize, qw: u32, e: &str, sh: bool) -> String {
+    let (pv, px) = if sh { ("nv", "nx") } else { ("qv", "qx") };
+    // the X-present bit (of the shadow: the shadow-X bit) follows the unknown plane just written
+    let sync = if sh {
+        crate::fast::nb_sync(r, n)
+    } else {
+        crate::fast::xb_sync(r, n, qw)
+    };
     let sync = if sync.is_empty() {
         sync
     } else {
@@ -52,7 +59,7 @@ pub(crate) fn packed_write(r: &str, n: usize, qw: u32, e: &str) -> String {
     if qw > MAX_QUAD {
         let k = kw(qw);
         format!(
-            "{{ let t: [u64; {}] = {e}; {r}.qv{n}.copy_from_slice(&t[..{k}]); {r}.qx{n}.copy_from_slice(&t[{k}..]);{sync} }}",
+            "{{ let t: [u64; {}] = {e}; {r}.{pv}{n}.copy_from_slice(&t[..{k}]); {r}.{px}{n}.copy_from_slice(&t[{k}..]);{sync} }}",
             2 * k
         )
     } else {
@@ -65,7 +72,7 @@ pub(crate) fn packed_write(r: &str, n: usize, qw: u32, e: &str) -> String {
             format!(" & {:#x}", (1u128 << qw) - 1)
         };
         format!(
-            "{{ let t: {t} = {e}; {r}.qv{n} = (t{m}) as {pt}; {r}.qx{n} = ((t >> {qw}){m}) as {pt};{sync} }}"
+            "{{ let t: {t} = {e}; {r}.{pv}{n} = (t{m}) as {pt}; {r}.{px}{n} = ((t >> {qw}){m}) as {pt};{sync} }}"
         )
     }
 }
@@ -113,11 +120,12 @@ fn find_access(
     b: &[u8],
     from: usize,
     vars: &BTreeMap<usize, u32>,
-) -> Option<(usize, usize, usize, usize)> {
-    // (receiver start, field start (the `.`), end of the name, variable)
+) -> Option<(usize, usize, usize, usize, bool)> {
+    // (receiver start, field start (the `.`), end of the name, variable, is the non-blocking shadow `n<N>`)
     let mut i = from;
-    while i + 3 < b.len() {
-        if b[i] == b'.' && b[i + 1] == b'v' && b[i + 2].is_ascii_digit() {
+    while i + 2 < b.len() {
+        if b[i] == b'.' && matches!(b[i + 1], b'v' | b'n') && b[i + 2].is_ascii_digit() {
+            let sh = b[i + 1] == b'n';
             let d = b[i + 2..].iter().take_while(|c| c.is_ascii_digit()).count();
             let end = i + 2 + d;
             let boundary = end >= b.len() || !is_ident(b[end]);
@@ -149,9 +157,9 @@ fn find_access(
                 && let Ok(n) = std::str::from_utf8(&b[i + 2..end])
                     .unwrap_or("")
                     .parse::<usize>()
-                && vars.contains_key(&n)
+                && vars.get(&n).is_some_and(|qw| !sh || nshadow_split(*qw))
             {
-                return Some((r0, i, end, n));
+                return Some((r0, i, end, n, sh));
             }
             i = end;
             continue;
@@ -228,6 +236,28 @@ fn ne_operand(src: &str, end: usize) -> Option<(&str, usize)> {
         .then_some((p, start + len))
 }
 
+/// The statement of a copy between a split variable and its shadow that moves the unknown plane only when a bitmap
+/// says one of them may be non-zero: the commit `R.v<N> = R.n<N>;` and the copy-in `R.n<N> = R.v<N>;` (narrow variables).
+fn shadow_copy(recv: &str, n: usize, qw: u32, sh: bool, rhs: &str) -> Option<String> {
+    if qw > MAX_QUAD || !nshadow_split(qw) {
+        return None;
+    }
+    let g = crate::fast::xnb_gate(recv, n)?;
+    if !sh && rhs == format!("{recv}.n{n}") {
+        let b = crate::fast::xbit(n)?;
+        return Some(format!(
+            "{{ {recv}.qv{n} = {recv}.nv{n}; if {g} {{ {recv}.qx{n} = {recv}.nx{n}; let on = {recv}.nx{n} != 0; carcilator_rt::native::quad::xb_put(&mut {recv}.xb, &mut {recv}.xn, {b}, on); }} }}"
+        ));
+    }
+    if sh && rhs == format!("{recv}.v{n}") {
+        let sync = crate::fast::nb_sync(recv, n);
+        return Some(format!(
+            "{{ {recv}.nv{n} = {recv}.qv{n}; if {g} {{ {recv}.nx{n} = {recv}.qx{n}; {sync} }} }}"
+        ));
+    }
+    None
+}
+
 /// `src` with every packed access of the split variables `vars` (variable, logical width) rewritten to the
 /// planes; an error names an access the pass could not rewrite.
 pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String> {
@@ -239,7 +269,8 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
     let mut out = String::with_capacity(src.len() + src.len() / 8);
     let mut last = 0;
     let mut pos = 0;
-    while let Some((r0, dot, end, n)) = find_access(b, pos, &vm) {
+    while let Some((r0, dot, end, n, sh)) = find_access(b, pos, &vm) {
+        let fc = if sh { 'n' } else { 'v' };
         let qw = vm[&n];
         let recv = &src[r0..dot];
         // a statement `R.v<N> = expr;`
@@ -256,12 +287,19 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
         if assign && stmt_start {
             let from = p + 1;
             let Some(semi) = stmt_end(b, from) else {
-                return Err(format!("no end of the statement storing {recv}.v{n}"));
+                return Err(format!("no end of the statement storing {recv}.{fc}{n}"));
             };
-            // the stored expression may read split variables itself
-            let e = rewrite(src[from..semi].trim(), vars)?;
+            let raw = src[from..semi].trim();
             out.push_str(&src[last..r0]);
-            out.push_str(&packed_write(recv, n, qw, &e));
+            if let Some(t) = shadow_copy(recv, n, qw, sh, raw) {
+                out.push_str(&t);
+                last = semi + 1;
+                pos = semi + 1;
+                continue;
+            }
+            // the stored expression may read split variables itself
+            let e = rewrite(raw, vars)?;
+            out.push_str(&packed_write(recv, n, qw, &e, sh));
             last = semi + 1;
             pos = semi + 1;
         } else {
@@ -269,15 +307,35 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
             // emitter of such a site must name the planes itself
             if let Some(why) = mutation_through(src, r0, end) {
                 return Err(format!(
-                    "{recv}.v{n} of a split two-plane variable is mutated in place ({why})"
+                    "{recv}.{fc}{n} of a split two-plane variable is mutated in place ({why})"
                 ));
             }
             // `R.v<N> != P` against a packed value (the shadow of a non-blocking target): compare the planes
             if qw <= MAX_QUAD
+                && !sh
+                && let Some((p, pend)) = ne_operand(src, end)
+                && p == format!("{recv}.n{n}")
+                && nshadow_split(qw)
+                && let Some(g) = crate::fast::xnb_gate(recv, n)
+            {
+                // the commit test of a non-blocking target against its own shadow: the value planes always, the
+                // unknown planes only when a bitmap says one of them may be non-zero
+                out.push_str(&src[last..r0]);
+                out.push_str(&format!(
+                    "({recv}.qv{n} != {recv}.nv{n} || ({g} && {recv}.qx{n} != {recv}.nx{n}))"
+                ));
+                last = pend;
+                pos = pend;
+                continue;
+            }
+            if qw <= MAX_QUAD
+                && !sh
                 && let Some((p, pend)) = ne_operand(src, end)
             {
                 let (t, pt) = (packed_ty(qw), ty(qw));
                 let m = (1u128 << qw) - 1;
+                // the operand may be the shadow of a split variable itself
+                let p = rewrite(p, vars)?;
                 out.push_str(&src[last..r0]);
                 out.push_str(&format!(
                     "({{ let t: {t} = {p}; ({recv}.qv{n} != ((t & {m:#x}) as {pt})) | ({recv}.qx{n} != (((t >> {qw}) & {m:#x}) as {pt})) }})"
@@ -287,14 +345,23 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
                 continue;
             }
             out.push_str(&src[last..r0]);
-            out.push_str(&packed_read(recv, n, qw));
+            out.push_str(&packed_read(recv, n, qw, sh));
             last = end;
             pos = end;
         }
     }
     out.push_str(&src[last..]);
-    if find_access(out.as_bytes(), 0, &vm).is_some() {
-        return Err("a packed access of a split two-plane variable survived".into());
+    if let Some((r0, _, end, ..)) = find_access(out.as_bytes(), 0, &vm) {
+        let from = r0.saturating_sub(40);
+        let to = (end + 40).min(out.len());
+        let ctx: String = out
+            .char_indices()
+            .filter(|(i, _)| (from..to).contains(i))
+            .map(|(_, c)| c)
+            .collect();
+        return Err(format!(
+            "a packed access of a split two-plane variable survived: `{ctx}`"
+        ));
     }
     Ok(out)
 }
@@ -344,11 +411,11 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("{ let t: u16 = s.n2; s.qv2 = (t) as u8; s.qx2 = ((t >> 8)) as u8; }"),
+            out.contains("{ let t: u16 = ((s.nv2 as u16) | ((s.nx2 as u16) << 8)); s.qv2 = (t) as u8; s.qx2 = ((t >> 8)) as u8; }"),
             "{out}"
         );
         assert!(
-            out.contains("if ({ let t: u16 = s.n2; (s.qv2 != ((t & 0xff) as u8)) | (s.qx2 != (((t >> 8) & 0xff) as u8)) }) {"),
+            out.contains("if ({ let t: u16 = ((s.nv2 as u16) | ((s.nx2 as u16) << 8)); (s.qv2 != ((t & 0xff) as u8)) | (s.qx2 != (((t >> 8) & 0xff) as u8)) }) {"),
             "{out}"
         );
         assert!(out.contains("let z = s.v21;"), "{out}");
@@ -384,5 +451,33 @@ mod tests {
             assert!(!out.contains(&format!("s.v{n}")), "{out}");
             assert!(!out.contains(&format!("sd.v{n}")), "{out}");
         }
+    }
+
+    #[test]
+    fn commit_and_copy_in_of_a_shadow_read_the_unknown_planes_only_when_a_bitmap_says_so() {
+        // variable 2 has bit 0 of the bitmaps (the thread-local set of this test's thread)
+        crate::fast::set_quad_native([(0usize, 2usize)].into_iter().collect());
+        let v = [(2usize, 8u32), (3, 100)];
+        let out = rewrite(
+            "if s.v2 != s.n2 { s.v2 = s.n2; } s.n2 = s.v2; if s.n3[0] != 0 { s.n2 = 5; } s.v3 = s.n3;",
+            &v,
+        );
+        let out = out.unwrap();
+        assert!(
+            out.contains(
+                "if (s.qv2 != s.nv2 || ((s.nb[0] | s.xb[0]) & 0x1 != 0 && s.qx2 != s.nx2)) {"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains("{ s.qv2 = s.nv2; if (s.nb[0] | s.xb[0]) & 0x1 != 0 { s.qx2 = s.nx2;"),
+            "{out}"
+        );
+        assert!(
+            out.contains("{ s.nv2 = s.qv2; if (s.nb[0] | s.xb[0]) & 0x1 != 0 { s.nx2 = s.qx2;"),
+            "{out}"
+        );
+        // a wide shadow stays one packed field
+        assert!(out.contains("s.n3[0]"), "{out}");
     }
 }

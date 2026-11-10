@@ -374,6 +374,21 @@ thread_local! {
     static QBIT: RefCell<HashMap<usize, usize>> = RefCell::new(HashMap::new());
 }
 
+thread_local! {
+    /// The two-plane variables whose non-blocking shadow is two plane fields (`nv<N>`, `nx<N>`).
+    static NSHADOW: RefCell<BTreeSet<usize>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+/// Record that variable `v` has a split shadow.
+pub(crate) fn nshadow_note(v: usize) {
+    NSHADOW.with(|c| c.borrow_mut().insert(v));
+}
+
+/// The variables with a split shadow.
+pub(crate) fn nshadow_vars() -> Vec<usize> {
+    NSHADOW.with(|c| c.borrow().iter().copied().collect())
+}
+
 /// The bit of variable `v` in the X-present bitmap.
 pub(crate) fn xbit(v: usize) -> Option<usize> {
     QBIT.with(|c| c.borrow().get(&v).copied())
@@ -382,6 +397,32 @@ pub(crate) fn xbit(v: usize) -> Option<usize> {
 /// Number of `u64` words of the bitmap (at least one when any variable has a bit).
 pub(crate) fn xb_words() -> usize {
     QBIT.with(|c| c.borrow().len()).div_ceil(64).max(1)
+}
+
+/// Is the non-blocking shadow of a two-plane variable of logical width `qw` two plane fields (`nv<N>`, `nx<N>`)?
+/// The wide shadows stay packed limbs.
+pub(crate) fn nshadow_split(qw: u32) -> bool {
+    qw <= MAX_QUAD
+}
+
+/// The statement that makes the shadow-X bit (`nb`) of variable `v` of `pre` agree with the shadow's unknown plane.
+pub(crate) fn nb_sync(pre: &str, v: usize) -> String {
+    let Some(b) = xbit(v) else {
+        return String::new();
+    };
+    format!(
+        "{{ let nz = {pre}.nx{v} != 0; carcilator_rt::native::quad::nb_put(&mut {pre}.nb, {b}, nz); }}"
+    )
+}
+
+/// The condition "the shadow's unknown plane may be non-zero" (the `nb` bit of `v`).
+pub(crate) fn nb_gate(pre: &str, v: usize) -> Option<String> {
+    xb_wm(v).map(|(w, m)| format!("{pre}.nb[{w}] & {m:#x} != 0"))
+}
+
+/// The condition "the unknown plane of the variable or of its shadow may be non-zero".
+pub(crate) fn xnb_gate(pre: &str, v: usize) -> Option<String> {
+    xb_wm(v).map(|(w, m)| format!("({pre}.nb[{w}] | {pre}.xb[{w}]) & {m:#x} != 0"))
 }
 
 /// `(word, mask)` of the bit of variable `v`.
@@ -471,6 +512,7 @@ pub(crate) fn qsplit_note(v: usize, qw: u32) {
 
 /// Forget the split variables (a new plan is about to emit its structs).
 pub(crate) fn qsplit_reset() {
+    NSHADOW.with(|c| c.borrow_mut().clear());
     QSPLIT.with(|c| c.borrow_mut().clear());
 }
 
@@ -4048,6 +4090,9 @@ impl<'a> Fast<'a> {
             // the planes of the variable: the value plane takes the value, the unknown bits written clear
             return Ok(Self::store_qk_split(pre, v, qw, &l.off, w, val, vw));
         }
+        if nshadow_split(qw) && xbit(v).is_some() {
+            return Ok(Self::store_qk_nshadow(pre, v, qw, &l.off, w, val, vw));
+        }
         if qw > MAX_QUAD {
             return Ok(Self::store_qk_wide(
                 &format!("{x}[..{}]", kw(qw)),
@@ -4083,6 +4128,44 @@ impl<'a> Fast<'a> {
                 )
             }
         })
+    }
+
+    /// [`Fast::store_qk`] of a non-blocking store into the shadow planes `nv<v>` and `nx<v>` (`qw <= MAX_QUAD`): the
+    /// value plane takes the value; the unknown plane is touched only when the `nb` bit says it may be non-zero.
+    fn store_qk_nshadow(
+        pre: &str,
+        v: usize,
+        qw: u32,
+        off: &Off,
+        w: u32,
+        val: &str,
+        vw: u32,
+    ) -> String {
+        let (vf, xf) = (format!("{pre}.nv{v}"), format!("{pre}.nx{v}"));
+        let g = nb_gate(pre, v).unwrap_or_else(|| "true".to_string());
+        let sync = nb_sync(pre, v);
+        let nv = conv(val, vw, w);
+        let t = ty(qw);
+        match off {
+            Off::Const(0) if w == qw => {
+                format!("{vf} = ({nv}) as {t}; if {g} {{ {xf} = 0; {sync} }}\n")
+            }
+            Off::Never => String::new(),
+            Off::Const(c) if *c < 0 || (*c as u64) + u64::from(w) > u64::from(qw) => String::new(),
+            Off::Const(c) => {
+                let m = lit(mask_u128(!0, w) << c, qw);
+                format!(
+                    "{vf} = ({vf} & !{m}) | (({nv} as {t}) << {c}); if {g} {{ {xf} &= !{m}; {sync} }}\n"
+                )
+            }
+            Off::Dyn(e) => {
+                let m = mask_u128(!0, w);
+                format!(
+                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {vf} = ({vf} & !m) | (({nv} as {t}) << lb); if {g} {{ {xf} &= !m; {sync} }} }} }}\n",
+                    lit(m, qw)
+                )
+            }
+        }
     }
 
     /// [`Fast::store_qk`] of a blocking store into the planes `qv<v>` and `qx<v>` of the variable `v` of `pre`.

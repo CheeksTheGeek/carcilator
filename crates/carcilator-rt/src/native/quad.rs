@@ -655,6 +655,17 @@ pub fn xb_put<const N: usize>(xb: &mut [u64; N], xn: &mut u64, b: usize, on: boo
     }
 }
 
+/// Set or clear bit `b` of the shadow-X bitmap `nb` (the unknown plane of a non-blocking shadow is non-zero).
+#[inline(always)]
+pub fn nb_put<const N: usize>(nb: &mut [u64; N], b: usize, on: bool) {
+    let (w, m) = (b >> 6, 1u64 << (b & 63));
+    if on {
+        nb[w] |= m;
+    } else {
+        nb[w] &= !m;
+    }
+}
+
 /// Clear bit `b` of the X-present bitmap; true when it was set (the caller then zeroes the unknown plane).
 #[inline(always)]
 pub fn xb_clr<const N: usize>(xb: &mut [u64; N], xn: &mut u64, b: usize) -> bool {
@@ -688,6 +699,17 @@ pub fn xb_verify<const N: usize>(xb: &[u64; N], xn: u64, nz: &[(usize, bool)], w
         cnt == xn,
         "xb invariant ({what}): count {xn} but {cnt} bits set"
     );
+}
+
+/// [`xb_verify`] for the shadow-X bitmap: the bit is set exactly when the shadow's unknown plane is non-zero.
+pub fn nb_verify<const N: usize>(nb: &[u64; N], nz: &[(usize, bool)], what: &str) {
+    for (b, z) in nz {
+        let set = nb[b >> 6] & (1u64 << (b & 63)) != 0;
+        assert!(
+            set == *z,
+            "nb invariant ({what}): bit {b} is {set}, shadow unknown plane non-zero is {z}"
+        );
+    }
 }
 
 /// The initial wide two-plane field: every bit X (value plane 0, unknown plane ones), or Z

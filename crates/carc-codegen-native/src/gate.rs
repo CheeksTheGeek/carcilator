@@ -129,7 +129,7 @@ pub(crate) fn state_bytes(src: &str) -> usize {
         .filter_map(|l| {
             let (name, t) = l.trim().strip_prefix("pub ")?.split_once(": ")?;
             // the unknown planes (`qx<N>`) are cold, at the end of the struct: they do not compete for the L1d
-            if name.starts_with("qx") {
+            if name.starts_with("qx") || name.starts_with("nx") {
                 return None;
             }
             let t = t.trim_end_matches(',');

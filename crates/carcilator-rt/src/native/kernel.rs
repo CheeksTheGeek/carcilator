@@ -1797,33 +1797,30 @@ impl<W> Kernel<W> {
         self.subscribe(tid, terms);
     }
 
-    /// A run-to-completion process with a persistent waiter joins the batch of the first process
-    /// that named the same `key` (identical event terms and region): `true` for that first
-    /// process, which arms its waiter as usual; any other becomes a member that is never
-    /// subscribed and runs, in joining order, right after the leader in the leader's activation.
-    /// Hundreds of concurrent assertions on one clock cost one wake instead of one each; the
-    /// order among the members is the order the kernel would have run them in (thread order).
+    /// A run-to-completion `always @(list)` with a persistent waiter joins the batch of the
+    /// processes that named the same `key` (identical event terms and region). The newest process
+    /// is the leader and arms the one waiter (`true`); the earlier leader's waiter is retired and
+    /// it, with the earlier members, runs right after the leader in the same activation. Static
+    /// `always` threads wake in descending creation order (`wkey`), which is the order the batch
+    /// runs in. Hundreds of concurrent assertions on one clock cost one wake instead of one each.
     /// `CARC_NO_BATCH=1` = every process keeps its own waiter.
     pub fn batch_join(&mut self, key: u64, tid: u32) -> bool {
-        if std::env::var_os("CARC_NO_BATCH").is_some() {
+        if std::env::var_os("CARC_NO_BATCH").is_some() || !self.th[tid as usize].static_always {
             return true;
         }
-        match self.batch_leaders.get(&key).copied() {
-            None => {
-                self.batch_leaders.insert(key, tid);
-                true
-            }
-            Some(l) => {
-                self.th[l as usize].batch.push(tid);
-                self.th[tid as usize].persist = true;
-                false
-            }
+        if let Some(old) = self.batch_leaders.insert(key, tid) {
+            let mut members = std::mem::take(&mut self.th[old as usize].batch);
+            members.push(old);
+            self.th[tid as usize].batch = members;
+            // the old leader's waiter is stale from now on (swept at the next notification)
+            self.th[old as usize].epoch += 1;
         }
+        true
     }
 
     fn run_batch(&mut self, w: &mut W, leader: u32) {
         let members = std::mem::take(&mut self.th[leader as usize].batch);
-        for &m in &members {
+        for &m in members.iter().rev() {
             self.run_thread(w, m);
         }
         self.th[leader as usize].batch = members;

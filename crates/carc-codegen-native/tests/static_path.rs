@@ -2238,6 +2238,71 @@ fn cluster_internal_wires_are_locals() {
     assert_eq!(src.matches("let mut fv").count(), 3, "cluster locals");
 }
 
+/// Coverage locals (`fuse::part_io`): a wire assembled from constant bit writes before anything reads
+/// it is a local of its cluster too (BlackParrot: 9 356 such wires, 9.5 % of its state); a wire with
+/// a bit nobody drives, or one a clocked unit reads, keeps its storage. Native equals the interpreter
+/// either way; red first: with `CARC_NO_COVER_LOCALS=1` the wire `v` is stored.
+#[test]
+fn bit_assembled_wires_are_locals_once_covered() {
+    let _env = env_lock();
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_cover.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    // SAFETY: serialised by ENV.
+    unsafe { std::env::remove_var("CARC_NO_COVER_LOCALS") };
+    let got = run_generated(&d, "fuse_cover");
+    let on = last_source().matches("let mut fv").count();
+    unsafe { std::env::set_var("CARC_NO_COVER_LOCALS", "1") };
+    let got_off = run_generated(&d, "fuse_cover_off");
+    let off = last_source().matches("let mut fv").count();
+    unsafe { std::env::remove_var("CARC_NO_COVER_LOCALS") };
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "native (switch off) differs from the interpreter"
+    );
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert_eq!(
+        on,
+        off + 1,
+        "one wire (v) becomes a local: {on} with, {off} without"
+    );
+}
+
+/// The non-blocking queues of the top state have a pending bit in `s.qp`: a push sets it, the commit
+/// tests it instead of the queue's header (every arm read 24-byte headers on every cycle). Native
+/// equals the interpreter with and without; red first: with `CARC_NO_QPEND=1` there is no bit.
+#[test]
+fn array_queues_have_pending_bits() {
+    let _env = env_lock();
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_inline_commit.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    // SAFETY: serialised by ENV.
+    unsafe { std::env::remove_var("CARC_NO_QPEND") };
+    let got = run_generated(&d, "array_qp");
+    let src = last_source();
+    let (sets, tests) = (src.matches("s.qp[").count(), src.matches("] & 0x").count());
+    unsafe { std::env::set_var("CARC_NO_QPEND", "1") };
+    let got_off = run_generated(&d, "array_qp_off");
+    let off = last_source().matches("s.qp[").count();
+    unsafe { std::env::remove_var("CARC_NO_QPEND") };
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "native (switch off) differs from the interpreter"
+    );
+    assert!(
+        sets > 0 && tests > 0,
+        "no pending bit: {sets} sets, {tests} tests"
+    );
+    assert_eq!(off, 0, "bits without the switch off");
+}
+
 /// `CARC_PGO=<profile>` reorders the comb steps by wake count into clusters of similar activity;
 /// the model still equals the interpreter (any profile, here one that gives every other step a
 /// different class, and one that names nothing).

@@ -1,5 +1,7 @@
 // Clocking block basics: default clocking, input sampling (#1step), output drive (#0),
 // cb.signal reads and writes, @(cb), ##N cycle delays.
+// The clocking block event is triggered in the Observed region (IEEE 1800-2023 14.10), after the NBA updates of
+// the edge: `##N` and `@(cb)` resume there, so `cnt` and `q` already hold the values of that edge.
 module t;
   bit clk = 0;
   logic [7:0] data = 0;

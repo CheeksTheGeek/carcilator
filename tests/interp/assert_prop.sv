@@ -1,6 +1,9 @@
 // Concurrent assertions: implication, ##N delays, sequence antecedents, disable iff and the
 // pass/fail action blocks. Each assertion counts its actions; the counters are printed on the
 // falling edge so the result does not depend on how the simulator orders the actions.
+// `disable iff` reads current values (IEEE 1800-2023 16.12), after the NBA updates of the edge, and a disabled
+// evaluation runs neither action (16.14.1: "neither the pass nor fail statements of the action_block are
+// executed"), so `g` counts no pass for the attempts that rst disables (Verilator samples rst and counts them).
 module t;
   logic clk = 0;
   always #5 clk = ~clk;

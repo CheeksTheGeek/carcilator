@@ -1,6 +1,6 @@
-[15] start cnt=1
-[25] q=00 cb.q=00 data=11
-[25] q=11 cb.q=00 data=11 en=0 cb.en=0
-[45] q=22 cb.q=11 data=22
-[75] cb.q changed to 33
-[85] cnt=8
+[15] start cnt=2
+[25] q=11 cb.q=00 data=11
+[35] q=22 cb.q=11 data=22 en=1 cb.en=1
+[55] q=22 cb.q=22 data=22
+[85] cb.q changed to 33
+[85] cnt=9

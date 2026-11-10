@@ -4164,22 +4164,22 @@ fn plan_with(
             let qs = crate::fast::qsplit_vars();
             if !qs.is_empty() {
                 let nw = crate::fast::xb_words();
-                let mut words = vec![0u64; nw];
+                let mut words = vec![0u8; nw];
                 let mut cnt = 0u64;
                 if crate::ty::x_init() {
                     for (v, _) in &qs {
                         if let Some(b) = crate::fast::xbit(*v) {
-                            words[b >> 6] |= 1u64 << (b & 63);
+                            words[b >> 3] |= 1u8 << (b & 7);
                             cnt += 1;
                         }
                     }
                 }
                 let ws: Vec<String> = words.iter().map(|w| format!("{w:#x}")).collect();
                 fields = format!(
-                    "    pub xn: u64,\n    pub xb: [u64; {nw}],\n    pub nb: [u64; {nw}],\n{fields}"
+                    "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{fields}"
                 );
                 inits = format!(
-                    "            xn: {cnt},\n            xb: [{}],\n            nb: [0u64; {nw}],\n{inits}",
+                    "            xn: {cnt},\n            xb: [{}],\n            nb: [0u8; {nw}],\n{inits}",
                     ws.join(", ")
                 );
             }

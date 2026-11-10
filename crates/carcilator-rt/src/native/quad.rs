@@ -642,8 +642,8 @@ pub fn qpack<const N: usize>(v: &[u64], u: &[u64]) -> [u64; N] {
 /// Set (`on`) or clear bit `b` of the X-present bitmap `xb` and keep the count `xn` of set bits (lane
 /// v8-xsplitB): the bit of a two-plane variable is set exactly when its unknown plane is non-zero.
 #[inline(always)]
-pub fn xb_put<const N: usize>(xb: &mut [u64; N], xn: &mut u64, b: usize, on: bool) {
-    let (w, m) = (b >> 6, 1u64 << (b & 63));
+pub fn xb_put<const N: usize>(xb: &mut [u8; N], xn: &mut u64, b: usize, on: bool) {
+    let (w, m) = (b >> 3, 1u8 << (b & 7));
     let was = xb[w] & m != 0;
     if on != was {
         xb[w] ^= m;
@@ -657,8 +657,8 @@ pub fn xb_put<const N: usize>(xb: &mut [u64; N], xn: &mut u64, b: usize, on: boo
 
 /// Set or clear bit `b` of the shadow-X bitmap `nb` (the unknown plane of a non-blocking shadow is non-zero).
 #[inline(always)]
-pub fn nb_put<const N: usize>(nb: &mut [u64; N], b: usize, on: bool) {
-    let (w, m) = (b >> 6, 1u64 << (b & 63));
+pub fn nb_put<const N: usize>(nb: &mut [u8; N], b: usize, on: bool) {
+    let (w, m) = (b >> 3, 1u8 << (b & 7));
     if on {
         nb[w] |= m;
     } else {
@@ -704,8 +704,8 @@ pub fn xsel<T: Copy>(bit: bool, p: &T) -> &T {
 
 /// Clear bit `b` of the X-present bitmap; true when it was set (the caller then zeroes the unknown plane).
 #[inline(always)]
-pub fn xb_clr<const N: usize>(xb: &mut [u64; N], xn: &mut u64, b: usize) -> bool {
-    let (w, m) = (b >> 6, 1u64 << (b & 63));
+pub fn xb_clr<const N: usize>(xb: &mut [u8; N], xn: &mut u64, b: usize) -> bool {
+    let (w, m) = (b >> 3, 1u8 << (b & 7));
     if xb[w] & m == 0 {
         return false;
     }
@@ -725,9 +725,9 @@ pub fn plane_nz(p: &[u64]) -> bool {
 
 /// The check behind `CARC_XB_CHECK=1` (generation time), part one: the bit of each entry (`nz[i]`: is the unknown
 /// plane of the variable on that bit non-zero; scalars only) equals it, panics with `what` otherwise.
-pub fn xb_verify_bits<const N: usize>(xb: &[u64; N], nz: &[(usize, bool)], what: &str) {
+pub fn xb_verify_bits<const N: usize>(xb: &[u8; N], nz: &[(usize, bool)], what: &str) {
     for (b, z) in nz {
-        let set = xb[b >> 6] & (1u64 << (b & 63)) != 0;
+        let set = xb[b >> 3] & (1u8 << (b & 7)) != 0;
         assert!(
             set == *z,
             "xb invariant ({what}): bit {b} is {set}, unknown plane non-zero is {z}"
@@ -737,7 +737,7 @@ pub fn xb_verify_bits<const N: usize>(xb: &[u64; N], nz: &[(usize, bool)], what:
 
 /// Part two: the count `xn` is the number of set bits; also a census of the count on stderr every 100 000 checks
 /// (how often is any unknown plane live?).
-pub fn xb_verify_count<const N: usize>(xb: &[u64; N], xn: u64, what: &str) {
+pub fn xb_verify_count<const N: usize>(xb: &[u8; N], xn: u64, what: &str) {
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static LIVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let c = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -758,9 +758,9 @@ pub fn xb_verify_count<const N: usize>(xb: &[u64; N], xn: u64, what: &str) {
 }
 
 /// [`xb_verify`] for the shadow-X bitmap: the bit is set exactly when the shadow's unknown plane is non-zero.
-pub fn nb_verify<const N: usize>(nb: &[u64; N], nz: &[(usize, bool)], what: &str) {
+pub fn nb_verify<const N: usize>(nb: &[u8; N], nz: &[(usize, bool)], what: &str) {
     for (b, z) in nz {
-        let set = nb[b >> 6] & (1u64 << (b & 63)) != 0;
+        let set = nb[b >> 3] & (1u8 << (b & 7)) != 0;
         assert!(
             set == *z,
             "nb invariant ({what}): bit {b} is {set}, shadow unknown plane non-zero is {z}"

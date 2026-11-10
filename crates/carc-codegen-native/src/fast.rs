@@ -396,7 +396,7 @@ pub(crate) fn xbit(v: usize) -> Option<usize> {
 
 /// Number of `u64` words of the bitmap (at least one when any variable has a bit).
 pub(crate) fn xb_words() -> usize {
-    QBIT.with(|c| c.borrow().len()).div_ceil(64).max(1)
+    QBIT.with(|c| c.borrow().len()).div_ceil(8).max(1)
 }
 
 /// Is the non-blocking shadow of a two-plane variable of logical width `qw` two plane fields (`nv<N>`, `nx<N>`)?
@@ -429,12 +429,12 @@ pub(crate) fn xnb_gate(pre: &str, v: usize) -> Option<String> {
 
 /// `(word, mask)` of the bit of variable `v`.
 fn xb_wm(v: usize) -> Option<(usize, u64)> {
-    xbit(v).map(|b| (b >> 6, 1u64 << (b & 63)))
+    xbit(v).map(|b| (b >> 3, 1u64 << (b & 7)))
 }
 
 /// The `u64` expression that is non-zero when the bitmap says variable `v` of `pre` has an unknown bit.
 pub(crate) fn xb_test(pre: &str, v: usize) -> Option<String> {
-    xb_wm(v).map(|(w, m)| format!("({pre}.xb[{w}] & {m:#x})"))
+    xb_wm(v).map(|(w, m)| format!("(({pre}.xb[{w}] & {m:#x}) as u64)"))
 }
 
 /// The condition "the bitmap has a set bit and the one of `v` is set" (the unknown plane may be non-zero).

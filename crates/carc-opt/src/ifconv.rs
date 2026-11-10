@@ -40,7 +40,8 @@
 //! * Non-blocking, forced, released and procedural-assign stores, calls, system tasks, `Agg` and
 //!   class places keep their branches.
 //!
-//! `CARC_NO_IFCONV=1` turns the pass off. `CARC_IFCONV_LOG=1` prints the number of conversions per
+//! Off by default (`Options::ifconv`, `CARC_IFCONV=1` turns it on): measured on VeeR-EL2 dhry it adds 0.7 %
+//! instructions and moves no cycles. `CARC_IFCONV_LOG=1` prints the number of conversions per
 //! body.
 
 use crate::{Cx, Pass, Stats};
@@ -49,10 +50,6 @@ use std::collections::HashMap;
 
 /// The pass.
 pub struct IfConv;
-
-fn enabled() -> bool {
-    std::env::var_os("CARC_NO_IFCONV").is_none()
-}
 
 fn max_ops() -> usize {
     std::env::var("CARC_IFCONV_MAX")
@@ -721,7 +718,7 @@ impl Pass for IfConv {
     }
 
     fn run(&self, body: &mut Body, cx: &Cx, stats: &mut Stats) -> bool {
-        if !enabled() || crate::cfg::has_fork(body) || body.blocks.len() < 3 {
+        if crate::cfg::has_fork(body) || body.blocks.len() < 3 {
             return false;
         }
         let limit = max_ops();

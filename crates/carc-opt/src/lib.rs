@@ -147,6 +147,9 @@ pub struct Options {
     pub gvn: bool,
     pub dce: bool,
     pub dead_storage: bool,
+    /// If-conversion of blocking-store diamonds and constant switches (`ifconv`). Off unless
+    /// `CARC_IFCONV=1`: on VeeR-EL2 it costs 0.7 % instructions for no fewer cycles.
+    pub ifconv: bool,
 }
 
 impl Default for Options {
@@ -162,6 +165,7 @@ impl Default for Options {
             gvn: true,
             dce: true,
             dead_storage: true,
+            ifconv: std::env::var_os("CARC_IFCONV").is_some(),
         }
     }
 }
@@ -214,7 +218,7 @@ fn pipeline(opts: &Options) -> Vec<Box<dyn Pass>> {
     if opts.simplify_cfg {
         v.push(Box::new(declsw::DecSw));
     }
-    if opts.simplify_cfg {
+    if opts.simplify_cfg && opts.ifconv {
         v.push(Box::new(ifconv::IfConv));
     }
     if opts.mem2reg {

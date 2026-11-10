@@ -3,7 +3,19 @@
 //! branch. Every design must behave the same before and after (the oracle of `common`).
 mod common;
 use carc_ir::*;
+use carc_opt::Options;
 use common::*;
+
+fn check_on(d: &Design, name: &str) -> (carc_opt::Stats, Design) {
+    check_opts(
+        d,
+        name,
+        &Options {
+            ifconv: true,
+            ..Options::default()
+        },
+    )
+}
 
 fn branches(d: &Design) -> usize {
     d.defs
@@ -105,7 +117,7 @@ fn diamond_triangle_and_chain_become_selects() {
         b.ret(None);
     });
     let before = branches(&d);
-    let (s, o) = check(&d, "ifconv_shapes");
+    let (s, o) = check_on(&d, "ifconv_shapes");
     assert!(s.if_converted >= 4, "{s:?}");
     // only the loop test is left
     assert!(branches(&o) < before, "{} -> {}", before, branches(&o));
@@ -151,7 +163,7 @@ fn effects_and_unknown_conditions_keep_their_branch() {
         show(b, lv);
         b.ret(None);
     });
-    let (s, _) = check(&d, "ifconv_keeps");
+    let (s, _) = check_on(&d, "ifconv_keeps");
     assert_eq!(s.if_converted, 0, "{s:?}");
 }
 
@@ -236,7 +248,7 @@ fn constant_switch_becomes_a_select_chain() {
         b.switch_to(exit);
         b.ret(None);
     });
-    let (s, o) = check(&d, "ifconv_switch");
+    let (s, o) = check_on(&d, "ifconv_switch");
     assert!(s.if_converted >= 1, "{s:?}");
     assert!(
         !o.defs
@@ -301,7 +313,7 @@ fn unique_case_keeps_its_check_and_loses_the_dispatch() {
         b.switch_to(exit);
         b.ret(None);
     });
-    let (s, o) = check(&d, "ifconv_unique");
+    let (s, o) = check_on(&d, "ifconv_unique");
     assert!(s.if_converted >= 1, "{s:?}");
     for bl in o
         .defs
@@ -356,6 +368,6 @@ fn store_on_one_arm_keeps_the_local_through_a_read() {
         b.switch_to(exit);
         b.ret(None);
     });
-    let (s, _) = check(&d, "ifconv_keep_read");
+    let (s, _) = check_on(&d, "ifconv_keep_read");
     assert!(s.if_converted >= 1, "{s:?}");
 }

@@ -393,6 +393,28 @@ fn net_written_by_several_processes_through_an_output_reg() {
     );
 }
 
+/// Every four-state operator at the widths of the plane types (7: `u8`, 33: `u64`, 65: `u128`, 129 and 200: limbs),
+/// signed and unsigned, with registers that hold X and an intermittent X source: native (the plane arithmetic of
+/// `carcilator_rt::native::qp`, in the fast and the four-state bodies) equals the interpreter.
+#[test]
+fn four_state_operators_at_every_plane_width_equal_the_interpreter() {
+    let out = reducer("xspec_xform_ops", true);
+    assert!(
+        out.lines().count() >= 100,
+        "the probe printed too little:\n{out}"
+    );
+    // the generated bodies use the typed planes, not the register type `Q` nor a `BitVec` per operation
+    let src = last_source();
+    assert!(
+        src.contains("Qn::<"),
+        "no typed plane values in the four-state bodies"
+    );
+    assert!(
+        !src.contains("Q::bin(") && !src.contains("Q::un("),
+        "a four-state body still calls the run-time operator of `Q`"
+    );
+}
+
 #[test]
 #[ignore]
 fn dump_source() {

@@ -102,11 +102,25 @@ endmodule
 //// PROBE implication
 module t;
   class C; rand bit s; rand bit [3:0] x; constraint c { s -> x == 4'd9; } endclass
-  C o = new; int ok = 1, nz = 0, n1 = 0;
+  C o = new; int ok = 1, nz = 0, n1 = 0, n0 = 0;
+  int cnt[16];
+  // LRM 18.5.9: "all combinations of legal values have the same probability". {s,x} has 17 legal combinations
+  // ({1,9} and {0,0..15}), so with 3400 draws each is expected 200 times (sigma = sqrt(3400 * 1/17 * 16/17) = 13.7).
+  // The antecedent false leaves x free (18.5.5, "unconstrained"): every x shows up with s == 0, each about 200 times
+  // (bounds: expectation +-6 sigma, a false failure has probability below 1e-8); {1,9} is drawn 200 +- 82 times.
   initial begin
-    for (int i = 0; i < 400; i++) begin void'(o.randomize()); if (o.s && o.x != 9) ok = 0; if (o.s) n1++; if (!o.s && o.x != 9) nz++; end
+    for (int i = 0; i < 3400; i++) begin
+      void'(o.randomize());
+      if (o.s && o.x != 9) ok = 0;
+      if (o.s) n1++; else begin n0++; cnt[o.x]++; end
+      if (!o.s && o.x != 9) nz++;
+    end
     chk("18.5.6.implication-holds", ok);
-    chk("18.5.6.implication-antecedent-false-free", nz > 100 && n1 > 100);
+    begin
+      int free_ok = (n1 >= 118 && n1 <= 282) && (nz >= 2918 && nz <= 3082);
+      for (int v = 0; v < 16; v++) if (cnt[v] < 118 || cnt[v] > 282) free_ok = 0;
+      chk("18.5.6.implication-antecedent-false-free", free_ok);
+    end
     $finish;
   end
 endmodule

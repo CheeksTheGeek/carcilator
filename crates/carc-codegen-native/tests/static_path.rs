@@ -903,6 +903,48 @@ fn clocked_units_run_from_the_dirty_mask() {
     );
 }
 
+/// The dirty-bit dispatchers test each bit in turn (`if s.cm[0] & fw & 0x1u64 != 0 { .. }`) instead of
+/// jumping through a table on the first set bit: an indirect jump whose target is data mispredicted
+/// (VeeR-EL2 dhry: 25 M of 28 M branch misses). `crun0`, `ccm0` and every `dw<N>` have no `match`
+/// and no `trailing_zeros`, the design still equals the interpreter, and `CARC_DISPATCH_TABLE=1`
+/// keeps the tables (red first: that is the old source).
+#[test]
+fn dirty_bit_dispatchers_test_each_bit_in_turn() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unit_rounds.sv");
+    let body = |src: &str, head: &str| -> String {
+        let t = src.split(head).nth(1).expect("function in the source");
+        t.split("\n}\n").next().unwrap_or("").to_string()
+    };
+    for table in [false, true] {
+        unsafe {
+            if table {
+                std::env::set_var("CARC_DISPATCH_TABLE", "1");
+            } else {
+                std::env::remove_var("CARC_DISPATCH_TABLE");
+            }
+        }
+        let d = elaborate_file(&path);
+        let want = interp(&d);
+        let got = run_generated(&d, if table { "disp_table" } else { "disp_seq" });
+        unsafe { std::env::remove_var("CARC_DISPATCH_TABLE") };
+        assert_eq!(want, got, "native differs from the interpreter (table {table})");
+        let src = last_source();
+        let crun = body(&src, "fn crun0(");
+        let ccm = body(&src, "fn ccm0(");
+        let tz = crun.contains("trailing_zeros") || ccm.contains("trailing_zeros");
+        assert_eq!(tz, table, "table {table}: crun0/ccm0 use trailing_zeros = {tz}");
+        assert_eq!(
+            crun.contains("match b"),
+            table,
+            "table {table}: crun0 has a match on the bit"
+        );
+        if !table {
+            assert!(crun.contains("if s.cm[0] & fw & 0x"), "{crun}");
+        }
+    }
+}
+
 /// A clocked group whose units all run when it fires is emitted straight-line even when other
 /// groups of the design keep the bit dispatch: `unit_rounds.sv` has a gated domain whose only unit
 /// prints (always runs) beside a domain with skippable flops. The dispatch stays for the second,

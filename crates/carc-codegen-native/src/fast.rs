@@ -458,8 +458,34 @@ pub(crate) fn quad_w(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     if !QUAD_NATIVE.with(|c| c.borrow().contains(&(def.index(), v.index()))) {
         return None;
     }
-    d.types.bits_info(d.defs[def].vars[v].ty).map(|i| i.width)
+    let ty = d.defs[def].vars[v].ty;
+    d.types
+        .bits_info(ty)
+        .map(|i| i.width)
+        .or_else(|| flat_geometry(d, ty).map(|(ew, len)| ew * len as u32))
 }
+
+/// Element width and element count of an unpacked array of four-state elements wider than
+/// [`MAX_QUAD`] bits (all dimensions flattened), the shape a *flat* two-plane array has: the
+/// whole array is one two-plane field of `len * ew` bits, element `p` at bit `p * ew` (lane v8-xspec5).
+pub(crate) fn flat_geometry(d: &Design, ty: carc_ir::TypeId) -> Option<(u32, usize)> {
+    let mut t = ty;
+    let mut len = 1usize;
+    let mut any = false;
+    while let Type::Unpacked { elem, range } = d.types.get(t) {
+        len = len.checked_mul(range.len() as usize)?;
+        t = *elem;
+        any = true;
+    }
+    let i = d.types.bits_info(t)?;
+    let total = u64::from(i.width).checked_mul(len as u64)?;
+    (any && i.four_state && i.width > MAX_QUAD && total <= u64::from(MAX_QFLAT))
+        .then_some((i.width, len))
+}
+
+/// Widest flat two-plane array, in bits of one plane.
+pub(crate) const MAX_QFLAT: u32 = 1 << 20;
+
 
 /// Width of a four-state variable that could be a native two-plane field.
 pub(crate) fn quad_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
@@ -2617,6 +2643,14 @@ impl<'a> Fast<'a> {
                                     }
                                 }
                                 l.root = Root::LArr(name, lin);
+                                l.pty = Pty::T(*elem);
+                                return Ok(l);
+                            }
+                            if matches!(l.root, Root::QF(..)) {
+                                // an element of a flat two-plane array: bits of the one field
+                                let stride = flat_bits(types, *elem);
+                                l.off = l.off.add(scale_off(upos(idx, range), i64::from(stride)));
+                                l.w = stride;
                                 l.pty = Pty::T(*elem);
                                 return Ok(l);
                             }
@@ -6292,6 +6326,26 @@ fn local_array(d: &Design, t: carc_ir::TypeId) -> Res<(u32, usize)> {
 }
 
 /// Linear position `prev * len + pos` of nested unpacked dimensions.
+/// `pos * stride` of an element position.
+fn scale_off(pos: Off, stride: i64) -> Off {
+    match pos {
+        Off::Never => Off::Never,
+        Off::Const(p) => Off::Const(p * stride),
+        Off::Dyn(e) => Off::Dyn(format!("{e}.map(|p| p * {stride}i64)")),
+    }
+}
+
+/// Bits of a (possibly unpacked) type once flattened: the leaf width times the element counts.
+fn flat_bits(types: &carc_ir::TypeTable, t: carc_ir::TypeId) -> u32 {
+    let mut n = 1u32;
+    let mut leaf = t;
+    while let Type::Unpacked { elem, range } = types.get(leaf) {
+        n = n.saturating_mul(range.len());
+        leaf = *elem;
+    }
+    n.saturating_mul(types.bits_info(leaf).map_or(1, |i| i.width))
+}
+
 fn lin_off(prev: Off, len: i64, pos: Off) -> Off {
     match (prev, pos) {
         (Off::Never, _) | (_, Off::Never) => Off::Never,

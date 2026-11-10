@@ -9804,6 +9804,92 @@ fn var_is_four_state(d: &Design, var: &carc_ir::Var) -> bool {
     d.types.bits_info(var.ty).is_some_and(|i| i.four_state)
 }
 
+/// Of the flat two-plane array candidates `cand` those the emitters cannot address element by
+/// element: a place that names the whole array or one of its rows (a copy, a call argument, a
+/// `$display` of it) or an event term on it. They keep the kernel's storage.
+fn flat_whole_uses(
+    d: &Design,
+    top_def: carc_ir::DefId,
+    cand: &BTreeSet<usize>,
+) -> BTreeSet<usize> {
+    use carc_ir::{Arg, Place};
+    let dd = &d.defs[top_def];
+    let mut bad: BTreeSet<usize> = BTreeSet::new();
+    let dims = |v: usize| {
+        let mut t = dd.vars[carc_ir::VarId::new(v)].ty;
+        let mut n = 0;
+        while let carc_ir::Type::Unpacked { elem, .. } = d.types.get(t) {
+            n += 1;
+            t = *elem;
+        }
+        n
+    };
+    let check = |p: &Place, bad: &mut BTreeSet<usize>| {
+        let mut stack = vec![p];
+        while let Some(p) = stack.pop() {
+            if let Place::Concat(ps) = p {
+                stack.extend(ps.iter());
+                continue;
+            }
+            let mut q = p;
+            let mut idx = 0;
+            let v = loop {
+                match q {
+                    Place::Var(v) => break Some(v.index()),
+                    Place::Hier(h, v) if h.steps.is_empty() => break Some(v.index()),
+                    Place::Index(b, _) => {
+                        idx += 1;
+                        q = b;
+                    }
+                    Place::Slice(b, ..) | Place::Field(b, _) => {
+                        // a part select or a member below an element
+                        idx += 1000;
+                        q = b;
+                    }
+                    _ => break None,
+                }
+            };
+            if let Some(v) = v
+                && cand.contains(&v)
+                && idx < dims(v)
+            {
+                bad.insert(v);
+            }
+        }
+    };
+    for body in dd.bodies.iter() {
+        for vd in body.values.iter() {
+            match &vd.op {
+                Op::Read(p) | Op::Triggered(p) | Op::Trigger(p) | Op::NbTrigger(p) => {
+                    check(p, &mut bad)
+                }
+                Op::Write { place, .. } => check(place, &mut bad),
+                Op::Agg { target, .. } => check(target, &mut bad),
+                Op::Call { args, .. } | Op::SysCall(_, args) | Op::DpiCall { args, .. } => {
+                    for a in args {
+                        if let Arg::Place(p) = a {
+                            check(p, &mut bad);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for p in dd.procs.iter() {
+        if let carc_ir::Sensitivity::Explicit(ev) = &p.sens {
+            for t in &ev.terms {
+                if let Some(c) = var_cell(&t.place)
+                    && cand.contains(&c)
+                {
+                    bad.insert(c);
+                }
+            }
+        }
+    }
+    bad
+}
+
 fn quad_native_set(
     d: &Design,
     an: &carc_analyze::Analysis,
@@ -9938,7 +10024,35 @@ fn quad_native_set(
             arr_cand.insert(vid.index());
         }
     }
-    if cand.is_empty() && arr_cand.is_empty() {
+    // Arrays of four-state elements wider than 64 bits: one flat two-plane field (lane v8-xspec5)
+    let mut flat_cand: BTreeSet<usize> = BTreeSet::new();
+    if crate::fast::xspec_on() && std::env::var_os("CARC_NO_QFLAT").is_none() {
+        for (vid, var) in dd.vars.iter_enumerated() {
+            if var.init.is_some()
+                || var.attrs.public
+                || var.attrs.public_rd
+                || var.attrs.forceable
+                || var.attrs.proc_tri
+                || crate::fast::is_excluded(top_def.index(), vid.index())
+                || crate::fast::flat_geometry(d, var.ty).is_none()
+            {
+                continue;
+            }
+            match &var.kind {
+                VarKind::Variable { .. } => {}
+                VarKind::Net {
+                    resolution: Resolution::Wire,
+                    ..
+                } if writers_ok(vid.index()) => {}
+                _ => continue,
+            }
+            flat_cand.insert(vid.index());
+        }
+        for v in flat_whole_uses(d, top_def, &flat_cand) {
+            flat_cand.remove(&v);
+        }
+    }
+    if cand.is_empty() && arr_cand.is_empty() && flat_cand.is_empty() {
         return out;
     }
     // Without a schedule (the set the schedule itself is made with) no unit counts as static, so
@@ -10046,6 +10160,20 @@ fn quad_native_set(
             && (!net || (!touched.contains(&v) && !zdriven.contains(&v)))
         {
             out.insert((top_def.index(), v));
+        }
+    }
+    for v in flat_cand {
+        let net = matches!(
+            dd.vars[carc_ir::VarId::new(v)].kind,
+            VarKind::Net { .. }
+        );
+        if !touched.contains(&v) && !conn_touched.contains(&v) && !(net && zdriven.contains(&v)) {
+            out.insert((top_def.index(), v));
+        } else if log {
+            eprintln!(
+                "carc-native: flat two-plane array `{}` is touched by event-driven code",
+                dd.vars[carc_ir::VarId::new(v)].name.as_str()
+            );
         }
     }
     for v in cand {

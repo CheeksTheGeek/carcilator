@@ -166,6 +166,11 @@ fn nets_driven_in_parts_and_arrays_of_nets() {
 }
 
 #[test]
+fn arrays_of_wide_four_state_elements_are_flat_two_plane_fields() {
+    reducer("xspec_wide_array", true);
+}
+
+#[test]
 fn units_reading_small_four_state_arrays_take_the_fast_body() {
     reducer("xspec_array_read", true);
     // the readers have fast bodies now: more than the entry of a reader of an array that is not tested

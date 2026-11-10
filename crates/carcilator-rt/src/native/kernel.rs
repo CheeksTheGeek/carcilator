@@ -433,6 +433,9 @@ pub struct Thread<W> {
     /// fires (a combinational process waits on the same cells every time), so a run does not
     /// build, sort in and sweep out a new one.
     pub persist: bool,
+    /// Threads that wait on the same terms as this one and run right after it in the same
+    /// activation instead of being woken on their own ([`Kernel::batch_join`]).
+    pub batch: Vec<u32>,
     /// Block a thread whose first part ran as a static unit resumes at (`u32::MAX`: none); set
     /// by [`Kernel::delay_cont`] / [`Kernel::subscribe_cont`], read once by the thread function.
     pub cont: u32,
@@ -730,6 +733,8 @@ pub struct Kernel<W> {
     cell_stats: Vec<[u64; 3]>,
     /// Counters the generated code bumps (`CARC_PROF_GEN=1`): comb steps run, clocked unit calls.
     pub counts: [u64; 16],
+    /// Batch leaders by key ([`Kernel::batch_join`]).
+    batch_leaders: std::collections::HashMap<u64, u32>,
     /// Zero-delay loop guard (0 = 50 million).
     pub max_activations: u64,
     /// `CARC_RT_LOOPDIAG`: histogram of the thread activations of the last 100000 before the
@@ -1121,6 +1126,7 @@ impl<W> Kernel<W> {
                 Vec::new()
             },
             counts: [0; 16],
+            batch_leaders: std::collections::HashMap::new(),
             max_activations: std::env::var("CARC_RT_MAXACT")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -1393,6 +1399,7 @@ impl<W> Kernel<W> {
             rearm: false,
             run_gen: 0,
             persist: false,
+            batch: Vec::new(),
             cont: u32::MAX,
             level: 0,
             prog: u32::MAX,
@@ -1790,6 +1797,35 @@ impl<W> Kernel<W> {
         self.subscribe(tid, terms);
     }
 
+    /// A run-to-completion `always @(list)` with a persistent waiter joins the batch of the
+    /// processes that named the same `key` (identical event terms and region). The newest process
+    /// is the leader and arms the one waiter (`true`); the earlier leader's waiter is retired and
+    /// it, with the earlier members, runs right after the leader in the same activation. Static
+    /// `always` threads wake in descending creation order (`wkey`), which is the order the batch
+    /// runs in. Hundreds of concurrent assertions on one clock cost one wake instead of one each.
+    /// `CARC_NO_BATCH=1` = every process keeps its own waiter.
+    pub fn batch_join(&mut self, key: u64, tid: u32) -> bool {
+        if std::env::var_os("CARC_NO_BATCH").is_some() || !self.th[tid as usize].static_always {
+            return true;
+        }
+        if let Some(old) = self.batch_leaders.insert(key, tid) {
+            let mut members = std::mem::take(&mut self.th[old as usize].batch);
+            members.push(old);
+            self.th[tid as usize].batch = members;
+            // the old leader's waiter is stale from now on (swept at the next notification)
+            self.th[old as usize].epoch += 1;
+        }
+        true
+    }
+
+    fn run_batch(&mut self, w: &mut W, leader: u32) {
+        let members = std::mem::take(&mut self.th[leader as usize].batch);
+        for &m in members.iter().rev() {
+            self.run_thread(w, m);
+        }
+        self.th[leader as usize].batch = members;
+    }
+
     /// `subscribe` for a static `always @(list)` whose list could not be evaluated yet (a null
     /// class handle): when any of `terms` fires, the thread is woken only to arm itself again
     /// ([`Kernel::take_rearm`]), not to run its body.
@@ -1927,6 +1963,20 @@ impl<W> Kernel<W> {
 
     fn notify_now(&mut self, cell: u32, now: Now<'_>) {
         if self.defer_notes {
+            // A comb process that stores into a wide variable many times (a loop of part
+            // selects) updates its pending value in place instead of building a `BitVec` of the
+            // whole variable per store.
+            if let Now::Words(w, ws) = now
+                && let Some(e) = self.pending.iter_mut().find(|e| e.0 == cell)
+                && let Pending::Big(b) = &mut e.1
+                && b.width() == w
+                && ws.len() == (w as usize).div_ceil(64)
+            {
+                for (i, x) in ws.iter().enumerate() {
+                    b.set_limb(i, *x, 0);
+                }
+                return;
+            }
             let p = match now {
                 Now::Big(b) => Pending::Big(b.clone()),
                 Now::Val(v) => Pending::Val(v.clone()),
@@ -2731,6 +2781,9 @@ impl<W> Kernel<W> {
                         prof::set(0);
                     }
                     self.run_thread(w, t);
+                    if !self.th[t as usize].batch.is_empty() {
+                        self.run_batch(w, t);
+                    }
                 }
             }
             Item::Write(f) => {

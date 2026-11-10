@@ -852,3 +852,20 @@ It gates items 1 and 2 below; the others (3, 4, 5, 6) are plain fixes with no Ve
 * **Regress shim** passes `--legacy-random-stream` (with `--no-dump-lrm`): Verilator's seed goldens
   (`t_x_rand_stability*`, `t_runflag_seed`) are drawn from its single global stream. The interpreter model path
   (`-cc --exe` driver) used to ignore the flag (the model's steps run on the shared context).
+
+## Event-driven concurrent assertions (lane v8-calperf)
+
+Performance, not semantics; one ordering detail is recorded here. Since lane v8-fsva every concurrent assertion is
+a Reactive-region process (IEEE 1800-2023 16.14.1), which the static schedule does not take, so Caliptra's 540
+assertions were event-driven threads (42 % of the hello run: each copied a 12 818-bit struct three times per clock).
+
+* Event-driven bodies read a wide native field in place through output tasks, assertion-control queries and chains of
+  selects (`kv.e[slot].data[dw]`): `body.rs` `lazy_reads`, `lazy_win`. `CARC_NO_LAZY_CHAIN=1` / `CARC_NO_LAZY_READ=1`.
+* A run-to-completion `always @(list)` keeps one persistent waiter in the general emitter too
+  (`CARC_NO_PERSIST_GENERAL=1`).
+* **Assertions of one clock share one waiter** (`Kernel::batch_join`, `CARC_NO_BATCH=1` = old): concurrent assertion
+  processes with identical event terms run one directly after the other in the activation of the newest one, in
+  descending creation order, which is the order the kernel woke them in before. A Reactive process of the same clock that is not
+  an assertion and was created between two members (a `$past` chain, a clocking drive) now runs after the later
+  member instead of between them; assertions only write their own state and report through action blocks, so only
+  the order of output lines of two reports in one tick could differ.

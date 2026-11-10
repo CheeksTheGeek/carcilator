@@ -668,6 +668,24 @@ pub(crate) struct Em<'a, 'b> {
     /// or dynamic select of at most 128 bits reads the words in place (`w_get`) instead of building
     /// a `BitVec` of the whole field (`CARC_NO_LAZY_WIDE=1` = off).
     lazy_wide: std::collections::BTreeMap<ValueId, (u32, String)>,
+    /// A select inside a lazy wide read that is itself only selected from: value -> window. Never
+    /// built as a value (`CARC_NO_LAZY_CHAIN=1` = off).
+    lazy_win: std::collections::BTreeMap<ValueId, LazyWin>,
+}
+
+/// A select of a lazy wide read that is only selected from, kept as text (see `Em::lazy_win`).
+#[derive(Clone)]
+struct LazyWin {
+    /// Width of the native field and its place.
+    wd: u32,
+    place: String,
+    /// `Option<i64>` expression: the first bit of the window in the field, `None` when the select
+    /// that made the window is not entirely inside its parent (then `mat` has the exact value).
+    base: String,
+    /// Width of the window.
+    win: u32,
+    /// The window as a built `BitVec`, exactly as the select would have computed it.
+    mat: String,
 }
 
 fn rust_str(s: &str) -> String {
@@ -709,6 +727,7 @@ impl<'a, 'b> Em<'a, 'b> {
             lazy: std::cell::OnceCell::new(),
             lazy_expr: std::collections::BTreeMap::new(),
             lazy_wide: std::collections::BTreeMap::new(),
+            lazy_win: std::collections::BTreeMap::new(),
         }
     }
 
@@ -726,11 +745,25 @@ impl<'a, 'b> Em<'a, 'b> {
                 || self.frame.is_some()
                 || self.asyn
                 || body.may_suspend()
-                || body.values.iter().any(|vd| {
-                    matches!(
-                        vd.op,
-                        Op::Call { .. } | Op::DpiCall { .. } | Op::SysCall(..) | Op::Dpi(..)
-                    )
+                || body.values.iter().any(|vd| match &vd.op {
+                    Op::Call { .. } | Op::DpiCall { .. } | Op::Dpi(..) => true,
+                    // an output task, a `$finish` and the assertion-control query read their
+                    // arguments and change no variable (an `output`/`ref` argument would)
+                    Op::SysCall(f, args) => {
+                        !(matches!(
+                            f,
+                            SysFn::Display { .. }
+                                | SysFn::Severity { .. }
+                                | SysFn::Finish { .. }
+                                | SysFn::Stop { .. }
+                                | SysFn::StopIgnored
+                                | SysFn::AssertCtlGet { .. }
+                                | SysFn::Time
+                                | SysFn::STime
+                                | SysFn::RealTime
+                        ) && args.iter().all(|a| matches!(a, Arg::Val(_))))
+                    }
+                    _ => false,
                 })
             {
                 return out;
@@ -772,6 +805,18 @@ impl<'a, 'b> Em<'a, 'b> {
                     && uses.get(&id) == Some(&true)
                 {
                     out.insert(id);
+                }
+            }
+            // A select of a lazy read that is itself only the operand of selects (`kv.e[s].data[w]`)
+            // is a window on the same field: no value is built for it.
+            if std::env::var_os("CARC_NO_LAZY_CHAIN").is_none() {
+                for (id, vd) in body.values.iter_enumerated() {
+                    if let Op::Extract { value, .. } = &vd.op
+                        && out.contains(value)
+                        && uses.get(&id) == Some(&true)
+                    {
+                        out.insert(id);
+                    }
                 }
             }
             out
@@ -2539,6 +2584,93 @@ impl<'a, 'b> Em<'a, 'b> {
                 let Rt::Bits { w, four, .. } = self.rtv(ty)? else {
                     return unsup("extract of a non-bit result");
                 };
+                // a window on a lazy wide read (`kv.e[slot].data[dw]` selects twice from the field)
+                let window = self
+                    .lazy_wide
+                    .get(value)
+                    .map(|(wd, p)| LazyWin {
+                        wd: *wd,
+                        place: p.clone(),
+                        base: "Some(0i64)".to_string(),
+                        win: *wd,
+                        mat: format!("bvw({wd}, &{p})"),
+                    })
+                    .or_else(|| self.lazy_win.get(value).cloned());
+                if let Some(ws) = window {
+                    let lo = self.idx_expr(*lsb);
+                    if self.lazy_reads().contains(&vid) {
+                        // this select is only selected from: a window, nothing is built
+                        let konst = lo
+                            .strip_prefix("Some(")
+                            .and_then(|o| o.strip_suffix("i64)"))
+                            .and_then(|o| o.parse::<i64>().ok());
+                        let base = match (
+                            konst,
+                            ws.base
+                                .strip_prefix("Some(")
+                                .and_then(|b| b.strip_suffix("i64)"))
+                                .and_then(|b| b.parse::<i64>().ok()),
+                        ) {
+                            (Some(a), Some(b))
+                                if a >= 0 && a + i64::from(*width) <= i64::from(ws.win) =>
+                            {
+                                format!("Some({}i64)", b + a)
+                            }
+                            _ => format!(
+                                "match ({}, {lo}) {{ (Some(b), Some(l)) if l >= 0 && l + {width}i64 <= {}i64 => Some(b + l), _ => None }}",
+                                ws.base, ws.win
+                            ),
+                        };
+                        let mat = format!("ops::extract(&{}, {lo}, {width}, {w}, {four})", ws.mat);
+                        self.lazy_win.insert(
+                            vid,
+                            LazyWin {
+                                wd: ws.wd,
+                                place: ws.place,
+                                base,
+                                win: *width,
+                                mat,
+                            },
+                        );
+                        return Ok(());
+                    }
+                    if self.lazy_win.contains_key(value) {
+                        let LazyWin {
+                            wd,
+                            place,
+                            base,
+                            win,
+                            mat,
+                            ..
+                        } = &ws;
+                        let typed = self
+                            .tv(vid)
+                            .filter(|(tw, _)| *tw == *width && *width <= 128);
+                        if let Some((tw, _)) = typed {
+                            // an integer result: the words are read straight into it
+                            let t = crate::fast::ty(tw);
+                            let e = format!(
+                                "{{ let lo = {lo}; match ({base}, lo) {{ (Some(b), Some(l)) if l >= 0 && l + {width}i64 <= {win}i64 => w_get(&{place}, {wd}, b + l, {width}) as {t}, _ => ub(&ops::extract(&{mat}, lo, {width}, {w}, {four})) as {t} }} }}"
+                            );
+                            self.assign_t(vid, &e);
+                            return Ok(());
+                        }
+                        let fast = if *width > 128 {
+                            format!(
+                                "ops::extract_words(&{place}, {wd}, Some(b + l), {width}, {w}, {four})"
+                            )
+                        } else {
+                            format!(
+                                "ops::fit(bv({width}, w_get(&{place}, {wd}, b + l, {width})), {w}, {four})"
+                            )
+                        };
+                        let e = format!(
+                            "{{ let lo = {lo}; match ({base}, lo) {{ (Some(b), Some(l)) if l >= 0 && l + {width}i64 <= {win}i64 => {fast}, _ => ops::extract(&{mat}, lo, {width}, {w}, {four}) }} }}"
+                        );
+                        self.assign(vid, &e);
+                        return Ok(());
+                    }
+                }
                 if let Some((wd, place)) = self.lazy_wide.get(value).cloned()
                     && *width > 128
                 {
@@ -2552,6 +2684,14 @@ impl<'a, 'b> Em<'a, 'b> {
                     && *width <= 128
                 {
                     let idx = self.idx_expr(*lsb);
+                    if let Some((tw, _)) = self.tv(vid).filter(|(tw, _)| *tw == *width) {
+                        let t = crate::fast::ty(tw);
+                        let e = format!(
+                            "{{ let lo = {idx}; match lo {{ Some(l) if l >= 0 && l + {width}i64 <= {wd}i64 => w_get(&{place}, {wd}, l, {width}) as {t}, _ => ub(&ops::extract(&bvw({wd}, &{place}), lo, {width}, {w}, {four})) as {t} }} }}"
+                        );
+                        self.assign_t(vid, &e);
+                        return Ok(());
+                    }
                     let e = format!(
                         "{{ let lo = {idx}; match lo {{ Some(l) if l >= 0 && l + {width}i64 <= {wd}i64 => ops::fit(bv({width}, w_get(&{place}, {wd}, l, {width})), {w}, {four}), _ => ops::extract(&bvw({wd}, &{place}), lo, {width}, {w}, {four}) }} }}"
                     );
@@ -4889,10 +5029,19 @@ impl<'a, 'b> Em<'a, 'b> {
                 types,
                 directives,
             } => {
-                let e = format!(
-                    "BitVec::from_u64({out_w}, u64::from(k.ctx.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives})))"
-                );
-                self.assign(vid, &e);
+                if let Some((w, _)) = self.tv(vid) {
+                    // an integer result: no `BitVec` to build and drop per query
+                    let e = format!(
+                        "(u64::from(k.ctx.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives})) as {})",
+                        crate::fast::ty(w)
+                    );
+                    self.assign_t(vid, &e);
+                } else {
+                    let e = format!(
+                        "BitVec::from_u64({out_w}, u64::from(k.ctx.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives})))"
+                    );
+                    self.assign(vid, &e);
+                }
             }
             SysFn::StopIgnored => {
                 let e = format!(

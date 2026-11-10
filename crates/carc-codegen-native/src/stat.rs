@@ -9804,6 +9804,54 @@ fn var_is_four_state(d: &Design, var: &carc_ir::Var) -> bool {
     d.types.bits_info(var.ty).is_some_and(|i| i.four_state)
 }
 
+/// The variables every write to which, in every unit, is a blocking store of the same constant bit
+/// pattern without X or Z bits (and that at least one unit writes).
+fn equal_const_nets(
+    d: &Design,
+    top_def: carc_ir::DefId,
+    an: &carc_analyze::Analysis,
+) -> BTreeSet<usize> {
+    use carc_ir::{Const, Place};
+    let dd = &d.defs[top_def];
+    let mut seen: HashMap<usize, Option<carc_ir::ConstBits>> = HashMap::new();
+    for (_, unit) in an.defs[top_def].units.iter_enumerated() {
+        let bid = match unit.origin {
+            UnitOrigin::Proc(p) => dd.procs[p].body,
+            UnitOrigin::Conn { body, .. } => body,
+        };
+        let body = &dd.bodies[bid];
+        for vd in body.values.iter() {
+            let Op::Write { place, value, kind } = &vd.op else {
+                continue;
+            };
+            let mut cells = Vec::new();
+            var_cells(place, &mut cells);
+            let konst = match (&body.values[*value].op, place, kind) {
+                (Op::Const(Const::Bits(b)), Place::Var(_), carc_ir::WriteKind::Blocking)
+                    if b.unknown.iter().all(|u| *u == 0) =>
+                {
+                    Some(b.clone())
+                }
+                _ => None,
+            };
+            for c in cells {
+                match (seen.get(&c), &konst) {
+                    (None, k) => {
+                        seen.insert(c, k.clone());
+                    }
+                    (Some(Some(a)), Some(b)) if a == b => {}
+                    _ => {
+                        seen.insert(c, None);
+                    }
+                }
+            }
+        }
+    }
+    seen.into_iter()
+        .filter_map(|(v, k)| k.map(|_| v))
+        .collect()
+}
+
 /// Of the flat two-plane array candidates `cand` those the emitters cannot address element by
 /// element: a place that names the whole array or one of its rows (a copy, a call argument, a
 /// `$display` of it) or an event term on it. They keep the kernel's storage.
@@ -9940,9 +9988,19 @@ fn quad_native_set(
             .map(|(v, _)| *v)
             .collect()
     };
+    // Nets whose every driver stores the same known constant (`assign fill = {N{1'b0}};` once per
+    // level of a prefix tree): any number of equal strong known values resolve to that value
+    // (LRM 28.12), so the field is the plain store of each driver. `CARC_NO_QNET_CONST=1` keeps them
+    // in the kernel.
+    let const_nets: BTreeSet<usize> = if std::env::var_os("CARC_NO_QNET_CONST").is_some() {
+        BTreeSet::new()
+    } else {
+        equal_const_nets(d, top_def, an)
+    };
     let writers_ok = |v: usize| {
         let n = writers.get(&v).copied().unwrap_or(0);
-        net_writers_ok(n) || (crate::fast::xspec_on() && part_nets.contains(&v))
+        net_writers_ok(n)
+            || (crate::fast::xspec_on() && (part_nets.contains(&v) || const_nets.contains(&v)))
     };
     // nets a unit drives with a literal that has X or Z bits (`wire w = 'z`): their value before the
     // driver ran is the kernel's to resolve

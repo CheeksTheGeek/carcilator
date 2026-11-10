@@ -1548,7 +1548,10 @@ fn w_of(d: &Design, t: carc_ir::TypeId) -> Res<(u32, bool)> {
         Some(i) if (!i.four_state || xfast()) && (1..=128).contains(&i.width) => {
             Ok((i.width, i.signed))
         }
-        Some(i) if i.four_state => unsup("four-state value in the static path"),
+        Some(i) if i.four_state => unsup(format!(
+            "four-state value in the static path ({} bits)",
+            i.width
+        )),
         Some(i) => unsup(format!("value of width {} in the static path", i.width)),
         None => unsup(format!(
             "non-bit value in the static path ({})",
@@ -2585,8 +2588,26 @@ impl<'a> Fast<'a> {
             }
             Place::Local(l) => {
                 let t = self.body.locals[*l].ty;
-                if self.d.types.bits_info(t).is_some_and(|i| i.four_state) {
+                let four = self.d.types.bits_info(t).filter(|i| i.four_state);
+                if four.is_some() && xfast() && !self.local_written_first(*l) {
                     xbirth(|| "four-state local variable (starts as X)".into());
+                }
+                if let Some(i) = four
+                    && self.quad
+                    && !xfast()
+                    && !matches!(self.d.types.get(t), Type::Unpacked { .. })
+                {
+                    // the four-state body holds a four-state local as a `Q` (starts as X)
+                    if !(1..=128).contains(&i.width) {
+                        return unsup(format!("four-state local of {} bits", i.width));
+                    }
+                    return Ok(Loc {
+                        root: Root::Local(format!("l{}", l.index())),
+                        root_w: i.width,
+                        off: Off::Const(0),
+                        w: i.width,
+                        pty: Pty::T(t),
+                    });
                 }
                 if matches!(self.d.types.get(t), Type::Unpacked { .. }) {
                     local_array(self.d, t)?;
@@ -3264,6 +3285,73 @@ impl<'a> Fast<'a> {
         }
     }
 
+    /// Is the root of the place a four-state local of the body?
+    fn local_is_four(&self, p: &Place) -> bool {
+        let mut q = p;
+        loop {
+            match q {
+                Place::Local(l) => {
+                    return self
+                        .d
+                        .types
+                        .bits_info(self.body.locals[*l].ty)
+                        .is_some_and(|i| i.four_state);
+                }
+                Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => q = b,
+                _ => return false,
+            }
+        }
+    }
+
+    /// Is the first reference to the local in the entry block a whole blocking write? Then every
+    /// read is dominated by that write and the local's initial X is dead (the entry block runs
+    /// first), so the fast body needs no guard for it.
+    fn local_written_first(&self, l: carc_ir::LocalId) -> bool {
+        fn mentions(p: &Place, l: carc_ir::LocalId) -> bool {
+            match p {
+                Place::Local(x) => *x == l,
+                Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => mentions(b, l),
+                Place::Concat(ps) => ps.iter().any(|q| mentions(q, l)),
+                _ => false,
+            }
+        }
+        for &v in &self.body.blocks[self.body.entry].ops {
+            match &self.body.values[v].op {
+                Op::Write { place, kind, .. } => {
+                    if matches!(place, Place::Local(x) if *x == l)
+                        && matches!(kind, WriteKind::Blocking)
+                    {
+                        return true;
+                    }
+                    if mentions(place, l) {
+                        return false;
+                    }
+                }
+                Op::Read(p) | Op::Triggered(p) | Op::Trigger(p) | Op::NbTrigger(p) => {
+                    if mentions(p, l) {
+                        return false;
+                    }
+                }
+                Op::Call { args, .. } | Op::SysCall(_, args) | Op::DpiCall { args, .. } => {
+                    for a in args {
+                        if let carc_ir::Arg::Place(p) = a
+                            && mentions(p, l)
+                        {
+                            return false;
+                        }
+                    }
+                }
+                Op::Agg { target, .. } => {
+                    if mentions(target, l) {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// Does the place resolve to a wide (more than [`MAX_QUAD`] bits) two-plane variable?
     pub(super) fn wide_qf_place(&mut self, p: &Place) -> bool {
         matches!(self.resolve(p), Ok(Loc { root: Root::QF(..), root_w, .. }) if root_w > MAX_QUAD)
@@ -3760,6 +3848,17 @@ impl<'a> Fast<'a> {
                         self.out.push_str(&s);
                         return Ok(());
                     }
+                }
+                if self.quad
+                    && !xfast()
+                    && !matches!(place, Place::Concat(_))
+                    && let Ok(l) = self.resolve(place)
+                    && let Root::Local(_) = &l.root
+                    && self.local_is_four(place)
+                {
+                    let s = self.store_ql(&l, *value, nba)?;
+                    self.out.push_str(&s);
+                    return Ok(());
                 }
                 if self.is_wq(*value) {
                     return unsup(
@@ -5384,6 +5483,16 @@ impl<'a> Fast<'a> {
                     tyd(ew),
                     zero(ew)
                 );
+                continue;
+            }
+            if self.quad
+                && !xfast()
+                && let Some(i) = self.d.types.bits_info(l.ty).filter(|i| i.four_state)
+            {
+                if !(1..=128).contains(&i.width) || self.persist.contains(&id.index()) {
+                    return unsup(format!("four-state local of {} bits", i.width));
+                }
+                let _ = writeln!(text, "let mut l{}: Q = Q::all_x({});", id.index(), i.width);
                 continue;
             }
             let (w, _) = wl_of(self.d, l.ty)?;

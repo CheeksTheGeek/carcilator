@@ -321,6 +321,28 @@ impl Fast<'_> {
                 );
                 self.setq(vid, &e)?;
             }
+            Op::SysCall(
+                f @ (carc_ir::SysFn::CountOnes
+                | carc_ir::SysFn::OneHot
+                | carc_ir::SysFn::OneHot0
+                | carc_ir::SysFn::IsUnknown),
+                args,
+            ) if matches!(args.as_slice(), [carc_ir::Arg::Val(_)]) && !four => {
+                // only the bits that are 1 count: X is (v0, u1) and Z is (v1, u1) (LRM 20.9)
+                let carc_ir::Arg::Val(a) = &args[0] else {
+                    return unsup("system function without a value argument");
+                };
+                let ones = format!("{{ let q = {}; (q.v & !q.u).count_ones() }}", self.qx(*a)?);
+                let e = match f {
+                    carc_ir::SysFn::IsUnknown => {
+                        format!("u128::from({}.u != 0)", self.qx(*a)?)
+                    }
+                    carc_ir::SysFn::CountOnes => format!("u128::from({ones})"),
+                    carc_ir::SysFn::OneHot => format!("u128::from({ones} == 1)"),
+                    _ => format!("u128::from({ones} <= 1)"),
+                };
+                self.setq(vid, &format!("Q::int({w}, {e})"))?;
+            }
             other => return unsup(format!("op {other:?} on four-state values")),
         }
         Ok(())
@@ -534,6 +556,17 @@ impl Fast<'_> {
                 };
                 self.cell_q(&cl, w, four)
             }
+            Root::Local(n) => {
+                // a four-state local of the body is a `Q` (`let mut l<n>: Q`)
+                let cl = Loc {
+                    root: Root::Cell(n.clone()),
+                    root_w: l.root_w,
+                    off: l.off.clone(),
+                    w: l.w,
+                    pty: l.pty,
+                };
+                self.cell_q(&cl, w, four)
+            }
             Root::Arr(pre, v, o, lin) if quad_arr(self.d, *o, VarId::new(*v)).is_some() => {
                 // an element of a two-plane array: an unknown element position (or one outside
                 // the array) reads X (LRM 7.4.6)
@@ -565,6 +598,30 @@ impl Fast<'_> {
                 "four-state read of a place that is not a kernel cell or a two-plane variable",
             ),
         }
+    }
+
+    /// Statement storing the four-state `value` into a four-state local (a `Q`): the whole local,
+    /// or bits of it (a select outside the local drops the write, LRM 11.5.1).
+    pub(super) fn store_ql(&mut self, l: &Loc, value: ValueId, nba: bool) -> Res<String> {
+        let Root::Local(n) = &l.root else {
+            return unsup("not a local");
+        };
+        if nba {
+            return unsup("non-blocking write to a local");
+        }
+        let (w, lw) = (l.root_w, l.w);
+        let q = self.sq(&QSrc::Val(value), lw)?;
+        let whole = matches!(l.off, Off::Const(0)) && lw == w;
+        if whole {
+            return Ok(format!("{n} = ({q}).fit({w}, true);\n"));
+        }
+        Ok(match &l.off {
+            Off::Never => String::new(),
+            Off::Const(c) => format!("{n} = {n}.set_slice({c}i64, ({q}).fit({lw}, true));\n"),
+            Off::Dyn(e) => format!(
+                "if let Some(lb) = {e} {{ {n} = {n}.set_slice(lb, ({q}).fit({lw}, true)); }}\n"
+            ),
+        })
     }
 
     /// Statement storing the value `value` into the whole native two-plane variable `l` (a

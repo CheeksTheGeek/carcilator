@@ -171,6 +171,16 @@ fn arrays_of_wide_four_state_elements_are_flat_two_plane_fields() {
 }
 
 #[test]
+fn four_state_locals_of_static_bodies() {
+    reducer("xspec_locals", true);
+}
+
+#[test]
+fn population_counts_of_four_state_operands_count_ones_only() {
+    reducer("xspec_countones", true);
+}
+
+#[test]
 fn units_reading_small_four_state_arrays_take_the_fast_body() {
     reducer("xspec_array_read", true);
     // the readers have fast bodies now: more than the entry of a reader of an array that is not tested

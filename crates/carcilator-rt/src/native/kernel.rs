@@ -79,6 +79,9 @@ pub struct Term {
     /// `fn(&mut W, &mut Kernel<W>) -> BitVec` (the model's own `W`), evaluated when the term's
     /// event occurs; the term fires only when it returns 1.
     pub guard: Option<*const ()>,
+    /// An event term (`@(e)` on a named event kept as a value): a trigger, not a change of a
+    /// value, so the initialisation fire of `--legacy-change-init` does not apply to it.
+    pub ev: bool,
 }
 
 /// The read function of a location term.
@@ -121,6 +124,7 @@ pub fn term_cell(cell: u32, edge: Edge, now: &BitVec) -> Term {
         steps: None,
         get: None,
         guard: None,
+        ev: false,
     }
 }
 
@@ -141,6 +145,7 @@ pub fn term_u(cell: u32, edge: Edge, now: u128) -> Term {
         steps: None,
         get: None,
         guard: None,
+        ev: false,
     }
 }
 
@@ -169,6 +174,15 @@ pub fn term_val(cell: u32, now: Value) -> Term {
         steps: None,
         get: None,
         guard: None,
+        ev: false,
+    }
+}
+
+/// A watched named event kept as a whole value (`@(e)`): see [`Term::ev`].
+pub fn term_event(cell: u32, now: Value) -> Term {
+    Term {
+        ev: true,
+        ..term_val(cell, now)
     }
 }
 
@@ -194,6 +208,7 @@ pub fn term_member(cell: u32, edge: Edge, now: &Value, steps: Vec<super::dynv::S
         steps: Some(steps),
         get: None,
         guard: None,
+        ev: false,
     }
 }
 
@@ -218,6 +233,7 @@ pub fn term_bits(cell: u32, edge: Edge, now: &BitVec, lsb: i64, width: u32) -> T
         steps: None,
         get: None,
         guard: None,
+        ev: false,
     }
 }
 
@@ -240,6 +256,7 @@ pub fn term_loc(cell: u32, edge: Edge, now: Value, get: Getter) -> Term {
         steps: None,
         get: Some(get),
         guard: None,
+        ev: false,
     }
 }
 
@@ -267,6 +284,7 @@ pub fn term_nelem(cell: u32, edge: Edge, idx: u32, width: u32, now: u128) -> Ter
         steps: Some(vec![Step::Elem(idx as usize)]),
         get: None,
         guard: None,
+        ev: false,
     }
 }
 
@@ -287,6 +305,7 @@ pub fn term_nelem_big(cell: u32, edge: Edge, idx: u32, now: BitVec) -> Term {
         steps: Some(vec![Step::Elem(idx as usize)]),
         get: None,
         guard: None,
+        ev: false,
     }
 }
 
@@ -308,6 +327,7 @@ pub fn term_narr(cell: u32) -> Term {
         steps: Some(Vec::new()),
         get: None,
         guard: None,
+        ev: false,
     }
 }
 
@@ -446,6 +466,8 @@ pub struct Thread<W> {
     /// fires (a combinational process waits on the same cells every time), so a run does not
     /// build, sort in and sweep out a new one.
     pub persist: bool,
+    /// The process has a timing control for Verilator (see [`Kernel::no_init_fire`]).
+    pub no_init: bool,
     /// Threads that wait on the same terms as this one and run right after it in the same
     /// activation instead of being woken on their own ([`Kernel::batch_join`]).
     pub batch: Vec<u32>,
@@ -841,6 +863,10 @@ pub struct Kernel<W> {
     pub no_elem_notify: bool,
     initial_edges_done: bool,
     initial_changes_done: bool,
+    /// Persistent threads a real change woke before [`Kernel::fire_initial_changes`] ran: they
+    /// already ran at time 0, so the initialisation fire is merged into that run (one trigger,
+    /// as Verilator's first act iteration).
+    woke_before_init: Vec<u32>,
 }
 
 /// Runs `f` when the process exits (measurement dumps of generated code: `CARC_PROF_CL`,
@@ -1180,6 +1206,7 @@ impl<W> Kernel<W> {
             no_elem_notify: std::env::var_os("CARC_NO_ELEM_NOTIFY").is_some(),
             initial_edges_done: false,
             initial_changes_done: false,
+            woke_before_init: Vec::new(),
             static_eval: None,
             static_dirty: false,
             late_static: false,
@@ -1432,6 +1459,7 @@ impl<W> Kernel<W> {
             rearm: false,
             run_gen: 0,
             persist: false,
+            no_init: false,
             batch: Vec::new(),
             cont: u32::MAX,
             level: 0,
@@ -1817,6 +1845,13 @@ impl<W> Kernel<W> {
     fn vacate(&mut self, wid: u32) {
         self.waiters[wid as usize] = None;
         self.wgen[wid as usize] = self.wgen[wid as usize].wrapping_add(1);
+    }
+
+    /// The thread's `always @(list)` has a timing control in its body (a `#` delay, also an intra-assignment
+    /// delay of a non-blocking write): Verilator makes it a coroutine whose leading event control is a plain
+    /// wait, so `--legacy-change-init` does not fire it at initialisation.
+    pub fn no_init_fire(&mut self, tid: u32) {
+        self.th[tid as usize].no_init = true;
     }
 
     /// Has the thread a persistent subscription (see [`Thread::persist`])?
@@ -2487,6 +2522,9 @@ impl<W> Kernel<W> {
         }
         if self.th[thread as usize].persist {
             if self.running != thread + 1 {
+                if self.change_init && !self.initial_changes_done {
+                    self.woke_before_init.push(thread);
+                }
                 self.wake(thread);
             }
             return false;
@@ -3095,12 +3133,21 @@ impl<W> Kernel<W> {
         let mut due = Vec::new();
         for wt in self.waiters.iter().flatten() {
             let m = &self.th[wt.thread as usize];
-            if m.persist && m.alive && !m.comb && wt.terms.iter().any(|t| t.edge == Edge::Change) {
+            if m.persist
+                && m.alive
+                && !m.comb
+                && !m.no_init
+                && wt.terms.iter().any(|t| t.edge == Edge::Change && !t.ev)
+            {
                 due.push(wt.thread);
             }
         }
+        // a thread a real change woke at time 0 ran already: one trigger, one run
+        let woke = std::mem::take(&mut self.woke_before_init);
         for t in due {
-            self.wake(t);
+            if !woke.contains(&t) {
+                self.wake(t);
+            }
         }
     }
 

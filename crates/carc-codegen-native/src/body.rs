@@ -2177,9 +2177,14 @@ impl<'a, 'b> Em<'a, 'b> {
             {
                 return unsup("edge or part select on a non-bit variable");
             }
+            let ctor = if matches!(t.edge, Edge::Event) {
+                "term_event"
+            } else {
+                "term_val"
+            };
             let _ = writeln!(
                 s,
-                "terms.push(term_val({c}, dynv::ToVal::to_val(&{})));",
+                "terms.push({ctor}({c}, dynv::ToVal::to_val(&{})));",
                 pr.root
             );
             return Ok(s);

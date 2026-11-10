@@ -115,6 +115,7 @@ pub(crate) fn term_cells(code: &str) -> Vec<u32> {
         "term_cell(",
         "term_nu(",
         "term_val(",
+        "term_event(",
         "term_bits(",
         "term_member(",
         "term_loc(",
@@ -938,9 +939,14 @@ fn emit_proc<'a>(
         } else {
             "match snap {\n            Some(s) => k.rearm(tid, terms, s),\n            None => k.subscribe(tid, terms),\n        }"
         };
+        let noinit = if crate::design::has_timing_control(body) {
+            "k.no_init_fire(tid);\n    "
+        } else {
+            ""
+        };
         let _ = write!(
             a,
-            "fn a{tag}{n}(w: &mut World, k: &mut Kernel<World>, tid: u32, snap: Option<Terms>) {{\n    match t{tag}{n}(w, k) {{\n        Ok(terms) => {arm},\n        Err(wait) => k.subscribe_rearm(tid, wait),\n    }}\n}}\n\n"
+            "fn a{tag}{n}(w: &mut World, k: &mut Kernel<World>, tid: u32, snap: Option<Terms>) {{\n    {noinit}match t{tag}{n}(w, k) {{\n        Ok(terms) => {arm},\n        Err(wait) => k.subscribe_rearm(tid, wait),\n    }}\n}}\n\n"
         );
         out.funcs.push_str(&a);
     }

@@ -1071,3 +1071,14 @@ Remaining gaps, with the smallest failing probe:
   (`@(a & b)`, `@(a[i])`, `@(h.f)`): v8-fkern2's comparing loop (`in_loop`, `dynamic_select`), with main's hidden
   `__Vexprev` variable kept for the other value expressions (calls, constant-free selects of a call) and its rule that a
   constant event expression adds nothing (9.4.2); `$global_clock`: v8-fchk's per-instance binding.
+* **`--legacy-change-init` (the compat rule of 9.4.2 at time 0), three corrections.** A process that a real change already
+  woke at time 0 is not fired a second time (Verilator evaluates both in its first act iteration; `t_unroll_delay`); a
+  named event kept as a value (`@(e)`, also the clock of `assert property (@(e) ...)`) is a trigger, not a change
+  (`Term::ev`, `t_assert_pre`); an `always @(list)` whose body has a timing control for Verilator (a `#` delay or the
+  intra-assignment delay of a non-blocking write: V3Timing makes it a coroutine whose event control is a plain wait)
+  is not fired (`t_timing_osc`, `Kernel::no_init_fire`). Not done: the last exemption is applied to the event-driven
+  processes only; a run-to-completion `always @(a) q <= #3 1;` that the static partition took still fires at time 0
+  under the switch.
+* `t_case_write1` and `t_case_write1_noexpand` compile a 1.17 MB generated function: `rustc` needs about 1800 s of CPU
+  time, which is the regress driver's per-process limit (`CARC_TEST_CPU_LIMIT`, default 1800), so under load they end with
+  `signal: 24` (SIGXCPU) whatever the source; the generated source of v66, v67 base and this integration differs by 26 bytes.

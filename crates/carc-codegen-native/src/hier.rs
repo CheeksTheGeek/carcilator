@@ -787,6 +787,10 @@ fn emit_proc<'a>(
         return unsup("split unit whose thread the typed emitter cannot take");
     }
     let frame = (body.may_suspend() && !asy).then_some(n);
+    let general_persist = !fast_done
+        && !asy
+        && frame.is_none()
+        && std::env::var_os("CARC_NO_PERSIST_GENERAL").is_none();
     if !fast_done {
         if asy {
             // An async machine (`asyn.rs`) driven by a wrapper future that repeats the body and runs
@@ -843,7 +847,13 @@ fn emit_proc<'a>(
             if frame.is_some() {
                 let _ = writeln!(f, "w.f{tag}{n} = F{tag}{n}::new();");
             }
-            f.push_str(&completion);
+            // a body that runs to completion keeps the persistent waiter too (no `BitVec` state to
+            // dwarf the arming, but a SmallVec of terms built and dropped per run): CARC_NO_PERSIST_GENERAL=1 = old
+            if persist && general_persist {
+                f.push_str(&persist_completion);
+            } else {
+                f.push_str(&completion);
+            }
             f.push_str("}\n\n");
             out.funcs.push_str(&f);
             cx.functions += 1;
@@ -875,7 +885,7 @@ fn emit_proc<'a>(
         a.push_str(&consts);
         a.push_str(&terms_code);
         a.push_str("Ok(terms)\n}\n\n");
-        let arm = if persist && fast_done {
+        let arm = if persist && (fast_done || general_persist) {
             "k.subscribe_persistent(tid, terms)"
         } else {
             "match snap {\n            Some(s) => k.rearm(tid, terms, s),\n            None => k.subscribe(tid, terms),\n        }"

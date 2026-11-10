@@ -2643,6 +2643,16 @@ impl<'a, 'b> Em<'a, 'b> {
                             mat,
                             ..
                         } = &ws;
+                        let typed = self.tv(vid).filter(|(tw, _)| *tw == *width && *width <= 128);
+                        if let Some((tw, _)) = typed {
+                            // an integer result: the words are read straight into it
+                            let t = crate::fast::ty(tw);
+                            let e = format!(
+                                "{{ let lo = {lo}; match ({base}, lo) {{ (Some(b), Some(l)) if l >= 0 && l + {width}i64 <= {win}i64 => w_get(&{place}, {wd}, b + l, {width}) as {t}, _ => ub(&ops::extract(&{mat}, lo, {width}, {w}, {four})) as {t} }} }}"
+                            );
+                            self.assign_t(vid, &e);
+                            return Ok(());
+                        }
                         let fast = if *width > 128 {
                             format!(
                                 "ops::extract_words(&{place}, {wd}, Some(b + l), {width}, {w}, {four})"
@@ -2672,6 +2682,14 @@ impl<'a, 'b> Em<'a, 'b> {
                     && *width <= 128
                 {
                     let idx = self.idx_expr(*lsb);
+                    if let Some((tw, _)) = self.tv(vid).filter(|(tw, _)| *tw == *width) {
+                        let t = crate::fast::ty(tw);
+                        let e = format!(
+                            "{{ let lo = {idx}; match lo {{ Some(l) if l >= 0 && l + {width}i64 <= {wd}i64 => w_get(&{place}, {wd}, l, {width}) as {t}, _ => ub(&ops::extract(&bvw({wd}, &{place}), lo, {width}, {w}, {four})) as {t} }} }}"
+                        );
+                        self.assign_t(vid, &e);
+                        return Ok(());
+                    }
                     let e = format!(
                         "{{ let lo = {idx}; match lo {{ Some(l) if l >= 0 && l + {width}i64 <= {wd}i64 => ops::fit(bv({width}, w_get(&{place}, {wd}, l, {width})), {w}, {four}), _ => ops::extract(&bvw({wd}, &{place}), lo, {width}, {w}, {four}) }} }}"
                     );
@@ -5009,10 +5027,19 @@ impl<'a, 'b> Em<'a, 'b> {
                 types,
                 directives,
             } => {
-                let e = format!(
-                    "BitVec::from_u64({out_w}, u64::from(k.ctx.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives})))"
-                );
-                self.assign(vid, &e);
+                if let Some((w, _)) = self.tv(vid) {
+                    // an integer result: no `BitVec` to build and drop per query
+                    let e = format!(
+                        "(u64::from(k.ctx.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives})) as {})",
+                        crate::fast::ty(w)
+                    );
+                    self.assign_t(vid, &e);
+                } else {
+                    let e = format!(
+                        "BitVec::from_u64({out_w}, u64::from(k.ctx.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives})))"
+                    );
+                    self.assign(vid, &e);
+                }
             }
             SysFn::StopIgnored => {
                 let e = format!(

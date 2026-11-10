@@ -1,4 +1,4 @@
-// An input left open with `.i()` takes the port's default value, like an omitted one.
+// An input left open with `.i()` is unconnected and its default value is not used (LRM 23.3.2.2); an omitted one takes the default (23.2.2.4).
 module d0 #(parameter bit [31:0] P = 32'h12345678) (input logic [31:0] i = P, input logic r, output logic [31:0] o);
   assign o = i;
 endmodule

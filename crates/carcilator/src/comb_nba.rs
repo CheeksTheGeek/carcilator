@@ -31,16 +31,21 @@ pub fn apply(d: &mut Design) -> usize {
     for def in d.defs.iter_mut() {
         let name = def.name.clone();
         let procs: Vec<_> = def.procs.iter().cloned().collect();
+        // The state variable of a sequential UDP is an edge-triggered flop (`t_udp_sequential`): the
+        // elaborator-made `always_comb` that drives it keeps its `<=` non-blocking.
+        let udp: std::collections::HashSet<_> = def
+            .vars
+            .iter_enumerated()
+            .filter(|(_, v)| v.name.as_str().starts_with("__Vudp"))
+            .map(|(i, _)| i)
+            .collect();
         for (idx, p) in procs.into_iter().enumerate() {
             let comb = match p.kind {
                 ProcKind::AlwaysComb | ProcKind::AlwaysLatch => true,
                 ProcKind::Always => matches!(p.sens, Sensitivity::Implicit),
                 _ => false,
             };
-            // A process the elaborator synthesised (the state process of a sequential UDP, which is
-            // an edge-triggered flop, `t_udp_sequential`) has no source location and is not user
-            // code: its `<=` stays non-blocking.
-            if !comb || p.loc.line == 0 {
+            if !comb {
                 continue;
             }
             let (loc, kind, bid) = (p.loc, p.kind, p.body);
@@ -53,8 +58,9 @@ pub fn apply(d: &mut Design) -> usize {
                 .collect();
             {
                 for v in ops {
-                    if let Op::Write { kind, .. } = &mut body.values[v].op
+                    if let Op::Write { kind, place, .. } = &mut body.values[v].op
                         && matches!(kind, WriteKind::NonBlocking { delay: None })
+                        && !matches!(place.root(), Some(carc_ir::Place::Var(x)) if udp.contains(x))
                     {
                         *kind = WriteKind::Blocking;
                         hit += 1;

@@ -116,10 +116,10 @@ endmodule
 /// four-state default) when the `initial` writes it, so every force site needs its follower, a
 /// process that waits on `seed` and re-applies the force: the carc-opt shortcut for a force whose
 /// operands are never written after their declaration (`follower`) does not apply. The followers wait
-/// on an array element (`Suspends`), so they stay on the event kernel: one per `force ... next = seed[di]
-/// + si` site (the constant `force ... we = 1'b1` needs none), 6 x 8 = 48. `max_dyn` 50 = 48 followers +
-/// the clock generator + `initial #600 $finish` (measured; the `seed` initialiser and the display run
-/// static). A rise means a unit left the static schedule.
+/// on an array element (`Suspends`), so they stay on the event kernel: one per
+/// `force ... next = seed[di] + si` site (the constant `force ... we = 1'b1` needs none), 6 x 8 = 48.
+/// `max_dyn` 50 is 48 followers, the clock generator and `initial #600 $finish` (measured; the `seed`
+/// initialiser and the display run static). A rise means a unit left the static schedule.
 #[test]
 fn generate_copies_force_a_wide_struct_from_a_seed_written_at_time_0() {
     check(

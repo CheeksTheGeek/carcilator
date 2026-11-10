@@ -277,3 +277,240 @@ pub(super) fn locals_read_defined(d: &Design, body: &Body) -> bool {
     }
     true
 }
+
+
+// ---- module variables: can the unit be redone? ----------------------------------------------------------------
+
+/// Bits `[lo, lo + w)` of the module variable `v` that a place names exactly.
+struct VBits {
+    v: carc_ir::VarId,
+    lo: u32,
+    w: u32,
+    ty: Option<carc_ir::TypeId>,
+}
+
+fn vbits(d: &Design, def: DefId, body: &Body, p: &Place) -> Result<VBits, Option<carc_ir::VarId>> {
+    match p {
+        Place::Var(v) => {
+            let t = d.defs[def].vars[*v].ty;
+            match d.types.bits_info(t) {
+                Some(i) if !matches!(d.types.get(t), Type::Unpacked { .. }) => Ok(VBits {
+                    v: *v,
+                    lo: 0,
+                    w: i.width,
+                    ty: Some(t),
+                }),
+                _ => Err(Some(*v)),
+            }
+        }
+        Place::Slice(b, lsb, w, _) => {
+            let base = vbits(d, def, body, b)?;
+            match const_of(body, *lsb) {
+                Some(c) if c < 1 << 20 && base.lo + c as u32 + w <= base.lo + base.w => Ok(VBits {
+                    v: base.v,
+                    lo: base.lo + c as u32,
+                    w: *w,
+                    ty: None,
+                }),
+                _ => Err(Some(base.v)),
+            }
+        }
+        Place::Index(b, i) => {
+            let base = vbits(d, def, body, b)?;
+            let (Some(t), Some(c)) = (base.ty, const_of(body, *i)) else {
+                return Err(Some(base.v));
+            };
+            match d.types.get(t) {
+                Type::Bits { view: None, .. } if c < u64::from(base.w) => Ok(VBits {
+                    v: base.v,
+                    lo: base.lo + c as u32,
+                    w: 1,
+                    ty: None,
+                }),
+                Type::Bits {
+                    view: Some(PackedView::Array { range, elem }),
+                    ..
+                } => {
+                    let ew = d.types.bits_info(*elem).map_or(0, |i| i.width);
+                    let (lo, hi, desc) = if range.left >= range.right {
+                        (i64::from(range.right), i64::from(range.left), true)
+                    } else {
+                        (i64::from(range.left), i64::from(range.right), false)
+                    };
+                    let c = c as i64;
+                    if c < lo || c > hi || ew == 0 {
+                        return Err(Some(base.v));
+                    }
+                    let k = if desc { c - lo } else { hi - c } as u32;
+                    Ok(VBits {
+                        v: base.v,
+                        lo: base.lo + k * ew,
+                        w: ew,
+                        ty: Some(*elem),
+                    })
+                }
+                _ => Err(Some(base.v)),
+            }
+        }
+        Place::Field(b, k) => {
+            let base = vbits(d, def, body, b)?;
+            let Some(t) = base.ty else {
+                return Err(Some(base.v));
+            };
+            match d.types.get(t) {
+                Type::Bits {
+                    view: Some(PackedView::Struct(fs) | PackedView::Union(fs)),
+                    ..
+                } => {
+                    let f = &fs[*k as usize];
+                    Ok(VBits {
+                        v: base.v,
+                        lo: base.lo + f.lsb,
+                        w: d.types.bits_info(f.ty).map_or(0, |i| i.width),
+                        ty: Some(f.ty),
+                    })
+                }
+                _ => Err(Some(base.v)),
+            }
+        }
+        _ => Err(None),
+    }
+}
+
+/// A set of bit positions of one variable.
+#[derive(Clone, PartialEq, Eq)]
+struct BitSet(Vec<u64>);
+
+impl BitSet {
+    fn new(n: u32) -> BitSet {
+        BitSet(vec![0; (n as usize).div_ceil(64).max(1)])
+    }
+    fn full(n: u32) -> BitSet {
+        let mut b = BitSet::new(n);
+        b.fill(0, n);
+        b
+    }
+    fn fill(&mut self, lo: u32, w: u32) {
+        for i in lo..lo + w {
+            self.0[(i / 64) as usize] |= 1 << (i % 64);
+        }
+    }
+    fn has_all(&self, lo: u32, w: u32) -> bool {
+        (lo..lo + w).all(|i| self.0[(i / 64) as usize] >> (i % 64) & 1 == 1)
+    }
+    fn and(&self, o: &BitSet) -> BitSet {
+        BitSet(self.0.iter().zip(&o.0).map(|(a, b)| a & b).collect())
+    }
+}
+
+/// Is every variable that `body` both stores to and reads stored (in the bits read) by the same run
+/// before it is read, on every path (the unit can then be run again over its own partial result: the
+/// reads see the second run's stores, never what the first one left)? `None` when so, else the name of
+/// a variable that may be read before its store.
+pub(super) fn vars_stored_before_read(d: &Design, def: DefId, body: &Body) -> Option<String> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let root_of = |p: &Place| match p.root() {
+        Some(Place::Var(x)) => Some(*x),
+        _ => None,
+    };
+    let mut written: BTreeSet<carc_ir::VarId> = BTreeSet::new();
+    let mut read: BTreeSet<carc_ir::VarId> = BTreeSet::new();
+    for vd in body.values.iter() {
+        match &vd.op {
+            Op::Write { place, .. } => written.extend(root_of(place)),
+            Op::Read(p) => read.extend(root_of(p)),
+            _ => {}
+        }
+    }
+    let tracked: Vec<carc_ir::VarId> = written.intersection(&read).copied().collect();
+    if tracked.is_empty() {
+        return None;
+    }
+    let name = |v: carc_ir::VarId| d.defs[def].vars[v].name.as_str().to_string();
+    let mut width: BTreeMap<carc_ir::VarId, u32> = BTreeMap::new();
+    for v in &tracked {
+        match d.types.bits_info(d.defs[def].vars[*v].ty) {
+            Some(i) if !matches!(d.types.get(d.defs[def].vars[*v].ty), Type::Unpacked { .. }) => {
+                width.insert(*v, i.width);
+            }
+            _ => return Some(name(*v)),
+        }
+    }
+    type St = BTreeMap<carc_ir::VarId, BitSet>;
+    let entry: St = width.iter().map(|(v, w)| (*v, BitSet::new(*w))).collect();
+    let nb = body.blocks.len();
+    let mut state: Vec<Option<St>> = vec![None; nb];
+    state[body.entry.index()] = Some(entry);
+    let mut work = vec![body.entry];
+    let mut guard = 0usize;
+    while let Some(b) = work.pop() {
+        guard += 1;
+        if guard > 200 * nb + 1000 {
+            return Some("loop too deep".into());
+        }
+        let Some(mut st) = state[b.index()].clone() else {
+            continue;
+        };
+        let blk = &body.blocks[b];
+        for v in &blk.ops {
+            match &body.values[*v].op {
+                Op::Write {
+                    place,
+                    kind: WriteKind::Blocking,
+                    ..
+                } => {
+                    if let Ok(bi) = vbits(d, def, body, place)
+                        && let Some(s) = st.get_mut(&bi.v)
+                    {
+                        s.fill(bi.lo, bi.w);
+                    }
+                }
+                Op::Read(place) => match vbits(d, def, body, place) {
+                    Ok(bi) => {
+                        if let Some(s) = st.get(&bi.v)
+                            && !s.has_all(bi.lo, bi.w)
+                        {
+                            return Some(name(bi.v));
+                        }
+                    }
+                    Err(Some(v)) => {
+                        // a read at a run time position needs the whole variable stored
+                        if let Some(s) = st.get(&v)
+                            && !s.has_all(0, width[&v])
+                        {
+                            return Some(name(v));
+                        }
+                    }
+                    // a body local (re-initialised by every run) or another root, which the caller excludes
+                    Err(None) => {}
+                },
+                _ => {}
+            }
+        }
+        let succ: Vec<BlockId> = match &blk.term {
+            Terminator::Switch {
+                value,
+                cases,
+                default,
+                mode,
+                ..
+            } => switch_succ(d, body, *value, cases, *default, *mode),
+            t => t.successors(),
+        };
+        for s in succ {
+            let merged = match &state[s.index()] {
+                None => st.clone(),
+                Some(o) => o
+                    .iter()
+                    .map(|(v, a)| (*v, a.and(&st[v])))
+                    .collect(),
+            };
+            if state[s.index()].as_ref() != Some(&merged) {
+                state[s.index()] = Some(merged);
+                work.push(s);
+            }
+        }
+    }
+    let _ = BitSet::full;
+    None
+}

@@ -1478,9 +1478,9 @@ fn is_wide_const(d: &Design, vd: &ValueDef) -> bool {
 /// values, no call or system task, and no variable that it both stores to and reads unless the unit
 /// stores it as a whole before anything reads it: a second run then sees the same inputs and writes the
 /// same values over the first run's.
-pub(crate) fn unit_redoable(body: &Body) -> bool {
+pub(crate) fn unit_redo_why(d: &Design, def: DefId, body: &Body) -> Option<String> {
     if std::env::var_os("CARC_NO_XBAIL").is_some() || body.may_suspend() {
-        return false;
+        return Some("suspends".into());
     }
     let mut written: BTreeSet<usize> = BTreeSet::new();
     let mut read: BTreeSet<usize> = BTreeSet::new();
@@ -1496,7 +1496,7 @@ pub(crate) fn unit_redoable(body: &Body) -> bool {
                 }
                 // a body local is not state: a second run starts it afresh
                 Some(Place::Local(_)) => {}
-                _ => return false,
+                _ => return Some("writes a place that is not a variable or a local".into()),
             },
             Op::Write { .. }
             | Op::Call { .. }
@@ -1507,21 +1507,21 @@ pub(crate) fn unit_redoable(body: &Body) -> bool {
             | Op::NbTrigger(_)
             | Op::Triggered(_)
             | Op::Agg { .. }
-            | Op::Disable(_) => return false,
+            | Op::Disable(_) => return Some(format!("op {:?}", vd.op).chars().take(60).collect()),
             Op::Read(p) => match p.root() {
                 Some(Place::Var(x)) => {
                     read.insert(x.index());
                 }
                 Some(Place::Local(_)) => {}
-                _ => return false,
+                _ => return Some("reads a place that is not a variable or a local".into()),
             },
             _ => {}
         }
     }
-    let first: BTreeSet<usize> = body.written_first_vars().iter().map(|v| v.index()).collect();
-    written
-        .iter()
-        .all(|v| first.contains(v) || !read.contains(v))
+    let _ = (&written, &read);
+    // a variable the unit both stores to and reads must be stored (in the bits read) before it is read
+    defn::vars_stored_before_read(d, def, body)
+        .map(|v| format!("may read `{v}` before it stores it"))
 }
 
 /// Does the body call a system task or function?
@@ -6034,6 +6034,27 @@ impl<'a> Fast<'a> {
                 Edge::Event => return unsup("named event control"),
             };
             let l = self.resolve(&t.place)?;
+            // a two-plane variable (four-state): the term watches its four-state value (`term_cell`)
+            if let Root::QF(pre, v, _) = &l.root {
+                if *pre != self.st {
+                    return unsup("event control on a child-instance variable");
+                }
+                let cell = qf_bv(l.root_w, &self.root_expr(&l.root, false));
+                match l.off {
+                    Off::Const(0) if l.w == l.root_w => {
+                        let _ = writeln!(s, "terms.push(term_cell({v}, {edge}, &{cell}));");
+                    }
+                    Off::Const(o) => {
+                        let _ = writeln!(
+                            s,
+                            "terms.push(term_bits({v}, {edge}, &{cell}, {o}, {}));",
+                            l.w
+                        );
+                    }
+                    _ => return unsup("event control on a dynamic bit select"),
+                }
+                continue;
+            }
             let Root::Field(pre, v, _) = &l.root else {
                 return unsup("event control on a non-variable");
             };

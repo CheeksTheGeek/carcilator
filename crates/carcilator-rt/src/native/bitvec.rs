@@ -99,8 +99,9 @@ impl Clone for BitVec {
     }
 }
 
-/// Limb storage: up to 128 bits live inline (no allocation per value).
-type Limbs = smallvec::SmallVec<[u64; 2]>;
+/// Limb storage: up to 256 bits live inline (no allocation per value; 128 bits until lane v8-xspec4: the 142-bit
+/// words of an instruction cache allocated twice per operation).
+type Limbs = smallvec::SmallVec<[u64; 4]>;
 
 fn limbs(w: u32) -> usize {
     (w as usize).div_ceil(64).max(1)

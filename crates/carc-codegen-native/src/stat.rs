@@ -1695,9 +1695,14 @@ fn plan_with(
                 if unit.class == carc_analyze::UnitClass::Comb
                     && !sys_units.contains(&(di, ui))
                     && split_pid.is_none()
-                    && crate::fast::unit_redoable(body)
                 {
-                    ff = ff.with_bail(format!("{name}_s"));
+                    match crate::fast::unit_redo_why(d, def, body) {
+                        None => ff = ff.with_bail(format!("{name}_s")),
+                        Some(why) if std::env::var_os("CARC_NATIVE_LOG").is_some() => {
+                            eprintln!("carc-native: unit {name} cannot leave its fast body: {why}");
+                        }
+                        Some(_) => {}
+                    }
                 }
                 crate::fast::set_xfast(true);
                 let fast = ff.function_io_g(&format!("{name}_f"), FMode::Unit, None);
@@ -1779,8 +1784,26 @@ fn plan_with(
                 completion: String::new(),
                 split: true,
             };
-            let trial = Fast::new(d, def, &kids, body, "w.sd").proc_function(cfg);
-            let epi = Fast::new(d, def, &kids, body, "s").split_epilogue(split_n);
+            let mut trial = Fast::new(d, def, &kids, body, "w.sd").proc_function(cfg.clone());
+            // a continuation over four-state values: the two-plane typed process (`design.rs` does the same)
+            if trial.is_err() && !crate::fast::no_quad() {
+                let tq = Fast::new(d, def, &kids, body, "w.sd")
+                    .with_quad(Default::default())
+                    .proc_function(cfg);
+                if tq.is_ok() {
+                    trial = tq;
+                }
+            }
+            let mut epi = Fast::new(d, def, &kids, body, "s").split_epilogue(split_n);
+            // the event terms over two-plane variables
+            if epi.is_err() && !crate::fast::no_quad() {
+                let eq = Fast::new(d, def, &kids, body, "s")
+                    .with_quad(Default::default())
+                    .split_epilogue(split_n);
+                if eq.is_ok() {
+                    epi = eq;
+                }
+            }
             match (trial, epi) {
                 (Ok(_), Ok(epilogue)) if !epilogue.is_empty() => {
                     split_units.insert(
@@ -7402,10 +7425,6 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         }
         // an edge samples bit 0 of the value (of word 0 of a wide one)
         let q4 = trigger_q4(d, &insts, t);
-        if q4.is_some() && split_trigs.values().any(|v| v.contains(&ti)) {
-            fail_trigger_users(&sch, ti, &insts);
-            return unsup("edge of a four-state variable in a split unit");
-        }
         let lsb = if tw > 128 { "c[0]" } else { "c" };
         // Only a variable with several consumers keeps its previous value from before the
         // settle; a lone trigger term samples the settled value (see `readers`).
@@ -7972,10 +7991,20 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     let edge_ok: Vec<String> = trigs
                         .iter()
                         .enumerate()
-                        .map(|(k, &ti)| match sch.triggers[ti].edge {
-                            Edge::Pos => format!("(s.rb{n}_{k} == 0 && s.tp{ti} == 1)"),
-                            Edge::Neg => format!("(s.rb{n}_{k} == 1 && s.tp{ti} == 0)"),
-                            _ => format!("(s.rb{n}_{k} != s.tp{ti})"),
+                        .map(|(k, &ti)| {
+                            let (prev, cur) = (format!("s.rb{n}_{k}"), format!("s.tp{ti}"));
+                            match sch.triggers[ti].edge {
+                                // a two-plane variable: bit 0 as 0, 1, X, Z (LRM table 9-2)
+                                Edge::Pos if trigger_q4(d, &insts, &sch.triggers[ti]).is_some() => {
+                                    q4_edge(true, &prev, &cur)
+                                }
+                                Edge::Neg if trigger_q4(d, &insts, &sch.triggers[ti]).is_some() => {
+                                    q4_edge(false, &prev, &cur)
+                                }
+                                Edge::Pos => format!("({prev} == 0 && {cur} == 1)"),
+                                Edge::Neg => format!("({prev} == 1 && {cur} == 0)"),
+                                _ => format!("({prev} != {cur})"),
+                            }
                         })
                         .collect();
                     let mut arms = String::new();
@@ -8958,6 +8987,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let cur = format!("w.sd.{}", &trig_cur[ti][2..]);
             if sch.triggers[ti].edge == Edge::Change {
                 let _ = writeln!(c, "w.sd.rb{n}_{k} = {cur};");
+            } else if let Some(qw) = trigger_q4(d, &insts, &sch.triggers[ti]) {
+                let _ = writeln!(
+                    c,
+                    "w.sd.rb{n}_{k} = (((({cur}) & 1) | ((({cur} >> {qw}) & 1) << 1)) as u8);"
+                );
             } else {
                 let _ = writeln!(c, "w.sd.rb{n}_{k} = ((({cur}) & 1) as u8);");
             }

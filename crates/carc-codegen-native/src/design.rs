@@ -1370,11 +1370,6 @@ fn emit_with(
             let fa = crate::fast::Fast::new(design, design.insts[inst].def, &kids, body, "w.sd")
                 .with_lazy(pl.lazy.clone());
             let mut res = fa.proc_function(cfg.clone());
-            if split.is_some()
-                && let Err(e) = &res
-            {
-                return unsup(format!("split continuation cannot be emitted: {e}"));
-            }
             if let Err(e) = &res
                 && !crate::fast::no_quad()
             {
@@ -1393,6 +1388,11 @@ fn emit_with(
                     }
                     Err(_) => {}
                 }
+            }
+            if split.is_some()
+                && let Err(e) = &res
+            {
+                return unsup(format!("split continuation cannot be emitted: {e}"));
             }
             if let Ok((fs, text, _ops)) = res {
                 frames.push_str(&fs);

@@ -224,6 +224,15 @@ fn fast_body_leaves_for_the_four_state_body_when_an_operation_creates_x() {
 }
 
 #[test]
+fn split_unit_waiting_on_and_storing_four_state_variables() {
+    reducer("xspec_split", true);
+    // the split unit's prefix is static (its continuation is a typed process over two-plane fields): only the
+    // clock generator and the testbench's `initial` block stay dynamic units
+    assert!(last_dynamic_units() <= 2, "{} dynamic units", last_dynamic_units());
+    assert!(last_static_units() >= 3, "{} static units", last_static_units());
+}
+
+#[test]
 fn net_written_by_several_processes_through_an_output_reg() {
     reducer("xspec_net_reg", true);
     // `rdy`, `vld` and `dat` are fields of the static state: nothing of the design stays event-driven but the testbench

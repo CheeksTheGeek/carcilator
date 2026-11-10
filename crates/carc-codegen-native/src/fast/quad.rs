@@ -684,6 +684,10 @@ impl Fast<'_> {
         if !whole && !crate::fast::xspec_on() {
             return unsup("partial write of a four-state variable");
         }
+        if self.proc.as_ref().is_some_and(|c| c.split) && !self.direct.iter().any(|(p, i, _)| p == pre && i == v) {
+            // the event-driven continuation of a split unit stores a two-plane variable itself
+            return self.store_qf_proc(l, value, nba);
+        }
         if self.proc.is_some()
             || (nba && self.fsig.is_some())
             || self.direct.iter().any(|(p, i, _)| p == pre && i == v)
@@ -718,6 +722,70 @@ impl Fast<'_> {
             Off::Const(c) => put(&format!("{c}i64")),
             Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
         })
+    }
+
+    /// The continuation of a split unit (a typed event-driven process) stores a narrow two-plane variable of the
+    /// static state: the planes are written in place (a blocking store) or by a queued closure (non-blocking),
+    /// and the waiters, the previous-value shadow and the dirty list are told, as the store of a two-state
+    /// field does (`Fast::store`).
+    fn store_qf_proc(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
+        let Root::QF(pre, v, o) = &l.root else {
+            return unsup("not a two-plane variable");
+        };
+        let (pre, v, o) = (pre.clone(), *v, *o);
+        let Some(cfg) = self.proc.clone() else {
+            return unsup("not a process");
+        };
+        if pre != self.st {
+            return unsup("child-instance write by a dynamic process");
+        }
+        let (w, lw) = (l.root_w, l.w);
+        if w > MAX_QUAD {
+            return unsup("wide four-state variable stored by a process");
+        }
+        let whole = matches!(l.off, Off::Const(0)) && lw == w;
+        self.wr.push((pre.clone(), v, o, nba, self.multi || !whole));
+        let t = ty(2 * w);
+        let q = self.sq(value, lw)?;
+        let x = self.root_expr(&l.root, false);
+        let mut after = String::new();
+        let _ = writeln!(
+            after,
+            "if k.watched({v}) {{ k.notify({v}, &{}); }}",
+            qf_bv(w, &x)
+        );
+        if np_synced(o.index(), v) {
+            let _ = writeln!(after, "{pre}.np{v} = {pre}.v{v};");
+        }
+        if cfg.dirty.contains(&v) {
+            let _ = writeln!(after, "k.dirty_in({v});");
+        }
+        // the new packed field from the Q `qq` stored whole, or into bits at `lb`
+        let put = |lb: Option<&str>| match lb {
+            None => format!("{{ let q = qq.fit({w}, true); {x} = (q.v as {t}) | ((q.u as {t}) << {w}); }}"),
+            Some(lb) => format!(
+                "{{ let q = qq.fit({lw}, true); let o = Q::new({w}, {x} as u128, ({x} >> {w}) as u128).set_slice({lb}, q); {x} = (o.v as {t}) | ((o.u as {t}) << {w}); }}"
+            ),
+        };
+        let body = |lb: Option<&str>| format!("{}\n{after}", put(lb));
+        let wrap = |inner: String| {
+            if nba {
+                format!("k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {inner} }}));\n")
+            } else {
+                inner
+            }
+        };
+        let stmt = match &l.off {
+            _ if whole => wrap(body(None)),
+            Off::Never => String::new(),
+            Off::Const(c) => wrap(body(Some(&format!("{c}i64")))),
+            Off::Dyn(e) => {
+                // the offset is read now; the store (now or in the NBA region) uses it
+                let inner = wrap(body(Some("lbq")));
+                format!("if let Some(lbq) = {e} {{ {inner} }}\n")
+            }
+        };
+        Ok(format!("{{ let qq = {q};\n{stmt} }}\n"))
     }
 
     /// [`Fast::store_qf`] of a wide two-plane field `x` (the `K` value limbs, then the `K` unknown

@@ -17,7 +17,14 @@ module tb;
     a2 = a1 ^ 4'h5;
     a3 = tab[idx] + 4'd1;
   end
+  // `acc` is stored whole before the loop reads and stores it again: the unit can be redone after a bail
+  logic [7:0] acc;
+  always_comb begin
+    acc[7:0] = 8'h0;
+    for (int j = 0; j < 3; j++) acc |= {4'b0, v[idx + j +: 4]};
+  end
   reg [3:0] rp, rt, r1, r2, r3;
+  reg [7:0] racc;
   reg [7:0] rq;
   always #5 clk = ~clk;
   always @(posedge clk) begin
@@ -28,13 +35,14 @@ module tb;
     rp <= p;
     rt <= t;
     rq <= q;
+    racc <= acc;
     r1 <= a1;
     r2 <= a2;
     r3 <= a3;
   end
   initial begin
     repeat (40) begin
-      #10 $display("t=%0t idx=%0d dv=%0d p=%b t=%b q=%b a=%b %b %b | %b %b %b %b %b %b", $time, idx, dv, p, t, q, a1, a2, a3, rp, rt, rq, r1, r2, r3);
+      #10 $display("t=%0t idx=%0d dv=%0d p=%b t=%b q=%b a=%b %b %b acc=%b | %b %b %b %b %b %b %b", $time, idx, dv, p, t, q, a1, a2, a3, acc, rp, rt, rq, r1, r2, r3, racc);
     end
     $finish;
   end

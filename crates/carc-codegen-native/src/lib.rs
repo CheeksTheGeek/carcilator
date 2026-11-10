@@ -688,7 +688,10 @@ fn workspace_base() -> String {
     if std::env::var_os("CARC_PANIC_UNWIND").is_some() {
         WORKSPACE_TOML.to_string()
     } else {
-        WORKSPACE_TOML.replace("incremental = false\n", "incremental = false\npanic = \"abort\"\n")
+        WORKSPACE_TOML.replace(
+            "incremental = false\n",
+            "incremental = false\npanic = \"abort\"\n",
+        )
     }
 }
 
@@ -794,7 +797,10 @@ mod unroll_tests {
 
     #[test]
     fn a_split_design_and_the_switch_have_no_marker() {
-        assert_eq!(workspace_toml_with(SPLIT_MIN_BYTES, false), workspace_base());
+        assert_eq!(
+            workspace_toml_with(SPLIT_MIN_BYTES, false),
+            workspace_base()
+        );
         assert_eq!(workspace_toml_with(1 << 20, true), workspace_base());
     }
 

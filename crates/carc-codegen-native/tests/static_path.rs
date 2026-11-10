@@ -903,11 +903,12 @@ fn clocked_units_run_from_the_dirty_mask() {
     );
 }
 
-/// The dirty-bit dispatchers test each bit in turn (`if s.cm[0] & fw & 0x1u64 != 0 { .. }`) instead of
-/// jumping through a table on the first set bit: an indirect jump whose target is data mispredicted
-/// (VeeR-EL2 dhry: 25 M of 28 M branch misses). `crun0`, `ccm0` and every `dw<N>` have no `match`
-/// and no `trailing_zeros`, the design still equals the interpreter, and `CARC_DISPATCH_TABLE=1`
-/// keeps the tables (red first: that is the old source).
+/// The dirty words of the comb clusters test each bit in turn (`if s.dm[0] & 0x1u64 != 0 { .. dc0(s, k) }`)
+/// instead of calling through a table on the first set bit: an indirect call whose target is data
+/// mispredicted (VeeR-EL2 dhry: 25 M of 28 M branch misses). `CARC_DISPATCH_TABLE=1` keeps the table
+/// (red first: that is the old source), `CARC_DW_SEQ_MAX=0` too. The clocked dispatch (`crun0`,
+/// `ccm0`) keeps its tables unless `CARC_DISPATCH_SEQ=1` (OpenTitan lost 50 % with the tests), and
+/// then every arm is behind its own test. The design equals the interpreter in every form.
 #[test]
 fn dirty_bit_dispatchers_test_each_bit_in_turn() {
     let _env = env_lock();
@@ -916,39 +917,69 @@ fn dirty_bit_dispatchers_test_each_bit_in_turn() {
         let t = src.split(head).nth(1).expect("function in the source");
         t.split("\n}\n").next().unwrap_or("").to_string()
     };
-    for table in [false, true] {
+    // (env switch, dw tests, crun tests)
+    let forms: [(Option<(&str, &str)>, bool, bool); 4] = [
+        (None, true, false),
+        (Some(("CARC_DISPATCH_TABLE", "1")), false, false),
+        (Some(("CARC_DW_SEQ_MAX", "0")), false, false),
+        (Some(("CARC_DISPATCH_SEQ", "1")), true, true),
+    ];
+    for (i, (env, dw_seq, crun_seq)) in forms.iter().enumerate() {
         unsafe {
-            if table {
-                std::env::set_var("CARC_DISPATCH_TABLE", "1");
-            } else {
-                std::env::remove_var("CARC_DISPATCH_TABLE");
+            if let Some((k, v)) = env {
+                std::env::set_var(k, v);
             }
         }
         let d = elaborate_file(&path);
         let want = interp(&d);
-        let got = run_generated(&d, if table { "disp_table" } else { "disp_seq" });
-        unsafe { std::env::remove_var("CARC_DISPATCH_TABLE") };
-        assert_eq!(
-            want, got,
-            "native differs from the interpreter (table {table})"
-        );
+        let got = run_generated(&d, &format!("disp_form{i}"));
+        unsafe {
+            if let Some((k, _)) = env {
+                std::env::remove_var(k);
+            }
+        }
+        assert_eq!(want, got, "native differs from the interpreter (form {i})");
         let src = last_source();
+        assert_eq!(
+            src.contains("if s.dm[0] & 0x1u64 != 0 {"),
+            *dw_seq,
+            "form {i}: dw bit tests"
+        );
         let crun = body(&src, "fn crun0(");
         let ccm = body(&src, "fn ccm0(");
-        let tz = crun.contains("trailing_zeros") || ccm.contains("trailing_zeros");
-        assert_eq!(
-            tz, table,
-            "table {table}: crun0/ccm0 use trailing_zeros = {tz}"
-        );
         assert_eq!(
             crun.contains("match b"),
-            table,
-            "table {table}: crun0 has a match on the bit"
+            !crun_seq,
+            "form {i}: crun0 dispatches through a match"
         );
-        if !table {
+        assert_eq!(
+            crun.contains("trailing_zeros") || ccm.contains("trailing_zeros"),
+            !crun_seq,
+            "form {i}: crun0/ccm0 find the first bit"
+        );
+        if *crun_seq {
             assert!(crun.contains("if s.cm[0] & fw & 0x"), "{crun}");
         }
     }
+}
+
+/// With bit tests in the clocked dispatch (`CARC_DISPATCH_SEQ=1`) the arms run in bit order, not in the
+/// order they were stored: two monitors printing at the same time must keep the order the table
+/// gave (`tests/sv/arm_order.sv`, a generated testbench shape; red with the arms unsorted).
+#[test]
+fn bit_tested_clocked_arms_run_in_bit_order() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_DISPATCH_SEQ", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/arm_order.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "arm_order");
+    unsafe { std::env::remove_var("CARC_DISPATCH_SEQ") };
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        last_source().contains("if s.cm[0] & fw & 0x"),
+        "the clocked dispatch did not use bit tests"
+    );
 }
 
 /// A clocked group whose units all run when it fires is emitted straight-line even when other

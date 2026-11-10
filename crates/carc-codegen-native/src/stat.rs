@@ -729,14 +729,32 @@ type MarkParts = BTreeMap<(&'static str, usize), u64>;
 /// An arm of a `crun` dispatch longer than this (bytes of source) is outlined.
 const CRUN_ARM_OUTLINE: usize = 4096;
 
-/// The dirty-bit dispatchers (`dw`, `crun`, `ccm`) test each bit in turn, in bit order, instead of
-/// jumping through a table on the first set bit (lane v8-bpperf3). Which bit is the first one set
-/// is data, so the indirect branch of the table mispredicted: VeeR-EL2 dhry 25 M of its 28 M branch
-/// misses were indirect, the tests leave 10 M in all, for 3 % more instructions and 3.7 % fewer
-/// cycles. `CARC_DISPATCH_TABLE=1` (generation time) keeps the tables for an A/B run.
-fn dispatch_seq() -> bool {
-    std::env::var_os("CARC_DISPATCH_TABLE").is_none()
+/// Dirty-bit dispatch by bit tests (lane v8-bpperf3): the words of the comb clusters (`dw`) test each
+/// bit in turn, in bit order, with a direct call behind each, instead of calling through a table on
+/// the first set bit. Which bit is first is data, so the indirect call mispredicted: VeeR-EL2 dhry
+/// had 25 M of its 28 M branch misses on indirect branches, Vortex 91 M of 142 M, BlackParrot 40 M of
+/// 55 M; the tests leave 10 M, 107 M and 38 M, for 3 % more instructions.
+///
+/// Only up to [`DW_SEQ_MAX`] clusters (`CARC_DW_SEQ_MAX`): OpenTitan (4 436 clusters) with the tests
+/// was 7 % slower than with the table (the branches of thousands of static tests are too many for
+/// the predictor to learn). `CARC_DISPATCH_TABLE=1` (or `=dw`) keeps the table for an A/B run.
+fn dispatch_seq_dw(clusters: usize) -> bool {
+    let max = std::env::var("CARC_DW_SEQ_MAX")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(DW_SEQ_MAX);
+    clusters <= max && !std::env::var("CARC_DISPATCH_TABLE").is_ok_and(|v| v == "1" || v == "dw")
 }
+
+/// The same for the clocked arms (`crun`) and their commits (`ccm`), opt in with
+/// `CARC_DISPATCH_SEQ=1`: OpenTitan hello was 50 % slower with it (cycles, 9.6 G against 6.3 G; 52 M
+/// branch misses against 18 M) and VeeR-EL2 dhry 5 % slower (15.5 G against 14.96 G).
+fn dispatch_seq() -> bool {
+    std::env::var_os("CARC_DISPATCH_SEQ").is_some()
+}
+
+/// The most clusters whose dirty words use bit tests.
+const DW_SEQ_MAX: usize = 2048;
 
 fn merge_arms(arms: &[(usize, String)]) -> Vec<(usize, String)> {
     let mut out: Vec<(usize, String)> = Vec::new();
@@ -7487,7 +7505,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  while s.dm[{w}] != 0 {{\n{}\n  }}\n}}\n",
                     chunk.join("\n")
                 );
-            } else if dispatch_seq() {
+            } else if dispatch_seq_dw(cl_calls.len()) {
                 // the clusters of the word in bit order, each behind its own
                 // test of the dirty bit (a direct call behind a conditional branch) instead of an
                 // indirect call through a table that is indexed by the first dirty bit

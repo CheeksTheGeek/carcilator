@@ -372,6 +372,10 @@ thread_local! {
     /// as native two-plane fields (`stat.rs quad_native_set`): only static units touch them.
     static QUAD_NATIVE: RefCell<std::collections::HashSet<(usize, usize)>> =
         RefCell::new(Default::default());
+    /// Nets `(Definition, variable)` whose only writers are procedural (the variable behind an `output reg` port):
+    /// they start as that variable does (X or 0), not as an undriven net (Z).
+    static PROC_NETS: RefCell<std::collections::HashSet<(usize, usize)>> =
+        RefCell::new(Default::default());
     /// Static two-plane variables are allowed for the design being emitted (no trace, VPI,
     /// testbench model or driver main reaches variables by their `World` cells).
     static QUAD_STATIC_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -435,6 +439,16 @@ pub(crate) fn take_xbirth() -> Option<String> {
 /// generation time, keeps the two-plane emitter only.)
 pub(crate) fn xspec_on() -> bool {
     std::env::var_os("CARC_NO_XSPEC").is_none()
+}
+
+/// Replace the set of nets that only procedural code writes.
+pub(crate) fn set_proc_nets(s: std::collections::HashSet<(usize, usize)>) {
+    PROC_NETS.with(|c| *c.borrow_mut() = s);
+}
+
+/// Is the net one that only procedural code writes (it starts as a variable, not as an undriven net)?
+pub(crate) fn is_proc_net(def: usize, v: usize) -> bool {
+    PROC_NETS.with(|c| c.borrow().contains(&(def, v)))
 }
 
 /// Replace the set of native two-plane variables.

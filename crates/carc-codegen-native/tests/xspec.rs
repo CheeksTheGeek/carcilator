@@ -207,6 +207,13 @@ fn functions_with_four_state_arguments_and_locals_are_static() {
 }
 
 #[test]
+fn net_written_by_several_processes_through_an_output_reg() {
+    reducer("xspec_net_reg", true);
+    // `rdy`, `vld` and `dat` are fields of the static state: nothing of the design stays event-driven but the testbench
+    assert!(last_dynamic_units() <= 2, "{} dynamic units", last_dynamic_units());
+}
+
+#[test]
 #[ignore]
 fn dump_source() {
     let _env = env_lock();

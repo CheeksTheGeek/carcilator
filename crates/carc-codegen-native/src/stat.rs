@@ -3559,7 +3559,8 @@ fn plan_with(
                 let qinit = quad_w(d, def, vid).map(|qw| {
                     crate::fast::qf_init(
                         qw,
-                        matches!(var.kind, carc_ir::VarKind::Net { .. }),
+                        matches!(var.kind, carc_ir::VarKind::Net { .. })
+                            && !crate::fast::is_proc_net(def.index(), i),
                         crate::ty::x_init(),
                     )
                 });
@@ -9814,6 +9815,7 @@ fn quad_native_set(
 ) -> std::collections::HashSet<(usize, usize)> {
     use carc_ir::{Resolution, VarKind};
     let mut out = std::collections::HashSet::new();
+    crate::fast::set_proc_nets(Default::default());
     if !crate::fast::quad_static_ok()
         || d.insts.len() != 1
         || kids.get(&top_def).is_some_and(|k| !k.is_empty())
@@ -9823,9 +9825,13 @@ fn quad_native_set(
     let dd = &d.defs[top_def];
     // units writing each variable (any unit, static or not)
     let mut writers: HashMap<usize, usize> = HashMap::new();
+    // nets written by a procedural unit (an `initial` or `always` writing a variable that a port connection
+    // aliases to the net, as `output reg arready` of a module does)
+    let mut proc_written: BTreeSet<usize> = BTreeSet::new();
     // the exact bit intervals each net's writers drive, to see whether they are disjoint parts
     let mut parts: HashMap<usize, Vec<(u64, u64, bool)>> = HashMap::new();
     for (_, unit) in an.defs[top_def].units.iter_enumerated() {
+        let procedural = matches!(unit.origin, UnitOrigin::Proc(p) if dd.procs[p].kind != carc_ir::ProcKind::ContAssign);
         let mut seen: BTreeSet<usize> = BTreeSet::new();
         for a in unit.writes.iter() {
             seen.insert(a.slot.index());
@@ -9835,7 +9841,15 @@ fn quad_native_set(
                 .push((a.lo, a.hi, a.exact));
         }
         for v in seen {
-            *writers.entry(v).or_default() += 1;
+            // the procedural writers of one slot are one driver (the variable behind the port), however many
+            // processes write it: only continuous drivers add to the count
+            if procedural {
+                if proc_written.insert(v) {
+                    *writers.entry(v).or_default() += 1;
+                }
+            } else {
+                *writers.entry(v).or_default() += 1;
+            }
         }
     }
     // Several drivers that each drive their own bits (`assign v[3:0] = a; assign v[7:4] = b;`, a
@@ -10074,6 +10088,13 @@ fn quad_native_set(
     if log {
         eprintln!("carc-native: {} native two-plane variables", out.len());
     }
+    crate::fast::set_proc_nets(
+        proc_written
+            .iter()
+            .filter(|v| writers.get(v).copied() == Some(1))
+            .map(|v| (top_def.index(), *v))
+            .collect(),
+    );
     out
 }
 

@@ -532,3 +532,30 @@ other lanes, so only the pairs inside one row are comparable.
 * Calls with four-state arguments: done by lane v8-xspec4 (Vortex mini has 11 dynamic units, as two-state).
 * One E902 split unit whose continuation reads a two-plane variable; four-state locals that are not written first
   (100 Vortex plan entries); X/Z constants outside a `?:` arm (E902 220 plan entries); a long array read at a run-time index.
+
+## Speculative two-state, slice 6 (lane v8-xform): four-state bodies as plane arithmetic
+
+1. **Typed four-state values** (`carcilator-rt/src/native/qp.rs`): `Qn<T, W>` holds the value and unknown planes in the
+   width's own integer type (`u8`..`u128`, `L<K>` limbs above 128 bits) with the width a const generic; every operator is
+   a method, so the operator and width are fixed when the model is compiled, and nothing allocates. The emitter
+   (`fast/quad.rs`) writes four-state bodies of values up to 1024 bits with it; wider values, `**` and `case` ranges stay on
+   `BitVec`. `tests/qp_diff.rs` compares every operator against `ops`/`Q` over random planes at widths 1..200;
+   `xspec_xform_ops` compares native with the interpreter at every plane width.
+2. **Four-state bodies in their own crates** (`crates::split_xs`): the `_s` unit bodies go to library crates compiled at
+   opt-level 1 beside the hot crate when they total at least 4 MB (`CARC_XCRATE_MIN`, `CARC_XCRATE_OPT`, `CARC_NO_XCRATE=1`).
+3. `fast/qfield.rs` is the one module that knows how a native two-plane field is laid out (for the plane split).
+
+### Measured (base 407a2a65 vs this lane; same binary pairs run back to back on one reserved CPU)
+
+| run | instructions:u base -> new | cycles base -> new | CPU s base -> new |
+|---|---|---|---|
+| EL2 dhry +iterations=100, `--x-initial 0` | 7.94e9 -> 6.83e9 | 2.79-2.86e9 -> 2.40-2.53e9 (-13 %) | |
+| E902 cmark | 5.402e12 -> 5.400e12 | 1.93e12 -> 1.84e12 (-5 %) | 531.6 -> 506.5 |
+| Vortex mini sgemm (separate runs, loaded host) | 4.569e12 -> 0.764e12 | 2.085e12 -> 0.495e12 | 576.1 -> 136.5 |
+| micro, persistently-X data, 9 widths | 5.03e9 -> 0.76e9 (15.15e9 with `% W` selects) | 1.42e9 -> 0.23e9 | |
+
+With the crate split off (`CARC_NO_XCRATE=1`) EL2 runs 6.48e9 instructions and the same cycles as with it, E902 is within
+noise: the opt-level-1 crates cost no run time. A first unpaired measurement on a host at load 53 had shown +12 % / +37 %
+cycles; the paired runs above replace it. Stdout of all runs equals the base's. E902's instructions do not move: its cost is
+not in the four-state bodies (kernel threads and activations, see slice 5). Build user CPU (loaded host): EL2 226 -> 204 s,
+E902 256 -> 185 s, Vortex mini 318 -> 304 s.

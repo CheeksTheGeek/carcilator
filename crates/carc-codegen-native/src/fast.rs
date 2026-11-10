@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::rc::Rc;
 
+mod defn;
 mod layout;
 mod quad;
 mod scan;
@@ -282,18 +283,24 @@ pub(crate) fn qf_ub(qw: u32, b: &str) -> String {
 /// Longest two-plane array a unit's entry scans for unknown bits to take the fast body.
 pub(crate) const XARR_SCAN_MAX: usize = 64;
 
-/// Is any unknown-plane bit of an element of the two-plane array `pre.v<v>` (logical element width
-/// `qw`) set? (a `Vec` or an inline array: `iter` serves both)
+/// The unknown-plane bits of the elements of the two-plane array `pre.v<v>` (logical element width `qw`) ORed
+/// together, as a `u64` (non-zero: some element has an unknown bit; a `Vec` or an inline array: `iter` serves
+/// both). An OR over the elements has no early exit: the compiler vectorises it, where `any` is a compare and
+/// a branch per element.
 pub(crate) fn xarr_unk_test(pre: &str, v: usize, qw: u32) -> String {
-    format!("({pre}.v{v}.iter().any(|e| (*e >> {qw}) != 0))")
+    format!("(({pre}.v{v}.iter().fold(0, |a, e| a | *e) >> {qw}) as u64)")
 }
 
-/// Is any unknown-plane bit of the two-plane field `pre.v<v>` set?
+/// The unknown-plane bits of the two-plane field `pre.v<v>` as a `u64` (non-zero: some bit is unknown; the
+/// bits of a wide field are ORed limb by limb). The tests of a unit's entry are ORed and compared with zero once.
 pub(crate) fn qf_unk_test(pre: &str, v: usize, qw: u32) -> String {
     if qw > MAX_QUAD {
-        format!("({pre}.v{v}[{}..].iter().any(|x| *x != 0))", kw(qw))
+        format!(
+            "({pre}.v{v}[{}..].iter().fold(0u64, |a, x| a | *x))",
+            kw(qw)
+        )
     } else {
-        format!("(({pre}.v{v} >> {qw}) != 0)")
+        format!("(({pre}.v{v} >> {qw}) as u64)")
     }
 }
 
@@ -371,6 +378,10 @@ thread_local! {
     /// as native two-plane fields (`stat.rs quad_native_set`): only static units touch them.
     static QUAD_NATIVE: RefCell<std::collections::HashSet<(usize, usize)>> =
         RefCell::new(Default::default());
+    /// Nets `(Definition, variable)` whose only writers are procedural (the variable behind an `output reg` port):
+    /// they start as that variable does (X or 0), not as an undriven net (Z).
+    static PROC_NETS: RefCell<std::collections::HashSet<(usize, usize)>> =
+        RefCell::new(Default::default());
     /// Static two-plane variables are allowed for the design being emitted (no trace, VPI,
     /// testbench model or driver main reaches variables by their `World` cells).
     static QUAD_STATIC_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -416,40 +427,6 @@ thread_local! {
     static XREADS: RefCell<Vec<(String, usize, DefId, XSpan)>> = const { RefCell::new(Vec::new()) };
 }
 
-thread_local! {
-    /// The fast body being emitted carries a run-time guard that makes it return `false` (it must
-    /// not be used: run the four-state body instead) where it would create an X.
-    static XBAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// The text of the fast body function `name` made to return a `bool`: `true` where it ends
-/// normally (the guards return `false`).
-pub(crate) fn bool_body(text: &str, name: &str) -> String {
-    let head = format!("pub fn {name}(");
-    let Some(i) = text.find(&head) else {
-        return text.to_string();
-    };
-    let Some(j) = text[i..].find(") {\n").map(|j| i + j) else {
-        return text.to_string();
-    };
-    let body_start = j + ") {\n".len();
-    let Some(end) = text.rfind("}\n") else {
-        return text.to_string();
-    };
-    let body = text[body_start..end].replace("return;", "return true;");
-    format!(
-        "{}) -> bool {{\n{body}true\n}}\n{}",
-        &text[..j],
-        &text[end + 2..]
-    )
-    .replacen("#[inline]\n", "#[allow(unreachable_code)]\n#[inline]\n", 1)
-}
-
-/// Did the fast body just emitted put in run-time guards (see [`XBAIL`])? Clears the flag.
-pub(crate) fn take_xbail() -> bool {
-    XBAIL.with(|c| c.replace(false))
-}
-
 fn xread(pre: &str, v: usize, o: DefId, span: XSpan) {
     XREADS.with(|c| c.borrow_mut().push((pre.to_string(), v, o, span)));
 }
@@ -457,12 +434,6 @@ fn xread(pre: &str, v: usize, o: DefId, span: XSpan) {
 /// The reads recorded since the fast body started ([`set_xfast`]).
 pub(crate) fn take_xreads() -> Vec<(String, usize, DefId, XSpan)> {
     XREADS.with(|c| std::mem::take(&mut *c.borrow_mut()))
-}
-
-/// May a fast body return `false` where it would create an X (`CARC_NO_XBAIL=1`, generation time:
-/// such a unit has no fast body)?
-pub(crate) fn xbail_on() -> bool {
-    std::env::var_os("CARC_NO_XBAIL").is_none()
 }
 
 /// Is the speculative fast body being emitted?
@@ -476,7 +447,6 @@ pub(crate) fn set_xfast(on: bool) {
     if on {
         XBIRTH.with(|c| *c.borrow_mut() = None);
         XREADS.with(|c| c.borrow_mut().clear());
-        XBAIL.with(|c| c.set(false));
     }
 }
 
@@ -504,6 +474,16 @@ pub(crate) fn xspec_on() -> bool {
     std::env::var_os("CARC_NO_XSPEC").is_none()
 }
 
+/// Replace the set of nets that only procedural code writes.
+pub(crate) fn set_proc_nets(s: std::collections::HashSet<(usize, usize)>) {
+    PROC_NETS.with(|c| *c.borrow_mut() = s);
+}
+
+/// Is the net one that only procedural code writes (it starts as a variable, not as an undriven net)?
+pub(crate) fn is_proc_net(def: usize, v: usize) -> bool {
+    PROC_NETS.with(|c| c.borrow().contains(&(def, v)))
+}
+
 /// Replace the set of native two-plane variables.
 pub(crate) fn set_quad_native(s: std::collections::HashSet<(usize, usize)>) {
     QUAD_NATIVE.with(|c| *c.borrow_mut() = s);
@@ -526,33 +506,8 @@ pub(crate) fn quad_w(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     if !QUAD_NATIVE.with(|c| c.borrow().contains(&(def.index(), v.index()))) {
         return None;
     }
-    let ty = d.defs[def].vars[v].ty;
-    d.types
-        .bits_info(ty)
-        .map(|i| i.width)
-        .or_else(|| flat_geometry(d, ty).map(|(ew, len)| ew * len as u32))
+    d.types.bits_info(d.defs[def].vars[v].ty).map(|i| i.width)
 }
-
-/// Element width and element count of an unpacked array of four-state elements wider than
-/// [`MAX_QUAD`] bits (all dimensions flattened), the shape a *flat* two-plane array has: the
-/// whole array is one two-plane field of `len * ew` bits, element `p` at bit `p * ew` (lane v8-xspec5).
-pub(crate) fn flat_geometry(d: &Design, ty: carc_ir::TypeId) -> Option<(u32, usize)> {
-    let mut t = ty;
-    let mut len = 1usize;
-    let mut any = false;
-    while let Type::Unpacked { elem, range } = d.types.get(t) {
-        len = len.checked_mul(range.len() as usize)?;
-        t = *elem;
-        any = true;
-    }
-    let i = d.types.bits_info(t)?;
-    let total = u64::from(i.width).checked_mul(len as u64)?;
-    (any && i.four_state && i.width > MAX_QUAD && total <= u64::from(MAX_QFLAT))
-        .then_some((i.width, len))
-}
-
-/// Widest flat two-plane array, in bits of one plane.
-pub(crate) const MAX_QFLAT: u32 = 1 << 20;
 
 /// Width of a four-state variable that could be a native two-plane field.
 pub(crate) fn quad_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
@@ -562,6 +517,15 @@ pub(crate) fn quad_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     }
     let i = d.types.bits_info(var.ty)?;
     (i.four_state && (1..=quad_max()).contains(&i.width)).then_some(i.width)
+}
+
+/// Widest element of a two-plane array: [`MAX_QWIDE`] (`CARC_NO_QWIDE_ARR=1`, generation time: [`MAX_QUAD`]).
+pub(crate) fn quad_max_arr() -> u32 {
+    if std::env::var_os("CARC_NO_QWIDE_ARR").is_some() {
+        MAX_QUAD
+    } else {
+        quad_max()
+    }
 }
 
 /// Widest two-plane variable: [`MAX_QWIDE`] (`CARC_NO_QWIDE=1` at generation time: [`MAX_QUAD`]).
@@ -617,7 +581,8 @@ pub(crate) fn pure_function(
     let mut f = Fast::new(d, def, &kids, cbody, "s");
     f.funcs = Some(sink.clone());
     f.pure_state = true;
-    let (name, params, ret, _) = f.ensure_func(sink, pkg, fid, Some(nargs))?;
+    let e = f.ensure_func(sink, pkg, fid, Some(nargs))?;
+    let (name, params, ret) = (e.name, e.params, e.ret);
     let key = (
         pkg.map_or(def.index(), |p| PKG_KEY + p.index()),
         fid.index(),
@@ -979,11 +944,16 @@ pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
     }
     let i = d.types.bits_info(t)?;
     if i.four_state {
-        // a two-plane array: only the plan's set (`stat.rs quad_native_set`), slow body only
-        let phys = 2 * i.width;
-        let bytes = len.saturating_mul(tbits(phys.max(1)) as usize / 8);
+        // a two-plane array: only the plan's set (`stat.rs quad_native_set`), slow body only. An element
+        // of more than `MAX_QUAD` bits is `[u64; 2K]` (value limbs, then unknown limbs, as a wide field)
+        let phys = qf_phys(i.width);
+        let bytes = len.saturating_mul(if i.width > MAX_QUAD {
+            phys as usize / 8
+        } else {
+            tbits(phys.max(1)) as usize / 8
+        });
         return (any
-            && i.width <= MAX_QUAD
+            && i.width <= quad_max_arr()
             && len <= MAX_ARR
             && bytes <= MAX_ARR_BYTES
             && QUAD_NATIVE.with(|c| c.borrow().contains(&(def.index(), v.index()))))
@@ -1024,7 +994,7 @@ pub(crate) fn quad_arr_candidate(d: &Design, def: DefId, v: VarId) -> Option<(u3
         any = true;
     }
     let i = d.types.bits_info(t)?;
-    (any && i.four_state && (1..=MAX_QUAD).contains(&i.width) && len <= MAX_ARR)
+    (any && i.four_state && (1..=quad_max_arr()).contains(&i.width) && len <= MAX_ARR)
         .then_some((i.width, len))
 }
 
@@ -1226,6 +1196,8 @@ enum Root {
     LArr(String, Off),
     /// A `Q` expression of a kernel cell (four-state body, read only).
     Cell(String),
+    /// A four-state local of a function or unit of the four-state body, held as a `Q` (`let mut l<n>: Q`).
+    QL(String),
     /// A native two-plane variable `<prefix>.v<var>` (shadow `<prefix>.n<var>`): `root_w` is its
     /// logical width, the field packs the value plane in the low `root_w` bits and the unknown
     /// plane above them (see [`nat_width`]). Read as a `Q`, written whole as a `Q`.
@@ -1257,7 +1229,35 @@ pub(crate) enum Off {
 }
 
 /// Name, parameters (variable, direction, width) and result width of a generated function.
-type EnsuredFn = (String, Vec<(usize, ArgDir, u32)>, Option<u32>, bool);
+struct EnsuredFn {
+    name: String,
+    params: Vec<(usize, ArgDir, u32)>,
+    ret: Option<u32>,
+    ctx: bool,
+    /// Per parameter: is it a `Q` (a four-state parameter of the four-state body)?
+    pq: Vec<bool>,
+    /// Is the result a `Q`?
+    ret_q: bool,
+}
+
+/// Does a function work on four-state values (a four-state result, parameter, local or value, or an output argument
+/// of a call, whose place may be one)? Only such a function has a four-state variant.
+fn fn_is_four_state(d: &Design, ret: carc_ir::TypeId, body: &Body) -> bool {
+    let four = |t: carc_ir::TypeId| d.types.bits_info(t).is_some_and(|i| i.four_state);
+    four(ret)
+        || body.locals.iter().any(|l| four(l.ty))
+        || body.values.iter().any(|v| {
+            four(v.ty)
+                || matches!(&v.op, Op::Call { args, .. } if args.iter().any(|a| matches!(a, Arg::Place(_))))
+        })
+}
+
+/// Bit of the function number that tells the four-state variant of a function (`Q` parameters and locals) from
+/// the two-state one in `FuncSink::done` and in its Rust name.
+const QFN: usize = 1 << 20;
+
+/// Bit of the function number of the speculative (fast) variant: four-state values are plain integers.
+const XFN: usize = 1 << 21;
 
 impl Off {
     fn add(self, o: Off) -> Off {
@@ -1320,6 +1320,8 @@ pub(crate) struct FuncOut {
     pub stateful: bool,
     pub rd: Vec<(String, usize, DefId)>,
     pub wr: Vec<(String, usize, DefId, bool, bool)>,
+    /// Why the fast variant of the function may create X (`xbirth`); every caller's fast body inherits it.
+    pub xbirth: Option<String>,
 }
 
 pub(crate) type Funcs = Rc<RefCell<FuncSink>>;
@@ -1332,6 +1334,8 @@ pub(crate) const PKG_KEY: usize = 1 << 24;
 struct FuncSig {
     params: Vec<(usize, ArgDir, u32)>,
     ret: Option<u32>,
+    /// The result is a `Q`.
+    ret_q: bool,
 }
 
 /// What kind of function a body becomes.
@@ -1506,6 +1510,15 @@ pub(crate) struct Fast<'a> {
     /// Set when a called function keeps locals in the state (`FuncOut::stateful`); shared with
     /// the caller that generates this function.
     stateful: Rc<std::cell::Cell<bool>>,
+    /// Does no read of a four-state local of the body see its initial X (`defn.rs`)? Computed on first use.
+    ldef: std::cell::Cell<Option<bool>>,
+    /// The fast body of a unit that its four-state body can redo from the start (`unit_redoable`): the name
+    /// of that body. An operation that would create X leaves for it when its run time condition fails.
+    bail: Option<String>,
+    /// Reads of a wide two-plane place whose only use is a select taken right after in the same block (no store
+    /// between): the select reads the limbs it needs (`qsel_wide`) and the whole value is never built. Value ->
+    /// its place.
+    wsel: HashMap<ValueId, Place>,
 }
 
 use carc_analyze::footprint::static_locals_fresh_in;
@@ -1514,6 +1527,57 @@ use carc_analyze::footprint::static_locals_fresh_in;
 fn is_wide_const(d: &Design, vd: &ValueDef) -> bool {
     matches!(vd.op, Op::Const(Const::Bits(_)))
         && d.types.bits_info(vd.ty).is_some_and(|i| i.width > 128)
+}
+
+/// Can the four-state body of a unit redo the unit from its start after the fast body ran part of it
+/// (`Fast::bail`)? A combinational unit whose operations are blocking stores into module variables and
+/// values, no call or system task, and no variable that it both stores to and reads unless the unit
+/// stores it as a whole before anything reads it: a second run then sees the same inputs and writes the
+/// same values over the first run's.
+pub(crate) fn unit_redo_why(d: &Design, def: DefId, body: &Body) -> Option<String> {
+    if std::env::var_os("CARC_NO_XBAIL").is_some() || body.may_suspend() {
+        return Some("suspends".into());
+    }
+    let mut written: BTreeSet<usize> = BTreeSet::new();
+    let mut read: BTreeSet<usize> = BTreeSet::new();
+    for vd in body.values.iter() {
+        match &vd.op {
+            Op::Write {
+                place,
+                kind: WriteKind::Blocking,
+                ..
+            } => match place.root() {
+                Some(Place::Var(x)) => {
+                    written.insert(x.index());
+                }
+                // a body local is not state: a second run starts it afresh
+                Some(Place::Local(_)) => {}
+                _ => return Some("writes a place that is not a variable or a local".into()),
+            },
+            Op::Write { .. }
+            | Op::Call { .. }
+            | Op::SysCall(..)
+            | Op::DpiCall { .. }
+            | Op::Dpi(..)
+            | Op::Trigger(_)
+            | Op::NbTrigger(_)
+            | Op::Triggered(_)
+            | Op::Agg { .. }
+            | Op::Disable(_) => return Some(format!("op {:?}", vd.op).chars().take(60).collect()),
+            Op::Read(p) => match p.root() {
+                Some(Place::Var(x)) => {
+                    read.insert(x.index());
+                }
+                Some(Place::Local(_)) => {}
+                _ => return Some("reads a place that is not a variable or a local".into()),
+            },
+            _ => {}
+        }
+    }
+    let _ = (&written, &read);
+    // a variable the unit both stores to and reads must be stored (in the bits read) before it is read
+    defn::vars_stored_before_read(d, def, body)
+        .map(|v| format!("may read `{v}` before it stores it"))
 }
 
 /// Does the body call a system task or function?
@@ -1752,6 +1816,30 @@ impl<'a> Fast<'a> {
             persist: Vec::new(),
             fname: String::new(),
             stateful: Default::default(),
+            ldef: std::cell::Cell::new(None),
+            bail: None,
+            wsel: HashMap::new(),
+        }
+    }
+
+    /// The fast body may leave for the four-state body `slow` (a function of the state alone) when an
+    /// operation would create X: only for a unit it can redo (`unit_redoable`).
+    pub fn with_bail(mut self, slow: String) -> Self {
+        self.bail = Some(slow);
+        self
+    }
+
+    /// The fast body meets an operation that creates X unless the Rust `bool` expression `ok` holds. A body
+    /// with a `bail` leaves for the four-state body when it does not; any other has no fast body.
+    fn xguard(&mut self, ok: Option<String>, why: impl FnOnce() -> String) {
+        if !xfast() {
+            return;
+        }
+        match (&self.bail, ok) {
+            (Some(slow), Some(ok)) => {
+                let _ = writeln!(self.out, "if !({ok}) {{ {slow}(s); return; }}");
+            }
+            _ => xbirth(why),
         }
     }
 
@@ -2526,6 +2614,58 @@ impl<'a> Fast<'a> {
     /// needs no copy (a `[u64; K]` local) at the read: every use reads the field in place. A
     /// loop that reads a 1,000-bit register file per iteration copied 128 bytes per read.
     /// Only for a body of plain operations (a call or system task may write the variable).
+    /// Find the reads of a wide two-plane place that only a select in the same block uses (see `wsel`).
+    fn plan_wsel(&mut self) {
+        if !self.quad || xfast() || std::env::var_os("CARC_NO_WSEL").is_some() {
+            return;
+        }
+        let body = self.body;
+        let mut uses: HashMap<ValueId, usize> = HashMap::new();
+        for blk in body.blocks.iter() {
+            for v in &blk.ops {
+                body.values[*v]
+                    .op
+                    .operands(&mut |u| *uses.entry(u).or_default() += 1);
+            }
+            blk.term.operands(&mut |u| *uses.entry(u).or_default() += 1);
+        }
+        for blk in body.blocks.iter() {
+            for (j, v) in blk.ops.iter().enumerate() {
+                let Op::Extract { value, .. } = &body.values[*v].op else {
+                    continue;
+                };
+                let Op::Read(p) = &body.values[*value].op else {
+                    continue;
+                };
+                if uses.get(value) != Some(&1) || !self.is_wq(*value) {
+                    continue;
+                }
+                // the read is earlier in this block, and nothing between the two can store
+                let Some(i) = blk.ops.iter().position(|x| x == value) else {
+                    continue;
+                };
+                if i >= j
+                    || blk.ops[i + 1..j].iter().any(|x| {
+                        matches!(
+                            body.values[*x].op,
+                            Op::Write { .. }
+                                | Op::Call { .. }
+                                | Op::SysCall(..)
+                                | Op::DpiCall { .. }
+                                | Op::Dpi(..)
+                        )
+                    })
+                {
+                    continue;
+                }
+                let p = p.clone();
+                if self.wide_qf_place(&p) {
+                    self.wsel.insert(*value, p);
+                }
+            }
+        }
+    }
+
     fn plan_alias(&mut self) {
         if self.proc.is_some() || std::env::var_os("CARC_NO_ALIAS").is_some() {
             return;
@@ -2662,24 +2802,28 @@ impl<'a> Fast<'a> {
             }
             Place::Local(l) => {
                 let t = self.body.locals[*l].ty;
-                let four = self.d.types.bits_info(t).filter(|i| i.four_state);
-                if four.is_some() && xfast() && !self.local_written_first(*l) {
-                    xbirth(|| "four-state local variable (starts as X)".into());
-                }
-                if let Some(i) = four
-                    && self.quad
-                    && !xfast()
-                    && !matches!(self.d.types.get(t), Type::Unpacked { .. })
-                {
-                    // the four-state body holds a four-state local as a `Q` (starts as X)
-                    if !(1..=128).contains(&i.width) {
-                        return unsup(format!("four-state local of {} bits", i.width));
+                if xfast() && self.d.types.bits_info(t).is_some_and(|i| i.four_state) {
+                    // an automatic variable starts as X: fine when every read follows an assignment
+                    let ok = self.ldef.get().unwrap_or_else(|| {
+                        let ok = defn::locals_read_defined(self.d, self.body);
+                        self.ldef.set(Some(ok));
+                        ok
+                    });
+                    if !ok {
+                        xbirth(|| {
+                            "four-state local variable that may be read before it is assigned"
+                                .into()
+                        });
                     }
+                }
+                if self.qloc(t) {
+                    // a four-state local of the four-state body is a `Q`
+                    let w = self.d.types.bits_info(t).map_or(1, |i| i.width);
                     return Ok(Loc {
-                        root: Root::Local(format!("l{}", l.index())),
-                        root_w: i.width,
+                        root: Root::QL(format!("l{}", l.index())),
+                        root_w: w,
                         off: Off::Const(0),
-                        w: i.width,
+                        w,
                         pty: Pty::T(t),
                     });
                 }
@@ -2738,14 +2882,6 @@ impl<'a> Fast<'a> {
                                     }
                                 }
                                 l.root = Root::LArr(name, lin);
-                                l.pty = Pty::T(*elem);
-                                return Ok(l);
-                            }
-                            if matches!(l.root, Root::QF(..)) {
-                                // an element of a flat two-plane array: bits of the one field
-                                let stride = flat_bits(types, *elem);
-                                l.off = l.off.add(scale_off(upos(idx, range), i64::from(stride)));
-                                l.w = stride;
                                 l.pty = Pty::T(*elem);
                                 return Ok(l);
                             }
@@ -2854,11 +2990,14 @@ impl<'a> Fast<'a> {
                 pty: Pty::T(var.ty),
             });
         }
-        if quad_arr(self.d, def, v).is_some() {
+        if let Some(qw) = quad_arr(self.d, def, v) {
             // a two-plane array is read by the fast body through its value plane (the unit's entry
             // tests the unknown planes of the whole array, `xarr_unk_test`); writes have no fast body
             if !xfast() && !self.quad {
                 return unsup("four-state value in the static path");
+            }
+            if xfast() && qw > MAX_QUAD {
+                return unsup("array of wide four-state elements in the fast body");
             }
         }
         if nat_array(self.d, def, v).is_some() {
@@ -3062,6 +3201,7 @@ impl<'a> Fast<'a> {
             }
             Root::Local(n) => n.clone(),
             Root::Cell(_) => "CELL_MISUSE".to_string(),
+            Root::QL(_) => "QLOCAL_MISUSE".to_string(),
             Root::Assoc(..) => "ASSOC_MISUSE".to_string(),
             Root::QF(p, v, _) => {
                 if shadow {
@@ -3173,15 +3313,14 @@ impl<'a> Fast<'a> {
             // of the unit proved the whole array known. An index that may lie outside the array
             // reads X (LRM 7.4.6), and a long array would make that entry test slow.
             let len = nat_array(self.d, *o, VarId::new(*v)).map_or(0, |a| a.len);
-            let lin_ok = matches!(lin, Off::Const(i) if *i >= 0 && (*i as usize) < len)
-                || (matches!(lin, Off::Dyn(_)) && self.place_idx_safe(p));
-            if !lin_ok
-                && let Off::Dyn(e) = lin
-                && xbail_on()
-            {
-                self.xbail(format!("!matches!({e}, Some(p) if p >= 0 && p < {len}i64)"));
-            } else if !lin_ok {
-                xbirth(|| {
+            if !matches!(lin, Off::Const(i) if *i >= 0 && (*i as usize) < len) {
+                let cond = match lin {
+                    Off::Dyn(e) => Some(format!(
+                        "matches!({e}, Some(p) if p >= 0 && (p as usize) < {len})"
+                    )),
+                    _ => None,
+                };
+                self.xguard(cond, || {
                     format!(
                         "index of a four-state array that may lie outside it ({})",
                         match lin {
@@ -3263,17 +3402,16 @@ impl<'a> Fast<'a> {
             Off::Never => false,
         };
         if !ok {
-            // a run-time guard where the offset is known only then; a select that is outside
-            // for certain keeps the four-state body
-            match &l.off {
-                Off::Dyn(e) if xbail_on() => {
-                    self.xbail(format!(
-                        "!matches!({e}, Some(lb) if lb >= 0 && lb + {}i64 <= {}i64)",
-                        l.w, l.root_w
-                    ));
-                }
-                _ => xbirth(|| "select of a four-state variable that may lie outside it".into()),
-            }
+            let (w, rw) = (l.w, l.root_w);
+            let cond = match &l.off {
+                Off::Dyn(e) => Some(format!(
+                    "matches!({e}, Some(lb) if lb >= 0 && lb + {w}i64 <= {rw}i64)"
+                )),
+                _ => None,
+            };
+            self.xguard(cond, || {
+                "select of a four-state variable that may lie outside it".into()
+            });
         }
     }
 
@@ -3301,12 +3439,6 @@ impl<'a> Fast<'a> {
             }
         }
         users > 0
-    }
-
-    /// The fast body returns `false` when `fail` holds (see [`XBAIL`]).
-    fn xbail(&mut self, fail: String) {
-        XBAIL.with(|c| c.set(true));
-        let _ = writeln!(self.out, "if {fail} {{ return false; }}");
     }
 
     /// The inclusive range of values the integer value `v` (of at most 64 bits, signed or
@@ -3576,72 +3708,21 @@ impl<'a> Fast<'a> {
         }
     }
 
-    /// Is the root of the place a four-state local of the body?
-    fn local_is_four(&self, p: &Place) -> bool {
-        let mut q = p;
-        loop {
-            match q {
-                Place::Local(l) => {
-                    return self
-                        .d
-                        .types
-                        .bits_info(self.body.locals[*l].ty)
-                        .is_some_and(|i| i.four_state);
-                }
-                Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => q = b,
-                _ => return false,
-            }
-        }
-    }
-
-    /// Is the first reference to the local in the entry block a whole blocking write? Then every
-    /// read is dominated by that write and the local's initial X is dead (the entry block runs
-    /// first), so the fast body needs no guard for it.
-    fn local_written_first(&self, l: carc_ir::LocalId) -> bool {
-        fn mentions(p: &Place, l: carc_ir::LocalId) -> bool {
-            match p {
-                Place::Local(x) => *x == l,
-                Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => mentions(b, l),
-                Place::Concat(ps) => ps.iter().any(|q| mentions(q, l)),
-                _ => false,
-            }
-        }
-        for &v in &self.body.blocks[self.body.entry].ops {
-            match &self.body.values[v].op {
-                Op::Write { place, kind, .. } => {
-                    if matches!(place, Place::Local(x) if *x == l)
-                        && matches!(kind, WriteKind::Blocking)
-                    {
-                        return true;
-                    }
-                    if mentions(place, l) {
-                        return false;
-                    }
-                }
-                Op::Read(p) | Op::Triggered(p) | Op::Trigger(p) | Op::NbTrigger(p) => {
-                    if mentions(p, l) {
-                        return false;
-                    }
-                }
-                Op::Call { args, .. } | Op::SysCall(_, args) | Op::DpiCall { args, .. } => {
-                    for a in args {
-                        if let carc_ir::Arg::Place(p) = a
-                            && mentions(p, l)
-                        {
-                            return false;
-                        }
-                    }
-                }
-                Op::Agg { target, .. } if mentions(target, l) => return false,
-                _ => {}
-            }
-        }
-        false
-    }
-
     /// Does the place resolve to a wide (more than [`MAX_QUAD`] bits) two-plane variable?
     pub(super) fn wide_qf_place(&mut self, p: &Place) -> bool {
-        matches!(self.resolve(p), Ok(Loc { root: Root::QF(..), root_w, .. }) if root_w > MAX_QUAD)
+        match self.resolve(p) {
+            Ok(Loc {
+                root: Root::QF(..),
+                root_w,
+                ..
+            }) => root_w > MAX_QUAD,
+            // an element of an array of wide two-plane elements
+            Ok(Loc {
+                root: Root::Arr(_, v, o, _),
+                ..
+            }) => quad_arr(self.d, o, VarId::new(v)).is_some_and(|qw| qw > MAX_QUAD),
+            _ => false,
+        }
     }
 
     /// Does the place resolve to a two-plane variable?
@@ -3721,37 +3802,16 @@ impl<'a> Fast<'a> {
             if xfast()
                 && let Some(qw) = quad_arr(self.d, *o, VarId::new(*v))
             {
-                // The fast body stores a known value: the packed element (value plane below the
-                // unknown plane) takes it with a zero unknown plane, bits of an element in both
-                // planes (a select that can lie outside the element has no fast body).
-                if self.proc.is_some() || (nba && self.fsig.is_some()) {
-                    return unsup("four-state array stored by a process or function");
+                // The fast body stores a known value into an element of a two-plane array: the value
+                // plane, and a zero unknown plane for the bits written (the entry of the unit tested
+                // what it reads; a store only makes the array more known).
+                if !matches!(l.off, Off::Const(0)) || l.w != qw || l.root_w != qw {
+                    return self.store_ka_bits(&l, val, vw, nba, qw);
                 }
-                let whole = matches!(l.off, Off::Const(0)) && l.w == qw && l.root_w == qw;
                 let mut pl = l.clone();
-                if whole {
-                    pl.root_w = 2 * qw;
-                    pl.w = 2 * qw;
-                    let packed = format!("(({}) as {})", conv(val, vw, qw), ty(2 * qw));
-                    return self.store_arr((pre, *v, *o, lin), &pl, &packed, 2 * qw, nba);
-                }
-                let (lw, rw) = (l.w, 2 * qw);
-                let c = match &l.off {
-                    Off::Const(c) if *c >= 0 && (*c as u64) + u64::from(lw) <= u64::from(qw) => *c,
-                    Off::Const(_) | Off::Never => return Ok(String::new()),
-                    Off::Dyn(_) => {
-                        return unsup(
-                            "dynamic part select store to a four-state array in the fast body",
-                        );
-                    }
-                };
-                pl.root_w = rw;
-                pl.w = lw;
-                pl.off = Off::Const(c);
-                let mut out = self.store_arr((pre, *v, *o, lin), &pl, val, vw, nba)?;
-                pl.off = Off::Const(c + i64::from(qw));
-                out.push_str(&self.store_arr((pre, *v, *o, lin), &pl, "0", 32, nba)?);
-                return Ok(out);
+                pl.root_w = 2 * qw;
+                pl.w = 2 * qw;
+                return self.store_arr((pre, *v, *o, lin), &pl, val, vw, nba);
             }
             return self.store_arr((pre, *v, *o, lin), &l, val, vw, nba);
         }
@@ -3855,6 +3915,41 @@ impl<'a> Fast<'a> {
             ));
         }
         Ok(format!("{stmt}{fix}{after}"))
+    }
+
+    /// The fast body stores the known value `val` into bits of an element of a two-plane array (`qw` bits
+    /// per element, planes packed in one integer): the bits of both planes are replaced, in place or
+    /// queued with a mask over both planes (`store_qa_bits` for the four-state body). A select outside the
+    /// element, or an element position outside the array, drops the write.
+    fn store_ka_bits(&mut self, l: &Loc, val: &str, vw: u32, nba: bool, qw: u32) -> Res<String> {
+        let Root::Arr(pre, v, o, lin) = &l.root else {
+            return unsup("not a two-plane array");
+        };
+        let (pre, v, o) = (pre.clone(), *v, *o);
+        self.wr.push((pre.clone(), v, o, nba, false));
+        let (w, t) = (l.w, ty(2 * qw));
+        let ones = mask_u128(!0, w);
+        let nv = conv(val, vw, w);
+        let one = |p: &str, lb: &str| {
+            let apply = if nba {
+                format!("{pre}.q{v}.push(({p}, nv, mk));")
+            } else {
+                format!("let ex = &mut {pre}.v{v}[{p}]; *ex = (*ex & !mk) | nv;")
+            };
+            format!(
+                "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let mk: {t} = (({ones}u128 as {t}) << lb) | (({ones}u128 as {t}) << (lb + {qw})); let nv: {t} = ((({nv}) as {t}) & ({ones}u128 as {t})) << lb; {apply} }} }}\n"
+            )
+        };
+        let at = |lb: &str| match lin {
+            Off::Never => String::new(),
+            Off::Const(p) => one(&format!("{p}usize"), lb),
+            Off::Dyn(le) => format!("if let Some(p) = {le} {{ {} }}\n", one("p as usize", lb)),
+        };
+        Ok(match &l.off {
+            Off::Never => String::new(),
+            Off::Const(c) => at(&format!("{c}i64")),
+            Off::Dyn(e) => format!("if let Some(lbo) = {e} {{ {} }}\n", at("lbo")),
+        })
     }
 
     /// Store into an element (or bits of an element) of an unpacked array. A non-blocking store
@@ -4023,6 +4118,13 @@ impl<'a> Fast<'a> {
             // no local: `quad.rs` selects its parts from the two-state source
             return Ok(());
         }
+        if self.quad
+            && !xfast()
+            && let Op::Call { callee, args } = &vd.op
+        {
+            // a call from the four-state body: the callee is the function's four-state variant
+            return self.emit_call(vid, vd, callee, args);
+        }
         if self.q_involved(vid, vd) {
             return self.emit_op_q(vid, vd);
         }
@@ -4065,7 +4167,7 @@ impl<'a> Fast<'a> {
                     if xfast() {
                         self.consts.insert(vid, (val, w));
                     }
-                } else if xfast() && xbail_on() && self.xconst_mux_only(vid) {
+                } else if xfast() && self.bail.is_some() && self.xconst_mux_only(vid) {
                     // the select that picks this arm hands over to the four-state body (`Op::Mux`)
                     self.xarm.insert(vid);
                 } else {
@@ -4085,6 +4187,8 @@ impl<'a> Fast<'a> {
             Op::Const(Const::Str(t)) => {
                 self.strs.insert(vid, t.clone());
             }
+            // a read only a select next to it uses: the select reads what it needs (`emit_op_wq`)
+            Op::Read(_) if self.wsel.contains_key(&vid) => {}
             Op::Read(p) if self.is_wq(vid) || (self.quad && self.wide_qf_place(p)) => {
                 self.read_wq(vid, p)?
             }
@@ -4144,6 +4248,14 @@ impl<'a> Fast<'a> {
                         self.out.push_str(&s);
                         return Ok(());
                     }
+                    if matches!(l.root, Root::QL(..)) {
+                        if nba {
+                            return unsup("non-blocking write to a local");
+                        }
+                        let s = self.store_ql_src(&l, &quad::QSrc::Val(*value))?;
+                        self.out.push_str(&s);
+                        return Ok(());
+                    }
                     if let Root::Arr(_, v, o, _) = &l.root
                         && quad_arr(self.d, *o, VarId::new(*v)).is_some()
                     {
@@ -4151,17 +4263,6 @@ impl<'a> Fast<'a> {
                         self.out.push_str(&s);
                         return Ok(());
                     }
-                }
-                if self.quad
-                    && !xfast()
-                    && !matches!(place, Place::Concat(_))
-                    && let Ok(l) = self.resolve(place)
-                    && let Root::Local(_) = &l.root
-                    && self.local_is_four(place)
-                {
-                    let s = self.store_ql(&l, *value, nba)?;
-                    self.out.push_str(&s);
-                    return Ok(());
                 }
                 if self.is_wq(*value) {
                     return unsup(
@@ -4249,11 +4350,12 @@ impl<'a> Fast<'a> {
                 if xfast() && (self.xarm.contains(a) || self.xarm.contains(b)) {
                     let cn = self.vn(*c);
                     // the arm that is an X constant must not be selected
-                    if self.xarm.contains(a) {
-                        self.xbail(format!("({cn}) != 0"));
+                    let ok = if self.xarm.contains(a) {
+                        format!("({cn}) == 0")
                     } else {
-                        self.xbail(format!("({cn}) == 0"));
-                    }
+                        format!("({cn}) != 0")
+                    };
+                    self.xguard(Some(ok), || "constant with X or Z bits".into());
                 }
                 let (wa, _) = self.vw(*a)?;
                 let (wb, _) = self.vw(*b)?;
@@ -4324,17 +4426,32 @@ impl<'a> Fast<'a> {
         if nargs.is_some_and(|n| cbody.params.len() != n) {
             return unsup("call with default arguments");
         }
+        // the four-state body calls the four-state variant of the function: four-state parameters, results and
+        // locals of at most 128 bits are `Q`s (the fast body calls the plain variant, `xfast`)
+        let qm = self.quad && !xfast() && fn_is_four_state(d, func.ret, cbody);
         let key = (
             pkg.map_or(self.def.index(), |p| PKG_KEY + p.index()),
-            fid.index(),
+            fid.index() | if qm { QFN } else { 0 } | if xfast() { XFN } else { 0 },
         );
         let name = format!("f{}_{}", key.0, key.1);
+        let qty = |t: carc_ir::TypeId| qm && d.types.bits_info(t).is_some_and(|i| i.four_state);
+        let q_w = |t: carc_ir::TypeId| -> Res<u32> {
+            match d.types.bits_info(t) {
+                Some(i) if (1..=128).contains(&i.width) => Ok(i.width),
+                _ => unsup(
+                    "four-state parameter or result wider than 128 bits in the four-state body",
+                ),
+            }
+        };
+        let ret_q = qty(func.ret);
         let ret_w = match d.types.bits_info(func.ret) {
+            Some(_) if ret_q => Some(q_w(func.ret)?),
             Some(_) => Some(wl_of(d, func.ret)?.0),
             None if matches!(d.types.get(func.ret), Type::Void) => None,
             None => return unsup("function returning a non-bit value"),
         };
         let mut params = Vec::new();
+        let mut pq = Vec::new();
         for p in cbody.params.iter() {
             let l = &cbody.locals[*p];
             let dir = l.dir.unwrap_or(ArgDir::Input);
@@ -4348,15 +4465,22 @@ impl<'a> Fast<'a> {
                 }
                 local_array(d, l.ty)?;
                 params.push((p.index(), dir, 0));
+                pq.push(false);
                 continue;
             }
-            params.push((p.index(), dir, wl_of(d, l.ty)?.0));
+            if qty(l.ty) {
+                params.push((p.index(), dir, q_w(l.ty)?));
+                pq.push(true);
+            } else {
+                params.push((p.index(), dir, wl_of(d, l.ty)?.0));
+                pq.push(false);
+            }
         }
         // A static function whose locals may be read before they are assigned keeps them in the
         // state of the instance (LRM 13.3.1). `CARC_NO_STATIC_STATE=1` refuses it as before.
         let mut persist: Vec<usize> = Vec::new();
         if func.lifetime == Lifetime::Static && !static_locals_fresh_in(d, self.def, pkg, cbody) {
-            if pkg.is_some() || std::env::var_os("CARC_NO_STATIC_STATE").is_some() {
+            if pkg.is_some() || qm || std::env::var_os("CARC_NO_STATIC_STATE").is_some() {
                 return unsup("static function keeps a local between calls");
             }
             for (id, l) in cbody.locals.iter_enumerated() {
@@ -4378,6 +4502,9 @@ impl<'a> Fast<'a> {
                 return unsup("recursive function in the static path");
             }
             let mut cf = Fast::new(d, self.def, self.kids, cbody, self.st.clone());
+            if qm {
+                cf = cf.with_quad(self.cells.clone());
+            }
             cf.funcs = Some(sink.clone());
             cf.pkg = pkg;
             cf.pure_state = self.pure_state;
@@ -4389,10 +4516,17 @@ impl<'a> Fast<'a> {
             cf.fsig = Some(FuncSig {
                 params: params.clone(),
                 ret: ret_w,
+                ret_q,
             });
             let callee_stateful = Rc::new(std::cell::Cell::new(false));
             cf.stateful = callee_stateful.clone();
+            // the X-births of the callee are its own record (a later caller reuses the text)
+            let outer_birth = take_xbirth();
             let r = cf.function_io(&name, FMode::Func, ret_w);
+            let birth = take_xbirth();
+            if let Some(b) = outer_birth {
+                xbirth(|| b);
+            }
             // a refused function is not "active": a later caller gets the same refusal, not a
             // false recursion
             sink.borrow_mut().active.remove(&key);
@@ -4411,10 +4545,14 @@ impl<'a> Fast<'a> {
                     persist: fields,
                     rd,
                     wr,
+                    xbirth: birth,
                 },
             );
         }
         let out = sink.borrow().done[&key].clone();
+        if let Some(b) = &out.xbirth {
+            xbirth(|| b.clone());
+        }
         if out.stateful {
             if self.pure_state {
                 return unsup("function keeps a local between calls (state of the instance)");
@@ -4429,7 +4567,14 @@ impl<'a> Fast<'a> {
                 .into_iter()
                 .map(|(a, b, c, e, f)| (a, b, c, e, f || self.multi)),
         );
-        Ok((name, params, ret_w, ctx))
+        Ok(EnsuredFn {
+            name,
+            params,
+            ret: ret_w,
+            ctx,
+            pq,
+            ret_q,
+        })
     }
 
     /// A call of a function or task of the same Definition. The callee becomes one Rust function
@@ -4454,7 +4599,14 @@ impl<'a> Fast<'a> {
         if self.st != "s" {
             return unsup("function call outside a unit");
         }
-        let (name, params, ret_w, ctx) = self.ensure_func(&sink, pkg, *fid, Some(args.len()))?;
+        let EnsuredFn {
+            name,
+            params,
+            ret: ret_w,
+            ctx,
+            pq,
+            ret_q,
+        } = self.ensure_func(&sink, pkg, *fid, Some(args.len()))?;
         let mut call_args = Vec::new();
         let mut copy_out = Vec::new();
         for (k, a) in args.iter().enumerate() {
@@ -4491,9 +4643,34 @@ impl<'a> Fast<'a> {
                     );
                     call_args.push(format!("&{t}"));
                 }
+                (Arg::Val(v), ArgDir::Input) if pq[k] => call_args.push(self.qx_fit(*v, pw)?),
+                (Arg::Val(v), ArgDir::Input) if self.is_q(*v) || self.is_wq(*v) => {
+                    // a four-state argument of a two-state parameter: the value plane (X and Z read 0)
+                    if self.is_wq(*v) {
+                        return unsup("wide four-state argument of a two-state parameter");
+                    }
+                    let (wv, _, _) = self.qinfo(*v)?;
+                    call_args.push(conv(
+                        &format!("(({}).to_int({wv}) as {})", self.vn(*v), ty(wv)),
+                        wv,
+                        pw,
+                    ));
+                }
                 (Arg::Val(v), ArgDir::Input) => {
                     let (wv, _) = self.vwd(*v)?;
                     call_args.push(conv(&self.vn(*v), wv, pw));
+                }
+                (Arg::Place(p), ArgDir::Output | ArgDir::Inout) if pq[k] => {
+                    let t = format!("ct{}_{k}", vid.index());
+                    let init = if dir == ArgDir::Inout {
+                        let l = self.resolve(p)?;
+                        self.place_q(&l, pw, true)?
+                    } else {
+                        format!("Q::all_x({pw})")
+                    };
+                    let _ = writeln!(self.out, "let mut {t}: Q = {init};");
+                    call_args.push(format!("&mut {t}"));
+                    copy_out.push((p.clone(), t, pw, true));
                 }
                 (Arg::Place(p), ArgDir::Output | ArgDir::Inout) => {
                     let t = format!("ct{}_{k}", vid.index());
@@ -4510,7 +4687,7 @@ impl<'a> Fast<'a> {
                     };
                     let _ = writeln!(self.out, "let mut {t}: {} = {init};", tyd(pw));
                     call_args.push(format!("&mut {t}"));
-                    copy_out.push((p.clone(), t, pw));
+                    copy_out.push((p.clone(), t, pw, false));
                 }
                 _ => return unsup("argument kind does not match the parameter direction"),
             }
@@ -4524,8 +4701,10 @@ impl<'a> Fast<'a> {
             if call_args.is_empty() { "" } else { ", " },
             call_args.join(", ")
         );
-        for (p, t, pw) in copy_out {
-            let stmt = if pw > 128 || self.place_wide(&p) {
+        for (p, t, pw, is_q) in copy_out {
+            let stmt = if is_q {
+                self.store_q_place(&p, &t)?
+            } else if pw > 128 || self.place_wide(&p) {
                 self.store_w(&p, &t, pw, false)?
             } else {
                 self.store(&p, &t, pw, false)?
@@ -4533,8 +4712,20 @@ impl<'a> Fast<'a> {
             self.out.push_str(&stmt);
         }
         if let Some(rw) = ret_w {
-            let (vw, _) = self.vwd(vid)?;
-            self.set(vid, &conv(&r, rw, vw));
+            if ret_q && self.is_q(vid) {
+                let (w, _, _) = self.qinfo(vid)?;
+                self.setq(vid, &format!("{r}.fit({w}, true)"))?;
+            } else if ret_q {
+                // a four-state result read as a two-state value: the value plane
+                let (vw, _) = self.vwd(vid)?;
+                self.set(
+                    vid,
+                    &conv(&format!("({r}.to_int({rw}) as {})", ty(rw)), rw, vw),
+                );
+            } else {
+                let (vw, _) = self.vwd(vid)?;
+                self.set(vid, &conv(&r, rw, vw));
+            }
         }
         let _ = vd;
         Ok(())
@@ -5146,17 +5337,12 @@ impl<'a> Fast<'a> {
             Op::Bin(carc_ir::BinOp::Div | carc_ir::BinOp::Mod, _, b)
                 if four(vd.ty) && !self.consts.get(b).is_some_and(|c| c.0 != 0) =>
             {
-                let bw = self
-                    .d
-                    .types
-                    .bits_info(self.body.values[*b].ty)
-                    .map_or(0, |i| i.width);
-                if xbail_on() && (1..=128).contains(&bw) {
-                    let d = self.vn(*b);
-                    self.xbail(format!("({d}) == 0"));
-                } else {
-                    xbirth(|| "division by a divisor that may be zero".into());
-                }
+                let cond = self
+                    .vwd(*b)
+                    .ok()
+                    .filter(|(w, _)| *w <= 128)
+                    .map(|_| format!("{} != 0", self.vn(*b)));
+                self.xguard(cond, || "division by a divisor that may be zero".into());
             }
             Op::Bin(carc_ir::BinOp::Pow, _, _) if four(vd.ty) => {
                 xbirth(|| "power".into());
@@ -5175,25 +5361,20 @@ impl<'a> Fast<'a> {
                     || self.irange(*lsb, 0).is_some_and(|(lo, hi)| {
                         lo >= 0 && hi + i128::from(*width) <= i128::from(vw)
                     });
-                let off = if four(self.body.values[*value].ty) && !inside && xbail_on() {
-                    self.index_of(*lsb).ok()
-                } else {
-                    None
-                };
-                if let Some(Off::Dyn(e)) = &off {
-                    self.xbail(format!(
-                        "!matches!({e}, Some(lb) if lb >= 0 && lb + {width}i64 <= {vw}i64)"
-                    ));
-                } else if four(self.body.values[*value].ty) && !inside {
-                    xbirth(|| {
-                        format!(
-                            "part select of a four-state value that may lie outside it (index {:?}, width {width}, value of {vw} bits)",
-                            self.irange(*lsb, 0)
-                        )
+                if four(self.body.values[*value].ty) && !inside {
+                    let cond = match self.index_of(*lsb) {
+                        Ok(Off::Dyn(e)) => Some(format!(
+                            "matches!({e}, Some(lb) if lb >= 0 && lb + {width}i64 <= {vw}i64)"
+                        )),
+                        _ => None,
+                    };
+                    self.xguard(cond, || {
+                        "part select of a four-state value that may lie outside it".into()
                     });
                 }
             }
-            Op::Call { .. } | Op::DpiCall { .. } | Op::Dpi(..) => {
+            // a call of a function is emitted in the fast variant, which records its own X-births
+            Op::DpiCall { .. } | Op::Dpi(..) => {
                 xbirth(|| "call".into());
             }
             Op::SysCall(_, _) if four(vd.ty) => {
@@ -5642,6 +5823,7 @@ impl<'a> Fast<'a> {
                         .map(|p| p.0)
                         .collect();
                     let ret = sig.ret;
+                    let sig_ret_q = sig.ret_q;
                     for l in outs {
                         let _ = writeln!(self.out, "*o{l} = l{l};");
                     }
@@ -5649,12 +5831,27 @@ impl<'a> Fast<'a> {
                     for l in self.persist.clone() {
                         let _ = writeln!(self.out, "{}.sl{fid}_{l} = l{l};", self.st);
                     }
+                    let ret_q = sig_ret_q;
                     match (ret, v) {
+                        (Some(rw), Some(v)) if ret_q => {
+                            let e = self.qx_fit(*v, rw)?;
+                            let _ = writeln!(self.out, "return {e};");
+                        }
+                        (Some(rw), Some(v)) if self.is_q(*v) => {
+                            // a four-state value returned as a two-state result: the value plane
+                            let (wv, _, _) = self.qinfo(*v)?;
+                            let e = format!("(({}).to_int({wv}) as {})", self.vn(*v), ty(wv));
+                            let _ = writeln!(self.out, "return {};", conv(&e, wv, rw));
+                        }
                         (Some(rw), Some(v)) => {
                             let (wv, _) = self.vwd(*v)?;
                             let _ = writeln!(self.out, "return {};", conv(&self.vn(*v), wv, rw));
                         }
+                        (Some(rw), None) if ret_q => {
+                            let _ = writeln!(self.out, "return Q::all_x({rw});");
+                        }
                         (Some(rw), None) => {
+                            xbirth(|| "function result never assigned".into());
                             if rw > 128 {
                                 let _ = writeln!(self.out, "return {};", zero(rw));
                             } else {
@@ -5768,18 +5965,31 @@ impl<'a> Fast<'a> {
             }
         };
         let mut text = String::new();
-        let rty = ret_w.map_or(String::new(), |w| format!(" -> {}", tyd(w)));
+        const QT: &str = "carcilator_rt::native::quad::Q";
+        let ret_q = self.fsig.as_ref().is_some_and(|f| f.ret_q);
+        let rty = ret_w.map_or(String::new(), |w| {
+            if ret_q {
+                format!(" -> {QT}")
+            } else {
+                format!(" -> {}", tyd(w))
+            }
+        });
         let mut extra = String::new();
         if let Some(sig) = &self.fsig {
             for (l, dir, w) in &sig.params {
+                let lt = body.locals[carc_ir::LocalId::new(*l)].ty;
+                let pt = if self.qloc(lt) {
+                    QT.to_string()
+                } else {
+                    tyd(*w)
+                };
                 if *w == 0 {
-                    let lt = body.locals[carc_ir::LocalId::new(*l)].ty;
                     let (ew, n) = local_array(self.d, lt)?;
                     let _ = write!(extra, ", a{l}: &[{}; {n}]", tyd(ew));
                 } else if *dir == ArgDir::Input {
-                    let _ = write!(extra, ", a{l}: {}", tyd(*w));
+                    let _ = write!(extra, ", a{l}: {pt}");
                 } else {
-                    let _ = write!(extra, ", o{l}: &mut {}", tyd(*w));
+                    let _ = write!(extra, ", o{l}: &mut {pt}");
                 }
             }
         }
@@ -5803,6 +6013,7 @@ impl<'a> Fast<'a> {
             text.push_str("use carcilator_rt::native::quad::Q;\n");
         }
         self.plan_alias();
+        self.plan_wsel();
         if !self.multi {
             self.plan_sink(&body.blocks[entry].ops);
         } else {
@@ -5824,14 +6035,13 @@ impl<'a> Fast<'a> {
                 );
                 continue;
             }
-            if self.quad
-                && !xfast()
-                && let Some(i) = self.d.types.bits_info(l.ty).filter(|i| i.four_state)
-            {
-                if !(1..=128).contains(&i.width) || self.persist.contains(&id.index()) {
-                    return unsup(format!("four-state local of {} bits", i.width));
+            if self.qloc(l.ty) {
+                // a four-state local of the four-state body: a `Q`, X until assigned (LRM 6.8)
+                if self.persist.contains(&id.index()) {
+                    return unsup("a static function keeping a four-state local");
                 }
-                let _ = writeln!(text, "let mut l{}: Q = Q::all_x({});", id.index(), i.width);
+                let w = self.d.types.bits_info(l.ty).map_or(1, |i| i.width);
+                let _ = writeln!(text, "let mut l{}: Q = Q::all_x({w});", id.index());
                 continue;
             }
             let (w, _) = wl_of(self.d, l.ty)?;
@@ -6195,6 +6405,27 @@ impl<'a> Fast<'a> {
                 Edge::Event => return unsup("named event control"),
             };
             let l = self.resolve(&t.place)?;
+            // a two-plane variable (four-state): the term watches its four-state value (`term_cell`)
+            if let Root::QF(pre, v, _) = &l.root {
+                if *pre != self.st {
+                    return unsup("event control on a child-instance variable");
+                }
+                let cell = qf_bv(l.root_w, &self.root_expr(&l.root, false));
+                match l.off {
+                    Off::Const(0) if l.w == l.root_w => {
+                        let _ = writeln!(s, "terms.push(term_cell({v}, {edge}, &{cell}));");
+                    }
+                    Off::Const(o) => {
+                        let _ = writeln!(
+                            s,
+                            "terms.push(term_bits({v}, {edge}, &{cell}, {o}, {}));",
+                            l.w
+                        );
+                    }
+                    _ => return unsup("event control on a dynamic bit select"),
+                }
+                continue;
+            }
             let Root::Field(pre, v, _) = &l.root else {
                 return unsup("event control on a non-variable");
             };
@@ -6806,26 +7037,6 @@ fn local_array(d: &Design, t: carc_ir::TypeId) -> Res<(u32, usize)> {
 }
 
 /// Linear position `prev * len + pos` of nested unpacked dimensions.
-/// `pos * stride` of an element position.
-fn scale_off(pos: Off, stride: i64) -> Off {
-    match pos {
-        Off::Never => Off::Never,
-        Off::Const(p) => Off::Const(p * stride),
-        Off::Dyn(e) => Off::Dyn(format!("{e}.map(|p| p * {stride}i64)")),
-    }
-}
-
-/// Bits of a (possibly unpacked) type once flattened: the leaf width times the element counts.
-fn flat_bits(types: &carc_ir::TypeTable, t: carc_ir::TypeId) -> u32 {
-    let mut n = 1u32;
-    let mut leaf = t;
-    while let Type::Unpacked { elem, range } = types.get(leaf) {
-        n = n.saturating_mul(range.len());
-        leaf = *elem;
-    }
-    n.saturating_mul(types.bits_info(leaf).map_or(1, |i| i.width))
-}
-
 fn lin_off(prev: Off, len: i64, pos: Off) -> Off {
     match (prev, pos) {
         (Off::Never, _) | (_, Off::Never) => Off::Never,

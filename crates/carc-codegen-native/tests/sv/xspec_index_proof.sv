@@ -7,7 +7,10 @@ module tb;
   reg [3:0][7:0] pk;
   reg [7:0] mem [0:3];
   reg [15:0] wide;
-  reg [7:0] r1, r2, r3, r4, r5, r6;
+  reg [7:0] r1, r2, r3;
+  wire [7:0] r4 = pk[iy];            // 3-bit index into 4 elements: out of range reads X
+  wire [7:0] r5 = mem[iy];           // same
+  wire [7:0] r6 = wide[iy * 3 +: 8]; // may run past the end
   reg [2:0] big;
   wire [1:0] ix = cnt[1:0];
   wire [2:0] iy = cnt[4:2];
@@ -21,9 +24,6 @@ module tb;
   always @(posedge clk) r1 <= pk[ix];
   always @(posedge clk) r2 <= mem[ix];
   always @(posedge clk) r3 <= mem[ix][3:0] + wide[{1'b0, ix} * 4 +: 4];
-  always @(posedge clk) r4 <= pk[iy];            // 3-bit index into 4 elements: out of range reads X
-  always @(posedge clk) r5 <= mem[iy];           // same
-  always @(posedge clk) r6 <= wide[iy * 3 +: 8]; // may run past the end
   initial begin
     repeat (8) begin
       #10 $display("t=%0t r=%h %h %h %b %b %b", $time, r1, r2, r3, r4, r5, r6);

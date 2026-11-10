@@ -107,6 +107,66 @@ endmodule
     );
 }
 
+/// The original `fs_wide` of lane v8-cal5: the forced expression `seed[di] + si` reads an array that an
+/// `initial` block writes at time 0 (`seed[i] = i * 3 + 1`), where `generate_copies_force_a_wide_struct`
+/// gives `seed` a declaration initialiser nothing writes afterwards.
+///
+/// IEEE 1800-2023 10.6.2: a forced variable follows its expression ("the force ... continues to
+/// be evaluated" whenever an operand changes). `seed` changes (from x, in the interpreter and native
+/// four-state default) when the `initial` writes it, so every force site needs its follower, a
+/// process that waits on `seed` and re-applies the force: the carc-opt shortcut for a force whose
+/// operands are never written after their declaration (`follower`) does not apply. The followers wait
+/// on an array element (`Suspends`), so they stay on the event kernel: one per `force ... next = seed[di]
+/// + si` site (the constant `force ... we = 1'b1` needs none), 6 x 8 = 48. `max_dyn` 50 = 48 followers +
+/// the clock generator + `initial #600 $finish` (measured; the `seed` initialiser and the display run
+/// static). A rise means a unit left the static schedule.
+#[test]
+fn generate_copies_force_a_wide_struct_from_a_seed_written_at_time_0() {
+    check(
+        "fs_wide_seed_init",
+        r#"
+module top;
+  typedef struct packed { logic we; logic [31:0] next; } f_t;
+  typedef struct packed { f_t [7:0] ent; } slot_t;
+  typedef struct packed { slot_t [5:0] s; } hw_t;   // 1782 bits
+  hw_t hw;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [7:0] wd = 0; logic mw = 0;
+  logic [31:0] seed [7:0];
+  logic [31:0] cnt = 0;
+  logic flag = 1, inj = 0;
+  always @(posedge clk) begin
+    cnt <= cnt + 1; mw <= (cnt == 10 || cnt == 30); wd <= (cnt >= 29) ? 8'h83 : 8'h82;
+  end
+  always_comb begin hw = '0; end
+  logic [31:0] acc = 0;
+  always @(posedge clk) acc <= acc + hw.s[2].ent[2].next + hw.s[3].ent[5].next + 32'(hw.s[3].ent[5].we);
+  always @(posedge clk) $display("%0t cnt=%0d acc=%h flag=%b inj=%b", $time, cnt, acc, flag, inj);
+  genvar si, di;
+  for (si = 0; si < 6; si++) begin : sl
+    for (di = 0; di < 8; di++) begin : dw
+      always @(negedge clk) begin
+        if (((wd[7:0] & 8'hf8) == 8'h80) && mw) begin
+          flag <= 1'b0;
+          inj <= 1'b1;
+          if (wd[2:0] == si) begin
+            force hw.s[si].ent[di].we = 1'b1;
+            force hw.s[si].ent[di].next = seed[di] + si;
+          end
+        end else if (cnt == 45) begin
+          release hw.s[si].ent[di].next;
+        end
+      end
+    end
+  end
+  initial begin for (int i = 0; i < 8; i++) seed[i] = i * 3 + 1; end
+  initial begin #600 $finish; end
+endmodule
+"#,
+        50,
+    );
+}
+
 /// The same on a variable of at most 128 bits.
 #[test]
 fn clocked_copies_force_a_narrow_vector() {

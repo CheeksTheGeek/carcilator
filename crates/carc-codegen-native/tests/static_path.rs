@@ -1000,8 +1000,10 @@ fn clocked_units_of_a_group_share_a_dispatch_bit() {
             .nth(1)
             .and_then(|t| t.split("fn ccm0(").next())
             .expect("crun0 in the source");
-        crun.lines()
-            .any(|l| l.contains("=> {") && l.matches("u0_").count() >= 2)
+        crun.lines().any(|l| {
+            (l.contains("=> {") || l.contains("if s.cm[0] & fw & 0x"))
+                && l.matches("u0_").count() >= 2
+        })
     };
     if std::env::var("CARC_CLCLK").as_deref() == Ok("1") {
         let d = elaborate_file(&path);
@@ -2255,19 +2257,30 @@ fn wake_domain_clusters_keep_the_result() {
     }
 }
 
-/// The dirty words dispatch through a table of the cluster functions (an indirect call, lane
-/// v8-dispatch) instead of a `match` (`CARC_DW_MATCH=1` keeps it); the result is the interpreter's
-/// in both forms, also with clusters of one or two steps (several words of bits, bit 63 included
-/// by the loop form).
+/// The dirty words test each bit in turn (lane v8-bpperf3, the default); `CARC_DISPATCH_TABLE=1` keeps the
+/// table of the cluster functions (an indirect call, lane v8-dispatch) and, with `CARC_DW_MATCH=1`
+/// besides, the `match`; the result is the interpreter's in all three forms, also with clusters of
+/// one or two steps (several words of bits, bit 63 included by the loop form).
 #[test]
 fn dirty_word_table_dispatch_keeps_the_result() {
     let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
-    for (dom, matched) in [(false, false), (true, false), (false, true), (true, true)] {
+    // (domains, form): 0 = bit tests, 1 = table, 2 = match
+    for (dom, form) in [
+        (false, 0),
+        (true, 0),
+        (false, 1),
+        (true, 1),
+        (false, 2),
+        (true, 2),
+    ] {
         unsafe {
-            if matched {
+            if form >= 1 {
+                std::env::set_var("CARC_DISPATCH_TABLE", "1");
+            }
+            if form == 2 {
                 std::env::set_var("CARC_DW_MATCH", "1");
             }
             if dom {
@@ -2276,19 +2289,25 @@ fn dirty_word_table_dispatch_keeps_the_result() {
                 std::env::set_var("CARC_DOM_MAX", "2");
             }
         }
-        let got = run_generated(&d, &format!("dw_table_{dom}_{matched}"));
+        let got = run_generated(&d, &format!("dw_table_{dom}_{form}"));
         let src = last_source();
         unsafe {
+            std::env::remove_var("CARC_DISPATCH_TABLE");
             std::env::remove_var("CARC_DW_MATCH");
             std::env::remove_var("CARC_DOMAIN");
             std::env::remove_var("CARC_DOM_MIN");
             std::env::remove_var("CARC_DOM_MAX");
         }
-        assert_eq!(want, got, "native (domain {dom}, match {matched}) differs");
+        assert_eq!(want, got, "native (domain {dom}, form {form}) differs");
         assert_eq!(
             src.contains("static DT0:"),
-            !matched,
-            "the dispatch table is emitted unless CARC_DW_MATCH=1"
+            form == 1,
+            "the dispatch table is emitted only with CARC_DISPATCH_TABLE=1 and no CARC_DW_MATCH"
+        );
+        assert_eq!(
+            src.contains("if s.dm[0] & 0x1u64 != 0 {"),
+            form == 0,
+            "the bit tests are the default dispatch"
         );
     }
 }

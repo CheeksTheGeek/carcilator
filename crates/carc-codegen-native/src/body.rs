@@ -2643,7 +2643,9 @@ impl<'a, 'b> Em<'a, 'b> {
                             mat,
                             ..
                         } = &ws;
-                        let typed = self.tv(vid).filter(|(tw, _)| *tw == *width && *width <= 128);
+                        let typed = self
+                            .tv(vid)
+                            .filter(|(tw, _)| *tw == *width && *width <= 128);
                         if let Some((tw, _)) = typed {
                             // an integer result: the words are read straight into it
                             let t = crate::fast::ty(tw);

@@ -836,13 +836,21 @@ fn emit_proc<'a>(
             out.frame_names.push(format!("{tag}{n}"));
             format!("let mut blk: usize = w.f{tag}{n}.blk;")
         } else {
-            for (name, t, init) in &slots {
-                let _ = writeln!(f, "let mut {name}: {t} = {init};");
-            }
             format!("let mut blk: usize = {};", body.entry.index())
         };
         if !asy {
             em.emit_blocks(Mode::Process, &start)?;
+            if frame.is_none() {
+                // A value nothing in the body mentions (a wide read the selects went through in
+                // place) needs no `BitVec` built and dropped on every run.
+                let used = words(&em.out);
+                for (name, t, init) in &slots {
+                    if init == "BitVec::placeholder()" && !used.contains(name.as_str()) {
+                        continue;
+                    }
+                    let _ = writeln!(f, "let mut {name}: {t} = {init};");
+                }
+            }
             f.push_str(&em.out);
             if frame.is_some() {
                 let _ = writeln!(f, "w.f{tag}{n} = F{tag}{n}::new();");
@@ -860,6 +868,8 @@ fn emit_proc<'a>(
         }
     }
     let mut time0 = false;
+    // Concurrent assertions of one clock share a batch: one waiter wakes them all (`batch_join`).
+    let mut batch_key: Option<u64> = None;
     if split.is_none()
         && let (Spawn::AlwaysSens, Sensitivity::Explicit(ev)) = (sk, sens)
     {
@@ -879,6 +889,22 @@ fn emit_proc<'a>(
         // Only what the terms read: the whole body's values and constants were declared here (a
         // 2 500-arm ROM `case` made this function 363 KB for two terms).
         let (slots, consts) = prune_terms_fn(slots, &consts, &terms_code);
+        if persist
+            && (fast_done || general_persist)
+            && !time0
+            && !asy
+            && region == ProcKind::Reactive
+            && std::env::var_os("CARC_NO_BATCH").is_none()
+            && body
+                .values
+                .iter()
+                .any(|vd| matches!(vd.op, Op::SysCall(carc_ir::SysFn::AssertCtlGet { .. }, _)))
+        {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (&terms_code, &consts, &slots).hash(&mut h);
+            batch_key = Some(h.finish());
+        }
         for (name, t, init) in slots {
             let _ = writeln!(a, "let mut {name}: {t} = {init};");
         }
@@ -955,8 +981,13 @@ fn emit_proc<'a>(
             )
         }
         Spawn::AlwaysSens => {
+            let arm = format!("a{tag}{n}(w, k, t, None);");
+            let arm = match batch_key {
+                Some(key) => format!("if k.batch_join({key}u64, t) {{ {arm} }}"),
+                None => arm,
+            };
             format!(
-                "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); k.rng_key(t, {rk}u64); {reg} a{tag}{n}(w, k, t, None); }}\n"
+                "    {{ let t = k.new_thread(p{tag}{n}, {i}, true); k.rng_key(t, {rk}u64); {reg} {arm} }}\n"
             )
         }
         Spawn::Comb => {

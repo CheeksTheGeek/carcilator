@@ -122,9 +122,8 @@ fn switch_succ(
 ) -> Vec<BlockId> {
     let mut out: Vec<BlockId> = cases.iter().map(|(_, b)| *b).collect();
     let exhaustive = mode == CaseMode::Case
-        && d.types
-            .bits_info(body.values[value].ty)
-            .is_some_and(|i| (1..=12).contains(&i.width) && {
+        && d.types.bits_info(body.values[value].ty).is_some_and(|i| {
+            (1..=12).contains(&i.width) && {
                 let mut seen = std::collections::HashSet::new();
                 for (label, _) in cases {
                     for it in &label.items {
@@ -140,7 +139,8 @@ fn switch_succ(
                     }
                 }
                 seen.len() as u64 == 1u64 << i.width
-            });
+            }
+        });
     if !exhaustive {
         out.push(default);
     }
@@ -162,7 +162,9 @@ pub(super) fn locals_read_defined(d: &Design, body: &Body) -> bool {
     };
     // a four-state local of more than 128 bits (or an array) is not followed: not provably defined
     for (id, l) in body.locals.iter_enumerated() {
-        if four(id) && (width(id.index()) > 128 || matches!(d.types.get(l.ty), Type::Unpacked { .. })) {
+        if four(id)
+            && (width(id.index()) > 128 || matches!(d.types.get(l.ty), Type::Unpacked { .. }))
+        {
             return false;
         }
     }
@@ -235,7 +237,10 @@ pub(super) fn locals_read_defined(d: &Design, body: &Body) -> bool {
                         }
                     }
                 }
-                Op::Trigger(p) | Op::NbTrigger(p) | Op::Triggered(p) | Op::Agg { target: p, .. } => {
+                Op::Trigger(p)
+                | Op::NbTrigger(p)
+                | Op::Triggered(p)
+                | Op::Agg { target: p, .. } => {
                     if let Ok(bi) = bits(d, body, p)
                         && four(bi.l)
                     {
@@ -280,7 +285,6 @@ pub(super) fn locals_read_defined(d: &Design, body: &Body) -> bool {
     }
     true
 }
-
 
 // ---- module variables: can the unit be redone? ----------------------------------------------------------------
 
@@ -445,7 +449,8 @@ pub(super) fn vars_stored_before_read(d: &Design, def: DefId, body: &Body) -> Op
     }
     // the bits of each tracked variable that some store of the body may write: bits no store names keep the
     // value the first run saw, so a read of them is the same in a second run
-    let mut stored: BTreeMap<carc_ir::VarId, BitSet> = width.iter().map(|(v, w)| (*v, BitSet::new(*w))).collect();
+    let mut stored: BTreeMap<carc_ir::VarId, BitSet> =
+        width.iter().map(|(v, w)| (*v, BitSet::new(*w))).collect();
     for vd in body.values.iter() {
         let Op::Write { place, .. } = &vd.op else {
             continue;
@@ -498,7 +503,12 @@ pub(super) fn vars_stored_before_read(d: &Design, def: DefId, body: &Body) -> Op
                         if let Some(s) = st.get(&bi.v)
                             && !s.covers_stored(&stored[&bi.v], bi.lo, bi.w)
                         {
-                            return Some(format!("{} (read of bits {}+{})", name(bi.v), bi.lo, bi.w));
+                            return Some(format!(
+                                "{} (read of bits {}+{})",
+                                name(bi.v),
+                                bi.lo,
+                                bi.w
+                            ));
                         }
                     }
                     Err(Some(v)) => {
@@ -506,7 +516,16 @@ pub(super) fn vars_stored_before_read(d: &Design, def: DefId, body: &Body) -> Op
                         if let Some(s) = st.get(&v)
                             && !s.covers_stored(&stored[&v], 0, width[&v])
                         {
-                            return Some(format!("{} (read at a position that is not constant: {:?})", name(v), place).chars().take(200).collect());
+                            return Some(
+                                format!(
+                                    "{} (read at a position that is not constant: {:?})",
+                                    name(v),
+                                    place
+                                )
+                                .chars()
+                                .take(200)
+                                .collect(),
+                            );
                         }
                     }
                     // a body local (re-initialised by every run) or another root, which the caller excludes
@@ -528,10 +547,7 @@ pub(super) fn vars_stored_before_read(d: &Design, def: DefId, body: &Body) -> Op
         for s in succ {
             let merged = match &state[s.index()] {
                 None => st.clone(),
-                Some(o) => o
-                    .iter()
-                    .map(|(v, a)| (*v, a.and(&st[v])))
-                    .collect(),
+                Some(o) => o.iter().map(|(v, a)| (*v, a.and(&st[v]))).collect(),
             };
             if state[s.index()].as_ref() != Some(&merged) {
                 state[s.index()] = Some(merged);

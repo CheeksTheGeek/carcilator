@@ -427,7 +427,11 @@ fn dual_unit(
             hit(false)
         )
     };
-    let wrap_attr = if inline_fast { "#[inline(always)]" } else { "#[inline]" };
+    let wrap_attr = if inline_fast {
+        "#[inline(always)]"
+    } else {
+        "#[inline]"
+    };
     format!("{slow}\n{ftext}\n{wrap_attr}\npub fn {name}({params}) {{\n{sel}\n}}\n")
 }
 
@@ -2009,7 +2013,9 @@ fn plan_with(
         add_flush(&mut text, &name, ((di as u32) << 20) | ui as u32);
         // `CARC_XSPEC_STATS` (also in a two-state design): every unit that is not a dual one counts its entries,
         // so the entries of the two models can be compared
-        if std::env::var_os("CARC_XSPEC_STATS").is_some() && !text.contains(&format!("fn {name}_f(")) {
+        if std::env::var_os("CARC_XSPEC_STATS").is_some()
+            && !text.contains(&format!("fn {name}_f("))
+        {
             add_entry_count(&mut text, &name, ui);
         }
         unit_text.insert((di, ui), (text, n));
@@ -6861,13 +6867,20 @@ fn plan_with(
                     let seq = a[seq_start..].to_string();
                     let mut fast = seq.clone();
                     for n in &duals {
-                        fast = fast.replace(&format!("u{tdef}_{n}(s);", tdef = top_def.index()), &format!("u{tdef}_{n}_f(s);", tdef = top_def.index()));
+                        fast = fast.replace(
+                            &format!("u{tdef}_{n}(s);", tdef = top_def.index()),
+                            &format!("u{tdef}_{n}_f(s);", tdef = top_def.index()),
+                        );
                     }
                     a.truncate(seq_start);
                     if tests.is_empty() {
                         a.push_str(&fast);
                     } else {
-                        let _ = write!(a, "if ({}) != 0 {{ {seq} }} else {{ {fast} }} ", tests.join(" | "));
+                        let _ = write!(
+                            a,
+                            "if ({}) != 0 {{ {seq} }} else {{ {fast} }} ",
+                            tests.join(" | ")
+                        );
                     }
                 }
             }

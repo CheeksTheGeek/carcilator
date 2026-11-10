@@ -506,13 +506,18 @@ impl Fast<'_> {
         let at = |el: &str| -> String {
             let whole = format!("carcilator_rt::native::quad::bvq_wide({qw}, &{el})");
             let sel = |lb: &str| {
-                format!("carcilator_rt::native::quad::qsel_wide(&{el}, {qw}, {lb}, {})", l.w)
+                format!(
+                    "carcilator_rt::native::quad::qsel_wide(&{el}, {qw}, {lb}, {})",
+                    l.w
+                )
             };
             match &l.off {
                 Off::Never => unk.clone(),
                 Off::Const(0) if l.w == qw => whole,
                 Off::Const(o) => sel(&format!("{o}i64")),
-                Off::Dyn(e) => format!("(match {e} {{ Some(lb) => {}, None => {unk} }})", sel("lb")),
+                Off::Dyn(e) => {
+                    format!("(match {e} {{ Some(lb) => {}, None => {unk} }})", sel("lb"))
+                }
             }
         };
         let e = match lin {
@@ -528,7 +533,11 @@ impl Fast<'_> {
                 "(match {pe} {{ Some(p) => {}, None => {} }})",
                 at(&format!("{pre}.v{v}[p as usize]")),
                 // an element position outside the array: the select of X
-                if matches!(l.off, Off::Const(0)) && l.w == qw { elem_unk } else { unk.clone() }
+                if matches!(l.off, Off::Const(0)) && l.w == qw {
+                    elem_unk
+                } else {
+                    unk.clone()
+                }
             ),
         };
         Ok(if l.w == w {
@@ -677,7 +686,9 @@ impl Fast<'_> {
         match &l.root {
             Root::QL(_) => self.store_ql_src(&l, &src),
             Root::QF(..) => self.store_qf_src(&l, &src, false),
-            _ => unsup("four-state output argument stored to a place that is not a variable or a local"),
+            _ => unsup(
+                "four-state output argument stored to a place that is not a variable or a local",
+            ),
         }
     }
 
@@ -746,7 +757,9 @@ impl Fast<'_> {
         if !whole && !crate::fast::xspec_on() {
             return unsup("partial write of a four-state variable");
         }
-        if self.proc.as_ref().is_some_and(|c| c.split) && !self.direct.iter().any(|(p, i, _)| p == pre && i == v) {
+        if self.proc.as_ref().is_some_and(|c| c.split)
+            && !self.direct.iter().any(|(p, i, _)| p == pre && i == v)
+        {
             // the event-driven continuation of a split unit stores a two-plane variable itself
             return self.store_qf_proc(l, value, nba);
         }
@@ -824,7 +837,9 @@ impl Fast<'_> {
         }
         // the new packed field from the Q `qq` stored whole, or into bits at `lb`
         let put = |lb: Option<&str>| match lb {
-            None => format!("{{ let q = qq.fit({w}, true); {x} = (q.v as {t}) | ((q.u as {t}) << {w}); }}"),
+            None => format!(
+                "{{ let q = qq.fit({w}, true); {x} = (q.v as {t}) | ((q.u as {t}) << {w}); }}"
+            ),
             Some(lb) => format!(
                 "{{ let q = qq.fit({lw}, true); let o = Q::new({w}, {x} as u128, ({x} >> {w}) as u128).set_slice({lb}, q); {x} = (o.v as {t}) | ((o.u as {t}) << {w}); }}"
             ),
@@ -832,7 +847,9 @@ impl Fast<'_> {
         let body = |lb: Option<&str>| format!("{}\n{after}", put(lb));
         let wrap = |inner: String| {
             if nba {
-                format!("k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {inner} }}));\n")
+                format!(
+                    "k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {inner} }}));\n"
+                )
             } else {
                 inner
             }

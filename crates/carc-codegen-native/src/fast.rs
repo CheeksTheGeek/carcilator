@@ -295,7 +295,10 @@ pub(crate) fn xarr_unk_test(pre: &str, v: usize, qw: u32) -> String {
 /// bits of a wide field are ORed limb by limb). The tests of a unit's entry are ORed and compared with zero once.
 pub(crate) fn qf_unk_test(pre: &str, v: usize, qw: u32) -> String {
     if qw > MAX_QUAD {
-        format!("({pre}.v{v}[{}..].iter().fold(0u64, |a, x| a | *x))", kw(qw))
+        format!(
+            "({pre}.v{v}[{}..].iter().fold(0u64, |a, x| a | *x))",
+            kw(qw)
+        )
     } else {
         format!("(({pre}.v{v} >> {qw}) as u64)")
     }
@@ -2713,7 +2716,10 @@ impl<'a> Fast<'a> {
                         ok
                     });
                     if !ok {
-                        xbirth(|| "four-state local variable that may be read before it is assigned".into());
+                        xbirth(|| {
+                            "four-state local variable that may be read before it is assigned"
+                                .into()
+                        });
                     }
                 }
                 if self.qloc(t) {
@@ -3206,7 +3212,9 @@ impl<'a> Fast<'a> {
             let len = nat_array(self.d, *o, VarId::new(*v)).map_or(0, |a| a.len);
             if !matches!(lin, Off::Const(i) if *i >= 0 && (*i as usize) < len) {
                 let cond = match lin {
-                    Off::Dyn(e) => Some(format!("matches!({e}, Some(p) if p >= 0 && (p as usize) < {len})")),
+                    Off::Dyn(e) => Some(format!(
+                        "matches!({e}, Some(p) if p >= 0 && (p as usize) < {len})"
+                    )),
                     _ => None,
                 };
                 self.xguard(cond, || {
@@ -3291,10 +3299,14 @@ impl<'a> Fast<'a> {
         if !ok {
             let (w, rw) = (l.w, l.root_w);
             let cond = match &l.off {
-                Off::Dyn(e) => Some(format!("matches!({e}, Some(lb) if lb >= 0 && lb + {w}i64 <= {rw}i64)")),
+                Off::Dyn(e) => Some(format!(
+                    "matches!({e}, Some(lb) if lb >= 0 && lb + {w}i64 <= {rw}i64)"
+                )),
                 _ => None,
             };
-            self.xguard(cond, || "select of a four-state variable that may lie outside it".into());
+            self.xguard(cond, || {
+                "select of a four-state variable that may lie outside it".into()
+            });
         }
     }
 
@@ -4110,7 +4122,9 @@ impl<'a> Fast<'a> {
         let q_w = |t: carc_ir::TypeId| -> Res<u32> {
             match d.types.bits_info(t) {
                 Some(i) if (1..=128).contains(&i.width) => Ok(i.width),
-                _ => unsup("four-state parameter or result wider than 128 bits in the four-state body"),
+                _ => unsup(
+                    "four-state parameter or result wider than 128 bits in the four-state body",
+                ),
             }
         };
         let ret_q = qty(func.ret);
@@ -4388,7 +4402,10 @@ impl<'a> Fast<'a> {
             } else if ret_q {
                 // a four-state result read as a two-state value: the value plane
                 let (vw, _) = self.vwd(vid)?;
-                self.set(vid, &conv(&format!("({r}.to_int({rw}) as {})", ty(rw)), rw, vw));
+                self.set(
+                    vid,
+                    &conv(&format!("({r}.to_int({rw}) as {})", ty(rw)), rw, vw),
+                );
             } else {
                 let (vw, _) = self.vwd(vid)?;
                 self.set(vid, &conv(&r, rw, vw));
@@ -5032,7 +5049,9 @@ impl<'a> Fast<'a> {
                         )),
                         _ => None,
                     };
-                    self.xguard(cond, || "part select of a four-state value that may lie outside it".into());
+                    self.xguard(cond, || {
+                        "part select of a four-state value that may lie outside it".into()
+                    });
                 }
             }
             // a call of a function is emitted in the fast variant, which records its own X-births

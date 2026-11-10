@@ -750,7 +750,10 @@ pub fn xs_dump() {
         .filter(|x| x.1 + x.2 > 0)
         .collect();
     let (tf, ts): (u64, u64) = t.iter().fold((0, 0), |a, x| (a.0 + x.1, a.1 + x.2));
-    eprintln!("CARC_XSPEC total units={} fast={tf} four_state={ts}", t.len());
+    eprintln!(
+        "CARC_XSPEC total units={} fast={tf} four_state={ts}",
+        t.len()
+    );
     t.sort_by_key(|x| std::cmp::Reverse(x.2));
     for (n, f, s) in t.iter().take(40) {
         eprintln!("CARC_XSPEC unit={n} fast={f} four_state={s}");

@@ -99,9 +99,9 @@ impl Clone for BitVec {
     }
 }
 
-/// Limb storage: up to 256 bits live inline (no allocation per value; 128 bits until lane v8-xspec4: the 142-bit
+/// Limb storage: up to 320 bits live inline (no allocation per value; 128 bits until lane v8-xspec4: the 142-bit
 /// words of an instruction cache allocated twice per operation).
-type Limbs = smallvec::SmallVec<[u64; 4]>;
+type Limbs = smallvec::SmallVec<[u64; 5]>;
 
 fn limbs(w: u32) -> usize {
     (w as usize).div_ceil(64).max(1)
@@ -111,8 +111,8 @@ fn limbs(w: u32) -> usize {
 /// generic `from_elem`, a fifth of the time of VeeR-EL2's wide four-state units).
 #[inline(always)]
 fn zero_limbs(n: usize) -> Limbs {
-    if n <= 4 {
-        Limbs::from_buf([0u64; 4]).tap_len(n)
+    if n <= 5 {
+        Limbs::from_buf([0u64; 5]).tap_len(n)
     } else {
         smallvec::smallvec![0; n]
     }

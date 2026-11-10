@@ -191,7 +191,11 @@ fn functions_with_four_state_arguments_and_locals_are_static() {
     reducer("xspec_calls", true);
     // the harness's "two-state" run is not `--two-state` (four-state variables stay four-state), so its
     // count proves little: all four call units and the clocked unit are static in the four-state run
-    assert_eq!(last_dynamic_units(), 2, "only the two testbench processes stay dynamic");
+    assert_eq!(
+        last_dynamic_units(),
+        2,
+        "only the two testbench processes stay dynamic"
+    );
     let src = last_source();
     // the four-state variant of each function (`Q` parameters and locals) and the fast variant (integers)
     assert!(
@@ -220,7 +224,10 @@ fn fast_body_leaves_for_the_four_state_body_when_an_operation_creates_x() {
     reducer("xspec_bail", true);
     let src = last_source();
     // the call of the four-state body inside a fast body, and the test of the part select before it
-    assert!(src.contains("_s(s); return; }"), "no fast body leaves for the four-state body");
+    assert!(
+        src.contains("_s(s); return; }"),
+        "no fast body leaves for the four-state body"
+    );
 }
 
 #[test]
@@ -228,8 +235,16 @@ fn split_unit_waiting_on_and_storing_four_state_variables() {
     reducer("xspec_split", true);
     // the split unit's prefix is static (its continuation is a typed process over two-plane fields): only the
     // clock generator and the testbench's `initial` block stay dynamic units
-    assert!(last_dynamic_units() <= 2, "{} dynamic units", last_dynamic_units());
-    assert!(last_static_units() >= 3, "{} static units", last_static_units());
+    assert!(
+        last_dynamic_units() <= 2,
+        "{} dynamic units",
+        last_dynamic_units()
+    );
+    assert!(
+        last_static_units() >= 3,
+        "{} static units",
+        last_static_units()
+    );
 }
 
 #[test]
@@ -241,7 +256,11 @@ fn arrays_of_four_state_elements_wider_than_64_bits_are_native() {
         src.contains("Vec<[u64; 4]>") || src.contains("[[u64; 4];"),
         "no array of two-plane limb elements"
     );
-    assert!(last_dynamic_units() <= 2, "{} dynamic units", last_dynamic_units());
+    assert!(
+        last_dynamic_units() <= 2,
+        "{} dynamic units",
+        last_dynamic_units()
+    );
 }
 
 #[test]
@@ -259,7 +278,11 @@ fn a_cluster_of_dual_units_tests_its_outside_inputs_once() {
 fn net_written_by_several_processes_through_an_output_reg() {
     reducer("xspec_net_reg", true);
     // `rdy`, `vld` and `dat` are fields of the static state: nothing of the design stays event-driven but the testbench
-    assert!(last_dynamic_units() <= 2, "{} dynamic units", last_dynamic_units());
+    assert!(
+        last_dynamic_units() <= 2,
+        "{} dynamic units",
+        last_dynamic_units()
+    );
 }
 
 #[test]

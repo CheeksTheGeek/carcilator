@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::rc::Rc;
 
+mod defn;
 mod layout;
 mod quad;
 mod scan;
@@ -524,7 +525,8 @@ pub(crate) fn pure_function(
     let mut f = Fast::new(d, def, &kids, cbody, "s");
     f.funcs = Some(sink.clone());
     f.pure_state = true;
-    let (name, params, ret, _) = f.ensure_func(sink, pkg, fid, Some(nargs))?;
+    let e = f.ensure_func(sink, pkg, fid, Some(nargs))?;
+    let (name, params, ret) = (e.name, e.params, e.ret);
     let key = (
         pkg.map_or(def.index(), |p| PKG_KEY + p.index()),
         fid.index(),
@@ -1133,6 +1135,8 @@ enum Root {
     LArr(String, Off),
     /// A `Q` expression of a kernel cell (four-state body, read only).
     Cell(String),
+    /// A four-state local of a function or unit of the four-state body, held as a `Q` (`let mut l<n>: Q`).
+    QL(String),
     /// A native two-plane variable `<prefix>.v<var>` (shadow `<prefix>.n<var>`): `root_w` is its
     /// logical width, the field packs the value plane in the low `root_w` bits and the unknown
     /// plane above them (see [`nat_width`]). Read as a `Q`, written whole as a `Q`.
@@ -1164,7 +1168,35 @@ pub(crate) enum Off {
 }
 
 /// Name, parameters (variable, direction, width) and result width of a generated function.
-type EnsuredFn = (String, Vec<(usize, ArgDir, u32)>, Option<u32>, bool);
+struct EnsuredFn {
+    name: String,
+    params: Vec<(usize, ArgDir, u32)>,
+    ret: Option<u32>,
+    ctx: bool,
+    /// Per parameter: is it a `Q` (a four-state parameter of the four-state body)?
+    pq: Vec<bool>,
+    /// Is the result a `Q`?
+    ret_q: bool,
+}
+
+/// Does a function work on four-state values (a four-state result, parameter, local or value, or an output argument
+/// of a call, whose place may be one)? Only such a function has a four-state variant.
+fn fn_is_four_state(d: &Design, ret: carc_ir::TypeId, body: &Body) -> bool {
+    let four = |t: carc_ir::TypeId| d.types.bits_info(t).is_some_and(|i| i.four_state);
+    four(ret)
+        || body.locals.iter().any(|l| four(l.ty))
+        || body.values.iter().any(|v| {
+            four(v.ty)
+                || matches!(&v.op, Op::Call { args, .. } if args.iter().any(|a| matches!(a, Arg::Place(_))))
+        })
+}
+
+/// Bit of the function number that tells the four-state variant of a function (`Q` parameters and locals) from
+/// the two-state one in `FuncSink::done` and in its Rust name.
+const QFN: usize = 1 << 20;
+
+/// Bit of the function number of the speculative (fast) variant: four-state values are plain integers.
+const XFN: usize = 1 << 21;
 
 impl Off {
     fn add(self, o: Off) -> Off {
@@ -1227,6 +1259,8 @@ pub(crate) struct FuncOut {
     pub stateful: bool,
     pub rd: Vec<(String, usize, DefId)>,
     pub wr: Vec<(String, usize, DefId, bool, bool)>,
+    /// Why the fast variant of the function may create X (`xbirth`); every caller's fast body inherits it.
+    pub xbirth: Option<String>,
 }
 
 pub(crate) type Funcs = Rc<RefCell<FuncSink>>;
@@ -1239,6 +1273,8 @@ pub(crate) const PKG_KEY: usize = 1 << 24;
 struct FuncSig {
     params: Vec<(usize, ArgDir, u32)>,
     ret: Option<u32>,
+    /// The result is a `Q`.
+    ret_q: bool,
 }
 
 /// What kind of function a body becomes.
@@ -1408,6 +1444,8 @@ pub(crate) struct Fast<'a> {
     /// Set when a called function keeps locals in the state (`FuncOut::stateful`); shared with
     /// the caller that generates this function.
     stateful: Rc<std::cell::Cell<bool>>,
+    /// Does no read of a four-state local of the body see its initial X (`defn.rs`)? Computed on first use.
+    ldef: std::cell::Cell<Option<bool>>,
 }
 
 use carc_analyze::footprint::static_locals_fresh_in;
@@ -1649,6 +1687,7 @@ impl<'a> Fast<'a> {
             persist: Vec::new(),
             fname: String::new(),
             stateful: Default::default(),
+            ldef: std::cell::Cell::new(None),
         }
     }
 
@@ -2559,8 +2598,27 @@ impl<'a> Fast<'a> {
             }
             Place::Local(l) => {
                 let t = self.body.locals[*l].ty;
-                if self.d.types.bits_info(t).is_some_and(|i| i.four_state) {
-                    xbirth(|| "four-state local variable (starts as X)".into());
+                if xfast() && self.d.types.bits_info(t).is_some_and(|i| i.four_state) {
+                    // an automatic variable starts as X: fine when every read follows an assignment
+                    let ok = self.ldef.get().unwrap_or_else(|| {
+                        let ok = defn::locals_read_defined(self.d, self.body);
+                        self.ldef.set(Some(ok));
+                        ok
+                    });
+                    if !ok {
+                        xbirth(|| "four-state local variable that may be read before it is assigned".into());
+                    }
+                }
+                if self.qloc(t) {
+                    // a four-state local of the four-state body is a `Q`
+                    let w = self.d.types.bits_info(t).map_or(1, |i| i.width);
+                    return Ok(Loc {
+                        root: Root::QL(format!("l{}", l.index())),
+                        root_w: w,
+                        off: Off::Const(0),
+                        w,
+                        pty: Pty::T(t),
+                    });
                 }
                 if matches!(self.d.types.get(t), Type::Unpacked { .. }) {
                     local_array(self.d, t)?;
@@ -2933,6 +2991,7 @@ impl<'a> Fast<'a> {
             }
             Root::Local(n) => n.clone(),
             Root::Cell(_) => "CELL_MISUSE".to_string(),
+            Root::QL(_) => "QLOCAL_MISUSE".to_string(),
             Root::Assoc(..) => "ASSOC_MISUSE".to_string(),
             Root::QF(p, v, _) => {
                 if shadow {
@@ -3582,6 +3641,13 @@ impl<'a> Fast<'a> {
             // no local: `quad.rs` selects its parts from the two-state source
             return Ok(());
         }
+        if self.quad
+            && !xfast()
+            && let Op::Call { callee, args } = &vd.op
+        {
+            // a call from the four-state body: the callee is the function's four-state variant
+            return self.emit_call(vid, vd, callee, args);
+        }
         if self.q_involved(vid, vd) {
             return self.emit_op_q(vid, vd);
         }
@@ -3684,6 +3750,14 @@ impl<'a> Fast<'a> {
                 {
                     if matches!(l.root, Root::QF(..)) {
                         let s = self.store_qf(&l, *value, nba)?;
+                        self.out.push_str(&s);
+                        return Ok(());
+                    }
+                    if matches!(l.root, Root::QL(..)) {
+                        if nba {
+                            return unsup("non-blocking write to a local");
+                        }
+                        let s = self.store_ql_src(&l, &quad::QSrc::Val(*value))?;
                         self.out.push_str(&s);
                         return Ok(());
                     }
@@ -3847,17 +3921,30 @@ impl<'a> Fast<'a> {
         if nargs.is_some_and(|n| cbody.params.len() != n) {
             return unsup("call with default arguments");
         }
+        // the four-state body calls the four-state variant of the function: four-state parameters, results and
+        // locals of at most 128 bits are `Q`s (the fast body calls the plain variant, `xfast`)
+        let qm = self.quad && !xfast() && fn_is_four_state(d, func.ret, cbody);
         let key = (
             pkg.map_or(self.def.index(), |p| PKG_KEY + p.index()),
-            fid.index(),
+            fid.index() | if qm { QFN } else { 0 } | if xfast() { XFN } else { 0 },
         );
         let name = format!("f{}_{}", key.0, key.1);
+        let qty = |t: carc_ir::TypeId| qm && d.types.bits_info(t).is_some_and(|i| i.four_state);
+        let q_w = |t: carc_ir::TypeId| -> Res<u32> {
+            match d.types.bits_info(t) {
+                Some(i) if (1..=128).contains(&i.width) => Ok(i.width),
+                _ => unsup("four-state parameter or result wider than 128 bits in the four-state body"),
+            }
+        };
+        let ret_q = qty(func.ret);
         let ret_w = match d.types.bits_info(func.ret) {
+            Some(_) if ret_q => Some(q_w(func.ret)?),
             Some(_) => Some(wl_of(d, func.ret)?.0),
             None if matches!(d.types.get(func.ret), Type::Void) => None,
             None => return unsup("function returning a non-bit value"),
         };
         let mut params = Vec::new();
+        let mut pq = Vec::new();
         for p in cbody.params.iter() {
             let l = &cbody.locals[*p];
             let dir = l.dir.unwrap_or(ArgDir::Input);
@@ -3871,15 +3958,22 @@ impl<'a> Fast<'a> {
                 }
                 local_array(d, l.ty)?;
                 params.push((p.index(), dir, 0));
+                pq.push(false);
                 continue;
             }
-            params.push((p.index(), dir, wl_of(d, l.ty)?.0));
+            if qty(l.ty) {
+                params.push((p.index(), dir, q_w(l.ty)?));
+                pq.push(true);
+            } else {
+                params.push((p.index(), dir, wl_of(d, l.ty)?.0));
+                pq.push(false);
+            }
         }
         // A static function whose locals may be read before they are assigned keeps them in the
         // state of the instance (LRM 13.3.1). `CARC_NO_STATIC_STATE=1` refuses it as before.
         let mut persist: Vec<usize> = Vec::new();
         if func.lifetime == Lifetime::Static && !static_locals_fresh_in(d, self.def, pkg, cbody) {
-            if pkg.is_some() || std::env::var_os("CARC_NO_STATIC_STATE").is_some() {
+            if pkg.is_some() || qm || std::env::var_os("CARC_NO_STATIC_STATE").is_some() {
                 return unsup("static function keeps a local between calls");
             }
             for (id, l) in cbody.locals.iter_enumerated() {
@@ -3901,6 +3995,9 @@ impl<'a> Fast<'a> {
                 return unsup("recursive function in the static path");
             }
             let mut cf = Fast::new(d, self.def, self.kids, cbody, self.st.clone());
+            if qm {
+                cf = cf.with_quad(self.cells.clone());
+            }
             cf.funcs = Some(sink.clone());
             cf.pkg = pkg;
             cf.pure_state = self.pure_state;
@@ -3912,10 +4009,17 @@ impl<'a> Fast<'a> {
             cf.fsig = Some(FuncSig {
                 params: params.clone(),
                 ret: ret_w,
+                ret_q,
             });
             let callee_stateful = Rc::new(std::cell::Cell::new(false));
             cf.stateful = callee_stateful.clone();
+            // the X-births of the callee are its own record (a later caller reuses the text)
+            let outer_birth = take_xbirth();
             let r = cf.function_io(&name, FMode::Func, ret_w);
+            let birth = take_xbirth();
+            if let Some(b) = outer_birth {
+                xbirth(|| b);
+            }
             // a refused function is not "active": a later caller gets the same refusal, not a
             // false recursion
             sink.borrow_mut().active.remove(&key);
@@ -3934,10 +4038,14 @@ impl<'a> Fast<'a> {
                     persist: fields,
                     rd,
                     wr,
+                    xbirth: birth,
                 },
             );
         }
         let out = sink.borrow().done[&key].clone();
+        if let Some(b) = &out.xbirth {
+            xbirth(|| b.clone());
+        }
         if out.stateful {
             if self.pure_state {
                 return unsup("function keeps a local between calls (state of the instance)");
@@ -3952,7 +4060,14 @@ impl<'a> Fast<'a> {
                 .into_iter()
                 .map(|(a, b, c, e, f)| (a, b, c, e, f || self.multi)),
         );
-        Ok((name, params, ret_w, ctx))
+        Ok(EnsuredFn {
+            name,
+            params,
+            ret: ret_w,
+            ctx,
+            pq,
+            ret_q,
+        })
     }
 
     /// A call of a function or task of the same Definition. The callee becomes one Rust function
@@ -3977,7 +4092,14 @@ impl<'a> Fast<'a> {
         if self.st != "s" {
             return unsup("function call outside a unit");
         }
-        let (name, params, ret_w, ctx) = self.ensure_func(&sink, pkg, *fid, Some(args.len()))?;
+        let EnsuredFn {
+            name,
+            params,
+            ret: ret_w,
+            ctx,
+            pq,
+            ret_q,
+        } = self.ensure_func(&sink, pkg, *fid, Some(args.len()))?;
         let mut call_args = Vec::new();
         let mut copy_out = Vec::new();
         for (k, a) in args.iter().enumerate() {
@@ -4014,9 +4136,34 @@ impl<'a> Fast<'a> {
                     );
                     call_args.push(format!("&{t}"));
                 }
+                (Arg::Val(v), ArgDir::Input) if pq[k] => call_args.push(self.qx_fit(*v, pw)?),
+                (Arg::Val(v), ArgDir::Input) if self.is_q(*v) || self.is_wq(*v) => {
+                    // a four-state argument of a two-state parameter: the value plane (X and Z read 0)
+                    if self.is_wq(*v) {
+                        return unsup("wide four-state argument of a two-state parameter");
+                    }
+                    let (wv, _, _) = self.qinfo(*v)?;
+                    call_args.push(conv(
+                        &format!("(({}).to_int({wv}) as {})", self.vn(*v), ty(wv)),
+                        wv,
+                        pw,
+                    ));
+                }
                 (Arg::Val(v), ArgDir::Input) => {
                     let (wv, _) = self.vwd(*v)?;
                     call_args.push(conv(&self.vn(*v), wv, pw));
+                }
+                (Arg::Place(p), ArgDir::Output | ArgDir::Inout) if pq[k] => {
+                    let t = format!("ct{}_{k}", vid.index());
+                    let init = if dir == ArgDir::Inout {
+                        let l = self.resolve(p)?;
+                        self.place_q(&l, pw, true)?
+                    } else {
+                        format!("Q::all_x({pw})")
+                    };
+                    let _ = writeln!(self.out, "let mut {t}: Q = {init};");
+                    call_args.push(format!("&mut {t}"));
+                    copy_out.push((p.clone(), t, pw, true));
                 }
                 (Arg::Place(p), ArgDir::Output | ArgDir::Inout) => {
                     let t = format!("ct{}_{k}", vid.index());
@@ -4033,7 +4180,7 @@ impl<'a> Fast<'a> {
                     };
                     let _ = writeln!(self.out, "let mut {t}: {} = {init};", tyd(pw));
                     call_args.push(format!("&mut {t}"));
-                    copy_out.push((p.clone(), t, pw));
+                    copy_out.push((p.clone(), t, pw, false));
                 }
                 _ => return unsup("argument kind does not match the parameter direction"),
             }
@@ -4047,8 +4194,10 @@ impl<'a> Fast<'a> {
             if call_args.is_empty() { "" } else { ", " },
             call_args.join(", ")
         );
-        for (p, t, pw) in copy_out {
-            let stmt = if pw > 128 || self.place_wide(&p) {
+        for (p, t, pw, is_q) in copy_out {
+            let stmt = if is_q {
+                self.store_q_place(&p, &t)?
+            } else if pw > 128 || self.place_wide(&p) {
                 self.store_w(&p, &t, pw, false)?
             } else {
                 self.store(&p, &t, pw, false)?
@@ -4056,8 +4205,17 @@ impl<'a> Fast<'a> {
             self.out.push_str(&stmt);
         }
         if let Some(rw) = ret_w {
-            let (vw, _) = self.vwd(vid)?;
-            self.set(vid, &conv(&r, rw, vw));
+            if ret_q && self.is_q(vid) {
+                let (w, _, _) = self.qinfo(vid)?;
+                self.setq(vid, &format!("{r}.fit({w}, true)"))?;
+            } else if ret_q {
+                // a four-state result read as a two-state value: the value plane
+                let (vw, _) = self.vwd(vid)?;
+                self.set(vid, &conv(&format!("({r}.to_int({rw}) as {})", ty(rw)), rw, vw));
+            } else {
+                let (vw, _) = self.vwd(vid)?;
+                self.set(vid, &conv(&r, rw, vw));
+            }
         }
         let _ = vd;
         Ok(())
@@ -4689,7 +4847,8 @@ impl<'a> Fast<'a> {
                     xbirth(|| "part select of a four-state value that may lie outside it".into());
                 }
             }
-            Op::Call { .. } | Op::DpiCall { .. } | Op::Dpi(..) => {
+            // a call of a function is emitted in the fast variant, which records its own X-births
+            Op::DpiCall { .. } | Op::Dpi(..) => {
                 xbirth(|| "call".into());
             }
             Op::SysCall(_, _) if four(vd.ty) => {
@@ -5138,6 +5297,7 @@ impl<'a> Fast<'a> {
                         .map(|p| p.0)
                         .collect();
                     let ret = sig.ret;
+                    let sig_ret_q = sig.ret_q;
                     for l in outs {
                         let _ = writeln!(self.out, "*o{l} = l{l};");
                     }
@@ -5145,12 +5305,27 @@ impl<'a> Fast<'a> {
                     for l in self.persist.clone() {
                         let _ = writeln!(self.out, "{}.sl{fid}_{l} = l{l};", self.st);
                     }
+                    let ret_q = sig_ret_q;
                     match (ret, v) {
+                        (Some(rw), Some(v)) if ret_q => {
+                            let e = self.qx_fit(*v, rw)?;
+                            let _ = writeln!(self.out, "return {e};");
+                        }
+                        (Some(rw), Some(v)) if self.is_q(*v) => {
+                            // a four-state value returned as a two-state result: the value plane
+                            let (wv, _, _) = self.qinfo(*v)?;
+                            let e = format!("(({}).to_int({wv}) as {})", self.vn(*v), ty(wv));
+                            let _ = writeln!(self.out, "return {};", conv(&e, wv, rw));
+                        }
                         (Some(rw), Some(v)) => {
                             let (wv, _) = self.vwd(*v)?;
                             let _ = writeln!(self.out, "return {};", conv(&self.vn(*v), wv, rw));
                         }
+                        (Some(rw), None) if ret_q => {
+                            let _ = writeln!(self.out, "return Q::all_x({rw});");
+                        }
                         (Some(rw), None) => {
+                            xbirth(|| "function result never assigned".into());
                             if rw > 128 {
                                 let _ = writeln!(self.out, "return {};", zero(rw));
                             } else {
@@ -5264,18 +5439,31 @@ impl<'a> Fast<'a> {
             }
         };
         let mut text = String::new();
-        let rty = ret_w.map_or(String::new(), |w| format!(" -> {}", tyd(w)));
+        const QT: &str = "carcilator_rt::native::quad::Q";
+        let ret_q = self.fsig.as_ref().is_some_and(|f| f.ret_q);
+        let rty = ret_w.map_or(String::new(), |w| {
+            if ret_q {
+                format!(" -> {QT}")
+            } else {
+                format!(" -> {}", tyd(w))
+            }
+        });
         let mut extra = String::new();
         if let Some(sig) = &self.fsig {
             for (l, dir, w) in &sig.params {
+                let lt = body.locals[carc_ir::LocalId::new(*l)].ty;
+                let pt = if self.qloc(lt) {
+                    QT.to_string()
+                } else {
+                    tyd(*w)
+                };
                 if *w == 0 {
-                    let lt = body.locals[carc_ir::LocalId::new(*l)].ty;
                     let (ew, n) = local_array(self.d, lt)?;
                     let _ = write!(extra, ", a{l}: &[{}; {n}]", tyd(ew));
                 } else if *dir == ArgDir::Input {
-                    let _ = write!(extra, ", a{l}: {}", tyd(*w));
+                    let _ = write!(extra, ", a{l}: {pt}");
                 } else {
-                    let _ = write!(extra, ", o{l}: &mut {}", tyd(*w));
+                    let _ = write!(extra, ", o{l}: &mut {pt}");
                 }
             }
         }
@@ -5318,6 +5506,15 @@ impl<'a> Fast<'a> {
                     tyd(ew),
                     zero(ew)
                 );
+                continue;
+            }
+            if self.qloc(l.ty) {
+                // a four-state local of the four-state body: a `Q`, X until assigned (LRM 6.8)
+                if self.persist.contains(&id.index()) {
+                    return unsup("a static function keeping a four-state local");
+                }
+                let w = self.d.types.bits_info(l.ty).map_or(1, |i| i.width);
+                let _ = writeln!(text, "let mut l{}: Q = Q::all_x({w});", id.index());
                 continue;
             }
             let (w, _) = wl_of(self.d, l.ty)?;

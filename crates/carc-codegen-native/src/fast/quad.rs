@@ -24,6 +24,8 @@ use carc_ir::XBranch;
 pub(crate) enum QSrc {
     /// An SSA value.
     Val(ValueId),
+    /// A `Q` expression (an output argument of a call).
+    Q(String),
     /// A `BitVec` expression (a part of the value of an lvalue concatenation).
     Bv(String),
 }
@@ -48,6 +50,17 @@ impl Fast<'_> {
         } else {
             base.to_string()
         }
+    }
+
+    /// Is a local of type `t` held as a `Q` (a four-state local of 1..=128 bits in the four-state body)?
+    pub(super) fn qloc(&self, t: carc_ir::TypeId) -> bool {
+        self.quad
+            && !xfast()
+            && self
+                .d
+                .types
+                .bits_info(t)
+                .is_some_and(|i| i.four_state && (1..=128).contains(&i.width))
     }
 
     /// Is `v` held as a `Q` (a four-state value of 1..=128 bits in quad mode)?
@@ -109,7 +122,7 @@ impl Fast<'_> {
     }
 
     /// The `Q` of value `v` fitted to `w <= 128` bits.
-    fn qx_fit(&self, v: ValueId, w: u32) -> Res<String> {
+    pub(super) fn qx_fit(&self, v: ValueId, w: u32) -> Res<String> {
         if self.is_wq(v) {
             return Ok(format!("Q::from_bv(&{}.resize({w}))", self.vn(v)));
         }
@@ -193,7 +206,7 @@ impl Fast<'_> {
 
     /// Store the `Q` expression `e` as the value of `vid` (a `Q`, or the value plane of a
     /// two-state result).
-    fn setq(&mut self, vid: ValueId, e: &str) -> Res<()> {
+    pub(super) fn setq(&mut self, vid: ValueId, e: &str) -> Res<()> {
         let (w, _, four) = self.qinfo(vid)?;
         if four {
             if self.multi {
@@ -519,6 +532,16 @@ impl Fast<'_> {
     pub(super) fn place_q(&mut self, l: &Loc, w: u32, four: bool) -> Res<String> {
         match &l.root {
             Root::Cell(_) => self.cell_q(l, w, four),
+            Root::QL(n) => {
+                let cl = Loc {
+                    root: Root::Cell(n.clone()),
+                    root_w: l.root_w,
+                    off: l.off.clone(),
+                    w: l.w,
+                    pty: l.pty,
+                };
+                self.cell_q(&cl, w, four)
+            }
             Root::QF(pre, v, o) => {
                 self.rd.push((pre.clone(), *v, *o));
                 let base = format!(
@@ -567,6 +590,35 @@ impl Fast<'_> {
         }
     }
 
+    /// Statement storing `value` into a four-state local `l` (a `Q`): the whole local, or bits of it (a select
+    /// outside the local, or at an unknown index, drops the write, LRM 11.5.1).
+    pub(super) fn store_ql_src(&mut self, l: &Loc, value: &QSrc) -> Res<String> {
+        let Root::QL(n) = &l.root else {
+            return unsup("not a four-state local");
+        };
+        let (w, lw) = (l.root_w, l.w);
+        if matches!(l.off, Off::Const(0)) && lw == w {
+            return Ok(format!("{n} = {};\n", self.sq(value, w)?));
+        }
+        let q = self.sq(value, lw)?;
+        Ok(match &l.off {
+            Off::Never => String::new(),
+            Off::Const(c) => format!("{n} = {n}.set_slice({c}i64, {q});\n"),
+            Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {n} = {n}.set_slice(lb, {q}); }}\n"),
+        })
+    }
+
+    /// Statement storing the `Q` expression `t` into the place `p` (copy-out of an output argument of a call).
+    pub(super) fn store_q_place(&mut self, p: &Place, t: &str) -> Res<String> {
+        let l = self.resolve(p)?;
+        let src = QSrc::Q(t.to_string());
+        match &l.root {
+            Root::QL(_) => self.store_ql_src(&l, &src),
+            Root::QF(..) => self.store_qf_src(&l, &src, false),
+            _ => unsup("four-state output argument stored to a place that is not a variable or a local"),
+        }
+    }
+
     /// Statement storing the value `value` into the whole native two-plane variable `l` (a
     /// blocking store, or a non-blocking one into the shadow `n<var>`). A two-state value enters as
     /// `Q::int`; a value of another width is resized as the assignment does. Partial stores,
@@ -581,6 +633,7 @@ impl Fast<'_> {
         match s {
             QSrc::Val(v) => self.qx_fit(*v, w),
             QSrc::Bv(e) => Ok(format!("Q::from_bv(&ops::fit({e}, {w}, true))")),
+            QSrc::Q(e) => Ok(format!("({e}).fit({w}, true)")),
         }
     }
 
@@ -589,6 +642,7 @@ impl Fast<'_> {
         match s {
             QSrc::Val(v) => self.bvx(*v),
             QSrc::Bv(e) => Ok(e.clone()),
+            QSrc::Q(e) => Ok(format!("({e}).to_bv()")),
         }
     }
 

@@ -373,6 +373,8 @@ def run_tests(fp, cfg, d, c, od, args):
         if "native" in mode_dead:
             rec(fp, cfg=cfg, test=t, stage="native", status="skipped", detail="earlier test: " + mode_dead["native"])
             continue
+        if os.environ.get("ONLY_BUILD") == "1":  # build the model only (no reference run, no native run)
+            continue
         trun = max(T_RUN_MIN, RUN_MULT * el) if NATIVE_ONLY and el < 1e8 else T_RUN
         vres = None
         if NATIVE_ONLY:

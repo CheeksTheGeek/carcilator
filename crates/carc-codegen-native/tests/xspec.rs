@@ -187,6 +187,26 @@ fn generate_indexed_reads_of_array_ports_take_the_fast_body() {
 }
 
 #[test]
+fn functions_with_four_state_arguments_and_locals_are_static() {
+    reducer("xspec_calls", true);
+    // the harness's "two-state" run is not `--two-state` (four-state variables stay four-state), so its
+    // count proves little: all four call units and the clocked unit are static in the four-state run
+    assert_eq!(last_dynamic_units(), 2, "only the two testbench processes stay dynamic");
+    let src = last_source();
+    // the four-state variant of each function (`Q` parameters and locals) and the fast variant (integers)
+    assert!(
+        src.matches("-> carcilator_rt::native::quad::Q {").count() >= 4,
+        "no four-state variants of the functions"
+    );
+    // a function whose locals are always assigned before they are read, and whose `unique case` names every
+    // value of its selector, runs on known inputs as integers (the call units `perm` and `hi_or`)
+    assert!(
+        src.matches("_f(s: &mut D0)").count() >= 2,
+        "the call units have no fast body"
+    );
+}
+
+#[test]
 #[ignore]
 fn dump_source() {
     let _env = env_lock();

@@ -43,7 +43,7 @@ module t;
     chk("16.12.7.impl-equals-delay1", n6 == 11);
     chk("16.12.7.impl-consequent-first-match", n7 == 3);
     chk("16.12.7.impl-consequent-repeat", n8 == 18);
-    chk("16.12.7.impl-consequent-goto", n9 == 1);
+    chk("16.12.7.impl-consequent-goto", n9 == 0);
     $finish;
   end
 endmodule

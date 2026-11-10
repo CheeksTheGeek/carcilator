@@ -1038,10 +1038,12 @@ Remaining gaps, with the smallest failing probe:
    assignments), observable only through sequence methods read in Active code; `%m` inside a checker is the module path plus
    the member name, without the instance name; a checker variable read through its hierarchical name (`wire w = u.q;`) is
    `<error>`; the clock inference examples of 17.5 (`clocking_example`) and 17.9 example 2 are not probed.
-4. `ch16/c16_gen_andor.sv::first_match-goto`, `c16_gen_repeat.sv::nonconsec-extends-after-last`: per-attempt state of
-   `first_match` and non-consecutive repetition over unbounded operands (attempts are merged).
-   `c16_gen_prop_impl.sv::impl-consequent-goto` expects one failure of `a |-> (1 ##1 b[->2])` over the finite trace, which is
-   the strong reading; assert evaluates a bare sequence as `weak(...)` (16.12.2), under which the unbounded goto of the end of a
-   trace is pending, not failed (the expected count is suspect, not changed).
+4. `ch16/c16_gen_andor.sv::first_match-goto`: per-attempt state of `first_match` over an unbounded operand (attempts are
+   merged). `c16_gen_prop_impl.sv::impl-consequent-goto` expects no failure of `a |-> (1 ##1 b[->2])` over the finite trace
+   (an attempt still waiting for its b's when the run ends is pending, not failed): LRM 16.12.2 evaluates a bare sequence
+   under `assert property` as `weak(...)` ("there is no finite prefix that witnesses inability to match"), so the strong
+   reading (one failure, `n9 == 1`) that the v8-fchk re-import of the lrmB probes carried is not the LRM's; restored to
+   `n9 == 0` at integration v67 (with `svagen.py`'s `PPending`), both engines pass. `c16_gen_repeat.sv::nonconsec-extends-after-last`
+   (a match of `b[=n]` may end on any quiet tick after its last b, 16.9.2: expected 177) passes as well.
 5. `until` with sequence operands (`c16_gen_prop_ops.sv::prop_ops_18`), recursive properties (`c16_conc.sv::recursive`),
    `$global_clock` in a sub-hierarchy bound per instance (`ch14/c14_misc.sv::global_hier`).

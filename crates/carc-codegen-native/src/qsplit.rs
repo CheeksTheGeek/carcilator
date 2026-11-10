@@ -322,7 +322,7 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
                 // unknown planes only when a bitmap says one of them may be non-zero
                 out.push_str(&src[last..r0]);
                 out.push_str(&format!(
-                    "({recv}.qv{n} != {recv}.nv{n} || ({g} && {recv}.qx{n} != {recv}.nx{n}))"
+                    "(({recv}.qv{n} != {recv}.nv{n}) | ({g} && carcilator_rt::native::quad::xld(&{recv}.qx{n}) != carcilator_rt::native::quad::xld(&{recv}.nx{n})))"
                 ));
                 last = pend;
                 pos = pend;
@@ -465,7 +465,7 @@ mod tests {
         let out = out.unwrap();
         assert!(
             out.contains(
-                "if (s.qv2 != s.nv2 || ((s.nb[0] | s.xb[0]) & 0x1 != 0 && s.qx2 != s.nx2)) {"
+                "if ((s.qv2 != s.nv2) | ((s.nb[0] | s.xb[0]) & 0x1 != 0 && carcilator_rt::native::quad::xld(&s.qx2) != carcilator_rt::native::quad::xld(&s.nx2))) {"
             ),
             "{out}"
         );

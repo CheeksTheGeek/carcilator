@@ -7460,9 +7460,14 @@ fn plan_with(
                     }
                 }
             }
+            // the unknown planes of the split outputs, compared apart (see below): (output, group, variable)
+            let mut xouts: Vec<(usize, usize, usize)> = Vec::new();
             for (j, v) in outs.iter().enumerate() {
                 if is_arr(*v) || in_region(*v) || wtrack.contains_key(v) {
                     continue;
+                }
+                if late && sliced_chk.get(&j).is_none() && crate::fast::plane_x(*v).is_some() {
+                    xouts.push((j, group_of[&j], *v));
                 }
                 let key = format!("s.v{v}");
                 let first = (lo..hi).find(|i| ios[*i].1.contains(&key));
@@ -7628,6 +7633,26 @@ fn plan_with(
                 for gi in 0..groups.len() {
                     let _ = write!(a, "let mut f{gi} = false; ");
                 }
+            }
+            // The unknown planes of the outputs: when no plane is unknown at the entry or the exit (`xn == 0`), none
+            // changed, and the value planes decide; else the unknown planes are compared too. The entry snapshot
+            // reads a plane only when `xn != 0` (a plane is zero otherwise).
+            if !xouts.is_empty() {
+                let mut ent = String::new();
+                let mut ex = String::new();
+                for (j, gi, v) in &xouts {
+                    let Some((px, t, z)) = crate::fast::plane_x(*v) else {
+                        continue;
+                    };
+                    let _ = write!(a, "let mut ox{j}: {t} = {z}; ");
+                    let _ = write!(ent, "ox{j} = carcilator_rt::native::quad::xld(&{px}); ");
+                    let _ = write!(
+                        ex,
+                        "f{gi} |= carcilator_rt::native::quad::xld(&{px}) != ox{j}; "
+                    );
+                }
+                let _ = write!(a, "let xe0 = s.xn != 0; if xe0 {{ {ent}}} ");
+                let _ = write!(end_cmp, "if xe0 | (s.xn != 0) {{ {ex}}} ");
             }
             // variables that live in this function only
             let locals: HashMap<usize, String> = fuse_locals[c]
@@ -8587,12 +8612,29 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             .iter()
             .filter_map(|v| Some(format!("({}, s.nx{v} != 0)", crate::fast::xbit(*v)?)))
             .collect();
+        // chunks of 256 entries: one function over every variable of a big design takes rustc minutes
+        let mut fns = String::new();
+        let mut calls = String::new();
+        for (k, c) in ents.chunks(256).enumerate() {
+            let _ = writeln!(
+                fns,
+                "#[inline(never)]\nfn xb_chk{k}(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::xb_verify_bits(&s.xb, &[{}], what);\n}}",
+                c.join(", ")
+            );
+            let _ = writeln!(calls, "    xb_chk{k}(s, what);");
+        }
+        for (k, c) in nents.chunks(256).enumerate() {
+            let _ = writeln!(
+                fns,
+                "#[inline(never)]\nfn nb_chk{k}(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::nb_verify(&s.nb, &[{}], what);\n}}",
+                c.join(", ")
+            );
+            let _ = writeln!(calls, "    nb_chk{k}(s, what);");
+        }
         (
             true,
             format!(
-                "#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::xb_verify(&s.xb, s.xn, &[{}], what);\n    carcilator_rt::native::quad::nb_verify(&s.nb, &[{}], what);\n}}\n",
-                ents.join(", "),
-                nents.join(", ")
+                "{fns}#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n{calls}    carcilator_rt::native::quad::xb_verify_count(&s.xb, s.xn, what);\n}}\n"
             ),
         )
     } else {

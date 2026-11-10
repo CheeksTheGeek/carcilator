@@ -666,6 +666,14 @@ pub fn nb_put<const N: usize>(nb: &mut [u64; N], b: usize, on: bool) {
     }
 }
 
+/// Read an unknown plane (or shadow plane) on a path the bitmap says is rare. `#[cold]` and not inlined: the
+/// optimiser may not turn `if bit { plane } else { 0 }` into an unconditional load of the cold line.
+#[cold]
+#[inline(never)]
+pub fn xld<T: Copy>(p: &T) -> T {
+    *p
+}
+
 /// Clear bit `b` of the X-present bitmap; true when it was set (the caller then zeroes the unknown plane).
 #[inline(always)]
 pub fn xb_clr<const N: usize>(xb: &mut [u64; N], xn: &mut u64, b: usize) -> bool {
@@ -684,14 +692,31 @@ pub fn plane_nz(p: &[u64]) -> bool {
     p.iter().any(|x| *x != 0)
 }
 
-/// The check behind `CARC_XB_CHECK=1` (generation time): the bitmap `xb` and its count agree with the unknown
-/// planes (`nz[i]`: is the plane of the variable on bit `i` non-zero; scalars only), panics with `what` otherwise.
-pub fn xb_verify<const N: usize>(xb: &[u64; N], xn: u64, nz: &[(usize, bool)], what: &str) {
+/// The check behind `CARC_XB_CHECK=1` (generation time), part one: the bit of each entry (`nz[i]`: is the unknown
+/// plane of the variable on that bit non-zero; scalars only) equals it, panics with `what` otherwise.
+pub fn xb_verify_bits<const N: usize>(xb: &[u64; N], nz: &[(usize, bool)], what: &str) {
     for (b, z) in nz {
         let set = xb[b >> 6] & (1u64 << (b & 63)) != 0;
         assert!(
             set == *z,
             "xb invariant ({what}): bit {b} is {set}, unknown plane non-zero is {z}"
+        );
+    }
+}
+
+/// Part two: the count `xn` is the number of set bits; also a census of the count on stderr every 100 000 checks
+/// (how often is any unknown plane live?).
+pub fn xb_verify_count<const N: usize>(xb: &[u64; N], xn: u64, what: &str) {
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static LIVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let c = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if xn != 0 {
+        LIVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    if c % 100_000 == 0 {
+        eprintln!(
+            "xb census: {c} checks, {} with xn != 0 (now {xn})",
+            LIVE.load(std::sync::atomic::Ordering::Relaxed)
         );
     }
     let cnt: u64 = xb.iter().map(|w| u64::from(w.count_ones())).sum();

@@ -483,26 +483,25 @@ thread_local! {
     static QSPLIT: RefCell<std::collections::BTreeMap<usize, u32>> = const { RefCell::new(std::collections::BTreeMap::new()) };
 }
 
-/// The value of variable `v` of the top struct for a change test: both planes `(s.qv<v>, s.qx<v>)` of a split
-/// two-plane variable (a change of either is a change; no packing), else the field `s.v<v>`.
+/// The value of variable `v` of the top struct for a change test: the value plane `s.qv<v>` of a split two-plane
+/// variable (its unknown plane is compared by [`plane_x`]), else the field `s.v<v>`.
 pub(crate) fn plane_pair(v: usize) -> String {
-    let qw = QSPLIT.with(|c| c.borrow().get(&v).copied());
-    if let Some(qw) = qw {
-        // the unknown plane is read only when the bitmap says it may be non-zero (it is zero otherwise)
-        match xb_wm(v) {
-            Some((w, m)) => {
-                let z = if qw > MAX_QUAD {
-                    format!("[0u64; {}]", kw(qw))
-                } else {
-                    "0".to_string()
-                };
-                format!("(s.qv{v}, if s.xb[{w}] & {m:#x} != 0 {{ s.qx{v} }} else {{ {z} }})")
-            }
-            None => format!("(s.qv{v}, s.qx{v})"),
-        }
+    if QSPLIT.with(|c| c.borrow().contains_key(&v)) {
+        format!("s.qv{v}")
     } else {
         format!("s.v{v}")
     }
+}
+
+/// For a split two-plane variable `v`: its unknown plane `s.qx<v>`, the plane's type and its zero.
+pub(crate) fn plane_x(v: usize) -> Option<(String, String, String)> {
+    let qw = QSPLIT.with(|c| c.borrow().get(&v).copied())?;
+    let zero = if qw > MAX_QUAD {
+        format!("[0u64; {}]", kw(qw))
+    } else {
+        "0".to_string()
+    };
+    Some((format!("s.qx{v}"), qplane_ty(qw), zero))
 }
 
 /// Record that variable `v` of logical width `qw` is a split two-plane field of the top struct.

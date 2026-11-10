@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! `native::qp::Qn` (plane arithmetic at the value's own width) against `native::ops` on `BitVec`,
+//! and against `native::quad::Q` where the width is at most 128: every operator over random
+//! four-state operands (all of 0, 1, X, Z in every position) at widths 1, 7, 32, 33, 64, 65, 128 and 200.
+
+use carcilator_rt::native::bitvec::{Bit, BitVec};
+use carcilator_rt::native::ops::{self, Bop, Uop};
+use carcilator_rt::native::qp::{L, Pl, Qn};
+use carcilator_rt::native::quad::Q;
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+}
+
+/// A random four-state vector of `w` bits: a mix of fully random, mostly known, one unknown bit,
+/// all X, all Z, all known, all ones.
+fn rand_bv(r: &mut Rng, w: u32) -> BitVec {
+    let k = w.div_ceil(64) as usize;
+    let rnd = |r: &mut Rng| -> Vec<u64> { (0..k).map(|_| r.next()).collect() };
+    let (v, u) = match r.next() % 8 {
+        0 => (rnd(r), rnd(r)),
+        1 => (rnd(r), vec![0; k]),
+        2 => {
+            let (a, b, c) = (rnd(r), rnd(r), rnd(r));
+            (rnd(r), (0..k).map(|i| a[i] & b[i] & c[i]).collect())
+        }
+        3 => {
+            let mut u = vec![0u64; k];
+            let bit = (r.next() % u64::from(w)) as usize;
+            u[bit / 64] |= 1 << (bit % 64);
+            (rnd(r), u)
+        }
+        4 => (vec![0; k], vec![!0; k]),
+        5 => (vec![!0; k], vec![!0; k]),
+        6 => (vec![!0; k], vec![0; k]),
+        _ => (vec![0; k], vec![0; k]),
+    };
+    // BitVec::from_planes masks to the width; a Z keeps (1,1)
+    BitVec::from_planes(w, &v, &u)
+}
+
+/// The type checks of one width/type pair.
+fn check_ops<T: Pl, const W: u32>(r: &mut Rng) {
+    for iter in 0..3000u32 {
+        let (ba, bb) = (rand_bv(r, W), rand_bv(r, W));
+        let (a, b) = (Qn::<T, W>::from_bv(&ba), Qn::<T, W>::from_bv(&bb));
+        assert_eq!(a.to_bv(), ba, "roundtrip W={W}");
+        let (sa, sb) = (r.next() & 1 == 1, r.next() & 1 == 1);
+        let signed = sa && sb;
+        let four = r.next() & 1 == 1;
+        // the result type is the operand type, or a bit
+        macro_rules! same {
+            ($op:expr, $e:expr) => {{
+                let got: Qn<T, W> = $e;
+                let got = if four { got.fit4::<T, W>() } else { got.fit2::<T, W>() };
+                assert_eq!(
+                    got.to_bv(),
+                    ops::bin($op, &ba, sa, &bb, sb, W, four),
+                    "{:?} W={W} a={ba} b={bb} sa={sa} sb={sb} four={four}",
+                    $op
+                );
+            }};
+        }
+        macro_rules! bit {
+            ($op:expr, $e:expr) => {{
+                let got = $e;
+                let got = if four {
+                    got.fit4::<T, W>()
+                } else {
+                    got.fit2::<T, W>()
+                };
+                assert_eq!(
+                    got.to_bv(),
+                    ops::bin($op, &ba, sa, &bb, sb, W, four),
+                    "{:?} W={W} a={ba} b={bb} sa={sa} sb={sb} four={four}",
+                    $op
+                );
+            }};
+        }
+        same!(Bop::Add, a.add(b));
+        same!(Bop::Sub, a.sub(b));
+        same!(Bop::Mul, a.mul(b));
+        same!(Bop::And, a.and(b));
+        same!(Bop::Or, a.or(b));
+        same!(Bop::Xor, a.xor(b));
+        same!(Bop::Xnor, a.xnor(b));
+        bit!(Bop::Eq, a.eq(b));
+        bit!(Bop::Ne, a.ne(b));
+        bit!(Bop::CaseEq, a.case_eq(b));
+        bit!(Bop::CaseNe, a.case_ne(b));
+        bit!(Bop::WildEq, a.wild_eq(b));
+        bit!(Bop::WildNe, a.wild_ne(b));
+        if signed {
+            bit!(Bop::Lt, a.lt_s(b));
+            bit!(Bop::Le, a.le_s(b));
+            bit!(Bop::Gt, a.gt_s(b));
+            bit!(Bop::Ge, a.ge_s(b));
+        } else {
+            bit!(Bop::Lt, a.lt(b));
+            bit!(Bop::Le, a.le(b));
+            bit!(Bop::Gt, a.gt(b));
+            bit!(Bop::Ge, a.ge(b));
+        }
+        bit!(Bop::LogAnd, a.log_and(b));
+        bit!(Bop::LogOr, a.log_or(b));
+        bit!(Bop::LogImpl, a.log_impl(b));
+        bit!(Bop::LogEquiv, a.log_equiv(b));
+        // shifts: the amount is a small known value most of the time, else any
+        let bs = if iter % 3 != 0 {
+            let n = r.next() % u64::from(W + 8);
+            BitVec::from_u64(W, n).resize(W)
+        } else {
+            bb.clone()
+        };
+        let b2 = Qn::<T, W>::from_bv(&bs);
+        let sh = |op: Bop| ops::bin(op, &ba, sa, &bs, sb, W, true);
+        assert_eq!(a.shl(b2).to_bv(), sh(Bop::Shl), "Shl W={W} a={ba} n={bs}");
+        assert_eq!(a.shr(b2).to_bv(), sh(Bop::Shr), "Shr W={W} a={ba} n={bs}");
+        let want = ops::bin(Bop::AShr, &ba, true, &bs, sb, W, true);
+        assert_eq!(a.shrs(b2).to_bv(), want, "AShr signed W={W} a={ba} n={bs}");
+        // unary
+        let un = |op: Uop| ops::un(op, &ba, W, four);
+        let fitw = |q: Qn<T, W>| if four { q.fit4::<T, W>() } else { q.fit2::<T, W>() };
+        assert_eq!(fitw(a.neg()).to_bv(), un(Uop::Neg), "Neg {ba}");
+        assert_eq!(fitw(a.not()).to_bv(), un(Uop::Not), "Not {ba}");
+        assert_eq!(fitw(a.red_and().ext::<T, W>()).to_bv(), un(Uop::RedAnd), "RedAnd {ba}");
+        assert_eq!(fitw(a.red_or().ext::<T, W>()).to_bv(), un(Uop::RedOr), "RedOr {ba}");
+        assert_eq!(fitw(a.red_xor().ext::<T, W>()).to_bv(), un(Uop::RedXor), "RedXor {ba}");
+        assert_eq!(fitw(a.red_and().not().ext::<T, W>()).to_bv(), un(Uop::RedNand));
+        assert_eq!(fitw(a.red_or().not().ext::<T, W>()).to_bv(), un(Uop::RedNor));
+        assert_eq!(fitw(a.red_xor().not().ext::<T, W>()).to_bv(), un(Uop::RedXnor));
+        assert_eq!(fitw(a.log_not().ext::<T, W>()).to_bv(), un(Uop::LogNot), "LogNot {ba}");
+        assert_eq!(a.truth(), ba.truth(), "truth {ba}");
+        assert_eq!(a.is_one(), ba.truth() == Bit::One);
+        // select (in range, partly outside, negative), extract at an unknown offset
+        let lsb = (r.next() % (u64::from(W) + 40)) as i64 - 20;
+        let cases: [(i64, u32); 4] = [(lsb, 1), (lsb, 5), (lsb, 33), (lsb, 130)];
+        macro_rules! selw {
+            ($w:literal, $t:ty) => {{
+                let got = a.sel::<$t, $w>(lsb);
+                assert_eq!(
+                    got.to_bv(),
+                    ba.sel(lsb, $w),
+                    "sel W={W} a={ba} lsb={lsb} width={}",
+                    $w
+                );
+                assert_eq!(
+                    a.extract::<$t, $w>(None).to_bv(),
+                    BitVec::all_x($w),
+                    "extract unknown"
+                );
+            }};
+        }
+        let _ = cases;
+        selw!(1, u8);
+        selw!(5, u8);
+        selw!(33, u64);
+        selw!(130, L<3>);
+        // set_slice
+        macro_rules! setw {
+            ($w:literal, $t:ty) => {{
+                let s = rand_bv(r, $w);
+                let q = Qn::<$t, $w>::from_bv(&s);
+                let mut want = ba.clone();
+                want.set_slice(lsb, &s);
+                assert_eq!(
+                    a.set_slice(lsb, q).to_bv(),
+                    want,
+                    "set_slice W={W} a={ba} lsb={lsb} s={s}"
+                );
+            }};
+        }
+        setw!(1, u8);
+        setw!(7, u8);
+        setw!(33, u64);
+        setw!(130, L<3>);
+        // mux: known and unknown conditions
+        let cw = 1 + (r.next() % 3) as u32;
+        let c = rand_bv(r, cw);
+        let qc = Qn::<u8, 3>::from_bv(&c.resize(3));
+        let want = ops::mux(&c.resize(3), &ba, &bb, W, true);
+        let got = Qn::<T, W>::mux(qc, a, b);
+        assert_eq!(got.to_bv(), want, "mux c={c} a={ba} b={bb}");
+        // index
+        for signed in [false, true] {
+            assert_eq!(a.index(signed), ops::index(&ba, signed), "index {ba} signed={signed}");
+        }
+        // case matches
+        macro_rules! cm {
+            ($m:literal) => {
+                assert_eq!(a.case_match::<$m>(b), ops::case_match($m, &ba, &bb), "case_match {} {ba} {bb}", $m);
+            };
+        }
+        cm!(0);
+        cm!(1);
+        cm!(2);
+        cm!(3);
+        // count ones
+        assert_eq!(a.ones(), ba.count_ones());
+        // division and the rest go through the vectors
+        let d: Qn<T, W> = Qn::<T, W>::bin_bv::<T, W, T, W>(Bop::Div, a, sa, b, sb, true);
+        assert_eq!(d.to_bv(), ops::bin(Bop::Div, &ba, sa, &bb, sb, W, true));
+        // against Q where it exists
+        if W <= 128 {
+            let (qa, qb) = (Q::from_bv(&ba), Q::from_bv(&bb));
+            assert_eq!(a.and(b).to_bv(), Q::bin(Bop::And, qa, false, qb, false, W, true).to_bv());
+        }
+    }
+}
+
+#[test]
+fn operators_at_every_width() {
+    let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+    check_ops::<u8, 1>(&mut r);
+    check_ops::<u8, 7>(&mut r);
+    check_ops::<u8, 8>(&mut r);
+    check_ops::<u32, 32>(&mut r);
+    check_ops::<u64, 33>(&mut r);
+    check_ops::<u64, 64>(&mut r);
+    check_ops::<u128, 65>(&mut r);
+    check_ops::<u128, 128>(&mut r);
+    check_ops::<L<4>, 200>(&mut r);
+    check_ops::<L<3>, 129>(&mut r);
+    check_ops::<L<3>, 192>(&mut r);
+}
+
+/// Conversions between widths and types: zero extension, truncation, sign extension, the fits.
+fn check_conv<T: Pl, const W: u32, U: Pl, const W2: u32>(r: &mut Rng) {
+    for _ in 0..2000 {
+        let ba = rand_bv(r, W);
+        let a = Qn::<T, W>::from_bv(&ba);
+        for four in [false, true] {
+            let got = if four { a.fit4::<U, W2>() } else { a.fit2::<U, W2>() };
+            assert_eq!(got.to_bv(), ops::fit(ba.clone(), W2, four), "fit {ba} -> {W2} four={four}");
+            let got = if four { a.sext_fit4::<U, W2>() } else { a.sext_fit2::<U, W2>() };
+            assert_eq!(got.to_bv(), ops::sext(&ba, W2, four), "sext {ba} -> {W2} four={four}");
+        }
+        // concatenation of the value with another, and replication
+        let bb = rand_bv(r, W2);
+        let b = Qn::<U, W2>::from_bv(&bb);
+        let tot = W + W2;
+        let cat = Qn::<L<6>, 384>::zero().put(a, W2).put(b, 0);
+        assert_eq!(
+            cat.to_bv().resize(tot),
+            ops::concat(&[&ba, &bb], tot, true),
+            "concat {ba} {bb}"
+        );
+        let rep = Qn::<L<10>, 640>::rep(a, 3);
+        assert_eq!(rep.to_bv().resize(W * 3), ops::replicate(&ba, 3, W * 3, true));
+    }
+}
+
+#[test]
+fn conversions_between_widths() {
+    let mut r = Rng(0x1234_5678_9abc_def1);
+    check_conv::<u8, 1, u8, 7>(&mut r);
+    check_conv::<u8, 7, u8, 1>(&mut r);
+    check_conv::<u8, 7, u32, 32>(&mut r);
+    check_conv::<u32, 32, u64, 33>(&mut r);
+    check_conv::<u64, 33, u128, 65>(&mut r);
+    check_conv::<u128, 65, u8, 3>(&mut r);
+    check_conv::<u64, 64, L<4>, 200>(&mut r);
+    check_conv::<u128, 128, L<4>, 200>(&mut r);
+    check_conv::<L<4>, 200, u128, 128>(&mut r);
+    check_conv::<L<4>, 200, u8, 7>(&mut r);
+    check_conv::<u8, 7, L<4>, 200>(&mut r);
+    check_conv::<L<4>, 200, L<3>, 129>(&mut r);
+}
+
+/// Shifts by an amount of another width, and by a wide amount.
+#[test]
+fn shifts_by_amounts_of_other_types() {
+    let mut r = Rng(0x0bad_cafe_1234_4321);
+    for _ in 0..5000 {
+        let ba = rand_bv(&mut r, 33);
+        let a = Qn::<u64, 33>::from_bv(&ba);
+        for nw in [3u32, 33, 70, 200] {
+            let bn = if r.next() % 4 == 0 {
+                rand_bv(&mut r, nw)
+            } else {
+                BitVec::from_u64(nw, r.next() % 80)
+            };
+            let want = |op| ops::bin(op, &ba, false, &bn, false, 33, true);
+            macro_rules! go {
+                ($t:ty, $w:literal) => {{
+                    let n = Qn::<$t, $w>::from_bv(&bn);
+                    assert_eq!(a.shl(n).to_bv(), want(Bop::Shl), "shl by {bn}");
+                    assert_eq!(a.shr(n).to_bv(), want(Bop::Shr), "shr by {bn}");
+                }};
+            }
+            match nw {
+                3 => go!(u8, 3),
+                33 => go!(u64, 33),
+                70 => go!(u128, 70),
+                _ => go!(L<4>, 200),
+            }
+        }
+    }
+}
+
+/// `from_packed`/`from_field`/`to_field` equal the layouts of the native fields.
+#[test]
+fn field_layouts() {
+    let mut r = Rng(0xfeed_beef_0123_4567);
+    for _ in 0..3000 {
+        let ba = rand_bv(&mut r, 7);
+        let a = Qn::<u8, 7>::from_bv(&ba);
+        let packed: u16 = u16::from(a.v) | (u16::from(a.u) << 7);
+        assert_eq!(Qn::<u8, 7>::from_packed(packed), a);
+        let bw = rand_bv(&mut r, 200);
+        let w = Qn::<L<4>, 200>::from_bv(&bw);
+        let mut f = [0u64; 8];
+        w.to_field(&mut f);
+        assert_eq!(Qn::<L<4>, 200>::from_field(&f), w);
+        assert_eq!(f[..4], bw.val_plane()[..4]);
+        assert_eq!(f[4..], bw.unk_plane()[..4]);
+        let b100 = rand_bv(&mut r, 100);
+        let q = Qn::<u128, 100>::from_bv(&b100);
+        let mut g = [0u64; 4];
+        q.to_field(&mut g);
+        assert_eq!(Qn::<u128, 100>::from_field(&g), q);
+    }
+}

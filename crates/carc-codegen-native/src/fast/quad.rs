@@ -80,7 +80,7 @@ impl Fast<'_> {
     }
 
     /// Width, signedness and four-stateness of a bit-vector value of 1..=max_wide bits.
-    fn binfo(&self, v: ValueId) -> Res<(u32, bool, bool)> {
+    pub(super) fn binfo(&self, v: ValueId) -> Res<(u32, bool, bool)> {
         match self.d.types.bits_info(self.body.values[v].ty) {
             Some(i) if (1..=max_wide()).contains(&i.width) => Ok((i.width, i.signed, i.four_state)),
             _ => unsup("value that is not a bit vector in a four-state body"),
@@ -89,7 +89,7 @@ impl Fast<'_> {
 
     /// The value as a `BitVec` expression (`&` of it is a `&BitVec`): a `Q` or a wide four-state
     /// value converted, a two-state value as a known one.
-    fn bvx(&self, v: ValueId) -> Res<String> {
+    pub(super) fn bvx(&self, v: ValueId) -> Res<String> {
         let (w, _, _) = self.binfo(v)?;
         const RT: &str = "carcilator_rt::native::quad";
         if self.is_wq(v) {
@@ -123,7 +123,14 @@ impl Fast<'_> {
     pub(super) fn qinfo(&self, v: ValueId) -> Res<(u32, bool, bool)> {
         match self.d.types.bits_info(self.body.values[v].ty) {
             Some(i) if (1..=128).contains(&i.width) => Ok((i.width, i.signed, i.four_state)),
-            _ => unsup("value that is not a bit vector of 1..=128 bits in a four-state body"),
+            other => unsup(format!(
+                "value that is not a bit vector of 1..=128 bits in a four-state body ({:?}: {})",
+                other.map(|i| i.width),
+                format!("{:?}", self.body.values[v].op)
+                    .chars()
+                    .take(60)
+                    .collect::<String>()
+            )),
         }
     }
 
@@ -158,7 +165,15 @@ impl Fast<'_> {
 
     /// Does the operation take or give a `Q`? (Reads and writes decide for themselves.)
     pub(super) fn q_involved(&self, vid: ValueId, vd: &ValueDef) -> bool {
-        if !self.quad || matches!(vd.op, Op::Read(_) | Op::Write { .. }) {
+        // (a display prints a `Q` or `BitVec` operand as it is: `emit_sys`)
+        if !self.quad
+            || matches!(
+                vd.op,
+                Op::Read(_) | Op::Write { .. } | Op::SysCall(carc_ir::SysFn::Display { .. }, _)
+            )
+            // (a system function with a four-state result and known operands: `Fast::set`)
+            || matches!(&vd.op, Op::SysCall(carc_ir::SysFn::Time, _))
+        {
             return false;
         }
         let mut any = self.is_q(vid) || self.is_wq(vid);

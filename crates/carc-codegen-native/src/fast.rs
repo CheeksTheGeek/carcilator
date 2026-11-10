@@ -3503,6 +3503,18 @@ impl<'a> Fast<'a> {
     }
 
     fn set(&mut self, v: ValueId, e: &str) {
+        // an integer result (a system function: `$time`) that the four-state body holds as a `Q`
+        if self.is_q(v)
+            && let Ok((w, _, _)) = self.qinfo(v)
+        {
+            let q = format!("Q::int({w}, ({e}) as u128)");
+            if self.multi {
+                let _ = writeln!(self.out, "{} = {q};", self.vn(v));
+            } else {
+                let _ = writeln!(self.out, "let {}: Q = {q};", self.vn(v));
+            }
+            return;
+        }
         let wd = self
             .wild
             .get(&v)
@@ -4256,6 +4268,17 @@ impl<'a> Fast<'a> {
         std::env::var_os("CARC_NO_STR_ARG").is_none()
     }
 
+    /// [`w_of`] of the type of a system function's result; the four-state body also takes a
+    /// four-state result of at most 128 bits (`set` makes it a `Q`).
+    fn w_res(&self, t: carc_ir::TypeId) -> Res<(u32, bool)> {
+        match self.d.types.bits_info(t) {
+            Some(i) if self.quad && i.four_state && (1..=128).contains(&i.width) => {
+                Ok((i.width, i.signed))
+            }
+            _ => w_of(self.d, t),
+        }
+    }
+
     fn emit_sys(
         &mut self,
         vid: ValueId,
@@ -4315,7 +4338,12 @@ impl<'a> Fast<'a> {
                     let Some(first) = vals.first() else {
                         return unsup("file display without a descriptor");
                     };
-                    (Some(format!("{} as u32", self.vn(*first))), &vals[1..])
+                    let d = if self.is_q(*first) {
+                        format!("{}.v", self.vn(*first))
+                    } else {
+                        self.vn(*first)
+                    };
+                    (Some(format!("{d} as u32")), &vals[1..])
                 } else {
                     (None, &vals[..])
                 };
@@ -4344,6 +4372,15 @@ impl<'a> Fast<'a> {
                     if self.strs.contains_key(v) {
                         // a string literal operand (`%s` of a file name) has no local
                         return unsup("string literal argument in the static path");
+                    }
+                    if self.quad && (self.is_q(*v) || self.is_wq(*v)) {
+                        // a four-state value prints with its X and Z bits
+                        let (_, signed, _) = self.binfo(*v)?;
+                        let bits = self.bvx(*v)?;
+                        parts.push(format!(
+                            "FmtArg {{ value: FmtVal::Bits(&{bits}), signed: {signed} }}"
+                        ));
+                        continue;
                     }
                     let (w, signed) = self.vwd(*v)?;
                     let bits = if w > 128 {
@@ -4409,19 +4446,19 @@ impl<'a> Fast<'a> {
                 types,
                 directives,
             } => {
-                let (w, _) = w_of(self.d, vd.ty)?;
+                let (w, _) = self.w_res(vd.ty)?;
                 let e = format!(
                     "u64::from({cx}.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives}))"
                 );
                 self.set(vid, &conv(&e, 64, w));
             }
             SysFn::StopIgnored => {
-                let (w, _) = w_of(self.d, vd.ty)?;
+                let (w, _) = self.w_res(vd.ty)?;
                 let e = format!("u64::from({cx}.stop_ignored(FileLine::new({file:?}, {line})))");
                 self.set(vid, &conv(&e, 64, w));
             }
             SysFn::Time | SysFn::STime => {
-                let (w, _) = w_of(self.d, vd.ty)?;
+                let (w, _) = self.w_res(vd.ty)?;
                 let e = format!("(({cx}.time + {tf}u64 / 2) / {tf}u64)");
                 self.set(vid, &conv(&e, 64, w));
             }
@@ -4429,12 +4466,12 @@ impl<'a> Fast<'a> {
                 // One draw of the shared generator, in program order, like the event-driven
                 // body (`body.rs`): a static unit runs only when it is due (it is a unit with a
                 // system task, so the dirty-bit skipping never elides a run).
-                let (w, _) = w_of(self.d, vd.ty)?;
+                let (w, _) = self.w_res(vd.ty)?;
                 self.set(vid, &conv(&format!("u64::from({cx}.random_i())"), 64, w));
             }
             SysFn::UrandomRange => {
                 // `$urandom_range(hi, lo)`: one draw, the same helper as the event-driven body.
-                let (w, _) = w_of(self.d, vd.ty)?;
+                let (w, _) = self.w_res(vd.ty)?;
                 let arg = |i: usize| {
                     vals.get(i)
                         .map_or("0u32".to_string(), |v| format!("({} as u32)", self.vn(*v)))
@@ -4444,7 +4481,7 @@ impl<'a> Fast<'a> {
             }
             // A two-state value has no X/Z (the quad emitter keeps refusing this).
             SysFn::IsUnknown if !self.quad => {
-                let (w, _) = w_of(self.d, vd.ty)?;
+                let (w, _) = self.w_res(vd.ty)?;
                 self.set(vid, &conv("0u64", 64, w));
             }
             // Population counts of a two-state operand (narrow: one `u128`, wide: its limbs); a
@@ -4461,7 +4498,7 @@ impl<'a> Fast<'a> {
                 } else {
                     format!("{a}.count_ones()")
                 };
-                let (w, _) = w_of(self.d, vd.ty)?;
+                let (w, _) = self.w_res(vd.ty)?;
                 let e = match f {
                     SysFn::CountOnes => format!("u64::from({ones})"),
                     SysFn::OneHot => format!("u64::from({ones} == 1)"),
@@ -4474,7 +4511,7 @@ impl<'a> Fast<'a> {
                 salt,
                 assign,
             } => {
-                let (w, _) = w_of(self.d, vd.ty)?;
+                let (w, _) = self.w_res(vd.ty)?;
                 let words = format!(
                     "{cx}.scoped_rand_bits({w}, carcilator_rt::rand::murmur64_hash({scope:?}), {salt}u64, {assign})"
                 );
@@ -4495,7 +4532,7 @@ impl<'a> Fast<'a> {
                 let Some(text) = vals.first().and_then(|v| self.const_text(*v)) else {
                     return unsup("$test$plusargs with a non-constant pattern");
                 };
-                let (w, _) = w_of(self.d, vd.ty)?;
+                let (w, _) = self.w_res(vd.ty)?;
                 self.set(
                     vid,
                     &conv(&format!("u128::from({cx}.test_plusargs({text:?}))"), 128, w),
@@ -4530,7 +4567,7 @@ impl<'a> Fast<'a> {
                     },
                     None => return unsup("multi-channel $fopen in static code"),
                 };
-                let (w, _) = w_of(self.d, vd.ty)?;
+                let (w, _) = self.w_res(vd.ty)?;
                 self.set(
                     vid,
                     &conv(&format!("u64::from({cx}.fopen({name:?}, {mode:?}))"), 64, w),
@@ -5919,6 +5956,32 @@ impl<'a> Fast<'a> {
         // a change); parts of it and edges are the caller's to refuse.
         if let Root::QF(pre, v, _) = &l.root {
             if !(matches!(l.off, Off::Const(0)) && l.w == l.root_w) {
+                // a constant part (`always @*` over `v[7:4]`): the sample holds both planes of the
+                // bits, value below unknown, so a change of either is a change
+                if let Off::Const(c) = l.off
+                    && c >= 0
+                    && (c as u64) + u64::from(l.w) <= u64::from(l.root_w)
+                    && l.w <= MAX_QUAD
+                {
+                    let (qw, w) = (l.root_w, l.w);
+                    let (vp, up) = if qw <= MAX_QUAD {
+                        let m = format!("{:#x}u128", mask_u128(!0, w));
+                        (
+                            format!("((({pre}.v{v} as u128) >> {c}) & {m})"),
+                            format!("((({pre}.v{v} as u128) >> {}) & {m})", i64::from(qw) + c),
+                        )
+                    } else {
+                        let k = kw(qw);
+                        (
+                            format!("w_get(&{pre}.v{v}[..{k}], {qw}, {c}, {w})"),
+                            format!("w_get(&{pre}.v{v}[{k}..], {qw}, {c}, {w})"),
+                        )
+                    };
+                    return Ok((
+                        format!("((({vp}) | (({up}) << {w})) as {})", ty(2 * w)),
+                        2 * w,
+                    ));
+                }
                 return unsup("trigger on a part of a four-state variable");
             }
             return Ok((format!("{pre}.v{v}"), qf_phys(l.root_w)));

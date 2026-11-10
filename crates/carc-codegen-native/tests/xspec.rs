@@ -119,6 +119,14 @@ fn net_with_one_event_driven_driver() {
     reducer("xspec_net_dyn", true);
 }
 #[test]
+fn level_sensitivity_to_parts_of_four_state_variables() {
+    reducer("xspec_part_trigger", true);
+}
+#[test]
+fn display_of_four_state_values_in_a_static_unit() {
+    reducer("xspec_display_x", true);
+}
+#[test]
 fn z_on_undriven_net() {
     reducer("xspec_z_net", true);
 }

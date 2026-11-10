@@ -154,3 +154,95 @@ fn effects_and_unknown_conditions_keep_their_branch() {
     let (s, _) = check(&d, "ifconv_keeps");
     assert_eq!(s.if_converted, 0, "{s:?}");
 }
+
+/// `case (k & 7)` with constant labels (one with two items), a default arm, and a missing arm
+/// that keeps the default store made before the switch.
+#[test]
+fn constant_switch_becomes_a_select_chain() {
+    let d = one_initial(&[], |b, _, _| {
+        let t32 = b.types().bits(32, false, false);
+        let k = b.local("k", t32);
+        let l = b.local("l", t32);
+        let m = b.local("m", t32);
+        let zero = b.uint(32, 0);
+        b.assign(Place::Local(k), zero);
+        let head = b.new_block();
+        let body = b.new_block();
+        let exit = b.new_block();
+        b.jump(head);
+        b.switch_to(head);
+        let kv = b.read(Place::Local(k), t32);
+        let ten = b.uint(32, 10);
+        let c = b.bin(BinOp::Lt, kv, ten);
+        b.branch(c, body, exit);
+        b.switch_to(body);
+        let kv = b.read(Place::Local(k), t32);
+        let seven = b.uint(32, 7);
+        let sel = b.bin(BinOp::And, kv, seven);
+        let m0 = b.uint(32, 77);
+        b.assign(Place::Local(m), m0);
+        let (a0, a1, a2, ad, j) = (
+            b.new_block(),
+            b.new_block(),
+            b.new_block(),
+            b.new_block(),
+            b.new_block(),
+        );
+        let (k0, k1, k2, k3) = (
+            b.uint(32, 0),
+            b.uint(32, 1),
+            b.uint(32, 2),
+            b.uint(32, 5),
+        );
+        let lab = |items: Vec<ValueId>| CaseLabel {
+            items: items.into_iter().map(CaseItem::Value).collect(),
+        };
+        b.terminate(Terminator::Switch {
+            value: sel,
+            cases: vec![
+                (lab(vec![k0]), a0),
+                (lab(vec![k1, k3]), a1),
+                (lab(vec![k2]), a2),
+            ],
+            default: ad,
+            mode: CaseMode::Case,
+            check: UniqPrio::None,
+        });
+        b.switch_to(a0);
+        let v = b.uint(32, 100);
+        b.assign(Place::Local(l), v);
+        b.jump(j);
+        b.switch_to(a1);
+        let v = b.bin(BinOp::Add, kv, seven);
+        b.assign(Place::Local(l), v);
+        b.assign(Place::Local(m), kv);
+        b.jump(j);
+        b.switch_to(a2);
+        let v = b.uint(32, 300);
+        b.assign(Place::Local(l), v);
+        b.jump(j);
+        b.switch_to(ad);
+        let v = b.uint(32, 999);
+        b.assign(Place::Local(l), v);
+        b.jump(j);
+        b.switch_to(j);
+        let lv = b.read(Place::Local(l), t32);
+        let mv = b.read(Place::Local(m), t32);
+        b.display(DisplayKind::Display, "%0d %0d %0d", &[kv, lv, mv]);
+        let one = b.uint(32, 1);
+        let nk = b.bin(BinOp::Add, kv, one);
+        b.assign(Place::Local(k), nk);
+        b.jump(head);
+        b.switch_to(exit);
+        b.ret(None);
+    });
+    let (s, o) = check(&d, "ifconv_switch");
+    assert!(s.if_converted >= 1, "{s:?}");
+    assert!(
+        !o.defs
+            .iter()
+            .flat_map(|df| df.bodies.iter())
+            .flat_map(|b| b.blocks.iter())
+            .any(|bl| matches!(bl.term, Terminator::Switch { .. }))
+    );
+}

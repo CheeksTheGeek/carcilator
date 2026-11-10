@@ -45,6 +45,7 @@
 
 use crate::{Cx, Pass, Stats};
 use carc_ir::*;
+use std::collections::HashMap;
 
 /// The pass.
 pub struct IfConv;
@@ -323,7 +324,228 @@ impl IfConv {
         let pj = &mut preds[j.index()];
         pj.retain(|p| Some(*p) != ta && Some(*p) != ea && *p != b);
         pj.push(b);
-        // merge the join into `b` when `b` is its only predecessor
+        Self::merge_join(body, preds, b, j);
+        true
+    }
+}
+
+impl IfConv {
+    /// Try to convert the `switch` of `b` (constant two-state items) into a chain of selects.
+    fn convert_switch(
+        cx: &Cx,
+        body: &mut Body,
+        preds: &mut [Vec<BlockId>],
+        b: BlockId,
+        limit: usize,
+    ) -> bool {
+        let Terminator::Switch {
+            value,
+            cases,
+            default,
+            check,
+            ..
+        } = body.blocks[b].term.clone()
+        else {
+            return false;
+        };
+        if check.reports_no_match() || check.checks_overlap() || cases.len() > switch_max() {
+            return false;
+        }
+        if !two_state(cx, body, value) || !narrow(cx, body, value) {
+            return false;
+        }
+        let vty = body.values[value].ty;
+        let Some(bit) = util_find_bit(cx) else {
+            return false;
+        };
+        // the items: plain two-state constants of the selector's own type
+        let mut item_vals: Vec<Vec<ValueId>> = Vec::new();
+        for (label, _) in &cases {
+            if label.items.is_empty() {
+                return false;
+            }
+            let mut v = Vec::new();
+            for it in &label.items {
+                let CaseItem::Value(i) = it else {
+                    return false;
+                };
+                if body.values[*i].ty != vty || !matches!(&body.values[*i].op, Op::Const(Const::Bits(c)) if !c.has_unknown())
+                {
+                    return false;
+                }
+                v.push(*i);
+            }
+            item_vals.push(v);
+        }
+        // the arms: every target has `b` as its only predecessor and jumps to the join `j`; a
+        // target that is the join itself has no arm
+        let jump_of = |x: BlockId, body: &Body| match body.blocks[x].term {
+            Terminator::Jump(j) => Some(j),
+            _ => None,
+        };
+        let mut targets: Vec<BlockId> = cases.iter().map(|c| c.1).collect();
+        targets.push(default);
+        let mut j: Option<BlockId> = None;
+        for &x in &targets {
+            if x == b || preds[x.index()] != [b] {
+                continue;
+            }
+            match (jump_of(x, body), j) {
+                (Some(n), None) => j = Some(n),
+                (Some(n), Some(o)) if n == o => {}
+                _ => return false,
+            }
+        }
+        let Some(j) = j else {
+            return false;
+        };
+        if j == b || j == body.entry {
+            return false;
+        }
+        // a target that is not an arm must be the join
+        let is_arm = |x: BlockId, preds: &[Vec<BlockId>]| x != b && preds[x.index()] == [b];
+        for &x in &targets {
+            if !is_arm(x, preds) && x != j {
+                return false;
+            }
+        }
+        let mut arms: HashMap<BlockId, Arm> = HashMap::new();
+        for &x in &targets {
+            if is_arm(x, preds) && !arms.contains_key(&x) {
+                match parse_arm(cx, body, x, limit) {
+                    Some(a) => {
+                        arms.insert(x, a);
+                    }
+                    None => return false,
+                }
+            }
+        }
+        let empty = Arm {
+            pure: Vec::new(),
+            stores: Vec::new(),
+        };
+        let arm_of = |x: BlockId| arms.get(&x).unwrap_or(&empty);
+        // the places stored anywhere, in first-seen order
+        let mut places: Vec<Place> = Vec::new();
+        for &x in &targets {
+            for (p, _) in &arm_of(x).stores {
+                if !places.contains(p) {
+                    places.push(p.clone());
+                }
+            }
+        }
+        if places.is_empty() {
+            return false;
+        }
+        // per place: the value on each case, then the default
+        let mut chains: Vec<(Place, Vec<ValueId>, ValueId)> = Vec::new();
+        for p in &places {
+            let keep = Self::last_store(body, b, p);
+            let pick = |x: BlockId| -> Option<ValueId> {
+                match arm_of(x).stores.iter().find(|(q, _)| q == p) {
+                    Some((_, v)) => Some(*v),
+                    None => keep,
+                }
+            };
+            let mut vals = Vec::new();
+            for (_, t) in &cases {
+                match pick(*t) {
+                    Some(v) => vals.push(v),
+                    None => return false,
+                }
+            }
+            let Some(d) = pick(default) else {
+                return false;
+            };
+            if vals.iter().any(|v| body.values[*v].ty != body.values[d].ty) {
+                return false;
+            }
+            chains.push((p.clone(), vals, d));
+        }
+        let void = targets
+            .iter()
+            .flat_map(|x| body.blocks[*x].ops.iter())
+            .find(|o| matches!(body.values[**o].op, Op::Write { .. }))
+            .map(|o| body.values[*o].ty);
+        let Some(void) = void else {
+            return false;
+        };
+        // apply
+        let loc = body.blocks[b].term_loc;
+        let mut moved: Vec<ValueId> = Vec::new();
+        let mut seen_arm: Vec<BlockId> = Vec::new();
+        for &x in &targets {
+            if let Some(a) = arms.get(&x)
+                && !seen_arm.contains(&x)
+            {
+                seen_arm.push(x);
+                moved.extend(a.pure.iter().copied());
+            }
+        }
+        // one condition per label
+        let mut conds: Vec<ValueId> = Vec::new();
+        for items in &item_vals {
+            let mut acc: Option<ValueId> = None;
+            for &i in items {
+                let e = body.values.push(ValueDef {
+                    ty: bit,
+                    op: Op::Bin(BinOp::Eq, value, i),
+                    loc,
+                });
+                moved.push(e);
+                acc = Some(match acc {
+                    None => e,
+                    Some(a) => {
+                        let o = body.values.push(ValueDef {
+                            ty: bit,
+                            op: Op::Bin(BinOp::Or, a, e),
+                            loc,
+                        });
+                        moved.push(o);
+                        o
+                    }
+                });
+            }
+            conds.push(acc.expect("a label has an item"));
+        }
+        for (p, vals, d) in chains {
+            let ty = body.values[d].ty;
+            let mut cur = d;
+            for (c, v) in conds.iter().zip(vals.iter()).rev() {
+                let m = body.values.push(ValueDef {
+                    ty,
+                    op: Op::Mux(*c, *v, cur),
+                    loc,
+                });
+                moved.push(m);
+                cur = m;
+            }
+            let w = body.values.push(ValueDef {
+                ty: void,
+                op: Op::Write {
+                    place: p,
+                    value: cur,
+                    kind: WriteKind::Blocking,
+                },
+                loc,
+            });
+            moved.push(w);
+        }
+        body.blocks[b].ops.extend(moved);
+        body.blocks[b].term = Terminator::Jump(j);
+        for &x in &seen_arm {
+            body.blocks[x].ops.clear();
+            body.blocks[x].term = Terminator::Unreachable;
+            preds[x.index()].clear();
+        }
+        let pj = &mut preds[j.index()];
+        pj.retain(|p| !seen_arm.contains(p) && *p != b);
+        pj.push(b);
+        Self::merge_join(body, preds, b, j);
+        true
+    }
+
+    fn merge_join(body: &mut Body, preds: &mut [Vec<BlockId>], b: BlockId, j: BlockId) {
         if preds[j.index()] == [b] {
             let ops = std::mem::take(&mut body.blocks[j].ops);
             let term = std::mem::replace(&mut body.blocks[j].term, Terminator::Unreachable);
@@ -342,8 +564,18 @@ impl IfConv {
                 }
             }
         }
-        true
     }
+}
+
+fn switch_max() -> usize {
+    std::env::var("CARC_IFCONV_SWITCH_MAX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(16)
+}
+
+fn util_find_bit(cx: &Cx) -> Option<TypeId> {
+    crate::util::find_bits(cx.types, 1, false, false)
 }
 
 impl Pass for IfConv {
@@ -363,7 +595,8 @@ impl Pass for IfConv {
         // post-order: the innermost diamonds first
         for &b in cfg.rpo.iter().rev() {
             while !matches!(body.blocks[b].term, Terminator::Unreachable)
-                && Self::convert(cx, body, &mut preds, b, limit)
+                && (Self::convert(cx, body, &mut preds, b, limit)
+                    || Self::convert_switch(cx, body, &mut preds, b, limit))
             {
                 changed = true;
                 n += 1;

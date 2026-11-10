@@ -181,11 +181,14 @@ mod tests {
 
     #[test]
     fn a_struct_that_is_not_in_the_emitted_format_is_left_alone() {
-        assert!(sort_fields(
+        assert!(
+            sort_fields(
                 "pub struct D1 {\n    pub v1: u8,\n}\n",
                 0,
                 &HashMap::new(),
                 &HashSet::new()
-            ).is_none());
+            )
+            .is_none()
+        );
     }
 }

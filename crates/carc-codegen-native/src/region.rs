@@ -67,7 +67,13 @@ pub(crate) fn pads(blocks: &[Block]) -> Vec<u32> {
     let mut at = 0u32;
     let mut out = Vec::with_capacity(blocks.len());
     for (k, b) in blocks.iter().enumerate() {
-        let al = |b: &Block| b.vars.iter().map(|v| align_of_bytes(v.1)).max().unwrap_or(1);
+        let al = |b: &Block| {
+            b.vars
+                .iter()
+                .map(|v| align_of_bytes(v.1))
+                .max()
+                .unwrap_or(1)
+        };
         at = at.next_multiple_of(al(b));
         at += b.used();
         let pad = match blocks.get(k + 1) {

@@ -757,7 +757,12 @@ impl Fast<'_> {
                     }
                     _ => return unsup("non-blocking write to a dynamic part of an array element"),
                 };
-                let ent = |p: &str| format!("{}{pre}.q{v}.push(({p}, {xv}, {mv}));\n", self.qpend(&pre, *v));
+                let ent = |p: &str| {
+                    format!(
+                        "{}{pre}.q{v}.push(({p}, {xv}, {mv}));\n",
+                        self.qpend(&pre, *v)
+                    )
+                };
                 return Ok(match lin {
                     Off::Never => String::new(),
                     Off::Const(p) => ent(&format!("{p}usize")),

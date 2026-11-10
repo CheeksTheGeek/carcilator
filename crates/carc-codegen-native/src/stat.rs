@@ -6055,7 +6055,13 @@ fn plan_with(
                     bad: bool,
                 }
                 let mut cov: BTreeMap<usize, Cov> = BTreeMap::new();
-                let full = |w: u32| if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
+                let full = |w: u32| {
+                    if w >= 128 {
+                        u128::MAX
+                    } else {
+                        (1u128 << w) - 1
+                    }
+                };
                 #[allow(clippy::needless_range_loop)]
                 for i in lo..hi {
                     let CombStep::Unit(u) = dsteps[i] else {
@@ -6279,38 +6285,37 @@ fn plan_with(
         };
     // the variables a clocked unit reads or writes: those units run on every edge of their clock,
     // so these fields are touched on every cycle; they go first (`fieldorder.rs`)
-    let layout_hot: std::collections::HashSet<usize> = if layout_rank.is_empty()
-        || std::env::var("CARC_LAYOUT_ARMS").is_ok_and(|v| v == "0")
-    {
-        std::collections::HashSet::new()
-    } else {
-        let clk: std::collections::HashSet<(usize, usize)> = sch
-            .clocked
-            .iter()
-            .flat_map(|g| g.units.iter())
-            .filter(|u| u.inst == top)
-            .map(|u| (top_def.index(), u.unit.index()))
-            .collect();
-        let mut hot = std::collections::HashSet::new();
-        for key in &clk {
-            if let Some((rd, wr)) = fn_io.get(key) {
-                for (pre, v, o) in rd.iter().map(|t| (&t.0, t.1, t.2)) {
-                    if pre == "s" && o == top_def {
-                        hot.insert(v);
+    let layout_hot: std::collections::HashSet<usize> =
+        if layout_rank.is_empty() || std::env::var("CARC_LAYOUT_ARMS").is_ok_and(|v| v == "0") {
+            std::collections::HashSet::new()
+        } else {
+            let clk: std::collections::HashSet<(usize, usize)> = sch
+                .clocked
+                .iter()
+                .flat_map(|g| g.units.iter())
+                .filter(|u| u.inst == top)
+                .map(|u| (top_def.index(), u.unit.index()))
+                .collect();
+            let mut hot = std::collections::HashSet::new();
+            for key in &clk {
+                if let Some((rd, wr)) = fn_io.get(key) {
+                    for (pre, v, o) in rd.iter().map(|t| (&t.0, t.1, t.2)) {
+                        if pre == "s" && o == top_def {
+                            hot.insert(v);
+                        }
                     }
-                }
-                for (pre, v, o) in wr.iter().map(|t| (&t.0, t.1, t.2)) {
-                    if pre == "s" && o == top_def {
-                        hot.insert(v);
+                    for (pre, v, o) in wr.iter().map(|t| (&t.0, t.1, t.2)) {
+                        if pre == "s" && o == top_def {
+                            hot.insert(v);
+                        }
                     }
                 }
             }
-        }
-        for v in fuse_locals.iter().flatten() {
-            hot.remove(v);
-        }
-        hot
-    };
+            for v in fuse_locals.iter().flatten() {
+                hot.remove(v);
+            }
+            hot
+        };
     if !layout_rank.is_empty()
         && let Some(src) = def_code.get_mut(&tdi)
         && let Some(n) = crate::fieldorder::sort_fields(src, tdi, &layout_rank, &layout_hot)
@@ -6460,7 +6465,6 @@ fn plan_with(
             &format!("            qp: [0; {qp_words}],\n            init_done: false,"),
             1,
         );
-
     }
     let mut in_fns = String::new();
     if dirty_readers.is_some() {

@@ -1574,7 +1574,11 @@ fn wl_of(d: &Design, t: carc_ir::TypeId) -> Res<(u32, bool)> {
 impl<'a> Fast<'a> {
     /// See [`qpend_in`].
     pub(crate) fn qpend(&self, pre: &str, v: usize) -> String {
-        let top = self.d.tops.first().is_some_and(|t| self.d.insts[*t].def == self.def);
+        let top = self
+            .d
+            .tops
+            .first()
+            .is_some_and(|t| self.d.insts[*t].def == self.def);
         qpend_in(top, pre, v)
     }
 
@@ -2319,8 +2323,7 @@ impl<'a> Fast<'a> {
                 } else {
                     for (i, x) in lits.iter().enumerate() {
                         if nba {
-                            let _ =
-                                writeln!(
+                            let _ = writeln!(
                                 code,
                                 "{}{dpre}.q{dv}.push(({s0} + {i}usize, {x}, {m}));",
                                 self.qpend(&dpre, dv)

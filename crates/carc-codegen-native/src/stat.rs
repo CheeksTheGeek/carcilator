@@ -8548,7 +8548,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 // bit that no arm handles is only cleared)
                 let mut body = String::new();
                 let mut armed = 0u64;
-                for (b, t) in merge_arms(&arm_run[w]) {
+                // in bit order: the table picks the lowest set bit, the arms are not stored sorted
+                let mut merged = merge_arms(&arm_run[w]);
+                merged.sort_by_key(|(b, _)| *b);
+                for (b, t) in merged {
                     let bit = 1u64 << b;
                     armed |= bit;
                     let rn = if rn_mask & bit != 0 {
@@ -8580,7 +8583,9 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             functions += 1;
             if dispatch_seq() {
                 let mut body = String::new();
-                for (b, t) in merge_commit_arms(&arm_commit[w]) {
+                let mut merged = merge_commit_arms(&arm_commit[w]);
+                merged.sort_by_key(|(b, _)| *b);
+                for (b, t) in merged {
                     let _ = writeln!(body, "    if m & {:#x}u64 != 0 {{\n{t}    }}", 1u64 << b);
                 }
                 let _ = write!(

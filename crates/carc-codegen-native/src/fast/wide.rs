@@ -740,7 +740,8 @@ impl Fast<'_> {
                         let (e, kv) = (e.clone(), kw(l.w));
                         let ent = |p: &str| {
                             format!(
-                                "{{ let mut xv = [0u64; {k}]; w_ins(&mut xv, {rw}, lb, {w}, &{nva}); let mut mv = [0u64; {k}]; w_ins(&mut mv, {rw}, lb, {w}, &w_mask([!0u64; {kv}], {w})); {pre}.q{v}.push(({p}, xv, mv)); }}\n",
+                                "{{ let mut xv = [0u64; {k}]; w_ins(&mut xv, {rw}, lb, {w}, &{nva}); let mut mv = [0u64; {k}]; w_ins(&mut mv, {rw}, lb, {w}, &w_mask([!0u64; {kv}], {w})); {qpe}{pre}.q{v}.push(({p}, xv, mv)); }}\n",
+                                qpe = self.qpend(&pre, *v),
                                 w = l.w,
                                 nva = as_arr(&nv, l.w)
                             )
@@ -756,7 +757,7 @@ impl Fast<'_> {
                     }
                     _ => return unsup("non-blocking write to a dynamic part of an array element"),
                 };
-                let ent = |p: &str| format!("{pre}.q{v}.push(({p}, {xv}, {mv}));\n");
+                let ent = |p: &str| format!("{}{pre}.q{v}.push(({p}, {xv}, {mv}));\n", self.qpend(&pre, *v));
                 return Ok(match lin {
                     Off::Never => String::new(),
                     Off::Const(p) => ent(&format!("{p}usize")),

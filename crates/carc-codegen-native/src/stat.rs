@@ -886,6 +886,11 @@ fn is_commit_line(l: &str) -> bool {
 
 /// Split a long list of statements into functions of at most `n` statements; returns the
 /// functions' text and the statement calling them.
+/// `CARC_NO_COLD=1` (generation time) leaves the once-run settle functions unmarked.
+fn cold_names() -> bool {
+    std::env::var_os("CARC_NO_COLD").is_none()
+}
+
 fn chunked(
     name: &str,
     defn: usize,
@@ -922,9 +927,16 @@ fn chunked_c(
     }
     let mut call = String::new();
     for (j, ch) in stmts.chunks(n).enumerate() {
+        // the initial-settle chunks run once: `#[cold]` puts them in `.text.unlikely`, away from the
+        // hot cluster functions (2.9 MB of BlackParrot's 7.8 MB of text)
+        let cold = if cold_names() && (name.starts_with("ico") || name.starts_with("set")) {
+            "#[cold]\n"
+        } else {
+            ""
+        };
         let _ = writeln!(
             out,
-            "#[inline(never)]\nfn {name}_{j}(s: &mut D{defn}{decl}) {{\n{}\n}}\n",
+            "{cold}#[inline(never)]\nfn {name}_{j}(s: &mut D{defn}{decl}) {{\n{}\n}}\n",
             ch.join("\n")
         );
         *fns += 1;
@@ -3792,8 +3804,9 @@ fn plan_with(
                         (String::new(), tuple.clone())
                     };
                     let lim = sch.options.converge_limit;
+                    let cold = if cold_names() { "#[cold]\n" } else { "" };
                     let f = format!(
-                        "{snap_fn}#[inline(never)]\nfn {tag}loop{si}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut r = 0u32;\n    loop {{\n        let before = {take};\n        {body}\n        if before == {take} {{ break; }}\n        r += 1;\n        if r >= {lim} {{ k.fail(\"DIDNOTCONVERGE: combinational logic did not converge after '--converge-limit' of {lim} tries\".to_string()); break; }}\n    }}\n}}\n"
+                        "{snap_fn}{cold}#[inline(never)]\nfn {tag}loop{si}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut r = 0u32;\n    loop {{\n        let before = {take};\n        {body}\n        if before == {take} {{ break; }}\n        r += 1;\n        if r >= {lim} {{ k.fail(\"DIDNOTCONVERGE: combinational logic did not converge after '--converge-limit' of {lim} tries\".to_string()); break; }}\n    }}\n}}\n"
                     );
                     code.push_str(&f);
                     *fns += 1;
@@ -6424,6 +6437,23 @@ fn plan_with(
             );
         }
     }
+    // the pending bits of the non-blocking queues (`fast::qpend`); the emission is complete here
+    let qp_words = crate::fast::qp_freeze();
+    if qp_words > 0
+        && let Some(src) = def_code.get_mut(&tdi)
+    {
+        *src = src.replacen(
+            "    pub init_done: bool,",
+            &format!("    pub qp: [u64; {qp_words}],\n    pub init_done: bool,"),
+            1,
+        );
+        *src = src.replacen(
+            "            init_done: false,",
+            &format!("            qp: [0; {qp_words}],\n            init_done: false,"),
+            1,
+        );
+
+    }
     let mut in_fns = String::new();
     if dirty_readers.is_some() {
         let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
@@ -8664,9 +8694,21 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                 } else {
                                     "*e = (*e & !m) | (x & m);"
                                 };
+                                // a queue with a pending bit is tested there, not by its header
+                                let (test, clr) = match crate::fast::qp_bit(*v) {
+                                    Some((w, b)) if full == "s" => (
+                                        format!("s.qp[{w}] & {b:#x}u64 != 0"),
+                                        format!("s.qp[{w}] &= !{b:#x}u64; "),
+                                    ),
+                                    _ => (format!("!{full}.q{v}.is_empty()"), String::new()),
+                                };
+                                assert!(
+                                    !crate::fast::qp_violation(),
+                                    "a non-blocking queue was pushed through another state prefix after its pending bit was sized"
+                                );
                                 let _ = writeln!(
                                     out,
-                                    "            if !{full}.q{v}.is_empty() {{ for i in 0..{full}.q{v}.len() {{ let (p, x, m) = {full}.q{v}[i]; let e = &mut {full}.v{v}[p]; {upd} }} {full}.q{v}.clear(); {m} }}"
+                                    "            if {test} {{ {clr}for i in 0..{full}.q{v}.len() {{ let (p, x, m) = {full}.q{v}[i]; let e = &mut {full}.v{v}[p]; {upd} }} {full}.q{v}.clear(); {m} }}"
                                 );
                             } else if m.is_empty() {
                                 let _ = writeln!(out, "            {full}.v{v} = {full}.n{v};");

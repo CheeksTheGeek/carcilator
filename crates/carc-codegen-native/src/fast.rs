@@ -683,6 +683,85 @@ thread_local! {
 /// Forget the sites of an earlier emission (the plan starts again).
 pub(crate) fn clear_dly_sites() {
     DLY_SITES.with(|c| c.borrow_mut().clear());
+    QP.with(|c| *c.borrow_mut() = QpIds::default());
+}
+
+/// Pending bits of the non-blocking queues of the top state (`s.q<v>`): a push sets the bit of its
+/// queue in `s.qp`, the commit tests the bit instead of the queue's header. Every clocked arm used to
+/// read the length of its queues' headers on every cycle (274 headers of 24 bytes = 104 lines of
+/// BlackParrot's 880 per cycle, for 8 bytes each). `CARC_NO_QPEND=1` (generation time) keeps the
+/// header test.
+#[derive(Default)]
+struct QpIds {
+    ids: std::collections::BTreeMap<usize, usize>,
+    /// queues pushed through another prefix than `s` (no bit)
+    poisoned: std::collections::BTreeSet<usize>,
+    /// the `qp` field is sized: no new id
+    frozen: bool,
+    violation: bool,
+}
+
+thread_local! {
+    static QP: std::cell::RefCell<QpIds> = std::cell::RefCell::new(QpIds::default());
+}
+
+fn qp_off() -> bool {
+    std::env::var_os("CARC_NO_QPEND").is_some()
+}
+
+/// The statement that marks the queue `v` of `pre` as non-empty (empty when it has no bit).
+pub(crate) fn qpend_in(top: bool, pre: &str, v: usize) -> String {
+    // only the top Definition's state is `D<tdi>`: another Definition's `s` is a struct of its own
+    // (its `q<v>` numbering is its own too)
+    if qp_off() || !top {
+        return String::new();
+    }
+    QP.with(|c| {
+        let mut q = c.borrow_mut();
+        if pre != "s" {
+            if q.ids.contains_key(&v) && q.frozen {
+                q.violation = true;
+            }
+            q.poisoned.insert(v);
+            return String::new();
+        }
+        let id = match q.ids.get(&v) {
+            Some(i) => *i,
+            None if q.frozen || q.poisoned.contains(&v) => return String::new(),
+            None => {
+                let i = q.ids.len();
+                q.ids.insert(v, i);
+                i
+            }
+        };
+        format!("s.qp[{}] |= {:#x}u64; ", id / 64, 1u64 << (id % 64))
+    })
+}
+
+/// The pending bit of the queue `v` as `(word, mask)`, when it has one.
+pub(crate) fn qp_bit(v: usize) -> Option<(usize, u64)> {
+    QP.with(|c| {
+        let q = c.borrow();
+        if q.poisoned.contains(&v) {
+            return None;
+        }
+        q.ids.get(&v).map(|i| (i / 64, 1u64 << (i % 64)))
+    })
+}
+
+/// Number of `u64` words of `s.qp`; no queue gets a new bit afterwards.
+pub(crate) fn qp_freeze() -> usize {
+    QP.with(|c| {
+        let mut q = c.borrow_mut();
+        q.frozen = true;
+        q.ids.len().div_ceil(64)
+    })
+}
+
+/// A queue with a bit was pushed through another prefix after the field was sized: the commit
+/// would miss that push.
+pub(crate) fn qp_violation() -> bool {
+    QP.with(|c| c.borrow().violation)
 }
 
 /// The sites registered since the last [`clear_dly_sites`], in site order.
@@ -1493,6 +1572,12 @@ fn wl_of(d: &Design, t: carc_ir::TypeId) -> Res<(u32, bool)> {
 }
 
 impl<'a> Fast<'a> {
+    /// See [`qpend_in`].
+    pub(crate) fn qpend(&self, pre: &str, v: usize) -> String {
+        let top = self.d.tops.first().is_some_and(|t| self.d.insts[*t].def == self.def);
+        qpend_in(top, pre, v)
+    }
+
     pub fn new(
         d: &'a Design,
         def: DefId,
@@ -2235,7 +2320,11 @@ impl<'a> Fast<'a> {
                     for (i, x) in lits.iter().enumerate() {
                         if nba {
                             let _ =
-                                writeln!(code, "{dpre}.q{dv}.push(({s0} + {i}usize, {x}, {m}));");
+                                writeln!(
+                                code,
+                                "{}{dpre}.q{dv}.push(({s0} + {i}usize, {x}, {m}));",
+                                self.qpend(&dpre, dv)
+                            );
                         } else {
                             let _ = writeln!(code, "{dbase}[{s0} + {i}] = {x};");
                         }
@@ -2302,7 +2391,8 @@ impl<'a> Fast<'a> {
                     };
                     let _ = writeln!(
                         code,
-                        "{{ let s0 = {sexp}; for k in 0..{n}usize {{ let e = match s0 {{ Some(s0) => {sbase}[s0 + k], None => {z} }}; {dpre}.q{dv}.push(({d0} + k, e, {m})); }} }}"
+                        "{{ let s0 = {sexp}; for k in 0..{n}usize {{ let e = match s0 {{ Some(s0) => {sbase}[s0 + k], None => {z} }}; {qpe}{dpre}.q{dv}.push(({d0} + k, e, {m})); }} }}",
+                        qpe = self.qpend(&dpre, dv)
                     );
                 } else if sbase == dbase {
                     let _ = writeln!(
@@ -3168,7 +3258,8 @@ impl<'a> Fast<'a> {
                     let e = e.clone();
                     let ent = |p: &str| {
                         format!(
-                            "{pre}.q{v}.push(({p}, setb(0, {rw}, lb, {bw}, {nv} as u128) as {t}, setb(0, {rw}, lb, {bw}, {mk}) as {t}));\n",
+                            "{qpe}{pre}.q{v}.push(({p}, setb(0, {rw}, lb, {bw}, {nv} as u128) as {t}, setb(0, {rw}, lb, {bw}, {mk}) as {t}));\n",
+                            qpe = self.qpend(pre, v),
                             bw = l.w,
                             mk = mask_u128(!0, l.w),
                             t = ty(rw)
@@ -3185,7 +3276,13 @@ impl<'a> Fast<'a> {
                 }
                 _ => return unsup("non-blocking write to a dynamic part of an array element"),
             };
-            let ent = |p: &str| format!("{pre}.q{v}.push(({p}, {nv}, {}));\n", lit(mask, rw));
+            let ent = |p: &str| {
+                format!(
+                    "{}{pre}.q{v}.push(({p}, {nv}, {}));\n",
+                    self.qpend(pre, v),
+                    lit(mask, rw)
+                )
+            };
             match lin {
                 Off::Never => String::new(),
                 Off::Const(p) => ent(&format!("{p}usize")),

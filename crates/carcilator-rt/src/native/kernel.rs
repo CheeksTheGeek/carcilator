@@ -1963,6 +1963,20 @@ impl<W> Kernel<W> {
 
     fn notify_now(&mut self, cell: u32, now: Now<'_>) {
         if self.defer_notes {
+            // A comb process that stores into a wide variable many times (a loop of part
+            // selects) updates its pending value in place instead of building a `BitVec` of the
+            // whole variable per store.
+            if let Now::Words(w, ws) = now
+                && let Some(e) = self.pending.iter_mut().find(|e| e.0 == cell)
+                && let Pending::Big(b) = &mut e.1
+                && b.width() == w
+                && ws.len() == (w as usize).div_ceil(64)
+            {
+                for (i, x) in ws.iter().enumerate() {
+                    b.set_limb(i, *x, 0);
+                }
+                return;
+            }
             let p = match now {
                 Now::Big(b) => Pending::Big(b.clone()),
                 Now::Val(v) => Pending::Val(v.clone()),

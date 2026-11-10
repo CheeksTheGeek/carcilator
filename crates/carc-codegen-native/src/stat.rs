@@ -5937,6 +5937,7 @@ fn plan_with(
             }
         }
         let mut stats = [0usize; 12];
+        let mut part_ios: HashMap<(usize, usize), Option<crate::fuse::PartIo>> = HashMap::new();
         let mut defined: HashMap<usize, BTreeSet<usize>> = HashMap::new();
         let mut cand_all: BTreeSet<usize> = BTreeSet::new();
         #[allow(clippy::needless_range_loop)]
@@ -6019,6 +6020,114 @@ fn plan_with(
                     stats[8] += 1;
                 }
             }
+            // Coverage locals: a variable the cluster assembles from constant-position part writes
+            // (the bit selects of a bit-blasted `assign x[i] = ..`, an `|` reduction of selected bits)
+            // and only reads after the last bit is written holds nothing of its previous value either.
+            // Every writer and reader is an inlined unit of this cluster, every writer a straight-line
+            // body `fuse::part_io` follows, every reader after the unit that completes the coverage.
+            // `CARC_NO_COVER_LOCALS=1` (generation time) turns it off.
+            if std::env::var_os("CARC_NO_COVER_LOCALS").is_none() {
+                #[derive(Default)]
+                struct Cov {
+                    mask: u128,
+                    full_at: Option<usize>,
+                    bad: bool,
+                }
+                let mut cov: BTreeMap<usize, Cov> = BTreeMap::new();
+                let full = |w: u32| if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
+                #[allow(clippy::needless_range_loop)]
+                for i in lo..hi {
+                    let CombStep::Unit(u) = dsteps[i] else {
+                        continue;
+                    };
+                    if !fuse_unit.contains_key(&i) {
+                        continue;
+                    }
+                    let key = (u.inst.index(), u.unit.index());
+                    let info = part_ios.entry(key).or_insert_with(|| {
+                        let unit = &an.defs[top_def].units[u.unit];
+                        let bid = match unit.origin {
+                            UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
+                            UnitOrigin::Conn { body, .. } => body,
+                        };
+                        crate::fuse::part_io(&d.defs[top_def].bodies[bid], &|x| {
+                            matches!(
+                                d.types.get(d.defs[top_def].vars[carc_ir::VarId::new(x)].ty),
+                                carc_ir::Type::Bits { view: None, .. }
+                            )
+                        })
+                    });
+                    let Some(io) = info else { continue };
+                    for &x in &io.reads {
+                        let e = cov.entry(x).or_default();
+                        if e.full_at.is_none() {
+                            e.bad = true;
+                        }
+                    }
+                    for &x in &io.whole {
+                        let e = cov.entry(x).or_default();
+                        if io.reads.contains(&x) {
+                            e.bad = true;
+                        }
+                        e.full_at.get_or_insert(i);
+                    }
+                    for &(x, lsb, w) in &io.ranges {
+                        let Some(&xw) = nat_top.get(&x) else {
+                            cov.entry(x).or_default().bad = true;
+                            continue;
+                        };
+                        let e = cov.entry(x).or_default();
+                        if io.reads.contains(&x) {
+                            e.bad = true;
+                        }
+                        if lsb < xw {
+                            let m = full(w.min(xw - lsb)) << lsb;
+                            e.mask |= m;
+                        }
+                        if e.mask == full(xw) {
+                            e.full_at.get_or_insert(i);
+                        }
+                    }
+                    for &x in &io.other {
+                        cov.entry(x).or_default().bad = true;
+                    }
+                }
+                for (x, e) in cov {
+                    let Some(fa) = e.full_at else { continue };
+                    if e.bad || fuse_locals[c].contains(&x) {
+                        continue;
+                    }
+                    if blocked.contains(&x)
+                        || nat_top.get(&x).is_none_or(|w| *w > fuse_max_bits)
+                        || is_arr(x)
+                        || lazy.contains_key(&x)
+                        || !marks_for(x, Some(c)).is_empty()
+                    {
+                        continue;
+                    }
+                    let (Some(ws), rs) = (wr_units.get(&x), rd_units.get(&x)) else {
+                        continue;
+                    };
+                    // every writer: an analysed unit of this cluster that names the variable
+                    let wok = ws.iter().all(|w| {
+                        pos.get(w).is_some_and(|&wp| {
+                            fuse_unit[&wp].vars.contains(&x)
+                                && part_ios.get(w).is_some_and(Option::is_some)
+                        })
+                    });
+                    // every reader: an inlined unit of this cluster after the covering unit
+                    let rok = rs.is_none_or(|rs| {
+                        rs.iter().all(|r| {
+                            pos.get(r)
+                                .is_some_and(|&rp| rp > fa && fuse_unit[&rp].vars.contains(&x))
+                        })
+                    });
+                    if wok && rok {
+                        fuse_locals[c].insert(x);
+                        stats[9] += 1;
+                    }
+                }
+            }
         }
         // `CARC_STATE_CENSUS=<file>` (measurement only): one line per top variable with its width, the
         // clusters that write and read it, whether clocked units do, and whether it is a fusion local.
@@ -6082,7 +6191,7 @@ fn plan_with(
         if std::env::var_os("CARC_FUSE_LOG").is_some() {
             let written: BTreeSet<usize> = wr_units.keys().copied().collect();
             eprintln!(
-                "FUSE steps {} inlined {} (units in clusters {}), written vars {}, candidates {}, one-writer-in-cluster {}, locals {}; rejected: blocked/wide {} marks {} writers {} reader-outside {}",
+                "FUSE steps {} inlined {} (units in clusters {}), written vars {}, candidates {}, one-writer-in-cluster {}, locals {} (+{} by coverage); rejected: blocked/wide {} marks {} writers {} reader-outside {}",
                 dsteps.len(),
                 fuse_unit.len(),
                 stats[0],
@@ -6090,6 +6199,7 @@ fn plan_with(
                 stats[1],
                 stats[2],
                 stats[3],
+                stats[9],
                 stats[5],
                 stats[6],
                 stats[7],

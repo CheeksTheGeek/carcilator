@@ -893,6 +893,112 @@ pub(crate) fn defined_vars(body: &Body) -> BTreeSet<usize> {
     res
 }
 
+/// What a straight-line unit body does to the variables of its Definition, for the coverage rule of
+/// `stat.rs` (a variable assembled from constant-position part writes before anything reads it).
+#[derive(Default)]
+pub(crate) struct PartIo {
+    /// Variables read (the whole of them or a part).
+    pub reads: BTreeSet<usize>,
+    /// Variables assigned as a whole by a blocking write, on every path (the body is one block).
+    pub whole: BTreeSet<usize>,
+    /// Blocking writes of `width` bits at the constant position `lsb` of a variable: `(var, lsb, width)`.
+    pub ranges: Vec<(usize, u32, u32)>,
+    /// Variables the body writes in a way this analysis does not follow (non-blocking, forced, a
+    /// variable position, a member, an unpacked element): never a coverage local.
+    pub other: BTreeSet<usize>,
+}
+
+/// The constant value of `v` when it is a plain literal of at most 64 bits with no unknown bits.
+fn const_u64(body: &Body, v: carc_ir::ValueId) -> Option<u64> {
+    match &body.values[v].op {
+        Op::Const(carc_ir::Const::Bits(b))
+            if b.width <= 64 && b.unknown.iter().all(|u| *u == 0) && !b.value.is_empty() =>
+        {
+            Some(b.value[0])
+        }
+        _ => None,
+    }
+}
+
+/// `PartIo` of a body that is one block ending in `return` with plain value operations only, or
+/// `None` (a branch, a loop, a call, a system task, anything that may suspend: not analysed).
+/// `bit_select(x)` tells whether `Index(Var(x), i)` is a one-bit select of a plain packed vector.
+pub(crate) fn part_io(body: &Body, bit_select: &dyn Fn(usize) -> bool) -> Option<PartIo> {
+    if body.may_suspend() {
+        return None;
+    }
+    let blk = &body.blocks[body.entry];
+    if !matches!(blk.term, Terminator::Return(None)) {
+        return None;
+    }
+    let mut io = PartIo::default();
+    for &v in &blk.ops {
+        match &body.values[v].op {
+            Op::Read(p) => match p.root() {
+                Some(Place::Var(x)) => {
+                    io.reads.insert(x.index());
+                }
+                Some(Place::Local(_)) => {}
+                _ => return None,
+            },
+            Op::Write { place, kind, .. } => {
+                let Some(root) = place.root() else {
+                    return None;
+                };
+                match root {
+                    Place::Local(_) => continue,
+                    Place::Var(_) => {}
+                    _ => return None,
+                }
+                let Place::Var(x) = root else { return None };
+                let x = x.index();
+                if *kind != WriteKind::Blocking {
+                    io.other.insert(x);
+                    continue;
+                }
+                match place {
+                    Place::Var(_) => {
+                        io.whole.insert(x);
+                    }
+                    Place::Index(b, i) if matches!(&**b, Place::Var(_)) && bit_select(x) => {
+                        match const_u64(body, *i).and_then(|c| u32::try_from(c).ok()) {
+                            Some(c) => io.ranges.push((x, c, 1)),
+                            None => {
+                                io.other.insert(x);
+                            }
+                        }
+                    }
+                    Place::Slice(b, i, w, _) if matches!(&**b, Place::Var(_)) && bit_select(x) => {
+                        match const_u64(body, *i).and_then(|c| u32::try_from(c).ok()) {
+                            Some(c) => io.ranges.push((x, c, *w)),
+                            None => {
+                                io.other.insert(x);
+                            }
+                        }
+                    }
+                    _ => {
+                        io.other.insert(x);
+                    }
+                }
+            }
+            Op::Const(_)
+            | Op::Un(..)
+            | Op::Bin(..)
+            | Op::Inside(..)
+            | Op::Concat(_)
+            | Op::Replicate(..)
+            | Op::Extract { .. }
+            | Op::ZExt(_)
+            | Op::SExt(_)
+            | Op::Trunc(_)
+            | Op::Cast(_)
+            | Op::Mux(..) => {}
+            _ => return None,
+        }
+    }
+    Some(io)
+}
+
 /// A unit body ready to be placed into a cluster function.
 pub(crate) struct UnitBody {
     /// The text between the function's braces.

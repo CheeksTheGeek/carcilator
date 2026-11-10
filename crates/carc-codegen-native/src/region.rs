@@ -36,6 +36,51 @@ impl Block {
     }
 }
 
+/// Alignment of a variable of `bytes` bytes in the generated struct: a scalar of 1, 2, 4, 8 or 16
+/// bytes aligns to its size, the `[u64; N]` words of wide values to 8, everything else (`[u8; N]`)
+/// to 1.
+fn align_of_bytes(bytes: u32) -> u32 {
+    match bytes {
+        1 | 2 | 4 | 8 | 16 => bytes,
+        n if n > 16 => 8,
+        _ => 1,
+    }
+}
+
+/// `CARC_REGION_PAD=1` (generation time) restores the old layout: every block padded with an
+/// explicit array to a multiple of 16 bytes (half of BlackParrot's 32 KB region was that padding).
+pub(crate) fn old_padding() -> bool {
+    std::env::var("CARC_REGION_PAD").is_ok_and(|v| v != "0" && !v.is_empty())
+}
+
+/// Explicit padding bytes after each block. A block is snapshotted and compared as `size()` bytes
+/// (the used bytes rounded up to 16) starting at its first field; the bytes beyond its own fields
+/// belong to the next block (or whatever follows), no cluster writes them while this one runs and
+/// the changed-byte mask is only read at the bits of this cluster's own fields, so reading them is
+/// harmless. The only padding that stays is what the next block's alignment needs (an explicit
+/// array rather than a compiler-inserted gap, so every byte a snapshot reads is a declared field).
+/// The last block is padded to its full size so its snapshot stays inside the struct.
+pub(crate) fn pads(blocks: &[Block]) -> Vec<u32> {
+    if old_padding() {
+        return blocks.iter().map(|b| b.size() - b.used()).collect();
+    }
+    let mut at = 0u32;
+    let mut out = Vec::with_capacity(blocks.len());
+    for (k, b) in blocks.iter().enumerate() {
+        let al = |b: &Block| b.vars.iter().map(|v| align_of_bytes(v.1)).max().unwrap_or(1);
+        at = at.next_multiple_of(al(b));
+        at += b.used();
+        let pad = match blocks.get(k + 1) {
+            Some(n) => at.next_multiple_of(al(n)) - at,
+            // the last block keeps the old padding: nothing of the region follows it
+            None => b.size() - b.used(),
+        };
+        at += pad;
+        out.push(pad);
+    }
+    out
+}
+
 /// Cut the candidate variables `(var, bytes)` of one cluster into blocks of at most 64 bytes.
 pub(crate) fn blocks_of(mut cand: Vec<(usize, u32)>) -> Vec<Block> {
     cand.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -82,6 +127,7 @@ pub(crate) fn reorder(src: &str, di: usize, blocks: &[Block]) -> Option<String> 
             }
         }
     }
+    let pad_of = pads(blocks);
     let mut new_body = String::with_capacity(body.len() + 64 * blocks.len());
     for (k, b) in blocks.iter().enumerate() {
         new_body.push_str(&format!("    pub rs{k}: [u8; 0],\n"));
@@ -89,7 +135,7 @@ pub(crate) fn reorder(src: &str, di: usize, blocks: &[Block]) -> Option<String> 
             new_body.push_str(lines_of[k].get(&format!("v{v}"))?);
             new_body.push('\n');
         }
-        let pad = b.size() - b.used();
+        let pad = pad_of[k];
         new_body.push_str(&format!("    pub re{k}: [u8; {pad}],\n"));
     }
     new_body.push_str(&rest);
@@ -97,8 +143,8 @@ pub(crate) fn reorder(src: &str, di: usize, blocks: &[Block]) -> Option<String> 
     let imp = format!("impl D{di} {{\n    pub fn new() -> Self {{\n        D{di} {{\n");
     let ls = src.find(&imp)? + imp.len();
     let mut lit = String::new();
-    for (k, b) in blocks.iter().enumerate() {
-        let pad = b.size() - b.used();
+    for k in 0..blocks.len() {
+        let pad = pad_of[k];
         lit.push_str(&format!(
             "            rs{k}: [0; 0],\n            re{k}: [0; {pad}],\n"
         ));
@@ -143,6 +189,28 @@ mod tests {
         assert_eq!(b[0].used(), 64);
         assert_eq!(b[1].used(), 64);
         assert_eq!(b[0].offsets()[1], (1, 16, 16));
+    }
+
+    #[test]
+    fn only_the_alignment_of_the_next_block_is_padded() {
+        // 7 bytes, then a block led by a 16-byte scalar, then a block of bytes, then the last one
+        let blocks = vec![
+            Block {
+                vars: (0..7).map(|i| (i, 1)).collect(),
+            },
+            Block {
+                vars: vec![(10, 16), (11, 1)],
+            },
+            Block {
+                vars: vec![(20, 1), (21, 1), (22, 1)],
+            },
+            Block {
+                vars: vec![(30, 8), (31, 1)],
+            },
+        ];
+        // block 0 ends at 7, the u128 needs 16: 9 bytes; block 1 ends at 16 + 17 = 33, bytes follow: 0;
+        // block 2 ends at 36, a u64 follows: 4; the last keeps the full padding (9 used -> 16)
+        assert_eq!(pads(&blocks), [9, 0, 4, 7]);
     }
 
     #[test]

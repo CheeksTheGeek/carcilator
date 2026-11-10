@@ -3864,8 +3864,97 @@ fn plan_with(
     let expand_unproven = std::env::var_os("CARC_EXPAND_LOOPS").is_some();
     let mut loop_arrays: BTreeSet<usize> = BTreeSet::new();
     let mut array_loop_names: Vec<(String, BTreeSet<(usize, usize)>)> = Vec::new();
+    // Time-0 settle: pure continuous assignments and port connections evaluate before any
+    // `initial` block runs (V3Sched `createSettle`; the interpreter's first spawn passes), so an
+    // initial block reads settled nets. Everything else waits for the first `static_eval`.
+    let pure_step = |st: &&CombStep| -> bool {
+        st.units().iter().all(|u| {
+            let def = insts[&u.inst].def;
+            let unit = &an.defs[def].units[u.unit];
+            let bid = match unit.origin {
+                UnitOrigin::Proc(p) if unit.kind == Some(carc_ir::ProcKind::ContAssign) => {
+                    d.defs[def].procs[p].body
+                }
+                UnitOrigin::Conn { body, .. } => body,
+                UnitOrigin::Proc(_) => return false,
+            };
+            d.defs[def].bodies[bid].values.iter().all(|vd| {
+                !matches!(
+                    vd.op,
+                    Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
+                )
+            })
+        })
+    };
+    // Constant steps leave the steady-state clusters (v8-bpperf2). A pure continuous assignment that reads nothing
+    // (`assign mask = {1'b1, 4096'b0};`, HardFloat's `lowMask`) runs in the time-0 settle and again in the first
+    // evaluation (`eval_ico` runs every step); when every writer of every variable it writes is such a step (no
+    // clocked, dynamic, forced or public writer), the variable holds that value for the whole run, and re-running
+    // the step with its before/after snapshot and compare on every run of its cluster (BlackParrot 1x1: two 4097-bit
+    // constants in the clusters of HardFloat's `lowMask_roundMask`, 513-byte snapshot and compare each) is waste.
+    // `CARC_NO_HOIST_CONST=1` (generation time) keeps them.
+    let hoisted: std::collections::HashSet<(usize, usize)> = if dirty_ok
+        && std::env::var_os("CARC_NO_HOIST_CONST").is_none()
+    {
+        let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> = both.iter().map(|st| step_io(st)).collect();
+        let is_const = |k: usize| -> bool {
+            matches!(both[k], CombStep::Unit(_))
+                && ios[k].0.is_empty()
+                && !ios[k].1.is_empty()
+                && pure_step(&&*both[k])
+        };
+        // writers of each variable that are not constant steps
+        let mut other_writers: BTreeSet<&str> = BTreeSet::new();
+        for (k, (_, w)) in ios.iter().enumerate() {
+            if !is_const(k) {
+                other_writers.extend(w.iter().map(String::as_str));
+            }
+        }
+        let steady = |x: &String| -> bool {
+            let Some(n) = x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok()) else {
+                return false;
+            };
+            let var = &d.defs[top_def].vars[carc_ir::VarId::new(n)];
+            !other_writers.contains(x.as_str())
+                && !clocked_w.contains(x)
+                && !dyn_writes.contains(&n)
+                && !dyn_writes_late.contains(&n)
+                && !dyn_writes_excl.contains(&n)
+                && !init_refs.contains(&n)
+                && nat_array(d, top_def, carc_ir::VarId::new(n)).is_none()
+                && !var.attrs.public
+                && !var.attrs.public_rd
+                && !var.attrs.forceable
+                && matches!(
+                    var.kind,
+                    carc_ir::VarKind::Variable { .. }
+                        | carc_ir::VarKind::Net {
+                            resolution: carc_ir::Resolution::Wire,
+                            ..
+                        }
+                )
+        };
+        let mut out = std::collections::HashSet::new();
+        for (k, st) in both.iter().enumerate() {
+            if let CombStep::Unit(u) = st
+                && is_const(k)
+                && ios[k].1.iter().all(steady)
+            {
+                out.insert((u.inst.index(), u.unit.index()));
+            }
+        }
+        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!("carc-native: hoisted constant steps: {}", out.len());
+        }
+        out
+    } else {
+        Default::default()
+    };
     let mut dsteps_owned: Vec<CombStep> = Vec::new();
-    for st in &both {
+    for st in both.iter().filter(|st| match st {
+        CombStep::Unit(u) => !hoisted.contains(&(u.inst.index(), u.unit.index())),
+        CombStep::Loop { .. } => true,
+    }) {
         match st {
             CombStep::Loop {
                 units,
@@ -4228,28 +4317,7 @@ fn plan_with(
     let dsteps: Vec<&CombStep> = dsteps_owned.iter().collect();
     let ico_body = steps(&both, "ico", &mut code, &mut functions);
     let comb_body = String::new();
-    // Time-0 settle: pure continuous assignments and port connections evaluate before any
-    // `initial` block runs (V3Sched `createSettle`; the interpreter's first spawn passes), so an
-    // initial block reads settled nets. Everything else waits for the first `static_eval`.
-    let pure_step = |st: &&CombStep| -> bool {
-        st.units().iter().all(|u| {
-            let def = insts[&u.inst].def;
-            let unit = &an.defs[def].units[u.unit];
-            let bid = match unit.origin {
-                UnitOrigin::Proc(p) if unit.kind == Some(carc_ir::ProcKind::ContAssign) => {
-                    d.defs[def].procs[p].body
-                }
-                UnitOrigin::Conn { body, .. } => body,
-                UnitOrigin::Proc(_) => return false,
-            };
-            d.defs[def].bodies[bid].values.iter().all(|vd| {
-                !matches!(
-                    vd.op,
-                    Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
-                )
-            })
-        })
-    };
+    // (`pure_step`, above)
     let settle_list: Vec<&CombStep> = both.iter().copied().filter(pure_step).collect();
     // The trigger terms' previous values are taken before the settle moves the nets they sample
     // (V3SenExprBuilder `m_inits`: the `__Vtrigprevexpr` temporaries are initialised in the
@@ -5159,6 +5227,8 @@ fn plan_with(
     // (`CARC_GD_NO_COMB=1`: the comb clusters do not test the facts, for an A/B run)
     let gd_comb = std::env::var_os("CARC_GD_NO_COMB").is_none();
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
+    // a top variable of more than 128 bits is a `[u64; N]` (`ne_txt`)
+    let is_wide_top = |v: usize| !is_arr(v) && nat_top.get(&v).is_some_and(|w| *w > 128);
     // ---- loop arrays: which readers a changed element wakes ------------------------------------
     // For every array a proven loop iterates through (`loop_arrays`): per element the dirty bits
     // of the readers that can read it (the access intervals of the units, in elements), and the
@@ -7982,7 +8052,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         wrap_vars.push((*v, marks_parts(*v, None)));
                     } else {
                         let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
-                        let _ = write!(wrap_post, " if s.v{v} != b{v} {{ {m} }}");
+                        let ne = ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("b{v}"));
+                        let _ = write!(wrap_post, " if {ne} {{ {m} }}");
                     }
                 }
             }
@@ -8035,7 +8106,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                     let n = u64::from(crate::fast::tbits(nat_top[v]) / 8);
                                     *bits.entry(k).or_default() |= ((1u64 << n) - 1) << off;
                                 }
-                                None => cmp.push(format!("(s.v{v} != b{v})")),
+                                None => cmp.push(format!(
+                                    "({})",
+                                    ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("b{v}"))
+                                )),
                             }
                         }
                         for (k, m) in &bits {
@@ -8081,7 +8155,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     for (v, parts) in &wrap_vars {
                         let _ = write!(
                             wrap_post,
-                            " {{ let ch = ((s.v{v} != b{v}) as u64).wrapping_neg();{}{uchg1} }}",
+                            " {{ let ch = (({}) as u64).wrapping_neg();{}{uchg1} }}",
+                            ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("b{v}")),
                             bf_marks(parts)
                         );
                     }
@@ -8234,6 +8309,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                 let fx = crate::fast::force_fix_shadow(&full, *v, bi.width);
                                 let _ = write!(out, "            {fx}");
                             }
+                            let wide_v = nat_array(d, *owner, carc_ir::VarId::new(*v)).is_none()
+                                && d.types
+                                    .bits_info(d.defs[*owner].vars[carc_ir::VarId::new(*v)].ty)
+                                    .is_some_and(|bi| bi.width > 128);
                             if let Some(na) = nat_array(d, *owner, carc_ir::VarId::new(*v)) {
                                 let upd = if na.ew > 128 {
                                     "for k in 0..e.len() { e[k] = (e[k] & !m[k]) | (x[k] & m[k]); }"
@@ -8242,26 +8321,29 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                 };
                                 let _ = writeln!(
                                     out,
-                                    "            if !{full}.q{v}.is_empty() {{ for (p, x, m) in {full}.q{v}.drain(..) {{ let e = &mut {full}.v{v}[p]; {upd} }} {m} }}"
+                                    "            if !{full}.q{v}.is_empty() {{ for i in 0..{full}.q{v}.len() {{ let (p, x, m) = {full}.q{v}[i]; let e = &mut {full}.v{v}[p]; {upd} }} {full}.q{v}.clear(); {m} }}"
                                 );
                             } else if m.is_empty() {
                                 let _ = writeln!(out, "            {full}.v{v} = {full}.n{v};");
                             } else if prof_gen {
                                 let _ = writeln!(
                                     out,
-                                    "            s.pcnt[3] += 1; if {full}.v{v} != {full}.n{v} {{ s.pcnt[2] += 1; {full}.v{v} = {full}.n{v}; {m} }}"
+                                    "            s.pcnt[3] += 1; if {} {{ s.pcnt[2] += 1; {full}.v{v} = {full}.n{v}; {m} }}",
+                                    ne_txt(wide_v, &format!("{full}.v{v}"), &format!("{full}.n{v}"))
                                 );
                             } else if cl_bf {
                                 let _ = writeln!(
                                     out,
-                                    "            {{ let ch = (({full}.v{v} != {full}.n{v}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{}{} }}",
+                                    "            {{ let ch = (({}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{}{} }}",
+                                    ne_txt(wide_v, &format!("{full}.v{v}"), &format!("{full}.n{v}")),
                                     bf_marks_g(&marks_parts(*v, None), *v),
                                     uchg_stmt(ukey, "ch != 0")
                                 );
                             } else {
                                 let _ = writeln!(
                                     out,
-                                    "            if {full}.v{v} != {full}.n{v} {{ {full}.v{v} = {full}.n{v}; {m}{} }}",
+                                    "            if {} {{ {full}.v{v} = {full}.n{v}; {m}{} }}",
+                                    ne_txt(wide_v, &format!("{full}.v{v}"), &format!("{full}.n{v}")),
                                     uchg_stmt(ukey, "true")
                                 );
                             }
@@ -8633,7 +8715,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 } else {
                     let w = nat_top[v];
                     let b = format!(
-                        "{{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }} }}",
+                        "{{ if {} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }} }}",
+                        ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("s.np{v}")),
                         notify_call(*v, &w, "s.v")
                     );
                     let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
@@ -8680,7 +8763,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             }
             let _ = writeln!(
                 sync_out,
-                "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }}",
+                "    if {} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }}",
+                ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("s.np{v}")),
                 notify_call(*v, w, "s.v")
             );
             let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
@@ -8733,12 +8817,16 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         if !new_entry || port_in(*v) {
             let _ = writeln!(
                 incr,
-                "        if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} moved = true; }}"
+                "        if {} {{ s.ip{v} = s.v{v};{call} moved = true; }}",
+                ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("s.ip{v}"))
             );
         }
         incr_comb.push((
             *v,
-            format!("{{ if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} s.pm = true; }} }}"),
+            format!(
+                "{{ if {} {{ s.ip{v} = s.v{v};{call} s.pm = true; }} }}",
+                ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("s.ip{v}"))
+            ),
         ));
     }
     // Can the static units themselves move a trigger source (derived clocks)?
@@ -8868,7 +8956,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             }
             let _ = writeln!(
                 t,
-                "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }}",
+                "    if {} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }}",
+                ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("s.np{v}")),
                 notify_call(*v, w, "s.v")
             );
         }
@@ -10109,6 +10198,17 @@ fn wide_candidates(
         out.remove(&(top_def.index(), v));
     }
     out
+}
+
+/// `a != b` for two values of one type; a value of more than 128 bits is a `[u64; N]`, whose `!=` is a call to libc `bcmp`
+/// (40-50 instructions and a length-dependent branch for 33-80 bytes: BlackParrot 1x1 made 64 k such calls in a 900 k-call
+/// sample and Vortex:mini spent 9 % of its cycles and 10 % of its branch misses in libc), so it is `track::ne_all`, inline.
+fn ne_txt(wide: bool, a: &str, b: &str) -> String {
+    if wide {
+        format!("carcilator_rt::native::track::ne_all(&{a}, &{b})")
+    } else {
+        format!("{a} != {b}")
+    }
 }
 
 /// `match scrut { k => body, .. _ => {} }` over `arms` as a balanced decision tree of `if`s with at

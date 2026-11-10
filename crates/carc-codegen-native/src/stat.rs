@@ -419,7 +419,10 @@ fn count_entries(slow: String, name: &str) -> String {
     let id: String = name.rsplit('_').next().unwrap_or("0").to_string();
     let at = close + ") {\n".len();
     let mut s = slow;
-    s.insert_str(at, &format!("carcilator_rt::native::quad::xs_nofast(\"{name}\", {id});\n"));
+    s.insert_str(
+        at,
+        &format!("carcilator_rt::native::quad::xs_nofast(\"{name}\", {id});\n"),
+    );
     let _ = id;
     s
 }
@@ -1697,8 +1700,7 @@ fn plan_with(
                         d.defs[def].name,
                         unit.kind,
                         unit.class,
-                        unit
-                            .writes
+                        unit.writes
                             .iter()
                             .take(4)
                             .map(|a| an.defs[def].slots.name(d, def, a.slot))
@@ -9889,10 +9891,12 @@ fn quad_native_set(
                 resolution: Resolution::Wire,
                 ..
             } if writers_ok(vid.index()) => {}
-            VarKind::Port { .. }
-                if var.name.as_str().contains('.') && writers_ok(vid.index()) => {}
+            VarKind::Port { .. } if var.name.as_str().contains('.') && writers_ok(vid.index()) => {}
             _ => {
-                if sch.is_some() && std::env::var_os("CARC_NATIVE_LOG").is_some() && var_is_four_state(d, var) {
+                if sch.is_some()
+                    && std::env::var_os("CARC_NATIVE_LOG").is_some()
+                    && var_is_four_state(d, var)
+                {
                     eprintln!(
                         "carc-native: two-plane rejected `{}`: {} kind, {} writer units",
                         var.name.as_str(),

@@ -362,6 +362,11 @@ fn arrays_of_four_state_elements_wider_than_64_bits_are_native() {
 }
 
 #[test]
+fn constant_aggregates_stored_into_two_plane_arrays() {
+    reducer("xspec_agg_const_store", true);
+}
+
+#[test]
 fn a_cluster_of_dual_units_tests_its_outside_inputs_once() {
     reducer("xspec_cluster", true);
     let src = last_source();

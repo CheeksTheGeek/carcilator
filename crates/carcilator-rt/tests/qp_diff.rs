@@ -327,3 +327,48 @@ fn field_layouts() {
         assert_eq!(Qn::<u128, 100>::from_field(&g), q);
     }
 }
+
+/// `qsel`, `qput` on wide two-plane fields equal the `BitVec` route (`sel`, `set_slice`).
+#[test]
+fn field_selects_and_puts() {
+    use carcilator_rt::native::qp::{qput, qsel};
+    let mut r = Rng(0x5eed_0001_0002_0003);
+    for &qw in &[65u32, 100, 129, 200, 256, 475] {
+        let k = qw.div_ceil(64) as usize;
+        for _ in 0..300 {
+            let bv = rand_bv(&mut r, qw);
+            let mut f = vec![0u64; 2 * k];
+            f[..k].copy_from_slice(&bv.val_plane()[..k]);
+            f[k..].copy_from_slice(&bv.unk_plane()[..k]);
+            for lsb in [-3i64, 0, 1, 31, 63, 64, 65, 100, i64::from(qw) - 33, i64::from(qw) - 1, i64::from(qw)] {
+                macro_rules! go {
+                    ($t:ty, $w:literal) => {{
+                        assert_eq!(
+                            qsel::<$t, $w>(&f, qw, lsb).to_bv(),
+                            bv.sel(lsb, $w),
+                            "qsel qw={qw} lsb={lsb} w={}",
+                            $w
+                        );
+                        let s = rand_bv(&mut r, $w);
+                        let q = Qn::<$t, $w>::from_bv(&s);
+                        let mut g = f.clone();
+                        qput::<$t, $w>(&mut g, qw, lsb, q);
+                        let mut want = bv.clone();
+                        want.set_slice(lsb, &s);
+                        let mut wf = vec![0u64; 2 * k];
+                        wf[..k].copy_from_slice(&want.val_plane()[..k]);
+                        wf[k..].copy_from_slice(&want.unk_plane()[..k]);
+                        assert_eq!(g, wf, "qput qw={qw} lsb={lsb} w={}", $w);
+                    }};
+                }
+                go!(u8, 1);
+                go!(u8, 8);
+                go!(u64, 33);
+                go!(u64, 64);
+                go!(u128, 70);
+                go!(u128, 128);
+                go!(L<3>, 150);
+            }
+        }
+    }
+}

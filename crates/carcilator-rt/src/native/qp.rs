@@ -973,3 +973,103 @@ impl<T: Pl, const W: u32> Qn<T, W> {
         ops::case_range(&self.to_bv(), &lo.to_bv(), &hi.to_bv(), signed)
     }
 }
+
+// ---- reads and writes of parts of wide two-plane fields ---------------------------------------
+//
+// A wide two-plane native field (`carc-codegen-native` `fast::qf_phys`) is `[u64; 2K]` (`K = ceil(w /
+// 64)`): the `K` limbs of the value plane, then the `K` limbs of the unknown plane, both masked to `w`.
+
+impl<T: Pl, const W: u32> Qn<T, W> {
+    /// A known value from limbs (a two-state value of more bits is truncated, fewer zero-extended).
+    #[inline(always)]
+    pub fn from_known(a: &[u64]) -> Self {
+        Self::new(T::from_limbs(|i| a.get(i).copied().unwrap_or(0)), T::zero())
+    }
+}
+
+/// Bits `[lsb +: W2]` of the two-plane field `f` of logical width `qw` as a value; the bits outside the
+/// field read X (LRM 11.5.1). The select reads only the limbs it covers.
+#[inline(always)]
+pub fn qsel<U: Pl, const W2: u32>(f: &[u64], qw: u32, lsb: i64) -> Qn<U, W2> {
+    if W2 > 0 && lsb >= 0 && lsb as u64 + u64::from(W2) <= u64::from(qw) {
+        let k = f.len() / 2;
+        let (l, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
+        let get = |base: usize, i: usize| -> u64 {
+            let lo = f.get(base + l + i).copied().filter(|_| l + i < k).unwrap_or(0) >> sh;
+            let hi = if sh > 0 && l + i + 1 < k {
+                f[base + l + i + 1] << (64 - sh)
+            } else {
+                0
+            };
+            lo | hi
+        };
+        Qn::<U, W2>::new(U::from_limbs(|i| get(0, i)), U::from_limbs(|i| get(k, i)))
+    } else {
+        qsel_slow::<U, W2>(f, qw, lsb)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn qsel_slow<U: Pl, const W2: u32>(f: &[u64], qw: u32, lsb: i64) -> Qn<U, W2> {
+    let k = f.len() / 2;
+    let (mut v, mut u) = (U::zero(), U::zero());
+    for i in 0..W2 {
+        let src = lsb.saturating_add(i64::from(i));
+        let (bv, bu) = if src < 0 || src >= i64::from(qw) {
+            (false, true)
+        } else {
+            let (l, s) = ((src as usize) / 64, (src as usize % 64) as u32);
+            ((f[l] >> s) & 1 != 0, (f[k + l] >> s) & 1 != 0)
+        };
+        if bv {
+            v = v.or(U::one().shl(i));
+        }
+        if bu {
+            u = u.or(U::one().shl(i));
+        }
+    }
+    Qn::<U, W2>::new(v, u)
+}
+
+/// Replace the bits `[lsb +: WP]` of both planes of the field `f` (logical width `qw`) by `q`, in place; a select
+/// that is not inside the field drops the write (LRM 11.5.1).
+#[inline(always)]
+pub fn qput<P: Pl, const WP: u32>(f: &mut [u64], qw: u32, lsb: i64, q: Qn<P, WP>) {
+    if WP > 0 && lsb >= 0 && lsb as u64 + u64::from(WP) <= u64::from(qw) {
+        let k = f.len() / 2;
+        let (l0, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
+        for plane in 0..2 {
+            let base = plane * k;
+            let src = if plane == 0 { q.v } else { q.u };
+            for i in 0..(WP as usize).div_ceil(64) {
+                let width = (WP - 64 * i as u32).min(64);
+                let m = if width == 64 { !0u64 } else { (1u64 << width) - 1 };
+                let x = src.limb(i) & m;
+                let l = l0 + i;
+                let e = &mut f[base + l];
+                *e = (*e & !(m << sh)) | (x << sh);
+                if sh > 0 && u32::from(width as u8) + sh > 64 {
+                    let e = &mut f[base + l + 1];
+                    *e = (*e & !(m >> (64 - sh))) | (x >> (64 - sh));
+                }
+            }
+        }
+    } else {
+        qput_slow::<P, WP>(f, qw, lsb, q);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn qput_slow<P: Pl, const WP: u32>(f: &mut [u64], qw: u32, lsb: i64, q: Qn<P, WP>) {
+    let k = f.len() / 2;
+    for i in 0..WP {
+        let d = lsb.saturating_add(i64::from(i));
+        if d >= 0 && d < i64::from(qw) {
+            let (l, s) = ((d as usize) / 64, (d as usize % 64) as u32);
+            f[l] = (f[l] & !(1u64 << s)) | (u64::from(q.v.bit(i)) << s);
+            f[k + l] = (f[k + l] & !(1u64 << s)) | (u64::from(q.u.bit(i)) << s);
+        }
+    }
+}

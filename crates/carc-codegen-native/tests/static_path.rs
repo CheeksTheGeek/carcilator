@@ -918,7 +918,8 @@ fn dirty_bit_dispatchers_test_each_bit_in_turn() {
         t.split("\n}\n").next().unwrap_or("").to_string()
     };
     // (env switch, dw tests, crun tests)
-    let forms: [(Option<(&str, &str)>, bool, bool); 4] = [
+    type Form = (Option<(&'static str, &'static str)>, bool, bool);
+    let forms: [Form; 4] = [
         (None, true, false),
         (Some(("CARC_DISPATCH_TABLE", "1")), false, false),
         (Some(("CARC_DW_SEQ_MAX", "0")), false, false),

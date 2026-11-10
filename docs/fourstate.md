@@ -207,3 +207,34 @@ function with four-state arguments, the PMP checks; the four-state body would ne
 (`CARC_RT_STATS=1` prints the top 40): on VeeR-EL2 dhry the four-state bodies are 20 % of the entries of the most
 four-state-heavy units, and those units read a variable that stays X or Z (`--x-initial 0` leaves undriven nets Z).
 
+### Measured (lane v8-xspec2, 2026-11-09; native-only, CPUs 16-27 shared with other lanes and with this lane's own test runs)
+
+`tools/bench/rtlmeter_carc.py`, final commit; build "user" is CPU seconds. `instructions:u` is the min of 3 interleaved
+runs (identical to 6 digits). Four-state = LRM defaults (initial X) except VeeR-EL2, which is `--x-initial 0` as in slice 1.
+
+| design / test | `--two-state` | four-state | ratio |
+|---|---|---|---|
+| VeeR-EL2 static units (first plan / last plan) | 16956 of 17772 / same | 16945 of 17761 / 16872 (78 dynamic: 55 call a function with four-state arguments) | slice 1: 16945 / about 12000 |
+| VeeR-EL2 `--x-initial 0` build, wall / user | 29 s / 69 s | 153 s / 348 s (slice 1: 130 s wall) | 5.3x / 5.0x |
+| VeeR-EL2 dhry `+iterations=100`, `instructions:u` | 3.53e9 | 5.90e10 (the same run was 2.1e11 at the start of this lane) | 16.7x |
+| VeeR-EL2 dhry +iterations=17500, CPU | 34.7 s | not finished in 600 s | > 17x |
+| XuanTie-E902 `cmark` build, wall / user | 16.6 s / 32.2 s | 98 s / 243 s (slice 1: 135 s / 293 s) | 5.9x / 7.5x |
+| XuanTie-E902 `cmark` run | 165.7 s | not finished in 1673 s | > 10x |
+| Vortex `sane` build, wall / user | 177 s / 535 s | 2431 s / 8654 s | 13.7x / 16x |
+| Vortex `sane` sgemm run, CPU | 23.4 s | not finished in 600 s | > 25x |
+| OpenTitan `hello` | NOT RUN (the four-state build alone took 6602 s in lane v8-lrmdef) | NOT RUN | |
+
+Targets (CPU within 1.1x, build within 1.3x) are **not met**. What moved: wide four-state values, testbench-touched memories,
+part-select level terms, lvalue concatenations, `$display` of four-state values and nets with an event-driven writer no
+longer send their units to the event kernel (VeeR-EL2 dynamic units 533 to 78, dhry instructions 3.6x down). What is left:
+
+* VeeR-EL2: 55 units call functions with four-state arguments (the PMP checks); the remaining 36 activations per cycle
+  (672 000 per 18 000 cycles, two-state: 40 000) and the four-state bodies of units that read a variable that stays X or Z
+  explain the 17x. Calls need functions with `Q` parameters and locals (not started).
+* E902: the first plan keeps 13502 of 14810 units static, then replans (a unit cannot be emitted, a variable is written by both
+  dynamic and static code, an edge on a four-state variable in a split unit) remove arrays and 80/320/960/2560-bit
+  variables one cascade at a time and end at 5824 static units. Not diagnosed further.
+* Vortex: the hierarchical design is mostly dynamic (1661 of 252958 units static; the schedule marks 127 000 units
+  `ReadsDynamic` and 123 000 `FeedsDynamic` from a handful of roots: 128 `SideEffectsInComb`, one DPI unit), so four-state
+  values never reach the static path; the build user time (8654 s against 3952 s in slice 1) was taken while this lane's
+  regress and test runs shared the CPUs and has not been repeated alone.

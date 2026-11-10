@@ -362,13 +362,16 @@ impl Fast<'_> {
                 let name = format!("{op:?}");
                 let m = wa.max(wb);
                 let e = match name.as_str() {
-                    "Add" | "Sub" | "Mul" | "And" | "Or" | "Xor" | "Xnor" | "Eq" | "Ne"
-                    | "CaseEq" | "CaseNe" | "WildEq" | "WildNe" | "Lt" | "Le" | "Gt" | "Ge" => {
+                    "Add" | "Sub" | "Mul" | "Div" | "Mod" | "And" | "Or" | "Xor" | "Xnor" | "Eq"
+                    | "Ne" | "CaseEq" | "CaseNe" | "WildEq" | "WildNe" | "Lt" | "Le" | "Gt"
+                    | "Ge" => {
                         let (x, y) = (self.qext(*a, m, signed)?, self.qext(*b, m, signed)?);
                         let (f, from) = match name.as_str() {
                             "Add" => ("add", m),
                             "Sub" => ("sub", m),
                             "Mul" => ("mul", m),
+                            "Div" => ("div", m),
+                            "Mod" => ("rem", m),
                             "And" => ("and", m),
                             "Or" => ("or", m),
                             "Xor" => ("xor", m),
@@ -384,7 +387,13 @@ impl Fast<'_> {
                             "Gt" => (if signed { "gt_s" } else { "gt" }, 1),
                             _ => (if signed { "ge_s" } else { "ge" }, 1),
                         };
-                        to_w(format!("{x}.{f}({y})"), from)
+                        // (division and modulus take the signedness of the operation)
+                        let sg = if matches!(f, "div" | "rem") {
+                            format!(", {signed}")
+                        } else {
+                            String::new()
+                        };
+                        to_w(format!("{x}.{f}({y}{sg})"), from)
                     }
                     "Shl" | "Shr" | "AShr" => {
                         let (x, y) = (self.qx(*a)?, self.qx(*b)?);
@@ -406,7 +415,7 @@ impl Fast<'_> {
                         };
                         to_w(format!("{x}.{f}({y})"), 1)
                     }
-                    // division, modulus and power: no plane formula, `ops::bin` on the vectors
+                    // power: no plane formula, `ops::bin` on the vectors
                     _ => format!(
                         "{}::bin_bv::<{}, {wb}, {}, {w}>(Bop::{op:?}, {}, {sa}, {}, {sb}, {four})",
                         qpath(wa),

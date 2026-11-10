@@ -44,6 +44,8 @@ pub trait Pl: Copy + PartialEq + Eq + core::fmt::Debug {
     /// Unsigned `self < o`.
     fn ult(self, o: Self) -> bool;
     fn count_ones(self) -> u32;
+    /// Unsigned quotient and remainder (the divisor is not zero).
+    fn udivrem(self, o: Self) -> (Self, Self);
     /// The low `w` bits set (`w <= BITS`).
     fn mask(w: u32) -> Self;
     #[inline(always)]
@@ -146,6 +148,10 @@ macro_rules! pl_int {
             #[inline(always)]
             fn count_ones(self) -> u32 {
                 <$t>::count_ones(self)
+            }
+            #[inline(always)]
+            fn udivrem(self, o: Self) -> (Self, Self) {
+                (self / o, self % o)
             }
             #[inline(always)]
             fn mask(w: u32) -> Self {
@@ -308,6 +314,20 @@ impl<const K: usize> Pl for L<K> {
             n += self.0[i].count_ones();
         }
         n
+    }
+    fn udivrem(self, o: Self) -> (Self, Self) {
+        // shift and subtract; a remainder that overflows the plane is above any divisor
+        let (mut q, mut r) = ([0u64; K], Self::zero());
+        for i in (0..Self::BITS).rev() {
+            let top = r.bit(Self::BITS - 1);
+            r = r.shl(1);
+            r.0[0] |= (self.0[(i / 64) as usize] >> (i % 64)) & 1;
+            if top || !r.ult(o) {
+                r = r.sub(o);
+                q[(i / 64) as usize] |= 1 << (i % 64);
+            }
+        }
+        (L(q), r)
     }
     #[inline(always)]
     fn mask(w: u32) -> Self {
@@ -595,6 +615,35 @@ impl<T: Pl, const W: u32> Qn<T, W> {
         } else {
             Self::new(self.v.mul(b.v), T::zero())
         }
+    }
+    /// `a / b`, truncating toward zero (`signed`: two's complement operands); a division by zero is all X.
+    #[inline(always)]
+    pub fn div(self, b: Self, signed: bool) -> Self {
+        self.divmod(b, signed, false)
+    }
+    /// `a % b`, with the sign of the dividend; a modulus by zero is all X.
+    #[inline(always)]
+    pub fn rem(self, b: Self, signed: bool) -> Self {
+        self.divmod(b, signed, true)
+    }
+    #[inline(always)]
+    fn divmod(self, b: Self, signed: bool, want_rem: bool) -> Self {
+        if !self.u.or(b.u).is_zero() || b.v.is_zero() {
+            return Self::all_x();
+        }
+        let neg = |x: T| x.not().add(T::one()).and(Self::m());
+        let (an, bn) = (signed && self.sign(), signed && b.sign());
+        let ua = if an { neg(self.v) } else { self.v };
+        let ub = if bn { neg(b.v) } else { b.v };
+        let (q, r) = ua.udivrem(ub);
+        let v = if want_rem {
+            if an { neg(r) } else { r }
+        } else if an != bn {
+            neg(q)
+        } else {
+            q
+        };
+        Self::new(v, T::zero())
     }
     /// `a == b`.
     #[inline(always)]

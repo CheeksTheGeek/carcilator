@@ -86,6 +86,8 @@ fn check_ops<T: Pl, const W: u32>(r: &mut Rng) {
         same!(Bop::Add, a.add(b));
         same!(Bop::Sub, a.sub(b));
         same!(Bop::Mul, a.mul(b));
+        same!(Bop::Div, a.div(b, signed));
+        same!(Bop::Mod, a.rem(b, signed));
         same!(Bop::And, a.and(b));
         same!(Bop::Or, a.or(b));
         same!(Bop::Xor, a.xor(b));

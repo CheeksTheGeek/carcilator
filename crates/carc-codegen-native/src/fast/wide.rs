@@ -741,7 +741,7 @@ impl Fast<'_> {
                         let ent = |p: &str| {
                             format!(
                                 "{{ let mut xv = [0u64; {k}]; w_ins(&mut xv, {rw}, lb, {w}, &{nva}); let mut mv = [0u64; {k}]; w_ins(&mut mv, {rw}, lb, {w}, &w_mask([!0u64; {kv}], {w})); {qpe}{pre}.q{v}.push(({p}, xv, mv)); }}\n",
-                                qpe = self.qpend(&pre, *v),
+                                qpe = self.qpend(pre, *v),
                                 w = l.w,
                                 nva = as_arr(&nv, l.w)
                             )
@@ -760,7 +760,7 @@ impl Fast<'_> {
                 let ent = |p: &str| {
                     format!(
                         "{}{pre}.q{v}.push(({p}, {xv}, {mv}));\n",
-                        self.qpend(&pre, *v)
+                        self.qpend(pre, *v)
                     )
                 };
                 return Ok(match lin {

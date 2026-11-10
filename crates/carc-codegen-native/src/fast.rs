@@ -2395,7 +2395,7 @@ impl<'a> Fast<'a> {
                     let _ = writeln!(
                         code,
                         "{{ let s0 = {sexp}; for k in 0..{n}usize {{ let e = match s0 {{ Some(s0) => {sbase}[s0 + k], None => {z} }}; {qpe}{dpre}.q{dv}.push(({d0} + k, e, {m})); }} }}",
-                        qpe = self.qpend(&dpre, dv)
+                        qpe = self.qpend(dpre, dv)
                     );
                 } else if sbase == dbase {
                     let _ = writeln!(

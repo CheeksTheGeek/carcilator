@@ -942,9 +942,7 @@ pub(crate) fn part_io(body: &Body, bit_select: &dyn Fn(usize) -> bool) -> Option
                 _ => return None,
             },
             Op::Write { place, kind, .. } => {
-                let Some(root) = place.root() else {
-                    return None;
-                };
+                let root = place.root()?;
                 match root {
                     Place::Local(_) => continue,
                     Place::Var(_) => {}

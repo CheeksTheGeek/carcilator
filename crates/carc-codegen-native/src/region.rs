@@ -149,8 +149,7 @@ pub(crate) fn reorder(src: &str, di: usize, blocks: &[Block]) -> Option<String> 
     let imp = format!("impl D{di} {{\n    pub fn new() -> Self {{\n        D{di} {{\n");
     let ls = src.find(&imp)? + imp.len();
     let mut lit = String::new();
-    for k in 0..blocks.len() {
-        let pad = pad_of[k];
+    for (k, pad) in pad_of.iter().enumerate() {
         lit.push_str(&format!(
             "            rs{k}: [0; 0],\n            re{k}: [0; {pad}],\n"
         ));

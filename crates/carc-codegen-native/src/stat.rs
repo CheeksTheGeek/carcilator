@@ -313,6 +313,13 @@ fn bit_disjoint_writers(
     true
 }
 
+/// What a cluster needs to know of a dual unit: whether its fast body can leave for the four-state body, and
+/// the unknown-plane tests of its entry (the top variable each reads, when it is one, and the `u64` expression).
+struct DualRec {
+    bail: bool,
+    tests: Vec<(Option<usize>, String)>,
+}
+
 /// The unit `name` as two functions behind one entry: `slow` (the four-state emitter's code, now
 /// `<name>_s`) and `ftext` (the same unit as integer code, `<name>_f`), chosen by one test of the
 /// unknown planes of the two-plane variables the unit reads. On known inputs every operation equals
@@ -328,6 +335,7 @@ fn dual_unit(
     rd: &[(String, usize, carc_ir::DefId)],
     class: &carc_analyze::UnitClass,
     body: &carc_ir::Body,
+    recs: &mut Vec<(Option<usize>, String)>,
 ) -> String {
     let head = format!("pub fn {name}(");
     let Some(i) = slow.find(&head) else {
@@ -372,6 +380,7 @@ fn dual_unit(
                 "(&{pre}.v{v} as *const _ as usize, \"{}.{}\", {t} != 0)",
                 d.defs[*o].name, d.defs[*o].vars[vid].name
             ));
+            recs.push(((pre == "s").then_some(*v), t.clone()));
             tests.push(t);
         }
     }
@@ -1593,6 +1602,8 @@ fn plan_with(
     let mut failed_units = false;
     // units emitted by the two-plane emitter (four-state values or two-plane variables)
     let mut quad_units: BTreeSet<(usize, usize)> = BTreeSet::new();
+    // the dual units (a fast and a four-state body behind one entry): their unknown-plane tests
+    let mut dual_info: BTreeMap<(usize, usize), DualRec> = BTreeMap::new();
     let mut split_units: BTreeMap<(usize, usize), SplitUnit> = BTreeMap::new();
     for &(di, ui) in &uniq {
         let def = carc_ir::DefId::new(di);
@@ -1751,17 +1762,31 @@ fn plan_with(
                     );
                 }
                 let slow = match (fast, birth) {
-                    (Ok((ftext, _, frd, ..)), None) => dual_unit(
-                        d,
-                        def,
-                        &name,
-                        slow,
-                        &ftext,
-                        // the reads of both bodies (the fast one also reads two-plane arrays)
-                        &rd.iter().chain(frd.iter()).cloned().collect::<Vec<_>>(),
-                        &an.defs[def].units[uid].class,
-                        body,
-                    ),
+                    (Ok((ftext, _, frd, ..)), None) => {
+                        let mut recs = Vec::new();
+                        let text = dual_unit(
+                            d,
+                            def,
+                            &name,
+                            slow,
+                            &ftext,
+                            // the reads of both bodies (the fast one also reads two-plane arrays)
+                            &rd.iter().chain(frd.iter()).cloned().collect::<Vec<_>>(),
+                            &an.defs[def].units[uid].class,
+                            body,
+                            &mut recs,
+                        );
+                        dual_info.insert(
+                            (di, ui),
+                            DualRec {
+                                // the fast body leaves for the four-state body (`Fast::bail`): it can write
+                                // an unknown value although every input is known
+                                bail: ftext.contains(&format!("{name}_s(s); return;")),
+                                tests: recs,
+                            },
+                        );
+                        text
+                    }
                     (fast, birth) => {
                         let why = birth.unwrap_or_else(|| format!("{:?}", fast.err()));
                         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
@@ -6692,6 +6717,7 @@ fn plan_with(
                 let w = nat_top[v];
                 let _ = write!(a, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
             }
+            let seq_start = a.len();
             for (i, st) in dsteps.iter().enumerate().take(hi).skip(lo) {
                 let mut step_meas: Vec<String> = Vec::new();
                 if prof_step {
@@ -6776,6 +6802,73 @@ fn plan_with(
                 }
                 if let Some(t) = post.get(&i) {
                     a.push_str(t);
+                }
+            }
+            // Dual units (a fast and a four-state body each, tested at its entry): when every step of the
+            // cluster is one and none can leave its fast body, the tests of the variables the cluster does not
+            // write are made once for the whole sequence, and the fast bodies run without their own tests.
+            // The variables the cluster writes are known while its fast bodies run, so a unit's test of them
+            // would be false.
+            if !dual_info.is_empty() && std::env::var_os("CARC_NO_XCLUSTER").is_none() {
+                let mut eligible = true;
+                let mut duals: Vec<usize> = Vec::new();
+                let mut tests: Vec<String> = Vec::new();
+                // the variables an earlier unit of the sequence assigns on every path: known when its fast
+                // body ran, so a later unit's test of one is false
+                let mut defined_so_far: BTreeSet<usize> = BTreeSet::new();
+                for st in dsteps.iter().take(hi).skip(lo) {
+                    let CombStep::Unit(u) = st else {
+                        eligible = false;
+                        break;
+                    };
+                    let key = (insts[&u.inst].def.index(), u.unit.index());
+                    if u.inst != top {
+                        eligible = false;
+                        break;
+                    }
+                    match dual_info.get(&key) {
+                        Some(r) if !r.bail => {
+                            duals.push(key.1);
+                            for (v, t) in &r.tests {
+                                if v.is_some_and(|v| defined_so_far.contains(&v)) {
+                                    continue;
+                                }
+                                if !tests.contains(t) {
+                                    tests.push(t.clone());
+                                }
+                            }
+                            let unit = &an.defs[top_def].units[u.unit];
+                            let bid = match unit.origin {
+                                UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
+                                UnitOrigin::Conn { body, .. } => body,
+                            };
+                            defined_so_far
+                                .extend(crate::fuse::defined_vars(&d.defs[top_def].bodies[bid]));
+                        }
+                        // a unit with only a four-state body, or one that may leave its fast body
+                        Some(_) => {
+                            eligible = false;
+                            break;
+                        }
+                        None if quad_units.contains(&key) => {
+                            eligible = false;
+                            break;
+                        }
+                        None => {}
+                    }
+                }
+                if eligible && !duals.is_empty() {
+                    let seq = a[seq_start..].to_string();
+                    let mut fast = seq.clone();
+                    for n in &duals {
+                        fast = fast.replace(&format!("u{tdef}_{n}(s);", tdef = top_def.index()), &format!("u{tdef}_{n}_f(s);", tdef = top_def.index()));
+                    }
+                    a.truncate(seq_start);
+                    if tests.is_empty() {
+                        a.push_str(&fast);
+                    } else {
+                        let _ = write!(a, "if ({}) != 0 {{ {seq} }} else {{ {fast} }} ", tests.join(" | "));
+                    }
                 }
             }
             a.push_str(&end_cmp);

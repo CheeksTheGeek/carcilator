@@ -245,6 +245,17 @@ fn arrays_of_four_state_elements_wider_than_64_bits_are_native() {
 }
 
 #[test]
+fn a_cluster_of_dual_units_tests_its_outside_inputs_once() {
+    reducer("xspec_cluster", true);
+    let src = last_source();
+    // the fast bodies run in sequence, without their own tests, behind one combined test
+    assert!(
+        src.contains("_f(s); u0_") && src.contains("} else {"),
+        "no cluster function with a fast sequence"
+    );
+}
+
+#[test]
 fn net_written_by_several_processes_through_an_output_reg() {
     reducer("xspec_net_reg", true);
     // `rdy`, `vld` and `dat` are fields of the static state: nothing of the design stays event-driven but the testbench

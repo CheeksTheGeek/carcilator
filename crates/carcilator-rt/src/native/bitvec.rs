@@ -107,6 +107,30 @@ fn limbs(w: u32) -> usize {
     (w as usize).div_ceil(64).max(1)
 }
 
+/// `n` zero limbs: up to the inline capacity a store of the inline words (`smallvec![0; n]` goes through the
+/// generic `from_elem`, a fifth of the time of VeeR-EL2's wide four-state units).
+#[inline(always)]
+fn zero_limbs(n: usize) -> Limbs {
+    if n <= 4 {
+        Limbs::from_buf([0u64; 4]).tap_len(n)
+    } else {
+        smallvec::smallvec![0; n]
+    }
+}
+
+trait TapLen {
+    fn tap_len(self, n: usize) -> Self;
+}
+impl TapLen for Limbs {
+    /// The same inline buffer with `n` of its words in use.
+    #[inline(always)]
+    fn tap_len(mut self, n: usize) -> Self {
+        // SAFETY: the buffer holds 4 initialised words and `n <= 4`
+        unsafe { self.set_len(n) };
+        self
+    }
+}
+
 impl BitVec {
     /// A width-0 value with no storage: the initial content of a generated SSA local that is
     /// always assigned before it is read. It allocates nothing and must never be read.
@@ -121,8 +145,8 @@ impl BitVec {
     pub fn zero(w: u32) -> Self {
         BitVec {
             w,
-            val: smallvec::smallvec![0; limbs(w)],
-            unk: smallvec::smallvec![0; limbs(w)],
+            val: zero_limbs(limbs(w)),
+            unk: zero_limbs(limbs(w)),
         }
     }
     /// Every bit the same.
@@ -209,11 +233,11 @@ impl BitVec {
     }
     /// From planes (value, unknown); extra limbs are dropped, missing ones are zero.
     pub fn from_planes(w: u32, val: &[u64], unk: &[u64]) -> Self {
+        let n = limbs(w);
         let mut r = BitVec::zero(w);
-        for i in 0..r.val.len() {
-            r.val[i] = val.get(i).copied().unwrap_or(0);
-            r.unk[i] = unk.get(i).copied().unwrap_or(0);
-        }
+        let (nv, nu) = (val.len().min(n), unk.len().min(n));
+        r.val[..nv].copy_from_slice(&val[..nv]);
+        r.unk[..nu].copy_from_slice(&unk[..nu]);
         r.mask();
         r
     }

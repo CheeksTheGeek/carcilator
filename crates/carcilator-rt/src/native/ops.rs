@@ -159,7 +159,11 @@ pub unsafe fn init_bitvecs(base: *mut BitVec, tab: &str) {
             0 => BitVec::zero_init(w),
             6 => BitVec::small_val(w, r.var()),
             1 | 2 | 7 | 8 => {
-                let w2 = if kind == 2 || kind == 8 { r.var() as u32 } else { w };
+                let w2 = if kind == 2 || kind == 8 {
+                    r.var() as u32
+                } else {
+                    w
+                };
                 let n = (w as usize).div_ceil(64).max(1);
                 let (v, u): (&[u64], &[u64]) = if n <= 8 {
                     for x in &mut val[..n] {

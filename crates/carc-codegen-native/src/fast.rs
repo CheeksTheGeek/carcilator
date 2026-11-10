@@ -373,7 +373,11 @@ fn qfull(qw: u32) -> String {
         lit(mask_u128(!0, 2 * qw), 2 * qw)
     } else {
         let k = kw(qw) as usize;
-        let top = if qw % 64 == 0 { !0u64 } else { (1u64 << (qw % 64)) - 1 };
+        let top = if qw % 64 == 0 {
+            !0u64
+        } else {
+            (1u64 << (qw % 64)) - 1
+        };
         let plane: Vec<String> = (0..k)
             .map(|i| format!("{:#x}u64", if i + 1 == k { top } else { !0u64 }))
             .collect();
@@ -2517,7 +2521,8 @@ impl<'a> Fast<'a> {
                 };
                 // an array of four-state elements holds two-plane storage values, not the logical ones
                 let quad = dst.local.is_none()
-                    && nat_array(self.d, dst.owner, VarId::new(dst.v)).is_some_and(|a| a.qw.is_some());
+                    && nat_array(self.d, dst.owner, VarId::new(dst.v))
+                        .is_some_and(|a| a.qw.is_some());
                 if quad {
                     lits = self.aggq[value].clone();
                 }
@@ -2606,7 +2611,8 @@ impl<'a> Fast<'a> {
                 let ew = dst.ew;
                 let n = dst.n;
                 let quad = dst.local.is_none()
-                    && nat_array(self.d, dst.owner, VarId::new(dst.v)).is_some_and(|a| a.qw.is_some());
+                    && nat_array(self.d, dst.owner, VarId::new(dst.v))
+                        .is_some_and(|a| a.qw.is_some());
                 let z = zero(if quad { qf_phys(ew) } else { ew });
                 if dst.local.is_none() {
                     self.wr

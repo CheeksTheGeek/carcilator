@@ -532,3 +532,78 @@ other lanes, so only the pairs inside one row are comparable.
 * Calls with four-state arguments: done by lane v8-xspec4 (Vortex mini has 11 dynamic units, as two-state).
 * One E902 split unit whose continuation reads a two-plane variable; four-state locals that are not written first
   (100 Vortex plan entries); X/Z constants outside a `?:` arm (E902 220 plan entries); a long array read at a run-time index.
+
+## Four-state build failures and build time (lane v8-xbuild)
+
+Base d653a487 (`lane/v8-xform`). Builds on CPUs 12-15 (`taskset`), `CARGO_BUILD_JOBS=4`, native-only, LRM default (four-state, initial X).
+The host was shared (SMT siblings of those CPUs ran other lanes), so wall and user seconds repeat to only about 15 %; instruction
+counts (`perf stat -e instructions:u` over the whole `cargo build` of the generated crates, `tools`-free: scratch scripts) repeat to 4 digits and
+are the figure to compare.
+
+### Caliptra four-state: three generator bugs, all fixed (reducers in `crates/carc-codegen-native/tests/xspec.rs`)
+
+xmeas's two failures (E0308 `fill(0x0u64)` into a `[u128]` slice; E0425 `v5` not in scope in `n_c8`) were looked for on this base:
+the first reproduces, the second does not (`CARC_GEN_ONLY=1`, then `cargo check` of all 36 generated crates: no E0425, and no
+`stq_wide(.. ops::fit(v5 ..))` outside the function that declares `v5`; the base's partition and locals differ from 30f6e0c7). After the
+first fix `cargo check` found two more errors that the earlier build never reached:
+
+| # | symptom (Caliptra) | cause | fix | reducer (red before) |
+|---|---|---|---|---|
+| 1 | E0308 `fill(0x0u64)`, `push((.., 0x3u64, 0xffffffffffu64))` into a `[u128]` array, 12 sites | the literals of a constant aggregate stored into an array of four-state elements were the logical width (`lit(v, w)`); the storage is the two-plane element (`qf_phys`: `u8..u128` or `[u64; 2K]`); the queued non-blocking mask and the zero of an array copy had the same fault | `Gen::aggq` holds the two-plane literals; `qfull` is the both-plane mask; used by the constant store and the array-to-array copy | `xspec_agg_const_store.sv` (12, 40, 100-bit elements, blocking, non-blocking, copies) |
+| 2 | E0425 `QLOCAL_MISUSE` | `{a, b} = f(x)` where every part is a four-state function local (`Root::QL`): only two-plane variables took the concatenation path, the generic path wrote the placeholder `root_expr` | `store_concat_q` takes `Root::QL` parts (`store_ql_src`) | `xspec_concat_lvalues.sv` |
+| 3 | E0308 `s.g52.v69408[1] = (..) as u8` against a `u16` element | the same concatenation with array-element parts: the generic path stored the logical value into the packed element (silently wrong code, not just a build error) | `store_qa` / `store_qa_bits` / `store_qa_wide` take a `QSrc`; the concatenation stores each slice through them | `xspec_concat_lvalues.sv` |
+
+### `winit_*` initialisers as data tables
+
+`inittab` (the init table of `docs/spikes/v8-cold.md`) parsed only `ops::fit(BitVec::from_planes(..), w2, false)`. Every four-state
+variable's initialiser is `fit(.., w, true)` (unknown bits kept), so the event-kernel `BitVec` state of a four-state design stayed
+16 487 statements in 11 `winit_*` functions (EL2). `Rec::Planes` now carries `four`; kinds 7/8 of `ops::init_bitvecs` are kinds 1/2
+with `fit(.., true)`; a value without unknown bits encodes as the two-state kinds (the two fits agree on it). Round trip vs the
+constructors over 4 000 random records is in `inittab::roundtrip` (both fits). Generation time is unchanged (EL2 `CARC_GEN_ONLY`:
+user 4.46-4.50 s before, 4.44-4.52 s after).
+
+| | EL2 before | EL2 after | E902 before | E902 after |
+|---|---:|---:|---:|---:|
+| `n_top` source | 14.95 MB | 13.24 MB | 14.71 MB | 13.99 MB |
+| `n_top` machine code, other than `dc`/`_s` (`winit_*`, `World::new`) | 10.99 MB | 2.79 MB | 5.21 MB | 1.69 MB |
+| text symbols, whole `Vsim` | 16.43 MB | 8.23 MB | 7.88 MB | 4.37 MB |
+| rustc instructions, `cargo build` of the generated crates | 1.0946e12 | 0.8448e12 (-22.8 %) | 0.8545e12 | 0.7205e12 (-15.7 %) |
+| user s (two runs each, EL2) | 166.6 / 189.4 | 163.7 / 186.7 | 134.6 | 117.5 (-12.7 %) |
+| wall s | 127.8 / 147.1 | 126.3 / 132.5 | 120.1 | 100.1 |
+| cycles (`cycles:u`) | 692.9e9 | 677.6e9 (-2.2 %) | 493.3e9 | 429.9e9 (-12.9 %) |
+| harness build (`rtlmeter_carc.py`, wall / user) | 129.7 / 193.4 | 115.1 / 186.6 | 105.2 / 157.7 | 107.7 / 174.3 |
+
+xmeas measured -94 s of 256 s by emptying the `winit_*` bodies at 30f6e0c7 with `-j1`; at this base (the `_s` bodies already in
+low-optimisation crates) the instructions fall by a quarter but the straight-line initialisers compile at a high IPC, so the time falls
+less: about 2 % of EL2's user CPU, about 13 % of E902's, the part the host noise lets be told apart. `rustc -Z time-passes` on `n_top`
+alone (EL2, one run each, noisy): total 165.8 s before, 103.7 s after, LLVM passes 126.4 s and 70.6 s.
+
+Run time unchanged: E902 cmark `+iterations=10`: 4.50549e11 instructions before, 4.50548e11 after, stdout identical (md5).
+
+### Where the `dc` growth over two-state is made of (E902, 395 fns)
+
+Source: `dc` 4.56 MB (two-state 2.77 MB, 355 fns); machine code 1.03 MB (two-state 0.39 MB), median 2.1 KB, largest 12 KB: no
+huge function. A cluster is `if (inputs' unknown planes != 0) { u(s); .. } else { u_f(s); .. }`, then the snapshot/diff/dirty code (as
+in two-state); the unit wrappers `u<N>` are `#[inline(always)]` (`if test { u_s(s) } else { u_f(s) }`) and so are the `_f` bodies, so
+LLVM sees every fast body twice in a test cluster (the else branch and each inlined wrapper), and in the 253 clusters without a cluster
+test each unit's wrapper (test, call, inlined `_f`). Experiments on the generated source (E902, same instruction/cycle method):
+
+| variant | instructions | user s | cycles |
+|---|---:|---:|---:|
+| as generated | 720.5e9 | 117.5 | 429.9e9 |
+| all 395 `dc` bodies emptied | 489.8e9 (-32 %) | 77.3 | 282.8e9 |
+| slow branch of the 142 test clusters removed (`_f` only) | 703.6e9 (-2.4 %) | 108.5 | 397.0e9 |
+| all 8 219 wrappers `#[inline(never)]` | 666.1e9 (-7.5 %) | 102.1 | 372.3e9 |
+| `#[cold]` on the 7 564 `_s` bodies | 725.0e9 (+0.6 %) | 118.4 | 429.4e9 |
+
+So the dual machinery's cost sits in the inlined fast bodies with their wider planes and per-unit tests, not in the duplicate slow
+branch (2.4 %), and `#[cold]` does nothing. The only variant that pays is out-of-line wrappers (-7.5 % instructions, -13 % cycles),
+but it puts a call in front of every dual unit on the hot path, which is not run-time neutral, so no change was made. A wrapper out
+of line only in the cluster slow branch is neutral where X is rare but is bounded by the 2.4 % above.
+
+### Verification
+
+`cargo fmt`, `clippy -D warnings` (workspace minus carc-passes/ast/emit/sched, all targets), `cargo test --release -p
+carc-codegen-native -p carcilator-rt` (663 passed). Scheduling-filter regress (401 tests), native: no pass->non-pass against
+`docs/regress-status-native.tsv`; with `CARC_REGRESS_LRM=1` the base d653a487 and this branch give the same 255 passes and the same
+failures.

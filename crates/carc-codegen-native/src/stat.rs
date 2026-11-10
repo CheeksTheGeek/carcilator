@@ -375,8 +375,23 @@ fn dual_unit(
             tests.push(t);
         }
     }
+    // The fast body is the code that runs: a small one is inlined into the cluster function (a call, the
+    // spills around it and the reload of the state cost several times what a unit of a few operations does,
+    // measured on VeeR-EL2: 55 instructions per entry against 14 for the two-state model); the four-state
+    // body is rare and stays out of line (`CARC_NO_XINLINE=1` keeps the old attributes).
+    let inline_fast = std::env::var_os("CARC_NO_XINLINE").is_none();
     let slow = slow.replacen(&head, &format!("fn {name}_s("), 1);
+    let slow = if inline_fast {
+        slow.replacen("#[inline]\n", "#[inline(never)]\n", 1)
+    } else {
+        slow
+    };
     let ftext = ftext.replacen(&format!("pub fn {name}_f("), &format!("fn {name}_f("), 1);
+    let ftext = if inline_fast {
+        ftext.replacen("#[inline]\n", "#[inline(always)]\n", 1)
+    } else {
+        ftext
+    };
     let call = args.join(", ");
     let stats = std::env::var_os("CARC_XSPEC_STATS").is_some();
     let hit = |slow: bool| {
@@ -403,7 +418,8 @@ fn dual_unit(
             hit(false)
         )
     };
-    format!("{slow}\n{ftext}\n#[inline]\npub fn {name}({params}) {{\n{sel}\n}}\n")
+    let wrap_attr = if inline_fast { "#[inline(always)]" } else { "#[inline]" };
+    format!("{slow}\n{ftext}\n{wrap_attr}\npub fn {name}({params}) {{\n{sel}\n}}\n")
 }
 
 /// `CARC_XSPEC_STATS=2`: a unit with only a four-state body counts its entries (`xs_hit(id, true)`,
@@ -425,6 +441,19 @@ fn count_entries(slow: String, name: &str) -> String {
     );
     let _ = id;
     s
+}
+
+/// `CARC_XSPEC_STATS`: the entry of unit `name` counts one run (`quad::xs_hit`).
+fn add_entry_count(text: &mut String, name: &str, ui: usize) {
+    let sig = format!("pub fn {name}(");
+    if let Some(i) = text.find(&sig)
+        && let Some(j) = text[i..].find("{\n")
+    {
+        text.insert_str(
+            i + j + 2,
+            &format!("carcilator_rt::native::quad::xs_hit({ui}, false);\n"),
+        );
+    }
 }
 
 /// A unit that queues `unique`/`priority` reports flushes its own pending ones each time it runs
@@ -1953,6 +1982,11 @@ fn plan_with(
             }
         }
         add_flush(&mut text, &name, ((di as u32) << 20) | ui as u32);
+        // `CARC_XSPEC_STATS` (also in a two-state design): every unit that is not a dual one counts its entries,
+        // so the entries of the two models can be compared
+        if std::env::var_os("CARC_XSPEC_STATS").is_some() && !text.contains(&format!("fn {name}_f(")) {
+            add_entry_count(&mut text, &name, ui);
+        }
         unit_text.insert((di, ui), (text, n));
         // A port connection that only copies one variable to an equally wide one is an alias; so is
         // a continuous assignment that does (`assign clk_out = clk_in;`, the gate cells of the
@@ -3547,6 +3581,12 @@ fn plan_with(
                 }
                 // a two-plane array starts as X (unknown plane all ones) or 0, as a `BitVec` would
                 let einit = match a.qw {
+                    // an element of more than 64 bits is `[u64; 2K]`
+                    Some(qw) if qw > crate::fast::MAX_QUAD => crate::fast::qf_init(
+                        qw,
+                        matches!(var.kind, carc_ir::VarKind::Net { .. }),
+                        crate::ty::x_init(),
+                    ),
                     Some(qw) if crate::ty::x_init() => {
                         // an array of nets starts as Z (both planes), a variable as X
                         let ones = (1u128 << qw) - 1;
@@ -10098,7 +10138,12 @@ fn quad_native_set(
         // event-driven code reaches the elements through `bvq`/`ubq` (`body.rs`) and the waiters
         // are told by `arr_sync`; a shape it cannot express replans the array out (`NATARR`)
         let net = net_arr.contains(&v);
+        // an array of wide elements (`[u64; 2K]`) is reached by static units only: event-driven code accesses
+        // the elements of a narrow one through `bvq`/`ubq`
+        let wide_el = crate::fast::quad_arr_candidate(d, top_def, carc_ir::VarId::new(v))
+            .is_some_and(|(w, _)| w > crate::fast::MAX_QUAD);
         if (xspec_arr || !touched.contains(&v))
+            && (!wide_el || !touched.contains(&v))
             && dd.vars[carc_ir::VarId::new(v)].init.is_none()
             && (!net || (!touched.contains(&v) && !zdriven.contains(&v)))
         {

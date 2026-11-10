@@ -646,6 +646,22 @@ pub fn qf_init<const N: usize>(w: u32, x: bool, z: bool) -> [u64; N] {
 
 /// The `Q` of a wide two-plane field of 65..=128 bits (`[v lo, v hi, u lo, u hi]`).
 #[inline(always)]
+/// The element of a two-plane array of logical width `qw` (`[u64; N]`, value limbs then unknown limbs) that holds
+/// `src` at bit `lb` and zero in every other bit: the value of a queued non-blocking store (`qa_mask` is its mask).
+pub fn qa_put<const N: usize>(qw: u32, lb: i64, src: &BitVec) -> [u64; N] {
+    let mut o = BitVec::zero(qw);
+    o.set_slice(lb, src);
+    ubq_wide::<N>(&o, qw)
+}
+
+/// The mask of the bits `[lb, lb + w)` of both planes of an element of a two-plane array (see `qa_put`).
+pub fn qa_mask<const N: usize>(qw: u32, lb: i64, w: u32) -> [u64; N] {
+    let ones = BitVec::splat(w, Bit::Z);
+    let mut o = BitVec::zero(qw);
+    o.set_slice(lb, &ones);
+    ubq_wide::<N>(&o, qw)
+}
+
 pub fn q_wide(w: u32, f: &[u64]) -> Q {
     Q::new(
         w,
@@ -733,6 +749,8 @@ pub fn xs_dump() {
         })
         .filter(|x| x.1 + x.2 > 0)
         .collect();
+    let (tf, ts): (u64, u64) = t.iter().fold((0, 0), |a, x| (a.0 + x.1, a.1 + x.2));
+    eprintln!("CARC_XSPEC total units={} fast={tf} four_state={ts}", t.len());
     t.sort_by_key(|x| std::cmp::Reverse(x.2));
     for (n, f, s) in t.iter().take(40) {
         eprintln!("CARC_XSPEC unit={n} fast={f} four_state={s}");

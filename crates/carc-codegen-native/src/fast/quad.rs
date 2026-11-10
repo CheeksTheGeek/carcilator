@@ -449,6 +449,9 @@ impl Fast<'_> {
     /// `BitVec` expression of the bits a place of a wide two-plane variable selects, fitted to
     /// `w`/`four` (an out-of-range select reads X of a four-state type, 0 of a two-state one).
     pub(super) fn place_wbv(&mut self, l: &Loc, w: u32, four: bool) -> Res<String> {
+        if let Root::Arr(pre, v, o, lin) = &l.root {
+            return self.place_wbv_arr(l, (pre, *v, *o, lin), w, four);
+        }
         let Root::QF(pre, v, o) = &l.root else {
             return unsup("not a wide two-plane variable");
         };
@@ -473,6 +476,60 @@ impl Fast<'_> {
             Off::Const(0) if l.w == qw => whole,
             Off::Const(o) => sel(&format!("{o}i64")),
             Off::Dyn(e) => format!("(match {e} {{ Some(lb) => {}, None => {unk} }})", sel("lb")),
+        };
+        Ok(if l.w == w {
+            e
+        } else {
+            format!("ops::fit({e}, {w}, {four})")
+        })
+    }
+
+    /// [`Fast::place_wbv`] of an element of an array of wide two-plane elements (`[u64; 2K]`): an element position
+    /// outside the array reads X (LRM 7.4.6), as a select outside the element does.
+    fn place_wbv_arr(
+        &mut self,
+        l: &Loc,
+        (pre, v, o, lin): (&str, usize, DefId, &Off),
+        w: u32,
+        four: bool,
+    ) -> Res<String> {
+        let Some(qw) = quad_arr(self.d, o, VarId::new(v)).filter(|qw| *qw > MAX_QUAD) else {
+            return unsup("not an array of wide two-plane elements");
+        };
+        self.rd.push((pre.to_string(), v, o));
+        let unk = if four {
+            format!("BitVec::all_x({})", l.w)
+        } else {
+            format!("BitVec::zero({})", l.w)
+        };
+        let elem_unk = format!("BitVec::all_x({qw})");
+        let at = |el: &str| -> String {
+            let whole = format!("carcilator_rt::native::quad::bvq_wide({qw}, &{el})");
+            let sel = |lb: &str| {
+                format!("carcilator_rt::native::quad::qsel_wide(&{el}, {qw}, {lb}, {})", l.w)
+            };
+            match &l.off {
+                Off::Never => unk.clone(),
+                Off::Const(0) if l.w == qw => whole,
+                Off::Const(o) => sel(&format!("{o}i64")),
+                Off::Dyn(e) => format!("(match {e} {{ Some(lb) => {}, None => {unk} }})", sel("lb")),
+            }
+        };
+        let e = match lin {
+            Off::Never => {
+                if l.w == qw && matches!(l.off, Off::Const(0)) {
+                    elem_unk
+                } else {
+                    unk.clone()
+                }
+            }
+            Off::Const(p) => at(&format!("{pre}.v{v}[{p}usize]")),
+            Off::Dyn(pe) => format!(
+                "(match {pe} {{ Some(p) => {}, None => {} }})",
+                at(&format!("{pre}.v{v}[p as usize]")),
+                // an element position outside the array: the select of X
+                if matches!(l.off, Off::Const(0)) && l.w == qw { elem_unk } else { unk.clone() }
+            ),
         };
         Ok(if l.w == w {
             e
@@ -563,9 +620,14 @@ impl Fast<'_> {
                 self.rd.push((pre.clone(), *v, *o));
                 let qw = quad_arr(self.d, *o, VarId::new(*v)).unwrap_or(1);
                 let elem = |p: &str| {
-                    format!(
-                        "{{ let e = {pre}.v{v}[{p}]; Q::new({qw}, e as u128, (e >> {qw}) as u128) }}"
-                    )
+                    if qw > MAX_QUAD {
+                        // `[u64; 2K]`: value limbs, then unknown limbs
+                        format!("carcilator_rt::native::quad::q_wide({qw}, &{pre}.v{v}[{p}])")
+                    } else {
+                        format!(
+                            "{{ let e = {pre}.v{v}[{p}]; Q::new({qw}, e as u128, (e >> {qw}) as u128) }}"
+                        )
+                    }
                 };
                 let base = match lin {
                     Off::Never => format!("Q::all_x({qw})"),
@@ -838,6 +900,9 @@ impl Fast<'_> {
         if self.proc.is_some() || (nba && self.fsig.is_some()) {
             return unsup("four-state array stored by a process or function");
         }
+        if qw > MAX_QUAD {
+            return self.store_qa_wide(l, value, nba, qw);
+        }
         if !matches!(l.off, Off::Const(0)) || l.w != qw || l.root_w != qw {
             return self.store_qa_bits(l, value, nba, qw);
         }
@@ -853,6 +918,45 @@ impl Fast<'_> {
         pl.root_w = 2 * qw;
         pl.w = 2 * qw;
         self.store_arr((&pre, v, o, &lin), &pl, &packed, 2 * qw, nba)
+    }
+
+    /// Store into an element, or bits of one, of an array of wide two-plane elements (`[u64; 2K]`, `qw` bits per
+    /// plane): in place (`stq_wide` on the element), or queued as (position, element, mask) over both planes
+    /// for a non-blocking store. A select outside the element, or a position outside the array, drops the write.
+    fn store_qa_wide(&mut self, l: &Loc, value: ValueId, nba: bool, qw: u32) -> Res<String> {
+        const RT: &str = "carcilator_rt::native::quad";
+        let Root::Arr(pre, v, o, lin) = &l.root else {
+            return unsup("not a two-plane array");
+        };
+        let (pre, v, o) = (pre.clone(), *v, *o);
+        self.wr.push((pre.clone(), v, o, nba, false));
+        let (w, n) = (l.w, 2 * kw(qw) as usize);
+        let bv = format!("ops::fit({}.clone(), {w}, true)", self.bvx(value)?);
+        let whole = matches!(l.off, Off::Const(0)) && w == qw;
+        // the statement for the element at position `p` and the bit offset `lb`
+        let one = |p: &str, lb: &str| {
+            if nba {
+                format!(
+                    "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {pre}.q{v}.push(({p}, {RT}::qa_put::<{n}>({qw}, lb, &{bv}), {RT}::qa_mask::<{n}>({qw}, lb, {w}))); }} }}\n"
+                )
+            } else if whole {
+                format!("{RT}::stq_wide(&mut {pre}.v{v}[{p}], &{bv}, {qw});\n")
+            } else {
+                format!(
+                    "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let mut o = {RT}::bvq_wide({qw}, &{pre}.v{v}[{p}]); o.set_slice(lb, &{bv}); {RT}::stq_wide(&mut {pre}.v{v}[{p}], &o, {qw}); }} }}\n"
+                )
+            }
+        };
+        let at = |lb: &str| match lin {
+            Off::Never => String::new(),
+            Off::Const(p) => one(&format!("{p}usize"), lb),
+            Off::Dyn(le) => format!("if let Some(p) = {le} {{ {} }}\n", one("p as usize", lb)),
+        };
+        Ok(match &l.off {
+            Off::Never => String::new(),
+            Off::Const(c) => at(&format!("{c}i64")),
+            Off::Dyn(e) => format!("if let Some(lbo) = {e} {{ {} }}\n", at("lbo")),
+        })
     }
 
     /// Bits of an element of a two-plane array: both planes of the selected bits are replaced in

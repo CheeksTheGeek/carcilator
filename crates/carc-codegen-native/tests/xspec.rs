@@ -233,6 +233,18 @@ fn split_unit_waiting_on_and_storing_four_state_variables() {
 }
 
 #[test]
+fn arrays_of_four_state_elements_wider_than_64_bits_are_native() {
+    reducer("xspec_wide_array", true);
+    let src = last_source();
+    // the elements are `[u64; 2K]` limbs: value limbs, then unknown limbs
+    assert!(
+        src.contains("Vec<[u64; 4]>") || src.contains("[[u64; 4];"),
+        "no array of two-plane limb elements"
+    );
+    assert!(last_dynamic_units() <= 2, "{} dynamic units", last_dynamic_units());
+}
+
+#[test]
 fn net_written_by_several_processes_through_an_output_reg() {
     reducer("xspec_net_reg", true);
     // `rdy`, `vld` and `dat` are fields of the static state: nothing of the design stays event-driven but the testbench

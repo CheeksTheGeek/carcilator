@@ -486,6 +486,15 @@ pub(crate) fn quad_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     (i.four_state && (1..=quad_max()).contains(&i.width)).then_some(i.width)
 }
 
+/// Widest element of a two-plane array: [`MAX_QWIDE`] (`CARC_NO_QWIDE_ARR=1`, generation time: [`MAX_QUAD`]).
+pub(crate) fn quad_max_arr() -> u32 {
+    if std::env::var_os("CARC_NO_QWIDE_ARR").is_some() {
+        MAX_QUAD
+    } else {
+        quad_max()
+    }
+}
+
 /// Widest two-plane variable: [`MAX_QWIDE`] (`CARC_NO_QWIDE=1` at generation time: [`MAX_QUAD`]).
 pub(crate) fn quad_max() -> u32 {
     if std::env::var_os("CARC_NO_QWIDE").is_some() {
@@ -902,11 +911,16 @@ pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
     }
     let i = d.types.bits_info(t)?;
     if i.four_state {
-        // a two-plane array: only the plan's set (`stat.rs quad_native_set`), slow body only
-        let phys = 2 * i.width;
-        let bytes = len.saturating_mul(tbits(phys.max(1)) as usize / 8);
+        // a two-plane array: only the plan's set (`stat.rs quad_native_set`), slow body only. An element
+        // of more than `MAX_QUAD` bits is `[u64; 2K]` (value limbs, then unknown limbs, as a wide field)
+        let phys = qf_phys(i.width);
+        let bytes = len.saturating_mul(if i.width > MAX_QUAD {
+            phys as usize / 8
+        } else {
+            tbits(phys.max(1)) as usize / 8
+        });
         return (any
-            && i.width <= MAX_QUAD
+            && i.width <= quad_max_arr()
             && len <= MAX_ARR
             && bytes <= MAX_ARR_BYTES
             && QUAD_NATIVE.with(|c| c.borrow().contains(&(def.index(), v.index()))))
@@ -947,7 +961,7 @@ pub(crate) fn quad_arr_candidate(d: &Design, def: DefId, v: VarId) -> Option<(u3
         any = true;
     }
     let i = d.types.bits_info(t)?;
-    (any && i.four_state && (1..=MAX_QUAD).contains(&i.width) && len <= MAX_ARR)
+    (any && i.four_state && (1..=quad_max_arr()).contains(&i.width) && len <= MAX_ARR)
         .then_some((i.width, len))
 }
 
@@ -2873,11 +2887,14 @@ impl<'a> Fast<'a> {
                 pty: Pty::T(var.ty),
             });
         }
-        if quad_arr(self.d, def, v).is_some() {
+        if let Some(qw) = quad_arr(self.d, def, v) {
             // a two-plane array is read by the fast body through its value plane (the unit's entry
             // tests the unknown planes of the whole array, `xarr_unk_test`); writes have no fast body
             if !xfast() && !self.quad {
                 return unsup("four-state value in the static path");
+            }
+            if xfast() && qw > MAX_QUAD {
+                return unsup("array of wide four-state elements in the fast body");
             }
         }
         if nat_array(self.d, def, v).is_some() {
@@ -3390,7 +3407,19 @@ impl<'a> Fast<'a> {
 
     /// Does the place resolve to a wide (more than [`MAX_QUAD`] bits) two-plane variable?
     pub(super) fn wide_qf_place(&mut self, p: &Place) -> bool {
-        matches!(self.resolve(p), Ok(Loc { root: Root::QF(..), root_w, .. }) if root_w > MAX_QUAD)
+        match self.resolve(p) {
+            Ok(Loc {
+                root: Root::QF(..),
+                root_w,
+                ..
+            }) => root_w > MAX_QUAD,
+            // an element of an array of wide two-plane elements
+            Ok(Loc {
+                root: Root::Arr(_, v, o, _),
+                ..
+            }) => quad_arr(self.d, o, VarId::new(v)).is_some_and(|qw| qw > MAX_QUAD),
+            _ => false,
+        }
     }
 
     /// Does the place resolve to a two-plane variable?

@@ -36,6 +36,8 @@ pub(crate) struct Mode {
     pub trace: bool,
     /// LRM 21.7 dump tasks (see `ElabOptions::dump_lrm`).
     pub dump_lrm: bool,
+    /// IEEE 1800-2023 16.14.1 assertion semantics (see `ElabOptions::lrm_assertions`).
+    pub lrm_assertions: bool,
     /// `--coverage`: covergroups write the coverage database at the end of the run.
     pub coverage: bool,
     /// `--coverage-user`: `cover` directives run their pass action.

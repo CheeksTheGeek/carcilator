@@ -236,7 +236,7 @@ impl Cx<'_, '_> {
     /// Active region; the `--verilator-compat` switch (docs/divergences.md) selects that by making
     /// this return `false`.
     pub(crate) fn lrm_assertions(&self) -> bool {
-        true
+        self.mode.lrm_assertions
     }
 }
 

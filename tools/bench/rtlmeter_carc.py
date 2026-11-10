@@ -65,7 +65,8 @@ LEGACY_RANDOM = os.environ.get("LEGACY_RANDOM", "caliptra")
 
 def legacy_random(cfg):
     on = LEGACY_RANDOM == "all" or (LEGACY_RANDOM == "caliptra" and cfg.startswith("Caliptra:"))
-    return ["--legacy-random-stream"] if on else []
+    # named either way: `--verilator-compat` alone would turn it on for every design
+    return ["--legacy-random-stream"] if on else ["--no-legacy-random-stream"]
 
 
 def comb_nba(cfg):

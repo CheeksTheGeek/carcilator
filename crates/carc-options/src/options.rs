@@ -230,7 +230,6 @@ const FLAG_DEFAULTS_TRUE: &[&str] = &[
     "skip-identical",
     "verilate",
     "trace-params",
-    "dump-lrm",
 ];
 
 /// Optimisations that default to off.
@@ -914,6 +913,13 @@ impl Options {
             ("legacy-change-init", true, false),
             ("comb-nba-blocking", true, false),
             ("legacy-packed-inout", true, false),
+            // one global RNG stream (Verilator's vl_thread_rng) instead of the per-process RNGs of 18.14
+            ("legacy-random-stream", true, false),
+            // `$dumpvars` & co. without `--trace*` are ignored (Verilator) instead of writing a 21.7 VCD
+            ("dump-lrm", false, true),
+            // concurrent assertions: attempts merged per tick and run in the Active region (Verilator)
+            // instead of per-attempt reports in the Reactive region (16.14.1)
+            ("legacy-assertions", true, false),
         ] {
             if !self.flags.contains_key(k) {
                 self.flags

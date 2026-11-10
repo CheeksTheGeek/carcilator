@@ -225,3 +225,118 @@ fn packed_struct_inout_is_connected_by_default_and_dropped_in_compat() {
         0,
     );
 }
+
+/// LRM 18.14: every process draws from its own RNG; Verilator draws every process from one global stream.
+/// `--verilator-compat` implies `--legacy-random-stream`, and each can be set back on its own.
+#[test]
+fn random_streams_are_per_process_by_default_and_global_in_compat() {
+    for native in [false, true] {
+        let f = "lrm_def_random.sv";
+        let lrm = run(f, native, &[]);
+        let compat = run(f, native, &["--verilator-compat"]);
+        let legacy = run(f, native, &["--legacy-random-stream"]);
+        assert_ne!(
+            lrm.0, compat.0,
+            "native={native}: compat draws the global stream"
+        );
+        assert_eq!(compat, legacy, "native={native}");
+        assert_eq!(
+            run(
+                f,
+                native,
+                &["--verilator-compat", "--no-legacy-random-stream"]
+            ),
+            lrm,
+            "native={native}"
+        );
+    }
+}
+
+/// LRM 16.14.1: a concurrent assertion's action block runs in the Reactive region, after the NBA update of its
+/// clock edge, so it reads the counter already incremented. Verilator runs it in the Active region.
+#[test]
+fn assertion_actions_run_in_the_reactive_region_by_default_and_the_active_region_in_compat() {
+    check("lrm_def_assert_region.sv", &[], "n=1\nn=2\nn=3\nn=4\n", 0);
+    check(
+        "lrm_def_assert_region.sv",
+        &["--verilator-compat"],
+        "n=0\nn=1\nn=2\nn=3\n",
+        0,
+    );
+    check(
+        "lrm_def_assert_region.sv",
+        &["--legacy-assertions"],
+        "n=0\nn=1\nn=2\nn=3\n",
+        0,
+    );
+    check(
+        "lrm_def_assert_region.sv",
+        &["--verilator-compat", "--no-legacy-assertions"],
+        "n=1\nn=2\nn=3\nn=4\n",
+        0,
+    );
+}
+
+/// LRM 21.7.1: `$dumpfile`/`$dumpvars` write a VCD without any `--trace*` option; Verilator ignores them.
+#[test]
+fn dump_tasks_write_a_vcd_by_default_and_are_ignored_in_compat() {
+    for native in [false, true] {
+        let wrote = |flags: &[&str]| {
+            let tmp = std::env::var_os("TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir)
+                .join(format!(
+                    "carc-lrmdef-dump-{}-{}-{}",
+                    native,
+                    std::process::id(),
+                    SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                ));
+            let _ = std::fs::remove_dir_all(&tmp);
+            std::fs::create_dir_all(&tmp).unwrap();
+            let sv =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sv/lrm_def_dump.sv");
+            let mut c = Command::new(env!("CARGO_BIN_EXE_carcilator"));
+            c.current_dir(&tmp).env("LC_ALL", "C");
+            if native {
+                c.env("CARCILATOR_CODEGEN", "native-only");
+            } else {
+                c.arg("--interp");
+            }
+            let b = c
+                .args([
+                    "--binary",
+                    "--timing",
+                    "-Wno-fatal",
+                    "--prefix",
+                    "Vt",
+                    "-Mdir",
+                    "obj",
+                    "--top-module",
+                    "t",
+                ])
+                .args(flags)
+                .arg(&sv)
+                .output()
+                .unwrap();
+            assert!(b.status.success(), "{}", String::from_utf8_lossy(&b.stderr));
+            let r = Command::new(tmp.join("obj/Vt"))
+                .current_dir(&tmp)
+                .output()
+                .unwrap();
+            assert!(r.status.success());
+            let w = tmp.join("lrm_def_dump.vcd").exists();
+            let _ = std::fs::remove_dir_all(&tmp);
+            w
+        };
+        assert!(
+            wrote(&[]),
+            "native={native}: the LRM default writes the VCD"
+        );
+        assert!(!wrote(&["--verilator-compat"]), "native={native}");
+        assert!(!wrote(&["--no-dump-lrm"]), "native={native}");
+        assert!(
+            wrote(&["--verilator-compat", "--dump-lrm"]),
+            "native={native}"
+        );
+    }
+}

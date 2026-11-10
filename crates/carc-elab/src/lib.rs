@@ -104,6 +104,11 @@ pub struct ElabOptions {
     /// no `--trace*` option is given; false keeps Verilator's "ignored, as Verilated without
     /// --trace" (`--verilator-dump-compat`).
     pub dump_lrm: bool,
+    /// IEEE 1800-2023 16.14.1 assertion semantics (every attempt evaluated and reported separately, actions
+    /// in the Reactive region); false (`--legacy-assertions`, implied by `--verilator-compat`) merges the
+    /// attempts that end at one tick and runs in the Active region, as Verilator does. The library
+    /// default is the LRM's, the state the elaboration tests exercise.
+    pub lrm_assertions: bool,
     /// `--coverage`: covergroups register in the coverage database and the run writes it.
     pub coverage: bool,
     /// `--coverage-user` (also implied by `--coverage`): the pass action of `cover` directives
@@ -143,6 +148,7 @@ impl Default for ElabOptions {
             model_prefix: "",
             trace: false,
             dump_lrm: false,
+            lrm_assertions: true,
             coverage: false,
             coverage_user: false,
             cover_actions: false,

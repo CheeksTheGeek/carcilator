@@ -19,6 +19,9 @@ driver (`xtask regress`) and the RTLMeter harness (`tools/bench/rtlmeter_carc.py
 | `inout` port of packed-struct type (23.3.3; Verilator #4925) | connected like any inout | the connection is dropped and the inner side floats (`t_tri_struct_packed` expects the `$stop`) | `--no-legacy-packed-inout` / `--legacy-packed-inout` |
 | Change terms of `always @(a or b)` at time 0 (9.4.2) | fire only on a change | fire once at time 0 (Verilator 5.053; master stopped doing so in #8911) | `--no-legacy-change-init` / `--legacy-change-init` |
 | `<=` in `always_comb`, `always_latch`, `always @*` (4.5, 4.6) | NBA region | executes as a blocking assignment, one `%Warning-COMBDLY` per process | `--no-comb-nba-blocking` / `--comb-nba-blocking` (`CARC_COMB_NBA_BLOCKING=1` too) |
+| Random number streams (18.14) | every process (static or `fork`ed) and every object has its own RNG seeded from its identity or its creator, so an extra draw in one process moves nothing in another | one global `vl_thread_rng` shared by every process, objects seeded at first use (the `t_x_rand_stability*`, `t_runflag_seed` goldens) | `--no-legacy-random-stream` / `--legacy-random-stream` (both engines, also a native model run by the generated `-cc --exe --main` driver, `Context::adopt_rng`) |
+| `$dumpfile`, `$dumpvars`, `$dumpoff`, `$dumpon`, `$dumpall`, `$dumplimit`, `$dumpflush` without `--trace*` (21.7.1) | write a four-state VCD (section "Process, synchronisation ..." below, lane v8-fvcd) | ignored (`-Info: $dumpvar ignored, as Verilated without --trace`) | `--dump-lrm` / `--no-dump-lrm` |
+| Concurrent assertions (16.9, 16.14.1, 16.14.3) | every attempt evaluated and reported separately (a `cover property` counts every attempt that succeeds); assertions and their `$past` chains run in the Reactive region, so an action block reads the values after the NBA updates of its clock edge (`Cx::lrm_assertions()`, `ElabOptions::lrm_assertions`) | attempts that end at one tick are merged and the assertion evaluates in the Active region, one tick behind an NBA-updated counter (see "Assertion semantics" below) | `--no-legacy-assertions` / `--legacy-assertions` |
 
 Not under the switch, because they are not choices of the run but properties of the checked-in
 design (they stay as the sections below describe): the interpreter's four-state comparison and
@@ -819,8 +822,8 @@ Definition with several instances is run by the event kernel instead. Test: `cra
 ## Assertion semantics: attempts, regions, deferred reports (lane v8-fsva)
 
 IEEE 1800-2023 is the default; the Verilator behaviour it replaces is selected by one hook,
-`Cx::lrm_assertions()` (`crates/carc-elab/src/expr.rs`), which the `--verilator-compat` switch of lane v8-lrmdef
-turns to `false` when the two lanes are merged (not wired in this lane: the option does not exist on its base).
+`Cx::lrm_assertions()` (`crates/carc-elab/src/expr.rs`), which `--verilator-compat` (or `--legacy-assertions`) turns to `false`
+(wired at integration v67; `ElabOptions::lrm_assertions`, default true in the library).
 It gates items 1 and 2 below; the others (3, 4, 5, 6) are plain fixes with no Verilator-compatible mode.
 
 1. **Every attempt is evaluated and reported separately (16.9, 16.14.1, 16.14.3).** Three attempts of
@@ -862,7 +865,7 @@ It gates items 1 and 2 below; the others (3, 4, 5, 6) are plain fixes with no Ve
   option Carcilator follows the LRM in both engines (`carcilator_trace::lrm`, the shared writer; levels and scope or
   variable arguments, `$dumpoff` as an x checkpoint, `x`/`z` bits with `--four-state`, vectors in shortest form,
   file default `dump.vcd`); a design that calls `$dumpvars` is built with every variable laid out (like `--trace`),
-  one that does not is unchanged. The cost is compile-time and layout: a design that *contains* `$dumpvars`, even behind `if ($test$plusargs("dump"))` and never executed, is built with the `--trace` layout (every variable kept, no dead-logic pruning, no static-partition shortcuts), where Verilator pays nothing; a testbench that guards it with `ifndef VERILATOR` (RTLMeter Caliptra) is not affected. `--no-dump-lrm` restores Verilator's behaviour (the regress shim passes it). With
+  one that does not is unchanged. The cost is compile-time and layout: a design that *contains* `$dumpvars`, even behind `if ($test$plusargs("dump"))` and never executed, is built with the `--trace` layout (every variable kept, no dead-logic pruning, no static-partition shortcuts), where Verilator pays nothing; a testbench that guards it with `ifndef VERILATOR` (RTLMeter Caliptra) is not affected. `--no-dump-lrm` (implied by `--verilator-compat`, which the regress shim passes) restores Verilator's behaviour. With
   `--trace`, `--trace-vcd`, `--trace-fst` or `--trace-saif` the Verilator-format writer is kept (two-state values,
   `$dumpvars` arguments and `$dumpoff`/`$dumpon` ignored, dump at the end of every eval, `$rootio`/model wrapper
   scopes, `--trace-*` filters). Not done: the interpreter has no writer for the `--trace*` format (tests with a C++
@@ -885,7 +888,7 @@ It gates items 1 and 2 below; the others (3, 4, 5, 6) are plain fixes with no Ve
   (`t_randomize_unpacked_struct_no_rand_members`).
 * **`$random(seed)`** (interpreter): the `seed` variable is inout as in `VL_RANDOM_SEEDED_II` (seed the thread
   stream with it, store the next seed back). The native generators still reject a place argument of `$random`.
-* **Regress shim** passes `--legacy-random-stream` (with `--no-dump-lrm`): Verilator's seed goldens
+* **Regress shim** passes `--verilator-compat` (which implies `--legacy-random-stream` and `--no-dump-lrm`): Verilator's seed goldens
   (`t_x_rand_stability*`, `t_runflag_seed`) are drawn from its single global stream. The interpreter model path
   (`-cc --exe` driver) used to ignore the flag (the model's steps run on the shared context).
 

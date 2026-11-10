@@ -445,6 +445,9 @@ fn lrm_defaults_and_verilator_compat() {
         ("legacy-change-init", false, true),
         ("comb-nba-blocking", false, true),
         ("legacy-packed-inout", false, true),
+        ("legacy-random-stream", false, true),
+        ("dump-lrm", true, false),
+        ("legacy-assertions", false, true),
     ];
     for (k, lrm, compat) in table {
         assert_eq!(parse("t.v").flag(k), lrm, "default of {k}");
@@ -470,6 +473,15 @@ fn lrm_defaults_and_verilator_compat() {
     assert!(parse("--legacy-change-init t.v").flag("legacy-change-init"));
     assert!(parse("--verilator-compat --cover-actions t.v").flag("cover-actions"));
     assert!(!parse("--no-fourstate t.v").flag("four-state"));
+    // the switches of the later rows are implied too, and each can be set back on its own
+    assert!(
+        !parse("--verilator-compat --no-legacy-random-stream t.v").flag("legacy-random-stream")
+    );
+    assert!(parse("--legacy-random-stream t.v").flag("legacy-random-stream"));
+    assert!(parse("--verilator-compat --dump-lrm t.v").flag("dump-lrm"));
+    assert!(!parse("--no-dump-lrm t.v").flag("dump-lrm"));
+    assert!(!parse("--verilator-compat --no-legacy-assertions t.v").flag("legacy-assertions"));
+    assert!(parse("--legacy-assertions t.v").flag("legacy-assertions"));
 }
 
 #[test]

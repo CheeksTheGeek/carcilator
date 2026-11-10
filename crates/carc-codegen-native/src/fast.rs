@@ -31,6 +31,7 @@ use std::rc::Rc;
 
 mod defn;
 mod layout;
+mod qfield;
 mod quad;
 mod scan;
 mod wide;

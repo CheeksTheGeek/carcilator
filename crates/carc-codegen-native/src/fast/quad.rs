@@ -17,6 +17,7 @@
 //! instance, converted with `Qn::from_bv`. What it writes: two-plane variables whole or in parts, and four-state
 //! locals; an operation not listed here makes the body fall back to the general emitter.
 
+use super::qfield;
 use super::*;
 use carc_ir::XBranch;
 
@@ -907,17 +908,7 @@ impl Fast<'_> {
     /// `Qn` expression of the `lw` bits `[off +: lw]` of the two-plane field `f` (a place expression: `s.v5`,
     /// `s.v5[p]`) of logical width `rw`, read from the limbs in place: no value of the whole field is made.
     fn field_sel(&self, f: &str, rw: u32, off: &Off, lw: u32) -> String {
-        const RT: &str = "carcilator_rt::native::qp";
-        match off {
-            Off::Never => format!("{}::all_x()", qpath(lw)),
-            Off::Const(0) if lw == rw => format!("{}::from_field(&{f})", qpath(rw)),
-            Off::Const(c) => format!("{RT}::qsel{}(&{f}, {rw}, {c}i64)", targs(lw)),
-            Off::Dyn(e) => format!(
-                "(match {e} {{ Some(lb) => {RT}::qsel{}(&{f}, {rw}, lb), None => {}::all_x() }})",
-                targs(lw),
-                qpath(lw)
-            ),
-        }
+        qfield::read_limbs(f, rw, off, lw)
     }
 
     /// `Qn` expression of the bits a place of a kernel cell, a four-state local or a native two-plane variable
@@ -950,7 +941,7 @@ impl Fast<'_> {
                 self.rd.push((pre.clone(), *v, *o));
                 let f = format!("{pre}.v{v}");
                 if l.root_w <= MAX_QUAD {
-                    let base = format!("{}::from_packed({f})", qpath(l.root_w));
+                    let base = qfield::read_packed(&f, l.root_w);
                     rooted(self, base, l.root_w)
                 } else {
                     Ok(ext(self.field_sel(&f, l.root_w, &l.off, l.w)))
@@ -965,7 +956,7 @@ impl Fast<'_> {
                     return unsup("element of an array wider than the typed limit");
                 }
                 if qw <= MAX_QUAD {
-                    let elem = |p: &str| format!("{}::from_packed({pre}.v{v}[{p}])", qpath(qw));
+                    let elem = |p: &str| qfield::read_packed(&format!("{pre}.v{v}[{p}]"), qw);
                     let base = match lin {
                         Off::Never => format!("{}::all_x()", qpath(qw)),
                         Off::Const(p) => elem(&format!("{p}usize")),
@@ -1125,21 +1116,13 @@ impl Fast<'_> {
         if w > MAX_QUAD {
             return self.store_qf_wide(&x, l, value, whole);
         }
-        let t = ty(2 * w);
         let q = self.sq(value, l.w)?;
         if whole {
-            return Ok(format!(
-                "{{ let q = {q}; {x} = (q.v as {t}) | ((q.u as {t}) << {w}); }}\n"
-            ));
+            return Ok(qfield::write_packed(&x, w, &q));
         }
         // Bits of the variable: both planes of the selected bits are replaced; a select outside
         // the variable (or an unknown index) drops the write (LRM 11.5.1).
-        let put = |lb: &str| {
-            format!(
-                "{{ let q = {q}; let o = {}::from_packed({x}).set_slice({lb}, q); {x} = (o.v as {t}) | ((o.u as {t}) << {w}); }}\n",
-                qpath(w)
-            )
-        };
+        let put = |lb: &str| qfield::write_packed_bits(&x, w, lb, &q);
         Ok(match &l.off {
             Off::Never => String::new(),
             Off::Const(c) => put(&format!("{c}i64")),
@@ -1218,15 +1201,14 @@ impl Fast<'_> {
     /// limbs): the whole variable, or bits of it (a select outside the variable drops the write).
     fn store_qf_wide(&mut self, x: &str, l: &Loc, value: &QSrc, whole: bool) -> Res<String> {
         const RT: &str = "carcilator_rt::native::quad";
-        const QP: &str = "carcilator_rt::native::qp";
         let (qw, lw) = (l.root_w, l.w);
         if qw <= QMAX && lw <= QMAX {
             // the planes are written into the field in place, no `BitVec`
             if whole {
-                return Ok(format!("{}.to_field(&mut {x});\n", self.sq(value, qw)?));
+                return Ok(qfield::write_limbs(x, &self.sq(value, qw)?));
             }
             let q = self.sq(value, lw)?;
-            let put = |lb: &str| format!("{QP}::qput(&mut {x}, {qw}, {lb}, {q});\n");
+            let put = |lb: &str| qfield::write_limbs_bits(x, qw, lb, &q);
             return Ok(match &l.off {
                 Off::Never => String::new(),
                 Off::Const(c) => put(&format!("{c}i64")),
@@ -1268,9 +1250,8 @@ impl Fast<'_> {
         if !matches!(l.off, Off::Const(0)) || l.w != qw || l.root_w != qw {
             return self.store_qa_bits(l, value, nba, qw);
         }
-        let t = ty(2 * qw);
         let q = self.qx_fit(value, qw)?;
-        let packed = format!("{{ let q = {q}; (q.v as {t}) | ((q.u as {t}) << {qw}) }}");
+        let packed = qfield::pack(&q, qw);
         let (pre, v, o, lin) = match &l.root {
             Root::Arr(p, v, o, lin) => (p.clone(), *v, *o, lin.clone()),
             _ => return unsup("not a two-plane array"),
@@ -1314,9 +1295,9 @@ impl Fast<'_> {
                     "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {pre}.q{v}.push(({p}, {RT}::qa_put::<{n}>({qw}, lb, &{val}), {RT}::qa_mask::<{n}>({qw}, lb, {w}))); }} }}\n"
                 )
             } else if typed && whole {
-                format!("{val}.to_field(&mut {pre}.v{v}[{p}]);\n")
+                qfield::write_limbs(&format!("{pre}.v{v}[{p}]"), &val)
             } else if typed {
-                format!("{QP}::qput(&mut {pre}.v{v}[{p}], {qw}, {lb}, {val});\n")
+                qfield::write_limbs_bits(&format!("{pre}.v{v}[{p}]"), qw, lb, &val)
             } else if whole {
                 format!("{RT}::stq_wide(&mut {pre}.v{v}[{p}], &{val}, {qw});\n")
             } else {

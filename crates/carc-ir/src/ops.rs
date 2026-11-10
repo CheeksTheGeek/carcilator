@@ -326,6 +326,17 @@ pub enum AggOp {
     Shuffle,
     /// `map` (LRM 7.12.5): same shape as the source, each element replaced by the `with` value.
     Map,
+    /// A reference to an element of a queue, dynamic array or associative array for a `ref` formal
+    /// (LRM 13.5.2): `target` is the element place (`Index(container, i)`), the result is a handle to a
+    /// one-field box object of the element's type that now stands in for the element (it moves with
+    /// the element when the container changes and outlives the element's removal), so `ClassField(box,
+    /// 0)` is the element for as long as the reference is held. Each call must be matched by
+    /// `UnboxElem`.
+    BoxElem,
+    /// The end of a reference taken with `BoxElem`: `target` is the container place and `args = [box]`;
+    /// once the last reference ends, the box in the container (if the element still exists) is
+    /// replaced by the value in it.
+    UnboxElem,
 }
 
 /// How a `Write` is scheduled (spec section 4.2).

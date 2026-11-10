@@ -46,6 +46,9 @@ pub(crate) struct Cx<'a, 'd> {
     pub tree: &'a crate::defs::InstTree,
     pub pkgs: &'a crate::defs::PkgTable,
     pub classes: &'a crate::class::ClassTable,
+    /// Every class with its methods (virtual dispatch of by-reference calls, `Lower::virtual_chain`);
+    /// empty where calls are not cloned.
+    pub class_infos: &'a [crate::class::ClassInfo<'d>],
     pub me: usize,
     pub msgs: Vec<Msg>,
     pub locs: Locs<'d>,
@@ -295,6 +298,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Inside the expansion of a `with` clause: the local holding `item.index`.
     pub with_index: Option<(LocalId, TypeId)>,
     pub inited: HashSet<SymbolId>,
+    /// Automatic locals living in a box object (`ClassTable::boxed`): the local holding the box
+    /// handle, the box class type and the value type.
+    pub boxes: HashMap<SymbolId, (LocalId, TypeId, TypeId)>,
     /// Compound assignment: the current value of the left-hand side, for `LValueReference`.
     pub lv_stack: Vec<(Place, TypeId, ValueId)>,
     /// Set by an rvalue select: the outermost unpacked select clamps an out-of-range index to the
@@ -405,6 +411,12 @@ pub(crate) struct LTerm<'d> {
     pub expr: Expression<'d>,
     pub edge: sv_lang::EdgeKind,
     pub guard: Option<Expression<'d>>,
+    /// The signals the expression reads are found where the wait loop starts (`Lower::wait_event`),
+    /// not when the control is read: the expression is not a plain signal, or its address depends
+    /// on a value that can change while waiting.
+    pub in_loop: bool,
+    /// The terms of the control that this signal event produced (a range of `EventExpr::terms`).
+    pub range: (usize, usize),
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
@@ -415,6 +427,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             locals: HashMap::new(),
             with_index: None,
             inited: HashSet::new(),
+            boxes: HashMap::new(),
             lv_stack: Vec::new(),
             clamp_mid: false,
             queue_stack: Vec::new(),
@@ -1117,6 +1130,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if let Some(&v) = self.cx.info().iface_var_of.get(&sym.id()) {
             return Some((Place::Var(v), self.var_ty(v)));
         }
+        // `outer.mid.w` naming a variable of a block of the running process (LRM 9.3.4): it is
+        // that process's own local.
+        if owner.is_none() && matches!(sym.kind(), YK::Variable | YK::FormalArgument) {
+            let mut cur = sym.parent();
+            while let Some(s) = cur {
+                if s.kind() == YK::InstanceBody {
+                    break;
+                }
+                if s.kind() == YK::StatementBlock && !self.cx.info().var_of.contains_key(&sym.id())
+                {
+                    return self.sym_place(sym, span);
+                }
+                cur = s.parent();
+            }
+        }
         let (t, tdef, name) = self.hier_target(sym, span, owner)?;
         let Some(&v) = self.cx.all[tdef].var_by_name.get(&name) else {
             self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));
@@ -1295,6 +1323,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return Some((Place::Var(self.cx.shadow_of(v)), ty));
             }
             return Some((Place::Var(v), ty));
+        }
+        if let Some(&(h, cty, vty)) = self.boxes.get(&id) {
+            let hv = self.b.read(Place::Local(h), cty);
+            return Some((
+                Place::ClassField(hv, carc_ir::id::<carc_ir::FieldId>(0)),
+                vty,
+            ));
         }
         if let Some(&(l, t)) = self.locals.get(&id) {
             return Some((Place::Local(l), t));
@@ -2162,6 +2197,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     fn expr_inner(&mut self, e: Expression<'d>, t: &Type<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
+        // an event used as a value: the object number of a dynamic event (`events.rs`)
+        if t.canonical().is_event()
+            && let Some(v) = self.ev_value(e)
+        {
+            return v;
+        }
         match e.kind() {
             EK::StringLiteral => {
                 if t.canonical().is_string() {
@@ -3127,6 +3168,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if st.is_null() && tc.is_class() {
             return self.b.konst(ty, Const::Null);
         }
+        if st.is_null() && tc.is_event() {
+            // the null event: object 0
+            let ht = self.b.types().bits(32, false, false);
+            return self.b.konst(ht, Const::uint(32, 0));
+        }
         if st.is_null() && tc.is_chandle() {
             self.set_loc(sp);
             return self.b.konst(ty, Const::uint(64, 0));
@@ -3366,7 +3412,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         {
             return self.short_circuit(op, l, r, sp);
         }
-        let (a, b) = if is_vif(l) || is_vif(r) {
+        let is_ev = |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_event());
+        let (a, b) = if is_ev(l) || is_ev(r) {
+            // events compare as objects: the object numbers, `null` being 0
+            let h = |me: &mut Self, x: Expression<'d>| match me.ev_value(x) {
+                Some(v) => v,
+                None => me.expr(x),
+            };
+            (h(self, l), h(self, r))
+        } else if is_vif(l) || is_vif(r) {
             // `vif == null`: the null side is the zero handle.
             let h = |me: &mut Self, x: Expression<'d>| {
                 if x.expr_type().is_some_and(|t| t.canonical().is_null()) {
@@ -3388,8 +3442,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             (self.expr(l), self.expr(r))
         };
         self.set_loc(sp);
-        if l.expr_type()
-            .is_some_and(|t| t.canonical().is_class() || t.canonical().is_null())
+        if !is_ev(l)
+            && !is_ev(r)
+            && l.expr_type()
+                .is_some_and(|t| t.canonical().is_class() || t.canonical().is_null())
         {
             let ne = matches!(op, BinaryOp::Inequality | BinaryOp::CaseInequality);
             return self.handle_compare(a, b, ne, ty);
@@ -3895,6 +3951,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if compound {
             self.lv_stack.pop();
         }
+        // `e1 = e2` of dynamic events: the variable becomes a reference to the object `e2`
+        // names now (`events.rs`: stored as the object number plus one)
+        if !compound
+            && lhs.expr_type().is_some_and(|t| t.canonical().is_event())
+            && !matches!(self.b.types().get(pty), carc_ir::Type::Event)
+        {
+            let one = self.b.uint(32, 1);
+            val = self.b.bin(BinOp::Add, val, one);
+        }
         // A procedural assignment of a Z literal makes its target a tri-state driver
         // (V3Tristate): the variable becomes a net the processes drive (`zset`).
         if self.cx.proc_item
@@ -4245,15 +4310,85 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let mut copy_back = Vec::new();
         let n_explicit = self.explicit_arg_count(e);
         // `ref` (and event) actuals bound by reference: see `Cx::allow_clones`.
+        // A class method that is not called through the virtual table (`c.t(v)` with `t` not
+        // virtual, or `super.t(v)`) is cloned into the calling definition like a package function,
+        // with the receiver as its leading argument.
+        let method_clones = std::env::var_os("CARC_NO_REF_METHOD_CLONES").is_none();
+        // A virtual call is a chain of tests on the receiver's class, each leading to the clone of the
+        // method that class runs (`virtual_chain`).
+        let chain = match callee {
+            Callee::Virtual(_, slot)
+                if self.cx.allow_clones
+                    && method_clones
+                    && formals.iter().any(|f| {
+                        f.formal_argument_direction() == sv_lang::ArgumentDirection::Ref
+                    }) =>
+            {
+                self.virtual_chain(sub, slot)
+            }
+            _ => None,
+        };
         let by_ref_ok = self.cx.allow_clones
-            && own.is_some()
+            && (own.is_some()
+                || matches!(callee, Callee::Pkg(..))
+                || (method_clones
+                    && (matches!(callee, Callee::Method(..) | Callee::Static(..))
+                        || chain.is_some())))
             && std::env::var_os("CARC_NO_REF_CLONES").is_none();
         let mut binds: Vec<(SymbolId, Place)> = Vec::new();
+        // the position of each bound formal (an overriding method has formals of its own)
+        let mut bind_pos: Vec<usize> = Vec::new();
         let mut hole_vals: Vec<ValueId> = Vec::new();
+        let mut unboxes: Vec<(Place, ValueId)> = Vec::new();
         for (i, a) in actuals.iter().enumerate() {
             let dir = formals.get(i).map_or(sv_lang::ArgumentDirection::In, |f| {
                 f.formal_argument_direction()
             });
+            // an element of a queue, dynamic array or associative array: the callee holds a box that
+            // stands in for the element while the call lasts (`AggOp::BoxElem`, LRM 13.5.2)
+            if by_ref_ok
+                && dir == sv_lang::ArgumentDirection::Ref
+                && let Some(f) = formals.get(i)
+                && is_dynamic_element(*a)
+                && std::env::var_os("CARC_NO_ELEM_BOXES").is_none()
+                && let Some(ety) = a.expr_type().and_then(|t| self.lty(&t).ok())
+                && let Some(&bcls) = self.cx.classes.elem_boxes.get(&ety)
+                && self.real_mismatch(Some(*f), ety).is_none()
+                && let Some((p @ Place::Index(..), _)) = self.place(*a)
+                && matches!(
+                    p.root(),
+                    Some(
+                        Place::Var(_)
+                            | Place::Hier(..)
+                            | Place::Pkg(..)
+                            | Place::ClassField(..)
+                            | Place::ClassStatic(..)
+                    )
+                )
+            {
+                self.set_loc(sp);
+                let bx = self.b.emit(
+                    bcls,
+                    Op::Agg {
+                        op: AggOp::BoxElem,
+                        target: p.clone(),
+                        args: vec![],
+                        with: None,
+                    },
+                );
+                if let Place::Index(base, _) = p {
+                    unboxes.push((*base, bx));
+                }
+                let mut tmpl = Place::ClassField(bx, carc_ir::id::<carc_ir::FieldId>(0));
+                tmpl.values_mut(&mut |v| {
+                    let k = hole_vals.len();
+                    hole_vals.push(*v);
+                    *v = carc_ir::id::<ValueId>(k);
+                });
+                binds.push((f.id(), tmpl));
+                bind_pos.push(i);
+                continue;
+            }
             if by_ref_ok
                 && let Some(f) = formals.get(i)
                 && (dir == sv_lang::ArgumentDirection::Ref
@@ -4282,6 +4417,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     *v = carc_ir::id::<ValueId>(k);
                 });
                 binds.push((f.id(), tmpl));
+                bind_pos.push(i);
                 continue;
             }
             if dir == sv_lang::ArgumentDirection::In {
@@ -4339,33 +4475,114 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         self.set_loc(sp);
         let mut callee = callee;
+        // `(class tested, clone)` per implementation of a virtual call, most derived first
+        let mut targets: Vec<(Option<carc_ir::ClassId>, carc_ir::FuncId)> = Vec::new();
         if !binds.is_empty() {
             let hole_tys: Vec<TypeId> = hole_vals.iter().map(|v| self.b.ty(*v)).collect();
-            let key = (sub.id(), binds.clone(), hole_tys.clone());
-            let fid = match self.cx.clone_ids.get(&key) {
-                Some(f) => *f,
-                None => {
-                    let base = self.cx.info().func_syms.len();
-                    let f = carc_ir::id::<carc_ir::FuncId>(base + self.cx.clone_reqs.len());
-                    self.cx.clone_reqs.push(CloneReq {
-                        id: f,
-                        sym: sub,
-                        binds,
-                        hole_tys,
-                    });
-                    self.cx.clone_ids.insert(key, f);
-                    f
+            let clone_of = |this: &mut Self, msym: Symbol<'d>| -> carc_ir::FuncId {
+                // the bound formals of `msym`, by position
+                let mine: Vec<Symbol<'d>> = msym.subroutine_arguments().collect();
+                let binds_m: Vec<(SymbolId, Place)> = binds
+                    .iter()
+                    .zip(&bind_pos)
+                    .filter_map(|((_, p), k)| Some((mine.get(*k)?.id(), p.clone())))
+                    .collect();
+                let key = (msym.id(), binds_m.clone(), hole_tys.clone());
+                match this.cx.clone_ids.get(&key) {
+                    Some(f) => *f,
+                    None => {
+                        let base = this.cx.info().func_syms.len();
+                        let f = carc_ir::id::<carc_ir::FuncId>(base + this.cx.clone_reqs.len());
+                        this.cx.clone_reqs.push(CloneReq {
+                            id: f,
+                            sym: msym,
+                            binds: binds_m,
+                            hole_tys: hole_tys.clone(),
+                        });
+                        this.cx.clone_ids.insert(key, f);
+                        f
+                    }
                 }
             };
-            callee = Callee::Func(fid);
-            let mut a2: Vec<Arg> = hole_vals.iter().map(|v| Arg::Val(*v)).collect();
+            if let (Some(chain), Callee::Virtual(..)) = (&chain, &callee) {
+                for (cls, msym) in chain {
+                    let f = clone_of(self, *msym);
+                    targets.push((Some(*cls), f));
+                }
+            }
+            let f = clone_of(self, sub);
+            targets.push((None, f));
+            // the receiver of a method clone is its leading argument (`this`)
+            let recv_arg = match &callee {
+                Callee::Method(h, ..) | Callee::Virtual(h, _) => Some(*h),
+                _ => None,
+            };
+            callee = Callee::Func(f);
+            let mut a2: Vec<Arg> = recv_arg.into_iter().map(Arg::Val).collect();
+            a2.extend(hole_vals.iter().map(|v| Arg::Val(*v)));
             a2.extend(args);
             args = a2;
         }
         let call = match multi {
             Some((h, cs)) => self.vif_dispatch(h, cs, args, ty),
+            None if targets.len() > 1 => {
+                // virtual: the first test that holds picks the clone
+                let recv = match args.first() {
+                    Some(Arg::Val(h)) => *h,
+                    _ => return self.poison(ty),
+                };
+                let void = self.b.types().void();
+                let res = (ty != void).then(|| self.b.local("$vcall", ty));
+                let join = self.b.new_block();
+                let bit = self.b.types().bits(1, false, false);
+                for (cls, f) in &targets {
+                    let skip = match cls {
+                        Some(c) => {
+                            let hit = self.b.emit(bit, Op::InstanceOf(recv, *c));
+                            let (then_blk, else_blk) = (self.b.new_block(), self.b.new_block());
+                            self.b.branch(hit, then_blk, else_blk);
+                            self.b.switch_to(then_blk);
+                            Some(else_blk)
+                        }
+                        None => None,
+                    };
+                    let v = self.b.emit(
+                        ty,
+                        Op::Call {
+                            callee: Callee::Func(*f),
+                            args: args.clone(),
+                        },
+                    );
+                    if let Some(r) = res {
+                        self.b.write(Place::Local(r), v, WriteKind::Blocking);
+                    }
+                    self.b.jump(join);
+                    if let Some(e) = skip {
+                        self.b.switch_to(e);
+                    }
+                }
+                self.b.switch_to(join);
+                match res {
+                    Some(r) => self.b.read(Place::Local(r), ty),
+                    // a void call: nothing reads the value
+                    None => recv,
+                }
+            }
             None => self.b.emit(ty, Op::Call { callee, args }),
         };
+        // the references to queue / array elements end with the call
+        for (cont, bx) in unboxes {
+            let void = self.b.types().void();
+            self.b.emit(
+                void,
+                Op::Agg {
+                    op: AggOp::UnboxElem,
+                    target: cont,
+                    args: vec![bx],
+                    with: None,
+                },
+            );
+        }
         for (p, tmp, tty, cty) in copy_back {
             let v = self.b.read(Place::Local(tmp), tty);
             let v = if tty == cty {
@@ -4376,6 +4593,49 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.b.write(p, v, WriteKind::Blocking);
         }
         call
+    }
+
+    /// The overriders of the virtual method `sub` (virtual-table slot `slot`) as `(class, method)`, the
+    /// most derived class first: a receiver of the first class in the list it is an instance of runs
+    /// that method, any other receiver runs `sub`. `None` when a candidate is only a prototype.
+    fn virtual_chain(
+        &self,
+        sub: Symbol<'d>,
+        slot: u32,
+    ) -> Option<Vec<(carc_ir::ClassId, Symbol<'d>)>> {
+        let table = self.cx.classes;
+        let base = table.method.get(&sub.id())?.class;
+        let derives = |mut c: carc_ir::ClassId, anc: carc_ir::ClassId| {
+            let mut depth = 0usize;
+            loop {
+                if c == anc {
+                    return Some(depth);
+                }
+                c = table.base.get(c.index()).copied().flatten()?;
+                depth += 1;
+            }
+        };
+        let mut out: Vec<(usize, carc_ir::ClassId, Symbol<'d>)> = Vec::new();
+        for ci in self.cx.class_infos {
+            let Some(depth) = derives(ci.id, base).filter(|d| *d > 0) else {
+                continue;
+            };
+            for m in ci.methods.iter().flatten() {
+                let own = table
+                    .method
+                    .get(&m.id())
+                    .is_some_and(|x| x.slot == Some(slot) && x.class == ci.id);
+                if !own {
+                    continue;
+                }
+                if m.kind() != YK::Subroutine {
+                    return None;
+                }
+                out.push((depth, ci.id, *m));
+            }
+        }
+        out.sort_by_key(|b| std::cmp::Reverse(b.0));
+        Some(out.into_iter().map(|(_, c, m)| (c, m)).collect())
     }
 
     /// The CIR type of formal `f` when it is real and the actual's type `actual` is integral or
@@ -4773,6 +5033,18 @@ fn bounds_of(w: u32, signed: bool) -> (i128, i128) {
 /// Does the actual `e` select an element of a dynamically sized array, queue or associative
 /// array? Such a `ref` argument may be outdated while the callee runs (LRM 13.5.2: the element
 /// goes on existing for the callee), so it stays a copy, not a place.
+/// Is `e` itself an element select of a queue, dynamic array or associative array (`q[i]`, not a
+/// member or part of one)?
+pub(crate) fn is_dynamic_element(e: Expression<'_>) -> bool {
+    e.kind() == EK::ElementSelect
+        && e.operands().first().is_some_and(|base| {
+            base.expr_type().is_some_and(|t| {
+                let t = t.canonical();
+                t.is_queue() || t.is_associative_array() || t.is_dynamically_sized_array()
+            })
+        })
+}
+
 fn names_dynamic_element(e: Expression<'_>) -> bool {
     let mut cur = e;
     loop {

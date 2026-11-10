@@ -184,6 +184,14 @@ pub(crate) struct DefInfo<'d> {
     /// `output x`): a connection of such an output to a net of the parent merges the two nets
     /// (IEEE 1800-2023 23.3.3.1, net collapsing).
     pub wire_ports: HashSet<VarId>,
+    /// Event variables used as objects (`events.rs`), by symbol.
+    pub ev_dyn: HashSet<SymbolId>,
+    /// Dynamic event variable to its first object in the pool (`__Vevpool`).
+    pub ev_base: HashMap<VarId, u32>,
+    /// Objects handed out so far (object 0 is `null`).
+    pub ev_next: u32,
+    /// The pool of event objects, when the definition has dynamic events.
+    pub ev_pool: Option<VarId>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -829,6 +837,10 @@ impl<'d> P1<'d> {
                     port_inits: HashMap::new(),
                     udp_init: Vec::new(),
                     wire_ports: HashSet::new(),
+                    ev_dyn: HashSet::new(),
+                    ev_base: HashMap::new(),
+                    ev_next: 1,
+                    ev_pool: None,
                 });
                 (i, true)
             }
@@ -957,6 +969,7 @@ impl<'d> P1<'d> {
         let did: DefId = carc_ir::id(di);
         let (alias_group, alias_ok) = net_alias_groups(members);
         let mut alias_var: HashMap<SymbolId, carc_ir::VarId> = HashMap::new();
+        self.infos[di].ev_dyn = crate::events::dynamic_events(members);
         for (m, prefix) in members {
             let name = format!("{prefix}{}", m.name());
             match m.kind() {
@@ -973,6 +986,13 @@ impl<'d> P1<'d> {
                 YK::ProceduralBlock | YK::Subroutine => {
                     if let Some(b) = m.body() {
                         self.classes.declare_calls(&mut self.out, b.as_sem_node());
+                        if std::env::var_os("CARC_NO_REF_BOXES").is_none() {
+                            self.classes.scan_ref_locals(
+                                &mut self.out,
+                                self.mode.four_state,
+                                b.as_sem_node(),
+                            );
+                        }
                     }
                 }
                 _ => {}
@@ -1047,6 +1067,13 @@ impl<'d> P1<'d> {
                         ));
                         continue;
                     }
+                    // an event used as an object is a handle into the definition's pool
+                    let (ty, ev_objs) = match crate::events::handle_type(&mut self.out.types, ty) {
+                        Some((h, n)) if !is_net && self.infos[di].ev_dyn.contains(&m.id()) => {
+                            (h, Some(n))
+                        }
+                        _ => (ty, None),
+                    };
                     let proc_tri = !is_net
                         && self
                             .mode
@@ -1111,9 +1138,14 @@ impl<'d> P1<'d> {
                         info.wire_ports.insert(v);
                     }
                     info.var_of.insert(m.id(), v);
+                    if let Some(n) = ev_objs {
+                        info.ev_base.insert(v, info.ev_next);
+                        info.ev_next += n;
+                    }
                     // `event e2 = e1;` makes `e2` another name of the same synchronisation
                     // object (LRM 15.5.5): in a declaration it is a static alias.
                     if !is_net
+                        && ev_objs.is_none()
                         && m.declared_type()
                             .or_else(|| m.value_type())
                             .is_some_and(|t| t.canonical().is_event())
@@ -1260,6 +1292,32 @@ impl<'d> P1<'d> {
                     m.name()
                 )),
             }
+        }
+        // The pool of event objects the dynamic events of this definition refer to.
+        if self.infos[di].ev_next > 1 {
+            let n = self.infos[di].ev_next;
+            let ev = self.out.types.event();
+            let ty = self.out.types.unpacked(
+                ev,
+                carc_ir::Range {
+                    left: 0,
+                    right: n as i32 - 1,
+                },
+            );
+            let v = self.out.defs[did].vars.push(Var {
+                name: Symbol::new("__Vevpool"),
+                ty,
+                kind: VarKind::Variable {
+                    lifetime: Lifetime::Static,
+                },
+                init: None,
+                attrs: VarAttrs::default(),
+                loc: SrcLoc::NONE,
+            });
+            let info = &mut self.infos[di];
+            info.ev_pool = Some(v);
+            info.var_ty.push(ty);
+            info.var_syms.push(None);
         }
         // Funcs need placeholders so FuncIds are valid before the bodies exist; the worker pushes
         // the real ones in the same order.
@@ -1874,6 +1932,7 @@ fn elaborate_in(
             &tree,
             &pkgs,
             &classes.table,
+            &classes.infos,
             i,
             def,
             seed_types.clone(),
@@ -2157,6 +2216,7 @@ fn build_def<'d>(
     tree: &InstTree,
     pkgs: &PkgTable,
     classes: &ClassTable,
+    class_infos: &[crate::class::ClassInfo<'d>],
     me: usize,
     mut def: Definition,
     mut types: TypeTable,
@@ -2169,6 +2229,7 @@ fn build_def<'d>(
         tree,
         pkgs,
         classes,
+        class_infos,
         me,
         msgs: Vec::new(),
         locs: Locs::new(design),
@@ -2269,7 +2330,21 @@ fn build_def<'d>(
         let b = BodyBuilder::new(&mut types);
         let mut lw = Lower::new(&mut cx, b);
         lw.expr4 = lw.cx.expr4_item();
-        let v = lw.expr(init);
+        let v = if info.ev_base.contains_key(&carc_ir::id::<VarId>(vi)) {
+            // a dynamic event starts as a reference to the object of `init` (or `null`)
+            let mut x = init;
+            while x.kind() == sv_lang_kinds::ExpressionKind::Conversion {
+                match x.operands().first().copied().or_else(|| x.operand()) {
+                    Some(y) => x = y,
+                    None => break,
+                }
+            }
+            let obj = lw.ev_value(x).unwrap_or_else(|| lw.expr(init));
+            let one = lw.b.uint(32, 1);
+            lw.b.bin(carc_ir::BinOp::Add, obj, one)
+        } else {
+            lw.expr(init)
+        };
         lw.expr4 = false;
         let v = lw.fit(v, ty);
         // Line coverage counts a module variable's initialiser as an `initial` block.
@@ -2446,7 +2521,30 @@ fn build_def<'d>(
     let mut ci = 0;
     while ci < cx.clone_reqs.len() {
         let req = cx.clone_reqs[ci].clone();
-        let (mut func, body) = lower_func_ex(&mut cx, &mut types, req.sym, None, Some(&req));
+        // a class method: its class as the method context (`this` is the leading parameter)
+        let stub = req
+            .sym
+            .parent()
+            .filter(|p| p.kind() == YK::ClassType)
+            .and_then(|p| {
+                let (&id, &ty) = (cx.classes.id.get(&p.id())?, cx.classes.ty.get(&p.id())?);
+                Some(crate::class::ClassInfo {
+                    id,
+                    sym: p,
+                    ty,
+                    props: Vec::new(),
+                    statics: Vec::new(),
+                    methods: Vec::new(),
+                    covergroups: Vec::new(),
+                    rand_fn: None,
+                })
+            });
+        let mcx = stub.as_ref().map(|info| crate::class::MethodCx {
+            info,
+            is_ctor: false,
+        });
+        let (mut func, body) =
+            lower_func_ex(&mut cx, &mut types, req.sym, mcx.as_ref(), Some(&req));
         func.body = def.bodies.push(body);
         let id = def.funcs.push(func);
         debug_assert_eq!(id, req.id);
@@ -2454,7 +2552,12 @@ fn build_def<'d>(
     }
     crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
     crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
-    finish_waits(&mut cx, &mut types, &mut def.bodies);
+    finish_waits(
+        &mut cx,
+        &mut types,
+        &mut def.bodies,
+        def.procs.as_mut_slice(),
+    );
     let ptv = std::mem::take(&mut cx.ptv);
     DefOut {
         def,
@@ -2512,6 +2615,7 @@ pub(crate) fn finish_waits<'d>(
     cx: &mut Cx<'_, 'd>,
     types: &mut TypeTable,
     bodies: &mut carc_ir::IndexVec<carc_ir::BodyId, carc_ir::Body>,
+    procs: &mut [carc_ir::Process],
 ) {
     use crate::expr::WAIT_BODY_BASE;
     let pending = std::mem::take(&mut cx.waits);
@@ -2531,12 +2635,34 @@ pub(crate) fn finish_waits<'d>(
         }
         ids.push(bodies.push(body));
     }
+    // the `iff` guards of the leading event controls of `always` blocks
+    for p in procs.iter_mut() {
+        if let Sensitivity::Explicit(e) = &mut p.sens {
+            for t in &mut e.terms {
+                if let Some(b) = &mut t.iff
+                    && b.index() >= WAIT_BODY_BASE
+                {
+                    *b = ids[b.index() - WAIT_BODY_BASE];
+                }
+            }
+        }
+    }
     for body in bodies.iter_mut() {
         for blk in body.blocks.iter_mut() {
             if let carc_ir::Terminator::WaitCond { cond_body, .. } = &mut blk.term {
                 let k = cond_body.index();
                 if k >= WAIT_BODY_BASE {
                     *cond_body = ids[k - WAIT_BODY_BASE];
+                }
+            }
+            // the `iff` guards of event controls are bodies of the same kind
+            if let carc_ir::Terminator::Wait { event, .. } = &mut blk.term {
+                for t in &mut event.terms {
+                    if let Some(b) = &mut t.iff
+                        && b.index() >= WAIT_BODY_BASE
+                    {
+                        *b = ids[b.index() - WAIT_BODY_BASE];
+                    }
                 }
             }
         }
@@ -2592,6 +2718,7 @@ fn build_pkg<'d>(
         tree,
         pkgs,
         classes,
+        class_infos: &[],
         // Only used for definition-scope lookups, which never match a package symbol.
         me: 0,
         msgs: Vec::new(),
@@ -2655,7 +2782,7 @@ fn build_pkg<'d>(
         let body = lw.b.finish();
         pkg.vars[v].init = Some(pkg.bodies.push(body));
     }
-    finish_waits(&mut cx, &mut types, &mut pkg.bodies);
+    finish_waits(&mut cx, &mut types, &mut pkg.bodies, &mut []);
     PkgOut {
         pkg,
         types,
@@ -3050,17 +3177,31 @@ fn lower_proc<'d>(
     // `@(posedge clk iff en)`: the body runs only when the guard holds as the event fires. An
     // assertion reads the guard as the preponed (sampled) value.
     if let Some(g) = lw.event_guard.take() {
-        let c = if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion {
-            lw.sampled_bit(g)
+        let at_event = asrt.kind() != sv_lang_kinds::StatementKind::ConcurrentAssertion
+            && std::env::var_os("CARC_NO_IFF_AT_EVENT").is_none()
+            && matches!(sens, Sensitivity::Explicit(_));
+        if let (true, Sensitivity::Explicit(e)) = (at_event, &mut sens) {
+            // LRM 9.4.2.3: the guard is evaluated when the signal has its event, not when the body
+            // runs: the terms carry a guard body that the kernel evaluates at the update
+            let k = lw.cx.waits.len();
+            lw.cx.waits.push(g);
+            let id = carc_ir::id(crate::expr::WAIT_BODY_BASE + k);
+            for t in &mut e.terms {
+                t.iff = Some(id);
+            }
         } else {
-            let v = lw.expr(g);
-            lw.cond_bit(v)
-        };
-        let (run, skip) = (lw.b.new_block(), lw.b.new_block());
-        lw.b.branch(c, run, skip);
-        lw.b.switch_to(skip);
-        lw.b.ret(None);
-        lw.b.switch_to(run);
+            let c = if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion {
+                lw.sampled_bit(g)
+            } else {
+                let v = lw.expr(g);
+                lw.cond_bit(v)
+            };
+            let (run, skip) = (lw.b.new_block(), lw.b.new_block());
+            lw.b.branch(c, run, skip);
+            lw.b.switch_to(skip);
+            lw.b.ret(None);
+            lw.b.switch_to(run);
+        }
     }
     lw.start_epoch(st);
     lw.stmt(st);

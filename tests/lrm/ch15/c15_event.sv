@@ -194,3 +194,87 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE null_waiters
+module t;
+  event e; int n = 0;
+  initial begin
+    fork begin @e; n++; end join_none
+    #1 e = null;
+    #1 -> e;
+    #1 chk("15.5.5.2.null-waiters-never-wake", n == 0);
+    $finish;
+  end
+endmodule
+//// PROBE decl_alias_reassign
+module t;
+  event e1, e3; event e2 = e1; int n2 = 0, n3 = 0;
+  initial begin
+    fork begin forever @e2 n2++; end begin forever @e3 n3++; end join_none
+    #1 e1 = e3; -> e1;
+    #1 chk("15.5.5.1.decl-alias-keeps-old-object", n2 == 0 && n3 == 1);
+    -> e2;
+    #1 chk("15.5.5.1.decl-alias-old-object-triggers", n2 == 1 && n3 == 1);
+    $finish;
+  end
+endmodule
+//// PROBE array_elem
+module t;
+  event ea [2]; event p; int n = 0, m = 0;
+  initial begin
+    p = ea[1];
+    fork begin @(ea[1]); n++; end begin @(ea[0]); m++; end join_none
+    #1 -> p;
+    #1 chk("15.5.5.1.array-element-merge", n == 1 && m == 0);
+    #1 -> ea[0];
+    #1 chk("15.5.5.1.array-element-own-object", m == 1);
+    $finish;
+  end
+endmodule
+//// PROBE event_arg
+module t;
+  event e1, e2; int n = 0;
+  task automatic trig(event x); -> x; endtask
+  initial begin
+    e1 = e2;
+    fork begin @e2; n++; end join_none
+    #1 trig(e1);
+    #1 chk("15.5.5.1.event-argument-of-merged", n == 1);
+    $finish;
+  end
+endmodule
+//// PROBE cond_arm
+module t;
+  event a, b, c; bit s = 1; int na = 0, nb = 0;
+  initial begin
+    c = s ? a : b;
+    fork begin forever @a na++; end begin forever @b nb++; end join_none
+    #1 -> c;
+    #1 chk("15.5.5.1.conditional-source", na == 1 && nb == 0);
+    $finish;
+  end
+endmodule
+//// PROBE two_instances
+module sub(input int k);
+  event e, f; int n = 0;
+  initial begin
+    if (k == 1) e = f;
+    fork begin @e; n++; end join_none
+    #1 -> f;
+    #1 begin if (k == 0) chk("15.5.5.1.instance-0-own-object", n == 0); else chk("15.5.5.1.instance-1-merged", n == 1); end
+  end
+endmodule
+module t;
+  sub s0(0); sub s1(1);
+  initial #5 $finish;
+endmodule
+//// PROBE trigger_through_assign_chain
+module t;
+  event a, b, c; int n = 0;
+  initial begin
+    b = a; c = b;
+    fork begin @a; n++; end join_none
+    #1 -> c;
+    #1 chk("15.5.5.1.chain-trigger-via-last", n == 1);
+    $finish;
+  end
+endmodule

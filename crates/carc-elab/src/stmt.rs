@@ -96,6 +96,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             if m.kind() != YK::Variable {
                 continue;
             }
+            self.alloc_box(m);
             let Some(init) = m.initializer() else {
                 continue;
             };
@@ -117,6 +118,34 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let v = self.fit(v, ty);
             self.b.write(p, v, WriteKind::Blocking);
         }
+    }
+
+    /// An automatic local passed to a `ref` formal lives in a box object created each time its
+    /// declaration is reached (LRM 13.5.2: the callee holds a reference to the variable).
+    fn alloc_box(&mut self, m: sv_lang::Symbol<'d>) {
+        let Some(&(cty, vty)) = self.cx.classes.boxed.get(&m.id()) else {
+            return;
+        };
+        let ty = m
+            .declared_type()
+            .or_else(|| m.value_type())
+            .and_then(|t| self.lty(&t).ok());
+        if ty != Some(vty) {
+            return;
+        }
+        let fresh = match self.boxes.get(&m.id()) {
+            Some(&(h, _, _)) => h,
+            None => self.b.local(&format!("$box_{}", m.name()), cty),
+        };
+        let o = self.b.emit(
+            cty,
+            carc_ir::Op::New {
+                ty: cty,
+                args: vec![],
+            },
+        );
+        self.b.assign(carc_ir::Place::Local(fresh), o);
+        self.boxes.insert(m.id(), (fresh, cty, vty));
     }
 
     /// The scope number of the named block `blk` (statement `s`) if `disable` needs the
@@ -508,8 +537,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let evs = s.wait_order_events();
         let mut places = Vec::new();
         for e in &evs {
-            match self.place(*e) {
-                Some((p, _)) => places.push(p),
+            match self.ev_object(*e) {
+                Some((p, _, _)) => places.push(p),
                 None => {
                     self.unsup(sp, "wait_order event");
                     return;
@@ -641,7 +670,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "event trigger without a target");
             return;
         };
-        let Some((pl, _)) = self.place(target) else {
+        let Some((pl, _, obj)) = self.ev_object(target) else {
             self.unsup(sp, "event trigger target");
             return;
         };
@@ -652,8 +681,25 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else {
             carc_ir::Op::Trigger(pl)
         };
+        // triggering `null` does nothing (LRM 15.5.5.2)
+        let emit = |this: &mut Self, op: carc_ir::Op| match obj {
+            None => {
+                this.b.emit(vt, op);
+            }
+            Some(o) => {
+                let ht = this.b.types().bits(32, false, false);
+                let z = this.b.konst(ht, carc_ir::Const::uint(32, 0));
+                let live = this.b.bin(carc_ir::BinOp::Ne, o, z);
+                let (go, done) = (this.b.new_block(), this.b.new_block());
+                this.b.branch(live, go, done);
+                this.b.switch_to(go);
+                this.b.emit(vt, op);
+                this.b.jump(done);
+                this.b.switch_to(done);
+            }
+        };
         let Some(tc) = delayed else {
-            self.b.emit(vt, op);
+            emit(self, op);
             return;
         };
         // `->> #d e` / `->> @(ev) e` (LRM 15.5.1): the trigger is scheduled after the delay or
@@ -687,7 +733,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             _ => self.unsup(sp, "this timing control on an event trigger"),
         }
-        self.b.emit(vt, op);
+        emit(self, op);
         self.b.jump(resume);
         self.fork_depth -= 1;
         self.named_blocks = outer;
@@ -1638,7 +1684,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// Does the expression name a variable local to the running subroutine or block (a task
     /// argument, a variable declared in the task)? A separate condition body cannot see those.
-    fn cond_uses_local(&self, cond: Expression<'d>) -> bool {
+    pub(crate) fn cond_uses_local(&self, cond: Expression<'d>) -> bool {
         let mut stack = vec![cond.as_sem_node()];
         while let Some(n) = stack.pop() {
             if let Some(e) = n.as_expression()

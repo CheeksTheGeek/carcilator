@@ -75,6 +75,10 @@ pub struct Term {
     /// A watched part of a composite variable or of a heap object (a class field, an array
     /// element): how to read the watched value out of the notified one.
     pub get: Option<Getter>,
+    /// The `iff` guard of the term (LRM 9.4.2.3): the address of a generated
+    /// `fn(&mut W, &mut Kernel<W>) -> BitVec` (the model's own `W`), evaluated when the term's
+    /// event occurs; the term fires only when it returns 1.
+    pub guard: Option<*const ()>,
 }
 
 /// The read function of a location term.
@@ -116,6 +120,7 @@ pub fn term_cell(cell: u32, edge: Edge, now: &BitVec) -> Term {
         lval: None,
         steps: None,
         get: None,
+        guard: None,
     }
 }
 
@@ -135,6 +140,7 @@ pub fn term_u(cell: u32, edge: Edge, now: u128) -> Term {
         lval: None,
         steps: None,
         get: None,
+        guard: None,
     }
 }
 
@@ -162,6 +168,7 @@ pub fn term_val(cell: u32, now: Value) -> Term {
         lval: Some(now),
         steps: None,
         get: None,
+        guard: None,
     }
 }
 
@@ -186,6 +193,7 @@ pub fn term_member(cell: u32, edge: Edge, now: &Value, steps: Vec<super::dynv::S
         lval: None,
         steps: Some(steps),
         get: None,
+        guard: None,
     }
 }
 
@@ -209,6 +217,7 @@ pub fn term_bits(cell: u32, edge: Edge, now: &BitVec, lsb: i64, width: u32) -> T
         lval: None,
         steps: None,
         get: None,
+        guard: None,
     }
 }
 
@@ -230,6 +239,7 @@ pub fn term_loc(cell: u32, edge: Edge, now: Value, get: Getter) -> Term {
         lval: Some(now),
         steps: None,
         get: Some(get),
+        guard: None,
     }
 }
 
@@ -256,6 +266,7 @@ pub fn term_nelem(cell: u32, edge: Edge, idx: u32, width: u32, now: u128) -> Ter
         lval: None,
         steps: Some(vec![Step::Elem(idx as usize)]),
         get: None,
+        guard: None,
     }
 }
 
@@ -275,6 +286,7 @@ pub fn term_nelem_big(cell: u32, edge: Edge, idx: u32, now: BitVec) -> Term {
         lval: None,
         steps: Some(vec![Step::Elem(idx as usize)]),
         get: None,
+        guard: None,
     }
 }
 
@@ -295,6 +307,7 @@ pub fn term_narr(cell: u32) -> Term {
         lval: None,
         steps: Some(Vec::new()),
         get: None,
+        guard: None,
     }
 }
 
@@ -525,6 +538,18 @@ struct Waiter {
     terms: Terms,
 }
 
+/// An `iff` guard queued by a notification, see [`Kernel::gq`].
+#[derive(Clone, Copy)]
+struct GuardDue {
+    /// The waiter slot, valid while `wgen[wid]` equals `wver`.
+    wid: u32,
+    wver: u32,
+    /// The cell whose update was the event.
+    cell: u32,
+    /// The generated guard function (see [`Term::guard`]).
+    guard: *const (),
+}
+
 /// A cell's list entry: the waiter that wants to hear about the cell, and, when its only term on
 /// the cell is a plain value comparison, a copy of that term's state, so that a notification
 /// that changes nothing the term watches is dismissed from the list alone, without touching the
@@ -690,6 +715,11 @@ pub struct Kernel<W> {
     /// on insertion instead of sorting a copy on every notification.
     cell_waiters: Vec<Vec<Ent>>,
     heap: u32,
+    /// `iff` guards due (LRM 9.4.2.3): a guarded term whose event just occurred is queued here by
+    /// the notification and evaluated by [`Kernel::flush_guards`], which the generated code
+    /// calls right after the store (the store's borrows have ended, so the guard gets a fresh
+    /// `&mut W` from the caller and no two live `&mut` alias).
+    gq: Vec<GuardDue>,
     /// The thread being run (`process::self()`).
     pub(crate) cur: u32,
     /// `1 +` the thread whose body is running, 0 between runs.
@@ -1132,6 +1162,7 @@ impl<W> Kernel<W> {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(50_000_000),
             loop_diag: std::env::var_os("CARC_RT_LOOPDIAG").is_some(),
+            gq: Vec::new(),
             defer_notes: false,
             quiet: false,
             pending: Vec::new(),
@@ -1476,18 +1507,21 @@ impl<W> Kernel<W> {
     }
 
     fn run_sync(&mut self, w: &mut W, tid: u32) {
+        self.flush_guards(w);
         let (f, inst) = {
             let m = &self.th[tid as usize];
             (m.run, m.inst)
         };
         let prev = self.ctx.rng_enter(tid + 1);
         f(w, self, Tc { tid, inst });
+        self.flush_guards(w);
         self.ctx.cur_rng = prev;
     }
 
     /// The Preponed region of the time step `ctx.time`, once per step (`drive.rs`
     /// `ensure_preponed`). Zero cost when no process is Preponed.
     pub fn run_preponed(&mut self, w: &mut W) {
+        self.flush_guards(w);
         if self.preponed_for == Some(self.ctx.time) {
             return;
         }
@@ -1571,6 +1605,7 @@ impl<W> Kernel<W> {
     }
 
     pub fn postponed(&mut self, w: &mut W) {
+        self.flush_guards(w);
         self.mature();
         if self.strobes.is_empty() && self.monitor.is_none() && self.postponed.is_empty() {
             return;
@@ -1580,6 +1615,7 @@ impl<W> Kernel<W> {
         }
         for f in std::mem::take(&mut self.strobes) {
             f(w, self);
+            self.flush_guards(w);
         }
         if !self.monitor_off
             && let Some(mut m) = self.monitor.take()
@@ -2139,6 +2175,241 @@ impl<W> Kernel<W> {
         self.cell_waiters[cell as usize].retain(|e| wg[e.wid as usize] == e.wver);
     }
 
+    /// Is an `iff` guard waiting for [`Kernel::flush_guards`]?
+    #[inline(always)]
+    pub fn gpend(&self) -> bool {
+        !self.gq.is_empty()
+    }
+
+    /// Evaluate the `iff` guards the stores since the last call made due, against the model state
+    /// as it is now, and fire the waiters whose guard holds. The generated code calls it right
+    /// after a store (the guard sees the values as of the event, at statement granularity) and
+    /// the kernel after every piece of generated code it runs; the caller's own `w` is the
+    /// guard's, so nothing else is borrowed while it runs.
+    #[inline]
+    pub fn flush_guards(&mut self, w: &mut W) {
+        if !self.gq.is_empty() {
+            self.flush_guards_slow(w);
+        }
+    }
+
+    #[cold]
+    fn flush_guards_slow(&mut self, w: &mut W) {
+        type GuardFn<W> = fn(&mut W, &mut Kernel<W>) -> BitVec;
+        // a guard may store (a function call), which queues more
+        let mut fired: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
+        while !self.gq.is_empty() {
+            let due = std::mem::take(&mut self.gq);
+            for g in due {
+                let live =
+                    self.wgen[g.wid as usize] == g.wver && self.waiters[g.wid as usize].is_some();
+                if !live || fired.contains(&g.wid) {
+                    continue;
+                }
+                // SAFETY: `guard` is the address of a generated function of exactly this type, for
+                // this model's `W` (the generator emits it next to the term).
+                let f: GuardFn<W> =
+                    unsafe { std::mem::transmute::<*const (), GuardFn<W>>(g.guard) };
+                if f(w, self).truth() == Bit::One {
+                    fired.push(g.wid);
+                    self.fire_waiter(g.wid, g.cell);
+                }
+            }
+        }
+    }
+
+    /// Does the notification `now` fire the term (and bring its remembered value up to date)?
+    fn term_fire(t: &mut Term, now: Now<'_>) -> bool {
+        let mut fire = false;
+        if matches!(now, Now::Elem(..) | Now::ElemBig(..)) {
+            // A natively held array: the notified element against the term's element, or any
+            // element for a whole-array term
+            let i = match now {
+                Now::Elem(i, ..) | Now::ElemBig(i, _) => i,
+                _ => unreachable!(),
+            };
+            match t.steps.as_deref() {
+                Some([Step::Elem(e)]) => {
+                    if *e != i as usize {
+                        return fire;
+                    }
+                    let cur = now.big().into_owned();
+                    if t.last == cur {
+                        return fire;
+                    }
+                    fire |= bit_edge(t.edge, &t.last, &cur);
+                    t.last = cur;
+                }
+                // a whole-array term over a dynamic array (`always @*` reading `nbf[i]`): its
+                // remembered copy takes the element, and only a changed element fires it
+                None => {
+                    let cur = now.big().into_owned();
+                    match &mut t.lval {
+                        Some(Value::Array(a)) if t.get.is_none() && (i as usize) < a.len() => {
+                            if matches!(&a[i as usize], Value::Bits(o) if *o == cur) {
+                                return fire;
+                            }
+                            a[i as usize] = Value::Bits(cur);
+                            fire = true;
+                        }
+                        _ => fire = true,
+                    }
+                }
+                _ => fire = true,
+            }
+            return fire;
+        }
+        if let (Now::Val(v), Some(steps)) = (now, &t.steps) {
+            // Compared in place: a leaf equal to the remembered one costs no allocation.
+            let (edge, last) = (t.edge, &mut t.last);
+            let hit = super::dynv::peek_steps(v, steps, |leaf| {
+                let Value::Bits(cur) = leaf else {
+                    return false;
+                };
+                if *last == *cur {
+                    return false;
+                }
+                let h = bit_edge(edge, last, cur);
+                last.clone_from(cur);
+                h
+            });
+            fire |= hit.unwrap_or(false);
+            return fire;
+        }
+        if let Now::Val(v) = now {
+            // A whole non-bit variable, or a location inside one (`get`): the notified value
+            // is compared with the remembered one in place and is copied only when it differs
+            // (a composite was cloned twice per waiter per store).
+            let got;
+            let cur: &Value = match &t.get {
+                Some(g) => {
+                    got = (g.0)(Some(v));
+                    &got
+                }
+                None => v,
+            };
+            if t.lval.as_ref() == Some(cur) {
+                return fire;
+            }
+            fire |= match t.edge {
+                Edge::Change => true,
+                e => {
+                    let bit0 = |v: &Value| match v {
+                        Value::Bits(b) if b.width() > 0 => b.bit(0),
+                        _ => Bit::X,
+                    };
+                    let (o, n) = (t.lval.as_ref().map_or(Bit::X, bit0), bit0(cur));
+                    if e == Edge::Pos {
+                        (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One)
+                    } else {
+                        (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero)
+                    }
+                }
+            };
+            match &mut t.lval {
+                Some(l) => l.clone_from(cur),
+                None => t.lval = Some(cur.clone()),
+            }
+            return fire;
+        }
+        if t.fast {
+            let n = match now {
+                Now::Small(_, v) => v,
+                Now::Val(_) | Now::Elem(..) | Now::ElemBig(..) | Now::Words(..) => {
+                    unreachable!()
+                }
+                Now::Big(b) => {
+                    let p = b.val_plane();
+                    u128::from(p[0]) | p.get(1).map_or(0, |h| u128::from(*h) << 64)
+                }
+            };
+            let o = std::mem::replace(&mut t.lv, n);
+            fire |= match t.edge {
+                Edge::Change => n != o,
+                Edge::Pos => (o & 1) == 0 && (n & 1) == 1,
+                Edge::Neg => (o & 1) == 1 && (n & 1) == 0,
+            };
+            return fire;
+        }
+        if t.n4 {
+            let lsb = if t.width == 0 { 0 } else { t.lsb };
+            let w = u64::from(t.nw);
+            let got = match now {
+                Now::Big(b) if lsb >= 0 && lsb as u64 + w <= u64::from(b.width()) => Some((
+                    plane_bits(b.val_plane(), lsb as usize, t.nw),
+                    plane_bits(b.unk_plane(), lsb as usize, t.nw),
+                )),
+                Now::Small(sw, v) if lsb >= 0 && lsb as u64 + w <= u64::from(sw) => {
+                    let m = if t.nw >= 64 {
+                        u64::MAX
+                    } else {
+                        (1u64 << t.nw) - 1
+                    };
+                    Some((((v >> lsb) as u64) & m, 0))
+                }
+                _ => None,
+            };
+            if let Some((nv, nu)) = got {
+                let (ov, ou) = (t.lv as u64, t.lu);
+                if (nv, nu) != (ov, ou) {
+                    let (o, n) = (plane_bit0(ov, ou), plane_bit0(nv, nu));
+                    fire |= match t.edge {
+                        Edge::Change => true,
+                        Edge::Pos => {
+                            (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One)
+                        }
+                        Edge::Neg => {
+                            (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero)
+                        }
+                    };
+                    t.lv = u128::from(nv);
+                    t.lu = nu;
+                }
+                return fire;
+            }
+            // not inside the vector (cannot happen for a bit vector): the general path, with
+            // `last` rebuilt from the planes
+            t.last = BitVec::from_planes(t.nw, &[t.lv as u64], &[t.lu]);
+            t.n4 = false;
+        }
+        let bigv = now.big();
+        let now: &BitVec = &bigv;
+        // Compare in place: the new value is built (cloned or sliced) only when it differs
+        // from the last one seen; an unchanged term costs no allocation (a wide cell was
+        // cloned once per waiter per store).
+        let whole = t.width == 0;
+        let same = if whole {
+            t.last == *now
+        } else {
+            t.last.width() == t.width && now.sel_eq(t.lsb, &t.last)
+        };
+        if same {
+            return fire;
+        }
+        let bit0 = |v: &BitVec| if v.width() > 0 { v.bit(0) } else { Bit::X };
+        let o = bit0(&t.last);
+        let n = if whole {
+            bit0(now)
+        } else if t.lsb < 0 {
+            Bit::X
+        } else {
+            now.bit(t.lsb.min(i64::from(u32::MAX)) as u32)
+        };
+        fire |= match t.edge {
+            Edge::Change => true,
+            Edge::Pos => (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One),
+            Edge::Neg => (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero),
+        };
+        if whole {
+            t.last.clone_from(now);
+        } else if t.last.width() == t.width {
+            now.sel_into(t.lsb, &mut t.last);
+        } else {
+            t.last = now.sel(t.lsb, t.width);
+        }
+        fire
+    }
+
     /// Look at the waiter in slot `wid` after a store to `cell`; true if it was vacated.
     fn check_waiter(&mut self, wid: u32, cell: u32, now: Now<'_>) -> bool {
         // a waiter that has to look at the value gets the `BitVec` of the words
@@ -2156,220 +2427,73 @@ impl<W> Kernel<W> {
             return true;
         }
         let mut fire = false;
+        let mut guarded: smallvec::SmallVec<[*const (); 2]> = smallvec::SmallVec::new();
         for t in &mut w.terms {
             if t.cell != cell {
                 continue;
             }
-            if matches!(now, Now::Elem(..) | Now::ElemBig(..)) {
-                // A natively held array: the notified element against the term's element, or any
-                // element for a whole-array term
-                let i = match now {
-                    Now::Elem(i, ..) | Now::ElemBig(i, _) => i,
-                    _ => unreachable!(),
-                };
-                match t.steps.as_deref() {
-                    Some([Step::Elem(e)]) => {
-                        if *e != i as usize {
-                            continue;
-                        }
-                        let cur = now.big().into_owned();
-                        if t.last == cur {
-                            continue;
-                        }
-                        fire |= bit_edge(t.edge, &t.last, &cur);
-                        t.last = cur;
-                    }
-                    // a whole-array term over a dynamic array (`always @*` reading `nbf[i]`): its
-                    // remembered copy takes the element, and only a changed element fires it
-                    None => {
-                        let cur = now.big().into_owned();
-                        match &mut t.lval {
-                            Some(Value::Array(a)) if t.get.is_none() && (i as usize) < a.len() => {
-                                if matches!(&a[i as usize], Value::Bits(o) if *o == cur) {
-                                    continue;
-                                }
-                                a[i as usize] = Value::Bits(cur);
-                                fire = true;
-                            }
-                            _ => fire = true,
-                        }
-                    }
-                    _ => fire = true,
+            if Self::term_fire(t, now) {
+                match t.guard {
+                    // an `iff` term: its guard is evaluated at this update, below
+                    Some(g) => guarded.push(g),
+                    None => fire = true,
                 }
-                continue;
             }
-            if let (Now::Val(v), Some(steps)) = (now, &t.steps) {
-                // Compared in place: a leaf equal to the remembered one costs no allocation.
-                let (edge, last) = (t.edge, &mut t.last);
-                let hit = super::dynv::peek_steps(v, steps, |leaf| {
-                    let Value::Bits(cur) = leaf else {
-                        return false;
-                    };
-                    if *last == *cur {
-                        return false;
-                    }
-                    let h = bit_edge(edge, last, cur);
-                    last.clone_from(cur);
-                    h
-                });
-                fire |= hit.unwrap_or(false);
-                continue;
-            }
-            if let Now::Val(v) = now {
-                // A whole non-bit variable, or a location inside one (`get`): the notified value
-                // is compared with the remembered one in place and is copied only when it differs
-                // (a composite was cloned twice per waiter per store).
-                let got;
-                let cur: &Value = match &t.get {
-                    Some(g) => {
-                        got = (g.0)(Some(v));
-                        &got
-                    }
-                    None => v,
-                };
-                if t.lval.as_ref() == Some(cur) {
-                    continue;
+        }
+        let thread = w.thread;
+        // `a iff g`: the guard is evaluated when `a` changes (LRM 9.4.2.3): queued here, run by
+        // `flush_guards` right after the store with the values the update just left behind.
+        if !fire && !guarded.is_empty() {
+            if !self.quiet {
+                let wver = self.wgen[wid as usize];
+                for guard in guarded {
+                    self.gq.push(GuardDue {
+                        wid,
+                        wver,
+                        cell,
+                        guard,
+                    });
                 }
-                fire |= match t.edge {
-                    Edge::Change => true,
-                    e => {
-                        let bit0 = |v: &Value| match v {
-                            Value::Bits(b) if b.width() > 0 => b.bit(0),
-                            _ => Bit::X,
-                        };
-                        let (o, n) = (t.lval.as_ref().map_or(Bit::X, bit0), bit0(cur));
-                        if e == Edge::Pos {
-                            (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One)
-                        } else {
-                            (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero)
-                        }
-                    }
-                };
-                match &mut t.lval {
-                    Some(l) => l.clone_from(cur),
-                    None => t.lval = Some(cur.clone()),
-                }
-                continue;
             }
-            if t.fast {
-                let n = match now {
-                    Now::Small(_, v) => v,
-                    Now::Val(_) | Now::Elem(..) | Now::ElemBig(..) | Now::Words(..) => {
-                        unreachable!()
-                    }
-                    Now::Big(b) => {
-                        let p = b.val_plane();
-                        u128::from(p[0]) | p.get(1).map_or(0, |h| u128::from(*h) << 64)
-                    }
-                };
-                let o = std::mem::replace(&mut t.lv, n);
-                fire |= match t.edge {
-                    Edge::Change => n != o,
-                    Edge::Pos => (o & 1) == 0 && (n & 1) == 1,
-                    Edge::Neg => (o & 1) == 1 && (n & 1) == 0,
-                };
-                continue;
-            }
-            if t.n4 {
-                let lsb = if t.width == 0 { 0 } else { t.lsb };
-                let w = u64::from(t.nw);
-                let got = match now {
-                    Now::Big(b) if lsb >= 0 && lsb as u64 + w <= u64::from(b.width()) => Some((
-                        plane_bits(b.val_plane(), lsb as usize, t.nw),
-                        plane_bits(b.unk_plane(), lsb as usize, t.nw),
-                    )),
-                    Now::Small(sw, v) if lsb >= 0 && lsb as u64 + w <= u64::from(sw) => {
-                        let m = if t.nw >= 64 {
-                            u64::MAX
-                        } else {
-                            (1u64 << t.nw) - 1
-                        };
-                        Some((((v >> lsb) as u64) & m, 0))
-                    }
-                    _ => None,
-                };
-                if let Some((nv, nu)) = got {
-                    let (ov, ou) = (t.lv as u64, t.lu);
-                    if (nv, nu) != (ov, ou) {
-                        let (o, n) = (plane_bit0(ov, ou), plane_bit0(nv, nu));
-                        fire |= match t.edge {
-                            Edge::Change => true,
-                            Edge::Pos => {
-                                (o == Bit::Zero && n != Bit::Zero)
-                                    || (n == Bit::One && o != Bit::One)
-                            }
-                            Edge::Neg => {
-                                (o == Bit::One && n != Bit::One)
-                                    || (n == Bit::Zero && o != Bit::Zero)
-                            }
-                        };
-                        t.lv = u128::from(nv);
-                        t.lu = nu;
-                    }
-                    continue;
-                }
-                // not inside the vector (cannot happen for a bit vector): the general path, with
-                // `last` rebuilt from the planes
-                t.last = BitVec::from_planes(t.nw, &[t.lv as u64], &[t.lu]);
-                t.n4 = false;
-            }
-            let bigv = now.big();
-            let now: &BitVec = &bigv;
-            // Compare in place: the new value is built (cloned or sliced) only when it differs
-            // from the last one seen; an unchanged term costs no allocation (a wide cell was
-            // cloned once per waiter per store).
-            let whole = t.width == 0;
-            let same = if whole {
-                t.last == *now
-            } else {
-                t.last.width() == t.width && now.sel_eq(t.lsb, &t.last)
-            };
-            if same {
-                continue;
-            }
-            let bit0 = |v: &BitVec| if v.width() > 0 { v.bit(0) } else { Bit::X };
-            let o = bit0(&t.last);
-            let n = if whole {
-                bit0(now)
-            } else if t.lsb < 0 {
-                Bit::X
-            } else {
-                now.bit(t.lsb.min(i64::from(u32::MAX)) as u32)
-            };
-            fire |= match t.edge {
-                Edge::Change => true,
-                Edge::Pos => (o == Bit::Zero && n != Bit::Zero) || (n == Bit::One && o != Bit::One),
-                Edge::Neg => (o == Bit::One && n != Bit::One) || (n == Bit::Zero && o != Bit::Zero),
-            };
-            if whole {
-                t.last.clone_from(now);
-            } else if t.last.width() == t.width {
-                now.sel_into(t.lsb, &mut t.last);
-            } else {
-                t.last = now.sel(t.lsb, t.width);
-            }
+            return false;
         }
         if fire {
-            if self.quiet {
-                return false;
-            }
-            if !self.cell_stats.is_empty() {
-                self.cell_stats[cell as usize][2] += 1;
-            }
-            let thread = w.thread;
-            if self.th[thread as usize].persist {
-                if self.running != thread + 1 {
-                    self.wake(thread);
-                }
-                return false;
-            }
-            self.vacate(wid);
-            self.th[thread as usize].epoch += 1;
-            self.free_waiters.push(wid);
-            self.wake(thread);
-            return true;
+            return self.fire_waiter_th(wid, cell, thread);
         }
         false
+    }
+
+    /// The term of the waiter in slot `wid` (still armed) fired: wake its thread.
+    fn fire_waiter(&mut self, wid: u32, cell: u32) -> bool {
+        let Some(w) = self.waiters[wid as usize].as_ref() else {
+            return true;
+        };
+        let (thread, epoch) = (w.thread, w.epoch);
+        let m = &self.th[thread as usize];
+        if !m.alive || m.epoch != epoch {
+            return false;
+        }
+        self.fire_waiter_th(wid, cell, thread)
+    }
+
+    fn fire_waiter_th(&mut self, wid: u32, cell: u32, thread: u32) -> bool {
+        if self.quiet {
+            return false;
+        }
+        if !self.cell_stats.is_empty() {
+            self.cell_stats[cell as usize][2] += 1;
+        }
+        if self.th[thread as usize].persist {
+            if self.running != thread + 1 {
+                self.wake(thread);
+            }
+            return false;
+        }
+        self.vacate(wid);
+        self.th[thread as usize].epoch += 1;
+        self.free_waiters.push(wid);
+        self.wake(thread);
+        true
     }
 
     /// `#ticks` (already scaled to the time precision): resume the thread later.
@@ -2693,6 +2817,7 @@ impl<W> Kernel<W> {
             // wake it, deferred or not.
             self.flush_notes();
         }
+        self.flush_guards(w);
         self.running = outer_running;
         prof::set(0);
     }
@@ -2778,6 +2903,7 @@ impl<W> Kernel<W> {
                         self.comb_dirty = false;
                         prof::set(4);
                         f(w, self);
+                        self.flush_guards(w);
                         prof::set(0);
                     }
                     self.run_thread(w, t);
@@ -2789,11 +2915,13 @@ impl<W> Kernel<W> {
             Item::Write(f) => {
                 prof::set(3);
                 f(w, self);
+                self.flush_guards(w);
                 prof::set(0);
             }
             Item::WriteT(f, v, l) => {
                 prof::set(3);
                 f(w, self, v, l);
+                self.flush_guards(w);
                 prof::set(0);
             }
             Item::Tick(i) => {
@@ -2802,6 +2930,7 @@ impl<W> Kernel<W> {
                 {
                     self.comb_dirty = false;
                     f(w, self);
+                    self.flush_guards(w);
                 }
                 self.activations += 1;
                 self.stats[0] += 1;
@@ -2810,6 +2939,7 @@ impl<W> Kernel<W> {
                 t.armed = true;
                 if armed {
                     toggle(w, self);
+                    self.flush_guards(w);
                 }
                 // as the thread's `if k.finishing() { end } else { #d again }`
                 if !self.finishing() {
@@ -2827,6 +2957,7 @@ impl<W> Kernel<W> {
     /// Run the active, comb and inactive regions to exhaustion without touching the NBA region
     /// or the static `eval` (the drain loop of `carc-interp`'s `spawn_all`).
     pub fn drain(&mut self, w: &mut W) {
+        self.flush_guards(w);
         loop {
             if self
                 .status
@@ -2848,6 +2979,7 @@ impl<W> Kernel<W> {
 
     /// Run every region to quiescence (`carc-interp`'s `settle`).
     pub fn settle(&mut self, w: &mut W) {
+        self.flush_guards(w);
         loop {
             if self
                 .status
@@ -2882,6 +3014,7 @@ impl<W> Kernel<W> {
                     }
                     prof::set(4);
                     f(w, self);
+                    self.flush_guards(w);
                     prof::set(0);
                 }
                 // the NBA region holds the static commit and the event-driven writes together:
@@ -2916,6 +3049,7 @@ impl<W> Kernel<W> {
     /// `--x-initial-edge` (V3SchedTrigger): once the first settle has subscribed every waiter,
     /// wake each of them as if its trigger had seen an edge.
     fn fire_initial_edges(&mut self, w: &mut W) {
+        self.flush_guards(w);
         if !self.x_initial_edge || self.initial_edges_done {
             return;
         }
@@ -2950,6 +3084,7 @@ impl<W> Kernel<W> {
     /// the middle of a body or an `initial` block does not see it, and combinational threads were
     /// started already. With `--x-initial-edge` every waiter fires anyway.
     fn fire_initial_changes(&mut self, w: &mut W) {
+        self.flush_guards(w);
         if !self.change_init || self.x_initial_edge || self.initial_changes_done {
             return;
         }
@@ -2970,6 +3105,7 @@ impl<W> Kernel<W> {
     /// Run the static `eval` (and whatever it wakes) to quiescence once, as a model's `eval()`
     /// does: the entry point for a design that is entirely static, driven from outside.
     pub fn eval_static(&mut self, w: &mut W) {
+        self.flush_guards(w);
         // Each external `eval()` is a new time step: the zero-delay-loop budget starts over.
         self.activations = 0;
         self.static_dirty = true;
@@ -2989,6 +3125,7 @@ impl<W> Kernel<W> {
     /// `ctx.time` and run to quiescence (the static `eval` included), repeating until nothing is
     /// due. Unlike [`Self::run`] it never moves time itself.
     pub fn eval_timed(&mut self, w: &mut W) {
+        self.flush_guards(w);
         // DPI and VPI code called from the model reach the running context through `access`.
         let acc = self.vpi_access(w);
         super::vpi::with_access(acc, || self.eval_timed_inner(w));
@@ -3013,6 +3150,7 @@ impl<W> Kernel<W> {
         {
             self.static_dirty = false;
             f(w, self);
+            self.flush_guards(w);
         }
         self.static_dirty = true;
         // an external `eval()` loop has no later point that turns `late_static` into a second
@@ -3057,6 +3195,7 @@ impl<W> Kernel<W> {
 
     /// Run the `final` blocks (once).
     pub fn run_finals(&mut self, w: &mut W) {
+        self.flush_guards(w);
         // DPI and VPI code called from the model reach the running context through `access`.
         let acc = self.vpi_access(w);
         super::vpi::with_access(acc, || self.run_finals_inner(w));
@@ -3073,6 +3212,7 @@ impl<W> Kernel<W> {
             };
             let stopped = matches!(self.status, Some(Exit::Stop));
             f(w, self, Tc { tid, inst });
+            self.flush_guards(w);
             // A `$stop` in a `final` block aborts the run (`vl_fatal`): later ones do not run.
             if matches!(self.status, Some(Exit::Error(_)))
                 || (!stopped && matches!(self.status, Some(Exit::Stop)))
@@ -3087,6 +3227,7 @@ impl<W> Kernel<W> {
     /// to the earlier of the next delayed event and the next VPI deadline, and the run ends when
     /// no delayed event is left (`if (!topp->eventsPending()) break;`).
     pub fn run_vpi(&mut self, w: &mut W, hooks: super::vpi::Hooks) -> Exit {
+        self.flush_guards(w);
         use super::vpi::{Access, with_access};
         let acc = Access {
             w: (w as *mut W).cast(),
@@ -3104,6 +3245,7 @@ impl<W> Kernel<W> {
         {
             self.static_dirty = false;
             f(w, self);
+            self.flush_guards(w);
         }
         // no later point of this loop consumes `late_static`: the next `settle` is the evaluation
         self.late_static = false;
@@ -3158,6 +3300,7 @@ impl<W> Kernel<W> {
 
     /// Run the model to completion (after the generated init code created and woke the threads).
     pub fn run(&mut self, w: &mut W) -> Exit {
+        self.flush_guards(w);
         let exit = self.run_inner(w);
         self.dump_close();
         exit
@@ -3171,6 +3314,7 @@ impl<W> Kernel<W> {
         {
             self.static_dirty = false;
             f(w, self);
+            self.flush_guards(w);
         }
         if !self.time0.is_empty() {
             self.settle(w);
@@ -3234,6 +3378,7 @@ impl<W> Kernel<W> {
                 (m.run, m.inst)
             };
             f(w, self, Tc { tid, inst });
+            self.flush_guards(w);
             if matches!(self.status, Some(Exit::Error(_))) {
                 break;
             }
@@ -3593,5 +3738,75 @@ mod level_tests {
         k.drain(&mut w);
         // b (1) runs, wakes d (2) which goes ahead of a (4) and c (6)
         assert_eq!(w, [1, 3, 0, 2]);
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    /// A model with the signal `a` (cell 0) and the guard variable `en` (cell 1), shaped like the
+    /// generated code: the stores borrow a field of `w` and the guard reads `w`.
+    struct M {
+        a: BitVec,
+        en: BitVec,
+    }
+
+    fn nop(_: &mut M, _: &mut Kernel<M>, _: Tc) {}
+
+    fn guard_en(w: &mut M, _k: &mut Kernel<M>) -> BitVec {
+        w.en.clone()
+    }
+
+    fn bv(v: u64) -> BitVec {
+        BitVec::from_u64(1, v)
+    }
+
+    /// The statements of a process as the generator emits them (`store_c` borrowing the field,
+    /// then, in a design with guards, the flush with the function's own `w`).
+    fn process(w: &mut M, k: &mut Kernel<M>, en_at_event: u64, en_after: u64) {
+        k.store_c(1, &mut w.en, bv(en_at_event));
+        k.store_c(0, &mut w.a, bv(1));
+        if k.gpend() {
+            k.flush_guards(w);
+        }
+        k.store_c(1, &mut w.en, bv(en_after));
+        if k.gpend() {
+            k.flush_guards(w);
+        }
+    }
+
+    fn woken(en_at_event: u64, en_after: u64, flush: bool) -> bool {
+        let mut k: Kernel<M> = Kernel::new(Context::new(), 2);
+        let mut w = M {
+            a: bv(0),
+            en: bv(0),
+        };
+        let t = k.new_thread(nop, 0, false);
+        let mut term = term_cell(0, Edge::Change, &w.a);
+        term.guard = Some(guard_en as fn(&mut M, &mut Kernel<M>) -> BitVec as *const ());
+        k.subscribe_persistent(t, smallvec::smallvec![term]);
+        k.active.clear();
+        if flush {
+            process(&mut w, &mut k, en_at_event, en_after);
+        } else {
+            // a store the generator did not follow with a flush: the kernel's own point
+            k.store_c(1, &mut w.en, bv(en_at_event));
+            k.store_c(0, &mut w.a, bv(1));
+            assert!(k.gpend() || en_at_event == 0);
+            k.flush_guards(&mut w);
+        }
+        k.th[t as usize].queued
+    }
+
+    /// The guard sees the value at the event: `en = 1; a = 1; en = 0` fires, `en = 0; a = 1; en = 1`
+    /// does not. Run under Miri (`cargo +nightly miri test -p carcilator-rt guard_tests`), this is
+    /// also the check that the guard's `&mut M` aliases no live reference of the store.
+    #[test]
+    fn guard_is_evaluated_at_the_event() {
+        assert!(woken(1, 0, true));
+        assert!(!woken(0, 1, true));
+        assert!(woken(1, 1, true));
+        assert!(woken(1, 0, false));
     }
 }

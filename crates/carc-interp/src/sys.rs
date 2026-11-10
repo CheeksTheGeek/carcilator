@@ -346,6 +346,8 @@ impl<'d> Interp<'d> {
                     Value::Handle(Some(Rc::new(Object {
                         class: o.class,
                         fields: Rc::new(std::cell::RefCell::new(fields)),
+                        boxed: false,
+                        refs: std::cell::Cell::new(0),
                     })))
                 }
                 _ => return Err("null object dereference".into()),

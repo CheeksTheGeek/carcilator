@@ -891,8 +891,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let z = self.b.uint(1, 0);
                 self.fit(z, ty)
             }
-            "triggered" => match args.first().and_then(|r| self.place(*r)) {
-                Some((p, _)) => self.b.emit(ty, Op::Triggered(p)),
+            "triggered" => match args.first().and_then(|r| self.ev_object(*r)) {
+                Some((p, _, _)) => self.b.emit(ty, Op::Triggered(p)),
                 None => self.poison(ty),
             },
             n if n == "$c"

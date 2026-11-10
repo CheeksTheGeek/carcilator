@@ -1904,6 +1904,8 @@ impl<'d> Interp<'d> {
         let obj = Value::Handle(Some(Rc::new(Object {
             class: c,
             fields: Rc::new(RefCell::new(fields)),
+            boxed: false,
+            refs: std::cell::Cell::new(0),
         })));
         frames[top].vals[vid.index()] = obj.clone();
         // The constructor: this class's, else the nearest base class's that takes no arguments.

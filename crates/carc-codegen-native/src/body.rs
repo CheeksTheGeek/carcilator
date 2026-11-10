@@ -126,6 +126,9 @@ pub(crate) struct Cx<'a> {
     pub async_memo: HashMap<usize, bool>,
     /// Some event control watches a class field: stores to the heap notify (`Kernel::notify_heap`).
     pub heap_terms: bool,
+    /// Some event control has an `iff` guard: a store is followed by `Kernel::flush_guards`, which
+    /// evaluates the guards the store made due with the caller's own `&mut World`.
+    pub has_guards: bool,
     /// The design disables named blocks or tasks: async machines track their scopes
     /// (`Kernel::scope_enter`) and check for a redirect after every suspension.
     pub unwinds: bool,
@@ -387,6 +390,7 @@ impl<'a> Cx<'a> {
             quad_memo: Default::default(),
             async_memo: HashMap::new(),
             heap_terms: crate::asyn::watches_heap(d),
+            has_guards: crate::asyn::has_iff_guards(d),
             typed: false,
             pure_fns: Default::default(),
         }
@@ -1618,6 +1622,22 @@ impl<'a, 'b> Em<'a, 'b> {
     /// discards the write (a net driver's value is still kept, so a release re-resolves to the
     /// current drivers), a partly forced one gets the forced bits put back.
     fn store_core(&self, pr: &PRes, nv: &str) -> String {
+        let mut s = self.store_core_raw(pr, nv);
+        s.push_str(self.gflush());
+        s
+    }
+
+    /// The statements after a store that run the `iff` guards the store made due (nothing in a
+    /// design without guards).
+    fn gflush(&self) -> &'static str {
+        if self.cx.has_guards {
+            "if k.gpend() { k.flush_guards(w); }\n"
+        } else {
+            ""
+        }
+    }
+
+    fn store_core_raw(&self, pr: &PRes, nv: &str) -> String {
         let can_part = !pr.val
             && !pr.nonbit
             && pr.elems.is_empty()
@@ -1742,6 +1762,7 @@ impl<'a, 'b> Em<'a, 'b> {
             if self.cx.dirty.contains(&(c as usize)) {
                 let _ = writeln!(fast, "k.dirty_in({c});");
             }
+            fast.push_str(self.gflush());
             return format!("{{ {fast} }}\n");
         }
         slow
@@ -1896,6 +1917,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 let _ = writeln!(s, "k.dirty_in({c});");
             }
         }
+        s.push_str(self.gflush());
         s
     }
 
@@ -2023,78 +2045,124 @@ impl<'a, 'b> Em<'a, 'b> {
         }))
     }
 
-    /// Statements building `terms: Vec<Term>` for an event expression.
-    pub fn terms_code(&mut self, ev: &EventExpr) -> Res<String> {
+    /// Statements building `terms: Vec<Term>` for an event expression; with `guards`, an `iff` term gets the generated guard function that the
+    /// kernel evaluates when the term's event occurs (LRM 9.4.2.3).
+    pub fn terms_code_g(&mut self, ev: &EventExpr, guards: bool) -> Res<String> {
         let mut s = String::from("let mut terms = Terms::new();\n");
         for t in &ev.terms {
-            if t.iff.is_some() {
-                return unsup("event control with an iff guard");
-            }
-            let edge = match t.edge {
-                Edge::Change => "KEdge::Change",
-                Edge::Pos => "KEdge::Pos",
-                Edge::Neg => "KEdge::Neg",
-                // A named event is a `Value::Event` cell: its count changes on a trigger, so it fires
-                // like a change of a non-bit variable (`carc-interp` `check_waiter`).
-                Edge::Event => "KEdge::Change",
+            let guard = match t.iff {
+                None => None,
+                Some(_) if !guards => return unsup("event control with an iff guard"),
+                Some(b) => Some(self.emit_guard_fn(b)?),
             };
-            let pr = self.resolve(&t.place)?;
-            if let Some(code) = self.loc_term(&pr, edge, &t.place)? {
-                s.push_str(&code);
-                continue;
+            if guard.is_some() {
+                s.push_str("let gt0 = terms.len();\n");
             }
-            let (Some(c), true) = (pr.notify, pr.elems.is_empty()) else {
-                return unsup(format!(
-                    "event control on a non-bit variable, array element or local {:?} elems={}",
-                    t.place,
-                    pr.elems.len()
-                ));
-            };
-            if pr.nonbit {
-                // A bit-vector member of a composite (`posedge s.clk`): watched through its steps.
-                if pr.lsb.is_none()
-                    && !pr.dsteps.is_empty()
-                    && self.pty_bits(pr.pty).is_some()
-                    && !matches!(t.edge, Edge::Event)
-                {
-                    let st = pr.dsteps.join(", ");
-                    let _ = writeln!(
-                        s,
-                        "if let Some(sp) = [{st}].into_iter().collect::<Option<Vec<Step>>>() {{ terms.push(term_member({c}, {edge}, &dynv::ToVal::to_val(&{}), sp)); }}",
-                        pr.root
-                    );
-                    continue;
-                }
-                if !matches!(t.edge, Edge::Change | Edge::Event)
-                    || pr.lsb.is_some()
-                    || !pr.dsteps.is_empty()
-                {
-                    return unsup("edge or part select on a non-bit variable");
-                }
+            s.push_str(&self.term_code(t)?);
+            if let Some(g) = guard {
                 let _ = writeln!(
                     s,
-                    "terms.push(term_val({c}, dynv::ToVal::to_val(&{})));",
+                    "for gt in terms[gt0..].iter_mut() {{ gt.guard = Some({g} as fn(&mut World, &mut Kernel<World>) -> BitVec as *const ()); }}"
+                );
+            }
+        }
+        Ok(s)
+    }
+
+    /// The generated function of an `iff` guard body, evaluated against the model state when the
+    /// guarded term's event occurs; its name.
+    fn emit_guard_fn(&mut self, guard: carc_ir::BodyId) -> Res<String> {
+        let d = self.cx.d;
+        let cb = match self.cx.own {
+            Own::Def => &self.cx.def().bodies[guard],
+            Own::Pkg(pk) => &d.packages[carc_ir::PkgId::new(pk)].bodies[guard],
+            Own::Class(c) => &d.classes[carc_ir::ClassId::new(c)].bodies[guard],
+        };
+        let tg = self.cx.tag();
+        let n = self.cx.wait_conds;
+        self.cx.wait_conds += 1;
+        let name = format!("gd{tg}{n}");
+        let mut f = format!("fn {name}(w: &mut World, k: &mut Kernel<World>) -> BitVec {{\n");
+        let mut em = Em::new(&mut *self.cx, cb, None);
+        for (sn, t, init) in em.slots()? {
+            let _ = writeln!(f, "let mut {sn}: {t} = {init};");
+        }
+        let start = format!("let mut blk: usize = {};", cb.entry.index());
+        em.emit_blocks(Mode::Value, &start)?;
+        f.push_str(&em.out);
+        f.push_str("}\n\n");
+        self.cx.extra_funcs.push_str(&f);
+        self.cx.functions += 1;
+        Ok(name)
+    }
+
+    /// The statements pushing the terms of one event term onto `terms`.
+    fn term_code(&mut self, t: &carc_ir::EventTerm) -> Res<String> {
+        let mut s = String::new();
+        let edge = match t.edge {
+            Edge::Change => "KEdge::Change",
+            Edge::Pos => "KEdge::Pos",
+            Edge::Neg => "KEdge::Neg",
+            // A named event is a `Value::Event` cell: its count changes on a trigger, so it fires
+            // like a change of a non-bit variable (`carc-interp` `check_waiter`).
+            Edge::Event => "KEdge::Change",
+        };
+        let pr = self.resolve(&t.place)?;
+        if let Some(code) = self.loc_term(&pr, edge, &t.place)? {
+            s.push_str(&code);
+            return Ok(s);
+        }
+        let (Some(c), true) = (pr.notify, pr.elems.is_empty()) else {
+            return unsup(format!(
+                "event control on a non-bit variable, array element or local {:?} elems={}",
+                t.place,
+                pr.elems.len()
+            ));
+        };
+        if pr.nonbit {
+            // A bit-vector member of a composite (`posedge s.clk`): watched through its steps.
+            if pr.lsb.is_none()
+                && !pr.dsteps.is_empty()
+                && self.pty_bits(pr.pty).is_some()
+                && !matches!(t.edge, Edge::Event)
+            {
+                let st = pr.dsteps.join(", ");
+                let _ = writeln!(
+                    s,
+                    "if let Some(sp) = [{st}].into_iter().collect::<Option<Vec<Step>>>() {{ terms.push(term_member({c}, {edge}, &dynv::ToVal::to_val(&{}), sp)); }}",
                     pr.root
                 );
-                continue;
+                return Ok(s);
             }
-            match &pr.lsb {
-                None => {
-                    // a two-state native field of at most 128 bits: the plain `u128` term, no `BitVec`
-                    // built (or cloned) at every re-arm of the thread
-                    if let Some(v) = native_term_value(&pr.root) {
-                        let _ = writeln!(s, "terms.push(term_nu({c}, {edge}, {v} as u128));");
-                    } else {
-                        let _ = writeln!(s, "terms.push(term_cell({c}, {edge}, &{}));", pr.root);
-                    }
+            if !matches!(t.edge, Edge::Change | Edge::Event)
+                || pr.lsb.is_some()
+                || !pr.dsteps.is_empty()
+            {
+                return unsup("edge or part select on a non-bit variable");
+            }
+            let _ = writeln!(
+                s,
+                "terms.push(term_val({c}, dynv::ToVal::to_val(&{})));",
+                pr.root
+            );
+            return Ok(s);
+        }
+        match &pr.lsb {
+            None => {
+                // a two-state native field of at most 128 bits: the plain `u128` term, no `BitVec`
+                // built (or cloned) at every re-arm of the thread
+                if let Some(v) = native_term_value(&pr.root) {
+                    let _ = writeln!(s, "terms.push(term_nu({c}, {edge}, {v} as u128));");
+                } else {
+                    let _ = writeln!(s, "terms.push(term_cell({c}, {edge}, &{}));", pr.root);
                 }
-                Some(l) => {
-                    let _ = writeln!(
-                        s,
-                        "if let Some(lb) = {l} {{ terms.push(term_bits({c}, {edge}, &{}, lb, {})); }}",
-                        pr.root, pr.width
-                    );
-                }
+            }
+            Some(l) => {
+                let _ = writeln!(
+                    s,
+                    "if let Some(lb) = {l} {{ terms.push(term_bits({c}, {edge}, &{}, lb, {})); }}",
+                    pr.root, pr.width
+                );
             }
         }
         Ok(s)
@@ -3100,6 +3168,59 @@ impl<'a, 'b> Em<'a, 'b> {
         self.after_call()
     }
 
+    /// `AggOp::BoxElem` / `UnboxElem` (`carc-interp` `box_elem`, `unbox_elem`): a `ref` formal's
+    /// reference to a queue, dynamic-array or associative-array element.
+    fn emit_elem_box(
+        &mut self,
+        vid: ValueId,
+        vd: &ValueDef,
+        op: AggOp,
+        target: &Place,
+        args: &[ValueId],
+    ) -> Res<()> {
+        let pr = self.resolve(target)?;
+        if !pr.val && !(op == AggOp::UnboxElem && pr.dsteps.is_empty()) {
+            return unsup("a reference to an element of a container held natively");
+        }
+        let l = format!("p{}", self.next_label());
+        let lines = pr.resolve_lines(&l);
+        match op {
+            AggOp::BoxElem => {
+                let Type::Class(c) = self.types().get(vd.ty) else {
+                    return unsup("element box of a non-class type");
+                };
+                let cls = c.index();
+                let Type::Class(_) = self.types().get(vd.ty) else {
+                    unreachable!()
+                };
+                let Pty::T(ety) = pr.pty else {
+                    return unsup("element reference of an untyped place");
+                };
+                let d = dflt(self.types(), ety, true);
+                let lines = lines.replace(
+                    &format!("break '{l} }}"),
+                    &format!("break '{l} dynv::new_box({cls}, {d}) }}"),
+                );
+                let code = format!(
+                    "'{l}: {{ {lines} dynv::box_elem(&mut {}, {}, {cls}, {d}) }}",
+                    pr.base(),
+                    pr.steps()
+                );
+                self.assign(vid, &code);
+            }
+            _ => {
+                let b = self.val_of(args[0])?;
+                let _ = writeln!(
+                    self.out,
+                    "'{l}: {{ {lines} dynv::unbox_elem(&mut {}, {}, &{b}); }}",
+                    pr.base(),
+                    pr.steps()
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// `Op::Agg` without a `with` clause (`carc-interp` `exec_agg`, via the `dynv` helpers).
     fn emit_agg(
         &mut self,
@@ -3112,6 +3233,9 @@ impl<'a, 'b> Em<'a, 'b> {
     ) -> Res<()> {
         if with.is_some() {
             return unsup("array method with clause");
+        }
+        if matches!(op, AggOp::BoxElem | AggOp::UnboxElem) {
+            return self.emit_elem_box(vid, vd, op, target, args);
         }
         let types = self.types();
         let pr = self.resolve(target)?;
@@ -3340,6 +3464,26 @@ impl<'a, 'b> Em<'a, 'b> {
                     | AggOp::PrevKey
             )
             && std::env::var_os("CARC_NO_AGG_PEEK").is_none();
+        // While an element is held by a `ref` formal its box sits in the container: the methods that
+        // reorder or resize the container keep the boxes, the others see the values.
+        let unbox_cur = !matches!(
+            op,
+            AggOp::PushBack
+                | AggOp::PushFront
+                | AggOp::PopBack
+                | AggOp::PopFront
+                | AggOp::Insert
+                | AggOp::Delete
+                | AggOp::DeleteAll
+                | AggOp::Reverse
+                | AggOp::Shuffle
+                | AggOp::Size
+                | AggOp::Exists
+                | AggOp::FirstKey
+                | AggOp::LastKey
+                | AggOp::NextKey
+                | AggOp::PrevKey
+        );
         let code = if in_place {
             format!(
                 "'{l}: {{ {lines} match dynv::peek_steps(&{}, {}, |cur: &Value| if cur.is_void() {{ None }} else {{ Some({tail}) }}).flatten() {{ Some(r) => r, None => {{ let cur: Value = {}; {tail} }} }} }}",
@@ -3348,7 +3492,12 @@ impl<'a, 'b> Em<'a, 'b> {
                 dflt(types, cty, true)
             )
         } else {
-            format!("'{l}: {{ {lines} let cur: Value = {get}; {body} {tail} }}")
+            let un = if unbox_cur {
+                "let cur = dynv::unbox_for_read(cur); "
+            } else {
+                ""
+            };
+            format!("'{l}: {{ {lines} let cur: Value = {get}; {un}{body} {tail} }}")
         };
         if rrt == Rt::Void {
             let _ = writeln!(self.out, "{code};");
@@ -5557,7 +5706,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 );
             }
             Terminator::Wait { event, resume } if self.asyn => {
-                let terms = self.terms_code(event)?;
+                let terms = self.terms_code_g(event, true)?;
                 let _ = writeln!(
                     self.out,
                     "{{ {terms} k.subscribe(tc.tid, terms); blk = {}; suspend().await; continue 'run; }}",
@@ -5582,7 +5731,7 @@ impl<'a, 'b> Em<'a, 'b> {
                     return unsup("event control in an initialiser");
                 }
                 let p = self.frame_pid()?;
-                let terms = self.terms_code(event)?;
+                let terms = self.terms_code_g(event, true)?;
                 let tg = self.cx.tag();
                 let _ = writeln!(
                     self.out,

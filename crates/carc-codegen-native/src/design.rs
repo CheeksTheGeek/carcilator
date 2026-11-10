@@ -1427,7 +1427,7 @@ fn emit_with(
                 let mut writes = BTreeSet::new();
                 let mut seen = BTreeSet::new();
                 collect_rw(def, body, &mut reads, &mut writes, &mut seen)?;
-                let code = em.terms_code(ev)?;
+                let code = em.terms_code_g(ev, true)?;
                 if crate::hier::term_cells(&code)
                     .iter()
                     .any(|c| writes.contains(&(*c as usize)))
@@ -1504,7 +1504,7 @@ fn emit_with(
                 .then(|| em.term_address_values(ev));
             let consts = em.const_defs_for(false, need.as_deref())?;
             a.push_str(&consts);
-            a.push_str(&em.terms_code(ev)?);
+            a.push_str(&em.terms_code_g(ev, true)?);
             a.push_str("terms\n}\n\n");
             let arm = if persist && fast_done {
                 "k.subscribe_persistent(tid, terms)"

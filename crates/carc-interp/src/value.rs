@@ -34,6 +34,67 @@ pub enum Value {
 pub struct Object {
     pub class: ClassId,
     pub fields: Rc<RefCell<Vec<Value>>>,
+    /// A one-field box that stands in for a queue, dynamic-array or associative-array element while a
+    /// `ref` formal holds a reference to it (LRM 13.5.2, `AggOp::BoxElem`): the box moves with the
+    /// element, a read or write of the element goes through it, and it outlives the element's removal.
+    pub boxed: bool,
+    /// References held to an element box (`BoxElem` calls not yet matched by `UnboxElem`).
+    pub refs: std::cell::Cell<u32>,
+}
+
+/// Element boxes in existence (`AggOp::BoxElem` not yet followed by its `UnboxElem`): zero for a
+/// design that never passes an element by reference, which is the only case the checks below see.
+pub static LIVE_BOXES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Is any element box in existence?
+pub fn boxes_live() -> bool {
+    LIVE_BOXES.load(std::sync::atomic::Ordering::Relaxed) != 0
+}
+
+/// `v` with every element box replaced by the value in it (containers are copied only below a
+/// box).
+pub fn unbox_deep(v: &Value) -> Value {
+    match v {
+        Value::Handle(Some(o)) if o.boxed => {
+            o.fields.borrow().first().map_or(Value::Void, unbox_deep)
+        }
+        Value::Array(a) if a.iter().any(has_box) => {
+            Value::Array(a.iter().map(unbox_deep).collect())
+        }
+        Value::Map(m) if m.iter().any(|(_, e)| has_box(e)) => {
+            Value::Map(m.iter().map(|(k, e)| (k.clone(), unbox_deep(e))).collect())
+        }
+        v => v.clone(),
+    }
+}
+
+fn has_box(v: &Value) -> bool {
+    match v {
+        Value::Handle(Some(o)) => o.boxed,
+        Value::Array(a) => a.iter().any(has_box),
+        Value::Map(m) => m.iter().any(|(_, e)| has_box(e)),
+        _ => false,
+    }
+}
+
+/// Replace the element box `b` inside `v` by the value it holds; true if it was found.
+pub fn unbox_in(v: &mut Value, b: &Rc<Object>) -> bool {
+    match v {
+        Value::Handle(Some(o)) if Rc::ptr_eq(o, b) => {
+            let inner = o.fields.borrow().first().cloned().unwrap_or(Value::Void);
+            *v = inner;
+            true
+        }
+        // a box in the way (an element of an element)
+        Value::Handle(Some(o)) if o.boxed => o
+            .fields
+            .borrow_mut()
+            .first_mut()
+            .is_some_and(|f| unbox_in(f, b)),
+        Value::Array(a) => a.iter_mut().any(|e| unbox_in(e, b)),
+        Value::Map(m) => m.iter_mut().any(|(_, e)| unbox_in(e, b)),
+        _ => false,
+    }
 }
 
 impl PartialEq for Object {
@@ -241,47 +302,94 @@ pub struct Loc {
     pub steps: Vec<Step>,
 }
 
-/// Read through the steps.
+/// Read through the steps. An element box (`Object::boxed`) is looked through.
 pub fn get_steps(v: &Value, steps: &[Step]) -> Option<Value> {
+    if steps.is_empty() {
+        // the variable itself (it may hold a box handle, which is no element)
+        return Some(v.clone());
+    }
+    get_steps_in(v, steps, true)
+}
+
+/// [`get_steps`]; with `unbox_end` false, a box that is the final value is returned as it is. A box
+/// reached as an element of a container is looked through.
+pub fn get_steps_in(v: &Value, steps: &[Step], unbox_end: bool) -> Option<Value> {
     let Some((s, rest)) = steps.split_first() else {
         return Some(v.clone());
     };
+    let child = |c: &Value| -> Option<Value> {
+        match c {
+            Value::Handle(Some(o)) if o.boxed && (unbox_end || !rest.is_empty()) => {
+                get_steps_in(o.fields.borrow().first()?, rest, unbox_end)
+            }
+            c => get_steps_in(c, rest, unbox_end),
+        }
+    };
     match (s, v) {
-        (Step::Elem(i), Value::Handle(Some(o))) => get_steps(o.fields.borrow().get(*i)?, rest),
-        (Step::Elem(i) | Step::QElem(i), Value::Array(a)) => get_steps(a.get(*i)?, rest),
+        (Step::Elem(i), Value::Handle(Some(o))) => {
+            get_steps_in(o.fields.borrow().get(*i)?, rest, unbox_end)
+        }
+        (Step::Elem(i) | Step::QElem(i), Value::Array(a)) => child(a.get(*i)?),
         (Step::Key { key, signed, .. }, Value::Map(m)) => {
-            get_steps(&m[map_find(m, key, *signed).ok()?].1, rest)
+            child(&m[map_find(m, key, *signed).ok()?].1)
         }
         (Step::Bits(l, w), Value::Bits(b)) => {
             let sel = Value::Bits(b.sel(*l, *w));
-            get_steps(&sel, rest)
+            get_steps_in(&sel, rest, unbox_end)
         }
         _ => None,
     }
 }
 
-/// Write through the steps; out-of-range bits are dropped.
+/// Write through the steps; out-of-range bits are dropped. A write that lands on an element box
+/// (`Object::boxed`) goes into the box.
 pub fn set_steps(v: &mut Value, steps: &[Step], new: Value) {
+    if steps.is_empty() {
+        *v = new;
+        return;
+    }
+    set_steps_in(v, steps, new, false);
+}
+
+/// [`set_steps`]; with `raw`, the value replaces a box that is the final element instead of going into
+/// it (installing and removing boxes).
+/// [`set_steps`]; with `raw`, the value replaces a box that is the final element instead of going into
+/// it (installing and removing boxes). A box reached as an element of a container is written through.
+pub fn set_steps_in(v: &mut Value, steps: &[Step], new: Value, raw: bool) {
     let Some((s, rest)) = steps.split_first() else {
         *v = new;
         return;
     };
+    // the element `e` of a container
+    let child = |e: &mut Value, new: Value| {
+        if let Value::Handle(Some(o)) = &*e
+            && o.boxed
+            && (!raw || !rest.is_empty())
+        {
+            let o = o.clone();
+            if let Some(f) = o.fields.borrow_mut().first_mut() {
+                set_steps_in(f, rest, new, raw);
+            }
+        } else {
+            set_steps_in(e, rest, new, raw);
+        }
+    };
     match (s, v) {
         (Step::Elem(i), Value::Handle(Some(o))) => {
             if let Some(e) = o.fields.borrow_mut().get_mut(*i) {
-                set_steps(e, rest, new);
+                set_steps_in(e, rest, new, raw);
             }
         }
         (Step::Elem(i), Value::Array(a)) => {
             if let Some(e) = a.get_mut(*i) {
-                set_steps(e, rest, new);
+                child(e, new);
             }
         }
         (Step::QElem(i), Value::Array(a)) => {
             if *i == a.len() && rest.is_empty() {
                 a.push(new);
             } else if let Some(e) = a.get_mut(*i) {
-                set_steps(e, rest, new);
+                child(e, new);
             }
         }
         (
@@ -299,7 +407,7 @@ pub fn set_steps(v: &mut Value, steps: &[Step], new: Value) {
                     at
                 }
             };
-            set_steps(&mut m[at].1, rest, new);
+            child(&mut m[at].1, new);
         }
         (Step::Bits(l, w), Value::Bits(b)) => {
             if rest.is_empty() {
@@ -308,7 +416,7 @@ pub fn set_steps(v: &mut Value, steps: &[Step], new: Value) {
                 }
             } else {
                 let mut sub = Value::Bits(b.sel(*l, *w));
-                set_steps(&mut sub, rest, new);
+                set_steps_in(&mut sub, rest, new, raw);
                 if let Value::Bits(n) = sub {
                     b.set_slice(*l, &n);
                 }

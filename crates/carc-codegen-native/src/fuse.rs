@@ -1009,6 +1009,25 @@ fn is_ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 
+/// The state field named at `i` (`s.v<N>`, the value plane `s.qv<N>` or the unknown plane `s.qx<N>` of a split
+/// two-plane variable): the variable number, the end of the field and the length of the `s.<kind>` prefix.
+fn state_field(b: &[u8], text: &str, i: usize) -> Option<(usize, usize, usize)> {
+    if b.get(i + 1) != Some(&b'.') {
+        return None;
+    }
+    let pre = match (b.get(i + 2), b.get(i + 3)) {
+        (Some(b'v'), _) => 3,
+        (Some(b'q'), Some(b'v' | b'x')) => 4,
+        _ => return None,
+    };
+    let d = b[i + pre..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let end = i + pre + d;
+    if d > 0 && (end >= b.len() || !is_ident(b[end])) {
+        return Some((text[i + pre..end].parse::<usize>().ok()?, end, pre));
+    }
+    None
+}
+
 /// The `s.v<N>` accesses of `text`, and `None` when `s` is used any other way (passed to a
 /// function, another field): the unit then reaches state this scan cannot see.
 pub(crate) fn state_vars(text: &str) -> Option<BTreeSet<usize>> {
@@ -1025,14 +1044,18 @@ pub(crate) fn state_vars(text: &str) -> Option<BTreeSet<usize>> {
                 }
                 continue;
             }
-            if b.get(i + 1) == Some(&b'.') && b.get(i + 2) == Some(&b'v') {
-                let d = b[i + 3..].iter().take_while(|c| c.is_ascii_digit()).count();
-                let end = i + 3 + d;
-                if d > 0 && (end >= b.len() || !is_ident(b[end])) {
-                    vars.insert(text[i + 3..end].parse::<usize>().ok()?);
-                    i = end;
-                    continue;
-                }
+            if let Some((v, end, _)) = state_field(b, text, i) {
+                vars.insert(v);
+                i = end;
+                continue;
+            }
+            // the X-present bitmap and its count (the checks of a four-state store) name no variable
+            if b.get(i + 1) == Some(&b'.')
+                && matches!(b.get(i + 2..i + 4), Some(b"xb") | Some(b"xn"))
+                && b.get(i + 4).is_none_or(|c| !is_ident(*c))
+            {
+                i += 4;
+                continue;
             }
             return None;
         }
@@ -1081,24 +1104,17 @@ pub(crate) fn rewrite(text: &str, locals: &HashMap<usize, String>, label: &str) 
     while i + 3 < b.len() {
         if b[i] == b's'
             && b[i + 1] == b'.'
-            && b[i + 2] == b'v'
             && (i == 0 || !(is_ident(b[i - 1]) || b[i - 1] == b'.'))
+            && let Some((v, end, pre)) = state_field(b, &t, i)
+            // a value plane `s.qv<N>` is the variable too; its unknown plane `s.qx<N>` is not rewritten
+            && !(pre == 4 && b[i + 3] == b'x')
+            && let Some(l) = locals.get(&v)
         {
-            let d = b[i + 3..].iter().take_while(|c| c.is_ascii_digit()).count();
-            let end = i + 3 + d;
-            if d > 0
-                && (end >= b.len() || !is_ident(b[end]))
-                && let Some(l) = t[i + 3..end]
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|v| locals.get(&v))
-            {
-                out.push_str(&t[last..i]);
-                out.push_str(l);
-                last = end;
-                i = end;
-                continue;
-            }
+            out.push_str(&t[last..i]);
+            out.push_str(l);
+            last = end;
+            i = end;
+            continue;
         }
         i += 1;
     }

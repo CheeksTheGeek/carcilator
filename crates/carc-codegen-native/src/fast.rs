@@ -396,7 +396,8 @@ pub(crate) fn xbit(v: usize) -> Option<usize> {
 
 /// Number of `u64` words of the bitmap (at least one when any variable has a bit).
 pub(crate) fn xb_words() -> usize {
-    QBIT.with(|c| c.borrow().len()).div_ceil(8).max(1)
+    // whole 8-byte words: a cluster guard reads the bitmap as `u64`
+    QBIT.with(|c| c.borrow().len()).div_ceil(64).max(1) * 8
 }
 
 /// Is the non-blocking shadow of a two-plane variable of logical width `qw` two plane fields (`nv<N>`, `nx<N>`)?
@@ -469,7 +470,7 @@ pub(crate) fn xb_known_store(pre: &str, v: usize, qw: u32, zero: bool, xbody: &s
     let Some(g) = xb_gate(pre, v) else {
         return xbody.to_string();
     };
-    if zero {
+    let t = if zero {
         let b = xbit(v).unwrap_or(0);
         let clr = if qw > MAX_QUAD {
             format!("{pre}.qx{v}.fill(0);")
@@ -481,6 +482,86 @@ pub(crate) fn xb_known_store(pre: &str, v: usize, qw: u32, zero: bool, xbody: &s
         )
     } else {
         format!("if {g} {{ {xbody} {} }}", xb_sync(pre, v, qw))
+    };
+    // marked so that a cluster whose epilogue clears the unknown plane of `v` can drop the check (`strip_xmarks`)
+    format!("{XMARK}{v}*/{t}{XEND}")
+}
+
+/// Start of a store's X-present check in a fast body: `/*XS<var>*/` (a comment; the check follows it), up to [`XEND`].
+pub(crate) const XMARK: &str = "/*XS";
+/// End of a store's X-present check (a comment).
+pub(crate) const XEND: &str = "/*XE*/";
+
+/// The variables whose store checks `text` holds (see [`xb_known_store`]).
+pub(crate) fn xmarked(text: &str) -> BTreeSet<usize> {
+    let mut r = BTreeSet::new();
+    let mut rest = text;
+    while let Some(p) = rest.find(XMARK) {
+        rest = &rest[p + XMARK.len()..];
+        let n: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(v) = n.parse::<usize>() {
+            r.insert(v);
+        }
+    }
+    r
+}
+
+/// `text` without the store checks of the variables in `drop` (their unknown planes are cleared by the epilogue of
+/// the cluster the text is inlined into): the marked check is cut out; every other check stays, its marks removed.
+pub(crate) fn strip_xmarks(text: &str, drop: &BTreeSet<usize>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(p) = rest.find(XMARK) {
+        out.push_str(&rest[..p]);
+        let tail = &rest[p + XMARK.len()..];
+        let n: String = tail.chars().take_while(char::is_ascii_digit).collect();
+        let Some(close) = tail.find("*/") else {
+            out.push_str(&rest[p..]);
+            return out;
+        };
+        let body = &tail[close + 2..];
+        let Some(e) = body.find(XEND) else {
+            out.push_str(&rest[p..]);
+            return out;
+        };
+        if !n.parse::<usize>().is_ok_and(|v| drop.contains(&v)) {
+            out.push_str(&body[..e]);
+        }
+        rest = &body[e + XEND.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The `(byte, mask)` of variable `v` in the X-present bitmap (`xb[byte] & mask`).
+pub(crate) fn xb_byte_mask(v: usize) -> Option<(usize, u8)> {
+    xb_wm(v).map(|(w, m)| (w, m as u8))
+}
+
+/// The `u64` expression that is non-zero when any of the bitmap bits `bits` (`(byte, mask)`, merged by byte) of
+/// the struct `pre` is set: one masked `u64` load for each 8-byte word that holds two or more of the bytes, one
+/// masked byte for a lone byte.
+pub(crate) fn xb_any(pre: &str, bits: &BTreeMap<usize, u8>) -> String {
+    let mut words: BTreeMap<usize, Vec<(usize, u8)>> = BTreeMap::new();
+    for (b, m) in bits {
+        words.entry(b / 8).or_default().push((*b, *m));
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for (k, bs) in &words {
+        if bs.len() == 1 {
+            let (b, m) = bs[0];
+            parts.push(format!("(({pre}.xb[{b}] & {m:#x}) as u64)"));
+        } else {
+            let mask: u64 = bs.iter().fold(0, |a, (b, m)| a | (u64::from(*m) << (8 * (b % 8))));
+            parts.push(format!(
+                "(carcilator_rt::native::quad::xbw(&{pre}.xb, {k}) & {mask:#x}u64)"
+            ));
+        }
+    }
+    if parts.is_empty() {
+        "0u64".to_string()
+    } else {
+        parts.join(" | ")
     }
 }
 
@@ -509,6 +590,21 @@ pub(crate) fn plane_x(v: usize) -> Option<(String, String, String)> {
         "0".to_string()
     };
     Some((format!("s.qx{v}"), qplane_ty(qw), zero))
+}
+
+/// The logical width of the split two-plane variable `v` of the top struct (`None`: not one).
+pub(crate) fn qsplit_w(v: usize) -> Option<u32> {
+    QSPLIT.with(|c| c.borrow().get(&v).copied())
+}
+
+/// The declaration of a local `fv<v>` standing for the value plane of the split variable `v` (`None`: not one).
+pub(crate) fn qplane_local(v: usize) -> Option<String> {
+    let qw = qsplit_w(v)?;
+    Some(format!(
+        "let mut fv{v}: {} = {}; ",
+        qplane_ty(qw),
+        qplane_lit(qw, false)
+    ))
 }
 
 /// Record that variable `v` of logical width `qw` is a split two-plane field of the top struct.

@@ -339,6 +339,25 @@ fn bit_disjoint_writers(
 struct DualRec {
     bail: bool,
     tests: Vec<(Option<usize>, String, bool)>,
+    /// The fast body as text between the braces (`fuse::unit_body`), for a cluster that inlines it.
+    fbody: Option<crate::fuse::UnitBody>,
+}
+
+/// The guarded fast branch of a cluster whose steps are all dual units (or plain units): one test of the bitmap
+/// bits of everything the cluster reads from outside, then the fast bodies inlined into the cluster function with
+/// no per-unit test and no per-store X check (lane v8-xsplitC).
+struct FastCl {
+    /// The unknown-plane tests of the cluster's outside inputs: (variable, `u64` test, a bitmap bit test).
+    tests: Vec<(Option<usize>, String, bool)>,
+    /// The unit numbers of the dual units (their calls become `_f` calls where a body is not inlined).
+    duals: Vec<usize>,
+    /// Step -> fast body text (between the braces) with the checks of the `epi` and local variables cut out.
+    fused: HashMap<usize, String>,
+    /// Variables that live in the fast branch only (their state is not touched).
+    locals: BTreeSet<usize>,
+    /// Split variables the fast bodies store whole on every path with the store check cut out: the epilogue
+    /// clears their unknown plane and bitmap bit when the bit is set.
+    epi: BTreeSet<usize>,
 }
 
 /// The unit `name` as two functions behind one entry: `slow` (the four-state emitter's code, now
@@ -2076,6 +2095,7 @@ fn plan_with(
                                 // an unknown value although every input is known
                                 bail: ftext.contains(&format!("{name}_s(s); return;")),
                                 tests: recs,
+                                fbody: crate::fuse::unit_body(&ftext, &format!("{name}_f"), di),
                             },
                         );
                         text
@@ -6361,6 +6381,7 @@ fn plan_with(
     // call and every variable stored.
     let mut fuse_unit: HashMap<usize, crate::fuse::UnitBody> = HashMap::new();
     let mut fuse_locals: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); ncl];
+    let mut fast_plans: Vec<Option<FastCl>> = (0..ncl).map(|_| None).collect();
     if fuse_on {
         let fuse_ops: usize = std::env::var("CARC_FUSE_OPS")
             .ok()
@@ -6461,19 +6482,78 @@ fn plan_with(
                 }
             }
         }
+        // The dual units of cluster steps `lo..hi` when every step is one that a single guard can cover (a dual
+        // unit whose fast body cannot leave for the four-state body, or a plain unit), with the unknown-plane tests
+        // of the variables the cluster reads from outside: those an earlier unit assigns on every path are known
+        // when its fast body ran, so a later unit's test of one is false.
+        #[allow(clippy::type_complexity)]
+        let dual_plan = |lo: usize,
+                         hi: usize|
+         -> Option<(Vec<usize>, Vec<(Option<usize>, String, bool)>)> {
+            if dual_info.is_empty() || std::env::var_os("CARC_NO_XCLUSTER").is_some() {
+                return None;
+            }
+            let mut duals: Vec<usize> = Vec::new();
+            let mut tests: Vec<(Option<usize>, String, bool)> = Vec::new();
+            let mut defined_so_far: BTreeSet<usize> = BTreeSet::new();
+            for st in dsteps.iter().take(hi).skip(lo) {
+                let CombStep::Unit(u) = st else {
+                    return None;
+                };
+                let key = (insts[&u.inst].def.index(), u.unit.index());
+                if u.inst != top {
+                    return None;
+                }
+                match dual_info.get(&key) {
+                    Some(r) if !r.bail => {
+                        duals.push(key.1);
+                        for (v, t, isbit) in &r.tests {
+                            if v.is_some_and(|v| defined_so_far.contains(&v)) {
+                                continue;
+                            }
+                            if !tests.iter().any(|x| &x.1 == t) {
+                                tests.push((*v, t.clone(), *isbit));
+                            }
+                        }
+                        let unit = &an.defs[top_def].units[u.unit];
+                        let bid = match unit.origin {
+                            UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
+                            UnitOrigin::Conn { body, .. } => body,
+                        };
+                        defined_so_far
+                            .extend(crate::fuse::defined_vars(&d.defs[top_def].bodies[bid]));
+                    }
+                    // a unit with only a four-state body, or one that may leave its fast body
+                    Some(_) => return None,
+                    None if quad_units.contains(&key) => return None,
+                    None => {}
+                }
+            }
+            (!duals.is_empty()).then_some((duals, tests))
+        };
         let mut stats = [0usize; 12];
         let mut part_ios: HashMap<(usize, usize), Option<crate::fuse::PartIo>> = HashMap::new();
         let mut defined: HashMap<usize, BTreeSet<usize>> = HashMap::new();
         let mut cand_all: BTreeSet<usize> = BTreeSet::new();
-        #[allow(clippy::needless_range_loop)]
-        for c in 0..ncl {
+        // The logical width of a candidate local: the plane of a split two-plane variable, else the field.
+        let local_w = |v: usize| -> Option<u32> {
+            crate::fast::qsplit_w(v).or_else(|| nat_top.get(&v).copied())
+        };
+        // The variables of cluster `c` that become locals of its function when the unit bodies that `inlined`
+        // names (`inlined(step, None)`: the step is one; `inlined(step, Some(v))`: and it names variable `v`)
+        // are inlined into it: written by one inlined unit, read only by inlined units at or after it.
+        let mut pick = |c: usize,
+                        inlined: &dyn Fn(usize, Option<usize>) -> bool,
+                        stats: &mut [usize; 12],
+                        cand_all: &mut BTreeSet<usize>|
+         -> BTreeSet<usize> {
             let lo = cl_start[c];
             let hi = cl_start[c + 1];
             // step position of each inlined unit of the cluster
             let mut pos: HashMap<(usize, usize), usize> = HashMap::new();
             #[allow(clippy::needless_range_loop)]
             for i in lo..hi {
-                if fuse_unit.contains_key(&i)
+                if inlined(i, None)
                     && let CombStep::Unit(u) = dsteps[i]
                 {
                     pos.insert((u.inst.index(), u.unit.index()), i);
@@ -6485,7 +6565,7 @@ fn plan_with(
                 let CombStep::Unit(u) = dsteps[i] else {
                     continue;
                 };
-                if !fuse_unit.contains_key(&i) {
+                if !inlined(i, None) {
                     continue;
                 }
                 let key = (u.inst.index(), u.unit.index());
@@ -6503,10 +6583,11 @@ fn plan_with(
                 stats[0] += 1;
             }
             cand_all.extend(cand.iter().copied());
+            let mut locals: BTreeSet<usize> = BTreeSet::new();
             for v in cand {
                 stats[1] += 1;
                 if blocked.contains(&v)
-                    || nat_top.get(&v).is_none_or(|w| *w > fuse_max_bits)
+                    || local_w(v).is_none_or(|w| w > fuse_max_bits)
                     || is_arr(v)
                     || lazy.contains_key(&v)
                 {
@@ -6527,7 +6608,7 @@ fn plan_with(
                 }
                 let w = *ws.iter().next().expect("one writer");
                 let Some(&wp) = pos.get(&w) else { continue };
-                if !fuse_unit[&wp].vars.contains(&v) {
+                if !inlined(wp, Some(v)) {
                     continue;
                 }
                 stats[2] += 1;
@@ -6535,11 +6616,11 @@ fn plan_with(
                 let ok = rs.is_none_or(|rs| {
                     rs.iter().all(|r| {
                         pos.get(r)
-                            .is_some_and(|&rp| rp >= wp && fuse_unit[&rp].vars.contains(&v))
+                            .is_some_and(|&rp| rp >= wp && inlined(rp, Some(v)))
                     })
                 });
                 if ok {
-                    fuse_locals[c].insert(v);
+                    locals.insert(v);
                     stats[3] += 1;
                 } else {
                     stats[8] += 1;
@@ -6571,7 +6652,7 @@ fn plan_with(
                     let CombStep::Unit(u) = dsteps[i] else {
                         continue;
                     };
-                    if !fuse_unit.contains_key(&i) {
+                    if !inlined(i, None) {
                         continue;
                     }
                     let key = (u.inst.index(), u.unit.index());
@@ -6603,7 +6684,7 @@ fn plan_with(
                         e.full_at.get_or_insert(i);
                     }
                     for &(x, lsb, w) in &io.ranges {
-                        let Some(&xw) = nat_top.get(&x) else {
+                        let Some(xw) = local_w(x) else {
                             cov.entry(x).or_default().bad = true;
                             continue;
                         };
@@ -6625,11 +6706,11 @@ fn plan_with(
                 }
                 for (x, e) in cov {
                     let Some(fa) = e.full_at else { continue };
-                    if e.bad || fuse_locals[c].contains(&x) {
+                    if e.bad || locals.contains(&x) {
                         continue;
                     }
                     if blocked.contains(&x)
-                        || nat_top.get(&x).is_none_or(|w| *w > fuse_max_bits)
+                        || local_w(x).is_none_or(|w| w > fuse_max_bits)
                         || is_arr(x)
                         || lazy.contains_key(&x)
                         || !marks_for(x, Some(c)).is_empty()
@@ -6642,7 +6723,7 @@ fn plan_with(
                     // every writer: an analysed unit of this cluster that names the variable
                     let wok = ws.iter().all(|w| {
                         pos.get(w).is_some_and(|&wp| {
-                            fuse_unit[&wp].vars.contains(&x)
+                            inlined(wp, Some(x))
                                 && part_ios.get(w).is_some_and(Option::is_some)
                         })
                     });
@@ -6650,15 +6731,101 @@ fn plan_with(
                     let rok = rs.is_none_or(|rs| {
                         rs.iter().all(|r| {
                             pos.get(r)
-                                .is_some_and(|&rp| rp > fa && fuse_unit[&rp].vars.contains(&x))
+                                .is_some_and(|&rp| rp > fa && inlined(rp, Some(x)))
                         })
                     });
                     if wok && rok {
-                        fuse_locals[c].insert(x);
+                        locals.insert(x);
                         stats[9] += 1;
                     }
                 }
             }
+            locals
+        };
+        // The guarded fast branch of each cluster of dual units (`FastCl`): the fast bodies inlined with their own
+        // locals, run after one guard.
+        let fast_off = std::env::var_os("CARC_NO_XFUSE").is_some();
+        let mut defined_f: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+        for c in 0..ncl {
+            let (lo, hi) = (cl_start[c], cl_start[c + 1]);
+            fuse_locals[c] = pick(
+                c,
+                &|i, v| {
+                    fuse_unit
+                        .get(&i)
+                        .is_some_and(|b| v.is_none_or(|v| b.vars.contains(&v)))
+                },
+                &mut stats,
+                &mut cand_all,
+            );
+            if fast_off {
+                continue;
+            }
+            let Some((duals, tests)) = dual_plan(lo, hi) else {
+                continue;
+            };
+            // the fast bodies that are inlined: a plain function of the state, not too long
+            let mut fb: HashMap<usize, &crate::fuse::UnitBody> = HashMap::new();
+            let mut dset_all: BTreeSet<usize> = BTreeSet::new();
+            let mut marks: BTreeSet<usize> = BTreeSet::new();
+            for i in lo..hi {
+                let CombStep::Unit(u) = dsteps[i] else {
+                    continue;
+                };
+                let key = (insts[&u.inst].def.index(), u.unit.index());
+                let Some(b) = dual_info.get(&key).and_then(|r| r.fbody.as_ref()) else {
+                    continue;
+                };
+                if unit_text.get(&key).is_none_or(|(_, n)| *n > fuse_ops) {
+                    continue;
+                }
+                fb.insert(i, b);
+                marks.extend(crate::fast::xmarked(&b.text));
+                let dv = defined_f.entry(key.1).or_insert_with(|| {
+                    let unit = &an.defs[top_def].units[u.unit];
+                    let bid = match unit.origin {
+                        UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
+                        UnitOrigin::Conn { body, .. } => body,
+                    };
+                    crate::fuse::defined_vars(&d.defs[top_def].bodies[bid])
+                });
+                dset_all.extend(dv.iter().copied());
+            }
+            let mut dset: BTreeSet<usize> = dset_all.intersection(&marks).copied().collect();
+            let mut locals = pick(
+                c,
+                &|i, v| {
+                    fuse_unit
+                        .get(&i)
+                        .map(|b| &b.vars)
+                        .or_else(|| fb.get(&i).map(|b| &b.vars))
+                        .is_some_and(|vs| v.is_none_or(|v| vs.contains(&v)))
+                },
+                &mut [0usize; 12],
+                &mut BTreeSet::new(),
+            );
+            let fused: HashMap<usize, String> = fb
+                .iter()
+                .map(|(i, b)| (*i, crate::fast::strip_xmarks(&b.text, &dset)))
+                .collect();
+            // a local that still names its unknown plane keeps its state (cannot happen once the checks are
+            // cut; the guard against a text that mentions `s.qx<N>` outside a mark)
+            locals.retain(|v| {
+                let pat = format!("s.qx{v}");
+                !fused.values().any(|t| {
+                    t.match_indices(&pat)
+                        .any(|(p, _)| !t.as_bytes().get(p + pat.len()).is_some_and(u8::is_ascii_digit))
+                })
+            });
+            dset.retain(|v| fb.values().any(|b| crate::fast::xmarked(&b.text).contains(v)));
+            let epi: BTreeSet<usize> = dset.difference(&locals).copied().collect();
+            fast_plans[c] = Some(FastCl {
+                tests,
+                duals,
+                fused,
+                locals,
+                epi,
+            });
         }
         // `CARC_STATE_CENSUS=<file>` (measurement only): one line per top variable with its width, the
         // clusters that write and read it, whether clocked units do, and whether it is a fusion local.
@@ -7633,31 +7800,46 @@ fn plan_with(
             }
             // The unknown planes of the outputs: each is read only when the X-present bit of its variable is set
             // (at the entry or at the exit); a clear bit means the plane is zero, so the value planes decide.
+            // The outputs the guarded fast branch clears in its epilogue (`FastCl::epi`) are compared inside the
+            // guarded slow branch only: the fast branch's epilogue flags a variable whose bit was set (its
+            // unknown plane went from non-zero to zero: a change).
+            let epi_vars: BTreeSet<usize> = fast_plans[c]
+                .as_ref()
+                .filter(|_| !prof_step)
+                .map(|p| p.epi.clone())
+                .unwrap_or_default();
+            let mut slow_x_pre = String::new();
+            let mut slow_x_post = String::new();
             for (j, gi, v) in &xouts {
                 let Some((px, t, z)) = crate::fast::plane_x(*v) else {
                     continue;
+                };
+                let (pre_s, post_s): (&mut String, &mut String) = if epi_vars.contains(v) {
+                    (&mut slow_x_pre, &mut slow_x_post)
+                } else {
+                    (&mut a, &mut end_cmp)
                 };
                 let g = crate::fast::xb_raw("s", *v).unwrap_or_else(|| "true".to_string());
                 if !z.starts_with('[') {
                     // narrow plane: a branch-free pointer select to a static zero (many sites; a branch each
                     // overflowed the branch predictor on EL2)
                     let _ = write!(
-                        a,
+                        pre_s,
                         "let ob{j} = {g}; let ox{j}: {t} = carcilator_rt::native::quad::xld(carcilator_rt::native::quad::xsel(ob{j}, &{px})); "
                     );
                     let _ = write!(
-                        end_cmp,
+                        post_s,
                         "f{gi} |= carcilator_rt::native::quad::xld(carcilator_rt::native::quad::xsel(ob{j} | ({g}), &{px})) != ox{j}; "
                     );
                     continue;
                 }
-                let _ = write!(a, "let mut ox{j}: {t} = {z}; let ob{j} = {g}; ");
+                let _ = write!(pre_s, "let mut ox{j}: {t} = {z}; let ob{j} = {g}; ");
                 let _ = write!(
-                    a,
+                    pre_s,
                     "if ob{j} {{ ox{j} = carcilator_rt::native::quad::xld(&{px}); }} "
                 );
                 let _ = write!(
-                    end_cmp,
+                    post_s,
                     "if ob{j} | ({g}) {{ f{gi} |= carcilator_rt::native::quad::xld(&{px}) != ox{j}; }} "
                 );
             }
@@ -7671,6 +7853,8 @@ fn plan_with(
                 let _ = write!(a, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
             }
             let seq_start = a.len();
+            // the text of each step's body as the slow sequence holds it (the guarded fast branch reuses the calls)
+            let mut step_body: HashMap<usize, String> = HashMap::new();
             for (i, st) in dsteps.iter().enumerate().take(hi).skip(lo) {
                 let mut step_meas: Vec<String> = Vec::new();
                 if prof_step {
@@ -7743,10 +7927,12 @@ fn plan_with(
                     );
                     functions += 1;
                     let _ = write!(a, "{lc}lg{i}(s, lmf); ");
+                    step_body.insert(i, format!("{lc}lg{i}(s, lmf); "));
                 } else {
                     let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
                     a.push_str(&body.replace('\n', " "));
                     a.push(' ');
+                    step_body.insert(i, format!("{} ", body.replace('\n', " ")));
                 }
                 if prof_step && !step_meas.is_empty() {
                     let hs: Vec<String> = step_meas
@@ -7768,7 +7954,122 @@ fn plan_with(
             // write are made once for the whole sequence, and the fast bodies run without their own tests.
             // The variables the cluster writes are known while its fast bodies run, so a unit's test of them
             // would be false.
-            if !dual_info.is_empty() && std::env::var_os("CARC_NO_XCLUSTER").is_none() {
+            if let Some(plan) = fast_plans[c].as_ref().filter(|_| !prof_step) {
+                let seq = a[seq_start..].to_string();
+                let tdef = top_def.index();
+                // The fast branch: its locals, the steps (the fast bodies and the plain units inlined with the
+                // branch's own locals; a body that cannot be inlined stays a call of its `_f` function), and the
+                // epilogue: the store checks of the `epi` variables were cut out of the bodies, so their unknown
+                // planes and bitmap bits are cleared here, one test of the bitmap words they live in.
+                let flocals: HashMap<usize, String> = plan
+                    .locals
+                    .iter()
+                    .map(|v| (*v, format!("fv{v}")))
+                    .collect();
+                let mut fast = String::new();
+                for v in &plan.locals {
+                    match crate::fast::qplane_local(*v) {
+                        Some(t) => fast.push_str(&t),
+                        None => {
+                            let w = nat_top[v];
+                            let _ = write!(fast, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
+                        }
+                    }
+                }
+                for i in lo..hi {
+                    if let Some(t) = pre.get(&i) {
+                        fast.push_str(t);
+                    }
+                    if let Some(t) = plan.fused.get(&i) {
+                        let _ = writeln!(
+                            fast,
+                            "'u{i}: {{\n{}}}",
+                            crate::fuse::rewrite(t, &flocals, &format!("u{i}"))
+                        );
+                    } else if let Some(ub) = fuse_unit.get(&i) {
+                        let _ = writeln!(
+                            fast,
+                            "'u{i}: {{\n{}}}",
+                            crate::fuse::rewrite(&ub.text, &flocals, &format!("u{i}"))
+                        );
+                    } else {
+                        let mut t = step_body[&i].clone();
+                        for n in &plan.duals {
+                            t = t.replace(
+                                &format!("u{tdef}_{n}(s);"),
+                                &format!("u{tdef}_{n}_f(s);"),
+                            );
+                        }
+                        fast.push_str(&t);
+                    }
+                    if let Some(t) = post.get(&i) {
+                        fast.push_str(t);
+                    }
+                }
+                // `CARC_XEPI_OFF=1` (generation time; UNSOUND, for the test that proves the reducers see the defect):
+                // the checks are cut but the epilogue is not emitted, so an unknown plane never clears
+                if !plan.epi.is_empty() && std::env::var_os("CARC_XEPI_OFF").is_none() {
+                    let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
+                    let mut body = String::new();
+                    for v in &plan.epi {
+                        let (Some(b), Some((byte, mask))) =
+                            (crate::fast::xbit(*v), crate::fast::xb_byte_mask(*v))
+                        else {
+                            continue;
+                        };
+                        *bits.entry(byte).or_default() |= mask;
+                        let clear = if crate::fast::qsplit_w(*v).is_some_and(|w| w > crate::fast::MAX_QUAD)
+                        {
+                            format!("s.qx{v}.fill(0);")
+                        } else {
+                            format!("s.qx{v} = 0;")
+                        };
+                        // an unknown plane that went from non-zero to zero is a change for the readers
+                        let flag = xouts
+                            .iter()
+                            .find(|(_, _, x)| x == v)
+                            .map_or(String::new(), |(_, gi, _)| format!(" f{gi} = true;"));
+                        let _ = write!(
+                            body,
+                            "if carcilator_rt::native::quad::xb_clr(&mut s.xb, &mut s.xn, {b}) {{ {clear}{flag} }} "
+                        );
+                    }
+                    let _ = write!(
+                        fast,
+                        "if carcilator_rt::native::quad::xl({} != 0) {{ {body}}} ",
+                        crate::fast::xb_any("s", &bits)
+                    );
+                }
+                a.truncate(seq_start);
+                // the guard: the bitmap bits of the plain variables merged by byte (one masked load per byte or
+                // `u64` word), then the other tests (array elements, limbs of wide variables)
+                let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
+                let mut guard: Vec<String> = Vec::new();
+                let mut other: Vec<String> = Vec::new();
+                for (v, t, isbit) in &plan.tests {
+                    match (v, isbit) {
+                        (Some(v), true) if crate::fast::xb_test("s", *v).as_ref() == Some(t) => {
+                            if let Some((byte, mask)) = crate::fast::xb_byte_mask(*v) {
+                                *bits.entry(byte).or_default() |= mask;
+                            }
+                        }
+                        _ => other.push(t.clone()),
+                    }
+                }
+                if !bits.is_empty() {
+                    guard.push(crate::fast::xb_any("s", &bits));
+                }
+                guard.extend(other);
+                if guard.is_empty() {
+                    a.push_str(&fast);
+                } else {
+                    let _ = write!(
+                        a,
+                        "if carcilator_rt::native::quad::xl(({}) != 0) {{ {slow_x_pre}{seq}{slow_x_post} }} else {{ {fast} }} ",
+                        guard.join(" | ")
+                    );
+                }
+            } else if !dual_info.is_empty() && std::env::var_os("CARC_NO_XCLUSTER").is_none() {
                 let mut eligible = true;
                 let mut duals: Vec<usize> = Vec::new();
                 let mut tests: Vec<String> = Vec::new();

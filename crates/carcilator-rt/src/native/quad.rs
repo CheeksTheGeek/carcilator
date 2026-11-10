@@ -655,6 +655,15 @@ pub fn xb_put<const N: usize>(xb: &mut [u8; N], xn: &mut u64, b: usize, on: bool
     }
 }
 
+/// The `k`-th 8-byte word of the X-present bitmap as a `u64` (one load: a cluster guard tests many variables of
+/// the same word with one mask; `N` is a multiple of 8).
+#[inline(always)]
+pub fn xbw<const N: usize>(xb: &[u8; N], k: usize) -> u64 {
+    let mut w = [0u8; 8];
+    w.copy_from_slice(&xb[8 * k..8 * k + 8]);
+    u64::from_le_bytes(w)
+}
+
 /// Set or clear bit `b` of the shadow-X bitmap `nb` (the unknown plane of a non-blocking shadow is non-zero).
 #[inline(always)]
 pub fn nb_put<const N: usize>(nb: &mut [u8; N], b: usize, on: bool) {

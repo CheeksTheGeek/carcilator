@@ -378,10 +378,54 @@ fn lvalue_concatenations_of_four_state_locals_and_array_elements() {
 fn a_cluster_of_dual_units_tests_its_outside_inputs_once() {
     reducer("xspec_cluster", true);
     let src = last_source();
-    // the fast bodies run in sequence, without their own tests, behind one combined test
+    // the fast bodies run in sequence, without their own tests, behind one combined test; where a body can be
+    // inlined it is (a labelled block of the cluster function, lane v8-xsplitC), else it is a call of its `_f`
     assert!(
-        src.contains("_f(s); u0_") && src.contains("} else {"),
+        (src.contains("_f(s); u0_") || src.contains("break 'u")) && src.contains("} else {"),
         "no cluster function with a fast sequence"
+    );
+}
+
+/// The cluster's guarded fast branch (lane v8-xsplitC): the fast bodies are inlined without per-unit tests or per-store
+/// X checks, and one epilogue clears the unknown planes of what they stored whole. Native equals the interpreter on
+/// an input that walks through known, X and Z values (every store kind: whole on every path, conditional, partial,
+/// cluster-local).
+#[test]
+fn a_cluster_fast_branch_clears_unknown_planes_in_its_epilogue() {
+    let out = reducer("xspec_cluster_epi", true);
+    assert!(out.contains("a=00110011"), "the input never became known:\n{out}");
+    let src = last_source();
+    // the fast bodies are inlined (labelled blocks with the cluster's own locals), not called one by one
+    assert!(
+        src.contains("fv") && src.contains("'u"),
+        "the fast bodies are not inlined into the cluster"
+    );
+    // the epilogue is one test of the bitmap, then the clears
+    assert!(
+        src.contains("xb_clr(&mut s.xb, &mut s.xn,"),
+        "no epilogue clears"
+    );
+}
+
+/// The epilogue is the only thing that clears the unknown plane of a whole store the fast branch made: with it left
+/// out (`CARC_XEPI_OFF=1`, unsound) the readers keep seeing the stale unknown bits, and the reducer sees the difference
+/// to the interpreter (the guard against a reducer that cannot fail).
+#[test]
+fn without_the_epilogue_the_cluster_reducer_fails() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_XEPI_OFF", "1");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xspec_cluster_epi.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xspec_cluster_epi_off");
+    unsafe { std::env::remove_var("CARC_XEPI_OFF") };
+    assert_ne!(
+        want, got,
+        "dropping the epilogue changed nothing: the reducer cannot see the defect"
     );
 }
 

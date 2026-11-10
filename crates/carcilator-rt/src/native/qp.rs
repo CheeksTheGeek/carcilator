@@ -63,11 +63,6 @@ pub trait Pl: Copy + PartialEq + Eq + core::fmt::Debug {
     fn andn(self, o: Self) -> Self {
         self.and(o.not())
     }
-    /// The lowest set bit alone.
-    #[inline(always)]
-    fn lowbit(self) -> Self {
-        self.and(self.not().add(Self::one()))
-    }
     /// Convert to another plane type: zero-extended or truncated.
     #[inline(always)]
     fn cvt<U: Pl>(self) -> U {
@@ -672,13 +667,12 @@ impl<T: Pl, const W: u32> Qn<T, W> {
         let rel = b.u.not().and(Self::m());
         let bad_x = rel.and(self.u);
         let bad_d = rel.andn(self.u).and(self.v.xor(b.v));
-        let bad = bad_x.or(bad_d);
-        if bad.is_zero() {
-            return bit1(true, false);
+        // As for `==` (11.4.6: "compared as for the logical equality"): one known mismatch anywhere
+        // gives 0 whatever the other bits are; otherwise an X/Z left bit against a non-wildcard gives X.
+        if !bad_d.is_zero() {
+            return bit1(false, false);
         }
-        let low = bad.lowbit();
-        let x = !bad_x.and(low).is_zero();
-        bit1(false, x)
+        bit1(bad_x.is_zero(), !bad_x.is_zero())
     }
     #[inline(always)]
     pub fn wild_ne(self, b: Self) -> B1 {

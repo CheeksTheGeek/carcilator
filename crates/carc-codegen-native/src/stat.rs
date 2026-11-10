@@ -445,14 +445,12 @@ fn dual_unit(
                 ranges.dedup();
                 if ranges.len() <= 8 {
                     ts.extend(ranges.iter().map(|(a, b)| {
+                        // limbs of the unknown plane `qx<N>`
+                        let _ = k;
                         if a == b {
-                            format!("{pre}.v{v}[{}]", k + a)
+                            format!("{pre}.qx{v}[{a}]")
                         } else {
-                            format!(
-                                "({pre}.v{v}[{}..={}].iter().fold(0u64, |a, e| a | *e))",
-                                k + a,
-                                k + b
-                            )
+                            format!("({pre}.qx{v}[{a}..={b}].iter().fold(0u64, |a, e| a | *e))")
                         }
                     }));
                 }
@@ -3351,6 +3349,17 @@ fn plan_with(
                 lazy.insert(v, canon(src));
                 dead.insert(*u);
             }
+        }
+    }
+    if std::env::var_os("CARC_LAZY_LOG").is_some() {
+        eprintln!("LAZY {} variables (lazy_ok {lazy_ok})", lazy.len());
+        for (v, src) in lazy.iter().take(8) {
+            let var = &d.defs[top_def].vars[carc_ir::VarId::new(*v)];
+            eprintln!(
+                "LAZY v{v} {} quad {:?} <- {src}",
+                var.name.as_str(),
+                quad_w(d, top_def, carc_ir::VarId::new(*v))
+            );
         }
     }
     // Bit copies (`carc_schedule::bitfwd`): the clock-network units whose destination nothing
@@ -7458,7 +7467,9 @@ fn plan_with(
                     continue;
                 }
                 // a wide output that the cluster writes in small parts: only those bytes are compared
-                let narrowed: Option<Vec<(usize, usize)>> = if narrow_cmp && nat_top[v] > 128 {
+                // a split two-plane variable is compared on its planes (`plane_pair`)
+                let split = crate::fast::plane_pair(*v) != format!("s.v{v}");
+                let narrowed: Option<Vec<(usize, usize)>> = if narrow_cmp && nat_top[v] > 128 && !split {
                     let size = crate::fast::tbits(nat_top[v]) as usize / 8;
                     write_ranges(*v, lo, hi, 8, size)
                         .filter(|w| w.iter().map(|(a, b)| b - a).sum::<usize>() * 2 <= size)
@@ -7481,16 +7492,21 @@ fn plan_with(
                             .collect::<Vec<_>>()
                             .join(" | "),
                     ),
-                    None if nat_top[v] > 128 && narrow_cmp => (
+                    None if nat_top[v] > 128 && narrow_cmp && !split => (
                         "whole",
                         "-".to_string(),
                         format!("carcilator_rt::native::track::ne_all(&s.v{v}, &o{j})"),
                     ),
-                    None => ("whole", "-".to_string(), format!("s.v{v} != o{j}")),
+                    None => (
+                        "whole",
+                        "-".to_string(),
+                        format!("{} != o{j}", crate::fast::plane_pair(*v)),
+                    ),
                 };
                 match (late && !self_remark(*v), first, last) {
                     (true, Some(f), Some(l)) => {
                         let gi = group_of[&j];
+                        let cur = crate::fast::plane_pair(*v);
                         let rd = rdinfo(&groups[gi].0, c);
                         let e = wc_wrap(
                             cmp_kind,
@@ -7501,11 +7517,12 @@ fn plan_with(
                             rd,
                             cmp_e,
                         );
-                        let _ = write!(pre.entry(f).or_default(), "let o{j} = s.v{v}; ");
+                        let _ = write!(pre.entry(f).or_default(), "let o{j} = {cur}; ");
                         let _ = write!(post.entry(l).or_default(), "f{gi} |= {e}; ");
                     }
                     _ => {
-                        let _ = write!(a, "let o{j} = s.v{v}; ");
+                        let cur = crate::fast::plane_pair(*v);
+                        let _ = write!(a, "let o{j} = {cur}; ");
                         if late {
                             let gi = group_of[&j];
                             let rd = rdinfo(&groups[gi].0, c);

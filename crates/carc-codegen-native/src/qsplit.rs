@@ -207,6 +207,20 @@ fn mutation_through(src: &str, r0: usize, end: usize) -> Option<&'static str> {
     None
 }
 
+/// The simple path (`s.n5`, `w.sd.n5`) after ` != ` at `end`, with the index just past it.
+fn ne_operand(src: &str, end: usize) -> Option<(&str, usize)> {
+    let rest = src[end..].strip_prefix(" != ")?;
+    let start = end + 4;
+    let len = rest
+        .bytes()
+        .take_while(|b| is_ident(*b) || *b == b'.')
+        .count();
+    let p = &rest[..len];
+    let last = p.rsplit('.').next()?;
+    (last.starts_with('n') && last[1..].bytes().all(|b| b.is_ascii_digit()) && last.len() > 1)
+        .then_some((p, start + len))
+}
+
 /// `src` with every packed access of the split variables `vars` (variable, logical width) rewritten to the
 /// planes; an error names an access the pass could not rewrite.
 pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String> {
@@ -251,6 +265,20 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
                     "{recv}.v{n} of a split two-plane variable is mutated in place ({why})"
                 ));
             }
+            // `R.v<N> != P` against a packed value (the shadow of a non-blocking target): compare the planes
+            if qw <= MAX_QUAD
+                && let Some((p, pend)) = ne_operand(src, end)
+            {
+                let (t, pt) = (packed_ty(qw), ty(qw));
+                let m = (1u128 << qw) - 1;
+                out.push_str(&src[last..r0]);
+                out.push_str(&format!(
+                    "({{ let t: {t} = {p}; ({recv}.qv{n} != ((t & {m:#x}) as {pt})) | ({recv}.qx{n} != (((t >> {qw}) & {m:#x}) as {pt})) }})"
+                ));
+                last = pend;
+                pos = pend;
+                continue;
+            }
             out.push_str(&src[last..r0]);
             out.push_str(&packed_read(recv, n, qw));
             last = end;
@@ -276,7 +304,14 @@ pub(crate) fn apply(
     if qs.is_empty() {
         return Ok((s, pre_rs, groups));
     }
-    let f = |t: &str| rewrite(t, &qs).map_err(crate::GenError::Unsupported);
+    let f = |t: &str| {
+        rewrite(t, &qs).map_err(|e| {
+            if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                eprintln!("carc-native: split two-plane variables: {e}");
+            }
+            crate::GenError::Unsupported(e)
+        })
+    };
     let s = f(&s)?;
     let pre_rs = match pre_rs {
         Some(p) => Some(f(&p)?),
@@ -306,7 +341,7 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("if ((s.qv2 as u16) | ((s.qx2 as u16) << 8)) != s.n2 {"),
+            out.contains("if ({ let t: u16 = s.n2; (s.qv2 != ((t & 0xff) as u8)) | (s.qx2 != (((t >> 8) & 0xff) as u8)) }) {"),
             "{out}"
         );
         assert!(out.contains("let z = s.v21;"), "{out}");

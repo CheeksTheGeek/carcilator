@@ -110,7 +110,7 @@ fn mode() -> Mode {
     MODE.with(|c| c.get())
 }
 
-/// Bytes of the fields of `pub struct D0` in the emitted source (scalars and arrays of the plain integer types).
+/// Bytes of the hot fields of `pub struct D0` in the emitted source (not the unknown planes; scalars and arrays of the plain integer types).
 pub(crate) fn state_bytes(src: &str) -> usize {
     let Some(h) = src.find("pub struct D0 {\n") else {
         return 0;
@@ -127,7 +127,11 @@ pub(crate) fn state_bytes(src: &str) -> usize {
     };
     body.lines()
         .filter_map(|l| {
-            let t = l.trim().strip_prefix("pub ")?.split_once(": ")?.1;
+            let (name, t) = l.trim().strip_prefix("pub ")?.split_once(": ")?;
+            // the unknown planes (`qx<N>`) are cold, at the end of the struct: they do not compete for the L1d
+            if name.starts_with("qx") {
+                return None;
+            }
             let t = t.trim_end_matches(',');
             match t.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
                 Some(a) => {

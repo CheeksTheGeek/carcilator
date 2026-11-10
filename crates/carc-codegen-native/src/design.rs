@@ -804,6 +804,12 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
             let r = emit_with_plan(design, p, testbench, lay);
             crate::memlog("emit_with_plan done");
             if let Err(GenError::Unsupported(m)) = &r {
+                if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                    eprintln!(
+                        "carc-native: emission of the plan failed: {}",
+                        m.chars().take(400).collect::<String>()
+                    );
+                }
                 let hits = natarr_hits(m);
                 if !hits.is_empty() && std::env::var_os("CARC_NATIVE_LOG").is_some() {
                     let dd = &design.defs[carc_ir::DefId::new(p.top_def)];

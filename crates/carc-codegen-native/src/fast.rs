@@ -375,6 +375,16 @@ thread_local! {
     static QSPLIT: RefCell<std::collections::BTreeMap<usize, u32>> = const { RefCell::new(std::collections::BTreeMap::new()) };
 }
 
+/// The value of variable `v` of the top struct for a change test: both planes `(s.qv<v>, s.qx<v>)` of a split
+/// two-plane variable (a change of either is a change; no packing), else the field `s.v<v>`.
+pub(crate) fn plane_pair(v: usize) -> String {
+    if QSPLIT.with(|c| c.borrow().contains_key(&v)) {
+        format!("(s.qv{v}, s.qx{v})")
+    } else {
+        format!("s.v{v}")
+    }
+}
+
 /// Record that variable `v` of logical width `qw` is a split two-plane field of the top struct.
 pub(crate) fn qsplit_note(v: usize, qw: u32) {
     QSPLIT.with(|c| c.borrow_mut().insert(v, qw));

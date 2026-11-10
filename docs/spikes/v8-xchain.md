@@ -83,8 +83,8 @@ reset (node 1) and the X reaches the pc (node 10). It is not X-pessimism of ours
 | XuanTie-E902 hello | finishes, stdout identical to Verilator (33 s) | pass |
 | XuanTie-E902 cmark (974 k cycles) | no X problem seen | did not finish in 14000 s wall (11531 s CPU, no output yet): event-kernel speed again |
 | Vortex mini hello | finishes; the program output and the post-hook match | stdout differs from Verilator only by 634 `%Error ... Assertion failed` lines: 633 during the 100 ns reset (all state still X, immediate assertions whose expression is X fail, LRM 16.3) and 1 at 83565 (`VX_dp_ram.sv:226 read after write hazard`). Removing the `%Error` lines leaves the output identical. Verilator is two-state and never evaluates those X |
-| Vortex mini sgemm (4.19 M cycles, 3 iterations) | first iteration prints the same 633 reset-time assertion lines | not finished in the time given (about 150 cycles/s measured on hello, about 8 h) |
-| OpenTitan default hello | | four-state native build exceeded the 7200 s harness budget under load (previous measurement 6600 s idle); rebuilt with 21600 s, see below |
+| Vortex mini sgemm (4.19 M cycles, 3 iterations) | first iteration prints the same 633 reset-time assertion lines | did not finish in 14000 s wall (11776 s CPU); about 150 cycles/s measured on hello puts it at about 8 h |
+| OpenTitan default hello (102.7 k cycles) | | four-state native build 4448 s on the second attempt (the first exceeded the 7200 s harness budget under load); hello did not finish within 62 min of CPU (event kernel, no output yet, run abandoned) |
 
 The X findings for these designs are exactly the two classes above: unmodified-testbench X that the LRM keeps
 (EL2 TAP, Vortex reset-time assertions) and nothing else; no design showed X-pessimism of ours after the

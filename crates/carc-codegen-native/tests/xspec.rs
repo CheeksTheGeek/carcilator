@@ -57,7 +57,7 @@ fn elaborate_with(path: &std::path::Path, four: bool, x0: bool) -> carc_ir::Desi
 
 /// Native equals the interpreter in the four-state default, the output holds an unknown value
 /// where `expect_x` says so, and the static partition equals the one of `--two-state`.
-fn reducer(name: &str, expect_x: bool) {
+fn reducer(name: &str, expect_x: bool) -> String {
     let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
     let two = elaborate_with(&path, false, false);
@@ -80,6 +80,7 @@ fn reducer(name: &str, expect_x: bool) {
         units4 >= units2 && dyn4 <= dyn2,
         "{name}: four-state has {units4} static / {dyn4} dynamic units, two-state {units2} / {dyn2}"
     );
+    got.1
 }
 
 #[test]
@@ -221,7 +222,18 @@ fn units_storing_into_four_state_arrays_take_the_fast_body() {
 
 #[test]
 fn fast_body_leaves_for_the_four_state_body_when_an_operation_creates_x() {
-    reducer("xspec_bail", true);
+    let out = reducer("xspec_bail", true);
+    // Goldens from the LRM, not from a simulator. 11.5.1: "bits that are out of range read x" (`v` is 8 bits, the
+    // part select is `v[idx +: 4]`: idx 5 reads bits 5..8, the top one outside); 7.4.6: an index outside the
+    // array reads x (`tab` has 6 elements, idx 6 and up); 11.4.2: division by zero gives x (`dv` is 0 at t=160).
+    for want in [
+        "t=50 idx=5 dv=5 p=x101 ",
+        "t=60 idx=6 dv=6 p=xx01 t=xxxx ",
+        "t=100 idx=10 dv=10 p=xxxx t=xxxx ",
+        "t=160 idx=0 dv=0 p=0101 t=0001 q=xxxxxxxx ",
+    ] {
+        assert!(out.contains(want), "missing `{want}` in:\n{out}");
+    }
     let src = last_source();
     // the call of the four-state body inside a fast body, and the test of the part select before it
     assert!(

@@ -1483,6 +1483,10 @@ pub(crate) struct Fast<'a> {
     /// The fast body of a unit that its four-state body can redo from the start (`unit_redoable`): the name
     /// of that body. An operation that would create X leaves for it when its run time condition fails.
     bail: Option<String>,
+    /// Reads of a wide two-plane place whose only use is a select taken right after in the same block (no store
+    /// between): the select reads the limbs it needs (`qsel_wide`) and the whole value is never built. Value ->
+    /// its place.
+    wsel: HashMap<ValueId, Place>,
 }
 
 use carc_analyze::footprint::static_locals_fresh_in;
@@ -1777,6 +1781,7 @@ impl<'a> Fast<'a> {
             stateful: Default::default(),
             ldef: std::cell::Cell::new(None),
             bail: None,
+            wsel: HashMap::new(),
         }
     }
 
@@ -2572,6 +2577,58 @@ impl<'a> Fast<'a> {
     /// needs no copy (a `[u64; K]` local) at the read: every use reads the field in place. A
     /// loop that reads a 1,000-bit register file per iteration copied 128 bytes per read.
     /// Only for a body of plain operations (a call or system task may write the variable).
+    /// Find the reads of a wide two-plane place that only a select in the same block uses (see `wsel`).
+    fn plan_wsel(&mut self) {
+        if !self.quad || xfast() || std::env::var_os("CARC_NO_WSEL").is_some() {
+            return;
+        }
+        let body = self.body;
+        let mut uses: HashMap<ValueId, usize> = HashMap::new();
+        for blk in body.blocks.iter() {
+            for v in &blk.ops {
+                body.values[*v]
+                    .op
+                    .operands(&mut |u| *uses.entry(u).or_default() += 1);
+            }
+            blk.term.operands(&mut |u| *uses.entry(u).or_default() += 1);
+        }
+        for blk in body.blocks.iter() {
+            for (j, v) in blk.ops.iter().enumerate() {
+                let Op::Extract { value, .. } = &body.values[*v].op else {
+                    continue;
+                };
+                let Op::Read(p) = &body.values[*value].op else {
+                    continue;
+                };
+                if uses.get(value) != Some(&1) || !self.is_wq(*value) {
+                    continue;
+                }
+                // the read is earlier in this block, and nothing between the two can store
+                let Some(i) = blk.ops.iter().position(|x| x == value) else {
+                    continue;
+                };
+                if i >= j
+                    || blk.ops[i + 1..j].iter().any(|x| {
+                        matches!(
+                            body.values[*x].op,
+                            Op::Write { .. }
+                                | Op::Call { .. }
+                                | Op::SysCall(..)
+                                | Op::DpiCall { .. }
+                                | Op::Dpi(..)
+                        )
+                    })
+                {
+                    continue;
+                }
+                let p = p.clone();
+                if self.wide_qf_place(&p) {
+                    self.wsel.insert(*value, p);
+                }
+            }
+        }
+    }
+
     fn plan_alias(&mut self) {
         if self.proc.is_some() || std::env::var_os("CARC_NO_ALIAS").is_some() {
             return;
@@ -3896,6 +3953,8 @@ impl<'a> Fast<'a> {
             Op::Const(Const::Str(t)) => {
                 self.strs.insert(vid, t.clone());
             }
+            // a read only a select next to it uses: the select reads what it needs (`emit_op_wq`)
+            Op::Read(_) if self.wsel.contains_key(&vid) => {}
             Op::Read(p) if self.is_wq(vid) || (self.quad && self.wide_qf_place(p)) => {
                 self.read_wq(vid, p)?
             }
@@ -5694,6 +5753,7 @@ impl<'a> Fast<'a> {
             text.push_str("use carcilator_rt::native::quad::Q;\n");
         }
         self.plan_alias();
+        self.plan_wsel();
         if !self.multi {
             self.plan_sink(&body.blocks[entry].ops);
         } else {

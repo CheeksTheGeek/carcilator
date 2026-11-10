@@ -409,6 +409,21 @@ impl Fast<'_> {
                 let e = format!("ops::replicate(&{}, {n}, {w}, {four})", self.bvx(*a)?);
                 self.setbv(vid, &e)?;
             }
+            Op::Extract { value, lsb, width } if self.wsel.contains_key(value) => {
+                // the select of a wide two-plane place, read here: only the limbs it covers become a `BitVec`
+                let p = self.wsel[value].clone();
+                let mut l = self.resolve(&p)?;
+                let idx = if self.is_q(*lsb) {
+                    let (_, sl, _) = self.qinfo(*lsb)?;
+                    Off::Dyn(format!("{}.index({sl})", self.vn(*lsb)))
+                } else {
+                    self.index_of(*lsb)?
+                };
+                l.off = l.off.add(idx);
+                l.w = *width;
+                let e = self.place_wbv(&l, w, four)?;
+                self.setbv(vid, &e)?;
+            }
             Op::Extract { value, lsb, width } => {
                 let idx = if self.is_q(*lsb) {
                     let (_, sl, _) = self.qinfo(*lsb)?;

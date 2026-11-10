@@ -709,6 +709,30 @@ pub fn qsel_wide(f: &[u64], w: u32, lsb: i64, width: u32) -> BitVec {
     bvq_wide(w, f).sel(lsb, width)
 }
 
+/// The `Q` of bits `lsb +: width` (at most 128) of the wide two-plane field `f` of logical width
+/// `w` (the value limbs, then the unknown limbs), without a `BitVec`. A select outside the field
+/// reads X.
+#[inline]
+pub fn qsel_q(f: &[u64], w: u32, lsb: i64, width: u32) -> Q {
+    if width == 0 || width > 128 || lsb < 0 || lsb as u64 + u64::from(width) > u64::from(w) {
+        return Q::all_x(width.max(1));
+    }
+    let k = f.len() / 2;
+    let get = |base: usize| -> u128 {
+        let o = lsb as usize;
+        let (l, sh) = (o / 64, (o % 64) as u32);
+        let limb = |i: usize| -> u128 { if i < k { u128::from(f[base + i]) } else { 0 } };
+        let mut x = limb(l) | (limb(l + 1) << 64);
+        if sh > 0 {
+            x >>= sh;
+            x |= limb(l + 2) << (128 - sh);
+        }
+        x
+    };
+    let m = if width == 128 { u128::MAX } else { (1u128 << width) - 1 };
+    Q::new(width, get(0) & m, get(k) & m)
+}
+
 /// Per-unit counts of the dual-body entries (`CARC_XSPEC_STATS=1` at generation time): how often
 /// the fast body and the four-state body ran, by unit number. Printed with `CARC_RT_STATS`.
 pub static XS_STATS: [std::sync::atomic::AtomicU64; 1 << 17] =

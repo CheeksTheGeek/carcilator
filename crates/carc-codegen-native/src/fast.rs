@@ -1366,6 +1366,9 @@ pub(crate) struct Fast<'a> {
     consts: HashMap<ValueId, (u128, u32)>,
     /// Constants that only label a switch emitted as a `match`: no local, no statement.
     skip_k: std::collections::HashSet<ValueId>,
+    /// Whole reads of a wide two-plane field the four-state body never materialises as a `BitVec`
+    /// (every use selects a constant part or copies the field): the field expression and width.
+    lazy_wq: std::collections::HashMap<ValueId, (String, u32)>,
     multi: bool,
     /// Structured control flow of a unit (labelled blocks, `loop`s): the layout of its blocks.
     lbl: Option<layout::Layout>,
@@ -1661,6 +1664,7 @@ impl<'a> Fast<'a> {
             out: String::new(),
             consts: HashMap::new(),
             skip_k: std::collections::HashSet::new(),
+            lazy_wq: std::collections::HashMap::new(),
             multi: body.blocks.len() > 1,
             lbl: None,
             cur_pos: 0,
@@ -3850,6 +3854,19 @@ impl<'a> Fast<'a> {
                 self.set(vid, &e);
             }
             Op::Write { place, value, kind } => {
+                if self.quad
+                    && !xfast()
+                    && let Some((src, qw)) = self.lazy_wq.get(value).cloned()
+                    && !matches!(place, Place::Concat(_))
+                    && let Ok(l) = self.resolve(place)
+                    && matches!(l.root, Root::QF(..))
+                    && l.root_w == qw
+                {
+                    let nba = matches!(kind, WriteKind::NonBlocking { delay: None });
+                    let s = self.store_qf_copy(&l, &src, nba)?;
+                    self.out.push_str(&s);
+                    return Ok(());
+                }
                 if matches!(kind, WriteKind::Force | WriteKind::Release)
                     && std::env::var_os("CARC_NO_FORCE_UNITS").is_none()
                 {

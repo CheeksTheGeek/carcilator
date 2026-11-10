@@ -192,6 +192,14 @@ fn readers_of_one_element_of_a_long_array_take_the_fast_body() {
 }
 
 #[test]
+fn wide_four_state_copies_and_constant_selects_build_no_bitvec() {
+    reducer("xspec_wide_copy", true);
+    // the slow bodies move limbs: no whole-field BitVec conversion in front of a select or a copy
+    let src = last_source();
+    assert!(src.contains("qsel_q("), "no limb select in the four-state bodies");
+}
+
+#[test]
 fn units_reading_small_four_state_arrays_take_the_fast_body() {
     reducer("xspec_array_read", true);
     // the readers have fast bodies now: more than the entry of a reader of an array that is not tested

@@ -209,6 +209,21 @@ impl Fast<'_> {
 
     /// The operations of a body with four-state values (see the module doc).
     pub(super) fn emit_op_q(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
+        if let Op::Extract { value, lsb, width } = &vd.op
+            && let Some((f, qw)) = self.lazy_wq.get(value).cloned()
+        {
+            let Ok(Off::Const(c)) = self.index_of(*lsb) else {
+                return unsup("select of an unmaterialised wide read at a run-time index");
+            };
+            let (w, _, four) = self.qinfo(vid)?;
+            let sel = format!("carcilator_rt::native::quad::qsel_q(&{f}, {qw}, {c}i64, {width})");
+            let e = if w == *width {
+                sel
+            } else {
+                format!("{sel}.fit({w}, {four})")
+            };
+            return self.setq(vid, &e);
+        }
         if self.wq_involved(vid, vd)
             && !matches!(&vd.op, Op::Extract { value, .. } if self.known_wide_src(*value).is_some())
         {
@@ -495,8 +510,97 @@ impl Fast<'_> {
     pub(super) fn read_wq(&mut self, vid: ValueId, p: &Place) -> Res<()> {
         let (w, _, four) = self.binfo(vid)?;
         let l = self.resolve(p)?;
+        if let Root::QF(pre, v, o) = &l.root
+            && l.root_w > 128
+            && matches!(l.off, Off::Const(0))
+            && l.w == l.root_w
+            && !xfast()
+            && std::env::var_os("CARC_NO_LAZY_WQ").is_none()
+            && self.lazy_consumers_ok(vid, *v, l.root_w)?
+        {
+            // every use selects a constant part of the field or copies it: no `BitVec` (a
+            // heap allocation and a conversion of both planes per read)
+            self.rd.push((pre.clone(), *v, *o));
+            self.lazy_wq
+                .insert(vid, (format!("{pre}.v{v}"), l.root_w));
+            return Ok(());
+        }
         let e = self.place_wbv(&l, w, four)?;
         self.setbv(vid, &e)
+    }
+
+    /// May the whole read `vid` of the wide two-plane variable `v` (width `qw`) stay unmaterialised?
+    /// The unit must not write `v`, and every use must be a constant select of at most 128 bits
+    /// with a four-state result, or a whole store into a two-plane variable of the same width.
+    fn lazy_consumers_ok(&mut self, vid: ValueId, v: usize, qw: u32) -> Res<bool> {
+        let body = self.body;
+        let mut any_use = false;
+        for (id, vd) in body.values.iter_enumerated() {
+            if let Op::Write { place, .. } = &vd.op {
+                let mut stack = vec![place];
+                while let Some(p) = stack.pop() {
+                    if let Place::Concat(ps) = p {
+                        stack.extend(ps.iter());
+                    } else if matches!(p.root(), Some(Place::Var(x)) if x.index() == v) {
+                        return Ok(false);
+                    }
+                }
+            }
+            let mut uses = false;
+            vd.op.operands(&mut |u| uses |= u == vid);
+            if !uses {
+                continue;
+            }
+            any_use = true;
+            match &vd.op {
+                Op::Extract { value, lsb, width } if *value == vid && *lsb != vid => {
+                    if *width == 0 || *width > 128 || !self.is_q(id) {
+                        return Ok(false);
+                    }
+                    match self.index_of(*lsb) {
+                        Ok(Off::Const(c)) if c >= 0 => {}
+                        _ => return Ok(false),
+                    }
+                }
+                Op::Write { place, value, kind }
+                    if *value == vid
+                        && !matches!(place, Place::Concat(_))
+                        && matches!(
+                            kind,
+                            WriteKind::Blocking | WriteKind::NonBlocking { delay: None }
+                        ) =>
+                {
+                    match self.resolve(place) {
+                        Ok(l)
+                            if matches!(l.root, Root::QF(..))
+                                && l.root_w == qw
+                                && matches!(l.off, Off::Const(0))
+                                && l.w == qw => {}
+                        _ => return Ok(false),
+                    }
+                }
+                _ => return Ok(false),
+            }
+        }
+        Ok(any_use)
+    }
+
+    /// Statement storing the whole wide two-plane field `src` (same width) into the two-plane
+    /// variable `l`: both planes are copied limb for limb.
+    pub(super) fn store_qf_copy(&mut self, l: &Loc, src: &str, nba: bool) -> Res<String> {
+        let Root::QF(pre, v, o) = &l.root else {
+            return unsup("not a two-plane variable");
+        };
+        if self.proc.is_some()
+            || (nba && self.fsig.is_some())
+            || self.direct.iter().any(|(p, i, _)| p == pre && i == v)
+            || self.sunk.contains(&(pre.clone(), *v))
+        {
+            return unsup("four-state variable stored by a process, function or direct unit");
+        }
+        self.wr.push((pre.clone(), *v, *o, nba, self.multi));
+        let x = self.root_expr(&l.root, nba);
+        Ok(format!("{x}.copy_from_slice(&{src});\n"))
     }
 
     /// `Q` expression of the bits a cell location selects; `w`/`four` are those of the value that

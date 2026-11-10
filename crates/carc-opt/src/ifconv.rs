@@ -94,7 +94,21 @@ struct Arm {
     stores: Vec<(Place, ValueId)>,
 }
 
+fn why(r: &str) {
+    if std::env::var("CARC_IFCONV_LOG").is_ok_and(|v| v == "2") {
+        eprintln!("ifconv-why: {r}");
+    }
+}
+
 fn parse_arm(cx: &Cx, body: &Body, b: BlockId, limit: usize) -> Option<Arm> {
+    let r = parse_arm_(cx, body, b, limit);
+    if r.is_none() {
+        why("arm");
+    }
+    r
+}
+
+fn parse_arm_(cx: &Cx, body: &Body, b: BlockId, limit: usize) -> Option<Arm> {
     let mut pure = Vec::new();
     let mut stores: Vec<(Place, ValueId)> = Vec::new();
     for &o in &body.blocks[b].ops {
@@ -106,13 +120,20 @@ fn parse_arm(cx: &Cx, body: &Body, b: BlockId, limit: usize) -> Option<Arm> {
                 kind: WriteKind::Blocking,
             } => {
                 if !place_ok(place) || stores.iter().any(|(p, _)| p == place) {
+                    why("blocking store: place or repeat");
                     return None;
                 }
                 stores.push((place.clone(), *value));
             }
-            _ if !stores.is_empty() => return None,
             Op::Read(p) => {
                 if !place_ok(p) || !narrow(cx, body, o) {
+                    return None;
+                }
+                // a read after a store of the same variable would see the store
+                if let Some(r) = root_of(p)
+                    && stores.iter().any(|(q, _)| root_of(q) == Some(r))
+                {
+                    why("read of a stored variable");
                     return None;
                 }
                 pure.push(o);
@@ -138,9 +159,17 @@ fn parse_arm(cx: &Cx, body: &Body, b: BlockId, limit: usize) -> Option<Arm> {
                 }
                 pure.push(o);
             }
-            _ => return None,
+            Op::Write { kind, .. } => {
+                why(&format!("store kind {}", format!("{kind:?}").split(['(', ' ', '{']).next().unwrap_or("")));
+                return None;
+            }
+            other => {
+                why(&format!("op {}", format!("{other:?}").split(['(', ' ', '{']).next().unwrap_or("")));
+                return None;
+            }
         }
         if pure.len() > limit {
+            why("too many ops");
             return None;
         }
     }
@@ -178,9 +207,40 @@ impl IfConv {
         None
     }
 
+    /// The value `place` keeps on the path that does not store to it: the last store of `b` to
+    /// it, else a read of it (only a place the body already reads, so the unit's read set does
+    /// not change; a whole local always).
+    fn keep_value(
+        body: &mut Body,
+        b: BlockId,
+        place: &Place,
+        pre: &mut Vec<ValueId>,
+    ) -> Option<ValueId> {
+        if let Some(v) = Self::last_store(body, b, place) {
+            return Some(v);
+        }
+        let ty = match place {
+            Place::Local(l) => body.locals[*l].ty,
+            _ => body
+                .blocks
+                .iter()
+                .flat_map(|bl| bl.ops.iter())
+                .find(|o| matches!(&body.values[**o].op, Op::Read(q) if q == place))
+                .map(|o| body.values[*o].ty)?,
+        };
+        let loc = body.blocks[b].term_loc;
+        let id = body.values.push(ValueDef {
+            ty,
+            op: Op::Read(place.clone()),
+            loc,
+        });
+        pre.push(id);
+        Some(id)
+    }
+
     /// Try to convert the branch of `b`. Returns the join block when it did.
     #[allow(clippy::too_many_arguments)]
-    fn convert(
+    fn convert_(
         cx: &Cx,
         body: &mut Body,
         preds: &mut [Vec<BlockId>],
@@ -195,6 +255,9 @@ impl IfConv {
         };
         let (t, e) = (then_, else_);
         if t == e || t == b || e == b || !two_state(cx, body, cond) {
+            if !two_state(cx, body, cond) {
+                why("cond not two-state");
+            }
             return false;
         }
         let only_b = |x: BlockId, preds: &[Vec<BlockId>]| preds[x.index()] == [b];
@@ -214,6 +277,24 @@ impl IfConv {
         } else if only_b(e, preds) && jump_of(e, body) == Some(t) {
             (None, Some(e), t)
         } else {
+            if std::env::var("CARC_IFCONV_LOG").is_ok_and(|v| v == "2") {
+                let k = |x: BlockId| match &body.blocks[x].term {
+                    Terminator::Jump(j) => format!("jump(same={})", Some(*j) == jump_of(t, body)),
+                    Terminator::Branch { .. } => "branch".to_string(),
+                    Terminator::Switch { .. } => "switch".to_string(),
+                    o => format!("{o:?}").chars().take(10).collect(),
+                };
+                why(&format!(
+                    "shape detail: then({} preds,{}) else({} preds,{}) jt_in_e={} je_in_t={}",
+                    preds[t.index()].len(),
+                    k(t),
+                    preds[e.index()].len(),
+                    k(e),
+                    jump_of(t, body) == Some(e),
+                    jump_of(e, body) == Some(t)
+                ));
+            }
+            why("shape");
             return false;
         };
         if j == b || j == body.entry {
@@ -244,6 +325,7 @@ impl IfConv {
             return false;
         }
         // the merged stores: (place, value when c, value when !c)
+        let mut pre: Vec<ValueId> = Vec::new();
         let mut merged: Vec<(Place, ValueId, ValueId)> = Vec::new();
         if same_places(&at, &ae) {
             for (p, a) in &at.stores {
@@ -257,9 +339,9 @@ impl IfConv {
             for (p, a) in &at.stores {
                 match ae.stores.iter().find(|(q, _)| q == p) {
                     Some((_, bv)) => merged.push((p.clone(), *a, *bv)),
-                    None => match Self::last_store(body, b, p) {
+                    None => match Self::keep_value(body, b, p, &mut pre) {
                         Some(d) => merged.push((p.clone(), *a, d)),
-                        None => return false,
+                        None => { why("no prior store"); return false; }
                     },
                 }
             }
@@ -267,9 +349,9 @@ impl IfConv {
                 if at.stores.iter().any(|(q, _)| q == p) {
                     continue;
                 }
-                match Self::last_store(body, b, p) {
+                match Self::keep_value(body, b, p, &mut pre) {
                     Some(d) => merged.push((p.clone(), d, *bv)),
-                    None => return false,
+                    None => { why("no prior store"); return false; }
                 }
             }
         }
@@ -282,7 +364,7 @@ impl IfConv {
         }
         // apply
         let loc = body.blocks[b].term_loc;
-        let mut moved: Vec<ValueId> = Vec::new();
+        let mut moved: Vec<ValueId> = pre;
         moved.extend(at.pure.iter().copied());
         moved.extend(ae.pure.iter().copied());
         let void = [ta, ea]
@@ -331,7 +413,7 @@ impl IfConv {
 
 impl IfConv {
     /// Try to convert the `switch` of `b` (constant two-state items) into a chain of selects.
-    fn convert_switch(
+    fn convert_switch_(
         cx: &Cx,
         body: &mut Body,
         preds: &mut [Vec<BlockId>],
@@ -343,35 +425,47 @@ impl IfConv {
             cases,
             default,
             check,
-            ..
+            mode,
         } = body.blocks[b].term.clone()
         else {
-            return false;
+            why("sw1"); return false;
         };
-        if check.reports_no_match() || check.checks_overlap() || cases.len() > switch_max() {
+        // a `unique`/`priority` check stays as a switch whose arms are all the join (the report
+        // on "no item matched" is rare and predictable); an overlap check that could fire stays
+        // as it is
+        if check.checks_overlap() && carc_ir::switch_may_overlap(body, &cases, mode) {
+            why("sw-overlap");
+            return false;
+        }
+        let residual = check.reports_no_match();
+        if cases.iter().all(|(_, t)| *t == default) {
+            return false;
+        }
+        if cases.len() > switch_max() {
+            why(&format!("sw-len {}", cases.len().min(40) / 8 * 8));
             return false;
         }
         if !two_state(cx, body, value) || !narrow(cx, body, value) {
-            return false;
+            why("sw3"); return false;
         }
         let vty = body.values[value].ty;
         let Some(bit) = util_find_bit(cx) else {
-            return false;
+            why("sw4"); return false;
         };
         // the items: plain two-state constants of the selector's own type
         let mut item_vals: Vec<Vec<ValueId>> = Vec::new();
         for (label, _) in &cases {
             if label.items.is_empty() {
-                return false;
+                why("sw5"); return false;
             }
             let mut v = Vec::new();
             for it in &label.items {
                 let CaseItem::Value(i) = it else {
-                    return false;
+                    why("sw6"); return false;
                 };
                 if body.values[*i].ty != vty || !matches!(&body.values[*i].op, Op::Const(Const::Bits(c)) if !c.has_unknown())
                 {
-                    return false;
+                    why("sw7"); return false;
                 }
                 v.push(*i);
             }
@@ -397,16 +491,16 @@ impl IfConv {
             }
         }
         let Some(j) = j else {
-            return false;
+            why("sw8"); return false;
         };
         if j == b || j == body.entry {
-            return false;
+            why("sw9"); return false;
         }
         // a target that is not an arm must be the join
         let is_arm = |x: BlockId, preds: &[Vec<BlockId>]| x != b && preds[x.index()] == [b];
         for &x in &targets {
             if !is_arm(x, preds) && x != j {
-                return false;
+                why("sw10"); return false;
             }
         }
         let mut arms: HashMap<BlockId, Arm> = HashMap::new();
@@ -435,12 +529,13 @@ impl IfConv {
             }
         }
         if places.is_empty() {
-            return false;
+            why("sw11"); return false;
         }
         // per place: the value on each case, then the default
+        let mut pre: Vec<ValueId> = Vec::new();
         let mut chains: Vec<(Place, Vec<ValueId>, ValueId)> = Vec::new();
         for p in &places {
-            let keep = Self::last_store(body, b, p);
+            let keep = Self::keep_value(body, b, p, &mut pre);
             let pick = |x: BlockId| -> Option<ValueId> {
                 match arm_of(x).stores.iter().find(|(q, _)| q == p) {
                     Some((_, v)) => Some(*v),
@@ -455,10 +550,10 @@ impl IfConv {
                 }
             }
             let Some(d) = pick(default) else {
-                return false;
+                why("sw12"); return false;
             };
             if vals.iter().any(|v| body.values[*v].ty != body.values[d].ty) {
-                return false;
+                why("sw13"); return false;
             }
             chains.push((p.clone(), vals, d));
         }
@@ -468,11 +563,11 @@ impl IfConv {
             .find(|o| matches!(body.values[**o].op, Op::Write { .. }))
             .map(|o| body.values[*o].ty);
         let Some(void) = void else {
-            return false;
+            why("sw14"); return false;
         };
         // apply
         let loc = body.blocks[b].term_loc;
-        let mut moved: Vec<ValueId> = Vec::new();
+        let mut moved: Vec<ValueId> = pre;
         let mut seen_arm: Vec<BlockId> = Vec::new();
         for &x in &targets {
             if let Some(a) = arms.get(&x)
@@ -532,7 +627,17 @@ impl IfConv {
             moved.push(w);
         }
         body.blocks[b].ops.extend(moved);
-        body.blocks[b].term = Terminator::Jump(j);
+        if residual {
+            body.blocks[b].term = Terminator::Switch {
+                value,
+                cases: cases.iter().map(|(l, _)| (l.clone(), j)).collect(),
+                default: j,
+                mode,
+                check,
+            };
+        } else {
+            body.blocks[b].term = Terminator::Jump(j);
+        }
         for &x in &seen_arm {
             body.blocks[x].ops.clear();
             body.blocks[x].term = Terminator::Unreachable;
@@ -541,8 +646,40 @@ impl IfConv {
         let pj = &mut preds[j.index()];
         pj.retain(|p| !seen_arm.contains(p) && *p != b);
         pj.push(b);
-        Self::merge_join(body, preds, b, j);
+        if !residual {
+            Self::merge_join(body, preds, b, j);
+        }
         true
+    }
+
+    fn convert(
+        cx: &Cx,
+        body: &mut Body,
+        preds: &mut [Vec<BlockId>],
+        b: BlockId,
+        limit: usize,
+    ) -> bool {
+        let mark = body.values.len();
+        let r = Self::convert_(cx, body, preds, b, limit);
+        if !r {
+            body.values.truncate(mark);
+        }
+        r
+    }
+
+    fn convert_switch(
+        cx: &Cx,
+        body: &mut Body,
+        preds: &mut [Vec<BlockId>],
+        b: BlockId,
+        limit: usize,
+    ) -> bool {
+        let mark = body.values.len();
+        let r = Self::convert_switch_(cx, body, preds, b, limit);
+        if !r {
+            body.values.truncate(mark);
+        }
+        r
     }
 
     fn merge_join(body: &mut Body, preds: &mut [Vec<BlockId>], b: BlockId, j: BlockId) {

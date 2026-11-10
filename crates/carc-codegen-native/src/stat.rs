@@ -6499,8 +6499,9 @@ fn plan_with(
         // of the variables the cluster reads from outside: those an earlier unit assigns on every path are known
         // when its fast body ran, so a later unit's test of one is false.
         // Whether the steps `lo..hi` can run again from their start after some of them ran (a fast body that
-        // leaves for its four-state body abandons the branch): no unit reads, before writing it, a variable that it
-        // or a later unit of the cluster writes.
+        // leaves for its four-state body abandons the branch): a unit never reads, before writing it, a variable
+        // that a later unit writes, and one that reads what it writes itself before writing it (a loop that
+        // accumulates into a variable) is a unit that can run again by itself (`unit_redo_why`).
         let redoable = |lo: usize, hi: usize| -> bool {
             let var_set = |acc: &carc_analyze::access::AccessSet, def: carc_ir::DefId| {
                 let da = &an.defs[def];
@@ -6513,6 +6514,7 @@ fn plan_with(
             };
             let mut exposed: Vec<BTreeSet<usize>> = Vec::new();
             let mut writes: Vec<BTreeSet<usize>> = Vec::new();
+            let mut own_ok: Vec<bool> = Vec::new();
             for st in dsteps.iter().take(hi).skip(lo) {
                 let CombStep::Unit(u) = st else {
                     return false;
@@ -6522,12 +6524,12 @@ fn plan_with(
                     UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
                     UnitOrigin::Conn { body, .. } => body,
                 };
+                let body = &d.defs[top_def].bodies[bid];
                 let first: BTreeSet<usize> = if matches!(
                     unit.class,
                     carc_analyze::UnitClass::Comb | carc_analyze::UnitClass::Latch
                 ) {
-                    d.defs[top_def].bodies[bid]
-                        .written_first_vars()
+                    body.written_first_vars()
                         .iter()
                         .map(|v| v.index())
                         .collect()
@@ -6541,13 +6543,37 @@ fn plan_with(
                         .collect(),
                 );
                 writes.push(var_set(&unit.writes, top_def));
+                own_ok.push(
+                    unit.class == carc_analyze::UnitClass::Comb
+                        && crate::fast::unit_redo_why(d, top_def, body).is_none(),
+                );
             }
             let mut later: BTreeSet<usize> = BTreeSet::new();
             for j in (0..exposed.len()).rev() {
-                later.extend(writes[j].iter().copied());
-                if exposed[j].intersection(&later).next().is_some() {
+                let log = std::env::var_os("CARC_NATIVE_LOG").is_some();
+                if let Some(v) = exposed[j].intersection(&later).next() {
+                    if log {
+                        eprintln!(
+                            "carc-native: cluster step {} reads {} before a later step writes it",
+                            lo + j,
+                            d.defs[top_def].vars[carc_ir::VarId::new(*v)].name
+                        );
+                    }
                     return false;
                 }
+                if !own_ok[j]
+                    && let Some(v) = exposed[j].intersection(&writes[j]).next()
+                {
+                    if log {
+                        eprintln!(
+                            "carc-native: cluster step {} reads {} before it writes it and cannot run again by itself",
+                            lo + j,
+                            d.defs[top_def].vars[carc_ir::VarId::new(*v)].name
+                        );
+                    }
+                    return false;
+                }
+                later.extend(writes[j].iter().copied());
             }
             true
         };

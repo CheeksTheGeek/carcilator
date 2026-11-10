@@ -7966,37 +7966,59 @@ fn plan_with(
                 .unwrap_or_default();
             let mut slow_x_pre = String::new();
             let mut slow_x_post = String::new();
+            // One test of the bitmap bits of all the variables of a set at the entry and at the exit; only when
+            // one of them is set are the unknown planes read at the entry and compared at the exit (a variable
+            // whose bit is clear has a zero plane, so no per-variable select or compare runs in the common case).
+            let mut x_sets: [Vec<(usize, usize, usize)>; 2] = [Vec::new(), Vec::new()];
             for (j, gi, v) in &xouts {
-                let Some((px, t, z)) = crate::fast::plane_x(*v) else {
+                if crate::fast::plane_x(*v).is_some() {
+                    x_sets[usize::from(epi_vars.contains(v))].push((*j, *gi, *v));
+                }
+            }
+            for (si, set) in x_sets.iter().enumerate() {
+                if set.is_empty() {
                     continue;
-                };
-                let (pre_s, post_s): (&mut String, &mut String) = if epi_vars.contains(v) {
+                }
+                let (pre_s, post_s): (&mut String, &mut String) = if si == 1 {
                     (&mut slow_x_pre, &mut slow_x_post)
                 } else {
                     (&mut a, &mut end_cmp)
                 };
-                let g = crate::fast::xb_raw("s", *v).unwrap_or_else(|| "true".to_string());
-                if !z.starts_with('[') {
-                    // narrow plane: a branch-free pointer select to a static zero (many sites; a branch each
-                    // overflowed the branch predictor on EL2)
-                    let _ = write!(
-                        pre_s,
-                        "let ob{j} = {g}; let ox{j}: {t} = carcilator_rt::native::quad::xld(carcilator_rt::native::quad::xsel(ob{j}, &{px})); "
-                    );
-                    let _ = write!(
-                        post_s,
-                        "f{gi} |= carcilator_rt::native::quad::xld(carcilator_rt::native::quad::xsel(ob{j} | ({g}), &{px})) != ox{j}; "
-                    );
-                    continue;
+                let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
+                let mut all_bits = true;
+                for (_, _, v) in set {
+                    match crate::fast::xb_byte_mask(*v) {
+                        Some((byte, mask)) => *bits.entry(byte).or_default() |= mask,
+                        None => all_bits = false,
+                    }
                 }
-                let _ = write!(pre_s, "let mut ox{j}: {t} = {z}; let ob{j} = {g}; ");
+                let any = if all_bits {
+                    format!("({}) != 0", crate::fast::xb_any("s", &bits))
+                } else {
+                    "true".to_string()
+                };
+                let mut decls = String::new();
+                let mut loads = String::new();
+                let mut cmps = String::new();
+                for (j, gi, v) in set {
+                    let (px, t, z) = crate::fast::plane_x(*v).expect("split variable");
+                    let _ = write!(decls, "let mut ox{j}: {t} = {z}; ");
+                    let _ = write!(
+                        loads,
+                        "ox{j} = carcilator_rt::native::quad::xld(&{px}); "
+                    );
+                    let _ = write!(
+                        cmps,
+                        "f{gi} |= carcilator_rt::native::quad::xld(&{px}) != ox{j}; "
+                    );
+                }
                 let _ = write!(
                     pre_s,
-                    "if ob{j} {{ ox{j} = carcilator_rt::native::quad::xld(&{px}); }} "
+                    "let xo{si} = {any}; {decls}if carcilator_rt::native::quad::xl(xo{si}) {{ {loads}}} "
                 );
                 let _ = write!(
                     post_s,
-                    "if ob{j} | ({g}) {{ f{gi} |= carcilator_rt::native::quad::xld(&{px}) != ox{j}; }} "
+                    "if carcilator_rt::native::quad::xl(xo{si} | ({any})) {{ {cmps}}} "
                 );
             }
             // variables that live in this function only

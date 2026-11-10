@@ -443,11 +443,6 @@ pub(crate) fn xb_gate(pre: &str, v: usize) -> Option<String> {
     xb_wm(v).map(|(w, m)| format!("carcilator_rt::native::quad::xl(({pre}.xb[{w}] & {m:#x}) != 0)"))
 }
 
-/// The same condition without the rarity hint (for a branch-free select).
-pub(crate) fn xb_raw(pre: &str, v: usize) -> Option<String> {
-    xb_wm(v).map(|(w, m)| format!("({pre}.xb[{w}] & {m:#x}) != 0"))
-}
-
 /// The statement that makes the bit of split variable `v` of `pre` agree with its unknown plane (`qw` wide).
 pub(crate) fn xb_sync(pre: &str, v: usize, qw: u32) -> String {
     let Some(b) = xbit(v) else {

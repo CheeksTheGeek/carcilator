@@ -1116,6 +1116,20 @@ pub fn w_put_c(dst: &mut [u64], wv: u32, l: i64, w: u32, v: u128) -> bool {
 /// `w_ins` that says whether a stored limb differs from the one it replaced.
 #[inline(always)]
 pub fn w_ins_c(dst: &mut [u64], wv: u32, l: i64, w: u32, src: &[u64]) -> bool {
+    // whole limbs from a limb boundary inside the vector: a limb loop (no per-limb shifts and masks)
+    if l >= 0 && (l & 63) == 0 && l + i64::from(w) <= i64::from(wv) {
+        let (q, n, r) = ((l >> 6) as usize, (w >> 6) as usize, w & 63);
+        let mut ch = false;
+        for i in 0..n { let o = dst[q + i]; let x = src[i]; ch |= o != x; dst[q + i] = x; }
+        if r != 0 {
+            let m = (1u64 << r) - 1;
+            let o = dst[q + n];
+            let x = (o & !m) | (src[n] & m);
+            ch |= o != x;
+            dst[q + n] = x;
+        }
+        return ch;
+    }
     let lo = if l < 0 { 0 } else { l };
     let hi = { let e = l.saturating_add(i64::from(w)); if e < i64::from(wv) { e } else { i64::from(wv) } };
     let mut p = lo;
@@ -1138,6 +1152,17 @@ pub fn w_ins_c(dst: &mut [u64], wv: u32, l: i64, w: u32, src: &[u64]) -> bool {
 /// vector are ignored.
 #[inline(always)]
 pub fn w_ins(dst: &mut [u64], wv: u32, l: i64, w: u32, src: &[u64]) {
+    // whole limbs from a limb boundary inside the vector (struct fields of a wide bundle, constant
+    // tie-offs): a limb copy loop (LLVM makes it a memcpy / memset; no `copy_from_slice`, a generic call at low opt-levels)
+    if l >= 0 && (l & 63) == 0 && l + i64::from(w) <= i64::from(wv) {
+        let (q, n, r) = ((l >> 6) as usize, (w >> 6) as usize, w & 63);
+        for i in 0..n { dst[q + i] = src[i]; }
+        if r != 0 {
+            let m = (1u64 << r) - 1;
+            dst[q + n] = (dst[q + n] & !m) | (src[n] & m);
+        }
+        return;
+    }
     let lo = if l < 0 { 0 } else { l };
     // no `Ord::min`: a generic std call that stays out of line at opt-level 1
     let hi = { let e = l.saturating_add(i64::from(w)); if e < i64::from(wv) { e } else { i64::from(wv) } };

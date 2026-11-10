@@ -5993,8 +5993,18 @@ thread_local! {
 pub fn pend_warn(id: u32, f: &'static str, l: i32, m: &'static str) {
     WARNS.with(|w| w.borrow_mut().push((id, f, l, m)));
 }
-/// A unit re-evaluates: its pending `unique` reports are flushed (LRM 12.5.3.1).
+/// A unit re-evaluates: its pending `unique` reports are flushed (LRM 12.5.3.1). The call sites are
+/// the starts of 100+ hot units and nothing is pending almost always: the test is inline, the flush
+/// is out of line (v8-bpperf: the call was 0.9 % of BlackParrot's instructions).
+#[inline(always)]
 pub fn flush_warn(id: u32) {
+    if warns_pending() {
+        flush_warn_slow(id);
+    }
+}
+#[cold]
+#[inline(never)]
+pub fn flush_warn_slow(id: u32) {
     WARNS.with(|w| {
         let mut w = w.borrow_mut();
         if !w.is_empty() {
@@ -6003,7 +6013,7 @@ pub fn flush_warn(id: u32) {
     });
 }
 /// Is a `unique` report pending? (`drain_warns` runs at every evaluation; the common answer is no.)
-#[inline]
+#[inline(always)]
 pub fn warns_pending() -> bool {
     WARNS.with(|w| !w.borrow().is_empty())
 }

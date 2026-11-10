@@ -192,3 +192,54 @@ endmodule
         .count();
     assert_eq!(copies, 0, "the argument is copied to a value");
 }
+
+/// Whole-limb inserts into a wide vector (struct fields of a wide bundle, constant tie-offs): the
+/// aligned fast path of `w_ins` / `w_ins_c` must store exactly the bits of the general loop, the
+/// limbs around the field stay untouched, a field that ends inside a limb keeps the limb's upper
+/// bits, and an insert that reaches past the vector is still clipped (lane v8-bpperf).
+#[test]
+fn aligned_wide_inserts_equal_the_interpreter() {
+    let src = r#"
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  int n = 0;
+  logic [4095:0] z;            // 64 whole limbs of a constant
+  logic [512:0]  t;            // 512 constant zero bits, then a constant one bit
+  logic [519:0]  a;            // 256-bit and 264-bit fields on limb boundaries (the second ends in a limb)
+  logic [300:0]  b;            // a field that starts on a limb boundary and ends mid-limb
+  logic [255:0] x;
+  logic [263:0] y;
+  logic [100:0] u;
+  logic [63:0] m1, m2;
+  logic [41:0] m3;
+  always @(posedge clk) begin
+    n <= n + 1;
+    m1 <= 64'(n) * 64'h9e3779b97f4a7c15;
+    m2 <= 64'(n) * 64'h2545f4914f6cdd1d;
+    m3 <= 42'(n) * 42'h3a5b7c9d1;
+  end
+  always @(posedge clk) begin
+    x <= {m1, ~m1, m2, m1 ^ m2} ^ 256'(n);
+    y <= {n[1:0], m2, m1, ~m2, m2 ^ m1} ^ 264'({n, n[3:0]});
+    u <= {n[7:0], m3, n[16:0], m3[16:0]} ^ 101'(n);
+  end
+  assign z[4095:64] = '0;
+  assign z[63:0] = 64'd0;
+  assign t[511:0] = '0;
+  assign t[512] = 1'b1;
+  assign a[255:0] = x;
+  assign a[519:256] = y;
+  assign b[100:0] = u;
+  assign b[300:101] = {200{n[0]}};
+  initial #285 $finish;
+  always @(posedge clk) if (n > 0) $display("%0d %h %h %h %h %h", n, |z, t, a, b, a[519:256] ^ b[300:37]);
+endmodule
+"#;
+    check("ly_alins", src, "");
+    let text = last_source();
+    assert!(
+        text.contains("w_ins(&mut s.") || text.contains("w_ins_c(&mut s."),
+        "the design no longer reaches the wide insert helper"
+    );
+}

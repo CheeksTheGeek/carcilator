@@ -494,7 +494,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
                     .unwrap_or(HUGE_FN_OPT_LEVEL);
                 let mut t = format!(
                     "{}\n[profile.release.package.carcilator-rt]\nopt-level = 2\n",
-                    WORKSPACE_TOML.replace(
+                    workspace_base().replace(
                         "opt-level = 2",
                         &if opt.chars().all(|c| c.is_ascii_digit()) {
                             format!("opt-level = {opt}")
@@ -637,9 +637,9 @@ fn workspace_toml(bytes: usize) -> String {
 /// [`workspace_toml`] with the switch given.
 fn workspace_toml_with(bytes: usize, off: bool) -> String {
     if bytes < SPLIT_MIN_BYTES && !off {
-        format!("{UNROLL_MARK}{WORKSPACE_TOML}")
+        format!("{UNROLL_MARK}{}", workspace_base())
     } else {
-        WORKSPACE_TOML.to_string()
+        workspace_base()
     }
 }
 
@@ -676,7 +676,23 @@ pub fn unroll_flag(workspace: &Path, existing: &str) -> Option<String> {
 /// (opt-level 2, 16 codegen units, ...) and cargo reuses the build in the design's target directory.
 #[must_use]
 pub fn rt_pool_manifest() -> String {
-    WORKSPACE_TOML.replace("members = [\"c/*\"]", "members = [\"anchor\"]")
+    workspace_base().replace("members = [\"c/*\"]", "members = [\"anchor\"]")
+}
+
+/// [`WORKSPACE_TOML`] with `panic = "abort"` unless `CARC_PANIC_UNWIND=1`.
+///
+/// Nothing in a generated model catches a Rust panic (an SV `disable` is the kernel's own unwind
+/// table, `coro.rs`), so a panic is a bug report either way; with `abort` the compiler drops every
+/// landing pad and cleanup edge from the straight-line unit and cluster code.
+fn workspace_base() -> String {
+    if std::env::var_os("CARC_PANIC_UNWIND").is_some() {
+        WORKSPACE_TOML.to_string()
+    } else {
+        WORKSPACE_TOML.replace(
+            "incremental = false\n",
+            "incremental = false\npanic = \"abort\"\n",
+        )
+    }
 }
 
 const WORKSPACE_TOML: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"c/*\"]\n\n[profile.release]\nopt-level = 2\ncodegen-units = 16\nlto = \"off\"\ndebug = false\nincremental = false\n";
@@ -705,16 +721,30 @@ fn write_if_changed(path: &Path, content: &[u8], count: &mut usize) -> std::io::
 /// executable. A model that executes tens of thousands of distinct call sites per simulated cycle
 /// is front-end bound and a synthetic 20 000-function benchmark runs 1.6-2x faster with direct
 /// calls (docs/spikes/v8-nvdla2.md). `CARC_FULL_RELRO=1` keeps rustc's default.
+///
+/// `CARC_EMIT_RELOCS=1` adds `-C link-arg=-Wl,--emit-relocs`: the executable keeps its relocations,
+/// which `llvm-bolt` needs to reorder whole functions (`tools/bench/bolt.sh`). Off by default (the
+/// relocation sections make the file about a third larger; the loaded image is unchanged).
 #[must_use]
 pub fn rustflags(existing: &str) -> String {
-    if std::env::var_os("CARC_FULL_RELRO").is_some() || existing.contains("relro-level") {
-        return existing.to_string();
+    rustflags_with(existing, std::env::var_os("CARC_EMIT_RELOCS").is_some())
+}
+
+fn rustflags_with(existing: &str, emit_relocs: bool) -> String {
+    let mut out = existing.to_string();
+    let mut add = |f: &str| {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(f);
+    };
+    if std::env::var_os("CARC_FULL_RELRO").is_none() && !existing.contains("relro-level") {
+        add("-C relro-level=partial");
     }
-    if existing.is_empty() {
-        "-C relro-level=partial".to_string()
-    } else {
-        format!("{existing} -C relro-level=partial")
+    if emit_relocs && !existing.contains("emit-relocs") {
+        add("-C link-arg=-Wl,--emit-relocs");
     }
+    out
 }
 
 /// Cargo profile used by [`build`].
@@ -762,13 +792,29 @@ mod unroll_tests {
     fn a_single_crate_manifest_carries_the_unroll_marker() {
         let t = workspace_toml_with(16 << 20, false);
         assert!(t.starts_with(UNROLL_MARK), "{t}");
-        assert!(t.ends_with(WORKSPACE_TOML), "{t}");
+        assert!(t.ends_with(&workspace_base()), "{t}");
     }
 
     #[test]
     fn a_split_design_and_the_switch_have_no_marker() {
-        assert_eq!(workspace_toml_with(SPLIT_MIN_BYTES, false), WORKSPACE_TOML);
-        assert_eq!(workspace_toml_with(1 << 20, true), WORKSPACE_TOML);
+        assert_eq!(
+            workspace_toml_with(SPLIT_MIN_BYTES, false),
+            workspace_base()
+        );
+        assert_eq!(workspace_toml_with(1 << 20, true), workspace_base());
+    }
+
+    #[test]
+    fn emit_relocs_is_opt_in() {
+        assert_eq!(rustflags_with("", false), "-C relro-level=partial");
+        assert_eq!(
+            rustflags_with("-C opt-level=1", true),
+            "-C opt-level=1 -C relro-level=partial -C link-arg=-Wl,--emit-relocs"
+        );
+        assert_eq!(
+            rustflags_with("-C link-arg=-Wl,--emit-relocs", true),
+            "-C link-arg=-Wl,--emit-relocs -C relro-level=partial"
+        );
     }
 
     #[test]
@@ -782,7 +828,7 @@ mod unroll_tests {
         // a caller's own threshold wins
         let own = rustflags_for(&dir, "-C llvm-args=-unroll-threshold=77");
         assert!(!own.contains("=1000") && own.contains("=77"), "{own}");
-        std::fs::write(dir.join("Cargo.toml"), WORKSPACE_TOML).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), workspace_base()).unwrap();
         assert!(!rustflags_for(&dir, "").contains("unroll"));
         let _ = std::fs::remove_dir_all(&dir);
     }

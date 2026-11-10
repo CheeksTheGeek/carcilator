@@ -31,6 +31,9 @@ fn full(w: u32) -> u128 {
 fn const_of(body: &Body, v: ValueId) -> Option<u64> {
     match &body.values[v].op {
         Op::Const(Const::Bits(c)) if !c.has_unknown() => Some(c.low_u64()),
+        Op::ZExt(a) | Op::Cast(a) => const_of(body, *a),
+        Op::Bin(carc_ir::BinOp::Add, a, b) => const_of(body, *a)?.checked_add(const_of(body, *b)?),
+        Op::Bin(carc_ir::BinOp::Mul, a, b) => const_of(body, *a)?.checked_mul(const_of(body, *b)?),
         _ => None,
     }
 }

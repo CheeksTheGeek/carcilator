@@ -407,6 +407,19 @@ fn a_cluster_fast_branch_clears_unknown_planes_in_its_epilogue() {
     );
 }
 
+/// A cluster with a unit that can create X from known inputs (an out-of-range select or index): its fast branch is
+/// abandoned there and the cluster runs again from its start through the entries of its units (lane v8-xsplitC).
+#[test]
+fn a_cluster_whose_fast_branch_leaves_for_the_four_state_body_runs_again_from_its_start() {
+    let out = reducer("xspec_cluster_bail", true);
+    assert!(out.contains("sel=x"), "the select never read X:\n{out}");
+    let src = last_source();
+    assert!(
+        src.contains("bail = true; break 'fc;") && src.contains("if bail {"),
+        "the cluster's fast branch does not leave for its slow sequence"
+    );
+}
+
 /// The epilogue is the only thing that clears the unknown plane of a whole store the fast branch made: with it left
 /// out (`CARC_XEPI_OFF=1`, unsound) the readers keep seeing the stale unknown bits, and the reducer sees the difference
 /// to the interpreter (the guard against a reducer that cannot fail).

@@ -963,9 +963,71 @@ pub fn xs_hit(id: usize, slow: bool) {
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
+static XS_CL: [std::sync::atomic::AtomicU64; 2 * 4096] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2 * 4096];
+static XS_CLV: std::sync::Mutex<Option<std::collections::HashMap<(usize, u64), u64>>> =
+    std::sync::Mutex::new(None);
+
+/// `CARC_XCL_STATS` (generation time): cluster `c` took its fast branch.
+pub fn xs_cl_fast(c: usize) {
+    XS_CL[(c & 4095) * 2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `CARC_XCL_STATS`: cluster `c` took its guarded slow branch; `items` are the tests of its guard (key of the
+/// variable or test, whether it fired): every one that fired is counted against the cluster.
+pub fn xs_cl_slow(c: usize, items: &[(u64, bool)]) {
+    XS_CL[(c & 4095) * 2 + 1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut g = XS_CLV.lock().unwrap();
+    let m = g.get_or_insert_with(Default::default);
+    for (k, on) in items {
+        if *on {
+            *m.entry((c, *k)).or_insert(0) += 1;
+        }
+    }
+}
+
+fn xs_cl_dump() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut t: Vec<(usize, u64, u64)> = (0..4096usize)
+        .map(|c| (c, XS_CL[2 * c].load(Relaxed), XS_CL[2 * c + 1].load(Relaxed)))
+        .filter(|x| x.1 + x.2 > 0)
+        .collect();
+    if t.is_empty() {
+        return;
+    }
+    let (tf, ts): (u64, u64) = t.iter().fold((0, 0), |a, x| (a.0 + x.1, a.1 + x.2));
+    eprintln!(
+        "CARC_XCL total clusters={} fast={tf} slow={ts}",
+        t.len()
+    );
+    t.sort_by_key(|x| std::cmp::Reverse(x.2));
+    for (c, f, s) in t.iter().take(40) {
+        eprintln!("CARC_XCL cluster={c} fast={f} slow={s}");
+    }
+    let g = XS_CLV.lock().unwrap();
+    if let Some(m) = g.as_ref() {
+        let mut v: Vec<(&(usize, u64), &u64)> = m.iter().collect();
+        v.sort_by_key(|x| std::cmp::Reverse(*x.1));
+        for ((c, k), n) in v.iter().take(60) {
+            eprintln!("CARC_XCL why cluster={c} key={k} fired={n}");
+        }
+        // per key over all clusters
+        let mut per: std::collections::HashMap<u64, u64> = Default::default();
+        for ((_, k), n) in m {
+            *per.entry(*k).or_insert(0) += n;
+        }
+        let mut pv: Vec<(u64, u64)> = per.into_iter().collect();
+        pv.sort_by_key(|x| std::cmp::Reverse(x.1));
+        for (k, n) in pv.iter().take(40) {
+            eprintln!("CARC_XCL key={k} fired_total={n}");
+        }
+    }
+}
+
 /// Print the counts of [`xs_hit`], the most four-state runs first.
 pub fn xs_dump() {
     use std::sync::atomic::Ordering::Relaxed;
+    xs_cl_dump();
     let mut t: Vec<(usize, u64, u64)> = (0..1usize << 16)
         .map(|i| {
             (

@@ -358,6 +358,9 @@ struct FastCl {
     /// Split variables the fast bodies store whole on every path with the store check cut out: the epilogue
     /// clears their unknown plane and bitmap bit when the bit is set.
     epi: BTreeSet<usize>,
+    /// Some inlined body can leave for its four-state body (`Fast::bail`): the branch is abandoned there (`bail`)
+    /// and the cluster's guarded slow sequence runs from its start (every output marked changed).
+    bail: bool,
 }
 
 /// The unit `name` as two functions behind one entry: `slow` (the four-state emitter's code, now
@@ -2095,7 +2098,16 @@ fn plan_with(
                                 // an unknown value although every input is known
                                 bail: ftext.contains(&format!("{name}_s(s); return;")),
                                 tests: recs,
-                                fbody: crate::fuse::unit_body(&ftext, &format!("{name}_f"), di),
+                                // (the call of the four-state body that a fast body that can leave makes becomes the
+                                // abandonment of the cluster's fast branch where the body is inlined)
+                                fbody: crate::fuse::unit_body(
+                                    &ftext.replace(
+                                        &format!("{name}_s(s); return;"),
+                                        "bail = true; break 'fc;",
+                                    ),
+                                    &format!("{name}_f"),
+                                    di,
+                                ),
                             },
                         );
                         text
@@ -6486,26 +6498,88 @@ fn plan_with(
         // unit whose fast body cannot leave for the four-state body, or a plain unit), with the unknown-plane tests
         // of the variables the cluster reads from outside: those an earlier unit assigns on every path are known
         // when its fast body ran, so a later unit's test of one is false.
+        // Whether the steps `lo..hi` can run again from their start after some of them ran (a fast body that
+        // leaves for its four-state body abandons the branch): no unit reads, before writing it, a variable that it
+        // or a later unit of the cluster writes.
+        let redoable = |lo: usize, hi: usize| -> bool {
+            let var_set = |acc: &carc_analyze::access::AccessSet, def: carc_ir::DefId| {
+                let da = &an.defs[def];
+                acc.iter()
+                    .filter_map(|a| match &da.slots.slots[a.slot].kind {
+                        carc_analyze::slots::SlotKind::Var(v) => Some(v.index()),
+                        _ => None,
+                    })
+                    .collect::<BTreeSet<usize>>()
+            };
+            let mut exposed: Vec<BTreeSet<usize>> = Vec::new();
+            let mut writes: Vec<BTreeSet<usize>> = Vec::new();
+            for st in dsteps.iter().take(hi).skip(lo) {
+                let CombStep::Unit(u) = st else {
+                    return false;
+                };
+                let unit = &an.defs[top_def].units[u.unit];
+                let bid = match unit.origin {
+                    UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
+                    UnitOrigin::Conn { body, .. } => body,
+                };
+                let first: BTreeSet<usize> = if matches!(
+                    unit.class,
+                    carc_analyze::UnitClass::Comb | carc_analyze::UnitClass::Latch
+                ) {
+                    d.defs[top_def].bodies[bid]
+                        .written_first_vars()
+                        .iter()
+                        .map(|v| v.index())
+                        .collect()
+                } else {
+                    BTreeSet::new()
+                };
+                exposed.push(
+                    var_set(&unit.reads, top_def)
+                        .difference(&first)
+                        .copied()
+                        .collect(),
+                );
+                writes.push(var_set(&unit.writes, top_def));
+            }
+            let mut later: BTreeSet<usize> = BTreeSet::new();
+            for j in (0..exposed.len()).rev() {
+                later.extend(writes[j].iter().copied());
+                if exposed[j].intersection(&later).next().is_some() {
+                    return false;
+                }
+            }
+            true
+        };
         #[allow(clippy::type_complexity)]
         let dual_plan = |lo: usize,
                          hi: usize|
-         -> Option<(Vec<usize>, Vec<(Option<usize>, String, bool)>)> {
+         -> Option<(Vec<usize>, Vec<(Option<usize>, String, bool)>, bool)> {
             if dual_info.is_empty() || std::env::var_os("CARC_NO_XCLUSTER").is_some() {
                 return None;
             }
             let mut duals: Vec<usize> = Vec::new();
             let mut tests: Vec<(Option<usize>, String, bool)> = Vec::new();
             let mut defined_so_far: BTreeSet<usize> = BTreeSet::new();
+            let mut any_bail = false;
+            let log = std::env::var_os("CARC_NATIVE_LOG").is_some();
             for st in dsteps.iter().take(hi).skip(lo) {
                 let CombStep::Unit(u) = st else {
+                    if log {
+                        eprintln!("carc-native: cluster steps {lo}..{hi} has no guarded fast branch: a step that is not a unit");
+                    }
                     return None;
                 };
                 let key = (insts[&u.inst].def.index(), u.unit.index());
                 if u.inst != top {
+                    if log {
+                        eprintln!("carc-native: cluster steps {lo}..{hi} has no guarded fast branch: unit u{}_{} of a child instance", key.0, key.1);
+                    }
                     return None;
                 }
                 match dual_info.get(&key) {
-                    Some(r) if !r.bail => {
+                    Some(r) if !r.bail || r.fbody.is_some() => {
+                        any_bail |= r.bail;
                         duals.push(key.1);
                         for (v, t, isbit) in &r.tests {
                             if v.is_some_and(|v| defined_so_far.contains(&v)) {
@@ -6524,12 +6598,28 @@ fn plan_with(
                             .extend(crate::fuse::defined_vars(&d.defs[top_def].bodies[bid]));
                     }
                     // a unit with only a four-state body, or one that may leave its fast body
-                    Some(_) => return None,
-                    None if quad_units.contains(&key) => return None,
+                    Some(_) => {
+                        if log {
+                            eprintln!("carc-native: cluster steps {lo}..{hi} has no guarded fast branch: unit u{}_{} may leave its fast body for the four-state body", key.0, key.1);
+                        }
+                        return None;
+                    }
+                    None if quad_units.contains(&key) => {
+                        if log {
+                            eprintln!("carc-native: cluster steps {lo}..{hi} has no guarded fast branch: unit u{}_{} has only a four-state body", key.0, key.1);
+                        }
+                        return None;
+                    }
                     None => {}
                 }
             }
-            (!duals.is_empty()).then_some((duals, tests))
+            if any_bail && !redoable(lo, hi) {
+                if log {
+                    eprintln!("carc-native: cluster steps {lo}..{hi} has no guarded fast branch: a unit may leave its fast body and the steps cannot run again from their start");
+                }
+                return None;
+            }
+            (!duals.is_empty()).then_some((duals, tests, any_bail))
         };
         let mut stats = [0usize; 12];
         let mut part_ios: HashMap<(usize, usize), Option<crate::fuse::PartIo>> = HashMap::new();
@@ -6761,7 +6851,7 @@ fn plan_with(
             if fast_off {
                 continue;
             }
-            let Some((duals, tests)) = dual_plan(lo, hi) else {
+            let Some((duals, tests, any_bail)) = dual_plan(lo, hi) else {
                 continue;
             };
             // the fast bodies that are inlined: a plain function of the state, not too long
@@ -6804,10 +6894,29 @@ fn plan_with(
                 &mut [0usize; 12],
                 &mut BTreeSet::new(),
             );
-            let fused: HashMap<usize, String> = fb
-                .iter()
-                .map(|(i, b)| (*i, crate::fast::strip_xmarks(&b.text, &dset)))
-                .collect();
+            // a body that leaves for its four-state body abandons the whole branch instead (`bail`)
+            let mut fused: HashMap<usize, String> = HashMap::new();
+            for (i, b) in &fb {
+                let CombStep::Unit(u) = dsteps[*i] else {
+                    continue;
+                };
+                let name = format!("u{}_{}", insts[&u.inst].def.index(), u.unit.index());
+                let _ = name;
+                fused.insert(*i, crate::fast::strip_xmarks(&b.text, &dset));
+            }
+            if any_bail
+                && (lo..hi).any(|i| {
+                    !fused.contains_key(&i)
+                        && matches!(dsteps[i], CombStep::Unit(u)
+                            if dual_info.get(&(insts[&u.inst].def.index(), u.unit.index())).is_some_and(|r| r.bail))
+                })
+            {
+                // a bail unit that cannot be inlined would leave for its four-state body inside the branch
+                if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                    eprintln!("carc-native: cluster steps {lo}..{hi} has no guarded fast branch: a unit that may leave its fast body is not inlined");
+                }
+                continue;
+            }
             // a local that still names its unknown plane keeps its state (cannot happen once the checks are
             // cut; the guard against a text that mentions `s.qx<N>` outside a mark)
             locals.retain(|v| {
@@ -6825,6 +6934,7 @@ fn plan_with(
                 fused,
                 locals,
                 epi,
+                bail: any_bail,
             });
         }
         // `CARC_STATE_CENSUS=<file>` (measurement only): one line per top variable with its width, the
@@ -7967,6 +8077,9 @@ fn plan_with(
                     .map(|v| (*v, format!("fv{v}")))
                     .collect();
                 let mut fast = String::new();
+                if plan.bail {
+                    fast.push_str("let mut bail = false; 'fc: { ");
+                }
                 for v in &plan.locals {
                     match crate::fast::qplane_local(*v) {
                         Some(t) => fast.push_str(&t),
@@ -8040,6 +8153,17 @@ fn plan_with(
                         crate::fast::xb_any("s", &bits)
                     );
                 }
+                if plan.bail {
+                    // the branch was abandoned by a body that leaves for its four-state body (an operation that
+                    // would create X): every output counts as changed and the guarded slow sequence runs from its
+                    // start (`FastCl::bail`; the steps can run again, `redoable`)
+                    let all: String = if late {
+                        (0..groups.len()).map(|gi| format!("f{gi} = true; ")).collect()
+                    } else {
+                        String::new()
+                    };
+                    let _ = write!(fast, "}} if bail {{ {all}{seq} }} ");
+                }
                 a.truncate(seq_start);
                 // the guard: the bitmap bits of the plain variables merged by byte (one masked load per byte or
                 // `u64` word), then the other tests (array elements, limbs of wide variables)
@@ -8060,12 +8184,42 @@ fn plan_with(
                     guard.push(crate::fast::xb_any("s", &bits));
                 }
                 guard.extend(other);
+                // `CARC_XCL_STATS=1` (generation time, measurement only): per cluster the fast and slow runs and which
+                // test of the guard fired (key = variable number; 1000000 + n for a test that names no variable)
+                let (stat_slow, stat_fast) = if std::env::var_os("CARC_XCL_STATS").is_some() {
+                    for (v, _, _) in &plan.tests {
+                        if let Some(v) = v {
+                            eprintln!(
+                                "XCLVAR {v} {}",
+                                d.defs[top_def].vars[carc_ir::VarId::new(*v)].name
+                            );
+                        }
+                    }
+                    let items: Vec<String> = plan
+                        .tests
+                        .iter()
+                        .enumerate()
+                        .map(|(n, (v, t, _))| {
+                            format!("({}u64, ({t}) != 0)", v.map_or(1_000_000 + n, |v| v))
+                        })
+                        .collect();
+                    (
+                        format!(
+                            "carcilator_rt::native::quad::xs_cl_slow({c}, &[{}]); ",
+                            items.join(", ")
+                        ),
+                        format!("carcilator_rt::native::quad::xs_cl_fast({c}); "),
+                    )
+                } else {
+                    (String::new(), String::new())
+                };
                 if guard.is_empty() {
+                    a.push_str(&stat_fast);
                     a.push_str(&fast);
                 } else {
                     let _ = write!(
                         a,
-                        "if carcilator_rt::native::quad::xl(({}) != 0) {{ {slow_x_pre}{seq}{slow_x_post} }} else {{ {fast} }} ",
+                        "if carcilator_rt::native::quad::xl(({}) != 0) {{ {stat_slow}{slow_x_pre}{seq}{slow_x_post} }} else {{ {stat_fast}{fast} }} ",
                         guard.join(" | ")
                     );
                 }

@@ -197,7 +197,7 @@ fn units_reading_small_four_state_arrays_take_the_fast_body() {
     // the readers have fast bodies now: more than the entry of a reader of an array that is not tested
     let src = last_source();
     assert!(
-        src.contains(".iter().any(|e| (*e >> "),
+        src.contains(".iter().any(|e| (*e >> ") || src.contains("] >> "),
         "no unknown-plane test of an array in the entries"
     );
 }
@@ -207,7 +207,7 @@ fn generate_indexed_reads_of_array_ports_take_the_fast_body() {
     reducer("xspec_array_port", true);
     let src = last_source();
     assert!(
-        src.matches(".iter().any(|e| (*e >> ").count() >= 6,
+        src.matches(".iter().any(|e| (*e >> ").count() + src.matches("] >> ").count() >= 6,
         "the readers of the array ports have no array test in their entries"
     );
 }

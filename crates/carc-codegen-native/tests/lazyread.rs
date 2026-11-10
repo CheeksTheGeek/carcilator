@@ -154,3 +154,56 @@ endmodule
         "the slice store builds a BitVec of the field"
     );
 }
+
+/// A concurrent assertion is an event-driven body (Reactive region) that calls the assertion
+/// control queries and may run a `$error` action, and its operands are element selects of a wide
+/// field (Caliptra hello: 540 such bodies copied a 12 818-bit struct three times per clock, 40 % of
+/// the run). Neither the control queries nor the output task can change the field, so every select
+/// reads the words in place, also through a chain of selects (`kv.e[slot].data[dw]`).
+#[test]
+fn assertion_selects_of_a_wide_native_field_read_the_words() {
+    let d = elaborate_src(
+        "wide_assert",
+        r#"
+module top;
+  typedef struct packed { logic [15:0][31:0] data; } ent_t;
+  typedef struct packed { ent_t [23:0] e; } kv_t;
+  kv_t kv;
+  logic clk = 0, rst = 1, go = 0;
+  logic [383:0] seed = 384'h0123456789abcdef_fedcba9876543210_a5a5a5a5_5a5a5a5a;
+  logic [4:0] slot = 0, dw = 0;
+  int cyc = 0;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin
+    cyc <= cyc + 1;
+    slot <= (cyc * 7) % 26;      // 24, 25 are out of range of the 24 entries
+    dw <= (cyc * 5) % 19;        // 16..18 are out of range of the 16 words
+    go <= (cyc % 3) != 0;
+    rst <= cyc != 20;
+    kv.e[slot % 24].data[dw % 16] <= seed[(dw % 12) * 32 +: 32] ^ ((cyc % 4 == 0) ? 32'h1 : 32'h0);
+    if (cyc == 40) $finish;
+  end
+  assert property (@(posedge clk) disable iff (!rst) go |-> (kv.e[slot].data[dw] == seed[(dw % 12) * 32 +: 32]))
+    else $warning("mismatch cyc=%0d slot=%0d dw=%0d v=%h", cyc, slot, dw, kv.e[slot].data[dw]);
+  // a part select that runs past the end of the field (partly outside), through a select of a select
+  assert property (@(posedge clk) disable iff (!rst) go |-> (kv.e[slot][dw * 32 + 500 +: 40] != 40'h0))
+    else $warning("part cyc=%0d slot=%0d dw=%0d v=%h", cyc, slot, dw, kv.e[slot][dw * 32 + 500 +: 40]);
+endmodule
+"#,
+    );
+    let want = interp(&d);
+    let got = run_generated(&d, "wideassert");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("mismatch"), "{}", got.1);
+    assert!(got.1.contains("part cyc"), "{}", got.1);
+    let src = last_source();
+    assert!(
+        !src.lines()
+            .any(|l| l.contains("= ops::extract(&v") || l.contains("(&ops::extract(&v")),
+        "a select copies the whole field:\n{}",
+        src.lines()
+            .filter(|l| l.contains("bvw(") || l.contains("ops::extract"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}

@@ -537,8 +537,7 @@ other lanes, so only the pairs inside one row are comparable.
 
 Base d653a487 (`lane/v8-xform`). Builds on CPUs 12-15 (`taskset`), `CARGO_BUILD_JOBS=4`, native-only, LRM default (four-state, initial X).
 The host was shared (SMT siblings of those CPUs ran other lanes), so wall and user seconds repeat to only about 15 %; instruction
-counts (`perf stat -e instructions:u` over the whole `cargo build` of the generated crates, `tools`-free: scratch scripts) repeat to 4 digits and
-are the figure to compare.
+counts (`perf stat -e instructions:u` over the whole `cargo build` of the generated crates) repeat to 4 digits and are the figure to compare.
 
 ### Caliptra four-state: three generator bugs, all fixed (reducers in `crates/carc-codegen-native/tests/xspec.rs`)
 
@@ -579,6 +578,8 @@ less: about 2 % of EL2's user CPU, about 13 % of E902's, the part the host noise
 alone (EL2, one run each, noisy): total 165.8 s before, 103.7 s after, LLVM passes 126.4 s and 70.6 s.
 
 Run time unchanged: E902 cmark `+iterations=10`: 4.50549e11 instructions before, 4.50548e11 after, stdout identical (md5).
+EL2 dhry `+iterations=100` with `--x-initial 0` (the default-X run needs the TRST fix of xmeas): 6.8289e9 before, 6.8280e9 after, stdout identical;
+the x0 harness build (wall / user) 183.0 / 245.8 s before and 116.3 / 189.4 s after (one run each, host noise as above).
 
 ### Where the `dc` growth over two-state is made of (E902, 395 fns)
 

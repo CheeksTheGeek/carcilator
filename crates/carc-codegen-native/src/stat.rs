@@ -8573,9 +8573,9 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 );
             } else {
                 let _ = write!(
-                code,
-                "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n{rn_line}        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
-            );
+                    code,
+                    "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n{rn_line}        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
+                );
             }
             functions += 1;
             if dispatch_seq() {
@@ -8588,14 +8588,14 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     "#[inline(never)]\nfn ccm{w}(s: &mut D{tdi}) {{\n    let m = s.rn[{w}];\n    s.rn[{w}] = 0;\n{body}}}\n\n"
                 );
             } else {
-            let arms: String = merge_commit_arms(&arm_commit[w])
-                .iter()
-                .map(|(b, t)| format!("            {b} => {{\n{t}            }}\n"))
-                .collect();
-            let _ = write!(
-                code,
-                "#[inline(never)]\nfn ccm{w}(s: &mut D{tdi}) {{\n    let mut m = s.rn[{w}];\n    s.rn[{w}] = 0;\n    while m != 0 {{\n        let b = m.trailing_zeros();\n        m &= m - 1;\n        match b {{\n{arms}            _ => {{}}\n        }}\n    }}\n}}\n\n"
-            );
+                let arms: String = merge_commit_arms(&arm_commit[w])
+                    .iter()
+                    .map(|(b, t)| format!("            {b} => {{\n{t}            }}\n"))
+                    .collect();
+                let _ = write!(
+                    code,
+                    "#[inline(never)]\nfn ccm{w}(s: &mut D{tdi}) {{\n    let mut m = s.rn[{w}];\n    s.rn[{w}] = 0;\n    while m != 0 {{\n        let b = m.trailing_zeros();\n        m &= m - 1;\n        match b {{\n{arms}            _ => {{}}\n        }}\n    }}\n}}\n\n"
+                );
             }
             functions += 1;
         }

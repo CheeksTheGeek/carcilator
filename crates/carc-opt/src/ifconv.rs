@@ -157,11 +157,23 @@ fn parse_arm_(cx: &Cx, body: &Body, b: BlockId, limit: usize) -> Option<Arm> {
                 pure.push(o);
             }
             Op::Write { kind, .. } => {
-                why(&format!("store kind {}", format!("{kind:?}").split(['(', ' ', '{']).next().unwrap_or("")));
+                why(&format!(
+                    "store kind {}",
+                    format!("{kind:?}")
+                        .split(['(', ' ', '{'])
+                        .next()
+                        .unwrap_or("")
+                ));
                 return None;
             }
             other => {
-                why(&format!("op {}", format!("{other:?}").split(['(', ' ', '{']).next().unwrap_or("")));
+                why(&format!(
+                    "op {}",
+                    format!("{other:?}")
+                        .split(['(', ' ', '{'])
+                        .next()
+                        .unwrap_or("")
+                ));
                 return None;
             }
         }
@@ -174,7 +186,10 @@ fn parse_arm_(cx: &Cx, body: &Body, b: BlockId, limit: usize) -> Option<Arm> {
 }
 
 fn same_places(a: &Arm, b: &Arm) -> bool {
-    a.stores.len() == b.stores.len() && a.stores.iter().all(|(p, _)| b.stores.iter().any(|(q, _)| q == p))
+    a.stores.len() == b.stores.len()
+        && a.stores
+            .iter()
+            .all(|(p, _)| b.stores.iter().any(|(q, _)| q == p))
 }
 
 impl IfConv {
@@ -338,7 +353,10 @@ impl IfConv {
                     Some((_, bv)) => merged.push((p.clone(), *a, *bv)),
                     None => match Self::keep_value(body, b, p, &mut pre) {
                         Some(d) => merged.push((p.clone(), *a, d)),
-                        None => { why("no prior store"); return false; }
+                        None => {
+                            why("no prior store");
+                            return false;
+                        }
                     },
                 }
             }
@@ -348,7 +366,10 @@ impl IfConv {
                 }
                 match Self::keep_value(body, b, p, &mut pre) {
                     Some(d) => merged.push((p.clone(), d, *bv)),
-                    None => { why("no prior store"); return false; }
+                    None => {
+                        why("no prior store");
+                        return false;
+                    }
                 }
             }
         }
@@ -425,7 +446,8 @@ impl IfConv {
             mode,
         } = body.blocks[b].term.clone()
         else {
-            why("sw1"); return false;
+            why("sw1");
+            return false;
         };
         // a `unique`/`priority` check stays as a switch whose arms are all the join (the report
         // on "no item matched" is rare and predictable); an overlap check that could fire stays
@@ -443,26 +465,32 @@ impl IfConv {
             return false;
         }
         if !two_state(cx, body, value) || !narrow(cx, body, value) {
-            why("sw3"); return false;
+            why("sw3");
+            return false;
         }
         let vty = body.values[value].ty;
         let Some(bit) = util_find_bit(cx) else {
-            why("sw4"); return false;
+            why("sw4");
+            return false;
         };
         // the items: plain two-state constants of the selector's own type
         let mut item_vals: Vec<Vec<ValueId>> = Vec::new();
         for (label, _) in &cases {
             if label.items.is_empty() {
-                why("sw5"); return false;
+                why("sw5");
+                return false;
             }
             let mut v = Vec::new();
             for it in &label.items {
                 let CaseItem::Value(i) = it else {
-                    why("sw6"); return false;
+                    why("sw6");
+                    return false;
                 };
-                if body.values[*i].ty != vty || !matches!(&body.values[*i].op, Op::Const(Const::Bits(c)) if !c.has_unknown())
+                if body.values[*i].ty != vty
+                    || !matches!(&body.values[*i].op, Op::Const(Const::Bits(c)) if !c.has_unknown())
                 {
-                    why("sw7"); return false;
+                    why("sw7");
+                    return false;
                 }
                 v.push(*i);
             }
@@ -488,16 +516,19 @@ impl IfConv {
             }
         }
         let Some(j) = j else {
-            why("sw8"); return false;
+            why("sw8");
+            return false;
         };
         if j == b || j == body.entry {
-            why("sw9"); return false;
+            why("sw9");
+            return false;
         }
         // a target that is not an arm must be the join
         let is_arm = |x: BlockId, preds: &[Vec<BlockId>]| x != b && preds[x.index()] == [b];
         for &x in &targets {
             if !is_arm(x, preds) && x != j {
-                why("sw10"); return false;
+                why("sw10");
+                return false;
             }
         }
         let mut arms: HashMap<BlockId, Arm> = HashMap::new();
@@ -526,7 +557,8 @@ impl IfConv {
             }
         }
         if places.is_empty() {
-            why("sw11"); return false;
+            why("sw11");
+            return false;
         }
         // per place: the value on each case, then the default
         let mut pre: Vec<ValueId> = Vec::new();
@@ -547,10 +579,12 @@ impl IfConv {
                 }
             }
             let Some(d) = pick(default) else {
-                why("sw12"); return false;
+                why("sw12");
+                return false;
             };
             if vals.iter().any(|v| body.values[*v].ty != body.values[d].ty) {
-                why("sw13"); return false;
+                why("sw13");
+                return false;
             }
             chains.push((p.clone(), vals, d));
         }
@@ -560,7 +594,8 @@ impl IfConv {
             .find(|o| matches!(body.values[**o].op, Op::Write { .. }))
             .map(|o| body.values[*o].ty);
         let Some(void) = void else {
-            why("sw14"); return false;
+            why("sw14");
+            return false;
         };
         // apply
         let loc = body.blocks[b].term_loc;
@@ -689,7 +724,9 @@ impl IfConv {
             body.blocks[b].term_loc = tl;
             preds[j.index()].clear();
             let mut succ = Vec::new();
-            body.blocks[b].term.for_each_successor(&mut |s| succ.push(s));
+            body.blocks[b]
+                .term
+                .for_each_successor(&mut |s| succ.push(s));
             for s in succ {
                 for p in preds[s.index()].iter_mut() {
                     if *p == j {

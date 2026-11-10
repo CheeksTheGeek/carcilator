@@ -200,12 +200,7 @@ fn constant_switch_becomes_a_select_chain() {
             b.new_block(),
             b.new_block(),
         );
-        let (k0, k1, k2, k3) = (
-            b.uint(32, 0),
-            b.uint(32, 1),
-            b.uint(32, 2),
-            b.uint(32, 5),
-        );
+        let (k0, k1, k2, k3) = (b.uint(32, 0), b.uint(32, 1), b.uint(32, 2), b.uint(32, 5));
         let lab = |items: Vec<ValueId>| CaseLabel {
             items: items.into_iter().map(CaseItem::Value).collect(),
         };

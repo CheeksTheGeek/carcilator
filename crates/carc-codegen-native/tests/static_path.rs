@@ -928,12 +928,18 @@ fn dirty_bit_dispatchers_test_each_bit_in_turn() {
         let want = interp(&d);
         let got = run_generated(&d, if table { "disp_table" } else { "disp_seq" });
         unsafe { std::env::remove_var("CARC_DISPATCH_TABLE") };
-        assert_eq!(want, got, "native differs from the interpreter (table {table})");
+        assert_eq!(
+            want, got,
+            "native differs from the interpreter (table {table})"
+        );
         let src = last_source();
         let crun = body(&src, "fn crun0(");
         let ccm = body(&src, "fn ccm0(");
         let tz = crun.contains("trailing_zeros") || ccm.contains("trailing_zeros");
-        assert_eq!(tz, table, "table {table}: crun0/ccm0 use trailing_zeros = {tz}");
+        assert_eq!(
+            tz, table,
+            "table {table}: crun0/ccm0 use trailing_zeros = {tz}"
+        );
         assert_eq!(
             crun.contains("match b"),
             table,

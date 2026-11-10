@@ -177,6 +177,16 @@ fn units_reading_small_four_state_arrays_take_the_fast_body() {
 }
 
 #[test]
+fn generate_indexed_reads_of_array_ports_take_the_fast_body() {
+    reducer("xspec_array_port", true);
+    let src = last_source();
+    assert!(
+        src.matches(".iter().any(|e| (*e >> ").count() >= 6,
+        "the readers of the array ports have no array test in their entries"
+    );
+}
+
+#[test]
 #[ignore]
 fn dump_source() {
     let _env = env_lock();

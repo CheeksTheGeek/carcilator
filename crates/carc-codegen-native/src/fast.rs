@@ -3036,7 +3036,16 @@ impl<'a> Fast<'a> {
             // reads X (LRM 7.4.6), and a long array would make that entry test slow.
             let len = nat_array(self.d, *o, VarId::new(*v)).map_or(0, |a| a.len);
             if !matches!(lin, Off::Const(i) if *i >= 0 && (*i as usize) < len) {
-                xbirth(|| "index of a four-state array that may lie outside it".into());
+                xbirth(|| {
+                    format!(
+                        "index of a four-state array that may lie outside it ({})",
+                        match lin {
+                            Off::Const(i) => format!("const {i} of {len}"),
+                            Off::Dyn(_) => format!("dynamic, length {len}"),
+                            Off::Never => format!("never, length {len}"),
+                        }
+                    )
+                });
             }
             if len > XARR_SCAN_MAX {
                 xbirth(|| "four-state array too long for the entry test".into());
@@ -3611,6 +3620,10 @@ impl<'a> Fast<'a> {
                 self.wild.insert(vid, (val, unk, w));
                 if unk == 0 {
                     self.k4.insert(vid);
+                    // a known constant of the fast body is a constant index and offset like any other
+                    if xfast() {
+                        self.consts.insert(vid, (val, w));
+                    }
                 } else {
                     xbirth(|| "constant with X or Z bits".into());
                 }

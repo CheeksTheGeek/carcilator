@@ -3343,8 +3343,40 @@ impl<'a> Fast<'a> {
             return unsup("whole unpacked array write");
         }
         if let Root::Arr(pre, v, o, lin) = &l.root {
-            if xfast() && quad_arr(self.d, *o, VarId::new(*v)).is_some() {
-                return unsup("store to a four-state array in the fast body");
+            if xfast()
+                && let Some(qw) = quad_arr(self.d, *o, VarId::new(*v))
+            {
+                // The fast body stores a known value: the packed element (value plane below the
+                // unknown plane) takes it with a zero unknown plane, bits of an element in both
+                // planes (a select that can lie outside the element has no fast body).
+                if self.proc.is_some() || (nba && self.fsig.is_some()) {
+                    return unsup("four-state array stored by a process or function");
+                }
+                let whole = matches!(l.off, Off::Const(0)) && l.w == qw && l.root_w == qw;
+                let mut pl = l.clone();
+                if whole {
+                    pl.root_w = 2 * qw;
+                    pl.w = 2 * qw;
+                    let packed = format!("(({}) as {})", conv(val, vw, qw), ty(2 * qw));
+                    return self.store_arr((pre, *v, *o, lin), &pl, &packed, 2 * qw, nba);
+                }
+                let (lw, rw) = (l.w, 2 * qw);
+                let c = match &l.off {
+                    Off::Const(c) if *c >= 0 && (*c as u64) + u64::from(lw) <= u64::from(qw) => *c,
+                    Off::Const(_) | Off::Never => return Ok(String::new()),
+                    Off::Dyn(_) => {
+                        return unsup(
+                            "dynamic part select store to a four-state array in the fast body",
+                        );
+                    }
+                };
+                pl.root_w = rw;
+                pl.w = lw;
+                pl.off = Off::Const(c);
+                let mut out = self.store_arr((pre, *v, *o, lin), &pl, val, vw, nba)?;
+                pl.off = Off::Const(c + i64::from(qw));
+                out.push_str(&self.store_arr((pre, *v, *o, lin), &pl, "0", 32, nba)?);
+                return Ok(out);
             }
             return self.store_arr((pre, *v, *o, lin), &l, val, vw, nba);
         }

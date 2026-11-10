@@ -67,6 +67,7 @@ pub mod follower;
 pub mod gate;
 pub mod guardq;
 pub mod gvn;
+pub mod ifconv;
 pub mod kb;
 pub mod mem2reg;
 pub mod seqconst;
@@ -96,6 +97,8 @@ pub struct Stats {
     pub forwarded: u64,
     /// Dead ops deleted.
     pub dead_ops: u64,
+    /// Branches turned into selects (`ifconv`).
+    pub if_converted: u64,
     /// Dead local stores deleted.
     pub dead_stores: u64,
     /// Writes to dead variables deleted.
@@ -117,6 +120,7 @@ impl Stats {
         self.cse += o.cse;
         self.forwarded += o.forwarded;
         self.dead_ops += o.dead_ops;
+        self.if_converted += o.if_converted;
         self.dead_stores += o.dead_stores;
         self.dead_var_writes += o.dead_var_writes;
         self.iterations += o.iterations;
@@ -209,6 +213,9 @@ fn pipeline(opts: &Options) -> Vec<Box<dyn Pass>> {
     }
     if opts.simplify_cfg {
         v.push(Box::new(declsw::DecSw));
+    }
+    if opts.simplify_cfg {
+        v.push(Box::new(ifconv::IfConv));
     }
     if opts.mem2reg {
         v.push(Box::new(mem2reg::DeadStores));

@@ -1625,14 +1625,20 @@ fn four_state_processes_run_as_two_plane_registers() {
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("t=69"), "{}", got.1);
     let src = last_source();
-    let q_procs = src.matches("use carcilator_rt::native::quad::Q;").count();
+    // each typed four-state process imports the plane types once; the file header imports them too
+    let q_use = "use carcilator_rt::native::qp::{L, Qn};";
+    let q_procs = src
+        .lines()
+        .filter(|l| *l == q_use)
+        .count()
+        .saturating_sub(1);
     assert!(
         q_procs >= 3,
         "{q_procs} processes on the two-plane path (expected the pad readers)"
     );
     assert!(
-        src.contains("Q::bin(") || src.contains(".truth()"),
-        "no Q operations"
+        src.contains("Qn<") || src.contains(".truth()"),
+        "no typed four-state operations"
     );
 }
 

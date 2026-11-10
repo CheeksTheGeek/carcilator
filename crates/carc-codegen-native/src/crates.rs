@@ -58,6 +58,8 @@ pub(crate) struct Lib {
     /// model class instantiates the drop glue of the whole `World` (OpenTitan: 39 000 instance
     /// structs), which LLVM's inliner at -O1 blows up to more than 20 GB.
     pub cold: bool,
+    /// Holds only the four-state bodies of units (`split_xs`): built at a lower opt-level, beside the hot code.
+    pub low: bool,
     /// Indices of the libraries this one imports (all lower than its own index).
     pub deps: Vec<usize>,
 }
@@ -1202,6 +1204,7 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             huge,
             mid,
             cold: cold_crate[k],
+            low: false,
             deps,
         });
     }
@@ -1219,6 +1222,373 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         if let Some(sm) = semi.get(&i) {
             main_rs.push_str(sm);
         }
+        main_rs.push('\n');
+    }
+    Some(Split {
+        libs,
+        main_rs,
+        main_deps,
+    })
+}
+
+/// Is the item a four-state body of a unit (`u<def>_<unit>_s`, `stat.rs`)?
+fn is_xs_body(nd: &Node) -> bool {
+    nd.kind == Kind::Fn
+        && !nd.pinned
+        && nd.name.as_deref().is_some_and(|n| {
+            n.strip_suffix("_s")
+                .and_then(|r| r.strip_prefix('u'))
+                .is_some_and(|r| {
+                    r.split('_').count() == 2
+                        && r.split('_')
+                            .all(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+                })
+        })
+}
+
+/// Bytes of the four-state bodies of units in `src` (the gain of [`split_xs`] is proportional).
+pub(crate) fn xs_bytes(src: &str) -> usize {
+    let flat = flatten_mods(src);
+    flat.iter()
+        .map(|c| classify(c))
+        .filter(is_xs_body)
+        .map(|n| n.text.len())
+        .sum()
+}
+
+/// Cut the four-state bodies of units (`_s`: 40 to 60 % of the bytes of a four-state design, run only when an
+/// input has an unknown bit) into library crates of their own, built at a lower optimisation level and beside
+/// the hot code, which stays one crate (the binary: every hot call inlines as before). The libraries are the
+/// bodies and everything they name (the state types, the helpers), dependencies first: the helpers and types in
+/// crate 0, the bodies in crates of at most `budget` bytes. `None` when a body needs something pinned to the
+/// binary or something that names a body (no clean cut).
+pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> Option<Split> {
+    let flat = alias_instance_types(&flatten_mods(src));
+    let src = flat.as_str();
+    let chunks = items(src);
+    let mut nodes: Vec<Node> = chunks.iter().map(|c| classify(c)).collect();
+    // a lone `;` (the tail of `static X: T = T { .. };`) joins the item before it (see `split`)
+    let base = src.as_ptr() as usize;
+    let mut merged: Vec<Node> = Vec::with_capacity(nodes.len());
+    for nd in nodes.drain(..) {
+        if nd.kind == Kind::Global
+            && nd.text.trim() == ";"
+            && let Some(prev) = merged.last_mut()
+        {
+            let (po, pl) = (prev.text.as_ptr() as usize - base, prev.text.len());
+            let so = nd.text.as_ptr() as usize - base;
+            let end = so + nd.text.len();
+            if po + pl == so && end <= src.len() && src.is_char_boundary(end) {
+                prev.text = &src[po..end];
+                continue;
+            }
+            return None;
+        }
+        merged.push(nd);
+    }
+    let nodes = merged;
+    // groups: an impl joins its type's group, every other item is its own
+    let mut type_group: HashMap<&str, usize> = HashMap::new();
+    let mut group_of: Vec<usize> = vec![usize::MAX; nodes.len()];
+    let mut n_groups = 0usize;
+    for (i, nd) in nodes.iter().enumerate() {
+        if nd.kind == Kind::Type
+            && let Some(n) = &nd.name
+        {
+            type_group.entry(n.as_str()).or_insert(n_groups);
+            group_of[i] = type_group[n.as_str()];
+            if group_of[i] == n_groups {
+                n_groups += 1;
+            }
+        } else if nd.kind != Kind::Global && nd.kind != Kind::Impl {
+            group_of[i] = n_groups;
+            n_groups += 1;
+        }
+    }
+    for (i, nd) in nodes.iter().enumerate() {
+        if nd.kind == Kind::Impl {
+            group_of[i] = match nd.target.as_deref().and_then(|t| type_group.get(t)) {
+                Some(g) => *g,
+                None => {
+                    n_groups += 1;
+                    n_groups - 1
+                }
+            };
+        }
+    }
+    let mut gnodes: Vec<Vec<usize>> = vec![Vec::new(); n_groups];
+    let mut gpinned = vec![false; n_groups];
+    let mut gsize = vec![0usize; n_groups];
+    for (i, nd) in nodes.iter().enumerate() {
+        let g = group_of[i];
+        if g == usize::MAX {
+            continue;
+        }
+        gnodes[g].push(i);
+        gpinned[g] |= nd.pinned;
+        gsize[g] += nd.text.len();
+    }
+    let mut names: HashMap<&str, Vec<u32>> = HashMap::new();
+    for (i, nd) in nodes.iter().enumerate() {
+        for n in nd.name.iter().chain(nd.extra.iter()) {
+            let v = names.entry(n.as_str()).or_default();
+            let g = group_of[i] as u32;
+            if !v.contains(&g) {
+                v.push(g);
+            }
+        }
+    }
+    let low: Vec<bool> = (0..n_groups)
+        .map(|g| !gnodes[g].is_empty() && gnodes[g].iter().all(|&i| is_xs_body(&nodes[i])))
+        .collect();
+    // edges of the low groups and of what they reach (the other groups' edges are not needed)
+    let refs = |g: usize| -> Vec<u32> {
+        let mut seen: Vec<u32> = Vec::new();
+        for &i in &gnodes[g] {
+            let b = nodes[i].text.as_bytes();
+            let mut p = 0;
+            while p < b.len() {
+                let c = b[p];
+                if c.is_ascii_alphabetic() || c == b'_' {
+                    let st = p;
+                    while p < b.len() && (b[p].is_ascii_alphanumeric() || b[p] == b'_') {
+                        p += 1;
+                    }
+                    if st > 0 && b[st - 1] == b'.' {
+                        continue;
+                    }
+                    if let Some(t) = names.get(&nodes[i].text[st..p]) {
+                        for &h in t {
+                            if h as usize != g && !seen.contains(&h) {
+                                seen.push(h);
+                            }
+                        }
+                    }
+                } else if c.is_ascii_digit() {
+                    while p < b.len() && (b[p].is_ascii_alphanumeric() || b[p] == b'_') {
+                        p += 1;
+                    }
+                } else if c == b'"' {
+                    p += 1;
+                    while p < b.len() && b[p] != b'"' {
+                        p += if b[p] == b'\\' { 2 } else { 1 };
+                    }
+                    p += 1;
+                } else if c == b'/' && b.get(p + 1) == Some(&b'/') {
+                    while p < b.len() && b[p] != b'\n' {
+                        p += 1;
+                    }
+                } else {
+                    p += 1;
+                }
+            }
+        }
+        seen
+    };
+    // D: everything a body reaches that is not a body
+    let mut adj: Vec<Option<Vec<u32>>> = vec![None; n_groups];
+    let mut in_d = vec![false; n_groups];
+    let mut stack: Vec<u32> = Vec::new();
+    for g in 0..n_groups {
+        if low[g] {
+            let e = refs(g);
+            for &h in &e {
+                if !low[h as usize] && !in_d[h as usize] {
+                    in_d[h as usize] = true;
+                    stack.push(h);
+                }
+            }
+            adj[g] = Some(e);
+        }
+    }
+    while let Some(g) = stack.pop() {
+        let e = refs(g as usize);
+        for &h in &e {
+            if !in_d[h as usize] {
+                in_d[h as usize] = true;
+                stack.push(h);
+            }
+        }
+        adj[g as usize] = Some(e);
+    }
+    let lows: Vec<usize> = (0..n_groups).filter(|&g| low[g]).collect();
+    if lows.is_empty() {
+        return None;
+    }
+    for g in 0..n_groups {
+        // a library group needs nothing pinned to the binary, nor another body, nor (D) a body
+        if (low[g] || in_d[g]) && gpinned[g] {
+            return None;
+        }
+        if let Some(e) = &adj[g]
+            && e.iter().any(|&h| low[h as usize])
+        {
+            return None;
+        }
+    }
+    let globals: String = nodes
+        .iter()
+        .filter(|n| n.kind == Kind::Global)
+        .map(|n| n.text)
+        .collect();
+    // crate 0: D; crates 1..: the bodies
+    let mut crates: Vec<Vec<u32>> =
+        vec![(0..n_groups as u32).filter(|&g| in_d[g as usize]).collect()];
+    let mut cur = 0usize;
+    crates.push(Vec::new());
+    for &g in &lows {
+        if cur > 0 && cur + gsize[g] > budget {
+            crates.push(Vec::new());
+            cur = 0;
+        }
+        crates.last_mut()?.push(g as u32);
+        cur += gsize[g];
+    }
+    let mut crate_of = vec![usize::MAX; n_groups];
+    for (k, gs) in crates.iter().enumerate() {
+        for &g in gs {
+            crate_of[g as usize] = k;
+        }
+    }
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        let bytes = |k: usize| crates[k].iter().map(|&g| gsize[g as usize]).sum::<usize>();
+        let fns: Vec<String> = crates[0]
+            .iter()
+            .flat_map(|&g| gnodes[g as usize].iter())
+            .filter(|&&i| nodes[i].kind == Kind::Fn)
+            .filter_map(|&i| nodes[i].name.clone())
+            .take(12)
+            .collect();
+        eprintln!(
+            "carc-native: xs split: base crate {} KB ({} groups; functions: {}), {} body crates {} KB, binary {} KB",
+            bytes(0) >> 10,
+            crates[0].len(),
+            fns.join(" "),
+            crates.len() - 1,
+            (1..crates.len()).map(bytes).sum::<usize>() >> 10,
+            (0..n_groups)
+                .filter(|&g| crate_of[g] == usize::MAX)
+                .map(|g| gsize[g])
+                .sum::<usize>()
+                >> 10
+        );
+    }
+    let crate_name = |k: usize| format!("{prefix}_c{k}");
+    // what the binary names of the libraries
+    let main_groups: Vec<u32> = (0..n_groups as u32)
+        .filter(|&g| crate_of[g as usize] == usize::MAX)
+        .collect();
+    let mut cross = vec![false; n_groups];
+    let mut main_adj: Vec<(u32, Vec<u32>)> = Vec::new();
+    for &g in &main_groups {
+        let e = refs(g as usize);
+        for &h in &e {
+            if crate_of[h as usize] != usize::MAX {
+                cross[h as usize] = true;
+            }
+        }
+        main_adj.push((g, e));
+    }
+    let imports =
+        |edges: &mut dyn Iterator<Item = u32>, k_self: Option<usize>| -> (String, Vec<usize>) {
+            let mut used: std::collections::BTreeMap<usize, std::collections::BTreeSet<&str>> =
+                Default::default();
+            for h in edges {
+                let c = crate_of[h as usize];
+                if c != usize::MAX && Some(c) != k_self {
+                    let set = used.entry(c).or_default();
+                    for &i in &gnodes[h as usize] {
+                        set.extend(
+                            nodes[i]
+                                .name
+                                .iter()
+                                .chain(nodes[i].extra.iter())
+                                .map(String::as_str),
+                        );
+                    }
+                }
+            }
+            let mut s = String::from(globals.as_str());
+            for (d, ns) in &used {
+                s.push_str(&format!("\nuse {}::{{", crate_name(*d)));
+                for (n, name) in ns.iter().enumerate() {
+                    s.push_str(if n == 0 { "\n" } else { ",\n" });
+                    s.push_str(name);
+                }
+                s.push_str("\n};");
+            }
+            s.push('\n');
+            (s, used.keys().copied().collect())
+        };
+    let mut libs: Vec<Lib> = Vec::new();
+    for (k, gs) in crates.iter().enumerate() {
+        let mut edges = gs
+            .iter()
+            .flat_map(|&g| adj[g as usize].clone().unwrap_or_default())
+            .collect::<Vec<u32>>();
+        edges.sort_unstable();
+        edges.dedup();
+        let (mut s, deps) = imports(&mut edges.into_iter(), Some(k));
+        let mut mods: Vec<String> = Vec::new();
+        let mut cur_mod = String::new();
+        let mut cur_lines = 0usize;
+        let mut idxs: Vec<usize> = gs
+            .iter()
+            .flat_map(|&g| gnodes[g as usize].iter().copied())
+            .collect();
+        idxs.sort_unstable();
+        for i in idxs {
+            let nd = &nodes[i];
+            let t = publish_as(nd.text, nd.kind, cross[group_of[i]]);
+            if nd.kind == Kind::Fn && !nd.pinned {
+                let lines = crate::modsplit::split_lines(&t);
+                if cur_lines > 0 && cur_lines + lines > fn_lines {
+                    mods.push(std::mem::take(&mut cur_mod));
+                    cur_lines = 0;
+                }
+                cur_mod.push_str(&t);
+                cur_mod.push('\n');
+                cur_lines += lines;
+            } else {
+                s.push_str(&t);
+                s.push('\n');
+            }
+        }
+        if !cur_mod.is_empty() {
+            mods.push(cur_mod);
+        }
+        for m in 0..mods.len() {
+            s.push_str(&format!("\npub use m{m}::*;"));
+        }
+        for (m, body) in mods.iter().enumerate() {
+            s.push_str(&format!(
+                "\n#[allow(unused_imports)]\npub mod m{m} {{\nuse super::*;\n{body}\n}}\n"
+            ));
+        }
+        libs.push(Lib {
+            src: s,
+            huge: false,
+            mid: false,
+            cold: false,
+            low: k > 0,
+            deps,
+        });
+    }
+    // the binary: everything else, in source order
+    let mut edges: Vec<u32> = main_adj
+        .iter()
+        .flat_map(|(_, e)| e.iter().copied())
+        .collect();
+    edges.sort_unstable();
+    edges.dedup();
+    let (mut main_rs, main_deps) = imports(&mut edges.into_iter(), None);
+    let mut idxs: Vec<usize> = main_groups
+        .iter()
+        .flat_map(|&g| gnodes[g as usize].iter().copied())
+        .collect();
+    idxs.sort_unstable();
+    for i in idxs {
+        main_rs.push_str(nodes[i].text);
         main_rs.push('\n');
     }
     Some(Split {

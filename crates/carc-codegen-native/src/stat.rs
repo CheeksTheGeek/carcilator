@@ -334,6 +334,13 @@ fn bit_disjoint_writers(
     true
 }
 
+/// What a cluster needs to know of a dual unit: whether its fast body can leave for the four-state body, and
+/// the unknown-plane tests of its entry (the top variable each reads, when it is one, and the `u64` expression).
+struct DualRec {
+    bail: bool,
+    tests: Vec<(Option<usize>, String)>,
+}
+
 /// The unit `name` as two functions behind one entry: `slow` (the four-state emitter's code, now
 /// `<name>_s`) and `ftext` (the same unit as integer code, `<name>_f`), chosen by one test of the
 /// unknown planes of the two-plane variables the unit reads. On known inputs every operation equals
@@ -347,8 +354,11 @@ fn dual_unit(
     slow: String,
     ftext: &str,
     rd: &[(String, usize, carc_ir::DefId)],
+    frd: &[(String, usize, carc_ir::DefId)],
+    xreads: &[(String, usize, carc_ir::DefId, crate::fast::XSpan)],
     class: &carc_analyze::UnitClass,
     body: &carc_ir::Body,
+    recs: &mut Vec<(Option<usize>, String)>,
 ) -> String {
     let head = format!("pub fn {name}(");
     let Some(i) = slow.find(&head) else {
@@ -378,26 +388,109 @@ fn dual_unit(
     let mut attr: Vec<String> = Vec::new();
     for (pre, v, o) in rd {
         let vid = carc_ir::VarId::new(*v);
-        let t = if let Some(qw) = crate::fast::quad_arr(d, *o, vid) {
-            crate::fast::xarr_unk_test(pre, *v, qw)
+        // the reads the fast body made of this variable: when every one of them is a recorded
+        // constant part, only those parts need to be known to take the fast body
+        let mine: Vec<&crate::fast::XSpan> = xreads
+            .iter()
+            .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
+            .map(|x| &x.3)
+            .collect();
+        let nfast = frd
+            .iter()
+            .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
+            .count();
+        let precise = !mine.is_empty()
+            && mine.len() == nfast
+            && !mine.contains(&&crate::fast::XSpan::All)
+            && std::env::var_os("CARC_NO_XSPEC_PARTS").is_none();
+        let mut ts: Vec<String> = Vec::new();
+        if let Some(qw) = crate::fast::quad_arr(d, *o, vid) {
+            if precise {
+                let mut es: Vec<usize> = mine
+                    .iter()
+                    .filter_map(|x| match x {
+                        crate::fast::XSpan::Elem(i) => Some(*i),
+                        _ => None,
+                    })
+                    .collect();
+                es.sort_unstable();
+                es.dedup();
+                if es.len() <= 8 {
+                    ts.extend(
+                        es.iter()
+                            .map(|i| format!("(({pre}.v{v}[{i}] >> {qw}) as u64)")),
+                    );
+                }
+            }
+            if ts.is_empty() {
+                ts.push(crate::fast::xarr_unk_test(pre, *v, qw));
+            }
         } else if let Some(qw) = quad_w(d, *o, vid) {
             if *o == def && pre == "s" && first.iter().any(|x| x.index() == *v) {
                 continue;
             }
-            crate::fast::qf_unk_test(pre, *v, qw)
+            if precise && qw > crate::fast::MAX_QUAD {
+                // the unknown limbs that cover the bits read
+                let k = qw.div_ceil(64) as u64;
+                let mut ranges: Vec<(u64, u64)> = mine
+                    .iter()
+                    .filter_map(|x| match x {
+                        crate::fast::XSpan::Bits(lo, hi) if hi > lo => {
+                            Some((lo / 64, (hi - 1) / 64))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                ranges.sort_unstable();
+                ranges.dedup();
+                if ranges.len() <= 8 {
+                    ts.extend(ranges.iter().map(|(a, b)| {
+                        if a == b {
+                            format!("{pre}.v{v}[{}]", k + a)
+                        } else {
+                            format!(
+                                "({pre}.v{v}[{}..={}].iter().fold(0u64, |a, e| a | *e))",
+                                k + a,
+                                k + b
+                            )
+                        }
+                    }));
+                }
+            }
+            if ts.is_empty() {
+                ts.push(crate::fast::qf_unk_test(pre, *v, qw));
+            }
         } else {
             continue;
-        };
-        if !tests.contains(&t) {
-            attr.push(format!(
-                "(&{pre}.v{v} as *const _ as usize, \"{}.{}\", {t})",
-                d.defs[*o].name, d.defs[*o].vars[vid].name
-            ));
-            tests.push(t);
+        }
+        for t in ts {
+            if !tests.contains(&t) {
+                attr.push(format!(
+                    "(&{pre}.v{v} as *const _ as usize, \"{}.{}\", {t} != 0)",
+                    d.defs[*o].name, d.defs[*o].vars[vid].name
+                ));
+                recs.push(((pre == "s").then_some(*v), t.clone()));
+                tests.push(t);
+            }
         }
     }
+    // The fast body is the code that runs: a small one is inlined into the cluster function (a call, the
+    // spills around it and the reload of the state cost several times what a unit of a few operations does,
+    // measured on VeeR-EL2: 55 instructions per entry against 14 for the two-state model); the four-state
+    // body is rare and stays out of line (`CARC_NO_XINLINE=1` keeps the old attributes).
+    let inline_fast = std::env::var_os("CARC_NO_XINLINE").is_none();
     let slow = slow.replacen(&head, &format!("fn {name}_s("), 1);
+    let slow = if inline_fast {
+        slow.replacen("#[inline]\n", "#[inline(never)]\n", 1)
+    } else {
+        slow
+    };
     let ftext = ftext.replacen(&format!("pub fn {name}_f("), &format!("fn {name}_f("), 1);
+    let ftext = if inline_fast {
+        ftext.replacen("#[inline]\n", "#[inline(always)]\n", 1)
+    } else {
+        ftext
+    };
     let call = args.join(", ");
     let stats = std::env::var_os("CARC_XSPEC_STATS").is_some();
     let hit = |slow: bool| {
@@ -409,22 +502,28 @@ fn dual_unit(
         }
     };
     let attribute = std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2");
+    let fast_call = format!("{name}_f({call})");
     let sel = if attribute && !tests.is_empty() {
         format!(
-            "if carcilator_rt::native::quad::xs_run(\"{name}\", &[{}]) {{ {name}_s({call}) }} else {{ {name}_f({call}) }}",
+            "if carcilator_rt::native::quad::xs_run(\"{name}\", &[{}]) {{ {name}_s({call}) }} else {{ {fast_call} }}",
             attr.join(", ")
         )
     } else if tests.is_empty() {
-        format!("{}{name}_f({call})", hit(false))
+        format!("{}{fast_call}", hit(false))
     } else {
         format!(
-            "if {} {{ {}{name}_s({call}) }} else {{ {}{name}_f({call}) }}",
+            "if ({}) != 0 {{ {}{name}_s({call}) }} else {{ {}{fast_call} }}",
             tests.join(" | "),
             hit(true),
             hit(false)
         )
     };
-    format!("{slow}\n{ftext}\n#[inline]\npub fn {name}({params}) {{\n{sel}\n}}\n")
+    let wrap_attr = if inline_fast {
+        "#[inline(always)]"
+    } else {
+        "#[inline]"
+    };
+    format!("{slow}\n{ftext}\n{wrap_attr}\npub fn {name}({params}) {{\n{sel}\n}}\n")
 }
 
 /// `CARC_XSPEC_STATS=2`: a unit with only a four-state body counts its entries (`xs_hit(id, true)`,
@@ -446,6 +545,19 @@ fn count_entries(slow: String, name: &str) -> String {
     );
     let _ = id;
     s
+}
+
+/// `CARC_XSPEC_STATS`: the entry of unit `name` counts one run (`quad::xs_hit`).
+fn add_entry_count(text: &mut String, name: &str, ui: usize) {
+    let sig = format!("pub fn {name}(");
+    if let Some(i) = text.find(&sig)
+        && let Some(j) = text[i..].find("{\n")
+    {
+        text.insert_str(
+            i + j + 2,
+            &format!("carcilator_rt::native::quad::xs_hit({ui}, false);\n"),
+        );
+    }
 }
 
 /// A unit that queues `unique`/`priority` reports flushes its own pending ones each time it runs
@@ -1602,6 +1714,8 @@ fn plan_with(
     let mut failed_units = false;
     // units emitted by the two-plane emitter (four-state values or two-plane variables)
     let mut quad_units: BTreeSet<(usize, usize)> = BTreeSet::new();
+    // the dual units (a fast and a four-state body behind one entry): their unknown-plane tests
+    let mut dual_info: BTreeMap<(usize, usize), DualRec> = BTreeMap::new();
     let mut split_units: BTreeMap<(usize, usize), SplitUnit> = BTreeMap::new();
     for &(di, ui) in &uniq {
         let def = carc_ir::DefId::new(di);
@@ -1751,10 +1865,25 @@ fn plan_with(
                 for c in &cfgs {
                     ff = c(ff);
                 }
+                // a combinational unit the four-state body can redo from the start: an operation that
+                // would create X leaves the fast body for it (`Fast::bail`)
+                if unit.class == carc_analyze::UnitClass::Comb
+                    && !sys_units.contains(&(di, ui))
+                    && split_pid.is_none()
+                {
+                    match crate::fast::unit_redo_why(d, def, body) {
+                        None => ff = ff.with_bail(format!("{name}_s")),
+                        Some(why) if std::env::var_os("CARC_NATIVE_LOG").is_some() => {
+                            eprintln!("carc-native: unit {name} cannot leave its fast body: {why}");
+                        }
+                        Some(_) => {}
+                    }
+                }
                 crate::fast::set_xfast(true);
                 let fast = ff.function_io_g(&format!("{name}_f"), FMode::Unit, None);
                 crate::fast::set_xfast(false);
                 let birth = crate::fast::take_xbirth();
+                let xreads = crate::fast::take_xreads();
                 if std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2") {
                     eprintln!(
                         "XSU {name} def={} kind={:?} class={:?} writes={:?}",
@@ -1769,17 +1898,33 @@ fn plan_with(
                     );
                 }
                 let slow = match (fast, birth) {
-                    (Ok((ftext, _, frd, ..)), None) => dual_unit(
-                        d,
-                        def,
-                        &name,
-                        slow,
-                        &ftext,
-                        // the reads of both bodies (the fast one also reads two-plane arrays)
-                        &rd.iter().chain(frd.iter()).cloned().collect::<Vec<_>>(),
-                        &an.defs[def].units[uid].class,
-                        body,
-                    ),
+                    (Ok((ftext, _, frd, ..)), None) => {
+                        let mut recs = Vec::new();
+                        let text = dual_unit(
+                            d,
+                            def,
+                            &name,
+                            slow,
+                            &ftext,
+                            // the reads of both bodies (the fast one also reads two-plane arrays)
+                            &rd.iter().chain(frd.iter()).cloned().collect::<Vec<_>>(),
+                            &frd,
+                            &xreads,
+                            &an.defs[def].units[uid].class,
+                            body,
+                            &mut recs,
+                        );
+                        dual_info.insert(
+                            (di, ui),
+                            DualRec {
+                                // the fast body leaves for the four-state body (`Fast::bail`): it can write
+                                // an unknown value although every input is known
+                                bail: ftext.contains(&format!("{name}_s(s); return;")),
+                                tests: recs,
+                            },
+                        );
+                        text
+                    }
                     (fast, birth) => {
                         let why = birth.unwrap_or_else(|| format!("{:?}", fast.err()));
                         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
@@ -1831,8 +1976,26 @@ fn plan_with(
                 completion: String::new(),
                 split: true,
             };
-            let trial = Fast::new(d, def, &kids, body, "w.sd").proc_function(cfg);
-            let epi = Fast::new(d, def, &kids, body, "s").split_epilogue(split_n);
+            let mut trial = Fast::new(d, def, &kids, body, "w.sd").proc_function(cfg.clone());
+            // a continuation over four-state values: the two-plane typed process (`design.rs` does the same)
+            if trial.is_err() && !crate::fast::no_quad() {
+                let tq = Fast::new(d, def, &kids, body, "w.sd")
+                    .with_quad(Default::default())
+                    .proc_function(cfg);
+                if tq.is_ok() {
+                    trial = tq;
+                }
+            }
+            let mut epi = Fast::new(d, def, &kids, body, "s").split_epilogue(split_n);
+            // the event terms over two-plane variables
+            if epi.is_err() && !crate::fast::no_quad() {
+                let eq = Fast::new(d, def, &kids, body, "s")
+                    .with_quad(Default::default())
+                    .split_epilogue(split_n);
+                if eq.is_ok() {
+                    epi = eq;
+                }
+            }
             match (trial, epi) {
                 (Ok(_), Ok(epilogue)) if !epilogue.is_empty() => {
                     split_units.insert(
@@ -1985,6 +2148,13 @@ fn plan_with(
             add_rng_scope(&mut text, &name, *n, *key);
         }
         add_flush(&mut text, &name, ((di as u32) << 20) | ui as u32);
+        // `CARC_XSPEC_STATS` (also in a two-state design): every unit that is not a dual one counts its entries,
+        // so the entries of the two models can be compared
+        if std::env::var_os("CARC_XSPEC_STATS").is_some()
+            && !text.contains(&format!("fn {name}_f("))
+        {
+            add_entry_count(&mut text, &name, ui);
+        }
         unit_text.insert((di, ui), (text, n));
         // A port connection that only copies one variable to an equally wide one is an alias; so is
         // a continuous assignment that does (`assign clk_out = clk_in;`, the gate cells of the
@@ -3582,6 +3752,12 @@ fn plan_with(
                 }
                 // a two-plane array starts as X (unknown plane all ones) or 0, as a `BitVec` would
                 let einit = match a.qw {
+                    // an element of more than 64 bits is `[u64; 2K]`
+                    Some(qw) if qw > crate::fast::MAX_QUAD => crate::fast::qf_init(
+                        qw,
+                        matches!(var.kind, carc_ir::VarKind::Net { .. }),
+                        crate::ty::x_init(),
+                    ),
                     Some(qw) if crate::ty::x_init() => {
                         // an array of nets starts as Z (both planes), a variable as X
                         let ones = (1u128 << qw) - 1;
@@ -3626,7 +3802,8 @@ fn plan_with(
                 let qinit = quad_w(d, def, vid).map(|qw| {
                     crate::fast::qf_init(
                         qw,
-                        matches!(var.kind, carc_ir::VarKind::Net { .. }),
+                        matches!(var.kind, carc_ir::VarKind::Net { .. })
+                            && !crate::fast::is_proc_net(def.index(), i),
                         crate::ty::x_init(),
                     )
                 });
@@ -6952,6 +7129,7 @@ fn plan_with(
                 let w = nat_top[v];
                 let _ = write!(a, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
             }
+            let seq_start = a.len();
             for (i, st) in dsteps.iter().enumerate().take(hi).skip(lo) {
                 let mut step_meas: Vec<String> = Vec::new();
                 if prof_step {
@@ -7042,6 +7220,80 @@ fn plan_with(
                 }
                 if let Some(t) = post.get(&i) {
                     a.push_str(t);
+                }
+            }
+            // Dual units (a fast and a four-state body each, tested at its entry): when every step of the
+            // cluster is one and none can leave its fast body, the tests of the variables the cluster does not
+            // write are made once for the whole sequence, and the fast bodies run without their own tests.
+            // The variables the cluster writes are known while its fast bodies run, so a unit's test of them
+            // would be false.
+            if !dual_info.is_empty() && std::env::var_os("CARC_NO_XCLUSTER").is_none() {
+                let mut eligible = true;
+                let mut duals: Vec<usize> = Vec::new();
+                let mut tests: Vec<String> = Vec::new();
+                // the variables an earlier unit of the sequence assigns on every path: known when its fast
+                // body ran, so a later unit's test of one is false
+                let mut defined_so_far: BTreeSet<usize> = BTreeSet::new();
+                for st in dsteps.iter().take(hi).skip(lo) {
+                    let CombStep::Unit(u) = st else {
+                        eligible = false;
+                        break;
+                    };
+                    let key = (insts[&u.inst].def.index(), u.unit.index());
+                    if u.inst != top {
+                        eligible = false;
+                        break;
+                    }
+                    match dual_info.get(&key) {
+                        Some(r) if !r.bail => {
+                            duals.push(key.1);
+                            for (v, t) in &r.tests {
+                                if v.is_some_and(|v| defined_so_far.contains(&v)) {
+                                    continue;
+                                }
+                                if !tests.contains(t) {
+                                    tests.push(t.clone());
+                                }
+                            }
+                            let unit = &an.defs[top_def].units[u.unit];
+                            let bid = match unit.origin {
+                                UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
+                                UnitOrigin::Conn { body, .. } => body,
+                            };
+                            defined_so_far
+                                .extend(crate::fuse::defined_vars(&d.defs[top_def].bodies[bid]));
+                        }
+                        // a unit with only a four-state body, or one that may leave its fast body
+                        Some(_) => {
+                            eligible = false;
+                            break;
+                        }
+                        None if quad_units.contains(&key) => {
+                            eligible = false;
+                            break;
+                        }
+                        None => {}
+                    }
+                }
+                if eligible && !duals.is_empty() {
+                    let seq = a[seq_start..].to_string();
+                    let mut fast = seq.clone();
+                    for n in &duals {
+                        fast = fast.replace(
+                            &format!("u{tdef}_{n}(s);", tdef = top_def.index()),
+                            &format!("u{tdef}_{n}_f(s);", tdef = top_def.index()),
+                        );
+                    }
+                    a.truncate(seq_start);
+                    if tests.is_empty() {
+                        a.push_str(&fast);
+                    } else {
+                        let _ = write!(
+                            a,
+                            "if ({}) != 0 {{ {seq} }} else {{ {fast} }} ",
+                            tests.join(" | ")
+                        );
+                    }
                 }
             }
             a.push_str(&end_cmp);
@@ -7765,10 +8017,6 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         }
         // an edge samples bit 0 of the value (of word 0 of a wide one)
         let q4 = trigger_q4(d, &insts, t);
-        if q4.is_some() && split_trigs.values().any(|v| v.contains(&ti)) {
-            fail_trigger_users(&sch, ti, &insts);
-            return unsup("edge of a four-state variable in a split unit");
-        }
         let lsb = if tw > 128 { "c[0]" } else { "c" };
         // Only a variable with several consumers keeps its previous value from before the
         // settle; a lone trigger term samples the settled value (see `readers`).
@@ -8335,10 +8583,20 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     let edge_ok: Vec<String> = trigs
                         .iter()
                         .enumerate()
-                        .map(|(k, &ti)| match sch.triggers[ti].edge {
-                            Edge::Pos => format!("(s.rb{n}_{k} == 0 && s.tp{ti} == 1)"),
-                            Edge::Neg => format!("(s.rb{n}_{k} == 1 && s.tp{ti} == 0)"),
-                            _ => format!("(s.rb{n}_{k} != s.tp{ti})"),
+                        .map(|(k, &ti)| {
+                            let (prev, cur) = (format!("s.rb{n}_{k}"), format!("s.tp{ti}"));
+                            match sch.triggers[ti].edge {
+                                // a two-plane variable: bit 0 as 0, 1, X, Z (LRM table 9-2)
+                                Edge::Pos if trigger_q4(d, &insts, &sch.triggers[ti]).is_some() => {
+                                    q4_edge(true, &prev, &cur)
+                                }
+                                Edge::Neg if trigger_q4(d, &insts, &sch.triggers[ti]).is_some() => {
+                                    q4_edge(false, &prev, &cur)
+                                }
+                                Edge::Pos => format!("({prev} == 0 && {cur} == 1)"),
+                                Edge::Neg => format!("({prev} == 1 && {cur} == 0)"),
+                                _ => format!("({prev} != {cur})"),
+                            }
                         })
                         .collect();
                     let mut arms = String::new();
@@ -9321,6 +9579,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let cur = format!("w.sd.{}", &trig_cur[ti][2..]);
             if sch.triggers[ti].edge == Edge::Change {
                 let _ = writeln!(c, "w.sd.rb{n}_{k} = {cur};");
+            } else if let Some(qw) = trigger_q4(d, &insts, &sch.triggers[ti]) {
+                let _ = writeln!(
+                    c,
+                    "w.sd.rb{n}_{k} = (((({cur}) & 1) | ((({cur} >> {qw}) & 1) << 1)) as u8);"
+                );
             } else {
                 let _ = writeln!(c, "w.sd.rb{n}_{k} = ((({cur}) & 1) as u8);");
             }
@@ -10177,6 +10440,52 @@ fn var_is_four_state(d: &Design, var: &carc_ir::Var) -> bool {
     d.types.bits_info(var.ty).is_some_and(|i| i.four_state)
 }
 
+/// The variables every write to which, in every unit, is a blocking store of the same constant bit
+/// pattern without X or Z bits (and that at least one unit writes).
+fn equal_const_nets(
+    d: &Design,
+    top_def: carc_ir::DefId,
+    an: &carc_analyze::Analysis,
+) -> BTreeSet<usize> {
+    use carc_ir::{Const, Place};
+    let dd = &d.defs[top_def];
+    let mut seen: HashMap<usize, Option<carc_ir::ConstBits>> = HashMap::new();
+    for (_, unit) in an.defs[top_def].units.iter_enumerated() {
+        let bid = match unit.origin {
+            UnitOrigin::Proc(p) => dd.procs[p].body,
+            UnitOrigin::Conn { body, .. } => body,
+        };
+        let body = &dd.bodies[bid];
+        for vd in body.values.iter() {
+            let Op::Write { place, value, kind } = &vd.op else {
+                continue;
+            };
+            let mut cells = Vec::new();
+            var_cells(place, &mut cells);
+            let konst = match (&body.values[*value].op, place, kind) {
+                (Op::Const(Const::Bits(b)), Place::Var(_), carc_ir::WriteKind::Blocking)
+                    if b.unknown.iter().all(|u| *u == 0) =>
+                {
+                    Some(b.clone())
+                }
+                _ => None,
+            };
+            for c in cells {
+                match (seen.get(&c), &konst) {
+                    (None, k) => {
+                        seen.insert(c, k.clone());
+                    }
+                    (Some(Some(a)), Some(b)) if a == b => {}
+                    _ => {
+                        seen.insert(c, None);
+                    }
+                }
+            }
+        }
+    }
+    seen.into_iter().filter_map(|(v, k)| k.map(|_| v)).collect()
+}
+
 fn quad_native_set(
     d: &Design,
     an: &carc_analyze::Analysis,
@@ -10187,6 +10496,7 @@ fn quad_native_set(
 ) -> std::collections::HashSet<(usize, usize)> {
     use carc_ir::{Resolution, VarKind};
     let mut out = std::collections::HashSet::new();
+    crate::fast::set_proc_nets(Default::default());
     if !crate::fast::quad_static_ok()
         || d.insts.len() != 1
         || kids.get(&top_def).is_some_and(|k| !k.is_empty())
@@ -10196,9 +10506,13 @@ fn quad_native_set(
     let dd = &d.defs[top_def];
     // units writing each variable (any unit, static or not)
     let mut writers: HashMap<usize, usize> = HashMap::new();
+    // nets written by a procedural unit (an `initial` or `always` writing a variable that a port connection
+    // aliases to the net, as `output reg arready` of a module does)
+    let mut proc_written: BTreeSet<usize> = BTreeSet::new();
     // the exact bit intervals each net's writers drive, to see whether they are disjoint parts
     let mut parts: HashMap<usize, Vec<(u64, u64, bool)>> = HashMap::new();
     for (_, unit) in an.defs[top_def].units.iter_enumerated() {
+        let procedural = matches!(unit.origin, UnitOrigin::Proc(p) if dd.procs[p].kind != carc_ir::ProcKind::ContAssign);
         let mut seen: BTreeSet<usize> = BTreeSet::new();
         for a in unit.writes.iter() {
             seen.insert(a.slot.index());
@@ -10208,7 +10522,15 @@ fn quad_native_set(
                 .push((a.lo, a.hi, a.exact));
         }
         for v in seen {
-            *writers.entry(v).or_default() += 1;
+            // the procedural writers of one slot are one driver (the variable behind the port), however many
+            // processes write it: only continuous drivers add to the count
+            if procedural {
+                if proc_written.insert(v) {
+                    *writers.entry(v).or_default() += 1;
+                }
+            } else {
+                *writers.entry(v).or_default() += 1;
+            }
         }
     }
     // Several drivers that each drive their own bits (`assign v[3:0] = a; assign v[7:4] = b;`, a
@@ -10227,9 +10549,19 @@ fn quad_native_set(
             .map(|(v, _)| *v)
             .collect()
     };
+    // Nets whose every driver stores the same known constant (`assign fill = {N{1'b0}};` once per
+    // level of a prefix tree): any number of equal strong known values resolve to that value
+    // (LRM 28.12), so the field is the plain store of each driver. `CARC_NO_QNET_CONST=1` keeps them
+    // in the kernel.
+    let const_nets: BTreeSet<usize> = if std::env::var_os("CARC_NO_QNET_CONST").is_some() {
+        BTreeSet::new()
+    } else {
+        equal_const_nets(d, top_def, an)
+    };
     let writers_ok = |v: usize| {
         let n = writers.get(&v).copied().unwrap_or(0);
-        net_writers_ok(n) || (crate::fast::xspec_on() && part_nets.contains(&v))
+        net_writers_ok(n)
+            || (crate::fast::xspec_on() && (part_nets.contains(&v) || const_nets.contains(&v)))
     };
     // nets a unit drives with a literal that has X or Z bits (`wire w = 'z`): their value before the
     // driver ran is the kernel's to resolve
@@ -10414,7 +10746,12 @@ fn quad_native_set(
         // event-driven code reaches the elements through `bvq`/`ubq` (`body.rs`) and the waiters
         // are told by `arr_sync`; a shape it cannot express replans the array out (`NATARR`)
         let net = net_arr.contains(&v);
+        // an array of wide elements (`[u64; 2K]`) is reached by static units only: event-driven code accesses
+        // the elements of a narrow one through `bvq`/`ubq`
+        let wide_el = crate::fast::quad_arr_candidate(d, top_def, carc_ir::VarId::new(v))
+            .is_some_and(|(w, _)| w > crate::fast::MAX_QUAD);
         if (xspec_arr || !touched.contains(&v))
+            && (!wide_el || !touched.contains(&v))
             && dd.vars[carc_ir::VarId::new(v)].init.is_none()
             && (!net || (!touched.contains(&v) && !zdriven.contains(&v)))
         {
@@ -10447,6 +10784,13 @@ fn quad_native_set(
     if log {
         eprintln!("carc-native: {} native two-plane variables", out.len());
     }
+    crate::fast::set_proc_nets(
+        proc_written
+            .iter()
+            .filter(|v| writers.get(v).copied() == Some(1))
+            .map(|v| (top_def.index(), *v))
+            .collect(),
+    );
     out
 }
 

@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! How the four-state bodies read and write the planes of a native two-plane field: the one place that knows the
+//! layout (lane v8-xform; the lane that splits value and unknown planes in the state replaces this module's text).
+//!
+//! A field of a variable of logical width `w` is, today, either a packed integer (`w <= MAX_QUAD`: the value plane
+//! in the low `w` bits, the unknown plane above them) or `[u64; 2K]` limbs (the `K` value limbs, then the `K`
+//! unknown limbs, each plane masked to `w`). Every function returns Rust text: an expression of type `Qn<_, w>`
+//! (`carcilator_rt::native::qp`) for a read, a statement for a write. The callers pass the field as a place
+//! expression (`s.v5`, `s.v5[p]`) and know nothing else about the storage.
+
+use super::quad::{qpath, targs};
+use super::{Off, ty};
+
+const QP: &str = "carcilator_rt::native::qp";
+
+/// The `Qn` of the whole packed field `f` of width `w`.
+pub(super) fn read_packed(f: &str, w: u32) -> String {
+    format!("{}::from_packed({f})", qpath(w))
+}
+
+/// The `Qn` of the bits `[off +: lw]` of the limb field `f` of logical width `rw` (the limbs the select covers are
+/// read in place; bits outside the field read X, LRM 11.5.1).
+pub(super) fn read_limbs(f: &str, rw: u32, off: &Off, lw: u32) -> String {
+    match off {
+        Off::Never => format!("{}::all_x()", qpath(lw)),
+        Off::Const(0) if lw == rw => format!("{}::from_field(&{f})", qpath(rw)),
+        Off::Const(c) => format!("{QP}::qsel{}(&{f}, {rw}, {c}i64)", targs(lw)),
+        Off::Dyn(e) => format!(
+            "(match {e} {{ Some(lb) => {QP}::qsel{}(&{f}, {rw}, lb), None => {}::all_x() }})",
+            targs(lw),
+            qpath(lw)
+        ),
+    }
+}
+
+/// The packed integer holding the `Qn` expression `q` of width `w`.
+pub(super) fn pack(q: &str, w: u32) -> String {
+    let t = ty(2 * w);
+    format!("{{ let q = {q}; (q.v as {t}) | ((q.u as {t}) << {w}) }}")
+}
+
+/// The statement storing the `Qn` expression `q` (of width `w`) into the whole packed field `x`.
+pub(super) fn write_packed(x: &str, w: u32, q: &str) -> String {
+    let t = ty(2 * w);
+    format!("{{ let q = {q}; {x} = (q.v as {t}) | ((q.u as {t}) << {w}); }}\n")
+}
+
+/// The statement storing `q` into the bits at `lb` (an `i64` expression) of the packed field `x` of width `w`: both
+/// planes of the selected bits are replaced, a select outside the field drops the write.
+pub(super) fn write_packed_bits(x: &str, w: u32, lb: &str, q: &str) -> String {
+    let t = ty(2 * w);
+    format!(
+        "{{ let q = {q}; let o = {}::from_packed({x}).set_slice({lb}, q); {x} = (o.v as {t}) | ((o.u as {t}) << {w}); }}\n",
+        qpath(w)
+    )
+}
+
+/// The statement storing the `Qn` expression `q` (of the field's width) into the whole limb field `x`.
+pub(super) fn write_limbs(x: &str, q: &str) -> String {
+    format!("{q}.to_field(&mut {x});\n")
+}
+
+/// The statement storing `q` into the bits at `lb` of the limb field `x` of logical width `qw`, in place.
+pub(super) fn write_limbs_bits(x: &str, qw: u32, lb: &str, q: &str) -> String {
+    format!("{QP}::qput(&mut {x}, {qw}, {lb}, {q});\n")
+}

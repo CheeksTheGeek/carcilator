@@ -5908,6 +5908,14 @@ fn plan_with(
         blocked.extend(lazy.keys().copied());
         blocked.extend(tg_bit.keys().copied());
         blocked.extend(om_idx.keys().copied());
+        // a variable a class or package body (or another Definition) names by a hierarchical path is
+        // read from storage the cluster function never writes: no local (t_class_nested_split_var; a
+        // `class` task that reads `assign z = ..` printed the initial value)
+        for (di, v) in carc_opt::deadstore::externally_referenced(d) {
+            if di == top_def {
+                blocked.insert(v.index());
+            }
+        }
         for cur in &trig_cur {
             // every `s.v<N>` the trigger expression names
             let mut rest = cur.as_str();

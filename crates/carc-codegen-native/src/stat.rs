@@ -756,6 +756,61 @@ fn dispatch_seq() -> bool {
 /// The most clusters whose dirty words use bit tests.
 const DW_SEQ_MAX: usize = 2048;
 
+/// The clusters that run without the test of their dirty bit (lane v8-bpperf4, `hot.rs` has the
+/// cost model). `CARC_UNCOND=off|static|profile` picks where the dirty rates come from: `static`
+/// estimates them from the cluster graph, `profile` reads `CARC_HOT_PROFILE=<prefix>` (the
+/// `<prefix>.counts` and `<prefix>.words` that a `CARC_PROF_CL=<prefix>` build of the same design
+/// and options wrote at exit; a profile of another design is refused). With only
+/// `CARC_HOT_PROFILE` set the mode is `profile`; the default is [`UNCOND_DEFAULT`].
+/// `CARC_HOT_LOG=<file>` writes one line per cluster (`c safe cost p_est p_used hot`), in any mode.
+fn hot_clusters(cl: &[crate::hot::ClInfo]) -> Vec<bool> {
+    let prefix = std::env::var("CARC_HOT_PROFILE").ok();
+    let mode = match std::env::var("CARC_UNCOND").ok().as_deref() {
+        Some("off") => "off",
+        Some("static") => "static",
+        Some("profile") => "profile",
+        _ if prefix.is_some() => "profile",
+        _ => UNCOND_DEFAULT,
+    };
+    let log = std::env::var_os("CARC_HOT_LOG");
+    if mode == "off" && log.is_none() {
+        return vec![false; cl.len()];
+    }
+    let pol = crate::hot::Policy::from_env();
+    let prof = match (mode, prefix.as_deref()) {
+        ("profile", Some(p)) => match crate::hot::Profile::read(p, cl.len()) {
+            Ok(pr) => Some(pr),
+            Err(e) => panic!("CARC_HOT_PROFILE: {e}"),
+        },
+        ("profile", None) => panic!("CARC_UNCOND=profile needs CARC_HOT_PROFILE=<prefix>"),
+        _ => None,
+    };
+    let (hot, rates) = crate::hot::choose(cl, prof.as_ref(), &pol);
+    if let Some(path) = log {
+        let est = crate::hot::estimate(cl, &pol);
+        let mut o = String::new();
+        for (c, i) in cl.iter().enumerate() {
+            let _ = writeln!(
+                o,
+                "{c} {} {} {:.4} {:.4} {}",
+                u8::from(i.safe),
+                i.cost,
+                est[c],
+                rates[c],
+                u8::from(hot[c])
+            );
+        }
+        let _ = std::fs::write(path, o);
+    }
+    if mode == "off" {
+        return vec![false; cl.len()];
+    }
+    hot
+}
+
+/// What `CARC_UNCOND` means when it is not set.
+const UNCOND_DEFAULT: &str = "off";
+
 fn merge_arms(arms: &[(usize, String)]) -> Vec<(usize, String)> {
     let mut out: Vec<(usize, String)> = Vec::new();
     for (b, t) in arms {
@@ -6335,6 +6390,8 @@ fn plan_with(
         };
         let mut cl_map = String::new();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
+        // what the policy of `hot.rs` needs of each cluster
+        let mut cl_info: Vec<crate::hot::ClInfo> = Vec::with_capacity(ncl);
         let mut skip_masks_out: Option<String> =
             std::env::var_os("CARC_SKIP_MASKS").map(|_| String::new());
         #[allow(clippy::needless_range_loop)]
@@ -7341,6 +7398,44 @@ fn plan_with(
                 "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn {fname}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
             );
             functions += 1;
+            {
+                // Unconditional execution (`hot.rs`) is the same as skipping only for a cluster that is
+                // a pure function of what it reads: plain combinational units without side effects
+                // (a Level unit and a latch keep a memo), no array output (those mark their readers on
+                // every run), no loop, no output read before its last writer.
+                let safe = cl_bf
+                    && fixed.is_empty()
+                    && la_c.is_empty()
+                    && !(lo..hi).any(|i| lm_bit.contains_key(&i))
+                    && outs.iter().all(|v| !self_remark(*v))
+                    && dsteps[lo..hi].iter().all(|st| match st {
+                        CombStep::Unit(u) => {
+                            let un = &an.defs[insts[&u.inst].def].units[u.unit];
+                            let f = &un.flags;
+                            un.class == carc_analyze::UnitClass::Comb
+                                && !(f.suspends
+                                    || f.side_effects
+                                    || f.opaque_calls
+                                    || f.dpi
+                                    || f.dpi_call
+                                    || f.forces
+                                    || f.forks
+                                    || f.finishes)
+                                && un.writes_nba.is_empty()
+                        }
+                        CombStep::Loop { .. } => false,
+                    });
+                let mut rd: BTreeSet<usize> = BTreeSet::new();
+                for io in &ios[lo..hi] {
+                    rd.extend(io.0.iter().filter_map(|x| var_of(x)));
+                }
+                cl_info.push(crate::hot::ClInfo {
+                    reads: rd.difference(&written).copied().collect(),
+                    writes: written.iter().copied().collect(),
+                    cost: a.len(),
+                    safe,
+                });
+            }
             cl_calls.push(format!(
                 "    if s.dm[{}] & {:#x}u64 != 0 {{ s.dm[{}] &= !{:#x}u64; dc{c}(s, k); }}",
                 c / 64,
@@ -7356,9 +7451,10 @@ fn plan_with(
         if let (true, Some(p)) = (prof_cl, prof_cl_path.as_ref()) {
             let _ = std::fs::write(p, &cl_map);
             let out = format!("{}.counts", p.to_string_lossy());
+            let outw = format!("{}.words", p.to_string_lossy());
             let _ = writeln!(
                 code,
-                "static CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nfn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ carcilator_rt::native::kernel::at_exit(ccdump); }} }}\n",
+                "static CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic WCNT: [AtomicU64; {dirty_nw}] = [const {{ AtomicU64::new(0) }}; {dirty_nw}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nfn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n    let mut o = String::from(\"clusters {ncl}\\n\");\n    for w in 0..{dirty_nw} {{ o.push_str(&format!(\"{{w}} {{}}\\n\", WCNT[w].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({outw:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ carcilator_rt::native::kernel::at_exit(ccdump); }} }}\n",
                 2 * ncl,
                 2 * ncl
             );
@@ -7498,6 +7594,19 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         // code per word: EL2 dhry L1i misses 6.3 M -> 3.5 M). `CARC_DW_MATCH=1` (generation time)
         // keeps the `match` for an A/B run.
         let dw_table = std::env::var_os("CARC_DW_MATCH").is_none();
+        // Clusters that run without the test of their dirty bit (`hot.rs`), for the bit-test words.
+        let cl_hot: Vec<bool> = if bounded || old_dw || !dispatch_seq_dw(cl_calls.len()) {
+            vec![false; cl_calls.len()]
+        } else {
+            let h = hot_clusters(&cl_info);
+            if prof_cl { vec![false; h.len()] } else { h }
+        };
+        // the passes over a word, counted by a `CARC_PROF_CL` build (the tests of each cluster's bit)
+        let prof_w = if prof_cl {
+            "        WCNT[{w}].store(WCNT[{w}].load(Ordering::Relaxed) + 1, Ordering::Relaxed);\n"
+        } else {
+            ""
+        };
         for (w, chunk) in cl_calls.chunks(64).enumerate() {
             if old_dw {
                 let _ = writeln!(
@@ -7521,6 +7630,15 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 };
                 let mut body = String::new();
                 for b in 0..chunk.len() {
+                    if cl_hot[w * 64 + b] {
+                        let _ = writeln!(
+                            body,
+                            "        s.dm[{w}] &= !{bit:#x}u64; dc{}(s, k);",
+                            w * 64 + b,
+                            bit = 1u64 << b
+                        );
+                        continue;
+                    }
                     let _ = writeln!(
                         body,
                         "        if s.dm[{w}] & {bit:#x}u64 != 0 {{ s.dm[{w}] &= !{bit:#x}u64; dc{}(s, k); }}",
@@ -7528,9 +7646,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         bit = 1u64 << b
                     );
                 }
+                let pw = prof_w.replace("{w}", &w.to_string());
                 let _ = writeln!(
                     code,
-                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{bd}    while s.dm[{w}] != 0 {{\n{bc}{body}    }}\n}}\n"
+                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{bd}    while s.dm[{w}] != 0 {{\n{pw}{bc}{body}    }}\n}}\n"
                 );
             } else if dw_table {
                 let tab: String = (0..chunk.len())
@@ -7546,9 +7665,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 } else {
                     ("", String::new())
                 };
+                let pw = prof_w.replace("{w}", &w.to_string());
                 let _ = writeln!(
                     code,
-                    "static DT{w}: [fn(&mut D{tdi}, &mut Kernel<World>); {}] = [{tab}];\n#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{bd}    while s.dm[{w}] != 0 {{\n{bc}        let mut hi = u64::MAX;\n        loop {{\n            let m = s.dm[{w}] & hi;\n            if m == 0 {{\n                break;\n            }}\n            let b = m.trailing_zeros() as usize;\n            s.dm[{w}] &= !(1u64 << b);\n            DT{w}[b](s, k);\n            hi = !1u64 << b;\n        }}\n    }}\n}}\n",
+                    "static DT{w}: [fn(&mut D{tdi}, &mut Kernel<World>); {}] = [{tab}];\n#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{bd}    while s.dm[{w}] != 0 {{\n{pw}{bc}        let mut hi = u64::MAX;\n        loop {{\n            let m = s.dm[{w}] & hi;\n            if m == 0 {{\n                break;\n            }}\n            let b = m.trailing_zeros() as usize;\n            s.dm[{w}] &= !(1u64 << b);\n            DT{w}[b](s, k);\n            hi = !1u64 << b;\n        }}\n    }}\n}}\n",
                     chunk.len()
                 );
             } else {

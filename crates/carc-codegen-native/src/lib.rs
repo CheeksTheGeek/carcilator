@@ -32,6 +32,7 @@ mod fuse;
 mod gate;
 mod guard;
 mod hier;
+mod hot;
 mod idxsel;
 mod inittab;
 pub mod inline_rust;

@@ -3798,3 +3798,62 @@ fn wide_outputs_are_compared_by_byte_mask() {
         "CARC_NO_NARROW_CMP=1 must keep the old compare"
     );
 }
+
+/// Lane v8-bpperf4: comb clusters that run without the test of their dirty bit (`hot.rs`). With the
+/// cost model forced to say yes for every cluster (`CARC_HOT_K` and `CARC_HOT_T` huge) the clusters
+/// that are pure functions of what they read lose the test (`s.dm[0] &= !bit; dcN(s, k);`), and
+/// the ones that are not (`always_comb` that prints, a latch, an array output) keep it. Native
+/// equals the interpreter in both forms, so a cluster that runs with no input changed neither
+/// changes an output nor repeats a print. Red first: with the pass off (`CARC_UNCOND=off`) no
+/// cluster is unconditional.
+#[test]
+fn clusters_without_a_test_keep_the_result() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/hot_clusters.sv");
+    let count = |src: &str| -> (usize, usize) {
+        let uncond = src
+            .lines()
+            .filter(|l| l.trim_start().starts_with("s.dm[0] &= !0x") && l.contains("dc"))
+            .count();
+        let tested = src
+            .lines()
+            .filter(|l| l.trim_start().starts_with("if s.dm[0] & 0x") && l.contains("dc"))
+            .count();
+        (uncond, tested)
+    };
+    let mut seen: Vec<(usize, usize)> = Vec::new();
+    for (i, on) in [false, true].into_iter().enumerate() {
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "1");
+            std::env::set_var("CARC_UNCOND", if on { "static" } else { "off" });
+            std::env::set_var("CARC_HOT_K", "1e9");
+            std::env::set_var("CARC_HOT_T", "1e9");
+        }
+        let d = elaborate_file(&path);
+        let want = interp(&d);
+        let got = run_generated(&d, &format!("hot_form{i}"));
+        unsafe {
+            for k in ["CARC_CLUSTER", "CARC_UNCOND", "CARC_HOT_K", "CARC_HOT_T"] {
+                std::env::remove_var(k);
+            }
+        }
+        assert_eq!(want, got, "native differs from the interpreter (form {i})");
+        assert!(
+            got.1.contains("cyc=0 "),
+            "the design did not run: {}",
+            got.1
+        );
+        seen.push(count(&last_source()));
+    }
+    assert_eq!(seen[0].0, 0, "pass off: no unconditional cluster");
+    assert!(seen[0].1 >= 4, "pass off: clusters are tested: {seen:?}");
+    assert!(
+        seen[1].0 >= 2,
+        "pass on: pure clusters run unconditionally: {seen:?}"
+    );
+    assert!(
+        seen[1].1 >= 1,
+        "pass on: the print, latch and array clusters keep their test: {seen:?}"
+    );
+    assert_eq!(seen[0].0 + seen[0].1, seen[1].0 + seen[1].1);
+}

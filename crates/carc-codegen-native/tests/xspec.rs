@@ -220,6 +220,16 @@ fn provable_dynamic_indexes_take_the_fast_body_and_the_others_read_x() {
 }
 
 #[test]
+fn x_and_z_arms_of_conditionals_hand_over_only_when_selected() {
+    reducer("xspec_mux_x", true);
+    let src = last_source();
+    assert!(
+        src.matches("return false;").count() >= 3,
+        "the conditionals with an X or Z arm have no run-time guard"
+    );
+}
+
+#[test]
 fn units_reading_small_four_state_arrays_take_the_fast_body() {
     reducer("xspec_array_read", true);
     // the readers have fast bodies now: more than the entry of a reader of an array that is not tested

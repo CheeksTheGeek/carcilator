@@ -1409,6 +1409,8 @@ pub(crate) struct Fast<'a> {
     /// Whole reads of a wide two-plane field the four-state body never materialises as a `BitVec`
     /// (every use selects a constant part or copies the field): the field expression and width.
     lazy_wq: std::collections::HashMap<ValueId, (String, u32)>,
+    /// Constants with X or Z bits that only a `?:` arm uses (the fast body guards the select).
+    xarm: std::collections::HashSet<ValueId>,
     multi: bool,
     /// Structured control flow of a unit (labelled blocks, `loop`s): the layout of its blocks.
     lbl: Option<layout::Layout>,
@@ -1705,6 +1707,7 @@ impl<'a> Fast<'a> {
             consts: HashMap::new(),
             skip_k: std::collections::HashSet::new(),
             lazy_wq: std::collections::HashMap::new(),
+            xarm: std::collections::HashSet::new(),
             multi: body.blocks.len() > 1,
             lbl: None,
             cur_pos: 0,
@@ -3274,6 +3277,32 @@ impl<'a> Fast<'a> {
         }
     }
 
+    /// Is the constant `v` used only as one arm of `?:` operations whose condition and other arm
+    /// are not that constant?
+    fn xconst_mux_only(&self, v: ValueId) -> bool {
+        let mut users = 0;
+        for vd in self.body.values.iter() {
+            let mut uses = false;
+            vd.op.operands(&mut |u| uses |= u == v);
+            if !uses {
+                continue;
+            }
+            users += 1;
+            match &vd.op {
+                Op::Mux(c, a, b)
+                    if *c != v
+                        && (*a == v) != (*b == v)
+                        && self
+                            .d
+                            .types
+                            .bits_info(self.body.values[*c].ty)
+                            .is_some_and(|i| i.width <= 128) => {}
+                _ => return false,
+            }
+        }
+        users > 0
+    }
+
     /// The fast body returns `false` when `fail` holds (see [`XBAIL`]).
     fn xbail(&mut self, fail: String) {
         XBAIL.with(|c| c.set(true));
@@ -4040,6 +4069,9 @@ impl<'a> Fast<'a> {
                     if xfast() {
                         self.consts.insert(vid, (val, w));
                     }
+                } else if xfast() && xbail_on() && self.xconst_mux_only(vid) {
+                    // the select that picks this arm hands over to the four-state body (`Op::Mux`)
+                    self.xarm.insert(vid);
                 } else {
                     xbirth(|| "constant with X or Z bits".into());
                 }
@@ -4218,6 +4250,15 @@ impl<'a> Fast<'a> {
             Op::Mux(c, a, b) => {
                 let (w, _) = w_of(self.d, vd.ty)?;
                 let (wc, _) = self.vw(*c)?;
+                if xfast() && (self.xarm.contains(a) || self.xarm.contains(b)) {
+                    let cn = self.vn(*c);
+                    // the arm that is an X constant must not be selected
+                    if self.xarm.contains(a) {
+                        self.xbail(format!("({cn}) != 0"));
+                    } else {
+                        self.xbail(format!("({cn}) == 0"));
+                    }
+                }
                 let (wa, _) = self.vw(*a)?;
                 let (wb, _) = self.vw(*b)?;
                 let _ = wc;

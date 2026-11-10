@@ -777,6 +777,13 @@ pub fn xs_run(unit: &'static str, tests: &[(usize, &'static str, bool)]) -> bool
     slow
 }
 
+/// Entry of a unit that has only a four-state body (`CARC_XSPEC_STATS=2`).
+pub fn xs_nofast(unit: &'static str, _id: usize) {
+    let mut g = XS_ATTR.lock().unwrap_or_else(|e| e.into_inner());
+    let a = g.get_or_insert_with(XsAttr::default);
+    *a.runs.entry((unit, vec![usize::MAX])).or_insert(0) += 1;
+}
+
 /// Print the attribution of [`xs_run`]: `XSVAR` per variable instance, `XSRUN` per unit and variable set.
 pub fn xs_attr_dump() {
     let g = XS_ATTR.lock().unwrap_or_else(|e| e.into_inner());
@@ -788,6 +795,10 @@ pub fn xs_attr_dump() {
         );
     }
     for ((unit, set), n) in &a.runs {
+        if set.first() == Some(&usize::MAX) {
+            eprintln!("XSNOFAST unit={unit} runs={n}");
+            continue;
+        }
         let s: Vec<String> = set.iter().map(|x| format!("{x:x}")).collect();
         eprintln!("XSRUN unit={unit} vars={} runs={n}", s.join(","));
     }

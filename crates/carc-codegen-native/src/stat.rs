@@ -357,13 +357,16 @@ fn dual_unit(
     let mut attr: Vec<String> = Vec::new();
     for (pre, v, o) in rd {
         let vid = carc_ir::VarId::new(*v);
-        let Some(qw) = quad_w(d, *o, vid) else {
+        let t = if let Some(qw) = crate::fast::quad_arr(d, *o, vid) {
+            crate::fast::xarr_unk_test(pre, *v, qw)
+        } else if let Some(qw) = quad_w(d, *o, vid) {
+            if *o == def && pre == "s" && first.iter().any(|x| x.index() == *v) {
+                continue;
+            }
+            crate::fast::qf_unk_test(pre, *v, qw)
+        } else {
             continue;
         };
-        if *o == def && pre == "s" && first.iter().any(|x| x.index() == *v) {
-            continue;
-        }
-        let t = crate::fast::qf_unk_test(pre, *v, qw);
         if !tests.contains(&t) {
             attr.push(format!(
                 "(&{pre}.v{v} as *const _ as usize, \"{}.{}\", {t})",
@@ -401,6 +404,24 @@ fn dual_unit(
         )
     };
     format!("{slow}\n{ftext}\n#[inline]\npub fn {name}({params}) {{\n{sel}\n}}\n")
+}
+
+/// `CARC_XSPEC_STATS=2`: a unit with only a four-state body counts its entries (`xs_hit(id, true)`,
+/// the counter of the units that are always on the four-state body).
+fn count_entries(slow: String, name: &str) -> String {
+    let head = format!("pub fn {name}(");
+    let Some(i) = slow.find(&head) else {
+        return slow;
+    };
+    let Some(close) = slow[i..].find(") {\n").map(|j| i + j) else {
+        return slow;
+    };
+    let id: String = name.rsplit('_').next().unwrap_or("0").to_string();
+    let at = close + ") {\n".len();
+    let mut s = slow;
+    s.insert_str(at, &format!("carcilator_rt::native::quad::xs_nofast(\"{name}\", {id});\n"));
+    let _ = id;
+    s
 }
 
 /// A unit that queues `unique`/`priority` reports flushes its own pending ones each time it runs
@@ -1685,24 +1706,28 @@ fn plan_with(
                     );
                 }
                 let slow = match (fast, birth) {
-                    (Ok((ftext, ..)), None) => dual_unit(
+                    (Ok((ftext, _, frd, ..)), None) => dual_unit(
                         d,
                         def,
                         &name,
                         slow,
                         &ftext,
-                        &rd,
+                        // the reads of both bodies (the fast one also reads two-plane arrays)
+                        &rd.iter().chain(frd.iter()).cloned().collect::<Vec<_>>(),
                         &an.defs[def].units[uid].class,
                         body,
                     ),
                     (fast, birth) => {
+                        let why = birth.unwrap_or_else(|| format!("{:?}", fast.err()));
                         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
-                            eprintln!(
-                                "carc-native: unit {name} has no fast body: {}",
-                                birth.unwrap_or_else(|| format!("{:?}", fast.err()))
-                            );
+                            eprintln!("carc-native: unit {name} has no fast body: {why}");
                         }
-                        slow
+                        if std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2") {
+                            eprintln!("XSN {name} {why}");
+                            count_entries(slow, &name)
+                        } else {
+                            slow
+                        }
                     }
                 };
                 emitted = Ok((slow, n, rd, wr, facts));
@@ -3489,7 +3514,14 @@ fn plan_with(
                 // a two-plane array starts as X (unknown plane all ones) or 0, as a `BitVec` would
                 let einit = match a.qw {
                     Some(qw) if crate::ty::x_init() => {
-                        format!("0x{:x}{}", ((1u128 << qw) - 1) << qw, ty(a.ew))
+                        // an array of nets starts as Z (both planes), a variable as X
+                        let ones = (1u128 << qw) - 1;
+                        let z = if matches!(var.kind, carc_ir::VarKind::Net { .. }) {
+                            ones
+                        } else {
+                            0
+                        };
+                        format!("0x{:x}{}", (ones << qw) | z, ty(a.ew))
                     }
                     _ => zero(a.ew),
                 };
@@ -9789,15 +9821,41 @@ fn quad_native_set(
     let dd = &d.defs[top_def];
     // units writing each variable (any unit, static or not)
     let mut writers: HashMap<usize, usize> = HashMap::new();
+    // the exact bit intervals each net's writers drive, to see whether they are disjoint parts
+    let mut parts: HashMap<usize, Vec<(u64, u64, bool)>> = HashMap::new();
     for (_, unit) in an.defs[top_def].units.iter_enumerated() {
         let mut seen: BTreeSet<usize> = BTreeSet::new();
         for a in unit.writes.iter() {
             seen.insert(a.slot.index());
+            parts
+                .entry(a.slot.index())
+                .or_default()
+                .push((a.lo, a.hi, a.exact));
         }
         for v in seen {
             *writers.entry(v).or_default() += 1;
         }
     }
+    // Several drivers that each drive their own bits (`assign v[3:0] = a; assign v[7:4] = b;`, a
+    // generate loop of `assign v[i] = ..`) resolve to the plain store of each part (LRM 6.5: a bit
+    // with one driver takes its value). `CARC_NO_QNET_PARTS=1` keeps such nets in the kernel.
+    let part_nets: BTreeSet<usize> = if std::env::var_os("CARC_NO_QNET_PARTS").is_some() {
+        BTreeSet::new()
+    } else {
+        parts
+            .iter()
+            .filter(|(_, p)| {
+                let mut p = (*p).clone();
+                p.sort_unstable();
+                p.iter().all(|x| x.2) && p.windows(2).all(|w| w[0].1 <= w[1].0)
+            })
+            .map(|(v, _)| *v)
+            .collect()
+    };
+    let writers_ok = |v: usize| {
+        let n = writers.get(&v).copied().unwrap_or(0);
+        net_writers_ok(n) || (crate::fast::xspec_on() && part_nets.contains(&v))
+    };
     // nets a unit drives with a literal that has X or Z bits (`wire w = 'z`): their value before the
     // driver ran is the kernel's to resolve
     let mut zdriven: BTreeSet<usize> = BTreeSet::new();
@@ -9815,6 +9873,7 @@ fn quad_native_set(
     }
     let mut cand: BTreeSet<usize> = BTreeSet::new();
     let mut arr_cand: BTreeSet<usize> = BTreeSet::new();
+    let mut net_arr: BTreeSet<usize> = BTreeSet::new();
     for (vid, var) in dd.vars.iter_enumerated() {
         if (var.init.is_some() && !crate::fast::xspec_on())
             || var.attrs.public
@@ -9829,10 +9888,9 @@ fn quad_native_set(
             VarKind::Net {
                 resolution: Resolution::Wire,
                 ..
-            } if net_writers_ok(writers.get(&vid.index()).copied().unwrap_or(0)) => {}
+            } if writers_ok(vid.index()) => {}
             VarKind::Port { .. }
-                if var.name.as_str().contains('.')
-                    && net_writers_ok(writers.get(&vid.index()).copied().unwrap_or(0)) => {}
+                if var.name.as_str().contains('.') && writers_ok(vid.index()) => {}
             _ => {
                 if sch.is_some() && std::env::var_os("CARC_NATIVE_LOG").is_some() && var_is_four_state(d, var) {
                     eprintln!(
@@ -9857,6 +9915,22 @@ fn quad_native_set(
             && matches!(var.kind, VarKind::Variable { .. })
             && crate::fast::quad_arr_candidate(d, top_def, vid).is_some()
         {
+            arr_cand.insert(vid.index());
+        }
+        // an array of nets whose elements are driven one by one (`wire [3:0] a [8]; assign a[i] = ..`)
+        // and that no event-driven code touches: the same two-plane array, starting as Z
+        if crate::fast::xspec_on()
+            && matches!(
+                var.kind,
+                VarKind::Net {
+                    resolution: Resolution::Wire,
+                    ..
+                }
+            )
+            && writers_ok(vid.index())
+            && crate::fast::quad_arr_candidate(d, top_def, vid).is_some()
+        {
+            net_arr.insert(vid.index());
             arr_cand.insert(vid.index());
         }
     }
@@ -9962,7 +10036,11 @@ fn quad_native_set(
     for v in arr_cand {
         // event-driven code reaches the elements through `bvq`/`ubq` (`body.rs`) and the waiters
         // are told by `arr_sync`; a shape it cannot express replans the array out (`NATARR`)
-        if (xspec_arr || !touched.contains(&v)) && dd.vars[carc_ir::VarId::new(v)].init.is_none() {
+        let net = net_arr.contains(&v);
+        if (xspec_arr || !touched.contains(&v))
+            && dd.vars[carc_ir::VarId::new(v)].init.is_none()
+            && (!net || (!touched.contains(&v) && !zdriven.contains(&v)))
+        {
             out.insert((top_def.index(), v));
         }
     }

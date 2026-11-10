@@ -279,6 +279,15 @@ pub(crate) fn qf_ub(qw: u32, b: &str) -> String {
     }
 }
 
+/// Longest two-plane array a unit's entry scans for unknown bits to take the fast body.
+pub(crate) const XARR_SCAN_MAX: usize = 64;
+
+/// Is any unknown-plane bit of an element of the two-plane array `pre.v<v>` (logical element width
+/// `qw`) set? (a `Vec` or an inline array: `iter` serves both)
+pub(crate) fn xarr_unk_test(pre: &str, v: usize, qw: u32) -> String {
+    format!("({pre}.v{v}.iter().any(|e| (*e >> {qw}) != 0))")
+}
+
 /// Is any unknown-plane bit of the two-plane field `pre.v<v>` set?
 pub(crate) fn qf_unk_test(pre: &str, v: usize, qw: u32) -> String {
     if qw > MAX_QUAD {
@@ -2717,11 +2726,9 @@ impl<'a> Fast<'a> {
             });
         }
         if quad_arr(self.d, def, v).is_some() {
-            // a two-plane array has no fast body (xspec slice 1) and needs the two-plane emitter
-            if xfast() {
-                return unsup("four-state array in the fast body");
-            }
-            if !self.quad {
+            // a two-plane array is read by the fast body through its value plane (the unit's entry
+            // tests the unknown planes of the whole array, `xarr_unk_test`); writes have no fast body
+            if !xfast() && !self.quad {
                 return unsup("four-state value in the static path");
             }
         }
@@ -3020,6 +3027,32 @@ impl<'a> Fast<'a> {
             let e = self.sel_expr(&base, qw, &l.off, l.w);
             return Ok(conv(&e, l.w, vw));
         }
+        if let Root::Arr(pre, v, o, lin) = &l.root
+            && xfast()
+            && let Some(qw) = quad_arr(self.d, *o, VarId::new(*v))
+        {
+            // The fast body reads an element of a two-plane array through its value plane: the entry
+            // of the unit proved the whole array known. An index that may lie outside the array
+            // reads X (LRM 7.4.6), and a long array would make that entry test slow.
+            let len = nat_array(self.d, *o, VarId::new(*v)).map_or(0, |a| a.len);
+            if !matches!(lin, Off::Const(i) if *i >= 0 && (*i as usize) < len) {
+                xbirth(|| "index of a four-state array that may lie outside it".into());
+            }
+            if len > XARR_SCAN_MAX {
+                xbirth(|| "four-state array too long for the entry test".into());
+            }
+            self.rd.push((pre.clone(), *v, *o));
+            self.note_rd();
+            self.xq_select_ok(&l, p);
+            let el = self.root_expr(&l.root, false);
+            let base = format!(
+                "(({el} & {}) as {})",
+                lit(mask_u128(!0, qw), 2 * qw),
+                ty(qw)
+            );
+            let e = self.sel_expr(&base, qw, &l.off, l.w);
+            return Ok(conv(&e, l.w, vw));
+        }
         if matches!(l.root, Root::QF(..)) && self.proc.is_some() && xspec_on() {
             // a typed process would read the unknown plane as 0: the general emitter keeps it
             return unsup("two-state read of a two-plane variable in a process");
@@ -3267,6 +3300,9 @@ impl<'a> Fast<'a> {
             return unsup("whole unpacked array write");
         }
         if let Root::Arr(pre, v, o, lin) = &l.root {
+            if xfast() && quad_arr(self.d, *o, VarId::new(*v)).is_some() {
+                return unsup("store to a four-state array in the fast body");
+            }
             return self.store_arr((pre, *v, *o, lin), &l, val, vw, nba);
         }
         if let Root::LArr(name, lin) = &l.root {

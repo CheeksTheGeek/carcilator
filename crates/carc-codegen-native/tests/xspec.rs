@@ -161,6 +161,22 @@ fn testbench_written_variable_does_not_demote_its_readers() {
 }
 
 #[test]
+fn nets_driven_in_parts_and_arrays_of_nets() {
+    reducer("xspec_net_parts", true);
+}
+
+#[test]
+fn units_reading_small_four_state_arrays_take_the_fast_body() {
+    reducer("xspec_array_read", true);
+    // the readers have fast bodies now: more than the entry of a reader of an array that is not tested
+    let src = last_source();
+    assert!(
+        src.contains(".iter().any(|e| (*e >> "),
+        "no unknown-plane test of an array in the entries"
+    );
+}
+
+#[test]
 #[ignore]
 fn dump_source() {
     let _env = env_lock();

@@ -189,7 +189,13 @@ fn generate_indexed_reads_of_array_ports_take_the_fast_body() {
 
 #[test]
 fn functions_with_four_state_arguments_and_locals_are_static() {
-    reducer("xspec_calls", true);
+    let out = reducer("xspec_calls", true);
+    // LRM 6.8 / 13.4: an automatic variable of a function starts as x: `uninit(a[3:0])` returns x while `a` is x or
+    // its bit 0 is zero (the local `r` is never assigned)
+    assert!(
+        out.contains("un=xxxx"),
+        "a function result that was never assigned did not read as x:\n{out}"
+    );
     // the harness's "two-state" run is not `--two-state` (four-state variables stay four-state), so its
     // count proves little: all four call units and the clocked unit are static in the four-state run
     assert_eq!(
@@ -288,7 +294,17 @@ fn a_cluster_of_dual_units_tests_its_outside_inputs_once() {
 
 #[test]
 fn net_written_by_several_processes_through_an_output_reg() {
-    reducer("xspec_net_reg", true);
+    let out = reducer("xspec_net_reg", true);
+    // LRM 6.8: "variables of four-state types shall default to the value x" (a net with no driver would read z):
+    // `dat` is the output reg of `slv`, nothing writes it before the first `go`
+    assert!(
+        out.contains("dat=xxxx"),
+        "the output reg did not start as x:\n{out}"
+    );
+    assert!(
+        !out.contains("dat=zzzz"),
+        "the output reg read as an undriven net:\n{out}"
+    );
     // `rdy`, `vld` and `dat` are fields of the static state: nothing of the design stays event-driven but the testbench
     assert!(
         last_dynamic_units() <= 2,

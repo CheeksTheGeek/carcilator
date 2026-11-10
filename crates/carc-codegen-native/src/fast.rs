@@ -373,7 +373,7 @@ fn qfull(qw: u32) -> String {
         lit(mask_u128(!0, 2 * qw), 2 * qw)
     } else {
         let k = kw(qw) as usize;
-        let top = if qw % 64 == 0 {
+        let top = if qw.is_multiple_of(64) {
             !0u64
         } else {
             (1u64 << (qw % 64)) - 1

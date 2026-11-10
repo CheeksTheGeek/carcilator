@@ -659,9 +659,11 @@ pub fn xb_put<const N: usize>(xb: &mut [u8; N], xn: &mut u64, b: usize, on: bool
 /// the same word with one mask; `N` is a multiple of 8).
 #[inline(always)]
 pub fn xbw<const N: usize>(xb: &[u8; N], k: usize) -> u64 {
-    let mut w = [0u8; 8];
-    w.copy_from_slice(&xb[8 * k..8 * k + 8]);
-    u64::from_le_bytes(w)
+    // (a `copy_from_slice` here was an out-of-line call and a libc `memcpy` per word: 11 % of the instructions of
+    // VeeR-EL2; the bound check is a constant at every call site)
+    assert!(8 * k + 8 <= N);
+    // SAFETY: the 8 bytes are inside the array (checked above); the read is unaligned-safe.
+    u64::from_le(unsafe { core::ptr::read_unaligned(xb.as_ptr().add(8 * k) as *const u64) })
 }
 
 /// Set or clear bit `b` of the shadow-X bitmap `nb` (the unknown plane of a non-blocking shadow is non-zero).

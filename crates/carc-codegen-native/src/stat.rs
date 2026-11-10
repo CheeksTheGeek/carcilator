@@ -10056,7 +10056,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let b = chunked(
                 &format!("gcp{gi}"),
                 tdi,
-                &lines(&gcopy),
+                &crate::fast::group_copy_in(&lines(&gcopy)),
                 &mut code,
                 &mut functions,
                 max_ops,

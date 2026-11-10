@@ -463,6 +463,69 @@ pub(crate) fn xb_sync(pre: &str, v: usize, qw: u32) -> String {
     )
 }
 
+/// The copy-in lines of a clock group (`s.n<N> = s.v<N>;` one per line) with each run of two-plane variables whose
+/// shadows are `nv`/`nx` planes turned into one statement per run of at most [`COPY_RUN`] variables: the value
+/// planes are copied unconditionally and the unknown planes (with the shadow-X bits) only when one test of the
+/// bitmap words, `xb | nb`, says some variable of the run may have unknown bits. Other lines stay as they are.
+pub(crate) fn group_copy_in(lines: &[String]) -> Vec<String> {
+    // `s.n<N> = s.v<N>;` -> N
+    let parse = |l: &str| -> Option<usize> {
+        let t = l.trim().strip_prefix("s.n")?;
+        let n: String = t.chars().take_while(char::is_ascii_digit).collect();
+        let rest = t[n.len()..].strip_prefix(" = s.v")?;
+        let m: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        (n == m && !n.is_empty() && &rest[m.len()..] == ";").then(|| n.parse().ok())?
+    };
+    let ok = |v: usize| -> bool {
+        qsplit_w(v).is_some_and(|w| nshadow_split(w) && w <= MAX_QUAD) && xbit(v).is_some()
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut run: Vec<usize> = Vec::new();
+    let flush = |run: &mut Vec<usize>, out: &mut Vec<String>| {
+        if run.len() < 2 {
+            for v in run.drain(..) {
+                out.push(format!("            s.n{v} = s.v{v};"));
+            }
+            return;
+        }
+        let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
+        let mut vals = String::new();
+        let mut cold = String::new();
+        for v in run.iter() {
+            if let Some((byte, mask)) = xb_byte_mask(*v) {
+                *bits.entry(byte).or_default() |= mask;
+            }
+            let _ = write!(vals, "s.nv{v} = s.qv{v}; ");
+            let _ = write!(cold, "s.nx{v} = s.qx{v}; {} ", nb_sync("s", *v));
+        }
+        out.push(format!(
+            "            {{ {vals}if carcilator_rt::native::quad::xl(({} | {}) != 0) {{ {cold}}} }}",
+            bm_any("s", "xb", &bits),
+            bm_any("s", "nb", &bits)
+        ));
+        run.clear();
+    };
+    for l in lines {
+        match parse(l) {
+            Some(v) if ok(v) => {
+                run.push(v);
+                if run.len() == COPY_RUN {
+                    flush(&mut run, &mut out);
+                }
+            }
+            _ => {
+                flush(&mut run, &mut out);
+                out.push(l.clone());
+            }
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
+/// Most variables of one grouped copy-in statement ([`group_copy_in`]).
+pub(crate) const COPY_RUN: usize = 16;
+
 /// Statement text storing known bits: `body` (writes the planes) runs, the unknown plane being cleared only when
 /// the bitmap says it may be non-zero; `zero` clears the whole unknown plane (the bit goes with it), else
 /// `xbody` rewrites part of it and the bit is synced.
@@ -542,6 +605,11 @@ pub(crate) fn xb_byte_mask(v: usize) -> Option<(usize, u8)> {
 /// the struct `pre` is set: one masked `u64` load for each 8-byte word that holds two or more of the bytes, one
 /// masked byte for a lone byte.
 pub(crate) fn xb_any(pre: &str, bits: &BTreeMap<usize, u8>) -> String {
+    bm_any(pre, "xb", bits)
+}
+
+/// [`xb_any`] over the bitmap field `arr` (`xb`, or `nb` for the shadow-X bitmap).
+pub(crate) fn bm_any(pre: &str, arr: &str, bits: &BTreeMap<usize, u8>) -> String {
     let mut words: BTreeMap<usize, Vec<(usize, u8)>> = BTreeMap::new();
     for (b, m) in bits {
         words.entry(b / 8).or_default().push((*b, *m));
@@ -550,11 +618,11 @@ pub(crate) fn xb_any(pre: &str, bits: &BTreeMap<usize, u8>) -> String {
     for (k, bs) in &words {
         if bs.len() == 1 {
             let (b, m) = bs[0];
-            parts.push(format!("(({pre}.xb[{b}] & {m:#x}) as u64)"));
+            parts.push(format!("(({pre}.{arr}[{b}] & {m:#x}) as u64)"));
         } else {
             let mask: u64 = bs.iter().fold(0, |a, (b, m)| a | (u64::from(*m) << (8 * (b % 8))));
             parts.push(format!(
-                "(carcilator_rt::native::quad::xbw(&{pre}.xb, {k}) & {mask:#x}u64)"
+                "(carcilator_rt::native::quad::xbw(&{pre}.{arr}, {k}) & {mask:#x}u64)"
             ));
         }
     }
@@ -4360,7 +4428,13 @@ impl<'a> Fast<'a> {
                     Some((pre, v)) => xb_known_store(pre, v, qw, true, &format!("{up}.fill(0);")),
                     None => format!("{up}.fill(0);"),
                 };
-                format!("{{ {vp}.copy_from_slice(&{}); {xz} }}\n", arr(&nv))
+                if split.is_some() {
+                    // (a whole-variable store of a split variable is an array assignment: `copy_from_slice` is a
+                    // call and a libc `memcpy`)
+                    format!("{{ {vp} = {}; {xz} }}\n", arr(&nv))
+                } else {
+                    format!("{{ {vp}.copy_from_slice(&{}); {xz} }}\n", arr(&nv))
+                }
             }
             Off::Const(c) if *c < 0 || (*c as u64) + u64::from(w) > u64::from(qw) => String::new(),
             Off::Const(c) => format!("{{ {} }}\n", put(&c.to_string())),

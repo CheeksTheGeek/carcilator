@@ -7463,7 +7463,7 @@ fn plan_with(
                 if is_arr(*v) || in_region(*v) || wtrack.contains_key(v) {
                     continue;
                 }
-                if late && sliced_chk.get(&j).is_none() && crate::fast::plane_x(*v).is_some() {
+                if late && !sliced_chk.contains_key(&j) && crate::fast::plane_x(*v).is_some() {
                     xouts.push((j, group_of[&j], *v));
                 }
                 let key = format!("s.v{v}");

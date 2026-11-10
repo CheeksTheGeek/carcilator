@@ -465,16 +465,16 @@ mod tests {
         let out = out.unwrap();
         assert!(
             out.contains(
-                "if ((s.qv2 != s.nv2) | ((s.nb[0] | s.xb[0]) & 0x1 != 0 && carcilator_rt::native::quad::xld(&s.qx2) != carcilator_rt::native::quad::xld(&s.nx2))) {"
+                "if ((s.qv2 != s.nv2) | (carcilator_rt::native::quad::xl((s.nb[0] | s.xb[0]) & 0x1 != 0) && carcilator_rt::native::quad::xld(&s.qx2) != carcilator_rt::native::quad::xld(&s.nx2))) {"
             ),
             "{out}"
         );
         assert!(
-            out.contains("{ s.qv2 = s.nv2; if (s.nb[0] | s.xb[0]) & 0x1 != 0 { s.qx2 = s.nx2;"),
+            out.contains("{ s.qv2 = s.nv2; if carcilator_rt::native::quad::xl((s.nb[0] | s.xb[0]) & 0x1 != 0) { s.qx2 = s.nx2;"),
             "{out}"
         );
         assert!(
-            out.contains("{ s.nv2 = s.qv2; if (s.nb[0] | s.xb[0]) & 0x1 != 0 { s.nx2 = s.qx2;"),
+            out.contains("{ s.nv2 = s.qv2; if carcilator_rt::native::quad::xl((s.nb[0] | s.xb[0]) & 0x1 != 0) { s.nx2 = s.qx2;"),
             "{out}"
         );
         // a wide shadow stays one packed field

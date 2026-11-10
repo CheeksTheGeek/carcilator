@@ -575,8 +575,5 @@ fn x_present_bitmap_follows_the_planes() {
         src.contains("xb_check"),
         "no bitmap check in the generated code"
     );
-    assert!(
-        src.contains("xb["),
-        "the guards do not read the bitmap"
-    );
+    assert!(src.contains("xb["), "the guards do not read the bitmap");
 }

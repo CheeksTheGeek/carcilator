@@ -744,7 +744,7 @@ pub fn xb_verify_count<const N: usize>(xb: &[u8; N], xn: u64, what: &str) {
     if xn != 0 {
         LIVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    if c % 100_000 == 0 {
+    if c.is_multiple_of(100_000) {
         eprintln!(
             "xb census: {c} checks, {} with xn != 0 (now {xn})",
             LIVE.load(std::sync::atomic::Ordering::Relaxed)

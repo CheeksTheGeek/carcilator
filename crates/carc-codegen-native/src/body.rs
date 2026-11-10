@@ -1547,8 +1547,9 @@ impl<'a, 'b> Em<'a, 'b> {
         let pr = self.resolve(p)?;
         let r = self.rtv(ty)?;
         if pr.narr {
-            // An element of a native array: the `BitVec` of `w.sd.v<i>[e0]` (out of range: zero,
-            // the array is two-state).
+            // An element of a native array: the `BitVec` of `w.sd.v<i>[e0]`. Out of range (or an
+            // unknown index) reads the element type's default (LRM 7.4.6): zero for a two-state
+            // array, all X for a two-plane (four-state) one.
             let (Some((i, ew)), Rt::Bits { .. }) = (pr.native, r) else {
                 return unsup(format!("NATARR:{}", pr.native.map_or(0, |n| n.0)));
             };
@@ -1557,10 +1558,14 @@ impl<'a, 'b> Em<'a, 'b> {
             }
             let l = format!("p{}", self.next_label());
             let lines = pr.resolve_lines(&l);
-            let lines = lines.replace(
-                &format!("break '{l} }}"),
-                &format!("break '{l} bv({}, 0) }}", pr.width.max(ew)),
-            );
+            let oob = match self.nq(i) {
+                Some(qw) => format!(
+                    "ops::unknown({}, true)",
+                    if pr.lsb.is_some() { pr.width } else { qw }
+                ),
+                None => format!("bv({}, 0)", pr.width.max(ew)),
+            };
+            let lines = lines.replace(&format!("break '{l} }}"), &format!("break '{l} {oob} }}"));
             let el = self.nat_bv(i, ew, &format!("w.sd.v{i}[e0]"));
             let fin = if pr.lsb.is_some() {
                 format!("{el}.sel(lb, {})", pr.width)

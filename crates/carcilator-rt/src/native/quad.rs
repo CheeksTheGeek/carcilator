@@ -714,8 +714,12 @@ pub fn qsel_wide(f: &[u64], w: u32, lsb: i64, width: u32) -> BitVec {
 /// reads X.
 #[inline]
 pub fn qsel_q(f: &[u64], w: u32, lsb: i64, width: u32) -> Q {
-    if width == 0 || width > 128 || lsb < 0 || lsb as u64 + u64::from(width) > u64::from(w) {
+    if width == 0 || width > 128 {
         return Q::all_x(width.max(1));
+    }
+    if lsb < 0 || lsb as u64 + u64::from(width) > u64::from(w) {
+        // partly or wholly outside: the bits outside read X, the others as they are (LRM 11.5.1)
+        return Q::from_bv(&bvq_wide(w, f).sel(lsb, width));
     }
     let k = f.len() / 2;
     let get = |base: usize| -> u128 {
@@ -731,6 +735,46 @@ pub fn qsel_q(f: &[u64], w: u32, lsb: i64, width: u32) -> Q {
     };
     let m = if width == 128 { u128::MAX } else { (1u128 << width) - 1 };
     Q::new(width, get(0) & m, get(k) & m)
+}
+
+/// Store the `Q` `q` (at most 128 bits) into bits `lsb +: q.w` of the wide two-plane field `f`
+/// of logical width `w`, in place: both planes of the selected bits are replaced. A select that
+/// is not inside the field drops the write (LRM 11.5.1).
+#[inline]
+pub fn qput_q(f: &mut [u64], w: u32, lsb: i64, q: Q) {
+    let width = q.w;
+    if width == 0 || width > 128 {
+        return;
+    }
+    if lsb < 0 || lsb as u64 + u64::from(width) > u64::from(w) {
+        // partly outside: the bits inside are written, the others dropped
+        let mut o = bvq_wide(w, f);
+        o.set_slice(lsb, &q.to_bv());
+        stq_wide(f, &o, w);
+        return;
+    }
+    let k = f.len() / 2;
+    let m = if width == 128 { u128::MAX } else { (1u128 << width) - 1 };
+    let put = |f: &mut [u64], base: usize, x: u128| {
+        let o = lsb as usize;
+        let (l, sh) = (o / 64, (o % 64) as u32);
+        // the 192-bit window [l, l + 3) holds the target bits
+        let mask = (m << sh, if sh == 0 { 0 } else { m >> (128 - sh) });
+        let val = (x << sh, if sh == 0 { 0 } else { x >> (128 - sh) });
+        let limbs = [
+            (mask.0 as u64, val.0 as u64),
+            ((mask.0 >> 64) as u64, (val.0 >> 64) as u64),
+            (mask.1 as u64, val.1 as u64),
+        ];
+        for (i, (mk, v)) in limbs.iter().enumerate() {
+            if *mk != 0 && l + i < k {
+                let e = &mut f[base + l + i];
+                *e = (*e & !mk) | (v & mk);
+            }
+        }
+    };
+    put(f, 0, q.v & m);
+    put(f, k, q.u & m);
 }
 
 /// Per-unit counts of the dual-body entries (`CARC_XSPEC_STATS=1` at generation time): how often
@@ -839,5 +883,58 @@ impl Q {
     #[inline(never)]
     pub fn bin_c(op: Bop, a: Q, sa: bool, b: Q, sb: bool, w: u32, four: bool) -> Q {
         Q::bin(op, a, sa, b, sb, w, four)
+    }
+}
+
+#[cfg(test)]
+mod limb_select_tests {
+    use super::*;
+
+    /// A small xorshift generator (no dependency).
+    fn next(s: &mut u64) -> u64 {
+        *s ^= *s << 13;
+        *s ^= *s >> 7;
+        *s ^= *s << 17;
+        *s
+    }
+
+    /// `qsel_q` and `qput_q` equal the `BitVec` route (`bvq_wide`, `sel`, `set_slice`, `stq_wide`)
+    /// for every offset and width class, including the limb-straddling ones.
+    #[test]
+    fn limb_select_and_put_equal_the_bitvec_route() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for &w in &[129u32, 200, 256, 475, 640] {
+            let k = w.div_ceil(64) as usize;
+            let mask_top = |x: u64| if w % 64 == 0 { x } else { x & ((1u64 << (w % 64)) - 1) };
+            for _ in 0..200 {
+                let mut f = vec![0u64; 2 * k];
+                for x in f.iter_mut() {
+                    *x = next(&mut seed);
+                }
+                f[k - 1] = mask_top(f[k - 1]);
+                f[2 * k - 1] = mask_top(f[2 * k - 1]);
+                for &width in &[1u32, 2, 63, 64, 65, 100, 127, 128] {
+                    for lsb in [-1i64, 0, 1, 31, 63, 64, 65, 100, i64::from(w) - i64::from(width), i64::from(w) - i64::from(width) + 1] {
+                        let got = qsel_q(&f, w, lsb, width);
+                        let want = Q::from_bv(&bvq_wide(w, &f).sel(lsb, width));
+                        assert_eq!((got.w, got.v, got.u), (want.w, want.v, want.u), "sel w={w} lsb={lsb} width={width}");
+                        let q = Q::new(
+                            width,
+                            (u128::from(next(&mut seed)) << 64 | u128::from(next(&mut seed)))
+                                & if width == 128 { u128::MAX } else { (1u128 << width) - 1 },
+                            (u128::from(next(&mut seed)) << 64 | u128::from(next(&mut seed)))
+                                & if width == 128 { u128::MAX } else { (1u128 << width) - 1 },
+                        );
+                        let mut a = f.clone();
+                        qput_q(&mut a, w, lsb, q);
+                        let mut b = f.clone();
+                        let mut o = bvq_wide(w, &b);
+                        o.set_slice(lsb, &q.to_bv());
+                        stq_wide(&mut b, &o, w);
+                        assert_eq!(a, b, "put w={w} lsb={lsb} width={width}");
+                    }
+                }
+            }
+        }
     }
 }

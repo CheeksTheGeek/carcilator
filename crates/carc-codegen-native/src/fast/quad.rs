@@ -525,6 +525,36 @@ impl Fast<'_> {
                 .insert(vid, (format!("{pre}.v{v}"), l.root_w));
             return Ok(());
         }
+        if self.is_q(vid)
+            && let Root::QF(pre, v, o) = &l.root
+            && l.root_w > 128
+            && l.w <= 128
+            && !xfast()
+            && std::env::var_os("CARC_NO_LAZY_WQ").is_none()
+        {
+            // a part of at most 128 bits of a wide field is a `Q` read straight from the limbs
+            // (no `BitVec` made and converted back)
+            self.rd.push((pre.clone(), *v, *o));
+            let (qw, lw) = (l.root_w, l.w);
+            let f = format!("{pre}.v{v}");
+            let sel = |lb: &str| {
+                format!("carcilator_rt::native::quad::qsel_q(&{f}, {qw}, {lb}, {lw})")
+            };
+            let e = match &l.off {
+                Off::Never => format!("Q::all_x({lw})"),
+                Off::Const(c) => sel(&format!("{c}i64")),
+                Off::Dyn(x) => format!(
+                    "(match {x} {{ Some(lb) => {}, None => Q::all_x({lw}) }})",
+                    sel("lb")
+                ),
+            };
+            let e = if lw == w {
+                e
+            } else {
+                format!("{e}.fit({w}, {four})")
+            };
+            return self.setq(vid, &e);
+        }
         let e = self.place_wbv(&l, w, four)?;
         self.setbv(vid, &e)
     }
@@ -842,6 +872,16 @@ impl Fast<'_> {
                     "{{ let o = {RT}::q_wide({qw}, &{x}).set_slice({lb}, {q}); {RT}::stq_q(&mut {x}, o); }}\n"
                 )
             };
+            return Ok(match &l.off {
+                Off::Never => String::new(),
+                Off::Const(c) => put(&format!("{c}i64")),
+                Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
+            });
+        }
+        if !whole && lw <= 128 && std::env::var_os("CARC_NO_LAZY_WQ").is_none() {
+            // bits of a wide field from a `Q`: replaced in place, limb by limb
+            let q = format!("({}).fit({lw}, true)", self.sq(value, lw)?);
+            let put = |lb: &str| format!("{RT}::qput_q(&mut {x}, {qw}, {lb}, {q});\n");
             return Ok(match &l.off {
                 Off::Never => String::new(),
                 Off::Const(c) => put(&format!("{c}i64")),

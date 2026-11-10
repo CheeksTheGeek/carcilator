@@ -2403,7 +2403,8 @@ fn array_commit_moves_into_the_writers_arm_when_nothing_else_reads_it() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_inline_commit.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
-    // drains inside the `ccm` functions of the generated source
+    // queue commits (`for i in 0..q.len() { let (p, x, m) = q[i]; ..}`, formerly `q.drain(..)`) inside the `ccm`
+    // functions of the generated source
     let in_ccm = |src: &str| {
         let mut n = 0;
         let mut inside = false;
@@ -2413,13 +2414,13 @@ fn array_commit_moves_into_the_writers_arm_when_nothing_else_reads_it() {
             } else if l.starts_with("}") {
                 inside = false;
             }
-            if inside && l.contains(".drain(..)") {
+            if inside && l.contains("let (p, x, m) = ") {
                 n += 1;
             }
         }
         n
     };
-    let total = |src: &str| src.matches(".drain(..)").count();
+    let total = |src: &str| src.matches("let (p, x, m) = ").count();
     // SAFETY: serialised by ENV.
     unsafe { std::env::remove_var("CARC_NO_INLINE_ARR") };
     let got = run_generated(&d, "array_inline");

@@ -620,7 +620,9 @@ pub(crate) fn bm_any(pre: &str, arr: &str, bits: &BTreeMap<usize, u8>) -> String
             let (b, m) = bs[0];
             parts.push(format!("(({pre}.{arr}[{b}] & {m:#x}) as u64)"));
         } else {
-            let mask: u64 = bs.iter().fold(0, |a, (b, m)| a | (u64::from(*m) << (8 * (b % 8))));
+            let mask: u64 = bs
+                .iter()
+                .fold(0, |a, (b, m)| a | (u64::from(*m) << (8 * (b % 8))));
             parts.push(format!(
                 "(carcilator_rt::native::quad::xbw(&{pre}.{arr}, {k}) & {mask:#x}u64)"
             ));
@@ -8164,4 +8166,60 @@ fn fmt_arg_convs(fmt: &str) -> Vec<char> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod xcluster_tests {
+    use super::*;
+
+    #[test]
+    fn store_checks_are_cut_only_for_the_named_variables() {
+        let t = "s.qv1 = a; /*XS1*/if c1 { s.qx1 = 0; }/*XE*/ s.qv2 = b; /*XS2*/if c2 { s.qx2 = 0; }/*XE*/ x;";
+        assert_eq!(xmarked(t), [1usize, 2].into_iter().collect::<BTreeSet<_>>());
+        let cut = strip_xmarks(t, &[1usize].into_iter().collect());
+        assert_eq!(cut, "s.qv1 = a;  s.qv2 = b; if c2 { s.qx2 = 0; } x;");
+        // nothing named: every check stays, its comments go
+        let keep = strip_xmarks(t, &BTreeSet::new());
+        assert!(keep.contains("if c1 { s.qx1 = 0; }") && !keep.contains("/*"));
+    }
+
+    #[test]
+    fn bitmap_tests_merge_by_byte_and_by_word() {
+        let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
+        bits.insert(3, 0x01);
+        bits.insert(5, 0x80);
+        bits.insert(17, 0x10);
+        let e = xb_any("s", &bits);
+        // bytes 3 and 5 share the word 0 (one `u64` load, one mask), byte 17 is alone
+        assert!(e.contains("xbw(&s.xb, 0) & 0x800001000000u64"), "{e}");
+        assert!(e.contains("(s.xb[17] & 0x10) as u64"), "{e}");
+    }
+
+    #[test]
+    fn copy_in_runs_test_the_bitmaps_once() {
+        set_quad_native([(0usize, 4usize), (0, 5), (0, 9)].into_iter().collect());
+        for (v, w) in [(4usize, 8u32), (5, 8), (9, 8)] {
+            qsplit_note(v, w);
+        }
+        let lines: Vec<String> = [
+            "            s.n4 = s.v4;",
+            "            s.n5 = s.v5;",
+            "            s.n77 = s.v77;",
+            "            s.n9 = s.v9;",
+        ]
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+        let out = group_copy_in(&lines);
+        // variables 4 and 5 become one statement; 77 is no split variable and 9 is a run of one
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert!(
+            out[0].contains("s.nv4 = s.qv4; s.nv5 = s.qv5; if carcilator_rt::native::quad::xl(("),
+            "{out:?}"
+        );
+        assert!(out[0].contains("s.nx4 = s.qx4;") && out[0].contains("s.nx5 = s.qx5;"));
+        assert_eq!(out[1], lines[2]);
+        assert_eq!(out[2], lines[3]);
+        qsplit_reset();
+    }
 }

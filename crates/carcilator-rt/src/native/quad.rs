@@ -991,17 +991,20 @@ pub fn xs_cl_slow(c: usize, items: &[(u64, bool)]) {
 fn xs_cl_dump() {
     use std::sync::atomic::Ordering::Relaxed;
     let mut t: Vec<(usize, u64, u64)> = (0..4096usize)
-        .map(|c| (c, XS_CL[2 * c].load(Relaxed), XS_CL[2 * c + 1].load(Relaxed)))
+        .map(|c| {
+            (
+                c,
+                XS_CL[2 * c].load(Relaxed),
+                XS_CL[2 * c + 1].load(Relaxed),
+            )
+        })
         .filter(|x| x.1 + x.2 > 0)
         .collect();
     if t.is_empty() {
         return;
     }
     let (tf, ts): (u64, u64) = t.iter().fold((0, 0), |a, x| (a.0 + x.1, a.1 + x.2));
-    eprintln!(
-        "CARC_XCL total clusters={} fast={tf} slow={ts}",
-        t.len()
-    );
+    eprintln!("CARC_XCL total clusters={} fast={tf} slow={ts}", t.len());
     t.sort_by_key(|x| std::cmp::Reverse(x.2));
     for (c, f, s) in t.iter().take(40) {
         eprintln!("CARC_XCL cluster={c} fast={f} slow={s}");

@@ -1020,7 +1020,10 @@ fn state_field(b: &[u8], text: &str, i: usize) -> Option<(usize, usize, usize)> 
         (Some(b'q'), Some(b'v' | b'x')) => 4,
         _ => return None,
     };
-    let d = b[i + pre..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let d = b[i + pre..]
+        .iter()
+        .take_while(|c| c.is_ascii_digit())
+        .count();
     let end = i + pre + d;
     if d > 0 && (end >= b.len() || !is_ident(b[end])) {
         return Some((text[i + pre..end].parse::<usize>().ok()?, end, pre));

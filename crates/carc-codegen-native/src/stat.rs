@@ -6592,14 +6592,19 @@ fn plan_with(
             for st in dsteps.iter().take(hi).skip(lo) {
                 let CombStep::Unit(u) = st else {
                     if log {
-                        eprintln!("carc-native: cluster steps {lo}..{hi} has no guarded fast branch: a step that is not a unit");
+                        eprintln!(
+                            "carc-native: cluster steps {lo}..{hi} has no guarded fast branch: a step that is not a unit"
+                        );
                     }
                     return None;
                 };
                 let key = (insts[&u.inst].def.index(), u.unit.index());
                 if u.inst != top {
                     if log {
-                        eprintln!("carc-native: cluster steps {lo}..{hi} has no guarded fast branch: unit u{}_{} of a child instance", key.0, key.1);
+                        eprintln!(
+                            "carc-native: cluster steps {lo}..{hi} has no guarded fast branch: unit u{}_{} of a child instance",
+                            key.0, key.1
+                        );
                     }
                     return None;
                 }
@@ -6626,13 +6631,19 @@ fn plan_with(
                     // a unit with only a four-state body, or one that may leave its fast body
                     Some(_) => {
                         if log {
-                            eprintln!("carc-native: cluster steps {lo}..{hi} has no guarded fast branch: unit u{}_{} may leave its fast body for the four-state body", key.0, key.1);
+                            eprintln!(
+                                "carc-native: cluster steps {lo}..{hi} has no guarded fast branch: unit u{}_{} may leave its fast body for the four-state body",
+                                key.0, key.1
+                            );
                         }
                         return None;
                     }
                     None if quad_units.contains(&key) => {
                         if log {
-                            eprintln!("carc-native: cluster steps {lo}..{hi} has no guarded fast branch: unit u{}_{} has only a four-state body", key.0, key.1);
+                            eprintln!(
+                                "carc-native: cluster steps {lo}..{hi} has no guarded fast branch: unit u{}_{} has only a four-state body",
+                                key.0, key.1
+                            );
                         }
                         return None;
                     }
@@ -6641,7 +6652,9 @@ fn plan_with(
             }
             if any_bail && !redoable(lo, hi) {
                 if log {
-                    eprintln!("carc-native: cluster steps {lo}..{hi} has no guarded fast branch: a unit may leave its fast body and the steps cannot run again from their start");
+                    eprintln!(
+                        "carc-native: cluster steps {lo}..{hi} has no guarded fast branch: a unit may leave its fast body and the steps cannot run again from their start"
+                    );
                 }
                 return None;
             }
@@ -6884,6 +6897,7 @@ fn plan_with(
             let mut fb: HashMap<usize, &crate::fuse::UnitBody> = HashMap::new();
             let mut dset_all: BTreeSet<usize> = BTreeSet::new();
             let mut marks: BTreeSet<usize> = BTreeSet::new();
+            #[allow(clippy::needless_range_loop)]
             for i in lo..hi {
                 let CombStep::Unit(u) = dsteps[i] else {
                     continue;
@@ -6948,11 +6962,17 @@ fn plan_with(
             locals.retain(|v| {
                 let pat = format!("s.qx{v}");
                 !fused.values().any(|t| {
-                    t.match_indices(&pat)
-                        .any(|(p, _)| !t.as_bytes().get(p + pat.len()).is_some_and(u8::is_ascii_digit))
+                    t.match_indices(&pat).any(|(p, _)| {
+                        !t.as_bytes()
+                            .get(p + pat.len())
+                            .is_some_and(u8::is_ascii_digit)
+                    })
                 })
             });
-            dset.retain(|v| fb.values().any(|b| crate::fast::xmarked(&b.text).contains(v)));
+            dset.retain(|v| {
+                fb.values()
+                    .any(|b| crate::fast::xmarked(&b.text).contains(v))
+            });
             let epi: BTreeSet<usize> = dset.difference(&locals).copied().collect();
             fast_plans[c] = Some(FastCl {
                 tests,
@@ -8097,11 +8117,8 @@ fn plan_with(
                 // branch's own locals; a body that cannot be inlined stays a call of its `_f` function), and the
                 // epilogue: the store checks of the `epi` variables were cut out of the bodies, so their unknown
                 // planes and bitmap bits are cleared here, one test of the bitmap words they live in.
-                let flocals: HashMap<usize, String> = plan
-                    .locals
-                    .iter()
-                    .map(|v| (*v, format!("fv{v}")))
-                    .collect();
+                let flocals: HashMap<usize, String> =
+                    plan.locals.iter().map(|v| (*v, format!("fv{v}"))).collect();
                 let mut fast = String::new();
                 if plan.bail {
                     fast.push_str("let mut bail = false; 'fc: { ");
@@ -8157,7 +8174,8 @@ fn plan_with(
                             continue;
                         };
                         *bits.entry(byte).or_default() |= mask;
-                        let clear = if crate::fast::qsplit_w(*v).is_some_and(|w| w > crate::fast::MAX_QUAD)
+                        let clear = if crate::fast::qsplit_w(*v)
+                            .is_some_and(|w| w > crate::fast::MAX_QUAD)
                         {
                             format!("s.qx{v}.fill(0);")
                         } else {
@@ -8184,7 +8202,9 @@ fn plan_with(
                     // would create X): every output counts as changed and the guarded slow sequence runs from its
                     // start (`FastCl::bail`; the steps can run again, `redoable`)
                     let all: String = if late {
-                        (0..groups.len()).map(|gi| format!("f{gi} = true; ")).collect()
+                        (0..groups.len())
+                            .map(|gi| format!("f{gi} = true; "))
+                            .collect()
                     } else {
                         String::new()
                     };

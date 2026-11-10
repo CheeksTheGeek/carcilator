@@ -393,7 +393,10 @@ fn a_cluster_of_dual_units_tests_its_outside_inputs_once() {
 #[test]
 fn a_cluster_fast_branch_clears_unknown_planes_in_its_epilogue() {
     let out = reducer("xspec_cluster_epi", true);
-    assert!(out.contains("a=00110011"), "the input never became known:\n{out}");
+    assert!(
+        out.contains("a=00110011"),
+        "the input never became known:\n{out}"
+    );
     let src = last_source();
     // the fast bodies are inlined (labelled blocks with the cluster's own locals), not called one by one
     assert!(

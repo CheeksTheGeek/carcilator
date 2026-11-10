@@ -1,0 +1,8 @@
+PASS 18.8.element-off-only-that-element
+PASS 18.8.element-rand_mode-read
+PASS 18.8.whole-array-off-then-element-on
+PASS 18.8.whole-array-on-resets-elements
+PASS 18.8.element-index-expression
+PASS 18.8.struct-member-off
+PASS 18.8.struct-whole-off-member-on
+PASS 18.8.struct-whole-on

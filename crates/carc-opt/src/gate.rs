@@ -644,6 +644,8 @@ pub fn run(d: &mut Design, inp: &GateInput) -> GateResult {
         map.push(pid.index());
     }
     def.procs = newprocs;
+    d.remap_static_rng(inp.def, &map);
+    let def = &mut d.defs[inp.def];
     def.drives = def
         .drives
         .iter()

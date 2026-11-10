@@ -88,6 +88,21 @@ pub struct Design {
     /// the driver after elaboration; every back end reads it, so they agree.
     #[serde(default)]
     pub x_initial: bool,
+    /// Static RNG keys fixed before instances were merged (`flatten`): `(procs, inits)` as
+    /// [`Design::static_rng_keys`] computes them, keyed by `(instance, index)` of this design.
+    /// `None`: compute from the instance tree.
+    #[serde(default)]
+    pub static_rng: Option<StaticRng>,
+}
+
+/// Seeds of the static processes and initializer objects of a design whose hierarchy was merged
+/// into one instance; see [`Design::static_rng_keys`].
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default, PartialEq, Eq, Debug)]
+pub struct StaticRng {
+    /// `(instance, process index, key)`.
+    pub procs: Vec<(u32, u32, u64)>,
+    /// `(instance, variable index, key)`.
+    pub inits: Vec<(u32, u32, u64)>,
 }
 
 /// One `$c("...")` / `$cN("...")` whose C++ text the host compiles: the text pieces and the
@@ -167,6 +182,7 @@ impl Design {
             vl_rank: Vec::new(),
             inline_c: Vec::new(),
             x_initial: false,
+            static_rng: None,
         }
     }
 
@@ -213,31 +229,169 @@ impl Design {
         self.vl_rank = rank;
     }
 
-    /// The RNG key of every process, `(instance, process index) -> key` (IEEE 1800-2023 18.14.1:
-    /// each process owns an RNG seeded from a stable identity). The key is the source location of
-    /// the process and its ordinal among the processes with that location in instance order, so a
-    /// design that was flattened (`inline`) gives its processes the keys the hierarchy gives them.
+    /// The RNG key of every process, `(instance, process index) -> key` (IEEE 1800-2023 18.14.1).
+    /// See [`Design::static_rng_keys`].
     pub fn proc_rng_keys(&self) -> std::collections::HashMap<(usize, usize), u64> {
-        let mut seen: std::collections::HashMap<SrcLoc, u64> = std::collections::HashMap::new();
-        let mut out = std::collections::HashMap::new();
+        self.static_rng_keys().0
+    }
+
+    /// The RNG key of every variable initializer that creates a class object, `(instance,
+    /// variable index) -> key` (18.14.1: "static declaration initializer"). See
+    /// [`Design::static_rng_keys`].
+    pub fn var_init_rng_keys(&self) -> std::collections::HashMap<(usize, usize), u64> {
+        self.static_rng_keys().1
+    }
+
+    /// Seeds of the static processes and static initializer objects (IEEE 1800-2023 18.14.1).
+    /// Every instance owns an initialization RNG; the n-th static process (in declaration order)
+    /// takes the n-th value of it, as does every class object created by a variable initializer,
+    /// interleaved with the processes in declaration order. A "value" here is a key derived from
+    /// the hierarchical path of the instance and the ordinal n, mixed with the default seed when
+    /// the RNG is first used; the default seed is implementation-defined (18.14.1), and giving
+    /// each instance its own path-derived stream keeps instances of one module from drawing
+    /// identical numbers. The key does not depend on source positions, only on their order, so an
+    /// edit that keeps the creation order (blank lines, comments), or adds a process or object at
+    /// the end of a module, moves no earlier draw. Processes that are not procedural blocks
+    /// (continuous assignments, sampling and clocking processes) count in an ordinal space of
+    /// their own. A flattened (`inline`) design keeps its instances, so it numbers per instance.
+    #[allow(clippy::type_complexity)]
+    pub fn static_rng_keys(
+        &self,
+    ) -> (
+        std::collections::HashMap<(usize, usize), u64>,
+        std::collections::HashMap<(usize, usize), u64>,
+    ) {
+        if let Some(f) = &self.static_rng {
+            let m = |v: &[(u32, u32, u64)]| {
+                v.iter()
+                    .map(|&(i, p, k)| ((i as usize, p as usize), k))
+                    .collect()
+            };
+            return (m(&f.procs), m(&f.inits));
+        }
+        fn mix(h: u64, x: u64) -> u64 {
+            let h = (h ^ x).wrapping_mul(0x0000_0100_0000_01b3);
+            h ^ (h >> 29)
+        }
+        let mut procs = std::collections::HashMap::new();
+        let mut inits = std::collections::HashMap::new();
+        // the variable initializers of each definition that create an object
+        let mut makes: std::collections::HashMap<DefId, Vec<(u32, u32, u32, usize)>> =
+            std::collections::HashMap::new();
         for (iid, inst) in self.insts.iter_enumerated() {
-            for (pid, p) in self.defs[inst.def].procs.iter_enumerated() {
-                let ord = seen.entry(p.loc).or_default();
-                let mut h = 0xcbf2_9ce4_8422_2325u64;
-                for x in [
-                    u64::from(p.loc.file),
-                    u64::from(p.loc.line),
-                    u64::from(p.loc.col),
-                    *ord,
-                ] {
-                    h = (h ^ x).wrapping_mul(0x0000_0100_0000_01b3);
-                    h ^= h >> 29;
+            let mut names = Vec::new();
+            let mut at = Some(iid);
+            while let Some(i) = at {
+                names.push(self.insts[i].name.to_string());
+                at = self.insts[i].parent;
+            }
+            let mut base = 0xcbf2_9ce4_8422_2325u64;
+            for n in names.iter().rev() {
+                for b in n.bytes().chain(std::iter::once(b'.')) {
+                    base = mix(base, u64::from(b));
                 }
-                *ord += 1;
-                out.insert((iid.index(), pid.index()), h & !(1 << 63));
+            }
+            let def = &self.defs[inst.def];
+            // (space, file, line, col, is-variable, index)
+            let mut ents: Vec<(u8, u32, u32, u32, u8, usize)> = Vec::new();
+            for (pid, p) in def.procs.iter_enumerated() {
+                let space = match p.kind {
+                    ProcKind::Initial
+                    | ProcKind::Final
+                    | ProcKind::Always
+                    | ProcKind::AlwaysComb
+                    | ProcKind::AlwaysLatch
+                    | ProcKind::AlwaysFF => 0,
+                    _ => 2,
+                };
+                ents.push((space, p.loc.file, p.loc.line, p.loc.col, 0, pid.index()));
+            }
+            let creators = makes.entry(inst.def).or_insert_with(|| {
+                def.vars
+                    .iter_enumerated()
+                    .filter(|(_, v)| {
+                        v.init.is_some_and(|b| {
+                            def.bodies[b]
+                                .values
+                                .iter()
+                                .any(|vd| matches!(vd.op, crate::ops::Op::New { .. }))
+                        })
+                    })
+                    .map(|(vid, v)| (v.loc.file, v.loc.line, v.loc.col, vid.index()))
+                    .collect()
+            });
+            for &(f, l, c, vi) in creators.iter() {
+                ents.push((1, f, l, c, 1, vi));
+            }
+            ents.sort();
+            let mut ord = [0u64; 3];
+            for (space, _, _, _, is_var, idx) in ents {
+                let n = ord[usize::from(space)];
+                ord[usize::from(space)] += 1;
+                let h = mix(mix(base, u64::from(space) + 1), n) & !(1 << 63);
+                if is_var == 1 {
+                    inits.insert((iid.index(), idx), h);
+                } else {
+                    procs.insert((iid.index(), idx), h);
+                }
             }
         }
-        out
+        (procs, inits)
+    }
+
+    /// Fix the static RNG keys now (see [`Design::static_rng_keys`]): later passes that renumber
+    /// or drop processes keep them with [`Design::remap_static_rng`], so a process draws the
+    /// same numbers whatever the optimiser removed before it.
+    pub fn compute_static_rng(&mut self) {
+        self.static_rng = None;
+        let (p, i) = self.static_rng_keys();
+        let flat = |m: std::collections::HashMap<(usize, usize), u64>| {
+            let mut v: Vec<(u32, u32, u64)> = m
+                .into_iter()
+                .map(|((a, b), k)| (a as u32, b as u32, k))
+                .collect();
+            v.sort_unstable();
+            v
+        };
+        self.static_rng = Some(StaticRng {
+            procs: flat(p),
+            inits: flat(i),
+        });
+    }
+
+    /// The processes of definition `def` were replaced by the ones listed: `new_to_old[i]` is
+    /// the old index of the new process `i`. Carry the keys of the instances of `def` over.
+    pub fn remap_static_rng(&mut self, def: DefId, new_to_old: &[usize]) {
+        let Some(sr) = self.static_rng.take() else {
+            return;
+        };
+        let insts: std::collections::HashSet<u32> = self
+            .insts
+            .iter_enumerated()
+            .filter(|(_, i)| i.def == def)
+            .map(|(id, _)| id.index() as u32)
+            .collect();
+        let mut old: std::collections::HashMap<(u32, u32), u64> = std::collections::HashMap::new();
+        let mut procs: Vec<(u32, u32, u64)> = Vec::new();
+        for (i, p, k) in sr.procs {
+            if insts.contains(&i) {
+                old.insert((i, p), k);
+            } else {
+                procs.push((i, p, k));
+            }
+        }
+        for &i in &insts {
+            for (new, &o) in new_to_old.iter().enumerate() {
+                if let Some(&k) = old.get(&(i, o as u32)) {
+                    procs.push((i, new as u32, k));
+                }
+            }
+        }
+        procs.sort_unstable();
+        self.static_rng = Some(StaticRng {
+            procs,
+            inits: sr.inits,
+        });
     }
 
     /// Where each `initial` block is started: slot (the process the walk over instances in index

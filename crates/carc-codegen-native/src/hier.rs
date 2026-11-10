@@ -1579,6 +1579,7 @@ pub(crate) fn emit_planned(
     // `init_class_statics`); package and class bodies run with the first top as the instance.
     let mut init_calls = String::new();
     let t0 = design.tops[0].index();
+    let init_keys = design.var_init_rng_keys();
     for (pid, pk) in design.packages.iter_enumerated() {
         for (vid, var) in pk.vars.iter_enumerated() {
             let Some(b) = var.init else { continue };
@@ -1595,6 +1596,7 @@ pub(crate) fn emit_planned(
                 field,
                 ty: var.ty,
                 native: None,
+                rng_key: None,
             };
             emit_init(&mut cx, &mut out, &mut init_calls, e)?;
         }
@@ -1621,6 +1623,7 @@ pub(crate) fn emit_planned(
                 },
                 ty: var.ty,
                 native: native_of(v).map(|w| (v, w)),
+                rng_key: init_keys.get(&(i, v)).copied(),
             };
             emit_init(&mut cx, &mut out, &mut init_calls, e)?;
         }
@@ -1635,6 +1638,7 @@ pub(crate) fn emit_planned(
                 field: format!("cs{}_{i}", cid.index()),
                 ty: c.statics[*i as usize].1,
                 native: None,
+                rng_key: None,
             };
             emit_init(&mut cx, &mut out, &mut init_calls, e)?;
         }
@@ -1960,6 +1964,8 @@ struct InitJob<'a> {
     ty: carc_ir::TypeId,
     /// Held natively by the static partition: (variable, width).
     native: Option<(usize, u32)>,
+    /// The static-initializer RNG key when the initializer creates an object (18.14.1).
+    rng_key: Option<u64>,
 }
 
 /// Emit the function evaluating an initialiser and the start-up call storing its result.
@@ -1986,6 +1992,9 @@ fn emit_init<'a>(
         "fn {}(w: &mut World, k: &mut Kernel<World>) -> {ret} {{\n",
         j.name
     );
+    if let Some(k) = j.rng_key {
+        let _ = writeln!(f, "let _rg = k.ctx.rng_init_scope({k}u64);");
+    }
     for (name, t, init) in em.slots()? {
         let _ = writeln!(f, "let mut {name}: {t} = {init};");
     }

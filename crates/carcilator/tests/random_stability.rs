@@ -102,3 +102,68 @@ fn legacy_random_stream_shares_one_stream() {
         assert_ne!(a, b, "native={native}");
     }
 }
+
+const SEED_BASE: &str = include_str!("../../../tests/lrm/rand/seed_order_18_14_1.sv");
+const SEED_ALT: &str = include_str!("../../../tests/lrm/rand/seed_order_18_14_1.alt.sv");
+
+fn draws(v: Vec<String>) -> Vec<String> {
+    let mut d: Vec<String> = v.into_iter().filter(|l| l.starts_with("D ")).collect();
+    d.sort();
+    d
+}
+
+/// 18.14.1: a static process and a static-initializer object take the next value of the
+/// initialization RNG of their instance, in declaration order: inserting blank and comment lines,
+/// and appending a process, an object and an instance, moves no earlier draw (interpreter and
+/// native code), and both engines draw the same numbers.
+#[test]
+fn creation_order_not_source_position_seeds_static_processes() {
+    let mut per_engine = Vec::new();
+    for native in [false, true] {
+        let a = draws(run(SEED_BASE, native, &[], "sa"));
+        let b = draws(run(SEED_ALT, native, &[], "sb"));
+        assert!(a.len() >= 10, "{a:?}");
+        for l in &a {
+            assert!(b.contains(l), "native={native}: `{l}` moved by the edits");
+        }
+        assert!(b.len() > a.len(), "the appended code draws: {b:?}");
+        per_engine.push((a, b));
+    }
+    assert_eq!(per_engine[0], per_engine[1], "interpreter equals native");
+}
+
+/// Instances of one module do not draw the same numbers (each has its own initialization RNG).
+#[test]
+fn instances_have_their_own_initialization_rng() {
+    let a = draws(run(SEED_BASE, false, &[], "ia"));
+    let sub = |n: &str| {
+        a.iter()
+            .find(|l| l.starts_with(&format!("D sub {n} ")))
+            .cloned()
+            .unwrap()
+    };
+    assert_ne!(
+        sub("t.s0").split_once("t.s0").unwrap().1,
+        sub("t.s1").split_once("t.s1").unwrap().1
+    );
+}
+
+/// A process the native optimiser removes (an `always_comb` whose result nothing reads) keeps
+/// its place in the creation order: the interpreter, which runs it, and native code, which does
+/// not, draw the same numbers.
+#[test]
+fn a_process_removed_by_the_optimiser_keeps_the_keys_of_the_others() {
+    let src = "module t;\n logic u, w;\n always_comb u = w;\n \
+ initial begin #1 $display(\"A %0d\", $urandom); end\n \
+ initial begin #2 $display(\"B %0d\", $urandom); end\nendmodule\n";
+    let i = run(src, false, &[], "di");
+    let n = run(src, true, &[], "dn");
+    assert!(
+        i.iter()
+            .filter(|l| l.starts_with("A ") || l.starts_with("B "))
+            .count()
+            == 2,
+        "{i:?}"
+    );
+    assert_eq!(i, n);
+}

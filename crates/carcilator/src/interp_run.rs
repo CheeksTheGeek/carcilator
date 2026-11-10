@@ -210,6 +210,7 @@ pub fn elaborate(
                     reset_vars: opts.x_initial_set && opts.x_initial == "unique",
                 },
             );
+            d.compute_static_rng();
             Some(d)
         }
         Err(p) => {

@@ -203,6 +203,33 @@ impl Context {
         RngScope(self, prev)
     }
 
+    /// The RNG slot of the static initializer with `key` (18.14.1: an object created by a
+    /// variable initializer is seeded from the initialization RNG of its instance). 0 with
+    /// `--legacy-random-stream`.
+    pub fn rng_init_slot(&mut self, key: u64) -> u32 {
+        if self.rng_legacy {
+            return 0;
+        }
+        let key = key | (1 << 63);
+        if let Some(&s) = self.rng_keys.get(&key) {
+            return s;
+        }
+        let s = UNIT_SLOT | self.unit_rngs.len() as u32;
+        self.rng_keys.insert(key, s);
+        *self.slot_mut(s) = ProcRng { rng: None, key };
+        s
+    }
+
+    /// Run a variable initializer as the static initializer with `key`; the guard puts the
+    /// previous process back.
+    pub fn rng_init_scope(&mut self, key: u64) -> RngScope {
+        let prev = self.cur_rng;
+        if !self.rng_legacy {
+            self.cur_rng = self.rng_init_slot(key);
+        }
+        RngScope(self, prev)
+    }
+
     #[cold]
     #[inline(never)]
     fn unit_slot_slow(&mut self, idx: u32, key: u64) -> u32 {

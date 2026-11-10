@@ -1,0 +1,4 @@
+PASS 18.3.rand-real-range
+PASS 18.3.rand-real-uniform
+PASS 18.4.rand-real-unconstrained-varies
+PASS 18.4.rand-real-inline-constraint

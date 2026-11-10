@@ -123,6 +123,49 @@ pub(crate) struct RArr<'d> {
     /// An associative array: its elements are solved in key order and its size is fixed (18.4:
     /// randomize never adds or removes an element of an associative array).
     pub assoc: bool,
+    /// What the column of an array of structs or class handles reads from each element: the
+    /// members, in order, that lead to the leaf (empty: the elements are the values).
+    pub steps: Vec<Step<'d>>,
+    /// A fixed-size array: its size is never random.
+    pub fixed: bool,
+    /// The symbol whose enum type restricts the values (the property or the member).
+    pub ekey: SymbolId,
+    /// The array property this column belongs to, in `VarTab::groups` (`usize::MAX`: none).
+    pub group: usize,
+    /// An associative array whose elements are arrays (`a[k1][k2]`): the solver array is the
+    /// leaves in key order, outer key first.
+    pub inner: Option<InnerKind>,
+}
+
+/// The arrays inside an associative array of arrays.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InnerKind {
+    /// Associative: its elements are in key order.
+    Assoc,
+    /// Fixed-size (zero based), dynamic or queue: elements by position.
+    Index,
+}
+
+/// One step from an element of an array to a leaf random variable.
+#[derive(Clone)]
+pub(crate) enum Step<'d> {
+    /// The member at this position of an unpacked struct.
+    Field(u32),
+    /// The property of the class object the element handle names.
+    Prop(SSym<'d>),
+}
+
+/// An array of structs or class handles whose random leaves are solver arrays ("columns"),
+/// one per leaf, all with the one size of the array.
+pub(crate) struct RGroup<'d> {
+    pub prop: SSym<'d>,
+    /// The columns, in `VarTab::arrays`.
+    pub cols: Vec<u32>,
+    pub fixed: bool,
+    pub queue: bool,
+    /// The element class when the elements are class handles: its constraints apply to every
+    /// element (18.5.8).
+    pub cls: Option<SSym<'d>>,
 }
 
 /// A random property.
@@ -135,6 +178,9 @@ pub(crate) struct RProp {
     pub dims: Vec<(i32, i32)>,
     pub w: u32,
     pub signed: bool,
+    /// A column of an array of structs or class handles: the property key is the array's key
+    /// followed by the members that lead to the leaf; `dyn_arr` is the column's solver array.
+    pub col: bool,
 }
 
 /// The random variables of a class.
@@ -159,6 +205,12 @@ pub(crate) struct VarTab<'d> {
     /// Properties (by position in `prop_syms`) that are not declared `rand`, listed because an
     /// argument list of `randomize` names them (18.11): never random on their own.
     pub optional: std::collections::HashSet<usize>,
+    /// The arrays of structs or class handles (their columns share a size).
+    pub groups: Vec<RGroup<'d>>,
+    /// The variables that are `real` (fixed-point, see `geom_or_real`).
+    pub reals: std::collections::HashSet<usize>,
+    /// Keys of the properties that are such arrays.
+    pub elems: std::collections::HashSet<Vec<SymbolId>>,
 }
 
 /// Add the variables, constraints' owners and properties of the object the `rand` handle `m`
@@ -201,6 +253,11 @@ fn merge_nested<'d>(tab: &mut VarTab<'d>, m: SSym<'d>, h: SSym<'d>, inner: VarTa
         let mut via = vec![m];
         via.extend(v.via.iter().copied());
         tab.vars.push(RVar { via, ..v });
+    }
+    for r in &inner.reals {
+        if let Some(Some(n)) = remap.get(*r) {
+            tab.reals.insert(*n as usize);
+        }
     }
     for (k, p) in inner.props {
         if p.dyn_arr.is_some() {
@@ -288,6 +345,42 @@ fn fixed_dims<'d>(t: &sv_lang::Type<'d>) -> Option<(Vec<(i32, i32)>, sv_lang::Ty
 fn geom(t: &sv_lang::Type<'_>) -> Option<(u32, bool)> {
     let c = t.canonical();
     (c.is_integral() && !c.is_floating()).then(|| (c.bit_width() as u32, c.is_signed()))
+}
+
+/// Is `t` the 64-bit `real` type?
+fn is_real(t: &sv_lang::Type<'_>) -> bool {
+    let c = t.canonical();
+    c.is_floating() && c.to_sv_string() == "real"
+}
+
+/// `(width, signed)` of the solver variable for an integral type or `real`. A random real is a
+/// fixed-point number: its value times [`REAL_SCALE`], in 64 bits (range about +-5e11, a
+/// resolution of 6e-8), because the solver reasons about integers.
+fn geom_or_real(t: &sv_lang::Type<'_>) -> Option<(u32, bool)> {
+    if is_real(t) {
+        Some((64, true))
+    } else {
+        geom(t)
+    }
+}
+
+/// Fixed-point scale of a random real (see [`geom_or_real`]).
+const REAL_SCALE: f64 = 16_777_216.0;
+
+/// A select between a random property and the member `rand_mode` names (18.8).
+enum Sel<'d> {
+    Index(Expression<'d>),
+    Field(SSym<'d>),
+}
+
+/// A random leaf of the elements of an array of structs or class handles.
+struct Leaf<'d> {
+    key: Vec<SymbolId>,
+    steps: Vec<Step<'d>>,
+    w: u32,
+    signed: bool,
+    ekey: SymbolId,
+    enums: Option<Vec<i128>>,
 }
 
 /// One constraint block of a class chain.
@@ -384,8 +477,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     continue;
                 }
                 let tc = t.canonical();
+                if tc.is_unpacked_array() && self.add_elem_array(&mut tab, m, pidx, &t, stack) {
+                    continue;
+                }
+                // an associative array whose elements are arrays: the solver sees its leaves
+                let nested = if tc.is_associative_array() {
+                    Self::nested_assoc(&tc)
+                } else {
+                    None
+                };
                 if (tc.is_queue() || tc.is_dynamically_sized_array() || tc.is_associative_array())
-                    && let Some(el) = tc.element_type()
+                    && let Some(el) = nested.as_ref().map(|n| n.0).or_else(|| tc.element_type())
                     && let Some((w, signed)) = geom(&el)
                     && w <= MAXW
                 {
@@ -415,10 +517,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         signed,
                         size_var,
                         assoc: tc.is_associative_array(),
+                        steps: Vec::new(),
+                        fixed: false,
+                        ekey: m.id(),
+                        group: usize::MAX,
+                        inner: nested.map(|n| n.1),
                     });
                     tab.props.insert(
                         vec![m.id()],
                         RProp {
+                            col: false,
                             first: size_var,
                             dyn_arr: Some(k),
                             dims: Vec::new(),
@@ -440,7 +548,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     continue;
                 };
                 let total: u64 = dims.iter().map(|d| u64::from(dim_len(*d))).product();
-                let Some((w, signed)) = geom(&el) else {
+                let Some((w, signed)) = geom_or_real(&el) else {
                     tab.prop_syms.push(m);
                     tab.unsupported
                         .push(format!("{} ({})", m.name(), t.to_sv_string()));
@@ -457,6 +565,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     tab.enums.insert(m.id(), vals);
                 }
                 let first = tab.vars.len() as u32;
+                if is_real(&el) {
+                    for j in 0..total {
+                        tab.reals.insert((first as u64 + j) as usize);
+                    }
+                }
                 for flat in 0..total {
                     let mut path = Vec::new();
                     let mut rest = flat;
@@ -482,6 +595,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 tab.props.insert(
                     vec![m.id()],
                     RProp {
+                        col: false,
                         first,
                         dyn_arr: None,
                         dims,
@@ -492,6 +606,256 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
         tab
+    }
+
+    /// The leaf element type and kind of the arrays inside the associative array type `tc`
+    /// (`int a[string][int]`, `int a[string][2]`, `int a[int][$]`), when its elements are
+    /// one-dimensional arrays of integral values.
+    fn nested_assoc(tc: &sv_lang::Type<'d>) -> Option<(sv_lang::Type<'d>, InnerKind)> {
+        let inner = tc.element_type()?.canonical();
+        if !inner.is_unpacked_array() {
+            return None;
+        }
+        if inner.is_associative_array() {
+            let leaf = inner.element_type()?;
+            return geom(&leaf).map(|_| (leaf, InnerKind::Assoc));
+        }
+        if inner.is_queue() || inner.is_dynamically_sized_array() {
+            let leaf = inner.element_type()?;
+            return geom(&leaf).map(|_| (leaf, InnerKind::Index));
+        }
+        let (dims, leaf) = fixed_dims(&inner)?;
+        (dims.len() == 1 && dims[0].0 == 0 && dims[0].1 >= 0 && geom(&leaf).is_some())
+            .then_some((leaf, InnerKind::Index))
+    }
+
+    /// The random leaves of the elements of an array of unpacked structs (`all`: every member is
+    /// random, the struct type declares none itself).
+    #[allow(clippy::too_many_arguments)]
+    fn struct_leaves(
+        &mut self,
+        tab: &mut VarTab<'d>,
+        mname: &str,
+        st: &sv_lang::Type<'d>,
+        all: bool,
+        key: Vec<SymbolId>,
+        steps: Vec<Step<'d>>,
+        out: &mut Vec<Leaf<'d>>,
+    ) {
+        tab.structs.insert(key.clone());
+        for (i, f) in st.fields().enumerate() {
+            let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
+                continue;
+            };
+            if f.field_rand_mode() == sv_lang::RandMode::None && !all {
+                continue;
+            }
+            let mut k = key.clone();
+            k.push(f.id());
+            let mut sp = steps.clone();
+            sp.push(Step::Field(i as u32));
+            let fc = ft.canonical();
+            if fc.is_unpacked_struct() {
+                let nested_all = !struct_has_rand(&fc);
+                self.struct_leaves(tab, mname, &fc, nested_all, k, sp, out);
+                continue;
+            }
+            let leaf =
+                match fixed_dims(&ft) {
+                    Some((dims, el)) if dims.is_empty() => geom(&el)
+                        .filter(|(w, _)| *w <= MAXW)
+                        .map(|(w, signed)| Leaf {
+                            key: k,
+                            steps: sp,
+                            w,
+                            signed,
+                            ekey: f.id(),
+                            enums: el.canonical().is_enum().then(|| enum_values(&el)),
+                        }),
+                    _ => None,
+                };
+            match leaf {
+                Some(l) => out.push(l),
+                None => {
+                    tab.unsupported
+                        .push(format!("{mname}[].{} ({})", f.name(), ft.to_sv_string()))
+                }
+            }
+        }
+    }
+
+    /// An array (fixed-size, dynamic or queue) of unpacked structs or class handles: every random
+    /// leaf of the elements is a solver array of its own (a "column"), all with the size of the
+    /// array, so `a[i].f` is `Elem(column, i)`. Returns false when the element type is neither.
+    fn add_elem_array(
+        &mut self,
+        tab: &mut VarTab<'d>,
+        m: SSym<'d>,
+        pidx: usize,
+        t: &sv_lang::Type<'d>,
+        stack: &mut Vec<SymbolId>,
+    ) -> bool {
+        let tc = t.canonical();
+        if tc.is_associative_array() {
+            return false;
+        }
+        let queue = tc.is_queue();
+        let (el, fixed) = if queue || tc.is_dynamically_sized_array() {
+            let Some(el) = tc.element_type() else {
+                return false;
+            };
+            (el.canonical(), false)
+        } else {
+            match fixed_dims(t) {
+                Some((dims, el)) if dims.len() == 1 => {
+                    if dim_len(dims[0]) > 4096 {
+                        return false;
+                    }
+                    (el.canonical(), true)
+                }
+                _ => return false,
+            }
+        };
+        let is_class = el.is_class();
+        if !is_class && !el.is_unpacked_struct() {
+            return false;
+        }
+        tab.prop_syms.push(m);
+        let mname = m.name().to_string();
+        let mut leaves: Vec<Leaf<'d>> = Vec::new();
+        let mut cls = None;
+        if is_class {
+            let h = el.as_symbol();
+            if !self.can_flatten(h, stack) {
+                tab.unsupported.push(format!(
+                    "{mname} (array of handles of a class that is derived from)"
+                ));
+                return true;
+            }
+            stack.push(h.id());
+            let inner = self.var_table_in(h, stack);
+            stack.pop();
+            cls = Some(h);
+            for (i, v) in inner.vars.iter().enumerate() {
+                if v.size_of.is_some()
+                    || !v.via.is_empty()
+                    || !v.path.is_empty()
+                    || inner.reals.contains(&i)
+                {
+                    continue;
+                }
+                let Some(ik) = inner
+                    .props
+                    .iter()
+                    .filter(|(_, p)| {
+                        p.first == i as u32 && p.dyn_arr.is_none() && p.dims.is_empty()
+                    })
+                    .map(|(k, _)| k)
+                    .next()
+                else {
+                    continue;
+                };
+                let mut key = vec![m.id()];
+                key.extend(ik.iter().cloned());
+                let mut steps = vec![Step::Prop(v.prop)];
+                steps.extend(v.fpath.iter().map(|f| Step::Field(*f)));
+                leaves.push(Leaf {
+                    key,
+                    steps,
+                    w: v.w,
+                    signed: v.signed,
+                    ekey: v.ekey.clone(),
+                    enums: inner.enums.get(&v.ekey).cloned(),
+                });
+            }
+            for k in &inner.structs {
+                let mut full = vec![m.id()];
+                full.extend(k.iter().cloned());
+                tab.structs.insert(full);
+            }
+            if !inner.arrays.is_empty()
+                || !inner.nested.is_empty()
+                || !inner.subs.is_empty()
+                || !inner.unsupported.is_empty()
+            {
+                tab.unsupported.push(format!(
+                    "{mname}[] (members of the element class that are arrays or handles)"
+                ));
+            }
+        } else {
+            let all = !struct_has_rand(&el);
+            self.struct_leaves(tab, &mname, &el, all, vec![m.id()], Vec::new(), &mut leaves);
+        }
+        if leaves.is_empty() {
+            return true;
+        }
+        let gidx = tab.groups.len();
+        let size_var = tab.vars.len() as u32;
+        let k0 = tab.arrays.len() as u32;
+        tab.vars.push(RVar {
+            prop: m,
+            pidx,
+            path: Vec::new(),
+            w: 32,
+            signed: false,
+            randc: false,
+            size_of: Some(k0),
+            via: Vec::new(),
+            fpath: Vec::new(),
+            ekey: m.id(),
+        });
+        let mut cols = Vec::new();
+        for (j, leaf) in leaves.iter().enumerate() {
+            let k = k0 + j as u32;
+            cols.push(k);
+            if let Some(v) = &leaf.enums {
+                tab.enums.insert(leaf.ekey.clone(), v.clone());
+            }
+            tab.arrays.push(RArr {
+                prop: m,
+                pidx,
+                w: leaf.w,
+                signed: leaf.signed,
+                size_var,
+                assoc: false,
+                steps: leaf.steps.clone(),
+                fixed,
+                ekey: leaf.ekey.clone(),
+                group: gidx,
+                inner: None,
+            });
+            tab.props.insert(
+                leaf.key.clone(),
+                RProp {
+                    col: true,
+                    first: size_var,
+                    dyn_arr: Some(k),
+                    dims: Vec::new(),
+                    w: leaf.w,
+                    signed: leaf.signed,
+                },
+            );
+        }
+        tab.props.insert(
+            vec![m.id()],
+            RProp {
+                col: false,
+                first: size_var,
+                dyn_arr: Some(k0),
+                dims: Vec::new(),
+                w: leaves[0].w,
+                signed: leaves[0].signed,
+            },
+        );
+        tab.elems.insert(vec![m.id()]);
+        tab.groups.push(RGroup {
+            prop: m,
+            cols,
+            fixed,
+            queue,
+            cls,
+        });
+        true
     }
 
     /// The random members of the unpacked struct `st` (the value of property `m`, reached by the
@@ -577,6 +941,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             tab.props.insert(
                 k,
                 RProp {
+                    col: false,
                     first,
                     dyn_arr: None,
                     dims,
@@ -760,6 +1125,10 @@ pub(crate) struct Pb<'d> {
     /// Loop variables of `foreach` over an associative array: they are keys, which the solver
     /// does not model (only `a[i]` is supported).
     pub assoc_syms: HashSet<SymbolId>,
+    /// The solver array a key loop variable iterates (see `assoc_syms`), and the arrays made
+    /// for the keys of an associative array (array number to key array number).
+    pub assoc_arr: HashMap<SymbolId, u32>,
+    pub key_arrs: HashMap<u32, u32>,
     /// The iterator variable of an array reduction `with (...)`: symbol to (array, slot).
     pub items: HashMap<SymbolId, (u32, u32)>,
     /// The iterator of a reduction over a fixed-size array being unrolled: symbol to
@@ -784,6 +1153,9 @@ pub(crate) struct Pb<'d> {
     pub frozen: Vec<u32>,
     /// The argument that is 0 in the first solve and 1 in the second.
     pub phase_arg: Option<u32>,
+    /// The loop slot of the element whose class's constraints are being translated (an array of
+    /// class handles): a member of the element is the column's value at that position.
+    pub cur_elem: Option<u32>,
 }
 
 impl<'d> Pb<'d> {
@@ -800,6 +1172,8 @@ impl<'d> Pb<'d> {
             loop_slots: HashMap::new(),
             next_slot: 0,
             assoc_syms: HashSet::new(),
+            assoc_arr: HashMap::new(),
+            key_arrs: HashMap::new(),
             items: HashMap::new(),
             fitems: HashMap::new(),
             recv_sym: None,
@@ -810,6 +1184,7 @@ impl<'d> Pb<'d> {
             calls: Vec::new(),
             frozen: Vec::new(),
             phase_arg: None,
+            cur_elem: None,
         }
     }
 }
@@ -1016,6 +1391,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             e = e.conversion_operand()?;
         }
         let mut k = match e.kind() {
+            // `items[i]`: an element of an array of structs or handles
+            EK::ElementSelect => {
+                let k = self.rand_ref(pb, e.select_value()?)?;
+                return pb.tab.elems.contains(&k).then_some(k);
+            }
             EK::NamedValue => {
                 let s = e.referenced_symbol()?;
                 let mut k = pb.prefix.clone();
@@ -1117,6 +1497,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     pub(crate) fn rtr(&mut self, pb: &mut Pb<'d>, e: Expression<'d>) -> Option<Node> {
         let sp = e.source_range();
         let t = e.expr_type()?;
+        if is_real(&t) {
+            return self.rtr_real(pb, e);
+        }
         let Some((w, s)) = geom(&t) else {
             return self.rbad(pb, sp, "operand of a non-integral type");
         };
@@ -1131,7 +1514,26 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             && let Some(sym) = e.referenced_symbol()
         {
             if pb.assoc_syms.contains(&sym.id()) {
-                return self.rbad(pb, sp, "key of an associative array used as a value");
+                // the key as a value: the keys of the array in key order, as a constant array
+                let (Some(&k), Some(&slot)) =
+                    (pb.assoc_arr.get(&sym.id()), pb.loop_slots.get(&sym.id()))
+                else {
+                    return self.rbad(pb, sp, "key of an associative array used as a value");
+                };
+                let kk = self.key_array(pb, k)?;
+                let (kw, ks) = {
+                    let a = &pb.tab.arrays[kk as usize];
+                    (a.w, a.signed)
+                };
+                let elem = Node::new(
+                    kw,
+                    ks,
+                    K::Elem(kk, Box::new(Node::new(32, true, K::Loop(slot)))),
+                );
+                if (kw, ks) == (w, s) {
+                    return Some(elem);
+                }
+                return Some(Node::new(w, s, K::Cast(Box::new(elem))));
             }
             if let Some(&slot) = pb.loop_slots.get(&sym.id()) {
                 return Some(Node::new(w, s, K::Loop(slot)));
@@ -1145,6 +1547,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         }
         if !self.mentions_rand(pb, e) && !self.mentions_loop(pb, e) {
+            if pb.cur_elem.is_some() && Self::names_member(e) {
+                // a state member of the element object differs from element to element
+                return self.rbad(pb, sp, "state member of an element object");
+            }
             // (a constant wider than the solver's integers goes through an argument, which the
             // run-time resolves into a limb constant)
             if w <= MAXW
@@ -1154,6 +1560,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             let v = self.expr(e);
             return Some(self.state_arg(pb, v, w, s));
+        }
+        if let Some(n) = self.elem_node(pb, e) {
+            return Some(n);
         }
         if let Some((v, vw, vs)) = self.var_of_expr(pb, e) {
             return Some(Node::new(vw, vs, K::Var(v)));
@@ -1285,6 +1694,122 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             EK::Call => self.rtr_call(pb, e, w, s),
             _ => self.rbad(pb, sp, &format!("{:?} over a random variable", e.kind())),
         }
+    }
+
+    /// A `real` value as a fixed-point integer (the value times [`REAL_SCALE`]).
+    fn real_to_fixed(&mut self, v: ValueId) -> ValueId {
+        let real = self.b.types().real();
+        let it = self.b.types().bits(64, true, false);
+        let sc = self.b.konst(real, Const::Real(REAL_SCALE));
+        let m = self
+            .b
+            .emit(real, Op::RealBin(carc_ir::RealBinOp::Mul, v, sc));
+        self.b.emit(it, Op::RealToInt(m))
+    }
+
+    /// A fixed-point integer back to a value of the real type `ty`.
+    fn fixed_to_real(&mut self, v: ValueId, ty: TypeId) -> ValueId {
+        let real = self.b.types().real();
+        let r = self.b.emit(real, Op::IntToReal(v));
+        let sc = self.b.konst(real, Const::Real(REAL_SCALE));
+        let d = self
+            .b
+            .emit(real, Op::RealBin(carc_ir::RealBinOp::Div, r, sc));
+        self.convert(d, ty)
+    }
+
+    /// A `real` expression as a fixed-point solver node: a constant or state value is converted
+    /// when the call starts, a random real is its variable, and sums, differences, negation and
+    /// conversions of integral values are translated.
+    fn rtr_real(&mut self, pb: &mut Pb<'d>, e: Expression<'d>) -> Option<Node> {
+        let sp = e.source_range();
+        if !self.mentions_rand(pb, e) && !self.mentions_loop(pb, e) {
+            let v = self.expr(e);
+            let f = self.real_to_fixed(v);
+            return Some(self.state_arg(pb, f, 64, true));
+        }
+        if let Some((v, vw, vs)) = self.var_of_expr(pb, e) {
+            return Some(Node::new(vw, vs, K::Var(v)));
+        }
+        match e.kind() {
+            EK::Conversion => {
+                let op = e.conversion_operand()?;
+                let ot = op.expr_type()?;
+                if is_real(&ot) {
+                    return self.rtr_real(pb, op);
+                }
+                if geom(&ot).is_some() {
+                    let inner = self.rtr(pb, op)?;
+                    let wide = Node::new(64, true, K::Cast(Box::new(inner)));
+                    let k = Node::konst(64, true, REAL_SCALE as i128);
+                    return Some(Node::bin(Bin::Mul, 64, true, wide, k));
+                }
+                self.rbad(pb, sp, "conversion to real")
+            }
+            EK::UnaryOp if e.unary_op() == Some(UnaryOp::Minus) => {
+                let a = self.rtr_real(pb, e.operand()?)?;
+                Some(Node::new(64, true, K::Un(Un::Neg, Box::new(a))))
+            }
+            EK::UnaryOp if e.unary_op() == Some(UnaryOp::Plus) => self.rtr_real(pb, e.operand()?),
+            EK::BinaryOp if matches!(e.binary_op(), Some(BinaryOp::Add | BinaryOp::Subtract)) => {
+                let a = self.rtr_real(pb, e.left()?)?;
+                let b = self.rtr_real(pb, e.right()?)?;
+                let op = if e.binary_op() == Some(BinaryOp::Add) {
+                    Bin::Add
+                } else {
+                    Bin::Sub
+                };
+                Some(Node::bin(op, 64, true, a, b))
+            }
+            _ => self.rbad(pb, sp, "operator on a random real"),
+        }
+    }
+
+    /// Does `e` name a non-static class property?
+    fn names_member(e: Expression<'d>) -> bool {
+        if e.kind() == EK::NamedValue
+            && let Some(s) = e.referenced_symbol()
+            && s.kind() == YK::ClassProperty
+            && s.variable_lifetime() != sv_lang::VariableLifetime::Static
+        {
+            return true;
+        }
+        e.as_sem_node()
+            .children()
+            .into_iter()
+            .filter_map(|c| c.as_expression())
+            .any(Self::names_member)
+    }
+
+    /// `a[i].f`: the leaf `f` of element `i` of an array of structs or class handles (a member
+    /// of the element inside the element class's own constraints), as the value of the column
+    /// at that position.
+    fn elem_node(&mut self, pb: &mut Pb<'d>, e: Expression<'d>) -> Option<Node> {
+        let id = self.rand_ref(pb, e)?;
+        let (k, w, s) = {
+            let p = pb.tab.props.get(&id)?;
+            if !p.col {
+                return None;
+            }
+            (p.dyn_arr?, p.w, p.signed)
+        };
+        // the selector of the element select the member chain starts at
+        let mut cur = e;
+        let sel = loop {
+            match cur.kind() {
+                EK::MemberAccess => {
+                    cur = cur.operands().first().copied().or_else(|| cur.operand())?;
+                }
+                EK::Conversion => cur = cur.conversion_operand()?,
+                EK::ElementSelect => break Some(cur.selector()?),
+                _ => break None,
+            }
+        };
+        let idx = match sel {
+            Some(sel) => self.rtr(pb, sel)?,
+            None => Node::new(32, true, K::Loop(pb.cur_elem?)),
+        };
+        Some(Node::new(w, s, K::Elem(k, Box::new(idx))))
     }
 
     fn inside_item(
@@ -1435,6 +1960,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     fn array_mux(&mut self, pb: &mut Pb<'d>, e: Expression<'d>) -> Option<Node> {
         let sp = e.source_range();
         let (w, s) = geom(&e.expr_type()?)?;
+        if e.select_value()?.kind() == EK::ElementSelect {
+            return match self.assoc2_node(pb, e, w, s) {
+                Some(n) => Some(n),
+                None => self.rbad(pb, sp, "nested array select"),
+            };
+        }
         let sel = e.selector()?;
         let base = e.select_value()?;
         let id = self.rand_ref(pb, base)?;
@@ -1600,6 +2131,595 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let e = lw.b.read(BodyBuilder::index(Place::Local(sq), i), elem);
             lw.b.write(BodyBuilder::index(arr2.clone(), kv), e, WriteKind::Blocking);
         });
+    }
+
+    /// The element type of an array type (fixed-size, dynamic or queue).
+    fn arr_elem(&mut self, aty: TypeId) -> Option<TypeId> {
+        match self.b.types().get(aty) {
+            carc_ir::Type::Unpacked { elem, .. }
+            | carc_ir::Type::Dynamic { elem }
+            | carc_ir::Type::Queue { elem, .. } => Some(*elem),
+            _ => None,
+        }
+    }
+
+    /// The type of the leaf the `steps` reach from a value of type `ty`.
+    fn steps_type(&mut self, mut ty: TypeId, steps: &[Step<'d>]) -> Option<TypeId> {
+        for st in steps {
+            ty = match st {
+                Step::Field(i) => match self.b.types().get(ty).clone() {
+                    carc_ir::Type::Struct { fields } => fields.get(*i as usize)?.1,
+                    _ => return None,
+                },
+                Step::Prop(p) => self.cx.classes.field.get(&p.id())?.2,
+            };
+        }
+        Some(ty)
+    }
+
+    /// Emit `for i in 0..n { body(i) }` (`n` is an `int`).
+    fn for_n(&mut self, n: ValueId, mut body: impl FnMut(&mut Self, ValueId)) {
+        use carc_ir::BinOp;
+        let int_t = self.b.types().bits(32, true, false);
+        let il = self.b.local("$fi", int_t);
+        let zero = self.b.sint(32, 0);
+        self.b.write(Place::Local(il), zero, WriteKind::Blocking);
+        let (head, bodyb, exit) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(head);
+        self.b.switch_to(head);
+        let i = self.b.read(Place::Local(il), int_t);
+        let c = self.b.bin(BinOp::Lt, i, n);
+        self.b.branch(c, bodyb, exit);
+        self.b.switch_to(bodyb);
+        let i = self.b.read(Place::Local(il), int_t);
+        body(self, i);
+        let i = self.b.read(Place::Local(il), int_t);
+        let one = self.b.sint(32, 1);
+        let i1 = self.b.bin(BinOp::Add, i, one);
+        self.b.write(Place::Local(il), i1, WriteKind::Blocking);
+        self.b.jump(head);
+        self.b.switch_to(exit);
+    }
+
+    /// Walk `steps` from the element place `p` (of type `ty`) and call `then(place, leaf type)`
+    /// there; the walk stops, and `then` is not emitted, when a class handle on the way is null.
+    fn at_leaf(
+        &mut self,
+        p: Place,
+        ty: TypeId,
+        steps: &[Step<'d>],
+        then: impl FnOnce(&mut Self, Place, TypeId),
+    ) {
+        let bt = self.b.types().bits(1, false, false);
+        let skip = self.b.new_block();
+        let (mut place, mut ty) = (p, ty);
+        for st in steps {
+            match st {
+                Step::Field(i) => {
+                    if let carc_ir::Type::Struct { fields } = self.b.types().get(ty).clone() {
+                        ty = fields[*i as usize].1;
+                    }
+                    place = Place::Field(Box::new(place), *i);
+                }
+                Step::Prop(prop) => {
+                    let Some(&(_, fid, fty)) = self.cx.classes.field.get(&prop.id()) else {
+                        self.b.jump(skip);
+                        self.b.switch_to(skip);
+                        return;
+                    };
+                    let h = self.b.read(place, ty);
+                    let null = self.b.konst(ty, Const::Null);
+                    let isnull = self.handle_compare(h, null, false, bt);
+                    let cont = self.b.new_block();
+                    self.b.branch(isnull, skip, cont);
+                    self.b.switch_to(cont);
+                    place = Place::ClassField(h, fid);
+                    ty = fty;
+                }
+            }
+        }
+        then(self, place, ty);
+        self.b.jump(skip);
+        self.b.switch_to(skip);
+    }
+
+    /// The values of the column that `steps` select from the array at `arr` (of type `aty`) as a
+    /// queue, one per element (0 where a handle on the way is null).
+    fn col_gather(&mut self, arr: &Place, aty: TypeId, steps: &[Step<'d>], w: u32) -> ValueId {
+        let Some(elem) = self.arr_elem(aty) else {
+            return self.b.konst(aty, Const::Null);
+        };
+        let Some(leaf) = self.steps_type(elem, steps) else {
+            return self.b.konst(aty, Const::Null);
+        };
+        let qt = self.b.types().intern(carc_ir::Type::Queue {
+            elem: leaf,
+            bound: None,
+        });
+        let void = self.b.types().void();
+        let int_t = self.b.types().bits(32, true, false);
+        let q = self.b.local("$cq", qt);
+        let gv = self.b.local("$gv", leaf);
+        let n = self.b.emit(
+            int_t,
+            Op::Agg {
+                op: carc_ir::AggOp::Size,
+                target: arr.clone(),
+                args: Vec::new(),
+                with: None,
+            },
+        );
+        let arr2 = arr.clone();
+        let steps2 = steps.to_vec();
+        self.for_n(n, |lw, i| {
+            let z = lw.b.uint(w.max(1), 0);
+            let z = lw.convert(z, leaf);
+            lw.b.write(Place::Local(gv), z, WriteKind::Blocking);
+            let ep = BodyBuilder::index(arr2.clone(), i);
+            lw.at_leaf(ep, elem, &steps2, |lw, place, ty| {
+                let v = lw.b.read(place, ty);
+                lw.b.write(Place::Local(gv), v, WriteKind::Blocking);
+            });
+            let v = lw.b.read(Place::Local(gv), leaf);
+            lw.b.emit(
+                void,
+                Op::Agg {
+                    op: carc_ir::AggOp::PushBack,
+                    target: Place::Local(q),
+                    args: vec![v],
+                    with: None,
+                },
+            );
+        });
+        self.b.read(Place::Local(q), qt)
+    }
+
+    /// Resize the array at `p` to `n` elements as `randomize` does (18.4): a dynamic array is
+    /// copied into a new one, a queue loses or gains elements at the back (new ones take the
+    /// default value, a null handle for handles).
+    fn resize_arr(&mut self, p: &Place, aty: TypeId, n: ValueId, queue: bool) {
+        use carc_ir::BinOp;
+        let int_t = self.b.types().bits(32, true, false);
+        let size = |lw: &mut Self| {
+            lw.b.emit(
+                int_t,
+                Op::Agg {
+                    op: carc_ir::AggOp::Size,
+                    target: p.clone(),
+                    args: Vec::new(),
+                    with: None,
+                },
+            )
+        };
+        if !queue {
+            let old = self.b.read(p.clone(), aty);
+            let nv = self.b.emit(
+                aty,
+                Op::New {
+                    ty: aty,
+                    args: vec![n, old],
+                },
+            );
+            self.b.write(p.clone(), nv, WriteKind::Blocking);
+            return;
+        }
+        let Some(elem) = self.arr_elem(aty) else {
+            return;
+        };
+        let void = self.b.types().void();
+        // shrink
+        let (h1, b1, e1) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(h1);
+        self.b.switch_to(h1);
+        let cur = size(self);
+        let c = self.b.bin(BinOp::Gt, cur, n);
+        self.b.branch(c, b1, e1);
+        self.b.switch_to(b1);
+        self.b.emit(
+            elem,
+            Op::Agg {
+                op: carc_ir::AggOp::PopBack,
+                target: p.clone(),
+                args: Vec::new(),
+                with: None,
+            },
+        );
+        self.b.jump(h1);
+        self.b.switch_to(e1);
+        // grow
+        let def = self.b.local("$rz_def", elem);
+        let (h2, b2, e2) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(h2);
+        self.b.switch_to(h2);
+        let cur = size(self);
+        let c = self.b.bin(BinOp::Lt, cur, n);
+        self.b.branch(c, b2, e2);
+        self.b.switch_to(b2);
+        let dv = self.b.read(Place::Local(def), elem);
+        self.b.emit(
+            void,
+            Op::Agg {
+                op: carc_ir::AggOp::PushBack,
+                target: p.clone(),
+                args: vec![dv],
+                with: None,
+            },
+        );
+        self.b.jump(h2);
+        self.b.switch_to(e2);
+    }
+
+    /// Write the solved columns of the array group `g` back into the array at `p` (of type
+    /// `aty`): resize it to the solved size, then store each leaf.
+    fn group_scatter(&mut self, pb: &Pb<'d>, g: usize, p: &Place, aty: TypeId, res: ValueId) {
+        let int_t = self.b.types().bits(32, true, false);
+        let Some(elem) = self.arr_elem(aty) else {
+            return;
+        };
+        let cols = pb.tab.groups[g].cols.clone();
+        let (fixed, queue) = (pb.tab.groups[g].fixed, pb.tab.groups[g].queue);
+        let mut qs = Vec::new();
+        for &k in &cols {
+            let (steps, w) = {
+                let a = &pb.tab.arrays[k as usize];
+                (a.steps.clone(), a.w)
+            };
+            let Some(leaf) = self.steps_type(elem, &steps) else {
+                return;
+            };
+            let qt = self.b.types().intern(carc_ir::Type::Queue {
+                elem: leaf,
+                bound: None,
+            });
+            let sq = self.b.local("$cs", qt);
+            let v = self.sys_emit(
+                qt,
+                SysFn::RandOut(RandOut::Arr { idx: k, w }),
+                vec![Arg::Val(res)],
+            );
+            self.b.write(Place::Local(sq), v, WriteKind::Blocking);
+            qs.push((sq, qt, leaf, steps));
+        }
+        let Some(&(sq0, ..)) = qs.first() else {
+            return;
+        };
+        let n = self.b.emit(
+            int_t,
+            Op::Agg {
+                op: carc_ir::AggOp::Size,
+                target: Place::Local(sq0),
+                args: Vec::new(),
+                with: None,
+            },
+        );
+        if !fixed {
+            let cur = self.b.emit(
+                int_t,
+                Op::Agg {
+                    op: carc_ir::AggOp::Size,
+                    target: p.clone(),
+                    args: Vec::new(),
+                    with: None,
+                },
+            );
+            let ne = self.b.bin(carc_ir::BinOp::Ne, cur, n);
+            let (rz, after) = (self.b.new_block(), self.b.new_block());
+            self.b.branch(ne, rz, after);
+            self.b.switch_to(rz);
+            self.resize_arr(p, aty, n, queue);
+            self.b.jump(after);
+            self.b.switch_to(after);
+        }
+        for (sq, _, leaf, steps) in qs {
+            let p2 = p.clone();
+            self.for_n(n, |lw, i| {
+                let e = lw.b.read(BodyBuilder::index(Place::Local(sq), i), leaf);
+                let ep = BodyBuilder::index(p2.clone(), i);
+                lw.at_leaf(ep, elem, &steps, |lw, place, _| {
+                    lw.b.write(place, e, WriteKind::Blocking);
+                });
+            });
+        }
+    }
+
+    /// The solver array holding the keys of the associative array `k` in key order, as constants
+    /// (an inactive array): made when a constraint uses a key as a value. Only the program of the
+    /// class declares arrays, so this is only possible while it is being built.
+    fn key_array(&mut self, pb: &mut Pb<'d>, k: u32) -> Option<u32> {
+        if let Some(&kk) = pb.key_arrs.get(&k) {
+            return Some(kk);
+        }
+        let sp = self.last_span.unwrap_or_default();
+        let (prop, pidx, size_var) = {
+            let a = &pb.tab.arrays[k as usize];
+            (a.prop, a.pidx, a.size_var)
+        };
+        let aty_sym = prop
+            .declared_type()
+            .or_else(|| prop.value_type())?
+            .canonical();
+        let key_t = aty_sym.associative_index_type();
+        let Some((kw, ks)) = key_t.as_ref().and_then(geom).filter(|(w, _)| *w <= MAXW) else {
+            return self
+                .rbad(pb, sp, "key of an associative array that is not an integer")
+                .map(|_| unreachable!());
+        };
+        if !pb.degrade || pb.tab.arrays.len() != pb.prog.arrays.len() {
+            return self
+                .rbad(
+                    pb,
+                    sp,
+                    "key of an associative array used as a value in an inline constraint",
+                )
+                .map(|_| unreachable!());
+        }
+        let &(_, fid, fty) = self.cx.classes.field.get(&prop.id())?;
+        let this = self.this_value(sp)?;
+        let place = Place::ClassField(this, fid);
+        let (_, key, qt) = self.assoc_types(fty)?;
+        let kq_t = self.b.types().intern(carc_ir::Type::Queue {
+            elem: key,
+            bound: None,
+        });
+        let _ = qt;
+        let void = self.b.types().void();
+        let q = self.b.local("$kq", kq_t);
+        self.assoc_each(&place, key, |lw, kv, _| {
+            lw.b.emit(
+                void,
+                Op::Agg {
+                    op: carc_ir::AggOp::PushBack,
+                    target: Place::Local(q),
+                    args: vec![kv],
+                    with: None,
+                },
+            );
+        });
+        let qv = self.b.read(Place::Local(q), kq_t);
+        pb.prog
+            .args
+            .push((kw | carcilator_rt::solve::ARG_ARRAY, ks));
+        pb.args.push(qv);
+        let cur = (pb.args.len() - 1) as u32;
+        let off = self.b.uint(1, 0);
+        let off = match self.state_arg(pb, off, 1, false).k {
+            K::Arg(i) => i,
+            _ => 0,
+        };
+        let kk = pb.tab.arrays.len() as u32;
+        pb.prog.arrays.push(carcilator_rt::solve::ArrDecl {
+            w: kw,
+            s: ks,
+            size_var,
+            cur,
+            mode: Some(off),
+        });
+        pb.tab.arrays.push(RArr {
+            prop,
+            pidx,
+            w: kw,
+            signed: ks,
+            size_var,
+            assoc: true,
+            steps: Vec::new(),
+            fixed: true,
+            ekey: prop.id(),
+            group: usize::MAX,
+            inner: None,
+        });
+        pb.key_arrs.insert(k, kk);
+        Some(kk)
+    }
+
+    /// The key type of an associative array of arrays, the key type of the inner associative
+    /// array (None: the inner array is indexed by position), and the leaf type.
+    fn inner_ctx(&mut self, aty: TypeId) -> Option<(TypeId, Option<TypeId>, TypeId)> {
+        let (inner, k1) = match self.b.types().get(aty) {
+            carc_ir::Type::Assoc {
+                elem,
+                key: Some(key),
+            } => (*elem, *key),
+            _ => return None,
+        };
+        match self.b.types().get(inner).clone() {
+            carc_ir::Type::Assoc {
+                elem,
+                key: Some(k2),
+            } => Some((k1, Some(k2), elem)),
+            carc_ir::Type::Unpacked { elem, .. }
+            | carc_ir::Type::Dynamic { elem }
+            | carc_ir::Type::Queue { elem, .. } => Some((k1, None, elem)),
+            _ => None,
+        }
+    }
+
+    /// Emit a loop over the elements of the inner array at `ip` (keys in order for an
+    /// associative one, else positions): `body(key or position, position)`.
+    fn each_inner(
+        &mut self,
+        ip: &Place,
+        key2: Option<TypeId>,
+        mut body: impl FnMut(&mut Self, ValueId, ValueId),
+    ) {
+        match key2 {
+            Some(k) => self.assoc_each(ip, k, body),
+            None => {
+                let int_t = self.b.types().bits(32, true, false);
+                let n = self.b.emit(
+                    int_t,
+                    Op::Agg {
+                        op: carc_ir::AggOp::Size,
+                        target: ip.clone(),
+                        args: Vec::new(),
+                        with: None,
+                    },
+                );
+                self.for_n(n, |lw, i| body(lw, i, i));
+            }
+        }
+    }
+
+    /// The leaves of the associative array of arrays at `arr` as a queue, outer key first.
+    fn assoc2_gather(&mut self, arr: &Place, aty: TypeId) -> ValueId {
+        let Some((k1, k2, leaf)) = self.inner_ctx(aty) else {
+            return self.b.konst(aty, Const::Null);
+        };
+        let qt = self.b.types().intern(carc_ir::Type::Queue {
+            elem: leaf,
+            bound: None,
+        });
+        let void = self.b.types().void();
+        let q = self.b.local("$aq2", qt);
+        let arr2 = arr.clone();
+        self.assoc_each(arr, k1, |lw, key1, _| {
+            let ip = BodyBuilder::index(arr2.clone(), key1);
+            let ip2 = ip.clone();
+            lw.each_inner(&ip, k2, |lw, key2, _| {
+                let v = lw.b.read(BodyBuilder::index(ip2.clone(), key2), leaf);
+                lw.b.emit(
+                    void,
+                    Op::Agg {
+                        op: carc_ir::AggOp::PushBack,
+                        target: Place::Local(q),
+                        args: vec![v],
+                        with: None,
+                    },
+                );
+            });
+        });
+        self.b.read(Place::Local(q), qt)
+    }
+
+    /// Write the solved leaves (array `k`) back into the associative array of arrays at `arr`.
+    fn assoc2_scatter(&mut self, arr: &Place, aty: TypeId, k: u32, w: u32, res: ValueId) {
+        let Some((k1, k2, leaf)) = self.inner_ctx(aty) else {
+            return;
+        };
+        let int_t = self.b.types().bits(32, true, false);
+        let qt = self.b.types().intern(carc_ir::Type::Queue {
+            elem: leaf,
+            bound: None,
+        });
+        let sq = self.b.local("$sq2", qt);
+        let v = self.sys_emit(
+            qt,
+            SysFn::RandOut(RandOut::Arr { idx: k, w }),
+            vec![Arg::Val(res)],
+        );
+        self.b.write(Place::Local(sq), v, WriteKind::Blocking);
+        let cnt = self.b.local("$sc2", int_t);
+        let zero = self.b.sint(32, 0);
+        self.b.write(Place::Local(cnt), zero, WriteKind::Blocking);
+        let arr2 = arr.clone();
+        self.assoc_each(arr, k1, |lw, key1, _| {
+            let ip = BodyBuilder::index(arr2.clone(), key1);
+            let ip2 = ip.clone();
+            lw.each_inner(&ip, k2, |lw, key2, _| {
+                let c = lw.b.read(Place::Local(cnt), int_t);
+                let e = lw.b.read(BodyBuilder::index(Place::Local(sq), c), leaf);
+                lw.b.write(
+                    BodyBuilder::index(ip2.clone(), key2),
+                    e,
+                    WriteKind::Blocking,
+                );
+                let one = lw.b.sint(32, 1);
+                let c1 = lw.b.bin(carc_ir::BinOp::Add, c, one);
+                lw.b.write(Place::Local(cnt), c1, WriteKind::Blocking);
+            });
+        });
+    }
+
+    /// `key == sel` for the key of an associative array (strings compare as strings).
+    fn key_eq(&mut self, key: ValueId, sel: ValueId, key_ty: TypeId) -> ValueId {
+        let bit1 = self.b.types().bits(1, false, false);
+        if matches!(self.b.types().get(key_ty), carc_ir::Type::String) {
+            self.b
+                .emit(bit1, Op::Str(carc_ir::StrOp::Eq, vec![key, sel]))
+        } else {
+            self.b.bin(carc_ir::BinOp::Eq, key, sel)
+        }
+    }
+
+    /// The position, among the leaves of the associative array of arrays `base` in order, of
+    /// `base[sel1][sel2]` where both selectors hold no random variable: found by a scan when the
+    /// call starts.
+    fn assoc2_position(
+        &mut self,
+        pb: &mut Pb<'d>,
+        base: Expression<'d>,
+        sel1: Expression<'d>,
+        sel2: Expression<'d>,
+    ) -> Option<Node> {
+        let sp = sel1.source_range();
+        for sel in [sel1, sel2] {
+            if self.mentions_rand(pb, sel) || self.mentions_loop(pb, sel) {
+                return self
+                    .rbad(pb, sp, "key of an associative array that is not a constant")
+                    .map(|_| unreachable!());
+            }
+        }
+        let Some((place, aty)) = self.place(base) else {
+            return self
+                .rbad(pb, sp, "associative array operand")
+                .map(|_| unreachable!());
+        };
+        let (k1, k2, _) = self.inner_ctx(aty)?;
+        let int_t = self.b.types().bits(32, true, false);
+        let kt2 = k2.unwrap_or(int_t);
+        let v1 = self.expr(sel1);
+        let v1 = if matches!(self.b.types().get(k1), carc_ir::Type::String) {
+            v1
+        } else {
+            self.convert(v1, k1)
+        };
+        let v2 = self.expr(sel2);
+        let v2 = if matches!(self.b.types().get(kt2), carc_ir::Type::String) {
+            v2
+        } else {
+            self.convert(v2, kt2)
+        };
+        let pos = self.b.local("$apos2", int_t);
+        let m1 = self.b.sint(32, -1);
+        self.b.write(Place::Local(pos), m1, WriteKind::Blocking);
+        let cnt = self.b.local("$acnt2", int_t);
+        let zero = self.b.sint(32, 0);
+        self.b.write(Place::Local(cnt), zero, WriteKind::Blocking);
+        let place2 = place.clone();
+        self.assoc_each(&place, k1, |lw, key1, _| {
+            let eq1 = lw.key_eq(key1, v1, k1);
+            let ip = BodyBuilder::index(place2.clone(), key1);
+            lw.each_inner(&ip, k2, |lw, key2, _| {
+                let eq2 = lw.key_eq(key2, v2, kt2);
+                let both = lw.b.bin(carc_ir::BinOp::LogAnd, eq1, eq2);
+                let (set, cont) = (lw.b.new_block(), lw.b.new_block());
+                lw.b.branch(both, set, cont);
+                lw.b.switch_to(set);
+                let c = lw.b.read(Place::Local(cnt), int_t);
+                lw.b.write(Place::Local(pos), c, WriteKind::Blocking);
+                lw.b.jump(cont);
+                lw.b.switch_to(cont);
+                let c = lw.b.read(Place::Local(cnt), int_t);
+                let one = lw.b.sint(32, 1);
+                let c1 = lw.b.bin(carc_ir::BinOp::Add, c, one);
+                lw.b.write(Place::Local(cnt), c1, WriteKind::Blocking);
+            });
+        });
+        let pv = self.b.read(Place::Local(pos), int_t);
+        Some(self.state_arg(pb, pv, 32, true))
+    }
+
+    /// `a[k1][k2]` of an associative array of arrays of random elements.
+    fn assoc2_node(&mut self, pb: &mut Pb<'d>, e: Expression<'d>, w: u32, s: bool) -> Option<Node> {
+        let outer = e.select_value()?;
+        if outer.kind() != EK::ElementSelect {
+            return None;
+        }
+        let (base, sel1, sel2) = (outer.select_value()?, outer.selector()?, e.selector()?);
+        let id = self.rand_ref(pb, base)?;
+        let k = pb.tab.props.get(&id).and_then(|p| p.dyn_arr)?;
+        pb.tab.arrays[k as usize].inner?;
+        let idx = self.assoc2_position(pb, base, sel1, sel2)?;
+        Some(Node::new(w, s, K::Elem(k, Box::new(idx))))
     }
 
     /// The position (among the elements in key order) of the element `base[sel]` of an
@@ -2165,6 +3285,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 pb.loop_slots.insert(v.clone(), slot);
                 if assoc {
                     pb.assoc_syms.insert(v.clone());
+                    pb.assoc_arr.insert(v.clone(), k);
                 }
             }
             let mut inner = Vec::new();
@@ -2172,6 +3293,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             if let Some(v) = &var {
                 pb.loop_slots.remove(v);
                 pb.assoc_syms.remove(v);
+                pb.assoc_arr.remove(v);
             }
             out.push(Con::Foreach {
                 arr: k,
@@ -2335,6 +3457,49 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
+    /// Does the class `c` (or a base) define the user hook `name`?
+    fn has_hook(&self, c: ClassId, name: &str) -> bool {
+        let mut cur = Some(c);
+        while let Some(k) = cur {
+            if self.cx.classes.own.contains_key(&(k, name.to_string())) {
+                return true;
+            }
+            cur = self.cx.classes.base[k.index()];
+        }
+        false
+    }
+
+    /// Call the hook `name` of the class of every non-null element of the array of handles at
+    /// `arr` (type `aty`).
+    fn elem_hooks(&mut self, arr: &Place, aty: TypeId, cls: ClassId, name: &str) {
+        let Some(elem) = self.arr_elem(aty) else {
+            return;
+        };
+        let int_t = self.b.types().bits(32, true, false);
+        let bt = self.b.types().bits(1, false, false);
+        let n = self.b.emit(
+            int_t,
+            Op::Agg {
+                op: carc_ir::AggOp::Size,
+                target: arr.clone(),
+                args: Vec::new(),
+                with: None,
+            },
+        );
+        let arr2 = arr.clone();
+        self.for_n(n, |lw, i| {
+            let h = lw.b.read(BodyBuilder::index(arr2.clone(), i), elem);
+            let null = lw.b.konst(elem, Const::Null);
+            let isnull = lw.handle_compare(h, null, false, bt);
+            let (call, skip) = (lw.b.new_block(), lw.b.new_block());
+            lw.b.branch(isnull, skip, call);
+            lw.b.switch_to(call);
+            lw.rand_hook(cls, name, h);
+            lw.b.jump(skip);
+            lw.b.switch_to(skip);
+        });
+    }
+
     /// Resolve the nested object reached from `this` through the handles `via`: the handle is
     /// left in a local, with a flag that says whether every handle on the way was non-null.
     fn nested_handle(&mut self, this: ValueId, via: &[SSym<'d>]) -> NestedH {
@@ -2483,6 +3648,22 @@ pub(crate) fn rand_method<'d>(
             lw.b.uint(1, 0)
         });
     }
+    // the objects in arrays of handles are randomized with this one (18.4): their hooks run too
+    let elem_hook_arrays: Vec<(carc_ir::FieldId, TypeId, ClassId)> = tab
+        .groups
+        .iter()
+        .filter_map(|g| {
+            let cls = g.cls?;
+            let cid = *lw.cx.classes.id.get(&cls.id())?;
+            let &(_, fid, fty) = lw.cx.classes.field.get(&g.prop.id())?;
+            Some((fid, fty, cid))
+        })
+        .collect();
+    for &(fid, fty, cid) in &elem_hook_arrays {
+        if lw.has_hook(cid, "pre_randomize") {
+            lw.elem_hooks(&Place::ClassField(this, fid), fty, cid, "pre_randomize");
+        }
+    }
     let mut pb = Pb::new(tab);
     pb.degrade = true;
     pb.defer_ok = true;
@@ -2557,6 +3738,11 @@ pub(crate) fn rand_method<'d>(
             let place = lw.elem_place(this, fid, &fpath, &path);
             lw.b.read(place, ety)
         };
+        let cur = if pb.tab.reals.contains(&i) {
+            lw.real_to_fixed(cur)
+        } else {
+            cur
+        };
         let curn = lw.state_arg(&mut pb, cur, w, s);
         let K::Arg(cur_idx) = curn.k else {
             unreachable!()
@@ -2587,8 +3773,26 @@ pub(crate) fn rand_method<'d>(
                     _ => 0,
                 }
             });
+        // an element of a fixed array and a member of a struct have a mode bit of their own
+        // (18.8: `a[i].rand_mode(v)`)
+        let elem_mode = ni.is_none()
+            && size_of.is_none()
+            && (!fpath.is_empty() || !path.is_empty())
+            && !pb.tab.optional.contains(&pidx)
+            && prop.variable_lifetime() != sv_lang::VariableLifetime::Static;
+        let mode_idx = if elem_mode {
+            let bit = lw.mode_bit_of(this, ci.id, true, false, 1 + 2 * i as u64);
+            match lw.state_arg(&mut pb, bit, 1, false).k {
+                K::Arg(a) => a,
+                _ => mode_idx,
+            }
+        } else {
+            mode_idx
+        };
         // the size of an associative array stays what it is: no element is added or removed
-        let mode_final = if size_of.is_some_and(|k| pb.tab.arrays[k as usize].assoc) {
+        let mode_final = if size_of
+            .is_some_and(|k| pb.tab.arrays[k as usize].assoc || pb.tab.arrays[k as usize].fixed)
+        {
             let z = lw.b.uint(1, 0);
             match lw.state_arg(&mut pb, z, 1, false).k {
                 K::Arg(i) => i,
@@ -2616,8 +3820,13 @@ pub(crate) fn rand_method<'d>(
         let Some((_, fid, fty)) = field_of(&lw, prop) else {
             continue;
         };
-        let arr_v = if pb.tab.arrays[k].assoc {
+        let arr_v = if pb.tab.arrays[k].inner.is_some() {
+            lw.assoc2_gather(&Place::ClassField(this, fid), fty)
+        } else if pb.tab.arrays[k].assoc {
             lw.assoc_gather(&Place::ClassField(this, fid), fty)
+        } else if !pb.tab.arrays[k].steps.is_empty() {
+            let steps = pb.tab.arrays[k].steps.clone();
+            lw.col_gather(&Place::ClassField(this, fid), fty, &steps, w)
         } else {
             lw.this_read(this, fid, fty)
         };
@@ -2665,7 +3874,7 @@ pub(crate) fn rand_method<'d>(
         for k in 0..narr {
             let (pid, w, sg, pidx) = {
                 let a = &pb.tab.arrays[k];
-                (a.prop.id(), a.w, a.signed, a.pidx)
+                (a.ekey.clone(), a.w, a.signed, a.pidx)
             };
             let Some(vals) = pb.tab.enums.get(&pid).cloned() else {
                 continue;
@@ -2730,6 +3939,50 @@ pub(crate) fn rand_method<'d>(
         }
         let label = lw.block_label(blk.sym, Some(tree));
         pb.prog.blocks.push(Block { en, cons, label });
+    }
+    // the constraints of the class of the elements of an array of handles apply to every element
+    // (18.5.8): the members they name are the columns at the loop position
+    for g in 0..pb.tab.groups.len() {
+        let (Some(cls), m, col0) = (
+            pb.tab.groups[g].cls,
+            pb.tab.groups[g].prop,
+            pb.tab.groups[g].cols[0],
+        ) else {
+            continue;
+        };
+        let (eblocks, _) = lw.class_blocks(cls);
+        for blk in &eblocks {
+            let Some(tree) = blk.sym.constraint_block_constraints() else {
+                continue;
+            };
+            let slot = pb.next_slot;
+            pb.next_slot += 1;
+            pb.prefix = vec![m.id()];
+            pb.cur_elem = Some(slot);
+            let mut cons = Vec::new();
+            lw.rcon(&mut pb, tree, &None, &mut cons);
+            pb.prefix.clear();
+            pb.cur_elem = None;
+            if pb.bad {
+                pb.bad = false;
+                let why = pb.msgs.drain(..).collect::<Vec<_>>().join("; ");
+                warn_msgs.push(format!(
+                    "randomize(): constraint '{}' ignored: unsupported {why}",
+                    blk.sym.name()
+                ));
+                continue;
+            }
+            let label = lw.block_label(blk.sym, Some(tree));
+            pb.prog.blocks.push(Block {
+                en: None,
+                cons: vec![Con::Foreach {
+                    arr: col0,
+                    slot,
+                    body: cons,
+                }],
+                label,
+            });
+        }
     }
     // the constraints of the nested objects (18.5.8) join the same system
     for (ni, (via, cls)) in nested_info.iter().enumerate() {
@@ -2964,7 +4217,13 @@ pub(crate) fn rand_method<'d>(
             );
             off += w.div_ceil(8).max(1);
             let ety = elem_type(&mut lw, fty, path.len());
-            let v = lw.convert(v, ety);
+            let v = if pb.tab.reals.contains(&i) {
+                let it = lw.b.types().bits(64, true, false);
+                let sv = lw.convert(v, it);
+                lw.fixed_to_real(sv, ety)
+            } else {
+                lw.convert(v, ety)
+            };
             match ni {
                 Some(ni) => {
                     lw.when_present(&nhs[ni], 1, false, |lw, h| {
@@ -2980,14 +4239,27 @@ pub(crate) fn rand_method<'d>(
             }
         }
         // dynamic arrays and queues come back whole
+        let mut scattered: Vec<usize> = Vec::new();
         for k in 0..narr {
-            let (prop, w) = {
+            let (prop, w, group) = {
                 let a = &pb.tab.arrays[k];
-                (a.prop, a.w)
+                (a.prop, a.w, a.group)
             };
             let Some((_, fid, fty)) = field_of(&lw, prop) else {
                 continue;
             };
+            if group != usize::MAX {
+                // the columns of an array of structs or handles are stored together
+                if !scattered.contains(&group) {
+                    scattered.push(group);
+                    lw.group_scatter(&pb, group, &Place::ClassField(this, fid), fty, res);
+                }
+                continue;
+            }
+            if pb.tab.arrays[k].inner.is_some() {
+                lw.assoc2_scatter(&Place::ClassField(this, fid), fty, k as u32, w, res);
+                continue;
+            }
             if pb.tab.arrays[k].assoc {
                 lw.assoc_scatter(&Place::ClassField(this, fid), fty, k as u32, w, res);
                 continue;
@@ -3045,6 +4317,11 @@ pub(crate) fn rand_method<'d>(
             lw.rand_hook(nh.cls, "post_randomize", h);
             lw.b.uint(1, 0)
         });
+    }
+    for &(fid, fty, cid) in &elem_hook_arrays {
+        if lw.has_hook(cid, "post_randomize") {
+            lw.elem_hooks(&Place::ClassField(this, fid), fty, cid, "post_randomize");
+        }
     }
     lw.rand_hook(ci.id, "post_randomize", this);
     let okv = lw.b.read(Place::Local(okl), int_t);
@@ -3378,10 +4655,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     signed: asg,
                     size_var: kvar,
                     assoc: false,
+                    steps: Vec::new(),
+                    fixed: false,
+                    ekey: sym.id(),
+                    group: usize::MAX,
+                    inner: None,
                 });
                 pb.tab.props.insert(
                     vec![sym.id()],
                     RProp {
+                        col: false,
                         first: kvar,
                         dyn_arr: Some(karr),
                         dims: Vec::new(),
@@ -3438,6 +4721,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 pb.tab.props.insert(
                     vec![sym.id()],
                     RProp {
+                        col: false,
                         first,
                         dyn_arr: None,
                         dims,
@@ -3561,6 +4845,61 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// `obj.rand_mode(x)`, `obj.v.rand_mode([x])`, `obj.constraint_mode(x)`,
     /// `obj.c.constraint_mode([x])`.
+    /// The mode-bit index (`1 + 2 * variable number`, a value) of the element or member of the
+    /// random property `t` that `sels` select; the indices of an array are constants or, for a
+    /// one-dimensional array, any expression.
+    fn mode_elem_var(
+        &mut self,
+        tab: &VarTab<'d>,
+        t: SSym<'d>,
+        sels: &[Sel<'d>],
+    ) -> Option<ValueId> {
+        let mut key = vec![t.id()];
+        let mut idx: Vec<Expression<'d>> = Vec::new();
+        for s in sels {
+            match s {
+                Sel::Field(f) => key.push(f.id()),
+                Sel::Index(i) => idx.push(*i),
+            }
+        }
+        let p = tab.props.get(&key)?;
+        if p.dyn_arr.is_some() || p.dims.len() != idx.len() {
+            return None;
+        }
+        let int_t = self.b.types().bits(32, true, false);
+        let mut flat: Option<ValueId> = None;
+        for (d, e) in p.dims.iter().zip(&idx) {
+            let (left, right) = *d;
+            let v = self.expr(*e);
+            let v = self.convert(v, int_t);
+            let l = self.b.sint(32, i64::from(left));
+            let pos = if left >= right {
+                self.b.bin(carc_ir::BinOp::Sub, l, v)
+            } else {
+                self.b.bin(carc_ir::BinOp::Sub, v, l)
+            };
+            let n = self.b.sint(32, i64::from(dim_len(*d)));
+            flat = Some(match flat {
+                None => pos,
+                Some(f) => {
+                    let m = self.b.bin(carc_ir::BinOp::Mul, f, n);
+                    self.b.bin(carc_ir::BinOp::Add, m, pos)
+                }
+            });
+        }
+        let first = self.b.sint(32, i64::from(p.first));
+        let var = match flat {
+            Some(f) => self.b.bin(carc_ir::BinOp::Add, first, f),
+            None => first,
+        };
+        let two = self.b.sint(32, 2);
+        let one = self.b.sint(32, 1);
+        let d = self.b.bin(carc_ir::BinOp::Mul, var, two);
+        let r = self.b.bin(carc_ir::BinOp::Add, d, one);
+        let ut = self.b.types().bits(32, false, false);
+        Some(self.convert(r, ut))
+    }
+
     fn mode_call(&mut self, e: Expression<'d>, vars: bool, ty: TypeId) -> ValueId {
         let sp = e.source_range();
         self.set_loc(sp);
@@ -3569,6 +4908,41 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.unsup(sp, "rand_mode without a receiver");
             return self.poison(ty);
         };
+        // `obj.a[i].rand_mode(v)`, `obj.s.f.rand_mode(v)` (18.8): a member of an array or struct
+        // random variable; `first` is then the property with the selects and members stripped
+        let mut sels: Vec<Sel<'d>> = Vec::new();
+        let mut first = first;
+        if vars {
+            let mut cur = first;
+            loop {
+                match cur.kind() {
+                    EK::ElementSelect => {
+                        let (Some(sel), Some(v)) = (cur.selector(), cur.select_value()) else {
+                            break;
+                        };
+                        sels.push(Sel::Index(sel));
+                        cur = v;
+                    }
+                    EK::MemberAccess
+                        if cur.member_symbol().is_some_and(|f| f.kind() == YK::Field) =>
+                    {
+                        let (Some(f), Some(b)) = (
+                            cur.member_symbol(),
+                            cur.operands().first().copied().or_else(|| cur.operand()),
+                        ) else {
+                            break;
+                        };
+                        sels.push(Sel::Field(f));
+                        cur = b;
+                    }
+                    _ => break,
+                }
+            }
+            if !sels.is_empty() {
+                sels.reverse();
+                first = cur;
+            }
+        }
         // the object, and the property / constraint it names (None: the whole object)
         let sym_target = |me: &Self, f: Expression<'d>| -> Option<SSym<'d>> {
             let _ = me;
@@ -3641,12 +5015,33 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.uint(32, 1)
             };
         };
+        // the mode bits a call on the property as a whole sets besides the property's own: one
+        // per element or member (an element's own bit is 1 + 2 * its variable number)
+        let mut also: Vec<u64> = Vec::new();
+        let mut elem_idx: Option<ValueId> = None;
         let idx = match target {
             None => ALL_BITS,
             Some(t) => {
                 let pos = if vars {
                     let tab = self.var_table(sym);
-                    tab.prop_syms.iter().position(|p| p.id() == t.id())
+                    let pos = tab.prop_syms.iter().position(|p| p.id() == t.id());
+                    if sels.is_empty() {
+                        for (i, v) in tab.vars.iter().enumerate() {
+                            if Some(v.pidx) == pos
+                                && v.size_of.is_none()
+                                && (!v.fpath.is_empty() || !v.path.is_empty())
+                            {
+                                also.push(1 + 2 * i as u64);
+                            }
+                        }
+                    } else {
+                        let Some(v) = self.mode_elem_var(&tab, t, &sels) else {
+                            self.unsup(sp, "rand_mode: element that is not a random variable");
+                            return self.poison(ty);
+                        };
+                        elem_idx = Some(v);
+                    }
+                    pos
                 } else {
                     let (_, names) = self.class_blocks(sym);
                     names.iter().position(|n| n == t.name())
@@ -3661,18 +5056,29 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         };
         let st = self.str_ty();
-        let idx_v = self.b.uint(32, idx);
+        let idx_v = match elem_idx {
+            Some(v) => v,
+            None => self.b.uint(32, idx),
+        };
         let cur = self.b.read(mplace.clone(), st);
         if formals_given {
             let Some(val) = val else {
                 return self.poison(ty);
             };
             let v = self.expr(val);
-            let new = self.sys_emit(
+            let mut new = self.sys_emit(
                 st,
                 SysFn::RandMode { set: true },
                 vec![Arg::Val(cur), Arg::Val(idx_v), Arg::Val(v)],
             );
+            for b in also {
+                let bi = self.b.uint(32, b);
+                new = self.sys_emit(
+                    st,
+                    SysFn::RandMode { set: true },
+                    vec![Arg::Val(new), Arg::Val(bi), Arg::Val(v)],
+                );
+            }
             self.b.write(mplace, new, WriteKind::Blocking);
             // `obj.rand_mode(v)` also sets the modes the objects of the class share (`static`)
             if target.is_none()

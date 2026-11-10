@@ -3893,63 +3893,63 @@ fn plan_with(
     // the step with its before/after snapshot and compare on every run of its cluster (BlackParrot 1x1: two 4097-bit
     // constants in the clusters of HardFloat's `lowMask_roundMask`, 513-byte snapshot and compare each) is waste.
     // `CARC_NO_HOIST_CONST=1` (generation time) keeps them.
-    let hoisted: std::collections::HashSet<(usize, usize)> = if dirty_ok
-        && std::env::var_os("CARC_NO_HOIST_CONST").is_none()
-    {
-        let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> = both.iter().map(|st| step_io(st)).collect();
-        let is_const = |k: usize| -> bool {
-            matches!(both[k], CombStep::Unit(_))
-                && ios[k].0.is_empty()
-                && !ios[k].1.is_empty()
-                && pure_step(&&*both[k])
-        };
-        // writers of each variable that are not constant steps
-        let mut other_writers: BTreeSet<&str> = BTreeSet::new();
-        for (k, (_, w)) in ios.iter().enumerate() {
-            if !is_const(k) {
-                other_writers.extend(w.iter().map(String::as_str));
-            }
-        }
-        let steady = |x: &String| -> bool {
-            let Some(n) = x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok()) else {
-                return false;
+    let hoisted: std::collections::HashSet<(usize, usize)> =
+        if dirty_ok && std::env::var_os("CARC_NO_HOIST_CONST").is_none() {
+            let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
+                both.iter().map(|st| step_io(st)).collect();
+            let is_const = |k: usize| -> bool {
+                matches!(both[k], CombStep::Unit(_))
+                    && ios[k].0.is_empty()
+                    && !ios[k].1.is_empty()
+                    && pure_step(&&*both[k])
             };
-            let var = &d.defs[top_def].vars[carc_ir::VarId::new(n)];
-            !other_writers.contains(x.as_str())
-                && !clocked_w.contains(x)
-                && !dyn_writes.contains(&n)
-                && !dyn_writes_late.contains(&n)
-                && !dyn_writes_excl.contains(&n)
-                && !init_refs.contains(&n)
-                && nat_array(d, top_def, carc_ir::VarId::new(n)).is_none()
-                && !var.attrs.public
-                && !var.attrs.public_rd
-                && !var.attrs.forceable
-                && matches!(
-                    var.kind,
-                    carc_ir::VarKind::Variable { .. }
-                        | carc_ir::VarKind::Net {
-                            resolution: carc_ir::Resolution::Wire,
-                            ..
-                        }
-                )
-        };
-        let mut out = std::collections::HashSet::new();
-        for (k, st) in both.iter().enumerate() {
-            if let CombStep::Unit(u) = st
-                && is_const(k)
-                && ios[k].1.iter().all(steady)
-            {
-                out.insert((u.inst.index(), u.unit.index()));
+            // writers of each variable that are not constant steps
+            let mut other_writers: BTreeSet<&str> = BTreeSet::new();
+            for (k, (_, w)) in ios.iter().enumerate() {
+                if !is_const(k) {
+                    other_writers.extend(w.iter().map(String::as_str));
+                }
             }
-        }
-        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
-            eprintln!("carc-native: hoisted constant steps: {}", out.len());
-        }
-        out
-    } else {
-        Default::default()
-    };
+            let steady = |x: &String| -> bool {
+                let Some(n) = x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok()) else {
+                    return false;
+                };
+                let var = &d.defs[top_def].vars[carc_ir::VarId::new(n)];
+                !other_writers.contains(x.as_str())
+                    && !clocked_w.contains(x)
+                    && !dyn_writes.contains(&n)
+                    && !dyn_writes_late.contains(&n)
+                    && !dyn_writes_excl.contains(&n)
+                    && !init_refs.contains(&n)
+                    && nat_array(d, top_def, carc_ir::VarId::new(n)).is_none()
+                    && !var.attrs.public
+                    && !var.attrs.public_rd
+                    && !var.attrs.forceable
+                    && matches!(
+                        var.kind,
+                        carc_ir::VarKind::Variable { .. }
+                            | carc_ir::VarKind::Net {
+                                resolution: carc_ir::Resolution::Wire,
+                                ..
+                            }
+                    )
+            };
+            let mut out = std::collections::HashSet::new();
+            for (k, st) in both.iter().enumerate() {
+                if let CombStep::Unit(u) = st
+                    && is_const(k)
+                    && ios[k].1.iter().all(steady)
+                {
+                    out.insert((u.inst.index(), u.unit.index()));
+                }
+            }
+            if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                eprintln!("carc-native: hoisted constant steps: {}", out.len());
+            }
+            out
+        } else {
+            Default::default()
+        };
     let mut dsteps_owned: Vec<CombStep> = Vec::new();
     for st in both.iter().filter(|st| match st {
         CombStep::Unit(u) => !hoisted.contains(&(u.inst.index(), u.unit.index())),
@@ -8329,13 +8329,21 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                 let _ = writeln!(
                                     out,
                                     "            s.pcnt[3] += 1; if {} {{ s.pcnt[2] += 1; {full}.v{v} = {full}.n{v}; {m} }}",
-                                    ne_txt(wide_v, &format!("{full}.v{v}"), &format!("{full}.n{v}"))
+                                    ne_txt(
+                                        wide_v,
+                                        &format!("{full}.v{v}"),
+                                        &format!("{full}.n{v}")
+                                    )
                                 );
                             } else if cl_bf {
                                 let _ = writeln!(
                                     out,
                                     "            {{ let ch = (({}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{}{} }}",
-                                    ne_txt(wide_v, &format!("{full}.v{v}"), &format!("{full}.n{v}")),
+                                    ne_txt(
+                                        wide_v,
+                                        &format!("{full}.v{v}"),
+                                        &format!("{full}.n{v}")
+                                    ),
                                     bf_marks_g(&marks_parts(*v, None), *v),
                                     uchg_stmt(ukey, "ch != 0")
                                 );
@@ -8343,7 +8351,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                 let _ = writeln!(
                                     out,
                                     "            if {} {{ {full}.v{v} = {full}.n{v}; {m}{} }}",
-                                    ne_txt(wide_v, &format!("{full}.v{v}"), &format!("{full}.n{v}")),
+                                    ne_txt(
+                                        wide_v,
+                                        &format!("{full}.v{v}"),
+                                        &format!("{full}.n{v}")
+                                    ),
                                     uchg_stmt(ukey, "true")
                                 );
                             }

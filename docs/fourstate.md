@@ -419,3 +419,116 @@ whole 2.4x. Per unit entry the four-state fast path costs about 2x the two-state
   loop before it is stored, the two RAM units read or store a wide array.
 * Fast bodies that read arrays of wide elements; four-state arrays of nets with several writers; edges and selects of wide variables in event terms.
 * Targets (CPU <= 1.3x, build <= 2x) are not met on EL2 (2.8x, 5x), nor on E902.
+
+## Speculative two-state, slice 4 (lane v8-xspec5: E902 and Vortex)
+
+Base: lane/v8-xspec3 6666363d, merged with lane/v8-xspec4 (30f6e0c7, see its slice 4 above) at the end. Brief: E902 `cmark` and Vortex `mini` sgemm within 1.3x of `--two-state`, builds within 2x.
+**Not met** (numbers below); the static partition now equals `--two-state`'s on E902 (6 dynamic units against 5) and on Vortex mini (11 against 11).
+
+### Attribution
+
+Harness config `mini` (21 578 units; `sane` has 252 958, both reported). `CARC_XSPEC_STATS=1`, `CARC_RT_STATS=1`, `perf`
+(frame-pointer rebuild of the generated crate for call graphs). Runs of `+iterations=N` on E902 are the cmark iteration count
+(the harness passes 120): a run without it is the 50-second boot only, which cost one wrong profile before it was noticed.
+
+| | before (6666363d) | now |
+|---|---|---|
+| Vortex mini static units, first plan -> last plan (total) | 21509 -> 16770 of 18010 (1182 dynamic, 1110 forced) | 21509 -> 21454 of 21578 (66 dynamic, 55 forced); `--two-state` 20714 -> 17177 of 17246 (11 dynamic) |
+| Vortex sane static units, first -> last plan | 251929 -> 238685 of 252958 (13375 dynamic, 7378 forced) | 251929 -> 251089 of 252958 (971 dynamic); `--two-state` 242205 of 243234 |
+| E902 static units, first -> last plan | 13502 -> 6788 of 14810 (6719 dynamic) | 13502 -> 13501 of 14810 (6 dynamic); `--two-state` 12818 of 13782 (5 dynamic) |
+
+**The replan loss on Vortex (251929 -> 238685) is one cascade, not a plan-quality problem.** In the first plan 11 units are dynamic
+in both models (DPI, `$fatal` in fpnew, time). Then the emitter refused 66 units (CARC_NATIVE_LOG, mini): 20 four-state `integer` loop
+variables of always blocks (`per_cycle_collision`, `fill`/`scan` of `VX_scan`), 17 nets driven by several `assign fill = {N{1'b0}}`
+(one per level of a prefix tree: `net_writers_ok` wants one writer), calls with four-state arguments (60), `$countones` (11) and
+arrays of 512-bit elements. Each refused unit is dynamic, so its readers are `ReadsDynamic` and its feeders `FeedsDynamic`
+(586 + 180 units), and every net a dynamic unit drives leaves the native fields ("nets driven by dynamic code leave the native
+fields": 85 two-plane variables), which refuses the units that read them, which are replanned dynamic in the next round.
+
+Run cost (mini sgemm, iterations 1, stats build): four-state-body entries of the top 40 units 86.6 M against 0.15 M fast-body entries,
+5.5 M static evaluations, 16.2 M activations (two-state: the same count of evaluations per cycle, 18.3 M activations for the whole
+run). The hot units are *persistently* X (data payloads of caches and operand collectors are never reset, so they stay X for the
+whole run): the speculation "X is rare" does not hold on Vortex. `perf`: 40 % of the time is `BitVec` code of the four-state
+bodies of wide (> 128 bit) values (`from_planes`, `SmallVec`, `calloc`/`free`, `extract`, `set_slice`), the rest the static
+code. E902: 41 threads, 9 activations per static evaluation (two-state: 10 threads, 1.05) because 25 clocked units of the testbench
+(`always @(posedge clk) .. #10; $finish`) were dynamic ("edge of a four-state variable in a split unit"); after the change below
+12 threads and 2.5 activations.
+
+### Changes (after the merge with v8-xspec4)
+
+Both lanes built the same mechanisms from the same base; one implementation of each is kept, chosen by the E902 numbers
+(xspec4 alone 647 s, xspec5 alone 624 s, merged 576 s) and by which was the more complete:
+
+| mechanism | kept | dropped |
+|---|---|---|
+| arrays of four-state elements wider than 64 bits | xspec4 `[u64; 2K]` elements (`nat_array`, any width to 5632, event-driven access) | xspec5 "flat two-plane array" (the whole array one field; same E902 result, no event-driven access) |
+| fast body leaves for the four-state body at an operation that would create X | xspec4 `Fast::bail` / `xguard` (combinational units whose second run is provably the same: `unit_redo_why`) | xspec5 `XBAIL` (fast body returns `false`; also clocked units, with a weaker safety test) |
+| four-state locals in the four-state body | xspec4 `Root::QL`, `defn::locals_read_defined` | xspec5 `Root::Local` as `Q`, `local_written_first` |
+| split units on edges of four-state variables | identical in both (merged by git) | |
+| `$countones`/`$onehot`/`$isunknown` of four-state values | xspec5 (the only one) | |
+
+What is xspec5's and stays:
+
+1. **Entry tests cover what the fast body reads** (`XSpan`, `dual_unit`): a reader of constant elements of a long array tests those
+   elements, a reader of a constant part of a wide field the limbs that cover it (21 120 E902 plan entries had no fast body:
+   "array too long for the entry test"). `CARC_NO_XSPEC_PARTS=1`.
+2. **Fast bodies store to small two-plane arrays** (whole element or constant bit range): the packed element takes the value with
+   a zero unknown plane (E902's arrays of nets had only the four-state body).
+3. **Equal-constant multi-driver nets** (`equal_const_nets`): every driver stores the same known constant -> one plain field (LRM
+   28.12: equal strong known values resolve to it). `CARC_NO_QNET_CONST=1`.
+4. **`$countones`, `$onehot`, `$onehot0`, `$isunknown` of four-state operands** in the four-state body (only bits that are 1 count,
+   LRM 20.9; never X).
+5. **Wide four-state reads and stores without `BitVec`**: a whole read of a > 128-bit field that is only copied or cut into
+   constant parts stays a field expression (`lazy_wq`: `copy_from_slice`, `qsel_q`); parts of at most 128 bits of a > 64-bit field
+   are read with `qsel_q` and stored with `qput_q` in place (rt test against the `BitVec` route for every offset class).
+   `CARC_NO_LAZY_WQ=1`.
+6. **Interval proof of dynamic indexes** (`irange`, `place_idx_safe`): signed and unsigned arithmetic, extensions, sums, products,
+   masks, concatenations, packed and unpacked dimensions; units whose indexes provably stay inside keep the fast body.
+7. **`sel ? a : 1'bx`** (an X or Z constant that only a `?:` arm uses): the fast body runs while the known arm is selected and
+   leaves for the four-state body (`xguard`) when the X arm is.
+
+Reducers (`crates/carc-codegen-native/tests/xspec.rs`, native equals the interpreter, static/dynamic counts no worse than
+`--two-state`): `arrays_of_wide_four_state_elements_are_flat_two_plane_fields` (xspec_wide_array5.sv: now over xspec4's arrays), `four_state_locals_of_static_bodies`,
+`population_counts_of_four_state_operands_count_ones_only`, `readers_of_one_element_of_a_long_array_take_the_fast_body`,
+`wide_four_state_copies_and_constant_selects_build_no_bitvec`, `provable_dynamic_indexes_take_the_fast_body_and_the_others_read_x`,
+`x_and_z_arms_of_conditionals_hand_over_only_when_selected`, `split_units_wait_on_edges_of_four_state_variables`; `carcilator-rt`
+`limb_select_and_put_equal_the_bitvec_route`.
+
+### Build time
+
+E902 generated source (before the merge): 21.7 MB before, 18.7 MB (two-state 7.4 MB). Of the 18.7 MB, 7.4 MB are four-state bodies (`_s`, 13 430
+units), 40 %; Vortex mini 34 MB (two-state 12.6 MB), of which 14.4 MB `_s`. Experiment (E902, same host, uncontended, all 13 430 `_s`
+bodies replaced by `unreachable!()`): build 96 s wall / 175 s user -> 42 s / 77 s, so the four-state bodies are 57 % of the
+build; the rest (fast bodies, entries, dual units that cannot be fused into clusters because `fuse::unit_body` wants a single
+function) is still 3x the two-state build (14 s / 28 s). Emitting a four-state body only for units that cannot see X does not apply:
+the closure of "may hold X" from the never-reset registers covers every unit. Sharing identical bodies needs the constant offsets
+as parameters (the `*_2d_rev` writers differ only in them); not done. A separate crate at a lower optimisation level for the `_s` bodies
+(the split machinery of `crates.rs` has the levels) is the next lever and is not done.
+
+### Measured
+
+Native-only, `tools/bench/rtlmeter_carc.py`, CPUs 24-31 shared with this lane's gate runs (Verilator's own CPU time in the same run
+is the load indicator: 230 s for E902 instead of 170 s, 34 s for Vortex instead of 24.5 s).
+
+| | `--two-state` | Verilator | four-state before (6666363d) | xspec5 alone | xspec4 alone | **merged** |
+|---|---|---|---|---|---|---|
+| E902 cmark CPU, s | 117 (155 at load 29) | 167-176 (211 at load 29) | 1426 | 624 | 647 (xspec4 report; its two-state 131) | **576** (same run: Verilator 224); 4.9x of 117, 2.6x of that Verilator |
+| E902 static / dynamic units | 12818 / 5 of 13782 | | 6788 / 6719 of 14810 | 13501 / 6 | | 13501 / 6 of 14810 |
+| E902 build wall / user, s | 14 / 28 | | 95 / 228 | 113 / 244 (contended) | | 107 / 286 (contended) |
+| Vortex mini sgemm CPU, s | 27.2 (40 at load 29) | 24.5 (35 at load 29) | not finished in 900 (slice 3: `sane` not in 600) | 678 (Verilator 34 in the run) | | **668** (Verilator 29.6 in the run); 25x of 27.2, 22x of Verilator |
+| Vortex mini static / dynamic | 17177 / 11 of 17246 | | 16770 / 1182 of 18010 | 21454 / 66 of 21578 | | 17612 / 11 of 17681 |
+| Vortex mini build wall / user, s | 24 / 60 | | 214 / 654 (stats build) | 162-247 / 540-576 | | 153 / 307 |
+| Vortex sane static / dynamic | 242205 / 131 of 243234 | | 238685 / 13375 of 252958 | 251089 / 971 of 252958 | | NOT RUN (gen-only not repeated after the merge) |
+
+E902 stdout is identical to Verilator's; Vortex's differs only by the documented immediate-assertion `%Error` lines of the reset
+(633 lines, the same count as before) and the simulator's footer. All runs are one core of CPUs 24-31; the host was at load average 25-30 from
+other lanes, so only the pairs inside one row are comparable.
+
+### Not done
+
+* The four-state bodies of wide (> 128 bit) values are still `BitVec` code (heap allocation per operation). The Vortex hot units
+  are X-carrying data paths, so this is now the cost; a limb-array `Q` for wide values (and the fusion of dual units into cluster
+  functions, which the two-state build gets and the dual units do not) is the next step.
+* Calls with four-state arguments: done by lane v8-xspec4 (Vortex mini has 11 dynamic units, as two-state).
+* One E902 split unit whose continuation reads a two-plane variable; four-state locals that are not written first
+  (100 Vortex plan entries); X/Z constants outside a `?:` arm (E902 220 plan entries); a long array read at a run-time index.

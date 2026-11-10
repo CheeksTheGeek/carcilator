@@ -118,3 +118,93 @@ The top 30 hold 41.7 % of all touches; the rest are thousands of clusters of 5-1
 5. Text: 7.8 MB; `dc*` 1.56 MB, **the initial-settle functions `icochunk_*`/`setchunk_*`/`icoloop`/`setloop`/`init*`/`wi*_init` 2.9 MB
    (38 % of the text) run once**, `crun*` 0.69 MB; the hot functions (dc/crun/ccm/dw/u0) are 2.5 MB = 606 pages of 4 KB, in runs of
    hundreds of KB between cold ones (622 pages touched): the iTLB (512 L2 entries) cannot hold them; Verilator's 1.7 MB fits.
+
+## 2. What changed (all on by default, each with a generation-time switch)
+
+Commits on `lane/v8-l1d` (base 2186397f):
+
+| commit | change | switch to turn it off |
+|---|---|---|
+| 1c8c3358 | **Region padding**: the cluster-output blocks were padded to a multiple of 16 bytes with an explicit `re<k>` array (half of the 32 KB region). Now only the next block's alignment is padded (`region::pads`); the snapshot of N bytes reads into the next block, which nobody writes during the run, and the mask is only read at the cluster's own bits. The last block keeps its padding so its snapshot stays inside the struct. | `CARC_REGION_PAD=1` |
+| 20a9d9c7 | **Layout**: fusion locals no longer get a hot slot in their cluster's neighbourhood (the fuse analysis moved before the field layout; a local is cold); the variables a clocked unit reads or writes (touched on every cycle) form the first class of the non-block fields, then the rest, each by size class and cluster rank as before (`fieldorder::sort_fields(.., hot)`). | `CARC_LAYOUT_ARMS=0` (class), `CARC_LAYOUT=old` (everything) |
+| c0a31b7e | **Coverage locals**: a variable the cluster assembles from constant-position part writes (bit selects `assign x[i] = ..`, `Slice` with a constant lsb) and reads only after the last bit is written is a local like the whole-write ones (`fuse::part_io` + the coverage walk in `stat.rs`). BlackParrot: +9 356 locals (9 883 candidates). Every writer and every reader is an inlined unit of the one cluster, every writer a straight-line body, every reader after the unit that completes the coverage; a part write through a variable index, a member, an unpacked element or a non-blocking write disqualifies. | `CARC_NO_COVER_LOCALS=1` |
+| a82564ba | **NBA queue pending bits**: `s.qp` (5 words on BlackParrot): a push (`fast::qpend`, six emit sites) sets the bit of its queue, the `ccm` commit tests it instead of `s.q<v>.is_empty()` and clears it. Only for the top Definition's `s` (another Definition's `q<v>` numbering is its own); a push through another prefix after the field was sized is a generation-time assertion. | `CARC_NO_QPEND=1` |
+| a82564ba | `#[cold]` on the once-run settle functions (`icochunk_*`, `setchunk_*`, `icoloop*`, `setloop*`): 504 functions into `.text.unlikely`. | `CARC_NO_COLD=1` |
+| 69ef4e9a | **Bug found on the way (also in the base)**: a module variable that a class or package body names by an upward path was still a fusion local when its writer was a whole `assign` (`class` task printed `z=111 bad 111` for `assign z = {..}`): the variable never reached the storage the task reads. Variables in `carc_opt::deadstore::externally_referenced` are blocked. Found because the coverage pass turned the old test `class_method_reads_module_variable_driven_by_static_logic` red; the whole-write form got its own test. | none (a fix) |
+
+Tests (`crates/carc-codegen-native`): `region::only_the_alignment_of_the_next_block_is_padded`, `fieldorder::hot_variables_come_before_the_others_of_any_size`,
+`static_path::bit_assembled_wires_are_locals_once_covered` (native equals the interpreter, one wire more is a local than with the switch off; `tests/sv/fuse_cover.sv`
+has a wire with an undriven bit and one a flop reads, which stay stored), `static_path::array_queues_have_pending_bits` (equal to the interpreter with and without; no bit with the switch),
+`parity::class_method_reads_module_variable_written_whole_by_static_logic` (red on the base: `z=111`).
+
+### Census after the changes (same method, gen-only, same 1 655 clusters)
+
+| | base | after |
+|---|---:|---:|
+| `D0` bytes | 187 136 | 172 880 |
+| region padding bytes | 16 123 | about 2 000 |
+| fusion locals | 1 923 | 11 279 (+9 356) |
+| expected distinct fixed-offset lines per cycle (model, 1.2) | 880.7 | 673 (-23.6 %) |
+| of which queue headers | 104 | 103 in the static model: the commit test is now conditional, so the model no longer sees the saving; measured below |
+
+## 3. Measurements
+
+Pinned to CPU 17 (the SMT sibling of CPU 1, which runs the v67 integration gates: the host is loaded and L1d, L2 and the execution
+ports are shared, so single runs vary by 25 %: the rule of v8-bpperf4 holds, differences under 4 % are not claimed), `perf stat` user-mode, interleaved
+runs, **min / median** over the runs. Builds: BlackParrot 3 (base, s2 = the first four rows of the table above, s3 = all), Vortex 2, VeeR-EL2 2, OpenTitan 2 (the base and the final of
+each; the lane's cap counted the final ones). stdout of every design identical to the base (and to Verilator where it was before: BlackParrot's known comb-NBA divergence unchanged).
+
+BlackParrot dhry, 9 interleaved runs (`ab-s3b.txt`):
+
+| | base | final (s3) | Verilator |
+|---|---:|---:|---:|
+| instructions | 33.67 G | 33.41 G (-0.8 %) | 29.65 G |
+| cycles, min / median | 13.78 / 16.91 G | 13.97 / 14.59 G | 10.37 / 11.87 G |
+| cycles / Verilator (min, median) | 1.33, 1.43 | 1.35, 1.23 | |
+| L1d load misses | 339 / 438 M | **265 / 315 M (-22 % / -28 %)** | 62 / 199 M |
+| L2 data accesses | 392 / 496 M | 311 / 369 M | 71 / 223 M |
+| iTLB misses | 1.9 / 7.2 M | 1.2 / 4.0 M | 0.0 M |
+| frontend stall cycles | 2.77 / 5.12 G | 2.88 / 3.34 G | 1.20 / 2.20 G |
+| branch misses | 38 / 50 M | 39 / 45 M | 17 / 18 M |
+| text | 7 787 652 B | 7 596 868 B (-2.5 %) | |
+
+Per step (3 interleaved runs each, `ab-s2.txt`, `ab-s3.txt`, min): base 372 M L1d / 15.76 G cycles; s2 (region padding, layout, coverage locals) 296 M / 15.21 G; s3 (+ queue bits, cold) 283 M / 14.56 G.
+The first four changes take 21 % of the L1d misses (the model said 22 % of the lines); the queue bits and the cold attribute 4 % more; text 7.79 -> 7.58 MB for the locals and the padding (the cold attribute does not change the size).
+
+**The L1d misses were not the cycle gap.** 74 M fewer misses (-22 %) leave the *minimum* cycle count unchanged (13.78 -> 13.97 G, inside the noise) and move the median by -14 %: in the quiet limit the L2-hit misses are overlapped
+(the prior lane's "310 M misses x 10 cycles = the 3.3 G gap" was an estimate, not a measurement). What is measurable is that the layout is less sensitive to the loaded host.
+The same top-down counters on the final binary (`perf stat -M`, one run each) say where the 3.4 G cycles go:
+
+| share of dispatch slots | ours | Verilator |
+|---|---:|---:|
+| retiring (ops dispatched) | 44.8 % | 49.8 % |
+| frontend, no ops delivered | **45.4 %** (latency 19.2 %, bandwidth 26.5 %) | 36.8 % (11.2 %, 24.2 %) |
+| backend stalls | 9.5 % | 13.2 % |
+| mispredicted branches | 42 M | 20 M |
+| op-cache / i-cache fetch miss ratio | 82 % / 60 % | 77 % / 80 % |
+
+14.5 G more empty frontend slots than Verilator = 2.4 G cycles of the 3.4 G gap; the frontend *latency* part (8 points = 1.1 G cycles) is the one a code-size change would reach (hot code per cycle: `dc` 1.56 MB + `crun` 0.69 MB, against an
+L2 of 1 MB, so the instruction misses go to L3; Verilator's 1.7 MB in all: this is a hypothesis the counters here do not prove). The rest is instruction count (+3.8 G instructions = about 1.4 G cycles) and 22 M extra branch misses (about 0.4 G).
+
+Vortex:mini sgemm (`+iterations=2`, 5 runs, `ab-vx.txt`):
+
+| | base | final | Verilator |
+|---|---:|---:|---:|
+| instructions | 139.9 G | 138.9 G | 166.9 G |
+| cycles, min / median | 59.27 / 59.33 G | 57.93 / 58.21 G (-2.3 %) | 58.00 / 58.31 G |
+| cycles / Verilator | 1.022 / 1.017 | **0.999 / 0.998** | |
+| L1d load misses | 1 928 M | 1 526 M (-21 %) | 160 M |
+| text | 2 974 863 B | 2 973 247 B | |
+
+VeeR-EL2 dhry (5 runs, `ab-ve.txt`): cycles 13.84 -> 13.55 G (ratio to Verilator 0.650 -> 0.636), instructions 44.96 -> 44.43 G, L1d misses 80 -> 23 M. No worse.
+OpenTitan hello (7 runs, `ab-ot.txt`): cycles 6.21 -> 6.21 G (0.149 -> 0.149 of Verilator), instructions 15.32 -> 15.33 G, L1d misses 192 -> 176 M. No worse (it keeps its dispatch tables; none of the changes reaches it except the layout).
+
+## 4. Targets and what is left
+
+* BlackParrot <= 1.0x Verilator cycles: **not reached** (1.35x min, 1.23x median of the 9 runs; 1.33x before). Vortex sgemm <= 0.9x: **not reached** (0.999x; was 1.022x). VeeR-EL2 and OpenTitan: no worse.
+* The L1d hypothesis is refuted as the main cycle gap (above); the frontend is (45 % of the slots empty, 8 points more than Verilator in latency).
+* Next (ordered): (1) hot code per cycle: the clocked arms (`crun`, 0.69 MB, every cycle) and the per-unit change compare they carry; hot/cold splitting of the cluster functions by a profile would reach it
+  (`CARC_HOT_PROFILE` already reads the counted run); (2) the 1 841 per-unit `ch` compares of the arms for registers nothing reads outside the arm; (3) the data-dependent array reads (475 modelled accesses per cycle) are untouched by any layout;
+  (4) the clocked arms' queue headers are now behind a bit, `s.dm`/`s.cm` are 6 lines.
+* Not done: the narrow read of a field of a wide packed struct (the census shows the wide values are read whole only where they are copied for the change compare; the reads themselves go through `w_get`), the profile-driven layout order (the static rule gets 673 lines;
+  an ideal profile order would get about 590 in the model).

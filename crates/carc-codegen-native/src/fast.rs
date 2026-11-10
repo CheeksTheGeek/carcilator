@@ -416,6 +416,40 @@ thread_local! {
     static XREADS: RefCell<Vec<(String, usize, DefId, XSpan)>> = const { RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    /// The fast body being emitted carries a run-time guard that makes it return `false` (it must
+    /// not be used: run the four-state body instead) where it would create an X.
+    static XBAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The text of the fast body function `name` made to return a `bool`: `true` where it ends
+/// normally (the guards return `false`).
+pub(crate) fn bool_body(text: &str, name: &str) -> String {
+    let head = format!("pub fn {name}(");
+    let Some(i) = text.find(&head) else {
+        return text.to_string();
+    };
+    let Some(j) = text[i..].find(") {\n").map(|j| i + j) else {
+        return text.to_string();
+    };
+    let body_start = j + ") {\n".len();
+    let Some(end) = text.rfind("}\n") else {
+        return text.to_string();
+    };
+    let body = text[body_start..end].replace("return;", "return true;");
+    format!(
+        "{}) -> bool {{\n{body}true\n}}\n{}",
+        &text[..j],
+        &text[end + 2..]
+    )
+    .replacen("#[inline]\n", "#[allow(unreachable_code)]\n#[inline]\n", 1)
+}
+
+/// Did the fast body just emitted put in run-time guards (see [`XBAIL`])? Clears the flag.
+pub(crate) fn take_xbail() -> bool {
+    XBAIL.with(|c| c.replace(false))
+}
+
 fn xread(pre: &str, v: usize, o: DefId, span: XSpan) {
     XREADS.with(|c| c.borrow_mut().push((pre.to_string(), v, o, span)));
 }
@@ -423,6 +457,12 @@ fn xread(pre: &str, v: usize, o: DefId, span: XSpan) {
 /// The reads recorded since the fast body started ([`set_xfast`]).
 pub(crate) fn take_xreads() -> Vec<(String, usize, DefId, XSpan)> {
     XREADS.with(|c| std::mem::take(&mut *c.borrow_mut()))
+}
+
+/// May a fast body return `false` where it would create an X (`CARC_NO_XBAIL=1`, generation time:
+/// such a unit has no fast body)?
+pub(crate) fn xbail_on() -> bool {
+    std::env::var_os("CARC_NO_XBAIL").is_none()
 }
 
 /// Is the speculative fast body being emitted?
@@ -436,6 +476,7 @@ pub(crate) fn set_xfast(on: bool) {
     if on {
         XBIRTH.with(|c| *c.borrow_mut() = None);
         XREADS.with(|c| c.borrow_mut().clear());
+        XBAIL.with(|c| c.set(false));
     }
 }
 
@@ -3131,7 +3172,12 @@ impl<'a> Fast<'a> {
             let len = nat_array(self.d, *o, VarId::new(*v)).map_or(0, |a| a.len);
             let lin_ok = matches!(lin, Off::Const(i) if *i >= 0 && (*i as usize) < len)
                 || (matches!(lin, Off::Dyn(_)) && self.place_idx_safe(p));
-            if !lin_ok {
+            if !lin_ok
+                && let Off::Dyn(e) = lin
+                && xbail_on()
+            {
+                self.xbail(format!("!matches!({e}, Some(p) if p >= 0 && p < {len}i64)"));
+            } else if !lin_ok {
                 xbirth(|| {
                     format!(
                         "index of a four-state array that may lie outside it ({})",
@@ -3214,8 +3260,24 @@ impl<'a> Fast<'a> {
             Off::Never => false,
         };
         if !ok {
-            xbirth(|| "select of a four-state variable that may lie outside it".into());
+            // a run-time guard where the offset is known only then; a select that is outside
+            // for certain keeps the four-state body
+            match &l.off {
+                Off::Dyn(e) if xbail_on() => {
+                    self.xbail(format!(
+                        "!matches!({e}, Some(lb) if lb >= 0 && lb + {}i64 <= {}i64)",
+                        l.w, l.root_w
+                    ));
+                }
+                _ => xbirth(|| "select of a four-state variable that may lie outside it".into()),
+            }
         }
+    }
+
+    /// The fast body returns `false` when `fail` holds (see [`XBAIL`]).
+    fn xbail(&mut self, fail: String) {
+        XBAIL.with(|c| c.set(true));
+        let _ = writeln!(self.out, "if {fail} {{ return false; }}");
     }
 
     /// The inclusive range of values the integer value `v` (of at most 64 bits, signed or
@@ -5047,7 +5109,17 @@ impl<'a> Fast<'a> {
             Op::Bin(carc_ir::BinOp::Div | carc_ir::BinOp::Mod, _, b)
                 if four(vd.ty) && !self.consts.get(b).is_some_and(|c| c.0 != 0) =>
             {
-                xbirth(|| "division by a divisor that may be zero".into());
+                let bw = self
+                    .d
+                    .types
+                    .bits_info(self.body.values[*b].ty)
+                    .map_or(0, |i| i.width);
+                if xbail_on() && (1..=128).contains(&bw) {
+                    let d = self.vn(*b);
+                    self.xbail(format!("({d}) == 0"));
+                } else {
+                    xbirth(|| "division by a divisor that may be zero".into());
+                }
             }
             Op::Bin(carc_ir::BinOp::Pow, _, _) if four(vd.ty) => {
                 xbirth(|| "power".into());
@@ -5066,8 +5138,22 @@ impl<'a> Fast<'a> {
                     || self.irange(*lsb, 0).is_some_and(|(lo, hi)| {
                         lo >= 0 && hi + i128::from(*width) <= i128::from(vw)
                     });
-                if four(self.body.values[*value].ty) && !inside {
-                    xbirth(|| "part select of a four-state value that may lie outside it".into());
+                let off = if four(self.body.values[*value].ty) && !inside && xbail_on() {
+                    self.index_of(*lsb).ok()
+                } else {
+                    None
+                };
+                if let Some(Off::Dyn(e)) = &off {
+                    self.xbail(format!(
+                        "!matches!({e}, Some(lb) if lb >= 0 && lb + {width}i64 <= {vw}i64)"
+                    ));
+                } else if four(self.body.values[*value].ty) && !inside {
+                    xbirth(|| {
+                        format!(
+                            "part select of a four-state value that may lie outside it (index {:?}, width {width}, value of {vw} bits)",
+                            self.irange(*lsb, 0)
+                        )
+                    });
                 }
             }
             Op::Call { .. } | Op::DpiCall { .. } | Op::Dpi(..) => {

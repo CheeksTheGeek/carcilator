@@ -325,6 +325,7 @@ fn dual_unit(
     name: &str,
     slow: String,
     ftext: &str,
+    bail: bool,
     rd: &[(String, usize, carc_ir::DefId)],
     frd: &[(String, usize, carc_ir::DefId)],
     xreads: &[(String, usize, carc_ir::DefId, crate::fast::XSpan)],
@@ -457,16 +458,22 @@ fn dual_unit(
         }
     };
     let attribute = std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2");
+    // a fast body with run-time guards returns `false` to hand over to the four-state body
+    let fast_call = if bail {
+        format!("if !{name}_f({call}) {{ {}{name}_s({call}) }}", hit(true))
+    } else {
+        format!("{name}_f({call})")
+    };
     let sel = if attribute && !tests.is_empty() {
         format!(
-            "if carcilator_rt::native::quad::xs_run(\"{name}\", &[{}]) {{ {name}_s({call}) }} else {{ {name}_f({call}) }}",
+            "if carcilator_rt::native::quad::xs_run(\"{name}\", &[{}]) {{ {name}_s({call}) }} else {{ {fast_call} }}",
             attr.join(", ")
         )
     } else if tests.is_empty() {
-        format!("{}{name}_f({call})", hit(false))
+        format!("{}{fast_call}", hit(false))
     } else {
         format!(
-            "if {} {{ {}{name}_s({call}) }} else {{ {}{name}_f({call}) }}",
+            "if {} {{ {}{name}_s({call}) }} else {{ {}{fast_call} }}",
             tests.join(" | "),
             hit(true),
             hit(false)
@@ -1762,8 +1769,62 @@ fn plan_with(
                 crate::fast::set_xfast(true);
                 let fast = ff.function_io_g(&format!("{name}_f"), FMode::Unit, None);
                 crate::fast::set_xfast(false);
-                let birth = crate::fast::take_xbirth();
+                let mut birth = crate::fast::take_xbirth();
                 let xreads = crate::fast::take_xreads();
+                // The fast body returns `false` where it would create an X (`Fast::xbail`): the
+                // entry then runs the four-state body, which starts over from the same inputs.
+                // That is sound only when the body has no effect the second run would repeat
+                // (a system task, a queued write) and does not change what it reads.
+                let bail = crate::fast::take_xbail();
+                let mut fast = fast;
+                if bail && birth.is_none() {
+                    match &fast {
+                        Ok((ftext, _, frd, fwr, _)) => {
+                            let first_w: Vec<usize> = if matches!(
+                                an.defs[def].units[uid].class,
+                                carc_analyze::UnitClass::Comb | carc_analyze::UnitClass::Latch
+                            ) {
+                                body.written_first_vars()
+                                    .iter()
+                                    .map(|x| x.index())
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            };
+                            let clash = fwr.iter().find(|w| {
+                                let (pre, v, o, nba, partial) = (&w.0, w.1, w.2, w.3, w.4);
+                                !nba && !(pre == "s"
+                                    && o == def
+                                    && first_w.contains(&v)
+                                    && !partial)
+                                    && frd.iter().any(|r| r.0 == *pre && r.1 == v && r.2 == o)
+                            });
+                            let effects = ftext.contains("c.")
+                                || ftext.contains("k.")
+                                || ftext.contains(".push(")
+                                || ftext.contains("dq.");
+                            if clash.is_some() || effects {
+                                birth = Some(
+                                    "run-time guard in a body that changes what it reads or has effects"
+                                        .to_string(),
+                                );
+                            }
+                        }
+                        Err(_) => {}
+                    }
+                }
+                if bail
+                    && birth.is_none()
+                    && let Ok((ftext, n2, frd2, fwr2, fa2)) = fast
+                {
+                    fast = Ok((
+                        crate::fast::bool_body(&ftext, &format!("{name}_f")),
+                        n2,
+                        frd2,
+                        fwr2,
+                        fa2,
+                    ));
+                }
                 if std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2") {
                     eprintln!(
                         "XSU {name} def={} kind={:?} class={:?} writes={:?}",
@@ -1784,6 +1845,7 @@ fn plan_with(
                         &name,
                         slow,
                         &ftext,
+                        bail,
                         // the reads of both bodies (the fast one also reads two-plane arrays)
                         &rd.iter().chain(frd.iter()).cloned().collect::<Vec<_>>(),
                         &frd,

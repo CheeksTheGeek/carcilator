@@ -211,6 +211,12 @@ fn provable_dynamic_indexes_take_the_fast_body_and_the_others_read_x() {
         src.matches("_f(s)").count() >= 4,
         "readers with provable indexes have no fast body"
     );
+    // the three that can go outside have a fast body with run-time guards that hand over to the
+    // four-state body (the output above shows the X they read)
+    assert!(
+        src.matches("return false;").count() >= 3,
+        "no run-time guards in the readers of unprovable indexes"
+    );
 }
 
 #[test]

@@ -399,6 +399,32 @@ thread_local! {
     static XBIRTH: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+/// What part of a two-plane variable or array one read of the fast body covers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum XSpan {
+    /// Value-plane bits `lo..hi` of a field.
+    Bits(u64, u64),
+    /// One element (constant position) of a two-plane array.
+    Elem(usize),
+    /// Anything else (a run-time offset or index): the whole variable.
+    All,
+}
+
+thread_local! {
+    /// The reads of two-plane variables and arrays the fast body made, with the part each covers:
+    /// the entry test of a dual unit scans only those (`stat.rs dual_unit`).
+    static XREADS: RefCell<Vec<(String, usize, DefId, XSpan)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn xread(pre: &str, v: usize, o: DefId, span: XSpan) {
+    XREADS.with(|c| c.borrow_mut().push((pre.to_string(), v, o, span)));
+}
+
+/// The reads recorded since the fast body started ([`set_xfast`]).
+pub(crate) fn take_xreads() -> Vec<(String, usize, DefId, XSpan)> {
+    XREADS.with(|c| std::mem::take(&mut *c.borrow_mut()))
+}
+
 /// Is the speculative fast body being emitted?
 pub(crate) fn xfast() -> bool {
     XFAST.with(|c| c.get())
@@ -409,6 +435,7 @@ pub(crate) fn set_xfast(on: bool) {
     XFAST.with(|c| c.set(on));
     if on {
         XBIRTH.with(|c| *c.borrow_mut() = None);
+        XREADS.with(|c| c.borrow_mut().clear());
     }
 }
 
@@ -3061,6 +3088,15 @@ impl<'a> Fast<'a> {
             self.rd.push((pre.clone(), *v, *o));
             self.note_rd();
             self.xq_select_ok(&l, p);
+            xread(
+                pre,
+                *v,
+                *o,
+                match &l.off {
+                    Off::Const(c) if *c >= 0 => XSpan::Bits(*c as u64, *c as u64 + u64::from(l.w)),
+                    _ => XSpan::All,
+                },
+            );
             let qw = l.root_w;
             if qw > MAX_QUAD {
                 let k = kw(qw);
@@ -3102,12 +3138,21 @@ impl<'a> Fast<'a> {
                     )
                 });
             }
-            if len > XARR_SCAN_MAX {
+            if len > XARR_SCAN_MAX && !matches!(lin, Off::Const(_)) {
                 xbirth(|| "four-state array too long for the entry test".into());
             }
             self.rd.push((pre.clone(), *v, *o));
             self.note_rd();
             self.xq_select_ok(&l, p);
+            xread(
+                pre,
+                *v,
+                *o,
+                match lin {
+                    Off::Const(i) if *i >= 0 => XSpan::Elem(*i as usize),
+                    _ => XSpan::All,
+                },
+            );
             let el = self.root_expr(&l.root, false);
             let base = format!(
                 "(({el} & {}) as {})",

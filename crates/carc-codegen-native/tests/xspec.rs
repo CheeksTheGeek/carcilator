@@ -181,6 +181,17 @@ fn population_counts_of_four_state_operands_count_ones_only() {
 }
 
 #[test]
+fn readers_of_one_element_of_a_long_array_take_the_fast_body() {
+    reducer("xspec_big_array", true);
+    // every reader has a fast body although one element of each array is X
+    let src = last_source();
+    assert!(
+        src.matches("_f(s)").count() >= 8,
+        "the readers of single elements have no fast body"
+    );
+}
+
+#[test]
 fn units_reading_small_four_state_arrays_take_the_fast_body() {
     reducer("xspec_array_read", true);
     // the readers have fast bodies now: more than the entry of a reader of an array that is not tested

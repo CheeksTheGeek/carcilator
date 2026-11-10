@@ -326,6 +326,8 @@ fn dual_unit(
     slow: String,
     ftext: &str,
     rd: &[(String, usize, carc_ir::DefId)],
+    frd: &[(String, usize, carc_ir::DefId)],
+    xreads: &[(String, usize, carc_ir::DefId, crate::fast::XSpan)],
     class: &carc_analyze::UnitClass,
     body: &carc_ir::Body,
 ) -> String {
@@ -357,22 +359,87 @@ fn dual_unit(
     let mut attr: Vec<String> = Vec::new();
     for (pre, v, o) in rd {
         let vid = carc_ir::VarId::new(*v);
-        let t = if let Some(qw) = crate::fast::quad_arr(d, *o, vid) {
-            crate::fast::xarr_unk_test(pre, *v, qw)
+        // the reads the fast body made of this variable: when every one of them is a recorded
+        // constant part, only those parts need to be known to take the fast body
+        let mine: Vec<&crate::fast::XSpan> = xreads
+            .iter()
+            .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
+            .map(|x| &x.3)
+            .collect();
+        let nfast = frd
+            .iter()
+            .filter(|x| x.0 == *pre && x.1 == *v && x.2 == *o)
+            .count();
+        let precise = !mine.is_empty()
+            && mine.len() == nfast
+            && !mine.contains(&&crate::fast::XSpan::All)
+            && std::env::var_os("CARC_NO_XSPEC_PARTS").is_none();
+        let mut ts: Vec<String> = Vec::new();
+        if let Some(qw) = crate::fast::quad_arr(d, *o, vid) {
+            if precise {
+                let mut es: Vec<usize> = mine
+                    .iter()
+                    .filter_map(|x| match x {
+                        crate::fast::XSpan::Elem(i) => Some(*i),
+                        _ => None,
+                    })
+                    .collect();
+                es.sort_unstable();
+                es.dedup();
+                if es.len() <= 8 {
+                    ts.extend(
+                        es.iter()
+                            .map(|i| format!("(({pre}.v{v}[{i}] >> {qw}) != 0)")),
+                    );
+                }
+            }
+            if ts.is_empty() {
+                ts.push(crate::fast::xarr_unk_test(pre, *v, qw));
+            }
         } else if let Some(qw) = quad_w(d, *o, vid) {
             if *o == def && pre == "s" && first.iter().any(|x| x.index() == *v) {
                 continue;
             }
-            crate::fast::qf_unk_test(pre, *v, qw)
+            if precise && qw > crate::fast::MAX_QUAD {
+                // the unknown limbs that cover the bits read
+                let k = qw.div_ceil(64) as u64;
+                let mut ranges: Vec<(u64, u64)> = mine
+                    .iter()
+                    .filter_map(|x| match x {
+                        crate::fast::XSpan::Bits(lo, hi) if hi > lo => Some((lo / 64, (hi - 1) / 64)),
+                        _ => None,
+                    })
+                    .collect();
+                ranges.sort_unstable();
+                ranges.dedup();
+                if ranges.len() <= 8 {
+                    ts.extend(ranges.iter().map(|(a, b)| {
+                        if a == b {
+                            format!("({pre}.v{v}[{}] != 0)", k + a)
+                        } else {
+                            format!(
+                                "({pre}.v{v}[{}..={}].iter().any(|x| *x != 0))",
+                                k + a,
+                                k + b
+                            )
+                        }
+                    }));
+                }
+            }
+            if ts.is_empty() {
+                ts.push(crate::fast::qf_unk_test(pre, *v, qw));
+            }
         } else {
             continue;
-        };
-        if !tests.contains(&t) {
-            attr.push(format!(
-                "(&{pre}.v{v} as *const _ as usize, \"{}.{}\", {t})",
-                d.defs[*o].name, d.defs[*o].vars[vid].name
-            ));
-            tests.push(t);
+        }
+        for t in ts {
+            if !tests.contains(&t) {
+                attr.push(format!(
+                    "(&{pre}.v{v} as *const _ as usize, \"{}.{}\", {t})",
+                    d.defs[*o].name, d.defs[*o].vars[vid].name
+                ));
+                tests.push(t);
+            }
         }
     }
     let slow = slow.replacen(&head, &format!("fn {name}_s("), 1);
@@ -1694,6 +1761,7 @@ fn plan_with(
                 let fast = ff.function_io_g(&format!("{name}_f"), FMode::Unit, None);
                 crate::fast::set_xfast(false);
                 let birth = crate::fast::take_xbirth();
+                let xreads = crate::fast::take_xreads();
                 if std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2") {
                     eprintln!(
                         "XSU {name} def={} kind={:?} class={:?} writes={:?}",
@@ -1716,6 +1784,8 @@ fn plan_with(
                         &ftext,
                         // the reads of both bodies (the fast one also reads two-plane arrays)
                         &rd.iter().chain(frd.iter()).cloned().collect::<Vec<_>>(),
+                        &frd,
+                        &xreads,
                         &an.defs[def].units[uid].class,
                         body,
                     ),

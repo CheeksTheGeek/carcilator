@@ -18,6 +18,7 @@ Env:   RTLMETER, WORK, OUT (jsonl), CARC (binary), VERILATOR, CPUS (taskset rang
        RUN_MULT=10     per-test run timeout = max(T_RUN_MIN, RUN_MULT x Verilator elapsed) in NATIVE_ONLY mode
        SCOPE=<slice>   run builds under `systemd-run --scope --slice=<slice> -p MemoryMax=$SCOPE_MEM`
        ONLY_TESTS=a,b  restrict to these test names
+       SKIP_REF=1      NATIVE_ONLY: do not run the reference Verilator beside ours (A/B builds of our own flags)
 Run with: python3 -I tools/bench/rtlmeter_carc.py ...   (stdlib only)
 """
 
@@ -378,7 +379,7 @@ def run_tests(fp, cfg, d, c, od, args):
             continue
         trun = max(T_RUN_MIN, RUN_MULT * el) if NATIVE_ONLY and el < 1e8 else T_RUN
         vres = None
-        if NATIVE_ONLY:
+        if NATIVE_ONLY and os.environ.get("SKIP_REF") != "1":
             vexe = f"{comp}/obj_dir/Vsim"
             vres = sh([vexe] + plus, cdir, max(trun, 600), outfile=f"{cdir}/verilator.log")
         r = sh([nat_exe] + plus, cdir, trun, outfile=f"{cdir}/native.log")

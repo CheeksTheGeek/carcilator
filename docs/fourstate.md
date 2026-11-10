@@ -311,3 +311,111 @@ Native-only, CPUs 16-23 shared with this lane's own gates (wall times inflated),
 Arrays of four-state elements wider than 64 bits (E902 `*_2d_rev`, 5 184 units: now the first failing class), calls with four-state
 arguments (57 EL2 units, run on the kernel: the biggest remaining EL2 cost), selects whose index cannot be proved in range (3.0 M
 entries), nets driven by dynamic code and several drivers. Targets (CPU <= 1.1x, build <= 1.3x) are not met on any of the three designs.
+
+## Speculative two-state, slice 4 (lane v8-xspec4)
+
+Target of the lane: VeeR-EL2 dhry within 1.3x of `--two-state`, stdout identical to Verilator. **Not met**: instructions 2.4x,
+CPU 2.8x (slice 3: 17x / 17x), and Verilator is still 1.9x faster than the four-state model. What follows is what moved, and where
+the rest sits.
+
+### Phase A: why 14.6x activations and 2.4x static evaluations (slice-3 build, `CARC_RT_STATS`, `CARC_RT_THDUMP`)
+
+All of it was 78 units on the event kernel, and the boundary they create. Two-state has 3 dynamic units (and 8 threads), four-state had 78
+(81 threads). Per time step a kernel thread that writes something the static side reads costs one more static evaluation, and every
+evaluation costs the whole dirty walk (about 1 000 unit entries, 33 000 instructions two-state), so the units multiplied everything:
+
+| dynamic units | what | why it was dynamic | activations / 20 iterations |
+|---|---|---|---|
+| 57 | PMP `region_perm_check`, `pmp_chan_err`, 2 bitflip, `num_valids`, `CmdPtr*` | a call with four-state arguments | 12 989 each (60 % of all) |
+| 13 | testbench `axi_slv` `output reg` nets (`ifu_axi_arready`, ..) and their readers | the net has two writers (an `initial` and an `always` writing the reg behind the port) | 23 306 |
+| 2 | `u0_48`, `u0_49` testbench `always` blocks with an event control inside | a split unit (static prefix, event-driven continuation) cannot wait on or store a four-state variable | 21 807 / 28 347 |
+| 2 | I-cache RAM models `ic_bank_sb_way_data` | array of 142-bit four-state elements | 23 306 each |
+
+Notifications of unknown-plane changes that do not change the value were not a cost (`notifies` 1.57 M came from the threads above).
+The cost per static evaluation itself is the second finding: with the same schedule and the same evaluations four-state still costs
+5x per evaluation (`CARC_PROF_CL`: 9.9 M cluster runs against 8.4 M, 1 950 against 420 instructions per run). The rest of this section is
+what was done about both.
+
+### Changes
+
+1. **Functions and tasks with four-state arguments, results and locals** (item B). `ensure_func` makes two variants of a function over
+   four-state values: the four-state one (`Q` parameters and results, `Q` locals starting as X, partial stores with `set_slice`,
+   output arguments stored through `store_q_place`; `QFN` bit of the function number) and the fast one (plain integers, `XFN`). The fast
+   variant is usable when no read of a local can see the initial X, which `fast/defn.rs` proves by a must-analysis over the blocks (bits
+   of each local assigned on every path; a `case` whose constant items name every value of its selector has no default edge on
+   known inputs, `unique case ({lock, execute}) .. default: ;`). The callee records its own X-births (`FuncOut::xbirth`), every
+   caller inherits them. 57 call units became static; EL2: 78 dynamic units to 3.
+2. **A net whose only writers are procedural** (`output reg` behind a port: any number of processes write the one variable) is one driver
+   and a two-plane field starting as that variable (X), not as an undriven net (Z) (`PROC_NETS`; the reducer caught a Z start).
+3. **Split units over four-state variables.** Event terms on two-plane variables (`term_cell`/`term_bits` over the four-state value),
+   the re-arm of a split unit samples the four-state edge state (`q4_edge`), and the continuation is a typed process that stores
+   two-plane fields itself (`store_qf_proc`: planes, waiters, `np`, dirty list; non-blocking stores by closure).
+4. **Arrays of four-state elements wider than 64 bits** are native two-plane arrays of `[u64; 2K]` elements (four-state body: element
+   reads through `bvq_wide`/`qsel_wide`/`q_wide`, stores through `stq_wide`, non-blocking stores queued as (position, element, mask)
+   over both planes with `qa_put`/`qa_mask`). Only when no event-driven code touches the array and no fast body (a reader of a wide array
+   has the four-state body only). `CARC_NO_QWIDE_ARR=1` restores the old limit. (The E902 `*_2d_rev` class, 80-bit elements.)
+5. **Fast bodies for units that store into four-state arrays** (601 EL2 units): the value plane and a zero unknown plane.
+6. **A fast body leaves for the four-state body** (item C, `Fast::bail`): a select, an array index or a division that would create X
+   is tested at run time and the body calls `<unit>_s` and returns, for a combinational unit the four-state body can redo from its
+   start (`unit_redoable`: blocking stores to variables, no call or system task, and every variable it both stores and reads is stored,
+   in the bits read, before the read on every path, `defn::vars_stored_before_read`). The check is one comparison per select.
+   `CARC_NO_XBAIL=1` refuses these units a fast body as before.
+7. **Cluster fast path.** The dual units of a cluster (no unit with only a four-state body, none that can leave its fast body) are tested
+   once: the unknown planes of the variables the cluster reads from outside (minus those an earlier unit assigns on every path) are
+   ORed and compared with zero, and the fast bodies run in sequence without their own tests (`if (..) != 0 { u0_a(s); ..; } else {
+   u0_a_f(s); .. }` around the steps of `dc<N>`). `CARC_NO_XCLUSTER=1`. Unknown-plane tests are branch-free ORs now (array: `fold`, which
+   vectorises; `any` was a compare and a branch per element). Dual wrappers and small fast bodies are `#[inline(always)]`, the four-state body is
+   `#[inline(never)]` (the old inlined slow path gave every entry a six-register prologue): -42 % CPU, same instructions
+   (`CARC_NO_XINLINE=1`).
+8. **BitVec**: 5 inline limbs (320 bits, was 2): the 142- and 284-bit words of the I-cache no longer allocate; `zero`/`from_planes`
+   without the generic `from_elem`.
+9. Tooling: `CARC_XSPEC_STATS` counts the entries of every unit (also in a two-state design) and prints the totals; the harness
+   `ONLY_BUILD=1` builds without the reference run.
+
+Reducers (`tests/xspec.rs`; native equals the interpreter, and the static-unit count is checked against the two-state harness where
+that is meaningful, else absolutely): `functions_with_four_state_arguments_and_locals_are_static`,
+`net_written_by_several_processes_through_an_output_reg`, `units_storing_into_four_state_arrays_take_the_fast_body`,
+`fast_body_leaves_for_the_four_state_body_when_an_operation_creates_x` (goldens from LRM 11.5.1, 7.4.6, 11.4.2),
+`split_unit_waiting_on_and_storing_four_state_variables`, `arrays_of_four_state_elements_wider_than_64_bits_are_native`,
+`a_cluster_of_dual_units_tests_its_outside_inputs_once`. The harness' "two-state" run is not `--two-state` (four-state variables stay
+four-state in it), so its counts prove little; the new reducers assert absolute counts too.
+
+### Measured (native-only, `--x-initial 0`, CPUs 16-23, other lanes' load on the host; EL2 `+iterations=100` `instructions:u`)
+
+| step | instructions:u | static evals | dynamic units |
+|---|---|---|---|
+| slice 3 (6666363d) | 5.99e10 | 253 398 | 78 |
+| calls (B), reg nets | 4.43e10 | 217 647 | 12 |
+| + BitVec 4 limbs | 3.89e10 | | |
+| + split units, redo analysis | 1.81e10 | 168 468 | 5 |
+| + wide arrays | 1.72e10 | **106 412 (= two-state)** | **3 (= two-state)** |
+| + redo per bit | 1.28e10 | | |
+| + branch-free tests | 1.05e10 | | |
+| + cluster fast path, BitVec 5 limbs | **8.7e9** (`--two-state`: 3.53e9, 2.5x) | 106 412 | 3 |
+
+| design / test | `--two-state` | four-state before (slice 3) | four-state now | Verilator 5.053 |
+|---|---|---|---|---|
+| EL2 dhry full (`+iterations=17500`), CPU | 34.7 s | not finished (17x) | **96.2 s (2.8x)** | 49.5 s |
+| EL2 dhry full, instructions:u | 3.89e11 | | 9.49e11 (2.4x) | 4.98e11 |
+| EL2 stdout vs Verilator | identical | | identical | |
+| EL2 dhry +iterations=100, instructions:u | 3.53e9 | 5.99e10 | 8.7e9 | |
+| EL2 build wall / user | 27 s / 48 s | 115 s / 327 s | 120 s / 241 s | |
+| E902 cmark CPU | 131 s | 1426 s | 647 s (4.9x), stdout identical | 209-229 s |
+| E902 build wall / user | 33 s / 59 s | 105 s / 216 s | 111 s / 279 s | |
+
+Where the 2.4x sits (EL2, same schedule and the same 106 412 evaluations as two-state, `perf record -e instructions:u`): the dirty-chunk
+functions `dc<N>` 54 %, `BitVec` code of the wide four-state slow bodies 18 % (the I-cache words, `ops::*`/`from_planes`/`sel`/`set_slice`;
+they run when an input has unknown bits, 1.9 M entries per 100 iterations), the rest kernel and runtime. Two-state fuses 14 395 of
+14 476 units into their cluster with 2 868 variables as locals (`FUSE steps` log); the four-state cluster fast path does not fuse (the
+dual units are calls to inlined bodies, every intermediate value goes through the state struct): worth about 1.2x in two-state (`CARC_NO_FUSE=1`: 3.53e9 to 4.15e9), so not the
+whole 2.4x. Per unit entry the four-state fast path costs about 2x the two-state one (code size: `dc` functions are 1.8 MB, two-state 0.5 MB).
+
+### Not done
+
+* Fusion of dual units with locals for the cluster-internal variables, and a limb-based type (`QW<K>`) instead of `BitVec` for four-state
+  values wider than 128 bits (item D of the brief: only the allocation and the `from_planes`/`zero` paths were made cheaper).
+* 16 EL2 units keep only a four-state body: three call a function with a select that may lie outside (`pmp_chan_err`; the callee cannot
+  leave the caller's fast body), eight have an X/Z constant outside a case label, two read-modify-write through a variable read in the
+  loop before it is stored, the two RAM units read or store a wide array.
+* Fast bodies that read arrays of wide elements; four-state arrays of nets with several writers; edges and selects of wide variables in event terms.
+* Targets (CPU <= 1.3x, build <= 2x) are not met on EL2 (2.8x, 5x), nor on E902.

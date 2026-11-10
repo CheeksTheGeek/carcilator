@@ -487,6 +487,11 @@ fn golden_matches_v3number() {
             }
         };
         rows += 1;
+        // V3Number stops `==?`/`!=?` at the first X/Z bit of the left operand (from bit 0); this port follows
+        // IEEE 1800-2023 11.4.6 ("compared as for the logical equality"): a known mismatch anywhere is 0/1.
+        if matches!(op, "wild_eq" | "wild_neq") && want == "1'bx" && got != want && !got.contains('x') {
+            continue;
+        }
         if got != want {
             mismatches.push(format!(
                 "line {}: {op} {a} {b}\n  want {want}\n  got  {got}",

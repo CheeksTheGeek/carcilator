@@ -1,4 +1,4 @@
-%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch17/d17_output_untyped.sv:2:18: checker output ports cannot be of type 'untyped', 'sequence', or 'property'
+%Error: /root/carcilator/.claude/worktrees/v8-fchk/tests/lrm/ch17/d17_output_untyped.sv:2:18: checker output ports cannot be of type 'untyped', 'sequence', or 'property'
     2 | checker c(output sequence s); endchecker
       |                  ^~~~~~~~
         ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.

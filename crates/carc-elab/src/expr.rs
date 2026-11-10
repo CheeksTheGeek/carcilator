@@ -122,6 +122,14 @@ pub(crate) struct Cx<'a, 'd> {
     pub item_z: bool,
     /// Lowering an `initial`/`always` process (not a function or a continuous assignment).
     pub proc_item: bool,
+    /// The process being lowered is a static assertion of a procedurally instantiated checker
+    /// (17.3): the variable holding the time (plus one) its instantiation was last reached.
+    pub checker_reach: Option<carc_ir::VarId>,
+    /// The checker instance holding the process being lowered (innermost), for `$inferred_clock`,
+    /// `$inferred_disable` and the default disable of the instantiation scope (17.4).
+    pub checker_inst: Option<sv_lang::Symbol<'d>>,
+    /// `default disable iff` text per scope node (`defdis.rs`).
+    pub defdis_cache: crate::defdis::DisCache,
     /// Variables of this definition that a procedural assignment drives with Z (`zset`).
     pub ptv: Vec<(Option<carc_ir::HierPath>, carc_ir::VarId)>,
     /// Code coverage points of this definition (`--coverage-line` and friends); `None` when off.
@@ -216,8 +224,8 @@ pub(crate) struct ForceSite<'d> {
 /// The asynchronous abort of a concurrent assertion's attempts (`lower_disable_clear`).
 pub(crate) struct DisClear<'d> {
     pub disable: Vec<sv_lang::Expression<'d>>,
-    /// `default disable iff [!]name;` of the scope: the variable and whether it is negated.
-    pub default: Option<(carc_ir::VarId, bool)>,
+    /// The `default disable iff` condition of the scope.
+    pub default: Option<crate::defdis::DisExpr<'d>>,
     pub state: Vec<(carc_ir::VarId, u32)>,
 }
 
@@ -3929,10 +3937,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.stream_assign(lhs, rhs, ty);
         }
         let multi = self.vif_multi(lhs);
-        let Some((p, pty)) = (match &multi {
+        // The target of an assignment is the variable itself, also where reads are sampled.
+        let was_sampled = std::mem::replace(&mut self.sampled, false);
+        let target = match &multi {
             Some(m) => Some(m.places[0].clone()),
             None => self.place(lhs),
-        }) else {
+        };
+        self.sampled = was_sampled;
+        let Some((p, pty)) = target else {
             return self.poison(ty);
         };
         let compound = e.assignment_op().is_some();

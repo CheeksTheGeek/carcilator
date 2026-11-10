@@ -44,7 +44,7 @@ pub struct ScopeInfo<'a> {
 }
 
 /// A syntax tree, its source file (when identified) and its printed text.
-type TreeText = (sv_lang::SyntaxTree, Option<String>, Arc<str>);
+pub type TreeText = (sv_lang::SyntaxTree, Option<String>, Arc<str>);
 
 pub struct Ctx<'a> {
     pub design: &'a Design,
@@ -313,6 +313,27 @@ impl<'a> Ctx<'a> {
             self.blocks = Some(out);
         }
         self.blocks.as_deref().unwrap_or(&[])
+    }
+
+    /// Every syntax tree with the file it came from (when known) and its text.
+    pub fn trees(&mut self) -> &[TreeText] {
+        self.ensure_trees();
+        self.trees.as_deref().unwrap_or(&[])
+    }
+
+    /// Report an LRM rule violation slang does not check, as an error at byte offset `off` of
+    /// `file` (`text` is the file's text).
+    pub fn error_at(&mut self, file: &str, text: &str, off: usize, len: usize, msg: &str) {
+        let (line, col) = self.line_col_of(file, text, off);
+        self.register_source(file);
+        let fl = self.diag.files.intern(
+            &display(file),
+            line as u32,
+            col as u32,
+            line as u32,
+            (col + len.max(1)) as u32,
+        );
+        self.diag.emit(Severity::Error, None, fl, msg);
     }
 
     fn ensure_trees(&mut self) {

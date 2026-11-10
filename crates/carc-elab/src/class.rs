@@ -946,6 +946,9 @@ pub(crate) fn build_class<'d>(
         in_class: true,
         item_z: false,
         proc_item: false,
+        checker_reach: None,
+        checker_inst: None,
+        defdis_cache: Default::default(),
         ptv: Vec::new(),
         cov: None,
     };

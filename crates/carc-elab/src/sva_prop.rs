@@ -117,7 +117,13 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 }
                 let mut fail_vec = None;
                 let bads = if latency(s).is_none() {
-                    Vec::new()
+                    // The attempts are merged: the sequence fails when no thread is left (the
+                    // first element of `b[+]` is false, a guard killed the last thread).
+                    let nm = self.lw.b.un(UnOp::Not, o.m);
+                    let nc = self.lw.b.un(UnOp::Not, o.cont);
+                    let t = self.lw.b.bin(BinOp::And, o.alive, nm);
+                    let fail = self.lw.b.bin(BinOp::And, t, nc);
+                    self.age_bits(fail, w)
                 } else if w > 1 && has_range(s) {
                     // Verilator rejects an attempt over a delay or repetition range only when its
                     // last endpoint has passed (V3AssertNfa keeps it in a ring until then), so an
@@ -240,7 +246,11 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             }
             Prop::Not(q) => {
                 let inner = self.prop_out(q, start)?;
-                let mut fails = inner.bads.iter().copied();
+                // An unbounded sequence under `not` cannot be shown to fail (its attempts are
+                // merged), so the negation passes wherever the sequence does not match.
+                let unbounded_seq =
+                    matches!(&**q, Prop::Seq(s) | Prop::Strength(s) if latency(s).is_none());
+                let mut fails = inner.bads.iter().copied().filter(|_| !unbounded_seq);
                 let first = fails.next();
                 let any_fail =
                     first.map(|f| fails.fold(f, |a, b| self.lw.b.bin(BinOp::LogOr, a, b)));

@@ -125,6 +125,18 @@ Every probe is under `tests/lrm/`; the snippet is the smallest failing form (ver
 
 Probe-quality notes for the next lane: none of the failing rows above is a probe defect after the re-check; the probes that
 were defective were fixed (see git history of `tests/lrm`).
+## Update of clauses 16 and 17 (lane v8-fchk, on lane v8-fsva)
+
+Chapters 16 and 17 were re-measured with the binary of lane v8-fchk (`--four-state --coverage-user --no-stop-fail`, both
+engines identical on every row): chapter 16 144 pass / 5 fail (was 99 / 46), chapter 17 59 pass, 2 partial, 3 fail, 4 untested
+(was 6 / 21 fail / 15 untested). New probes: `ch17/c17_checker2.sv` (context inheritance, formal directions, Reactive output
+assignment, sampled `always_ff`, free variables, packages/$unit/generate checkers, instance arrays, nesting, 17.9 example 1),
+`ch16/c16_defdis.sv` (general `default disable iff`, its scope). The run output is `tests/lrm/lrmB/results/r16.txt`, `r17.txt`;
+the maps are rebuilt with `LOGDIRS=<probe work dir> python3 tests/lrm/lrmB/mkmap.py . tests/lrm/lrmB/results
+tests/lrm/lrmB/results/heads.json 16 17`. Remaining failures of chapter 17: covergroups declared in a checker (slang resolves the
+covergroup variable's type to `<error>` inside the instance body; `sample()` from a sequence match item is also unsupported),
+assume-based randomization of free variables (17.7.2). Remaining failures of chapter 16: see `docs/divergences.md`
+"Checkers and the remaining SVA gaps". Gap 5 below (checkers) and the `default disable iff` and `$past` parts of gap 3 are fixed.
 
 ## Clauses 14-19 (lane v8-lrmB)
 
@@ -151,13 +163,13 @@ build-error text per probe and the first compiler error of each `d*` design).
 
 | clause | topic | rules | pass / partial / fail / untested / n-a (interp = native) |
 |---|---|---|---|
-| 14 | Clocking blocks | 105 | 72 / 0 / 19 / 12 / 2 |
+| 14 | Clocking blocks | 105 | 73 / 0 / 18 / 12 / 2 |
 | 15 | Interprocess synchronization (semaphore, mailbox, event) | 92 | 38 / 0 / 44 / 7 / 3 |
-| 16 | Assertions | 209 | 99 / 0 / 46 / 61 / 3 |
-| 17 | Checkers | 43 | 6 / 0 / 21 / 15 / 1 |
+| 16 | Assertions | 213 | 144 / 0 / 5 / 61 / 3 |
+| 17 | Checkers | 70 | 59 / 2 / 3 / 4 / 2 |
 | 18 | Constrained random | 193 | 137 / 0 / 19 / 35 / 2 |
 | 19 | Functional coverage | 122 | 77 / 0 / 13 / 30 / 2 |
-| **all** | | **764** | **429 / 0 / 162 / 160 / 13** |
+| **all** | | **795** | **528 / 2 / 102 / 149 / 14** |
 
 `untested` rows are rules with no probe yet (listed, not hidden): deep multiclock/local-variable-flow rules in 16, the
 random-stability rules in 18 (they need run-to-run output comparison), assume-based checker randomization in 17.

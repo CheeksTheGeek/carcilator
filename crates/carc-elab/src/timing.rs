@@ -273,6 +273,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         Some(EventExpr { terms })
     }
 
+    /// The hidden event a process triggers at every match of sequence `e`.
+    pub(crate) fn seq_event_var(&mut self, e: Expression<'d>) -> Option<carc_ir::VarId> {
+        if !self.cx.samp.enabled {
+            self.unsup(e.source_range(), "sequence event here");
+            return None;
+        }
+        let ety = self.b.types().event();
+        let name = format!("__Vseqev{}", self.cx.seq_events.len());
+        let v = self.cx.samp.alloc(name, ety, None);
+        self.cx.seq_events.push((v, e));
+        Some(v)
+    }
+
+    pub(crate) fn event_terms_of(
+        &mut self,
+        tc: TimingControl<'d>,
+        span: SourceSpan,
+        out: &mut Vec<EventTerm>,
+    ) -> bool {
+        self.event_terms(tc, span, out)
+    }
+
     fn event_terms(
         &mut self,
         tc: TimingControl<'d>,
@@ -379,9 +401,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if e.kind() == sv_lang_kinds::ExpressionKind::Call
             && e.call_subroutine_name().as_deref() == Some("$global_clock")
         {
-            let ev = self
-                .global_clocking()
-                .and_then(|ci| self.clocking_event(ci));
+            let ev = self.global_clock_event();
             let Some(ev) = ev else {
                 self.unsup(span, "$global_clock without a global clocking declaration");
                 return false;
@@ -389,16 +409,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             out.extend(ev.terms);
             return true;
         }
+        // `@clock` with the default `event clock = $inferred_clock` of a checker (17.4).
+        if e.kind() == sv_lang_kinds::ExpressionKind::Call
+            && e.call_subroutine_name().as_deref() == Some("$inferred_clock")
+        {
+            return self.inferred_clock(span, out);
+        }
         // `@seq`: a hidden event, triggered by a process that matches the sequence.
         if e.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance {
-            if !self.cx.samp.enabled {
-                self.unsup(span, "sequence event here");
+            let Some(v) = self.seq_event_var(e) else {
                 return false;
-            }
-            let ety = self.b.types().event();
-            let name = format!("__Vseqev{}", self.cx.seq_events.len());
-            let v = self.cx.samp.alloc(name, ety, None);
-            self.cx.seq_events.push((v, e));
+            };
             out.push(EventTerm {
                 edge: Edge::Event,
                 place: carc_ir::Place::Var(v),

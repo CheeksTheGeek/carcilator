@@ -1,4 +1,4 @@
-%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch17/d17_checker_in_fork.sv:3:31: checkers cannot be instantiated inside fork-join blocks
+%Error: /root/carcilator/.claude/worktrees/v8-fchk/tests/lrm/ch17/d17_checker_in_fork.sv:3:31: checkers cannot be instantiated inside fork-join blocks
     3 | module t; bit a; initial fork c i(a); join endmodule
       |                               ^~~~~~~
         ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.

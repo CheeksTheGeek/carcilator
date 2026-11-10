@@ -447,6 +447,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let (fmt, a) = self.fmt_and_args(&args, first, 'd');
                 self.fire_message(sp, sev, &fmt, a)
             }
+            // The default disable condition of the instantiation scope (17.4, 16.14.7).
+            "$inferred_disable" => {
+                let v = self.inferred_disable();
+                self.fit(v, ty)
+            }
             "$time" => self.sys_emit(ty, SysFn::Time, vec![]),
             "$stime" => self.sys_emit(ty, SysFn::STime, vec![]),
             "$realtime" => self.sys_emit(ty, SysFn::RealTime, vec![]),
@@ -885,11 +890,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             | "$rising_gclk" | "$falling_gclk" | "$steady_gclk" | "$changing_gclk" => {
                 self.sampled_call(&name, e, ty)
             }
-            // The disable condition of the enclosing `default disable iff`; slang already wraps
-            // the property in it, so the value read here is "not disabled".
-            "$inferred_disable" => {
-                let z = self.b.uint(1, 0);
-                self.fit(z, ty)
+            // `seq.triggered` (16.13.6): the hidden event of the sequence, which a process triggers at
+            // every match, is triggered for the rest of the time step.
+            "triggered"
+                if args.first().is_some_and(|a| {
+                    a.kind() == EK::AssertionInstance
+                        || a.expr_type().is_some_and(|t| t.is_sequence_type())
+                }) =>
+            {
+                match self.seq_event_var(args[0]) {
+                    Some(v) => self.b.emit(ty, Op::Triggered(carc_ir::Place::Var(v))),
+                    None => self.poison(ty),
+                }
             }
             "triggered" => match args.first().and_then(|r| self.ev_object(*r)) {
                 Some((p, _, _)) => self.b.emit(ty, Op::Triggered(p)),

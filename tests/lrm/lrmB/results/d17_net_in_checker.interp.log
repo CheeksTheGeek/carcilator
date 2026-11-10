@@ -1,4 +1,4 @@
-%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch17/d17_net_in_checker.sv:2:21: member not allowed in checker declaration
+%Error: /root/carcilator/.claude/worktrees/v8-fchk/tests/lrm/ch17/d17_net_in_checker.sv:2:21: member not allowed in checker declaration
     2 | checker c(logic a); wire w = a; endchecker
       |                     ^~~~~~~~~~~
         ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.

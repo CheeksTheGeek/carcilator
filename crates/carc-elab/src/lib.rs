@@ -30,10 +30,12 @@
 mod agg;
 mod assertctl;
 mod assertion;
+mod checker;
 mod class;
 mod clocking;
 mod codecov;
 mod covergroup;
+mod defdis;
 mod defs;
 mod enummeth;
 mod events;

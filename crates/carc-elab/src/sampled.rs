@@ -131,9 +131,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     fn global_event(&mut self, sp: sv_lang::SourceSpan) -> Option<EventExpr> {
         // The event reads the clock itself, not its sampled shadow.
         let old = std::mem::replace(&mut self.sampled, false);
-        let ev = self
-            .global_clocking()
-            .and_then(|ci| self.clocking_event(ci));
+        let ev = self.global_clock_event();
         self.sampled = old;
         if ev.is_none() {
             self.unsup(sp, "$global_clock without a global clocking declaration");
@@ -450,6 +448,8 @@ pub(crate) fn finish_samples<'d>(
         let body = lw.b.finish();
         push_proc(out, ProcKind::Always, Sensitivity::Explicit(ev), body);
     }
+    // Free checker variables get new random values before the shadows are refreshed.
+    crate::checker::free_var_process(cx, types, out);
     // The preponed refresh of the shadows (created last: the chains above may add shadows).
     let shadows: Vec<(VarId, VarId)> = {
         let mut s: Vec<_> = cx.samp.shadows.iter().map(|(&a, &b)| (a, b)).collect();

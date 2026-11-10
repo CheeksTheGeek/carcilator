@@ -733,7 +733,11 @@ pub fn qsel_q(f: &[u64], w: u32, lsb: i64, width: u32) -> Q {
         }
         x
     };
-    let m = if width == 128 { u128::MAX } else { (1u128 << width) - 1 };
+    let m = if width == 128 {
+        u128::MAX
+    } else {
+        (1u128 << width) - 1
+    };
     Q::new(width, get(0) & m, get(k) & m)
 }
 
@@ -754,7 +758,11 @@ pub fn qput_q(f: &mut [u64], w: u32, lsb: i64, q: Q) {
         return;
     }
     let k = f.len() / 2;
-    let m = if width == 128 { u128::MAX } else { (1u128 << width) - 1 };
+    let m = if width == 128 {
+        u128::MAX
+    } else {
+        (1u128 << width) - 1
+    };
     let put = |f: &mut [u64], base: usize, x: u128| {
         let o = lsb as usize;
         let (l, sh) = (o / 64, (o % 64) as u32);
@@ -905,7 +913,13 @@ mod limb_select_tests {
         let mut seed = 0x9e37_79b9_7f4a_7c15u64;
         for &w in &[129u32, 200, 256, 475, 640] {
             let k = w.div_ceil(64) as usize;
-            let mask_top = |x: u64| if w % 64 == 0 { x } else { x & ((1u64 << (w % 64)) - 1) };
+            let mask_top = |x: u64| {
+                if w % 64 == 0 {
+                    x
+                } else {
+                    x & ((1u64 << (w % 64)) - 1)
+                }
+            };
             for _ in 0..200 {
                 let mut f = vec![0u64; 2 * k];
                 for x in f.iter_mut() {
@@ -914,16 +928,39 @@ mod limb_select_tests {
                 f[k - 1] = mask_top(f[k - 1]);
                 f[2 * k - 1] = mask_top(f[2 * k - 1]);
                 for &width in &[1u32, 2, 63, 64, 65, 100, 127, 128] {
-                    for lsb in [-1i64, 0, 1, 31, 63, 64, 65, 100, i64::from(w) - i64::from(width), i64::from(w) - i64::from(width) + 1] {
+                    for lsb in [
+                        -1i64,
+                        0,
+                        1,
+                        31,
+                        63,
+                        64,
+                        65,
+                        100,
+                        i64::from(w) - i64::from(width),
+                        i64::from(w) - i64::from(width) + 1,
+                    ] {
                         let got = qsel_q(&f, w, lsb, width);
                         let want = Q::from_bv(&bvq_wide(w, &f).sel(lsb, width));
-                        assert_eq!((got.w, got.v, got.u), (want.w, want.v, want.u), "sel w={w} lsb={lsb} width={width}");
+                        assert_eq!(
+                            (got.w, got.v, got.u),
+                            (want.w, want.v, want.u),
+                            "sel w={w} lsb={lsb} width={width}"
+                        );
                         let q = Q::new(
                             width,
                             (u128::from(next(&mut seed)) << 64 | u128::from(next(&mut seed)))
-                                & if width == 128 { u128::MAX } else { (1u128 << width) - 1 },
+                                & if width == 128 {
+                                    u128::MAX
+                                } else {
+                                    (1u128 << width) - 1
+                                },
                             (u128::from(next(&mut seed)) << 64 | u128::from(next(&mut seed)))
-                                & if width == 128 { u128::MAX } else { (1u128 << width) - 1 },
+                                & if width == 128 {
+                                    u128::MAX
+                                } else {
+                                    (1u128 << width) - 1
+                                },
                         );
                         let mut a = f.clone();
                         qput_q(&mut a, w, lsb, q);

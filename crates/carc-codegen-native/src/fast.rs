@@ -513,7 +513,6 @@ pub(crate) fn flat_geometry(d: &Design, ty: carc_ir::TypeId) -> Option<(u32, usi
 /// Widest flat two-plane array, in bits of one plane.
 pub(crate) const MAX_QFLAT: u32 = 1 << 20;
 
-
 /// Width of a four-state variable that could be a native two-plane field.
 pub(crate) fn quad_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     let var = &d.defs[def].vars[v];
@@ -3130,7 +3129,9 @@ impl<'a> Fast<'a> {
             // of the unit proved the whole array known. An index that may lie outside the array
             // reads X (LRM 7.4.6), and a long array would make that entry test slow.
             let len = nat_array(self.d, *o, VarId::new(*v)).map_or(0, |a| a.len);
-            if !matches!(lin, Off::Const(i) if *i >= 0 && (*i as usize) < len) {
+            let lin_ok = matches!(lin, Off::Const(i) if *i >= 0 && (*i as usize) < len)
+                || (matches!(lin, Off::Dyn(_)) && self.place_idx_safe(p));
+            if !lin_ok {
                 xbirth(|| {
                     format!(
                         "index of a four-state array that may lie outside it ({})",
@@ -3209,14 +3210,7 @@ impl<'a> Fast<'a> {
             Off::Const(o) => *o >= 0 && (*o as u64) + u64::from(l.w) <= u64::from(l.root_w),
             // `v[i]` / `v[i +: w]` of a plain vector with an unsigned index of so few bits that
             // it cannot reach past the end
-            Off::Dyn(_) => match p {
-                Place::Index(b, i) | Place::Slice(b, i, _, _) => {
-                    matches!(**b, Place::Var(_))
-                        && self.idx_within(*i, l.w, l.root_w)
-                        && self.plain_vector(b)
-                }
-                _ => false,
-            },
+            Off::Dyn(_) => self.place_idx_safe(p),
             Off::Never => false,
         };
         if !ok {
@@ -3224,13 +3218,170 @@ impl<'a> Fast<'a> {
         }
     }
 
-    /// Is the variable a plain packed vector (bit `i` of the declaration is bit offset `i`)?
-    fn plain_vector(&self, p: &Place) -> bool {
-        let Place::Var(v) = p else { return false };
-        matches!(
-            self.d.types.get(self.d.defs[self.def].vars[*v].ty),
-            Type::Bits { view: None, .. }
-        )
+    /// The inclusive range of values the integer value `v` (of at most 64 bits, signed or
+    /// not) can take, when it can be bounded: a constant, an extension or cast whose source fits
+    /// the target, a sum, difference or product that cannot wrap, a mask by a non-negative
+    /// constant, a value of the type's own range otherwise.
+    fn irange(&self, v: ValueId, depth: u32) -> Option<(i128, i128)> {
+        let vd = &self.body.values[v];
+        let info = self.d.types.bits_info(vd.ty)?;
+        if info.width == 0 || info.width > 64 {
+            return None;
+        }
+        let w = info.width;
+        let ty_range = if info.signed {
+            (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
+        } else {
+            (0, (1i128 << w) - 1)
+        };
+        if depth > 8 {
+            return Some(ty_range);
+        }
+        let fit = |r: Option<(i128, i128)>| match r {
+            Some((lo, hi)) if lo >= ty_range.0 && hi <= ty_range.1 => (lo, hi),
+            _ => ty_range,
+        };
+        let sub = |a: &ValueId| self.irange(*a, depth + 1);
+        Some(match &vd.op {
+            Op::Const(Const::Bits(b)) if b.unknown.iter().all(|u| *u == 0) => {
+                let raw = mask_u128(const_u128(&b.value), w) as i128;
+                let c = if info.signed && raw >= (1i128 << (w - 1)) {
+                    raw - (1i128 << w)
+                } else {
+                    raw
+                };
+                (c, c)
+            }
+            _ if self.consts.contains_key(&v) => {
+                let (c, _) = self.consts[&v];
+                let raw = (c & mask_u128(!0, w)) as i128;
+                let c = if info.signed && raw >= (1i128 << (w - 1)) {
+                    raw - (1i128 << w)
+                } else {
+                    raw
+                };
+                (c, c)
+            }
+            Op::ZExt(a) | Op::Cast(a) | Op::SExt(a) => fit(sub(a)),
+            Op::Concat(vs) => {
+                // the first part is the most significant; every part is a non-negative field
+                let mut lo = 0i128;
+                let mut hi = 0i128;
+                let mut sh = 0u32;
+                let mut ok = true;
+                for p in vs.iter().rev() {
+                    let pw = self
+                        .d
+                        .types
+                        .bits_info(self.body.values[*p].ty)
+                        .map_or(0, |i| i.width);
+                    match self.irange(*p, depth + 1) {
+                        Some((l, h)) if l >= 0 && pw > 0 && sh + pw <= 64 => {
+                            lo += l << sh;
+                            hi += h << sh;
+                        }
+                        _ => ok = false,
+                    }
+                    sh += pw;
+                }
+                if ok { fit(Some((lo, hi))) } else { ty_range }
+            }
+            Op::Bin(carc_ir::BinOp::Add, a, b) => match (sub(a), sub(b)) {
+                (Some((l1, h1)), Some((l2, h2))) => fit(Some((l1 + l2, h1 + h2))),
+                _ => ty_range,
+            },
+            Op::Bin(carc_ir::BinOp::Sub, a, b) => match (sub(a), sub(b)) {
+                (Some((l1, h1)), Some((l2, h2))) => fit(Some((l1 - h2, h1 - l2))),
+                _ => ty_range,
+            },
+            Op::Bin(carc_ir::BinOp::Mul, a, b) => match (sub(a), sub(b)) {
+                (Some((l1, h1)), Some((l2, h2))) => {
+                    let ps = [l1 * l2, l1 * h2, h1 * l2, h1 * h2];
+                    fit(Some((
+                        ps.into_iter().min().unwrap_or(0),
+                        ps.into_iter().max().unwrap_or(0),
+                    )))
+                }
+                _ => ty_range,
+            },
+            Op::Bin(carc_ir::BinOp::And, a, b) => {
+                // a mask by a non-negative constant bounds the result
+                let hi = [sub(a), sub(b)]
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| r.0 >= 0)
+                    .map(|r| r.1)
+                    .min();
+                match hi {
+                    Some(h) => fit(Some((0, h))),
+                    None => ty_range,
+                }
+            }
+            _ => ty_range,
+        })
+    }
+
+    /// Does the index value `i` always lie in `lo..=hi`?
+    fn idx_in(&self, i: ValueId, lo: i64, hi: i64) -> bool {
+        self.irange(i, 0)
+            .is_some_and(|(a, b)| a >= i128::from(lo) && b <= i128::from(hi))
+    }
+
+    /// Does every run-time index of the place (an array element, a packed element, a bit or part
+    /// select, at any depth) provably lie inside what it indexes? Then a read of it never makes X
+    /// from an out-of-range select (LRM 11.5.1, 7.4.6): the fast body may do it.
+    fn place_idx_safe(&mut self, p: &Place) -> bool {
+        match p {
+            Place::Var(_) | Place::Local(_) | Place::Hier(..) | Place::Pkg(..) => true,
+            Place::Field(b, _) => self.place_idx_safe(b),
+            Place::Index(b, i) => {
+                if !self.place_idx_safe(b) {
+                    return false;
+                }
+                let Ok(l) = self.resolve(b) else {
+                    return false;
+                };
+                let Pty::T(t) = l.pty else {
+                    return false;
+                };
+                let types = &self.d.types;
+                let bound = |r: &carc_ir::Range| {
+                    (
+                        i64::from(r.left.min(r.right)),
+                        i64::from(r.left.max(r.right)),
+                    )
+                };
+                match types.get(t) {
+                    Type::Unpacked { range, .. } => {
+                        let (lo, hi) = bound(range);
+                        self.idx_in(*i, lo, hi)
+                    }
+                    Type::Bits {
+                        view: Some(PackedView::Array { range, .. }),
+                        ..
+                    } => {
+                        let (lo, hi) = bound(range);
+                        self.idx_in(*i, lo, hi)
+                    }
+                    // a bit of a plain vector declared `[w-1:0]`
+                    Type::Bits { view: None, .. } => self.idx_in(*i, 0, i64::from(l.w) - 1),
+                    _ => false,
+                }
+            }
+            Place::Slice(b, i, w, _) => {
+                if !self.place_idx_safe(b) {
+                    return false;
+                }
+                let Ok(l) = self.resolve(b) else {
+                    return false;
+                };
+                match self.irange(*i, 0) {
+                    Some((lo, hi)) => lo >= 0 && hi + i128::from(*w) <= i128::from(l.w),
+                    None => false,
+                }
+            }
+            _ => false,
+        }
     }
 
     /// Does the unsigned index value `i` stay below `len - w + 1`, whatever its value?
@@ -4911,7 +5062,10 @@ impl<'a> Fast<'a> {
                     .consts
                     .get(lsb)
                     .is_some_and(|(c, _)| *c + u128::from(*width) <= u128::from(vw))
-                    || self.idx_within(*lsb, *width, vw);
+                    || self.idx_within(*lsb, *width, vw)
+                    || self.irange(*lsb, 0).is_some_and(|(lo, hi)| {
+                        lo >= 0 && hi + i128::from(*width) <= i128::from(vw)
+                    });
                 if four(self.body.values[*value].ty) && !inside {
                     xbirth(|| "part select of a four-state value that may lie outside it".into());
                 }

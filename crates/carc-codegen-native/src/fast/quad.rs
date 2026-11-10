@@ -521,8 +521,7 @@ impl Fast<'_> {
             // every use selects a constant part of the field or copies it: no `BitVec` (a
             // heap allocation and a conversion of both planes per read)
             self.rd.push((pre.clone(), *v, *o));
-            self.lazy_wq
-                .insert(vid, (format!("{pre}.v{v}"), l.root_w));
+            self.lazy_wq.insert(vid, (format!("{pre}.v{v}"), l.root_w));
             return Ok(());
         }
         if self.is_q(vid)
@@ -537,9 +536,8 @@ impl Fast<'_> {
             self.rd.push((pre.clone(), *v, *o));
             let (qw, lw) = (l.root_w, l.w);
             let f = format!("{pre}.v{v}");
-            let sel = |lb: &str| {
-                format!("carcilator_rt::native::quad::qsel_q(&{f}, {qw}, {lb}, {lw})")
-            };
+            let sel =
+                |lb: &str| format!("carcilator_rt::native::quad::qsel_q(&{f}, {qw}, {lb}, {lw})");
             let e = match &l.off {
                 Off::Never => format!("Q::all_x({lw})"),
                 Off::Const(c) => sel(&format!("{c}i64")),

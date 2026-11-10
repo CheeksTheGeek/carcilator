@@ -406,7 +406,9 @@ fn dual_unit(
                 let mut ranges: Vec<(u64, u64)> = mine
                     .iter()
                     .filter_map(|x| match x {
-                        crate::fast::XSpan::Bits(lo, hi) if hi > lo => Some((lo / 64, (hi - 1) / 64)),
+                        crate::fast::XSpan::Bits(lo, hi) if hi > lo => {
+                            Some((lo / 64, (hi - 1) / 64))
+                        }
                         _ => None,
                     })
                     .collect();
@@ -9917,19 +9919,13 @@ fn equal_const_nets(
             }
         }
     }
-    seen.into_iter()
-        .filter_map(|(v, k)| k.map(|_| v))
-        .collect()
+    seen.into_iter().filter_map(|(v, k)| k.map(|_| v)).collect()
 }
 
 /// Of the flat two-plane array candidates `cand` those the emitters cannot address element by
 /// element: a place that names the whole array or one of its rows (a copy, a call argument, a
 /// `$display` of it) or an event term on it. They keep the kernel's storage.
-fn flat_whole_uses(
-    d: &Design,
-    top_def: carc_ir::DefId,
-    cand: &BTreeSet<usize>,
-) -> BTreeSet<usize> {
+fn flat_whole_uses(d: &Design, top_def: carc_ir::DefId, cand: &BTreeSet<usize>) -> BTreeSet<usize> {
     use carc_ir::{Arg, Place};
     let dd = &d.defs[top_def];
     let mut bad: BTreeSet<usize> = BTreeSet::new();
@@ -10291,10 +10287,7 @@ fn quad_native_set(
         }
     }
     for v in flat_cand {
-        let net = matches!(
-            dd.vars[carc_ir::VarId::new(v)].kind,
-            VarKind::Net { .. }
-        );
+        let net = matches!(dd.vars[carc_ir::VarId::new(v)].kind, VarKind::Net { .. });
         if !touched.contains(&v) && !conn_touched.contains(&v) && !(net && zdriven.contains(&v)) {
             out.insert((top_def.index(), v));
         } else if log {

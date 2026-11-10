@@ -196,7 +196,21 @@ fn wide_four_state_copies_and_constant_selects_build_no_bitvec() {
     reducer("xspec_wide_copy", true);
     // the slow bodies move limbs: no whole-field BitVec conversion in front of a select or a copy
     let src = last_source();
-    assert!(src.contains("qsel_q("), "no limb select in the four-state bodies");
+    assert!(
+        src.contains("qsel_q("),
+        "no limb select in the four-state bodies"
+    );
+}
+
+#[test]
+fn provable_dynamic_indexes_take_the_fast_body_and_the_others_read_x() {
+    reducer("xspec_index_proof", true);
+    // the readers with a provable index have a fast body; the three that can go outside do not
+    let src = last_source();
+    assert!(
+        src.matches("_f(s)").count() >= 4,
+        "readers with provable indexes have no fast body"
+    );
 }
 
 #[test]

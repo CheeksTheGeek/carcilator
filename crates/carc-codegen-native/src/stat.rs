@@ -369,7 +369,7 @@ fn dual_unit(
         };
         if !tests.contains(&t) {
             attr.push(format!(
-                "(&{pre}.v{v} as *const _ as usize, \"{}.{}\", {t})",
+                "(&{pre}.v{v} as *const _ as usize, \"{}.{}\", {t} != 0)",
                 d.defs[*o].name, d.defs[*o].vars[vid].name
             ));
             tests.push(t);
@@ -412,7 +412,7 @@ fn dual_unit(
         format!("{}{name}_f({call})", hit(false))
     } else {
         format!(
-            "if {} {{ {}{name}_s({call}) }} else {{ {}{name}_f({call}) }}",
+            "if ({}) != 0 {{ {}{name}_s({call}) }} else {{ {}{name}_f({call}) }}",
             tests.join(" | "),
             hit(true),
             hit(false)

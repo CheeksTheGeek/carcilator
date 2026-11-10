@@ -283,18 +283,21 @@ pub(crate) fn qf_ub(qw: u32, b: &str) -> String {
 /// Longest two-plane array a unit's entry scans for unknown bits to take the fast body.
 pub(crate) const XARR_SCAN_MAX: usize = 64;
 
-/// Is any unknown-plane bit of an element of the two-plane array `pre.v<v>` (logical element width
-/// `qw`) set? (a `Vec` or an inline array: `iter` serves both)
+/// The unknown-plane bits of the elements of the two-plane array `pre.v<v>` (logical element width `qw`) ORed
+/// together, as a `u64` (non-zero: some element has an unknown bit; a `Vec` or an inline array: `iter` serves
+/// both). An OR over the elements has no early exit: the compiler vectorises it, where `any` is a compare and
+/// a branch per element.
 pub(crate) fn xarr_unk_test(pre: &str, v: usize, qw: u32) -> String {
-    format!("({pre}.v{v}.iter().any(|e| (*e >> {qw}) != 0))")
+    format!("(({pre}.v{v}.iter().fold(0, |a, e| a | *e) >> {qw}) as u64)")
 }
 
-/// Is any unknown-plane bit of the two-plane field `pre.v<v>` set?
+/// The unknown-plane bits of the two-plane field `pre.v<v>` as a `u64` (non-zero: some bit is unknown; the
+/// bits of a wide field are ORed limb by limb). The tests of a unit's entry are ORed and compared with zero once.
 pub(crate) fn qf_unk_test(pre: &str, v: usize, qw: u32) -> String {
     if qw > MAX_QUAD {
-        format!("({pre}.v{v}[{}..].iter().any(|x| *x != 0))", kw(qw))
+        format!("({pre}.v{v}[{}..].iter().fold(0u64, |a, x| a | *x))", kw(qw))
     } else {
-        format!("(({pre}.v{v} >> {qw}) != 0)")
+        format!("(({pre}.v{v} >> {qw}) as u64)")
     }
 }
 

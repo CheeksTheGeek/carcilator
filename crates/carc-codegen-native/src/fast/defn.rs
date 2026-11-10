@@ -398,8 +398,12 @@ impl BitSet {
             self.0[(i / 64) as usize] |= 1 << (i % 64);
         }
     }
-    fn has_all(&self, lo: u32, w: u32) -> bool {
-        (lo..lo + w).all(|i| self.0[(i / 64) as usize] >> (i % 64) & 1 == 1)
+    /// Is every bit of `[lo, lo + w)` that `stored` holds also in `self`?
+    fn covers_stored(&self, stored: &BitSet, lo: u32, w: u32) -> bool {
+        (lo..lo + w).all(|i| {
+            let (k, b) = ((i / 64) as usize, i % 64);
+            stored.0[k] >> b & 1 == 0 || self.0[k] >> b & 1 == 1
+        })
     }
     fn and(&self, o: &BitSet) -> BitSet {
         BitSet(self.0.iter().zip(&o.0).map(|(a, b)| a & b).collect())
@@ -439,6 +443,27 @@ pub(super) fn vars_stored_before_read(d: &Design, def: DefId, body: &Body) -> Op
             _ => return Some(name(*v)),
         }
     }
+    // the bits of each tracked variable that some store of the body may write: bits no store names keep the
+    // value the first run saw, so a read of them is the same in a second run
+    let mut stored: BTreeMap<carc_ir::VarId, BitSet> = width.iter().map(|(v, w)| (*v, BitSet::new(*w))).collect();
+    for vd in body.values.iter() {
+        let Op::Write { place, .. } = &vd.op else {
+            continue;
+        };
+        match vbits(d, def, body, place) {
+            Ok(bi) => {
+                if let Some(s) = stored.get_mut(&bi.v) {
+                    s.fill(bi.lo, bi.w);
+                }
+            }
+            Err(Some(v)) => {
+                if let Some(s) = stored.get_mut(&v) {
+                    s.fill(0, width[&v]);
+                }
+            }
+            Err(None) => {}
+        }
+    }
     type St = BTreeMap<carc_ir::VarId, BitSet>;
     let entry: St = width.iter().map(|(v, w)| (*v, BitSet::new(*w))).collect();
     let nb = body.blocks.len();
@@ -471,17 +496,17 @@ pub(super) fn vars_stored_before_read(d: &Design, def: DefId, body: &Body) -> Op
                 Op::Read(place) => match vbits(d, def, body, place) {
                     Ok(bi) => {
                         if let Some(s) = st.get(&bi.v)
-                            && !s.has_all(bi.lo, bi.w)
+                            && !s.covers_stored(&stored[&bi.v], bi.lo, bi.w)
                         {
-                            return Some(name(bi.v));
+                            return Some(format!("{} (read of bits {}+{})", name(bi.v), bi.lo, bi.w));
                         }
                     }
                     Err(Some(v)) => {
                         // a read at a run time position needs the whole variable stored
                         if let Some(s) = st.get(&v)
-                            && !s.has_all(0, width[&v])
+                            && !s.covers_stored(&stored[&v], 0, width[&v])
                         {
-                            return Some(name(v));
+                            return Some(format!("{} (read at a position that is not constant: {:?})", name(v), place).chars().take(200).collect());
                         }
                     }
                     // a body local (re-initialised by every run) or another root, which the caller excludes

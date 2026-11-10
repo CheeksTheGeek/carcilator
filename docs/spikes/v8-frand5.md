@@ -55,8 +55,8 @@ the solver, is wrong).
   classes, per-element `rand_mode`/`constraint_mode` of the objects in an array of handles, a state member named in the
   element class's constraints (reported at build time), keys used as values inside an inline `with`, string keys as values.
 * A rand real inside a struct or an array of structs/handles, `shortreal`, products and quotients of random reals.
-* `docs/lrm/ch18.tsv` lives on lane v8-lrmB (not an ancestor of this branch): the rows this lane changes are in
-  `docs/lrm/ch18-frand5.tsv` for the integrator to merge.
+* `docs/lrm/ch18.tsv` lives on lane v8-lrmB (not an ancestor of this branch): the rows this lane changes were in
+  `ch18-frand5.tsv`, merged into `ch18.tsv` at integration v67 (one row per rule).
 
 ## Notes for the integrator
 

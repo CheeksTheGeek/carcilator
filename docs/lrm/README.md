@@ -167,12 +167,12 @@ build-error text per probe and the first compiler error of each `d*` design).
 | 15 | Interprocess synchronization (semaphore, mailbox, event) | 92 | 38 / 0 / 44 / 7 / 3 |
 | 16 | Assertions | 213 | 144 / 0 / 5 / 61 / 3 |
 | 17 | Checkers | 70 | 59 / 2 / 3 / 4 / 2 |
-| 18 | Constrained random | 193 | 137 / 0 / 19 / 35 / 2 |
+| 18 | Constrained random | 198 | 148 / 0 / 17 / 31 / 2 |
 | 19 | Functional coverage | 122 | 77 / 0 / 13 / 30 / 2 |
-| **all** | | **795** | **528 / 2 / 102 / 149 / 14** |
+| **all** | | **800** | **539 / 2 / 100 / 145 / 14** |
 
 `untested` rows are rules with no probe yet (listed, not hidden): deep multiclock/local-variable-flow rules in 16, the
-random-stability rules in 18 (they need run-to-run output comparison), assume-based checker randomization in 17.
+assume-based checker randomization in 17.
 Many `pass` rows are also carried by sv-tests (all 5 chapter-14 and 5 chapter-15 tests pass; chapter 16 25/52 and chapter 18
 57/134 native, per `docs/svtests.md`), and the Verilator `t_clocking*` family passes only 14 of 43 (native), which agrees with
 the gaps below.

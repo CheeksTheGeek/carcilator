@@ -131,7 +131,7 @@ impl<'d> Frame<'d> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ProcKindX {
     Initial,
     Final,
@@ -311,6 +311,9 @@ pub struct Interp<'d> {
     /// (finals run in that state); only a thread that requests the finish itself stops at once.
     pub(crate) finish_at_entry: bool,
     pub(crate) activations: u64,
+    /// `CARC_RT_STATS` (diagnostic): per-thread runs and per-time-step activations in the current window.
+    pub(crate) stat_window: u64,
+    pub(crate) stat_runs: Option<crate::sched::StepStats>,
     /// Execution-loop iterations in the current time step (zero-delay loop guard).
     pub(crate) steps: u64,
     pub(crate) finals: Vec<usize>,
@@ -375,6 +378,8 @@ impl<'d> Interp<'d> {
             finish: None,
             finish_at_entry: false,
             activations: 0,
+            stat_window: std::env::var("CARC_RT_STATS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 1).unwrap_or(500),
+            stat_runs: std::env::var_os("CARC_RT_STATS").map(|_| Default::default()),
             steps: 0,
             finals: Vec::new(),
             schedule: None,

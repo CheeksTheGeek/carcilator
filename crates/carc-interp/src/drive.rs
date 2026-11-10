@@ -68,6 +68,7 @@ impl Interp<'_> {
 
     fn ensure_preponed(&mut self) -> Result<(), String> {
         if self.drive.preponed_for != Some(self.ctx.time) {
+            self.stat_step();
             self.drive.preponed_for = Some(self.ctx.time);
             self.activations = 0;
             self.steps = 0;

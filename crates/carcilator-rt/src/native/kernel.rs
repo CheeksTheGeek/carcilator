@@ -761,6 +761,8 @@ pub struct Kernel<W> {
     why_cur: u32,
     why_hist: std::collections::HashMap<u32, u64>,
     why_on: bool,
+    /// `CARC_RT_STEPLOG=from[:n]` (diagnostic): the event sequence of `n` time steps from tick `from`.
+    diag: Option<Box<Diag>>,
     /// The last static evaluation committed clocked state (the static part's share of the NBA
     /// region): the event-driven non-blocking writes of the step are applied right after it, in
     /// the same region, before the threads it woke run.
@@ -818,6 +820,49 @@ pub fn at_exit(f: fn()) {
 
 /// `CARC_RT_PROF=1`: a SIGPROF sampler attributing time to kernel phases and, for generated
 /// process bodies, to threads. Only atomics are touched by the handler.
+
+/// One event of the diagnostic trace (`CARC_RT_STEPLOG`).
+enum DEv {
+    Run(u32),
+    Comb(Vec<u32>),
+    Eval(Vec<u32>),
+    Nba(usize),
+}
+
+/// `CARC_RT_STEPLOG=from[:n]`: per time step counters for every step, and the event sequence of
+/// the `n` steps from tick `from` on (what ran, in which order, which stores dirtied the static
+/// part, which cell notification woke which thread); then the run ends. Diagnostic only.
+#[derive(Default)]
+struct Diag {
+    from: u64,
+    n: u32,
+    done: u32,
+    t: u64,
+    began: bool,
+    seq: Vec<DEv>,
+    runs: std::collections::HashMap<u32, u64>,
+    wakes: std::collections::HashMap<(u32, u32), u64>,
+    cur_cell: u32,
+    n_run: u64,
+    n_comb: u64,
+    n_eval: u64,
+    n_nba: u64,
+}
+
+impl Diag {
+    fn from_env() -> Option<Box<Diag>> {
+        let v = std::env::var("CARC_RT_STEPLOG").ok()?;
+        let mut it = v.split(':');
+        let from = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+        let n = it.next().and_then(|x| x.parse().ok()).unwrap_or(4);
+        Some(Box::new(Diag {
+            from,
+            n,
+            ..Default::default()
+        }))
+    }
+}
+
 mod prof {
     use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
     pub static ON: AtomicU8 = AtomicU8::new(0);
@@ -1135,6 +1180,7 @@ impl<W> Kernel<W> {
             why_cur: 0,
             why_hist: std::collections::HashMap::new(),
             why_on: std::env::var_os("CARC_RT_WHY").is_some(),
+            diag: Diag::from_env(),
             static_nba: false,
             forced: std::collections::HashMap::new(),
             any_forced: false,
@@ -1449,6 +1495,9 @@ impl<W> Kernel<W> {
         }
         self.preponed_for = Some(self.ctx.time);
         self.activations = 0;
+        if self.diag.is_some() {
+            self.diag_step();
+        }
         for i in 0..self.preponed.len() {
             let t = self.preponed[i];
             self.run_sync(w, t);
@@ -1610,6 +1659,12 @@ impl<W> Kernel<W> {
             return;
         }
         m.queued = true;
+        if let Some(d) = self.diag.as_mut()
+            && d.began
+        {
+            let c = d.cur_cell;
+            *d.wakes.entry((c, tid)).or_insert(0) += 1;
+        }
         self.push_run(tid);
     }
 
@@ -1901,6 +1956,9 @@ impl<W> Kernel<W> {
 
     fn notify_now_inner(&mut self, cell: u32, now: Now<'_>) {
         self.stats[1] += 1;
+        if let Some(d) = self.diag.as_mut() {
+            d.cur_cell = cell;
+        }
         self.stats[2] += self.cell_waiters[cell as usize].len() as u64;
         let n = self.cell_waiters[cell as usize].len();
         if !self.cell_stats.is_empty() {
@@ -2510,6 +2568,13 @@ impl<W> Kernel<W> {
         }
         self.activations += 1;
         self.stats[0] += 1;
+        if let Some(d) = self.diag.as_mut() {
+            d.n_run += 1;
+            if d.began {
+                *d.runs.entry(tid).or_insert(0) += 1;
+                d.seq.push(DEv::Run(tid));
+            }
+        }
         if prof::ON.load(std::sync::atomic::Ordering::Relaxed) == 1 {
             prof::ACT[tid as usize & 0xffff].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -2657,6 +2722,9 @@ impl<W> Kernel<W> {
                         && let Some(f) = self.static_comb
                     {
                         self.comb_dirty = false;
+                        if self.diag.is_some() {
+                            self.diag_static(false);
+                        }
                         prof::set(4);
                         f(w, self);
                         prof::set(0);
@@ -2679,6 +2747,9 @@ impl<W> Kernel<W> {
                     && let Some(f) = self.static_comb
                 {
                     self.comb_dirty = false;
+                    if self.diag.is_some() {
+                        self.diag_static(false);
+                    }
                     f(w, self);
                 }
                 self.activations += 1;
@@ -2699,6 +2770,121 @@ impl<W> Kernel<W> {
                     t.seq = seq;
                 }
             }
+        }
+    }
+
+
+    /// `CARC_RT_STEPLOG`: a static evaluation (`eval`) or a comb pass (`!eval`) is about to run.
+    fn diag_static(&mut self, eval: bool) {
+        let dirty: Vec<u32> = self.dirty_vars.iter().take(8).copied().collect();
+        let Some(d) = self.diag.as_mut() else { return };
+        if eval {
+            d.n_eval += 1;
+        } else {
+            d.n_comb += 1;
+        }
+        if d.began {
+            d.seq.push(if eval { DEv::Eval(dirty) } else { DEv::Comb(dirty) });
+        }
+    }
+
+    /// `CARC_RT_STEPLOG`: a new time step starts; report the one that ended.
+    fn diag_step(&mut self) {
+        let t = self.ctx.time;
+        let Some(mut d) = self.diag.take() else { return };
+        if d.t != 0 || d.n_run + d.n_comb + d.n_eval != 0 {
+            eprintln!(
+                "DIAG step t={} runs={} comb_passes={} evals={} nba_flushes={}{}",
+                d.t,
+                d.n_run,
+                d.n_comb,
+                d.n_eval,
+                d.n_nba,
+                if d.began { " [logged]" } else { "" }
+            );
+            if d.began {
+                self.diag_dump(&mut d);
+                d.done += 1;
+                if d.done >= d.n {
+                    std::process::exit(0);
+                }
+            }
+        }
+        d.t = t;
+        d.n_run = 0;
+        d.n_comb = 0;
+        d.n_eval = 0;
+        d.n_nba = 0;
+        d.seq.clear();
+        d.runs.clear();
+        d.wakes.clear();
+        d.began = t >= d.from;
+        self.diag = Some(d);
+    }
+
+    fn diag_dump(&self, d: &mut Diag) {
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+        let exe = std::fs::read_link("/proc/self/exe").unwrap_or_default();
+        let base = maps
+            .lines()
+            .find(|l| l.ends_with(exe.to_string_lossy().as_ref()))
+            .and_then(|l| u64::from_str_radix(l.split('-').next()?, 16).ok())
+            .unwrap_or(0);
+        eprintln!("DIAG base={base:#x}");
+        // sequence, runs of consecutive thread runs merged
+        let mut line = String::new();
+        let mut run_n = 0u32;
+        let flush = |line: &mut String, run_n: &mut u32| {
+            if *run_n > 0 {
+                line.push_str(&format!(" runs*{run_n}"));
+                *run_n = 0;
+            }
+        };
+        for (i, e) in d.seq.iter().enumerate() {
+            match e {
+                DEv::Run(t) => {
+                    if run_n < 3 {
+                        line.push_str(&format!(" R{t}"));
+                    }
+                    run_n += 1;
+                }
+                DEv::Comb(c) => {
+                    flush(&mut line, &mut run_n);
+                    line.push_str(&format!(" | COMB{c:?}\n"));
+                }
+                DEv::Eval(c) => {
+                    flush(&mut line, &mut run_n);
+                    line.push_str(&format!(" | EVAL{c:?}\n"));
+                }
+                DEv::Nba(n) => {
+                    flush(&mut line, &mut run_n);
+                    line.push_str(&format!(" | NBA({n})\n"));
+                }
+            }
+            if i > 4000 {
+                line.push_str(" ...(truncated)\n");
+                break;
+            }
+        }
+        flush(&mut line, &mut run_n);
+        eprintln!("DIAG seq:\n{line}");
+        let mut v: Vec<(u32, u64)> = d.runs.iter().map(|(a, b)| (*a, *b)).collect();
+        v.sort_by_key(|x| std::cmp::Reverse(x.1));
+        eprintln!("DIAG distinct threads run: {}", v.len());
+        for (t, n) in v.iter().take(40) {
+            let m = &self.th[*t as usize];
+            eprintln!(
+                "DIAG thread {t} runs={n} inst={} comb={} late={} fn_off={:#x}",
+                m.inst,
+                m.comb,
+                m.comb_late,
+                (m.run as usize as u64).wrapping_sub(base)
+            );
+        }
+        let mut wv: Vec<((u32, u32), u64)> = d.wakes.iter().map(|(a, b)| (*a, *b)).collect();
+        wv.sort_by_key(|x| std::cmp::Reverse(x.1));
+        for ((c, t), n) in wv.iter().take(40) {
+            eprintln!("DIAG wake cell={c} thread={t} n={n}");
         }
     }
 
@@ -2749,6 +2935,9 @@ impl<W> Kernel<W> {
                         .or_insert(0) += 1;
                 }
                 if let Some(f) = self.static_eval {
+                    if self.diag.is_some() {
+                        self.diag_static(true);
+                    }
                     self.stats[4] += 1;
                     if self.stats[4].is_multiple_of(1_000_000)
                         && std::env::var_os("CARC_RT_STATS").is_some()
@@ -2771,6 +2960,12 @@ impl<W> Kernel<W> {
                     }
                 }
             } else if !self.nba.is_empty() {
+                if let Some(d) = self.diag.as_mut() {
+                    d.n_nba += 1;
+                    if d.began {
+                        d.seq.push(DEv::Nba(self.nba.len()));
+                    }
+                }
                 let q = std::mem::take(&mut self.nba);
                 for it in q {
                     self.exec_item(w, it);

@@ -212,10 +212,8 @@ pub(super) fn locals_read_defined(d: &Design, body: &Body) -> bool {
                             return false;
                         }
                     }
-                    Err(Some(l)) if four(l) => {
-                        if st[l.index()] != top[l.index()] {
-                            return false;
-                        }
+                    Err(Some(l)) if four(l) && st[l.index()] != top[l.index()] => {
+                        return false;
                     }
                     _ => {}
                 },

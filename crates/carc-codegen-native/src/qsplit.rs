@@ -42,10 +42,17 @@ pub(crate) fn packed_read(r: &str, n: usize, qw: u32) -> String {
 
 /// The statement storing the packed value `e` into the planes of variable `n` held in the receiver `r`.
 pub(crate) fn packed_write(r: &str, n: usize, qw: u32, e: &str) -> String {
+    // the X-present bit follows the unknown plane just written
+    let sync = crate::fast::xb_sync(r, n, qw);
+    let sync = if sync.is_empty() {
+        sync
+    } else {
+        format!(" {sync}")
+    };
     if qw > MAX_QUAD {
         let k = kw(qw);
         format!(
-            "{{ let t: [u64; {}] = {e}; {r}.qv{n}.copy_from_slice(&t[..{k}]); {r}.qx{n}.copy_from_slice(&t[{k}..]); }}",
+            "{{ let t: [u64; {}] = {e}; {r}.qv{n}.copy_from_slice(&t[..{k}]); {r}.qx{n}.copy_from_slice(&t[{k}..]);{sync} }}",
             2 * k
         )
     } else {
@@ -58,7 +65,7 @@ pub(crate) fn packed_write(r: &str, n: usize, qw: u32, e: &str) -> String {
             format!(" & {:#x}", (1u128 << qw) - 1)
         };
         format!(
-            "{{ let t: {t} = {e}; {r}.qv{n} = (t{m}) as {pt}; {r}.qx{n} = ((t >> {qw}){m}) as {pt}; }}"
+            "{{ let t: {t} = {e}; {r}.qv{n} = (t{m}) as {pt}; {r}.qx{n} = ((t >> {qw}){m}) as {pt};{sync} }}"
         )
     }
 }

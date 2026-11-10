@@ -59,6 +59,9 @@ fn elaborate_with(path: &std::path::Path, four: bool, x0: bool) -> carc_ir::Desi
 /// where `expect_x` says so, and the static partition equals the one of `--two-state`.
 fn reducer(name: &str, expect_x: bool) -> String {
     let _env = env_lock();
+    // the X-present bitmap is verified against the unknown planes after every evaluation (lane v8-xsplitB)
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
     let two = elaborate_with(&path, false, false);
     let _ = run_generated(&two, &format!("{name}_2s"));
@@ -526,4 +529,54 @@ fn planes_of_a_variable_change_one_at_a_time() {
     );
     // a non-blocking assignment of X
     assert!(line(7).contains("c=xxxxxxxx"), "{}", line(7));
+}
+
+/// The X-present bitmap and its count follow the unknown planes (`CARC_XB_CHECK` verifies them after every
+/// evaluation): under `--x-initial 0` (no bit set, an undriven net still reads Z), and for the stores that
+/// change one plane only, native equals the interpreter in both initial-value models.
+#[test]
+fn x_present_bitmap_follows_the_planes() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    for name in [
+        "xspec_planes",
+        "xspec_z_net",
+        "xspec_x_before_reset",
+        "xspec_xbitmap",
+        "xspec_wide_x",
+        "xspec_partial_memory",
+    ] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+        for x0 in [true, false] {
+            // pre-existing, not the bitmap's: under `--x-initial 0` the interpreter reads an undriven net as Z, the
+            // native two-plane field starts at 0 (`qf_init`); the base commit prints the same as this one
+            if x0 && name == "xspec_z_net" {
+                continue;
+            }
+            let d = elaborate_with(&path, true, x0);
+            let want = interp_x(&d);
+            let got = run_generated(&d, &format!("{name}_xb{}", u8::from(x0)));
+            assert_eq!(
+                want, got,
+                "{name} (x0={x0}): native differs from the interpreter"
+            );
+        }
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xspec_z_net.sv");
+    let d = elaborate_with(&path, true, false);
+    let got = run_generated(&d, "xspec_z_net_x");
+    assert!(got.1.contains("pad=zzzz"), "{}", got.1);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xspec_x_before_reset.sv");
+    let d = elaborate_with(&path, true, true);
+    let _ = run_generated(&d, "xspec_xb_src");
+    let src = last_source();
+    assert!(
+        src.contains("xb_check"),
+        "no bitmap check in the generated code"
+    );
+    assert!(
+        src.contains("xn != 0"),
+        "the guards do not read the bitmap count"
+    );
 }

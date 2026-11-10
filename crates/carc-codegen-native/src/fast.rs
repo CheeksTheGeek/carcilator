@@ -370,6 +370,73 @@ pub(crate) fn qx_init(qw: u32, x: bool) -> String {
 }
 
 thread_local! {
+    /// Bit of the X-present bitmap `xb` of each two-plane variable of the top struct (`set_quad_native`).
+    static QBIT: RefCell<HashMap<usize, usize>> = RefCell::new(HashMap::new());
+}
+
+/// The bit of variable `v` in the X-present bitmap.
+pub(crate) fn xbit(v: usize) -> Option<usize> {
+    QBIT.with(|c| c.borrow().get(&v).copied())
+}
+
+/// Number of `u64` words of the bitmap (at least one when any variable has a bit).
+pub(crate) fn xb_words() -> usize {
+    QBIT.with(|c| c.borrow().len()).div_ceil(64).max(1)
+}
+
+/// `(word, mask)` of the bit of variable `v`.
+fn xb_wm(v: usize) -> Option<(usize, u64)> {
+    xbit(v).map(|b| (b >> 6, 1u64 << (b & 63)))
+}
+
+/// The `u64` expression that is non-zero when the bitmap says variable `v` of `pre` has an unknown bit.
+pub(crate) fn xb_test(pre: &str, v: usize) -> Option<String> {
+    xb_wm(v).map(|(w, m)| format!("({pre}.xb[{w}] & {m:#x})"))
+}
+
+/// The condition "the bitmap has a set bit and the one of `v` is set" (the unknown plane may be non-zero).
+pub(crate) fn xb_gate(pre: &str, v: usize) -> Option<String> {
+    xb_wm(v).map(|(w, m)| format!("{pre}.xn != 0 && ({pre}.xb[{w}] & {m:#x}) != 0"))
+}
+
+/// The statement that makes the bit of split variable `v` of `pre` agree with its unknown plane (`qw` wide).
+pub(crate) fn xb_sync(pre: &str, v: usize, qw: u32) -> String {
+    let Some(b) = xbit(v) else {
+        return String::new();
+    };
+    let nz = if qw > MAX_QUAD {
+        format!("carcilator_rt::native::quad::plane_nz(&{pre}.qx{v})")
+    } else {
+        format!("{pre}.qx{v} != 0")
+    };
+    format!(
+        "{{ let nz = {nz}; carcilator_rt::native::quad::xb_put(&mut {pre}.xb, &mut {pre}.xn, {b}, nz); }}"
+    )
+}
+
+/// Statement text storing known bits: `body` (writes the planes) runs, the unknown plane being cleared only when
+/// the bitmap says it may be non-zero; `zero` clears the whole unknown plane (the bit goes with it), else
+/// `xbody` rewrites part of it and the bit is synced.
+pub(crate) fn xb_known_store(pre: &str, v: usize, qw: u32, zero: bool, xbody: &str) -> String {
+    let Some(g) = xb_gate(pre, v) else {
+        return xbody.to_string();
+    };
+    if zero {
+        let b = xbit(v).unwrap_or(0);
+        let clr = if qw > MAX_QUAD {
+            format!("{pre}.qx{v}.fill(0);")
+        } else {
+            format!("{pre}.qx{v} = 0;")
+        };
+        format!(
+            "if {pre}.xn != 0 && carcilator_rt::native::quad::xb_clr(&mut {pre}.xb, &mut {pre}.xn, {b}) {{ {clr} }}"
+        )
+    } else {
+        format!("if {g} {{ {xbody} {} }}", xb_sync(pre, v, qw))
+    }
+}
+
+thread_local! {
     /// The two-plane variables of the top Definition the state struct holds as split `qv`/`qx` fields (set while
     /// the struct is emitted; `qsplit.rs` rewrites the packed accesses of the generic text to them).
     static QSPLIT: RefCell<std::collections::BTreeMap<usize, u32>> = const { RefCell::new(std::collections::BTreeMap::new()) };
@@ -378,8 +445,20 @@ thread_local! {
 /// The value of variable `v` of the top struct for a change test: both planes `(s.qv<v>, s.qx<v>)` of a split
 /// two-plane variable (a change of either is a change; no packing), else the field `s.v<v>`.
 pub(crate) fn plane_pair(v: usize) -> String {
-    if QSPLIT.with(|c| c.borrow().contains_key(&v)) {
-        format!("(s.qv{v}, s.qx{v})")
+    let qw = QSPLIT.with(|c| c.borrow().get(&v).copied());
+    if let Some(qw) = qw {
+        // the unknown plane is read only when the bitmap says it may be non-zero (it is zero otherwise)
+        match xb_wm(v) {
+            Some((w, m)) => {
+                let z = if qw > MAX_QUAD {
+                    format!("[0u64; {}]", kw(qw))
+                } else {
+                    "0".to_string()
+                };
+                format!("(s.qv{v}, if s.xb[{w}] & {m:#x} != 0 {{ s.qx{v} }} else {{ {z} }})")
+            }
+            None => format!("(s.qv{v}, s.qx{v})"),
+        }
     } else {
         format!("s.v{v}")
     }
@@ -581,6 +660,11 @@ pub(crate) fn is_proc_net(def: usize, v: usize) -> bool {
 
 /// Replace the set of native two-plane variables.
 pub(crate) fn set_quad_native(s: std::collections::HashSet<(usize, usize)>) {
+    // the X-present bitmap bit of each variable (the set is the top Definition's): dense, in variable order
+    let mut vs: Vec<usize> = s.iter().map(|(_, v)| *v).collect();
+    vs.sort_unstable();
+    vs.dedup();
+    QBIT.with(|c| *c.borrow_mut() = vs.iter().enumerate().map(|(b, v)| (*v, b)).collect());
     QUAD_NATIVE.with(|c| *c.borrow_mut() = s);
 }
 
@@ -3973,6 +4057,7 @@ impl<'a> Fast<'a> {
                 w,
                 val,
                 vw,
+                None,
             ));
         }
         let nv = conv(val, vw, w);
@@ -4012,23 +4097,30 @@ impl<'a> Fast<'a> {
     ) -> String {
         let (vf, xf) = (format!("{pre}.qv{v}"), format!("{pre}.qx{v}"));
         if qw > MAX_QUAD {
-            return Self::store_qk_wide(&vf, &xf, qw, off, w, val, vw);
+            return Self::store_qk_wide(&vf, &xf, qw, off, w, val, vw, Some((pre, v)));
         }
         let nv = conv(val, vw, w);
         let t = ty(qw);
         match off {
-            Off::Const(0) if w == qw => format!("{vf} = ({nv}) as {t}; {xf} = 0;\n"),
+            Off::Const(0) if w == qw => format!(
+                "{vf} = ({nv}) as {t}; {}\n",
+                xb_known_store(pre, v, qw, true, &format!("{xf} = 0;"))
+            ),
             Off::Never => String::new(),
             Off::Const(c) if *c < 0 || (*c as u64) + u64::from(w) > u64::from(qw) => String::new(),
             Off::Const(c) => {
                 let m = lit(mask_u128(!0, w) << c, qw);
-                format!("{vf} = ({vf} & !{m}) | (({nv} as {t}) << {c}); {xf} &= !{m};\n")
+                format!(
+                    "{vf} = ({vf} & !{m}) | (({nv} as {t}) << {c}); {}\n",
+                    xb_known_store(pre, v, qw, false, &format!("{xf} &= !{m};"))
+                )
             }
             Off::Dyn(e) => {
                 let m = mask_u128(!0, w);
                 format!(
-                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {vf} = ({vf} & !m) | (({nv} as {t}) << lb); {xf} &= !m; }} }}\n",
-                    lit(m, qw)
+                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {vf} = ({vf} & !m) | (({nv} as {t}) << lb); {} }} }}\n",
+                    lit(m, qw),
+                    xb_known_store(pre, v, qw, false, &format!("{xf} &= !m;"))
                 )
             }
         }
@@ -4036,7 +4128,19 @@ impl<'a> Fast<'a> {
 
     /// [`Fast::store_qk`] for a wide two-plane field `x` (`[u64; 2K]`): the value limbs take the
     /// value, the unknown limbs of the written bits become zero.
-    fn store_qk_wide(vp: &str, up: &str, qw: u32, off: &Off, w: u32, val: &str, vw: u32) -> String {
+    #[allow(clippy::too_many_arguments)]
+    fn store_qk_wide(
+        vp: &str,
+        up: &str,
+        qw: u32,
+        off: &Off,
+        w: u32,
+        val: &str,
+        vw: u32,
+        // the struct and variable of a split field: the unknown limbs are written only when the bitmap says
+        // they may be non-zero, and the bit follows
+        split: Option<(&str, usize)>,
+    ) -> String {
         let nv = conv(val, vw, w);
         let arr = |n: &str| {
             if w > 128 {
@@ -4045,23 +4149,33 @@ impl<'a> Fast<'a> {
                 format!("w_from::<{}>(({n}) as u128)", kw(w))
             }
         };
-        let put = |o: &str| {
-            if w <= 128 {
-                format!(
-                    "w_put(&mut {vp}, {qw}, {o}, {w}, ({nv}) as u128); w_put(&mut {up}, {qw}, {o}, {w}, 0);"
-                )
+        let xput = |o: &str| {
+            let body = if w <= 128 {
+                format!("w_put(&mut {up}, {qw}, {o}, {w}, 0);")
             } else {
-                format!(
-                    "w_ins(&mut {vp}, {qw}, {o}, {w}, &{}); w_ins(&mut {up}, {qw}, {o}, {w}, &[0u64; {}]);",
-                    arr(&nv),
-                    kw(w)
-                )
+                format!("w_ins(&mut {up}, {qw}, {o}, {w}, &[0u64; {}]);", kw(w))
+            };
+            match split {
+                Some((pre, v)) => xb_known_store(pre, v, qw, false, &body),
+                None => body,
             }
         };
+        let vput = |o: &str| {
+            if w <= 128 {
+                format!("w_put(&mut {vp}, {qw}, {o}, {w}, ({nv}) as u128);")
+            } else {
+                format!("w_ins(&mut {vp}, {qw}, {o}, {w}, &{});", arr(&nv))
+            }
+        };
+        let put = |o: &str| format!("{} {}", vput(o), xput(o));
         match off {
             Off::Never => String::new(),
             Off::Const(0) if w == qw => {
-                format!("{{ {vp}.copy_from_slice(&{}); {up}.fill(0); }}\n", arr(&nv))
+                let xz = match split {
+                    Some((pre, v)) => xb_known_store(pre, v, qw, true, &format!("{up}.fill(0);")),
+                    None => format!("{up}.fill(0);"),
+                };
+                format!("{{ {vp}.copy_from_slice(&{}); {xz} }}\n", arr(&nv))
             }
             Off::Const(c) if *c < 0 || (*c as u64) + u64::from(w) > u64::from(qw) => String::new(),
             Off::Const(c) => format!("{{ {} }}\n", put(&c.to_string())),

@@ -639,6 +639,57 @@ pub fn qpack<const N: usize>(v: &[u64], u: &[u64]) -> [u64; N] {
     r
 }
 
+/// Set (`on`) or clear bit `b` of the X-present bitmap `xb` and keep the count `xn` of set bits (lane
+/// v8-xsplitB): the bit of a two-plane variable is set exactly when its unknown plane is non-zero.
+#[inline(always)]
+pub fn xb_put<const N: usize>(xb: &mut [u64; N], xn: &mut u64, b: usize, on: bool) {
+    let (w, m) = (b >> 6, 1u64 << (b & 63));
+    let was = xb[w] & m != 0;
+    if on != was {
+        xb[w] ^= m;
+        if on {
+            *xn += 1;
+        } else {
+            *xn -= 1;
+        }
+    }
+}
+
+/// Clear bit `b` of the X-present bitmap; true when it was set (the caller then zeroes the unknown plane).
+#[inline(always)]
+pub fn xb_clr<const N: usize>(xb: &mut [u64; N], xn: &mut u64, b: usize) -> bool {
+    let (w, m) = (b >> 6, 1u64 << (b & 63));
+    if xb[w] & m == 0 {
+        return false;
+    }
+    xb[w] ^= m;
+    *xn -= 1;
+    true
+}
+
+/// Does a plane hold a non-zero limb?
+#[inline(always)]
+pub fn plane_nz(p: &[u64]) -> bool {
+    p.iter().any(|x| *x != 0)
+}
+
+/// The check behind `CARC_XB_CHECK=1` (generation time): the bitmap `xb` and its count agree with the unknown
+/// planes (`nz[i]`: is the plane of the variable on bit `i` non-zero; scalars only), panics with `what` otherwise.
+pub fn xb_verify<const N: usize>(xb: &[u64; N], xn: u64, nz: &[(usize, bool)], what: &str) {
+    for (b, z) in nz {
+        let set = xb[b >> 6] & (1u64 << (b & 63)) != 0;
+        assert!(
+            set == *z,
+            "xb invariant ({what}): bit {b} is {set}, unknown plane non-zero is {z}"
+        );
+    }
+    let cnt: u64 = xb.iter().map(|w| u64::from(w.count_ones())).sum();
+    assert!(
+        cnt == xn,
+        "xb invariant ({what}): count {xn} but {cnt} bits set"
+    );
+}
+
 /// The initial wide two-plane field: every bit X (value plane 0, unknown plane ones), or Z
 /// (both planes ones) when `z`; all zero when `x` is false.
 pub fn qf_init<const N: usize>(w: u32, x: bool, z: bool) -> [u64; N] {

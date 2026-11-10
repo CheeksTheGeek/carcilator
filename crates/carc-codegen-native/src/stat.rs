@@ -338,7 +338,7 @@ fn bit_disjoint_writers(
 /// the unknown-plane tests of its entry (the top variable each reads, when it is one, and the `u64` expression).
 struct DualRec {
     bail: bool,
-    tests: Vec<(Option<usize>, String)>,
+    tests: Vec<(Option<usize>, String, bool)>,
 }
 
 /// The unit `name` as two functions behind one entry: `slow` (the four-state emitter's code, now
@@ -358,7 +358,7 @@ fn dual_unit(
     xreads: &[(String, usize, carc_ir::DefId, crate::fast::XSpan)],
     class: &carc_analyze::UnitClass,
     body: &carc_ir::Body,
-    recs: &mut Vec<(Option<usize>, String)>,
+    recs: &mut Vec<(Option<usize>, String, bool)>,
 ) -> String {
     let head = format!("pub fn {name}(");
     let Some(i) = slow.find(&head) else {
@@ -384,6 +384,8 @@ fn dual_unit(
         Vec::new()
     };
     let mut tests: Vec<String> = Vec::new();
+    // which of `tests` read the X-present bitmap (the guard `xn != 0 && ..` covers those); the others scan planes
+    let mut bit_tests: BTreeSet<String> = BTreeSet::new();
     // `CARC_XSPEC_STATS=2`: per test the attribution tuple (field address, variable name, test)
     let mut attr: Vec<String> = Vec::new();
     for (pre, v, o) in rd {
@@ -404,6 +406,7 @@ fn dual_unit(
             && !mine.contains(&&crate::fast::XSpan::All)
             && std::env::var_os("CARC_NO_XSPEC_PARTS").is_none();
         let mut ts: Vec<String> = Vec::new();
+        let mut ts_bit = false;
         if let Some(qw) = crate::fast::quad_arr(d, *o, vid) {
             if precise {
                 let mut es: Vec<usize> = mine
@@ -447,16 +450,28 @@ fn dual_unit(
                     ts.extend(ranges.iter().map(|(a, b)| {
                         // limbs of the unknown plane `qx<N>`
                         let _ = k;
-                        if a == b {
+                        let t = if a == b {
                             format!("{pre}.qx{v}[{a}]")
                         } else {
                             format!("({pre}.qx{v}[{a}..={b}].iter().fold(0u64, |a, e| a | *e))")
+                        };
+                        // the limbs are read only when the bitmap says the plane may be non-zero
+                        match crate::fast::xb_test(pre, *v) {
+                            Some(b) => format!("(if {b} != 0 {{ {t} }} else {{ 0u64 }})"),
+                            None => t,
                         }
                     }));
+                    ts_bit = crate::fast::xbit(*v).is_some();
                 }
             }
             if ts.is_empty() {
-                ts.push(crate::fast::qf_unk_test(pre, *v, qw));
+                match crate::fast::xb_test(pre, *v) {
+                    Some(b) => {
+                        ts.push(b);
+                        ts_bit = true;
+                    }
+                    None => ts.push(crate::fast::qf_unk_test(pre, *v, qw)),
+                }
             }
         } else {
             continue;
@@ -467,7 +482,10 @@ fn dual_unit(
                     "(&{pre}.v{v} as *const _ as usize, \"{}.{}\", {t} != 0)",
                     d.defs[*o].name, d.defs[*o].vars[vid].name
                 ));
-                recs.push(((pre == "s").then_some(*v), t.clone()));
+                recs.push(((pre == "s").then_some(*v), t.clone(), ts_bit));
+                if ts_bit {
+                    bit_tests.insert(t.clone());
+                }
                 tests.push(t);
             }
         }
@@ -510,8 +528,8 @@ fn dual_unit(
         format!("{}{fast_call}", hit(false))
     } else {
         format!(
-            "if ({}) != 0 {{ {}{name}_s({call}) }} else {{ {}{fast_call} }}",
-            tests.join(" | "),
+            "if {} {{ {}{name}_s({call}) }} else {{ {}{fast_call} }}",
+            guard_text(&tests, &bit_tests, "s"),
             hit(true),
             hit(false)
         )
@@ -522,6 +540,22 @@ fn dual_unit(
         "#[inline]"
     };
     format!("{slow}\n{ftext}\n{wrap_attr}\npub fn {name}({params}) {{\n{sel}\n}}\n")
+}
+
+/// The condition that sends a unit or a cluster to its four-state body: the tests that read the X-present bitmap
+/// (`bit_tests`) only run when the count `xn` is non-zero; the others (plane scans) always run.
+fn guard_text(tests: &[String], bit_tests: &BTreeSet<String>, pre: &str) -> String {
+    let (b, o): (Vec<&String>, Vec<&String>) = tests.iter().partition(|t| bit_tests.contains(*t));
+    let join = |v: &[&String]| v.iter().map(|t| t.as_str()).collect::<Vec<_>>().join(" | ");
+    match (b.is_empty(), o.is_empty()) {
+        (_, true) => format!("{pre}.xn != 0 && ({}) != 0", join(&b)),
+        (true, false) => format!("({}) != 0", join(&o)),
+        (false, false) => format!(
+            "(({pre}.xn != 0 && ({}) != 0) || ({}) != 0)",
+            join(&b),
+            join(&o)
+        ),
+    }
 }
 
 /// `CARC_XSPEC_STATS=2`: a unit with only a four-state body counts its entries (`xs_hit(id, true)`,
@@ -4107,6 +4141,30 @@ fn plan_with(
         }
         fields.push_str(&qx_fields);
         inits.push_str(&qx_inits);
+        if def == top_def {
+            // the X-present bitmap and its count, first in the struct (the entry tests and the change tests read
+            // them, the unknown planes only when a bit is set); every plane starts unknown under `--x-initial x`
+            let qs = crate::fast::qsplit_vars();
+            if !qs.is_empty() {
+                let nw = crate::fast::xb_words();
+                let mut words = vec![0u64; nw];
+                let mut cnt = 0u64;
+                if crate::ty::x_init() {
+                    for (v, _) in &qs {
+                        if let Some(b) = crate::fast::xbit(*v) {
+                            words[b >> 6] |= 1u64 << (b & 63);
+                            cnt += 1;
+                        }
+                    }
+                }
+                let ws: Vec<String> = words.iter().map(|w| format!("{w:#x}")).collect();
+                fields = format!("    pub xn: u64,\n    pub xb: [u64; {nw}],\n{fields}");
+                inits = format!(
+                    "            xn: {cnt},\n            xb: [{}],\n{inits}",
+                    ws.join(", ")
+                );
+            }
+        }
         let _ = write!(
             def_code.entry(di).or_default(),
             "#[derive(Clone)]\npub struct D{di} {{\n{fields}}}\n\nimpl D{di} {{\n    pub fn new() -> Self {{\n        D{di} {{\n{inits}        }}\n    }}\n}}\n\n"
@@ -7660,6 +7718,7 @@ fn plan_with(
                 let mut eligible = true;
                 let mut duals: Vec<usize> = Vec::new();
                 let mut tests: Vec<String> = Vec::new();
+                let mut bit_tests: BTreeSet<String> = BTreeSet::new();
                 // the variables an earlier unit of the sequence assigns on every path: known when its fast
                 // body ran, so a later unit's test of one is false
                 let mut defined_so_far: BTreeSet<usize> = BTreeSet::new();
@@ -7676,12 +7735,15 @@ fn plan_with(
                     match dual_info.get(&key) {
                         Some(r) if !r.bail => {
                             duals.push(key.1);
-                            for (v, t) in &r.tests {
+                            for (v, t, isbit) in &r.tests {
                                 if v.is_some_and(|v| defined_so_far.contains(&v)) {
                                     continue;
                                 }
                                 if !tests.contains(t) {
                                     tests.push(t.clone());
+                                    if *isbit {
+                                        bit_tests.insert(t.clone());
+                                    }
                                 }
                             }
                             let unit = &an.defs[top_def].units[u.unit];
@@ -7719,8 +7781,8 @@ fn plan_with(
                     } else {
                         let _ = write!(
                             a,
-                            "if ({}) != 0 {{ {seq} }} else {{ {fast} }} ",
-                            tests.join(" | ")
+                            "if {} {{ {seq} }} else {{ {fast} }} ",
+                            guard_text(&tests, &bit_tests, "s")
                         );
                     }
                 }
@@ -8483,14 +8545,51 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         ));
         functions += 1;
     }
+    // `CARC_XB_CHECK=1` (generation time): the X-present bitmap is verified against the unknown planes at the end of
+    // every evaluation function (a writer of a plane that forgot the bitmap panics there)
+    let (xchk, xchk_fn) = if std::env::var_os("CARC_XB_CHECK").is_some()
+        && !crate::fast::qsplit_vars().is_empty()
+    {
+        let ents: Vec<String> = crate::fast::qsplit_vars()
+            .iter()
+            .filter_map(|(v, qw)| {
+                let b = crate::fast::xbit(*v)?;
+                Some(if *qw > crate::fast::MAX_QUAD {
+                    format!("({b}, carcilator_rt::native::quad::plane_nz(&s.qx{v}))")
+                } else {
+                    format!("({b}, s.qx{v} != 0)")
+                })
+            })
+            .collect();
+        (
+            true,
+            format!(
+                "#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::xb_verify(&s.xb, s.xn, &[{}], what);\n}}\n",
+                ents.join(", ")
+            ),
+        )
+    } else {
+        (false, String::new())
+    };
+    let xc = |w: &str| {
+        if xchk {
+            format!("xb_check(s, \"{w}\");\n")
+        } else {
+            String::new()
+        }
+    };
+    code.push_str(&xchk_fn);
+    let xcm = xc("eval");
     // The comb/ico functions that contain settle loops take the kernel; keep one signature.
     let comb_fn = format!(
-        "#[inline(never)]\nfn eval_comb(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{}\n}}\n",
-        comb_body
+        "#[inline(never)]\nfn eval_comb(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{}\n{}}}\n",
+        comb_body,
+        xc("comb")
     );
     let ico_fn = format!(
-        "#[inline(never)]\nfn eval_ico(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{}\n}}\n",
-        ico_body
+        "#[inline(never)]\nfn eval_ico(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{}\n{}}}\n",
+        ico_body,
+        xc("ico")
     );
     code.push_str(&comb_fn);
     code.push_str(&ico_fn);
@@ -10185,7 +10284,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             break;
         }}
 {one_round}    }}
-{citer}{pcn}{p6}{resync}{notify}    if dfr {{
+{citer}{pcn}{p6}{resync}{notify}{xcm}    if dfr {{
         s.pm = true;
         s.cfire = true;
         k.late_static = true;

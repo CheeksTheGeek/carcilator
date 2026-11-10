@@ -76,15 +76,17 @@ pub(super) fn read_split(pre: &str, v: usize, w: u32) -> String {
 /// The statement storing the `Qn` expression `q` (of width `w <= MAX_QUAD`) into both planes of the split
 /// variable `v` of `pre`.
 pub(super) fn write_split(pre: &str, v: usize, q: &str) -> String {
-    format!("{{ let q = {q}; {pre}.qv{v} = q.v; {pre}.qx{v} = q.u; }}\n")
+    let sync = crate::fast::xb_sync(pre, v, 1);
+    format!("{{ let q = {q}; {pre}.qv{v} = q.v; {pre}.qx{v} = q.u; {sync} }}\n")
 }
 
 /// The statement storing `q` into the bits at `lb` (an `i64` expression) of the split variable `v` of `pre`
 /// (width `w <= MAX_QUAD`): both planes of the selected bits are replaced, a select outside the variable drops
 /// the write.
 pub(super) fn write_split_bits(pre: &str, v: usize, w: u32, lb: &str, q: &str) -> String {
+    let sync = crate::fast::xb_sync(pre, v, 1);
     format!(
-        "{{ let q = {q}; let o = {}::raw({pre}.qv{v}, {pre}.qx{v}).set_slice({lb}, q); {pre}.qv{v} = o.v; {pre}.qx{v} = o.u; }}\n",
+        "{{ let q = {q}; let o = {}::raw({pre}.qv{v}, {pre}.qx{v}).set_slice({lb}, q); {pre}.qv{v} = o.v; {pre}.qx{v} = o.u; {sync} }}\n",
         qpath(w)
     )
 }
@@ -102,7 +104,8 @@ pub(super) fn with_packed_wide(pre: &str, v: usize, qw: u32, load: bool, body: &
     } else {
         format!("[0u64; {n}]")
     };
+    let sync = crate::fast::xb_sync(pre, v, qw);
     format!(
-        "{{ let mut t: [u64; {n}] = {init};\n{body}{pre}.qv{v}.copy_from_slice(&t[..{k}]); {pre}.qx{v}.copy_from_slice(&t[{k}..]); }}\n"
+        "{{ let mut t: [u64; {n}] = {init};\n{body}{pre}.qv{v}.copy_from_slice(&t[..{k}]); {pre}.qx{v}.copy_from_slice(&t[{k}..]); {sync} }}\n"
     )
 }

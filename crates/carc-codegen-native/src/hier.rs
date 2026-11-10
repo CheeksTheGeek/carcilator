@@ -1933,6 +1933,7 @@ fn main() {{
             "\n{tb}\n\nfn real_main() -> i32 {{\n    let ctx = ContextRef::new();\n{pre}    let mut top = {mname}::new(&ctx);\n    let code = testbench(&mut top);\n    top.final_();\n    ctx.flush();\n    code\n}}\n"
         );
     }
+    let (s, pre_rs, groups) = crate::qsplit::apply(s, pre_rs, groups)?;
     Ok(Emitted {
         main_rs: crate::modsplit::split_modules(s),
         groups,

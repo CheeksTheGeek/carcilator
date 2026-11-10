@@ -1944,6 +1944,7 @@ fn main() {{
     } else if testbench.is_some() {
         return unsup("a testbench needs the static partition");
     }
+    let (s, pre_rs, groups) = crate::qsplit::apply(s, pre_rs, groups)?;
     Ok(Emitted {
         main_rs: crate::modsplit::split_modules(prune_notifies(s)),
         groups,

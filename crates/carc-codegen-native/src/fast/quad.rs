@@ -873,6 +873,13 @@ impl Fast<'_> {
             return unsup("four-state variable stored by a process, function or direct unit");
         }
         self.wr.push((pre.clone(), *v, *o, nba, self.multi));
+        if !nba {
+            // the planes of the variable: the packed source is split
+            let k = kw(l.root_w);
+            return Ok(format!(
+                "{{ let t = &{src}; {pre}.qv{v}.copy_from_slice(&t[..{k}]); {pre}.qx{v}.copy_from_slice(&t[{k}..]); }}\n"
+            ));
+        }
         let x = self.root_expr(&l.root, nba);
         Ok(format!("{x}.copy_from_slice(&{src});\n"))
     }
@@ -939,11 +946,13 @@ impl Fast<'_> {
             Root::QL(n) => rooted(self, n.clone(), l.root_w),
             Root::QF(pre, v, o) => {
                 self.rd.push((pre.clone(), *v, *o));
-                let f = format!("{pre}.v{v}");
                 if l.root_w <= MAX_QUAD {
-                    let base = qfield::read_packed(&f, l.root_w);
+                    // the planes are two fields (`qv<N>`, `qx<N>`): read in place, no packing
+                    let base = qfield::read_split(pre, *v, l.root_w);
                     rooted(self, base, l.root_w)
                 } else {
+                    // a wide variable: the generic text packs the planes (`qsplit.rs`) for the limb selects
+                    let f = format!("{pre}.v{v}");
                     Ok(ext(self.field_sel(&f, l.root_w, &l.off, l.w)))
                 }
             }
@@ -1123,17 +1132,29 @@ impl Fast<'_> {
         self.wr
             .push((pre.clone(), *v, *o, nba, self.multi || !whole));
         let w = l.root_w;
+        // a blocking store writes the planes of the variable; the non-blocking shadow is one packed field
+        let split = !nba;
         let x = self.root_expr(&l.root, nba);
         if w > MAX_QUAD {
-            return self.store_qf_wide(&x, l, value, whole);
+            return self.store_qf_wide(&x, l, value, whole, split.then(|| (pre.clone(), *v)));
         }
         let q = self.sq(value, l.w)?;
         if whole {
-            return Ok(qfield::write_packed(&x, w, &q));
+            return Ok(if split {
+                qfield::write_split(pre, *v, &q)
+            } else {
+                qfield::write_packed(&x, w, &q)
+            });
         }
         // Bits of the variable: both planes of the selected bits are replaced; a select outside
         // the variable (or an unknown index) drops the write (LRM 11.5.1).
-        let put = |lb: &str| qfield::write_packed_bits(&x, w, lb, &q);
+        let put = |lb: &str| {
+            if split {
+                qfield::write_split_bits(pre, *v, w, lb, &q)
+            } else {
+                qfield::write_packed_bits(&x, w, lb, &q)
+            }
+        };
         Ok(match &l.off {
             Off::Never => String::new(),
             Off::Const(c) => put(&format!("{c}i64")),
@@ -1210,7 +1231,24 @@ impl Fast<'_> {
 
     /// [`Fast::store_qf`] of a wide two-plane field `x` (the `K` value limbs, then the `K` unknown
     /// limbs): the whole variable, or bits of it (a select outside the variable drops the write).
-    fn store_qf_wide(&mut self, x: &str, l: &Loc, value: &QSrc, whole: bool) -> Res<String> {
+    fn store_qf_wide(
+        &mut self,
+        x: &str,
+        l: &Loc,
+        value: &QSrc,
+        whole: bool,
+        split: Option<(String, usize)>,
+    ) -> Res<String> {
+        let Some((pre, v)) = split else {
+            return self.store_qf_wide_on(x, l, value, whole);
+        };
+        // a split variable: the packed field is built, stored into, and split again
+        let body = self.store_qf_wide_on("t", l, value, whole)?;
+        Ok(qfield::with_packed_wide(&pre, v, l.root_w, !whole, &body))
+    }
+
+    /// [`Fast::store_qf_wide`] on the packed field place `x`.
+    fn store_qf_wide_on(&mut self, x: &str, l: &Loc, value: &QSrc, whole: bool) -> Res<String> {
         const RT: &str = "carcilator_rt::native::quad";
         let (qw, lw) = (l.root_w, l.w);
         if qw <= QMAX && lw <= QMAX {

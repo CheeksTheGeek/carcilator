@@ -295,13 +295,11 @@ pub(crate) fn xarr_unk_test(pre: &str, v: usize, qw: u32) -> String {
 /// The unknown-plane bits of the two-plane field `pre.v<v>` as a `u64` (non-zero: some bit is unknown; the
 /// bits of a wide field are ORed limb by limb). The tests of a unit's entry are ORed and compared with zero once.
 pub(crate) fn qf_unk_test(pre: &str, v: usize, qw: u32) -> String {
+    // the unknown plane is a field of its own (`qx<N>`)
     if qw > MAX_QUAD {
-        format!(
-            "({pre}.v{v}[{}..].iter().fold(0u64, |a, x| a | *x))",
-            kw(qw)
-        )
+        format!("({pre}.qx{v}.iter().fold(0u64, |a, x| a | *x))")
     } else {
-        format!("(({pre}.v{v} >> {qw}) as u64)")
+        format!("({pre}.qx{v} as u64)")
     }
 }
 
@@ -323,6 +321,73 @@ pub(crate) fn qf_init(qw: u32, z: bool, x: bool) -> String {
         (ones << qw) | if z { ones } else { 0 },
         ty(2 * qw)
     )
+}
+
+/// Rust type of one plane (`qv<N>` value, `qx<N>` unknown) of a two-plane variable of logical width `qw`: the
+/// two-state type of the width up to [`MAX_QUAD`] bits, `[u64; K]` limbs above.
+pub(crate) fn qplane_ty(qw: u32) -> String {
+    if qw > MAX_QUAD {
+        format!("[u64; {}]", kw(qw))
+    } else {
+        ty(qw).to_string()
+    }
+}
+
+/// A plane of `qw` bits that is all ones (`ones`) or all zeros, as a literal of [`qplane_ty`].
+fn qplane_lit(qw: u32, ones: bool) -> String {
+    if qw > MAX_QUAD {
+        let k = kw(qw) as usize;
+        let limbs: Vec<String> = (0..k)
+            .map(|i| {
+                let n = (qw as usize - 64 * i).min(64);
+                let v = if !ones {
+                    0
+                } else if n == 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << n) - 1
+                };
+                format!("0x{v:x}u64")
+            })
+            .collect();
+        format!("[{}]", limbs.join(", "))
+    } else if ones {
+        format!("0x{:x}{}", (1u128 << qw) - 1, ty(qw))
+    } else {
+        format!("0{}", ty(qw))
+    }
+}
+
+/// The initial value plane of a two-plane field (see [`qf_init`]): ones for a net nobody drives (Z) that starts
+/// from X, else zero.
+pub(crate) fn qv_init(qw: u32, z: bool, x: bool) -> String {
+    qplane_lit(qw, x && z)
+}
+
+/// The initial unknown plane of a two-plane field (see [`qf_init`]): all ones when the design starts from X.
+pub(crate) fn qx_init(qw: u32, x: bool) -> String {
+    qplane_lit(qw, x)
+}
+
+thread_local! {
+    /// The two-plane variables of the top Definition the state struct holds as split `qv`/`qx` fields (set while
+    /// the struct is emitted; `qsplit.rs` rewrites the packed accesses of the generic text to them).
+    static QSPLIT: RefCell<std::collections::BTreeMap<usize, u32>> = const { RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+/// Record that variable `v` of logical width `qw` is a split two-plane field of the top struct.
+pub(crate) fn qsplit_note(v: usize, qw: u32) {
+    QSPLIT.with(|c| c.borrow_mut().insert(v, qw));
+}
+
+/// Forget the split variables (a new plan is about to emit its structs).
+pub(crate) fn qsplit_reset() {
+    QSPLIT.with(|c| c.borrow_mut().clear());
+}
+
+/// The split two-plane variables of the top struct (variable index, logical width).
+pub(crate) fn qsplit_vars() -> Vec<(usize, u32)> {
+    QSPLIT.with(|c| c.borrow().iter().map(|(v, w)| (*v, *w)).collect())
 }
 
 /// The native field value (of width `w`) of the `BitVec` expression `b` (a reference).
@@ -3517,21 +3582,22 @@ impl<'a> Fast<'a> {
             let qw = l.root_w;
             if qw > MAX_QUAD {
                 let k = kw(qw);
+                // the value plane is the field `qv<N>` (`[u64; K]` limbs)
                 let e = if qw > 128 {
-                    let sl = format!("{pre}.v{v}[..{k}]");
+                    let sl = format!("{pre}.qv{v}[..{k}]");
                     if matches!(l.off, Off::Const(0)) && l.w == qw {
-                        format!("(<[u64; {k}]>::try_from(&{sl}).unwrap())")
+                        format!("{pre}.qv{v}")
                     } else {
                         wide::sel_expr_w(&sl, qw, &l.off, l.w)
                     }
                 } else {
                     let base =
-                        format!("(({pre}.v{v}[0] as u128) | (({pre}.v{v}[1] as u128) << 64))");
+                        format!("(({pre}.qv{v}[0] as u128) | (({pre}.qv{v}[1] as u128) << 64))");
                     self.sel_expr(&base, qw, &l.off, l.w)
                 };
                 return Ok(conv(&e, l.w, vw));
             }
-            let base = format!("({pre}.v{v} as {})", ty(qw));
+            let base = format!("({pre}.qv{v} as {})", ty(qw));
             let e = self.sel_expr(&base, qw, &l.off, l.w);
             return Ok(conv(&e, l.w, vw));
         }
@@ -3884,8 +3950,20 @@ impl<'a> Fast<'a> {
         self.wr
             .push((pre.to_string(), v, o, nba, self.multi || !whole));
         let x = self.root_expr(&l.root, nba);
+        if !nba {
+            // the planes of the variable: the value plane takes the value, the unknown bits written clear
+            return Ok(Self::store_qk_split(pre, v, qw, &l.off, w, val, vw));
+        }
         if qw > MAX_QUAD {
-            return Ok(Self::store_qk_wide(&x, qw, &l.off, w, val, vw));
+            return Ok(Self::store_qk_wide(
+                &format!("{x}[..{}]", kw(qw)),
+                &format!("{x}[{}..]", kw(qw)),
+                qw,
+                &l.off,
+                w,
+                val,
+                vw,
+            ));
         }
         let nv = conv(val, vw, w);
         let t = ty(phys);
@@ -3912,10 +3990,43 @@ impl<'a> Fast<'a> {
         })
     }
 
+    /// [`Fast::store_qk`] of a blocking store into the planes `qv<v>` and `qx<v>` of the variable `v` of `pre`.
+    fn store_qk_split(
+        pre: &str,
+        v: usize,
+        qw: u32,
+        off: &Off,
+        w: u32,
+        val: &str,
+        vw: u32,
+    ) -> String {
+        let (vf, xf) = (format!("{pre}.qv{v}"), format!("{pre}.qx{v}"));
+        if qw > MAX_QUAD {
+            return Self::store_qk_wide(&vf, &xf, qw, off, w, val, vw);
+        }
+        let nv = conv(val, vw, w);
+        let t = ty(qw);
+        match off {
+            Off::Const(0) if w == qw => format!("{vf} = ({nv}) as {t}; {xf} = 0;\n"),
+            Off::Never => String::new(),
+            Off::Const(c) if *c < 0 || (*c as u64) + u64::from(w) > u64::from(qw) => String::new(),
+            Off::Const(c) => {
+                let m = lit(mask_u128(!0, w) << c, qw);
+                format!("{vf} = ({vf} & !{m}) | (({nv} as {t}) << {c}); {xf} &= !{m};\n")
+            }
+            Off::Dyn(e) => {
+                let m = mask_u128(!0, w);
+                format!(
+                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {vf} = ({vf} & !m) | (({nv} as {t}) << lb); {xf} &= !m; }} }}\n",
+                    lit(m, qw)
+                )
+            }
+        }
+    }
+
     /// [`Fast::store_qk`] for a wide two-plane field `x` (`[u64; 2K]`): the value limbs take the
     /// value, the unknown limbs of the written bits become zero.
-    fn store_qk_wide(x: &str, qw: u32, off: &Off, w: u32, val: &str, vw: u32) -> String {
-        let k = kw(qw);
+    fn store_qk_wide(vp: &str, up: &str, qw: u32, off: &Off, w: u32, val: &str, vw: u32) -> String {
         let nv = conv(val, vw, w);
         let arr = |n: &str| {
             if w > 128 {
@@ -3924,7 +4035,6 @@ impl<'a> Fast<'a> {
                 format!("w_from::<{}>(({n}) as u128)", kw(w))
             }
         };
-        let (vp, up) = (format!("{x}[..{k}]"), format!("{x}[{k}..]"));
         let put = |o: &str| {
             if w <= 128 {
                 format!(

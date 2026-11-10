@@ -488,3 +488,42 @@ fn show_output() {
     let d = elaborate_with(&path, true, false);
     eprintln!("{}", interp_x(&d).1);
 }
+
+#[test]
+fn planes_of_a_variable_change_one_at_a_time() {
+    // known -> X keeping the value plane, X -> known keeping it, partial writes into X variables (narrow, a plane
+    // type wider than the variable, wide) and a non-blocking assignment of X
+    let out = reducer("xspec_planes", true);
+    let line = |n: u32| {
+        out.lines()
+            .find(|l| l.contains(&format!(" cnt={n} ")))
+            .unwrap_or_else(|| panic!("no line for cnt={n}:\n{out}"))
+            .to_string()
+    };
+    // LRM 11.4.11 / 6.8: the X bits of `a` read x, the others keep the value; then `a` is known again
+    assert!(line(1).contains("a=x1x11x1x"), "{}", line(1));
+    assert!(line(2).contains("a=01011010"), "{}", line(2));
+    assert!(
+        line(3).contains("a=x1x11x1x") && line(3).contains("m=xxxx10111100"),
+        "{}",
+        line(3)
+    );
+    assert!(
+        line(4).contains("a=01011010") && line(4).contains("m=101010111100"),
+        "{}",
+        line(4)
+    );
+    // a partial write into an X variable leaves the rest X
+    assert!(
+        line(5).contains("b=0011xxxx") && line(5).contains("mb=xxxxxxxx1001"),
+        "{}",
+        line(5)
+    );
+    assert!(
+        line(6).contains("b=00111100") && line(6).contains("mb=010110101001"),
+        "{}",
+        line(6)
+    );
+    // a non-blocking assignment of X
+    assert!(line(7).contains("c=xxxxxxxx"), "{}", line(7));
+}

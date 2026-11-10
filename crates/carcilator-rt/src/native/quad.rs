@@ -628,6 +628,17 @@ pub fn stq_wide(f: &mut [u64], b: &BitVec, w: u32) {
     f[k + n..].fill(0);
 }
 
+/// The packed wide two-plane field (`2K` limbs: the value limbs, then the unknown limbs) of the two planes of a
+/// split variable (`qv<N>`, `qx<N>`: `K` limbs each).
+#[inline(always)]
+pub fn qpack<const N: usize>(v: &[u64], u: &[u64]) -> [u64; N] {
+    let k = N / 2;
+    let mut r = [0u64; N];
+    r[..k].copy_from_slice(&v[..k]);
+    r[k..].copy_from_slice(&u[..k]);
+    r
+}
+
 /// The initial wide two-plane field: every bit X (value plane 0, unknown plane ones), or Z
 /// (both planes ones) when `z`; all zero when `x` is false.
 pub fn qf_init<const N: usize>(w: u32, x: bool, z: bool) -> [u64; N] {

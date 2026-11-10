@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
 //! How the four-state bodies read and write the planes of a native two-plane field: the one place that knows the
-//! layout (lane v8-xform; the lane that splits value and unknown planes in the state replaces this module's text).
+//! layout.
 //!
-//! A field of a variable of logical width `w` is, today, either a packed integer (`w <= MAX_QUAD`: the value plane
-//! in the low `w` bits, the unknown plane above them) or `[u64; 2K]` limbs (the `K` value limbs, then the `K`
-//! unknown limbs, each plane masked to `w`). Every function returns Rust text: an expression of type `Qn<_, w>`
-//! (`carcilator_rt::native::qp`) for a read, a statement for a write. The callers pass the field as a place
-//! expression (`s.v5`, `s.v5[p]`) and know nothing else about the storage.
+//! The elements of a two-plane array, and the non-blocking shadow `n<N>` of a variable, are either a packed
+//! integer (`w <= MAX_QUAD`: the value plane in the low `w` bits, the unknown plane above them) or `[u64; 2K]`
+//! limbs (the `K` value limbs, then the `K` unknown limbs, each plane masked to `w`). A two-plane scalar variable
+//! of the top struct is two fields, the value plane `qv<N>` (typed like the two-state variable, `[u64; K]` limbs
+//! above 64 bits) and the unknown plane `qx<N>` at the end of the struct (lane v8-xsplit); the `*_split` functions
+//! name those. Every function returns Rust text: an expression of type `Qn<_, w>` (`carcilator_rt::native::qp`) for
+//! a read, a statement for a write. The callers pass a packed field as a place expression (`s.n5`, `s.v5[p]`).
 
 use super::quad::{qpath, targs};
 use super::{Off, ty};
@@ -63,4 +65,44 @@ pub(super) fn write_limbs(x: &str, q: &str) -> String {
 /// The statement storing `q` into the bits at `lb` of the limb field `x` of logical width `qw`, in place.
 pub(super) fn write_limbs_bits(x: &str, qw: u32, lb: &str, q: &str) -> String {
     format!("{QP}::qput(&mut {x}, {qw}, {lb}, {q});\n")
+}
+
+/// The `Qn` of the whole split variable `v` of the struct `pre` (width `w <= MAX_QUAD`): the planes are read in
+/// place, no packing.
+pub(super) fn read_split(pre: &str, v: usize, w: u32) -> String {
+    format!("{}::raw({pre}.qv{v}, {pre}.qx{v})", qpath(w))
+}
+
+/// The statement storing the `Qn` expression `q` (of width `w <= MAX_QUAD`) into both planes of the split
+/// variable `v` of `pre`.
+pub(super) fn write_split(pre: &str, v: usize, q: &str) -> String {
+    format!("{{ let q = {q}; {pre}.qv{v} = q.v; {pre}.qx{v} = q.u; }}\n")
+}
+
+/// The statement storing `q` into the bits at `lb` (an `i64` expression) of the split variable `v` of `pre`
+/// (width `w <= MAX_QUAD`): both planes of the selected bits are replaced, a select outside the variable drops
+/// the write.
+pub(super) fn write_split_bits(pre: &str, v: usize, w: u32, lb: &str, q: &str) -> String {
+    format!(
+        "{{ let q = {q}; let o = {}::raw({pre}.qv{v}, {pre}.qx{v}).set_slice({lb}, q); {pre}.qv{v} = o.v; {pre}.qx{v} = o.u; }}\n",
+        qpath(w)
+    )
+}
+
+/// `body` (statements mutating the packed wide field `t`, `2K` limbs) applied to the planes of the split wide
+/// variable `v` of `pre`: the packed field is built (`load`: from the planes; else from zero, for a body that
+/// writes every limb), mutated, and split again.
+pub(super) fn with_packed_wide(pre: &str, v: usize, qw: u32, load: bool, body: &str) -> String {
+    if body.is_empty() {
+        return String::new();
+    }
+    let (k, n) = (super::kw(qw), 2 * super::kw(qw));
+    let init = if load {
+        format!("carcilator_rt::native::quad::qpack::<{n}>(&{pre}.qv{v}, &{pre}.qx{v})")
+    } else {
+        format!("[0u64; {n}]")
+    };
+    format!(
+        "{{ let mut t: [u64; {n}] = {init};\n{body}{pre}.qv{v}.copy_from_slice(&t[..{k}]); {pre}.qx{v}.copy_from_slice(&t[{k}..]); }}\n"
+    )
 }

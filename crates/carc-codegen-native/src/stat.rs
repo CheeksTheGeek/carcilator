@@ -3866,10 +3866,13 @@ fn plan_with(
     crate::fast::set_np_sync(np_vars.iter().map(|v| (top_def.index(), *v)).collect());
     let mut nat_top: HashMap<usize, u32> = HashMap::new();
     let mut nat_arr: HashMap<usize, u32> = HashMap::new();
+    crate::fast::qsplit_reset();
     for &di in &defs_seen {
         let def = carc_ir::DefId::new(di);
         let mut fields = String::new();
         let mut inits = String::new();
+        let mut qx_fields = String::new();
+        let mut qx_inits = String::new();
         for (vid, var) in d.defs[def].vars.iter_enumerated() {
             if let Some(a) = nat_array(d, def, vid) {
                 let i = vid.index();
@@ -3921,11 +3924,22 @@ fn plan_with(
             }
             if let Some(w) = nat_width(d, def, vid) {
                 let i = vid.index();
-                let _ = writeln!(fields, "    pub v{i}: {},", tyd(w));
+                // A two-plane variable is two fields: the value plane `qv<i>` (where `v<i>` was, typed
+                // like the two-state variable) and the unknown plane `qx<i>`, last in the struct.
+                let qwi = quad_w(d, def, vid);
+                if let Some(qw) = qwi {
+                    let _ = writeln!(fields, "    pub qv{i}: {},", crate::fast::qplane_ty(qw));
+                    let _ = writeln!(qx_fields, "    pub qx{i}: {},", crate::fast::qplane_ty(qw));
+                    if def == top_def {
+                        crate::fast::qsplit_note(i, qw);
+                    }
+                } else {
+                    let _ = writeln!(fields, "    pub v{i}: {},", tyd(w));
+                }
                 // A two-plane variable starts as X (`--x-initial` default of a four-state variable,
                 // LRM 6.8) or 0, as the `BitVec` cell would (`ty::storage`): the unknown plane
                 // sits above the value plane.
-                let qinit = quad_w(d, def, vid).map(|qw| {
+                let qinit = qwi.map(|qw| {
                     crate::fast::qf_init(
                         qw,
                         matches!(var.kind, carc_ir::VarKind::Net { .. })
@@ -3946,7 +3960,22 @@ fn plan_with(
                     } => format!("{}::MAX", ty(w)),
                     _ => zero(w),
                 };
-                let _ = writeln!(inits, "            v{i}: {init},");
+                if let Some(qw) = qwi {
+                    let z = matches!(var.kind, carc_ir::VarKind::Net { .. })
+                        && !crate::fast::is_proc_net(def.index(), i);
+                    let _ = writeln!(
+                        inits,
+                        "            qv{i}: {},",
+                        crate::fast::qv_init(qw, z, crate::ty::x_init())
+                    );
+                    let _ = writeln!(
+                        qx_inits,
+                        "            qx{i}: {},",
+                        crate::fast::qx_init(qw, crate::ty::x_init())
+                    );
+                } else {
+                    let _ = writeln!(inits, "            v{i}: {init},");
+                }
                 if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
                     let _ = writeln!(fields, "    pub n{i}: {},", tyd(w));
                     let _ = writeln!(inits, "            n{i}: {},", zero(w));
@@ -4067,6 +4096,8 @@ fn plan_with(
                 "            init_done: false,\n            rp0: false,\n            tp_pre: false,\n            again: false,\n            ph1: false,\n            pm: false,\n            cfire: false,\n",
             );
         }
+        fields.push_str(&qx_fields);
+        inits.push_str(&qx_inits);
         let _ = write!(
             def_code.entry(di).or_default(),
             "#[derive(Clone)]\npub struct D{di} {{\n{fields}}}\n\nimpl D{di} {{\n    pub fn new() -> Self {{\n        D{di} {{\n{inits}        }}\n    }}\n}}\n\n"

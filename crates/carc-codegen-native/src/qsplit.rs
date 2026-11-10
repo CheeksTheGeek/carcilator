@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! The generic text of a design that names a split two-plane variable by its old packed field (lane v8-xsplit).
+//!
+//! A four-state variable `N` of the top struct that the plan keeps as a native two-plane field is two fields,
+//! the value plane `qv<N>` and the unknown plane `qx<N>` (`stat.rs`, `fast/qfield.rs`): the code that knows the
+//! planes (the fast bodies, the four-state bodies, the entry tests) names them. The rest of the emitted text
+//! (change detection, the commit of a non-blocking assignment, the copies the kernel boundary makes, forces,
+//! initial values, ...) was written against the packed field `s.v<N>` (`[value | unknown]` in one integer, or
+//! `[u64; 2K]` limbs). [`rewrite`] turns each such access into the planes:
+//!
+//! * a read becomes the packed value built from the two planes (`((qv as T) | ((qx as T) << w))`, or
+//!   `qpack::<2K>(&qv, &qx)` for a wide field);
+//! * a statement `s.v<N> = expr;` becomes a block that splits `expr` into the planes.
+//!
+//! There is no `v<N>` field left in the struct, so a packed access this pass misses is a rustc error; the pass
+//! also checks its own output and returns an error when one survives.
+
+use crate::fast::{MAX_QUAD, kw, ty};
+use std::collections::BTreeMap;
+
+fn is_ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// The packed type of a two-plane field of logical width `qw <= MAX_QUAD`.
+fn packed_ty(qw: u32) -> &'static str {
+    ty(2 * qw)
+}
+
+/// The expression building the packed field of variable `n` (logical width `qw`) held in the receiver `r`.
+pub(crate) fn packed_read(r: &str, n: usize, qw: u32) -> String {
+    if qw > MAX_QUAD {
+        format!(
+            "carcilator_rt::native::quad::qpack::<{}>(&{r}.qv{n}, &{r}.qx{n})",
+            2 * kw(qw)
+        )
+    } else {
+        let t = packed_ty(qw);
+        format!("(({r}.qv{n} as {t}) | (({r}.qx{n} as {t}) << {qw}))")
+    }
+}
+
+/// The statement storing the packed value `e` into the planes of variable `n` held in the receiver `r`.
+pub(crate) fn packed_write(r: &str, n: usize, qw: u32, e: &str) -> String {
+    if qw > MAX_QUAD {
+        let k = kw(qw);
+        format!(
+            "{{ let t: [u64; {}] = {e}; {r}.qv{n}.copy_from_slice(&t[..{k}]); {r}.qx{n}.copy_from_slice(&t[{k}..]); }}",
+            2 * k
+        )
+    } else {
+        let t = packed_ty(qw);
+        let pt = ty(qw);
+        // a plane type wider than the variable keeps the other plane's bits unless masked
+        let m = if qw == crate::fast::tbits(qw) {
+            String::new()
+        } else {
+            format!(" & {:#x}", (1u128 << qw) - 1)
+        };
+        format!(
+            "{{ let t: {t} = {e}; {r}.qv{n} = (t{m}) as {pt}; {r}.qx{n} = ((t >> {qw}){m}) as {pt}; }}"
+        )
+    }
+}
+
+/// The index just past the `;` that ends the expression starting at `from` (brackets and literals skipped).
+fn stmt_end(b: &[u8], from: usize) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut i = from;
+    while i < b.len() {
+        match b[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            b';' if depth == 0 => return Some(i),
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    if b[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            b'\'' => {
+                // a char literal (`'a'`, `'\n'`); a lifetime or label has no closing quote right after
+                if i + 2 < b.len() && b[i + 2] == b'\'' {
+                    i += 2;
+                } else if i + 3 < b.len() && b[i + 1] == b'\\' && b[i + 3] == b'\'' {
+                    i += 3;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Where a split variable is named in `src`: the byte range of the receiver (`s`, `w.sd`) and the variable.
+fn find_access(
+    b: &[u8],
+    from: usize,
+    vars: &BTreeMap<usize, u32>,
+) -> Option<(usize, usize, usize, usize)> {
+    // (receiver start, field start (the `.`), end of the name, variable)
+    let mut i = from;
+    while i + 3 < b.len() {
+        if b[i] == b'.' && b[i + 1] == b'v' && b[i + 2].is_ascii_digit() {
+            let d = b[i + 2..].iter().take_while(|c| c.is_ascii_digit()).count();
+            let end = i + 2 + d;
+            let boundary = end >= b.len() || !is_ident(b[end]);
+            let recv = if i >= 1
+                && b[i - 1] == b's'
+                && (i < 2 || !(is_ident(b[i - 2]) || b[i - 2] == b'.'))
+            {
+                Some(i - 1)
+            } else if i >= 3 && &b[i - 3..i] == b".sd" {
+                // `w.sd`, `self.w.sd`, `(*w).sd`: the receiver text runs back over the path
+                let mut s = i - 3;
+                while s > 0 && (is_ident(b[s - 1]) || b[s - 1] == b'.') {
+                    s -= 1;
+                }
+                if s > 0 && b[s - 1] == b')' {
+                    // `(*w)`
+                    let mut k = s - 1;
+                    while k > 0 && b[k] != b'(' {
+                        k -= 1;
+                    }
+                    s = k;
+                }
+                Some(s)
+            } else {
+                None
+            };
+            if boundary
+                && let Some(r0) = recv
+                && let Ok(n) = std::str::from_utf8(&b[i + 2..end])
+                    .unwrap_or("")
+                    .parse::<usize>()
+                && vars.contains_key(&n)
+            {
+                return Some((r0, i, end, n));
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Does the access `src[r0..end]` (receiver start, end of `v<N>`) take part in a mutation: `&mut X.v<N>`, an
+/// indexed place assigned to (`X.v<N>[i] = ..`, `|=`), or a mutating method (`copy_from_slice`, `fill`, ...)?
+fn mutation_through(src: &str, r0: usize, end: usize) -> Option<&'static str> {
+    if src[..r0].trim_end().ends_with("&mut") {
+        return Some("`&mut`");
+    }
+    let b = src.as_bytes();
+    let mut p = end;
+    // skip index and range suffixes `[..]`
+    while p < b.len() && b[p] == b'[' {
+        let mut depth = 0;
+        while p < b.len() {
+            match b[p] {
+                b'[' => depth += 1,
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        p += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            p += 1;
+        }
+    }
+    let rest = src[p..].trim_start();
+    for m in [
+        ".copy_from_slice(",
+        ".clone_from_slice(",
+        ".fill(",
+        ".swap(",
+        ".iter_mut(",
+        ".as_mut",
+        ".to_field(",
+        ".split_at_mut(",
+        ".reverse(",
+        ".rotate",
+    ] {
+        if rest.starts_with(m) {
+            return Some("a mutating method");
+        }
+    }
+    let rb = rest.as_bytes();
+    if rb.first() == Some(&b'=') && rb.get(1) != Some(&b'=') && rb.get(1) != Some(&b'>') {
+        return Some("an assignment through an index");
+    }
+    if rb.len() > 1 && rb[1] == b'=' && matches!(rb[0], b'|' | b'&' | b'^' | b'+' | b'-' | b'*') {
+        return Some("a compound assignment");
+    }
+    None
+}
+
+/// `src` with every packed access of the split variables `vars` (variable, logical width) rewritten to the
+/// planes; an error names an access the pass could not rewrite.
+pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String> {
+    if vars.is_empty() {
+        return Ok(src.to_string());
+    }
+    let vm: BTreeMap<usize, u32> = vars.iter().copied().collect();
+    let b = src.as_bytes();
+    let mut out = String::with_capacity(src.len() + src.len() / 8);
+    let mut last = 0;
+    let mut pos = 0;
+    while let Some((r0, dot, end, n)) = find_access(b, pos, &vm) {
+        let qw = vm[&n];
+        let recv = &src[r0..dot];
+        // a statement `R.v<N> = expr;`
+        let mut p = end;
+        while p < b.len() && b[p] == b' ' {
+            p += 1;
+        }
+        let assign = p + 1 < b.len() && b[p] == b'=' && b[p + 1] != b'=' && b[p + 1] != b'>';
+        let mut q = r0;
+        while q > 0 && (b[q - 1] == b' ' || b[q - 1] == b'\n') {
+            q -= 1;
+        }
+        let stmt_start = q == 0 || matches!(b[q - 1], b';' | b'{' | b'}');
+        if assign && stmt_start {
+            let from = p + 1;
+            let Some(semi) = stmt_end(b, from) else {
+                return Err(format!("no end of the statement storing {recv}.v{n}"));
+            };
+            // the stored expression may read split variables itself
+            let e = rewrite(src[from..semi].trim(), vars)?;
+            out.push_str(&src[last..r0]);
+            out.push_str(&packed_write(recv, n, qw, &e));
+            last = semi + 1;
+            pos = semi + 1;
+        } else {
+            // a read builds a temporary: a mutation through it would be lost without a word, so the
+            // emitter of such a site must name the planes itself
+            if let Some(why) = mutation_through(src, r0, end) {
+                return Err(format!(
+                    "{recv}.v{n} of a split two-plane variable is mutated in place ({why})"
+                ));
+            }
+            out.push_str(&src[last..r0]);
+            out.push_str(&packed_read(recv, n, qw));
+            last = end;
+            pos = end;
+        }
+    }
+    out.push_str(&src[last..]);
+    if find_access(out.as_bytes(), 0, &vm).is_some() {
+        return Err("a packed access of a split two-plane variable survived".into());
+    }
+    Ok(out)
+}
+
+/// [`rewrite`] for everything the emitter produced: the main text, the prelude and the group crates.
+pub(crate) fn apply(
+    s: String,
+    pre_rs: Option<String>,
+    mut groups: Vec<crate::design::GroupSrc>,
+) -> Result<(String, Option<String>, Vec<crate::design::GroupSrc>), crate::GenError> {
+    let qs = crate::fast::qsplit_vars();
+    // the set belongs to the design just emitted
+    crate::fast::qsplit_reset();
+    if qs.is_empty() {
+        return Ok((s, pre_rs, groups));
+    }
+    let f = |t: &str| rewrite(t, &qs).map_err(crate::GenError::Unsupported);
+    let s = f(&s)?;
+    let pre_rs = match pre_rs {
+        Some(p) => Some(f(&p)?),
+        None => None,
+    };
+    for g in &mut groups {
+        g.src = f(&g.src)?;
+    }
+    Ok((s, pre_rs, groups))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_become_the_composite_and_statements_split() {
+        let v = [(2usize, 8u32), (3, 100)];
+        let src = "let a = s.v2 as u128; s.v2 = s.n2; if s.v2 != s.n2 { s.v2 = (q.v as u16) | ((q.u as u16) << 8); } let z = s.v21; w.sd.v3 = x(1, [2; 3]);\nlet y = w.sd.v3[0] | s.v3[1];";
+        let out = rewrite(src, &v).unwrap();
+        assert!(
+            out.contains("let a = ((s.qv2 as u16) | ((s.qx2 as u16) << 8)) as u128;"),
+            "{out}"
+        );
+        assert!(
+            out.contains("{ let t: u16 = s.n2; s.qv2 = (t) as u8; s.qx2 = ((t >> 8)) as u8; }"),
+            "{out}"
+        );
+        assert!(
+            out.contains("if ((s.qv2 as u16) | ((s.qx2 as u16) << 8)) != s.n2 {"),
+            "{out}"
+        );
+        assert!(out.contains("let z = s.v21;"), "{out}");
+        assert!(out.contains("{ let t: [u64; 4] = x(1, [2; 3]); w.sd.qv3.copy_from_slice(&t[..2]); w.sd.qx3.copy_from_slice(&t[2..]); }"), "{out}");
+        assert!(out.contains("qpack::<4>(&w.sd.qv3, &w.sd.qx3)[0]"), "{out}");
+    }
+
+    #[test]
+    fn no_packed_read_of_a_split_variable_survives() {
+        let v = [(5usize, 1u32), (6, 70), (7, 64)];
+        let mut src = String::new();
+        for n in [5, 6, 7] {
+            for form in [
+                "let t = s.vN;",
+                "s.vN = 0;",
+                "foo(&s.vN);",
+                "if s.vN != s.nN { s.vN = s.nN; }",
+                "w.sd.vN = w.sd.vN | 1;",
+                "let c = self.w.sd.vN;",
+                "x = (*w).sd.vN;",
+                "{ let ch = ((s.vN != s.nN) as u64).wrapping_neg(); s.vN = s.nN; }",
+            ] {
+                src.push_str(&form.replace('N', &n.to_string()));
+                src.push('\n');
+            }
+        }
+        let out = rewrite(&src, &v).unwrap();
+        assert!(
+            find_access(out.as_bytes(), 0, &v.iter().copied().collect()).is_none(),
+            "{out}"
+        );
+        for n in [5, 6, 7] {
+            assert!(!out.contains(&format!("s.v{n}")), "{out}");
+            assert!(!out.contains(&format!("sd.v{n}")), "{out}");
+        }
+    }
+}

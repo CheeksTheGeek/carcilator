@@ -38,6 +38,7 @@ mod inittab;
 pub mod inline_rust;
 mod nbalatch;
 mod parity;
+mod qsplit;
 mod sparse;
 mod traceunroll;
 pub use bitfold::{Config as BitFoldConfig, fold_bit_loops};

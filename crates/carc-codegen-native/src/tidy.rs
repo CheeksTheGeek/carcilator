@@ -359,14 +359,16 @@ fn is_ident(b: u8) -> bool {
 /// and triggers (`ip<N>`, `np<N>`, `tp<N>`). A flattened NVDLA has 405 000 of the latter kinds:
 /// left in the one struct they made `#[derive(Clone)]` more than rustc could hold in 24 GB.
 fn movable(name: &str) -> bool {
-    ["lvi", "lp", "ip", "np", "tp", "rs", "re", "v", "n"]
-        .iter()
-        .any(|p| {
-            name.strip_prefix(p).is_some_and(|r| {
-                r.as_bytes().first().is_some_and(u8::is_ascii_digit)
-                    && r.bytes().all(|c| c.is_ascii_digit() || c == b'_')
-            })
+    [
+        "lvi", "lp", "ip", "np", "tp", "rs", "re", "qv", "qx", "v", "n",
+    ]
+    .iter()
+    .any(|p| {
+        name.strip_prefix(p).is_some_and(|r| {
+            r.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                && r.bytes().all(|c| c.is_ascii_digit() || c == b'_')
         })
+    })
 }
 
 /// Group the fields of a very large state struct `pub struct D<k> { pub v1: u8, .. }` into
@@ -546,7 +548,7 @@ pub(crate) fn split_state(src: &str, min_fields: usize, per: usize) -> Option<St
     let mut i = 0;
     while i + 3 < b.len() {
         // `s.v<N>` / `s.lp<N>_<K>` / ..., or `w.sd.v<N>` / ...
-        if b[i] == b'.' && matches!(b[i + 1], b'v' | b'n' | b'l' | b'i' | b't') {
+        if b[i] == b'.' && matches!(b[i + 1], b'v' | b'n' | b'l' | b'i' | b't' | b'q') {
             let recv_ok = (i >= 1
                 && b[i - 1] == b's'
                 && (i < 2 || !(is_ident(b[i - 2]) || b[i - 2] == b'.')))
@@ -746,9 +748,15 @@ pub(crate) fn drop_dead_fields(src: &str) -> Option<(String, usize)> {
     while let Some(p) = src[i..].find('.') {
         let s = i + p + 1;
         i = s;
-        if s < b.len() && (b[s] == b'v' || b[s] == b'n') {
-            let e = s + 1 + b[s + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
-            if e > s + 1 && !(e < b.len() && is_ident(b[e])) {
+        // `.v<N>`, `.n<N>`, and the planes of a split two-plane variable `.qv<N>` / `.qx<N>`
+        if s < b.len()
+            && (b[s] == b'v'
+                || b[s] == b'n'
+                || (b[s] == b'q' && s + 1 < b.len() && matches!(b[s + 1], b'v' | b'x')))
+        {
+            let p = if b[s] == b'q' { 2 } else { 1 };
+            let e = s + p + b[s + p..].iter().take_while(|c| c.is_ascii_digit()).count();
+            if e > s + p && !(e < b.len() && is_ident(b[e])) {
                 named.insert(&src[s..e]);
             }
         }
@@ -785,9 +793,12 @@ pub(crate) fn drop_dead_fields(src: &str) -> Option<(String, usize)> {
             } else if name.starts_with("re") && name[2..].bytes().all(|c| c.is_ascii_digit()) {
                 in_block = false;
             }
-            let var = (name.starts_with('v') || name.starts_with('n'))
+            let var = ((name.starts_with('v') || name.starts_with('n'))
                 && name.len() > 1
-                && name[1..].bytes().all(|c| c.is_ascii_digit());
+                && name[1..].bytes().all(|c| c.is_ascii_digit()))
+                || ((name.starts_with("qv") || name.starts_with("qx"))
+                    && name.len() > 2
+                    && name[2..].bytes().all(|c| c.is_ascii_digit()));
             if var && !in_block && !named.contains(name) {
                 dead.insert(name);
             }

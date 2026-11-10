@@ -556,10 +556,9 @@ first fix `cargo check` found two more errors that the earlier build never reach
 
 Build of the generated model (36 crates, native-only, CPUs 12-15, one run each, LRM default): 1 231 s wall / 4 056 s user / 5.7 GB peak;
 the same with `--x-initial 0`: 1 288 s / 4 226 s (two-state ours 592 s / 1 267 s, Verilator verilate + make 1 219 s / 3 367 s). Census:
-73 537 static units, 12 543 of 90 498 dynamic, 3 836 of them forced dynamic (two-state: far fewer).
+73 537 static units, 12 543 of 90 498 dynamic, 3 836 of them forced dynamic.
 
-Run (`hello`, Verilator 3.4 s CPU, 4 731 cycles): our native model was killed at 1 800 s (default), 1 500 s (x0) and 6 000 s (default,
-`perf`-free rerun), and the `--interp` model at 170 s, all with the same stdout so far, which equals Verilator's up to and including
+Run (`hello`, Verilator 3.4 s CPU, 4 731 cycles): our native model was killed at 1 800 s (default), 1 500 s (x0) and 6 000 s (default, a rerun under `script`), and the `--interp` model at 170 s, all with the same stdout so far, which equals Verilator's up to and including
 `SoC: Writing obfuscated UDS to fuse bank` (cycle 25; the harness lost the output because the C stdout is block-buffered and the
 run was killed: run under `script` for a line-buffered stdout). Beyond that line neither engine gets in 6 000 s, although Verilator's
 next line is 48 clock cycles later. The default run also prints `%Warning ... entropy_src_reg_top.sv:3825: case statement has no matching item
@@ -568,7 +567,7 @@ deadlocked: with the AXI BFM patched to print (`axi_write`, private copy of `axi
 `awready=1` and the loop leaves, about 7 writes in 150 s. The cost is time per clock edge: `perf probe` on `Kernel::run_preponed` counts
 about 80 time steps per second, about 0.3 clock cycles per second, so about 120 settle steps per clock edge, each over the 12 543
 dynamic units (`BitVec` 6 % of samples, `check_waiter`, `SmallVec` waiters). The four-state default differs from Verilator at BOOTFSM_GO
-or not could not be decided: the run needs about 1 000 times the time of any other design here (two-state 2.7 s). Next step for a lane:
+or not could not be decided: the run needs more than 2 000 times the two-state time (2.7 s). Next step for a lane:
 count steps per edge by process (`CARC_RT_STATS`) and find what re-triggers the dynamic units at the same time.
 
 ### `winit_*` initialisers as data tables

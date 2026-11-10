@@ -19,10 +19,12 @@ pub(crate) fn enabled() -> bool {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Rec {
     Zero(u32),
-    /// `ops::fit(BitVec::from_planes(w, val, unk), w2, false)`
+    /// `ops::fit(BitVec::from_planes(w, val, unk), w2, four)`: `four` keeps the unknown bits of a
+    /// two-plane value (a four-state type), else they are dropped.
     Planes {
         w: u32,
         w2: u32,
+        four: bool,
         val: Vec<u64>,
         unk: Vec<u64>,
     },
@@ -73,9 +75,12 @@ pub(crate) fn parse(e: &str) -> Option<Rec> {
             return Some(mk(u32_of(a)?));
         }
     }
-    // ops::fit(BitVec::from_planes(W, &[..], &[..]), W2, false)
+    // ops::fit(BitVec::from_planes(W, &[..], &[..]), W2, false | true)
     let r = e.strip_prefix("ops::fit(BitVec::from_planes(")?;
-    let r = r.strip_suffix(", false)")?;
+    let (r, four) = match r.strip_suffix(", false)") {
+        Some(r) => (r, false),
+        None => (r.strip_suffix(", true)")?, true),
+    };
     let (inner, w2) = r.rsplit_once("), ")?;
     let w2 = u32_of(w2)?;
     let (w, planes) = inner.split_once(", ")?;
@@ -83,7 +88,13 @@ pub(crate) fn parse(e: &str) -> Option<Rec> {
     let (v, u) = planes.split_once("], &[")?;
     let val = plane(&format!("{v}]"))?;
     let unk = plane(&format!("&[{u}"))?;
-    (val.len() == limbs(w) && unk.len() == limbs(w)).then_some(Rec::Planes { w, w2, val, unk })
+    (val.len() == limbs(w) && unk.len() == limbs(w)).then_some(Rec::Planes {
+        w,
+        w2,
+        four,
+        val,
+        unk,
+    })
 }
 
 fn var(out: &mut Vec<u8>, mut x: u64) {
@@ -111,13 +122,31 @@ pub(crate) fn encode(recs: &[(usize, Rec)]) -> String {
                 var(&mut b, 0);
                 var(&mut b, u64::from(*w));
             }
-            Rec::Planes { w, w2, val, unk } if w == w2 && *w <= 64 && unk == &[0] => {
+            Rec::Planes {
+                w, w2, val, unk, ..
+            } if w == w2 && *w <= 64 && unk == &[0] => {
                 var(&mut b, 6);
                 var(&mut b, u64::from(*w));
                 var(&mut b, val[0]);
             }
-            Rec::Planes { w, w2, val, unk } => {
-                var(&mut b, if w == w2 { 1 } else { 2 });
+            Rec::Planes {
+                w,
+                w2,
+                four,
+                val,
+                unk,
+            } => {
+                // a value without unknown bits is the same under both fits
+                let keep = *four && unk.iter().any(|u| *u != 0);
+                var(
+                    &mut b,
+                    match (keep, w == w2) {
+                        (false, true) => 1,
+                        (false, false) => 2,
+                        (true, true) => 7,
+                        (true, false) => 8,
+                    },
+                );
                 var(&mut b, u64::from(*w));
                 if w != w2 {
                     var(&mut b, u64::from(*w2));
@@ -195,6 +224,7 @@ mod tests {
             Some(Rec::Planes {
                 w: 70,
                 w2: 70,
+                four: false,
                 val: vec![1, 0x3f],
                 unk: vec![0, 2]
             })
@@ -205,8 +235,14 @@ mod tests {
             None
         );
         assert_eq!(
-            parse("ops::fit(BitVec::from_planes(8, &[0x1], &[0x0]), 8, true)"),
-            None
+            parse("ops::fit(BitVec::from_planes(8, &[0x1], &[0x2]), 9, true)"),
+            Some(Rec::Planes {
+                w: 8,
+                w2: 9,
+                four: true,
+                val: vec![1],
+                unk: vec![2]
+            })
         );
         assert_eq!(parse("Vec::new()"), None);
     }
@@ -220,6 +256,7 @@ mod tests {
                 Rec::Planes {
                     w: 8,
                     w2: 8,
+                    four: false,
                     val: vec![0x14],
                     unk: vec![0],
                 },
@@ -229,6 +266,7 @@ mod tests {
                 Rec::Planes {
                     w: 8,
                     w2: 9,
+                    four: false,
                     val: vec![0x80],
                     unk: vec![0],
                 },
@@ -238,6 +276,7 @@ mod tests {
                 Rec::Planes {
                     w: 8,
                     w2: 8,
+                    four: false,
                     val: vec![0x1],
                     unk: vec![0x2],
                 },
@@ -325,8 +364,18 @@ mod roundtrip {
                 k => {
                     let unk = if k < 6 { vec![0; n] } else { unk };
                     let w2 = if k == 7 { w2_rand } else { w };
-                    let bv = ops::fit(BitVec::from_planes(w, &val, &unk), w2, false);
-                    (Rec::Planes { w, w2, val, unk }, bv)
+                    let four = i % 2 == 0;
+                    let bv = ops::fit(BitVec::from_planes(w, &val, &unk), w2, four);
+                    (
+                        Rec::Planes {
+                            w,
+                            w2,
+                            four,
+                            val,
+                            unk,
+                        },
+                        bv,
+                    )
                 }
             };
             recs.push((slot, rec));

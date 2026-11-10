@@ -273,6 +273,8 @@ module top;
   logic [4096:0] r;
   logic [15:0] q;              // a constant low byte and a clocked high byte
   logic [511:0] c512;          // a whole constant read by the clocked logic
+  logic [7:0] c8;              // a scalar constant stays in its readers' cluster
+  logic [7:0] sh2;
   always @(posedge clk) n <= n + 1;
   always @(posedge clk) q[15:8] <= n[7:0];
   assign k[4095:0] = '0;
@@ -280,9 +282,11 @@ module top;
   assign q[7:0] = 8'h5a;
   assign c512 = {8{64'hdeadbeef_01234567}};
   assign sh = 8'(n) ^ k[4096:4089];
+  assign c8 = 8'h3c;
+  assign sh2 = c8 ^ n[7:0];
   assign r = k >> n[3:0];
   initial #165 $finish;
-  always @(posedge clk) if (n > 0) $display("%0d %h %h %h %h", n, sh, r[4096:4090], q, c512[255:192] ^ 64'(n));
+  always @(posedge clk) if (n > 0) $display("%0d %h %h %h %h %h", n, sh, r[4096:4090], q, c512[255:192] ^ 64'(n), sh2);
 endmodule
 "#;
     check("ly_hoistc", src, "");
@@ -306,4 +310,10 @@ endmodule
         l.contains("0x5a") && l.contains("= ") && enclosing_fn(&text, i).starts_with("dc")
     });
     assert!(q_const, "the constant byte of `q` left its cluster");
+    // a scalar constant keeps its step (LLVM folds it into the readers of the cluster)
+    let c8_const = lines
+        .iter()
+        .enumerate()
+        .any(|(i, l)| l.contains("0x3cu8") && enclosing_fn(&text, i).starts_with("dc"));
+    assert!(c8_const, "the scalar constant `c8` left its cluster");
 }

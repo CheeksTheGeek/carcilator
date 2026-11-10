@@ -3892,6 +3892,9 @@ fn plan_with(
     // clocked, dynamic, forced or public writer), the variable holds that value for the whole run, and re-running
     // the step with its before/after snapshot and compare on every run of its cluster (BlackParrot 1x1: two 4097-bit
     // constants in the clusters of HardFloat's `lowMask_roundMask`, 513-byte snapshot and compare each) is waste.
+    // Only huge constants (`HOIST_MIN_BITS`): a constant written in its readers' cluster is a local there and LLVM
+    // folds it into them, while a field read back from memory is not folded (VeeR-EL2 dhry: hoisting every constant
+    // was +6.2 % instructions, the 32 constants of 256 bits and more +0.8 %).
     // `CARC_NO_HOIST_CONST=1` (generation time) keeps them.
     let hoisted: std::collections::HashSet<(usize, usize)> =
         if dirty_ok && std::env::var_os("CARC_NO_HOIST_CONST").is_none() {
@@ -3922,6 +3925,7 @@ fn plan_with(
                     && !dyn_writes_excl.contains(&n)
                     && !init_refs.contains(&n)
                     && nat_array(d, top_def, carc_ir::VarId::new(n)).is_none()
+                    && nat_top.get(&n).is_some_and(|w| *w >= HOIST_MIN_BITS)
                     && !var.attrs.public
                     && !var.attrs.public_rd
                     && !var.attrs.forceable
@@ -10211,6 +10215,9 @@ fn wide_candidates(
     }
     out
 }
+
+/// A constant step is hoisted out of the clusters only when it writes a variable of at least this many bits.
+const HOIST_MIN_BITS: u32 = 1024;
 
 /// `a != b` for two values of one type; a value of more than 128 bits is a `[u64; N]`, whose `!=` is a call to libc `bcmp`
 /// (40-50 instructions and a length-dependent branch for 33-80 bytes: BlackParrot 1x1 made 64 k such calls in a 900 k-call

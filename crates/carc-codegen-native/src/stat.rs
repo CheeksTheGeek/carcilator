@@ -778,9 +778,15 @@ fn hot_clusters(cl: &[crate::hot::ClInfo]) -> Vec<bool> {
     }
     let pol = crate::hot::Policy::from_env();
     let prof = match (mode, prefix.as_deref()) {
+        // The planner may generate more than once (a trial plan with another cluster count first):
+        // a profile of another clustering skips the pass with a message, so the last line of the
+        // build log says whether the profile fitted the design that was built.
         ("profile", Some(p)) => match crate::hot::Profile::read(p, cl.len()) {
             Ok(pr) => Some(pr),
-            Err(e) => panic!("CARC_HOT_PROFILE: {e}"),
+            Err(e) => {
+                eprintln!("carc-native: unconditional clusters: profile not used: {e}");
+                return vec![false; cl.len()];
+            }
         },
         ("profile", None) => panic!("CARC_UNCOND=profile needs CARC_HOT_PROFILE=<prefix>"),
         _ => None,
@@ -788,16 +794,22 @@ fn hot_clusters(cl: &[crate::hot::ClInfo]) -> Vec<bool> {
     let (hot, rates) = crate::hot::choose(cl, prof.as_ref(), &pol);
     if let Some(path) = log {
         let est = crate::hot::estimate(cl, &pol);
+        let written: BTreeSet<usize> = cl.iter().flat_map(|i| i.writes.iter().copied()).collect();
         let mut o = String::new();
         for (c, i) in cl.iter().enumerate() {
+            // the reads no comb cluster writes (registers, inputs): where the activity comes from
+            let nsrc = i.reads.iter().filter(|v| !written.contains(v)).count();
             let _ = writeln!(
                 o,
-                "{c} {} {} {:.4} {:.4} {}",
+                "{c} {} {} {:.4} {:.4} {} {} {} {}",
                 u8::from(i.safe),
                 i.cost,
                 est[c],
                 rates[c],
-                u8::from(hot[c])
+                u8::from(hot[c]),
+                i.reads.len(),
+                nsrc,
+                i.writes.len()
             );
         }
         let _ = std::fs::write(path, o);
@@ -805,6 +817,12 @@ fn hot_clusters(cl: &[crate::hot::ClInfo]) -> Vec<bool> {
     if mode == "off" {
         return vec![false; cl.len()];
     }
+    eprintln!(
+        "carc-native: unconditional clusters: {} of {} ({mode} rates, {} safe)",
+        hot.iter().filter(|h| **h).count(),
+        cl.len(),
+        cl.iter().filter(|i| i.safe).count()
+    );
     hot
 }
 
@@ -7595,7 +7613,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         // keeps the `match` for an A/B run.
         let dw_table = std::env::var_os("CARC_DW_MATCH").is_none();
         // Clusters that run without the test of their dirty bit (`hot.rs`), for the bit-test words.
-        let cl_hot: Vec<bool> = if bounded || old_dw || !dispatch_seq_dw(cl_calls.len()) {
+        let cl_hot: Vec<bool> = if old_dw || !dispatch_seq_dw(cl_calls.len()) {
             vec![false; cl_calls.len()]
         } else {
             let h = hot_clusters(&cl_info);

@@ -24,7 +24,7 @@
 //! * a reader that is not a plain combinational or clocked unit (an `initial`/`final`
 //!   body can read before the first settle; a level-sensitive or latch body keeps previous
 //!   terms of its own): then no reader of `b` is forwarded;
-//! * `a` or `b` of unequal width or type.
+//! * `a` or `b` of unequal width or type (any width, since v8-bpperf4; packed structs are bit vectors with a view).
 //!
 //! The change detection stays exact: the readers are marked when `a` changes (they are readers of
 //! `a` now), which is when `b` would have changed. `U` is dropped by the planner only when no
@@ -53,6 +53,14 @@ pub struct CopyFwd {
 /// `CARC_NO_FWD=1` (read when the pass runs) keeps every read as it is, for an A/B run.
 pub fn enabled() -> bool {
     std::env::var_os("CARC_NO_FWD").is_none()
+}
+
+/// Copies of more than 64 bits (wide vectors, packed structs: equal types are bit-identical
+/// whatever the width, so the exactness argument above does not depend on it) are forwarded
+/// too, unless `CARC_FWD_NO_WIDE=1` (read when the pass runs, for an A/B run). BlackParrot has
+/// 1 988 such copies (a cluster of them, `dc1377`, was 2.6 % of the L1d misses).
+pub fn wide_enabled() -> bool {
+    std::env::var_os("CARC_FWD_NO_WIDE").is_none()
 }
 
 /// Decide the copy forwarding of a single-instance design (a plain top or a flattened hierarchy).
@@ -153,7 +161,7 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
         let (bi, ai) = (&g.cells[w.slot], &g.cells[r.slot]);
         if !(w.lo == 0 && w.hi == bi.bits && r.lo == 0 && r.hi == ai.bits && w.exact && r.exact)
             || bi.bits != ai.bits
-            || bi.bits > 64
+            || (bi.bits > 64 && !wide_enabled())
             || bi.ty != ai.ty
             || !bi
                 .ty

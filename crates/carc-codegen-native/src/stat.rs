@@ -1690,6 +1690,15 @@ fn plan_with(
                 for c in &cfgs {
                     ff = c(ff);
                 }
+                // a combinational unit the four-state body can redo from the start: an operation that
+                // would create X leaves the fast body for it (`Fast::bail`)
+                if unit.class == carc_analyze::UnitClass::Comb
+                    && !sys_units.contains(&(di, ui))
+                    && split_pid.is_none()
+                    && crate::fast::unit_redoable(body)
+                {
+                    ff = ff.with_bail(format!("{name}_s"));
+                }
                 crate::fast::set_xfast(true);
                 let fast = ff.function_io_g(&format!("{name}_f"), FMode::Unit, None);
                 crate::fast::set_xfast(false);

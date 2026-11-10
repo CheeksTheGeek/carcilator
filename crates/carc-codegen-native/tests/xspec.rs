@@ -207,6 +207,23 @@ fn functions_with_four_state_arguments_and_locals_are_static() {
 }
 
 #[test]
+fn units_storing_into_four_state_arrays_take_the_fast_body() {
+    reducer("xspec_array_store", true);
+    assert!(
+        last_source().matches("_f(s: &mut D0)").count() >= 2,
+        "the units that store into arrays have no fast body"
+    );
+}
+
+#[test]
+fn fast_body_leaves_for_the_four_state_body_when_an_operation_creates_x() {
+    reducer("xspec_bail", true);
+    let src = last_source();
+    // the call of the four-state body inside a fast body, and the test of the part select before it
+    assert!(src.contains("_s(s); return; }"), "no fast body leaves for the four-state body");
+}
+
+#[test]
 fn net_written_by_several_processes_through_an_output_reg() {
     reducer("xspec_net_reg", true);
     // `rdy`, `vld` and `dat` are fields of the static state: nothing of the design stays event-driven but the testbench

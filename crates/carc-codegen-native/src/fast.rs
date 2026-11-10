@@ -1460,6 +1460,9 @@ pub(crate) struct Fast<'a> {
     stateful: Rc<std::cell::Cell<bool>>,
     /// Does no read of a four-state local of the body see its initial X (`defn.rs`)? Computed on first use.
     ldef: std::cell::Cell<Option<bool>>,
+    /// The fast body of a unit that its four-state body can redo from the start (`unit_redoable`): the name
+    /// of that body. An operation that would create X leaves for it when its run time condition fails.
+    bail: Option<String>,
 }
 
 use carc_analyze::footprint::static_locals_fresh_in;
@@ -1468,6 +1471,57 @@ use carc_analyze::footprint::static_locals_fresh_in;
 fn is_wide_const(d: &Design, vd: &ValueDef) -> bool {
     matches!(vd.op, Op::Const(Const::Bits(_)))
         && d.types.bits_info(vd.ty).is_some_and(|i| i.width > 128)
+}
+
+/// Can the four-state body of a unit redo the unit from its start after the fast body ran part of it
+/// (`Fast::bail`)? A combinational unit whose operations are blocking stores into module variables and
+/// values, no call or system task, and no variable that it both stores to and reads unless the unit
+/// stores it as a whole before anything reads it: a second run then sees the same inputs and writes the
+/// same values over the first run's.
+pub(crate) fn unit_redoable(body: &Body) -> bool {
+    if std::env::var_os("CARC_NO_XBAIL").is_some() || body.may_suspend() {
+        return false;
+    }
+    let mut written: BTreeSet<usize> = BTreeSet::new();
+    let mut read: BTreeSet<usize> = BTreeSet::new();
+    for vd in body.values.iter() {
+        match &vd.op {
+            Op::Write {
+                place,
+                kind: WriteKind::Blocking,
+                ..
+            } => match place.root() {
+                Some(Place::Var(x)) => {
+                    written.insert(x.index());
+                }
+                // a body local is not state: a second run starts it afresh
+                Some(Place::Local(_)) => {}
+                _ => return false,
+            },
+            Op::Write { .. }
+            | Op::Call { .. }
+            | Op::SysCall(..)
+            | Op::DpiCall { .. }
+            | Op::Dpi(..)
+            | Op::Trigger(_)
+            | Op::NbTrigger(_)
+            | Op::Triggered(_)
+            | Op::Agg { .. }
+            | Op::Disable(_) => return false,
+            Op::Read(p) => match p.root() {
+                Some(Place::Var(x)) => {
+                    read.insert(x.index());
+                }
+                Some(Place::Local(_)) => {}
+                _ => return false,
+            },
+            _ => {}
+        }
+    }
+    let first: BTreeSet<usize> = body.written_first_vars().iter().map(|v| v.index()).collect();
+    written
+        .iter()
+        .all(|v| first.contains(v) || !read.contains(v))
 }
 
 /// Does the body call a system task or function?
@@ -1702,6 +1756,28 @@ impl<'a> Fast<'a> {
             fname: String::new(),
             stateful: Default::default(),
             ldef: std::cell::Cell::new(None),
+            bail: None,
+        }
+    }
+
+    /// The fast body may leave for the four-state body `slow` (a function of the state alone) when an
+    /// operation would create X: only for a unit it can redo (`unit_redoable`).
+    pub fn with_bail(mut self, slow: String) -> Self {
+        self.bail = Some(slow);
+        self
+    }
+
+    /// The fast body meets an operation that creates X unless the Rust `bool` expression `ok` holds. A body
+    /// with a `bail` leaves for the four-state body when it does not; any other has no fast body.
+    fn xguard(&mut self, ok: Option<String>, why: impl FnOnce() -> String) {
+        if !xfast() {
+            return;
+        }
+        match (&self.bail, ok) {
+            (Some(slow), Some(ok)) => {
+                let _ = writeln!(self.out, "if !({ok}) {{ {slow}(s); return; }}");
+            }
+            _ => xbirth(why),
         }
     }
 
@@ -3109,7 +3185,11 @@ impl<'a> Fast<'a> {
             // reads X (LRM 7.4.6), and a long array would make that entry test slow.
             let len = nat_array(self.d, *o, VarId::new(*v)).map_or(0, |a| a.len);
             if !matches!(lin, Off::Const(i) if *i >= 0 && (*i as usize) < len) {
-                xbirth(|| {
+                let cond = match lin {
+                    Off::Dyn(e) => Some(format!("matches!({e}, Some(p) if p >= 0 && (p as usize) < {len})")),
+                    _ => None,
+                };
+                self.xguard(cond, || {
                     format!(
                         "index of a four-state array that may lie outside it ({})",
                         match lin {
@@ -3189,7 +3269,12 @@ impl<'a> Fast<'a> {
             Off::Never => false,
         };
         if !ok {
-            xbirth(|| "select of a four-state variable that may lie outside it".into());
+            let (w, rw) = (l.w, l.root_w);
+            let cond = match &l.off {
+                Off::Dyn(e) => Some(format!("matches!({e}, Some(lb) if lb >= 0 && lb + {w}i64 <= {rw}i64)")),
+                _ => None,
+            };
+            self.xguard(cond, || "select of a four-state variable that may lie outside it".into());
         }
     }
 
@@ -3382,8 +3467,19 @@ impl<'a> Fast<'a> {
             return unsup("whole unpacked array write");
         }
         if let Root::Arr(pre, v, o, lin) = &l.root {
-            if xfast() && quad_arr(self.d, *o, VarId::new(*v)).is_some() {
-                return unsup("store to a four-state array in the fast body");
+            if xfast()
+                && let Some(qw) = quad_arr(self.d, *o, VarId::new(*v))
+            {
+                // The fast body stores a known value into an element of a two-plane array: the value
+                // plane, and a zero unknown plane for the bits written (the entry of the unit tested
+                // what it reads; a store only makes the array more known).
+                if !matches!(l.off, Off::Const(0)) || l.w != qw || l.root_w != qw {
+                    return self.store_ka_bits(&l, val, vw, nba, qw);
+                }
+                let mut pl = l.clone();
+                pl.root_w = 2 * qw;
+                pl.w = 2 * qw;
+                return self.store_arr((pre, *v, *o, lin), &pl, val, vw, nba);
             }
             return self.store_arr((pre, *v, *o, lin), &l, val, vw, nba);
         }
@@ -3487,6 +3583,41 @@ impl<'a> Fast<'a> {
             ));
         }
         Ok(format!("{stmt}{fix}{after}"))
+    }
+
+    /// The fast body stores the known value `val` into bits of an element of a two-plane array (`qw` bits
+    /// per element, planes packed in one integer): the bits of both planes are replaced, in place or
+    /// queued with a mask over both planes (`store_qa_bits` for the four-state body). A select outside the
+    /// element, or an element position outside the array, drops the write.
+    fn store_ka_bits(&mut self, l: &Loc, val: &str, vw: u32, nba: bool, qw: u32) -> Res<String> {
+        let Root::Arr(pre, v, o, lin) = &l.root else {
+            return unsup("not a two-plane array");
+        };
+        let (pre, v, o) = (pre.clone(), *v, *o);
+        self.wr.push((pre.clone(), v, o, nba, false));
+        let (w, t) = (l.w, ty(2 * qw));
+        let ones = mask_u128(!0, w);
+        let nv = conv(val, vw, w);
+        let one = |p: &str, lb: &str| {
+            let apply = if nba {
+                format!("{pre}.q{v}.push(({p}, nv, mk));")
+            } else {
+                format!("let ex = &mut {pre}.v{v}[{p}]; *ex = (*ex & !mk) | nv;")
+            };
+            format!(
+                "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let mk: {t} = (({ones}u128 as {t}) << lb) | (({ones}u128 as {t}) << (lb + {qw})); let nv: {t} = ((({nv}) as {t}) & ({ones}u128 as {t})) << lb; {apply} }} }}\n"
+            )
+        };
+        let at = |lb: &str| match lin {
+            Off::Never => String::new(),
+            Off::Const(p) => one(&format!("{p}usize"), lb),
+            Off::Dyn(le) => format!("if let Some(p) = {le} {{ {} }}\n", one("p as usize", lb)),
+        };
+        Ok(match &l.off {
+            Off::Never => String::new(),
+            Off::Const(c) => at(&format!("{c}i64")),
+            Off::Dyn(e) => format!("if let Some(lbo) = {e} {{ {} }}\n", at("lbo")),
+        })
     }
 
     /// Store into an element (or bits of an element) of an unpacked array. A non-blocking store
@@ -4841,7 +4972,12 @@ impl<'a> Fast<'a> {
             Op::Bin(carc_ir::BinOp::Div | carc_ir::BinOp::Mod, _, b)
                 if four(vd.ty) && !self.consts.get(b).is_some_and(|c| c.0 != 0) =>
             {
-                xbirth(|| "division by a divisor that may be zero".into());
+                let cond = self
+                    .vwd(*b)
+                    .ok()
+                    .filter(|(w, _)| *w <= 128)
+                    .map(|_| format!("{} != 0", self.vn(*b)));
+                self.xguard(cond, || "division by a divisor that may be zero".into());
             }
             Op::Bin(carc_ir::BinOp::Pow, _, _) if four(vd.ty) => {
                 xbirth(|| "power".into());
@@ -4858,7 +4994,13 @@ impl<'a> Fast<'a> {
                     .is_some_and(|(c, _)| *c + u128::from(*width) <= u128::from(vw))
                     || self.idx_within(*lsb, *width, vw);
                 if four(self.body.values[*value].ty) && !inside {
-                    xbirth(|| "part select of a four-state value that may lie outside it".into());
+                    let cond = match self.index_of(*lsb) {
+                        Ok(Off::Dyn(e)) => Some(format!(
+                            "matches!({e}, Some(lb) if lb >= 0 && lb + {width}i64 <= {vw}i64)"
+                        )),
+                        _ => None,
+                    };
+                    self.xguard(cond, || "part select of a four-state value that may lie outside it".into());
                 }
             }
             // a call of a function is emitted in the fast variant, which records its own X-births

@@ -230,6 +230,11 @@ fn x_and_z_arms_of_conditionals_hand_over_only_when_selected() {
 }
 
 #[test]
+fn split_units_wait_on_edges_of_four_state_variables() {
+    reducer("xspec_split_q4", true);
+}
+
+#[test]
 fn units_reading_small_four_state_arrays_take_the_fast_body() {
     reducer("xspec_array_read", true);
     // the readers have fast bodies now: more than the entry of a reader of an array that is not tested

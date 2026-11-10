@@ -7526,10 +7526,6 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         }
         // an edge samples bit 0 of the value (of word 0 of a wide one)
         let q4 = trigger_q4(d, &insts, t);
-        if q4.is_some() && split_trigs.values().any(|v| v.contains(&ti)) {
-            fail_trigger_users(&sch, ti, &insts);
-            return unsup("edge of a four-state variable in a split unit");
-        }
         let lsb = if tw > 128 { "c[0]" } else { "c" };
         // Only a variable with several consumers keeps its previous value from before the
         // settle; a lone trigger term samples the settled value (see `readers`).
@@ -8096,10 +8092,21 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     let edge_ok: Vec<String> = trigs
                         .iter()
                         .enumerate()
-                        .map(|(k, &ti)| match sch.triggers[ti].edge {
-                            Edge::Pos => format!("(s.rb{n}_{k} == 0 && s.tp{ti} == 1)"),
-                            Edge::Neg => format!("(s.rb{n}_{k} == 1 && s.tp{ti} == 0)"),
-                            _ => format!("(s.rb{n}_{k} != s.tp{ti})"),
+                        .map(|(k, &ti)| {
+                            let (rb, tp) = (format!("s.rb{n}_{k}"), format!("s.tp{ti}"));
+                            // an edge of a two-plane variable samples its four-state bit 0
+                            // (`q4_edge`: 0 -> X and X -> 1 are edges)
+                            if trigger_q4(d, &insts, &sch.triggers[ti]).is_some() {
+                                return match sch.triggers[ti].edge {
+                                    Edge::Pos => q4_edge(true, &rb, &tp),
+                                    _ => q4_edge(false, &rb, &tp),
+                                };
+                            }
+                            match sch.triggers[ti].edge {
+                                Edge::Pos => format!("({rb} == 0 && {tp} == 1)"),
+                                Edge::Neg => format!("({rb} == 1 && {tp} == 0)"),
+                                _ => format!("({rb} != {tp})"),
+                            }
                         })
                         .collect();
                     let mut arms = String::new();
@@ -9082,6 +9089,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let cur = format!("w.sd.{}", &trig_cur[ti][2..]);
             if sch.triggers[ti].edge == Edge::Change {
                 let _ = writeln!(c, "w.sd.rb{n}_{k} = {cur};");
+            } else if let Some(qw) = trigger_q4(d, &insts, &sch.triggers[ti]) {
+                let _ = writeln!(
+                    c,
+                    "w.sd.rb{n}_{k} = ((({cur}) & 1) | ((({cur}) >> {qw}) & 1) << 1) as u8;"
+                );
             } else {
                 let _ = writeln!(c, "w.sd.rb{n}_{k} = ((({cur}) & 1) as u8);");
             }

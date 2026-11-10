@@ -198,8 +198,14 @@ fn wide_four_state_copies_and_constant_selects_build_no_bitvec() {
     // the slow bodies move limbs: no whole-field BitVec conversion in front of a select or a copy
     let src = last_source();
     assert!(
-        src.contains("qsel_q("),
+        src.contains("qsel::<") || src.contains("::from_field(&"),
         "no limb select in the four-state bodies"
+    );
+    // (only the notifications of waiters build a BitVec of a field)
+    assert!(
+        !src.lines()
+            .any(|l| l.contains("bvq_wide(") && !l.contains("k.notify(")),
+        "a whole-field BitVec conversion in the four-state bodies"
     );
 }
 
@@ -278,9 +284,9 @@ fn functions_with_four_state_arguments_and_locals_are_static() {
         "only the two testbench processes stay dynamic"
     );
     let src = last_source();
-    // the four-state variant of each function (`Q` parameters and locals) and the fast variant (integers)
+    // the four-state variant of each function (`Qn` parameters and locals) and the fast variant (integers)
     assert!(
-        src.matches("-> carcilator_rt::native::quad::Q {").count() >= 4,
+        src.matches(") -> Qn<").count() >= 4,
         "no four-state variants of the functions"
     );
     // a function whose locals are always assigned before they are read, and whose `unique case` names every

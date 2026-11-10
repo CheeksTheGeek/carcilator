@@ -3361,17 +3361,31 @@ impl<'a> Fast<'a> {
         }
         if let Root::QF(..) = &l.root
             && l.root_w > MAX_QUAD
+            && l.root_w <= quad::QMAX
+            && vw <= quad::QMAX
+            && l.w <= quad::QMAX
+            && self.quad
+        {
+            // typed: the limbs are read in place, X and Z read 0
+            let e = self.place_q(&l, vw, false)?;
+            return Ok(format!(
+                "({e}).known_v(){}",
+                if vw > 128 { ".0" } else { "" }
+            ));
+        }
+        if let Root::QF(..) = &l.root
+            && l.root_w > MAX_QUAD
         {
             let e = self.place_wbv(&l, vw, false)?;
             return Ok(if vw > 128 {
                 format!("carcilator_rt::native::quad::bv_arr::<{}>(&{e})", kw(vw))
             } else {
-                format!("(Q::from_bv(&{e}).to_int({vw}) as {})", ty(vw))
+                format!("({}::from_bv(&{e}).known_v())", quad::qpath(vw))
             });
         }
         if matches!(l.root, Root::Cell(_) | Root::QF(..)) {
             let e = self.place_q(&l, vw, false)?;
-            return Ok(format!("(({e}).to_int({vw}) as {})", ty(vw)));
+            return Ok(format!("(({e}).known_v())"));
         }
         if let Root::Field(pre, v, o) | Root::Arr(pre, v, o, _) = &l.root {
             self.rd.push((pre.clone(), *v, *o));
@@ -4088,11 +4102,11 @@ impl<'a> Fast<'a> {
         if self.is_q(v)
             && let Ok((w, _, _)) = self.qinfo(v)
         {
-            let q = format!("Q::int({w}, ({e}) as u128)");
+            let q = format!("{}::known(({e}) as {})", quad::qpath(w), quad::plane_ty(w));
             if self.multi {
                 let _ = writeln!(self.out, "{} = {q};", self.vn(v));
             } else {
-                let _ = writeln!(self.out, "let {}: Q = {q};", self.vn(v));
+                let _ = writeln!(self.out, "let {}: {} = {q};", self.vn(v), quad::qty(w));
             }
             return;
         }
@@ -4271,7 +4285,12 @@ impl<'a> Fast<'a> {
                 }
                 let (vw, val) = if self.is_q(*value) {
                     let (w, _, _) = self.qinfo(*value)?;
-                    (w, format!("({}.to_int({w}) as {})", self.vn(*value), ty(w)))
+                    if w > 128 {
+                        return unsup(
+                            "wide four-state value stored to a place that is not a two-plane variable",
+                        );
+                    }
+                    (w, format!("{}.known_v()", self.vn(*value)))
                 } else {
                     (self.vw(*value)?.0, self.vn(*value))
                 };
@@ -4427,23 +4446,23 @@ impl<'a> Fast<'a> {
             return unsup("call with default arguments");
         }
         // the four-state body calls the four-state variant of the function: four-state parameters, results and
-        // locals of at most 128 bits are `Q`s (the fast body calls the plain variant, `xfast`)
+        // locals of at most [`quad::QMAX`] bits are `Qn`s (the fast body calls the plain variant, `xfast`)
         let qm = self.quad && !xfast() && fn_is_four_state(d, func.ret, cbody);
         let key = (
             pkg.map_or(self.def.index(), |p| PKG_KEY + p.index()),
             fid.index() | if qm { QFN } else { 0 } | if xfast() { XFN } else { 0 },
         );
         let name = format!("f{}_{}", key.0, key.1);
-        let qty = |t: carc_ir::TypeId| qm && d.types.bits_info(t).is_some_and(|i| i.four_state);
+        let is4 = |t: carc_ir::TypeId| qm && d.types.bits_info(t).is_some_and(|i| i.four_state);
         let q_w = |t: carc_ir::TypeId| -> Res<u32> {
             match d.types.bits_info(t) {
-                Some(i) if (1..=128).contains(&i.width) => Ok(i.width),
+                Some(i) if (1..=quad::QMAX).contains(&i.width) => Ok(i.width),
                 _ => unsup(
-                    "four-state parameter or result wider than 128 bits in the four-state body",
+                    "four-state parameter or result wider than the typed limit in the four-state body",
                 ),
             }
         };
-        let ret_q = qty(func.ret);
+        let ret_q = is4(func.ret);
         let ret_w = match d.types.bits_info(func.ret) {
             Some(_) if ret_q => Some(q_w(func.ret)?),
             Some(_) => Some(wl_of(d, func.ret)?.0),
@@ -4468,7 +4487,7 @@ impl<'a> Fast<'a> {
                 pq.push(false);
                 continue;
             }
-            if qty(l.ty) {
+            if is4(l.ty) {
                 params.push((p.index(), dir, q_w(l.ty)?));
                 pq.push(true);
             } else {
@@ -4650,11 +4669,10 @@ impl<'a> Fast<'a> {
                         return unsup("wide four-state argument of a two-state parameter");
                     }
                     let (wv, _, _) = self.qinfo(*v)?;
-                    call_args.push(conv(
-                        &format!("(({}).to_int({wv}) as {})", self.vn(*v), ty(wv)),
-                        wv,
-                        pw,
-                    ));
+                    if wv > 128 || pw > 128 {
+                        return unsup("wide four-state argument of a two-state parameter");
+                    }
+                    call_args.push(conv(&format!("{}.known_v()", self.vn(*v)), wv, pw));
                 }
                 (Arg::Val(v), ArgDir::Input) => {
                     let (wv, _) = self.vwd(*v)?;
@@ -4666,9 +4684,9 @@ impl<'a> Fast<'a> {
                         let l = self.resolve(p)?;
                         self.place_q(&l, pw, true)?
                     } else {
-                        format!("Q::all_x({pw})")
+                        format!("{}::all_x()", quad::qpath(pw))
                     };
-                    let _ = writeln!(self.out, "let mut {t}: Q = {init};");
+                    let _ = writeln!(self.out, "let mut {t}: {} = {init};", quad::qty(pw));
                     call_args.push(format!("&mut {t}"));
                     copy_out.push((p.clone(), t, pw, true));
                 }
@@ -4714,13 +4732,17 @@ impl<'a> Fast<'a> {
         if let Some(rw) = ret_w {
             if ret_q && self.is_q(vid) {
                 let (w, _, _) = self.qinfo(vid)?;
-                self.setq(vid, &format!("{r}.fit({w}, true)"))?;
+                self.setq(vid, &format!("{r}.ext{}()", quad::targs(w)))?;
             } else if ret_q {
                 // a four-state result read as a two-state value: the value plane
                 let (vw, _) = self.vwd(vid)?;
                 self.set(
                     vid,
-                    &conv(&format!("({r}.to_int({rw}) as {})", ty(rw)), rw, vw),
+                    &conv(
+                        &format!("{r}.known_v(){}", if rw > 128 { ".0" } else { "" }),
+                        rw,
+                        vw,
+                    ),
                 );
             } else {
                 let (vw, _) = self.vwd(vid)?;
@@ -5840,7 +5862,10 @@ impl<'a> Fast<'a> {
                         (Some(rw), Some(v)) if self.is_q(*v) => {
                             // a four-state value returned as a two-state result: the value plane
                             let (wv, _, _) = self.qinfo(*v)?;
-                            let e = format!("(({}).to_int({wv}) as {})", self.vn(*v), ty(wv));
+                            if wv > 128 || rw > 128 {
+                                return unsup("wide four-state value returned as a two-state result");
+                            }
+                            let e = format!("{}.known_v()", self.vn(*v));
                             let _ = writeln!(self.out, "return {};", conv(&e, wv, rw));
                         }
                         (Some(rw), Some(v)) => {
@@ -5848,7 +5873,7 @@ impl<'a> Fast<'a> {
                             let _ = writeln!(self.out, "return {};", conv(&self.vn(*v), wv, rw));
                         }
                         (Some(rw), None) if ret_q => {
-                            let _ = writeln!(self.out, "return Q::all_x({rw});");
+                            let _ = writeln!(self.out, "return {}::all_x();", quad::qpath(rw));
                         }
                         (Some(rw), None) => {
                             xbirth(|| "function result never assigned".into());
@@ -5965,11 +5990,10 @@ impl<'a> Fast<'a> {
             }
         };
         let mut text = String::new();
-        const QT: &str = "carcilator_rt::native::quad::Q";
         let ret_q = self.fsig.as_ref().is_some_and(|f| f.ret_q);
         let rty = ret_w.map_or(String::new(), |w| {
             if ret_q {
-                format!(" -> {QT}")
+                format!(" -> {}", quad::qty(w))
             } else {
                 format!(" -> {}", tyd(w))
             }
@@ -5979,7 +6003,7 @@ impl<'a> Fast<'a> {
             for (l, dir, w) in &sig.params {
                 let lt = body.locals[carc_ir::LocalId::new(*l)].ty;
                 let pt = if self.qloc(lt) {
-                    QT.to_string()
+                    quad::qty(*w)
                 } else {
                     tyd(*w)
                 };
@@ -6010,7 +6034,7 @@ impl<'a> Fast<'a> {
             }
         );
         if self.quad {
-            text.push_str("use carcilator_rt::native::quad::Q;\n");
+            text.push_str("use carcilator_rt::native::qp::{L, Qn};\n");
         }
         self.plan_alias();
         self.plan_wsel();
@@ -6041,7 +6065,13 @@ impl<'a> Fast<'a> {
                     return unsup("a static function keeping a four-state local");
                 }
                 let w = self.d.types.bits_info(l.ty).map_or(1, |i| i.width);
-                let _ = writeln!(text, "let mut l{}: Q = Q::all_x({w});", id.index());
+                let _ = writeln!(
+                    text,
+                    "let mut l{}: {} = {}::all_x();",
+                    id.index(),
+                    quad::qty(w),
+                    quad::qpath(w)
+                );
                 continue;
             }
             let (w, _) = wl_of(self.d, l.ty)?;
@@ -6119,7 +6149,13 @@ impl<'a> Fast<'a> {
                 }
                 if self.is_q(id) {
                     let (w, _, _) = self.qinfo(id)?;
-                    let _ = writeln!(text, "let mut v{}: Q = Q::new({w}, 0, 0);", id.index());
+                    let _ = writeln!(
+                        text,
+                        "let mut v{}: {} = {}::zero();",
+                        id.index(),
+                        quad::qty(w),
+                        quad::qpath(w)
+                    );
                     continue;
                 }
                 if self.is_wq(id) {
@@ -6599,8 +6635,8 @@ impl<'a> Fast<'a> {
                 let (w, _, _) = self.qinfo(id)?;
                 fields.push((
                     format!("v{i}"),
-                    "carcilator_rt::native::quad::Q".to_string(),
-                    format!("carcilator_rt::native::quad::Q::new({w}, 0, 0)"),
+                    format!("carcilator_rt::native::qp::{}", quad::qty(w)),
+                    format!("carcilator_rt::native::qp::{}::zero()", quad::qpath(w)),
                 ));
                 continue;
             }
@@ -6636,7 +6672,7 @@ impl<'a> Fast<'a> {
             "fn p{pid}(w: &mut World, k: &mut Kernel<World>, tc: Tc) {{\nlet mut blk: usize = w.f{pid}.blk;\n"
         );
         if self.quad {
-            text.push_str("use carcilator_rt::native::quad::Q;\n");
+            text.push_str("use carcilator_rt::native::qp::{L, Qn};\n");
         }
         for (n, _, _) in &fields {
             let _ = writeln!(text, "let mut {n} = w.f{pid}.{n};");
@@ -6650,7 +6686,13 @@ impl<'a> Fast<'a> {
             }
             if self.is_q(id) {
                 let (w, _, _) = self.qinfo(id)?;
-                let _ = writeln!(text, "let mut v{}: Q = Q::new({w}, 0, 0);", id.index());
+                let _ = writeln!(
+                    text,
+                    "let mut v{}: {} = {}::zero();",
+                    id.index(),
+                    quad::qty(w),
+                    quad::qpath(w)
+                );
                 continue;
             }
             let Ok((w, _)) = w_of(self.d, vd.ty) else {

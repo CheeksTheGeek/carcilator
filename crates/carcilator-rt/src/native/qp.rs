@@ -980,6 +980,18 @@ impl<T: Pl, const W: u32> Qn<T, W> {
 // 64)`): the `K` limbs of the value plane, then the `K` limbs of the unknown plane, both masked to `w`.
 
 impl<T: Pl, const W: u32> Qn<T, W> {
+    /// A known value from the low 128 bits `x`.
+    #[inline(always)]
+    pub fn known_from_u128(x: u128) -> Self {
+        Self::new(
+            T::from_limbs(|i| match i {
+                0 => x as u64,
+                1 => (x >> 64) as u64,
+                _ => 0,
+            }),
+            T::zero(),
+        )
+    }
     /// A known value from limbs (a two-state value of more bits is truncated, fewer zero-extended).
     #[inline(always)]
     pub fn from_known(a: &[u64]) -> Self {
@@ -1072,4 +1084,29 @@ fn qput_slow<P: Pl, const WP: u32>(f: &mut [u64], qw: u32, lsb: i64, q: Qn<P, WP
             f[k + l] = (f[k + l] & !(1u64 << s)) | (u64::from(q.u.bit(i)) << s);
         }
     }
+}
+
+/// The element of a wide two-plane array (`N = 2K` limbs, logical width `qw`) that holds `q` at bit `lb` and zero in every
+/// other bit: the value of a queued non-blocking store (`qa_mask_w` is its mask). `lb` is inside the element.
+#[inline(always)]
+pub fn qa_put_q<const N: usize, P: Pl, const WP: u32>(qw: u32, lb: i64, q: Qn<P, WP>) -> [u64; N] {
+    let mut e = [0u64; N];
+    qput(&mut e, qw, lb, q);
+    e
+}
+
+/// The mask of the bits `[lb, lb + w)` in both planes of an element of a wide two-plane array (see `qa_put_q`).
+#[inline(always)]
+pub fn qa_mask_w<const N: usize>(qw: u32, lb: i64, w: u32) -> [u64; N] {
+    let mut e = [0u64; N];
+    let k = N / 2;
+    let (lo, hi) = (lb.max(0) as usize, ((lb + i64::from(w)).min(i64::from(qw)).max(0)) as usize);
+    for l in lo / 64..hi.div_ceil(64) {
+        let (a, b) = (l * 64, l * 64 + 64);
+        let (s, t) = (lo.max(a) - a, hi.min(b) - a);
+        let m = if t - s == 64 { !0u64 } else { ((1u64 << (t - s)) - 1) << s };
+        e[l] = m;
+        e[k + l] = m;
+    }
+    e
 }

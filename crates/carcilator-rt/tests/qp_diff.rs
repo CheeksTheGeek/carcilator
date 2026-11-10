@@ -372,3 +372,59 @@ fn field_selects_and_puts() {
         }
     }
 }
+
+/// The queued non-blocking store of a wide array element: `qa_put_q`/`qa_mask_w` equal `qa_put`/`qa_mask`.
+#[test]
+fn queued_element_stores() {
+    use carcilator_rt::native::qp::{qa_mask_w, qa_put_q};
+    use carcilator_rt::native::quad::{qa_mask, qa_put};
+    let mut r = Rng(0x7777_0001);
+    for &qw in &[65u32, 100, 129, 200, 256] {
+        for _ in 0..200 {
+            for (lb, w) in [(0i64, 1u32), (3, 8), (60, 20), (64, 64), (1, 33)] {
+                if lb + i64::from(w) > i64::from(qw) {
+                    continue;
+                }
+                let n = 2 * (qw.div_ceil(64) as usize);
+                let s = rand_bv(&mut r, w);
+                macro_rules! go {
+                    ($t:ty, $w:literal, $n:literal) => {{
+                        let q = Qn::<$t, $w>::from_bv(&s);
+                        let got: [u64; $n] = qa_put_q::<$n, $t, $w>(qw, lb, q);
+                        let want: [u64; $n] = qa_put::<$n>(qw, lb, &s);
+                        assert_eq!(got, want, "qa_put qw={qw} lb={lb} w={}", $w);
+                        let gm: [u64; $n] = qa_mask_w::<$n>(qw, lb, $w);
+                        assert_eq!(gm, qa_mask::<$n>(qw, lb, $w), "qa_mask qw={qw} lb={lb} w={}", $w);
+                    }};
+                }
+                match (qw, w, n) {
+                    (65, 1, 4) => go!(u8, 1, 4),
+                    (65, 8, 4) => go!(u8, 8, 4),
+                    (65, 20, 4) => go!(u32, 20, 4),
+                    (65, 33, 4) => go!(u64, 33, 4),
+                    (100, 1, 4) => go!(u8, 1, 4),
+                    (100, 8, 4) => go!(u8, 8, 4),
+                    (100, 20, 4) => go!(u32, 20, 4),
+                    (100, 64, 4) => go!(u64, 64, 4),
+                    (100, 33, 4) => go!(u64, 33, 4),
+                    (129, 1, 6) => go!(u8, 1, 6),
+                    (129, 8, 6) => go!(u8, 8, 6),
+                    (129, 20, 6) => go!(u32, 20, 6),
+                    (129, 64, 6) => go!(u64, 64, 6),
+                    (129, 33, 6) => go!(u64, 33, 6),
+                    (200, 1, 8) => go!(u8, 1, 8),
+                    (200, 8, 8) => go!(u8, 8, 8),
+                    (200, 20, 8) => go!(u32, 20, 8),
+                    (200, 64, 8) => go!(u64, 64, 8),
+                    (200, 33, 8) => go!(u64, 33, 8),
+                    (256, 1, 8) => go!(u8, 1, 8),
+                    (256, 8, 8) => go!(u8, 8, 8),
+                    (256, 20, 8) => go!(u32, 20, 8),
+                    (256, 64, 8) => go!(u64, 64, 8),
+                    (256, 33, 8) => go!(u64, 33, 8),
+                    _ => {}
+                }
+            }
+        }
+    }
+}

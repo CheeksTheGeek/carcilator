@@ -1138,21 +1138,6 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if let Some(&v) = self.cx.info().iface_var_of.get(&sym.id()) {
             return Some((Place::Var(v), self.var_ty(v)));
         }
-        // `outer.mid.w` naming a variable of a block of the running process (LRM 9.3.4): it is
-        // that process's own local.
-        if owner.is_none() && matches!(sym.kind(), YK::Variable | YK::FormalArgument) {
-            let mut cur = sym.parent();
-            while let Some(s) = cur {
-                if s.kind() == YK::InstanceBody {
-                    break;
-                }
-                if s.kind() == YK::StatementBlock && !self.cx.info().var_of.contains_key(&sym.id())
-                {
-                    return self.sym_place(sym, span);
-                }
-                cur = s.parent();
-            }
-        }
         let (t, tdef, name) = self.hier_target(sym, span, owner)?;
         let Some(&v) = self.cx.all[tdef].var_by_name.get(&name) else {
             self.unsup(span, &format!("hierarchical reference to '{}'", sym.name()));

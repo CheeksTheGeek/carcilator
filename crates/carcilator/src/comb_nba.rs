@@ -13,7 +13,8 @@
 //! agree.
 //!
 //! Not rewritten: `always @(a or b)` with an explicit list (clocked for Verilator too), `final`
-//! blocks, writes with an intra-assignment delay, and `<=` inside functions the process calls.
+//! blocks, writes with an intra-assignment delay, `<=` inside functions the process calls, and the
+//! processes the elaborator synthesises (sequential UDP state).
 
 use carc_ir::{Design, Op, ProcKind, Sensitivity, WriteKind};
 
@@ -36,7 +37,10 @@ pub fn apply(d: &mut Design) -> usize {
                 ProcKind::Always => matches!(p.sens, Sensitivity::Implicit),
                 _ => false,
             };
-            if !comb {
+            // A process the elaborator synthesised (the state process of a sequential UDP, which is
+            // an edge-triggered flop, `t_udp_sequential`) has no source location and is not user
+            // code: its `<=` stays non-blocking.
+            if !comb || p.loc.line == 0 {
                 continue;
             }
             let (loc, kind, bid) = (p.loc, p.kind, p.body);

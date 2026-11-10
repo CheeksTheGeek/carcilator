@@ -929,8 +929,10 @@ assertions were event-driven threads (42 % of the hello run: each copied a 12 81
   lowered as a process with that loop (it leaves the static partition). Selects with constant or genvar indices are
   unchanged. Named-event arrays keep sampling their index when the wait starts (`@(ev_arr[i])`, 15.5.1).
 * **Hierarchical references into a block (9.3.4).** `outer.mid.w` naming a variable of an enclosing or nested named
-  block of the running process is that process's local. A reference from another process (`blk.x` from a different
-  `initial`) is still unsupported.
+  block is the block's static variable, promoted to its definition (6.21, `promote_block_statics`) and reached by its
+  scope path from any process, the declaring one included; an automatic variable cannot be named hierarchically (slang
+  rejects it). The separate rule of v8-fproc2 (a block local of the running process) is gone at integration v67: the
+  promotion covers it (`tests/lrm/ch09/proc.sv::9.3.4-block-names`).
 * **`%p` of a process handle (21.2.1.7).** The LRM leaves the format of a class handle implementation-dependent
   (only `null` is fixed), so `t_process` (`'{m_process:process}`, Verilator's internal member name) is not matched.
 
@@ -1053,3 +1055,19 @@ Remaining gaps, with the smallest failing probe:
    (a match of `b[=n]` may end on any quiet tick after its last b, 16.9.2: expected 177) passes as well.
 5. `until` with sequence operands (`c16_gen_prop_ops.sv::prop_ops_18`), recursive properties (`c16_conc.sv::recursive`),
    `$global_clock` in a sub-hierarchy bound per instance (`ch14/c14_misc.sv::global_hier`).
+
+## Integration v67 (lane v8-v67asm)
+
+* **Verilator goldens that encode non-LRM behaviour, failing by design under the LRM default of the port rules
+  (v8-xchain).** `t_module_input_default_value` and `t_module_input_default_value_noinl` expect an explicitly open input
+  (`.p()`) to take the port's default value. IEEE 1800-2023 23.3.2.2: "If an input port with a specified default value
+  has an explicit empty named port connection [i.e., .port_name()], then the port shall be left unconnected and the
+  default value shall not be used." (an omitted port still takes it, 23.2.2.4). Both engines follow the LRM.
+* `--comb-nba-blocking` (implied by `--verilator-compat`) does not rewrite the state process of a sequential UDP (an
+  elaborator-made `always_comb` without a source location): the UDP is an edge-triggered flop for Verilator too
+  (`t_udp_sequential`).
+* Where two lanes implemented one rule two ways, the choice was made by the probes: hierarchical references to the
+  variables of a block (above): main's promoted statics, not v8-fkern2's running-process rule; expression events
+  (`@(a & b)`, `@(a[i])`, `@(h.f)`): v8-fkern2's comparing loop (`in_loop`, `dynamic_select`), with main's hidden
+  `__Vexprev` variable kept for the other value expressions (calls, constant-free selects of a call) and its rule that a
+  constant event expression adds nothing (9.4.2); `$global_clock`: v8-fchk's per-instance binding.

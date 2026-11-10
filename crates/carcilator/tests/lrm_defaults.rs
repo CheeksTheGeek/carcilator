@@ -340,3 +340,23 @@ fn dump_tasks_write_a_vcd_by_default_and_are_ignored_in_compat() {
         );
     }
 }
+
+/// Integration v67 regressions (lane v8-v67asm): a parameterized and a nested class type in a procedural local, a
+/// `static` variable of a named block reached through its hierarchical name, from another module and from its own
+/// process (9.3.4, 6.21; v8-fkern2's separate rule for the latter is superseded by the promotion of block statics), and a sequential UDP, an edge-triggered flop that `--comb-nba-blocking` (implied by
+/// `--verilator-compat`) must not turn into a blocking write.
+#[test]
+fn v67_merge_regressions() {
+    check("v67_param_class_local.sv", &[], "param=7 nested=5\n", 0);
+    check("v67_block_static_hier.sv", &[], "local=13\nstatic=3\n", 0);
+    for native in [false, true] {
+        let plain = run("v67_udp_seq_comb_nba.sv", native, &[]);
+        let compat = run("v67_udp_seq_comb_nba.sv", native, &["--verilator-compat"]);
+        assert_eq!(plain, compat, "native={native}");
+        assert!(
+            plain.0.starts_with("cycle=0 q=1\ncycle=1 q=1\n"),
+            "{}",
+            plain.0
+        );
+    }
+}

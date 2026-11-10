@@ -1450,6 +1450,29 @@ pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) 
             crate_of[g as usize] = k;
         }
     }
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+        let bytes = |k: usize| crates[k].iter().map(|&g| gsize[g as usize]).sum::<usize>();
+        let fns: Vec<String> = crates[0]
+            .iter()
+            .flat_map(|&g| gnodes[g as usize].iter())
+            .filter(|&&i| nodes[i].kind == Kind::Fn)
+            .filter_map(|&i| nodes[i].name.clone())
+            .take(12)
+            .collect();
+        eprintln!(
+            "carc-native: xs split: base crate {} KB ({} groups; functions: {}), {} body crates {} KB, binary {} KB",
+            bytes(0) >> 10,
+            crates[0].len(),
+            fns.join(" "),
+            crates.len() - 1,
+            (1..crates.len()).map(bytes).sum::<usize>() >> 10,
+            (0..n_groups)
+                .filter(|&g| crate_of[g] == usize::MAX)
+                .map(|g| gsize[g])
+                .sum::<usize>()
+                >> 10
+        );
+    }
     let crate_name = |k: usize| format!("{prefix}_c{k}");
     // what the binary names of the libraries
     let main_groups: Vec<u32> = (0..n_groups as u32)

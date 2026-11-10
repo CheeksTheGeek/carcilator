@@ -63,6 +63,11 @@ fn check_ops<T: Pl, const W: u32>(r: &mut Rng) {
                 } else {
                     got.fit2::<T, W>()
                 };
+                if W <= 128 {
+                    // the register type `Q` computes the same planes
+                    let q = Q::bin($op, Q::from_bv(&ba), sa, Q::from_bv(&bb), sb, W, four);
+                    assert_eq!(got.to_bv(), q.to_bv(), "vs Q {:?} W={W} a={ba} b={bb}", $op);
+                }
                 assert_eq!(
                     got.to_bv(),
                     ops::bin($op, &ba, sa, &bb, sb, W, four),
@@ -79,6 +84,11 @@ fn check_ops<T: Pl, const W: u32>(r: &mut Rng) {
                 } else {
                     got.fit2::<T, W>()
                 };
+                if W <= 128 {
+                    // the register type `Q` computes the same planes
+                    let q = Q::bin($op, Q::from_bv(&ba), sa, Q::from_bv(&bb), sb, W, four);
+                    assert_eq!(got.to_bv(), q.to_bv(), "vs Q {:?} W={W} a={ba} b={bb}", $op);
+                }
                 assert_eq!(
                     got.to_bv(),
                     ops::bin($op, &ba, sa, &bb, sb, W, four),
@@ -131,7 +141,13 @@ fn check_ops<T: Pl, const W: u32>(r: &mut Rng) {
         let want = ops::bin(Bop::AShr, &ba, true, &bs, sb, W, true);
         assert_eq!(a.shrs(b2).to_bv(), want, "AShr signed W={W} a={ba} n={bs}");
         // unary
-        let un = |op: Uop| ops::un(op, &ba, W, four);
+        let un = |op: Uop| {
+            if W <= 128 {
+                let q = Q::un(op, Q::from_bv(&ba), W, four);
+                assert_eq!(q.to_bv(), ops::un(op, &ba, W, four), "Q::un {op:?} {ba}");
+            }
+            ops::un(op, &ba, W, four)
+        };
         let fitw = |q: Qn<T, W>| {
             if four {
                 q.fit4::<T, W>()

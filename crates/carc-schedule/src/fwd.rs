@@ -24,7 +24,7 @@
 //! * a reader that is not a plain combinational or clocked unit (an `initial`/`final`
 //!   body can read before the first settle; a level-sensitive or latch body keeps previous
 //!   terms of its own): then no reader of `b` is forwarded;
-//! * `a` or `b` of unequal width or type (any width, since v8-bpperf4; packed structs are bit vectors with a view).
+//! * `a` or `b` of unequal width or type (wider than 64 bits only with `CARC_FWD_WIDE=1`; packed structs are bit vectors with a view).
 //!
 //! The change detection stays exact: the readers are marked when `a` changes (they are readers of
 //! `a` now), which is when `b` would have changed. `U` is dropped by the planner only when no
@@ -57,10 +57,12 @@ pub fn enabled() -> bool {
 
 /// Copies of more than 64 bits (wide vectors, packed structs: equal types are bit-identical
 /// whatever the width, so the exactness argument above does not depend on it) are forwarded
-/// too, unless `CARC_FWD_NO_WIDE=1` (read when the pass runs, for an A/B run). BlackParrot has
-/// 1 988 such copies (a cluster of them, `dc1377`, was 2.6 % of the L1d misses).
+/// too with `CARC_FWD_WIDE=1` (read when the pass runs). Opt in: the final plans of BlackParrot
+/// and Vortex are byte-identical with it (the copies the first plan still has are gone by then,
+/// docs/spikes/v8-bpperf4.md), so it has no measured benefit to put against the unvalidated
+/// change on other designs.
 pub fn wide_enabled() -> bool {
-    std::env::var_os("CARC_FWD_NO_WIDE").is_none()
+    std::env::var_os("CARC_FWD_WIDE").is_some()
 }
 
 /// Decide the copy forwarding of a single-instance design (a plain top or a flattened hierarchy).

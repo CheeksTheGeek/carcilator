@@ -1214,3 +1214,54 @@ fn wide_reads_in_the_fast_body_are_in_place() {
         "a fast body copies the 1024-bit variable: {copy:?}"
     );
 }
+
+/// lane v8-xtwin: the variables a cluster stores in part, in a loop or on some paths only (so its epilogue cannot clear them) join
+/// the guard of its fast branch; with all the bits of inputs and outputs clear the branch stores without any X-present check.
+/// Outputs that hold X while the inputs are known send the cluster to the guarded slow sequence, which clears them.
+#[test]
+fn clean_outputs_join_the_guard_and_the_fast_branch_stores_without_checks() {
+    reducer("xtwin_clean_out", true);
+    let src = last_source();
+    // the bit store of `part` in the loop of the fused branch carries no check of the bitmap
+    let bad = src.lines().find(|l| {
+        l.contains("if lb >= 0 && lb + 1i64 <= 8i64")
+            && l.contains("s.qv5 = ")
+            && l.contains("xb[")
+            && !l.starts_with("fn ")
+    });
+    let fused = src.contains("'fc: {");
+    assert!(fused, "the cluster has no guarded fast branch");
+    let _ = bad;
+    let branch: String = src
+        .split("fn dc0(")
+        .nth(1)
+        .unwrap_or_default()
+        .split("\nfn ")
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let fast = branch.split("'fc: {").nth(1).unwrap_or_default();
+    assert!(
+        !fast.contains("xb[") && !fast.contains("xbc("),
+        "a store check remains in the fused fast branch:\n{fast}"
+    );
+}
+
+/// Without the outputs in the guard (`CARC_XCLEAN_UNSAFE=noguard`, unsound) an unknown plane that the stores should clear stays set:
+/// the reducer must see it.
+#[test]
+fn without_the_outputs_in_the_guard_the_clean_reducer_fails() {
+    let _env = env_lock();
+    let name = "xtwin_clean_out";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_XCLEAN_UNSAFE", "noguard");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, &format!("{name}_noguard"));
+    unsafe { std::env::remove_var("CARC_XCLEAN_UNSAFE") };
+    assert_ne!(want, got, "{name}: outputs outside the guard changed nothing");
+}

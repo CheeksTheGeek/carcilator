@@ -8313,7 +8313,8 @@ fn plan_with(
                 // `xf`: an unknown-plane compare, an epilogue clear or the guarded slow sequence set a flag of a group
                 // whose value planes sit in a region block: those flags need no test of their own in the any-changed
                 // condition (`CARC_NO_XF=1` keeps one test per flag)
-                if xf_on() {
+                // (a two-state design has no unknown planes: its clusters stay as they were)
+                if xf_on() && !crate::fast::qsplit_vars().is_empty() {
                     a.push_str("let mut xf = false; ");
                 }
             }

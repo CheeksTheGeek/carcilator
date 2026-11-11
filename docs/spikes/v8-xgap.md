@@ -167,7 +167,7 @@ slow bodies `_s` +1175 (was +3630), libc +648, static_eval +422, BitVec +290, `_
 | design / config | base | this lane | stdout |
 |---|---:|---:|---|
 | E902 cmark `+iterations=20`, LRM default, instr:u | 7.018e11 (v8-xport's measurement at its tip) | **6.779e11** (-3.4 %) | identical to the xport run |
-| Vortex mini sgemm `+iterations=1`, LRM default, instr:u | measured below | 2.810e11 (cycles 2.336e11) | see below |
+| Vortex mini sgemm `+iterations=1`, LRM default, instr:u | 2.785e11 (cycles 2.288e11; own base build) | 2.810e11 (+0.9 %; cycles 2.336e11, +2 %, noisy) | identical to the base (both print the same 633 `%Error` assertion lines on X that the two-state Verilator run does not: LRM-conformant checks; the rest equals Verilator's) |
 
 ### Not done, in order of what the profile says is left
 1. Shadow copy-in in `static_eval` (+0.4 G in both modes): 2277 of the 2293 group-level copy-ins of the default build have
@@ -181,3 +181,7 @@ slow bodies `_s` +1175 (was +3630), libc +648, static_eval +422, BitVec +290, `_
    candidates. Not measured.
 4. Start-up (1 iteration: 2.388 G x0, 3.211 G default, two-state 1.296 G; was 2.627 and 4.083) is 1.09 G of x0's remaining 3.12 G gap
    and 1.92 G of the default's 5.65 G (reset and boot with most state X); not attacked separately.
+
+Vortex does not gain: its hot units are data paths that never see a select with a loop counter, and its X is genuine (v8-xmeas), so
+the rule changes nothing there; the +0.9 % is the larger guard text of the few clusters that now have a fast branch. (This base
+build is one more than the brief's list: the stdout comparison with the base needs it.)

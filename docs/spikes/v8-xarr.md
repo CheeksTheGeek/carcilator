@@ -37,4 +37,29 @@ Not stores: `arr_sync`/`np` shadow copies, change snapshots `sn`, `$writemem`.
 
 ## 2. Design
 
-(see below, filled in as the lane proceeds)
+**The bit.** Every two-plane unpacked array of the top struct (any element width) owns the bit its variable number already had in
+`QBIT`. Invariant: *clear => no element has an unknown bit*. A set bit over a known array is allowed (verified by
+`CARC_XB_CHECK` as a superset check, `xb_verify_sup`). The array starts set at the default (LRM 6.8/7.4.6), clear at `--x-initial 0`.
+
+**Setting** (conservative, never missing a path): a four-state body store sets it when the stored value `has_unknown()`
+(`store_qa_src`; a `BitVec` source sets unconditionally); a whole-array copy by a four-state body sets it when the source's bit is
+set; the event-driven emitter sets it after every element store (when the element's unknown plane is non-zero) and unconditionally
+after a whole-array store. Fast bodies store known data (their entry proved every input known), so they never touch the bit, which is
+what makes their stores free.
+
+**Clearing policy: a lazy rescan driven by the readers.** The guard of a fast reader tests the one bit. A reader sent to its four-state
+body by the set bit counts the entry (`xat<N>`, first statement of the `_s` body); every `max(len, 8)` entries it scans the array
+(`len * K` limbs, amortised K limbs per slow entry) and clears the bit if no element has an unknown bit. Justification: a store of known
+data cannot clear (it does not know the other elements); a per-store counter would put a test in every fast store; the slow entries
+are already the expensive path, and the scan is bounded by what they cost, so the worst case (an array that stays X forever: Vortex
+RAM macros never fully written) costs K limbs per slow entry, and an array that becomes known is recovered within `len` slow entries.
+
+**Fast bodies.** Wide-element reads (`[u64; 2K]` elements, value limbs read in place, constant or run-time index with the existing
+`xguard`/`place_idx_safe` rules for an index outside the array and part selects outside the element), blocking and queued stores
+(`store_kw`: value plane and zero unknown plane of the bits written; queue entries are `(pos, value, mask over both planes)` as
+the four-state body's). Constant-index reads keep their per-element entry test (more precise than the bit).
+
+**Found on the way (base bugs, fixed in separate commits).** `fast/qfield.rs write_planes`/`write_planes_bits` flipped the bitmap with
+the raw `xb_put`, bypassing the cluster counters `s.cx[]` (counter != bits under `CARC_XB_CHECK` as soon as a wide split variable
+is stored by a four-state body that sits in a counted set). `body/dynq.rs emit_store_typed_q` stored a wide split variable through
+`&mut w.sd.v<N>`, which `qsplit.rs` refuses (every design with a testbench writing a >64-bit four-state variable failed to build).

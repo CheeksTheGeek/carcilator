@@ -684,7 +684,7 @@ clusters but in the dynamic (testbench, kernel-thread) code, which typed only tw
 (the two testbench clocks, `clk`/`hclk`), 5 995 by generated code. One evaluation per clock toggle is inherent (the static side must
 see every toggle), and is the same count as `--two-state`; the 2.5 activations per evaluation of v8-xdiag were the two clock
 threads waking twice per toggle plus the testbench `always @(posedge clk)` thread. After change 2: 1.45 activations per evaluation.
-`static_eval` itself (its dirty-chunk walk, about 36 K instructions per evaluation at E902) is 87 G of 515 G and unchanged by
+`static_eval` itself (its dirty-chunk walk, about 4 K instructions per evaluation at E902) is 87 G of 515 G and unchanged by
 this lane; making a toggle cheaper is the two-state scheduler's business.
 
 ### Measured (E902 `cmark +iterations=20`, LRM default, native-only)

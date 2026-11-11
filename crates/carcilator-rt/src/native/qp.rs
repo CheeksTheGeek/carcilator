@@ -926,11 +926,30 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     /// `{N{a}}` as a value of this type.
     #[inline(always)]
     pub fn rep<P: Pl, const WP: u32>(a: Qn<P, WP>, n: u32) -> Self {
-        let mut r = Self::zero();
-        for k in 0..n {
-            r = r.put(a, k * WP);
+        // Binary doubling: the block `a` is repeated 1, 2, 4, .. times and the blocks the bits of `n` select are
+        // placed in turn (log2 n shifts of each plane, not n; `{71{b}}` was 71 shifts of both planes). The result
+        // is the one of placing `a` at `k * WP` for `k` in `0..n`.
+        if WP == 0 || n == 0 {
+            return Self::zero();
         }
-        r
+        let (mut bv, mut bu) = (a.v.cvt::<T>(), a.u.cvt::<T>());
+        let (mut rv, mut ru) = (T::zero(), T::zero());
+        let (mut off, mut blk, mut m) = (0u32, WP, n);
+        loop {
+            if m & 1 != 0 {
+                rv = rv.or(bv.shl(off));
+                ru = ru.or(bu.shl(off));
+                off = off.saturating_add(blk);
+            }
+            m >>= 1;
+            if m == 0 {
+                break;
+            }
+            bv = bv.or(bv.shl(blk));
+            bu = bu.or(bu.shl(blk));
+            blk = blk.saturating_mul(2);
+        }
+        Qn { v: rv, u: ru }
     }
     /// `c ? a : b` (the arms have the result type); an unknown condition merges per bit (11.4.11).
     #[inline(always)]

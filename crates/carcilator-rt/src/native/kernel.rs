@@ -3179,15 +3179,12 @@ impl<W> Kernel<W> {
         }
         // the waits of the threads that are not persistent `always` blocks or comb processes
         // (initial blocks, tasks, coroutines): what each one waits for
-        let mut nw = 0;
+        // grouped by their terms: count, first thread ids (the full list would be thousands of lines)
+        let mut groups: Vec<(String, Vec<u32>)> = Vec::new();
         for wt in self.waiters.iter().flatten() {
             let m = &self.th[wt.thread as usize];
             if m.persist || m.comb || m.comb_late || !m.alive {
                 continue;
-            }
-            nw += 1;
-            if nw > 60 {
-                break;
             }
             let ts: Vec<String> = wt
                 .terms
@@ -3199,16 +3196,33 @@ impl<W> Kernel<W> {
                     )
                 })
                 .collect();
+            let key = format!("inst={} terms=[{}]", m.inst, ts.join(" "));
+            match groups.iter_mut().find(|g| g.0 == key) {
+                Some(g) => g.1.push(wt.thread),
+                None => groups.push((key, vec![wt.thread])),
+            }
+        }
+        for (key, ths) in &groups {
+            let head: Vec<String> = ths.iter().take(4).map(|t| t.to_string()).collect();
             eprintln!(
-                "DIAG waiter thread={} inst={} terms=[{}]",
-                wt.thread,
-                m.inst,
-                ts.join(" ")
+                "DIAG waitgroup n={} threads={} {key}",
+                ths.len(),
+                head.join(",")
+            );
+        }
+        let mut few: Vec<u32> = d.runs.iter().filter(|x| *x.1 <= 3).map(|x| *x.0).collect();
+        few.sort_unstable();
+        eprintln!("DIAG few-run threads: {few:?}");
+        for t in few.iter().take(60) {
+            let m = &self.th[*t as usize];
+            eprintln!(
+                "DIAG few {t} alive={} queued={} epoch={} persist={} comb={} static_always={} susp={}",
+                m.alive, m.queued, m.epoch, m.persist, m.comb, m.static_always, m.suspended
             );
         }
         let mut wv: Vec<((u32, u32), u64)> = d.wakes.iter().map(|(a, b)| (*a, *b)).collect();
         wv.sort_by_key(|x| std::cmp::Reverse(x.1));
-        for ((c, t), n) in wv.iter().take(40) {
+        for ((c, t), n) in wv.iter().take(400) {
             eprintln!("DIAG wake cell={c} thread={t} n={n}");
         }
     }

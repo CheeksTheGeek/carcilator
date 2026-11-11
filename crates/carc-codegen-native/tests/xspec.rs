@@ -578,6 +578,29 @@ fn unique_report_of_a_persistent_x_selector() {
     assert_eq!(n, 1, "one report expected, got {n}:\n{out}");
 }
 
+/// A `logic` interface clock connected to a `bit` clock: the port copy (a cast) must run, or a
+/// task waiting `@(posedge clk)` inside the interface never wakes (LRM 23.3.3.2, 9.4.2).
+#[test]
+fn interface_clock_wait_through_a_cast_copy() {
+    let out = reducer("xspec_iface_clk_wait", false);
+    assert!(out.contains("done n=3 t=25"), "{out}");
+}
+
+/// A member of a packed struct, driven by an always_comb, copied by a continuous assignment: when
+/// the member goes X -> 0 the copy follows (LRM 10.3.2).
+#[test]
+fn struct_member_copy_follows_x_to_zero() {
+    // no census: the wide four-state struct keeps most units dynamic in either mode here
+    let _env = env_lock();
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xspec_struct_member_assign.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xspec_struct_member_assign");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("t=20 req=0 wr=0 ack=0"), "{}", got.1);
+}
+
 #[test]
 #[ignore]
 fn show_output() {

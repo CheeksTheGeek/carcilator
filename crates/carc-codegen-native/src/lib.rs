@@ -20,6 +20,7 @@
 
 mod asyn;
 mod bitfold;
+mod bitlane;
 mod body;
 mod crates;
 mod design;
@@ -41,6 +42,7 @@ mod parity;
 mod sparse;
 mod traceunroll;
 pub use bitfold::{Config as BitFoldConfig, fold_bit_loops};
+pub use bitlane::{Stats as BitLaneStats, fold_bit_lanes};
 pub use nbalatch::fold_nba_latches;
 pub use parity::fold_parity;
 pub use traceunroll::{Config as TraceUnrollConfig, unroll_const_loops};

@@ -1,0 +1,1098 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Bit lanes: runs of one-bit continuous assignments become word operations (lane `v8-bpword`).
+//!
+//! BlackParrot's `bsg_mux_one_hot` (and the other basejump_stl selectors) are written as
+//!
+//! ```text
+//! for (i = 0; i < width; i++) begin : reduce
+//!   wire [els-1:0] gather;
+//!   for (j = 0; j < els; j++) assign gather[j] = data_masked[j][i];
+//!   assign data_o[i] = |gather;
+//! end
+//! ```
+//!
+//! Elaborated, that is `width x (els + 1)` tiny processes: 27 412 gather assignments and 9 810
+//! reductions in BlackParrot 1x1, each with its own step (a one-bit select, a one-bit insert, a
+//! snapshot and compare of the gather wire) in the generated code; 40 % of all steps of the
+//! design and about 14 % of the executed code bytes are inserts of single bits.
+//!
+//! Verilator code read: `V3Gate.cpp` (a wire with one driver and one consumer is substituted
+//! into the consumer, `GateVarVertex` / `consumeReaders`), then `V3Const.cpp` (`ifAdjacentSel`,
+//! `replaceConcatSel`: adjacent one-bit selects join into one word select, `AstRedOr` of a
+//! `AstConcat` distributes over the bits). The result is `data_o = m[0] | m[1] | m[2] | m[3]` on
+//! whole words. Departure: the join is done on whole processes before the schedule exists (the
+//! processes are continuous assignments, so their order is the schedule's), and only for
+//! two-state bitwise lanes with unit stride; nothing is unrolled and re-merged.
+//!
+//! # Pass A: a wire written by disjoint constant slices and read once
+//!
+//! A variable `G` of a plain type, not observable (no port, `public`, `forceable`, trace, event
+//! term, initialiser, hierarchical reference), whose every bit is driven by exactly one
+//! continuous assignment of a constant slice (straight line, pure, never reads `G`, no drive
+//! strength) and which is read by exactly one other continuous assignment `R` at exactly one
+//! whole-variable read: the drivers' expressions are cloned into `R` in place of the read (a
+//! concatenation of the slices), the drivers leave the design. `R` writes nothing the drivers read,
+//! so the clone sees the values the wire had: all of them are continuous assignments, the
+//! settled value of the wire is a function of the settled sources whenever `R` evaluates. A
+//! reduction (`|`, `&`, `^`) of the read distributes over the slices (`|{a,b,c} = a | b | c`).
+//!
+//! # Pass B: lanes
+//!
+//! Continuous assignments `D[a + i*w +: w] = f(S1[b1 + i*w +: w], .., invariant parts)` for
+//! consecutive `i` (the same expression shape, bitwise operators only, offsets of each select
+//! either fixed or advancing by `w`) become one assignment on `n*w` bits. The merged process reads
+//! and writes exactly the union of the bits the lanes did, so every dependence is the same; the
+//! lanes' sources never include `D`.
+//!
+//! Exactness: two-state values only (a four-state design keeps what it has), every merged lane
+//! is a plain bitwise function, so lane `i` of the word equals the original lane. The pass runs on
+//! the native flow only: the interpreter, the oracle, still sees the lanes as written.
+//!
+//! `CARC_NO_BITLANE=1` (at generation time) turns both passes off, `CARC_NO_BITLANE_A=1` pass A.
+
+use carc_ir::{
+    BinOp, Body, Const, ConstBits, Design, Idx, Op, Place, Process, Sensitivity, SliceDir,
+    Terminator, TypeTable, UnOp, ValueDef, ValueId, VarId, VarKind, WriteKind,
+};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// Largest merged lane word (bits).
+const MAX_WORD: u32 = 4096;
+
+/// Counters of one run.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Stats {
+    /// Wires substituted into their only reader (pass A).
+    pub wires: usize,
+    /// Processes removed by pass A.
+    pub wire_procs: usize,
+    /// Lane groups merged (pass B).
+    pub groups: usize,
+    /// Processes removed by pass B.
+    pub lane_procs: usize,
+}
+
+/// Run both passes on every definition of `d`; returns the counters. `traced`: every variable is
+/// observable (a waveform is written), so no wire is removed.
+pub fn fold_bit_lanes(d: &mut Design, traced: bool) -> Stats {
+    let mut st = Stats::default();
+    if std::env::var_os("CARC_NO_BITLANE").is_some() {
+        return st;
+    }
+    let pass_a = std::env::var_os("CARC_NO_BITLANE_A").is_none() && !traced;
+    // variables named from another definition (`Place::Hier`) are observable too
+    let mut hier: HashSet<usize> = HashSet::new();
+    for def in d.defs.iter() {
+        for body in def.bodies.iter() {
+            for blk in body.blocks.iter() {
+                for &v in &blk.ops {
+                    carc_opt::util::op_places(&body.values[v].op, &mut |p| hier_vars(p, &mut hier));
+                }
+            }
+        }
+    }
+    let Design { types, defs, .. } = d;
+    for def in defs.iter_mut() {
+        if def.procs.len() < 4 || !def_ok(def) {
+            continue;
+        }
+        let mut removed = vec![false; def.procs.len()];
+        if pass_a {
+            for _ in 0..4 {
+                let n = wires(types, def, &hier, &mut removed, &mut st);
+                if n == 0 {
+                    break;
+                }
+            }
+        }
+        lanes(types, def, &mut removed, &mut st);
+        if removed.iter().any(|r| *r) {
+            remove_procs(def, &removed);
+        }
+    }
+    st
+}
+
+fn hier_vars(p: &Place, out: &mut HashSet<usize>) {
+    match p {
+        Place::Hier(_, v) => {
+            out.insert(v.index());
+        }
+        Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => hier_vars(b, out),
+        Place::Concat(ps) => ps.iter().for_each(|p| hier_vars(p, out)),
+        _ => {}
+    }
+}
+
+/// A definition whose processes may be renumbered: no body names a process (`disable <block>`).
+fn def_ok(def: &carc_ir::Definition) -> bool {
+    !def.bodies.iter().any(|b| {
+        b.blocks.iter().any(|blk| {
+            matches!(&blk.term, Terminator::Disable(carc_ir::Target::Process(_)))
+                || blk.ops.iter().any(|v| {
+                    matches!(&b.values[*v].op, Op::Disable(carc_ir::Target::Process(_)))
+                })
+        })
+    })
+}
+
+fn remove_procs(def: &mut carc_ir::Definition, removed: &[bool]) {
+    let mut newprocs: carc_ir::IndexVec<carc_ir::ProcId, Process> = carc_ir::IndexVec::new();
+    let mut newid: Vec<Option<carc_ir::ProcId>> = vec![None; def.procs.len()];
+    for (pid, p) in def.procs.iter_enumerated() {
+        if !removed[pid.index()] {
+            newid[pid.index()] = Some(newprocs.push(p.clone()));
+        }
+    }
+    def.procs = newprocs;
+    def.drives = def
+        .drives
+        .iter()
+        .filter_map(|(p, s)| newid[p.index()].map(|n| (n, *s)))
+        .collect();
+}
+
+fn pure_ok(op: &Op) -> bool {
+    match op {
+        Op::Read(p) => place_simple(p),
+        Op::Const(_)
+        | Op::Un(..)
+        | Op::Bin(..)
+        | Op::Inside(..)
+        | Op::Concat(_)
+        | Op::Replicate(..)
+        | Op::Extract { .. }
+        | Op::ZExt(_)
+        | Op::SExt(_)
+        | Op::Trunc(_)
+        | Op::Cast(_)
+        | Op::Mux(..) => true,
+        _ => false,
+    }
+}
+
+fn place_simple(p: &Place) -> bool {
+    match p {
+        Place::Var(_) => true,
+        Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => place_simple(b),
+        _ => false,
+    }
+}
+
+/// A continuous assignment that is a straight-line pure expression and one blocking store at the
+/// end, nobody else shares its body, no drive strength. Returns the store.
+fn simple_assign(
+    def: &carc_ir::Definition,
+    pid: usize,
+    driven: &HashSet<usize>,
+    shared: &[bool],
+) -> Option<ValueId> {
+    let p = &def.procs[carc_ir::ProcId::new(pid)];
+    if p.kind != carc_ir::ProcKind::ContAssign
+        || !matches!(p.sens, Sensitivity::Implicit)
+        || driven.contains(&pid)
+        || shared[p.body.index()]
+    {
+        return None;
+    }
+    let body = &def.bodies[p.body];
+    if body.blocks.len() != 1 || !body.locals.is_empty() {
+        return None;
+    }
+    let blk = &body.blocks[body.entry];
+    if !matches!(blk.term, Terminator::Return(None)) {
+        return None;
+    }
+    let (&last, init) = blk.ops.split_last()?;
+    for &v in init {
+        if !pure_ok(&body.values[v].op) {
+            return None;
+        }
+    }
+    let Op::Write {
+        kind: WriteKind::Blocking,
+        ..
+    } = &body.values[last].op
+    else {
+        return None;
+    };
+    Some(last)
+}
+
+/// Which bodies are referenced by more than one process or by something else than a process.
+fn shared_bodies(def: &carc_ir::Definition) -> Vec<bool> {
+    let mut refs = vec![0u32; def.bodies.len()];
+    for p in def.procs.iter() {
+        refs[p.body.index()] += 1;
+        if let Sensitivity::Explicit(e) = &p.sens {
+            for t in &e.terms {
+                if let Some(b) = t.iff {
+                    refs[b.index()] += 2;
+                }
+            }
+        }
+    }
+    for f in def.funcs.iter() {
+        refs[f.body.index()] += 2;
+    }
+    for v in def.vars.iter() {
+        if let Some(b) = v.init {
+            refs[b.index()] += 2;
+        }
+    }
+    for b in def.bodies.iter() {
+        for blk in b.blocks.iter() {
+            match &blk.term {
+                Terminator::WaitCond { cond_body, .. } => refs[cond_body.index()] += 2,
+                Terminator::Wait { event, .. } => {
+                    for t in &event.terms {
+                        if let Some(i) = t.iff {
+                            refs[i.index()] += 2;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            for &v in &blk.ops {
+                if let Op::Agg { with: Some(w), .. } = &b.values[v].op {
+                    refs[w.index()] += 2;
+                }
+            }
+        }
+    }
+    refs.iter().map(|&r| r != 1).collect()
+}
+
+fn const_of(body: &Body, v: ValueId) -> Option<u64> {
+    body.const_value(v)
+}
+
+/// A store `v[lsb +: w] = value` with a constant `lsb` (or the whole variable).
+fn slice_store(
+    types: &TypeTable,
+    def: &carc_ir::Definition,
+    body: &Body,
+    st: ValueId,
+) -> Option<(VarId, u64, u32, ValueId)> {
+    let Op::Write { place, value, .. } = &body.values[st].op else {
+        return None;
+    };
+    match place {
+        Place::Var(v) => {
+            let w = types.bits_info(def.vars[*v].ty)?.width;
+            Some((*v, 0, w, *value))
+        }
+        Place::Slice(b, lsb, w, _) => {
+            let Place::Var(v) = &**b else { return None };
+            Some((*v, const_of(body, *lsb)?, *w, *value))
+        }
+        _ => None,
+    }
+}
+
+/// Per-variable use index of a definition.
+struct Uses {
+    /// The variable is mentioned in a way the passes do not model.
+    pinned: Vec<bool>,
+    /// Whole-variable reads: (process, value) (process `usize::MAX`: a body no single process owns).
+    reads: Vec<Vec<(usize, ValueId)>>,
+    /// Constant-slice (or whole) stores by simple assignments: (process, store value).
+    writes: Vec<Vec<(usize, ValueId)>>,
+}
+
+fn index_uses(
+    types: &TypeTable,
+    def: &carc_ir::Definition,
+    hier: &HashSet<usize>,
+    driven: &HashSet<usize>,
+    shared: &[bool],
+) -> Uses {
+    let nv = def.vars.len();
+    let mut u = Uses {
+        pinned: vec![false; nv],
+        reads: vec![Vec::new(); nv],
+        writes: vec![Vec::new(); nv],
+    };
+    for &h in hier {
+        if h < nv {
+            u.pinned[h] = true;
+        }
+    }
+    for (i, v) in def.vars.iter().enumerate() {
+        if v.init.is_some() {
+            u.pinned[i] = true;
+        }
+    }
+    let mut owner: Vec<Option<usize>> = vec![None; def.bodies.len()];
+    for (pid, p) in def.procs.iter_enumerated() {
+        owner[p.body.index()] = Some(pid.index());
+        if let Sensitivity::Explicit(e) = &p.sens {
+            for t in &e.terms {
+                carc_opt::util::place_vars(&t.place, &mut |v| u.pinned[v.index()] = true);
+            }
+        }
+    }
+    // the simple assignments, by body
+    let mut simple: Vec<Option<ValueId>> = vec![None; def.bodies.len()];
+    for (pid, p) in def.procs.iter_enumerated() {
+        simple[p.body.index()] = simple_assign(def, pid.index(), driven, shared);
+    }
+    for (bi, body) in def.bodies.iter().enumerate() {
+        let own = if shared[bi] { None } else { owner[bi] };
+        let st = simple[bi];
+        for blk in body.blocks.iter() {
+            carc_opt::util::term_places(&blk.term, &mut |p| {
+                carc_opt::util::place_vars(p, &mut |v| u.pinned[v.index()] = true)
+            });
+            for &v in &blk.ops {
+                let op = &body.values[v].op;
+                match op {
+                    Op::Read(Place::Var(x)) => {
+                        u.reads[x.index()].push((own.unwrap_or(usize::MAX), v));
+                    }
+                    Op::Write { .. } if st == Some(v) => match slice_store(types, def, body, v) {
+                        Some((x, ..)) => u.writes[x.index()].push((own.expect("simple"), v)),
+                        None => {
+                            carc_opt::util::op_places(op, &mut |p| {
+                                carc_opt::util::place_vars(p, &mut |x| u.pinned[x.index()] = true)
+                            });
+                        }
+                    },
+                    _ => {
+                        carc_opt::util::op_places(op, &mut |p| {
+                            carc_opt::util::place_vars(p, &mut |x| u.pinned[x.index()] = true)
+                        });
+                    }
+                }
+            }
+        }
+    }
+    u
+}
+
+fn plain_two_state(types: &TypeTable, ty: carc_ir::TypeId) -> Option<u32> {
+    match types.get(ty) {
+        carc_ir::Type::Bits {
+            width,
+            four_state: false,
+            view: None,
+            ..
+        } => Some(*width),
+        _ => None,
+    }
+}
+
+fn reads_of(body: &Body, upto: ValueId) -> Vec<VarId> {
+    // every variable the ops of `body` read (the store `upto` and what it writes excluded)
+    let mut out = Vec::new();
+    for blk in body.blocks.iter() {
+        for &v in &blk.ops {
+            if v == upto {
+                continue;
+            }
+            if let Op::Read(p) = &body.values[v].op {
+                carc_opt::util::place_vars(p, &mut |x| out.push(x));
+            }
+        }
+    }
+    out
+}
+
+/// Most slices of one wire that pass A clones into its reader.
+const MAX_PARTS: usize = 256;
+
+/// The ops before the store are reads, constants and selects only (no arithmetic).
+fn selects_only(body: &Body, store: ValueId) -> bool {
+    let blk = &body.blocks[body.entry];
+    blk.ops.iter().all(|&v| {
+        v == store
+            || matches!(
+                &body.values[v].op,
+                Op::Read(_)
+                    | Op::Const(_)
+                    | Op::Extract { .. }
+                    | Op::Concat(_)
+                    | Op::Replicate(..)
+                    | Op::ZExt(_)
+                    | Op::Trunc(_)
+                    | Op::Cast(_)
+            )
+    })
+}
+
+/// Pass A. Returns the number of wires substituted.
+fn wires(
+    types: &mut TypeTable,
+    def: &mut carc_ir::Definition,
+    hier: &HashSet<usize>,
+    removed: &mut [bool],
+    st: &mut Stats,
+) -> usize {
+    let driven: HashSet<usize> = def.drives.iter().map(|(p, _)| p.index()).collect();
+    let shared = shared_bodies(def);
+    let u = index_uses(types, def, hier, &driven, &shared);
+    // candidates
+    struct Cand {
+        g: VarId,
+        reader: usize,
+        read: ValueId,
+        drivers: Vec<(usize, ValueId, u64, u32, ValueId)>,
+    }
+    let mut cands: Vec<Cand> = Vec::new();
+    for (g, var) in def.vars.iter_enumerated() {
+        let i = g.index();
+        if u.pinned[i]
+            || u.writes[i].is_empty()
+            || u.reads[i].len() != 1
+            || !matches!(var.kind, VarKind::Net { .. } | VarKind::Variable { .. })
+            || var.attrs.public
+            || var.attrs.forceable
+            || var.attrs.proc_tri
+            || var.attrs.public_rd
+        {
+            continue;
+        }
+        let Some(gw) = plain_two_state(types, var.ty) else {
+            continue;
+        };
+        let (reader, read) = u.reads[i][0];
+        if reader == usize::MAX || removed[reader] {
+            continue;
+        }
+        let Some(rst) = simple_assign(def, reader, &driven, &shared) else {
+            continue;
+        };
+        // drivers: disjoint slices that cover the variable
+        let mut ds: Vec<(usize, ValueId, u64, u32, ValueId)> = Vec::new();
+        let mut ok = true;
+        for &(p, w) in &u.writes[i] {
+            if removed[p] || p == reader {
+                ok = false;
+                break;
+            }
+            let body = &def.bodies[def.procs[carc_ir::ProcId::new(p)].body];
+            let Some((x, lsb, w_, val)) = slice_store(types, def, body, w) else {
+                ok = false;
+                break;
+            };
+            debug_assert_eq!(x, g);
+            // a slice of the wire written from selects and constants only: nothing is computed twice
+            if !matches!(&body.values[w].op, Op::Write { place: Place::Slice(..), .. })
+                || !selects_only(body, w)
+                || u.writes[i].len() > MAX_PARTS
+            {
+                ok = false;
+                break;
+            }
+            // the value must have the slice's width and be plain two-state
+            if types.bits_info(body.values[val].ty).map(|b| (b.width, b.four_state)) != Some((w_, false))
+            {
+                ok = false;
+                break;
+            }
+            ds.push((p, w, lsb, w_, val));
+        }
+        if !ok {
+            continue;
+        }
+        ds.sort_by_key(|d| d.2);
+        let mut at = 0u64;
+        for d in &ds {
+            if d.2 != at {
+                ok = false;
+                break;
+            }
+            at += u64::from(d.3);
+        }
+        if !ok || at != u64::from(gw) {
+            continue;
+        }
+        // the reader writes nothing the drivers read, the drivers do not read the wire
+        let rb = &def.bodies[def.procs[carc_ir::ProcId::new(reader)].body];
+        let Some((rd, ..)) = slice_store(types, def, rb, rst) else {
+            continue;
+        };
+        let mut bad = false;
+        for d in &ds {
+            let body = &def.bodies[def.procs[carc_ir::ProcId::new(d.0)].body];
+            let rs = reads_of(body, d.1);
+            if rs.contains(&g) || rs.contains(&rd) {
+                bad = true;
+                break;
+            }
+        }
+        if bad || ds.iter().any(|d| d.0 == reader) {
+            continue;
+        }
+        cands.push(Cand {
+            g,
+            reader,
+            read,
+            drivers: ds,
+        });
+    }
+    // apply: one candidate per reader and per driver in a round
+    let mut touched: HashSet<usize> = HashSet::new();
+    let mut done = 0usize;
+    for c in cands {
+        if touched.contains(&c.reader) || c.drivers.iter().any(|d| touched.contains(&d.0)) {
+            continue;
+        }
+        touched.insert(c.reader);
+        for d in &c.drivers {
+            touched.insert(d.0);
+        }
+        // the cloned parts, MSB first
+        let rbid = def.procs[carc_ir::ProcId::new(c.reader)].body;
+        let mut parts: Vec<(ValueId, u32)> = Vec::new();
+        let mut new_ops: Vec<ValueId> = Vec::new();
+        let mut rbody = std::mem::replace(
+            &mut def.bodies[rbid],
+            Body {
+                blocks: Default::default(),
+                values: Default::default(),
+                locals: Default::default(),
+                entry: carc_ir::BlockId::new(0),
+                params: Vec::new(),
+                time_unit: None,
+            },
+        );
+        for d in c.drivers.iter().rev() {
+            let wb = &def.bodies[def.procs[carc_ir::ProcId::new(d.0)].body];
+            let mut map: HashMap<ValueId, ValueId> = HashMap::new();
+            let blk = &wb.blocks[wb.entry];
+            let (_, init) = blk.ops.split_last().expect("store");
+            for &v in init {
+                let vd = &wb.values[v];
+                let mut op = vd.op.clone();
+                op.operands_mut(&mut |o| *o = map[o]);
+                let nv = rbody.values.push(ValueDef {
+                    ty: vd.ty,
+                    op,
+                    loc: vd.loc,
+                });
+                new_ops.push(nv);
+                map.insert(v, nv);
+            }
+            parts.push((map[&d.4], d.3));
+        }
+        let ty = rbody.values[c.read].ty;
+        // where the read sits and who uses it
+        let blk0 = rbody.entry;
+        let pos = rbody.blocks[blk0]
+            .ops
+            .iter()
+            .position(|&v| v == c.read)
+            .expect("read in block");
+        let mut users: Vec<ValueId> = Vec::new();
+        for &v in &rbody.blocks[blk0].ops {
+            rbody.values[v].op.operands(&mut |o| {
+                if o == c.read {
+                    users.push(v)
+                }
+            });
+        }
+        let reduce = match users.as_slice() {
+            [one] => match rbody.values[*one].op {
+                Op::Un(op @ (UnOp::RedOr | UnOp::RedAnd | UnOp::RedXor), a) if a == c.read => {
+                    Some((*one, op))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut ops = std::mem::take(&mut rbody.blocks[blk0].ops);
+        if let Some((user, rop)) = reduce {
+            // |{a, b, c} = |a | |b | |c: the read leaves, the reduction becomes a chain
+            let uty = rbody.values[user].ty;
+            let bin = match rop {
+                UnOp::RedOr => BinOp::Or,
+                UnOp::RedAnd => BinOp::And,
+                _ => BinOp::Xor,
+            };
+            let loc = rbody.values[user].loc;
+            let mut terms: Vec<ValueId> = Vec::new();
+            let mut chain: Vec<ValueId> = Vec::new();
+            for &(p, w) in &parts {
+                if w == 1 {
+                    terms.push(p);
+                } else {
+                    let r = rbody.values.push(ValueDef {
+                        ty: uty,
+                        op: Op::Un(rop, p),
+                        loc,
+                    });
+                    chain.push(r);
+                    terms.push(r);
+                }
+            }
+            let mut acc = terms[0];
+            for (i, &t) in terms.iter().enumerate().skip(1) {
+                if i + 1 == terms.len() {
+                    rbody.values[user].op = Op::Bin(bin, acc, t);
+                } else {
+                    let x = rbody.values.push(ValueDef {
+                        ty: uty,
+                        op: Op::Bin(bin, acc, t),
+                        loc,
+                    });
+                    chain.push(x);
+                    acc = x;
+                }
+            }
+            if terms.len() == 1 {
+                rbody.values[user].op = Op::Cast(terms[0]);
+            }
+            let mut out: Vec<ValueId> = Vec::with_capacity(ops.len() + new_ops.len() + chain.len());
+            for (i, &v) in ops.iter().enumerate() {
+                if i == pos {
+                    out.extend(new_ops.iter().copied());
+                    continue; // the read itself leaves
+                }
+                if v == user {
+                    out.extend(chain.iter().copied());
+                }
+                out.push(v);
+            }
+            ops = out;
+        } else {
+            let parts_v: Vec<ValueId> = parts.iter().map(|p| p.0).collect();
+            rbody.values[c.read].op = if parts_v.len() == 1 {
+                Op::Cast(parts_v[0])
+            } else {
+                Op::Concat(parts_v)
+            };
+            let _ = ty;
+            let mut out: Vec<ValueId> = Vec::with_capacity(ops.len() + new_ops.len());
+            for (i, &v) in ops.iter().enumerate() {
+                if i == pos {
+                    out.extend(new_ops.iter().copied());
+                }
+                out.push(v);
+            }
+            ops = out;
+        }
+        rbody.blocks[blk0].ops = ops;
+        carc_opt::util::compact_values(&mut rbody);
+        def.bodies[rbid] = rbody;
+        for d in &c.drivers {
+            removed[d.0] = true;
+            st.wire_procs += 1;
+        }
+        st.wires += 1;
+        done += 1;
+        let _ = c.g;
+    }
+    done
+}
+
+// ---------------------------------------------------------------------------------------------
+// pass B
+
+/// One lane process, normalised.
+struct Lane {
+    pid: usize,
+    dst: VarId,
+    dlsb: u64,
+    w: u32,
+    sig: String,
+    /// Offsets of the selects, in expression order.
+    offs: Vec<u64>,
+    /// The select (index in `offs`) must not advance (a multiplexer condition).
+    fixed: Vec<bool>,
+}
+
+fn two_state_w(types: &TypeTable, body: &Body, v: ValueId) -> Option<u32> {
+    let i = types.bits_info(body.values[v].ty)?;
+    (!i.four_state).then_some(i.width)
+}
+
+fn ser(
+    types: &TypeTable,
+    body: &Body,
+    v: ValueId,
+    w: u32,
+    cond: bool,
+    l: &mut (String, Vec<u64>, Vec<bool>, Vec<VarId>),
+    depth: u32,
+) -> Option<()> {
+    use std::fmt::Write as _;
+    if depth > 24 {
+        return None;
+    }
+    let want = if cond { 1 } else { w };
+    if two_state_w(types, body, v)? != want {
+        // a whole-variable read of the lane width is checked below, everything else must match
+        return None;
+    }
+    match &body.values[v].op {
+        Op::Const(Const::Bits(c)) if !c.has_unknown() => {
+            let _ = write!(l.0, "C{}:{:?}", c.width, c.value);
+            Some(())
+        }
+        Op::Extract { value, lsb, width } if *width == want => {
+            let Op::Read(Place::Var(x)) = &body.values[*value].op else {
+                return None;
+            };
+            let off = const_of(body, *lsb)?;
+            let _ = write!(l.0, "L{}", x.index());
+            l.1.push(off);
+            l.2.push(cond);
+            l.3.push(*x);
+            Some(())
+        }
+        Op::Read(Place::Var(x)) => {
+            // a whole variable of the lane width: the same bits in every lane
+            let _ = write!(l.0, "R{}", x.index());
+            l.1.push(0);
+            l.2.push(true);
+            l.3.push(*x);
+            Some(())
+        }
+        Op::Un(UnOp::Not, a) if !cond => {
+            l.0.push_str("N(");
+            ser(types, body, *a, w, false, l, depth + 1)?;
+            l.0.push(')');
+            Some(())
+        }
+        Op::Bin(op @ (BinOp::And | BinOp::Or | BinOp::Xor | BinOp::Xnor), a, b) if !cond => {
+            let _ = write!(l.0, "B{}(", op.name());
+            ser(types, body, *a, w, false, l, depth + 1)?;
+            l.0.push(',');
+            ser(types, body, *b, w, false, l, depth + 1)?;
+            l.0.push(')');
+            Some(())
+        }
+        Op::Mux(c, a, b) if !cond => {
+            l.0.push_str("M(");
+            ser(types, body, *c, w, true, l, depth + 1)?;
+            l.0.push(',');
+            ser(types, body, *a, w, false, l, depth + 1)?;
+            l.0.push(',');
+            ser(types, body, *b, w, false, l, depth + 1)?;
+            l.0.push(')');
+            Some(())
+        }
+        _ => None,
+    }
+}
+
+fn lane_of(
+    types: &TypeTable,
+    def: &carc_ir::Definition,
+    pid: usize,
+    store: ValueId,
+) -> Option<Lane> {
+    let body = &def.bodies[def.procs[carc_ir::ProcId::new(pid)].body];
+    let Op::Write {
+        place: Place::Slice(b, lsb, w, _),
+        value,
+        ..
+    } = &body.values[store].op
+    else {
+        return None;
+    };
+    let Place::Var(dst) = &**b else { return None };
+    let dlsb = const_of(body, *lsb)?;
+    let w = *w;
+    let mut l = (String::new(), Vec::new(), Vec::new(), Vec::new());
+    ser(types, body, *value, w, false, &mut l, 0)?;
+    if l.3.contains(dst) || l.1.is_empty() {
+        return None;
+    }
+    Some(Lane {
+        pid,
+        dst: *dst,
+        dlsb,
+        w,
+        sig: l.0,
+        offs: l.1,
+        fixed: l.2,
+    })
+}
+
+struct Emit<'a> {
+    types: &'a mut TypeTable,
+    body: &'a mut Body,
+    src: &'a Body,
+    n: u32,
+    w: u32,
+    delta: &'a [i64],
+    offs0: &'a [u64],
+    k: usize,
+    ops: Vec<ValueId>,
+    reads: HashMap<usize, ValueId>,
+}
+
+impl Emit<'_> {
+    fn push(&mut self, ty: carc_ir::TypeId, op: Op, loc: carc_ir::SrcLoc) -> ValueId {
+        let v = self.body.values.push(ValueDef { ty, op, loc });
+        self.ops.push(v);
+        v
+    }
+    fn konst(&mut self, like: carc_ir::TypeId, val: u64, loc: carc_ir::SrcLoc) -> ValueId {
+        let info = self.types.bits_info(like).expect("bits");
+        let mut c = ConstBits::from_u64(info.width, val);
+        c.signed = info.signed;
+        self.push(like, Op::Const(Const::Bits(c)), loc)
+    }
+    fn expr(&mut self, v: ValueId, cond: bool) -> ValueId {
+        let src = self.src;
+        let vd = &src.values[v];
+        let loc = vd.loc;
+        let big = self.types.bits(self.n * self.w, false, false);
+        match &vd.op {
+            Op::Const(Const::Bits(c)) => {
+                if cond {
+                    return self.push(vd.ty, vd.op.clone(), loc);
+                }
+                let mut r = ConstBits::zero(self.n * self.w);
+                for i in 0..self.n * self.w {
+                    let sb = i % self.w;
+                    if (c.value[(sb / 64) as usize] >> (sb % 64)) & 1 == 1 {
+                        r.value[(i / 64) as usize] |= 1u64 << (i % 64);
+                    }
+                }
+                self.push(big, Op::Const(Const::Bits(r)), loc)
+            }
+            Op::Extract { value, lsb, width } => {
+                let Op::Read(Place::Var(x)) = &src.values[*value].op else {
+                    unreachable!("checked")
+                };
+                let k = self.k;
+                self.k += 1;
+                let off = self.offs0[k];
+                let rd = match self.reads.get(&x.index()) {
+                    Some(r) => *r,
+                    None => {
+                        let r = self.push(
+                            src.values[*value].ty,
+                            Op::Read(Place::Var(*x)),
+                            src.values[*value].loc,
+                        );
+                        self.reads.insert(x.index(), r);
+                        r
+                    }
+                };
+                let lty = src.values[*lsb].ty;
+                let lc = self.konst(lty, off, loc);
+                if self.delta[k] != 0 {
+                    self.push(
+                        big,
+                        Op::Extract {
+                            value: rd,
+                            lsb: lc,
+                            width: self.n * self.w,
+                        },
+                        loc,
+                    )
+                } else {
+                    let one = self.push(
+                        vd.ty,
+                        Op::Extract {
+                            value: rd,
+                            lsb: lc,
+                            width: *width,
+                        },
+                        loc,
+                    );
+                    if cond {
+                        one
+                    } else {
+                        self.push(big, Op::Replicate(one, self.n), loc)
+                    }
+                }
+            }
+            Op::Read(Place::Var(x)) => {
+                self.k += 1;
+                let r = self.push(vd.ty, Op::Read(Place::Var(*x)), loc);
+                if cond {
+                    r
+                } else {
+                    self.push(big, Op::Replicate(r, self.n), loc)
+                }
+            }
+            Op::Un(UnOp::Not, a) => {
+                let a = self.expr(*a, false);
+                self.push(big, Op::Un(UnOp::Not, a), loc)
+            }
+            Op::Bin(op, a, b) => {
+                let a = self.expr(*a, false);
+                let b = self.expr(*b, false);
+                self.push(big, Op::Bin(*op, a, b), loc)
+            }
+            Op::Mux(c, a, b) => {
+                let c = self.expr(*c, true);
+                let a = self.expr(*a, false);
+                let b = self.expr(*b, false);
+                self.push(big, Op::Mux(c, a, b), loc)
+            }
+            _ => unreachable!("checked by ser"),
+        }
+    }
+}
+
+/// Pass B on one definition.
+fn lanes(
+    types: &mut TypeTable,
+    def: &mut carc_ir::Definition,
+    removed: &mut [bool],
+    st: &mut Stats,
+) {
+    let driven: HashSet<usize> = def.drives.iter().map(|(p, _)| p.index()).collect();
+    let shared = shared_bodies(def);
+    // normalise every simple assignment into a lane
+    let mut groups: BTreeMap<(usize, u32, String), Vec<Lane>> = BTreeMap::new();
+    for pid in 0..def.procs.len() {
+        if removed[pid] {
+            continue;
+        }
+        let Some(store) = simple_assign(def, pid, &driven, &shared) else {
+            continue;
+        };
+        let Some(l) = lane_of(types, def, pid, store) else {
+            continue;
+        };
+        groups
+            .entry((l.dst.index(), l.w, l.sig.clone()))
+            .or_default()
+            .push(l);
+    }
+    for (_, mut g) in groups {
+        if g.len() < 2 {
+            continue;
+        }
+        g.sort_by_key(|l| l.dlsb);
+        let mut i = 0;
+        while i < g.len() {
+            // a run starting at `i`
+            let w = u64::from(g[i].w);
+            let mut j = i + 1;
+            let mut delta: Vec<i64> = Vec::new();
+            if j < g.len() && g[j].dlsb == g[i].dlsb + w {
+                let ok = g[i]
+                    .offs
+                    .iter()
+                    .zip(g[j].offs.iter())
+                    .zip(g[i].fixed.iter())
+                    .all(|((a, b), fx)| {
+                        let d = *b as i64 - *a as i64;
+                        d == 0 || (d == w as i64 && !*fx)
+                    });
+                if ok {
+                    delta = g[i]
+                        .offs
+                        .iter()
+                        .zip(g[j].offs.iter())
+                        .map(|(a, b)| *b as i64 - *a as i64)
+                        .collect();
+                }
+            }
+            if delta.is_empty() || delta.iter().all(|d| *d == 0) {
+                i += 1;
+                continue;
+            }
+            while j < g.len()
+                && g[j].dlsb == g[j - 1].dlsb + w
+                && g[j]
+                    .offs
+                    .iter()
+                    .zip(g[j - 1].offs.iter())
+                    .zip(delta.iter())
+                    .all(|((b, a), d)| *b as i64 - *a as i64 == *d)
+                && (j - i + 1) as u64 * w <= u64::from(MAX_WORD)
+            {
+                j += 1;
+            }
+            let n = j - i;
+            if n >= 2 {
+                merge(types, def, &g[i..j], &delta);
+                for l in &g[i + 1..j] {
+                    removed[l.pid] = true;
+                    st.lane_procs += 1;
+                }
+                st.groups += 1;
+            }
+            i = j.max(i + 1);
+        }
+    }
+}
+
+fn merge(types: &mut TypeTable, def: &mut carc_ir::Definition, lanes: &[Lane], delta: &[i64]) {
+    let first = &lanes[0];
+    let n = lanes.len() as u32;
+    let pid = carc_ir::ProcId::new(first.pid);
+    let sbid = def.procs[pid].body;
+    let src = def.bodies[sbid].clone();
+    let entry = src.entry;
+    let sblk = &src.blocks[entry];
+    let store = *sblk.ops.last().expect("store");
+    let Op::Write {
+        place: Place::Slice(_, lsbv, _, dir),
+        value,
+        kind,
+    } = src.values[store].op.clone()
+    else {
+        unreachable!("lane")
+    };
+    let mut nb = Body {
+        blocks: Default::default(),
+        values: Default::default(),
+        locals: Default::default(),
+        entry: carc_ir::BlockId::new(0),
+        params: Vec::new(),
+        time_unit: src.time_unit,
+    };
+    let big;
+    let (ops, res) = {
+        let mut e = Emit {
+            types,
+            body: &mut nb,
+            src: &src,
+            n,
+            w: first.w,
+            delta,
+            offs0: &first.offs,
+            k: 0,
+            ops: Vec::new(),
+            reads: HashMap::new(),
+        };
+        let r = e.expr(value, false);
+        big = e.types.bits(n * first.w, false, false);
+        let _ = big;
+        let lty = src.values[lsbv].ty;
+        let loc = src.values[store].loc;
+        let dl = e.konst(lty, first.dlsb, loc);
+        let _ = dl;
+        (e.ops, r)
+    };
+    // the destination offset is the last constant pushed
+    let dl = *ops.last().expect("dst offset");
+    let mut ops = ops;
+    let loc = src.values[store].loc;
+    let sv = nb.values.push(ValueDef {
+        ty: src.values[store].ty,
+        op: Op::Write {
+            place: Place::Slice(
+                Box::new(Place::Var(first.dst)),
+                dl,
+                n * first.w,
+                if matches!(dir, SliceDir::Fixed) {
+                    SliceDir::Up
+                } else {
+                    dir
+                },
+            ),
+            value: res,
+            kind,
+        },
+        loc,
+    });
+    ops.push(sv);
+    nb.blocks.push(carc_ir::Block {
+        ops,
+        term: Terminator::Return(None),
+        term_loc: sblk.term_loc,
+    });
+    def.bodies[sbid] = nb;
+}

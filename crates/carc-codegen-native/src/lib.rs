@@ -728,10 +728,14 @@ fn write_if_changed(path: &Path, content: &[u8], count: &mut usize) -> std::io::
 /// relocation sections make the file about a third larger; the loaded image is unchanged).
 #[must_use]
 pub fn rustflags(existing: &str) -> String {
-    rustflags_with(existing, std::env::var_os("CARC_EMIT_RELOCS").is_some())
+    rustflags_with(
+        existing,
+        std::env::var_os("CARC_EMIT_RELOCS").is_some(),
+        std::env::var_os("CARC_NO_EXT_TSP").is_none(),
+    )
 }
 
-fn rustflags_with(existing: &str, emit_relocs: bool) -> String {
+fn rustflags_with(existing: &str, emit_relocs: bool, ext_tsp: bool) -> String {
     let mut out = existing.to_string();
     let mut add = |f: &str| {
         if !out.is_empty() {
@@ -744,6 +748,9 @@ fn rustflags_with(existing: &str, emit_relocs: bool) -> String {
     }
     if emit_relocs && !existing.contains("emit-relocs") {
         add("-C link-arg=-Wl,--emit-relocs");
+    }
+    if ext_tsp && !existing.contains("ext-tsp") {
+        add("-C llvm-args=-enable-ext-tsp-block-placement=true");
     }
     out
 }
@@ -807,15 +814,33 @@ mod unroll_tests {
 
     #[test]
     fn emit_relocs_is_opt_in() {
-        assert_eq!(rustflags_with("", false), "-C relro-level=partial");
+        assert_eq!(rustflags_with("", false, false), "-C relro-level=partial");
         assert_eq!(
-            rustflags_with("-C opt-level=1", true),
+            rustflags_with("-C opt-level=1", true, false),
             "-C opt-level=1 -C relro-level=partial -C link-arg=-Wl,--emit-relocs"
         );
         assert_eq!(
-            rustflags_with("-C link-arg=-Wl,--emit-relocs", true),
+            rustflags_with("-C link-arg=-Wl,--emit-relocs", true, false),
             "-C link-arg=-Wl,--emit-relocs -C relro-level=partial"
         );
+    }
+
+    /// LLVM's block placement with the ext-TSP model (lane v8-front): hot paths of a function are laid out
+    /// contiguously without a profile (BlackParrot dhry: beyond-L2 instruction fills -24 % to -38 %).
+    /// `CARC_NO_EXT_TSP=1` leaves LLVM's default placement; a caller's own ext-tsp flag wins.
+    #[test]
+    fn ext_tsp_block_placement_is_a_flag_with_an_off_switch() {
+        assert_eq!(
+            rustflags_with("", false, true),
+            "-C relro-level=partial -C llvm-args=-enable-ext-tsp-block-placement=true"
+        );
+        let own = rustflags_with(
+            "-C llvm-args=-enable-ext-tsp-block-placement=false",
+            false,
+            true,
+        );
+        assert_eq!(own.matches("ext-tsp").count(), 1, "{own}");
+        assert!(!rustflags_with("", false, false).contains("ext-tsp"));
     }
 
     #[test]

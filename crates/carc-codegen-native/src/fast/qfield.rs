@@ -14,13 +14,13 @@ use super::{Off, ty};
 const QP: &str = "carcilator_rt::native::qp";
 
 /// The `Qn` of the whole packed field `f` of width `w`.
-pub(super) fn read_packed(f: &str, w: u32) -> String {
+pub(crate) fn read_packed(f: &str, w: u32) -> String {
     format!("{}::from_packed({f})", qpath(w))
 }
 
 /// The `Qn` of the bits `[off +: lw]` of the limb field `f` of logical width `rw` (the limbs the select covers are
 /// read in place; bits outside the field read X, LRM 11.5.1).
-pub(super) fn read_limbs(f: &str, rw: u32, off: &Off, lw: u32) -> String {
+pub(crate) fn read_limbs(f: &str, rw: u32, off: &Off, lw: u32) -> String {
     match off {
         Off::Never => format!("{}::all_x()", qpath(lw)),
         Off::Const(0) if lw == rw => format!("{}::from_field(&{f})", qpath(rw)),
@@ -34,20 +34,20 @@ pub(super) fn read_limbs(f: &str, rw: u32, off: &Off, lw: u32) -> String {
 }
 
 /// The packed integer holding the `Qn` expression `q` of width `w`.
-pub(super) fn pack(q: &str, w: u32) -> String {
+pub(crate) fn pack(q: &str, w: u32) -> String {
     let t = ty(2 * w);
     format!("{{ let q = {q}; (q.v as {t}) | ((q.u as {t}) << {w}) }}")
 }
 
 /// The statement storing the `Qn` expression `q` (of width `w`) into the whole packed field `x`.
-pub(super) fn write_packed(x: &str, w: u32, q: &str) -> String {
+pub(crate) fn write_packed(x: &str, w: u32, q: &str) -> String {
     let t = ty(2 * w);
     format!("{{ let q = {q}; {x} = (q.v as {t}) | ((q.u as {t}) << {w}); }}\n")
 }
 
 /// The statement storing `q` into the bits at `lb` (an `i64` expression) of the packed field `x` of width `w`: both
 /// planes of the selected bits are replaced, a select outside the field drops the write.
-pub(super) fn write_packed_bits(x: &str, w: u32, lb: &str, q: &str) -> String {
+pub(crate) fn write_packed_bits(x: &str, w: u32, lb: &str, q: &str) -> String {
     let t = ty(2 * w);
     format!(
         "{{ let q = {q}; let o = {}::from_packed({x}).set_slice({lb}, q); {x} = (o.v as {t}) | ((o.u as {t}) << {w}); }}\n",
@@ -56,11 +56,11 @@ pub(super) fn write_packed_bits(x: &str, w: u32, lb: &str, q: &str) -> String {
 }
 
 /// The statement storing the `Qn` expression `q` (of the field's width) into the whole limb field `x`.
-pub(super) fn write_limbs(x: &str, q: &str) -> String {
+pub(crate) fn write_limbs(x: &str, q: &str) -> String {
     format!("{q}.to_field(&mut {x});\n")
 }
 
 /// The statement storing `q` into the bits at `lb` of the limb field `x` of logical width `qw`, in place.
-pub(super) fn write_limbs_bits(x: &str, qw: u32, lb: &str, q: &str) -> String {
+pub(crate) fn write_limbs_bits(x: &str, qw: u32, lb: &str, q: &str) -> String {
     format!("{QP}::qput(&mut {x}, {qw}, {lb}, {q});\n")
 }

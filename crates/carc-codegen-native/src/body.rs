@@ -15,6 +15,8 @@ use carc_ir::{
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
+mod dynq;
+
 /// Function ids of different instances share the `need`/`seen`/`statics` sets as
 /// `instance * FUNC_STRIDE + function`.
 pub(crate) const FUNC_STRIDE: usize = 1 << 24;
@@ -942,9 +944,10 @@ impl<'a, 'b> Em<'a, 'b> {
 
     /// The expression of `v` as a `BitVec` (a temporary for an integer value).
     pub fn vn(&self, v: ValueId) -> String {
-        match self.tv(v) {
-            Some((w, _)) => format!("bv({w}, {} as u128)", self.fld(v)),
-            None => self.fld(v),
+        match (self.tv(v), self.tq(v)) {
+            (Some((w, _)), _) => format!("bv({w}, {} as u128)", self.fld(v)),
+            (None, Some(_)) => format!("{}.to_bv()", self.fld(v)),
+            _ => self.fld(v),
         }
     }
 
@@ -1055,6 +1058,14 @@ impl<'a, 'b> Em<'a, 'b> {
                 ));
                 continue;
             }
+            if let Some((w, _)) = self.tq(id) {
+                v.push((
+                    format!("v{}", id.index()),
+                    crate::fast::quad::qty(w),
+                    format!("{}::zero()", crate::fast::quad::qpath(w)),
+                ));
+                continue;
+            }
             let (ty, init) = match self.rtv(vd.ty) {
                 Ok(Rt::Bits { .. }) => ("BitVec", "BitVec::placeholder()"),
                 Ok(Rt::Real) => ("f64", "0.0f64"),
@@ -1116,6 +1127,9 @@ impl<'a, 'b> Em<'a, 'b> {
             } else {
                 format!("i64::try_from({n}).ok()")
             };
+        }
+        if self.tq(v).is_some() {
+            return format!("{}.index({})", self.fld(v), self.vinfo(v).signed);
         }
         format!("ops::index(&{}, {})", self.vn(v), self.vinfo(v).signed)
     }
@@ -2219,6 +2233,12 @@ impl<'a, 'b> Em<'a, 'b> {
         let n = self.fld(v);
         if self.tv(v).is_some() {
             let _ = writeln!(self.out, "{n} = {};", self.int_of(v, rhs));
+        } else if let Some((w, _)) = self.tq(v) {
+            let _ = writeln!(
+                self.out,
+                "{n} = {}::from_bv(&{rhs});",
+                crate::fast::quad::qpath(w)
+            );
         } else {
             let _ = writeln!(self.out, "{n} = {rhs};");
         }
@@ -2402,6 +2422,9 @@ impl<'a, 'b> Em<'a, 'b> {
     /// not handled, the `BitVec` path emits it.
     fn emit_typed(&mut self, vid: ValueId, vd: &ValueDef) -> Res<bool> {
         use crate::fast::{bin_expr, conv, lit, mask_u128, masked, sx, ty as tyn, un_expr};
+        if self.emit_typed_q(vid, vd)? {
+            return Ok(true);
+        }
         let Some((w, _)) = self.tv(vid) else {
             return Ok(false);
         };
@@ -3716,7 +3739,8 @@ impl<'a, 'b> Em<'a, 'b> {
             let _ = writeln!(self.out, "l{i} = {e};");
             return Ok(());
         }
-        if self.emit_store_typed(place, value, kind)? {
+        if self.emit_store_typed(place, value, kind)? || self.emit_store_typed_q(place, value, kind)?
+        {
             return Ok(());
         }
         let v = self.vn(value);
@@ -4525,6 +4549,12 @@ impl<'a, 'b> Em<'a, 'b> {
             (
                 self.int_of(vid, "ops::flag(true)"),
                 self.int_of(vid, "ops::flag(false)"),
+            )
+        } else if let Some((w, _)) = self.tq(vid) {
+            let q = crate::fast::quad::qpath(w);
+            (
+                format!("{q}::from_bv(&ops::flag(true))"),
+                format!("{q}::from_bv(&ops::flag(false))"),
             )
         } else {
             (
@@ -5619,10 +5649,14 @@ impl<'a, 'b> Em<'a, 'b> {
                         else_.index()
                     );
                 } else {
+                    let c = if self.tq(*cond).is_some() {
+                        self.fld(*cond)
+                    } else {
+                        self.vn(*cond)
+                    };
                     let _ = writeln!(
                         self.out,
-                        "blk = match {}.truth() {{ Bit::One => {}, Bit::Zero => {}, _ => {} }}; continue 'run;",
-                        self.vn(*cond),
+                        "blk = match {c}.truth() {{ Bit::One => {}, Bit::Zero => {}, _ => {} }}; continue 'run;",
                         then_.index(),
                         else_.index(),
                         x.index()
@@ -5653,21 +5687,27 @@ impl<'a, 'b> Em<'a, 'b> {
                             .iter()
                             .all(|it| matches!(it, CaseItem::Value(i) if self.tv(*i).is_some()))
                     });
+                let qconds = self.switch_typed_q(*value, cases, *cm);
                 let v = if all_int {
                     self.fld(*value)
+                } else if qconds.is_some() {
+                    String::new()
                 } else if self.tv(*value).is_some() {
                     "sel_".to_string()
                 } else {
                     self.vn(*value)
                 };
-                let mut s = if self.tv(*value).is_some() && !all_int {
+                let mut s = if self.tv(*value).is_some() && !all_int && qconds.is_none() {
                     format!("let sel_ = {}; blk = ", self.vn(*value))
                 } else {
                     String::from("blk = ")
                 };
                 let mut label_conds: Vec<String> = Vec::new();
-                for (label, target) in cases {
-                    let conds: Vec<String> = label
+                for (ci, (label, target)) in cases.iter().enumerate() {
+                    let conds: Vec<String> = if let Some(q) = &qconds {
+                        q[ci].clone()
+                    } else {
+                        label
                         .items
                         .iter()
                         .map(|it| match it {
@@ -5690,7 +5730,8 @@ impl<'a, 'b> Em<'a, 'b> {
                                 self.vn(*hi)
                             ),
                         })
-                        .collect();
+                        .collect()
+                    };
                     let cond = if conds.is_empty() {
                         "false".to_string()
                     } else {
@@ -5827,7 +5868,11 @@ impl<'a, 'b> Em<'a, 'b> {
                     let _ = writeln!(
                         self.out,
                         "blk = if {}.truth() == Bit::One {{ {} }} else {{ {} }}; continue 'run;",
-                        self.vn(*cond),
+                        if self.tq(*cond).is_some() {
+                            self.fld(*cond)
+                        } else {
+                            self.vn(*cond)
+                        },
                         pass.index(),
                         fail.index()
                     );

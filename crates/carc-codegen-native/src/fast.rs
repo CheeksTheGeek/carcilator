@@ -31,8 +31,8 @@ use std::rc::Rc;
 
 mod defn;
 mod layout;
-mod qfield;
-mod quad;
+pub(crate) mod qfield;
+pub(crate) mod quad;
 mod scan;
 mod wide;
 pub(crate) use quad::{CellInfo, no_quad, quad_cells};

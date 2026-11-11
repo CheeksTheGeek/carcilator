@@ -83,6 +83,35 @@ fn reducer(name: &str, expect_x: bool) -> String {
     got.1
 }
 
+/// Native equals the interpreter for a design whose interesting code is in dynamic (event-driven)
+/// processes, and the generated processes hold their four-state values as typed planes (`Qn`).
+fn dyn_reducer(name: &str) -> String {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    if std::env::var_os("CARC_NO_DYNQ").is_none() {
+        assert!(
+            last_source().contains("Qn<"),
+            "{name}: no typed four-state value in the generated processes"
+        );
+    }
+    got.1
+}
+
+#[test]
+fn dynamic_processes_over_every_operator_class_with_x_and_z() {
+    let out = dyn_reducer("xdyn_ops");
+    assert!(out.contains('x'));
+}
+#[test]
+fn dynamic_processes_with_calls_waits_loops_and_branches_on_x() {
+    let out = dyn_reducer("xdyn_flow");
+    assert!(out.contains("else"), "{out}");
+}
+
 #[test]
 fn x_before_reset() {
     reducer("xspec_x_before_reset", true);

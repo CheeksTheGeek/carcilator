@@ -1587,9 +1587,25 @@ pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) 
         .flat_map(|&g| gnodes[g as usize].iter().copied())
         .collect();
     idxs.sort_unstable();
+    let msplit = std::env::var_os("CARC_NO_XMODSPLIT").is_none();
     for i in idxs {
-        main_rs.push_str(nodes[i].text);
+        let nd = &nodes[i];
+        if msplit && nd.kind == Kind::Fn && !nd.pinned {
+            // `flatten_mods` left the `pub(crate)` of the module split: `split_modules` moves plain `fn`s
+            let (rest, _) = crate::modsplit::strip_prefix_attrs(nd.text);
+            let off = nd.text.len() - rest.len();
+            main_rs.push_str(&nd.text[..off]);
+            main_rs.push_str(strip_vis(rest));
+        } else {
+            main_rs.push_str(nd.text);
+        }
         main_rs.push('\n');
+    }
+    // `flatten_mods` dissolved the `mod m<k>` blocks that the generator gave the hot crate: without them
+    // the whole crate is one module and rustc puts it all in ONE codegen unit (EL2 four-state: 97 % of the
+    // 4.3 M IR lines in cgu.00, the build serial on one LLVM thread). `CARC_NO_XMODSPLIT=1` keeps one module.
+    if msplit {
+        main_rs = crate::modsplit::split_modules(main_rs);
     }
     Some(Split {
         libs,

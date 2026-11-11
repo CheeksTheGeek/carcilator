@@ -106,7 +106,7 @@ ENV = dict(
     # one target dir per run: concurrent runs sharing one wait on cargo's lock and hit T_BUILD
     CARCILATOR_TARGET_DIR=os.environ.get(
         "CARCILATOR_TARGET_DIR", "/mnt/bulk/carc-target/bench-gen/" + os.path.basename(os.path.normpath(OD_ROOT))),
-    CARGO_BUILD_JOBS="4",
+    CARGO_BUILD_JOBS=os.environ.get("CARGO_BUILD_JOBS", "4"),
 )
 TS = re.compile(r"^\s*\d+\.\d\d \| ")
 HAS_MAIN = re.compile(r"\bint\s+main\s*\(")

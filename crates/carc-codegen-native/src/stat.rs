@@ -626,11 +626,16 @@ fn add_flush(text: &mut String, name: &str, id: u32) {
         vec![format!("pub fn {name}(")]
     };
     for sig in sigs {
-        if let Some(i) = text.find(&sig)
-            && let Some(j) = text[i..].find("{\n")
-        {
-            text.insert_str(i + j + 2, &format!("flush_warn({id});\n"));
-        }
+        insert_flush(text, &sig, id);
+    }
+}
+
+/// `flush_warn(id);` as the first statement of the function that starts with `sig`.
+fn insert_flush(text: &mut String, sig: &str, id: u32) {
+    if let Some(i) = text.find(sig)
+        && let Some(j) = text[i..].find("{\n")
+    {
+        text.insert_str(i + j + 2, &format!("flush_warn({id});\n"));
     }
 }
 
@@ -2109,11 +2114,24 @@ fn plan_with(
                                 tests: recs,
                                 // (the call of the four-state body that a fast body that can leave makes becomes the
                                 // abandonment of the cluster's fast branch where the body is inlined)
+                                // A body inlined into a cluster runs instead of the `{name}_f` function, so it
+                                // flushes the unit's pending `unique` reports itself (LRM 12.5.3.1): the flush
+                                // `add_flush` puts in `{name}_f` is not in this copy.
                                 fbody: crate::fuse::unit_body(
-                                    &ftext.replace(
-                                        &format!("{name}_s(s); return;"),
-                                        "bail = true; break 'fc;",
-                                    ),
+                                    &{
+                                        let mut t = ftext.replace(
+                                            &format!("{name}_s(s); return;"),
+                                            "bail = true; break 'fc;",
+                                        );
+                                        if t.contains("pend_warn(") {
+                                            insert_flush(
+                                                &mut t,
+                                                &format!("fn {name}_f("),
+                                                ((di as u32) << 20) | ui as u32,
+                                            );
+                                        }
+                                        t
+                                    },
                                     &format!("{name}_f"),
                                     di,
                                 ),

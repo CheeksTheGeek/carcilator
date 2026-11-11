@@ -93,3 +93,50 @@ them. The cluster body is straight-line logic: 85-90 % logic, 10-12 % the snapsh
 The function-ordering result is the opposite of the plan's candidate list ("hot functions together"): contiguous hot code concentrates
 every set of the 8-way L2 at once (1 MB contiguous = each set holds 8+ hot lines), and the beyond-L2 fills double. Inside a
 function, block placement helps (BOLT in v8-bpperf: `ic_cache_fill_sys` 40.9 M -> 17-22 M, -5.7 % cycles, with a profile).
+
+## 2. What changed (both on by default, each with a switch)
+
+| commit | change | switch |
+|---|---|---|
+| f80b1b59 | **Dirty-word group tests**: the per-cluster bit tests of a dirty word (`if s.dm[w] & bit != 0 { .. dcN(s, k) }`, 64 per word per pass, 5.8 % of BlackParrot's instructions) sit in groups of 8 behind one test of the group's bits. A group is tested when its first bit is reached, in bit order, so a mark set by an earlier cluster in a later group is seen and a mark into an earlier bit is taken by the next pass of the word exactly as before; a group that holds an unconditional cluster (`hot.rs`) is not skipped. Model from the LBR entry rates: 1 664 -> 634 tests per pass over the 26 words. | `CARC_DW_GROUP=<n>` (`0`/`1` = off) |
+| 54a01333 | **LLVM ext-TSP block placement** (`-C llvm-args=-enable-ext-tsp-block-placement=true` in the `RUSTFLAGS` of the generated workspace and of the runtime pool; the same layout model BOLT uses, here from LLVM's static branch probabilities): hot paths of a function contiguous, cold blocks out of line. | `CARC_NO_EXT_TSP=1` |
+
+Tests (`crates/carc-codegen-native`): `static_path::dirty_word_group_tests_keep_the_result` (`tests/sv/dw_group.sv`, clusters of 1-2 steps so a word holds
+many: native equals the interpreter with groups of 8, 2, 1, 0, and the group tests are in the source exactly when groups are on), `lib::unroll_tests::ext_tsp_block_placement_is_a_flag_with_an_off_switch`.
+
+## 3. Measurements
+
+Pinned to CPU 17 (SMT sibling of a busy CPU, so L2 and ports are shared), interleaved runs, `perf stat` user mode, **min / median**.
+stdout of all four designs identical to the base (md5; BlackParrot's known comb-NBA divergence unchanged). Builds: BlackParrot 1 base + 1 final
+(+ 6 experiment builds of copies of its generated workspace, section 1.4: over the lane's cap of 4, reported), Vortex 2, VeeR-EL2 2, OpenTitan 2.
+
+| | base a7c0b920 | final | Verilator |
+|---|---:|---:|---:|
+| **BlackParrot dhry** (9 runs) instructions | 33.41 G | 32.94 G (-1.4 %) | 29.66 G |
+| cycles min / median | 13.27 / 13.49 G | **12.98 / 13.17 G (-2.2 % / -2.4 %)** | 10.15 / 10.25 G |
+| cycles / Verilator (min, median) | 1.307, 1.316 | **1.279, 1.285** | |
+| `ic_cache_fill_sys` | 50.8 / 65.0 M | 45.1 / 63.4 M | 0.8 / 1.5 M |
+| taken branches, branch misses | 1.409 G, 37.6 / 41.6 M | 1.449 G (+2.8 %), 38.1 / 41.0 M | 1.966 G, 14.7 / 16.2 M |
+| frontend stall cycles | 2.43 / 2.54 G | 2.26 / 2.45 G | 1.04 / 1.17 G |
+| L1d load misses | 258 / 262 M | 253 / 260 M | 56 / 64 M |
+| **Vortex:mini sgemm** (+iterations=2, 5 runs) instructions | 139.0 G | 136.8 G (-1.6 %) | 166.9 G |
+| cycles min / median | 58.38 / 59.12 G | **57.29 / 58.22 G (-1.9 % / -1.5 %)** | 58.24 / 59.67 G |
+| cycles / Verilator (min) | 1.002 | **0.984** | |
+| VeeR-EL2 dhry (5 runs) cycles min / median | 13.42 / 13.45 G | 13.39 / 13.45 G (flat) | 21.17 / 21.53 G |
+| instructions | 44.45 G | 44.22 G (-0.5 %) | 58.17 G |
+| OpenTitan hello (7 runs) cycles min / median | 6.235 / 6.325 G | 6.073 / 6.228 G (-2.6 % / -1.5 %) | 42.5 G |
+
+## 4. Targets and what is left
+
+* BlackParrot <= 1.0x Verilator cycles: **not reached** (1.28x min; 1.31x before). Vortex sgemm <= 0.9x: **not reached** (0.984x; 1.002x before). VeeR-EL2 and OpenTitan: no worse.
+* What the measurements say about the remaining gap on BlackParrot (2.8 G cycles): about 12 % more instructions (3.3 G instructions = about 1.1 G cycles), the
+  110 beyond-L2 code fills per simulated cycle (43-65 M x 40 cycles = 1.7-2.6 G cycles, front-end exposed), 22 M extra branch misses (0.4 G), and the L1d misses (200 M more, overlapped).
+  The beyond-L2 fills are a property of event-driven evaluation: the rarely-run clusters (rate 0.01-0.5 per cycle, 8-9 k lines, 0.5-0.6 MB) have a reuse distance
+  longer than the L2 holds; Verilator evaluates everything every cycle and reuses every line within one cycle. What would shrink it, in the order the data supports:
+  (1) profile-guided block layout in the flow (BOLT: `ic_cache_fill_sys` 40.9 M -> 17-22 M, -5.7 % cycles, a second build); (2) fewer distinct code bytes in the rarely-run
+  clusters (their share of the sampled L2 code misses is 57 % `dc`, 26 % `crun`); (3) a narrower wake for clusters that run and change nothing (28 % of the cluster-body
+  instructions, v8-wake territory).
+* Refuted by measurement (do not repeat): hot functions placed together (doubles `ic_cache_fill_sys`), size-optimised code (`opt-level=s`: +16 % instructions, x2 fills, +30 % cycles),
+  sharing identical cluster bodies (14 % of the source is shape-equal), the L2-overflow hypothesis in its original form (hot code per cycle is 326 KB, not 2.25 MB).
+* Not done: the shared per-unit change compare of the clocked arms (units of one arm with identical mark masks: modelled at about 1.5 % of the instructions and 2.7 % of the hot lines, a text-level
+  rewrite of the arm bodies); `-C target-cpu=x86-64-v3` is -2 % instructions and -1.5 % cycles but makes the generated binary require AVX2/BMI2 (a policy decision, not taken).

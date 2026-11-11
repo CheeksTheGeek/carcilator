@@ -1303,3 +1303,82 @@ fn a_two_state_design_with_a_tristate_net_builds_without_the_xf_flag() {
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert!(got.1.contains("n=6"), "{}", got.1);
 }
+
+/// Runs of the clusters of the last `run_generated` (`CARC_PROF_CL=<prefix>`): the runs of the cluster that writes `var`.
+fn cluster_runs(prefix: &std::path::Path, var: &str) -> u64 {
+    let map = std::fs::read_to_string(prefix).expect("CARC_PROF_CL map");
+    let counts = std::fs::read_to_string(format!("{}.counts", prefix.display()))
+        .expect("CARC_PROF_CL counts (written when the model exits)");
+    let c: usize = map
+        .lines()
+        .find_map(|l| {
+            let t: Vec<&str> = l.split_whitespace().collect();
+            let w = t.iter().position(|x| *x == "w")?;
+            t[w + 1..]
+                .iter()
+                .any(|x| *x == var)
+                .then(|| t[1].parse().unwrap())
+        })
+        .unwrap_or_else(|| panic!("no cluster writes {var}:\n{map}"));
+    counts
+        .lines()
+        .find_map(|l| {
+            let t: Vec<u64> = l.split_whitespace().map(|x| x.parse().unwrap()).collect();
+            (t[0] as usize == c).then_some(t[1])
+        })
+        .expect("counts of the cluster")
+}
+
+/// lane v8-xpers: a cluster whose fast branch always bails to its four-state body (`pmp[{1'b1, sel}]` of a 16-entry array is out of
+/// range: the read is X, LRM 7.4.6) used to flag every output group changed, waking the readers of outputs that did not change.
+/// The outputs of `xpers_bail.sv` sit in a region block, whose change is compared against the snapshot taken at the entry, so only
+/// what really changed (`p` once in 16 cycles) wakes `r`'s cluster. With the old flags (`CARC_NO_BAILFLAGS=1`, generation time) the
+/// reader cluster runs at every clock: the reducer must see it (the cluster run counts are the event count of a wake-up).
+#[test]
+fn a_bailing_cluster_wakes_only_the_readers_of_what_changed() {
+    let _env = env_lock();
+    let name = "xpers_bail";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let dir = std::env::temp_dir().join(format!("xpers-bail-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut runs = Vec::new();
+    for off in [false, true] {
+        let prefix = dir.join(if off { "pcl_off" } else { "pcl_on" });
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::set_var("CARC_XB_CHECK", "1");
+            std::env::set_var("CARC_CLUSTER", "2");
+            std::env::set_var("CARC_PROF_CL", &prefix);
+            if off {
+                std::env::set_var("CARC_NO_BAILFLAGS", "1");
+            } else {
+                std::env::remove_var("CARC_NO_BAILFLAGS");
+            }
+        }
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("{name}_{}", if off { "off" } else { "on" }));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_NO_BAILFLAGS");
+        }
+        assert_eq!(want, got, "{name}: native differs from the interpreter");
+        assert!(
+            last_source().contains("if bail {"),
+            "{name}: no cluster leaves its fast branch"
+        );
+        runs.push(cluster_runs(&prefix, "r"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        runs[0] <= 10,
+        "the reader of `r` ran {} times: a bailing cluster wakes readers whose inputs did not change",
+        runs[0]
+    );
+    assert!(
+        runs[1] >= 50,
+        "with the old flags the reader ran only {} times: the reducer does not see the spurious wake-ups",
+        runs[1]
+    );
+}

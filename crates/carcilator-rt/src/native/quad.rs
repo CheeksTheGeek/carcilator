@@ -1126,6 +1126,14 @@ pub fn xs_cl_fast(c: usize) {
     XS_CL[(c & 4095) * 2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
+static XS_CLB: [std::sync::atomic::AtomicU64; 4096] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 4096];
+
+/// `CARC_XCL_STATS`: the fast branch of cluster `c` bailed out to its slow sequence.
+pub fn xs_cl_bail(c: usize) {
+    XS_CLB[c & 4095].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// `CARC_XCL_STATS`: cluster `c` took its guarded slow branch; `items` are the tests of its guard (key of the
 /// variable or test, whether it fired): every one that fired is counted against the cluster.
 pub fn xs_cl_slow(c: usize, items: &[(u64, bool)]) {
@@ -1166,6 +1174,12 @@ fn xs_cl_dump() {
     for (c, f, s) in t.iter().take(top) {
         eprintln!("CARC_XCL cluster={c} fast={f} slow={s}");
     }
+    for c in 0..4096usize {
+        let b = XS_CLB[c].load(Relaxed);
+        if b > 0 {
+            eprintln!("CARC_XCL bail cluster={c} bails={b}");
+        }
+    }
     let g = XS_CLV.lock().unwrap();
     if let Some(m) = g.as_ref() {
         let mut v: Vec<(&(usize, u64), &u64)> = m.iter().collect();
@@ -1182,6 +1196,122 @@ fn xs_cl_dump() {
         pv.sort_by_key(|x| std::cmp::Reverse(x.1));
         for (k, n) in pv.iter().take(40) {
             eprintln!("CARC_XCL key={k} fired_total={n}");
+        }
+    }
+}
+
+/// `CARC_XWAKE` (generation time, measurement only): per selected cluster, why it ran. Counted at the entry of
+/// every run against the planes of its inputs at the previous run: which input's value plane changed, which
+/// only its unknown plane, and whether any input changed at all (a run without a change is a spurious wake-up).
+#[derive(Default)]
+struct XwC {
+    names: &'static [&'static str],
+    last: Vec<(Vec<u8>, Vec<u8>)>,
+    runs: u64,
+    noin: u64,
+    noin_out: u64,
+    inchg: u64,
+    inchg_out: u64,
+    pending_in: bool,
+    /// per input: value plane changed, only the unknown plane changed, sole change (value / unknown only)
+    v: Vec<[u64; 4]>,
+}
+
+static XW: std::sync::Mutex<Option<std::collections::BTreeMap<usize, XwC>>> =
+    std::sync::Mutex::new(None);
+
+/// The bytes of a plane (`CARC_XWAKE`).
+pub fn xw_raw<T>(x: &T) -> &[u8] {
+    // SAFETY: a plain read of `size_of::<T>()` bytes of a live plane (integers and limb arrays, no padding).
+    unsafe { std::slice::from_raw_parts(x as *const T as *const u8, std::mem::size_of::<T>()) }
+}
+
+/// Entry of a run of cluster `c`: `ins` are the (value plane, unknown plane) bytes of each input.
+pub fn xw_enter(c: usize, names: &'static [&'static str], ins: &[(&[u8], &[u8])]) {
+    let mut g = XW.lock().unwrap();
+    let m = g.get_or_insert_with(|| {
+        at_exit_xw();
+        Default::default()
+    });
+    let e = m.entry(c).or_default();
+    e.runs += 1;
+    if e.last.is_empty() {
+        e.names = names;
+        e.last = ins.iter().map(|(a, b)| (a.to_vec(), b.to_vec())).collect();
+        e.v = vec![[0; 4]; ins.len()];
+        e.pending_in = true;
+        e.inchg += 1;
+        return;
+    }
+    let mut ch: Vec<(bool, bool)> = Vec::with_capacity(ins.len());
+    for (i, (a, b)) in ins.iter().enumerate() {
+        let vc = e.last[i].0 != *a;
+        let xc = e.last[i].1 != *b;
+        if vc {
+            e.last[i].0.clear();
+            e.last[i].0.extend_from_slice(a);
+        }
+        if xc {
+            e.last[i].1.clear();
+            e.last[i].1.extend_from_slice(b);
+        }
+        ch.push((vc, xc));
+    }
+    let n = ch.iter().filter(|x| x.0 || x.1).count();
+    for (i, (vc, xc)) in ch.iter().enumerate() {
+        if *vc {
+            e.v[i][0] += 1;
+        } else if *xc {
+            e.v[i][1] += 1;
+        }
+        if n == 1 && (*vc || *xc) {
+            e.v[i][if *vc { 2 } else { 3 }] += 1;
+        }
+    }
+    e.pending_in = n != 0;
+    if n == 0 {
+        e.noin += 1;
+    } else {
+        e.inchg += 1;
+    }
+}
+
+/// Exit of a run of cluster `c`: did an output (value or unknown plane) change?
+pub fn xw_leave(c: usize, changed: bool) {
+    let mut g = XW.lock().unwrap();
+    let Some(e) = g.as_mut().and_then(|m| m.get_mut(&c)) else {
+        return;
+    };
+    if changed {
+        if e.pending_in {
+            e.inchg_out += 1;
+        } else {
+            e.noin_out += 1;
+        }
+    }
+}
+
+fn at_exit_xw() {
+    super::kernel::at_exit(xw_dump);
+}
+
+fn xw_dump() {
+    let g = XW.lock().unwrap();
+    let Some(m) = g.as_ref() else {
+        return;
+    };
+    for (c, e) in m {
+        eprintln!(
+            "XW c={c} runs={} noin={} noin_outchg={} inchg={} inchg_outchg={}",
+            e.runs, e.noin, e.noin_out, e.inchg, e.inchg_out
+        );
+        for (i, v) in e.v.iter().enumerate() {
+            if v[0] + v[1] > 0 {
+                eprintln!(
+                    "XWV c={c} var={} val_changed={} unk_only={} sole_val={} sole_unk={}",
+                    e.names[i], v[0], v[1], v[2], v[3]
+                );
+            }
         }
     }
 }

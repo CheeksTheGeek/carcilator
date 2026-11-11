@@ -8605,10 +8605,21 @@ fn plan_with(
                         xs.any(&bits)
                     );
                 }
+                // flags to set when the branch bails: the old text sets every group's flag; after a bail the groups
+                // whose outputs all sit in region blocks need none (their value planes are compared against the
+                // snapshot taken at the entry of the cluster, which the branch's stores do not disturb, and the
+                // guarded slow sequence returns the flags of their unknown planes), so only the other groups are set
+                // (`CARC_NO_BAILFLAGS=1`: all of them, the old text)
+                let mut bail_part = String::new();
                 if plan.bail {
                     // the branch was abandoned by a body that leaves for its four-state body (an operation that
-                    // would create X): every output counts as changed and the guarded slow sequence runs from its
-                    // start (`FastCl::bail`; the steps can run again, `redoable`)
+                    // would create X): the guarded slow sequence runs from its start (`FastCl::bail`; the steps
+                    // can run again, `redoable`)
+                    let exact = |gi: usize| {
+                        std::env::var_os("CARC_NO_BAILFLAGS").is_none()
+                            && !groups[gi].1.is_empty()
+                            && groups[gi].1.iter().all(|j| in_region(outs[*j]))
+                    };
                     let all: String = if late {
                         (0..groups.len())
                             .map(|gi| format!("f{gi} = true; "))
@@ -8617,7 +8628,19 @@ fn plan_with(
                     } else {
                         String::new()
                     };
-                    let _ = write!(fast, "}} if bail {{ {all}/*BAILSEQ*/ }} ");
+                    if late {
+                        bail_part = (0..groups.len())
+                            .filter(|gi| !exact(*gi))
+                            .map(|gi| format!("f{gi} = true; "))
+                            .collect();
+                        if !bail_part.is_empty() && xf_decl && !xf_unsafe() {
+                            bail_part.push_str("xf = true; ");
+                        }
+                    }
+                    let _ = write!(
+                        fast,
+                        "}} if bail {{ /*BAILALL*/{all}/*BAILALLE*//*BAILSEQ*/ }} "
+                    );
                 }
                 a.truncate(seq_start);
                 // the guard: the bitmap bits of the plain variables merged by byte (one masked load per byte or
@@ -8678,6 +8701,7 @@ fn plan_with(
                 let slow_full = format!("{stat_slow}{slow_x_pre}{seq}{slow_x_post}");
                 let mut slow_call = slow_full.clone();
                 let mut bail_call = seq.clone();
+                let mut bail_ool: Option<String> = None;
                 if std::env::var_os("CARC_NO_XSLOW_OOL").is_none()
                     && !guard.is_empty()
                     && let Some(free) = free_locals(&slow_full)
@@ -8746,9 +8770,40 @@ fn plan_with(
                             format!("let fx = dc{c}_x(s, k); {merge}{xf}")
                         };
                         bail_call = format!("dc{c}_x(s, k);");
+                        // the sequence out of line returns the flags it set: after a bail they are the flags of the
+                        // groups it can set, merged as in the guarded slow branch (`late` only)
+                        if late {
+                            bail_ool = Some(slow_call.clone());
+                        }
                     }
                 }
-                let fast = fast.replace("/*BAILSEQ*/", &bail_call);
+                let bail_call = if std::env::var_os("CARC_XCL_STATS").is_some() {
+                    format!("carcilator_rt::native::quad::xs_cl_bail({c}); {bail_call}")
+                } else {
+                    bail_call
+                };
+                let fast = match bail_ool {
+                    Some(call) if plan.bail => {
+                        // keep only the flags of the groups the slow sequence does not decide
+                        let (a0, a1) = (
+                            fast.find("/*BAILALL*/").unwrap_or(0),
+                            fast.find("/*BAILALLE*/").unwrap_or(0),
+                        );
+                        let mut f = fast.clone();
+                        if a1 > a0 {
+                            f.replace_range(a0..a1 + "/*BAILALLE*/".len(), &bail_part);
+                        }
+                        // `bail_call` of the stats build starts with the counter: keep it
+                        let pre = bail_call
+                            .strip_suffix(&format!("dc{c}_x(s, k);"))
+                            .unwrap_or("");
+                        f.replace("/*BAILSEQ*/", &format!("{pre}{call}"))
+                    }
+                    _ => fast
+                        .replace("/*BAILALL*/", "")
+                        .replace("/*BAILALLE*/", "")
+                        .replace("/*BAILSEQ*/", &bail_call),
+                };
                 if guard.is_empty() {
                     a.push_str(&stat_fast);
                     a.push_str(&fast);
@@ -9244,6 +9299,59 @@ fn plan_with(
                 let _ = writeln!(
                     code,
                     "static mut WKB{c}: Vec<u8> = Vec::new();\nstatic mut WKO{c}: Vec<u8> = Vec::new();\nstatic mut WKP{c}: Vec<u8> = Vec::new();\n#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut, static_mut_refs)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {w} }}\n"
+                );
+                functions += 1;
+                fname = format!("dc{c}b");
+            }
+            // `CARC_XWAKE=<c1,c2,..|all>` (generation time, measurement only): the clusters named get a wrapper that
+            // compares the planes of their inputs with those of the previous run (`quad::xw_enter`/`xw_leave`)
+            if prof_wake.is_none()
+                && let Ok(sel) = std::env::var("CARC_XWAKE")
+                && (sel == "all" || sel.split(',').any(|x| x.trim().parse() == Ok(c)))
+            {
+                let plane_x = |v: usize| -> String {
+                    crate::fast::plane_x(v).map_or("&[]".to_string(), |(x, _, _)| {
+                        format!("carcilator_rt::native::quad::xw_raw(&{x})")
+                    })
+                };
+                let plane_v = |v: usize| -> String {
+                    format!(
+                        "carcilator_rt::native::quad::xw_raw(&{})",
+                        crate::fast::plane_val(v)
+                    )
+                };
+                let planes = |v: usize| -> String { format!("({}, {})", plane_v(v), plane_x(v)) };
+                let mut rs: BTreeSet<usize> = BTreeSet::new();
+                for io in &ios[lo..hi] {
+                    rs.extend(io.0.iter().filter_map(|x| var_of(x)));
+                }
+                let rv: Vec<usize> = rs
+                    .into_iter()
+                    .filter(|v| !fuse_locals[c].contains(v) && !is_arr(*v))
+                    .collect();
+                let wv: Vec<usize> = written
+                    .iter()
+                    .copied()
+                    .filter(|v| !is_arr(*v) && !fuse_locals[c].contains(v))
+                    .collect();
+                let names: String = rv
+                    .iter()
+                    .map(|v| format!("{:?},", d.defs[top_def].vars[carc_ir::VarId::new(*v)].name))
+                    .collect();
+                let ins: String = rv.iter().map(|v| format!("{},", planes(*v))).collect();
+                let snap: String = wv
+                    .iter()
+                    .map(|v| {
+                        format!(
+                            "o.extend_from_slice({}); o.extend_from_slice({}); ",
+                            plane_v(*v),
+                            plane_x(*v)
+                        )
+                    })
+                    .collect();
+                let _ = writeln!(
+                    code,
+                    "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ const NM: &[&str] = &[{names}]; carcilator_rt::native::quad::xw_enter({c}, NM, &[{ins}]); let pre = {{ let mut o: Vec<u8> = Vec::new(); {snap}o }}; dc{c}b(s, k); let post = {{ let mut o: Vec<u8> = Vec::new(); {snap}o }}; carcilator_rt::native::quad::xw_leave({c}, pre != post); }}\n"
                 );
                 functions += 1;
                 fname = format!("dc{c}b");

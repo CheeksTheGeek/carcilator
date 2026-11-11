@@ -7082,7 +7082,7 @@ fn plan_with(
             if fast_off {
                 continue;
             }
-            let Some((duals, tests, any_bail)) = dual_plan(lo, hi) else {
+            let Some((duals, mut tests, any_bail)) = dual_plan(lo, hi) else {
                 continue;
             };
             // the fast bodies that are inlined: a plain function of the state, not too long
@@ -7174,6 +7174,34 @@ fn plan_with(
                 &mut [0usize; 12],
                 &mut BTreeSet::new(),
             );
+            // Clean outputs (lane v8-xtwin): the variables whose store checks are left (stored in part, in a loop or on
+            // some paths only) join the guard instead: when the bitmap bits of the inputs AND of these outputs are
+            // all clear, every store of the branch stores known bits into a plane that is zero, so the branch is
+            // the two-state text with no check at all. An output that holds X sends the cluster to the guarded slow
+            // sequence (per-unit tests, the per-unit `_f` bodies keep their checks), which clears it as it stores.
+            // `CARC_NO_XCLEAN=1` (generation time) keeps the checks.
+            let mut clean: BTreeSet<usize> = BTreeSet::new();
+            if std::env::var_os("CARC_NO_XCLEAN").is_none() {
+                for v in &marks {
+                    if !dset.contains(v)
+                        && !locals.contains(v)
+                        && crate::fast::xb_byte_mask(*v).is_some()
+                        && let Some(t) = crate::fast::xb_test("s", *v)
+                    {
+                        clean.insert(*v);
+                        // `CARC_XCLEAN_UNSAFE=noguard` (generation time, UNSOUND, for the test that proves the reducer sees
+                        // the defect): the checks are cut but the outputs do not join the guard
+                        if std::env::var("CARC_XCLEAN_UNSAFE").is_ok_and(|x| x == "noguard") {
+                            continue;
+                        }
+                        if !tests.iter().any(|(tv, _, _)| *tv == Some(*v)) {
+                            tests.push((Some(*v), t, true));
+                        }
+                    }
+                }
+            }
+            let mut strip_set = dset.clone();
+            strip_set.extend(clean.iter().copied());
             // a body that leaves for its four-state body abandons the whole branch instead (`bail`)
             let mut fused: HashMap<usize, String> = HashMap::new();
             for (i, b) in &fb {
@@ -7182,7 +7210,7 @@ fn plan_with(
                 };
                 let name = format!("u{}_{}", insts[&u.inst].def.index(), u.unit.index());
                 let _ = name;
-                fused.insert(*i, crate::fast::strip_xmarks(&b.text, &dset));
+                fused.insert(*i, crate::fast::strip_xmarks(&b.text, &strip_set));
             }
             if any_bail
                 && (lo..hi).any(|i| {

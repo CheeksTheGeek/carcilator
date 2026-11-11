@@ -177,9 +177,20 @@ pub(crate) fn force_fix_q(pre: &str, f: char, v: usize, qw: u32) -> String {
         } else {
             "fe[i]".to_string()
         };
-        format!(
-            "if {pre}.fa{v} {{ let fe = &{pre}.fe{v}; for i in 0..{k} {{ let m = {limb}; {pre}.{f}{v}[i] = ({pre}.{f}{v}[i] & !m) | ({pre}.fv{v}[i] & m); {pre}.{f}{v}[{k} + i] = ({pre}.{f}{v}[{k} + i] & !m) | ({pre}.fv{v}[{k} + i] & m); }} }}\n"
-        )
+        if f == 'v' {
+            // the live field of a wide two-plane variable is the two planes `qv<N>`, `qx<N>` (`qsplit.rs`
+            // refuses an in-place index store into the packed name), the forced value `fv<N>` stays packed
+            // limbs; the X-present bit follows the unknown plane
+            let sync = xb_sync(pre, v, qw);
+            format!(
+                "if {pre}.fa{v} {{ let fe = &{pre}.fe{v}; for i in 0..{k} {{ let m = {limb}; {pre}.qv{v}[i] = ({pre}.qv{v}[i] & !m) | ({pre}.fv{v}[i] & m); {pre}.qx{v}[i] = ({pre}.qx{v}[i] & !m) | ({pre}.fv{v}[{k} + i] & m); }} {sync} }}\n"
+            )
+        } else {
+            // (the non-blocking shadow of a wide variable stays packed limbs, `nshadow_split`)
+            format!(
+                "if {pre}.fa{v} {{ let fe = &{pre}.fe{v}; for i in 0..{k} {{ let m = {limb}; {pre}.{f}{v}[i] = ({pre}.{f}{v}[i] & !m) | ({pre}.fv{v}[i] & m); {pre}.{f}{v}[{k} + i] = ({pre}.{f}{v}[{k} + i] & !m) | ({pre}.fv{v}[{k} + i] & m); }} }}\n"
+            )
+        }
     }
 }
 

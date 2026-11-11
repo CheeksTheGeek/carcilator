@@ -1054,12 +1054,6 @@ pub fn w_get(a: &[u64], wv: u32, l: i64, w: u32) -> u128 {
     if l >= 0 && l + i64::from(w) <= i64::from(wv) {
         let q = (l >> 6) as usize;
         let b = (l & 63) as u32;
-        // a window of at most 64 bits inside one limb (the usual field of a wide bundle at a variable
-        // offset): 64-bit arithmetic, no `u128` shifts by a variable amount
-        if w <= 64 && b + w <= 64 {
-            let m: u64 = if w >= 64 { !0 } else { (1u64 << w) - 1 };
-            return u128::from((a[q] >> b) & m);
-        }
         let l0 = u128::from(a[q]);
         let l1 = if q + 1 < a.len() { u128::from(a[q + 1]) } else { 0 };
         let mut r = (l0 | (l1 << 64)) >> b;
@@ -1083,12 +1077,6 @@ pub fn w_put(dst: &mut [u64], wv: u32, l: i64, w: u32, v: u128) {
     if l >= 0 && l + i64::from(w) <= i64::from(wv) {
         let q = (l >> 6) as usize;
         let b = (l & 63) as u32;
-        // a window of at most 64 bits inside one limb: one 64-bit read-modify-write
-        if w <= 64 && b + w <= 64 {
-            let m: u64 = if w >= 64 { !0 } else { (1u64 << w) - 1 };
-            dst[q] = (dst[q] & !(m << b)) | (((v as u64) & m) << b);
-            return;
-        }
         let m: u128 = if w >= 128 { !0 } else { (1u128 << w) - 1 };
         let v = v & m;
         let win = m << b;

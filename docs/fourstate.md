@@ -947,11 +947,12 @@ rest is live X from the RAM macros (about 1.1 G), copy variables the two-state b
 ## Persistent X: cluster size, bail flags, unit entry tests (lane v8-xpers)
 
 Full account: `docs/spikes/v8-xpers.md`. Three changes, all in the four-state emitter (the `--two-state` generated code of EL2 and BlackParrot 1x1 is
-byte-identical to the base): a design with two-plane variables is scheduled in clusters of 10 steps instead of 32 (`cluster_steps`, `XCLUSTER_STEPS`;
-`CARC_CLUSTER` overrides; two-state keeps 32), because a cluster in its slow sequence runs the entry test and the four-state body of every unit it
-holds and the I-cache/ICCM read paths of EL2 at the LRM default are slow in 80 % of their cluster runs; a cluster whose fast branch bails no longer flags every
-output group changed (the block diff and the slow sequence's own flags decide for the groups in region blocks; `CARC_NO_BAILFLAGS=1`), which woke the
+byte-identical to the base): a four-state design that starts with X (the LRM default) is scheduled in clusters of 12 steps instead of 32 (`cluster_steps`,
+`XCLUSTER_STEPS`; two-state and `--x-initial 0` keep 32; `CARC_CLUSTER` overrides), because a cluster in its slow sequence runs the entry test and the
+four-state body of every unit it holds and the I-cache/ICCM read paths of EL2 at the LRM default are slow in 80 % of their cluster runs (instructions fall with
+smaller clusters everywhere, cycles only for the X-initial designs: x0 at 12 steps is 9 % slower in cycles); a cluster whose fast branch bails no longer flags
+every output group changed (the block diff and the slow sequence's own flags decide for the groups in region blocks; `CARC_NO_BAILFLAGS=1`), which woke the
 readers of unchanged outputs at every run; the entry test of a dual unit merges the bitmap bits of its variables by 8-byte word (`CARC_NO_UXWORD=1`).
 `CARC_XWAKE=<clusters|all>` (generation time) is the instrument of the run counts: per cluster and input, runs with no input changed, with an input
-changed and no output, with an output changed. EL2 dhry +iterations=100 instructions:u: LRM default 5.823 G -> 4.681 G, x0 4.353 G -> 4.103 G, E902 cmark
-+iterations=20 4.446e11 -> 3.615e11.
+changed and no output, with an output changed. EL2 dhry +iterations=100 instructions:u: LRM default 5.823 G -> 4.738 G (cycles 1.371x -> 1.235x of Verilator
+two-state), x0 4.353 G -> 4.336 G (0.94x), E902 cmark +iterations=20 4.446e11 -> 3.602e11.

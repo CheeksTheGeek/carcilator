@@ -233,6 +233,6 @@ Not done / measured and dropped: the clocked-unit wrapper change test (`wrap_sna
 The run counts of 6 (dc215 / dc225 / dc228 / dc380) are explained in `docs/spikes/v8-xpers.md` section 1: the extra runs are not X events (the unknown
 plane of an input changes a handful of times per input); one was a spurious wake-up (a bailing cluster flagged every output changed, fixed), one a copy
 of a two-state clock read by four-state clock variables (genuine events, avoidable work), one the I-cache read logic that follows the fetch address of
-every cycle (genuine). The cost of the persistent-X clusters was mostly the 32-unit slow sequence: clusters of 10 steps for four-state designs take the
-LRM default from 5.82 G to 4.68 G instructions.
+every cycle (genuine). The cost of the persistent-X clusters was mostly the 32-unit slow sequence: clusters of 12 steps for X-initial four-state designs take the
+LRM default from 5.82 G to 4.74 G instructions (2.16 G -> 1.95 G cycles).
 

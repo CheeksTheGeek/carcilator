@@ -83,3 +83,53 @@ function (2740 distinct shapes of 17146 on EL2, 25 % of the bytes) because the `
 a run-time-neutral version needs the emitter (`fast*`, `quad.rs`) to emit the shared body, which is another lane's file.
 
 ## 3. Results
+
+Wall seconds are on a host at load 10-35 (other lanes); CPU = user + sys of the whole `cargo build` of the generated crates (harness `rtlmeter_carc.py`, GNU time),
+which repeats far better. 4 CPUs (16-19) unless noted.
+
+**VeeR-EL2 `default`**
+
+| | two-state (base = new, generated code byte-identical) | four-state base 668b605f | four-state new | Verilator |
+|---|---|---|---|---|
+| build, harness, 8 CPUs (unfixed testbench, first run) | 21.6 s wall / 78.9 s CPU | 158.3 s / 246.4 s | | 12.7 s / 38.8 s |
+| build, harness, 4 CPUs, TRST-fixed testbench (`work2`), same flow | | 234.5 s wall (host contended) / 288.1 s CPU | **95.7 s / 230.0 s** | |
+| `n_top` alone (rustc), user CPU / wall | 34.8 s / 14.1 s | 153.2 s / 127.9 s | **121.6 s / 54.7 s** (module split alone: 172 s / 62 s: more CGUs, same work) | |
+| sum of the five crates, user CPU | | 214 s | 193 s | |
+| serial chain `n_c0 -> n_c1/2 -> n_top`, wall | | 152 s | 92 s (88 s with only the module split) | |
+| post-LLVM IR lines, `n_top` | 0.54 M | 4.28 M | 2.52 M | |
+| `dhry` +iterations=100, LRM default with the TRST fix, `instructions:u` | | 11 715 796 518 | 11 712 311 671 (-0.03 %) | |
+
+`dhry` stdout is byte-identical between base and new (md5). Four-state EL2 now builds in 7.5x Verilator's wall (was 12.4x with these runs' numbers; 18x in the 8-CPU harness run: 158 s against 12.7 s)
+and 5.9x its CPU (230 / 38.8); two-state EL2 is 1.7x / 2.0x of Verilator's (21.6 / 78.9 against 12.7 / 38.8; on 8 CPUs).
+
+**XiangShan `mini-chisel6`** (one build per row; the base four-state row is v67's, on 8 CPUs, which is why its wall is not comparable with mine)
+
+| | two-state base | two-state new | four-state v67 base (8 CPUs) | four-state new | Verilator |
+|---|---|---|---|---|---|
+| build wall | 190 s | 164 s | 2328 s | **1524 s** (4 CPUs) | 429 s |
+| build CPU (user+sys) | 544 s | 488 s | 6632 s | **4810 s** | 1169 s |
+| generator (single thread, before cargo) | ~32 s | | | 381 s | |
+| crates / generated source | 27 / 127 MB | 27 / 127 MB | 122 / 530 MB | 120 / 539 MB | |
+| critical chain of crates | 88 MB | 47 MB | 235 MB | 68 MB | |
+| peak RSS of the build | 4.4 GB | 4.4 GB | 9.1 GB | 9.4 GB | |
+| `dhry` `instructions:u` | 2.04946e11 | 2.05427e11 (+0.23 %) | | not finished | |
+
+Two-state XiangShan stdout (excluding the simulator's own `- ` lines) is identical to the base's and to Verilator's (md5 909c0c82). The four-state model prints the same three
+lines as the base build (`Using simulated ...`, `Iterations: 975`) and neither finishes `dhry` in 400 s (the run-time of the four-state XiangShan is another lane's problem, v8-xgap).
+
+The target (four-state build <= Verilator's two-state build: 429 s) is **not met**: 1524 s wall / 4810 s CPU is 3.6x / 4.1x of Verilator's, against 5.4x / 5.7x for v67 (and 12.9x of our own two-state in v67, 9.3x now).
+What is left, from the final build's per-crate log: the generator (381 s on one thread, 25 % of the wall), crates with a 400-700 KB function (`n_c82`: one 697 KB unit, 430 s at -O1, 16 s at -O0;
+`n_c54`: the 4.8 MB `ccm14`, 221 s at -O1, 98 s at -O0), and the bulk: 4088 s of user CPU over 121 crates for 539 MB of source, of which the four-state bodies are 34 % of the
+bytes and the fast bodies 23 %. The remaining levers, in the order of their size: (1) fewer bytes per unit in four-state (`_s` bodies of equal shape: 25 % of the bytes; fast bodies
+of the fused clusters), which has to come from the emitter and needs a measured answer on the run-time of the shared body (section 2); (2) the generator's 381 s; (3) `opt-level` 0
+for the 400 KB to 1 MB functions that are not hot (`u0_141720`-class units; each needs a run-time check on the design).
+
+**Verification**
+
+* Generated code of `--two-state` EL2 byte-identical to the base (gen-only, `Cargo.toml` excluded). BlackParrot 2x2 (a split design) differs in two crates: only the placement of `icochunk_*`
+  (functions that run once) changed (critical chain 65 -> 63 MB); XiangShan two-state likewise (213 chunks stay, chain 88 -> 47 MB), run time +0.23 % instructions (the big-function crates built at -O1).
+* `tests/xspec.rs` (sets `CARC_XB_CHECK=1`): 51 pass, 1 fail: `unique_report_flushed_by_the_fast_body`, which fails identically at 668b605f (also with every switch of this lane set to the old behaviour).
+  `cargo test --release -p carc-codegen-native`: every other binary passes (lib 90 tests, incl. four new ones: `xs_split_gives_the_hot_crate_its_modules_back`,
+  `caller_move_does_not_chain_the_unit_crates`, `a_crate_with_a_big_function_is_flagged`, `a_huge_constructor_impl_is_built_at_opt_level_zero`; xspec `start_up_passes_call_the_four_state_bodies_of_dual_units`).
+* Scheduling-filter regress (401 tests), base 668b605f against this branch (built at the commit before changes 4 and 5, which only touch the `Cargo.toml` opt-levels of split designs of at least
+  4 MB, none of the 401 tests): native LRM (`CARC_REGRESS_LRM=1`) 256 / 256 pass, native compat 288 / 288, interpreter LRM 246 / 246, interpreter compat 272 / 272; no pass -> non-pass in any of the four.

@@ -328,6 +328,23 @@ impl Fast<'_> {
             };
             return self.setq(vid, &e);
         }
+        if let Op::Extract { value, lsb, width } = &vd.op
+            && self.wsel.contains_key(value)
+            && self.is_q(vid)
+            && *width <= QMAX
+            && std::env::var_os("CARC_NO_WIDE_INPLACE").is_none()
+            && let Some(e) = self.wsel_in_place(*value, *lsb, *width)?
+        {
+            // the select of a wide two-plane place, read here, of at most `QMAX` bits: a `Qn` taken from the limbs
+            // in place (no `BitVec`: a heap allocation and a conversion of both planes)
+            let (w, _, _) = self.qinfo(vid)?;
+            let e = if w == *width {
+                e
+            } else {
+                format!("{e}.ext{}()", targs(w))
+            };
+            return self.setq(vid, &e);
+        }
         if self.wq_involved(vid, vd)
             && !matches!(&vd.op, Op::Extract { value, .. } if self.known_wide_src(*value).is_some())
         {
@@ -549,6 +566,50 @@ impl Fast<'_> {
                 };
                 self.setq(vid, &format!("{}::known({e} as {})", qpath(w), plane_ty(w)))?;
             }
+            Op::Inside(a, items) if std::env::var_os("CARC_NO_QINSIDE").is_none() => {
+                // `a inside {..}` is the four-state OR of `a ==? item` and, for a range, of `a >= lo && a <= hi`
+                // (LRM 11.4.13): 1 when any item surely matches, else X when one is unknown, else 0
+                let (wa, sa, _) = self.qinfo(*a)?;
+                let mut acc: Option<String> = None;
+                for it in items {
+                    let term = match it {
+                        carc_ir::InsideItem::Value(y) => {
+                            let (wy, sy, _) = self.qinfo(*y)?;
+                            let (signed, m) = (sa && sy, wa.max(wy));
+                            format!(
+                                "{}.wild_eq({})",
+                                self.qext(*a, m, signed)?,
+                                self.qext(*y, m, signed)?
+                            )
+                        }
+                        carc_ir::InsideItem::Range(lo, hi) => {
+                            let (wl, sl, _) = self.qinfo(*lo)?;
+                            let (wh, sh, _) = self.qinfo(*hi)?;
+                            let signed = sa && sl;
+                            let (ml, mh) = (wa.max(wl), wa.max(wh));
+                            let (ge, le) = if signed {
+                                ("ge_s", "le_s")
+                            } else {
+                                ("ge", "le")
+                            };
+                            let _ = sh;
+                            format!(
+                                "{}.{ge}({}).log_and({}.{le}({}))",
+                                self.qext(*a, ml, signed)?,
+                                self.qext(*lo, ml, signed)?,
+                                self.qext(*a, mh, signed)?,
+                                self.qext(*hi, mh, signed)?
+                            )
+                        }
+                    };
+                    acc = Some(match acc {
+                        None => term,
+                        Some(p) => format!("{p}.log_or({term})"),
+                    });
+                }
+                let e = acc.unwrap_or_else(|| format!("{}::known(0u8)", qpath(1)));
+                self.setq(vid, &to_w(e, 1))?;
+            }
             other => return unsup(format!("op {other:?} on four-state values")),
         }
         Ok(())
@@ -677,6 +738,35 @@ impl Fast<'_> {
             other => return unsup(format!("op {other:?} on wide four-state values")),
         }
         Ok(())
+    }
+
+    /// The `Qn` expression of the `width` bits at `lsb` of the wide two-plane place `value` (a read recorded in
+    /// `wsel`), read from the limbs in place; `None` when the place is not a variable of the top struct.
+    fn wsel_in_place(&mut self, value: ValueId, lsb: ValueId, width: u32) -> Res<Option<String>> {
+        let p = self.wsel[&value].clone();
+        let mut l = self.resolve(&p)?;
+        let Root::QF(pre, v, o) = &l.root else {
+            return Ok(None);
+        };
+        let (pre, v, o) = (pre.clone(), *v, *o);
+        if l.root_w <= MAX_QUAD {
+            return Ok(None);
+        }
+        let idx = if self.is_q(lsb) {
+            let (_, sl, _) = self.qinfo(lsb)?;
+            Off::Dyn(format!("{}.index({sl})", self.vn(lsb)))
+        } else {
+            self.index_of(lsb)?
+        };
+        l.off = l.off.add(idx);
+        l.w = width;
+        self.rd.push((pre.clone(), v, o));
+        Ok(Some(qfield::read_limbs(
+            &format!("{pre}.v{v}"),
+            l.root_w,
+            &l.off,
+            l.w,
+        )))
     }
 
     /// `BitVec` expression of the bits a place of a wide two-plane variable selects, fitted to
@@ -1173,7 +1263,101 @@ impl Fast<'_> {
         Ok(out)
     }
 
+    /// `force place = value` / `release place` of a forced two-plane variable at a constant offset, in a static unit
+    /// (see [`Fast::emit_force_static`]): a force sets the bits of the mask `fe` (logical width, both planes), puts the
+    /// forced four-state value into `fv` (the field's layout), raises `fa` and stores like a blocking write (whose
+    /// force fix puts the forced bits back); a release clears the mask bits and keeps the value (LRM 10.6.2). The
+    /// unit has no fast body: the forced bits may be unknown whatever the inputs are.
+    pub(super) fn emit_force_static_q(
+        &mut self,
+        l: &Loc,
+        value: ValueId,
+        kind: WriteKind,
+    ) -> Res<()> {
+        let Root::QF(pre, v, o) = &l.root else {
+            return unsup("force of a variable that is not a two-plane field");
+        };
+        let (pre, v, o) = (pre.clone(), *v, *o);
+        if !is_forced_native(o.index(), v) || self.sunk.contains(&(pre.clone(), v)) {
+            return unsup("force of a native variable");
+        }
+        if xfast() {
+            xbirth(|| "forces a two-plane variable".into());
+            return Ok(());
+        }
+        if self.proc.is_some() || self.fsig.is_some() {
+            return unsup("force in a dynamic process or a called function");
+        }
+        let (qw, w) = (l.root_w, l.w);
+        let c = match l.off {
+            Off::Never => return Ok(()),
+            Off::Const(c) if c >= 0 && (c as u64) + u64::from(w) <= u64::from(qw) => c,
+            _ => return unsup("force of a part select at a run-time offset"),
+        };
+        if w > 128 {
+            return unsup("force of more than 128 bits in a static unit");
+        }
+        let release = kind == WriteKind::Release;
+        let mut out = String::new();
+        // the mask update: `set` ORs the bits of the part in, else clears them
+        let mask_stmt = |set: bool| -> String {
+            if qw <= 128 {
+                let m = lit(mask_u128(!0, w) << c, qw);
+                if set {
+                    format!("{pre}.fe{v} |= {m};")
+                } else {
+                    format!(
+                        "{pre}.fe{v} &= !{m}; {pre}.fa{v} = {pre}.fe{v} != {};",
+                        lit(0, qw)
+                    )
+                }
+            } else {
+                let k = kw(qw);
+                let mk = format!(
+                    "let mut m = [0u64; {k}]; w_ins(&mut m, {qw}, {c}, {w}, &w_mask([!0u64; {}], {w}));",
+                    kw(w)
+                );
+                if set {
+                    format!("{{ {mk} for i in 0..{k} {{ {pre}.fe{v}[i] |= m[i]; }} }}")
+                } else {
+                    format!(
+                        "{{ {mk} let mut any = false; for i in 0..{k} {{ {pre}.fe{v}[i] &= !m[i]; any |= {pre}.fe{v}[i] != 0; }} {pre}.fa{v} = any; }}"
+                    )
+                }
+            }
+        };
+        if release {
+            let _ = writeln!(out, "if {pre}.fa{v} {{ {} }}", mask_stmt(false));
+        } else {
+            let q = self.sq(&QSrc::Val(value), w)?;
+            let fvx = format!("{pre}.fv{v}");
+            let put = if qw <= MAX_QUAD {
+                qfield::write_packed_bits(&fvx, qw, &format!("{c}i64"), &q)
+            } else {
+                qfield::write_limbs_bits(&fvx, qw, &format!("{c}i64"), &q)
+            };
+            let _ = writeln!(out, "{{ {} {put} {pre}.fa{v} = true; }}", mask_stmt(true));
+        }
+        self.out.push_str(&out);
+        if !release {
+            let s = self.store_qf_src(l, &QSrc::Val(value), false)?;
+            self.out.push_str(&s);
+        }
+        Ok(())
+    }
+
     fn store_qf_src(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
+        let mut st = self.store_qf_src_plain(l, value, nba)?;
+        if let Root::QF(pre, v, o) = &l.root
+            && !self.proc.as_ref().is_some_and(|c| c.split)
+        {
+            // a forced variable keeps its forced bits (`store_qf_proc` fixes inside its own statement)
+            st.push_str(&self.qforce_fix(pre, *v, *o, l.root_w, nba)?);
+        }
+        Ok(st)
+    }
+
+    fn store_qf_src_plain(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
         let Root::QF(pre, v, o) = &l.root else {
             return unsup("not a two-plane variable");
         };
@@ -1273,7 +1457,13 @@ impl Fast<'_> {
                 qpath(w)
             ),
         };
-        let body = |lb: Option<&str>| format!("{}\n{after}", put(lb));
+        // a forced variable keeps its forced bits
+        let fix = if is_forced_native(o.index(), v) {
+            force_fix_q(&pre, 'v', v, w)
+        } else {
+            String::new()
+        };
+        let body = |lb: Option<&str>| format!("{}\n{fix}{after}", put(lb));
         let wrap = |inner: String| {
             if nba {
                 format!(
@@ -1359,7 +1549,11 @@ impl Fast<'_> {
     fn store_qf_wide_on(&mut self, x: &str, l: &Loc, value: &QSrc, whole: bool) -> Res<String> {
         const RT: &str = "carcilator_rt::native::quad";
         let (qw, lw) = (l.root_w, l.w);
-        if qw <= QMAX && lw <= QMAX {
+        // a part of at most `QMAX` bits of a field of any width is written limb by limb (`qput`); only a store of the
+        // whole field needs a value of its width (`CARC_NO_WIDE_INPLACE=1` keeps the `BitVec` route above `QMAX`)
+        let in_place = lw <= QMAX
+            && (qw <= QMAX || (!whole && std::env::var_os("CARC_NO_WIDE_INPLACE").is_none()));
+        if in_place {
             // the planes are written into the field in place, no `BitVec`
             if whole {
                 return Ok(qfield::write_limbs(x, &self.sq(value, qw)?));

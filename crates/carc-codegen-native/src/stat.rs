@@ -1612,11 +1612,25 @@ fn plan_with(
             }
         }
     }
+    let static_force = crate::fast::forced_native_set();
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() && !static_force.is_empty() {
+        eprintln!(
+            "carc-native: {} forced native variables ({} of them two-plane)",
+            static_force.len(),
+            static_force
+                .iter()
+                .filter(
+                    |(df, v)| quad_w(d, carc_ir::DefId::new(*df), carc_ir::VarId::new(*v))
+                        .is_some()
+                )
+                .count()
+        );
+    }
     let so = carc_schedule::SchedOptions {
         dynamic: dynamic.clone(),
         boundary: std::env::var_os("CARC_NO_BOUNDARY").is_none(),
         opaque,
-        static_force: crate::fast::forced_native_set(),
+        static_force,
         ..Default::default()
     };
     crate::memlog("plan_with: schedule start");
@@ -2921,8 +2935,11 @@ fn plan_with(
     };
     // Trigger sources, canonicalised through the aliases.
     let mut trig_cur: Vec<String> = Vec::new();
+    // per trigger: the logical width of its packed two-plane sample (`trigger_q4`)
+    let mut trig_q4: Vec<Option<u32>> = Vec::new();
     for t in &sch.triggers {
-        let (raw, _) = trigger_expr(d, &an, &insts, &kids, t)?;
+        let (raw, raw_w) = trigger_expr(d, &an, &insts, &kids, t)?;
+        trig_q4.push(trigger_q4(d, &insts, t, raw_w));
         if is_plain(&raw) {
             trig_cur.push(canon(&raw));
         } else {
@@ -4265,16 +4282,19 @@ fn plan_with(
                 .collect();
             forced_nat.sort();
             for (v, w) in forced_nat {
+                // a two-plane field: the mask has the logical width (it applies to both planes), the forced
+                // value the layout of the field
+                let ew = quad_w(d, top_def, carc_ir::VarId::new(*v)).unwrap_or(*w);
                 let _ = writeln!(
                     fields,
                     "    pub fa{v}: bool,\n    pub fe{v}: {},\n    pub fv{v}: {},",
-                    tyd(*w),
+                    tyd(ew),
                     tyd(*w)
                 );
                 let _ = writeln!(
                     inits,
                     "            fa{v}: false,\n            fe{v}: {},\n            fv{v}: {},",
-                    zero(*w),
+                    zero(ew),
                     zero(*w)
                 );
             }
@@ -9721,7 +9741,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             return unsup("edge trigger on an unpacked array");
         }
         // an edge samples bit 0 of the value (of word 0 of a wide one)
-        let q4 = trigger_q4(d, &insts, t);
+        let q4 = trig_q4[ti];
         let lsb = if tw > 128 { "c[0]" } else { "c" };
         // Only a variable with several consumers keeps its previous value from before the
         // settle; a lone trigger term samples the settled value (see `readers`).
@@ -10298,12 +10318,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                             let (prev, cur) = (format!("s.rb{n}_{k}"), format!("s.tp{ti}"));
                             match sch.triggers[ti].edge {
                                 // a two-plane variable: bit 0 as 0, 1, X, Z (LRM table 9-2)
-                                Edge::Pos if trigger_q4(d, &insts, &sch.triggers[ti]).is_some() => {
-                                    q4_edge(true, &prev, &cur)
-                                }
-                                Edge::Neg if trigger_q4(d, &insts, &sch.triggers[ti]).is_some() => {
-                                    q4_edge(false, &prev, &cur)
-                                }
+                                Edge::Pos if trig_q4[ti].is_some() => q4_edge(true, &prev, &cur),
+                                Edge::Neg if trig_q4[ti].is_some() => q4_edge(false, &prev, &cur),
                                 Edge::Pos => format!("({prev} == 0 && {cur} == 1)"),
                                 Edge::Neg => format!("({prev} == 1 && {cur} == 0)"),
                                 _ => format!("({prev} != {cur})"),
@@ -10423,7 +10439,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                     .types
                                     .bits_info(d.defs[*owner].vars[carc_ir::VarId::new(*v)].ty)
                             {
-                                let fx = crate::fast::force_fix_shadow(&full, *v, bi.width);
+                                let fx = match quad_w(d, *owner, carc_ir::VarId::new(*v)) {
+                                    Some(qw) => crate::fast::force_fix_q(&full, 'n', *v, qw),
+                                    None => crate::fast::force_fix_shadow(&full, *v, bi.width),
+                                };
                                 let _ = write!(out, "            {fx}");
                             }
                             let wide_v = nat_array(d, *owner, carc_ir::VarId::new(*v)).is_none()
@@ -11374,7 +11393,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let cur = format!("w.sd.{}", &trig_cur[ti][2..]);
             if sch.triggers[ti].edge == Edge::Change {
                 let _ = writeln!(c, "w.sd.rb{n}_{k} = {cur};");
-            } else if let Some(qw) = trigger_q4(d, &insts, &sch.triggers[ti]) {
+            } else if let Some(qw) = trig_q4[ti] {
                 let _ = writeln!(
                     c,
                     "w.sd.rb{n}_{k} = (((({cur}) & 1) | ((({cur} >> {qw}) & 1) << 1)) as u8);"
@@ -11677,21 +11696,26 @@ fn trigger_width(
     Ok(trigger_expr(d, an, insts, kids, t)?.1)
 }
 
-/// Logical width of the two-plane variable an edge trigger samples (`posedge x` of a whole
-/// four-state variable): the sample is its four-state bit 0 (see `Q4_POS`).
+/// Logical width of the packed two-plane sample of an edge trigger (`posedge x` of a whole
+/// four-state variable of at most 64 bits, or of a constant select of one): the sample holds the
+/// value plane below and the unknown plane above, and the edge is that of its four-state bit 0 (see
+/// `Q4_POS`). `tw` is the width `trigger_expr` returned, twice the logical width of a packed sample.
 fn trigger_q4(
     d: &Design,
     insts: &HashMap<InstId, Inst>,
     t: &carc_schedule::Trigger,
+    tw: u32,
 ) -> Option<u32> {
     if t.edge == Edge::Change || !crate::fast::xspec_on() {
         return None;
     }
-    let Place::Var(v) = &t.place else {
-        return None;
-    };
+    let root = t.place.root().and_then(|r| match r {
+        Place::Var(v) | Place::Hier(_, v) => Some(*v),
+        _ => None,
+    })?;
     // an edge of a wide two-plane field is not sampled (`trigger_expr` refuses it)
-    quad_w(d, insts[&t.unit.inst].def, *v).filter(|w| *w <= crate::fast::MAX_QUAD)
+    quad_w(d, insts[&t.unit.inst].def, root).filter(|_| tw <= 128)?;
+    Some(tw / 2)
 }
 
 /// An edge on a four-state bit (LRM 9.4.2, table 9-2) between two samples of its state (0 is 0,
@@ -11734,22 +11758,29 @@ fn trigger_expr(
         Place::Var(v) | Place::Hier(_, v) => Some(v.index()),
         _ => None,
     });
-    // An edge of a two-plane variable (`0 -> X` and `X -> 1` are edges) is not sampled here: the
-    // variable leaves the native fields and the plan is made again.
+    // An edge of a two-plane variable (`0 -> X` and `X -> 1` are edges) is sampled as its four-state
+    // bit 0 (`trigger_q4`) when it is a whole variable of at most 64 bits or a select of a variable of
+    // any width that `trigger_read` can sample as a packed two-plane value (`always_ff @(posedge clk
+    // or negedge hwif_in.reset_b)`, the register blocks of Caliptra); anything else leaves the native
+    // fields and the plan is made again. `CARC_NO_QSEL_EDGE=1` (generation time) refuses the selects.
+    let is_quad = root.is_some_and(|v| quad_w(d, inst.def, carc_ir::VarId::new(v)).is_some());
     if let Some(v) = root
         && t.edge != Edge::Change
-        && quad_w(d, inst.def, carc_ir::VarId::new(v)).is_some()
-        && !(crate::fast::xspec_on()
-            && matches!(t.place, Place::Var(_))
-            && quad_w(d, inst.def, carc_ir::VarId::new(v))
-                .is_some_and(|w| w <= crate::fast::MAX_QUAD))
+        && is_quad
     {
-        refuse_quad(d, inst.def, v);
-        return unsup("edge trigger on a four-state variable");
+        let whole_ok = matches!(t.place, Place::Var(_))
+            && quad_w(d, inst.def, carc_ir::VarId::new(v))
+                .is_some_and(|w| w <= crate::fast::MAX_QUAD);
+        let select_ok =
+            !matches!(t.place, Place::Var(_)) && std::env::var_os("CARC_NO_QSEL_EDGE").is_none();
+        if !(crate::fast::xspec_on() && (whole_ok || select_ok)) {
+            refuse_quad(d, inst.def, v);
+            return unsup("edge trigger on a four-state variable");
+        }
     }
     let mut f = Fast::new(d, inst.def, kids, body, inst.path.clone()).with_quad(Default::default());
     f.seed_consts();
-    f.trigger_read(&t.place).map_err(|e| {
+    let sample = f.trigger_read(&t.place).map_err(|e| {
         if let Some(v) = root {
             refuse_quad(d, inst.def, v);
         }
@@ -11763,7 +11794,17 @@ fn trigger_expr(
             }
             (e, _) => e,
         }
-    })
+    })?;
+    // a packed sample holds both planes in at most 128 bits; a whole wide two-plane field is `[u64; 2K]`
+    if t.edge != Edge::Change
+        && is_quad
+        && sample.1 > 128
+        && let Some(v) = root
+    {
+        refuse_quad(d, inst.def, v);
+        return unsup("edge trigger on a wide four-state variable");
+    }
+    Ok(sample)
 }
 
 /// A two-plane variable that a trigger or level term cannot sample leaves the native two-plane

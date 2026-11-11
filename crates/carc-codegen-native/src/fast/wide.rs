@@ -595,6 +595,9 @@ impl Fast<'_> {
             return unsup("force in a dynamic process or a called function");
         }
         let l = self.resolve(place)?;
+        if matches!(l.root, Root::QF(..)) {
+            return self.emit_force_static_q(&l, value, kind);
+        }
         let Root::Field(pre, v, o) = &l.root else {
             return unsup("force of a variable that is not a native field");
         };

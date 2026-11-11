@@ -933,3 +933,30 @@ calls with four-state arguments, `wait`, `@`, `$display` of X, memories, branch 
 `four_state_clock_generator_is_a_tick` (`xdyn_clock.sv`, also asserts `new_tick` in the generated source).
 Edits outside the brief's own files: `fast.rs` (`clock_gen` four-state values, `mod qfield`/`mod quad` made `pub(crate)`), `fast/qfield.rs`
 (`pub(super)` -> `pub(crate)` on its seven functions).
+
+## Four-state throughput: why Caliptra did not finish (lane v8-xthru)
+
+Base b11180aa. Accounting and numbers: `docs/spikes/v8-xthru.md`. Caliptra `hello` at the LRM default now runs to `TESTCASE PASSED` in 26 s CPU (two-state
+3.7 s, Verilator 3.4 s; before: not finished in 3 600 s), stdout equal to Verilator's but for the testbench's `$urandom_range` line. The model had 15 298
+event-driven units against 3 232 in two-state; it has 3 512. Seven generic rules, each with an off switch and a reducer (`tests/xspec.rs`, `tests/sv/xthru_*.sv`):
+
+1. A four-state variable is a native two-plane field up to `PLAIN_WIDE` (20 480 bits, was 5 632), so it crosses the static/dynamic boundary where the two-state one
+   does. `CARC_QWIDE_LEGACY=1`.
+2. An edge term on a constant select (up to 64 bits) of a two-plane variable of any width samples that bit's four-state value (PeakRDL `negedge hwif_in.reset_b`);
+   before it removed the whole variable and cascaded through six replans. `CARC_NO_QSEL_EDGE=1`.
+3. A forced four-state variable stays a native two-plane field with a force mask (`fe` of the logical width, applied to both planes; `fv` in the field's layout):
+   stores, the non-blocking commit and event-driven `force`/`release` put the forced bits back; a fast body never stores one. `CARC_NO_QFORCE=1`.
+4. `inside` over four-state operands has a four-state body (`==?` with wildcard set values, ranges as `>=`/`<=`). `CARC_NO_QINSIDE=1`.
+5. A local unpacked array of four-state elements that the body only copies whole (`rk = sel ? ka : kb`) is a local of two-plane fields. `CARC_NO_QLARR=1`.
+6. A part of at most 1 024 bits of a four-state variable above 1 024 bits is read and written from the limbs in place (`qsel`/`qput`), not through a `BitVec` of the
+   whole variable. `CARC_NO_WIDE_INPLACE=1`.
+7. `force`/`release` of a forced two-plane variable in a clocked static unit updates the mask (`fe`), puts the forced value into `fv` through `qput` and stores
+   with the force fix; the schedule counts a forced four-state variable as native (`forces_are_static`). `CARC_NO_QFORCE=1`.
+
+XiangShan `mini-chisel6` is the other case: its plan was already static (8 dynamic units of 148 490) and the model runs at Verilator's pace, but at the LRM default it
+never fetches an instruction: registers without reset in the load-queue replay logic hold X, the X reaches the backend's redirect valid at clock 60 and sustains
+itself (`pendingRedirect <= stage2Redirect_valid | ..`). The interpreter shows the same X at the same clocks. With `--x-initial 0` it finishes `dhry` with the stdout of
+Verilator (352 s CPU, 1.9x the two-state instructions).
+
+What remains: event-driven four-state bodies compute on heap `BitVec`s (58 % of the first 50 us of Caliptra, 74 % of the whole run: the testbench's 549 `Timed` units
+and `initial` loops), and one cluster (`dc1443`) slices 12 288-bit `BitVec`s at run-time offsets.

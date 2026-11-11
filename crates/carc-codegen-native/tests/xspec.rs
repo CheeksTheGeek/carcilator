@@ -742,6 +742,102 @@ fn struct_member_copy_follows_x_to_zero() {
     assert!(got.1.contains("t=20 req=0 wr=0 ack=0"), "{}", got.1);
 }
 
+/// A four-state variable above 5632 bits (Caliptra's register-block `field_storage`) that the testbench
+/// writes is a native two-plane field the schedule can cross, as in `--two-state`: the logic that reads it
+/// stays static. `reducer` checks the static/dynamic counts against the two-state model.
+#[test]
+fn wide_four_state_variables_above_5632_bits_cross_the_boundary() {
+    reducer("xthru_wide_var", true);
+    // the harness' "two-state" model keeps four-state types, so it is no bound here: the three
+    // readers and the clocked group are static, only the testbench and the clock are not
+    let (units, dynamic) = (last_static_units(), last_dynamic_units());
+    assert!(
+        units >= 4 && dynamic <= 2,
+        "{units} static / {dynamic} dynamic units: a reader of the wide variable left the static partition"
+    );
+}
+
+/// An edge term on a select of a four-state variable wider than 64 bits (the register blocks'
+/// `negedge hwif_in.reset_b`) is sampled as that bit's four-state value (LRM 9.4.2, table 9-2): the
+/// variable stays a native two-plane field and the units around it stay static.
+#[test]
+fn edges_on_selects_of_wide_four_state_variables() {
+    reducer("xthru_sel_edge", true);
+    let (units, dynamic) = (last_static_units(), last_dynamic_units());
+    assert!(
+        units >= 9 && dynamic <= 2,
+        "{units} static / {dynamic} dynamic units: the wide variable left the native fields"
+    );
+}
+
+/// A `force` of a four-state variable (the testbench of Caliptra forces members of the register blocks'
+/// `hwif_in`): the variable stays a native two-plane field with a force mask. The forced bits (value and
+/// unknown plane) survive the stores of the logic that drives it, blocking and non-blocking, up to 64 bits and
+/// above, and the units that read it stay static.
+#[test]
+fn forced_four_state_variables_stay_native() {
+    reducer("xthru_force_quad", true);
+    let (units, dynamic) = (last_static_units(), last_dynamic_units());
+    assert!(
+        units >= 5 && dynamic <= 3,
+        "{units} static / {dynamic} dynamic units: a forced variable left the native fields"
+    );
+}
+
+/// `inside` of four-state operands (LRM 11.4.13) has a native four-state body: set values with X and Z
+/// bits are wildcards, an undecidable item is X, a range compares as `>=` and `<=`.
+#[test]
+fn inside_of_four_state_operands() {
+    reducer("xthru_inside", true);
+    let (units, dynamic) = (last_static_units(), last_dynamic_units());
+    assert!(
+        units >= 2 && dynamic <= 2,
+        "{units} static / {dynamic} dynamic units: the unit with the `inside` left the static partition"
+    );
+}
+
+/// A whole unpacked array of four-state elements chosen by `?:` is a local array the static code copies as two-plane
+/// fields: the unit that does it keeps a native body (8-bit, 128-bit and 200-bit elements).
+#[test]
+fn local_arrays_of_four_state_elements_copied_whole() {
+    reducer("xthru_local_array", true);
+    let (units, dynamic) = (last_static_units(), last_dynamic_units());
+    assert!(
+        units >= 9 && dynamic <= 2,
+        "{units} static / {dynamic} dynamic units: a unit with a local four-state array left the static partition"
+    );
+}
+
+/// Parts of at most 1024 bits of a four-state variable above 1024 bits are read and written from the limbs in
+/// place: no `BitVec` of the whole variable per access (Caliptra's register blocks: a 4232-bit `field_storage`).
+#[test]
+fn parts_of_very_wide_four_state_variables_build_no_bitvec() {
+    reducer("xthru_wide_part", true);
+    let src = last_source();
+    // (the 92-bit parts the testbench displays are copied to kernel cells by `bvq_wide(92, ..)`: not the whole variable)
+    for pat in ["bvq_wide(4232", "bvq_wide(3000", "qsel_wide(", "stq_wide("] {
+        assert!(
+            !src.contains(pat),
+            "a part of a variable above 1024 bits went through a BitVec ({pat})"
+        );
+    }
+}
+
+/// `force`/`release` of parts of forced four-state variables in clocked testbench blocks (a generate loop of
+/// `always @(negedge clk)`, as in Caliptra's testbench) are static units on the force mask of the native two-plane
+/// field: the three blocks stay in the static partition, with X and Z in the forced value.
+#[test]
+fn forces_of_four_state_variables_in_clocked_blocks_are_static() {
+    reducer("xthru_force_static", true);
+    let (units, dynamic) = (last_static_units(), last_dynamic_units());
+    assert!(
+        // (the six followers of the forces, comb units that re-apply the expression, stay event-driven as in
+        // two-state, with the clock and the initial block: eight)
+        units >= 8 && dynamic <= 8,
+        "{units} static / {dynamic} dynamic units: a clocked block with a force left the static partition"
+    );
+}
+
 #[test]
 #[ignore]
 fn show_output() {

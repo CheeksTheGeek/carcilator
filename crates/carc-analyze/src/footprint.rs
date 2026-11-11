@@ -1556,6 +1556,16 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                     let iff_reads = t
                         .iff
                         .map_or_else(AccessSet::new, |ib| scan_aux(env, ctx, ib, sums));
+                    // The wait observes its event cells (LRM 9.4.2: the process resumes on their
+                    // change): dead-logic elimination must keep the combinational step that
+                    // drives them, also when the wait sits in a task the process calls (a
+                    // function summary carries `reads_direct` to its callers). Without this the
+                    // port copy `ifc.clk = clk` of an interface whose only reader is such a
+                    // wait was dropped, and the waiter never woke (lane v8-calhang).
+                    bufs.reads_direct.extend_set(&acc);
+                    bufs.reads_nd.extend_set(&acc);
+                    bufs.reads_direct.extend_set(&iff_reads);
+                    bufs.reads_nd.extend_set(&iff_reads);
                     fp.watches.push(Watch {
                         edge: t.edge,
                         acc,

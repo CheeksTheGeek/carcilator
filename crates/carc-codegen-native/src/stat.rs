@@ -540,16 +540,25 @@ fn add_entry_count(text: &mut String, name: &str, ui: usize) {
 }
 
 /// A unit that queues `unique`/`priority` reports flushes its own pending ones each time it runs
-/// (a violation report flush point, LRM 12.5.3.1).
+/// (a violation report flush point, LRM 12.5.3.1). A dual unit (`{name}_f` fast body, `{name}_s`
+/// four-state body, the entry `{name}` chooses) flushes in both bodies: a cluster calls the fast
+/// body directly, and a pending report of an earlier four-state run must go then too.
 fn add_flush(text: &mut String, name: &str, id: u32) {
     if !text.contains("pend_warn(") {
         return;
     }
-    let sig = format!("pub fn {name}(");
-    if let Some(i) = text.find(&sig)
-        && let Some(j) = text[i..].find("{\n")
-    {
-        text.insert_str(i + j + 2, &format!("flush_warn({id});\n"));
+    let dual = text.contains(&format!("fn {name}_f(")) && text.contains(&format!("fn {name}_s("));
+    let sigs = if dual {
+        vec![format!("fn {name}_f("), format!("fn {name}_s(")]
+    } else {
+        vec![format!("pub fn {name}(")]
+    };
+    for sig in sigs {
+        if let Some(i) = text.find(&sig)
+            && let Some(j) = text[i..].find("{\n")
+        {
+            text.insert_str(i + j + 2, &format!("flush_warn({id});\n"));
+        }
     }
 }
 

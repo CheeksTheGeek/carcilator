@@ -479,6 +479,27 @@ fn units_have_a_fast_and_a_four_state_body() {
     );
 }
 
+/// The pending `unique` no-match report of a dual unit is flushed when its fast body runs again in
+/// the same time step (LRM 12.5.3.1): the selector is X when the process first runs and known after
+/// the NBA region of time 0, so nothing is reported.
+#[test]
+fn unique_report_flushed_by_the_fast_body() {
+    let out = reducer("xspec_unique_flush", false);
+    assert!(
+        !out.contains("case statement has no matching item"),
+        "a flushed report was printed:\n{out}"
+    );
+    assert!(out.contains("r=11"), "{out}");
+}
+
+/// A no-match that persists to the end of the time step is still reported, once.
+#[test]
+fn unique_report_of_a_persistent_x_selector() {
+    let out = reducer("xspec_unique_persist", true);
+    let n = out.matches("case statement has no matching item").count();
+    assert_eq!(n, 1, "one report expected, got {n}:\n{out}");
+}
+
 #[test]
 #[ignore]
 fn show_output() {

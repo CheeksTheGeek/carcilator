@@ -89,4 +89,63 @@ Diagnostics added (permanent, behind `CARC_NATIVE_LOG`): `forced native variable
 What stays dynamic (3 512 against 3 232): `Forces` 2 425 (the same as two-state), `Timed` 549, 218 units the emitter still refuses (the AES
 masked S-box and the NTT reduction functions index four-state local arrays element by element: 144; `$strobe`/`$monitor`: 18; typed limit: 18).
 
-TBD: sections 3 (XiangShan) and 4 (results).
+
+## 3. XiangShan `mini-chisel6`, `dhry` (+iterations=975)
+
+**The Caliptra causes do not apply: the plan is already static, and the run is not slow, it is stuck.**
+
+* Plan (gen-only with all fixes): 146 728 static units, 8 dynamic of 148 490 (first plan: 6); 223 454 two-plane variables; the emitter refuses two units
+  (`busPMU_1._GEN_30`, 32 768 bits, above the 20 480-bit limit). Nothing to cut: the six dynamic units are the clock, the reset and four `BlockingRace`
+  testbench wires.
+* Build 1, LRM default (initial X): 62 crates, 340 MB, 3 216 s wall / 9 289 s user (contended host). Run: in 150 s of one CPU it reaches tick 916 178 (458 000
+  clocks, about 6 100 ticks/s: Verilator's own pace is 4 800 ticks/s) and **prints nothing after `Iterations: 975`**. The two-state run finishes in 606 000 ticks:
+  the four-state model runs past it and never gets to the program. Under gdb the only DPI call after the testbench's `ram_write(iterations)` is none: no
+  `flash_read` and no `ram_read` ever happens, so the core never issues its first instruction fetch (`peripheral_0_arvalid` stays 0).
+* Why (interpreter on a copy of `tb.v` with `$isunknown` probes, scratch under `/mnt/ssd/carc-lanes/v8-xthru/xs/probe`, the same X at the same cycles in the
+  interpreter and the native model): the core leaves reset at clock 51; the load-queue replay logic (`LoadQueueReplay`: `lastReplay_*`, `s1_cancel_REG`,
+  `s2_replay*`, registers without reset) already holds X at clock 49, so `io_replay_0_valid` is X, then `LoadUnit_0.s0_valid`, `dtlb_ld.io_requestor_0_resp_valid`
+  (clock 54), the load units' `sbuffer`/`lsq forward` valids, `lsq.io_nack_rollback_valid` and `io_mem_to_ooo_memoryViolation_valid` (58), then the backend's
+  `redirectGen.io_stage2Redirect_valid` and `io_redirect_valid` (60) and with it the front end's `ftq.io_toBpu_redirect_valid`, and `pendingRedirect <=
+  stage2Redirect_valid | ~REG & pendingRedirect` keeps the X alive: a self-sustaining X loop that no engine can leave (LRM 11.4.8: X | 0 = X). Every step is an
+  LRM rule (the operator audit of v8-xchain covers them); XiangShan is written for two-state or randomised-initial-value simulation (`RANDOMIZE_REG_INIT`).
+* Build 2, `--x-initial 0` (the LRM's compat knob: variables nothing wrote start as 0): 62 crates, 2 541 s wall. The run **finishes**, `Hit Good Trap`,
+  stdout **identical to Verilator's including `cycle 303088 inst 416430 ipc 1.373957`**: 352 s CPU (`instructions:u` 3.93e11, IPC 0.31), against 2.05e11
+  instructions for the two-state model (v8-xbtime) and 127 s for Verilator: 1.9x the instructions, 2.8x Verilator's CPU. The low IPC is the 540 MB state, not the
+  four-state code (143 521 of 146 728 static units are combinational; the clocked groups' `_s` bodies are 2 % of the instructions of the first 50 us of Caliptra).
+
+So at the LRM default XiangShan is not fixable by the simulator (the X loop is correct), and the lane's step 3 reduces to: the Caliptra fixes change
+nothing here (the plan was already static), the default stall is the design's uninitialised state, and with the initial-value knob it finishes bit-exact.
+
+## 4. Results
+
+Caliptra `hello`, four-state LRM default, native-only, one CPU. First 50 us = 500 clocks (`instructions:u`, perf; wall in brackets); full run = `instructions` of the whole
+test and `user` seconds; stdout compared with `/mnt/bulk/carc-bench/rtlmeter/work/Caliptra/default/execute-0/hello/_execute/stdout.log` (timestamps stripped).
+
+| | two-state | four-state base (f1) | + fixes 1, 2 (f2) | + fixes 1-6 (f3) | **final (f4, fixes 1-7)** |
+|---|---:|---:|---:|---:|---:|
+| dynamic units (last plan, gen-only) | 3 232 | 15 298 | 8 316 | 4 126 | **3 512** |
+| first 50 us, `instructions:u` | 4.68 G | 125.5 G | 123.8 G | 46.8 G | **23.5 G (5.0x two-state)** |
+| first 50 us, wall | 0.98 s | 20.3 s | 20.3 s | 11.6 s | **5.5 s** |
+| thread runs per posedge / negedge | 642 / 67 | 4 387 / 842 | 2 403 / 842 | 1 119 / 838 | **663 / 67** |
+| static-comb passes per posedge | 5.1 | 14.1 | 11.1 | 5.8 | 5.8 |
+| whole `hello` | 3.7 s | not finished in 3 600 s (361 us at 1 800 s) | not run | **TESTCASE PASSED, 97.8 s** | **TESTCASE PASSED, 26.1 s (7.7x Verilator's 3.4 s)** |
+| build wall (8 jobs, host load 15-35) | 226 s | 2 155 s | 2 289 s | 4 307 s | 440 s |
+| owner of the 50 us: threads / `crun` / kernel | 60 / 11 / 3 % | 47 / 33 / 19 % | 41 / 33 / 14 % | 78 / 1 / 2 % | 58 / 4 / 1 % (`dc1443` 24 %) |
+
+stdout of f3 and f4 equals Verilator's except one line: `SoC: Breakpoint not set; skipping BOOTFSM_GO step` is `Polling Flow Status... Writing BootGo register` (the
+testbench draws `$urandom_range(1,0)`: 1 here, 0 in Verilator, also with `--legacy-random-stream`, which v8-calx identified; not a four-state effect). The `abr_reg`
+`rd_ack` `%Error` flood of v8-calhang fix 2 is gone (0 lines). No `%Warning`/`%Error` line at all.
+
+What is left of the 5.0x (23.5 G, first 50 us): the testbench threads (`fi0_47`, `fi0_48` and the 549 `Timed` units: they compute on heap `BitVec`s in four-state,
+on typed integers in two-state; 58 % of the window, 74 % of the whole run) and one 1.3 MB cluster function `dc1443` (24 % of the window, 5 % of the run) that
+selects 512-bit slices at run-time offsets out of 12 288-bit `BitVec` values (the NTT delay lines: `bvq_wide(12818, ..)`, `ops::extract`). Typed (`Qn`) bodies
+for event-driven four-state code, and a composed select (`Extract` of an `Extract` of a wide read) for the second, are the next two steps; neither was started.
+
+VeeR-EL2 `dhry +iterations=100`, LRM default four-state, native, first 2 000 000 ticks (the default run does not finish in 300 s in either binary: the unfixed
+testbench's TRST X, v8-xchain): `instructions:u` base 7.1005e9, branch 7.0951e9 (-0.08 %). Generated code of `--two-state` EL2 and BlackParrot 1x1 (gen-only,
+`Cargo.toml`/`Cargo.lock` excluded) is byte-identical to the base (`diff -r`: no output); every change is under `quad_w`/four-state conditions.
+
+Gates on the final commit: `cargo fmt --all -- --check` clean; `cargo clippy --workspace --exclude carc-passes --exclude carc-ast --exclude carc-emit
+--exclude carc-sched --all-targets --release -- -D warnings` clean; `tests/xspec.rs` with `CARC_XB_CHECK=1`: 52 passed, 2 ignored (the seven new reducers are red with
+their switch); scheduling-filter regress (401 tests), base against branch: native 288 / 288 pass, interpreter 272 / 272, with `CARC_REGRESS_LRM=1` native 256 / 256,
+interpreter 246 / 246, no pass -> non-pass in any of the four.

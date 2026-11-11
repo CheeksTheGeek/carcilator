@@ -9544,7 +9544,6 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             );
             let _ = writeln!(calls, "    nb_chk{k}(s, what);");
         }
-        let mut calls = calls;
         for c in 0..xs.sets.len().div_ceil(128) {
             let _ = writeln!(calls, "    cx_chk{c}(s, what);");
         }

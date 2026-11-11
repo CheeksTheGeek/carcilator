@@ -4485,7 +4485,13 @@ fn plan_with(
     let cold_s = |u: &UnitRef| -> String {
         let key = (insts[&u.inst].def.index(), u.unit.index());
         let c = call(u);
-        if dual_info.contains_key(&key) && std::env::var_os("CARC_XCOLD_WRAP").is_none() {
+        // a level-sensitive unit (`always @(s)`) is called through its guard: the first call only records the
+        // previous values of the event terms (no change at initialisation, LRM 9.4.2); the four-state body
+        // is behind the guard, so calling it directly would count the initial value as a change
+        if dual_info.contains_key(&key)
+            && !level_info.contains_key(&key)
+            && std::env::var_os("CARC_XCOLD_WRAP").is_none()
+        {
             c.replacen('(', "_s(", 1)
         } else {
             c

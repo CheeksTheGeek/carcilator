@@ -3990,6 +3990,7 @@ impl<'a> Fast<'a> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn store_qk(
         &mut self,
         pre: &str,
@@ -4011,6 +4012,7 @@ impl<'a> Fast<'a> {
         Ok(st)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn store_qk_plain(
         &mut self,
         pre: &str,

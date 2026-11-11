@@ -1417,3 +1417,83 @@ fn unit_entry_tests_merge_the_bitmap_bits_by_word() {
         "the entry tests are not merged: {on} byte accesses of the bitmap with the pass, {off} without"
     );
 }
+
+/// The `steps` a cluster of the `CARC_PROF_CL=<prefix>` map holds, largest first.
+fn cluster_sizes(prefix: &std::path::Path) -> Vec<usize> {
+    let map = std::fs::read_to_string(prefix).expect("CARC_PROF_CL map");
+    let mut v: Vec<usize> = map
+        .lines()
+        .filter_map(|l| {
+            let r = l.split_whitespace().nth(3)?;
+            let (a, b) = r.split_once('-')?;
+            Some(b.parse::<usize>().ok()? - a.parse::<usize>().ok()?)
+        })
+        .collect();
+    v.sort_unstable_by(|a, b| b.cmp(a));
+    v
+}
+
+/// lane v8-xpers: a design with two-plane variables is scheduled in clusters of 10 steps (a cluster that takes its slow sequence runs the
+/// entry tests and the four-state body of every one of its units: EL2 at the LRM default 5.73 G -> 4.68 G instructions), a two-state
+/// one in clusters of 32. Native equals the interpreter with X and Z in the data at the small size; `CARC_CLUSTER=32` (generation time)
+/// is the old size: the map then holds one cluster of all the steps, and the check that no cluster is larger than 8 steps must fail.
+#[test]
+fn four_state_designs_are_scheduled_in_small_clusters() {
+    let _env = env_lock();
+    let name = "xpers_clusters";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let dir = std::env::temp_dir().join(format!("xpers-cl-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut sizes: Vec<Vec<usize>> = Vec::new();
+    for (tag, four, cl) in [
+        ("four", true, None),
+        ("old", true, Some("32")),
+        ("two", false, None),
+    ] {
+        let prefix = dir.join(format!("pcl_{tag}"));
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::set_var("CARC_XB_CHECK", "1");
+            std::env::set_var("CARC_PROF_CL", &prefix);
+            match cl {
+                Some(n) => std::env::set_var("CARC_CLUSTER", n),
+                None => std::env::remove_var("CARC_CLUSTER"),
+            }
+        }
+        let d = elaborate_with(&path, four, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("{name}_{tag}"));
+        unsafe {
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_CLUSTER");
+        }
+        assert_eq!(
+            want, got,
+            "{name} ({tag}): native differs from the interpreter"
+        );
+        if four {
+            assert!(
+                got.1.contains('x'),
+                "{name}: the output has no X:\n{}",
+                got.1
+            );
+        }
+        sizes.push(cluster_sizes(&prefix));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        sizes[0].len() >= 2 && sizes[0][0] <= 10,
+        "four-state clusters {:?}: none may hold more than 10 steps",
+        sizes[0]
+    );
+    assert!(
+        sizes[1][0] > 10,
+        "with CARC_CLUSTER=32 the largest cluster holds {} steps: the reducer does not see the cluster size",
+        sizes[1][0]
+    );
+    assert!(
+        sizes[2][0] > 10,
+        "a two-state design keeps clusters of 32 steps: {:?}",
+        sizes[2]
+    );
+}

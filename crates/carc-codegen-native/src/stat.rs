@@ -4983,11 +4983,7 @@ fn plan_with(
         }
         let (order, starts): (Vec<usize>, Option<Vec<usize>>) = if cone_on {
             // the schedule's own order; the fixed clusters of `CARC_CLUSTER` steps merged where busy
-            let cs: usize = std::env::var("CARC_CLUSTER")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .filter(|v: &usize| *v >= 1)
-                .unwrap_or(32);
+            let cs: usize = cluster_steps();
             (
                 (0..rw.len()).collect(),
                 Some(crate::fuse::cone_groups(&dom, cs)),
@@ -5014,11 +5010,7 @@ fn plan_with(
             (o, Some(starts))
         } else if let Some(pgo) = &pgo {
             // activity classes from the profile (`CARC_PGO`), cluster size as below
-            let cs: usize = std::env::var("CARC_CLUSTER")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .filter(|v: &usize| *v >= 1)
-                .unwrap_or(32);
+            let cs: usize = cluster_steps();
             let class: Vec<u32> = (0..rw.len())
                 .map(|i| crate::fuse::activity_class(profile_wakes(pgo, i)))
                 .collect();
@@ -5057,11 +5049,7 @@ fn plan_with(
             });
             (order, starts)
         } else if clksep_on && crate::fuse::order_mode() == 0 {
-            let cs: usize = std::env::var("CARC_CLUSTER")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .filter(|v: &usize| *v >= 1)
-                .unwrap_or(32);
+            let cs: usize = cluster_steps();
             let class: Vec<u32> = if crate::fuse::rdsep_mode() != 0 {
                 // `CARC_RDSEP`: a class per dominant read (`fuse::read_classes`)
                 let mut clock = vec![false; ids.len()];
@@ -5907,11 +5895,7 @@ fn plan_with(
     };
     // Steps are evaluated in clusters of `cs` consecutive steps of the topological order: one
     // dirty bit per cluster, the outputs compared once per cluster instead of once per step.
-    let cs: usize = std::env::var("CARC_CLUSTER")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|v: &usize| *v >= 1)
-        .unwrap_or(32);
+    let cs: usize = cluster_steps();
     // Branch-free marks (a changed flag as a mask, one OR per dirty word) instead of one
     // data-dependent branch per output: `CARC_OLD_MARKS=1` (generation time) keeps the branches.
     let cl_bf = std::env::var_os("CARC_OLD_MARKS").is_none();
@@ -12938,6 +12922,25 @@ fn wide_candidates(
     }
     out
 }
+
+/// Steps per cluster: `CARC_CLUSTER`, else 32 for a design without two-plane variables and `XCLUSTER_STEPS` (10) for one with them. A cluster
+/// that takes its slow sequence runs the entry tests and the four-state body of every one of its units, so the clusters of a
+/// design whose data paths hold X for long (EL2 at the LRM default: the I-cache and ICCM read paths) are cheaper the fewer
+/// units each one holds, where the clusters of a known design pay for each cluster's own guard, snapshots and marks.
+pub(crate) fn cluster_steps() -> usize {
+    std::env::var("CARC_CLUSTER")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v: &usize| *v >= 1)
+        .unwrap_or(if crate::fast::quad_native_any() {
+            XCLUSTER_STEPS
+        } else {
+            32
+        })
+}
+
+/// Steps per cluster of a design with two-plane variables (see [`cluster_steps`]).
+const XCLUSTER_STEPS: usize = 10;
 
 /// The sets of bits of the X-present bitmap that cluster functions test (the guard, the unknown-plane compare of the
 /// outputs, the epilogue), each with a counter `s.cx[k]` of its set bits that every flip of a bit updates

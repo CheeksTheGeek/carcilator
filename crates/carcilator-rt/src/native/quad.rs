@@ -1174,8 +1174,8 @@ fn xs_cl_dump() {
     for (c, f, s) in t.iter().take(top) {
         eprintln!("CARC_XCL cluster={c} fast={f} slow={s}");
     }
-    for c in 0..4096usize {
-        let b = XS_CLB[c].load(Relaxed);
+    for (c, b) in XS_CLB.iter().enumerate() {
+        let b = b.load(Relaxed);
         if b > 0 {
             eprintln!("CARC_XCL bail cluster={c} bails={b}");
         }

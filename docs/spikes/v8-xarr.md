@@ -63,3 +63,17 @@ the four-state body's). Constant-index reads keep their per-element entry test (
 the raw `xb_put`, bypassing the cluster counters `s.cx[]` (counter != bits under `CARC_XB_CHECK` as soon as a wide split variable
 is stored by a four-state body that sits in a counted set). `body/dynq.rs emit_store_typed_q` stored a wide split variable through
 `&mut w.sd.v<N>`, which `qsplit.rs` refuses (every design with a testbench writing a >64-bit four-state variable failed to build).
+
+## 3. Reducers (`tests/xspec.rs`, native == interpreter with `CARC_XB_CHECK=1`)
+
+| test | SV | covers |
+|---|---|---|
+| `wide_four_state_rams_have_a_per_array_x_bit` | `xarr_wide_ram.sv` | 100- and 200-bit RAMs: initial X, known fill, X into one element after many X-free cycles read by another process (comb, constant and run-time index, clocked reader), X overwritten by known data, X index write (writes nothing), NBA of X, part-select store of X, index past the end |
+| `long_narrow_arrays_and_whole_array_copies_have_a_per_array_x_bit` | `xarr_narrow_long.sv` | 200 x 8-bit array at a run-time index (was "too long for the entry test"), whole-array blocking and non-blocking copies of 70-bit arrays |
+| `testbench_stores_into_four_state_arrays_set_their_bit` | `xarr_event.sv` | `initial` block stores (event-driven emitter) of X and known data into a 100-bit and an 8-bit array read by static units, at `--x-initial 0` |
+| `without_setting_the_bit_on_a_four_state_store_the_wide_ram_reducer_fails` | `xarr_wide_ram.sv` | `CARC_XARR_UNSAFE=noset`: differs from the interpreter (red) |
+| `without_setting_the_bit_on_a_testbench_store_the_event_reducer_fails` | `xarr_event.sv` | `CARC_XARR_UNSAFE=noevent`: differs (red) |
+| `a_rescan_that_clears_without_looking_fails_the_wide_ram_reducer` | `xarr_wide_ram.sv` | `CARC_XARR_UNSAFE=blind`: the rescan clears the bit while X is present: differs (red) |
+
+`$readmemh` into a four-state array: the event-driven emitter stores through the generic element store (covered by the testbench-store
+reducer); the static `emit_readmem` has no two-plane path and is not reached for quad arrays by a reducer (no file-driven reducer).

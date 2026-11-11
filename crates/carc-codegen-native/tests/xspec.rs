@@ -500,6 +500,14 @@ fn unique_report_of_a_persistent_x_selector() {
     assert_eq!(n, 1, "one report expected, got {n}:\n{out}");
 }
 
+/// A `logic` interface clock connected to a `bit` clock: the port copy (a cast) must run, or a
+/// task waiting `@(posedge clk)` inside the interface never wakes (LRM 23.3.3.2, 9.4.2).
+#[test]
+fn interface_clock_wait_through_a_cast_copy() {
+    let out = reducer("xspec_iface_clk_wait", false);
+    assert!(out.contains("done n=3 t=25"), "{out}");
+}
+
 #[test]
 #[ignore]
 fn show_output() {

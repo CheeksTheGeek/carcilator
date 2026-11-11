@@ -1705,6 +1705,22 @@ pub(crate) enum Off {
     Dyn(String),
 }
 
+/// A store window `[off +: w]` of a `qw`-bit variable that is partly outside it (LRM 11.5.1: the bits inside are
+/// written, the bits outside are ignored) is a run-time window for the clipping store; a constant window wholly
+/// outside stays `Off::Const` (the stores drop it).
+fn clip_off(off: &Off, w: u32, qw: u32) -> Off {
+    match off {
+        Off::Const(c)
+            if (*c < 0 || (*c as u64) + u64::from(w) > u64::from(qw))
+                && *c + i64::from(w) > 0
+                && *c < i64::from(qw) =>
+        {
+            Off::Dyn(format!("Some({c}i64)"))
+        }
+        o => o.clone(),
+    }
+}
+
 /// Name, parameters (variable, direction, width) and result width of a generated function.
 struct EnsuredFn {
     name: String,
@@ -4260,22 +4276,23 @@ impl<'a> Fast<'a> {
         let (qw, w) = (l.root_w, l.w);
         let phys = qf_phys(qw);
         let whole = matches!(l.off, Off::Const(0)) && w == qw;
+        let loff = clip_off(&l.off, w, qw);
         self.wr
             .push((pre.to_string(), v, o, nba, self.multi || !whole));
         let x = self.root_expr(&l.root, nba);
         if !nba {
             // the planes of the variable: the value plane takes the value, the unknown bits written clear
-            return Ok(Self::store_qk_split(pre, v, qw, &l.off, w, val, vw));
+            return Ok(Self::store_qk_split(pre, v, qw, &loff, w, val, vw));
         }
         if nshadow_split(qw) && xbit(v).is_some() {
-            return Ok(Self::store_qk_nshadow(pre, v, qw, &l.off, w, val, vw));
+            return Ok(Self::store_qk_nshadow(pre, v, qw, &loff, w, val, vw));
         }
         if qw > MAX_QUAD {
             return Ok(Self::store_qk_wide(
                 &format!("{x}[..{}]", kw(qw)),
                 &format!("{x}[{}..]", kw(qw)),
                 qw,
-                &l.off,
+                &loff,
                 w,
                 val,
                 vw,
@@ -4285,7 +4302,7 @@ impl<'a> Fast<'a> {
         let nv = conv(val, vw, w);
         let t = ty(phys);
         // the written bits become known: their unknown-plane bits are cleared with the value bits
-        Ok(match &l.off {
+        Ok(match &loff {
             _ if whole => format!("{x} = ({nv}) as {t};\n"),
             Off::Never => String::new(),
             Off::Const(c) if *c < 0 || (*c as u64) + u64::from(w) > u64::from(qw) => String::new(),
@@ -4300,7 +4317,7 @@ impl<'a> Fast<'a> {
             Off::Dyn(e) => {
                 let m = mask_u128(!0, w);
                 format!(
-                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {x} = ({x} & !(m | (m << {qw}))) | (({nv} as {t}) << lb); }} }}\n",
+                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {x} = ({x} & !(m | (m << {qw}))) | (({nv} as {t}) << lb); }} else {{ let mk = setb(0, {qw}, lb, {w}, {m}u128) as {t}; let nvc = setb(0, {qw}, lb, {w}, ({nv}) as u128) as {t}; {x} = ({x} & !(mk | (mk << {qw}))) | nvc; }} }}\n",
                     lit(m, phys)
                 )
             }
@@ -4338,7 +4355,7 @@ impl<'a> Fast<'a> {
             Off::Dyn(e) => {
                 let m = mask_u128(!0, w);
                 format!(
-                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {vf} = ({vf} & !m) | (({nv} as {t}) << lb); if {g} {{ {xf} &= !m; {sync} }} }} }}\n",
+                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {vf} = ({vf} & !m) | (({nv} as {t}) << lb); if {g} {{ {xf} &= !m; {sync} }} }} else {{ let m = setb(0, {qw}, lb, {w}, {m}u128) as {t}; {vf} = ({vf} & !m) | (setb(0, {qw}, lb, {w}, ({nv}) as u128) as {t}); if {g} {{ {xf} &= !m; {sync} }} }} }}\n",
                     lit(m, qw)
                 )
             }
@@ -4378,8 +4395,9 @@ impl<'a> Fast<'a> {
             Off::Dyn(e) => {
                 let m = mask_u128(!0, w);
                 format!(
-                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {vf} = ({vf} & !m) | (({nv} as {t}) << lb); {} }} }}\n",
+                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {vf} = ({vf} & !m) | (({nv} as {t}) << lb); {} }} else {{ let m = setb(0, {qw}, lb, {w}, {m}u128) as {t}; {vf} = ({vf} & !m) | (setb(0, {qw}, lb, {w}, ({nv}) as u128) as {t}); {} }} }}\n",
                     lit(m, qw),
+                    xb_known_store(pre, v, qw, false, &format!("{xf} &= !m;")),
                     xb_known_store(pre, v, qw, false, &format!("{xf} &= !m;"))
                 )
             }
@@ -4445,10 +4463,8 @@ impl<'a> Fast<'a> {
             }
             Off::Const(c) if *c < 0 || (*c as u64) + u64::from(w) > u64::from(qw) => String::new(),
             Off::Const(c) => format!("{{ {} }}\n", put(&c.to_string())),
-            Off::Dyn(e) => format!(
-                "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {} }} }}\n",
-                put("lb")
-            ),
+            // `w_put` / `w_ins` write the bits inside the variable and ignore the others (LRM 11.5.1)
+            Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
         }
     }
 
@@ -4700,7 +4716,7 @@ impl<'a> Fast<'a> {
                 format!("let ex = &mut {pre}.v{v}[{p}]; *ex = (*ex & !mk) | nv;")
             };
             format!(
-                "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let mk: {t} = (({ones}u128 as {t}) << lb) | (({ones}u128 as {t}) << (lb + {qw})); let nv: {t} = ((({nv}) as {t}) & ({ones}u128 as {t})) << lb; {apply} }} }}\n"
+                "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let mk: {t} = (({ones}u128 as {t}) << lb) | (({ones}u128 as {t}) << (lb + {qw})); let nv: {t} = ((({nv}) as {t}) & ({ones}u128 as {t})) << lb; {apply} }} else {{ let mk1 = setb(0, {qw}, lb, {w}, {ones}u128) as {t}; let mk: {t} = mk1 | (mk1 << {qw}); let nv: {t} = setb(0, {qw}, lb, {w}, ({nv}) as u128) as {t}; {apply} }} }}\n"
             )
         };
         let at = |lb: &str| match lin {

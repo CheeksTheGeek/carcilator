@@ -1343,12 +1343,12 @@ impl Fast<'_> {
         let one = |p: &str, lb: &str| {
             if nba && typed {
                 format!(
-                    "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {qpe}{pre}.q{v}.push(({p}, {QP}::qa_put_q::<{n}, {}, {w}>({qw}, lb, {val}), {QP}::qa_mask_w::<{n}>({qw}, lb, {w}))); }} }}\n",
+                    "{{ let lb: i64 = {lb}; {qpe}{pre}.q{v}.push(({p}, {QP}::qa_put_q::<{n}, {}, {w}>({qw}, lb, {val}), {QP}::qa_mask_w::<{n}>({qw}, lb, {w}))); }}\n",
                     plane_ty(w)
                 )
             } else if nba {
                 format!(
-                    "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {qpe}{pre}.q{v}.push(({p}, {RT}::qa_put::<{n}>({qw}, lb, &{val}), {RT}::qa_mask::<{n}>({qw}, lb, {w}))); }} }}\n"
+                    "{{ let lb: i64 = {lb}; {qpe}{pre}.q{v}.push(({p}, {RT}::qa_put::<{n}>({qw}, lb, &{val}), {RT}::qa_mask::<{n}>({qw}, lb, {w}))); }}\n"
                 )
             } else if typed && whole {
                 qfield::write_limbs(&format!("{pre}.v{v}[{p}]"), &val)
@@ -1358,7 +1358,7 @@ impl Fast<'_> {
                 format!("{RT}::stq_wide(&mut {pre}.v{v}[{p}], &{val}, {qw});\n")
             } else {
                 format!(
-                    "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let mut o = {RT}::bvq_wide({qw}, &{pre}.v{v}[{p}]); o.set_slice(lb, &{val}); {RT}::stq_wide(&mut {pre}.v{v}[{p}], &o, {qw}); }} }}\n"
+                    "{{ let lb: i64 = {lb}; let mut o = {RT}::bvq_wide({qw}, &{pre}.v{v}[{p}]); o.set_slice(lb, &{val}); {RT}::stq_wide(&mut {pre}.v{v}[{p}], &o, {qw}); }}\n"
                 )
             }
         };
@@ -1394,7 +1394,7 @@ impl Fast<'_> {
                 format!("let ex = &mut {pre}.v{v}[{p}]; *ex = (*ex & !mk) | nv;")
             };
             format!(
-                "{{ let q = {q}; let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let mk: {t} = (({ones}u128 as {t}) << lb) | (({ones}u128 as {t}) << (lb + {qw})); let nv: {t} = ((q.v as {t}) << lb) | ((q.u as {t}) << (lb + {qw})); {apply} }} }}\n"
+                "{{ let q = {q}; let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let mk: {t} = (({ones}u128 as {t}) << lb) | (({ones}u128 as {t}) << (lb + {qw})); let nv: {t} = ((q.v as {t}) << lb) | ((q.u as {t}) << (lb + {qw})); {apply} }} else {{ let mk1 = setb(0, {qw}, lb, {w}, {ones}u128) as {t}; let mk: {t} = mk1 | (mk1 << {qw}); let nv: {t} = (setb(0, {qw}, lb, {w}, q.v as u128) as {t}) | ((setb(0, {qw}, lb, {w}, q.u as u128) as {t}) << {qw}); {apply} }} }}\n"
             )
         };
         let at = |lb: &str| match lin {

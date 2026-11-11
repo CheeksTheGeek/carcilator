@@ -40,6 +40,14 @@ pub(crate) const BIG_FN_BYTES: usize = 384 << 10;
 /// [`Lib::mid`]); measured: 4.2 MB at -O1 in 5 minutes and 1.8 GB.
 pub(crate) const MID_FN_BYTES: usize = 6 << 20;
 
+/// A function, or an `impl` (the constructor of the state struct: XiangShan four-state, `D0::new` is a 17 MB struct
+/// literal, 354 s at -O1 and 5 s at -O0), of at least [`HUGE_FN_BYTES`]. `CARC_NO_HUGE_IMPL=1` counts functions only.
+fn is_huge_item(n: &Node) -> bool {
+    n.text.len() >= HUGE_FN_BYTES
+        && (n.kind == Kind::Fn
+            || (n.kind == Kind::Impl && std::env::var_os("CARC_NO_HUGE_IMPL").is_none()))
+}
+
 /// Huge generated functions that are not hot (the error report, the scan of the dirty
 /// list: 0.1 % of the run time): they stay at opt-level 0 whatever their size.
 fn is_cold_huge_name(n: &str) -> bool {
@@ -858,11 +866,9 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         .iter()
         .map(|comp| {
             isolate_huge
-                && comp.iter().any(|&g| {
-                    gnodes[g as usize]
-                        .iter()
-                        .any(|&i| nodes[i].kind == Kind::Fn && nodes[i].text.len() >= HUGE_FN_BYTES)
-                })
+                && comp
+                    .iter()
+                    .any(|&g| gnodes[g as usize].iter().any(|&i| is_huge_item(&nodes[i])))
         })
         .collect();
     let comp_size: Vec<usize> = comps
@@ -1279,18 +1285,18 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                 "\n#[allow(unused_imports)]\npub mod m{m} {{\nuse super::*;\n{body}\n}}\n"
             ));
         }
-        let huge = gs.iter().any(|&g| {
-            gnodes[g as usize]
-                .iter()
-                .any(|&i| nodes[i].kind == Kind::Fn && nodes[i].text.len() >= HUGE_FN_BYTES)
-        });
+        let huge = gs
+            .iter()
+            .any(|&g| gnodes[g as usize].iter().any(|&i| is_huge_item(&nodes[i])));
         let mid = huge && std::env::var_os("CARC_NO_MID_OPT").is_none() && {
             let mut all_mid = true;
             for &g in gs {
                 for &i in &gnodes[g as usize] {
                     let n = &nodes[i];
-                    if n.kind == Kind::Fn && n.text.len() >= HUGE_FN_BYTES {
-                        all_mid &= n.text.len() < MID_FN_BYTES
+                    if is_huge_item(n) {
+                        // an `impl` this big is a constructor (`D0::new`: a 17 MB struct literal): run-once code
+                        all_mid &= n.kind == Kind::Fn
+                            && n.text.len() < MID_FN_BYTES
                             && !n.name.as_deref().is_some_and(is_cold_huge_name);
                     }
                 }
@@ -2217,5 +2223,46 @@ mod tests {
         let off = split(&src, "t", 20_000, 100_000).expect("split");
         unsafe { std::env::remove_var("CARC_NO_BIG_OPT") };
         assert!(off.libs.iter().all(|l| !l.big));
+    }
+
+    /// The constructor of the state struct (an `impl` of a megabyte or more: XiangShan four-state, 17 MB, 354 s at -O1 and
+    /// 5 s at -O0) builds at opt-level 0 like a huge function. Red first with `CARC_NO_HUGE_IMPL=1`.
+    #[test]
+    fn a_huge_constructor_impl_is_built_at_opt_level_zero() {
+        let _g = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut src = String::from("#![allow(unused)]\npub struct W {\n");
+        let n = 40_000;
+        for i in 0..n {
+            src.push_str(&format!("    pub f{i}: u64,\n"));
+        }
+        src.push_str("}\nimpl W {\n    pub fn new() -> Self {\n        W {\n");
+        for i in 0..n {
+            src.push_str(&format!("            f{i}: 0x{i:x}u64,\n"));
+        }
+        src.push_str("        }\n    }\n}\n");
+        for i in 0..200 {
+            src.push_str(&format!("pub fn g{i}(w: &mut W) {{ w.f1 += {i}; }}\n"));
+        }
+        src.push_str("fn main() { let w = W::new(); }\n");
+        assert!(src.len() > HUGE_FN_BYTES, "{}", src.len());
+        let sp = split(&src, "t", 200_000, 100_000).expect("split");
+        let k = sp
+            .libs
+            .iter()
+            .position(|l| l.src.contains("pub fn new("))
+            .expect("the constructor's crate");
+        assert!(
+            lib_opt_is_huge(&sp.libs[k]),
+            "huge {} mid {}",
+            sp.libs[k].huge,
+            sp.libs[k].mid
+        );
+        // SAFETY: the tests that set generation-time variables hold `ENV`.
+        unsafe { std::env::set_var("CARC_NO_HUGE_IMPL", "1") };
+        let off = split(&src, "t", 200_000, 100_000).expect("split");
+        unsafe { std::env::remove_var("CARC_NO_HUGE_IMPL") };
+        assert!(off.libs.iter().all(|l| !lib_opt_is_huge(l)));
     }
 }

@@ -179,4 +179,5 @@ slow bodies `_s` +1175 (was +3630), libc +648, static_eval +422, BitVec +290, `_
 3. A guard on the bits actually read for variables of at most 128 bits (stage D): the I-cache/ICCM data and ECC cones read all
    their bits, so it does not help them; `exu_mp_pkt` and the two AHB ids (about 30 % of the slow runs at the default) are the
    candidates. Not measured.
-4. 1.4 G of the default's gap is start-up (reset and boot with most state X); not attacked.
+4. Start-up (1 iteration: 2.388 G x0, 3.211 G default, two-state 1.296 G; was 2.627 and 4.083) is 1.09 G of x0's remaining 3.12 G gap
+   and 1.92 G of the default's 5.65 G (reset and boot with most state X); not attacked separately.

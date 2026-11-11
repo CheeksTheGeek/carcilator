@@ -2001,6 +2001,15 @@ pub(crate) struct Fast<'a> {
     /// between): the select reads the limbs it needs (`qsel_wide`) and the whole value is never built. Value ->
     /// its place.
     wsel: HashMap<ValueId, Place>,
+    /// Reads of a whole split wide four-state variable that only selects of the same block use, with no store
+    /// between (`plan_qsel`): value -> (receiver, variable, width). The select reads the limbs it covers from the
+    /// planes in place and the whole variable is never copied (lane v8-xslow).
+    qsel: HashMap<ValueId, (String, usize, DefId, u32)>,
+    /// The selects of such a read that only selects of the same block use in turn: value -> (receiver, variable,
+    /// width of the variable, width of the select). They are held as an offset (`qsel1`, filled when emitted) and
+    /// read as one nested select.
+    qsel_mid: std::collections::HashSet<ValueId>,
+    qsel1: HashMap<ValueId, (String, usize, u32, u32, Off)>,
 }
 
 use carc_analyze::footprint::static_locals_fresh_in;
@@ -2392,6 +2401,9 @@ impl<'a> Fast<'a> {
             ldef: std::cell::Cell::new(None),
             bail: None,
             wsel: HashMap::new(),
+            qsel: HashMap::new(),
+            qsel_mid: std::collections::HashSet::new(),
+            qsel1: HashMap::new(),
         }
     }
 
@@ -3272,6 +3284,97 @@ impl<'a> Fast<'a> {
                 let p = p.clone();
                 if self.wide_qf_place(&p) {
                     self.wsel.insert(*value, p);
+                }
+            }
+        }
+    }
+
+    /// Find the reads of a whole split wide four-state variable that only selects of the same block use, with no store
+    /// between (see `qsel`), and the first-level selects of those that only selects of the same block use in turn
+    /// (`qsel_mid`).
+    fn plan_qsel(&mut self) {
+        if !self.quad
+            || xfast()
+            || self.proc.is_some()
+            || std::env::var_os("CARC_NO_QSEL").is_some()
+            || std::env::var_os("CARC_NO_QPLANES").is_some()
+        {
+            return;
+        }
+        let body = self.body;
+        // (block, position) of every use of a value; a terminator use has position `usize::MAX`
+        let mut uses: HashMap<ValueId, Vec<(usize, usize)>> = HashMap::new();
+        let mut at: HashMap<ValueId, (usize, usize)> = HashMap::new();
+        for (bi, blk) in body.blocks.iter().enumerate() {
+            for (j, v) in blk.ops.iter().enumerate() {
+                at.insert(*v, (bi, j));
+                body.values[*v]
+                    .op
+                    .operands(&mut |u| uses.entry(u).or_default().push((bi, j)));
+            }
+            blk.term
+                .operands(&mut |u| uses.entry(u).or_default().push((bi, usize::MAX)));
+        }
+        // does every use of `x` (at `(bi, i)`) select from it in its own block, with no store in between?
+        let only_selects = |me: &Self, x: ValueId, bi: usize, i: usize| -> bool {
+            let Some(us) = uses.get(&x) else {
+                return false;
+            };
+            let ops = &body.blocks[carc_ir::BlockId::new(bi)].ops;
+            us.iter().all(|&(ub, uj)| {
+                if ub != bi || uj == usize::MAX || uj <= i {
+                    return false;
+                }
+                let u = ops[uj];
+                let Op::Extract { value, lsb, .. } = &body.values[u].op else {
+                    return false;
+                };
+                *value == x
+                    && *lsb != x
+                    && me.is_q(u)
+                    && !ops[i + 1..uj].iter().any(|y| {
+                        matches!(
+                            body.values[*y].op,
+                            Op::Write { .. }
+                                | Op::Call { .. }
+                                | Op::SysCall(..)
+                                | Op::DpiCall { .. }
+                                | Op::Dpi(..)
+                        )
+                    })
+            })
+        };
+        for (r, vd) in body.values.iter_enumerated() {
+            let Op::Read(p @ Place::Var(_)) = &vd.op else {
+                continue;
+            };
+            let Some(&(bi, i)) = at.get(&r) else {
+                continue;
+            };
+            if !self.is_q(r) {
+                continue;
+            }
+            let Ok(l) = self.resolve(p) else {
+                continue;
+            };
+            let Root::QF(pre, v, o) = &l.root else {
+                continue;
+            };
+            if l.root_w <= MAX_QUAD
+                || l.w != l.root_w
+                || !matches!(l.off, Off::Const(0))
+                || !only_selects(self, r, bi, i)
+            {
+                continue;
+            }
+            self.qsel.insert(r, (pre.clone(), *v, *o, l.root_w));
+            for u in uses[&r]
+                .iter()
+                .map(|&(_, uj)| body.blocks[carc_ir::BlockId::new(bi)].ops[uj])
+            {
+                let &(_, uj) = &at[&u];
+                if only_selects(self, u, bi, uj) {
+                    self.qsel_mid.insert(u);
                 }
             }
         }
@@ -4973,6 +5076,11 @@ impl<'a> Fast<'a> {
             }
             // a read only a select next to it uses: the select reads what it needs (`emit_op_wq`)
             Op::Read(_) if self.wsel.contains_key(&vid) => {}
+            // a read only selects next to it use: they read the planes in place (`plan_qsel`)
+            Op::Read(_) if self.qsel.contains_key(&vid) => {
+                let (pre, v, o, _) = self.qsel[&vid].clone();
+                self.rd.push((pre, v, o));
+            }
             Op::Read(p) if self.is_wq(vid) || (self.quad && self.wide_qf_place(p)) => {
                 self.read_wq(vid, p)?
             }
@@ -6818,6 +6926,7 @@ impl<'a> Fast<'a> {
         }
         self.plan_alias();
         self.plan_wsel();
+        self.plan_qsel();
         if !self.multi {
             self.plan_sink(&body.blocks[entry].ops);
         } else {

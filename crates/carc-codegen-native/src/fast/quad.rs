@@ -306,6 +306,11 @@ impl Fast<'_> {
     /// The operations of a body with four-state values (see the module doc).
     pub(super) fn emit_op_q(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
         if let Op::Extract { value, lsb, width } = &vd.op
+            && (self.qsel.contains_key(value) || self.qsel1.contains_key(value))
+        {
+            return self.emit_qsel(vid, *value, *lsb, *width);
+        }
+        if let Op::Extract { value, lsb, width } = &vd.op
             && let Some((f, qw)) = self.lazy_wq.get(value).cloned()
         {
             let Ok(Off::Const(c)) = self.index_of(*lsb) else {
@@ -627,6 +632,13 @@ impl Fast<'_> {
                 };
                 l.off = l.off.add(idx);
                 l.w = *width;
+                if self.is_q(vid) && *width <= QMAX && std::env::var_os("CARC_NO_QPLANES").is_none()
+                {
+                    // a Qn of at most 1024 bits: the limbs the select covers are read from the planes in place,
+                    // no `BitVec` (a heap allocation and a conversion back)
+                    let e = self.place_q(&l, w, four)?;
+                    return self.setq(vid, &e);
+                }
                 let e = self.place_wbv(&l, w, four)?;
                 self.setbv(vid, &e)?;
             }
@@ -684,12 +696,25 @@ impl Fast<'_> {
             format!("BitVec::zero({})", l.w)
         };
         let f = format!("{pre}.v{v}");
-        let whole = format!("carcilator_rt::native::quad::bvq_wide({qw}, &{f})");
+        let planes = std::env::var_os("CARC_NO_QPLANES").is_none();
+        let (pv, px) = (format!("{pre}.qv{v}"), format!("{pre}.qx{v}"));
+        let whole = if planes {
+            format!("carcilator_rt::native::quad::bvq_wide_pl({qw}, &{pv}, &{px})")
+        } else {
+            format!("carcilator_rt::native::quad::bvq_wide({qw}, &{f})")
+        };
         let sel = |lb: &str| {
-            format!(
-                "carcilator_rt::native::quad::qsel_wide(&{f}, {qw}, {lb}, {})",
-                l.w
-            )
+            if planes {
+                format!(
+                    "carcilator_rt::native::quad::qsel_wide_pl(&{pv}, &{px}, {qw}, {lb}, {})",
+                    l.w
+                )
+            } else {
+                format!(
+                    "carcilator_rt::native::quad::qsel_wide(&{f}, {qw}, {lb}, {})",
+                    l.w
+                )
+            }
         };
         let _ = k;
         let e = match &l.off {
@@ -801,6 +826,41 @@ impl Fast<'_> {
         }
         let e = self.place_wbv(&l, w, four)?;
         self.setbv(vid, &e)
+    }
+
+    /// A select of a read that `plan_qsel` left unmaterialised: of the whole split variable (read from its planes
+    /// in place), or of such a select (one nested select, `qsel2_pl`).
+    fn emit_qsel(&mut self, vid: ValueId, value: ValueId, lsb: ValueId, width: u32) -> Res<()> {
+        let (w, _, _) = self.qinfo(vid)?;
+        let off = self.index_of(lsb)?;
+        let to_w = |e: String| {
+            if w == width {
+                e
+            } else {
+                format!("{e}.ext{}()", targs(w))
+            }
+        };
+        if let Some((pre, v, _, qw)) = self.qsel.get(&value).cloned() {
+            if self.qsel_mid.contains(&vid) {
+                self.qsel1.insert(vid, (pre, v, qw, width, off));
+                return Ok(());
+            }
+            let e = qfield::read_planes(&pre, v, qw, &off, width);
+            return self.setq(vid, &to_w(e));
+        }
+        let Some((pre, v, qw, w1, off1)) = self.qsel1.get(&value).cloned() else {
+            return unsup("select of an unmaterialised read");
+        };
+        let (Some(o1), Some(o2)) = (Self::off_opt(&off1), Self::off_opt(&off)) else {
+            return self.setq(vid, &to_w(format!("{}::all_x()", qpath(width))));
+        };
+        let e = format!(
+            "(match ({o1}, {o2}) {{ (Some(a), Some(b)) => carcilator_rt::native::qp::qsel2_pl::<{}, {}, {w1}, {width}>(&{pre}.qv{v}, &{pre}.qx{v}, {qw}, a, b), _ => {}::all_x() }})",
+            plane_ty(w1),
+            plane_ty(width),
+            qpath(width)
+        );
+        self.setq(vid, &to_w(e))
     }
 
     /// May the whole read `vid` of the wide two-plane variable `v` (width `qw`) stay unmaterialised?
@@ -951,6 +1011,10 @@ impl Fast<'_> {
                     let base = qfield::read_split(pre, *v, l.root_w);
                     rooted(self, base, l.root_w)
                 } else {
+                    if std::env::var_os("CARC_NO_QPLANES").is_none() {
+                        // a split wide variable: the select reads the limbs it covers from the planes in place
+                        return Ok(ext(qfield::read_planes(pre, *v, l.root_w, &l.off, l.w)));
+                    }
                     // a wide variable: the generic text packs the planes (`qsplit.rs`) for the limb selects
                     let f = format!("{pre}.v{v}");
                     Ok(ext(self.field_sel(&f, l.root_w, &l.off, l.w)))
@@ -1242,6 +1306,47 @@ impl Fast<'_> {
         let Some((pre, v)) = split else {
             return self.store_qf_wide_on(x, l, value, whole);
         };
+        let (qw, lw) = (l.root_w, l.w);
+        if lw <= QMAX && (qw <= QMAX || !whole) && std::env::var_os("CARC_NO_QPLANES").is_none() {
+            // the planes are written in place (no packed copy of the variable, only the limbs the store covers)
+            if whole {
+                return Ok(qfield::write_planes(&pre, v, &self.sq(value, qw)?));
+            }
+            let q = self.sq(value, lw)?;
+            let put = |lb: &str| qfield::write_planes_bits(&pre, v, qw, lb, &q);
+            return Ok(match &l.off {
+                Off::Never => String::new(),
+                Off::Const(c) => put(&format!("{c}i64")),
+                Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
+            });
+        }
+        if std::env::var_os("CARC_NO_QPLANES").is_none() {
+            // wider than the typed limit: the `BitVec` of the stored bits goes into the planes in place (no packed
+            // copy of the variable, no `BitVec` of the whole of it for a part store)
+            const RT: &str = "carcilator_rt::native::quad";
+            let bv = format!("ops::fit({}.clone(), {lw}, true)", self.sbv(value)?);
+            let fin = |call: String| match crate::fast::xbit(v) {
+                None => format!("{{ let bvs = {bv}; {call}; }}\n"),
+                Some(b) => format!(
+                    "{{ let bvs = {bv}; let nz = {call}; {RT}::xb_put(&mut {pre}.xb, &mut {pre}.xn, {b}, nz); }}\n"
+                ),
+            };
+            if whole {
+                return Ok(fin(format!(
+                    "{RT}::stq_wide_pl(&mut {pre}.qv{v}, &mut {pre}.qx{v}, &bvs, {qw})"
+                )));
+            }
+            let put = |lb: &str| {
+                fin(format!(
+                    "{RT}::qput_wide_pl(&mut {pre}.qv{v}, &mut {pre}.qx{v}, {qw}, {lb}, &bvs)"
+                ))
+            };
+            return Ok(match &l.off {
+                Off::Never => String::new(),
+                Off::Const(c) => put(&format!("{c}i64")),
+                Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
+            });
+        }
         // a split variable: the packed field is built, stored into, and split again
         let body = self.store_qf_wide_on("t", l, value, whole)?;
         Ok(qfield::with_packed_wide(&pre, v, l.root_w, !whole, &body))

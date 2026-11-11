@@ -151,6 +151,51 @@ fn partial_ors_into_a_wide_variable_with_replication() {
     reducer("xgap_icloop", true);
 }
 #[test]
+fn wide_variables_are_read_and_written_on_their_planes() {
+    let out = reducer("xslow_planes", true);
+    assert!(
+        out.contains("fails=0") && !out.contains("FAIL"),
+        "a check of the reducer failed:\n{out}"
+    );
+    // no packed copy of a wide variable in front of a select or a store: only the planes are touched
+    let src = last_source();
+    assert!(
+        src.contains("qsel_pl::<") && src.contains("qput_pl("),
+        "the four-state bodies do not read and write the planes in place"
+    );
+    assert!(
+        src.contains("stq_wide_pl(") && src.contains("qput_wide_pl(") || src.contains("qput_pl("),
+        "the 1200-bit variable is not stored on its planes"
+    );
+    let bad = src.lines().find(|l| {
+        l.contains("quad::qpack::<")
+            && !l.contains("k.notify(")
+            // (the event-driven processes name the state `w.sd`: `BitVec` code, not a unit)
+            && !l.contains("w.sd")
+            && (l.contains("qsel::<")
+                || l.contains("qput(")
+                || l.contains("qsel_wide(")
+                || l.contains("bvq_wide(")
+                || l.contains("stq_wide("))
+    });
+    assert!(
+        bad.is_none(),
+        "a packed copy of a wide variable in front of a select or a store: {bad:?}"
+    );
+}
+/// A unit that reads a whole wide variable at a run-time index tests the X-present bit of the variable, not a scan of its
+/// unknown limbs: the plane is non-zero exactly when the bit is set, so the scan of all the limbs says the same
+/// (`CARC_NO_WHOLE_PLANE_BIT=1` at generation time brings the scans back and fails this test).
+#[test]
+fn a_test_of_a_whole_unknown_plane_is_the_bitmap_bit() {
+    reducer("xgap_icloop", true);
+    let src = last_source();
+    assert!(
+        !src.contains("iter().fold(0u64"),
+        "a whole unknown plane is scanned limb by limb in a guard"
+    );
+}
+#[test]
 fn loop_counters_in_range() {
     reducer("xgap_loop_ok", true);
 }
@@ -213,7 +258,10 @@ fn wide_four_state_copies_and_constant_selects_build_no_bitvec() {
     // the slow bodies move limbs: no whole-field BitVec conversion in front of a select or a copy
     let src = last_source();
     assert!(
-        src.contains("qsel::<") || src.contains("::from_field(&"),
+        src.contains("qsel::<")
+            || src.contains("qsel_pl::<")
+            || src.contains("::from_field(&")
+            || src.contains("::from_planes(&"),
         "no limb select in the four-state bodies"
     );
     // (only the notifications of waiters build a BitVec of a field)

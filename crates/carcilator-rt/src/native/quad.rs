@@ -747,6 +747,24 @@ pub fn xb_clr<const N: usize>(xb: &mut [u8; N], xn: &mut u64, b: usize) -> bool 
     true
 }
 
+/// The X-present bit `b` of a split variable after a partial store into it: `unk` says the stored value has an
+/// unknown bit (the plane is then not zero); otherwise the bit can only fall when it was set, and the plane is scanned
+/// then.
+#[inline(always)]
+pub fn xb_after_put<const N: usize>(
+    xb: &mut [u8; N],
+    xn: &mut u64,
+    b: usize,
+    qx: &[u64],
+    unk: bool,
+) {
+    if unk {
+        xb_put(xb, xn, b, true);
+    } else if xb[b >> 3] & (1u8 << (b & 7)) != 0 {
+        xb_put(xb, xn, b, plane_nz(qx));
+    }
+}
+
 /// Does a plane hold a non-zero limb?
 #[inline(always)]
 pub fn plane_nz(p: &[u64]) -> bool {
@@ -895,6 +913,81 @@ pub fn qsel_wide(f: &[u64], w: u32, lsb: i64, width: u32) -> BitVec {
         return BitVec::from_planes(width, &v, &u);
     }
     bvq_wide(w, f).sel(lsb, width)
+}
+
+/// [`bvq_wide`] of the two planes of a split wide variable (`K` limbs each).
+#[inline]
+pub fn bvq_wide_pl(w: u32, v: &[u64], u: &[u64]) -> BitVec {
+    BitVec::from_planes(w, v, u)
+}
+
+/// [`qsel_wide`] of the two planes of a split wide variable: only the limbs the select covers are read (lane
+/// v8-xslow).
+pub fn qsel_wide_pl(v: &[u64], u: &[u64], w: u32, lsb: i64, width: u32) -> BitVec {
+    let k = v.len();
+    if width > 0 && lsb >= 0 && lsb as u64 + u64::from(width) <= u64::from(w) {
+        let n = (width as usize).div_ceil(64);
+        let (mut rv, mut ru) = (vec![0u64; n], vec![0u64; n]);
+        for i in 0..n {
+            let o = lsb as usize + 64 * i;
+            let (l, sh) = (o / 64, (o % 64) as u32);
+            let (mut a, mut b) = (v[l] >> sh, u[l] >> sh);
+            if sh > 0 && l + 1 < k {
+                a |= v[l + 1] << (64 - sh);
+                b |= u[l + 1] << (64 - sh);
+            }
+            rv[i] = a;
+            ru[i] = b;
+        }
+        return BitVec::from_planes(width, &rv, &ru);
+    }
+    bvq_wide_pl(w, v, u).sel(lsb, width)
+}
+
+/// [`stq_wide`] into the two planes of a split wide variable; whether the unknown plane is not zero afterwards.
+pub fn stq_wide_pl(v: &mut [u64], u: &mut [u64], b: &BitVec, w: u32) -> bool {
+    let k = v.len();
+    let r;
+    let b = if b.width() == w {
+        b
+    } else {
+        r = b.resize(w);
+        &r
+    };
+    let (bv, bu) = (b.val_plane(), b.unk_plane());
+    let n = bv.len().min(k);
+    v[..n].copy_from_slice(&bv[..n]);
+    v[n..].fill(0);
+    u[..n].copy_from_slice(&bu[..n]);
+    u[n..].fill(0);
+    plane_nz(u)
+}
+
+/// Store the `BitVec` `b` (its own width) into the bits `[lsb +: width]` of the two planes of a split wide variable
+/// of logical width `w`, in place; the bits outside the variable are dropped (LRM 11.5.1). Whether the unknown
+/// plane is not zero afterwards.
+pub fn qput_wide_pl(v: &mut [u64], u: &mut [u64], w: u32, lsb: i64, b: &BitVec) -> bool {
+    let width = b.width();
+    if width > 0 && lsb >= 0 && lsb as u64 + u64::from(width) <= u64::from(w) {
+        let (l0, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
+        for (plane, src) in [(&mut *v, b.val_plane()), (&mut *u, b.unk_plane())] {
+            for (i, x) in src.iter().enumerate().take((width as usize).div_ceil(64)) {
+                let wd = (width - 64 * i as u32).min(64);
+                let m = if wd == 64 { !0u64 } else { (1u64 << wd) - 1 };
+                let x = *x & m;
+                let l = l0 + i;
+                plane[l] = (plane[l] & !(m << sh)) | (x << sh);
+                if sh > 0 && wd + sh > 64 {
+                    plane[l + 1] = (plane[l + 1] & !(m >> (64 - sh))) | (x >> (64 - sh));
+                }
+            }
+        }
+    } else {
+        let mut o = bvq_wide_pl(w, v, u);
+        o.set_slice(lsb, b);
+        stq_wide_pl(v, u, &o, w);
+    }
+    plane_nz(u)
 }
 
 /// The `Q` of bits `lsb +: width` (at most 128) of the wide two-plane field `f` of logical width

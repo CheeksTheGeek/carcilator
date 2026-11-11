@@ -731,11 +731,15 @@ psel_tests! {
 }
 
 /// A part select of an element of a packed array (or of a member of a packed struct) that is partly outside the
-/// element: the bits outside are not written and not spilt into the neighbouring element (LRM 11.5.1). The
-/// interpreter does it; the native emitters drop a select of a select that is partly outside the first (the bits
-/// inside should be written): known residual of lane v8-psel, so the test is ignored until it is fixed.
+/// element: the bits inside the element are written, the bits outside are ignored and not spilt into the
+/// neighbouring element (LRM 11.5.1). The first test is made of static units (always blocks), the second of an
+/// `initial` block (the event-driven emitter).
 #[test]
-#[ignore = "residual: native drops a part select of a select that is partly outside the first window"]
 fn psel_packed_array_elements() {
     psel("psel_elem_packed", 12);
+}
+
+#[test]
+fn psel_packed_array_elements_in_an_initial_block() {
+    psel("psel_elem_initial", 4);
 }

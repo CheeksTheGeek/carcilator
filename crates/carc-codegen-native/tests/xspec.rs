@@ -538,6 +538,19 @@ fn wide_four_state_variables_above_5632_bits_cross_the_boundary() {
     );
 }
 
+/// An edge term on a select of a four-state variable wider than 64 bits (the register blocks'
+/// `negedge hwif_in.reset_b`) is sampled as that bit's four-state value (LRM 9.4.2, table 9-2): the
+/// variable stays a native two-plane field and the units around it stay static.
+#[test]
+fn edges_on_selects_of_wide_four_state_variables() {
+    reducer("xthru_sel_edge", true);
+    let (units, dynamic) = (last_static_units(), last_dynamic_units());
+    assert!(
+        units >= 9 && dynamic <= 2,
+        "{units} static / {dynamic} dynamic units: the wide variable left the native fields"
+    );
+}
+
 #[test]
 #[ignore]
 fn show_output() {

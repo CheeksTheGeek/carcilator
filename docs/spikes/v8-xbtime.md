@@ -63,6 +63,23 @@ The `_s` bodies are packed with the `_f` bodies and wrappers in the same crates 
 
 Duplicate shapes: after replacing variable paths and literals by placeholders, EL2's 17146 `_s` bodies have 2740 distinct shapes (25 % of the bytes).
 
-## 2. Changes (all generic, no per-design rule)
+## 2. Changes (all generic, no per-design rule; each has an off switch and a unit test that is red with the switch set)
 
-See the commits; the table at the end gives the effect.
+| # | change | where | switch | what it fixes |
+|---|---|---|---|---|
+| 1 | `split_xs` runs `modsplit::split_modules` on the hot binary crate again | `crates.rs` (end of `split_xs`) | `CARC_NO_XMODSPLIT=1` | one codegen unit per crate (97 % of EL2's IR in `cgu.00`); EL2 four-state `n_top` 143 s -> 62 s wall, same user CPU |
+| 2 | start-up chunks (`eval_ico`, `static_settle`: the `ico*`/`set*`/`setc*` steps) call `u<d>_<u>_s` of a dual unit instead of the inlining wrapper | `stat.rs` (`steps`, new closure `cold_s`) | `CARC_XCOLD_WRAP=1` | 43 % of the hot crate's post-LLVM IR was code that runs once (EL2 `n_top` user CPU 172 s -> 122 s, IR after LLVM 4.39 M -> 2.52 M lines) |
+| 3 | `caller move` only while the critical chain of crates (bytes) does not grow | `crates.rs` (`split`) | `CARC_CALLER_MOVE_ALL=1` | XiangShan crate chain 88 -> 47 MB two-state, 235 -> 72 MB four-state (log line `caller move: N chunks stay {icochunk: N}`) |
+| 4 | a split crate holding a function of 384 KB or more (or a `mid` one: 1-6 MB) is built at opt-level 1 when the design's default is 2 | `crates.rs` (`Lib::big`), `lib.rs` (profile) | `CARC_NO_BIG_OPT=1`, `CARC_BIG_FN_BYTES` | XiangShan four-state `n_c88` (544 KB event process): 840 s wall / 1187 s CPU at -O2, 49 s / 64 s at -O1 (rustc re-run of the one crate); `n_c87` > 2000 s at -O2 (killed), 175 s at -O1 |
+| 5 | an `impl` of 1 MB or more (the state struct's constructor `D0::new`: a 17 MB struct literal in four-state XiangShan) is built at opt-level 0 and in a crate of its own | `crates.rs` (`is_huge_item`) | `CARC_NO_HUGE_IMPL=1` | `n_c3` 354 s at -O1, 5 s at -O0 |
+
+Lines touched in the files other lanes edit: `stat.rs` only in `steps` (new closure `cold_s`, 3 lines in `steps`); nothing in `fast*`, `qsplit.rs` or `body.rs`.
+`tools/bench/rtlmeter_carc.py`: `CARGO_BUILD_JOBS` is taken from the environment (it was forced to 4).
+
+Tried and rejected (measured): wrappers of the slow branch out of line (no change), `#[optimize(none)]` on the start-up chunks (-6 % only; change 2 removes the code instead),
+`opt-level` 1 for `n_top` (-12 % CPU, costs run time), `codegen-units` 48 (none), `_s` crates at opt-level 0 (EL2 default `dhry`: 11.7e9 -> 56.1e9 instructions, 4.8x: the four-state
+bodies are hot at the default), `-Zmir-opt-level=1` and `opt-level=s` for the `_s` crates (none). Not done: sharing `_s` bodies of one shape through a parameterised
+function (2740 distinct shapes of 17146 on EL2, 25 % of the bytes) because the `_s` bodies are hot at the default (above) and each call would pay for the parameter passing;
+a run-time-neutral version needs the emitter (`fast*`, `quad.rs`) to emit the shared body, which is another lane's file.
+
+## 3. Results

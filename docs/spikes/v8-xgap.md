@@ -140,3 +140,43 @@ placement offset fails it) and the reducer `xgap_icloop.sv` (the I-cache read-da
 boundary). On a 200 000-cycle microbench of that loop (`u0_1_s` is the unit): 2.539 G -> 1.851 G instructions (-27 %).
 What is left in that slow body is by-value copying of `Qn<L<K>>` values (43 % of its samples are `movaps`): it needs the nested
 `extract`s composed and `from_field(qpack(..))` made one read, not done.
+
+## 3. Result (EL2 `dhry +iterations=100`; builds of the base 668b605f and of this lane's 3fdda3f8 source, same host, CPU 25)
+
+`instructions:u` is the stable count; cycles are the minimum of 6 interleaved runs (the host is shared, the individual runs vary by up
+to 2x, so the cycle ratios below carry that uncertainty). Verilator = reference 5.053 two-state build of the same test.
+
+| | instr:u | min cycles:u | cycles / Verilator two-state | instr / our two-state |
+|---|---:|---:|---:|---:|
+| Verilator two-state | 4.248 G | 1.811 G | 1.00 | - |
+| ours two-state (`--two-state`) | 3.442 G | 1.057 G | 0.58 | 1.00 |
+| x0, base | 7.101 G | 2.732 G | 1.51 | 2.06 |
+| **x0, this lane** | **6.563 G** (-7.6 %) | **2.507 G** (-8.2 %) | **1.38** | **1.91** |
+| LRM default (TRST fix), base | 11.716 G | 4.705 G | 2.60 | 3.40 |
+| **LRM default, this lane** | **9.088 G** (-22.4 %) | **4.424 G** (-6.0 %) | **2.44** | **2.64** |
+
+stdout of both new builds equals the two-state one (and the base's). **The target (four-state <= Verilator two-state) is not met**: x0 is
+1.38x and the default 2.44x of Verilator's cycles. The instruction cut at the default (-2.6 G) is far larger than the cycle cut
+(-0.28 G): the removed work was high-IPC straight-line code in the slow bodies of the clusters that now take their fast branch;
+what remains is the L1d-heavy state (def 79 M L1d misses at the base) and the branchy cluster code.
+
+Where the default's gap sits now (class profile of the new build at 100 it, M instructions over two-state): dc +2645 (was +2874),
+slow bodies `_s` +1175 (was +3630), libc +648, static_eval +422, BitVec +290, `_f` +217, dynamic-part functions +173. x0: dc +1978
+(was +2387), static_eval +398, libc +315, dynamic +165, `_s` +147, `_f` +150.
+
+| design / config | base | this lane | stdout |
+|---|---:|---:|---|
+| E902 cmark `+iterations=20`, LRM default, instr:u | 7.018e11 (v8-xport's measurement at its tip) | **6.779e11** (-3.4 %) | identical to the xport run |
+| Vortex mini sgemm `+iterations=1`, LRM default, instr:u | measured below | 2.810e11 (cycles 2.336e11) | see below |
+
+### Not done, in order of what the profile says is left
+1. Shadow copy-in in `static_eval` (+0.4 G in both modes): 2277 of the 2293 group-level copy-ins of the default build have
+   `nwriters == 2` for a variable that has one writer, so they take the group-level path instead of the unit-level `ucopy`
+   (`stat.rs` near "The only static writer of the variable copies it just before it runs"); two-state has 8 such copy-ins. I did not
+   change it: both paths copy the same variables whenever the group fires, so I have no evidence it saves instructions, and a
+   proof needs an EL2 build.
+2. The by-value `Qn<L<K>>` copies of wide slow bodies (2.2) and `qpack`/`qunpack` per statement (libc +0.65 G).
+3. A guard on the bits actually read for variables of at most 128 bits (stage D): the I-cache/ICCM data and ECC cones read all
+   their bits, so it does not help them; `exu_mp_pkt` and the two AHB ids (about 30 % of the slow runs at the default) are the
+   candidates. Not measured.
+4. 1.4 G of the default's gap is start-up (reset and boot with most state X); not attacked.

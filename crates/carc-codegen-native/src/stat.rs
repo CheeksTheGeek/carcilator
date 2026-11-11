@@ -6966,6 +6966,19 @@ fn plan_with(
                     }
                 }
             }
+            // A native two-plane variable holds its unknown plane in the upper half of the object:
+            // a write to bits `lo..hi` changes those bits of both planes (X -> 0 changes only the
+            // unknown plane, which the value-plane range alone would never see: LRM 10.3.2, a
+            // continuous assignment follows every change of its source).
+            if unit == 8 && crate::fast::quad_w(d, top_def, carc_ir::VarId::new(v)).is_some() {
+                let half = size / 2;
+                let mirrored: Vec<(usize, usize)> = wr
+                    .iter()
+                    .filter(|(a, _)| *a < half)
+                    .map(|(a, b)| (a + half, (b + half).min(size)))
+                    .collect();
+                wr.extend(mirrored);
+            }
             wr.retain(|(a, b)| a < b);
             wr.sort_unstable();
             let mut out: Vec<(usize, usize)> = Vec::new();

@@ -318,7 +318,8 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
     if std::env::var_os("CARC_FWD_LOG").is_some() {
         let mut keys: Vec<usize> = out.map.keys().copied().collect();
         keys.sort_unstable();
-        for k in keys.into_iter().take(12) {
+        let all = std::env::var("CARC_FWD_LOG").is_ok_and(|v| v == "all");
+        for k in keys.into_iter().take(if all { usize::MAX } else { 12 }) {
             let nm = |v: usize| d.defs[def].vars[VarId::new(v)].name.as_str().to_string();
             eprintln!(
                 "fwd: v{k} {} <- v{} {}",

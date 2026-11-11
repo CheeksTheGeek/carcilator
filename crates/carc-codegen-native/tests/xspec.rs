@@ -1081,3 +1081,83 @@ fn many_changed_flags_come_back_from_the_out_of_line_slow_sequence() {
         "no cluster with more than 40 changed flags in the generated source"
     );
 }
+
+/// Static unit calls in the generated source (a dropped copy keeps its function but is never called).
+fn unit_calls(src: &str) -> usize {
+    let b = src.as_bytes();
+    let (mut n, mut from) = (0, 0);
+    while let Some(i) = src[from..].find("u0_") {
+        let s = from + i + 3;
+        let mut e = s;
+        while e < b.len() && b[e].is_ascii_digit() {
+            e += 1;
+        }
+        if e > s && src[e..].starts_with("(s)") && !src[..from + i].ends_with("fn ") {
+            n += 1;
+        }
+        from = s;
+    }
+    n
+}
+
+/// lane v8-xfwd: a static reader of a copy `assign b = a;` of a four-state variable reads `a` (both planes, as for a two-state field):
+/// the copies nothing reads any more leave the schedule. Native equals the interpreter with X and Z in the source, an X-only change
+/// of it, a chain with an X break, copies of a clock read through posedge/negedge with the clock going through X and Z, a clocked
+/// reader and a flop reading the copy of its own output. `CARC_NO_XFWD=1` (generation time) keeps the reads of the copies: more
+/// unit calls.
+#[test]
+fn readers_of_four_state_copies_read_the_source_and_the_copies_leave_the_schedule() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::remove_var("CARC_NO_XFWD");
+    }
+    let name = "xfwd_copy";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = unit_calls(&last_source());
+    unsafe { std::env::set_var("CARC_NO_XFWD", "1") };
+    let got_off = run_generated(&d, "xoff_fwdcopy");
+    let off = unit_calls(&last_source());
+    unsafe { std::env::remove_var("CARC_NO_XFWD") };
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: the output has no X and Z:\n{}",
+        got.1
+    );
+    assert!(
+        on > 0 && off > 0,
+        "static path taken: {on} {off} unit calls"
+    );
+    assert!(
+        on + 4 <= off,
+        "four-state copies still in the schedule: {on} unit calls with forwarding, {off} without"
+    );
+}
+
+/// Without the reads of the copies forwarded (`CARC_XFWD_UNSAFE=dropall`, unsound: the copy units are dropped and their readers keep
+/// reading them) the readers see a stale copy: the reducer must see it.
+#[test]
+fn dropping_the_copies_without_forwarding_the_reads_fails_the_copy_reducer() {
+    let _env = env_lock();
+    let name = "xfwd_copy";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_XFWD_UNSAFE", "dropall");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xdrop_fwdcopy");
+    unsafe { std::env::remove_var("CARC_XFWD_UNSAFE") };
+    assert_ne!(want, got, "{name}: dropping the copies changed nothing");
+}

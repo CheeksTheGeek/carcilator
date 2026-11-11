@@ -2400,7 +2400,11 @@ fn plan_with(
             let cont = matches!(unit.origin, UnitOrigin::Proc(_));
             let same_planes = quad_w(d, rd[0].2, carc_ir::VarId::new(rd[0].1))
                 == quad_w(d, wr[0].2, carc_ir::VarId::new(wr[0].1));
-            if w0.is_some() && wd(&rd[0]) == w0 && same_planes && (!cont || w0 == Some(1)) {
+            // (a one-bit four-state signal is a two-plane field of two bits: `quad_w` is its width)
+            let one_bit = w0 == Some(1)
+                || (crate::fast::xfwd_on()
+                    && quad_w(d, wr[0].2, carc_ir::VarId::new(wr[0].1)) == Some(1));
+            if w0.is_some() && wd(&rd[0]) == w0 && same_planes && (!cont || one_bit) {
                 alias_ok.insert((di, ui));
                 if cont {
                     alias_cont.insert((di, ui));
@@ -3488,6 +3492,10 @@ fn plan_with(
     // A forwarded copy nothing reads any more (no emitted read, trigger or event-driven use)
     for (b, u) in &cfwd.unit {
         let w = format!("s.v{b}");
+        if crate::fast::xfwd_unsafe() {
+            dead.insert((u.inst.index(), u.unit.index()));
+            continue;
+        }
         let trig_use = trig_cur
             .iter()
             .any(|t| *t == w || (!is_plain(t) && mentions(t, &w)));
@@ -3504,6 +3512,40 @@ fn plan_with(
     // The alias rules below (a copy dead when no unit reads its target, dynamic reads redirected to
     // the source) were decided for designs whose static units read the copy: keep deciding them as
     // if the forwarded reads were still there.
+    if std::env::var_os("CARC_FWD_LOG").is_some() {
+        let dead_copies = cfwd
+            .unit
+            .values()
+            .filter(|u| dead.contains(&(u.inst.index(), u.unit.index())))
+            .count();
+        eprintln!(
+            "carc-native: copy forwarding: {} copy units dead of {}",
+            dead_copies,
+            cfwd.unit.len()
+        );
+        if std::env::var("CARC_FWD_LOG").is_ok_and(|v| v == "all") {
+            for (b, u) in &cfwd.unit {
+                if !dead.contains(&(u.inst.index(), u.unit.index())) {
+                    let nm = d.defs[top_def].vars[carc_ir::VarId::new(*b)].name.as_str();
+                    let w = format!("s.v{b}");
+                    eprintln!(
+                        "fwd-live: v{b} {nm} (reads_all {} trig {} dyn_refs {} dyn_evt {} dyn_writes {} init {})",
+                        reads_all.contains(&w),
+                        trig_cur
+                            .iter()
+                            .any(|t| *t == w || (!is_plain(t) && mentions(t, &w))),
+                        dyn_refs.contains(b),
+                        dyn_evt.contains(b),
+                        dyn_writes.contains(b),
+                        init_refs.contains(b)
+                    );
+                    for t in trig_cur.iter().filter(|t| **t == w || mentions(t, &w)) {
+                        eprintln!("fwd-live-trig: {t}");
+                    }
+                }
+            }
+        }
+    }
     for b in &cfwd.was_read {
         reads_all.insert(format!("s.v{b}"));
     }

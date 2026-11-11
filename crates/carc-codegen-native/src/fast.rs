@@ -863,6 +863,17 @@ fn no_xalias() -> bool {
     std::env::var_os("CARC_NO_XALIAS").is_some()
 }
 
+/// `CARC_NO_XFWD=1` (generation time): readers of a two-plane copy do not read its source (copy forwarding stops at two-state fields).
+pub(crate) fn xfwd_on() -> bool {
+    std::env::var_os("CARC_NO_XFWD").is_none()
+}
+
+/// `CARC_XFWD_UNSAFE=dropall` (generation time, unsound, for the proof test): every forwarded copy unit is dropped but the readers of
+/// a two-plane copy keep reading the copy.
+pub(crate) fn xfwd_unsafe() -> bool {
+    std::env::var("CARC_XFWD_UNSAFE").is_ok_and(|v| v == "dropall")
+}
+
 /// Is the speculative fast body being emitted?
 pub(crate) fn xfast() -> bool {
     XFAST.with(|c| c.get())
@@ -2638,7 +2649,7 @@ impl<'a> Fast<'a> {
         let mut first_write: HashMap<(String, usize), usize> = HashMap::new();
         for (id, vd) in self.body.values.iter_enumerated() {
             match &vd.op {
-                Op::Read(p) => match self.resolve(p) {
+                Op::Read(p) => match self.resolve_rd(p) {
                     Ok(l) => {
                         if let Root::QF(pre, v, _) | Root::Field(pre, v, _) = l.root
                             && !crate::stat::unsafe_dq("reads")
@@ -4117,16 +4128,40 @@ impl<'a> Fast<'a> {
             && matches!(l.pty, Pty::T(t) if matches!(self.d.types.get(t), Type::Unpacked { .. }))
     }
 
-    fn read_place(&mut self, p: &Place, vw: u32) -> Res<String> {
-        let mut l = self.resolve(p)?;
-        if self.proc.is_none()
-            && !self.fwd.is_empty()
-            && let Root::Field(pre, v, _) = &mut l.root
-            && *pre == self.st
-            && let Some(src) = self.fwd.get(v)
-        {
-            *v = *src;
+    /// Copy forwarding (`carc_schedule::fwd`): a static unit that reads the copy `b` of `a` reads `a`.
+    /// A two-plane copy has the planes, the layout and the bitmap bit of its source (the copy unit
+    /// stores both planes whole), so the same substitution holds: `CARC_NO_XFWD=1` (generation time)
+    /// keeps the four-state reads of the copy.
+    fn fwd_loc(&self, l: &mut Loc) {
+        if self.proc.is_some() || self.fwd.is_empty() {
+            return;
         }
+        match &mut l.root {
+            Root::Field(pre, v, _) if *pre == self.st => {
+                if let Some(src) = self.fwd.get(v) {
+                    *v = *src;
+                }
+            }
+            Root::QF(pre, v, o) if *pre == self.st && xfwd_on() && !xfwd_unsafe() => {
+                if let Some(&src) = self.fwd.get(v)
+                    && quad_w(self.d, *o, VarId::new(src)) == Some(l.root_w)
+                {
+                    *v = src;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `resolve` of a place that is read (not written): the copy forwarding applies.
+    fn resolve_rd(&mut self, p: &Place) -> Res<Loc> {
+        let mut l = self.resolve(p)?;
+        self.fwd_loc(&mut l);
+        Ok(l)
+    }
+
+    fn read_place(&mut self, p: &Place, vw: u32) -> Res<String> {
+        let l = self.resolve_rd(p)?;
         if self.whole_array(&l) {
             return unsup("whole unpacked array read");
         }

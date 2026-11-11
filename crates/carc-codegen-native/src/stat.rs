@@ -3332,42 +3332,105 @@ fn plan_with(
             // `always_comb` stayed on the event kernel for it). `CARC_NO_COMB_UNIQUE_WARN=1` keeps them out.
             let ctx_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
             let warn_ok = ctx_ok || std::env::var_os("CARC_NO_COMB_UNIQUE_WARN").is_none();
-            let mut f = Fast::new(d, def, &kids, body, "s")
-                .with_warn(warn_ok, ((di as u32) << 20) | ui as u32)
-                .with_funcs(fsink.clone())
-                .with_direct(direct)
-                .with_direct_q(direct_q);
-            if clocked_units.contains(&(di, ui)) {
-                f = f.with_assoc(crate::fast::AssocMode::Static);
-            }
-            // (the same forwarding as the first emission: the copy may be gone)
-            if def == top_def && !cfwd.map.is_empty() {
-                f = f.with_fwd(cfwd.map.clone());
-            }
-            if def == top_def
-                && clocked_units.contains(&(di, ui))
-                && std::env::var_os("CARC_NO_DLY_STATIC").is_none()
+            // the emitter of the unit with its direct targets: the two-state one, or (`quad`) the four-state one
+            let build = |quad: bool, direct_q: &[(String, usize)]| {
+                let mut f = Fast::new(d, def, &kids, body, "s")
+                    .with_warn(warn_ok, ((di as u32) << 20) | ui as u32)
+                    .with_funcs(fsink.clone())
+                    .with_direct(direct.clone())
+                    .with_direct_q(direct_q.to_vec());
+                if clocked_units.contains(&(di, ui)) {
+                    f = f.with_assoc(crate::fast::AssocMode::Static);
+                }
+                // (the same forwarding as the first emission: the copy may be gone)
+                if def == top_def && !cfwd.map.is_empty() {
+                    f = f.with_fwd(cfwd.map.clone());
+                }
+                if def == top_def
+                    && clocked_units.contains(&(di, ui))
+                    && std::env::var_os("CARC_NO_DLY_STATIC").is_none()
+                {
+                    f = f.with_dly(sys_cfg(di).0);
+                }
+                if sys_units.contains(&(di, ui)) {
+                    let (tf, unit, scope) = sys_cfg(di);
+                    f = f.with_sys(tf, unit, scope);
+                }
+                if quad {
+                    f = f.with_quad(Default::default());
+                }
+                f
+            };
+            let uname = format!("u{di}_{ui}");
+            let quad_unit = quad_units.contains(&(di, ui));
+            // (an in-place store that the emitter cannot express leaves the unit as the first emission made it)
+            let emitted = match build(quad_unit, &direct_q).function_io_g(&uname, FMode::Unit, None) {
+                Err(_) if direct.is_empty() => continue,
+                e => e?,
+            };
+            let (mut text, n, rd, wr, rd_facts) = emitted;
+            // a unit that had a fast body keeps it: the same unit as integer code with the same direct targets
+            let mut dual_text = None;
+            if quad_unit
+                && crate::fast::xspec_on()
+                && dual_info.contains_key(&(di, ui))
+                && !direct_q.is_empty()
+                && !sys_units.contains(&(di, ui))
+                && an.defs[def].units[uid].class != carc_analyze::UnitClass::Comb
             {
-                f = f.with_dly(sys_cfg(di).0);
+                let ff = build(false, &direct_q);
+                crate::fast::set_xfast(true);
+                let fast = ff.function_io_g(&format!("{uname}_f"), FMode::Unit, None);
+                crate::fast::set_xfast(false);
+                let birth = crate::fast::take_xbirth();
+                let xreads = crate::fast::take_xreads();
+                if let (Ok((ftext, _, frd, ..)), None) = (fast, birth) {
+                    let mut recs = Vec::new();
+                    let t = dual_unit(
+                        d,
+                        def,
+                        &uname,
+                        text.clone(),
+                        &ftext,
+                        &rd.iter().chain(frd.iter()).cloned().collect::<Vec<_>>(),
+                        &frd,
+                        &xreads,
+                        &an.defs[def].units[uid].class,
+                        body,
+                        &mut recs,
+                    );
+                    let bail = ftext.contains(&format!("{uname}_s(s); return;"));
+                    dual_info.insert(
+                        (di, ui),
+                        DualRec {
+                            bail,
+                            tests: recs,
+                            fbody: crate::fuse::unit_body(
+                                &ftext.replace(
+                                    &format!("{uname}_s(s); return;"),
+                                    "bail = true; break 'fc;",
+                                ),
+                                &format!("{uname}_f"),
+                                di,
+                            ),
+                        },
+                    );
+                    dual_text = Some(t);
+                } else {
+                    dual_info.remove(&(di, ui));
+                }
+            } else if dual_info.contains_key(&(di, ui)) {
+                // (a unit with direct two-state targets was emitted again without its fast body before too)
+                dual_info.remove(&(di, ui));
             }
-            if sys_units.contains(&(di, ui)) {
-                let (tf, unit, scope) = sys_cfg(di);
-                f = f.with_sys(tf, unit, scope);
+            if let Some(t) = dual_text {
+                text = t;
             }
-            if quad_units.contains(&(di, ui)) {
-                f = f.with_quad(Default::default());
-            }
-            let (mut text, n, rd, wr, rd_facts) =
-                f.function_io_g(&format!("u{di}_{ui}"), FMode::Unit, None)?;
             fn_gd.insert((di, ui), read_guards(&rd, &rd_facts, top_def));
             if let Some((n, key)) = rng_units.get(&(di, ui)) {
-                add_rng_scope(&mut text, &format!("u{di}_{ui}"), *n, *key);
+                add_rng_scope(&mut text, &uname, *n, *key);
             }
-            add_flush(
-                &mut text,
-                &format!("u{di}_{ui}"),
-                ((di as u32) << 20) | ui as u32,
-            );
+            add_flush(&mut text, &uname, ((di as u32) << 20) | ui as u32);
             unit_text.insert((di, ui), (text, n));
             fn_io.insert((di, ui), (rd, wr));
         }
@@ -8102,7 +8165,7 @@ fn plan_with(
                 }
             }
             for (si, set) in x_sets.iter().enumerate() {
-                if set.is_empty() {
+                if set.is_empty() || (si == 0 && probe_floor("noxo")) {
                     continue;
                 }
                 let (pre_s, post_s): (&mut String, &mut String) = if si == 1 {
@@ -8375,6 +8438,9 @@ fn plan_with(
                     guard.push(crate::fast::xb_any("s", &bits));
                 }
                 guard.extend(other);
+                if probe_floor("noguard") {
+                    guard.clear();
+                }
                 // `CARC_XCL_STATS=1` (generation time, measurement only): per cluster the fast and slow runs and which
                 // test of the guard fired (key = variable number; 1000000 + n for a test that names no variable)
                 let (stat_slow, stat_fast) = if std::env::var_os("CARC_XCL_STATS").is_some() {
@@ -12318,6 +12384,13 @@ fn wide_candidates(
         out.remove(&(top_def.index(), v));
     }
     out
+}
+
+/// `CARC_XFLOOR_PROBE=<list>` (generation time; UNSOUND, measurement only: the build computes wrong results when X is
+/// live): `noguard` (every guarded cluster takes its fast branch), `noxo` (no unknown-plane compare of the outputs
+/// of the fast branch). With `CARC_XEPI_OFF=1` it measures what each part of the four-state floor costs.
+pub(crate) fn probe_floor(what: &str) -> bool {
+    std::env::var("CARC_XFLOOR_PROBE").is_ok_and(|v| v.split(',').any(|r| r == what))
 }
 
 /// `CARC_DQ_UNSAFE` names a rule of the in-place two-plane stores to break (`order`, `reads`), for the reducers that

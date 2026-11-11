@@ -708,3 +708,27 @@ fn without_the_reader_order_the_in_place_store_reducer_fails() {
 fn without_the_read_scan_the_in_place_store_reducer_fails() {
     broken_dq_rule("xfloor_nba", "reads");
 }
+
+#[test]
+fn flops_stored_in_place_keep_their_fast_body_and_have_no_shadow() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xfloor_dual.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xfloor_dual");
+    assert_eq!(want, got);
+    let src = last_source();
+    // only the counter, which reads itself, has a shadow
+    let mut shadows: Vec<&str> = src
+        .match_indices("s.nv")
+        .map(|(i, _)| {
+            let t = &src[i + 4..];
+            &t[..t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len())]
+        })
+        .collect();
+    shadows.sort_unstable();
+    shadows.dedup();
+    assert!(shadows.len() <= 1, "shadows of {shadows:?}");
+    let fast = src.matches("_f(s: &mut D0)").count();
+    assert!(fast >= 4, "{fast} fast bodies");
+}

@@ -12,6 +12,8 @@ module tb;
   reg [3:0] selb;
   reg [3:0] wrb [0:3];
   reg [1:0] addr;
+  localparam bit [31:0] NU = 4;
+  reg [3:0] n7;
   integer cyc = 0;
   always_comb begin
     int k;
@@ -43,6 +45,14 @@ module tb;
       wrb[i] = selb[i] ? a[i+1] : {4{bus[i]}};
     end
   end
+  // an unsigned bound with `<=`: the last iteration reads a[4]
+  always_comb begin
+    n7 = 4'd0;
+    for (int i = 0; i <= NU; i++) begin
+      selb[i % 4] = (addr == i[1:0]);
+      n7 = n7 ^ (selb[i % 4] ? a[i] : 4'd1);
+    end
+  end
   always @(posedge clk) begin
     addr <= addr + 2'd1;
     cyc <= cyc + 1;
@@ -53,7 +63,7 @@ module tb;
     a[3] <= {a[3][2:0], a[3][3]};
     bus <= {bus[14:0], bus[15] ^ bus[0]};
     if (cyc < 12)
-      $display("%0d n2=%b n3=%b n4=%b n5=%b n6=%b selb=%b wrb=%b %b %b %b", cyc, n2, n3, n4, n5, n6, selb, wrb[0], wrb[1], wrb[2], wrb[3]);
+      $display("%0d n2=%b n3=%b n4=%b n5=%b n6=%b selb=%b wrb=%b %b %b %b n7=%b", cyc, n2, n3, n4, n5, n6, selb, wrb[0], wrb[1], wrb[2], wrb[3], n7);
     if (cyc == 12) $finish;
   end
   initial begin

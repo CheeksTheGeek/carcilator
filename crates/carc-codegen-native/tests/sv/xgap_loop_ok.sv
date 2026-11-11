@@ -16,6 +16,8 @@ module tb;
   reg [3:0] selb;
   reg [3:0] wrb [0:3];
   reg [1:0] addr;
+  localparam bit [31:0] NU = 4;
+  reg [3:0] r4;
   integer cyc = 0;
   always_comb begin
     r1 = 4'd0;
@@ -39,6 +41,14 @@ module tb;
       wrb[i] = selb[i] ? a[i] : {4{bus[i]}};
     end
   end
+  // the bound is an unsigned parameter: `(unsigned)i < NU`
+  always_comb begin
+    r4 = 4'd0;
+    for (int i = 0; i < NU; i++) begin
+      selb[i] = (addr == i[1:0]);
+      r4 = r4 ^ (selb[i] ? a[i] : {4{bus[i+4]}});
+    end
+  end
   always @(posedge clk) begin
     addr <= addr + 2'd1;
     cyc <= cyc + 1;
@@ -49,7 +59,7 @@ module tb;
     a[3] <= {a[3][2:0], a[3][3]};
     bus <= (cyc == 11) ? {bus[15:4], 4'bxz01} : {bus[14:0], bus[15] ^ bus[0]};
     if (cyc < 30)
-      $display("%0d r1=%b r2=%b hit=%b m=%b r3=%b selb=%b wrb=%b %b %b %b", cyc, r1, r2, hit, m, r3, selb, wrb[0], wrb[1], wrb[2], wrb[3]);
+      $display("%0d r1=%b r2=%b hit=%b m=%b r3=%b selb=%b wrb=%b %b %b %b r4=%b", cyc, r1, r2, hit, m, r3, selb, wrb[0], wrb[1], wrb[2], wrb[3], r4);
     if (cyc == 30) $finish;
   end
   initial begin

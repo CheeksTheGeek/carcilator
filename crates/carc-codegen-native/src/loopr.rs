@@ -256,15 +256,31 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
             let Op::Bin(op, a, b) = &body.values[*cond].op else {
                 return None;
             };
-            let g = match (op, *a == r, *b == r) {
-                (BinOp::Lt, true, false) => (true, konst(*b)? - 1),
-                (BinOp::Le, true, false) => (true, konst(*b)?),
-                (BinOp::Gt, false, true) => (true, konst(*a)? - 1),
-                (BinOp::Ge, false, true) => (true, konst(*a)?),
-                (BinOp::Gt, true, false) => (false, konst(*b)? + 1),
-                (BinOp::Ge, true, false) => (false, konst(*b)?),
-                (BinOp::Lt, false, true) => (false, konst(*a)? + 1),
-                (BinOp::Le, false, true) => (false, konst(*a)?),
+            // the operand may be the read through a cast of the same width: `int i; i < 4u` compares `(unsigned)i`.
+            // A signed value cast to unsigned and bounded above is also at least 0; the other casts are not followed.
+            let via = |v: ValueId| -> Option<(ValueId, bool)> {
+                match &body.values[v].op {
+                    Op::Cast(x) => {
+                        let (from, to) = (
+                            types.bits_info(body.values[*x].ty)?,
+                            types.bits_info(body.values[v].ty)?,
+                        );
+                        (from.width == to.width && (from.signed == to.signed || (from.signed && !to.signed)))
+                            .then_some((*x, from.signed != to.signed))
+                    }
+                    _ => Some((v, false)),
+                }
+            };
+            let ((ra, ca), (rb, cb)) = (via(*a)?, via(*b)?);
+            let g = match (op, ra == r, rb == r) {
+                (BinOp::Lt, true, false) => (true, konst(*b)? - 1, ca),
+                (BinOp::Le, true, false) => (true, konst(*b)?, ca),
+                (BinOp::Gt, false, true) => (true, konst(*a)? - 1, cb),
+                (BinOp::Ge, false, true) => (true, konst(*a)?, cb),
+                (BinOp::Gt, true, false) if !ca => (false, konst(*b)? + 1, false),
+                (BinOp::Ge, true, false) if !ca => (false, konst(*b)?, false),
+                (BinOp::Lt, false, true) if !cb => (false, konst(*a)? + 1, false),
+                (BinOp::Le, false, true) if !cb => (false, konst(*a)?, false),
                 _ => return None,
             };
             let t = then_.index();
@@ -272,6 +288,7 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
                 then_: t,
                 upper: g.0,
                 bound: g.1,
+                nonneg: g.2,
             })
         };
         // the reads whose block ends in a test of them, and the guard each other read of the local can borrow
@@ -299,6 +316,7 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
                     then_: g.then_,
                     upper: g.upper,
                     bound: g.bound,
+                    nonneg: g.nonneg,
                 })
             })
         };
@@ -340,7 +358,7 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
             out.global.insert(r, (lo, hi));
             if let Some(g) = find_guard(r) {
                 let (glo, ghi) = if g.upper {
-                    (lo, hi.min(g.bound))
+                    (if g.nonneg { lo.max(0) } else { lo }, hi.min(g.bound))
                 } else {
                     (lo.max(g.bound), hi)
                 };
@@ -359,6 +377,8 @@ struct Guard {
     /// An upper bound (`r < N`, `r <= N`) or a lower bound (`r > N`, `r >= N`).
     upper: bool,
     bound: i128,
+    /// The test was an unsigned one on a signed `r`: `r` is also at least 0 in the then block.
+    nonneg: bool,
 }
 
 /// Is `to` reachable from the successors of `from` without entering `cut`?

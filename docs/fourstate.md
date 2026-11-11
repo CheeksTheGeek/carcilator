@@ -694,3 +694,41 @@ pending report of an earlier four-state run survived. `add_flush` now flushes in
 that stays X to the end of the step is still reported once), tests in `tests/xspec.rs`. Verified on Caliptra: no warning.
 
 Build (one run each, 36 crates): 1 273 s wall / 4 353 user / 5.8 GB, with the instrumented testbench 1 555 s / 5 197 s.
+
+## Caliptra four-state: the native hang and the stuck X (lane v8-calhang)
+
+Base integ/v68 8a69aa55 plus lane v8-calx. Caliptra `hello` at the LRM default (four-state), clean testbench: the native model stopped
+after `SoC: Writing obfuscated UDS to fuse bank` and printed a flood of `abr_reg.sv:70` `rd_ack` assertion errors the interpreter never
+printed. Two independent native-only bugs, both found with the calx step log (`CARC_RT_STEPLOG`, whose waiter dump now groups waiters by
+their terms instead of stopping after 60, and lists the state of the threads that ran at most three times).
+
+**1. The dead-logic pass dropped a port copy a task wait needed (the hang).** The testbench instance `m_axi_bfm_if (.clk(core_clk))` connects a
+four-state `logic clk` to a two-state `bit` clock (a copy with a cast). The only reader of the interface's `clk` is `@(posedge clk)` inside the
+interface task `axi_write`, called by the BFM. `carc_analyze::footprint::scan_body` recorded a wait's event terms only as `watches`, never as
+reads, so neither the calling process nor the task summary read `clk`: `carc_schedule::dead::prune_dead` found no live reader, removed the copy,
+and the waiting thread subscribed to a cell nothing wrote (last value X, never an edge). LRM 23.3.3.2 makes a port connection a continuous
+assignment and 9.4.2 resumes a waiter on a change of its event expression, so the copy must run. The wait's event cells (and their `iff` reads) are
+now reads of the body, exactly as `WaitCond` already was (commit 58b973c9). The pass only fires when the schedule has at least one static unit
+(an all-dynamic design runs every process as a thread), which is why small reducers and an extra `$display` (a different layout) hid it.
+Reducer `tests/sv/xspec_iface_clk_wait.sv`: at the parent of the fix the interpreter prints `done n=3 t=25` and native `TIMEOUT`; green after.
+
+**2. Change detection of a wide two-plane variable ignored the unknown plane (the rd_ack flood).** `hwif_out` of `abr_reg` is a 6201-bit packed
+struct whose members are copied from a 211-bit `decoded_reg_strb`. A native two-plane variable keeps its unknown plane in the upper half of
+its object, and the narrowed change detection (`stat.rs` `write_ranges`, `track::ne_range`) compared only the byte ranges of the value plane.
+`X -> 0` changes only the unknown plane, so the cluster saw no change, marked no reader, and `hwif_out.MLKEM_MSG.req` stayed X while the
+interpreter had 0. The asserts `!external_rd_ack || (external_pending | external_req)` then evaluated X, which LRM 16.3 treats as a failure
+("X, Z or 0" is false), so the native model reported errors the interpreter's correct 0 did not. `write_ranges` now adds the mirrored
+unknown-plane ranges for a native two-plane variable (commit 9df7fb5f). Reducer `tests/sv/xspec_struct_member_assign.sv` (a 6 kbit struct port
+fed by member copies of an always_comb struct): native `t=20 req=x` before, `req=0` after; the standalone `abr_reg` with unknown cpuif inputs
+now matches the interpreter line for line.
+
+Lines touched in the four-state plane-split code: `stat.rs` only, the `write_ranges` closure (about 12 added lines); nothing in `fast*` or `qsplit.rs`.
+
+**Result.** Caliptra build #3 (fix 1 only; build #4 with fix 2 was not run) gets through the whole fuse sequence and "CLP: ROM Flow in
+progress..." but needs more than an hour of CPU to reach `TESTCASE PASSED` (Verilator: 3.4 s), and still prints the rd_ack errors, which fix
+2 removes at the unit level (the standalone `abr_reg` matches). The per-edge profile (about 4000 thread runs per posedge: the many `always_ff`
+blocks that wait on the gated clocks `clk_cg`, `soc_ifc_clk_cg`, `rdc_clk_cg` and sit as dynamic persistent threads, each with a waiter and a
+comb pass) is the next lane: making those static is a scheduling change, not part of this fix.
+
+Gates: `tests/xspec.rs` 45 passed with `CARC_XB_CHECK=1`; scheduling-filter regress native and interpreter, with and without
+`CARC_REGRESS_LRM=1`, no pass->fail against 8a69aa55 for fix 1.

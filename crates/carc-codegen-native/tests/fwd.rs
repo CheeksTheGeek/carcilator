@@ -113,3 +113,43 @@ fn forwarded_copies_keep_event_order_across_domains_icg_and_inputs() {
     );
     eprintln!("fwd_order: {on} unit calls with forwarding, {off} without");
 }
+
+/// Copies of more than 64 bits and of packed structs are forwarded too with `CARC_FWD_WIDE=1` (equal types are
+/// bit-identical at any width): `tests/sv/fwd_wide.sv` chains 130- and 200-bit copies and a packed
+/// struct copy that readers use through slices and a member. Native equals the interpreter with
+/// and without, and the wide copies leave the schedule only with it on.
+#[test]
+fn wide_and_struct_copies_are_forwarded_and_leave_the_schedule() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fwd_wide.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    unsafe { std::env::set_var("CARC_FWD_WIDE", "1") };
+    let got = run_generated(&d, "fwd_wide_on");
+    let on = calls(&last_source());
+    unsafe { std::env::remove_var("CARC_FWD_WIDE") };
+    let got_off = run_generated(&d, "fwd_wide_off");
+    let off = calls(&last_source());
+    assert_eq!(
+        want, got,
+        "native (wide copies forwarded) differs from the interpreter"
+    );
+    assert_eq!(
+        want, got_off,
+        "native (narrow only) differs from the interpreter"
+    );
+    assert!(
+        want.1.contains("cyc=7 "),
+        "the design did not run: {}",
+        want.1
+    );
+    assert!(
+        on > 0 && off > 0,
+        "static path taken: {on} {off} unit calls"
+    );
+    // four variables are forwarded (b1, c1, b2, q); the copies that nothing reads any more leave
+    assert!(
+        on + 2 <= off,
+        "wide copies still in the schedule: {on} unit calls with forwarding, {off} without"
+    );
+}

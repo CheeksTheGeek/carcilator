@@ -903,6 +903,86 @@ fn clocked_units_run_from_the_dirty_mask() {
     );
 }
 
+/// The dirty words of the comb clusters test each bit in turn (`if s.dm[0] & 0x1u64 != 0 { .. dc0(s, k) }`)
+/// instead of calling through a table on the first set bit: an indirect call whose target is data
+/// mispredicted (VeeR-EL2 dhry: 25 M of 28 M branch misses). `CARC_DISPATCH_TABLE=1` keeps the table
+/// (red first: that is the old source), `CARC_DW_SEQ_MAX=0` too. The clocked dispatch (`crun0`,
+/// `ccm0`) keeps its tables unless `CARC_DISPATCH_SEQ=1` (OpenTitan lost 50 % with the tests), and
+/// then every arm is behind its own test. The design equals the interpreter in every form.
+#[test]
+fn dirty_bit_dispatchers_test_each_bit_in_turn() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/unit_rounds.sv");
+    let body = |src: &str, head: &str| -> String {
+        let t = src.split(head).nth(1).expect("function in the source");
+        t.split("\n}\n").next().unwrap_or("").to_string()
+    };
+    // (env switch, dw tests, crun tests)
+    type Form = (Option<(&'static str, &'static str)>, bool, bool);
+    let forms: [Form; 4] = [
+        (None, true, false),
+        (Some(("CARC_DISPATCH_TABLE", "1")), false, false),
+        (Some(("CARC_DW_SEQ_MAX", "0")), false, false),
+        (Some(("CARC_DISPATCH_SEQ", "1")), true, true),
+    ];
+    for (i, (env, dw_seq, crun_seq)) in forms.iter().enumerate() {
+        unsafe {
+            if let Some((k, v)) = env {
+                std::env::set_var(k, v);
+            }
+        }
+        let d = elaborate_file(&path);
+        let want = interp(&d);
+        let got = run_generated(&d, &format!("disp_form{i}"));
+        unsafe {
+            if let Some((k, _)) = env {
+                std::env::remove_var(k);
+            }
+        }
+        assert_eq!(want, got, "native differs from the interpreter (form {i})");
+        let src = last_source();
+        assert_eq!(
+            src.contains("if s.dm[0] & 0x1u64 != 0 {"),
+            *dw_seq,
+            "form {i}: dw bit tests"
+        );
+        let crun = body(&src, "fn crun0(");
+        let ccm = body(&src, "fn ccm0(");
+        assert_eq!(
+            crun.contains("match b"),
+            !crun_seq,
+            "form {i}: crun0 dispatches through a match"
+        );
+        assert_eq!(
+            crun.contains("trailing_zeros") || ccm.contains("trailing_zeros"),
+            !crun_seq,
+            "form {i}: crun0/ccm0 find the first bit"
+        );
+        if *crun_seq {
+            assert!(crun.contains("if s.cm[0] & fw & 0x"), "{crun}");
+        }
+    }
+}
+
+/// With bit tests in the clocked dispatch (`CARC_DISPATCH_SEQ=1`) the arms run in bit order, not in the
+/// order they were stored: two monitors printing at the same time must keep the order the table
+/// gave (`tests/sv/arm_order.sv`, a generated testbench shape; red with the arms unsorted).
+#[test]
+fn bit_tested_clocked_arms_run_in_bit_order() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_DISPATCH_SEQ", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/arm_order.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    let got = run_generated(&d, "arm_order");
+    unsafe { std::env::remove_var("CARC_DISPATCH_SEQ") };
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        last_source().contains("if s.cm[0] & fw & 0x"),
+        "the clocked dispatch did not use bit tests"
+    );
+}
+
 /// A clocked group whose units all run when it fires is emitted straight-line even when other
 /// groups of the design keep the bit dispatch: `unit_rounds.sv` has a gated domain whose only unit
 /// prints (always runs) beside a domain with skippable flops. The dispatch stays for the second,
@@ -952,8 +1032,10 @@ fn clocked_units_of_a_group_share_a_dispatch_bit() {
             .nth(1)
             .and_then(|t| t.split("fn ccm0(").next())
             .expect("crun0 in the source");
-        crun.lines()
-            .any(|l| l.contains("=> {") && l.matches("u0_").count() >= 2)
+        crun.lines().any(|l| {
+            (l.contains("=> {") || l.contains("if s.cm[0] & fw & 0x"))
+                && l.matches("u0_").count() >= 2
+        })
     };
     if std::env::var("CARC_CLCLK").as_deref() == Ok("1") {
         let d = elaborate_file(&path);
@@ -2162,6 +2244,71 @@ fn cluster_internal_wires_are_locals() {
     assert_eq!(src.matches("let mut fv").count(), 3, "cluster locals");
 }
 
+/// Coverage locals (`fuse::part_io`): a wire assembled from constant bit writes before anything reads
+/// it is a local of its cluster too (BlackParrot: 9 356 such wires, 9.5 % of its state); a wire with
+/// a bit nobody drives, or one a clocked unit reads, keeps its storage. Native equals the interpreter
+/// either way; red first: with `CARC_NO_COVER_LOCALS=1` the wire `v` is stored.
+#[test]
+fn bit_assembled_wires_are_locals_once_covered() {
+    let _env = env_lock();
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_cover.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    // SAFETY: serialised by ENV.
+    unsafe { std::env::remove_var("CARC_NO_COVER_LOCALS") };
+    let got = run_generated(&d, "fuse_cover");
+    let on = last_source().matches("let mut fv").count();
+    unsafe { std::env::set_var("CARC_NO_COVER_LOCALS", "1") };
+    let got_off = run_generated(&d, "fuse_cover_off");
+    let off = last_source().matches("let mut fv").count();
+    unsafe { std::env::remove_var("CARC_NO_COVER_LOCALS") };
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "native (switch off) differs from the interpreter"
+    );
+    assert!(got.1.contains("sum="), "{}", got.1);
+    assert_eq!(
+        on,
+        off + 1,
+        "one wire (v) becomes a local: {on} with, {off} without"
+    );
+}
+
+/// The non-blocking queues of the top state have a pending bit in `s.qp`: a push sets it, the commit
+/// tests it instead of the queue's header (every arm read 24-byte headers on every cycle). Native
+/// equals the interpreter with and without; red first: with `CARC_NO_QPEND=1` there is no bit.
+#[test]
+fn array_queues_have_pending_bits() {
+    let _env = env_lock();
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_inline_commit.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    // SAFETY: serialised by ENV.
+    unsafe { std::env::remove_var("CARC_NO_QPEND") };
+    let got = run_generated(&d, "array_qp");
+    let src = last_source();
+    let (sets, tests) = (src.matches("s.qp[").count(), src.matches("] & 0x").count());
+    unsafe { std::env::set_var("CARC_NO_QPEND", "1") };
+    let got_off = run_generated(&d, "array_qp_off");
+    let off = last_source().matches("s.qp[").count();
+    unsafe { std::env::remove_var("CARC_NO_QPEND") };
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "native (switch off) differs from the interpreter"
+    );
+    assert!(
+        sets > 0 && tests > 0,
+        "no pending bit: {sets} sets, {tests} tests"
+    );
+    assert_eq!(off, 0, "bits without the switch off");
+}
+
 /// `CARC_PGO=<profile>` reorders the comb steps by wake count into clusters of similar activity;
 /// the model still equals the interpreter (any profile, here one that gives every other step a
 /// different class, and one that names nothing).
@@ -2213,19 +2360,30 @@ fn wake_domain_clusters_keep_the_result() {
     }
 }
 
-/// The dirty words dispatch through a table of the cluster functions (an indirect call, lane
-/// v8-dispatch) instead of a `match` (`CARC_DW_MATCH=1` keeps it); the result is the interpreter's
-/// in both forms, also with clusters of one or two steps (several words of bits, bit 63 included
-/// by the loop form).
+/// The dirty words test each bit in turn (lane v8-bpperf3, the default); `CARC_DISPATCH_TABLE=1` keeps the
+/// table of the cluster functions (an indirect call, lane v8-dispatch) and, with `CARC_DW_MATCH=1`
+/// besides, the `match`; the result is the interpreter's in all three forms, also with clusters of
+/// one or two steps (several words of bits, bit 63 included by the loop form).
 #[test]
 fn dirty_word_table_dispatch_keeps_the_result() {
     let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/fuse_internal.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
-    for (dom, matched) in [(false, false), (true, false), (false, true), (true, true)] {
+    // (domains, form): 0 = bit tests, 1 = table, 2 = match
+    for (dom, form) in [
+        (false, 0),
+        (true, 0),
+        (false, 1),
+        (true, 1),
+        (false, 2),
+        (true, 2),
+    ] {
         unsafe {
-            if matched {
+            if form >= 1 {
+                std::env::set_var("CARC_DISPATCH_TABLE", "1");
+            }
+            if form == 2 {
                 std::env::set_var("CARC_DW_MATCH", "1");
             }
             if dom {
@@ -2234,20 +2392,68 @@ fn dirty_word_table_dispatch_keeps_the_result() {
                 std::env::set_var("CARC_DOM_MAX", "2");
             }
         }
-        let got = run_generated(&d, &format!("dw_table_{dom}_{matched}"));
+        let got = run_generated(&d, &format!("dw_table_{dom}_{form}"));
         let src = last_source();
         unsafe {
+            std::env::remove_var("CARC_DISPATCH_TABLE");
             std::env::remove_var("CARC_DW_MATCH");
             std::env::remove_var("CARC_DOMAIN");
             std::env::remove_var("CARC_DOM_MIN");
             std::env::remove_var("CARC_DOM_MAX");
         }
-        assert_eq!(want, got, "native (domain {dom}, match {matched}) differs");
+        assert_eq!(want, got, "native (domain {dom}, form {form}) differs");
         assert_eq!(
             src.contains("static DT0:"),
-            !matched,
-            "the dispatch table is emitted unless CARC_DW_MATCH=1"
+            form == 1,
+            "the dispatch table is emitted only with CARC_DISPATCH_TABLE=1 and no CARC_DW_MATCH"
         );
+        assert_eq!(
+            src.contains("if s.dm[0] & 0x1u64 != 0 {"),
+            form == 0,
+            "the bit tests are the default dispatch"
+        );
+    }
+}
+
+/// A dirty word of bit tests puts the tests of 8 clusters behind one test of their 8 bits (lane v8-front,
+/// `CARC_DW_GROUP=<n>`, 0 or 1 = off): most groups of a word are empty in a cycle. The result is the
+/// interpreter's with groups of 8, of 2 and without, the group test is in the source exactly when groups
+/// are on, and the per-bit tests are still there.
+#[test]
+fn dirty_word_group_tests_keep_the_result() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/dw_group.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    // (CARC_DW_GROUP, the group test is in the source)
+    for (g, grouped) in [("8", true), ("2", true), ("1", false), ("0", false)] {
+        unsafe {
+            std::env::set_var("CARC_DW_GROUP", g);
+            std::env::set_var("CARC_DOMAIN", "4");
+            std::env::set_var("CARC_DOM_MIN", "1");
+            std::env::set_var("CARC_DOM_MAX", "2");
+        }
+        let got = run_generated(&d, &format!("dw_group_{g}"));
+        let src = last_source();
+        unsafe {
+            std::env::remove_var("CARC_DW_GROUP");
+            std::env::remove_var("CARC_DOMAIN");
+            std::env::remove_var("CARC_DOM_MIN");
+            std::env::remove_var("CARC_DOM_MAX");
+        }
+        assert_eq!(want, got, "native with CARC_DW_GROUP={g} differs");
+        assert!(
+            src.contains("if s.dm[0] & 0x1u64 != 0 {"),
+            "group {g}: the per-bit tests are missing"
+        );
+        // a test of a mask of several bits is a group test
+        let group_tests = src
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("if s.dm[0] & 0x"))
+            .filter_map(|r| u64::from_str_radix(r.split("u64").next()?, 16).ok())
+            .filter(|m| m.count_ones() > 1)
+            .count();
+        assert_eq!(group_tests > 0, grouped, "group {g}: the group tests");
     }
 }
 
@@ -2409,7 +2615,8 @@ fn array_commit_moves_into_the_writers_arm_when_nothing_else_reads_it() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/array_inline_commit.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
-    // drains inside the `ccm` functions of the generated source
+    // queue commits (`for i in 0..q.len() { let (p, x, m) = q[i]; ..}`, formerly `q.drain(..)`) inside the `ccm`
+    // functions of the generated source
     let in_ccm = |src: &str| {
         let mut n = 0;
         let mut inside = false;
@@ -2419,13 +2626,13 @@ fn array_commit_moves_into_the_writers_arm_when_nothing_else_reads_it() {
             } else if l.starts_with("}") {
                 inside = false;
             }
-            if inside && l.contains(".drain(..)") {
+            if inside && l.contains("let (p, x, m) = ") {
                 n += 1;
             }
         }
         n
     };
-    let total = |src: &str| src.matches(".drain(..)").count();
+    let total = |src: &str| src.matches("let (p, x, m) = ").count();
     // SAFETY: serialised by ENV.
     unsafe { std::env::remove_var("CARC_NO_INLINE_ARR") };
     let got = run_generated(&d, "array_inline");
@@ -3703,4 +3910,63 @@ fn wide_outputs_are_compared_by_byte_mask() {
         forms[1], 0,
         "CARC_NO_NARROW_CMP=1 must keep the old compare"
     );
+}
+
+/// Lane v8-bpperf4: comb clusters that run without the test of their dirty bit (`hot.rs`). With the
+/// cost model forced to say yes for every cluster (`CARC_HOT_K` and `CARC_HOT_T` huge) the clusters
+/// that are pure functions of what they read lose the test (`s.dm[0] &= !bit; dcN(s, k);`), and
+/// the ones that are not (`always_comb` that prints, a latch, an array output) keep it. Native
+/// equals the interpreter in both forms, so a cluster that runs with no input changed neither
+/// changes an output nor repeats a print. Red first: with the pass off (`CARC_UNCOND=off`) no
+/// cluster is unconditional.
+#[test]
+fn clusters_without_a_test_keep_the_result() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/hot_clusters.sv");
+    let count = |src: &str| -> (usize, usize) {
+        let uncond = src
+            .lines()
+            .filter(|l| l.trim_start().starts_with("s.dm[0] &= !0x") && l.contains("dc"))
+            .count();
+        let tested = src
+            .lines()
+            .filter(|l| l.trim_start().starts_with("if s.dm[0] & 0x") && l.contains("dc"))
+            .count();
+        (uncond, tested)
+    };
+    let mut seen: Vec<(usize, usize)> = Vec::new();
+    for (i, on) in [false, true].into_iter().enumerate() {
+        unsafe {
+            std::env::set_var("CARC_CLUSTER", "1");
+            std::env::set_var("CARC_UNCOND", if on { "static" } else { "off" });
+            std::env::set_var("CARC_HOT_K", "1e9");
+            std::env::set_var("CARC_HOT_T", "1e9");
+        }
+        let d = elaborate_file(&path);
+        let want = interp(&d);
+        let got = run_generated(&d, &format!("hot_form{i}"));
+        unsafe {
+            for k in ["CARC_CLUSTER", "CARC_UNCOND", "CARC_HOT_K", "CARC_HOT_T"] {
+                std::env::remove_var(k);
+            }
+        }
+        assert_eq!(want, got, "native differs from the interpreter (form {i})");
+        assert!(
+            got.1.contains("cyc=0 "),
+            "the design did not run: {}",
+            got.1
+        );
+        seen.push(count(&last_source()));
+    }
+    assert_eq!(seen[0].0, 0, "pass off: no unconditional cluster");
+    assert!(seen[0].1 >= 4, "pass off: clusters are tested: {seen:?}");
+    assert!(
+        seen[1].0 >= 2,
+        "pass on: pure clusters run unconditionally: {seen:?}"
+    );
+    assert!(
+        seen[1].1 >= 1,
+        "pass on: the print, latch and array clusters keep their test: {seen:?}"
+    );
+    assert_eq!(seen[0].0 + seen[0].1, seen[1].0 + seen[1].1);
 }

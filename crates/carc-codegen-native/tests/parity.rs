@@ -266,6 +266,34 @@ endmodule
     assert!(out.contains("z=001") && !out.contains("bad"), "{out}");
 }
 
+/// The same with one whole-variable `assign` (not bit selects): a fusion local would never reach
+/// the storage the class task reads (the base printed `z=111 bad 111`).
+#[test]
+fn class_method_reads_module_variable_written_whole_by_static_logic() {
+    let out = same(
+        "class_reads_whole_var",
+        r#"
+module t;
+  bit [2:0] y;
+  bit [2:0] z;
+  assign z = {!(|y[1:0]), !(y[0]), 1'b1};
+  class Foo;
+    task run();
+      $display("z=%b", z);
+    endtask
+  endclass
+  initial begin
+    static Foo foo = new;
+    #10 y = 3'b111;
+    #1 foo.run();
+    $finish;
+  end
+endmodule
+"#,
+    );
+    assert!(out.contains("z=001"), "{out}");
+}
+
 /// Drive strengths (LRM 28.11-28.12) resolve in generated code as in the interpreter: the
 /// strongest driver wins, equal strengths that disagree give the unknown (LRM) or, in Verilator's
 /// two-state domain, the OR of the drivers (V3Tristate: the value-1 assignment of the strongest

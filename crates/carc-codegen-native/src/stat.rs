@@ -955,6 +955,120 @@ type MarkParts = BTreeMap<(&'static str, usize), u64>;
 /// An arm of a `crun` dispatch longer than this (bytes of source) is outlined.
 const CRUN_ARM_OUTLINE: usize = 4096;
 
+/// Dirty-bit dispatch by bit tests (lane v8-bpperf3): the words of the comb clusters (`dw`) test each
+/// bit in turn, in bit order, with a direct call behind each, instead of calling through a table on
+/// the first set bit. Which bit is first is data, so the indirect call mispredicted: VeeR-EL2 dhry
+/// had 25 M of its 28 M branch misses on indirect branches, Vortex 91 M of 142 M, BlackParrot 40 M of
+/// 55 M; the tests leave 10 M, 107 M and 38 M, for 3 % more instructions.
+///
+/// Only up to [`DW_SEQ_MAX`] clusters (`CARC_DW_SEQ_MAX`): OpenTitan (4 436 clusters) with the tests
+/// was 7 % slower than with the table (the branches of thousands of static tests are too many for
+/// the predictor to learn). `CARC_DISPATCH_TABLE=1` (or `=dw`) keeps the table for an A/B run.
+fn dispatch_seq_dw(clusters: usize) -> bool {
+    let max = std::env::var("CARC_DW_SEQ_MAX")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(DW_SEQ_MAX);
+    clusters <= max && !std::env::var("CARC_DISPATCH_TABLE").is_ok_and(|v| v == "1" || v == "dw")
+}
+
+/// The same for the clocked arms (`crun`) and their commits (`ccm`), opt in with
+/// `CARC_DISPATCH_SEQ=1`: OpenTitan hello was 50 % slower with it (cycles, 9.6 G against 6.3 G; 52 M
+/// branch misses against 18 M) and VeeR-EL2 dhry 5 % slower (15.5 G against 14.96 G).
+fn dispatch_seq() -> bool {
+    std::env::var_os("CARC_DISPATCH_SEQ").is_some()
+}
+
+/// The most clusters whose dirty words use bit tests.
+const DW_SEQ_MAX: usize = 2048;
+
+/// Bits per group test in a dirty word of bit tests (lane v8-front): the tests of 8 clusters sit
+/// behind one test of the 8 bits. The BlackParrot census (LBR, entry rates of the 1 655 clusters)
+/// models 1 664 -> 634 tests per pass of the 26 words (-62 %), 3 % of the instructions.
+/// `CARC_DW_GROUP=<n>` sets the size (`0` or `1` = no groups).
+const DW_GROUP: usize = 8;
+
+fn dw_group_bits() -> usize {
+    std::env::var("CARC_DW_GROUP")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(DW_GROUP)
+        .min(64)
+}
+
+/// The clusters that run without the test of their dirty bit (lane v8-bpperf4, `hot.rs` has the
+/// cost model). `CARC_UNCOND=off|static|profile` picks where the dirty rates come from: `static`
+/// estimates them from the cluster graph, `profile` reads `CARC_HOT_PROFILE=<prefix>` (the
+/// `<prefix>.counts` and `<prefix>.words` that a `CARC_PROF_CL=<prefix>` build of the same design
+/// and options wrote at exit; a profile of another design is refused). With only
+/// `CARC_HOT_PROFILE` set the mode is `profile`; the default is [`UNCOND_DEFAULT`].
+/// `CARC_HOT_LOG=<file>` writes one line per cluster (`c safe cost p_est p_used hot`), in any mode.
+fn hot_clusters(cl: &[crate::hot::ClInfo]) -> Vec<bool> {
+    let prefix = std::env::var("CARC_HOT_PROFILE").ok();
+    let mode = match std::env::var("CARC_UNCOND").ok().as_deref() {
+        Some("off") => "off",
+        Some("static") => "static",
+        Some("profile") => "profile",
+        _ if prefix.is_some() => "profile",
+        _ => UNCOND_DEFAULT,
+    };
+    let log = std::env::var_os("CARC_HOT_LOG");
+    if mode == "off" && log.is_none() {
+        return vec![false; cl.len()];
+    }
+    let pol = crate::hot::Policy::from_env();
+    let prof = match (mode, prefix.as_deref()) {
+        // The planner may generate more than once (a trial plan with another cluster count first):
+        // a profile of another clustering skips the pass with a message, so the last line of the
+        // build log says whether the profile fitted the design that was built.
+        ("profile", Some(p)) => match crate::hot::Profile::read(p, cl.len()) {
+            Ok(pr) => Some(pr),
+            Err(e) => {
+                eprintln!("carc-native: unconditional clusters: profile not used: {e}");
+                return vec![false; cl.len()];
+            }
+        },
+        ("profile", None) => panic!("CARC_UNCOND=profile needs CARC_HOT_PROFILE=<prefix>"),
+        _ => None,
+    };
+    let (hot, rates) = crate::hot::choose(cl, prof.as_ref(), &pol);
+    if let Some(path) = log {
+        let est = crate::hot::estimate(cl, &pol);
+        let written: BTreeSet<usize> = cl.iter().flat_map(|i| i.writes.iter().copied()).collect();
+        let mut o = String::new();
+        for (c, i) in cl.iter().enumerate() {
+            // the reads no comb cluster writes (registers, inputs): where the activity comes from
+            let nsrc = i.reads.iter().filter(|v| !written.contains(v)).count();
+            let _ = writeln!(
+                o,
+                "{c} {} {} {:.4} {:.4} {} {} {} {}",
+                u8::from(i.safe),
+                i.cost,
+                est[c],
+                rates[c],
+                u8::from(hot[c]),
+                i.reads.len(),
+                nsrc,
+                i.writes.len()
+            );
+        }
+        let _ = std::fs::write(path, o);
+    }
+    if mode == "off" {
+        return vec![false; cl.len()];
+    }
+    eprintln!(
+        "carc-native: unconditional clusters: {} of {} ({mode} rates, {} safe)",
+        hot.iter().filter(|h| **h).count(),
+        cl.len(),
+        cl.iter().filter(|i| i.safe).count()
+    );
+    hot
+}
+
+/// What `CARC_UNCOND` means when it is not set.
+const UNCOND_DEFAULT: &str = "off";
+
 fn merge_arms(arms: &[(usize, String)]) -> Vec<(usize, String)> {
     let mut out: Vec<(usize, String)> = Vec::new();
     for (b, t) in arms {
@@ -1012,6 +1126,11 @@ fn is_commit_line(l: &str) -> bool {
 
 /// Split a long list of statements into functions of at most `n` statements; returns the
 /// functions' text and the statement calling them.
+/// `CARC_NO_COLD=1` (generation time) leaves the once-run settle functions unmarked.
+fn cold_names() -> bool {
+    std::env::var_os("CARC_NO_COLD").is_none()
+}
+
 fn chunked(
     name: &str,
     defn: usize,
@@ -1048,9 +1167,16 @@ fn chunked_c(
     }
     let mut call = String::new();
     for (j, ch) in stmts.chunks(n).enumerate() {
+        // the initial-settle chunks run once: `#[cold]` puts them in `.text.unlikely`, away from the
+        // hot cluster functions (2.9 MB of BlackParrot's 7.8 MB of text)
+        let cold = if cold_names() && (name.starts_with("ico") || name.starts_with("set")) {
+            "#[cold]\n"
+        } else {
+            ""
+        };
         let _ = writeln!(
             out,
-            "#[inline(never)]\nfn {name}_{j}(s: &mut D{defn}{decl}) {{\n{}\n}}\n",
+            "{cold}#[inline(never)]\nfn {name}_{j}(s: &mut D{defn}{decl}) {{\n{}\n}}\n",
             ch.join("\n")
         );
         *fns += 1;
@@ -4065,8 +4191,9 @@ fn plan_with(
                         (String::new(), tuple.clone())
                     };
                     let lim = sch.options.converge_limit;
+                    let cold = if cold_names() { "#[cold]\n" } else { "" };
                     let f = format!(
-                        "{snap_fn}#[inline(never)]\nfn {tag}loop{si}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut r = 0u32;\n    loop {{\n        let before = {take};\n        {body}\n        if before == {take} {{ break; }}\n        r += 1;\n        if r >= {lim} {{ k.fail(\"DIDNOTCONVERGE: combinational logic did not converge after '--converge-limit' of {lim} tries\".to_string()); break; }}\n    }}\n}}\n"
+                        "{snap_fn}{cold}#[inline(never)]\nfn {tag}loop{si}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    let mut r = 0u32;\n    loop {{\n        let before = {take};\n        {body}\n        if before == {take} {{ break; }}\n        r += 1;\n        if r >= {lim} {{ k.fail(\"DIDNOTCONVERGE: combinational logic did not converge after '--converge-limit' of {lim} tries\".to_string()); break; }}\n    }}\n}}\n"
                     );
                     code.push_str(&f);
                     *fns += 1;
@@ -4237,8 +4364,101 @@ fn plan_with(
     let expand_unproven = std::env::var_os("CARC_EXPAND_LOOPS").is_some();
     let mut loop_arrays: BTreeSet<usize> = BTreeSet::new();
     let mut array_loop_names: Vec<(String, BTreeSet<(usize, usize)>)> = Vec::new();
+    // Time-0 settle: pure continuous assignments and port connections evaluate before any
+    // `initial` block runs (V3Sched `createSettle`; the interpreter's first spawn passes), so an
+    // initial block reads settled nets. Everything else waits for the first `static_eval`.
+    let pure_step = |st: &&CombStep| -> bool {
+        st.units().iter().all(|u| {
+            let def = insts[&u.inst].def;
+            let unit = &an.defs[def].units[u.unit];
+            let bid = match unit.origin {
+                UnitOrigin::Proc(p) if unit.kind == Some(carc_ir::ProcKind::ContAssign) => {
+                    d.defs[def].procs[p].body
+                }
+                UnitOrigin::Conn { body, .. } => body,
+                UnitOrigin::Proc(_) => return false,
+            };
+            d.defs[def].bodies[bid].values.iter().all(|vd| {
+                !matches!(
+                    vd.op,
+                    Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
+                )
+            })
+        })
+    };
+    // Constant steps leave the steady-state clusters (v8-bpperf2). A pure continuous assignment that reads nothing
+    // (`assign mask = {1'b1, 4096'b0};`, HardFloat's `lowMask`) runs in the time-0 settle and again in the first
+    // evaluation (`eval_ico` runs every step); when every writer of every variable it writes is such a step (no
+    // clocked, dynamic, forced or public writer), the variable holds that value for the whole run, and re-running
+    // the step with its before/after snapshot and compare on every run of its cluster (BlackParrot 1x1: two 4097-bit
+    // constants in the clusters of HardFloat's `lowMask_roundMask`, 513-byte snapshot and compare each) is waste.
+    // Only huge constants (`HOIST_MIN_BITS`): a constant written in its readers' cluster is a local there and LLVM
+    // folds it into them, while a field read back from memory is not folded (VeeR-EL2 dhry: hoisting every constant
+    // was +6.2 % instructions, the 32 constants of 256 bits and more +0.8 %).
+    // `CARC_NO_HOIST_CONST=1` (generation time) keeps them.
+    let hoisted: std::collections::HashSet<(usize, usize)> =
+        if dirty_ok && std::env::var_os("CARC_NO_HOIST_CONST").is_none() {
+            let ios: Vec<(BTreeSet<String>, BTreeSet<String>)> =
+                both.iter().map(|st| step_io(st)).collect();
+            let is_const = |k: usize| -> bool {
+                matches!(both[k], CombStep::Unit(_))
+                    && ios[k].0.is_empty()
+                    && !ios[k].1.is_empty()
+                    && pure_step(&&*both[k])
+            };
+            // writers of each variable that are not constant steps
+            let mut other_writers: BTreeSet<&str> = BTreeSet::new();
+            for (k, (_, w)) in ios.iter().enumerate() {
+                if !is_const(k) {
+                    other_writers.extend(w.iter().map(String::as_str));
+                }
+            }
+            let steady = |x: &String| -> bool {
+                let Some(n) = x.strip_prefix("s.v").and_then(|n| n.parse::<usize>().ok()) else {
+                    return false;
+                };
+                let var = &d.defs[top_def].vars[carc_ir::VarId::new(n)];
+                !other_writers.contains(x.as_str())
+                    && !clocked_w.contains(x)
+                    && !dyn_writes.contains(&n)
+                    && !dyn_writes_late.contains(&n)
+                    && !dyn_writes_excl.contains(&n)
+                    && !init_refs.contains(&n)
+                    && nat_array(d, top_def, carc_ir::VarId::new(n)).is_none()
+                    && nat_top.get(&n).is_some_and(|w| *w >= HOIST_MIN_BITS)
+                    && !var.attrs.public
+                    && !var.attrs.public_rd
+                    && !var.attrs.forceable
+                    && matches!(
+                        var.kind,
+                        carc_ir::VarKind::Variable { .. }
+                            | carc_ir::VarKind::Net {
+                                resolution: carc_ir::Resolution::Wire,
+                                ..
+                            }
+                    )
+            };
+            let mut out = std::collections::HashSet::new();
+            for (k, st) in both.iter().enumerate() {
+                if let CombStep::Unit(u) = st
+                    && is_const(k)
+                    && ios[k].1.iter().all(steady)
+                {
+                    out.insert((u.inst.index(), u.unit.index()));
+                }
+            }
+            if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                eprintln!("carc-native: hoisted constant steps: {}", out.len());
+            }
+            out
+        } else {
+            Default::default()
+        };
     let mut dsteps_owned: Vec<CombStep> = Vec::new();
-    for st in &both {
+    for st in both.iter().filter(|st| match st {
+        CombStep::Unit(u) => !hoisted.contains(&(u.inst.index(), u.unit.index())),
+        CombStep::Loop { .. } => true,
+    }) {
         match st {
             CombStep::Loop {
                 units,
@@ -4601,28 +4821,7 @@ fn plan_with(
     let dsteps: Vec<&CombStep> = dsteps_owned.iter().collect();
     let ico_body = steps(&both, "ico", &mut code, &mut functions);
     let comb_body = String::new();
-    // Time-0 settle: pure continuous assignments and port connections evaluate before any
-    // `initial` block runs (V3Sched `createSettle`; the interpreter's first spawn passes), so an
-    // initial block reads settled nets. Everything else waits for the first `static_eval`.
-    let pure_step = |st: &&CombStep| -> bool {
-        st.units().iter().all(|u| {
-            let def = insts[&u.inst].def;
-            let unit = &an.defs[def].units[u.unit];
-            let bid = match unit.origin {
-                UnitOrigin::Proc(p) if unit.kind == Some(carc_ir::ProcKind::ContAssign) => {
-                    d.defs[def].procs[p].body
-                }
-                UnitOrigin::Conn { body, .. } => body,
-                UnitOrigin::Proc(_) => return false,
-            };
-            d.defs[def].bodies[bid].values.iter().all(|vd| {
-                !matches!(
-                    vd.op,
-                    Op::Triggered(_) | Op::Call { .. } | Op::SysCall(..) | Op::DpiCall { .. }
-                )
-            })
-        })
-    };
+    // (`pure_step`, above)
     let settle_list: Vec<&CombStep> = both.iter().copied().filter(pure_step).collect();
     // The trigger terms' previous values are taken before the settle moves the nets they sample
     // (V3SenExprBuilder `m_inits`: the `__Vtrigprevexpr` temporaries are initialised in the
@@ -5532,6 +5731,8 @@ fn plan_with(
     // (`CARC_GD_NO_COMB=1`: the comb clusters do not test the facts, for an A/B run)
     let gd_comb = std::env::var_os("CARC_GD_NO_COMB").is_none();
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
+    // a top variable of more than 128 bits is a `[u64; N]` (`ne_txt`)
+    let is_wide_top = |v: usize| !is_arr(v) && nat_top.get(&v).is_some_and(|w| *w > 128);
     // ---- loop arrays: which readers a changed element wakes ------------------------------------
     // For every array a proven loop iterates through (`loop_arrays`): per element the dirty bits
     // of the readers that can read it (the access intervals of the units, in elements), and the
@@ -6038,6 +6239,388 @@ fn plan_with(
             }
         }
     }
+    // ---- cluster fusion (`fuse.rs`): which unit bodies are inlined into their cluster function and
+    // which variables become locals of it. `CARC_NO_FUSE=1` (generation time) keeps every unit a
+    // call and every variable stored.
+    let mut fuse_unit: HashMap<usize, crate::fuse::UnitBody> = HashMap::new();
+    let mut fuse_locals: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); ncl];
+    if fuse_on {
+        let fuse_ops: usize = std::env::var("CARC_FUSE_OPS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(120);
+        let tdef = top_def.index();
+        let fuse_max_bits: u32 = std::env::var("CARC_FUSE_MAX_BITS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(128);
+        // the units whose text is inlined
+        for (i, st) in dsteps.iter().enumerate() {
+            let CombStep::Unit(u) = st else { continue };
+            if u.inst != top {
+                continue;
+            }
+            let key = (tdef, u.unit.index());
+            let unit = &an.defs[top_def].units[u.unit];
+            if unit.class == carc_analyze::UnitClass::Level
+                || sys_units.contains(&key)
+                || split_units.contains_key(&key)
+            {
+                continue;
+            }
+            let Some((text, n)) = unit_text.get(&key) else {
+                continue;
+            };
+            if *n > fuse_ops {
+                continue;
+            }
+            if let Some(b) = crate::fuse::unit_body(text, &format!("u{tdef}_{}", key.1), tdef) {
+                fuse_unit.insert(i, b);
+            }
+        }
+        // variables something other than comb units reads or writes, or storage observes
+        let mut blocked: BTreeSet<usize> = BTreeSet::new();
+        for set in [
+            &dyn_refs,
+            &dyn_writes,
+            &dyn_writes_excl,
+            &init_refs,
+            &dyn_evt,
+            &watch,
+            &np_vars,
+            &ipvars,
+        ] {
+            blocked.extend(set.iter().copied());
+        }
+        blocked.extend(lazy.keys().copied());
+        blocked.extend(tg_bit.keys().copied());
+        blocked.extend(om_idx.keys().copied());
+        // a variable a class or package body (or another Definition) names by a hierarchical path is
+        // read from storage the cluster function never writes: no local (t_class_nested_split_var; a
+        // `class` task that reads `assign z = ..` printed the initial value)
+        for (di, v) in carc_opt::deadstore::externally_referenced(d) {
+            if di == top_def {
+                blocked.insert(v.index());
+            }
+        }
+        for cur in &trig_cur {
+            // every `s.v<N>` the trigger expression names
+            let mut rest = cur.as_str();
+            while let Some(p) = rest.find("s.v") {
+                rest = &rest[p + 3..];
+                let n: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(v) = n.parse::<usize>() {
+                    blocked.insert(v);
+                }
+            }
+        }
+        for (vid, var) in d.defs[top_def].vars.iter_enumerated() {
+            if matches!(var.kind, carc_ir::VarKind::Port { .. }) || var.attrs.public {
+                blocked.insert(vid.index());
+            }
+        }
+        // every static unit that reads or writes a top variable
+        let mut rd_units: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
+        let mut wr_units: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
+        for u in &statics {
+            let key = (insts[&u.inst].def.index(), u.unit.index());
+            let Some((rd, wr)) = fn_io.get(&key) else {
+                continue;
+            };
+            let at = (u.inst.index(), u.unit.index());
+            for (pre, v, o) in rd {
+                if pre == "s" && *o == top_def && insts[&u.inst].path == "s" {
+                    rd_units.entry(*v).or_default().insert(at);
+                } else if *o == top_def {
+                    // a child's path: not a top variable access of this kind, stay safe
+                    blocked.insert(*v);
+                }
+            }
+            for (pre, v, o, _, _) in wr {
+                if pre == "s" && *o == top_def && insts[&u.inst].path == "s" {
+                    wr_units.entry(*v).or_default().insert(at);
+                } else if *o == top_def {
+                    blocked.insert(*v);
+                }
+            }
+        }
+        let mut stats = [0usize; 12];
+        let mut part_ios: HashMap<(usize, usize), Option<crate::fuse::PartIo>> = HashMap::new();
+        let mut defined: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+        let mut cand_all: BTreeSet<usize> = BTreeSet::new();
+        #[allow(clippy::needless_range_loop)]
+        for c in 0..ncl {
+            let lo = cl_start[c];
+            let hi = cl_start[c + 1];
+            // step position of each inlined unit of the cluster
+            let mut pos: HashMap<(usize, usize), usize> = HashMap::new();
+            #[allow(clippy::needless_range_loop)]
+            for i in lo..hi {
+                if fuse_unit.contains_key(&i)
+                    && let CombStep::Unit(u) = dsteps[i]
+                {
+                    pos.insert((u.inst.index(), u.unit.index()), i);
+                }
+            }
+            let mut cand: BTreeSet<usize> = BTreeSet::new();
+            #[allow(clippy::needless_range_loop)]
+            for i in lo..hi {
+                let CombStep::Unit(u) = dsteps[i] else {
+                    continue;
+                };
+                if !fuse_unit.contains_key(&i) {
+                    continue;
+                }
+                let key = (u.inst.index(), u.unit.index());
+                let dv = defined.entry(key.1).or_insert_with(|| {
+                    let unit = &an.defs[top_def].units[u.unit];
+                    let bid = match unit.origin {
+                        UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
+                        UnitOrigin::Conn { body, .. } => body,
+                    };
+                    crate::fuse::defined_vars(&d.defs[top_def].bodies[bid])
+                });
+                for v in dv.iter() {
+                    cand.insert(*v);
+                }
+                stats[0] += 1;
+            }
+            cand_all.extend(cand.iter().copied());
+            for v in cand {
+                stats[1] += 1;
+                if blocked.contains(&v)
+                    || nat_top.get(&v).is_none_or(|w| *w > fuse_max_bits)
+                    || is_arr(v)
+                    || lazy.contains_key(&v)
+                {
+                    stats[5] += 1;
+                    continue;
+                }
+                if !marks_for(v, Some(c)).is_empty() {
+                    stats[6] += 1;
+                    continue;
+                }
+                let (Some(ws), rs) = (wr_units.get(&v), rd_units.get(&v)) else {
+                    continue;
+                };
+                // one writer, an inlined unit of this cluster that names the variable itself
+                if ws.len() != 1 {
+                    stats[7] += 1;
+                    continue;
+                }
+                let w = *ws.iter().next().expect("one writer");
+                let Some(&wp) = pos.get(&w) else { continue };
+                if !fuse_unit[&wp].vars.contains(&v) {
+                    continue;
+                }
+                stats[2] += 1;
+                // every reader: an inlined unit of this cluster at or after the writer
+                let ok = rs.is_none_or(|rs| {
+                    rs.iter().all(|r| {
+                        pos.get(r)
+                            .is_some_and(|&rp| rp >= wp && fuse_unit[&rp].vars.contains(&v))
+                    })
+                });
+                if ok {
+                    fuse_locals[c].insert(v);
+                    stats[3] += 1;
+                } else {
+                    stats[8] += 1;
+                }
+            }
+            // Coverage locals: a variable the cluster assembles from constant-position part writes
+            // (the bit selects of a bit-blasted `assign x[i] = ..`, an `|` reduction of selected bits)
+            // and only reads after the last bit is written holds nothing of its previous value either.
+            // Every writer and reader is an inlined unit of this cluster, every writer a straight-line
+            // body `fuse::part_io` follows, every reader after the unit that completes the coverage.
+            // `CARC_NO_COVER_LOCALS=1` (generation time) turns it off.
+            if std::env::var_os("CARC_NO_COVER_LOCALS").is_none() {
+                #[derive(Default)]
+                struct Cov {
+                    mask: u128,
+                    full_at: Option<usize>,
+                    bad: bool,
+                }
+                let mut cov: BTreeMap<usize, Cov> = BTreeMap::new();
+                let full = |w: u32| {
+                    if w >= 128 {
+                        u128::MAX
+                    } else {
+                        (1u128 << w) - 1
+                    }
+                };
+                #[allow(clippy::needless_range_loop)]
+                for i in lo..hi {
+                    let CombStep::Unit(u) = dsteps[i] else {
+                        continue;
+                    };
+                    if !fuse_unit.contains_key(&i) {
+                        continue;
+                    }
+                    let key = (u.inst.index(), u.unit.index());
+                    let info = part_ios.entry(key).or_insert_with(|| {
+                        let unit = &an.defs[top_def].units[u.unit];
+                        let bid = match unit.origin {
+                            UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
+                            UnitOrigin::Conn { body, .. } => body,
+                        };
+                        crate::fuse::part_io(&d.defs[top_def].bodies[bid], &|x| {
+                            matches!(
+                                d.types.get(d.defs[top_def].vars[carc_ir::VarId::new(x)].ty),
+                                carc_ir::Type::Bits { view: None, .. }
+                            )
+                        })
+                    });
+                    let Some(io) = info else { continue };
+                    for &x in &io.reads {
+                        let e = cov.entry(x).or_default();
+                        if e.full_at.is_none() {
+                            e.bad = true;
+                        }
+                    }
+                    for &x in &io.whole {
+                        let e = cov.entry(x).or_default();
+                        if io.reads.contains(&x) {
+                            e.bad = true;
+                        }
+                        e.full_at.get_or_insert(i);
+                    }
+                    for &(x, lsb, w) in &io.ranges {
+                        let Some(&xw) = nat_top.get(&x) else {
+                            cov.entry(x).or_default().bad = true;
+                            continue;
+                        };
+                        let e = cov.entry(x).or_default();
+                        if io.reads.contains(&x) {
+                            e.bad = true;
+                        }
+                        if lsb < xw {
+                            let m = full(w.min(xw - lsb)) << lsb;
+                            e.mask |= m;
+                        }
+                        if e.mask == full(xw) {
+                            e.full_at.get_or_insert(i);
+                        }
+                    }
+                    for &x in &io.other {
+                        cov.entry(x).or_default().bad = true;
+                    }
+                }
+                for (x, e) in cov {
+                    let Some(fa) = e.full_at else { continue };
+                    if e.bad || fuse_locals[c].contains(&x) {
+                        continue;
+                    }
+                    if blocked.contains(&x)
+                        || nat_top.get(&x).is_none_or(|w| *w > fuse_max_bits)
+                        || is_arr(x)
+                        || lazy.contains_key(&x)
+                        || !marks_for(x, Some(c)).is_empty()
+                    {
+                        continue;
+                    }
+                    let (Some(ws), rs) = (wr_units.get(&x), rd_units.get(&x)) else {
+                        continue;
+                    };
+                    // every writer: an analysed unit of this cluster that names the variable
+                    let wok = ws.iter().all(|w| {
+                        pos.get(w).is_some_and(|&wp| {
+                            fuse_unit[&wp].vars.contains(&x)
+                                && part_ios.get(w).is_some_and(Option::is_some)
+                        })
+                    });
+                    // every reader: an inlined unit of this cluster after the covering unit
+                    let rok = rs.is_none_or(|rs| {
+                        rs.iter().all(|r| {
+                            pos.get(r)
+                                .is_some_and(|&rp| rp > fa && fuse_unit[&rp].vars.contains(&x))
+                        })
+                    });
+                    if wok && rok {
+                        fuse_locals[c].insert(x);
+                        stats[9] += 1;
+                    }
+                }
+            }
+        }
+        // `CARC_STATE_CENSUS=<file>` (measurement only): one line per top variable with its width, the
+        // clusters that write and read it, whether clocked units do, and whether it is a fusion local.
+        if let Some(path) = std::env::var_os("CARC_STATE_CENSUS") {
+            let clk_set: BTreeSet<(usize, usize)> = sch
+                .clocked
+                .iter()
+                .flat_map(|g| g.units.iter())
+                .map(|u| (u.inst.index(), u.unit.index()))
+                .collect();
+            let mut wcl: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+            let mut rcl: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+            for (i, st) in dsteps.iter().enumerate() {
+                let (r, w) = step_io(st);
+                for x in w {
+                    if let Some(v) = var_of(&x) {
+                        wcl.entry(v).or_default().insert(cl_of[i]);
+                    }
+                }
+                for x in r {
+                    if let Some(v) = var_of(&x) {
+                        rcl.entry(v).or_default().insert(cl_of[i]);
+                    }
+                }
+            }
+            let local_of: HashMap<usize, usize> = fuse_locals
+                .iter()
+                .enumerate()
+                .flat_map(|(c, s)| s.iter().map(move |v| (*v, c)))
+                .collect();
+            let mut text = String::new();
+            let join = |s: Option<&BTreeSet<usize>>| {
+                s.map_or("-".to_string(), |s| {
+                    s.iter().map(usize::to_string).collect::<Vec<_>>().join(",")
+                })
+            };
+            for (vid, var) in d.defs[top_def].vars.iter_enumerated() {
+                let v = vid.index();
+                let wk = wr_units
+                    .get(&v)
+                    .map_or(0, |s| s.iter().filter(|x| clk_set.contains(x)).count());
+                let rk = rd_units
+                    .get(&v)
+                    .map_or(0, |s| s.iter().filter(|x| clk_set.contains(x)).count());
+                let _ = writeln!(
+                    text,
+                    "{v} {} w={} arr={} blk={} local={} wcl={} rcl={} wclk={wk} rclk={rk} cand={} name={}",
+                    nat_top.get(&v).copied().unwrap_or(0),
+                    nat_top.contains_key(&v) as u8,
+                    is_arr(v) as u8,
+                    blocked.contains(&v) as u8,
+                    local_of.get(&v).map_or("-".to_string(), usize::to_string),
+                    join(wcl.get(&v)),
+                    join(rcl.get(&v)),
+                    cand_all.contains(&v) as u8,
+                    var.name
+                );
+            }
+            let _ = std::fs::write(path, text);
+        }
+        if std::env::var_os("CARC_FUSE_LOG").is_some() {
+            let written: BTreeSet<usize> = wr_units.keys().copied().collect();
+            eprintln!(
+                "FUSE steps {} inlined {} (units in clusters {}), written vars {}, candidates {}, one-writer-in-cluster {}, locals {} (+{} by coverage); rejected: blocked/wide {} marks {} writers {} reader-outside {}",
+                dsteps.len(),
+                fuse_unit.len(),
+                stats[0],
+                written.len(),
+                stats[1],
+                stats[2],
+                stats[3],
+                stats[9],
+                stats[5],
+                stats[6],
+                stats[7],
+                stats[8]
+            );
+        }
+    }
     // ---- use-ordered field layout (`fieldorder.rs`); `CARC_LAYOUT=old` (generation time) keeps the declaration order ----
     // rank of a variable: the cluster that writes it, else the first that reads it, else the first
     // static unit (a clocked one) that touches it, else it is cold
@@ -6078,13 +6661,51 @@ fn plan_with(
             for (v, c) in wr_at {
                 all.insert(v, c);
             }
+            // a fusion local lives in a register of its cluster function: its field is never
+            // touched, so it is cold (it used to keep a hot slot between the fields of its cluster)
+            for v in fuse_locals.iter().flatten() {
+                all.remove(v);
+            }
             all
         } else {
             HashMap::new()
         };
+    // the variables a clocked unit reads or writes: those units run on every edge of their clock,
+    // so these fields are touched on every cycle; they go first (`fieldorder.rs`)
+    let layout_hot: std::collections::HashSet<usize> =
+        if layout_rank.is_empty() || std::env::var("CARC_LAYOUT_ARMS").is_ok_and(|v| v == "0") {
+            std::collections::HashSet::new()
+        } else {
+            let clk: std::collections::HashSet<(usize, usize)> = sch
+                .clocked
+                .iter()
+                .flat_map(|g| g.units.iter())
+                .filter(|u| u.inst == top)
+                .map(|u| (top_def.index(), u.unit.index()))
+                .collect();
+            let mut hot = std::collections::HashSet::new();
+            for key in &clk {
+                if let Some((rd, wr)) = fn_io.get(key) {
+                    for (pre, v, o) in rd.iter().map(|t| (&t.0, t.1, t.2)) {
+                        if pre == "s" && o == top_def {
+                            hot.insert(v);
+                        }
+                    }
+                    for (pre, v, o) in wr.iter().map(|t| (&t.0, t.1, t.2)) {
+                        if pre == "s" && o == top_def {
+                            hot.insert(v);
+                        }
+                    }
+                }
+            }
+            for v in fuse_locals.iter().flatten() {
+                hot.remove(v);
+            }
+            hot
+        };
     if !layout_rank.is_empty()
         && let Some(src) = def_code.get_mut(&tdi)
-        && let Some(n) = crate::fieldorder::sort_fields(src, tdi, &layout_rank)
+        && let Some(n) = crate::fieldorder::sort_fields(src, tdi, &layout_rank, &layout_hot)
     {
         *src = n;
     }
@@ -6216,263 +6837,21 @@ fn plan_with(
             );
         }
     }
-    // ---- cluster fusion (`fuse.rs`): which unit bodies are inlined into their cluster function and
-    // which variables become locals of it. `CARC_NO_FUSE=1` (generation time) keeps every unit a
-    // call and every variable stored.
-    let mut fuse_unit: HashMap<usize, crate::fuse::UnitBody> = HashMap::new();
-    let mut fuse_locals: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); ncl];
-    if fuse_on {
-        let fuse_ops: usize = std::env::var("CARC_FUSE_OPS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(120);
-        let tdef = top_def.index();
-        let fuse_max_bits: u32 = std::env::var("CARC_FUSE_MAX_BITS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(128);
-        // the units whose text is inlined
-        for (i, st) in dsteps.iter().enumerate() {
-            let CombStep::Unit(u) = st else { continue };
-            if u.inst != top {
-                continue;
-            }
-            let key = (tdef, u.unit.index());
-            let unit = &an.defs[top_def].units[u.unit];
-            if unit.class == carc_analyze::UnitClass::Level
-                || sys_units.contains(&key)
-                || split_units.contains_key(&key)
-            {
-                continue;
-            }
-            let Some((text, n)) = unit_text.get(&key) else {
-                continue;
-            };
-            if *n > fuse_ops {
-                continue;
-            }
-            if let Some(b) = crate::fuse::unit_body(text, &format!("u{tdef}_{}", key.1), tdef) {
-                fuse_unit.insert(i, b);
-            }
-        }
-        // variables something other than comb units reads or writes, or storage observes
-        let mut blocked: BTreeSet<usize> = BTreeSet::new();
-        for set in [
-            &dyn_refs,
-            &dyn_writes,
-            &dyn_writes_excl,
-            &init_refs,
-            &dyn_evt,
-            &watch,
-            &np_vars,
-            &ipvars,
-        ] {
-            blocked.extend(set.iter().copied());
-        }
-        blocked.extend(lazy.keys().copied());
-        blocked.extend(tg_bit.keys().copied());
-        blocked.extend(om_idx.keys().copied());
-        for cur in &trig_cur {
-            // every `s.v<N>` the trigger expression names
-            let mut rest = cur.as_str();
-            while let Some(p) = rest.find("s.v") {
-                rest = &rest[p + 3..];
-                let n: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-                if let Ok(v) = n.parse::<usize>() {
-                    blocked.insert(v);
-                }
-            }
-        }
-        for (vid, var) in d.defs[top_def].vars.iter_enumerated() {
-            if matches!(var.kind, carc_ir::VarKind::Port { .. }) || var.attrs.public {
-                blocked.insert(vid.index());
-            }
-        }
-        // every static unit that reads or writes a top variable
-        let mut rd_units: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
-        let mut wr_units: HashMap<usize, BTreeSet<(usize, usize)>> = HashMap::new();
-        for u in &statics {
-            let key = (insts[&u.inst].def.index(), u.unit.index());
-            let Some((rd, wr)) = fn_io.get(&key) else {
-                continue;
-            };
-            let at = (u.inst.index(), u.unit.index());
-            for (pre, v, o) in rd {
-                if pre == "s" && *o == top_def && insts[&u.inst].path == "s" {
-                    rd_units.entry(*v).or_default().insert(at);
-                } else if *o == top_def {
-                    // a child's path: not a top variable access of this kind, stay safe
-                    blocked.insert(*v);
-                }
-            }
-            for (pre, v, o, _, _) in wr {
-                if pre == "s" && *o == top_def && insts[&u.inst].path == "s" {
-                    wr_units.entry(*v).or_default().insert(at);
-                } else if *o == top_def {
-                    blocked.insert(*v);
-                }
-            }
-        }
-        let mut stats = [0usize; 12];
-        let mut defined: HashMap<usize, BTreeSet<usize>> = HashMap::new();
-        let mut cand_all: BTreeSet<usize> = BTreeSet::new();
-        #[allow(clippy::needless_range_loop)]
-        for c in 0..ncl {
-            let lo = cl_start[c];
-            let hi = cl_start[c + 1];
-            // step position of each inlined unit of the cluster
-            let mut pos: HashMap<(usize, usize), usize> = HashMap::new();
-            #[allow(clippy::needless_range_loop)]
-            for i in lo..hi {
-                if fuse_unit.contains_key(&i)
-                    && let CombStep::Unit(u) = dsteps[i]
-                {
-                    pos.insert((u.inst.index(), u.unit.index()), i);
-                }
-            }
-            let mut cand: BTreeSet<usize> = BTreeSet::new();
-            #[allow(clippy::needless_range_loop)]
-            for i in lo..hi {
-                let CombStep::Unit(u) = dsteps[i] else {
-                    continue;
-                };
-                if !fuse_unit.contains_key(&i) {
-                    continue;
-                }
-                let key = (u.inst.index(), u.unit.index());
-                let dv = defined.entry(key.1).or_insert_with(|| {
-                    let unit = &an.defs[top_def].units[u.unit];
-                    let bid = match unit.origin {
-                        UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
-                        UnitOrigin::Conn { body, .. } => body,
-                    };
-                    crate::fuse::defined_vars(&d.defs[top_def].bodies[bid])
-                });
-                for v in dv.iter() {
-                    cand.insert(*v);
-                }
-                stats[0] += 1;
-            }
-            cand_all.extend(cand.iter().copied());
-            for v in cand {
-                stats[1] += 1;
-                if blocked.contains(&v)
-                    || nat_top.get(&v).is_none_or(|w| *w > fuse_max_bits)
-                    || is_arr(v)
-                    || lazy.contains_key(&v)
-                {
-                    stats[5] += 1;
-                    continue;
-                }
-                if !marks_for(v, Some(c)).is_empty() {
-                    stats[6] += 1;
-                    continue;
-                }
-                let (Some(ws), rs) = (wr_units.get(&v), rd_units.get(&v)) else {
-                    continue;
-                };
-                // one writer, an inlined unit of this cluster that names the variable itself
-                if ws.len() != 1 {
-                    stats[7] += 1;
-                    continue;
-                }
-                let w = *ws.iter().next().expect("one writer");
-                let Some(&wp) = pos.get(&w) else { continue };
-                if !fuse_unit[&wp].vars.contains(&v) {
-                    continue;
-                }
-                stats[2] += 1;
-                // every reader: an inlined unit of this cluster at or after the writer
-                let ok = rs.is_none_or(|rs| {
-                    rs.iter().all(|r| {
-                        pos.get(r)
-                            .is_some_and(|&rp| rp >= wp && fuse_unit[&rp].vars.contains(&v))
-                    })
-                });
-                if ok {
-                    fuse_locals[c].insert(v);
-                    stats[3] += 1;
-                } else {
-                    stats[8] += 1;
-                }
-            }
-        }
-        // `CARC_STATE_CENSUS=<file>` (measurement only): one line per top variable with its width, the
-        // clusters that write and read it, whether clocked units do, and whether it is a fusion local.
-        if let Some(path) = std::env::var_os("CARC_STATE_CENSUS") {
-            let clk_set: BTreeSet<(usize, usize)> = sch
-                .clocked
-                .iter()
-                .flat_map(|g| g.units.iter())
-                .map(|u| (u.inst.index(), u.unit.index()))
-                .collect();
-            let mut wcl: HashMap<usize, BTreeSet<usize>> = HashMap::new();
-            let mut rcl: HashMap<usize, BTreeSet<usize>> = HashMap::new();
-            for (i, st) in dsteps.iter().enumerate() {
-                let (r, w) = step_io(st);
-                for x in w {
-                    if let Some(v) = var_of(&x) {
-                        wcl.entry(v).or_default().insert(cl_of[i]);
-                    }
-                }
-                for x in r {
-                    if let Some(v) = var_of(&x) {
-                        rcl.entry(v).or_default().insert(cl_of[i]);
-                    }
-                }
-            }
-            let local_of: HashMap<usize, usize> = fuse_locals
-                .iter()
-                .enumerate()
-                .flat_map(|(c, s)| s.iter().map(move |v| (*v, c)))
-                .collect();
-            let mut text = String::new();
-            let join = |s: Option<&BTreeSet<usize>>| {
-                s.map_or("-".to_string(), |s| {
-                    s.iter().map(usize::to_string).collect::<Vec<_>>().join(",")
-                })
-            };
-            for (vid, var) in d.defs[top_def].vars.iter_enumerated() {
-                let v = vid.index();
-                let wk = wr_units
-                    .get(&v)
-                    .map_or(0, |s| s.iter().filter(|x| clk_set.contains(x)).count());
-                let rk = rd_units
-                    .get(&v)
-                    .map_or(0, |s| s.iter().filter(|x| clk_set.contains(x)).count());
-                let _ = writeln!(
-                    text,
-                    "{v} {} w={} arr={} blk={} local={} wcl={} rcl={} wclk={wk} rclk={rk} cand={} name={}",
-                    nat_top.get(&v).copied().unwrap_or(0),
-                    nat_top.contains_key(&v) as u8,
-                    is_arr(v) as u8,
-                    blocked.contains(&v) as u8,
-                    local_of.get(&v).map_or("-".to_string(), usize::to_string),
-                    join(wcl.get(&v)),
-                    join(rcl.get(&v)),
-                    cand_all.contains(&v) as u8,
-                    var.name
-                );
-            }
-            let _ = std::fs::write(path, text);
-        }
-        if std::env::var_os("CARC_FUSE_LOG").is_some() {
-            let written: BTreeSet<usize> = wr_units.keys().copied().collect();
-            eprintln!(
-                "FUSE steps {} inlined {} (units in clusters {}), written vars {}, candidates {}, one-writer-in-cluster {}, locals {}; rejected: blocked/wide {} marks {} writers {} reader-outside {}",
-                dsteps.len(),
-                fuse_unit.len(),
-                stats[0],
-                written.len(),
-                stats[1],
-                stats[2],
-                stats[3],
-                stats[5],
-                stats[6],
-                stats[7],
-                stats[8]
-            );
-        }
+    // the pending bits of the non-blocking queues (`fast::qpend`); the emission is complete here
+    let qp_words = crate::fast::qp_freeze();
+    if qp_words > 0
+        && let Some(src) = def_code.get_mut(&tdi)
+    {
+        *src = src.replacen(
+            "    pub init_done: bool,",
+            &format!("    pub qp: [u64; {qp_words}],\n    pub init_done: bool,"),
+            1,
+        );
+        *src = src.replacen(
+            "            init_done: false,",
+            &format!("            qp: [0; {qp_words}],\n            init_done: false,"),
+            1,
+        );
     }
     let mut in_fns = String::new();
     if dirty_readers.is_some() {
@@ -6607,6 +6986,8 @@ fn plan_with(
         };
         let mut cl_map = String::new();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
+        // what the policy of `hot.rs` needs of each cluster
+        let mut cl_info: Vec<crate::hot::ClInfo> = Vec::with_capacity(ncl);
         let mut skip_masks_out: Option<String> =
             std::env::var_os("CARC_SKIP_MASKS").map(|_| String::new());
         #[allow(clippy::needless_range_loop)]
@@ -7688,6 +8069,44 @@ fn plan_with(
                 "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn {fname}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
             );
             functions += 1;
+            {
+                // Unconditional execution (`hot.rs`) is the same as skipping only for a cluster that is
+                // a pure function of what it reads: plain combinational units without side effects
+                // (a Level unit and a latch keep a memo), no array output (those mark their readers on
+                // every run), no loop, no output read before its last writer.
+                let safe = cl_bf
+                    && fixed.is_empty()
+                    && la_c.is_empty()
+                    && !(lo..hi).any(|i| lm_bit.contains_key(&i))
+                    && outs.iter().all(|v| !self_remark(*v))
+                    && dsteps[lo..hi].iter().all(|st| match st {
+                        CombStep::Unit(u) => {
+                            let un = &an.defs[insts[&u.inst].def].units[u.unit];
+                            let f = &un.flags;
+                            un.class == carc_analyze::UnitClass::Comb
+                                && !(f.suspends
+                                    || f.side_effects
+                                    || f.opaque_calls
+                                    || f.dpi
+                                    || f.dpi_call
+                                    || f.forces
+                                    || f.forks
+                                    || f.finishes)
+                                && un.writes_nba.is_empty()
+                        }
+                        CombStep::Loop { .. } => false,
+                    });
+                let mut rd: BTreeSet<usize> = BTreeSet::new();
+                for io in &ios[lo..hi] {
+                    rd.extend(io.0.iter().filter_map(|x| var_of(x)));
+                }
+                cl_info.push(crate::hot::ClInfo {
+                    reads: rd.difference(&written).copied().collect(),
+                    writes: written.iter().copied().collect(),
+                    cost: a.len(),
+                    safe,
+                });
+            }
             cl_calls.push(format!(
                 "    if s.dm[{}] & {:#x}u64 != 0 {{ s.dm[{}] &= !{:#x}u64; dc{c}(s, k); }}",
                 c / 64,
@@ -7703,9 +8122,10 @@ fn plan_with(
         if let (true, Some(p)) = (prof_cl, prof_cl_path.as_ref()) {
             let _ = std::fs::write(p, &cl_map);
             let out = format!("{}.counts", p.to_string_lossy());
+            let outw = format!("{}.words", p.to_string_lossy());
             let _ = writeln!(
                 code,
-                "static CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nfn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ carcilator_rt::native::kernel::at_exit(ccdump); }} }}\n",
+                "static CCNT: [AtomicU64; {}] = [const {{ AtomicU64::new(0) }}; {}];\nstatic WCNT: [AtomicU64; {dirty_nw}] = [const {{ AtomicU64::new(0) }}; {dirty_nw}];\nstatic CCREG: AtomicU64 = AtomicU64::new(0);\nfn ccdump() {{\n    let mut o = String::new();\n    for c in 0..{ncl} {{ o.push_str(&format!(\"{{c}} {{}} {{}}\\n\", CCNT[2 * c].load(Ordering::Relaxed), CCNT[2 * c + 1].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({out:?}, o);\n    let mut o = String::from(\"clusters {ncl}\\n\");\n    for w in 0..{dirty_nw} {{ o.push_str(&format!(\"{{w}} {{}}\\n\", WCNT[w].load(Ordering::Relaxed))); }}\n    let _ = std::fs::write({outw:?}, o);\n}}\nfn cc_reg() {{ if CCREG.swap(1, Ordering::Relaxed) == 0 {{ carcilator_rt::native::kernel::at_exit(ccdump); }} }}\n",
                 2 * ncl,
                 2 * ncl
             );
@@ -7845,12 +8265,84 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         // code per word: EL2 dhry L1i misses 6.3 M -> 3.5 M). `CARC_DW_MATCH=1` (generation time)
         // keeps the `match` for an A/B run.
         let dw_table = std::env::var_os("CARC_DW_MATCH").is_none();
+        let dw_group = dw_group_bits();
+        // Clusters that run without the test of their dirty bit (`hot.rs`), for the bit-test words.
+        let cl_hot: Vec<bool> = if old_dw || !dispatch_seq_dw(cl_calls.len()) {
+            vec![false; cl_calls.len()]
+        } else {
+            let h = hot_clusters(&cl_info);
+            if prof_cl { vec![false; h.len()] } else { h }
+        };
+        // the passes over a word, counted by a `CARC_PROF_CL` build (the tests of each cluster's bit)
+        let prof_w = if prof_cl {
+            "        WCNT[{w}].store(WCNT[{w}].load(Ordering::Relaxed) + 1, Ordering::Relaxed);\n"
+        } else {
+            ""
+        };
         for (w, chunk) in cl_calls.chunks(64).enumerate() {
             if old_dw {
                 let _ = writeln!(
                     code,
                     "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n  while s.dm[{w}] != 0 {{\n{}\n  }}\n}}\n",
                     chunk.join("\n")
+                );
+            } else if dispatch_seq_dw(cl_calls.len()) {
+                // the clusters of the word in bit order, each behind its own
+                // test of the dirty bit (a direct call behind a conditional branch) instead of an
+                // indirect call through a table that is indexed by the first dirty bit
+                let (bd, bc) = if bounded {
+                    (
+                        "    let mut np = 0u32;\n",
+                        format!(
+                            "        np += 1;\n        if np > {lim} {{ dirty_fail(s, k); return; }}\n"
+                        ),
+                    )
+                } else {
+                    ("", String::new())
+                };
+                let mut body = String::new();
+                // Groups of `dw_group` bits behind one test (the word is sparse: BlackParrot runs
+                // about 15 % of its clusters per cycle, so most groups are empty and their tests are
+                // skipped). A group is tested when its first bit is reached, in bit order, so a
+                // mark that an earlier group's cluster sets in a later group is still seen, and a
+                // mark into an earlier bit is picked up by the next pass of the word as before.
+                // A group that holds an unconditional cluster is not skipped.
+                let g = dw_group.max(1);
+                for g0 in (0..chunk.len()).step_by(g) {
+                    let g1 = (g0 + g).min(chunk.len());
+                    let skip = g > 1 && g1 - g0 > 1 && !(g0..g1).any(|b| cl_hot[w * 64 + b]);
+                    let ind = if skip {
+                        let gm = (g0..g1).fold(0u64, |m, b| m | (1u64 << b));
+                        let _ = writeln!(body, "        if s.dm[{w}] & {gm:#x}u64 != 0 {{");
+                        "    "
+                    } else {
+                        ""
+                    };
+                    for b in g0..g1 {
+                        if cl_hot[w * 64 + b] {
+                            let _ = writeln!(
+                                body,
+                                "        {ind}s.dm[{w}] &= !{bit:#x}u64; dc{}(s, k);",
+                                w * 64 + b,
+                                bit = 1u64 << b
+                            );
+                            continue;
+                        }
+                        let _ = writeln!(
+                            body,
+                            "        {ind}if s.dm[{w}] & {bit:#x}u64 != 0 {{ s.dm[{w}] &= !{bit:#x}u64; dc{}(s, k); }}",
+                            w * 64 + b,
+                            bit = 1u64 << b
+                        );
+                    }
+                    if skip {
+                        body.push_str("        }\n");
+                    }
+                }
+                let pw = prof_w.replace("{w}", &w.to_string());
+                let _ = writeln!(
+                    code,
+                    "#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{bd}    while s.dm[{w}] != 0 {{\n{pw}{bc}{body}    }}\n}}\n"
                 );
             } else if dw_table {
                 let tab: String = (0..chunk.len())
@@ -7866,9 +8358,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 } else {
                     ("", String::new())
                 };
+                let pw = prof_w.replace("{w}", &w.to_string());
                 let _ = writeln!(
                     code,
-                    "static DT{w}: [fn(&mut D{tdi}, &mut Kernel<World>); {}] = [{tab}];\n#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{bd}    while s.dm[{w}] != 0 {{\n{bc}        let mut hi = u64::MAX;\n        loop {{\n            let m = s.dm[{w}] & hi;\n            if m == 0 {{\n                break;\n            }}\n            let b = m.trailing_zeros() as usize;\n            s.dm[{w}] &= !(1u64 << b);\n            DT{w}[b](s, k);\n            hi = !1u64 << b;\n        }}\n    }}\n}}\n",
+                    "static DT{w}: [fn(&mut D{tdi}, &mut Kernel<World>); {}] = [{tab}];\n#[inline(never)]\nfn dw{w}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{bd}    while s.dm[{w}] != 0 {{\n{pw}{bc}        let mut hi = u64::MAX;\n        loop {{\n            let m = s.dm[{w}] & hi;\n            if m == 0 {{\n                break;\n            }}\n            let b = m.trailing_zeros() as usize;\n            s.dm[{w}] &= !(1u64 << b);\n            DT{w}[b](s, k);\n            hi = !1u64 << b;\n        }}\n    }}\n}}\n",
                     chunk.len()
                 );
             } else {
@@ -8453,7 +8946,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         wrap_vars.push((*v, marks_parts(*v, None)));
                     } else {
                         let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
-                        let _ = write!(wrap_post, " if s.v{v} != b{v} {{ {m} }}");
+                        let ne = ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("b{v}"));
+                        let _ = write!(wrap_post, " if {ne} {{ {m} }}");
                     }
                 }
             }
@@ -8506,7 +9000,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                     let n = u64::from(crate::fast::tbits(nat_top[v]) / 8);
                                     *bits.entry(k).or_default() |= ((1u64 << n) - 1) << off;
                                 }
-                                None => cmp.push(format!("(s.v{v} != b{v})")),
+                                None => cmp.push(format!(
+                                    "({})",
+                                    ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("b{v}"))
+                                )),
                             }
                         }
                         for (k, m) in &bits {
@@ -8552,7 +9049,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     for (v, parts) in &wrap_vars {
                         let _ = write!(
                             wrap_post,
-                            " {{ let ch = ((s.v{v} != b{v}) as u64).wrapping_neg();{}{uchg1} }}",
+                            " {{ let ch = (({}) as u64).wrapping_neg();{}{uchg1} }}",
+                            ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("b{v}")),
                             bf_marks(parts)
                         );
                     }
@@ -8715,34 +9213,65 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                 let fx = crate::fast::force_fix_shadow(&full, *v, bi.width);
                                 let _ = write!(out, "            {fx}");
                             }
+                            let wide_v = nat_array(d, *owner, carc_ir::VarId::new(*v)).is_none()
+                                && d.types
+                                    .bits_info(d.defs[*owner].vars[carc_ir::VarId::new(*v)].ty)
+                                    .is_some_and(|bi| bi.width > 128);
                             if let Some(na) = nat_array(d, *owner, carc_ir::VarId::new(*v)) {
                                 let upd = if na.ew > 128 {
                                     "for k in 0..e.len() { e[k] = (e[k] & !m[k]) | (x[k] & m[k]); }"
                                 } else {
                                     "*e = (*e & !m) | (x & m);"
                                 };
+                                // a queue with a pending bit is tested there, not by its header
+                                let (test, clr) = match crate::fast::qp_bit(*v) {
+                                    Some((w, b)) if full == "s" => (
+                                        format!("s.qp[{w}] & {b:#x}u64 != 0"),
+                                        format!("s.qp[{w}] &= !{b:#x}u64; "),
+                                    ),
+                                    _ => (format!("!{full}.q{v}.is_empty()"), String::new()),
+                                };
+                                assert!(
+                                    !crate::fast::qp_violation(),
+                                    "a non-blocking queue was pushed through another state prefix after its pending bit was sized"
+                                );
                                 let _ = writeln!(
                                     out,
-                                    "            if !{full}.q{v}.is_empty() {{ for (p, x, m) in {full}.q{v}.drain(..) {{ let e = &mut {full}.v{v}[p]; {upd} }} {m} }}"
+                                    "            if {test} {{ {clr}for i in 0..{full}.q{v}.len() {{ let (p, x, m) = {full}.q{v}[i]; let e = &mut {full}.v{v}[p]; {upd} }} {full}.q{v}.clear(); {m} }}"
                                 );
                             } else if m.is_empty() {
                                 let _ = writeln!(out, "            {full}.v{v} = {full}.n{v};");
                             } else if prof_gen {
                                 let _ = writeln!(
                                     out,
-                                    "            s.pcnt[3] += 1; if {full}.v{v} != {full}.n{v} {{ s.pcnt[2] += 1; {full}.v{v} = {full}.n{v}; {m} }}"
+                                    "            s.pcnt[3] += 1; if {} {{ s.pcnt[2] += 1; {full}.v{v} = {full}.n{v}; {m} }}",
+                                    ne_txt(
+                                        wide_v,
+                                        &format!("{full}.v{v}"),
+                                        &format!("{full}.n{v}")
+                                    )
                                 );
                             } else if cl_bf {
                                 let _ = writeln!(
                                     out,
-                                    "            {{ let ch = (({full}.v{v} != {full}.n{v}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{}{} }}",
+                                    "            {{ let ch = (({}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{}{} }}",
+                                    ne_txt(
+                                        wide_v,
+                                        &format!("{full}.v{v}"),
+                                        &format!("{full}.n{v}")
+                                    ),
                                     bf_marks_g(&marks_parts(*v, None), *v),
                                     uchg_stmt(ukey, "ch != 0")
                                 );
                             } else {
                                 let _ = writeln!(
                                     out,
-                                    "            if {full}.v{v} != {full}.n{v} {{ {full}.v{v} = {full}.n{v}; {m}{} }}",
+                                    "            if {} {{ {full}.v{v} = {full}.n{v}; {m}{} }}",
+                                    ne_txt(
+                                        wide_v,
+                                        &format!("{full}.v{v}"),
+                                        &format!("{full}.n{v}")
+                                    ),
                                     uchg_stmt(ukey, "true")
                                 );
                             }
@@ -8890,19 +9419,65 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             } else {
                 String::new()
             };
-            let _ = write!(
-                code,
-                "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n{rn_line}        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
-            );
+            if dispatch_seq() {
+                // each arm behind its own test of its bit, in bit order (a
+                // bit that no arm handles is only cleared)
+                let mut body = String::new();
+                let mut armed = 0u64;
+                // in bit order: the table picks the lowest set bit, the arms are not stored sorted
+                let mut merged = merge_arms(&arm_run[w]);
+                merged.sort_by_key(|(b, _)| *b);
+                for (b, t) in merged {
+                    let bit = 1u64 << b;
+                    armed |= bit;
+                    let rn = if rn_mask & bit != 0 {
+                        format!("s.rn[{w}] |= {bit:#x}u64; ")
+                    } else {
+                        String::new()
+                    };
+                    let call = if outline_arms && t.len() > outline_bytes {
+                        format!("cra{w}_{b}(s, k);")
+                    } else {
+                        t
+                    };
+                    let _ = writeln!(
+                        body,
+                        "    if s.cm[{w}] & fw & {bit:#x}u64 != 0 {{ s.cm[{w}] &= !{bit:#x}u64; {rn}{{ {call} }} }}"
+                    );
+                }
+                let _ = write!(
+                    code,
+                    "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}{body}    s.cm[{w}] &= !(fw & {:#x}u64);\n}}\n\n",
+                    !armed
+                );
+            } else {
+                let _ = write!(
+                    code,
+                    "#[inline(never)]\nfn crun{w}(s: &mut D{tdi}, k: &mut Kernel<World>, fw: u64) {{\n{or_always}    let mut pos = 0u32;\n    loop {{\n        let m = s.cm[{w}] & fw & (u64::MAX << pos);\n        if m == 0 {{\n            break;\n        }}\n        let b = m.trailing_zeros();\n        let bit = 1u64 << b;\n        s.cm[{w}] &= !bit;\n{rn_line}        match b {{\n{arms}            _ => {{}}\n        }}\n        if b == 63 {{\n            break;\n        }}\n        pos = b + 1;\n    }}\n}}\n\n"
+                );
+            }
             functions += 1;
-            let arms: String = merge_commit_arms(&arm_commit[w])
-                .iter()
-                .map(|(b, t)| format!("            {b} => {{\n{t}            }}\n"))
-                .collect();
-            let _ = write!(
-                code,
-                "#[inline(never)]\nfn ccm{w}(s: &mut D{tdi}) {{\n    let mut m = s.rn[{w}];\n    s.rn[{w}] = 0;\n    while m != 0 {{\n        let b = m.trailing_zeros();\n        m &= m - 1;\n        match b {{\n{arms}            _ => {{}}\n        }}\n    }}\n}}\n\n"
-            );
+            if dispatch_seq() {
+                let mut body = String::new();
+                let mut merged = merge_commit_arms(&arm_commit[w]);
+                merged.sort_by_key(|(b, _)| *b);
+                for (b, t) in merged {
+                    let _ = writeln!(body, "    if m & {:#x}u64 != 0 {{\n{t}    }}", 1u64 << b);
+                }
+                let _ = write!(
+                    code,
+                    "#[inline(never)]\nfn ccm{w}(s: &mut D{tdi}) {{\n    let m = s.rn[{w}];\n    s.rn[{w}] = 0;\n{body}}}\n\n"
+                );
+            } else {
+                let arms: String = merge_commit_arms(&arm_commit[w])
+                    .iter()
+                    .map(|(b, t)| format!("            {b} => {{\n{t}            }}\n"))
+                    .collect();
+                let _ = write!(
+                    code,
+                    "#[inline(never)]\nfn ccm{w}(s: &mut D{tdi}) {{\n    let mut m = s.rn[{w}];\n    s.rn[{w}] = 0;\n    while m != 0 {{\n        let b = m.trailing_zeros();\n        m &= m - 1;\n        match b {{\n{arms}            _ => {{}}\n        }}\n    }}\n}}\n\n"
+                );
+            }
             functions += 1;
         }
         if let Some(sg) = open_seg.take() {
@@ -9116,7 +9691,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 } else {
                     let w = nat_top[v];
                     let b = format!(
-                        "{{ if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }} }}",
+                        "{{ if {} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }} }}",
+                        ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("s.np{v}")),
                         notify_call(d, top_def, *v, &w, "s.v")
                     );
                     let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
@@ -9163,7 +9739,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             }
             let _ = writeln!(
                 sync_out,
-                "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }}",
+                "    if {} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }}",
+                ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("s.np{v}")),
                 notify_call(d, top_def, *v, w, "s.v")
             );
             let _ = writeln!(np_init, "        s.np{v} = s.v{v};");
@@ -9216,12 +9793,16 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         if !new_entry || port_in(*v) {
             let _ = writeln!(
                 incr,
-                "        if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} moved = true; }}"
+                "        if {} {{ s.ip{v} = s.v{v};{call} moved = true; }}",
+                ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("s.ip{v}"))
             );
         }
         incr_comb.push((
             *v,
-            format!("{{ if s.v{v} != s.ip{v} {{ s.ip{v} = s.v{v};{call} s.pm = true; }} }}"),
+            format!(
+                "{{ if {} {{ s.ip{v} = s.v{v};{call} s.pm = true; }} }}",
+                ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("s.ip{v}"))
+            ),
         ));
     }
     // Can the static units themselves move a trigger source (derived clocks)?
@@ -9351,7 +9932,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             }
             let _ = writeln!(
                 t,
-                "    if s.v{v} != s.np{v} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }}",
+                "    if {} {{ s.np{v} = s.v{v}; if k.watched({v}) {{ {} }} }}",
+                ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("s.np{v}")),
                 notify_call(d, top_def, *v, w, "s.v")
             );
         }
@@ -10855,6 +11437,20 @@ fn wide_candidates(
         out.remove(&(top_def.index(), v));
     }
     out
+}
+
+/// A constant step is hoisted out of the clusters only when it writes a variable of at least this many bits.
+const HOIST_MIN_BITS: u32 = 1024;
+
+/// `a != b` for two values of one type; a value of more than 128 bits is a `[u64; N]`, whose `!=` is a call to libc `bcmp`
+/// (40-50 instructions and a length-dependent branch for 33-80 bytes: BlackParrot 1x1 made 64 k such calls in a 900 k-call
+/// sample and Vortex:mini spent 9 % of its cycles and 10 % of its branch misses in libc), so it is `track::ne_all`, inline.
+fn ne_txt(wide: bool, a: &str, b: &str) -> String {
+    if wide {
+        format!("carcilator_rt::native::track::ne_all(&{a}, &{b})")
+    } else {
+        format!("{a} != {b}")
+    }
 }
 
 /// `match scrut { k => body, .. _ => {} }` over `arms` as a balanced decision tree of `if`s with at

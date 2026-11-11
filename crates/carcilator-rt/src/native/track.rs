@@ -101,8 +101,12 @@ unsafe fn ne_bytes(pa: *const u8, pb: *const u8, len: usize) -> bool {
     use std::ptr::read_unaligned as rd;
     // SAFETY: the caller guarantees `len` readable bytes; every offset below is within `0..len`.
     unsafe {
-        if len > 64 {
-            // a long range: libc's vector compare is shorter than an unrolled SSE2 one
+        if len > 128 {
+            // a long range: libc's vector compare is shorter than an unrolled SSE2 one. Up to 128 bytes
+            // (eight 16-byte chunks, about 35 instructions) the inline compare wins: a `bcmp` call is a
+            // PLT jump, a length dispatch with mispredicted branches and 40-50 instructions (v8-bpperf2:
+            // Vortex:mini spent 9 % of its cycles and 10 % of its branch misses in libc, mostly 65-80 byte
+            // compares of the clocked wrappers and of cluster outputs).
             let x = std::slice::from_raw_parts(pa, len);
             let y = std::slice::from_raw_parts(pb, len);
             return x != y;
@@ -224,7 +228,7 @@ mod tests {
 
     #[test]
     fn ne_range_equals_the_slice_compare_for_every_range() {
-        const N: usize = 80;
+        const N: usize = 144;
         let a: [u8; N] = std::array::from_fn(|i| (i * 7 + 3) as u8);
         for lo in 0..=N {
             for hi in lo..=N {

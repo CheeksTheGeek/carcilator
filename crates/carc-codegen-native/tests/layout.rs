@@ -243,3 +243,77 @@ endmodule
         "the design no longer reaches the wide insert helper"
     );
 }
+
+/// The name of the generated function that contains line `i` of `text`.
+fn enclosing_fn(text: &str, i: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    for l in lines[..=i].iter().rev() {
+        let t = l.trim_start();
+        let t = t.strip_prefix("pub(crate) ").unwrap_or(t);
+        let t = t.strip_prefix("pub ").unwrap_or(t);
+        if let Some(r) = t.strip_prefix("fn ") {
+            return r.split(['(', '<']).next().unwrap_or("").to_string();
+        }
+    }
+    String::new()
+}
+
+/// Constant steps (continuous assignments that read nothing) leave the steady-state clusters when
+/// every writer of their variable is such a step; a variable another process also writes keeps its
+/// step. Native equals the interpreter either way (lane v8-bpperf2).
+#[test]
+fn constant_steps_leave_the_clusters() {
+    let src = r#"
+module top;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  int n = 0;
+  logic [4096:0] k;            // two constant partial assigns and nothing else
+  logic [7:0] sh;
+  logic [4096:0] r;
+  logic [15:0] q;              // a constant low byte and a clocked high byte
+  logic [511:0] c512;          // a whole constant read by the clocked logic
+  logic [7:0] c8;              // a scalar constant stays in its readers' cluster
+  logic [7:0] sh2;
+  always @(posedge clk) n <= n + 1;
+  always @(posedge clk) q[15:8] <= n[7:0];
+  assign k[4095:0] = '0;
+  assign k[4096] = 1'b1;
+  assign q[7:0] = 8'h5a;
+  assign c512 = {8{64'hdeadbeef_01234567}};
+  assign sh = 8'(n) ^ k[4096:4089];
+  assign c8 = 8'h3c;
+  assign sh2 = c8 ^ n[7:0];
+  assign r = k >> n[3:0];
+  initial #165 $finish;
+  always @(posedge clk) if (n > 0) $display("%0d %h %h %h %h %h", n, sh, r[4096:4090], q, c512[255:192] ^ 64'(n), sh2);
+endmodule
+"#;
+    check("ly_hoistc", src, "");
+    let text = last_source();
+    let lines: Vec<&str> = text.lines().collect();
+    // the 4097-bit constant is written only by the settle and the first evaluation
+    let mut sites = 0;
+    for (i, l) in lines.iter().enumerate() {
+        if l.contains("4097, 4096, 1,") && l.contains("w_put(") {
+            sites += 1;
+            let f = enclosing_fn(&text, i);
+            assert!(
+                !f.starts_with("dc"),
+                "the constant bit of `k` is still written by cluster {f}"
+            );
+        }
+    }
+    assert!(sites > 0, "no write of the constant bit of `k` at all");
+    // `q` has a clocked writer: its constant byte keeps its step in a cluster
+    let q_const = lines.iter().enumerate().any(|(i, l)| {
+        l.contains("0x5a") && l.contains("= ") && enclosing_fn(&text, i).starts_with("dc")
+    });
+    assert!(q_const, "the constant byte of `q` left its cluster");
+    // a scalar constant keeps its step (LLVM folds it into the readers of the cluster)
+    let c8_const = lines
+        .iter()
+        .enumerate()
+        .any(|(i, l)| l.contains("0x3cu8") && enclosing_fn(&text, i).starts_with("dc"));
+    assert!(c8_const, "the scalar constant `c8` left its cluster");
+}

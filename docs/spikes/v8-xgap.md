@@ -185,3 +185,16 @@ slow bodies `_s` +1175 (was +3630), libc +648, static_eval +422, BitVec +290, `_
 Vortex does not gain: its hot units are data paths that never see a select with a loop counter, and its X is genuine (v8-xmeas), so
 the rule changes nothing there; the +0.9 % is the larger guard text of the few clusters that now have a fast branch. (This base
 build is one more than the brief's list: the stdout comparison with the base needs it.)
+
+## 4. Verification (lane v8-xgap)
+* `tests/xspec.rs` with `CARC_XB_CHECK=1`: 53 pass, 1 fail, 2 ignored. The failure, `unique_report_flushed_by_the_fast_body`
+  (`xspec_unique_flush.sv`: native prints the `unique case` warning, the interpreter does not), **fails identically with the base's
+  `src/` of 668b605f** (checked by checking out the base sources into this worktree and running that test), so it is not from this
+  lane. The new reducers `partial_ors_into_a_wide_variable_with_replication`, `loop_counters_in_range`, `loop_counters_out_of_range` pass;
+  the two loop reducers fail with the rule weakened (see 2.1).
+* Scheduling-filter regress (base 668b605f vs this lane, `--simulator carcilator` native and `carcilator-interp`, with and without
+  `CARC_REGRESS_LRM=1`, 401 tests): pass counts 256/288 (native LRM/compat) and 246/272 (interp LRM/compat) in both, no test changes status.
+* Two-state generated code of EL2 and BlackParrot 1x1 (`--two-state`, gen-only, Cargo.toml excluded): byte-identical to the base.
+* EL2 dhry x0 and default: stdout identical to the base's and to two-state's (default differs only in the `$finish` path line).
+* `cargo fmt --all` clean, `cargo clippy --workspace --exclude carc-passes --exclude carc-ast --exclude carc-emit --exclude carc-sched
+  --all-targets --release -- -D warnings` clean, `cargo test --release -p carcilator-rt` ok, `-p carc-codegen-native` ok except the base failure above.

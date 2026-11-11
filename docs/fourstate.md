@@ -856,3 +856,80 @@ Full account: `docs/spikes/v8-xfloor.md`. Three changes on the v8-xport emitter,
 EL2 `dhry` +iterations=100, instructions:u: two-state 3.442 G; x0 7.101 G -> 6.630 G (2.06x -> 1.93x; 1.76x merged with v8-xgap); LRM default 11.716 G ->
 11.145 G (3.40x -> 3.24x; 2.45x merged). Not at the 1.25x / 2.0x targets: about 0.9 G of the x0 gap is live X (the RAM macros write `'x`), 0.8 G is the
 clusters v8-xgap's loop ranges give a fast branch. Probes `CARC_XFLOOR_PROBE=noguard|noxo|nowrapx` (unsound, measurement only; `nowrapx` compares the value plane only and the EL2 run does not finish: an X to known change is never noticed).
+
+
+## Four-state dynamic process bodies as typed planes (lane v8-xdyn)
+
+Base 8a69aa55 (integ/v68). Brief: E902 `cmark` at the LRM default ran 1.92x Verilator's cycles; the cost was not in the static
+clusters but in the dynamic (testbench, kernel-thread) code, which typed only two-state values of 1..128 bits.
+
+### Changes
+
+1. **Typed four-state values in the dynamic emitter** (`body/dynq.rs`, the module doc has the details). A four-state value of
+   1..=1024 bits is one `Qn<T, W>` local (`carcilator_rt::native::qp`, both planes in the width's own integer type; `L<K>` above
+   128 bits), `Em::tq` next to `Em::tv`. Operators are the `Qn` methods the static four-state bodies use (`emit_op_q` of
+   `fast/quad.rs` is the model: unary, binary, shifts, logical, concat, replicate, select, casts, `?:`), a two-state result of
+   a four-state operand is the value plane (`known_v`). Branches and asserts on a `Qn` call `truth()` (LRM 12.4: an X or Z
+   condition takes the `x_is` side), `case`/`casez`/`casex` call `Qn::case_match`, a `Qn` index is `Qn::index`. Reads and stores of a
+   native two-plane variable (whole or bit-selected, array element, blocking and non-blocking, `nba_t` for a packed one) go through
+   `fast/qfield.rs` without a `BitVec`. Everything else keeps the old route through two conversions: `Em::vn` of a `Qn` is
+   `to_bv()`, `Em::assign` of a `BitVec` result is `Qn::from_bv(&..)` (calls, system functions, kernel cells, forced or net
+   variables, concatenation targets, wider than 1024 bits, reals, strings). `CARC_NO_DYNQ=1` (generation time) turns it off;
+   `CARC_DYNQ_OFF=ops,read,store,switch` switches single parts off for bisecting.
+   `Qn::to_bv` builds no heap vector up to 128 bits.
+2. **Four-state clock generators are kernel ticks.** `always #5 clk = ~clk;` over `logic clk` was a kernel thread in the
+   LRM default (two activations per toggle: the delay and the re-arm) because `Fast::clock_gen` refused four-state values;
+   it was a `Kernel::new_tick` (no thread) in `--two-state`. `clock_gen` now emits the typed toggle (`design.rs`/`hier.rs` retry
+   with `with_quad` and the split-unit store `store_qf_proc`). E902: 12 kernel threads -> 10 (= `--two-state`), activations 6.09 M
+   -> 3.53 M (cmark `+iterations=2`), static evaluations unchanged at 2.44 M.
+
+### Why `static_eval` runs so often (answer to the brief)
+
+`CARC_RT_WHY=1` on E902: 2 440 990 evaluations in `+iterations=2`, 1 826 244 caused by `dirty_in` of cell 0 and 608 748 by cell 1
+(the two testbench clocks, `clk`/`hclk`), 5 995 by generated code. One evaluation per clock toggle is inherent (the static side must
+see every toggle), and is the same count as `--two-state`; the 2.5 activations per evaluation of v8-xdiag were the two clock
+threads waking twice per toggle plus the testbench `always @(posedge clk)` thread. After change 2: 1.45 activations per evaluation.
+`static_eval` itself (its dirty-chunk walk, about 4 K instructions per evaluation at E902) is 87 G of 515 G and unchanged by
+this lane; making a toggle cheaper is the two-state scheduler's business.
+
+### Measured (E902 `cmark +iterations=20`, LRM default, native-only)
+
+Counters: `perf stat -e instructions:u,cycles:u` (instructions: min of 3 runs, identical to 4 digits; cycles: min of 10
+interleaved runs, base on one CPU and new on another, swapped each round, Verilator beside; the CPUs 28-31 were shared with this
+lane's own regress runs and other lanes, so only the minima are meaningful). Classes: `perf record -e instructions:u -c 100000007`
+by symbol (`dc*` cluster functions, `static_eval`, `BitVec` = `carcilator_rt::native::bitvec`, `_s` four-state bodies, dynamic =
+`p*`/`crun*`/`ccm*`, runtime = other `carcilator_rt`/`alloc`/`core`, libc).
+
+| | base 8a69aa55 | + typed dynamic bodies | + clock ticks |
+|---|---:|---:|---:|
+| instructions:u | 622.8 G | 543.4 G (-12.7 %) | **514.8 G (-17.3 %)** |
+| min cycles:u | 229.7 G | n/a | **179.9 G (-21.7 %)** |
+| `dc*` clusters | 274.8 G | 272.3 G | 273.0 G |
+| `static_eval` | 90.2 G | 88.7 G | 87.0 G |
+| dynamic (`p*`, `crun*`, `ccm*`) | 73.2 G | 61.4 G | 50.3 G |
+| `BitVec` (rt) | 70.2 G | 14.4 G | 12.1 G |
+| runtime (other rt, alloc, core) | 56.6 G | 52.1 G | 33.4 G |
+| `_s` four-state bodies | 27.3 G | 24.3 G | 27.0 G |
+| other generated | 27.3 G | 26.8 G | 29.6 G |
+| libc | 3.1 G | 3.0 G | 2.3 G |
+| kernel threads / activations (`+iterations=2`) | 12 / 6.09 M | 12 / 6.09 M | 10 / 3.53 M |
+
+Verilator 5.053 (same run directory): 287.0 G instructions, 121.0 G min cycles. Ratio to Verilator: instructions 2.17x -> 1.79x,
+min cycles 1.90x -> 1.49x. The stdout of the three builds is identical (24 lines, md5 `20e75eb995203d5d02b60a70018924ef`).
+Vortex mini sgemm (`+iterations=3`) builds and, in the LRM default, prints the same `%Error` assertion flood as the base
+(a four-state reset effect that is also in the base; Verilator prints none): the first 300 000 stdout lines of the base and of
+this lane are byte-identical (md5 `c7930ae4...`); the run does not finish in either.
+
+Not done: the remaining `dynamic` 50 G is the testbench `always @(posedge clk)` thread and the kernel-cell variables it reads
+(not native two-plane fields); four-state locals are still `BitVec` locals (`scalar_locals` is two-state only).
+
+### Reducers (`crates/carc-codegen-native/tests/xspec.rs`, native equals the interpreter)
+
+`dynamic_processes_over_every_operator_class_with_x_and_z` (`tests/sv/xdyn_ops.sv`: every unary and binary operator, concat,
+replicate, selects with run-time index, `?:`, `if`, `case`/`casez`/`casex`, loops, blocking and non-blocking stores and bit stores at
+1, 8, 32, 65 and 140 bits with X/Z/known operands, `%` and `/` by X and by zero), `dynamic_processes_over_wide_typed_values`
+(`xdyn_wide.sv`, 200..1030 bits), `dynamic_processes_with_calls_waits_loops_and_branches_on_x` (`xdyn_flow.sv`: function and task
+calls with four-state arguments, `wait`, `@`, `$display` of X, memories, branch on X and Z) and
+`four_state_clock_generator_is_a_tick` (`xdyn_clock.sv`, also asserts `new_tick` in the generated source).
+Edits outside the brief's own files: `fast.rs` (`clock_gen` four-state values, `mod qfield`/`mod quad` made `pub(crate)`), `fast/qfield.rs`
+(`pub(super)` -> `pub(crate)` on its seven functions).

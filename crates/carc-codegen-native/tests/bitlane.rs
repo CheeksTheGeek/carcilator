@@ -53,6 +53,11 @@ fn check(
         "{name}: interpreter output: {}",
         want.1
     );
+    // the native flow folds the lanes of the flattened hierarchy (ports of child instances are
+    // variables of another instance until then)
+    if d.insts.len() > 1 {
+        d = carc_schedule::flatten::flatten(&d).expect("flatten").design;
+    }
     let before = procs(&d);
     let st = carc_codegen_native::fold_bit_lanes(&mut d, false);
     carc_ir::verify(&d).expect("rewritten design verifies");
@@ -184,5 +189,48 @@ fn lane_shapes_keep_the_result() {
 fn four_state_designs_are_left_alone() {
     let (st, before, after) = check("mux4", MUX, true);
     assert_eq!(st.groups + st.wires, 0, "four-state lanes rewritten: {st:?}");
+    assert_eq!(before, after);
+}
+
+/// A reduction tree kept in one vector (Vortex's `find_first`): the leaf level is a lane group
+/// writing bits of `t`, the upper levels read other bits of `t`. Merging the leaf level would
+/// widen what every upper level waits for (Vortex +3.9 % instructions), so a variable on a
+/// combinational cycle is left as written.
+const TREE: &str = r#"
+module top;
+  reg clk = 0;
+  reg [15:0] a = 16'h5a3c, b = 16'hc3a5;
+  wire [31:0] t;
+  for (genvar i = 0; i < 16; i++) begin : leaf
+    assign t[16 + i] = a[i] & b[i];
+  end
+  for (genvar i = 0; i < 8; i++) begin : l1
+    assign t[8 + i] = t[16 + 2 * i] | t[17 + 2 * i];
+  end
+  for (genvar i = 0; i < 4; i++) begin : l2
+    assign t[4 + i] = t[8 + 2 * i] | t[9 + 2 * i];
+  end
+  for (genvar i = 0; i < 4; i++) begin : l3
+    assign t[i] = t[4 + i] ^ a[i];
+  end
+  reg [63:0] sum = 0;
+  integer k;
+  always @(posedge clk) begin
+    a <= {a[14:0], a[15] ^ a[3]};
+    b <= {b[0], b[15:1]} ^ {12'b0, a[3:0]};
+    sum <= {sum[62:0], sum[63]} ^ {32'b0, t};
+  end
+  initial begin
+    for (k = 0; k < 60; k = k + 1) begin #1 clk = 1; #1 clk = 0; end
+    $display("sum=%h", sum);
+    $finish;
+  end
+endmodule
+"#;
+
+#[test]
+fn a_variable_on_a_cycle_is_not_merged() {
+    let (st, before, after) = check("tree", TREE, false);
+    assert_eq!(st.groups, 0, "a tree in one vector was merged: {st:?}");
     assert_eq!(before, after);
 }

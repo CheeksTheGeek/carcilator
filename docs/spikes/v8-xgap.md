@@ -98,3 +98,45 @@ libc +0.33 G (wide plane copies, mostly in that same copy-in and the cluster epi
 3. Shadow copy-in in `static_eval` + the libc copies: 1.0 G / 0.7 G.
 4. Guards, epilogues and slow-branch dispatch of guarded clusters: 1.0-2.1 G / 1.6 G.
 5. Live-X guards on bits nobody reads (`exu_mp_pkt`): at most 12 % of the slow runs.
+
+## 2. Fixes
+
+Two generic rules, both confined to the four-state emitter (`--two-state` generated code of EL2 and BlackParrot is byte-identical to the
+base, gen-only, Cargo.toml excluded). Per-fix EL2 measurement was replaced by gen-only evidence plus the final x0 and def builds: the
+brief caps EL2 at six builds and the accounting used four (two-state, x0, def, def with `CARC_XCL_STATS`; the stats build is the
+fourth), leaving the final x0 and def.
+
+### 2.1 Loop counters have ranges (`loopr.rs`; fixes the "no guarded fast branch" clusters)
+`fast::irange` bounded constants, sums, products and masks but not a read of a body local, so every `for (int i = 0; i < N; i++)`
+whose counter selects bits or an element (`a[i]`, `v[i*W +: W]`) left the unit without a fast body (or with a run-time bail that its
+cluster could not redo from its start), and one such unit disables the guarded fast branch of its whole cluster. A body local (not a
+parameter, two-state, written only as a whole by blocking writes, never passed by reference) holds its initial 0, a constant, or
+`l = r + d` for a read `r` of `l` and a constant step `d` (`i++`, `i += 2`, `i--`). When every step up sits in a block entered only by
+the true edge of `r < N` / `r <= N` on that read (every step down: `r >= N` / `r > N`) the local's values lie in a computable
+interval whatever the trip count, and a read value used where the then-edge dominates is inside the bound (an SSA value is immutable,
+so the bound holds at every use below the test). A later read of the counter (the body of a nested loop, the latch) borrows the guard
+of the header test when no write to the counter can run between them (a write block that reaches the read without passing through the
+header again voids it). The test may compare the counter cast to unsigned (`i < NU` with `NU` an unsigned parameter, which is what
+EL2's `pt.*` constants are). `place_idx_safe` now also proves four-state array indexes (it covered bit and part selects only).
+Nothing about the loop is assumed beyond that: a read after the loop (`i == N`), `a[i+1]`, `i <= N`, a second write in the body,
+or a select at `i*4 + 4` all stay guarded and read X where the LRM says so (7.4.6 for an unpacked element, 11.5.1 for a select).
+`CARC_NO_LOOPRANGE=1` (generation time) turns it off.
+
+Reducers (`tests/sv/xgap_loop_ok.sv`, `xgap_loop_oob.sv`, tests `loop_counters_in_range` / `loop_counters_out_of_range`, native equals
+the interpreter with `CARC_XB_CHECK=1`; each prints X where the data is X): the in-range file holds the shapes (counter indexing an
+array, `j*4 +: 4`, `<=`, nested loops, a downward loop, an unsigned bound, and the EL2 shape: a unit that stores `selb[i]` and reads it
+in the same iteration, which cannot be redone from its start so it needs the proof); the out-of-range file holds the cases above.
+Proved load-bearing: dropping the "no write between" check of the borrowed guard, and taking `<= N` as `< N`, each make
+`loop_counters_out_of_range` fail (native differs from the interpreter); without `loopr.rs` the in-range file's unit has no fast body
+(`CARC_NATIVE_LOG`) and its cluster has no guarded fast branch.
+
+EL2, gen-only (`CARC_NATIVE_LOG`): clusters without a guarded fast branch x0 9 -> 0, def 10 -> 1 (the remaining one is `u0_122`, an
+X-constant, not a select); units without a fast body other than constant-X ones x0 8 -> 3, def 8 -> 3.
+
+### 2.2 `Qn::rep` by binary doubling
+`{71{b}}` was 71 shifts and ORs of both planes at run time. It is `ceil(log2 n)` doublings now. Unit test `replication_by_doubling`
+(`tests/qp_diff.rs`, blocks of 1..65 bits x 1..200 copies in every storage type against `ops::replicate`; an off-by-one in the
+placement offset fails it) and the reducer `xgap_icloop.sv` (the I-cache read-data assembly shape, X in the data, a store at a limb
+boundary). On a 200 000-cycle microbench of that loop (`u0_1_s` is the unit): 2.539 G -> 1.851 G instructions (-27 %).
+What is left in that slow body is by-value copying of `Qn<L<K>>` values (43 % of its samples are `movaps`): it needs the nested
+`extract`s composed and `from_field(qpack(..))` made one read, not done.

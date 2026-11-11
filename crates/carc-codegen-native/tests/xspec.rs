@@ -956,3 +956,20 @@ fn wide_variables_above_the_typed_limit_are_read_and_written_in_place() {
         "the plane compare of a wide split variable is not the inline one"
     );
 }
+
+/// lane v8-xtwin: the fast body of a four-state unit reads a wide variable in place, as the two-state emitter does, instead of
+/// copying the whole variable at every read (the branch-history bank read of VeeR-EL2 copied 128 bytes per select, 256 times per
+/// run). Native equals the interpreter with X in the table; no `let vN: [u64; 16] = s.qvN` copy remains in the generated source
+/// (`CARC_NO_XALIAS=1` at generation time brings it back and fails this test).
+#[test]
+fn wide_reads_in_the_fast_body_are_in_place() {
+    reducer("xtwin_wide_read", true);
+    let src = last_source();
+    let copy = src
+        .lines()
+        .find(|l| l.starts_with("let v") && l.contains(": [u64; 16] = s.qv"));
+    assert!(
+        copy.is_none(),
+        "a fast body copies the 1024-bit variable: {copy:?}"
+    );
+}

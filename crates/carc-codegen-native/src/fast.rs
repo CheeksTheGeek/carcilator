@@ -858,6 +858,11 @@ pub(crate) fn take_xreads() -> Vec<(String, usize, DefId, XSpan)> {
     XREADS.with(|c| std::mem::take(&mut *c.borrow_mut()))
 }
 
+/// `CARC_NO_XALIAS=1` (generation time): the fast body copies a wide four-state variable at every read, as before lane v8-xtwin.
+fn no_xalias() -> bool {
+    std::env::var_os("CARC_NO_XALIAS").is_some()
+}
+
 /// Is the speculative fast body being emitted?
 pub(crate) fn xfast() -> bool {
     XFAST.with(|c| c.get())
@@ -3598,7 +3603,9 @@ impl<'a> Fast<'a> {
                 .d
                 .types
                 .bits_info(vd.ty)
-                .is_some_and(|i| !i.four_state && i.width > 128);
+                // (a fast body of a four-state unit holds four-state values as plain integers and limbs, so its
+                // wide reads are in place like the two-state emitter's: lane v8-xtwin, `CARC_NO_XALIAS=1` = old)
+                .is_some_and(|i| (!i.four_state || (xfast() && !no_xalias())) && i.width > 128);
             if !wide {
                 continue;
             }
@@ -3615,6 +3622,22 @@ impl<'a> Fast<'a> {
                 && self.vwd(id).is_ok_and(|(vw, _)| vw == w)
             {
                 self.alias.insert(id, format!("{pre}.v{v}"));
+            } else if xfast()
+                && !no_xalias()
+                && let Ok(Loc {
+                    root: Root::QF(pre, v, _),
+                    root_w,
+                    off: Off::Const(0),
+                    w,
+                    ..
+                }) = self.resolve(p)
+                && w == root_w
+                && root_w > 128
+                && !written_field.contains(&(pre.clone(), v))
+                && self.vwd(id).is_ok_and(|(vw, _)| vw == w)
+            {
+                // the value plane of a wide two-plane variable, a `[u64; K]` field of the state
+                self.alias.insert(id, format!("{pre}.qv{v}"));
             } else if local_alias
                 && let Ok(Loc {
                     root: Root::Local(n),

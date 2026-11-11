@@ -87,8 +87,9 @@ design is left alone (the X-carrying variant: pass does nothing, native equals t
 
 The one-bit mask of a changed-flag group, `(c & 0x20000000000)` with `c = (f as u64).wrapping_neg()`, is `((f as u64) << 41)` (82 % of the 4 772 mask terms of
 BlackParrot's 379 cluster tails are one bit, 54 % need a `movabs`): no `neg`, no 64-bit immediate, no `and`. `CARC_NO_SHIFT_MARK=1` keeps the old form.
-BlackParrot (same lanes, c1 against c3 binary): instructions -0.6 %, cycles min -1.3 %, median -1.4 %, wake-mask bytes 90 880 -> 84 448; VeeR-EL2 +0.1 %
-(44.47 G with and 44.50 G without, B off).
+Why kept: fewer executed wake-mask bytes (BlackParrot 90 880 -> 84 448, c1 -> c3, a count) and no instruction increase in the one isolated A/B (VeeR-EL2, B on,
+`ab-ve4`: 46.44 G / 14.17 G cycles min with the old form, 46.49 G / 14.10 G with shifts: neutral). The BlackParrot gain from c1 to c3 (instructions -0.6 %,
+cycles min -1.3 %) is **not** separated from the cycle rule that c3 also carried (lane groups 185 -> 173); the isolated cycle effect of the shift is within the noise.
 
 ### 2.3 What does nothing where
 
@@ -138,7 +139,7 @@ final 30.20). Cycle numbers of c1 / c3 are from a quiet host (ab-bp2, base 13.09
   wire folded into a variable on a cycle (pass A). Vortex instructions are back to the base's, its cycles are not better.
 * VeeR-EL2 +4.5 % instructions from 44 merged groups (two 71-bit lanes of the I-cache write data, 128-bit PIC priority lanes, decode packet bits): not
   the 142-bit word (removing it left 46.38 G); the one-in-twenty rule is an empirical guard, stated as such.
-* Shift marks measured on BlackParrot and VeeR-EL2 only (section 2.2).
+* Shift marks: isolated only on VeeR-EL2 (neutral); the BlackParrot effect is not separated from the cycle rule (section 2.2).
 * Wake mask tables, out-of-line snapshot compares: not retried (v8-codesz measured them; the tails of BlackParrot are 379 functions with 4 772 mask terms, 3 551 flags).
 * Not done: omitting a changed flag whose readers run unconditionally (15 hot clusters in BlackParrot: nothing to gain); a lane for reversed order (502 gathers
   of BlackParrot remain: `D[i] = S[n-1-i]`) and for a select of an array element at an invariant index (1 104 steps = 8 % of BlackParrot's units, the `data_mem`

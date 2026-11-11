@@ -1161,3 +1161,37 @@ fn dropping_the_copies_without_forwarding_the_reads_fails_the_copy_reducer() {
     unsafe { std::env::remove_var("CARC_XFWD_UNSAFE") };
     assert_ne!(want, got, "{name}: dropping the copies changed nothing");
 }
+
+/// lane v8-xfwd: the any-changed condition of a cluster tests one flag `xf` for the groups whose value planes sit in region blocks
+/// (an unknown-plane compare, an epilogue clear or the guarded slow sequence set it), not one test per group. Without anything
+/// setting `xf` (`CARC_XF_UNSAFE=1`, unsound) a cluster whose only change is an unknown plane does not mark its readers: the
+/// reducers of that change must see it.
+#[test]
+fn without_the_unknown_plane_flag_the_cluster_change_reducers_fail() {
+    let _env = env_lock();
+    let mut differing = Vec::new();
+    for name in [
+        "xspec_region_x",
+        "xspec_cluster_epi",
+        "xfloor_cx",
+        "xtwin_clean_out",
+    ] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::remove_var("CARC_XB_CHECK");
+            std::env::set_var("CARC_XF_UNSAFE", "1");
+        }
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("xfunsafe_{name}"));
+        unsafe { std::env::remove_var("CARC_XF_UNSAFE") };
+        if want != got {
+            differing.push(name);
+        }
+    }
+    assert!(
+        !differing.is_empty(),
+        "no cluster reducer saw the unknown-plane flag missing"
+    );
+}

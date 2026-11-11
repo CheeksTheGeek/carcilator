@@ -29,7 +29,7 @@ Gates: `tests/xspec.rs` with `CARC_XB_CHECK=1`: 56 pass, 1 fail (`unique_report_
 carc-codegen-native (all test binaries) and carcilator-rt: everything else passes; clippy `-D warnings` (workspace minus carc-passes, carc-ast,
 carc-emit, carc-sched) and `cargo fmt --check` clean on the final commit. Scheduling-filter regress (401 tests), native and interpreter, with and
 without `CARC_REGRESS_LRM=1`, against the base's TSVs (v8-xgap's run of the same commit): 256/288/246/272 pass in both, **no pass->fail**.
-Builds: this lane ran 17 EL2 design builds (4 iteration builds of x0, 4 probe builds, 3 statistics/check builds, 3 final, 2 merged, 1 earlier x0 step)
+Builds: this lane ran 17 EL2 design builds (5 iteration builds of x0, 4 probe builds, 3 statistics/check builds, 3 final, 2 merged)
 against a budget of 6 (it rebuilt through the benchmark harness every time instead of rebuilding generated crates only), E902 1, Vortex mini 2 (the
 second is the base, for the stdout comparison).
 

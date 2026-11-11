@@ -59,6 +59,11 @@ fn elaborate_with(path: &std::path::Path, four: bool, x0: bool) -> carc_ir::Desi
 /// where `expect_x` says so, and the static partition equals the one of `--two-state`.
 fn reducer(name: &str, expect_x: bool) -> String {
     let _env = env_lock();
+    reducer_locked(name, expect_x)
+}
+
+/// [`reducer`] for a caller that holds `env_lock` (it sets a generation-time switch around the run).
+fn reducer_locked(name: &str, expect_x: bool) -> String {
     // the X-present bitmap is verified against the unknown planes after every evaluation (lane v8-xsplitB)
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
@@ -1315,7 +1320,12 @@ fn index_select_loops_over_four_state_invariants_skip_to_the_next_match() {
 /// interpreter with X in the data and the enables.
 #[test]
 fn many_changed_flags_come_back_from_the_out_of_line_slow_sequence() {
-    reducer("xtwin_many_groups", true);
+    let _env = env_lock();
+    // the clusters of a four-state design with X initial values hold 12 steps: the 32 of the two-state size are what holds more than 40 reader groups
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_CLUSTER", "32") };
+    reducer_locked("xtwin_many_groups", true);
+    unsafe { std::env::remove_var("CARC_CLUSTER") };
     let src = last_source();
     assert!(
         src.contains("(fx >> 40) & 1"),
@@ -1543,4 +1553,202 @@ fn a_two_state_design_with_a_tristate_net_builds_without_the_xf_flag() {
     let got = run_generated(&d, name);
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert!(got.1.contains("n=6"), "{}", got.1);
+}
+
+/// Runs of the clusters of the last `run_generated` (`CARC_PROF_CL=<prefix>`): the runs of the cluster that writes `var`.
+fn cluster_runs(prefix: &std::path::Path, var: &str) -> u64 {
+    let map = std::fs::read_to_string(prefix).expect("CARC_PROF_CL map");
+    let counts = std::fs::read_to_string(format!("{}.counts", prefix.display()))
+        .expect("CARC_PROF_CL counts (written when the model exits)");
+    let c: usize = map
+        .lines()
+        .find_map(|l| {
+            let t: Vec<&str> = l.split_whitespace().collect();
+            let w = t.iter().position(|x| *x == "w")?;
+            t[w + 1..].contains(&var).then(|| t[1].parse().unwrap())
+        })
+        .unwrap_or_else(|| panic!("no cluster writes {var}:\n{map}"));
+    counts
+        .lines()
+        .find_map(|l| {
+            let t: Vec<u64> = l.split_whitespace().map(|x| x.parse().unwrap()).collect();
+            (t[0] as usize == c).then_some(t[1])
+        })
+        .expect("counts of the cluster")
+}
+
+/// lane v8-xpers: a cluster whose fast branch always bails to its four-state body (`pmp[{1'b1, sel}]` of a 16-entry array is out of
+/// range: the read is X, LRM 7.4.6) used to flag every output group changed, waking the readers of outputs that did not change.
+/// The outputs of `xpers_bail.sv` sit in a region block, whose change is compared against the snapshot taken at the entry, so only
+/// what really changed (`p` once in 16 cycles) wakes `r`'s cluster. With the old flags (`CARC_NO_BAILFLAGS=1`, generation time) the
+/// reader cluster runs at every clock: the reducer must see it (the cluster run counts are the event count of a wake-up).
+#[test]
+fn a_bailing_cluster_wakes_only_the_readers_of_what_changed() {
+    let _env = env_lock();
+    let name = "xpers_bail";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let dir = std::env::temp_dir().join(format!("xpers-bail-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut runs = Vec::new();
+    for off in [false, true] {
+        let prefix = dir.join(if off { "pcl_off" } else { "pcl_on" });
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::set_var("CARC_XB_CHECK", "1");
+            std::env::set_var("CARC_CLUSTER", "2");
+            std::env::set_var("CARC_PROF_CL", &prefix);
+            if off {
+                std::env::set_var("CARC_NO_BAILFLAGS", "1");
+            } else {
+                std::env::remove_var("CARC_NO_BAILFLAGS");
+            }
+        }
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("{name}_{}", if off { "off" } else { "on" }));
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_NO_BAILFLAGS");
+        }
+        assert_eq!(want, got, "{name}: native differs from the interpreter");
+        assert!(
+            last_source().contains("if bail {"),
+            "{name}: no cluster leaves its fast branch"
+        );
+        runs.push(cluster_runs(&prefix, "r"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        runs[0] <= 10,
+        "the reader of `r` ran {} times: a bailing cluster wakes readers whose inputs did not change",
+        runs[0]
+    );
+    assert!(
+        runs[1] >= 50,
+        "with the old flags the reader ran only {} times: the reducer does not see the spurious wake-ups",
+        runs[1]
+    );
+}
+
+/// lane v8-xpers: the entry test of a dual unit merges the bitmap bits of the variables it tests by 8-byte word (`xb_any`), where each
+/// variable was a masked byte load of its own. Native equals the interpreter with X and Z in single inputs and in parts of inputs;
+/// `CARC_NO_UXWORD=1` (generation time) keeps one load per variable: more `s.xb[` accesses in the generated source, and this fails.
+#[test]
+fn unit_entry_tests_merge_the_bitmap_bits_by_word() {
+    let _env = env_lock();
+    let name = "xpers_uword";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    unsafe { std::env::remove_var("CARC_NO_UXWORD") };
+    let got = run_generated(&d, name);
+    let on = last_source().matches("s.xb[").count();
+    unsafe { std::env::set_var("CARC_NO_UXWORD", "1") };
+    let off_got = run_generated(&d, "xpers_uword_off");
+    let off = last_source().matches("s.xb[").count();
+    unsafe { std::env::remove_var("CARC_NO_UXWORD") };
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, off_got,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: the output has no X and Z:\n{}",
+        got.1
+    );
+    assert!(
+        on + 4 <= off,
+        "the entry tests are not merged: {on} byte accesses of the bitmap with the pass, {off} without"
+    );
+}
+
+/// The `steps` a cluster of the `CARC_PROF_CL=<prefix>` map holds, largest first.
+fn cluster_sizes(prefix: &std::path::Path) -> Vec<usize> {
+    let map = std::fs::read_to_string(prefix).expect("CARC_PROF_CL map");
+    let mut v: Vec<usize> = map
+        .lines()
+        .filter_map(|l| {
+            let r = l.split_whitespace().nth(3)?;
+            let (a, b) = r.split_once('-')?;
+            Some(b.parse::<usize>().ok()? - a.parse::<usize>().ok()?)
+        })
+        .collect();
+    v.sort_unstable_by(|a, b| b.cmp(a));
+    v
+}
+
+/// lane v8-xpers: a design with two-plane variables and X initial values (the LRM default) is scheduled in clusters of 12 steps (a cluster
+/// that takes its slow sequence runs the entry tests and the four-state body of every one of its units: EL2 at the LRM default 5.82 G ->
+/// 4.74 G instructions, 2.17 G -> 2.02 G cycles), a two-state design or one that starts from zero (`--x-initial 0`) in clusters of 32.
+/// Native equals the interpreter with X and Z in the data at the small size; `CARC_CLUSTER=32` (generation time) is the old size: the
+/// largest cluster then holds more than 12 steps and the check that none does must fail.
+#[test]
+fn four_state_designs_with_x_initial_values_are_scheduled_in_small_clusters() {
+    let _env = env_lock();
+    let name = "xpers_clusters";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let dir = std::env::temp_dir().join(format!("xpers-cl-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut sizes: Vec<Vec<usize>> = Vec::new();
+    for (tag, four, x0, cl) in [
+        ("four", true, false, None),
+        ("old", true, false, Some("32")),
+        ("two", false, false, None),
+        ("x0", true, true, None),
+    ] {
+        let prefix = dir.join(format!("pcl_{tag}"));
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::set_var("CARC_XB_CHECK", "1");
+            std::env::set_var("CARC_PROF_CL", &prefix);
+            match cl {
+                Some(n) => std::env::set_var("CARC_CLUSTER", n),
+                None => std::env::remove_var("CARC_CLUSTER"),
+            }
+        }
+        let d = elaborate_with(&path, four, x0);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("{name}_{tag}"));
+        unsafe {
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_CLUSTER");
+        }
+        assert_eq!(
+            want, got,
+            "{name} ({tag}): native differs from the interpreter"
+        );
+        if four && !x0 {
+            assert!(
+                got.1.contains('x'),
+                "{name}: the output has no X:\n{}",
+                got.1
+            );
+        }
+        sizes.push(cluster_sizes(&prefix));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        sizes[0].len() >= 2 && sizes[0][0] <= 12,
+        "four-state clusters {:?}: none may hold more than 12 steps",
+        sizes[0]
+    );
+    assert!(
+        sizes[1][0] > 12,
+        "with CARC_CLUSTER=32 the largest cluster holds {} steps: the reducer does not see the cluster size",
+        sizes[1][0]
+    );
+    assert!(
+        sizes[2][0] > 12,
+        "a two-state design keeps clusters of 32 steps: {:?}",
+        sizes[2]
+    );
+    assert!(
+        sizes[3][0] > 12,
+        "a design that starts from zero keeps clusters of 32 steps: {:?}",
+        sizes[3]
+    );
 }

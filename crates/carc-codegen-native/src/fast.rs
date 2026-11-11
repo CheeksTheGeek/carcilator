@@ -1244,6 +1244,11 @@ pub(crate) fn is_proc_net(def: usize, v: usize) -> bool {
     PROC_NETS.with(|c| c.borrow().contains(&(def, v)))
 }
 
+/// Does the design being emitted have native two-plane variables?
+pub(crate) fn quad_native_any() -> bool {
+    QUAD_NATIVE.with(|c| !c.borrow().is_empty())
+}
+
 /// Replace the set of native two-plane variables.
 pub(crate) fn set_quad_native(s: std::collections::HashSet<(usize, usize)>) {
     // the X-present bitmap bit of each variable (the set is the top Definition's): dense, in variable order
@@ -1251,6 +1256,7 @@ pub(crate) fn set_quad_native(s: std::collections::HashSet<(usize, usize)>) {
     vs.sort_unstable();
     vs.dedup();
     QBIT.with(|c| *c.borrow_mut() = vs.iter().enumerate().map(|(b, v)| (*v, b)).collect());
+    crate::stat::xsets_reset();
     QUAD_NATIVE.with(|c| *c.borrow_mut() = s);
 }
 

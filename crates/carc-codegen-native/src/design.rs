@@ -1148,6 +1148,10 @@ fn emit_with(
     lay: &Layout,
 ) -> Res<Emitted> {
     crate::fast::set_rng_keys(design);
+    if plan.is_none() {
+        // no plan, no split variables (a failed rewrite of an earlier plan keeps its set, `qsplit::apply`)
+        crate::fast::qsplit_reset();
+    }
     let inst = design.tops[0];
     let def = &design.defs[design.insts[inst].def];
     let tf = {

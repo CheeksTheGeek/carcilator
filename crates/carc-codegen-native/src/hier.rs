@@ -1129,6 +1129,10 @@ pub(crate) fn emit_planned(
         return unsup("no top");
     }
     crate::fast::set_rng_keys(design);
+    if plan.is_none() {
+        // no plan, no split variables (a failed rewrite of an earlier plan keeps its set, `qsplit::apply`)
+        crate::fast::qsplit_reset();
+    }
     if let Some(p) = plan
         && (design.insts.len() != 1
             || testbench.is_some()

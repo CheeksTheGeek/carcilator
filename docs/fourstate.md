@@ -726,9 +726,7 @@ Lines touched in the four-state plane-split code: `stat.rs` only, the `write_ran
 
 **Result.** Caliptra build #3 (fix 1 only; build #4 with fix 2 was not run) gets through the whole fuse sequence and "CLP: ROM Flow in
 progress..." but needs more than an hour of CPU to reach `TESTCASE PASSED` (Verilator: 3.4 s), and still prints the rd_ack errors, which fix
-2 removes at the unit level (the standalone `abr_reg` matches). The per-edge profile (about 4000 thread runs per posedge: the many `always_ff`
-blocks that wait on the gated clocks `clk_cg`, `soc_ifc_clk_cg`, `rdc_clk_cg` and sit as dynamic persistent threads, each with a waiter and a
-comb pass) is the next lane: making those static is a scheduling change, not part of this fix.
+2 removes at the unit level (the standalone `abr_reg` matches). The per-edge profile (calx measured about 4000 thread runs per posedge; the step log shows hundreds of persistent threads waiting on `clk_cg`/`soc_ifc_clk_cg`/`rdc_clk_cg` and the core clock, each with its own waiter) is the next lane: making those static is a scheduling change, not part of this fix.
 
 Gates: `tests/xspec.rs` 45 passed with `CARC_XB_CHECK=1`; scheduling-filter regress native and interpreter, with and without
 `CARC_REGRESS_LRM=1`, no pass->fail against 8a69aa55 for fix 1.

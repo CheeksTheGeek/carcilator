@@ -577,6 +577,18 @@ fn inside_of_four_state_operands() {
     );
 }
 
+/// A whole unpacked array of four-state elements chosen by `?:` is a local array the static code copies as two-plane
+/// fields: the unit that does it keeps a native body (8-bit, 128-bit and 200-bit elements).
+#[test]
+fn local_arrays_of_four_state_elements_copied_whole() {
+    reducer("xthru_local_array", true);
+    let (units, dynamic) = (last_static_units(), last_dynamic_units());
+    assert!(
+        units >= 9 && dynamic <= 2,
+        "{units} static / {dynamic} dynamic units: a unit with a local four-state array left the static partition"
+    );
+}
+
 #[test]
 #[ignore]
 fn show_output() {

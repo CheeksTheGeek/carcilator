@@ -897,6 +897,8 @@ struct AggLoc {
     ew: u32,
     /// The array is a local of the body (`[T; N]` named so), not a native variable.
     local: Option<String>,
+    /// A local array of four-state elements (two-plane fields, [`local_array_elem`]).
+    four: bool,
 }
 
 impl AggLoc {
@@ -2647,7 +2649,9 @@ impl<'a> Fast<'a> {
             Off::Const(c) => Off::Const(c.checked_mul(i64::try_from(n).ok()?)?),
             Off::Dyn(e) => Off::Dyn(format!("{e}.map(|p| p * {n}i64)")),
         };
-        let ew = self.d.types.bits_info(ty)?.width;
+        let bi = self.d.types.bits_info(ty)?;
+        let four = local.is_some() && bi.four_state;
+        let ew = bi.width;
         Some(AggLoc {
             pre: pre.clone(),
             v,
@@ -2656,6 +2660,7 @@ impl<'a> Fast<'a> {
             n,
             ew,
             local,
+            four,
         })
     }
 
@@ -2796,6 +2801,7 @@ impl<'a> Fast<'a> {
                     n,
                     ew,
                     local,
+                    four: _,
                 } = dst;
                 if local.is_none() {
                     self.wr.push((dpre.clone(), dv, dd, nba, false));
@@ -2861,9 +2867,10 @@ impl<'a> Fast<'a> {
                 }
                 let ew = dst.ew;
                 let n = dst.n;
-                let quad = dst.local.is_none()
-                    && nat_array(self.d, dst.owner, VarId::new(dst.v))
-                        .is_some_and(|a| a.qw.is_some());
+                let quad = dst.four
+                    || (dst.local.is_none()
+                        && nat_array(self.d, dst.owner, VarId::new(dst.v))
+                            .is_some_and(|a| a.qw.is_some()));
                 let z = zero(if quad { qf_phys(ew) } else { ew });
                 if dst.local.is_none() {
                     self.wr
@@ -3138,7 +3145,7 @@ impl<'a> Fast<'a> {
                     });
                 }
                 if matches!(self.d.types.get(t), Type::Unpacked { .. }) {
-                    local_array(self.d, t)?;
+                    local_array_elem(self.d, t)?;
                     return Ok(Loc {
                         root: Root::LArr(format!("l{}", l.index()), Off::Const(0)),
                         root_w: 0,
@@ -3186,6 +3193,11 @@ impl<'a> Fast<'a> {
                                 match types.get(*elem) {
                                     Type::Unpacked { .. } => l.w = 0,
                                     _ => {
+                                        // (a four-state local array is only copied whole: its elements are
+                                        // two-plane fields no emitted access reads or writes)
+                                        if types.bits_info(*elem).is_some_and(|i| i.four_state) {
+                                            return unsup("element of a four-state local array");
+                                        }
                                         let ew = types.bits_info(*elem).map_or(1, |i| i.width);
                                         l.root_w = ew;
                                         l.w = ew;
@@ -6443,13 +6455,15 @@ impl<'a> Fast<'a> {
                 if self.persist.contains(&id.index()) {
                     return unsup("a static function keeping a local array");
                 }
-                let (ew, n) = local_array(self.d, l.ty)?;
+                let (ew, n, four) = local_array_elem(self.d, l.ty)?;
+                // (a four-state element is the two-plane field)
+                let sw = if four { qf_phys(ew) } else { ew };
                 let _ = writeln!(
                     text,
                     "let mut l{}: [{}; {n}] = [{}; {n}];",
                     id.index(),
-                    tyd(ew),
-                    zero(ew)
+                    tyd(sw),
+                    zero(sw)
                 );
                 continue;
             }
@@ -7458,6 +7472,17 @@ fn upos(idx: Off, r: &carc_ir::Range) -> Off {
 /// A local unpacked array of two-state elements of at most [`max_wide`] bits (a `uN` or a `[u64; K]`
 /// per element, see [`tyd`]): (element width, number of elements).
 fn local_array(d: &Design, t: carc_ir::TypeId) -> Res<(u32, usize)> {
+    match local_array_elem(d, t)? {
+        (ew, n, false) => Ok((ew, n)),
+        _ => unsup("local unpacked array of this element type"),
+    }
+}
+
+/// [`local_array`] that also takes elements of four-state values (at most [`MAX_QWIDE`] bits), which the body
+/// only copies whole (`rk = sel ? ka : kb` over unpacked arrays): (logical element width, number of elements,
+/// four-state). A four-state element is stored as the two-plane field of [`qf_phys`], the storage of the native
+/// two-plane arrays it is copied from and to. `CARC_NO_QLARR=1` (generation time) refuses them.
+fn local_array_elem(d: &Design, t: carc_ir::TypeId) -> Res<(u32, usize, bool)> {
     let mut n = 1usize;
     let mut leaf = t;
     while let Type::Unpacked { elem, range } = d.types.get(leaf) {
@@ -7466,7 +7491,16 @@ fn local_array(d: &Design, t: carc_ir::TypeId) -> Res<(u32, usize)> {
     }
     match d.types.bits_info(leaf) {
         Some(i) if !i.four_state && (1..=max_wide()).contains(&i.width) && n <= 1 << 16 => {
-            Ok((i.width, n))
+            Ok((i.width, n, false))
+        }
+        Some(i)
+            if i.four_state
+                && (1..=quad_max_arr()).contains(&i.width)
+                && n <= 1 << 12
+                && xspec_on()
+                && std::env::var_os("CARC_NO_QLARR").is_none() =>
+        {
+            Ok((i.width, n, true))
         }
         _ => unsup("local unpacked array of this element type"),
     }

@@ -147,6 +147,18 @@ fn wide_four_state_operations() {
     reducer("xspec_wide_ops", true);
 }
 #[test]
+fn partial_ors_into_a_wide_variable_with_replication() {
+    reducer("xgap_icloop", true);
+}
+#[test]
+fn loop_counters_in_range() {
+    reducer("xgap_loop_ok", true);
+}
+#[test]
+fn loop_counters_out_of_range() {
+    reducer("xgap_loop_oob", true);
+}
+#[test]
 fn x_through_comb_loop() {
     reducer("xspec_comb_loop_x", true);
 }

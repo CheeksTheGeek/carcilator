@@ -37,6 +37,7 @@ mod hot;
 mod idxsel;
 mod inittab;
 pub mod inline_rust;
+mod loopr;
 mod nbalatch;
 mod parity;
 mod qsplit;

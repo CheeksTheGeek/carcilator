@@ -529,3 +529,42 @@ fn queued_element_stores() {
         }
     }
 }
+
+/// `Qn::rep` (binary doubling) equals `ops::replicate` for blocks of 1..65 bits repeated 1..200 times, in every
+/// storage type, including results that fill the storage exactly (lane v8-xgap).
+#[test]
+fn replication_by_doubling() {
+    fn one<T: Pl, const WP: u32, const W: u32>(r: &mut Rng, n: u32) {
+        assert_eq!(WP * n, W);
+        for _ in 0..400 {
+            let ba = rand_bv(r, WP);
+            let a = Qn::<T, WP>::from_bv(&ba);
+            // the block widened to the result type, as the generated code holds it (`a` fits `T`)
+            let got = Qn::<T, W>::rep(a, n);
+            assert_eq!(
+                got.to_bv().resize(W),
+                ops::replicate(&ba, n, W, true),
+                "rep {ba} x {n}"
+            );
+        }
+    }
+    let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+    one::<u8, 1, 1>(&mut r, 1);
+    one::<u8, 5, 5>(&mut r, 1);
+    one::<u8, 1, 3>(&mut r, 3);
+    one::<u8, 2, 8>(&mut r, 4);
+    one::<u32, 3, 21>(&mut r, 7);
+    one::<u64, 1, 64>(&mut r, 64);
+    one::<u64, 7, 63>(&mut r, 9);
+    one::<u128, 1, 71>(&mut r, 71);
+    one::<u128, 1, 128>(&mut r, 128);
+    one::<u128, 32, 128>(&mut r, 4);
+    one::<L<2>, 1, 128>(&mut r, 128);
+    one::<L<3>, 1, 129>(&mut r, 129);
+    one::<L<4>, 1, 200>(&mut r, 200);
+    one::<L<3>, 3, 129>(&mut r, 43);
+    one::<L<5>, 2, 284>(&mut r, 142);
+    one::<L<5>, 7, 287>(&mut r, 41);
+    one::<L<3>, 64, 192>(&mut r, 3);
+    one::<L<3>, 65, 130>(&mut r, 2);
+}

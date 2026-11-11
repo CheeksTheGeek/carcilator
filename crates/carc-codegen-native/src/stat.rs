@@ -6315,8 +6315,17 @@ fn plan_with(
     let mut cl_blocks: Vec<Vec<usize>> = vec![Vec::new(); ncl];
     // variable -> (block, byte offset in it)
     let mut var_block: HashMap<usize, (usize, u32)> = HashMap::new();
+    // `CARC_REGION_CL=lo:hi` (generation time, diagnostics): only clusters `lo..hi` get contiguous blocks (bisecting a
+    // block defect over the clusters)
+    let region_cl: Option<(usize, usize)> = std::env::var("CARC_REGION_CL").ok().and_then(|v| {
+        let (a, b) = v.split_once(':')?;
+        Some((a.parse().ok()?, b.parse().ok()?))
+    });
     if region_on {
         for (c, cb) in cl_blocks.iter_mut().enumerate() {
+            if region_cl.is_some_and(|(lo, hi)| c < lo || c >= hi) {
+                continue;
+            }
             let cand: Vec<(usize, u32)> = cluster_outs(c)
                 .into_iter()
                 .filter(|v| {
@@ -6924,7 +6933,40 @@ fn plan_with(
                         UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
                         UnitOrigin::Conn { body, .. } => body,
                     };
-                    crate::fuse::defined_vars(&d.defs[top_def].bodies[bid])
+                    let body = &d.defs[top_def].bodies[bid];
+                    let mut dv = crate::fuse::defined_vars(body);
+                    // Partial stores that together cover every bit of a variable on every path (a straight-line
+                    // body, constant positions) store it whole: no per-store X-clear check is needed, the epilogue
+                    // clears the unknown plane (`CARC_NO_XCOVER=1`, generation time, keeps the checks)
+                    if std::env::var_os("CARC_NO_XCOVER").is_none()
+                        && let Some(io) = crate::fuse::part_io(body, &|x| {
+                            matches!(
+                                d.types.get(d.defs[top_def].vars[carc_ir::VarId::new(x)].ty),
+                                carc_ir::Type::Bits { view: None, .. }
+                            )
+                        })
+                    {
+                        let mut cov: BTreeMap<usize, u128> = BTreeMap::new();
+                        for &(x, lsb, w) in &io.ranges {
+                            let Some(xw) = crate::fast::qsplit_w(x) else {
+                                continue;
+                            };
+                            if lsb >= xw || xw > 128 {
+                                continue;
+                            }
+                            let w = w.min(xw - lsb);
+                            let m = if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
+                            *cov.entry(x).or_default() |= m << lsb;
+                        }
+                        for (x, m) in cov {
+                            let xw = crate::fast::qsplit_w(x).unwrap_or(0);
+                            let full = if xw >= 128 { u128::MAX } else { (1u128 << xw) - 1 };
+                            if m == full && !io.other.contains(&x) {
+                                dv.insert(x);
+                            }
+                        }
+                    }
+                    dv
                 });
                 dset_all.extend(dv.iter().copied());
             }

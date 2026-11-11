@@ -2409,6 +2409,48 @@ fn dirty_word_table_dispatch_keeps_the_result() {
     }
 }
 
+/// A dirty word of bit tests puts the tests of 8 clusters behind one test of their 8 bits (lane v8-front,
+/// `CARC_DW_GROUP=<n>`, 0 or 1 = off): most groups of a word are empty in a cycle. The result is the
+/// interpreter's with groups of 8, of 2 and without, the group test is in the source exactly when groups
+/// are on, and the per-bit tests are still there.
+#[test]
+fn dirty_word_group_tests_keep_the_result() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/dw_group.sv");
+    let d = elaborate_file(&path);
+    let want = interp(&d);
+    // (CARC_DW_GROUP, the group test is in the source)
+    for (g, grouped) in [("8", true), ("2", true), ("1", false), ("0", false)] {
+        unsafe {
+            std::env::set_var("CARC_DW_GROUP", g);
+            std::env::set_var("CARC_DOMAIN", "4");
+            std::env::set_var("CARC_DOM_MIN", "1");
+            std::env::set_var("CARC_DOM_MAX", "2");
+        }
+        let got = run_generated(&d, &format!("dw_group_{g}"));
+        let src = last_source();
+        unsafe {
+            std::env::remove_var("CARC_DW_GROUP");
+            std::env::remove_var("CARC_DOMAIN");
+            std::env::remove_var("CARC_DOM_MIN");
+            std::env::remove_var("CARC_DOM_MAX");
+        }
+        assert_eq!(want, got, "native with CARC_DW_GROUP={g} differs");
+        assert!(
+            src.contains("if s.dm[0] & 0x1u64 != 0 {"),
+            "group {g}: the per-bit tests are missing"
+        );
+        // a test of a mask of several bits is a group test
+        let group_tests = src
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("if s.dm[0] & 0x"))
+            .filter_map(|r| u64::from_str_radix(r.split("u64").next()?, 16).ok())
+            .filter(|m| m.count_ones() > 1)
+            .count();
+        assert_eq!(group_tests > 0, grouped, "group {g}: the group tests");
+    }
+}
+
 /// The sequential constant pass (lane v8-seqconst, on by default, `CARC_NO_SEQCONST=1` off): flops that
 /// never leave their initial value and wires tied to constants are folded away; the result equals the
 /// interpreter's and the static part is smaller. The reset-1 register `ones` (initial 0, reset 1) is not

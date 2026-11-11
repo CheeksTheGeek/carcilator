@@ -756,6 +756,20 @@ fn dispatch_seq() -> bool {
 /// The most clusters whose dirty words use bit tests.
 const DW_SEQ_MAX: usize = 2048;
 
+/// Bits per group test in a dirty word of bit tests (lane v8-front): the tests of 8 clusters sit
+/// behind one test of the 8 bits. The BlackParrot census (LBR, entry rates of the 1 655 clusters)
+/// models 1 664 -> 634 tests per pass of the 26 words (-62 %), 3 % of the instructions.
+/// `CARC_DW_GROUP=<n>` sets the size (`0` or `1` = no groups).
+const DW_GROUP: usize = 8;
+
+fn dw_group_bits() -> usize {
+    std::env::var("CARC_DW_GROUP")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(DW_GROUP)
+        .min(64)
+}
+
 /// The clusters that run without the test of their dirty bit (lane v8-bpperf4, `hot.rs` has the
 /// cost model). `CARC_UNCOND=off|static|profile` picks where the dirty rates come from: `static`
 /// estimates them from the cluster graph, `profile` reads `CARC_HOT_PROFILE=<prefix>` (the
@@ -7803,6 +7817,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         // code per word: EL2 dhry L1i misses 6.3 M -> 3.5 M). `CARC_DW_MATCH=1` (generation time)
         // keeps the `match` for an A/B run.
         let dw_table = std::env::var_os("CARC_DW_MATCH").is_none();
+        let dw_group = dw_group_bits();
         // Clusters that run without the test of their dirty bit (`hot.rs`), for the bit-test words.
         let cl_hot: Vec<bool> = if old_dw || !dispatch_seq_dw(cl_calls.len()) {
             vec![false; cl_calls.len()]
@@ -7838,22 +7853,43 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     ("", String::new())
                 };
                 let mut body = String::new();
-                for b in 0..chunk.len() {
-                    if cl_hot[w * 64 + b] {
+                // Groups of `dw_group` bits behind one test (the word is sparse: BlackParrot runs
+                // about 15 % of its clusters per cycle, so most groups are empty and their tests are
+                // skipped). A group is tested when its first bit is reached, in bit order, so a
+                // mark that an earlier group's cluster sets in a later group is still seen, and a
+                // mark into an earlier bit is picked up by the next pass of the word as before.
+                // A group that holds an unconditional cluster is not skipped.
+                let g = dw_group.max(1);
+                for g0 in (0..chunk.len()).step_by(g) {
+                    let g1 = (g0 + g).min(chunk.len());
+                    let skip = g > 1 && g1 - g0 > 1 && !(g0..g1).any(|b| cl_hot[w * 64 + b]);
+                    let ind = if skip {
+                        let gm = (g0..g1).fold(0u64, |m, b| m | (1u64 << b));
+                        let _ = writeln!(body, "        if s.dm[{w}] & {gm:#x}u64 != 0 {{");
+                        "    "
+                    } else {
+                        ""
+                    };
+                    for b in g0..g1 {
+                        if cl_hot[w * 64 + b] {
+                            let _ = writeln!(
+                                body,
+                                "        {ind}s.dm[{w}] &= !{bit:#x}u64; dc{}(s, k);",
+                                w * 64 + b,
+                                bit = 1u64 << b
+                            );
+                            continue;
+                        }
                         let _ = writeln!(
                             body,
-                            "        s.dm[{w}] &= !{bit:#x}u64; dc{}(s, k);",
+                            "        {ind}if s.dm[{w}] & {bit:#x}u64 != 0 {{ s.dm[{w}] &= !{bit:#x}u64; dc{}(s, k); }}",
                             w * 64 + b,
                             bit = 1u64 << b
                         );
-                        continue;
                     }
-                    let _ = writeln!(
-                        body,
-                        "        if s.dm[{w}] & {bit:#x}u64 != 0 {{ s.dm[{w}] &= !{bit:#x}u64; dc{}(s, k); }}",
-                        w * 64 + b,
-                        bit = 1u64 << b
-                    );
+                    if skip {
+                        body.push_str("        }\n");
+                    }
                 }
                 let pw = prof_w.replace("{w}", &w.to_string());
                 let _ = writeln!(

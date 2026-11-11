@@ -633,10 +633,29 @@ pub fn stq_wide(f: &mut [u64], b: &BitVec, w: u32) {
 #[inline(always)]
 pub fn qpack<const N: usize>(v: &[u64], u: &[u64]) -> [u64; N] {
     let k = N / 2;
+    assert!(v.len() >= k && u.len() >= k);
     let mut r = [0u64; N];
-    r[..k].copy_from_slice(&v[..k]);
-    r[k..].copy_from_slice(&u[..k]);
+    // SAFETY: both sources hold at least `k` limbs (asserted) and `r` holds `2k` (or `2k + 1`); the buffers are distinct.
+    // A direct constant-size copy: `copy_from_slice` stays an out-of-line call (and a libc `memcpy`) in the big
+    // generated cluster functions (Vortex: ~100 G of 404 G instructions).
+    unsafe {
+        core::ptr::copy_nonoverlapping(v.as_ptr(), r.as_mut_ptr(), k);
+        core::ptr::copy_nonoverlapping(u.as_ptr(), r.as_mut_ptr().add(k), k);
+    }
     r
+}
+
+/// Split the packed wide field `t` (`2K` limbs) into the planes `v` and `u` (`K` limbs each): the inverse of
+/// [`qpack`], with the same constant-size copies.
+#[inline(always)]
+pub fn qunpack(t: &[u64], v: &mut [u64], u: &mut [u64]) {
+    let k = v.len();
+    assert!(u.len() == k && t.len() >= 2 * k);
+    // SAFETY: `t` holds `2k` limbs, `v` and `u` hold `k` each (asserted); the buffers are distinct (`&mut`).
+    unsafe {
+        core::ptr::copy_nonoverlapping(t.as_ptr(), v.as_mut_ptr(), k);
+        core::ptr::copy_nonoverlapping(t.as_ptr().add(k), u.as_mut_ptr(), k);
+    }
 }
 
 /// Set (`on`) or clear bit `b` of the X-present bitmap `xb` and keep the count `xn` of set bits (lane
@@ -1212,5 +1231,29 @@ mod limb_select_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod pack_tests {
+    use super::*;
+
+    /// `qunpack` splits what `qpack` joins, for the limb counts of the wide two-plane fields.
+    #[test]
+    fn qpack_and_qunpack_are_inverse() {
+        fn go<const K: usize, const N: usize>() {
+            let v: [u64; K] = core::array::from_fn(|i| 0x1111_0000_0000_0001 * (i as u64 + 1));
+            let u: [u64; K] = core::array::from_fn(|i| !(i as u64) ^ 0xdead);
+            let t: [u64; N] = qpack::<N>(&v, &u);
+            assert_eq!(&t[..K], &v[..]);
+            assert_eq!(&t[K..], &u[..]);
+            let (mut v2, mut u2) = ([0u64; K], [0u64; K]);
+            qunpack(&t, &mut v2, &mut u2);
+            assert_eq!((v2, u2), (v, u));
+        }
+        go::<3, 6>();
+        go::<4, 8>();
+        go::<5, 10>();
+        go::<9, 18>();
     }
 }

@@ -59,7 +59,7 @@ pub(crate) fn packed_write(r: &str, n: usize, qw: u32, e: &str, sh: bool) -> Str
     if qw > MAX_QUAD {
         let k = kw(qw);
         format!(
-            "{{ let t: [u64; {}] = {e}; {r}.{pv}{n}.copy_from_slice(&t[..{k}]); {r}.{px}{n}.copy_from_slice(&t[{k}..]);{sync} }}",
+            "{{ let t: [u64; {}] = {e}; carcilator_rt::native::quad::qunpack(&t, &mut {r}.{pv}{n}, &mut {r}.{px}{n});{sync} }}",
             2 * k
         )
     } else {
@@ -419,7 +419,7 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("let z = s.v21;"), "{out}");
-        assert!(out.contains("{ let t: [u64; 4] = x(1, [2; 3]); w.sd.qv3.copy_from_slice(&t[..2]); w.sd.qx3.copy_from_slice(&t[2..]); }"), "{out}");
+        assert!(out.contains("{ let t: [u64; 4] = x(1, [2; 3]); carcilator_rt::native::quad::qunpack(&t, &mut w.sd.qv3, &mut w.sd.qx3); }"), "{out}");
         assert!(out.contains("qpack::<4>(&w.sd.qv3, &w.sd.qx3)[0]"), "{out}");
     }
 

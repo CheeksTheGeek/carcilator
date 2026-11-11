@@ -98,7 +98,7 @@ pub(super) fn with_packed_wide(pre: &str, v: usize, qw: u32, load: bool, body: &
     if body.is_empty() {
         return String::new();
     }
-    let (k, n) = (super::kw(qw), 2 * super::kw(qw));
+    let n = 2 * super::kw(qw);
     let init = if load {
         format!("carcilator_rt::native::quad::qpack::<{n}>(&{pre}.qv{v}, &{pre}.qx{v})")
     } else {
@@ -106,6 +106,6 @@ pub(super) fn with_packed_wide(pre: &str, v: usize, qw: u32, load: bool, body: &
     };
     let sync = crate::fast::xb_sync(pre, v, qw);
     format!(
-        "{{ let mut t: [u64; {n}] = {init};\n{body}{pre}.qv{v}.copy_from_slice(&t[..{k}]); {pre}.qx{v}.copy_from_slice(&t[{k}..]); {sync} }}\n"
+        "{{ let mut t: [u64; {n}] = {init};\n{body}carcilator_rt::native::quad::qunpack(&t, &mut {pre}.qv{v}, &mut {pre}.qx{v}); {sync} }}\n"
     )
 }

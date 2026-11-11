@@ -875,10 +875,9 @@ impl Fast<'_> {
         self.wr.push((pre.clone(), *v, *o, nba, self.multi));
         if !nba {
             // the planes of the variable: the packed source is split
-            let k = kw(l.root_w);
             let sync = crate::fast::xb_sync(pre, *v, l.root_w);
             return Ok(format!(
-                "{{ let t = &{src}; {pre}.qv{v}.copy_from_slice(&t[..{k}]); {pre}.qx{v}.copy_from_slice(&t[{k}..]); {sync} }}\n"
+                "{{ let t = &{src}; carcilator_rt::native::quad::qunpack(t, &mut {pre}.qv{v}, &mut {pre}.qx{v}); {sync} }}\n"
             ));
         }
         let x = self.root_expr(&l.root, nba);

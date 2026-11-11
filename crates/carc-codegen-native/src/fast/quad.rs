@@ -1331,7 +1331,8 @@ impl Fast<'_> {
             let fin = |call: String| match crate::fast::xbit(v) {
                 None => format!("{{ let bvs = {bv}; {call}; }}\n"),
                 Some(b) => format!(
-                    "{{ let bvs = {bv}; let nz = {call}; {RT}::xb_put(&mut {pre}.xb, &mut {pre}.xn, {b}, nz); }}\n"
+                    "{{ let bvs = {bv}; let nz = {call}; {}; }}\n",
+                    crate::fast::xb_put_txt(&pre, b, "nz")
                 ),
             };
             if whole {

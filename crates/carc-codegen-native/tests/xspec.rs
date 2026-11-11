@@ -1234,3 +1234,58 @@ fn constant_control_loops_of_comb_blocks_unroll_in_four_state_designs() {
         "the comb loops are not unrolled ({n} loops, {n_off} with the switch)"
     );
 }
+
+/// lane v8-xfwd: of several whole stores of one variable in one straight-line stretch of a fast body only the first keeps its X-present
+/// check (a fast body stores known bits only, so the later checks cannot fire). A store inside a branch does not dominate a store after
+/// it. Native equals the interpreter with X and Z inputs that leave unknown planes the later stores must clear; `CARC_NO_XDEDUP=1`
+/// (generation time) keeps every check: more `xbc(` in the generated source, and this test fails.
+#[test]
+fn repeated_whole_stores_keep_one_check_and_branches_do_not_dominate() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let name = "xfwd_dedup";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    unsafe { std::env::remove_var("CARC_NO_XDEDUP") };
+    let got = run_generated(&d, name);
+    let on = last_source().matches("xbc(").count();
+    unsafe { std::env::set_var("CARC_NO_XDEDUP", "1") };
+    let off_got = run_generated(&d, "xdedupoff_fwd");
+    let off = last_source().matches("xbc(").count();
+    unsafe { std::env::remove_var("CARC_NO_XDEDUP") };
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, off_got,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: the output has no X and Z:\n{}",
+        got.1
+    );
+    assert!(
+        on < off,
+        "the repeated whole-store checks are still there: {on} checks with the pass, {off} without"
+    );
+}
+
+/// Without the block structure (`CARC_XDEDUP_UNSAFE=1`, unsound: a check inside a branch counts after the branch) the later whole store
+/// of `w` and `u` loses the check that clears an unknown plane the X inputs left: the reducer must see it.
+#[test]
+fn without_block_dominance_the_dedup_reducer_fails() {
+    let _env = env_lock();
+    let name = "xfwd_dedup";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_XDEDUP_UNSAFE", "1");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xdedupunsafe_fwd");
+    unsafe { std::env::remove_var("CARC_XDEDUP_UNSAFE") };
+    assert_ne!(want, got, "{name}: ignoring the blocks changed nothing");
+}

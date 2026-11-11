@@ -2101,6 +2101,7 @@ fn plan_with(
                 }
                 let slow = match (fast, birth) {
                     (Ok((ftext, _, frd, ..)), None) => {
+                        let ftext = crate::fast::dedup_xmarks(&ftext);
                         let mut recs = Vec::new();
                         let text = dual_unit(
                             d,

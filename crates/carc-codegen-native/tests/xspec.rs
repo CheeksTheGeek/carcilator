@@ -1324,10 +1324,7 @@ fn cluster_runs(prefix: &std::path::Path, var: &str) -> u64 {
         .find_map(|l| {
             let t: Vec<&str> = l.split_whitespace().collect();
             let w = t.iter().position(|x| *x == "w")?;
-            t[w + 1..]
-                .iter()
-                .any(|x| *x == var)
-                .then(|| t[1].parse().unwrap())
+            t[w + 1..].contains(&var).then(|| t[1].parse().unwrap())
         })
         .unwrap_or_else(|| panic!("no cluster writes {var}:\n{map}"));
     counts

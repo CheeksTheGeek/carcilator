@@ -6649,7 +6649,7 @@ fn plan_with(
     let mut fuse_locals: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); ncl];
     let mut fast_plans: Vec<Option<FastCl>> = (0..ncl).map(|_| None).collect();
     // the sets of X-present bits the clusters test, each with a counter of its set bits (`xcount`)
-    let mut xs = XSets::default();
+    let mut xs = XSets;
     if fuse_on {
         let fuse_ops: usize = std::env::var("CARC_FUSE_OPS")
             .ok()
@@ -12945,7 +12945,6 @@ const XCLUSTER_STEPS: usize = 10;
 /// The sets of bits of the X-present bitmap that cluster functions test (the guard, the unknown-plane compare of the
 /// outputs, the epilogue), each with a counter `s.cx[k]` of its set bits that every flip of a bit updates
 /// (`xflip`): a test is one load and a compare, where a test of the bits is a masked load per 8 bytes (lane v8-xfloor).
-#[derive(Default)]
 struct XSets;
 
 type XSetList = (Vec<Vec<(usize, u8)>>, HashMap<Vec<(usize, u8)>, usize>);

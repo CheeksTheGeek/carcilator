@@ -66,4 +66,27 @@ And the 16 four-state variables the testbench forces (`FORCE-NATIVE no ... (four
 `hmac...field_storage`, `doe...field_storage`, `sha256 wntz_*`, ...) were kernel cells: `force_native_candidate` refused every
 four-state variable, so each was `opaque` to the schedule and its 3 700 readers (`ReadsDynamic`) and 500 feeders were threads.
 
-TBD sections 2-4 below.
+
+## 2. Causes fixed (all generic, each with an off switch and a reducer in `crates/carc-codegen-native/tests/xspec.rs`)
+
+Every rule has a reducer in `tests/sv/xthru_*.sv` whose native output must equal the interpreter's (`reducer`, four-state default, initial X)
+and whose static/dynamic unit counts are asserted; each reducer is red with the switch set (`CARC_XB_CHECK=1` in the runs below).
+The plan column is the dynamic-unit count of the Caliptra census after the step (gen-only, `CARC_SCHED_DEBUG`; two-state: 3 232):
+
+| # | commit | cause | change | switch | reducer | dynamic units after |
+|---|---|---|---|---|---|---:|
+| 0 | | base | | | | 15 298 |
+| 1 | cf0ff446 | a four-state variable above 5 632 bits was no native field (kernel value, `opaque` to the schedule), the readers of what the testbench writes became threads | `MAX_QWIDE` = `PLAIN_WIDE` (20 480 bits): a four-state variable crosses the boundary wherever the two-state one does; arrays keep 5 632 | `CARC_QWIDE_LEGACY=1` | `xthru_wide_var` | 11 546 |
+| 2 | 101b1f03 | `always_ff @(posedge clk or negedge hwif_in.reset_b)` removed `hwif_in` from the native fields (an edge on a select of a two-plane variable was refused); a replan cascade of six rounds | an edge term on a constant select (up to 64 bits) of a two-plane variable of any width samples that bit's four-state value (`trigger_q4` from the sample width; LRM 9.4.2 table 9-2) | `CARC_NO_QSEL_EDGE=1` | `xthru_sel_edge` | 8 316 |
+| 3 | 160d7896 | the 16 four-state variables the testbench `force`s (`kv_reg_hwif_in`, `pv_reg_hwif_in`, `*field_storage`, ...) were kernel cells: `force_native_candidate` refused every four-state variable, so each was opaque and its 3 700 readers and 500 feeders threads | a forced four-state variable stays a native two-plane field with a force mask: `fe` has the logical width (it applies to both planes), `fv` the field's layout; the stores (`store_qk`, `store_qf_src`, `store_qf_proc`), the non-blocking commit and event-driven `force`/`release`/stores put the forced bits back. A fast body never stores one (`xbirth`: the forced bits may be X whatever the inputs) | `CARC_NO_QFORCE=1` | `xthru_force_quad` | 5 682 |
+| 4 | 1f26f7a5 | `inside` of four-state operands had no four-state body (101 units, drag 170) | `a ==? item` per set value, `>=`/`<=` per range, four-state OR (LRM 11.4.13; wildcard X/Z in set values) | `CARC_NO_QINSIDE=1` | `xthru_inside` | |
+| 5 | 8db63f59 | a local unpacked array of four-state elements (`rk = sel ? ka : kb`, the AES cipher core) had no body: 149 units, the seed of an 1 100-unit drag | a local array of two-plane fields that the body only copies whole (element access refuses) | `CARC_NO_QLARR=1` | `xthru_local_array` | 4 126 (4 and 5) |
+| 6 | 599beee9 | a part of at most 1 024 bits of a four-state variable above 1 024 bits went through a heap `BitVec` of the whole variable (`bvq_wide` + `set_slice` + `stq_wide`; 92 of the 134 units of one clocked-group runner): the `crun` 32 % | the select (`wsel`) and the part store read and write the limbs in place (`qsel`, `qput`) | `CARC_NO_WIDE_INPLACE=1` | `xthru_wide_part` | (run time only) |
+| 7 | (static forces) | the 384 `always @(negedge clk)` force blocks of the testbench stayed threads (the schedule knew only two-state forced natives): 770 thread runs per negedge, 50 % of the remaining instructions | `force`/`release` of a forced two-plane variable in a clocked static unit: mask update, `fv` through `qput`, store with the force fix; the schedule counts a forced four-state variable as native | `CARC_NO_QFORCE=1` | `xthru_force_static` | 3 512 |
+
+Diagnostics added (permanent, behind `CARC_NATIVE_LOG`): `forced native variables (n of them two-plane)`.
+
+What stays dynamic (3 512 against 3 232): `Forces` 2 425 (the same as two-state), `Timed` 549, 218 units the emitter still refuses (the AES
+masked S-box and the NTT reduction functions index four-state local arrays element by element: 144; `$strobe`/`$monitor`: 18; typed limit: 18).
+
+TBD: sections 3 (XiangShan) and 4 (results).

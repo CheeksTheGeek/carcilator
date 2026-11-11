@@ -8165,6 +8165,21 @@ fn plan_with(
                         "-".to_string(),
                         format!("carcilator_rt::native::track::ne_all(&s.v{v}, &o{j})"),
                     ),
+                    // the value plane of a wide split variable is `[u64; K]` (K >= 3): its `!=` is a call to libc
+                    // `bcmp`, the inline compare of `track::ne_all` is not (`CARC_NO_WIDE_PLANE_NE=1`: the call)
+                    None if split
+                        && nat_top[v] > 128
+                        && std::env::var_os("CARC_NO_WIDE_PLANE_NE").is_none() =>
+                    {
+                        (
+                            "whole",
+                            "-".to_string(),
+                            format!(
+                                "carcilator_rt::native::track::ne_all(&{}, &o{j})",
+                                crate::fast::plane_pair(*v)
+                            ),
+                        )
+                    }
                     None => (
                         "whole",
                         "-".to_string(),

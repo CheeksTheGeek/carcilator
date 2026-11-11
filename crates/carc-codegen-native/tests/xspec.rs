@@ -925,3 +925,34 @@ fn without_the_counters_rising_the_cluster_reducers_fail() {
         );
     }
 }
+
+#[test]
+fn wide_variables_above_the_typed_limit_are_read_and_written_in_place() {
+    // variables of 1226, 2048 and 2432 bits: the four-state bodies take the limbs of the split planes in place
+    // (no packed field built, no `BitVec` for a select of at most 1024 bits or a part write of one)
+    let out = reducer("xvtx_wide", true);
+    assert!(
+        out.contains("t=120"),
+        "the reducer did not run to its end:\n{out}"
+    );
+    let src = last_source();
+    assert!(
+        (src.contains("qsel_wide_pl") || src.contains("qsel_pl::<"))
+            && (src.contains("qput_wide_pl(")
+                || src.contains("qput_pl(")
+                || src.contains("stq_wide_pl(")),
+        "no in-place select or part write of the split planes in the four-state bodies"
+    );
+    assert!(
+        !src.lines().any(|l| (l.contains("bvq_wide(")
+            && !l.contains("k.notify(")
+            && !l.trim_start().starts_with("w.f"))
+            || l.contains("qsel_wide(")),
+        "a BitVec conversion of a wide field in the four-state bodies"
+    );
+    // the change compare of the value plane of a wide variable is the inline `ne_all`, not a `[u64; K]` `!=` (libc bcmp)
+    assert!(
+        src.contains("track::ne_all(&s.qv") && !src.contains("qv7 != o"),
+        "the plane compare of a wide split variable is not the inline one"
+    );
+}

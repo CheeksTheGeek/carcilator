@@ -1197,3 +1197,20 @@ fn without_setting_the_bit_on_a_testbench_store_the_event_reducer_fails() {
 fn a_rescan_that_clears_without_looking_fails_the_wide_ram_reducer() {
     broken_xarr_rule("xarr_wide_ram", "blind", false);
 }
+
+/// lane v8-xtwin: the fast body of a four-state unit reads a wide variable in place, as the two-state emitter does, instead of
+/// copying the whole variable at every read (the branch-history bank read of VeeR-EL2 copied 128 bytes per select, 256 times per
+/// run). Native equals the interpreter with X in the table; no `let vN: [u64; 16] = s.qvN` copy remains in the generated source
+/// (`CARC_NO_XALIAS=1` at generation time brings it back and fails this test).
+#[test]
+fn wide_reads_in_the_fast_body_are_in_place() {
+    reducer("xtwin_wide_read", true);
+    let src = last_source();
+    let copy = src
+        .lines()
+        .find(|l| l.starts_with("let v") && l.contains(": [u64; 16] = s.qv"));
+    assert!(
+        copy.is_none(),
+        "a fast body copies the 1024-bit variable: {copy:?}"
+    );
+}

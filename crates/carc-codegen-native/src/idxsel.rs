@@ -110,9 +110,13 @@ fn pure_ok(op: &Op) -> bool {
     )
 }
 
-fn two_state_width(types: &TypeTable, ty: TypeId) -> Option<u32> {
+/// The width of a value of the loop's invariant side. Four-state values are admitted (lane v8-xtwin, `CARC_NO_IDXSEL_X=1`
+/// refuses them as before): the equality `inv == f(iv)` is 1 only when every bit of `inv` is known and equal, so an
+/// invariant with an unknown bit takes no iteration and the jump to the next iteration, computed from the invariant with its
+/// unknown bits read as 0 (`Cast` to a two-state type), skips only iterations whose guards are false whatever the bits.
+fn inv_width(types: &TypeTable, ty: TypeId) -> Option<u32> {
     let i = types.bits_info(ty)?;
-    (!i.four_state).then_some(i.width)
+    (!i.four_state || std::env::var_os("CARC_NO_IDXSEL_X").is_none()).then_some(i.width)
 }
 
 struct Guard {
@@ -374,7 +378,7 @@ fn try_rewrite(
             if !pure_ok(op) {
                 return None;
             }
-            two_state_width(types, body.values[v].ty)?;
+            inv_width(types, body.values[v].ty)?;
             if let Op::Read(rp) = op {
                 match rp.root()? {
                     Place::Var(q) => {
@@ -397,7 +401,11 @@ fn try_rewrite(
     let mut nb = body.clone();
     let loc = body.values[last].loc;
     let void_ty = body.values[last].ty;
-    let cond_ty = body.values[*cond].ty;
+    let cond_ty = if types.bits_info(body.values[*cond].ty)?.four_state {
+        types.bits(1, false, false)
+    } else {
+        body.values[*cond].ty
+    };
     let u64_ty = types.bits(64, false, false);
     let uiv_ty = types.bits(iv_w, false, false);
     let mut ops: Vec<ValueId> = Vec::new();
@@ -419,10 +427,17 @@ fn try_rewrite(
     let mut best = end_c;
     for g in &guards {
         let inv = clone_val(&mut nb, &inner, &mut memo, &mut ops, g.inv)?;
-        let w = two_state_width(types, nb.values[inv].ty)?;
+        let w = inv_width(types, nb.values[inv].ty)?;
         if w > 64 {
             return None;
         }
+        // a four-state invariant is read as a two-state value (unknown bits as 0)
+        let inv = if types.bits_info(nb.values[inv].ty)?.four_state {
+            let t2 = types.bits(w, false, false);
+            push(&mut nb, t2, Op::Cast(inv), loc, &mut ops)
+        } else {
+            inv
+        };
         let t = if w == 64 {
             inv
         } else {
@@ -624,8 +639,8 @@ fn guard_operand(
         if depends(body, inner, ivread, inv) {
             continue;
         }
-        let w = two_state_width(types, body.values[inv].ty)?;
-        let iw = two_state_width(types, body.values[img].ty)?;
+        let w = inv_width(types, body.values[inv].ty)?;
+        let iw = inv_width(types, body.values[img].ty)?;
         if w != iw || m > w || w > 64 || (m < 64 && end > (1u64 << m)) {
             return None;
         }
@@ -646,15 +661,15 @@ fn image_bits(
     if ivread.contains(&v) {
         return Some(iv_w);
     }
-    let wv = two_state_width(types, body.values[v].ty)?;
+    let wv = inv_width(types, body.values[v].ty)?;
     match &body.values[v].op {
         Op::Trunc(a) => {
             let m = image_bits(types, body, ivread, *a, iv_w)?;
-            (wv < two_state_width(types, body.values[*a].ty)?).then_some(m.min(wv))
+            (wv < inv_width(types, body.values[*a].ty)?).then_some(m.min(wv))
         }
         Op::Cast(a) => {
             let m = image_bits(types, body, ivread, *a, iv_w)?;
-            (wv == two_state_width(types, body.values[*a].ty)?).then_some(m)
+            (wv == inv_width(types, body.values[*a].ty)?).then_some(m)
         }
         Op::ZExt(a) => image_bits(types, body, ivread, *a, iv_w),
         _ => None,

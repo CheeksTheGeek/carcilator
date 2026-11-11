@@ -358,6 +358,9 @@ struct FastCl {
     /// Split variables the fast bodies store whole on every path with the store check cut out: the epilogue
     /// clears their unknown plane and bitmap bit when the bit is set.
     epi: BTreeSet<usize>,
+    /// The outputs whose store checks were cut and whose bitmap bits joined the guard (lane v8-xtwin): their unknown planes
+    /// are zero at the entry of the fast branch and stay so, so only the guarded slow sequence compares them.
+    clean: BTreeSet<usize>,
     /// Some inlined body can leave for its four-state body (`Fast::bail`): the branch is abandoned there (`bail`)
     /// and the cluster's guarded slow sequence runs from its start (every output marked changed).
     bail: bool,
@@ -7248,6 +7251,11 @@ fn plan_with(
                 fused,
                 locals,
                 epi,
+                clean: if std::env::var("CARC_XCLEAN_UNSAFE").is_ok_and(|x| x == "noguard") {
+                    BTreeSet::new()
+                } else {
+                    clean
+                },
                 bail: any_bail,
             });
         }
@@ -8276,9 +8284,16 @@ fn plan_with(
             // one of them is set are the unknown planes read at the entry and compared at the exit (a variable
             // whose bit is clear has a zero plane, so no per-variable select or compare runs in the common case).
             let mut x_sets: [Vec<(usize, usize, usize)>; 2] = [Vec::new(), Vec::new()];
+            let clean_vars: BTreeSet<usize> = fast_plans[c]
+                .as_ref()
+                .filter(|_| !prof_step)
+                .map(|p| p.clean.clone())
+                .unwrap_or_default();
             for (j, gi, v) in &xouts {
                 if crate::fast::plane_x(*v).is_some() {
-                    x_sets[usize::from(epi_vars.contains(v))].push((*j, *gi, *v));
+                    // (a clean output keeps a zero unknown plane through the fast branch: only the slow sequence compares it)
+                    x_sets[usize::from(epi_vars.contains(v) || clean_vars.contains(v))]
+                        .push((*j, *gi, *v));
                 }
             }
             for (si, set) in x_sets.iter().enumerate() {

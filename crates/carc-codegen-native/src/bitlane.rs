@@ -56,6 +56,15 @@ use carc_ir::{
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// Widest lane (bits) that is merged.
+const MAX_LANE: u64 = 32;
+
+/// A definition merges its lanes only when at least one process in this many goes.
+const MIN_REMOVED_RATIO: usize = 20;
+
+/// Fewest lanes of a merged word wider than the native 128 bits.
+const MIN_WIDE_LANES: usize = 8;
+
 /// Largest merged lane word (bits).
 const MAX_WORD: u32 = 4096;
 
@@ -1263,10 +1272,10 @@ fn lanes(
             .or_default()
             .push(l);
     }
-    for (_, mut g) in groups {
-        if g.len() < 2 {
-            continue;
-        }
+    let mut gs: Vec<Vec<Lane>> = groups.into_values().filter(|g| g.len() >= 2).collect();
+    // the runs to merge: (group, first lane, one past the last, per-select advance)
+    let mut plan: Vec<(usize, usize, usize, Vec<i64>)> = Vec::new();
+    for (gi, g) in gs.iter_mut().enumerate() {
         g.sort_by_key(|l| l.dlsb);
         let mut i = 0;
         while i < g.len() {
@@ -1310,27 +1319,46 @@ fn lanes(
                 j += 1;
             }
             let n = j - i;
+            // a lane that is itself wide, or a word that leaves the native 128 bits with few lanes,
+            // is not a gain as one wide operation (a cost bound; not what slowed VeeR down)
+            let nw = (n as u64) * w;
+            if w > MAX_LANE || (nw > 128 && n < MIN_WIDE_LANES) {
+                i = j.max(i + 1);
+                continue;
+            }
             if n >= 2 {
-                if std::env::var_os("CARC_BITLANE_NAMES").is_some() {
-                    eprintln!(
-                        "bitlane lanes {} x{} w{} bits [{}..{}] leaves {:?}",
-                        def.vars[g[i].dst].name.as_str(),
-                        n,
-                        g[i].w,
-                        g[i].dlsb,
-                        g[i].dlsb + (n as u64) * w,
-                        delta
-                    );
-                }
-                merge(types, def, &g[i..j], &delta);
-                for l in &g[i + 1..j] {
-                    removed[l.pid] = true;
-                    st.lane_procs += 1;
-                }
-                st.groups += 1;
+                plan.push((gi, i, j, delta));
             }
             i = j.max(i + 1);
         }
+    }
+    // Removing a few processes changes where the clusters are cut about as much as it saves: VeeR-EL2
+    // (0.9 % of its processes merged) ran +4.5 % instructions, BlackParrot (33 %) -19 %, Vortex (11 %)
+    // +-0. A definition where fewer than one process in twenty goes keeps its lanes.
+    let gone: usize = plan.iter().map(|p| p.2 - p.1 - 1).sum();
+    if gone * MIN_REMOVED_RATIO < def.procs.len() {
+        return;
+    }
+    for (gi, i, j, delta) in plan {
+        let g = &gs[gi];
+        let n = j - i;
+        if std::env::var_os("CARC_BITLANE_NAMES").is_some() {
+            eprintln!(
+                "bitlane lanes {} x{} w{} bits [{}..{}] leaves {:?}",
+                def.vars[g[i].dst].name.as_str(),
+                n,
+                g[i].w,
+                g[i].dlsb,
+                g[i].dlsb + (n as u64) * u64::from(g[i].w),
+                delta
+            );
+        }
+        merge(types, def, &g[i..j], &delta);
+        for l in &g[i + 1..j] {
+            removed[l.pid] = true;
+            st.lane_procs += 1;
+        }
+        st.groups += 1;
     }
 }
 

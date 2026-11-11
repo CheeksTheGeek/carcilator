@@ -1868,7 +1868,10 @@ mod tests {
             if off {
                 unsafe { std::env::set_var("CARC_NO_CALLER_MOVE", "1") };
             }
+            // every caller moves, whatever it does to the crate chain (that guard has its own test)
+            unsafe { std::env::set_var("CARC_CALLER_MOVE_ALL", "1") };
             let sp = split(&src, "t", 6_000, 100_000).expect("split");
+            unsafe { std::env::remove_var("CARC_CALLER_MOVE_ALL") };
             unsafe { std::env::remove_var("CARC_NO_CALLER_MOVE") };
             assert!(sp.libs.len() >= 3);
             sp.libs

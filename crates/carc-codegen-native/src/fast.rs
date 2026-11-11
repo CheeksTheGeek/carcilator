@@ -1006,6 +1006,7 @@ pub(crate) fn set_quad_native(s: std::collections::HashSet<(usize, usize)>) {
     vs.sort_unstable();
     vs.dedup();
     QBIT.with(|c| *c.borrow_mut() = vs.iter().enumerate().map(|(b, v)| (*v, b)).collect());
+    crate::stat::xsets_reset();
     QUAD_NATIVE.with(|c| *c.borrow_mut() = s);
 }
 

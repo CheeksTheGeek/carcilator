@@ -1382,3 +1382,38 @@ fn a_bailing_cluster_wakes_only_the_readers_of_what_changed() {
         runs[1]
     );
 }
+
+/// lane v8-xpers: the entry test of a dual unit merges the bitmap bits of the variables it tests by 8-byte word (`xb_any`), where each
+/// variable was a masked byte load of its own. Native equals the interpreter with X and Z in single inputs and in parts of inputs;
+/// `CARC_NO_UXWORD=1` (generation time) keeps one load per variable: more `s.xb[` accesses in the generated source, and this fails.
+#[test]
+fn unit_entry_tests_merge_the_bitmap_bits_by_word() {
+    let _env = env_lock();
+    let name = "xpers_uword";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    unsafe { std::env::remove_var("CARC_NO_UXWORD") };
+    let got = run_generated(&d, name);
+    let on = last_source().matches("s.xb[").count();
+    unsafe { std::env::set_var("CARC_NO_UXWORD", "1") };
+    let off_got = run_generated(&d, "xpers_uword_off");
+    let off = last_source().matches("s.xb[").count();
+    unsafe { std::env::remove_var("CARC_NO_UXWORD") };
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, off_got,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: the output has no X and Z:\n{}",
+        got.1
+    );
+    assert!(
+        on + 4 <= off,
+        "the entry tests are not merged: {on} byte accesses of the bitmap with the pass, {off} without"
+    );
+}

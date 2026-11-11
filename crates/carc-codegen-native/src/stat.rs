@@ -541,6 +541,41 @@ fn dual_unit(
         ftext
     };
     let call = args.join(", ");
+    // The tests of the bitmap bit of a whole variable (a clean unknown plane, the common test) are merged by 8-byte word of the
+    // bitmap: one masked `u64` load for the bits of a word, not one masked byte load for each (a unit that tests twelve
+    // variables of one module tests two or three words). `CARC_NO_UXWORD=1` (generation time) keeps the byte tests.
+    let (tests, bit_tests) = if std::env::var_os("CARC_NO_UXWORD").is_none() {
+        let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
+        let mut rest: Vec<String> = Vec::new();
+        let mut nb = 0usize;
+        for (v, t, isbit) in recs.iter() {
+            if let Some(v) = v
+                && *isbit
+                && crate::fast::xb_test("s", *v).as_ref() == Some(t)
+                && let Some((byte, mask)) = crate::fast::xb_byte_mask(*v)
+            {
+                *bits.entry(byte).or_default() |= mask;
+                nb += 1;
+            } else {
+                rest.push(t.clone());
+            }
+        }
+        if nb >= 2 {
+            let merged = crate::fast::xb_any("s", &bits);
+            let mut bt: BTreeSet<String> = bit_tests
+                .iter()
+                .filter(|t| rest.contains(*t))
+                .cloned()
+                .collect();
+            bt.insert(merged.clone());
+            rest.insert(0, merged);
+            (rest, bt)
+        } else {
+            (tests, bit_tests)
+        }
+    } else {
+        (tests, bit_tests)
+    };
     let stats = std::env::var_os("CARC_XSPEC_STATS").is_some();
     let hit = |slow: bool| {
         if stats {
@@ -9732,15 +9767,15 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let mut cx_chk = String::new();
     if !crate::fast::qsplit_vars().is_empty() && crate::fast::xcount_on() {
         let nbits = crate::fast::xb_words() * 8;
-        let n = xs.sets.len();
+        let xs_sets = xs.sets();
+        let n = xs_sets.len();
         let init = if crate::ty::x_init() {
             // every variable starts unknown: each counter starts at the number of bits of its set that name a variable
             let live: BTreeSet<usize> = crate::fast::qsplit_vars()
                 .iter()
                 .filter_map(|(v, _)| crate::fast::xbit(*v))
                 .collect();
-            let cs: Vec<String> = xs
-                .sets
+            let cs: Vec<String> = xs_sets
                 .iter()
                 .map(|set| {
                     set.iter()
@@ -9765,7 +9800,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 .replacen("/*XCX_I*/", &init, 1);
         }
         let mut of_bit: Vec<Vec<usize>> = vec![Vec::new(); nbits];
-        for (k, set) in xs.sets.iter().enumerate() {
+        for (k, set) in xs_sets.iter().enumerate() {
             for (byte, mask) in set {
                 for i in 0..8 {
                     if mask & (1u8 << i) != 0 {
@@ -9806,7 +9841,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         );
         functions += 3;
         // the counters against the bitmap, in chunks (`CARC_XB_CHECK`)
-        for (c, chunk) in xs.sets.chunks(128).enumerate() {
+        for (c, chunk) in xs_sets.chunks(128).enumerate() {
             let mut body = String::new();
             for (j, set) in chunk.iter().enumerate() {
                 let bits: Vec<String> = set
@@ -9865,7 +9900,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             );
             let _ = writeln!(calls, "    nb_chk{k}(s, what);");
         }
-        for c in 0..xs.sets.len().div_ceil(128) {
+        for c in 0..xs.sets().len().div_ceil(128) {
             let _ = writeln!(calls, "    cx_chk{c}(s, what);");
         }
         (
@@ -12908,22 +12943,46 @@ fn wide_candidates(
 /// outputs, the epilogue), each with a counter `s.cx[k]` of its set bits that every flip of a bit updates
 /// (`xflip`): a test is one load and a compare, where a test of the bits is a masked load per 8 bytes (lane v8-xfloor).
 #[derive(Default)]
-struct XSets {
-    sets: Vec<Vec<(usize, u8)>>,
-    ix: HashMap<Vec<(usize, u8)>, usize>,
+struct XSets;
+
+type XSetList = (Vec<Vec<(usize, u8)>>, HashMap<Vec<(usize, u8)>, usize>);
+
+thread_local! {
+    /// The registry behind [`XSets`]: the unit entry tests (`dual_unit`) register their sets while the unit texts are
+    /// made, the cluster tests while the clusters are; reset with the set of native two-plane variables (the bit
+    /// numbers change with it).
+    static XCXSETS: std::cell::RefCell<XSetList> = std::cell::RefCell::new(Default::default());
+}
+
+/// Forget the registered sets (the bit numbers of the bitmap are about to change).
+pub(crate) fn xsets_reset() {
+    XCXSETS.with(|c| *c.borrow_mut() = Default::default());
+}
+
+/// The counter of the set `bits` (byte -> mask).
+fn xsets_reg(bits: &BTreeMap<usize, u8>) -> usize {
+    let key: Vec<(usize, u8)> = bits.iter().map(|(b, m)| (*b, *m)).collect();
+    XCXSETS.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some(k) = c.1.get(&key) {
+            return *k;
+        }
+        let k = c.0.len();
+        c.0.push(key.clone());
+        c.1.insert(key, k);
+        k
+    })
 }
 
 impl XSets {
     /// The counter of the set `bits` (byte -> mask).
     fn reg(&mut self, bits: &BTreeMap<usize, u8>) -> usize {
-        let key: Vec<(usize, u8)> = bits.iter().map(|(b, m)| (*b, *m)).collect();
-        if let Some(k) = self.ix.get(&key) {
-            return *k;
-        }
-        let k = self.sets.len();
-        self.sets.push(key.clone());
-        self.ix.insert(key, k);
-        k
+        xsets_reg(bits)
+    }
+
+    /// The registered sets, in counter order.
+    fn sets(&self) -> Vec<Vec<(usize, u8)>> {
+        XCXSETS.with(|c| c.borrow().0.clone())
     }
 
     /// The `u64` expression that is non-zero when a bit of `bits` is set.

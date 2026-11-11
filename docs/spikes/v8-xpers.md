@@ -8,7 +8,18 @@ base default, the final default, x0 base and x0 final).
 
 ## Result
 
-@@RESULT@@
+| EL2 dhry +iterations=100 | instr:u base | instr:u now | min cycles:u base -> now (noisy) | cycles / Verilator two-state now |
+|---|---:|---:|---:|---:|
+| Verilator two-state (same session) | 4.248 G | | 1.576 G | 1.00 |
+| ours `--two-state` (generated code byte-identical to the base, EL2 and BlackParrot 1x1) | 3.448 G (harness; 3.560 G free crate with the original testbench) | same | 1.080 G | 0.69 |
+| x0 (`--x-initial 0`) | 4.353 G | **4.336 G** (-0.4 %) | 1.482 -> 1.492 G | 0.95 (base 0.94) |
+| **LRM default (TRST fix)** | 5.823 G | **4.738 G (-18.6 %)** | 2.160 -> **1.946 G (-9.9 %)** | **1.235** (base 1.371) |
+| XuanTie-E902 cmark +iterations=20, LRM default | 4.4463e11 | **3.6017e11 (-19.0 %)** | (+iterations=2) 18.96 -> 14.01 G (-26 %) | |
+
+Cycles are the minimum of 15 interleaved runs of the six binaries on CPU 26, whose SMT sibling and neighbours belong to other lanes (load average 40 during the
+run: the maxima are 1.6-2x the minima; two earlier 7-9 run sets gave the same ordering). **Targets: EL2 default below Verilator two-state cycles is not met
+(1.235x, from 1.371x); x0 is no worse than the base (4.336 G against 4.353 G).** The default's instructions fell 18.6 % but its cycles 9.9 %: IPC falls from
+2.70 to 2.44 because the cheaper code is the dependency-bound slow path and the extra clusters add mispredicted branches (below).
 
 ## 1. Why the clusters run (run counts explained)
 
@@ -51,7 +62,20 @@ Class accounting (`perf record -e instructions:u`, 4 periods around 200 000, sca
 
 | class | two-state | x0 base | default base | default final | x0 final |
 |---|---:|---:|---:|---:|---:|
-@@CLASSES@@
+| dc (cluster fns: guard, fast branch, epilogue) | 2.940 | 3.043 | 2.958 | 2.891 | 2.939 |
+| dc_x (guarded slow sequences, out of line) | 0 | 0.185 | 0.965 | 0.396 | 0.069 |
+| _s four-state bodies | 0 | 0.105 | 0.677 | 0.318 | 0.066 |
+| _f fast bodies not inlined | 0 | 0.275 | 0.388 | 0.226 | 0.218 |
+| crun/ccm (clocked group runners, copy-in, dyn) | 0.306 | 0.296 | 0.319 | 0.311 | 0.304 |
+| static_eval | 0.062 | 0.098 | 0.101 | 0.106 | 0.094 |
+| dirty walk | 0.118 | 0.108 | 0.159 | 0.223 | 0.195 |
+| xflip (bitmap flips) | 0 | 0.034 | 0.046 | 0.041 | 0.032 |
+| BitVec (rt) | 0.044 | 0.048 | 0.034 | 0.038 | 0.034 |
+| libc (memmove/memcpy/bcmp) | 0.010 | 0.018 | 0.040 | 0.016 | 0.017 |
+| other (kernel, runtime, alloc) | 0.146 | 0.144 | 0.136 | 0.115 | 0.136 |
+| **total** | **3.625** | **4.353** | **5.823** | **4.681** | **4.103** |
+
+(two-state: a free rebuild of the generated crate with the TRST-fixed testbench, 3.625 G; the harness two-state build of the same source is 3.448 G. x0 base: v8-xfwd's account. "default final" and "x0 final" are the accounts of the 10-step build of the middle of the lane (4.681 G, 4.103 G); the final rule keeps x0 at 32 steps (4.336 G) and the default at 12 (4.738 G).)
 
 The default's excess over x0 (1.47 G at the base) was **all** slow-path code: `dc_x` +0.78 G, `_s` +0.57 G, `_f` +0.11 G. The 88 clusters that take their slow
 sequence in more than half of their runs (the I-cache/ICCM/DCCM read paths: the RAM macros return X for the contents never written, and the
@@ -86,32 +110,36 @@ dominate: `u0_18449_s` (the `wb_dout_way_pre` mux: 4 x 71-bit pieces stored into
 2. **Unit entry tests merged by bitmap word** (`dual_unit`, `CARC_NO_UXWORD=1` off): the tests of the X-present bit of whole variables are one masked `u64`
    load per 8-byte word (`xb_any`) instead of a masked byte per variable. 5.8046 -> 5.7328 G (-1.2 %), x0 -0.4 %. Reducer `xpers_uword.sv`
    (`unit_entry_tests_merge_the_bitmap_bits_by_word`: fewer `s.xb[` accesses, native equals the interpreter with X/Z in single inputs and in parts).
-3. **Cluster size 10 for designs with two-plane variables** (`cluster_steps`, `XCLUSTER_STEPS`; 32 stays for two-state; `CARC_CLUSTER` overrides). See the sweep.
-   Reducer `xpers_clusters.sv` (`four_state_designs_are_scheduled_in_small_clusters`: no four-state cluster holds more than 10 steps, `CARC_CLUSTER=32`
-   gives the old size and a two-state design keeps 32).
+3. **Cluster size 12 for a four-state design with X initial values** (`cluster_steps`, `XCLUSTER_STEPS`; 32 for two-state and for `--x-initial 0`; `CARC_CLUSTER` overrides).
+   See the sweep. Reducer `xpers_clusters.sv` (`four_state_designs_with_x_initial_values_are_scheduled_in_small_clusters`: no such cluster holds more than 12 steps,
+   `CARC_CLUSTER=32` gives the old size, a two-state design and an x0 design keep 32).
 4. Instruments: `CARC_XWAKE`, `CARC_XCL_STATS` bail counter.
 
 ### Cluster size sweep (the finding of this lane)
 
 A cluster that takes its slow sequence runs every unit of it. At the LRM default 80 % of the cluster runs in the I-cache cone are slow runs, so the
 fewer units a cluster holds, the less the slow sequence repeats for units whose inputs did not change; the cost of small clusters is the per-cluster guard,
-epilogue and marks, which the dirty walk (159 -> 223 M) and `static_eval` carry. Instructions (G), free rebuilds of the generated crate of one
-generator output, run from the same directory:
+epilogue and marks, the dirty walk (159 -> 223 M) and the mispredicted branches they add. Free rebuilds of the generated crate of one generator output,
+run from the same directory; instructions:u (G) and cycles:u (G, min of 7 interleaved runs on the shared CPU, **noisy**):
 
-| steps per cluster | EL2 default | EL2 x0 | E902 cmark `+iterations=2` default (e10) |
+| steps per cluster | EL2 default instr / cycles | EL2 x0 instr / cycles | E902 cmark `+iterations=2` default instr (e10) / cycles (G) |
 |---:|---:|---:|---:|
 | 2 | 5.698 | | |
 | 4 | 5.018 | | |
 | 5 | 4.775 | | |
 | 6 | 4.709 | 4.278 | 3.882 |
 | 7 | 4.691 | 4.202 | 3.826 |
-| 8 | 4.834 | 4.153 | 3.787 |
-| **10** | **4.681** | **4.103** | 3.859 |
-| 12 | 4.738 | 4.031 | 3.843 |
-| 16 | 5.170 | 4.156 | |
-| 32 (base) | 5.733 | 4.336 | 4.667 |
+| 8 | 4.834 / 2.325 | 4.153 / 1.901 | 3.787 |
+| 10 | 4.681 / 2.117 | 4.103 / 1.748 | 3.859 / 14.76 |
+| **12** | **4.738 / 2.021** | 4.031 / 1.615 | 3.843 / **14.01** |
+| 16 | 5.170 / 2.092 | 4.156 / 1.557 | 4.101 / 15.19 |
+| 24 | 5.350 / 2.065 | 4.355 / 1.521 | |
+| **32 (base)** | 5.733 (5.823 base) / 2.181 | 4.336 (4.352 base) / **1.484** | 4.667 / 17.34 (base 4.735, 18.96) |
 
-The curve is not smooth (the boundaries fall differently on the module structure); 10 is the best of the default and within 2 % of the best of x0 and E902.
+Instructions favour 6-12 steps everywhere; **cycles do not**: x0 (and a two-state design) is fastest at 32 steps and loses 9 % at 12 and 18 % at 10
+(branch misses 2.0 M -> 4.7 M, L1d misses +25 % at 10 steps), while the LRM default (EL2 and E902) is fastest at 12. So the rule is: **12 steps for a four-state
+design that starts with X (the LRM default), 32 otherwise** (`cluster_steps`: two-plane variables and `ty::x_init()`). The curve is not smooth (the
+boundaries fall differently on the module structure); 10 had the fewest EL2 default instructions (4.681 G) and 12 the fewest cycles.
 
 ### Tried and dropped
 
@@ -122,8 +150,33 @@ The curve is not smooth (the boundaries fall differently on the module structure
 
 ## 3. What is left, ranked
 
-@@LEFT@@
+1. **The persistent-X bodies are still 1.5-3x of their two-state counterparts per run** (`dc_x` + `_s` + `_f` is 0.9 G of the default's 4.7 G after the cluster change,
+   was 2.0 G): the I-cache cone alone (`dc1553_x` 60 M, `u0_18449_s` 67 M, `u0_18443_s` 38 M ...) is about 7 %. The wide partial stores of the `wb_dout`
+   muxes (`qput_pl` + `plane_nz` scan + bitmap update per 71-bit piece, 94 lines and 730 instructions per run) want a local `Qn<L<5>, 284>` accumulated in
+   registers and one store and one bitmap update at the end of the body (about 0.7 % of the run); a profile-guided split of the clusters that take their
+   slow sequence in most runs into one-unit clusters (the two-state run needs no profile; the X-live set is not statically visible: the core's selects
+   mask the cache's X, a taint closure covers everything) would remove most of the rest.
+2. **Cycles per instruction fall with the number of clusters.** EL2 x0 (the best size by cycles is the old 32): branch misses 2.0 M (32 steps) -> 4.7 M (10 steps), L1d
+   misses 19.3 M -> 24.5 M, cycles +17 % for 6 % fewer instructions. The mispredicted branches are diffuse (no symbol above 4 %): one data-dependent
+   any-changed test per cluster run and one dirty-bit test per cluster per walk. `CARC_NO_ANY_SKIP=1` (branch-free marks) and the table dispatch of the
+   dirty walk do not change it (x0 at 10 steps: 1.774 G and 1.855 G against 1.748 G).
+3. Copy forwarding from a two-state source into four-state variables (c220: 0.9 % of the run); small constant-index array outputs marking their readers at
+   every run (c377 -> c378/c379: about 3 % of the clusters' cost); the clock tree copies mixed with decode logic.
+4. `dirty walk` 159 -> 223 M and `static_eval` 101 -> 106 M carry the cost of 3x the clusters.
 
 ## 4. Verification
 
-@@VERIFY@@
+Final tree (see `git log lane/v8-xpers`):
+
+* Reducers added, each red with its rule broken: `xpers_bail.sv` / `a_bailing_cluster_wakes_only_the_readers_of_what_changed` (reader cluster 6 runs, 101 with
+  `CARC_NO_BAILFLAGS=1`), `xpers_uword.sv` / `unit_entry_tests_merge_the_bitmap_bits_by_word` (`CARC_NO_UXWORD=1`: more bitmap accesses),
+  `xpers_clusters.sv` / `four_state_designs_with_x_initial_values_are_scheduled_in_small_clusters` (`CARC_CLUSTER=32` fails the size check; two-state and
+  x0 keep 32). `many_changed_flags_come_back_from_the_out_of_line_slow_sequence` now runs at `CARC_CLUSTER=32` (the 41-flag cluster needs the big size).
+* `tests/xspec.rs` with `CARC_XB_CHECK=1`: @@XSPEC@@.
+* Scheduling-filter regress (401 tests), native and interpreter, with and without `CARC_REGRESS_LRM=1`, base d7db918c run once: pass counts 256 / 288 (native
+  LRM / compat) and 246 / 272 (interpreter LRM / compat) in both, **0 pass->fail, 0 fail->pass**.
+* Two-state generated code of EL2 and BlackParrot 1x1 (gen-only, `--two-state`, `Cargo.toml`/`Cargo.lock`/`Vsim__ver.d` excluded): byte-identical to the base.
+* stdout of every EL2 run (base default, final default, x0 base, x0 final) is identical, the `$finish` path line excluded (md5 f07dfcb0..); E902 cmark identical.
+* `cargo fmt --all --check`, clippy `-D warnings` (workspace excluding carc-passes carc-ast carc-emit carc-sched, all targets): @@GATES@@.
+* Builds: EL2 harness builds 4 of 6 (default and x0, at 10 steps and at the final 12; every other number is a free rebuild of the generated crate of
+  one generator output, which equals the harness build to 8 digits), E902 harness 1 (the final E902 numbers are the free crate of the same generator output).

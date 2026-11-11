@@ -99,7 +99,7 @@ masked S-box and the NTT reduction functions index four-state local arrays eleme
   testbench wires.
 * Build 1, LRM default (initial X): 62 crates, 340 MB, 3 216 s wall / 9 289 s user (contended host). Run: in 150 s of one CPU it reaches tick 916 178 (458 000
   clocks, about 6 100 ticks/s: Verilator's own pace is 4 800 ticks/s) and **prints nothing after `Iterations: 975`**. The two-state run finishes in 606 000 ticks:
-  the four-state model runs past it and never gets to the program. Under gdb the only DPI call after the testbench's `ram_write(iterations)` is none: no
+  the four-state model runs past it and never gets to the program. Under gdb the only DPI call of the whole run is the testbench's `ram_write(iterations)`: no
   `flash_read` and no `ram_read` ever happens, so the core never issues its first instruction fetch (`peripheral_0_arvalid` stays 0).
 * Why (interpreter on a copy of `tb.v` with `$isunknown` probes, scratch under `/mnt/ssd/carc-lanes/v8-xthru/xs/probe`, the same X at the same cycles in the
   interpreter and the native model): the core leaves reset at clock 51; the load-queue replay logic (`LoadQueueReplay`: `lastReplay_*`, `s1_cancel_REG`,
@@ -110,8 +110,7 @@ masked S-box and the NTT reduction functions index four-state local arrays eleme
   LRM rule (the operator audit of v8-xchain covers them); XiangShan is written for two-state or randomised-initial-value simulation (`RANDOMIZE_REG_INIT`).
 * Build 2, `--x-initial 0` (the LRM's compat knob: variables nothing wrote start as 0): 62 crates, 2 541 s wall. The run **finishes**, `Hit Good Trap`,
   stdout **identical to Verilator's including `cycle 303088 inst 416430 ipc 1.373957`**: 352 s CPU (`instructions:u` 3.93e11, IPC 0.31), against 2.05e11
-  instructions for the two-state model (v8-xbtime) and 127 s for Verilator: 1.9x the instructions, 2.8x Verilator's CPU. The low IPC is the 540 MB state, not the
-  four-state code (143 521 of 146 728 static units are combinational; the clocked groups' `_s` bodies are 2 % of the instructions of the first 50 us of Caliptra).
+  instructions for the two-state model (v8-xbtime) and 127 s for Verilator: 1.9x the instructions, 2.8x Verilator's CPU (the IPC of 0.31 was not analysed).
 
 So at the LRM default XiangShan is not fixable by the simulator (the X loop is correct), and the lane's step 3 reduces to: the Caliptra fixes change
 nothing here (the plan was already static), the default stall is the design's uninitialised state, and with the initial-value knob it finishes bit-exact.

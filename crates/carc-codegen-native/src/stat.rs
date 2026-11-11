@@ -4041,16 +4041,19 @@ fn plan_with(
                 .collect();
             forced_nat.sort();
             for (v, w) in forced_nat {
+                // a two-plane field: the mask has the logical width (it applies to both planes), the forced
+                // value the layout of the field
+                let ew = quad_w(d, top_def, carc_ir::VarId::new(*v)).unwrap_or(*w);
                 let _ = writeln!(
                     fields,
                     "    pub fa{v}: bool,\n    pub fe{v}: {},\n    pub fv{v}: {},",
-                    tyd(*w),
+                    tyd(ew),
                     tyd(*w)
                 );
                 let _ = writeln!(
                     inits,
                     "            fa{v}: false,\n            fe{v}: {},\n            fv{v}: {},",
-                    zero(*w),
+                    zero(ew),
                     zero(*w)
                 );
             }
@@ -9235,7 +9238,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                     .types
                                     .bits_info(d.defs[*owner].vars[carc_ir::VarId::new(*v)].ty)
                             {
-                                let fx = crate::fast::force_fix_shadow(&full, *v, bi.width);
+                                let fx = match quad_w(d, *owner, carc_ir::VarId::new(*v)) {
+                                    Some(qw) => crate::fast::force_fix_q(&full, 'n', *v, qw),
+                                    None => crate::fast::force_fix_shadow(&full, *v, bi.width),
+                                };
                                 let _ = write!(out, "            {fx}");
                             }
                             let wide_v = nat_array(d, *owner, carc_ir::VarId::new(*v)).is_none()

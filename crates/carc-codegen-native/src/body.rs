@@ -1853,19 +1853,26 @@ impl<'a, 'b> Em<'a, 'b> {
                 // a forced native variable: the mask and the forced values live beside the field
                 // (`fast::force_fix`); `cur` already holds the forced bits
                 let (i, w) = pr.native.unwrap_or((0, 0));
+                // a two-plane variable: the mask has the logical width, the forced value the field's layout
+                let (ew, fvb, fvu) = match self.nq(i) {
+                    Some(qw) => (
+                        qw,
+                        crate::fast::qf_bv(qw, &format!("w.sd.fv{i}")),
+                        Some(qw),
+                    ),
+                    None => (w, crate::fast::bv_of(w, &format!("w.sd.fv{i}")), None),
+                };
+                let fvmerged = format!("&{fvb}.merge_masked(&cur, &m)");
                 let _ = writeln!(
                     s,
                     "{{ let m = {}; let en = {}.or_mask(&m); w.sd.fe{i} = {}; w.sd.fv{i} = {}; w.sd.fa{i} = true; }}",
-                    self.native_force_region(pr, w),
-                    crate::fast::bv_of(w, &format!("w.sd.fe{i}")),
-                    crate::fast::ub_to(w, "&en"),
-                    crate::fast::ub_to(
-                        w,
-                        &format!(
-                            "&{}.merge_masked(&cur, &m)",
-                            crate::fast::bv_of(w, &format!("w.sd.fv{i}"))
-                        )
-                    ),
+                    self.native_force_region(pr, ew),
+                    crate::fast::bv_of(ew, &format!("w.sd.fe{i}")),
+                    crate::fast::ub_to(ew, "&en"),
+                    match fvu {
+                        Some(qw) => crate::fast::qf_ub(qw, &fvmerged),
+                        None => crate::fast::ub_to(w, &fvmerged),
+                    },
                 );
             }
             CoreMode::Force => {
@@ -1885,11 +1892,14 @@ impl<'a, 'b> Em<'a, 'b> {
                 i,
             )
         {
+            let (ew, fv) = match self.nq(i) {
+                Some(qw) => (qw, crate::fast::qf_bv(qw, &format!("w.sd.fv{i}"))),
+                None => (w, crate::fast::bv_of(w, &format!("w.sd.fv{i}"))),
+            };
             let _ = writeln!(
                 s,
-                "if w.sd.fa{i} {{ let en = {}; let fv = {}; cur = cur.merge_masked(&fv, &en); }}",
-                crate::fast::bv_of(w, &format!("w.sd.fe{i}")),
-                crate::fast::bv_of(w, &format!("w.sd.fv{i}")),
+                "if w.sd.fa{i} {{ let en = {}; let fv = {fv}; cur = cur.merge_masked(&fv, &en); }}",
+                crate::fast::bv_of(ew, &format!("w.sd.fe{i}")),
             );
         }
         let cell = if let Some((i, w)) = pr.native {
@@ -3916,12 +3926,14 @@ impl<'a, 'b> Em<'a, 'b> {
                 let _ = writeln!(self.out, "'{l}: {{ {lines} let nv = {nv}; {core} }}");
             } else {
                 // `release`: the bits stop being forced and keep their value (LRM 10.6.2)
+                // (a two-plane variable's mask has the logical width)
+                let ew = self.nq(i).unwrap_or(w);
                 let _ = writeln!(
                     self.out,
                     "'{l}: {{ {lines} if !w.sd.fa{i} {{ break '{l}; }} let m = {}; let en = {}.and_not_mask(&m); w.sd.fa{i} = !en.is_zero(); w.sd.fe{i} = {}; }}",
-                    self.native_force_region(pr, w),
-                    crate::fast::bv_of(w, &format!("w.sd.fe{i}")),
-                    crate::fast::ub_to(w, "&en"),
+                    self.native_force_region(pr, ew),
+                    crate::fast::bv_of(ew, &format!("w.sd.fe{i}")),
+                    crate::fast::ub_to(ew, "&en"),
                 );
             }
             return Ok(());

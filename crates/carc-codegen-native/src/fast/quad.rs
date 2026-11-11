@@ -1100,6 +1100,17 @@ impl Fast<'_> {
     }
 
     fn store_qf_src(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
+        let mut st = self.store_qf_src_plain(l, value, nba)?;
+        if let Root::QF(pre, v, o) = &l.root
+            && !self.proc.as_ref().is_some_and(|c| c.split)
+        {
+            // a forced variable keeps its forced bits (`store_qf_proc` fixes inside its own statement)
+            st.push_str(&self.qforce_fix(pre, *v, *o, l.root_w, nba)?);
+        }
+        Ok(st)
+    }
+
+    fn store_qf_src_plain(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
         let Root::QF(pre, v, o) = &l.root else {
             return unsup("not a two-plane variable");
         };
@@ -1185,7 +1196,13 @@ impl Fast<'_> {
                 qpath(w)
             ),
         };
-        let body = |lb: Option<&str>| format!("{}\n{after}", put(lb));
+        // a forced variable keeps its forced bits
+        let fix = if is_forced_native(o.index(), v) {
+            force_fix_q(&pre, 'v', v, w)
+        } else {
+            String::new()
+        };
+        let body = |lb: Option<&str>| format!("{}\n{fix}{after}", put(lb));
         let wrap = |inner: String| {
             if nba {
                 format!(

@@ -490,6 +490,7 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
     // arrays kept out of the native fields are per design (a flattened design has its own numbers)
     let saved = crate::fast::set_excluded_arrays(Default::default());
     let saved_forced = crate::fast::set_forced_native(Default::default());
+    let saved_forced_quad = crate::fast::set_forced_quad(Default::default());
     // a traced or VPI model reads the storage of every variable: no cluster-local variables
     crate::fuse::set_observed(lay.trace.is_some() || lay.vpi);
     crate::memlog("emit_planned start");
@@ -541,6 +542,7 @@ fn emit_planned(design: &Design, testbench: Option<&str>, lay: &Layout) -> Res<E
     crate::LAST_EXCLUDED.with(|c| c.set(crate::fast::excluded_arrays().len()));
     crate::fast::set_excluded_arrays(saved);
     crate::fast::set_forced_native(saved_forced);
+    crate::fast::set_forced_quad(saved_forced_quad);
     r
 }
 
@@ -723,16 +725,24 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
             // A forced bit-vector variable stays a native field with a force mask (lane v8-cal3);
             // any other forced variable lives in a kernel cell.
             let mut nat = std::collections::HashSet::new();
+            let mut quad = std::collections::HashSet::new();
             for (d, v) in forced {
                 if d == def.index()
                     && crate::fast::force_native_candidate(design, def, carc_ir::VarId::new(v))
                 {
                     nat.insert((d, v));
+                } else if d == def.index()
+                    && crate::fast::force_quad_candidate(design, def, carc_ir::VarId::new(v))
+                {
+                    // a forced four-state variable is native when the plan makes it a two-plane
+                    // field, else it is a kernel cell as before (it is no two-state native either way)
+                    quad.insert((d, v));
                 } else {
                     ex.insert((d, v));
                 }
             }
             crate::fast::set_forced_native(nat);
+            crate::fast::set_forced_quad(quad);
             crate::fast::set_excluded_arrays(ex);
             planned_forced = true;
         }

@@ -551,6 +551,20 @@ fn edges_on_selects_of_wide_four_state_variables() {
     );
 }
 
+/// A `force` of a four-state variable (the testbench of Caliptra forces members of the register blocks'
+/// `hwif_in`): the variable stays a native two-plane field with a force mask. The forced bits (value and
+/// unknown plane) survive the stores of the logic that drives it, blocking and non-blocking, up to 64 bits and
+/// above, and the units that read it stay static.
+#[test]
+fn forced_four_state_variables_stay_native() {
+    reducer("xthru_force_quad", true);
+    let (units, dynamic) = (last_static_units(), last_dynamic_units());
+    assert!(
+        units >= 5 && dynamic <= 3,
+        "{units} static / {dynamic} dynamic units: a forced variable left the native fields"
+    );
+}
+
 #[test]
 #[ignore]
 fn show_output() {

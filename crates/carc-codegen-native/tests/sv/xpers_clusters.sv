@@ -1,4 +1,4 @@
-// lane v8-xpers: a four-state design is scheduled in clusters of XCLUSTER_STEPS (10) combinational steps, a two-state one in clusters of 32:
+// lane v8-xpers: a four-state design is scheduled in clusters of XCLUSTER_STEPS (12) combinational steps, a two-state one in clusters of 32:
 // 24 independent steps over four-state inputs. The values must stay what the interpreter computes with X and Z in turn.
 module top;
   logic clk = 0;

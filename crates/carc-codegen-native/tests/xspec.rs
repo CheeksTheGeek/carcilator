@@ -1080,7 +1080,7 @@ fn index_select_loops_over_four_state_invariants_skip_to_the_next_match() {
 #[test]
 fn many_changed_flags_come_back_from_the_out_of_line_slow_sequence() {
     let _env = env_lock();
-    // the clusters of a four-state design hold 10 steps: the 32 of the two-state size are what holds more than 40 reader groups
+    // the clusters of a four-state design with X initial values hold 12 steps: the 32 of the two-state size are what holds more than 40 reader groups
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe { std::env::set_var("CARC_CLUSTER", "32") };
     reducer_locked("xtwin_many_groups", true);
@@ -1440,22 +1440,24 @@ fn cluster_sizes(prefix: &std::path::Path) -> Vec<usize> {
     v
 }
 
-/// lane v8-xpers: a design with two-plane variables is scheduled in clusters of 10 steps (a cluster that takes its slow sequence runs the
-/// entry tests and the four-state body of every one of its units: EL2 at the LRM default 5.73 G -> 4.68 G instructions), a two-state
-/// one in clusters of 32. Native equals the interpreter with X and Z in the data at the small size; `CARC_CLUSTER=32` (generation time)
-/// is the old size: the map then holds one cluster of all the steps, and the check that no cluster is larger than 8 steps must fail.
+/// lane v8-xpers: a design with two-plane variables and X initial values (the LRM default) is scheduled in clusters of 12 steps (a cluster
+/// that takes its slow sequence runs the entry tests and the four-state body of every one of its units: EL2 at the LRM default 5.82 G ->
+/// 4.74 G instructions, 2.17 G -> 2.02 G cycles), a two-state design or one that starts from zero (`--x-initial 0`) in clusters of 32.
+/// Native equals the interpreter with X and Z in the data at the small size; `CARC_CLUSTER=32` (generation time) is the old size: the
+/// largest cluster then holds more than 12 steps and the check that none does must fail.
 #[test]
-fn four_state_designs_are_scheduled_in_small_clusters() {
+fn four_state_designs_with_x_initial_values_are_scheduled_in_small_clusters() {
     let _env = env_lock();
     let name = "xpers_clusters";
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
     let dir = std::env::temp_dir().join(format!("xpers-cl-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut sizes: Vec<Vec<usize>> = Vec::new();
-    for (tag, four, cl) in [
-        ("four", true, None),
-        ("old", true, Some("32")),
-        ("two", false, None),
+    for (tag, four, x0, cl) in [
+        ("four", true, false, None),
+        ("old", true, false, Some("32")),
+        ("two", false, false, None),
+        ("x0", true, true, None),
     ] {
         let prefix = dir.join(format!("pcl_{tag}"));
         // SAFETY: the tests of this binary hold `env_lock`.
@@ -1467,7 +1469,7 @@ fn four_state_designs_are_scheduled_in_small_clusters() {
                 None => std::env::remove_var("CARC_CLUSTER"),
             }
         }
-        let d = elaborate_with(&path, four, false);
+        let d = elaborate_with(&path, four, x0);
         let want = interp_x(&d);
         let got = run_generated(&d, &format!("{name}_{tag}"));
         unsafe {
@@ -1478,7 +1480,7 @@ fn four_state_designs_are_scheduled_in_small_clusters() {
             want, got,
             "{name} ({tag}): native differs from the interpreter"
         );
-        if four {
+        if four && !x0 {
             assert!(
                 got.1.contains('x'),
                 "{name}: the output has no X:\n{}",
@@ -1489,18 +1491,23 @@ fn four_state_designs_are_scheduled_in_small_clusters() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
-        sizes[0].len() >= 2 && sizes[0][0] <= 10,
-        "four-state clusters {:?}: none may hold more than 10 steps",
+        sizes[0].len() >= 2 && sizes[0][0] <= 12,
+        "four-state clusters {:?}: none may hold more than 12 steps",
         sizes[0]
     );
     assert!(
-        sizes[1][0] > 10,
+        sizes[1][0] > 12,
         "with CARC_CLUSTER=32 the largest cluster holds {} steps: the reducer does not see the cluster size",
         sizes[1][0]
     );
     assert!(
-        sizes[2][0] > 10,
+        sizes[2][0] > 12,
         "a two-state design keeps clusters of 32 steps: {:?}",
         sizes[2]
+    );
+    assert!(
+        sizes[3][0] > 12,
+        "a design that starts from zero keeps clusters of 32 steps: {:?}",
+        sizes[3]
     );
 }

@@ -12923,24 +12923,26 @@ fn wide_candidates(
     out
 }
 
-/// Steps per cluster: `CARC_CLUSTER`, else 32 for a design without two-plane variables and `XCLUSTER_STEPS` (10) for one with them. A cluster
-/// that takes its slow sequence runs the entry tests and the four-state body of every one of its units, so the clusters of a
-/// design whose data paths hold X for long (EL2 at the LRM default: the I-cache and ICCM read paths) are cheaper the fewer
-/// units each one holds, where the clusters of a known design pay for each cluster's own guard, snapshots and marks.
+/// Steps per cluster: `CARC_CLUSTER`, else 32, or `XCLUSTER_STEPS` for a design with two-plane variables and X initial values (the LRM
+/// default). A cluster that takes its slow sequence runs the entry test and the four-state body of every unit it holds, and a design
+/// that starts with X in never-written RAM contents (EL2 at the LRM default: the I-cache and ICCM read paths) takes it in most runs of
+/// those clusters, so its clusters are cheaper the fewer units each holds. A design that starts from zero (`--x-initial 0`) or a
+/// two-state one pays more for the extra clusters' dirty tests, marks and mispredicted any-changed branches than it saves (EL2 x0
+/// cycles: 32 steps 1.48 G, 12 steps 1.62 G, 8 steps 1.90 G).
 pub(crate) fn cluster_steps() -> usize {
     std::env::var("CARC_CLUSTER")
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|v: &usize| *v >= 1)
-        .unwrap_or(if crate::fast::quad_native_any() {
+        .unwrap_or(if crate::fast::quad_native_any() && crate::ty::x_init() {
             XCLUSTER_STEPS
         } else {
             32
         })
 }
 
-/// Steps per cluster of a design with two-plane variables (see [`cluster_steps`]).
-const XCLUSTER_STEPS: usize = 10;
+/// Steps per cluster of a design with two-plane variables and X initial values (see [`cluster_steps`]).
+const XCLUSTER_STEPS: usize = 12;
 
 /// The sets of bits of the X-present bitmap that cluster functions test (the guard, the unknown-plane compare of the
 /// outputs, the epilogue), each with a counter `s.cx[k]` of its set bits that every flip of a bit updates

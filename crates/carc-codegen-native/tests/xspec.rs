@@ -589,6 +589,21 @@ fn local_arrays_of_four_state_elements_copied_whole() {
     );
 }
 
+/// Parts of at most 1024 bits of a four-state variable above 1024 bits are read and written from the limbs in
+/// place: no `BitVec` of the whole variable per access (Caliptra's register blocks: a 4232-bit `field_storage`).
+#[test]
+fn parts_of_very_wide_four_state_variables_build_no_bitvec() {
+    reducer("xthru_wide_part", true);
+    let src = last_source();
+    // (the 92-bit parts the testbench displays are copied to kernel cells by `bvq_wide(92, ..)`: not the whole variable)
+    for pat in ["bvq_wide(4232", "bvq_wide(3000", "qsel_wide(", "stq_wide("] {
+        assert!(
+            !src.contains(pat),
+            "a part of a variable above 1024 bits went through a BitVec ({pat})"
+        );
+    }
+}
+
 #[test]
 #[ignore]
 fn show_output() {

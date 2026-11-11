@@ -323,6 +323,23 @@ impl Fast<'_> {
             };
             return self.setq(vid, &e);
         }
+        if let Op::Extract { value, lsb, width } = &vd.op
+            && self.wsel.contains_key(value)
+            && self.is_q(vid)
+            && *width <= QMAX
+            && std::env::var_os("CARC_NO_WIDE_INPLACE").is_none()
+            && let Some(e) = self.wsel_in_place(*value, *lsb, *width)?
+        {
+            // the select of a wide two-plane place, read here, of at most `QMAX` bits: a `Qn` taken from the limbs
+            // in place (no `BitVec`: a heap allocation and a conversion of both planes)
+            let (w, _, _) = self.qinfo(vid)?;
+            let e = if w == *width {
+                e
+            } else {
+                format!("{e}.ext{}()", targs(w))
+            };
+            return self.setq(vid, &e);
+        }
         if self.wq_involved(vid, vd)
             && !matches!(&vd.op, Op::Extract { value, .. } if self.known_wide_src(*value).is_some())
         {
@@ -705,6 +722,35 @@ impl Fast<'_> {
             other => return unsup(format!("op {other:?} on wide four-state values")),
         }
         Ok(())
+    }
+
+    /// The `Qn` expression of the `width` bits at `lsb` of the wide two-plane place `value` (a read recorded in
+    /// `wsel`), read from the limbs in place; `None` when the place is not a variable of the top struct.
+    fn wsel_in_place(&mut self, value: ValueId, lsb: ValueId, width: u32) -> Res<Option<String>> {
+        let p = self.wsel[&value].clone();
+        let mut l = self.resolve(&p)?;
+        let Root::QF(pre, v, o) = &l.root else {
+            return Ok(None);
+        };
+        let (pre, v, o) = (pre.clone(), *v, *o);
+        if l.root_w <= MAX_QUAD {
+            return Ok(None);
+        }
+        let idx = if self.is_q(lsb) {
+            let (_, sl, _) = self.qinfo(lsb)?;
+            Off::Dyn(format!("{}.index({sl})", self.vn(lsb)))
+        } else {
+            self.index_of(lsb)?
+        };
+        l.off = l.off.add(idx);
+        l.w = width;
+        self.rd.push((pre.clone(), v, o));
+        Ok(Some(qfield::read_limbs(
+            &format!("{pre}.v{v}"),
+            l.root_w,
+            &l.off,
+            l.w,
+        )))
     }
 
     /// `BitVec` expression of the bits a place of a wide two-plane variable selects, fitted to
@@ -1270,7 +1316,12 @@ impl Fast<'_> {
     fn store_qf_wide(&mut self, x: &str, l: &Loc, value: &QSrc, whole: bool) -> Res<String> {
         const RT: &str = "carcilator_rt::native::quad";
         let (qw, lw) = (l.root_w, l.w);
-        if qw <= QMAX && lw <= QMAX {
+        // a part of at most `QMAX` bits of a field of any width is written limb by limb (`qput`); only a store of the
+        // whole field needs a value of its width (`CARC_NO_WIDE_INPLACE=1` keeps the `BitVec` route above `QMAX`)
+        let in_place = lw <= QMAX
+            && (qw <= QMAX
+                || (!whole && std::env::var_os("CARC_NO_WIDE_INPLACE").is_none()));
+        if in_place {
             // the planes are written into the field in place, no `BitVec`
             if whole {
                 return Ok(qfield::write_limbs(x, &self.sq(value, qw)?));

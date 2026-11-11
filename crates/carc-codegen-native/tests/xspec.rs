@@ -514,7 +514,8 @@ fn interface_clock_wait_through_a_cast_copy() {
 fn struct_member_copy_follows_x_to_zero() {
     // no census: the wide four-state struct keeps most units dynamic in either mode here
     let _env = env_lock();
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xspec_struct_member_assign.sv");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xspec_struct_member_assign.sv");
     let d = elaborate_with(&path, true, false);
     let want = interp_x(&d);
     let got = run_generated(&d, "xspec_struct_member_assign");

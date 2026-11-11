@@ -3204,7 +3204,11 @@ impl<W> Kernel<W> {
         }
         for (key, ths) in &groups {
             let head: Vec<String> = ths.iter().take(4).map(|t| t.to_string()).collect();
-            eprintln!("DIAG waitgroup n={} threads={} {key}", ths.len(), head.join(","));
+            eprintln!(
+                "DIAG waitgroup n={} threads={} {key}",
+                ths.len(),
+                head.join(",")
+            );
         }
         let mut few: Vec<u32> = d.runs.iter().filter(|x| *x.1 <= 3).map(|x| *x.0).collect();
         few.sort_unstable();

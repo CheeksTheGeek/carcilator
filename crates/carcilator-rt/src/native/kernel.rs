@@ -2881,6 +2881,30 @@ impl<W> Kernel<W> {
                 (m.run as usize as u64).wrapping_sub(base)
             );
         }
+        // the waits of the threads that are not persistent `always` blocks or comb processes
+        // (initial blocks, tasks, coroutines): what each one waits for
+        let mut nw = 0;
+        for wt in self.waiters.iter().flatten() {
+            let m = &self.th[wt.thread as usize];
+            if m.persist || m.comb || m.comb_late || !m.alive {
+                continue;
+            }
+            nw += 1;
+            if nw > 60 {
+                break;
+            }
+            let ts: Vec<String> = wt
+                .terms
+                .iter()
+                .map(|t| {
+                    format!(
+                        "cell{}:{:?}:lsb{}:w{}:last={:?}:lv={:#x}:lu={:#x}",
+                        t.cell, t.edge, t.lsb, t.width, t.last, t.lv, t.lu
+                    )
+                })
+                .collect();
+            eprintln!("DIAG waiter thread={} inst={} terms=[{}]", wt.thread, m.inst, ts.join(" "));
+        }
         let mut wv: Vec<((u32, u32), u64)> = d.wakes.iter().map(|(a, b)| (*a, *b)).collect();
         wv.sort_by_key(|x| std::cmp::Reverse(x.1));
         for ((c, t), n) in wv.iter().take(40) {

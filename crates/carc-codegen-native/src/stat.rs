@@ -443,7 +443,10 @@ fn dual_unit(
                 es.sort_unstable();
                 es.dedup();
                 if es.len() <= 8 {
-                    ts.extend(es.iter().map(|i| crate::fast::xarr_elem_test(pre, *v, *i, qw)));
+                    ts.extend(
+                        es.iter()
+                            .map(|i| crate::fast::xarr_elem_test(pre, *v, *i, qw)),
+                    );
                 }
             }
             if ts.is_empty() {
@@ -538,7 +541,10 @@ fn dual_unit(
         slow
     } else {
         let sig = format!("fn {name}_s(");
-        match slow.find(&sig).and_then(|i| slow[i..].find(") {\n").map(|j| i + j + 4)) {
+        match slow
+            .find(&sig)
+            .and_then(|i| slow[i..].find(") {\n").map(|j| i + j + 4))
+        {
             Some(at) => {
                 let st = args.first().copied().unwrap_or("s");
                 let t: String = ticks

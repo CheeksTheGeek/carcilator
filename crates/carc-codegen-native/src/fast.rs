@@ -4394,7 +4394,9 @@ impl<'a> Fast<'a> {
                         wide::sel_expr_w(&sl, qw, &l.off, l.w)
                     }
                 } else {
-                    let base = format!("{{ let sl = &{sl}; ((sl[0] as u128) | ((sl[1] as u128) << 64)) }}");
+                    let base = format!(
+                        "{{ let sl = &{sl}; ((sl[0] as u128) | ((sl[1] as u128) << 64)) }}"
+                    );
                     self.sel_expr(&base, qw, &l.off, l.w)
                 };
                 return Ok(conv(&e, l.w, vw));
@@ -5178,9 +5180,7 @@ impl<'a> Fast<'a> {
                     "let nvl = {arr}; let ex = &mut {pre}.v{v}[{p}]; w_ins(&mut ex[..{k}], {qw}, lb, {w}, &nvl); w_ins(&mut ex[{k}..], {qw}, lb, {w}, &[0u64; {kv}]);"
                 )
             };
-            format!(
-                "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {body} }} }}\n"
-            )
+            format!("{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {body} }} }}\n")
         };
         let at = |lb: &str| match lin {
             Off::Never => String::new(),

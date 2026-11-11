@@ -3607,9 +3607,9 @@ impl<'a> Fast<'a> {
                 Off::Const(_) => Off::Never,
                 Off::Dyn(e) => {
                     let inside = self.idx_within(i, w, w0)
-                        || self
-                            .irange(i, 0)
-                            .is_some_and(|(lo, hi)| lo >= 0 && hi + i128::from(w) <= i128::from(w0));
+                        || self.irange(i, 0).is_some_and(|(lo, hi)| {
+                            lo >= 0 && hi + i128::from(w) <= i128::from(w0)
+                        });
                     if inside {
                         Off::Dyn(e)
                     } else {

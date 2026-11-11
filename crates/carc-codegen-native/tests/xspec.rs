@@ -697,7 +697,10 @@ fn psel(name: &str, checks: usize) {
             "{name} ({model}): the interpreter ran fewer checks:\n{}",
             want.1
         );
-        assert_eq!(want, got, "{name} ({model}): native differs from the interpreter");
+        assert_eq!(
+            want, got,
+            "{name} ({model}): native differs from the interpreter"
+        );
     }
 }
 

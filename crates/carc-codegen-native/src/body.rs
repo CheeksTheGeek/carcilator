@@ -1855,11 +1855,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 let (i, w) = pr.native.unwrap_or((0, 0));
                 // a two-plane variable: the mask has the logical width, the forced value the field's layout
                 let (ew, fvb, fvu) = match self.nq(i) {
-                    Some(qw) => (
-                        qw,
-                        crate::fast::qf_bv(qw, &format!("w.sd.fv{i}")),
-                        Some(qw),
-                    ),
+                    Some(qw) => (qw, crate::fast::qf_bv(qw, &format!("w.sd.fv{i}")), Some(qw)),
                     None => (w, crate::fast::bv_of(w, &format!("w.sd.fv{i}")), None),
                 };
                 let fvmerged = format!("&{fvb}.merge_masked(&cur, &m)");

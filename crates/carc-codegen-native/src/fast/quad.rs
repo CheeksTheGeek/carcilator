@@ -582,7 +582,11 @@ impl Fast<'_> {
                             let (wh, sh, _) = self.qinfo(*hi)?;
                             let signed = sa && sl;
                             let (ml, mh) = (wa.max(wl), wa.max(wh));
-                            let (ge, le) = if signed { ("ge_s", "le_s") } else { ("ge", "le") };
+                            let (ge, le) = if signed {
+                                ("ge_s", "le_s")
+                            } else {
+                                ("ge", "le")
+                            };
                             let _ = sh;
                             format!(
                                 "{}.{ge}({}).log_and({}.{le}({}))",
@@ -1319,8 +1323,7 @@ impl Fast<'_> {
         // a part of at most `QMAX` bits of a field of any width is written limb by limb (`qput`); only a store of the
         // whole field needs a value of its width (`CARC_NO_WIDE_INPLACE=1` keeps the `BitVec` route above `QMAX`)
         let in_place = lw <= QMAX
-            && (qw <= QMAX
-                || (!whole && std::env::var_os("CARC_NO_WIDE_INPLACE").is_none()));
+            && (qw <= QMAX || (!whole && std::env::var_os("CARC_NO_WIDE_INPLACE").is_none()));
         if in_place {
             // the planes are written into the field in place, no `BitVec`
             if whole {

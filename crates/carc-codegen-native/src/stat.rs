@@ -9113,12 +9113,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                             let (prev, cur) = (format!("s.rb{n}_{k}"), format!("s.tp{ti}"));
                             match sch.triggers[ti].edge {
                                 // a two-plane variable: bit 0 as 0, 1, X, Z (LRM table 9-2)
-                                Edge::Pos if trig_q4[ti].is_some() => {
-                                    q4_edge(true, &prev, &cur)
-                                }
-                                Edge::Neg if trig_q4[ti].is_some() => {
-                                    q4_edge(false, &prev, &cur)
-                                }
+                                Edge::Pos if trig_q4[ti].is_some() => q4_edge(true, &prev, &cur),
+                                Edge::Neg if trig_q4[ti].is_some() => q4_edge(false, &prev, &cur),
                                 Edge::Pos => format!("({prev} == 0 && {cur} == 1)"),
                                 Edge::Neg => format!("({prev} == 1 && {cur} == 0)"),
                                 _ => format!("({prev} != {cur})"),
@@ -10568,9 +10564,10 @@ fn trigger_expr(
         && is_quad
     {
         let whole_ok = matches!(t.place, Place::Var(_))
-            && quad_w(d, inst.def, carc_ir::VarId::new(v)).is_some_and(|w| w <= crate::fast::MAX_QUAD);
-        let select_ok = !matches!(t.place, Place::Var(_))
-            && std::env::var_os("CARC_NO_QSEL_EDGE").is_none();
+            && quad_w(d, inst.def, carc_ir::VarId::new(v))
+                .is_some_and(|w| w <= crate::fast::MAX_QUAD);
+        let select_ok =
+            !matches!(t.place, Place::Var(_)) && std::env::var_os("CARC_NO_QSEL_EDGE").is_none();
         if !(crate::fast::xspec_on() && (whole_ok || select_ok)) {
             refuse_quad(d, inst.def, v);
             return unsup("edge trigger on a four-state variable");

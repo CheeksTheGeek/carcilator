@@ -125,11 +125,6 @@ pub(crate) fn is_forced_native(def: usize, v: usize) -> bool {
             && QUAD_NATIVE.with(|c| c.borrow().contains(&(def, v))))
 }
 
-/// Is a forced native variable a two-plane field (`is_forced_native` through [`FORCED_QUAD`])?
-pub(crate) fn is_forced_quad(def: usize, v: usize) -> bool {
-    !FORCED_NATIVE.with(|c| c.borrow().contains(&(def, v))) && is_forced_native(def, v)
-}
-
 /// Can a `force` name this four-state variable while it is a native two-plane field? A plain variable
 /// that would be a two-plane field without the force (`CARC_NO_QFORCE=1`, generation time, keeps every
 /// forced four-state variable in a kernel cell).
@@ -152,7 +147,9 @@ pub(crate) fn force_quad_candidate(d: &Design, def: DefId, v: VarId) -> bool {
                     if place.root().is_some_and(|r| matches!(r, Place::Var(x) | Place::Hier(_, x) if *x == v)))
             })
     });
-    !cont_driven && d.types.bits_info(var.ty).is_some_and(|i| i.four_state) && quad_candidate(d, def, v).is_some()
+    !cont_driven
+        && d.types.bits_info(var.ty).is_some_and(|i| i.four_state)
+        && quad_candidate(d, def, v).is_some()
 }
 
 /// The statement that puts the forced bits of the native two-plane variable `{pre}.{f}{v}` (logical

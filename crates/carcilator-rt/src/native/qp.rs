@@ -184,7 +184,12 @@ impl<const K: usize> Pl for L<K> {
     }
     #[inline(always)]
     fn from_limbs(f: impl Fn(usize) -> u64) -> Self {
-        L(core::array::from_fn(f))
+        // a plain loop: `core::array::from_fn` stays an out-of-line call for the larger arrays
+        let mut a = [0u64; K];
+        for i in 0..K {
+            a[i] = f(i);
+        }
+        L(a)
     }
     #[inline(always)]
     fn and(mut self, o: Self) -> Self {

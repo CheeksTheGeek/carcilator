@@ -632,6 +632,13 @@ impl Fast<'_> {
                 };
                 l.off = l.off.add(idx);
                 l.w = *width;
+                if self.is_q(vid) && *width <= QMAX && std::env::var_os("CARC_NO_QPLANES").is_none()
+                {
+                    // a Qn of at most 1024 bits: the limbs the select covers are read from the planes in place,
+                    // no `BitVec` (a heap allocation and a conversion back)
+                    let e = self.place_q(&l, w, four)?;
+                    return self.setq(vid, &e);
+                }
                 let e = self.place_wbv(&l, w, four)?;
                 self.setbv(vid, &e)?;
             }
@@ -689,12 +696,25 @@ impl Fast<'_> {
             format!("BitVec::zero({})", l.w)
         };
         let f = format!("{pre}.v{v}");
-        let whole = format!("carcilator_rt::native::quad::bvq_wide({qw}, &{f})");
+        let planes = std::env::var_os("CARC_NO_QPLANES").is_none();
+        let (pv, px) = (format!("{pre}.qv{v}"), format!("{pre}.qx{v}"));
+        let whole = if planes {
+            format!("carcilator_rt::native::quad::bvq_wide_pl({qw}, &{pv}, &{px})")
+        } else {
+            format!("carcilator_rt::native::quad::bvq_wide({qw}, &{f})")
+        };
         let sel = |lb: &str| {
-            format!(
-                "carcilator_rt::native::quad::qsel_wide(&{f}, {qw}, {lb}, {})",
-                l.w
-            )
+            if planes {
+                format!(
+                    "carcilator_rt::native::quad::qsel_wide_pl(&{pv}, &{px}, {qw}, {lb}, {})",
+                    l.w
+                )
+            } else {
+                format!(
+                    "carcilator_rt::native::quad::qsel_wide(&{f}, {qw}, {lb}, {})",
+                    l.w
+                )
+            }
         };
         let _ = k;
         let e = match &l.off {
@@ -1287,13 +1307,40 @@ impl Fast<'_> {
             return self.store_qf_wide_on(x, l, value, whole);
         };
         let (qw, lw) = (l.root_w, l.w);
-        if qw <= QMAX && lw <= QMAX && std::env::var_os("CARC_NO_QPLANES").is_none() {
+        if lw <= QMAX && (qw <= QMAX || !whole) && std::env::var_os("CARC_NO_QPLANES").is_none() {
             // the planes are written in place (no packed copy of the variable, only the limbs the store covers)
             if whole {
                 return Ok(qfield::write_planes(&pre, v, &self.sq(value, qw)?));
             }
             let q = self.sq(value, lw)?;
             let put = |lb: &str| qfield::write_planes_bits(&pre, v, qw, lb, &q);
+            return Ok(match &l.off {
+                Off::Never => String::new(),
+                Off::Const(c) => put(&format!("{c}i64")),
+                Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
+            });
+        }
+        if std::env::var_os("CARC_NO_QPLANES").is_none() {
+            // wider than the typed limit: the `BitVec` of the stored bits goes into the planes in place (no packed
+            // copy of the variable, no `BitVec` of the whole of it for a part store)
+            const RT: &str = "carcilator_rt::native::quad";
+            let bv = format!("ops::fit({}.clone(), {lw}, true)", self.sbv(value)?);
+            let fin = |call: String| match crate::fast::xbit(v) {
+                None => format!("{{ let bvs = {bv}; {call}; }}\n"),
+                Some(b) => format!(
+                    "{{ let bvs = {bv}; let nz = {call}; {RT}::xb_put(&mut {pre}.xb, &mut {pre}.xn, {b}, nz); }}\n"
+                ),
+            };
+            if whole {
+                return Ok(fin(format!(
+                    "{RT}::stq_wide_pl(&mut {pre}.qv{v}, &mut {pre}.qx{v}, &bvs, {qw})"
+                )));
+            }
+            let put = |lb: &str| {
+                fin(format!(
+                    "{RT}::qput_wide_pl(&mut {pre}.qv{v}, &mut {pre}.qx{v}, {qw}, {lb}, &bvs)"
+                ))
+            };
             return Ok(match &l.off {
                 Off::Never => String::new(),
                 Off::Const(c) => put(&format!("{c}i64")),

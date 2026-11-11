@@ -164,9 +164,23 @@ fn wide_variables_are_read_and_written_on_their_planes() {
         "the four-state bodies do not read and write the planes in place"
     );
     assert!(
-        !src.lines().any(|l| l.contains("quad::qpack::<")
-            && (l.contains("qsel::<") || l.contains("qput("))),
-        "a packed copy of a wide variable in front of a select"
+        src.contains("stq_wide_pl(") && src.contains("qput_wide_pl(") || src.contains("qput_pl("),
+        "the 1200-bit variable is not stored on its planes"
+    );
+    let bad = src.lines().find(|l| {
+        l.contains("quad::qpack::<")
+            && !l.contains("k.notify(")
+            // (the event-driven processes name the state `w.sd`: `BitVec` code, not a unit)
+            && !l.contains("w.sd")
+            && (l.contains("qsel::<")
+                || l.contains("qput(")
+                || l.contains("qsel_wide(")
+                || l.contains("bvq_wide(")
+                || l.contains("stq_wide("))
+    });
+    assert!(
+        bad.is_none(),
+        "a packed copy of a wide variable in front of a select or a store: {bad:?}"
     );
 }
 #[test]

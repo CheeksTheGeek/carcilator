@@ -677,7 +677,9 @@ impl Fast<'_> {
         };
         let (w, w0) = (cl.w, cl.w0);
         if w > 128 {
-            return unsup("part select of a select that may be partly outside the first, wider than 128 bits");
+            return unsup(
+                "part select of a select that may be partly outside the first, wider than 128 bits",
+            );
         }
         let bit_off = match &cl.idx {
             Off::Never => return Ok(()),

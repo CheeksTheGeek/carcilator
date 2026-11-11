@@ -4594,7 +4594,9 @@ impl<'a> Fast<'a> {
         };
         let (w, w0) = (cl.w, cl.w0);
         if w > 128 || self.is_wq(value) {
-            return unsup("part select of a select that may be partly outside the first, wider than 128 bits");
+            return unsup(
+                "part select of a select that may be partly outside the first, wider than 128 bits",
+            );
         }
         let bit_off = match &cl.idx {
             Off::Never => return Ok(()),
@@ -4611,7 +4613,11 @@ impl<'a> Fast<'a> {
         bl.pty = Pty::Raw;
         let isq = self.is_q(value);
         let vn = self.vn(value);
-        let known = if isq { format!("{vn}.known_v()") } else { vn.clone() };
+        let known = if isq {
+            format!("{vn}.known_v()")
+        } else {
+            vn.clone()
+        };
         let bit = format!("(((({known}) as u128) >> kk) & 1)");
         let qbit = if isq {
             format!("({vn}).sel{}(kk)", quad::targs(1))

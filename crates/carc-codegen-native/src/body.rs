@@ -556,6 +556,14 @@ struct PRes {
     pre: String,
 }
 
+/// `Some(<n>i64)` (the index text of a constant): `n`.
+fn some_const(e: &str) -> Option<i64> {
+    e.strip_prefix("Some(")
+        .and_then(|r| r.strip_suffix(')'))
+        .map(|r| r.trim_end_matches("i64"))
+        .and_then(|r| r.parse::<i64>().ok())
+}
+
 impl PRes {
     /// The condition under which the process's store is a driver of the net: a continuous
     /// driver always, a procedural one only for a variable procedural blocks drive.
@@ -581,13 +589,7 @@ impl PRes {
     /// inside) not wholly inside, has no offset: `None`, which drops a write and reads X. A part select partly outside
     /// the first window is dropped whole here (the static path clips it, `Fast::nest_window`).
     fn push_bits(&mut self, lsb: String, w: u32) {
-        let (w0, c) = (
-            self.width,
-            lsb.strip_prefix("Some(")
-                .and_then(|r| r.strip_suffix(')'))
-                .map(|r| r.trim_end_matches("i64"))
-                .and_then(|r| r.parse::<i64>().ok()),
-        );
+        let (w0, c) = (self.width, some_const(&lsb));
         self.lsb = Some(match self.lsb.take() {
             Some(o) => match c {
                 Some(c) if c >= 0 && c + i64::from(w) <= i64::from(w0) => {
@@ -3746,7 +3748,13 @@ impl<'a, 'b> Em<'a, 'b> {
             // time unless the whole select lies inside the window.
             let (w, w0) = (*w, base.width);
             let idx = self.idx_expr(*i);
-            let inside = |e: &str| format!("matches!({e}, Some(i) if i >= 0 && i + {w}i64 <= {w0}i64)");
+            let konst = some_const(&idx);
+            if konst.is_some_and(|c| c >= 0 && c + i64::from(w) <= i64::from(w0)) {
+                // a constant select inside its window: the whole select is one store
+                return self.emit_write_plain(place, value, kind);
+            }
+            let inside =
+                |e: &str| format!("matches!({e}, Some(i) if i >= 0 && i + {w}i64 <= {w0}i64)");
             let v = self.vn(value);
             let was = self.clip_at.replace(place as *const Place as usize);
             let saved = std::mem::take(&mut self.out);
@@ -3761,6 +3769,10 @@ impl<'a, 'b> Em<'a, 'b> {
                 r?;
                 n
             };
+            if konst.is_some() {
+                let _ = write!(self.out, "for kk in 0i64..{w}i64 {{\n{looped}}}\n");
+                return Ok(());
+            }
             let _ = write!(
                 self.out,
                 "if {} {{\n{normal}}} else {{ for kk in 0i64..{w}i64 {{\n{looped}}} }}\n",

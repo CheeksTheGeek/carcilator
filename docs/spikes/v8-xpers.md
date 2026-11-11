@@ -172,11 +172,11 @@ Final tree (see `git log lane/v8-xpers`):
   `CARC_NO_BAILFLAGS=1`), `xpers_uword.sv` / `unit_entry_tests_merge_the_bitmap_bits_by_word` (`CARC_NO_UXWORD=1`: more bitmap accesses),
   `xpers_clusters.sv` / `four_state_designs_with_x_initial_values_are_scheduled_in_small_clusters` (`CARC_CLUSTER=32` fails the size check; two-state and
   x0 keep 32). `many_changed_flags_come_back_from_the_out_of_line_slow_sequence` now runs at `CARC_CLUSTER=32` (the 41-flag cluster needs the big size).
-* `tests/xspec.rs` with `CARC_XB_CHECK=1`: @@XSPEC@@.
+* `tests/xspec.rs` with `CARC_XB_CHECK=1`: 85 passed, 0 failed, 2 ignored on the final tree.
 * Scheduling-filter regress (401 tests), native and interpreter, with and without `CARC_REGRESS_LRM=1`, base d7db918c run once: pass counts 256 / 288 (native
   LRM / compat) and 246 / 272 (interpreter LRM / compat) in both, **0 pass->fail, 0 fail->pass**.
 * Two-state generated code of EL2 and BlackParrot 1x1 (gen-only, `--two-state`, `Cargo.toml`/`Cargo.lock`/`Vsim__ver.d` excluded): byte-identical to the base.
 * stdout of every EL2 run (base default, final default, x0 base, x0 final) is identical, the `$finish` path line excluded (md5 f07dfcb0..); E902 cmark identical.
-* `cargo fmt --all --check`, clippy `-D warnings` (workspace excluding carc-passes carc-ast carc-emit carc-sched, all targets): @@GATES@@.
+* `cargo fmt --all --check`, clippy `-D warnings` (workspace excluding carc-passes carc-ast carc-emit carc-sched, all targets): clean; `cargo test --release --no-fail-fast` of carc-codegen-native (651 passed, 0 failed, this includes `tests/xspec.rs` without the bitmap check), carcilator-rt (119) and carc-schedule (70): all green.
 * Builds: EL2 harness builds 4 of 6 (default and x0, at 10 steps and at the final 12; every other number is a free rebuild of the generated crate of
   one generator output, which equals the harness build to 8 digits), E902 harness 1 (the final E902 numbers are the free crate of the same generator output).

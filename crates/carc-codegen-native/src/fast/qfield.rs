@@ -37,7 +37,7 @@ pub(crate) fn read_limbs(f: &str, rw: u32, off: &Off, lw: u32) -> String {
 
 /// [`read_limbs`] of the planes of the split wide variable `v` of `pre` (`qv<v>`, `qx<v>`, `K` limbs each): only the
 /// limbs the select covers are read, and no packed copy of the variable is made (lane v8-xslow).
-pub(super) fn read_planes(pre: &str, v: usize, rw: u32, off: &Off, lw: u32) -> String {
+pub(crate) fn read_planes(pre: &str, v: usize, rw: u32, off: &Off, lw: u32) -> String {
     let (pv, px) = (format!("{pre}.qv{v}"), format!("{pre}.qx{v}"));
     match off {
         Off::Never => format!("{}::all_x()", qpath(lw)),
@@ -53,7 +53,7 @@ pub(super) fn read_planes(pre: &str, v: usize, rw: u32, off: &Off, lw: u32) -> S
 
 /// The statement storing the `Qn` expression `q` (of the variable's width) into both planes of the split wide
 /// variable `v` of `pre`, in place, and making the X-present bit agree with the unknown plane.
-pub(super) fn write_planes(pre: &str, v: usize, q: &str) -> String {
+pub(crate) fn write_planes(pre: &str, v: usize, q: &str) -> String {
     let put = format!("{q}.to_planes(&mut {pre}.qv{v}, &mut {pre}.qx{v})");
     match crate::fast::xbit(v) {
         None => format!("{{ {put}; }}\n"),
@@ -66,7 +66,7 @@ pub(super) fn write_planes(pre: &str, v: usize, q: &str) -> String {
 
 /// The statement storing `q` into the bits at `lb` of the split wide variable `v` of `pre` (logical width `qw`), in
 /// place; the X-present bit follows (see `quad::xb_after_put`).
-pub(super) fn write_planes_bits(pre: &str, v: usize, qw: u32, lb: &str, q: &str) -> String {
+pub(crate) fn write_planes_bits(pre: &str, v: usize, qw: u32, lb: &str, q: &str) -> String {
     let put = format!("{QP}::qput_pl(&mut {pre}.qv{v}, &mut {pre}.qx{v}, {qw}, {lb}, qq)");
     match crate::fast::xbit(v) {
         None => format!("{{ let qq = {q}; {put}; }}\n"),
@@ -113,13 +113,13 @@ pub(crate) fn write_limbs_bits(x: &str, qw: u32, lb: &str, q: &str) -> String {
 
 /// The `Qn` of the whole split variable `v` of the struct `pre` (width `w <= MAX_QUAD`): the planes are read in
 /// place, no packing.
-pub(super) fn read_split(pre: &str, v: usize, w: u32) -> String {
+pub(crate) fn read_split(pre: &str, v: usize, w: u32) -> String {
     format!("{}::raw({pre}.qv{v}, {pre}.qx{v})", qpath(w))
 }
 
 /// The statement storing the `Qn` expression `q` (of width `w <= MAX_QUAD`) into both planes of the split
 /// variable `v` of `pre`.
-pub(super) fn write_split(pre: &str, v: usize, q: &str) -> String {
+pub(crate) fn write_split(pre: &str, v: usize, q: &str) -> String {
     let sync = crate::fast::xb_sync(pre, v, 1);
     format!("{{ let q = {q}; {pre}.qv{v} = q.v; {pre}.qx{v} = q.u; {sync} }}\n")
 }
@@ -127,7 +127,7 @@ pub(super) fn write_split(pre: &str, v: usize, q: &str) -> String {
 /// The statement storing `q` into the bits at `lb` (an `i64` expression) of the split variable `v` of `pre`
 /// (width `w <= MAX_QUAD`): both planes of the selected bits are replaced, a select outside the variable drops
 /// the write.
-pub(super) fn write_split_bits(pre: &str, v: usize, w: u32, lb: &str, q: &str) -> String {
+pub(crate) fn write_split_bits(pre: &str, v: usize, w: u32, lb: &str, q: &str) -> String {
     let sync = crate::fast::xb_sync(pre, v, 1);
     format!(
         "{{ let q = {q}; let o = {}::raw({pre}.qv{v}, {pre}.qx{v}).set_slice({lb}, q); {pre}.qv{v} = o.v; {pre}.qx{v} = o.u; {sync} }}\n",

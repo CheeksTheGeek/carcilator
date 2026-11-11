@@ -8568,7 +8568,12 @@ fn plan_with(
                     let mut conds: Vec<String> =
                         cl_blocks[c].iter().map(|k| format!("rm{k} != 0")).collect();
                     for (gi, (_, js)) in groups.iter().enumerate() {
-                        if js.iter().any(|j| !in_region(outs[*j])) {
+                        // a region output whose unknown plane is compared apart (`xouts`) or cleared by the epilogue sets
+                        // its flag without a change of the block
+                        if js
+                            .iter()
+                            .any(|j| !in_region(outs[*j]) || xouts.iter().any(|x| x.0 == *j))
+                        {
                             conds.push(format!("f{gi}"));
                         }
                     }
@@ -8592,7 +8597,12 @@ fn plan_with(
                     let mut conds: Vec<String> =
                         cl_blocks[c].iter().map(|k| format!("rm{k} != 0")).collect();
                     for (gi, (_, js)) in groups.iter().enumerate() {
-                        if js.iter().any(|j| !in_region(outs[*j])) {
+                        // a region output whose unknown plane is compared apart (`xouts`) or cleared by the epilogue sets
+                        // its flag without a change of the block
+                        if js
+                            .iter()
+                            .any(|j| !in_region(outs[*j]) || xouts.iter().any(|x| x.0 == *j))
+                        {
                             conds.push(format!("f{gi}"));
                         }
                     }

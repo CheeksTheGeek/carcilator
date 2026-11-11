@@ -456,6 +456,11 @@ fn part_stores_covering_a_variable_count_as_a_whole_store() {
 }
 
 #[test]
+fn contiguous_output_blocks_wake_readers_when_only_an_unknown_plane_changes() {
+    reducer("xspec_region_x", true);
+}
+
+#[test]
 fn net_written_by_several_processes_through_an_output_reg() {
     let out = reducer("xspec_net_reg", true);
     // LRM 6.8: "variables of four-state types shall default to the value x" (a net with no driver would read z):

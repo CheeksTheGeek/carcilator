@@ -986,17 +986,18 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             }
         }
         // longest chain of bytes through crates `from..` (dependencies have lower indices)
-        let chain_of = |cdeps: &[Vec<usize>], cbytes: &[usize], path: &mut Vec<usize>, from: usize| {
-            for k in from..cdeps.len() {
-                let m = cdeps[k]
-                    .iter()
-                    .filter(|&&d| d < k)
-                    .map(|&d| path[d])
-                    .max()
-                    .unwrap_or(0);
-                path[k] = m + cbytes[k];
-            }
-        };
+        let chain_of =
+            |cdeps: &[Vec<usize>], cbytes: &[usize], path: &mut Vec<usize>, from: usize| {
+                for k in from..cdeps.len() {
+                    let m = cdeps[k]
+                        .iter()
+                        .filter(|&&d| d < k)
+                        .map(|&d| path[d])
+                        .max()
+                        .unwrap_or(0);
+                    path[k] = m + cbytes[k];
+                }
+            };
         let mut path = vec![0usize; nc];
         chain_of(&cdeps, &cbytes, &mut path, 0);
         let limit = path.iter().copied().max().unwrap_or(0);
@@ -1065,7 +1066,10 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             }
         }
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
-            eprintln!("carc-native: caller move: {kept_back} chunks stay {kept_kinds:?} (they would lengthen the crate chain past {} MB); moved {moved_kinds:?}", limit >> 20);
+            eprintln!(
+                "carc-native: caller move: {kept_back} chunks stay {kept_kinds:?} (they would lengthen the crate chain past {} MB); moved {moved_kinds:?}",
+                limit >> 20
+            );
         }
     }
     // crates the move emptied are dropped (the others keep their order, so dependencies still
@@ -2066,5 +2070,91 @@ mod tests {
         assert!(c.iter().any(|x| x.contains("fn p(")));
         assert!(!c.iter().any(|x| x.trim_start().starts_with("use m0")));
         assert!(!c.iter().any(|x| x.contains("mod m0")));
+    }
+
+    /// The hot crate that `split_xs` leaves (the binary) keeps a `mod m<k>` split: rustc makes one codegen unit per module,
+    /// and a flat 25 MB crate held 97 % of its IR in one of them (EL2 four-state). Red first with `CARC_NO_XMODSPLIT=1`.
+    #[test]
+    fn xs_split_gives_the_hot_crate_its_modules_back() {
+        let _g = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut src = String::from(
+            "#![allow(unused)]\npub struct D0 { pub a: u8 }\npub fn u0_1_s(s: &mut D0) {\n  s.a = 1;\n}\n",
+        );
+        for i in 0..40 {
+            src.push_str(&format!(
+                "pub(crate) fn h{i}(s: &mut D0) {{\n  u0_1_s(s);\n  s.a += {i};\n  s.a ^= 1;\n}}\n"
+            ));
+        }
+        src.push_str("fn main() { let mut s = D0 { a: 0 }; h0(&mut s); }\n");
+        // SAFETY: the tests that set generation-time variables hold `ENV`.
+        unsafe { std::env::set_var("CARC_MODSPLIT_LINES", "30") };
+        let on = split_xs(&src, "t", 1 << 20, 20_000).expect("xs split");
+        unsafe { std::env::set_var("CARC_NO_XMODSPLIT", "1") };
+        let off = split_xs(&src, "t", 1 << 20, 20_000).expect("xs split");
+        unsafe {
+            std::env::remove_var("CARC_NO_XMODSPLIT");
+            std::env::remove_var("CARC_MODSPLIT_LINES");
+        }
+        assert!(on.main_rs.contains("mod m1 {"), "{}", on.main_rs);
+        assert!(on.main_rs.contains("fn main()"), "main stays in the root");
+        assert!(
+            !off.main_rs.contains("mod m0"),
+            "the switch keeps one module"
+        );
+        for i in 0..40 {
+            assert_eq!(on.main_rs.matches(&format!("fn h{i}(")).count(), 1);
+        }
+    }
+
+    /// Call-dense chunk functions go into the crate of their latest callee only while the crate chain does not
+    /// grow: chunks calling consecutive units made every unit crate import the one before (XiangShan mini: a
+    /// critical chain of 235 of 537 MB). Red first with `CARC_CALLER_MOVE_ALL=1`.
+    #[test]
+    fn caller_move_does_not_chain_the_unit_crates() {
+        let _g = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut src = String::from("#![allow(unused)]\npub struct D0 { pub a: u8 }\n");
+        for i in 0..400 {
+            src.push_str(&format!(
+                "pub fn u0_{i}(s: &mut D0) {{\n  s.a = s.a.wrapping_add({}); s.a ^= {};\n  let _ = \"padding padding padding padding padding\";\n}}\n",
+                i % 7,
+                i % 5
+            ));
+        }
+        // chunks of 100 consecutive units, shifted by 50 so that each spans two neighbouring unit crates
+        for c in 0..6 {
+            src.push_str(&format!("fn icochunk_{c}(s: &mut D0) {{\n"));
+            for i in (c * 50)..(c * 50 + 100).min(400) {
+                src.push_str(&format!("  u0_{i}(s);\n"));
+            }
+            src.push_str("}\n");
+        }
+        src.push_str("fn main() { let mut s = D0 { a: 0 };");
+        for c in 0..6 {
+            src.push_str(&format!(" icochunk_{c}(&mut s);"));
+        }
+        src.push_str(" }\n");
+        let chain = |sp: &Split| -> usize {
+            let mut path = vec![0usize; sp.libs.len()];
+            for (k, l) in sp.libs.iter().enumerate() {
+                let m = l.deps.iter().map(|&d| path[d]).max().unwrap_or(0);
+                path[k] = m + l.src.len();
+            }
+            path.into_iter().max().unwrap_or(0)
+        };
+        let guarded = split(&src, "t", 4000, 100_000).expect("split");
+        // SAFETY: the tests that set generation-time variables hold `ENV`.
+        unsafe { std::env::set_var("CARC_CALLER_MOVE_ALL", "1") };
+        let all = split(&src, "t", 4000, 100_000).expect("split");
+        unsafe { std::env::remove_var("CARC_CALLER_MOVE_ALL") };
+        assert!(
+            chain(&guarded) < chain(&all),
+            "chain {} bytes with the guard, {} without",
+            chain(&guarded),
+            chain(&all)
+        );
     }
 }

@@ -270,6 +270,40 @@ fn generate_indexed_reads_of_array_ports_take_the_fast_body() {
     );
 }
 
+/// The start-up passes (`eval_ico`: first evaluation only; `static_settle`: once) call the four-state body of a dual unit
+/// directly instead of the wrapper, which would inline the fast body once more into code that runs once.
+/// Red first with `CARC_XCOLD_WRAP=1`.
+#[test]
+fn start_up_passes_call_the_four_state_bodies_of_dual_units() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xspec_calls.sv");
+    let gen_src = |tag: &str| {
+        let d = elaborate_with(&path, true, false);
+        let _ = run_generated(&d, tag);
+        last_source()
+    };
+    let src = gen_src("xspec_calls_cold");
+    let body = |name: &str| -> String {
+        let at = src.find(&format!("fn {name}(")).expect(name);
+        src[at..at + src[at..].find("\n}\n").unwrap_or(0)].to_string()
+    };
+    let (ico, set) = (body("eval_ico"), body("static_settle"));
+    assert!(
+        ico.contains("_s(s);") || set.contains("_s(s);"),
+        "the start-up passes call the wrappers:\n{ico}\n{set}"
+    );
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XCOLD_WRAP", "1") };
+    let src = gen_src("xspec_calls_wrap");
+    unsafe { std::env::remove_var("CARC_XCOLD_WRAP") };
+    let at = src.find("fn eval_ico(").unwrap();
+    let ico = &src[at..at + src[at..].find("\n}\n").unwrap_or(0)];
+    assert!(
+        !ico.contains("_s(s);"),
+        "the wrapper form has no `_s` call:\n{ico}"
+    );
+}
+
 #[test]
 fn functions_with_four_state_arguments_and_locals_are_static() {
     let out = reducer("xspec_calls", true);

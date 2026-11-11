@@ -818,9 +818,6 @@ pub fn at_exit(f: fn()) {
     }
 }
 
-/// `CARC_RT_PROF=1`: a SIGPROF sampler attributing time to kernel phases and, for generated
-/// process bodies, to threads. Only atomics are touched by the handler.
-
 /// One event of the diagnostic trace (`CARC_RT_STEPLOG`).
 enum DEv {
     Run(u32),
@@ -863,6 +860,8 @@ impl Diag {
     }
 }
 
+/// `CARC_RT_PROF=1`: a SIGPROF sampler attributing time to kernel phases and, for generated
+/// process bodies, to threads. Only atomics are touched by the handler.
 mod prof {
     use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
     pub static ON: AtomicU8 = AtomicU8::new(0);
@@ -2773,7 +2772,6 @@ impl<W> Kernel<W> {
         }
     }
 
-
     /// `CARC_RT_STEPLOG`: a static evaluation (`eval`) or a comb pass (`!eval`) is about to run.
     fn diag_static(&mut self, eval: bool) {
         let dirty: Vec<u32> = self.dirty_vars.iter().take(8).copied().collect();
@@ -2784,14 +2782,20 @@ impl<W> Kernel<W> {
             d.n_comb += 1;
         }
         if d.began {
-            d.seq.push(if eval { DEv::Eval(dirty) } else { DEv::Comb(dirty) });
+            d.seq.push(if eval {
+                DEv::Eval(dirty)
+            } else {
+                DEv::Comb(dirty)
+            });
         }
     }
 
     /// `CARC_RT_STEPLOG`: a new time step starts; report the one that ended.
     fn diag_step(&mut self) {
         let t = self.ctx.time;
-        let Some(mut d) = self.diag.take() else { return };
+        let Some(mut d) = self.diag.take() else {
+            return;
+        };
         if d.t != 0 || d.n_run + d.n_comb + d.n_eval != 0 {
             eprintln!(
                 "DIAG step t={} runs={} comb_passes={} evals={} nba_flushes={}{}",
@@ -2903,7 +2907,12 @@ impl<W> Kernel<W> {
                     )
                 })
                 .collect();
-            eprintln!("DIAG waiter thread={} inst={} terms=[{}]", wt.thread, m.inst, ts.join(" "));
+            eprintln!(
+                "DIAG waiter thread={} inst={} terms=[{}]",
+                wt.thread,
+                m.inst,
+                ts.join(" ")
+            );
         }
         let mut wv: Vec<((u32, u32), u64)> = d.wakes.iter().map(|(a, b)| (*a, *b)).collect();
         wv.sort_by_key(|x| std::cmp::Reverse(x.1));

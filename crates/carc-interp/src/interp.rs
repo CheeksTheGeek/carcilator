@@ -378,7 +378,11 @@ impl<'d> Interp<'d> {
             finish: None,
             finish_at_entry: false,
             activations: 0,
-            stat_window: std::env::var("CARC_RT_STATS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 1).unwrap_or(500),
+            stat_window: std::env::var("CARC_RT_STATS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|n| *n > 1)
+                .unwrap_or(500),
             stat_runs: std::env::var_os("CARC_RT_STATS").map(|_| Default::default()),
             steps: 0,
             finals: Vec::new(),

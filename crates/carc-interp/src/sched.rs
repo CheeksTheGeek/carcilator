@@ -2044,7 +2044,11 @@ impl<'d> Interp<'d> {
         };
         st.times.push((self.ctx.time, self.activations));
         self.stat_runs = Some(st);
-        if self.stat_runs.as_ref().is_some_and(|st| st.times.len() as u64 >= self.stat_window) {
+        if self
+            .stat_runs
+            .as_ref()
+            .is_some_and(|st| st.times.len() as u64 >= self.stat_window)
+        {
             self.stat_dump("window");
         }
     }
@@ -2077,7 +2081,12 @@ impl<'d> Interp<'d> {
                 };
                 eprintln!("STAT   tid={tid} runs={n} {what}");
             }
-            let tv: Vec<String> = st.times.iter().take(24).map(|x| format!("{}:{}", x.0, x.1)).collect();
+            let tv: Vec<String> = st
+                .times
+                .iter()
+                .take(24)
+                .map(|x| format!("{}:{}", x.0, x.1))
+                .collect();
             eprintln!("STAT   first steps (time:activations) {}", tv.join(" "));
             st.times.clear();
             st.runs.clear();

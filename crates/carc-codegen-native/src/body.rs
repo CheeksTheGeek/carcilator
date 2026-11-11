@@ -575,9 +575,29 @@ impl PRes {
         s
     }
 
+    /// The window `[lsb +: w]` of the current one. LRM 11.5.1: the bits of a select of a select that lie outside the
+    /// first window are not written and read X; they are not bits of the variable beyond it. A window inside the first
+    /// is the sum of the offsets; a select that is wholly outside, or (a bit select, or a part select not provably
+    /// inside) not wholly inside, has no offset: `None`, which drops a write and reads X. A part select partly outside
+    /// the first window is dropped whole here (the static path clips it, `Fast::nest_window`).
     fn push_bits(&mut self, lsb: String, w: u32) {
+        let (w0, c) = (
+            self.width,
+            lsb.strip_prefix("Some(")
+                .and_then(|r| r.strip_suffix(')'))
+                .map(|r| r.trim_end_matches("i64"))
+                .and_then(|r| r.parse::<i64>().ok()),
+        );
         self.lsb = Some(match self.lsb.take() {
-            Some(o) => format!("ops::addo({o}, {lsb})"),
+            Some(o) => match c {
+                Some(c) if c >= 0 && c + i64::from(w) <= i64::from(w0) => {
+                    format!("ops::addo({o}, {lsb})")
+                }
+                Some(_) => "None".to_string(),
+                None => format!(
+                    "ops::addo({o}, match {lsb} {{ Some(i) if i >= 0 && i + {w}i64 <= {w0}i64 => Some(i), _ => None }})"
+                ),
+            },
             None => lsb,
         });
         self.width = w;

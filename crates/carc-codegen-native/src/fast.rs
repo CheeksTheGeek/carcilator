@@ -3475,8 +3475,7 @@ impl<'a> Fast<'a> {
                 let idx = self.index_of(*i)?;
                 match l.pty {
                     Pty::Raw => {
-                        l.off = l.off.add(idx);
-                        l.w = 1;
+                        self.nest_window(&mut l, idx, *i, 1)?;
                         l.pty = Pty::Raw;
                     }
                     Pty::T(t) => match types.get(t) {
@@ -3547,13 +3546,11 @@ impl<'a> Fast<'a> {
                             l.pty = Pty::T(*elem);
                         }
                         Type::Bits { .. } => {
-                            l.off = l.off.add(idx);
-                            l.w = 1;
+                            self.nest_window(&mut l, idx, *i, 1)?;
                             l.pty = Pty::Raw;
                         }
                         Type::Enum { .. } => {
-                            l.off = l.off.add(idx);
-                            l.w = 1;
+                            self.nest_window(&mut l, idx, *i, 1)?;
                             l.pty = Pty::Raw;
                         }
                         other => return unsup(format!("index into {other:?}")),
@@ -3564,8 +3561,7 @@ impl<'a> Fast<'a> {
             Place::Slice(b, i, w, _) => {
                 let mut l = self.resolve(b)?;
                 let idx = self.index_of(*i)?;
-                l.off = l.off.add(idx);
-                l.w = *w;
+                self.nest_window(&mut l, idx, *i, *w)?;
                 l.pty = Pty::Raw;
                 l
             }
@@ -3591,6 +3587,42 @@ impl<'a> Fast<'a> {
             }
             other => return unsup(format!("place {other:?} in the static path")),
         })
+    }
+
+    /// The window `[idx +: w]` of the window `l` (the whole variable, or a part of it: an element of a packed array,
+    /// a member of a packed struct, an earlier select). LRM 11.5.1: the bits of the new window outside the old one
+    /// are not written and read X, they are not the neighbouring bits of the variable. A window inside the old one
+    /// (provably, or at run time) is the sum of the offsets; a bit select outside it has no offset (`Off::Never`, or
+    /// `None` at run time: a write is dropped, a read is X). A part select partly outside the old window is not
+    /// clipped here but treated as wholly outside (residual: the interpreter clips it).
+    fn nest_window(&self, l: &mut Loc, idx: Off, i: ValueId, w: u32) -> Res<()> {
+        let whole = matches!(l.off, Off::Const(0)) && l.w == l.root_w;
+        let w0 = l.w;
+        let idx = if whole {
+            idx
+        } else {
+            match idx {
+                Off::Never => Off::Never,
+                Off::Const(c) if c >= 0 && c + i64::from(w) <= i64::from(w0) => Off::Const(c),
+                Off::Const(_) => Off::Never,
+                Off::Dyn(e) => {
+                    let inside = self.idx_within(i, w, w0)
+                        || self
+                            .irange(i, 0)
+                            .is_some_and(|(lo, hi)| lo >= 0 && hi + i128::from(w) <= i128::from(w0));
+                    if inside {
+                        Off::Dyn(e)
+                    } else {
+                        Off::Dyn(format!(
+                            "(match {e} {{ Some(i) if i >= 0 && i + {w}i64 <= {w0}i64 => Some(i), _ => None }})"
+                        ))
+                    }
+                }
+            }
+        };
+        l.off = l.off.clone().add(idx);
+        l.w = w;
+        Ok(())
     }
 
     fn var_loc(&self, def: DefId, st: &str, v: VarId) -> Res<Loc> {

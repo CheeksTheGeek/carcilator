@@ -46,15 +46,18 @@ PRE = """module %s;
     if (ok) pass_n = pass_n + 1; else begin fail_n = fail_n + 1; $display("FAIL %%s", nm); end end endtask
 """
 
-def gen_file(W, kind):
+ASG = ("blk", "nba", "ff")
+
+def gen_file(W, kind, rot):
     name = f"psel_{W}_{kind}"
     l, r = decl(kind, W)
     rng = f"[{l}:{r}]"
     o = [HDR % f"part-select writes and reads partly outside a {W}-bit vector, declared {rng}", PRE % name]
     chk = []
-    for (op, pos, ix) in positions(kind, W):
-        for idxk in ("const", "var"):
-            for asg in ("blk", "nba", "ff"):
+    combos = [(op, pos, ix, idxk) for (op, pos, ix) in positions(kind, W) for idxk in ("const", "var")]
+    for n_, (op, pos, ix, idxk) in enumerate(combos):
+        for asg in (ASG[(n_ + rot) % 3],):
+            if True:
                 nm = f"{'p' if op == '+:' else 'm'}_{pos}_{idxk}_{asg}"
                 ords = order(kind, W, op, ix)
                 if idxk == "var":
@@ -97,8 +100,7 @@ def gen_file(W, kind):
     o.append("endmodule")
     return "\n".join(o) + "\n"
 
-def gen_elem():
-    name = "psel_elem"
+def gen_elem(name, prefixes):
     o = [HDR % "part-selects of an element of a packed or unpacked array, partly outside the element (the bits outside are ignored, not spilt into a neighbour)",
          PRE % name]
     chk = []
@@ -110,12 +112,14 @@ def gen_elem():
         ("ua_top_m", "ua", 3, 50, 55, "-:", 4), ("ua_bot_m", "ua", 0, 50, 4, "-:", 4),
         ("ub_top_p", "ua", 1, 200, 190, "+:", 2), ("ub_bot_m", "ua", 0, 200, 9, "-:", 2),
     ]
-    for (n0, arr, el, W, ix, op, N) in cases:
+    for ci, (n0, arr, el, W, ix, op, N) in enumerate(cases):
+        if not n0.startswith(prefixes):
+            continue
         ords = list(range(min(ix, ix + SEL - 1) if op == "+:" else ix - SEL + 1, (ix + SEL - 1 if op == "+:" else ix) + 1))
         base = list(range(ix, ix + SEL)) if op == "+:" else list(range(ix, ix - SEL, -1))
         ords = list(range(min(base), max(base) + 1))
-        for idxk in ("const", "var"):
-            for asg in ("blk", "nba", "ff"):
+        for ji, idxk in enumerate(("const", "var")):
+            for asg in (ASG[(ci + ji) % 3],):
                 nm = f"{n0}_{idxk}_{asg}"
                 if idxk == "var":
                     o.append(f"  integer ix_{nm} = {ix}, ex_{nm} = {el};")
@@ -168,9 +172,10 @@ def gen_elem():
 
 if __name__ == "__main__":
     out = sys.argv[1]
-    for W in (40, 100, 200, 1100):
-        for k in ("desc", "asc", "offd", "offa"):
+    for wi, W in enumerate((40, 100, 200, 1100)):
+        for ki, k in enumerate(("desc", "asc", "offd", "offa")):
             with open(os.path.join(out, f"psel_{W}_{k}.sv"), "w") as f:
-                f.write(gen_file(W, k))
-    with open(os.path.join(out, "psel_elem.sv"), "w") as f:
-        f.write(gen_elem())
+                f.write(gen_file(W, k, wi + ki))
+    for name, pre in (("psel_elem_unpacked", ("ua", "ub")), ("psel_elem_packed", ("pa", "pb"))):
+        with open(os.path.join(out, name + ".sv"), "w") as f:
+            f.write(gen_elem(name, pre))

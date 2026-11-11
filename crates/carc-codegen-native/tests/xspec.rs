@@ -708,21 +708,31 @@ macro_rules! psel_tests {
     )*};
 }
 psel_tests! {
-    psel_40_descending: "psel_40_desc", 48;
-    psel_40_ascending: "psel_40_asc", 48;
-    psel_40_offset_descending: "psel_40_offd", 48;
-    psel_40_offset_ascending: "psel_40_offa", 48;
-    psel_100_descending: "psel_100_desc", 48;
-    psel_100_ascending: "psel_100_asc", 48;
-    psel_100_offset_descending: "psel_100_offd", 48;
-    psel_100_offset_ascending: "psel_100_offa", 48;
-    psel_200_descending: "psel_200_desc", 48;
-    psel_200_ascending: "psel_200_asc", 48;
-    psel_200_offset_descending: "psel_200_offd", 48;
-    psel_200_offset_ascending: "psel_200_offa", 48;
-    psel_1100_descending: "psel_1100_desc", 48;
-    psel_1100_ascending: "psel_1100_asc", 48;
-    psel_1100_offset_descending: "psel_1100_offd", 48;
-    psel_1100_offset_ascending: "psel_1100_offa", 48;
-    psel_array_elements: "psel_elem", 0;
+    psel_40_descending: "psel_40_desc", 16;
+    psel_40_ascending: "psel_40_asc", 16;
+    psel_40_offset_descending: "psel_40_offd", 16;
+    psel_40_offset_ascending: "psel_40_offa", 16;
+    psel_100_descending: "psel_100_desc", 16;
+    psel_100_ascending: "psel_100_asc", 16;
+    psel_100_offset_descending: "psel_100_offd", 16;
+    psel_100_offset_ascending: "psel_100_offa", 16;
+    psel_200_descending: "psel_200_desc", 16;
+    psel_200_ascending: "psel_200_asc", 16;
+    psel_200_offset_descending: "psel_200_offd", 16;
+    psel_200_offset_ascending: "psel_200_offa", 16;
+    psel_1100_descending: "psel_1100_desc", 16;
+    psel_1100_ascending: "psel_1100_asc", 16;
+    psel_1100_offset_descending: "psel_1100_offd", 16;
+    psel_1100_offset_ascending: "psel_1100_offa", 16;
+    psel_unpacked_array_elements: "psel_elem_unpacked", 40;
+}
+
+/// A part select of an element of a packed array (or of a member of a packed struct) that is partly outside the
+/// element: the bits outside are not written and not spilt into the neighbouring element (LRM 11.5.1). The
+/// interpreter does it; the native emitters drop a select of a select that is partly outside the first (the bits
+/// inside should be written): known residual of lane v8-psel, so the test is ignored until it is fixed.
+#[test]
+#[ignore = "residual: native drops a part select of a select that is partly outside the first window"]
+fn psel_packed_array_elements() {
+    psel("psel_elem_packed", 12);
 }

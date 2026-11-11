@@ -179,7 +179,29 @@ count would stay on the four-state schedule for the whole run. At the LRM defaul
 
 ## 5. Verification
 
-GATES
+Final commit (see the log of `lane/v8-xtwin`):
+
+* `cargo fmt --all --check`: clean. `cargo clippy --workspace --exclude carc-passes --exclude carc-ast --exclude carc-emit --exclude carc-sched --all-targets
+  --release -- -D warnings`: clean.
+* `cargo test --release --no-fail-fast -p carcilator-rt`: all pass. `-p carc-codegen-native`: every test binary passes (run at 21ce7382; its one failure was
+  the new `xtwin_many_groups` reducer's static-count assertion, fixed in the next commit, which also adds `CARC_XFLAGS_U32=1`).
+* `tests/xspec.rs` with `CARC_XB_CHECK=1` on the final tree (fix branch merged): **75 passed, 0 failed, 2 ignored**.
+* Reducers added, each shown red with its rule broken and green with it:
+
+  | reducer | test | red with |
+  |---|---|---|
+  | `xtwin_wide_read.sv` | `wide_reads_in_the_fast_body_are_in_place` | `CARC_NO_XALIAS=1` (the `let v0: [u64; 16] = s.qv1` copy returns) |
+  | `xtwin_clean_out.sv` | `clean_outputs_join_the_guard_and_the_fast_branch_stores_without_checks`, `without_the_outputs_in_the_guard_the_clean_reducer_fails` | `CARC_XCLEAN_UNSAFE=noguard` (checks cut, outputs not in the guard: native differs from the interpreter) |
+  | `xtwin_idxsel.sv` | `index_select_loops_over_four_state_invariants_skip_to_the_next_match` | `CARC_NO_IDXSEL_X=1` (0 loops rewritten) |
+  | `xtwin_many_groups.sv` | `many_changed_flags_come_back_from_the_out_of_line_slow_sequence` | `CARC_XFLAGS_U32=1` (`attempt to shift left by 32` in the generated crate) |
+
+* Scheduling-filter regress (401 tests, `--simulator carcilator` native and `carcilator-interp`, with and without `CARC_REGRESS_LRM=1`), base edd0bb3d run once
+  against this lane: pass counts 256 / 288 (native LRM / compat) and 246 / 272 (interpreter LRM / compat) in both, **0 pass->fail, 0 fail->pass**.
+* Two-state generated code of EL2 and BlackParrot 1x1 (`--two-state`, gen-only, `Cargo.toml`/`Cargo.lock` excluded): byte-identical to the base (`diff -r`).
+* stdout of every EL2 run equals the base's (x0 and default; the default differs only in the `$finish` path line), E902 cmark: identical.
+
+Generation-time switches added (all default off, for A/B and the red runs): `CARC_NO_XALIAS`, `CARC_NO_XCLEAN`, `CARC_XCLEAN_UNSAFE=noguard`,
+`CARC_NO_IDXSEL_X`, `CARC_XFLAGS_U32`.
 
 Builds (full EL2 harness builds, `RTLMETER_COMPAT` as named): ts, x0, x0 with `CARC_XCL_STATS`, x0 after fixes 1+2 (intermediate), x0 final (the first final
 build failed on the `u32` flag overflow, section 2 item 4, and was rebuilt), def base, def final, plus E902 base and final: **9 EL2 builds against a budget of 6**

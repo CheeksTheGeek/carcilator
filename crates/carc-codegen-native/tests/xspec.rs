@@ -446,6 +446,11 @@ fn without_the_epilogue_the_cluster_reducer_fails() {
 }
 
 #[test]
+fn bit_and_whole_non_blocking_stores_into_a_four_state_array_share_the_pending_bit() {
+    reducer("xspec_qpend", true);
+}
+
+#[test]
 fn net_written_by_several_processes_through_an_output_reg() {
     let out = reducer("xspec_net_reg", true);
     // LRM 6.8: "variables of four-state types shall default to the value x" (a net with no driver would read z):

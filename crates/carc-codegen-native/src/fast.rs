@@ -4679,12 +4679,13 @@ impl<'a> Fast<'a> {
         };
         let (pre, v, o) = (pre.clone(), *v, *o);
         self.wr.push((pre.clone(), v, o, nba, false));
+        let qpe = self.qpend(&pre, v);
         let (w, t) = (l.w, ty(2 * qw));
         let ones = mask_u128(!0, w);
         let nv = conv(val, vw, w);
         let one = |p: &str, lb: &str| {
             let apply = if nba {
-                format!("{pre}.q{v}.push(({p}, nv, mk));")
+                format!("{qpe}{pre}.q{v}.push(({p}, nv, mk));")
             } else {
                 format!("let ex = &mut {pre}.v{v}[{p}]; *ex = (*ex & !mk) | nv;")
             };

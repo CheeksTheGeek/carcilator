@@ -1329,6 +1329,8 @@ impl Fast<'_> {
         };
         let (pre, v, o) = (pre.clone(), *v, *o);
         self.wr.push((pre.clone(), v, o, nba, false));
+        // the pending bit of the queue (`fast::qpend`): the commit tests it, not the queue's header
+        let qpe = self.qpend(&pre, v);
         let (w, n) = (l.w, 2 * kw(qw) as usize);
         let whole = matches!(l.off, Off::Const(0)) && w == qw;
         let typed = qw <= QMAX && w <= QMAX;
@@ -1342,12 +1344,12 @@ impl Fast<'_> {
         let one = |p: &str, lb: &str| {
             if nba && typed {
                 format!(
-                    "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {pre}.q{v}.push(({p}, {QP}::qa_put_q::<{n}, {}, {w}>({qw}, lb, {val}), {QP}::qa_mask_w::<{n}>({qw}, lb, {w}))); }} }}\n",
+                    "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {qpe}{pre}.q{v}.push(({p}, {QP}::qa_put_q::<{n}, {}, {w}>({qw}, lb, {val}), {QP}::qa_mask_w::<{n}>({qw}, lb, {w}))); }} }}\n",
                     plane_ty(w)
                 )
             } else if nba {
                 format!(
-                    "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {pre}.q{v}.push(({p}, {RT}::qa_put::<{n}>({qw}, lb, &{val}), {RT}::qa_mask::<{n}>({qw}, lb, {w}))); }} }}\n"
+                    "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {qpe}{pre}.q{v}.push(({p}, {RT}::qa_put::<{n}>({qw}, lb, &{val}), {RT}::qa_mask::<{n}>({qw}, lb, {w}))); }} }}\n"
                 )
             } else if typed && whole {
                 qfield::write_limbs(&format!("{pre}.v{v}[{p}]"), &val)
@@ -1382,12 +1384,13 @@ impl Fast<'_> {
         };
         let (pre, v, o) = (pre.clone(), *v, *o);
         self.wr.push((pre.clone(), v, o, nba, false));
+        let qpe = self.qpend(&pre, v);
         let (w, t) = (l.w, ty(2 * qw));
         let q = self.sq(value, w)?;
         let ones = mask_u128(!0, w);
         let one = |p: &str, lb: &str| {
             let apply = if nba {
-                format!("{pre}.q{v}.push(({p}, nv, mk));")
+                format!("{qpe}{pre}.q{v}.push(({p}, nv, mk));")
             } else {
                 format!("let ex = &mut {pre}.v{v}[{p}]; *ex = (*ex & !mk) | nv;")
             };

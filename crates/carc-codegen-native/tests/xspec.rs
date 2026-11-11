@@ -1022,7 +1022,10 @@ fn without_the_outputs_in_the_guard_the_clean_reducer_fails() {
     let want = interp_x(&d);
     let got = run_generated(&d, &format!("{name}_noguard"));
     unsafe { std::env::remove_var("CARC_XCLEAN_UNSAFE") };
-    assert_ne!(want, got, "{name}: outputs outside the guard changed nothing");
+    assert_ne!(
+        want, got,
+        "{name}: outputs outside the guard changed nothing"
+    );
 }
 
 /// lane v8-xtwin: an index-select loop over a four-state invariant (`for (j < 256) if (addr == 8'(j)) ..`, the branch-history read of

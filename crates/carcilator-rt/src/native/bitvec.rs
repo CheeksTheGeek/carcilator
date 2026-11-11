@@ -820,6 +820,16 @@ impl BitVec {
     }
 
     fn ucmp(&self, o: &BitVec) -> Ordering {
+        if self.w == o.w {
+            // equal widths (the long division compares every step): no copies
+            for i in (0..self.val.len()).rev() {
+                match self.val[i].cmp(&o.val[i]) {
+                    Ordering::Equal => {}
+                    x => return x,
+                }
+            }
+            return Ordering::Equal;
+        }
         let w = self.w.max(o.w);
         let (a, b) = (self.resize(w), o.resize(w));
         for i in (0..a.val.len()).rev() {
@@ -968,6 +978,34 @@ impl BitVec {
         } else {
             (self.resize(w), o.resize(w))
         };
+        if (1..=128).contains(&w) {
+            // known operands of at most 128 bits: one machine division (the long division below is bit-serial,
+            // thousands of instructions per `%` of a testbench counter)
+            let get = |x: &BitVec| -> u128 {
+                let v = x.val_plane();
+                u128::from(v[0]) | (u128::from(v.get(1).copied().unwrap_or(0)) << 64)
+            };
+            let (x, y) = (get(&a), get(&b));
+            let r: u128 = if signed {
+                let sh = 128 - w;
+                let (sx, sy) = (((x << sh) as i128) >> sh, ((y << sh) as i128) >> sh);
+                (if want_rem {
+                    sx.wrapping_rem(sy)
+                } else {
+                    sx.wrapping_div(sy)
+                }) as u128
+            } else if want_rem {
+                x % y
+            } else {
+                x / y
+            };
+            return BitVec::from_planes(w, &[r as u64, (r >> 64) as u64], &[0, 0]);
+        }
+        Self::divmod_long(a, b, w, signed, want_rem)
+    }
+    /// The bit-serial division of known operands of width `w` (the reference of the machine-division fast path).
+    fn divmod_long(a: BitVec, b: BitVec, w: u32, signed: bool, want_rem: bool) -> BitVec {
+        let _ = w;
         let (an, bn) = (signed && a.is_neg(), signed && b.is_neg());
         let ua = if an { a.neg_raw() } else { a };
         let ub = if bn { b.neg_raw() } else { b };
@@ -1304,5 +1342,61 @@ mod sel_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn machine_division_matches_the_long_division() {
+        let mut st: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = move || {
+            st ^= st << 13;
+            st ^= st >> 7;
+            st ^= st << 17;
+            st
+        };
+        let mut n = 0;
+        for &w in &[1u32, 2, 3, 7, 8, 9, 31, 32, 33, 63, 64, 65, 100, 127, 128] {
+            for _ in 0..400 {
+                let (mut wa, mut wb) = (w, w);
+                // unequal widths too (the result is as wide as the wider operand)
+                match next() % 4 {
+                    0 if w > 1 => wa = 1 + (next() % u64::from(w - 1)) as u32,
+                    1 if w > 1 => wb = 1 + (next() % u64::from(w - 1)) as u32,
+                    _ => {}
+                }
+                let mk = |w: u32, r: u64, r2: u64| {
+                    let (lo, hi) = (r, r2);
+                    // small values often, so quotients and remainders are not always 0
+                    let (lo, hi) = match r % 4 {
+                        0 => (lo & 0xff, 0),
+                        1 => (lo, 0),
+                        _ => (lo, hi),
+                    };
+                    BitVec::from_planes(w, &[lo, hi], &[0, 0])
+                };
+                let (a, b) = (mk(wa, next(), next()), mk(wb, next(), next()));
+                for signed in [false, true] {
+                    for want_rem in [false, true] {
+                        let ww = a.w.max(b.w);
+                        let want = if b.is_zero_ext(ww) {
+                            BitVec::all_x(ww)
+                        } else {
+                            let (x, y) = if signed {
+                                (a.sext(ww), b.sext(ww))
+                            } else {
+                                (a.resize(ww), b.resize(ww))
+                            };
+                            BitVec::divmod_long(x, y, ww, signed, want_rem)
+                        };
+                        assert_eq!(
+                            a.divmod(&b, signed, want_rem),
+                            want,
+                            "w={wa}/{wb} signed={signed} rem={want_rem} a={a:?} b={b:?}"
+                        );
+                        n += 1;
+                    }
+                }
+            }
+        }
+        assert!(n > 20_000);
     }
 }

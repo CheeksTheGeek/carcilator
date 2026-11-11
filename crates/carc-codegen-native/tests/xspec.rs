@@ -498,10 +498,7 @@ fn a_cluster_fast_branch_clears_unknown_planes_in_its_epilogue() {
         "the fast bodies are not inlined into the cluster"
     );
     // the epilogue is one test of the bitmap, then the clears
-    assert!(
-        src.contains("xb_clr(&mut s.xb, &mut s.xn,"),
-        "no epilogue clears"
-    );
+    assert!(src.contains("xbc(s, "), "no epilogue clears");
 }
 
 /// A cluster with a unit that can create X from known inputs (an out-of-range select or index): its fast branch is
@@ -789,4 +786,92 @@ fn x_present_bitmap_follows_the_planes() {
         "no bitmap check in the generated code"
     );
     assert!(src.contains("xb["), "the guards do not read the bitmap");
+}
+
+#[test]
+fn non_blocking_stores_to_two_plane_variables_go_in_place_and_readers_see_old_values() {
+    reducer("xfloor_nba", true);
+}
+
+/// The design `name` run natively with a rule of the in-place two-plane stores broken (`CARC_DQ_UNSAFE`, generation
+/// time, unsound): it must differ from the interpreter, else the reducer cannot see the rule.
+fn broken_dq_rule(name: &str, rule: &str) {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_DQ_UNSAFE", rule);
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, &format!("{name}_no_{rule}"));
+    unsafe { std::env::remove_var("CARC_DQ_UNSAFE") };
+    assert_ne!(
+        want, got,
+        "breaking the `{rule}` rule changed nothing: the reducer cannot see it"
+    );
+}
+
+#[test]
+fn without_the_reader_order_the_in_place_store_reducer_fails() {
+    broken_dq_rule("xfloor_nba", "order");
+}
+
+#[test]
+fn without_the_read_scan_the_in_place_store_reducer_fails() {
+    broken_dq_rule("xfloor_nba", "reads");
+}
+
+#[test]
+fn flops_stored_in_place_keep_their_fast_body_and_have_no_shadow() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xfloor_dual.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xfloor_dual");
+    assert_eq!(want, got);
+    let src = last_source();
+    // only `p`, which its own unit reads after the store, has a shadow (the counter reads itself before it stores)
+    let mut shadows: Vec<&str> = src
+        .match_indices("s.nv")
+        .map(|(i, _)| {
+            let t = &src[i + 4..];
+            &t[..t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len())]
+        })
+        .collect();
+    shadows.sort_unstable();
+    shadows.dedup();
+    assert_eq!(shadows.len(), 1, "shadows of {shadows:?}");
+    let fast = src.matches("_f(s: &mut D0)").count();
+    assert!(fast >= 4, "{fast} fast bodies");
+}
+
+#[test]
+fn counters_of_set_bitmap_bits_follow_x_arriving_leaving_and_hiding_in_the_unknown_plane() {
+    let out = reducer("xfloor_cx", true);
+    assert!(out.contains("n=45"), "{out}");
+}
+
+/// Without the increment of the counters (`CARC_XCOUNT_UNSAFE=noinc`, unsound) an unknown input reaches the cluster's
+/// fast branch unnoticed: the reducer must see it.
+#[test]
+fn without_the_counters_rising_the_cluster_reducers_fail() {
+    let _env = env_lock();
+    for name in ["xfloor_cx", "xspec_cluster_epi"] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::remove_var("CARC_XB_CHECK");
+            std::env::set_var("CARC_XCOUNT_UNSAFE", "noinc");
+        }
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("{name}_noinc"));
+        unsafe { std::env::remove_var("CARC_XCOUNT_UNSAFE") };
+        assert_ne!(
+            want, got,
+            "{name}: counters that never rise changed nothing"
+        );
+    }
 }

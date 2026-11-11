@@ -837,3 +837,22 @@ progress..." but needs more than an hour of CPU to reach `TESTCASE PASSED` (Veri
 
 Gates: `tests/xspec.rs` 45 passed with `CARC_XB_CHECK=1`; scheduling-filter regress native and interpreter, with and without
 `CARC_REGRESS_LRM=1`, no pass->fail against 8a69aa55 for fix 1.
+
+## The no-X floor (lane v8-xfloor)
+
+Full account: `docs/spikes/v8-xfloor.md`. Three changes on the v8-xport emitter, all native-only and confined to the four-state emitter (the
+`--two-state` generated code of EL2 and BlackParrot is byte-identical to the base):
+
+* **Non-blocking stores in place.** A two-plane variable whose only writer is a clocked unit that reads it only before its first store, with every
+  other clocked reader earlier in the group, is stored as a blocking store of its planes (no `nv`/`nx` shadow, no copy-in, no commit): EL2 x0 keeps 24
+  of 2284 shadow variables. `Fast::plan_dq`, the second emission in `stat.rs` (which also rebuilds the unit's dual), the unit wrapper's `wrap_q` change
+  test. `CARC_NO_DQ=1` turns it off; `CARC_DQ_UNSAFE=order|reads` breaks a rule for the reducers that prove it.
+* **Counters of set bitmap bits.** Each distinct set of bits a cluster function tests (guard, unknown-plane compare of the outputs, epilogue) has a
+  counter `s.cx[k]`; `xbp`/`xbc`/`xflip` (generated) keep them on every flip of a bit, so each test is one load. `CARC_NO_XCOUNT=1` keeps the bit tests,
+  `CARC_XB_CHECK=1` verifies the counters, `CARC_XCOUNT_UNSAFE=noinc` breaks them for the proof test.
+* **Slow sequence out of line.** The guarded slow sequence of a cluster is a function of its own (`dc<N>_x`) when it needs no local but the flags.
+  `CARC_NO_XSLOW_OOL=1` keeps it inline.
+
+EL2 `dhry` +iterations=100, instructions:u: two-state 3.442 G; x0 7.101 G -> 6.630 G (2.06x -> 1.93x; 1.76x merged with v8-xgap); LRM default 11.716 G ->
+11.145 G (3.40x -> 3.24x; 2.45x merged). Not at the 1.25x / 2.0x targets: about 0.9 G of the x0 gap is live X (the RAM macros write `'x`), 0.8 G is the
+clusters v8-xgap's loop ranges give a fast branch. Probes `CARC_XFLOOR_PROBE=noguard|noxo|nowrapx` (unsound, measurement only; `nowrapx` compares the value plane only and the EL2 run does not finish: an X to known change is never noticed).

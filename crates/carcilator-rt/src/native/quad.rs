@@ -1118,7 +1118,13 @@ fn xs_cl_dump() {
     let (tf, ts): (u64, u64) = t.iter().fold((0, 0), |a, x| (a.0 + x.1, a.1 + x.2));
     eprintln!("CARC_XCL total clusters={} fast={tf} slow={ts}", t.len());
     t.sort_by_key(|x| std::cmp::Reverse(x.2));
-    for (c, f, s) in t.iter().take(40) {
+    // (`CARC_XCL_ALL=1`: every cluster, for the per-run cost accounting)
+    let top = if std::env::var_os("CARC_XCL_ALL").is_some() {
+        usize::MAX
+    } else {
+        40
+    };
+    for (c, f, s) in t.iter().take(top) {
         eprintln!("CARC_XCL cluster={c} fast={f} slow={s}");
     }
     let g = XS_CLV.lock().unwrap();
@@ -1349,4 +1355,13 @@ mod pack_tests {
         go::<5, 10>();
         go::<9, 18>();
     }
+}
+
+/// `CARC_XB_CHECK`: the counter `cx` of a set of bitmap bits (`(byte, mask)`) equals the number of its set bits.
+pub fn xb_verify_set<const N: usize>(xb: &[u8; N], bits: &[(usize, u8)], cx: u32, what: &str) {
+    let cnt: u32 = bits.iter().map(|(b, m)| (xb[*b] & *m).count_ones()).sum();
+    assert!(
+        cnt == cx,
+        "xb counter invariant ({what}): counter {cx} but {cnt} bits set in the set {bits:?}"
+    );
 }

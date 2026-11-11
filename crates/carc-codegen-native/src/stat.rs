@@ -3278,24 +3278,29 @@ fn plan_with(
             let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) else {
                 continue;
             };
-            for (pre, v, _, nba, _) in wr {
+            for (pre, v, o, nba, _) in wr {
                 if !*nba {
                     continue;
                 }
                 let f = fp(i, pre, *v);
+                // `CARC_DQ_UNSAFE=order` (generation time; UNSOUND, for the reducer that proves the rule): a two-plane
+                // target is stored in place whatever clocked units read it
+                let unordered =
+                    unsafe_dq("order") && quad_w(d, *o, carc_ir::VarId::new(*v)).is_some();
                 let ok = clocked_count.get(&key) == Some(&1)
                     && writers[&f].len() == 1
                     && writers[&f][0].1
-                    && readers.get(&f).is_none_or(|r| {
-                        r.iter().all(|k| {
-                            *k == key
-                                || (ordered
-                                    && pos_last
-                                        .get(k)
-                                        .zip(pos_first.get(&key))
-                                        .is_some_and(|(rl, wf)| rl < wf))
-                        })
-                    });
+                    && (unordered
+                        || readers.get(&f).is_none_or(|r| {
+                            r.iter().all(|k| {
+                                *k == key
+                                    || (ordered
+                                        && pos_last
+                                            .get(k)
+                                            .zip(pos_first.get(&key))
+                                            .is_some_and(|(rl, wf)| rl < wf))
+                            })
+                        }));
                 let e = elig
                     .entry((i.def.index(), u.unit.index()))
                     .or_default()
@@ -3308,6 +3313,8 @@ fn plan_with(
             if split_units.contains_key(&(di, ui)) {
                 continue;
             }
+            // two-plane targets the unit may store in place (`Fast::plan_dq` decides per unit whether it reads them)
+            let mut direct_q: Vec<(String, usize)> = Vec::new();
             let direct: Vec<(String, usize, u32)> = vars
                 .into_iter()
                 .filter(|(_, ok)| *ok)
@@ -3317,8 +3324,16 @@ fn plan_with(
                         .iter()
                         .find(|w| w.0 == pre && w.1 == v)
                         .map(|w| w.2)?;
-                    // a two-plane variable is stored whole from the unit's `Q` (no local copy)
+                    // a two-plane variable is stored whole from the unit's `Q` (no local copy); one the unit never
+                    // reads is stored in place, as a blocking store of its planes
                     if quad_w(d, owner, carc_ir::VarId::new(v)).is_some() {
+                        if !crate::fast::is_forced_native(owner.index(), v)
+                            && crate::fast::xspec_on()
+                            && crate::fast::xbit(v).is_some()
+                            && std::env::var_os("CARC_NO_DQ").is_none()
+                        {
+                            direct_q.push((pre, v));
+                        }
                         return None;
                     }
                     // a forced native variable keeps its shadow: the commit pass applies the
@@ -3329,7 +3344,7 @@ fn plan_with(
                     nat_width(d, owner, carc_ir::VarId::new(v)).map(|w| (pre, v, w))
                 })
                 .collect();
-            if direct.is_empty() {
+            if direct.is_empty() && direct_q.is_empty() {
                 continue;
             }
             let def = carc_ir::DefId::new(di);
@@ -3345,41 +3360,106 @@ fn plan_with(
             // `always_comb` stayed on the event kernel for it). `CARC_NO_COMB_UNIQUE_WARN=1` keeps them out.
             let ctx_ok = clocked_units.contains(&(di, ui)) && !other_units.contains(&(di, ui));
             let warn_ok = ctx_ok || std::env::var_os("CARC_NO_COMB_UNIQUE_WARN").is_none();
-            let mut f = Fast::new(d, def, &kids, body, "s")
-                .with_warn(warn_ok, ((di as u32) << 20) | ui as u32)
-                .with_funcs(fsink.clone())
-                .with_direct(direct);
-            if clocked_units.contains(&(di, ui)) {
-                f = f.with_assoc(crate::fast::AssocMode::Static);
-            }
-            // (the same forwarding as the first emission: the copy may be gone)
-            if def == top_def && !cfwd.map.is_empty() {
-                f = f.with_fwd(cfwd.map.clone());
-            }
-            if def == top_def
-                && clocked_units.contains(&(di, ui))
-                && std::env::var_os("CARC_NO_DLY_STATIC").is_none()
+            // the emitter of the unit with its direct targets: the two-state one, or (`quad`) the four-state one
+            let build = |quad: bool, direct_q: &[(String, usize)]| {
+                let mut f = Fast::new(d, def, &kids, body, "s")
+                    .with_warn(warn_ok, ((di as u32) << 20) | ui as u32)
+                    .with_funcs(fsink.clone())
+                    .with_direct(direct.clone())
+                    .with_direct_q(direct_q.to_vec());
+                if clocked_units.contains(&(di, ui)) {
+                    f = f.with_assoc(crate::fast::AssocMode::Static);
+                }
+                // (the same forwarding as the first emission: the copy may be gone)
+                if def == top_def && !cfwd.map.is_empty() {
+                    f = f.with_fwd(cfwd.map.clone());
+                }
+                if def == top_def
+                    && clocked_units.contains(&(di, ui))
+                    && std::env::var_os("CARC_NO_DLY_STATIC").is_none()
+                {
+                    f = f.with_dly(sys_cfg(di).0);
+                }
+                if sys_units.contains(&(di, ui)) {
+                    let (tf, unit, scope) = sys_cfg(di);
+                    f = f.with_sys(tf, unit, scope);
+                }
+                if quad {
+                    f = f.with_quad(Default::default());
+                }
+                f
+            };
+            let uname = format!("u{di}_{ui}");
+            let quad_unit = quad_units.contains(&(di, ui));
+            // (an in-place store that the emitter cannot express leaves the unit as the first emission made it)
+            let emitted = match build(quad_unit, &direct_q).function_io_g(&uname, FMode::Unit, None)
             {
-                f = f.with_dly(sys_cfg(di).0);
+                Err(_) if direct.is_empty() => continue,
+                e => e?,
+            };
+            let (mut text, n, rd, wr, rd_facts) = emitted;
+            // a unit that had a fast body keeps it: the same unit as integer code with the same direct targets
+            let mut dual_text = None;
+            if quad_unit
+                && crate::fast::xspec_on()
+                && dual_info.contains_key(&(di, ui))
+                && !direct_q.is_empty()
+                && !sys_units.contains(&(di, ui))
+                && an.defs[def].units[uid].class != carc_analyze::UnitClass::Comb
+            {
+                let ff = build(false, &direct_q);
+                crate::fast::set_xfast(true);
+                let fast = ff.function_io_g(&format!("{uname}_f"), FMode::Unit, None);
+                crate::fast::set_xfast(false);
+                let birth = crate::fast::take_xbirth();
+                let xreads = crate::fast::take_xreads();
+                if let (Ok((ftext, _, frd, ..)), None) = (fast, birth) {
+                    let mut recs = Vec::new();
+                    let t = dual_unit(
+                        d,
+                        def,
+                        &uname,
+                        text.clone(),
+                        &ftext,
+                        &rd.iter().chain(frd.iter()).cloned().collect::<Vec<_>>(),
+                        &frd,
+                        &xreads,
+                        &an.defs[def].units[uid].class,
+                        body,
+                        &mut recs,
+                    );
+                    let bail = ftext.contains(&format!("{uname}_s(s); return;"));
+                    dual_info.insert(
+                        (di, ui),
+                        DualRec {
+                            bail,
+                            tests: recs,
+                            fbody: crate::fuse::unit_body(
+                                &ftext.replace(
+                                    &format!("{uname}_s(s); return;"),
+                                    "bail = true; break 'fc;",
+                                ),
+                                &format!("{uname}_f"),
+                                di,
+                            ),
+                        },
+                    );
+                    dual_text = Some(t);
+                } else {
+                    dual_info.remove(&(di, ui));
+                }
+            } else if dual_info.contains_key(&(di, ui)) {
+                // (a unit with direct two-state targets was emitted again without its fast body before too)
+                dual_info.remove(&(di, ui));
             }
-            if sys_units.contains(&(di, ui)) {
-                let (tf, unit, scope) = sys_cfg(di);
-                f = f.with_sys(tf, unit, scope);
+            if let Some(t) = dual_text {
+                text = t;
             }
-            if quad_units.contains(&(di, ui)) {
-                f = f.with_quad(Default::default());
-            }
-            let (mut text, n, rd, wr, rd_facts) =
-                f.function_io_g(&format!("u{di}_{ui}"), FMode::Unit, None)?;
             fn_gd.insert((di, ui), read_guards(&rd, &rd_facts, top_def));
             if let Some((n, key)) = rng_units.get(&(di, ui)) {
-                add_rng_scope(&mut text, &format!("u{di}_{ui}"), *n, *key);
+                add_rng_scope(&mut text, &uname, *n, *key);
             }
-            add_flush(
-                &mut text,
-                &format!("u{di}_{ui}"),
-                ((di as u32) << 20) | ui as u32,
-            );
+            add_flush(&mut text, &uname, ((di as u32) << 20) | ui as u32);
             unit_text.insert((di, ui), (text, n));
             fn_io.insert((di, ui), (rd, wr));
         }
@@ -4242,11 +4322,22 @@ fn plan_with(
                     }
                 }
                 let ws: Vec<String> = words.iter().map(|w| format!("{w:#x}")).collect();
+                // (the counters of set bits per tested set: `XCX_F`/`XCX_I` are replaced when the sets are known)
+                let cx = if crate::fast::xcount_on() {
+                    "    pub cx: [u32; /*XCX_N*/],\n"
+                } else {
+                    ""
+                };
+                let cxi = if crate::fast::xcount_on() {
+                    "            cx: /*XCX_I*/,\n"
+                } else {
+                    ""
+                };
                 fields = format!(
-                    "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{fields}"
+                    "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{cx}{fields}"
                 );
                 inits = format!(
-                    "            xn: {cnt},\n            xb: [{}],\n            nb: [0u8; {nw}],\n{inits}",
+                    "            xn: {cnt},\n            xb: [{}],\n            nb: [0u8; {nw}],\n{cxi}{inits}",
                     ws.join(", ")
                 );
             }
@@ -5932,6 +6023,38 @@ fn plan_with(
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
     // a top variable of more than 128 bits is a `[u64; N]` (`ne_txt`)
     let is_wide_top = |v: usize| !is_arr(v) && nat_top.get(&v).is_some_and(|w| *w > 128);
+    // A narrow split two-plane output a clocked unit stores in place: its change is a change of the value plane, or of
+    // the unknown plane when the bitmap says either the old or the new one may be non-zero (a clear bit means a
+    // zero plane, so the plane is not read in the common case).
+    let wrap_q = |v: usize| -> bool {
+        !is_arr(v)
+            && crate::fast::qsplit_w(v).is_some_and(|w| w <= crate::fast::MAX_QUAD)
+            && crate::fast::xb_gate("s", v).is_some()
+    };
+    let wrap_snap = |v: usize| -> String {
+        if wrap_q(v) && probe_floor("nowrapx") {
+            format!("let bq{v} = s.qv{v}; ")
+        } else if wrap_q(v) {
+            let g = crate::fast::xb_gate("s", v).unwrap_or_default();
+            format!(
+                "let bq{v} = s.qv{v}; let bg{v} = {g}; let bx{v} = if bg{v} {{ carcilator_rt::native::quad::xld(&s.qx{v}) }} else {{ 0 }}; "
+            )
+        } else {
+            format!("let b{v} = s.v{v}; ")
+        }
+    };
+    let wrap_ne = |v: usize| -> String {
+        if wrap_q(v) && probe_floor("nowrapx") {
+            format!("(s.qv{v} != bq{v})")
+        } else if wrap_q(v) {
+            let g = crate::fast::xb_gate("s", v).unwrap_or_default();
+            format!(
+                "((s.qv{v} != bq{v}) | ((bg{v} | {g}) && carcilator_rt::native::quad::xld(&s.qx{v}) != bx{v}))"
+            )
+        } else {
+            ne_txt(is_wide_top(v), &format!("s.v{v}"), &format!("b{v}"))
+        }
+    };
     // ---- loop arrays: which readers a changed element wakes ------------------------------------
     // For every array a proven loop iterates through (`loop_arrays`): per element the dirty bits
     // of the readers that can read it (the access intervals of the units, in elements), and the
@@ -6460,6 +6583,8 @@ fn plan_with(
     let mut fuse_unit: HashMap<usize, crate::fuse::UnitBody> = HashMap::new();
     let mut fuse_locals: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); ncl];
     let mut fast_plans: Vec<Option<FastCl>> = (0..ncl).map(|_| None).collect();
+    // the sets of X-present bits the clusters test, each with a counter of its set bits (`xcount`)
+    let mut xs = XSets::default();
     if fuse_on {
         let fuse_ops: usize = std::env::var("CARC_FUSE_OPS")
             .ok()
@@ -8114,7 +8239,7 @@ fn plan_with(
                 }
             }
             for (si, set) in x_sets.iter().enumerate() {
-                if set.is_empty() {
+                if set.is_empty() || (si == 0 && probe_floor("noxo")) {
                     continue;
                 }
                 let (pre_s, post_s): (&mut String, &mut String) = if si == 1 {
@@ -8131,7 +8256,7 @@ fn plan_with(
                     }
                 }
                 let any = if all_bits {
-                    format!("({}) != 0", crate::fast::xb_any("s", &bits))
+                    format!("({}) != 0", xs.any(&bits))
                 } else {
                     "true".to_string()
                 };
@@ -8345,13 +8470,14 @@ fn plan_with(
                             .map_or(String::new(), |(_, gi, _)| format!(" f{gi} = true;"));
                         let _ = write!(
                             body,
-                            "if carcilator_rt::native::quad::xb_clr(&mut s.xb, &mut s.xn, {b}) {{ {clear}{flag} }} "
+                            "if {} {{ {clear}{flag} }} ",
+                            crate::fast::xb_clr_txt("s", b)
                         );
                     }
                     let _ = write!(
                         fast,
                         "if carcilator_rt::native::quad::xl({} != 0) {{ {body}}} ",
-                        crate::fast::xb_any("s", &bits)
+                        xs.any(&bits)
                     );
                 }
                 if plan.bail {
@@ -8365,7 +8491,7 @@ fn plan_with(
                     } else {
                         String::new()
                     };
-                    let _ = write!(fast, "}} if bail {{ {all}{seq} }} ");
+                    let _ = write!(fast, "}} if bail {{ {all}/*BAILSEQ*/ }} ");
                 }
                 a.truncate(seq_start);
                 // the guard: the bitmap bits of the plain variables merged by byte (one masked load per byte or
@@ -8384,9 +8510,12 @@ fn plan_with(
                     }
                 }
                 if !bits.is_empty() {
-                    guard.push(crate::fast::xb_any("s", &bits));
+                    guard.push(xs.any(&bits));
                 }
                 guard.extend(other);
+                if probe_floor("noguard") {
+                    guard.clear();
+                }
                 // `CARC_XCL_STATS=1` (generation time, measurement only): per cluster the fast and slow runs and which
                 // test of the guard fired (key = variable number; 1000000 + n for a test that names no variable)
                 let (stat_slow, stat_fast) = if std::env::var_os("CARC_XCL_STATS").is_some() {
@@ -8416,13 +8545,76 @@ fn plan_with(
                 } else {
                     (String::new(), String::new())
                 };
+                // The guarded slow sequence (the units with their own tests, the unknown-plane compares) runs out of
+                // line when it needs no local of this function but the changed flags (they come back as a mask): the
+                // fast branch is then a function of its own, without the slow code's register pressure and spills
+                // (`CARC_NO_XSLOW_OOL=1`: inline, the old shape).
+                let slow_full = format!("{stat_slow}{slow_x_pre}{seq}{slow_x_post}");
+                let mut slow_call = slow_full.clone();
+                let mut bail_call = seq.clone();
+                if std::env::var_os("CARC_NO_XSLOW_OOL").is_none()
+                    && !guard.is_empty()
+                    && let Some(free) = free_locals(&slow_full)
+                {
+                    let is_flag = |n: &str| {
+                        n.len() > 1
+                            && n.starts_with('f')
+                            && n[1..].bytes().all(|c| c.is_ascii_digit())
+                    };
+                    // a cluster-internal variable (`fv<N>`) the sequence uses: declared again in the function
+                    let fvar = |n: &str| -> Option<usize> {
+                        let v: usize = n.strip_prefix("fv")?.parse().ok()?;
+                        fuse_locals[c].contains(&v).then_some(v)
+                    };
+                    if free
+                        .iter()
+                        .all(|n| n == "s" || n == "k" || is_flag(n) || fvar(n).is_some())
+                    {
+                        let flags: Vec<&String> = free.iter().filter(|n| is_flag(n)).collect();
+                        let mut decl: String = flags
+                            .iter()
+                            .map(|f| format!("let mut {f} = false; "))
+                            .collect();
+                        for n in free.iter().filter_map(|n| fvar(n)) {
+                            let w = nat_top[&n];
+                            let _ = write!(decl, "let mut fv{n}: {} = {}; ", tyd(w), zero(w));
+                        }
+                        let ret = if flags.is_empty() {
+                            "0u32".to_string()
+                        } else {
+                            flags
+                                .iter()
+                                .enumerate()
+                                .map(|(j, f)| format!("(({f} as u32) << {j})"))
+                                .collect::<Vec<_>>()
+                                .join(" | ")
+                        };
+                        let _ = writeln!(
+                            code,
+                            "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}_x(s: &mut D{tdi}, k: &mut Kernel<World>) -> u32 {{ {decl}{slow_full} {ret} }}\n"
+                        );
+                        functions += 1;
+                        slow_call = if flags.is_empty() {
+                            format!("dc{c}_x(s, k);")
+                        } else {
+                            let merge: String = flags
+                                .iter()
+                                .enumerate()
+                                .map(|(j, f)| format!("{f} |= (fx >> {j}) & 1 != 0; "))
+                                .collect();
+                            format!("let fx = dc{c}_x(s, k); {merge}")
+                        };
+                        bail_call = format!("dc{c}_x(s, k);");
+                    }
+                }
+                let fast = fast.replace("/*BAILSEQ*/", &bail_call);
                 if guard.is_empty() {
                     a.push_str(&stat_fast);
                     a.push_str(&fast);
                 } else {
                     let _ = write!(
                         a,
-                        "if carcilator_rt::native::quad::xl(({}) != 0) {{ {stat_slow}{slow_x_pre}{seq}{slow_x_post} }} else {{ {stat_fast}{fast} }} ",
+                        "if carcilator_rt::native::quad::xl(({}) != 0) {{ {slow_call} }} else {{ {stat_fast}{fast} }} ",
                         guard.join(" | ")
                     );
                 }
@@ -9279,6 +9471,105 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         ));
         functions += 1;
     }
+    // The counters of the bit sets the clusters test (`xs`): their number, their start values, the tables of which
+    // sets a bit belongs to and the functions that flip a bit and keep the counters (lane v8-xfloor).
+    let mut cx_chk = String::new();
+    if !crate::fast::qsplit_vars().is_empty() && crate::fast::xcount_on() {
+        let nbits = crate::fast::xb_words() * 8;
+        let n = xs.sets.len();
+        let init = if crate::ty::x_init() {
+            // every variable starts unknown: each counter starts at the number of bits of its set that name a variable
+            let live: BTreeSet<usize> = crate::fast::qsplit_vars()
+                .iter()
+                .filter_map(|(v, _)| crate::fast::xbit(*v))
+                .collect();
+            let cs: Vec<String> = xs
+                .sets
+                .iter()
+                .map(|set| {
+                    set.iter()
+                        .map(|(byte, mask)| {
+                            (0..8)
+                                .filter(|i| {
+                                    mask & (1u8 << i) != 0 && live.contains(&(byte * 8 + i))
+                                })
+                                .count()
+                        })
+                        .sum::<usize>()
+                        .to_string()
+                })
+                .collect();
+            format!("[{}]", cs.join(", "))
+        } else {
+            format!("[0u32; {n}]")
+        };
+        if let Some(t) = def_code.get_mut(&tdi) {
+            *t = t
+                .replacen("/*XCX_N*/", &n.to_string(), 1)
+                .replacen("/*XCX_I*/", &init, 1);
+        }
+        let mut of_bit: Vec<Vec<usize>> = vec![Vec::new(); nbits];
+        for (k, set) in xs.sets.iter().enumerate() {
+            for (byte, mask) in set {
+                for i in 0..8 {
+                    if mask & (1u8 << i) != 0 {
+                        of_bit[byte * 8 + i].push(k);
+                    }
+                }
+            }
+        }
+        let mut offs: Vec<String> = Vec::with_capacity(nbits + 1);
+        let mut list: Vec<String> = Vec::new();
+        for ks in &of_bit {
+            offs.push(list.len().to_string());
+            list.extend(ks.iter().map(|k| k.to_string()));
+        }
+        offs.push(list.len().to_string());
+        let _ = writeln!(
+            code,
+            "static XFO: [u32; {}] = [{}];\nstatic XFL: [u32; {}] = [{}];\n",
+            offs.len(),
+            offs.join(", "),
+            list.len().max(1),
+            if list.is_empty() {
+                "0".to_string()
+            } else {
+                list.join(", ")
+            }
+        );
+        // `CARC_XCOUNT_UNSAFE=noinc` (generation time; UNSOUND, for the reducer that proves the counters load-bearing):
+        // a bit that turns on does not raise the counters of its sets
+        let inc = if std::env::var("CARC_XCOUNT_UNSAFE").is_ok_and(|v| v == "noinc") {
+            ""
+        } else {
+            "for &k in &XFL[lo..hi] { s.cx[k as usize] += 1; }"
+        };
+        let _ = writeln!(
+            code,
+            "#[cold]\n#[inline(never)]\npub fn xflip(s: &mut D{tdi}, b: usize, on: bool) {{\n    s.xb[b >> 3] ^= 1u8 << (b & 7);\n    let (lo, hi) = (XFO[b] as usize, XFO[b + 1] as usize);\n    if on {{\n        s.xn += 1;\n        {inc}\n    }} else {{\n        s.xn -= 1;\n        for &k in &XFL[lo..hi] {{ s.cx[k as usize] -= 1; }}\n    }}\n}}\n\n#[inline(always)]\npub fn xbp(s: &mut D{tdi}, b: usize, on: bool) {{\n    if (s.xb[b >> 3] & (1u8 << (b & 7)) != 0) != on {{\n        xflip(s, b, on);\n    }}\n}}\n\n#[inline(always)]\npub fn xbc(s: &mut D{tdi}, b: usize) -> bool {{\n    if s.xb[b >> 3] & (1u8 << (b & 7)) == 0 {{\n        return false;\n    }}\n    xflip(s, b, false);\n    true\n}}\n"
+        );
+        functions += 3;
+        // the counters against the bitmap, in chunks (`CARC_XB_CHECK`)
+        for (c, chunk) in xs.sets.chunks(128).enumerate() {
+            let mut body = String::new();
+            for (j, set) in chunk.iter().enumerate() {
+                let bits: Vec<String> = set
+                    .iter()
+                    .map(|(b, m)| format!("({b}, {m:#x}u8)"))
+                    .collect();
+                let _ = writeln!(
+                    body,
+                    "    carcilator_rt::native::quad::xb_verify_set(&s.xb, &[{}], s.cx[{}], what);",
+                    bits.join(", "),
+                    c * 128 + j
+                );
+            }
+            let _ = writeln!(
+                cx_chk,
+                "#[inline(never)]\nfn cx_chk{c}(s: &D{tdi}, what: &str) {{\n{body}}}"
+            );
+        }
+    }
     // `CARC_XB_CHECK=1` (generation time): the X-present bitmap is verified against the unknown planes at the end of
     // every evaluation function (a writer of a plane that forgot the bitmap panics there)
     let (xchk, xchk_fn) = if std::env::var_os("CARC_XB_CHECK").is_some()
@@ -9318,10 +9609,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             );
             let _ = writeln!(calls, "    nb_chk{k}(s, what);");
         }
+        for c in 0..xs.sets.len().div_ceil(128) {
+            let _ = writeln!(calls, "    cx_chk{c}(s, what);");
+        }
         (
             true,
             format!(
-                "{fns}#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n{calls}    carcilator_rt::native::quad::xb_verify_count(&s.xb, s.xn, what);\n}}\n"
+                "{fns}{cx_chk}#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n{calls}    carcilator_rt::native::quad::xb_verify_count(&s.xb, s.xn, what);\n}}\n"
             ),
         )
     } else {
@@ -9838,18 +10132,19 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         let _ = write!(wrap_post, " {m}");
                     } else if cl_bf {
                         // an output in one of the unit's blocks is compared with its block
-                        let blocked = var_block.get(v).is_some_and(|(k, _)| {
-                            unit_blocks
-                                .get(&(i.def.index(), u.unit.index()))
-                                .is_some_and(|ks| ks.contains(k))
-                        });
+                        let blocked = !wrap_q(*v)
+                            && var_block.get(v).is_some_and(|(k, _)| {
+                                unit_blocks
+                                    .get(&(i.def.index(), u.unit.index()))
+                                    .is_some_and(|ks| ks.contains(k))
+                            });
                         if !blocked {
-                            let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
+                            wrap_pre.push_str(&wrap_snap(*v));
                         }
                         wrap_vars.push((*v, marks_parts(*v, None)));
                     } else {
-                        let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
-                        let ne = ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("b{v}"));
+                        wrap_pre.push_str(&wrap_snap(*v));
+                        let ne = wrap_ne(*v);
                         let _ = write!(wrap_post, " if {ne} {{ {m} }}");
                     }
                 }
@@ -9869,6 +10164,9 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     // the unit's blocks: one snapshot before the call, one compare after it
                     let ukey = (i.def.index(), u.unit.index());
                     let in_block = |v: &usize| -> Option<(usize, u32)> {
+                        if wrap_q(*v) {
+                            return None;
+                        }
                         var_block.get(v).copied().filter(|(k, _)| {
                             unit_blocks.get(&ukey).is_some_and(|ks| ks.contains(k))
                         })
@@ -9903,10 +10201,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                     let n = u64::from(crate::fast::tbits(nat_top[v]) / 8);
                                     *bits.entry(k).or_default() |= ((1u64 << n) - 1) << off;
                                 }
-                                None => cmp.push(format!(
-                                    "({})",
-                                    ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("b{v}"))
-                                )),
+                                None => cmp.push(format!("({})", wrap_ne(*v))),
                             }
                         }
                         for (k, m) in &bits {
@@ -9953,7 +10248,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         let _ = write!(
                             wrap_post,
                             " {{ let ch = (({}) as u64).wrapping_neg();{}{uchg1} }}",
-                            ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("b{v}")),
+                            wrap_ne(*v),
                             bf_marks(parts)
                         );
                     }
@@ -12342,6 +12637,122 @@ fn wide_candidates(
     out
 }
 
+/// The sets of bits of the X-present bitmap that cluster functions test (the guard, the unknown-plane compare of the
+/// outputs, the epilogue), each with a counter `s.cx[k]` of its set bits that every flip of a bit updates
+/// (`xflip`): a test is one load and a compare, where a test of the bits is a masked load per 8 bytes (lane v8-xfloor).
+#[derive(Default)]
+struct XSets {
+    sets: Vec<Vec<(usize, u8)>>,
+    ix: HashMap<Vec<(usize, u8)>, usize>,
+}
+
+impl XSets {
+    /// The counter of the set `bits` (byte -> mask).
+    fn reg(&mut self, bits: &BTreeMap<usize, u8>) -> usize {
+        let key: Vec<(usize, u8)> = bits.iter().map(|(b, m)| (*b, *m)).collect();
+        if let Some(k) = self.ix.get(&key) {
+            return *k;
+        }
+        let k = self.sets.len();
+        self.sets.push(key.clone());
+        self.ix.insert(key, k);
+        k
+    }
+
+    /// The `u64` expression that is non-zero when a bit of `bits` is set.
+    fn any(&mut self, bits: &BTreeMap<usize, u8>) -> String {
+        if !crate::fast::xcount_on() {
+            return crate::fast::xb_any("s", bits);
+        }
+        if bits.is_empty() {
+            return "0u64".to_string();
+        }
+        format!("(s.cx[{}] as u64)", self.reg(bits))
+    }
+}
+
+/// The identifiers `text` uses as plain variables without declaring them (`let` inside it): the locals it needs from the
+/// function it sits in. Function names, fields, methods, paths, labels, macros, literals, keywords and primitive types
+/// are not variables. `None` when the text holds a construct the scan does not follow (a closure, a `for` binding).
+fn free_locals(text: &str) -> Option<BTreeSet<String>> {
+    const SKIP: [&str; 31] = [
+        "let", "mut", "if", "else", "true", "false", "as", "for", "in", "while", "loop", "break",
+        "continue", "return", "match", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16",
+        "i32", "i64", "i128", "isize", "bool", "ref", "unsafe", "None",
+    ];
+    let b = text.as_bytes();
+    let id = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let (mut used, mut declared) = (BTreeSet::new(), BTreeSet::new());
+    let mut i = 0;
+    let mut prev_let = false;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'|' && text[i..].starts_with("|a") {
+            return None;
+        }
+        if c.is_ascii_digit() {
+            while i < b.len() && id(b[i]) {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'\'' {
+            // a label (`'u12`) or a char literal: skip the identifier
+            i += 1;
+            while i < b.len() && id(b[i]) {
+                i += 1;
+            }
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == b'_' {
+            let st = i;
+            while i < b.len() && id(b[i]) {
+                i += 1;
+            }
+            let w = &text[st..i];
+            let before = text[..st].trim_end();
+            let after = text[i..].trim_start();
+            if w == "for" {
+                return None;
+            }
+            if w == "let" {
+                prev_let = true;
+                continue;
+            }
+            if w == "mut" && prev_let {
+                continue;
+            }
+            if prev_let {
+                declared.insert(w.to_string());
+                prev_let = false;
+                continue;
+            }
+            let path = before.ends_with("::") || after.starts_with("::");
+            let member = before.ends_with('.');
+            let call = after.starts_with('(') || after.starts_with('!');
+            if !(path || member || call || SKIP.contains(&w)) {
+                used.insert(w.to_string());
+            }
+            continue;
+        }
+        i += 1;
+    }
+    Some(used.difference(&declared).cloned().collect())
+}
+
+/// `CARC_XFLOOR_PROBE=<list>` (generation time; UNSOUND, measurement only: the build computes wrong results when X is
+/// live): `noguard` (every guarded cluster takes its fast branch), `noxo` (no unknown-plane compare of the outputs
+/// of the fast branch), `nowrapx` (the wrapper of a unit stored in place compares the value plane only). With `CARC_XEPI_OFF=1` it measures what each part of the four-state floor costs.
+pub(crate) fn probe_floor(what: &str) -> bool {
+    std::env::var("CARC_XFLOOR_PROBE").is_ok_and(|v| v.split(',').any(|r| r == what))
+}
+
+/// `CARC_DQ_UNSAFE` names a rule of the in-place two-plane stores to break (`order`, `reads`), for the reducers that
+/// prove each rule load-bearing (generation time; unsound).
+pub(crate) fn unsafe_dq(rule: &str) -> bool {
+    std::env::var("CARC_DQ_UNSAFE").is_ok_and(|v| v.split(',').any(|r| r == rule))
+}
+
 /// A constant step is hoisted out of the clusters only when it writes a variable of at least this many bits.
 const HOIST_MIN_BITS: u32 = 1024;
 
@@ -12467,5 +12878,19 @@ mod mentions_tests {
         }
         let odd: BTreeSet<String> = ["a+b".to_string()].into_iter().collect();
         assert!(!moved_keys_are_paths(&odd));
+    }
+
+    #[test]
+    fn free_locals_names_the_locals_a_slow_sequence_needs_from_its_function() {
+        let seq = "let xo1 = (s.cx[3] as u64) != 0; let mut ox0: u8 = 0; if carcilator_rt::native::quad::xl(xo1) { ox0 = carcilator_rt::native::quad::xld(&s.g9.qx381); } u0_313(s); let o8 = s.g6.qv23434; u0_11370(s); f3 |= s.g6.qv23434 != o8; 'u5: { let v0: u8 = s.g1.qv2 as u8; fv7 = v0; break 'u5; } lg4(s, lmf);";
+        let free = free_locals(seq).unwrap();
+        let want: BTreeSet<String> = ["s", "f3", "fv7", "lmf"]
+            .iter()
+            .map(|x| x.to_string())
+            .collect();
+        assert_eq!(free, want);
+        // a closure or a `for` binding is not followed
+        assert!(free_locals("x.iter().fold(0u64, |a, e| a | *e);").is_none());
+        assert!(free_locals("for i in 0..3 { s.a = i; }").is_none());
     }
 }

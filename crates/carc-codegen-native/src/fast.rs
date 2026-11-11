@@ -453,9 +453,40 @@ pub(crate) fn xb_sync(pre: &str, v: usize, qw: u32) -> String {
     } else {
         format!("{pre}.qx{v} != 0")
     };
-    format!(
-        "{{ let nz = {nz}; carcilator_rt::native::quad::xb_put(&mut {pre}.xb, &mut {pre}.xn, {b}, nz); }}"
-    )
+    format!("{{ let nz = {nz}; {}; }}", xb_put_txt(pre, b, "nz"))
+}
+
+/// The per-cluster counters of set X-present bits are on (lane v8-xfloor; `CARC_NO_XCOUNT=1`, generation time, keeps the
+/// plain bitmap functions of the runtime).
+pub(crate) fn xcount_on() -> bool {
+    std::env::var_os("CARC_NO_XCOUNT").is_none()
+}
+
+/// The argument passing the state `pre` (a `&mut D` parameter, or a place like `w.sd`) to a function taking `&mut D`.
+fn st_arg(pre: &str) -> String {
+    if pre == "s" {
+        "s".to_string()
+    } else {
+        format!("&mut {pre}")
+    }
+}
+
+/// The expression making bit `b` of the X-present bitmap of the state `pre` equal to `on` (a `bool` expression).
+pub(crate) fn xb_put_txt(pre: &str, b: usize, on: &str) -> String {
+    if xcount_on() {
+        format!("xbp({}, {b}, {on})", st_arg(pre))
+    } else {
+        format!("carcilator_rt::native::quad::xb_put(&mut {pre}.xb, &mut {pre}.xn, {b}, {on})")
+    }
+}
+
+/// The `bool` expression clearing bit `b` of the X-present bitmap of the state `pre`: true when it was set.
+pub(crate) fn xb_clr_txt(pre: &str, b: usize) -> String {
+    if xcount_on() {
+        format!("xbc({}, {b})", st_arg(pre))
+    } else {
+        format!("carcilator_rt::native::quad::xb_clr(&mut {pre}.xb, &mut {pre}.xn, {b})")
+    }
 }
 
 /// The copy-in lines of a clock group (`s.n<N> = s.v<N>;` one per line) with each run of two-plane variables whose
@@ -535,9 +566,7 @@ pub(crate) fn xb_known_store(pre: &str, v: usize, qw: u32, zero: bool, xbody: &s
         } else {
             format!("{pre}.qx{v} = 0;")
         };
-        format!(
-            "if carcilator_rt::native::quad::xb_clr(&mut {pre}.xb, &mut {pre}.xn, {b}) {{ {clr} }}"
-        )
+        format!("if {} {{ {clr} }}", xb_clr_txt(pre, b))
     } else {
         format!("if {g} {{ {xbody} {} }}", xb_sync(pre, v, qw))
     };
@@ -1950,6 +1979,11 @@ pub(crate) struct Fast<'a> {
     /// (instance prefix, variable, width): no shadow field, no commit pass. Valid only when no
     /// other clocked unit reads the variable in the same evaluation (decided by the caller).
     direct: Vec<(String, usize, u32)>,
+    /// Two-plane targets of non-blocking stores that may be stored in place (lane v8-xfloor): candidates chosen by the
+    /// caller (the same rule as `direct`), and the ones this unit never reads (`plan_dq`), whose stores are blocking
+    /// stores of the planes: no shadow `nv`/`nx`, no copy-in, no commit.
+    direct_q: Vec<(String, usize)>,
+    qin: std::collections::HashSet<(String, usize)>,
     /// Direct targets of a straight-line unit written once, whole and unconditionally: the value
     /// is stored into the field right after the last operation that reads the variable, so no
     /// local (and no register pressure from hundreds of pending values) is needed.
@@ -2381,6 +2415,8 @@ impl<'a> Fast<'a> {
             warn_ok: false,
             warn_id: 0,
             direct: Vec::new(),
+            direct_q: Vec::new(),
+            qin: std::collections::HashSet::new(),
             sunk: std::collections::HashSet::new(),
             inplace: std::collections::HashSet::new(),
             sink_at: HashMap::new(),
@@ -2555,6 +2591,111 @@ impl<'a> Fast<'a> {
                 self.inplace.insert((pre, v));
             }
         }
+    }
+
+    /// Two-plane non-blocking targets stored in place when the unit never reads them (see `direct_q`).
+    pub fn with_direct_q(mut self, d: Vec<(String, usize)>) -> Self {
+        self.direct_q = d;
+        self
+    }
+
+    /// Which two-plane direct candidates this unit may store in place: the ones it never reads (any operation that
+    /// could read one by a route this scan does not see keeps every shadow), and writes only by whole-statement
+    /// non-blocking assignments (no delay, no lvalue concatenation).
+    fn plan_dq(&mut self, entry: BlockId) {
+        if self.direct_q.is_empty()
+            || std::env::var_os("CARC_NO_DQ").is_some()
+            || self.proc.is_some()
+        {
+            return;
+        }
+        let mut ok: std::collections::HashSet<(String, usize)> =
+            self.direct_q.iter().cloned().collect();
+        let key = |me: &mut Self, p: &Place| -> Option<(String, usize)> {
+            match me.resolve(p) {
+                Ok(Loc {
+                    root: Root::QF(pre, v, _) | Root::Field(pre, v, _),
+                    ..
+                }) => Some((pre, v)),
+                _ => None,
+            }
+        };
+        // A straight-line unit (one block, no branch) emits its operations in order: a target all of whose reads come
+        // before its first store is read before the in-place store lands (`r <= r + 1`). A branching unit may read it
+        // after a store on some path: any read keeps the shadow.
+        let mut at: HashMap<ValueId, usize> = HashMap::new();
+        if !self.multi {
+            for (j, v) in self.body.blocks[entry].ops.iter().enumerate() {
+                at.insert(*v, j);
+            }
+        }
+        let mut last_read: HashMap<(String, usize), usize> = HashMap::new();
+        let mut first_write: HashMap<(String, usize), usize> = HashMap::new();
+        for (id, vd) in self.body.values.iter_enumerated() {
+            match &vd.op {
+                Op::Read(p) => match self.resolve(p) {
+                    Ok(l) => {
+                        if let Root::QF(pre, v, _) | Root::Field(pre, v, _) = l.root
+                            && !crate::stat::unsafe_dq("reads")
+                        {
+                            match at.get(&id) {
+                                Some(j) => {
+                                    let e = last_read.entry((pre, v)).or_insert(*j);
+                                    *e = (*e).max(*j);
+                                }
+                                None => {
+                                    ok.remove(&(pre, v));
+                                }
+                            }
+                        }
+                    }
+                    Err(_) => return,
+                },
+                Op::Write { place, kind, .. } => {
+                    let plain = matches!(kind, WriteKind::NonBlocking { delay: None });
+                    match place {
+                        Place::Concat(ps) => {
+                            for q in ps {
+                                if let Some(k) = key(self, q) {
+                                    ok.remove(&k);
+                                }
+                            }
+                        }
+                        _ => {
+                            if let Some(k) = key(self, place) {
+                                if !plain {
+                                    ok.remove(&k);
+                                } else if let Some(j) = at.get(&id) {
+                                    let e = first_write.entry(k).or_insert(*j);
+                                    *e = (*e).min(*j);
+                                }
+                            }
+                        }
+                    }
+                }
+                Op::Const(_)
+                | Op::Un(..)
+                | Op::Bin(..)
+                | Op::Inside(..)
+                | Op::Concat(_)
+                | Op::Replicate(..)
+                | Op::Extract { .. }
+                | Op::ZExt(_)
+                | Op::SExt(_)
+                | Op::Trunc(_)
+                | Op::Cast(_)
+                | Op::Mux(..) => {}
+                Op::SysCall(_, args) if args.iter().all(|a| matches!(a, carc_ir::Arg::Val(_))) => {}
+                _ => return,
+            }
+        }
+        // (a target read in a straight-line unit: every read before the first store)
+        for (k, r) in &last_read {
+            if first_write.get(k).is_none_or(|w| r >= w) {
+                ok.remove(k);
+            }
+        }
+        self.qin = ok;
     }
 
     /// Non-blocking targets handled through a local (see the `direct` field).
@@ -4374,6 +4515,8 @@ impl<'a> Fast<'a> {
         if self.proc.is_some() || (nba && self.fsig.is_some()) {
             return unsup("four-state variable stored by a process or function");
         }
+        // a target stored in place (`plan_dq`): a blocking store of the planes
+        let nba = nba && !self.qin.contains(&(pre.to_string(), v));
         let (qw, w) = (l.root_w, l.w);
         let phys = qf_phys(qw);
         let whole = matches!(l.off, Off::Const(0)) && w == qw;
@@ -6932,6 +7075,7 @@ impl<'a> Fast<'a> {
         } else {
             self.plan_inplace();
         }
+        self.plan_dq(entry);
         self.fname = name.to_string();
         for (id, l) in body.locals.iter_enumerated() {
             if matches!(self.d.types.get(l.ty), Type::Unpacked { .. }) {

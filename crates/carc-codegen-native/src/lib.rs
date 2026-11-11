@@ -538,6 +538,14 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
                             "\n[profile.release.package.{}_c{k}]\nopt-level = {huge_opt}\n",
                             opts.crate_prefix
                         );
+                    } else if (l.big || (l.mid && std::env::var_os("CARC_NO_BIG_OPT").is_none()))
+                        && opt.parse::<u32>().is_ok_and(|o| o > BIG_FN_OPT_LEVEL)
+                    {
+                        let _ = write!(
+                            t,
+                            "\n[profile.release.package.{}_c{k}]\nopt-level = {BIG_FN_OPT_LEVEL}\n",
+                            opts.crate_prefix
+                        );
                     }
                 }
                 t
@@ -649,6 +657,9 @@ fn xs_min_bytes() -> usize {
 
 /// Largest total source of a split design that is built at -O2 instead of `SPLIT_OPT_LEVEL`.
 const SPLIT_O2_MAX_BYTES: usize = 1536 << 20;
+
+/// `opt-level` of a split-design crate that holds a function of `crates::BIG_FN_BYTES` or more (but no megabyte one).
+const BIG_FN_OPT_LEVEL: u32 = 1;
 
 /// `opt-level` of a split-design crate that holds a function of a megabyte or more.
 const HUGE_FN_OPT_LEVEL: u32 = 0;

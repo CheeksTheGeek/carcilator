@@ -33,6 +33,9 @@ use std::collections::HashMap;
 /// gigabytes at -O1.
 pub(crate) const HUGE_FN_BYTES: usize = 1 << 20;
 
+/// A function this big makes its crate a [`Lib::big`] one.
+pub(crate) const BIG_FN_BYTES: usize = 256 << 10;
+
 /// Upper bound of the huge functions that still build at the ordinary split opt-level (see
 /// [`Lib::mid`]); measured: 4.2 MB at -O1 in 5 minutes and 1.8 GB.
 pub(crate) const MID_FN_BYTES: usize = 6 << 20;
@@ -60,8 +63,20 @@ pub(crate) struct Lib {
     pub cold: bool,
     /// Holds only the four-state bodies of units (`split_xs`): built at a lower opt-level, beside the hot code.
     pub low: bool,
+    /// Holds a function or impl of at least [`BIG_FN_BYTES`] (and no [`HUGE_FN_BYTES`] one): LLVM's -O2 pipeline is
+    /// super-linear in function size (XiangShan four-state, one 544 KB dynamic process: 840 s at -O2, 49 s at -O1, same
+    /// crate), so the crate is built at opt-level 1 when the design's default is higher. `CARC_NO_BIG_OPT=1` clears it.
+    pub big: bool,
     /// Indices of the libraries this one imports (all lower than its own index).
     pub deps: Vec<usize>,
+}
+
+/// [`BIG_FN_BYTES`], or `CARC_BIG_FN_BYTES`.
+fn big_fn_bytes() -> usize {
+    std::env::var("CARC_BIG_FN_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(BIG_FN_BYTES)
 }
 
 /// The crate is built at the huge-function opt-level (0): start-up code, or a function over
@@ -1282,12 +1297,21 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             }
             all_mid
         };
+        let big = !huge
+            && std::env::var_os("CARC_NO_BIG_OPT").is_none()
+            && gs.iter().any(|&g| {
+                gnodes[g as usize].iter().any(|&i| {
+                    matches!(nodes[i].kind, Kind::Fn | Kind::Impl)
+                        && nodes[i].text.len() >= big_fn_bytes()
+                })
+            });
         libs.push(Lib {
             src: s,
             huge,
             mid,
             cold: cold_crate[k],
             low: false,
+            big,
             deps,
         });
     }
@@ -1654,6 +1678,7 @@ pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) 
             mid: false,
             cold: false,
             low: k > 0,
+            big: false,
             deps,
         });
     }
@@ -2159,5 +2184,38 @@ mod tests {
             chain(&guarded),
             chain(&all)
         );
+    }
+
+    /// A crate that holds a function of `BIG_FN_BYTES` or more is flagged for the lower opt-level (XiangShan four-state:
+    /// a 544 KB process took 840 s at -O2 and 49 s at -O1); the crates beside it are not. Red first with
+    /// `CARC_NO_BIG_OPT=1`.
+    #[test]
+    fn a_crate_with_a_big_function_is_flagged() {
+        let _g = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut src = String::from("#![allow(unused)]\npub struct W { pub a: u64 }\n");
+        for i in 0..40 {
+            src.push_str(&format!("pub fn small{i}(w: &mut W) {{ w.a += {i}; }}\n"));
+        }
+        src.push_str("pub fn big(w: &mut W) {\n");
+        for i in 0..8000 {
+            src.push_str(&format!(
+                "  w.a = w.a.wrapping_mul({}).wrapping_add({i});\n",
+                i | 1
+            ));
+        }
+        src.push_str("}\nfn main() { let mut w = W { a: 1 }; big(&mut w); }\n");
+        assert!(src.len() > BIG_FN_BYTES);
+        let sp = split(&src, "t", 20_000, 100_000).expect("split");
+        let flagged: Vec<bool> = sp.libs.iter().map(|l| l.big).collect();
+        assert_eq!(flagged.iter().filter(|&&b| b).count(), 1, "{flagged:?}");
+        let k = flagged.iter().position(|&b| b).unwrap();
+        assert!(sp.libs[k].src.contains("pub fn big("));
+        // SAFETY: the tests that set generation-time variables hold `ENV`.
+        unsafe { std::env::set_var("CARC_NO_BIG_OPT", "1") };
+        let off = split(&src, "t", 20_000, 100_000).expect("split");
+        unsafe { std::env::remove_var("CARC_NO_BIG_OPT") };
+        assert!(off.libs.iter().all(|l| !l.big));
     }
 }

@@ -6825,7 +6825,16 @@ impl<'a> Fast<'a> {
                 continue;
             }
             if self.is_q(*v) {
-                return Ok(None);
+                // a four-state clock (`logic clk; always #5 clk = ~clk;`): a typed value, not an integer
+                let (w, _, _) = self.qinfo(*v)?;
+                let _ = writeln!(
+                    decl,
+                    "let mut v{}: {} = {}::zero();",
+                    v.index(),
+                    quad::qty(w),
+                    quad::qpath(w)
+                );
+                continue;
             }
             let (w, _) = w_of(self.d, vd.ty)?;
             let _ = writeln!(decl, "let mut v{}: {} = 0;", v.index(), ty(w));
@@ -6844,6 +6853,9 @@ impl<'a> Fast<'a> {
                 "fn tkp{pid}() -> u64 {{\n(f64::from_bits({:#x}u64) * {tf}u64 as f64).round().max(0.0) as u64\n}}\n\nfn tk{pid}(w: &mut World, k: &mut Kernel<World>) {{\n{decl}{toggle}}}\n\n",
                 r.to_bits()
             )));
+        }
+        if self.is_q(amount) {
+            return Ok(None);
         }
         let n = self.vn(amount);
         Ok(Some(format!(

@@ -113,6 +113,22 @@ fn dynamic_processes_with_calls_waits_loops_and_branches_on_x() {
 }
 
 #[test]
+fn four_state_clock_generator_is_a_tick() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xdyn_clock.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xdyn_clock");
+    assert_eq!(want, got, "native differs from the interpreter");
+    let out = got.1;
+    assert!(out.contains("cnt "), "{out}");
+    assert!(
+        last_source().contains("new_tick"),
+        "the four-state clock generator is still a thread"
+    );
+}
+
+#[test]
 fn x_before_reset() {
     reducer("xspec_x_before_reset", true);
 }

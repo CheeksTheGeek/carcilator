@@ -482,6 +482,12 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     /// The vector (for the operations and the formatting that stay on `BitVec`).
     pub fn to_bv(self) -> BitVec {
         let k = W.div_ceil(64).max(1) as usize;
+        if k <= 2 {
+            // no heap vector for the narrow values of the dynamic bodies
+            let v = [self.v.limb(0), self.v.limb(1)];
+            let u = [self.u.limb(0), self.u.limb(1)];
+            return BitVec::from_planes(W, &v[..k], &u[..k]);
+        }
         let v: Vec<u64> = (0..k).map(|i| self.v.limb(i)).collect();
         let u: Vec<u64> = (0..k).map(|i| self.u.limb(i)).collect();
         BitVec::from_planes(W, &v, &u)

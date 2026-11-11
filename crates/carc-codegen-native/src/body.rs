@@ -3739,7 +3739,8 @@ impl<'a, 'b> Em<'a, 'b> {
             let _ = writeln!(self.out, "l{i} = {e};");
             return Ok(());
         }
-        if self.emit_store_typed(place, value, kind)? || self.emit_store_typed_q(place, value, kind)?
+        if self.emit_store_typed(place, value, kind)?
+            || self.emit_store_typed_q(place, value, kind)?
         {
             return Ok(());
         }
@@ -5708,29 +5709,29 @@ impl<'a, 'b> Em<'a, 'b> {
                         q[ci].clone()
                     } else {
                         label
-                        .items
-                        .iter()
-                        .map(|it| match it {
-                            CaseItem::Value(i) if all_int => {
-                                let (wv, _) = self.tv(*value).unwrap_or((1, false));
-                                let (wi, _) = self.tv(*i).unwrap_or((1, false));
-                                let mw = wv.max(wi);
-                                format!(
-                                    "{} == {}",
-                                    crate::fast::conv(&v, wv, mw),
-                                    crate::fast::conv(&self.fld(*i), wi, mw)
-                                )
-                            }
-                            CaseItem::Value(i) => {
-                                format!("ops::case_match({m}, &{v}, &{})", self.vn(*i))
-                            }
-                            CaseItem::Range(lo, hi) => format!(
-                                "ops::case_range(&{v}, &{}, &{}, {signed})",
-                                self.vn(*lo),
-                                self.vn(*hi)
-                            ),
-                        })
-                        .collect()
+                            .items
+                            .iter()
+                            .map(|it| match it {
+                                CaseItem::Value(i) if all_int => {
+                                    let (wv, _) = self.tv(*value).unwrap_or((1, false));
+                                    let (wi, _) = self.tv(*i).unwrap_or((1, false));
+                                    let mw = wv.max(wi);
+                                    format!(
+                                        "{} == {}",
+                                        crate::fast::conv(&v, wv, mw),
+                                        crate::fast::conv(&self.fld(*i), wi, mw)
+                                    )
+                                }
+                                CaseItem::Value(i) => {
+                                    format!("ops::case_match({m}, &{v}, &{})", self.vn(*i))
+                                }
+                                CaseItem::Range(lo, hi) => format!(
+                                    "ops::case_range(&{v}, &{}, &{}, {signed})",
+                                    self.vn(*lo),
+                                    self.vn(*hi)
+                                ),
+                            })
+                            .collect()
                     };
                     let cond = if conds.is_empty() {
                         "false".to_string()

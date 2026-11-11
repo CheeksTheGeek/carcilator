@@ -67,7 +67,12 @@ impl<'a, 'b> Em<'a, 'b> {
             return Some(self.fld(v));
         }
         let (w, _) = self.tv(v)?;
-        Some(format!("{}::raw({} as {}, 0)", qpath(w), self.fld(v), tyn(w)))
+        Some(format!(
+            "{}::raw({} as {}, 0)",
+            qpath(w),
+            self.fld(v),
+            tyn(w)
+        ))
     }
 
     /// The value as a `Qn` of `m` bits: cut, or zero extended (sign extended when `signed`).
@@ -289,7 +294,11 @@ impl<'a, 'b> Em<'a, 'b> {
                 else {
                     return Ok(false);
                 };
-                format!("{}::mux::<{}, {wc}>({cx}, {x}, {y})", qpath(w), plane_ty(wc))
+                format!(
+                    "{}::mux::<{}, {wc}>({cx}, {x}, {y})",
+                    qpath(w),
+                    plane_ty(wc)
+                )
             }
             _ => return Ok(false),
         };
@@ -455,10 +464,7 @@ impl<'a, 'b> Em<'a, 'b> {
             format!("if k.watched({c}) {{ k.notify({c}, &{back}.to_bv()); }}{dirty}")
         };
         if !nba {
-            let _ = writeln!(
-                self.out,
-                "'{l}: {{ {lines} let q = {q}; {store} {tail} }}"
-            );
+            let _ = writeln!(self.out, "'{l}: {{ {lines} let q = {q}; {store} {tail} }}");
         } else if packed && !pr.narr {
             // a typed queue entry (no box): the planes packed into one `u128`
             let t = tyn(2 * sw);
@@ -486,11 +492,13 @@ impl<'a, 'b> Em<'a, 'b> {
         cm: CaseMode,
     ) -> Option<Vec<Vec<String>>> {
         let (wv, _) = self.qw(value)?;
-        if self.tq(value).is_none() && !cases.iter().any(|(l, _)| {
-            l.items
-                .iter()
-                .any(|it| matches!(it, CaseItem::Value(i) if self.tq(*i).is_some()))
-        }) {
+        if self.tq(value).is_none()
+            && !cases.iter().any(|(l, _)| {
+                l.items
+                    .iter()
+                    .any(|it| matches!(it, CaseItem::Value(i) if self.tq(*i).is_some()))
+            })
+        {
             // all integers: the integer code compares them
             return None;
         }

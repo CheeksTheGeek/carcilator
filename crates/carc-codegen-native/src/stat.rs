@@ -471,7 +471,15 @@ fn dual_unit(
                 if ranges.len() <= 8 {
                     ts.extend(ranges.iter().map(|(a, b)| {
                         // limbs of the unknown plane `qx<N>`
-                        let _ = k;
+                        // the limbs cover the whole plane: the plane is non-zero exactly when the bitmap bit is set
+                        // (the invariant `CARC_XB_CHECK` verifies), so the test is the bit, not a scan of the limbs
+                        if *a == 0
+                            && *b + 1 == k
+                            && std::env::var_os("CARC_NO_WHOLE_PLANE_BIT").is_none()
+                            && let Some(bt) = crate::fast::xb_test(pre, *v)
+                        {
+                            return bt;
+                        }
                         let t = if a == b {
                             format!("{pre}.qx{v}[{a}]")
                         } else {

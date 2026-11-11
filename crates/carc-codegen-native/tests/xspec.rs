@@ -183,6 +183,18 @@ fn wide_variables_are_read_and_written_on_their_planes() {
         "a packed copy of a wide variable in front of a select or a store: {bad:?}"
     );
 }
+/// A unit that reads a whole wide variable at a run-time index tests the X-present bit of the variable, not a scan of its
+/// unknown limbs: the plane is non-zero exactly when the bit is set, so the scan of all the limbs says the same
+/// (`CARC_NO_WHOLE_PLANE_BIT=1` at generation time brings the scans back and fails this test).
+#[test]
+fn a_test_of_a_whole_unknown_plane_is_the_bitmap_bit() {
+    reducer("xgap_icloop", true);
+    let src = last_source();
+    assert!(
+        !src.contains("iter().fold(0u64"),
+        "a whole unknown plane is scanned limb by limb in a guard"
+    );
+}
 #[test]
 fn loop_counters_in_range() {
     reducer("xgap_loop_ok", true);

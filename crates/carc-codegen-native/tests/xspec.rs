@@ -59,6 +59,11 @@ fn elaborate_with(path: &std::path::Path, four: bool, x0: bool) -> carc_ir::Desi
 /// where `expect_x` says so, and the static partition equals the one of `--two-state`.
 fn reducer(name: &str, expect_x: bool) -> String {
     let _env = env_lock();
+    reducer_locked(name, expect_x)
+}
+
+/// [`reducer`] for a caller that holds `env_lock` (it sets a generation-time switch around the run).
+fn reducer_locked(name: &str, expect_x: bool) -> String {
     // the X-present bitmap is verified against the unknown planes after every evaluation (lane v8-xsplitB)
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
@@ -1074,7 +1079,12 @@ fn index_select_loops_over_four_state_invariants_skip_to_the_next_match() {
 /// interpreter with X in the data and the enables.
 #[test]
 fn many_changed_flags_come_back_from_the_out_of_line_slow_sequence() {
-    reducer("xtwin_many_groups", true);
+    let _env = env_lock();
+    // the clusters of a four-state design hold 10 steps: the 32 of the two-state size are what holds more than 40 reader groups
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_CLUSTER", "32") };
+    reducer_locked("xtwin_many_groups", true);
+    unsafe { std::env::remove_var("CARC_CLUSTER") };
     let src = last_source();
     assert!(
         src.contains("(fx >> 40) & 1"),

@@ -99,8 +99,8 @@ which repeats far better. 4 CPUs (16-19) unless noted.
 | post-LLVM IR lines, `n_top` | 0.54 M | 4.28 M | 2.52 M | |
 | `dhry` +iterations=100, LRM default with the TRST fix, `instructions:u` | | 11 715 796 518 | 11 712 311 671 (-0.03 %) | |
 
-`dhry` stdout is byte-identical between base and new (md5). Four-state EL2 now builds in 7.5x Verilator's wall (was 12.4x with these runs' numbers; 18x in the 8-CPU harness run: 158 s against 12.7 s)
-and 5.9x its CPU (230 / 38.8); two-state EL2 is 1.7x / 2.0x of Verilator's (21.6 / 78.9 against 12.7 / 38.8; on 8 CPUs).
+`dhry` stdout is byte-identical between base and new (md5). Four-state EL2 now builds in 7.5x Verilator's wall (base: 12.4x in the 8-CPU run, 18x in the contended 4-CPU run)
+and 5.9x its CPU (230 / 38.8; base 6.3x-7.4x); two-state EL2 is 1.7x / 2.0x of Verilator's (21.6 / 78.9 against 12.7 / 38.8; on 8 CPUs).
 
 **XiangShan `mini-chisel6`** (one build per row; the base four-state row is v67's, on 8 CPUs, which is why its wall is not comparable with mine)
 

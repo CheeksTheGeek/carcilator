@@ -832,7 +832,6 @@ pub fn run(opts: &Options, design: &sv_lang::Design, diag: &mut Diag) -> i32 {
         &carc_codegen_native::TraceUnrollConfig::default(),
     );
     carc_codegen_native::fold_parity(&mut d);
-    carc_codegen_native::fold_bit_lanes(&mut d, opts.trace);
     // `--protect-lib`: the names inside the library are keyed hashes (the ports keep theirs: they
     // are the interface).
     let mut d = if opts.flag("protect-ids") {

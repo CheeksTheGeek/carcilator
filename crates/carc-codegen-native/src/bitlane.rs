@@ -72,14 +72,76 @@ pub struct Stats {
     pub lane_procs: usize,
 }
 
-/// Run both passes on every definition of `d`; returns the counters. `traced`: every variable is
-/// observable (a waveform is written), so no wire is removed.
+/// Whether pass A (wire substitution) runs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Wires {
+    /// By the size of the state: like the design-level wire substitution of `gate.rs` (a design whose
+    /// state fits twice the L1d, or is far bigger than the L2, loses more than it gains from folding
+    /// wires: the readers lose the cutoff at the wire), see [`state_estimate`].
+    Auto,
+    /// Always.
+    On,
+    /// Never.
+    Off,
+}
+
+/// Bytes of the state struct of a single-instance design, estimated from its variables (scalars of
+/// at most 128 bits by their native size, wider ones by their limbs, unpacked arrays of at most 4 KB
+/// inline): within 15 % of the real `struct D0` on BlackParrot (196 / 192 KB), Vortex (109 / 94),
+/// VeeR-EL2 (31 / 34) and OpenTitan (371 / 397).
+pub fn state_estimate(d: &Design) -> usize {
+    fn size(types: &TypeTable, t: carc_ir::TypeId) -> usize {
+        if let Some(b) = types.bits_info(t) {
+            return match b.width {
+                0..=8 => 1,
+                9..=16 => 2,
+                17..=32 => 4,
+                33..=64 => 8,
+                65..=128 => 16,
+                w => (w as usize).div_ceil(64) * 8,
+            };
+        }
+        if let carc_ir::Type::Unpacked { elem, range } = types.get(t) {
+            let n = size(types, *elem) * range.len() as usize;
+            return if n <= 4096 { n } else { 0 };
+        }
+        0
+    }
+    let mut n = 0;
+    for inst in d.insts.iter() {
+        n += d.defs[inst.def]
+            .vars
+            .iter()
+            .filter(|v| !matches!(v.kind, VarKind::Param { .. }))
+            .map(|v| size(&d.types, v.ty))
+            .sum::<usize>();
+    }
+    n
+}
+
+/// Run both passes on every definition of `d` (wire substitution by [`Wires::Auto`]); returns the
+/// counters. `traced`: every variable is observable (a waveform is written), so no wire is removed.
 pub fn fold_bit_lanes(d: &mut Design, traced: bool) -> Stats {
+    fold_bit_lanes_with(d, traced, Wires::Auto)
+}
+
+/// [`fold_bit_lanes`] with the wire substitution forced on or off.
+pub fn fold_bit_lanes_with(d: &mut Design, traced: bool, wires: Wires) -> Stats {
     let mut st = Stats::default();
     if std::env::var_os("CARC_NO_BITLANE").is_some() {
         return st;
     }
-    let pass_a = std::env::var_os("CARC_NO_BITLANE_A").is_none() && !traced;
+    let auto = d.insts.len() == 1 && {
+        let n = state_estimate(d);
+        (crate::gate::BIG_STATE_BYTES..=crate::gate::HUGE_STATE_BYTES).contains(&n)
+    };
+    let pass_a = std::env::var_os("CARC_NO_BITLANE_A").is_none()
+        && !traced
+        && match wires {
+            Wires::On => true,
+            Wires::Off => false,
+            Wires::Auto => auto,
+        };
     let pins = hier_pins(d);
     let Design { types, defs, .. } = d;
     for (di, def) in defs.iter_mut().enumerate() {
@@ -90,7 +152,7 @@ pub fn fold_bit_lanes(d: &mut Design, traced: bool) -> Stats {
         let mut removed = vec![false; def.procs.len()];
         if pass_a {
             for _ in 0..4 {
-                let n = wires(types, def, hier, &mut removed, &mut st);
+                let n = fold_wires(types, def, hier, &mut removed, &mut st);
                 if n == 0 {
                     break;
                 }
@@ -475,7 +537,7 @@ fn selects_only(body: &Body, store: ValueId) -> bool {
 }
 
 /// Pass A. Returns the number of wires substituted.
-fn wires(
+fn fold_wires(
     types: &mut TypeTable,
     def: &mut carc_ir::Definition,
     hier: &HashSet<usize>,
@@ -485,6 +547,7 @@ fn wires(
     let driven: HashSet<usize> = def.drives.iter().map(|(p, _)| p.index()).collect();
     let shared = shared_bodies(def);
     let u = index_uses(types, def, hier, &driven, &shared);
+    let comp = scc(def, removed);
     // candidates
     struct Cand {
         g: VarId,
@@ -582,6 +645,10 @@ fn wires(
         let Some((rd, ..)) = slice_store(types, def, rb, rst) else {
             no!("reader store")
         };
+        // a wire that feeds a variable on a cycle (a tree kept in one vector) keeps its cutoff
+        if comp[rd.index()] == u32::MAX || hier.contains(&rd.index()) {
+            no!("reader destination on a cycle")
+        }
         let mut bad = false;
         for d in &ds {
             let body = &def.bodies[def.procs[carc_ir::ProcId::new(d.0)].body];

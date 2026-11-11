@@ -59,7 +59,7 @@ fn check(
         d = carc_schedule::flatten::flatten(&d).expect("flatten").design;
     }
     let before = procs(&d);
-    let st = carc_codegen_native::fold_bit_lanes(&mut d, false);
+    let st = carc_codegen_native::fold_bit_lanes_with(&mut d, false, carc_codegen_native::BitLaneWires::On);
     carc_ir::verify(&d).expect("rewritten design verifies");
     let got = run_generated(&d, name);
     assert_eq!(want, got, "{name}: native differs from the interpreter");

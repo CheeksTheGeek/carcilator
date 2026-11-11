@@ -1,5 +1,5 @@
-import pickle,collections,re,sys,bisect
-M='/mnt/ssd/carc-lanes/v8-codesz/rm/dbg/BlackParrot/1x1/nat/.Vsim_rsn/c/n_top/src/main.rs'
+import pickle,collections,re,sys,bisect,os
+M=os.environ.get('MAINRS','rm/dbg/BlackParrot/1x1/nat/.Vsim_rsn/c/n_top/src/main.rs')
 L=open(M,errors='replace').read().split('\n')
 # enclosing top-level fn per line (col-0 'fn'/'pub fn'/'pub(crate) fn'/'unsafe fn')
 starts=[];names=[]
@@ -35,12 +35,14 @@ def cls(t,kind,leaf_nonmain):
     if re.search(r'^s\.g\d+\.v\d+ = v\d+;$|^fv\d+ = v\d+;$|^v\d+ = s\.g|^let v\d+: \w+ = s\.g\d+\.v\d+;|^let v\d+: \w+ = fv',t): return 'plain load/store/copy'
     if t=='?LINE0': return 'no line info'
     return 'other ALU / expression'
-rep=pickle.load(open('/mnt/ssd/carc-lanes/v8-codesz/units-base.pkl','rb'))
+rep=pickle.load(open(os.environ.get('UNITS','units-base.pkl'),'rb'))
 repb=collections.Counter()
 tabs={'all':collections.Counter(),'le0.5':collections.Counter(),'le0.1':collections.Counter()}
 kinds=collections.defaultdict(collections.Counter)
 u0c=collections.defaultdict(lambda:[set(),0])
+DYN=os.environ.get('WEIGHT')=='dyn'
 for a,r,fr in o:
+    W_=W*r if DYN else W
     leaf_nm=None;t=None;lnn=None;encl_n=None
     # leaf main.rs frame
     p0=fr[0][1]
@@ -85,14 +87,14 @@ for a,r,fr in o:
         ln_=int(mainfr[2]) if mainfr[2] not in('?','0') else 0; rp=rep.get(ln_)
         key='unit repeated>=4x in cluster' if rp and rp[0]>=4 else ('unit in cluster (shape unique/few)' if rp else 'not in a unit (header/tail/helpers)')
     else: key='no main.rs line'
-    repb[(key,'all')]+=W
-    if r_<=0.5: repb[(key,'le0.5')]+=W
+    repb[(key,'all')]+=W_
+    if r_<=0.5: repb[(key,'le0.5')]+=W_
     for key,cond in (('all',True),('le0.5',r_<=0.5),('le0.1',r_<=0.1)):
-        if cond: tabs[key][c]+=W
-    kinds[own][c]+=W
+        if cond: tabs[key][c]+=W_
+    kinds[own][c]+=W_
     if any(fn.startswith('u0_') for fn,*_ in fr) and own in('dc','crun','ccm','dw'):
         for fn,*_ in fr:
-            if fn.startswith('u0_'): u0c[fn][0].add(outer); u0c[fn][1]+=W; break
+            if fn.startswith('u0_'): u0c[fn][0].add(outer); u0c[fn][1]+=W_; break
 tot={k:sum(v.values()) for k,v in tabs.items()}
 print('executed bytes: all %d, rate<=0.5: %d, rate<=0.1: %d'%(tot['all'],tot['le0.5'],tot['le0.1']))
 print('%-52s %9s %6s %9s %6s %9s'%('origin class','all','%','<=0.5','%','<=0.1'))

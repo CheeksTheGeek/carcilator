@@ -209,13 +209,13 @@ build failed on the `u32` flag overflow, section 2 item 4, and was rebuilt), def
 
 ## 6. Continued in v8-xfwd (copy forwarding, cluster flags, X-live bodies)
 
-Base 48979e30 (= the tree above). Same measurements (`instructions:u`, EL2 dhry +iterations=100, harness builds; Verilator and ours in one session):
+Base 48979e30 (= the tree above). Same measurements (`instructions:u`, EL2 dhry +iterations=100, harness builds, the base rebuilt from the generated crate with the same flags (instructions equal to the xtwin figures); cycles: minimum of 7 interleaved runs on CPU 26, whose SMT sibling is shared with another lane: noisy; Verilator ts 1.580 G in the same session):
 
 | EL2 dhry 100 | instr:u base | instr:u now | / ts now | min cycles:u now (noisy, one SMT-shared CPU) | / Verilator ts |
 |---|---:|---:|---:|---:|---:|
-| ours `--two-state` | 3.448 G | 3.448 G (generated code byte-identical, EL2 and BlackParrot 1x1) | 1.00 | see the hand-back | |
-| x0 | 4.845 G | 4.353 G (-10.2 %) | 1.26 | | |
-| LRM default (TRST fix) | 6.211 G | 5.823 G (-6.2 %) | 1.69 | | |
+| ours `--two-state` | 3.448 G | 3.448 G (generated code byte-identical, EL2 and BlackParrot 1x1) | 1.00 | 1.043 G | 0.66 |
+| x0 | 4.845 G | 4.353 G (-10.2 %) | 1.26 | 1.481 G (base 1.627 G) | 0.94 (base 1.03) |
+| LRM default (TRST fix) | 6.211 G | 5.823 G (-6.2 %) | 1.69 | 2.166 G (base 2.279 G) | 1.37 (base 1.44) |
 | XuanTie-E902 cmark +iterations=20, LRM default | 5.490e11 | 4.455e11 (-19 %), stdout identical | | | |
 
 Changes (generation-time switches off with `CARC_NO_*`, one reducer each, red with its rule broken):

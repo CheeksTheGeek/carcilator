@@ -1289,3 +1289,17 @@ fn without_block_dominance_the_dedup_reducer_fails() {
     unsafe { std::env::remove_var("CARC_XDEDUP_UNSAFE") };
     assert_ne!(want, got, "{name}: ignoring the blocks changed nothing");
 }
+
+/// lane v8-xfwd: a two-state design with a four-state net (Verilator's `t_tri_cond_eqcase_with_1`) has no split two-plane variables, so the
+/// any-changed flag `xf` is not declared there; the generated crate must still build and run like the interpreter.
+#[test]
+fn a_two_state_design_with_a_tristate_net_builds_without_the_xf_flag() {
+    let _env = env_lock();
+    let name = "xfwd_tri2s";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, false, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(got.1.contains("n=6"), "{}", got.1);
+}

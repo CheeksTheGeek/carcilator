@@ -8306,6 +8306,9 @@ fn plan_with(
                     }
                 }
             }
+            // `xf` exists only where a design has split two-plane variables (a two-state design with a four-state net has a
+            // fast branch that can bail out and no flag to name): every use below follows this one decision
+            let xf_decl = late && xf_on() && !crate::fast::qsplit_vars().is_empty();
             if late {
                 for gi in 0..groups.len() {
                     let _ = write!(a, "let mut f{gi} = false; ");
@@ -8314,7 +8317,7 @@ fn plan_with(
                 // whose value planes sit in a region block: those flags need no test of their own in the any-changed
                 // condition (`CARC_NO_XF=1` keeps one test per flag)
                 // (a two-state design has no unknown planes: its clusters stay as they were)
-                if xf_on() && !crate::fast::qsplit_vars().is_empty() {
+                if xf_decl {
                     a.push_str("let mut xf = false; ");
                 }
             }
@@ -8375,7 +8378,7 @@ fn plan_with(
                     let (px, t, z) = crate::fast::plane_x(*v).expect("split variable");
                     let _ = write!(decls, "let mut ox{j}: {t} = {z}; ");
                     let _ = write!(loads, "ox{j} = carcilator_rt::native::quad::xld(&{px}); ");
-                    if si == 0 && xf_on() {
+                    if si == 0 && xf_decl {
                         let _ = write!(
                             cmps,
                             "{{ let xc = carcilator_rt::native::quad::xne(&{px}, &ox{j}); f{gi} |= xc; {}}} ",
@@ -8583,7 +8586,7 @@ fn plan_with(
                         let flag = xouts.iter().find(|(_, _, x)| x == v).map_or(
                             String::new(),
                             |(_, gi, _)| {
-                                if xf_on() && !xf_unsafe() {
+                                if xf_decl && !xf_unsafe() {
                                     format!(" f{gi} = true; xf = true;")
                                 } else {
                                     format!(" f{gi} = true;")
@@ -8609,7 +8612,7 @@ fn plan_with(
                     let all: String = if late {
                         (0..groups.len())
                             .map(|gi| format!("f{gi} = true; "))
-                            .chain((xf_on() && !xf_unsafe()).then(|| "xf = true; ".to_string()))
+                            .chain((xf_decl && !xf_unsafe()).then(|| "xf = true; ".to_string()))
                             .collect()
                     } else {
                         String::new()
@@ -8735,7 +8738,7 @@ fn plan_with(
                                 .enumerate()
                                 .map(|(j, f)| format!("{f} |= (fx >> {j}) & 1 != 0; "))
                                 .collect();
-                            let xf = if xf_on() && !xf_unsafe() && late {
+                            let xf = if xf_decl && !xf_unsafe() {
                                 "xf |= fx != 0; "
                             } else {
                                 ""
@@ -9015,7 +9018,7 @@ fn plan_with(
                         if js.iter().any(|j| !in_region(outs[*j])) {
                             conds.push(format!("f{gi}"));
                         } else if js.iter().any(|j| xouts.iter().any(|x| x.0 == *j)) {
-                            if xf_on() {
+                            if xf_decl {
                                 need_xf = true;
                             } else {
                                 conds.push(format!("f{gi}"));

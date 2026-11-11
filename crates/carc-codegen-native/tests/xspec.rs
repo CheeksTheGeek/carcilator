@@ -1195,3 +1195,42 @@ fn without_the_unknown_plane_flag_the_cluster_change_reducers_fail() {
         "no cluster reducer saw the unknown-plane flag missing"
     );
 }
+
+/// lane v8-xfwd: constant-control loops in `always_comb` bodies of a four-state design are fully unrolled (the positions of the selects and
+/// stores become constants; the generic limb code of a run-time position is gone from the four-state body). Native equals the
+/// interpreter with X and Z in the data and the selects, an X select index, and a loop whose branch depends on data (left as written).
+/// `CARC_NO_UNROLL_COMB=1` (generation time) keeps the loops: fewer are rewritten and this test fails.
+#[test]
+fn constant_control_loops_of_comb_blocks_unroll_in_four_state_designs() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let name = "xfwd_unroll";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let cfg = carc_codegen_native::TraceUnrollConfig::default();
+    let mut d_off = elaborate_with(&path, true, false);
+    let restore = std::env::var_os("CARC_NO_UNROLL_COMB");
+    unsafe { std::env::set_var("CARC_NO_UNROLL_COMB", "1") };
+    let n_off = carc_codegen_native::unroll_const_loops(&mut d_off, &cfg);
+    unsafe {
+        match &restore {
+            Some(v) => std::env::set_var("CARC_NO_UNROLL_COMB", v),
+            None => std::env::remove_var("CARC_NO_UNROLL_COMB"),
+        }
+    }
+    let mut d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let n = carc_codegen_native::unroll_const_loops(&mut d, &cfg);
+    carc_ir::verify(&d).expect("rewritten design verifies");
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: the output has no X and Z:\n{}",
+        got.1
+    );
+    assert!(
+        n >= n_off + 3,
+        "the comb loops are not unrolled ({n} loops, {n_off} with the switch)"
+    );
+}

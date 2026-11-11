@@ -8376,13 +8376,13 @@ fn plan_with(
                     if si == 0 && xf_on() {
                         let _ = write!(
                             cmps,
-                            "{{ let xc = carcilator_rt::native::quad::xld(&{px}) != ox{j}; f{gi} |= xc; {}}} ",
+                            "{{ let xc = carcilator_rt::native::quad::xne(&{px}, &ox{j}); f{gi} |= xc; {}}} ",
                             if xf_unsafe() { "" } else { "xf |= xc; " }
                         );
                     } else {
                         let _ = write!(
                             cmps,
-                            "f{gi} |= carcilator_rt::native::quad::xld(&{px}) != ox{j}; "
+                            "f{gi} |= carcilator_rt::native::quad::xne(&{px}, &ox{j}); "
                         );
                     }
                 }

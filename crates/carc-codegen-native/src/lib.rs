@@ -34,6 +34,7 @@ mod guard;
 mod hier;
 mod hot;
 mod idxsel;
+mod loopr;
 mod inittab;
 pub mod inline_rust;
 mod nbalatch;

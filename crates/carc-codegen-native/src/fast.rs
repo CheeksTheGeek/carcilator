@@ -1917,6 +1917,8 @@ pub(crate) struct Fast<'a> {
     /// Guarded scans of the unit (`scan.rs`) and the block being emitted.
     scans: Vec<scan::ScanPlan>,
     cur_blk: usize,
+    /// Ranges of the counters of constant-bound loops of the body (`loopr.rs`), computed at the first select.
+    loopr: std::cell::OnceCell<crate::loopr::LoopRanges>,
     /// Facts that hold in every path to a block (`guard.rs`), and whether the blocks are being emitted.
     gfacts: HashMap<usize, Vec<crate::guard::Atom>>,
     in_blk: bool,
@@ -2353,6 +2355,7 @@ impl<'a> Fast<'a> {
             aggq: HashMap::new(),
             written: None,
             cur_blk: 0,
+            loopr: std::cell::OnceCell::new(),
             gfacts: HashMap::new(),
             in_blk: false,
             rd: Vec::new(),
@@ -4162,6 +4165,13 @@ impl<'a> Fast<'a> {
                     Some(h) => fit(Some((0, h))),
                     None => ty_range,
                 }
+            }
+            // a read of a counter of a constant-bound loop (`loopr.rs`), where the block is inside the loop
+            Op::Read(Place::Local(_)) => {
+                let lr = self
+                    .loopr
+                    .get_or_init(|| crate::loopr::analyse(self.body, &self.d.types));
+                fit(lr.range(v, self.cur_blk))
             }
             _ => ty_range,
         })

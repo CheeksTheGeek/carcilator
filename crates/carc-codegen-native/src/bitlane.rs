@@ -80,26 +80,17 @@ pub fn fold_bit_lanes(d: &mut Design, traced: bool) -> Stats {
         return st;
     }
     let pass_a = std::env::var_os("CARC_NO_BITLANE_A").is_none() && !traced;
-    // variables named from another definition (`Place::Hier`) are observable too
-    let mut hier: HashSet<usize> = HashSet::new();
-    for def in d.defs.iter() {
-        for body in def.bodies.iter() {
-            for blk in body.blocks.iter() {
-                for &v in &blk.ops {
-                    carc_opt::util::op_places(&body.values[v].op, &mut |p| hier_vars(p, &mut hier));
-                }
-            }
-        }
-    }
+    let pins = hier_pins(d);
     let Design { types, defs, .. } = d;
-    for def in defs.iter_mut() {
+    for (di, def) in defs.iter_mut().enumerate() {
         if def.procs.len() < 4 || !def_ok(def) {
             continue;
         }
+        let hier = &pins[di];
         let mut removed = vec![false; def.procs.len()];
         if pass_a {
             for _ in 0..4 {
-                let n = wires(types, def, &hier, &mut removed, &mut st);
+                let n = wires(types, def, hier, &mut removed, &mut st);
                 if n == 0 {
                     break;
                 }
@@ -113,15 +104,78 @@ pub fn fold_bit_lanes(d: &mut Design, traced: bool) -> Stats {
     st
 }
 
-fn hier_vars(p: &Place, out: &mut HashSet<usize>) {
+fn hier_vars(p: &Place, out: &mut Vec<(carc_ir::HierPath, usize)>) {
     match p {
-        Place::Hier(_, v) => {
-            out.insert(v.index());
-        }
+        Place::Hier(path, v) => out.push((path.clone(), v.index())),
         Place::Index(b, _) | Place::Slice(b, ..) | Place::Field(b, _) => hier_vars(b, out),
         Place::Concat(ps) => ps.iter().for_each(|p| hier_vars(p, out)),
         _ => {}
     }
+}
+
+/// Per definition, the variables some other instance names (`Place::Hier`, an aliased port):
+/// they are observable. A path that does not resolve pins the variable number in every definition.
+fn hier_pins(d: &Design) -> Vec<HashSet<usize>> {
+    let mut pins: Vec<HashSet<usize>> = vec![HashSet::new(); d.defs.len()];
+    let mut anywhere: HashSet<usize> = HashSet::new();
+    // the paths each definition's bodies name
+    let mut named: Vec<Vec<(carc_ir::HierPath, usize)>> = Vec::with_capacity(d.defs.len());
+    for def in d.defs.iter() {
+        let mut v = Vec::new();
+        for body in def.bodies.iter() {
+            for blk in body.blocks.iter() {
+                for &o in &blk.ops {
+                    carc_opt::util::op_places(&body.values[o].op, &mut |p| hier_vars(p, &mut v));
+                }
+                carc_opt::util::term_places(&blk.term, &mut |p| hier_vars(p, &mut v));
+            }
+        }
+        for p in def.procs.iter() {
+            if let Sensitivity::Explicit(e) = &p.sens {
+                for t in &e.terms {
+                    hier_vars(&t.place, &mut v);
+                }
+            }
+        }
+        v.sort_by(|a, b| (a.1, &a.0.steps).cmp(&(b.1, &b.0.steps)));
+        v.dedup();
+        named.push(v);
+    }
+    for (iid, inst) in d.insts.iter_enumerated() {
+        for (path, v) in &named[inst.def.index()] {
+            match carc_analyze::slots::resolve_path(d, iid, path) {
+                Some(t) => {
+                    pins[d.insts[t].def.index()].insert(*v);
+                }
+                None => {
+                    anywhere.insert(*v);
+                }
+            }
+        }
+        for pb in &inst.ports {
+            match pb {
+                carc_ir::PortBinding::Alias { port, target } => {
+                    pins[inst.def.index()].insert(port.index());
+                    let from = inst.parent.unwrap_or(iid);
+                    match carc_analyze::slots::resolve_path(d, from, &target.path) {
+                        Some(t) => {
+                            pins[d.insts[t].def.index()].insert(target.var.index());
+                        }
+                        None => {
+                            anywhere.insert(target.var.index());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if !anywhere.is_empty() {
+        for p in pins.iter_mut() {
+            p.extend(anywhere.iter().copied());
+        }
+    }
+    pins
 }
 
 /// A definition whose processes may be renumbered: no body names a process (`disable <block>`).
@@ -439,28 +493,44 @@ fn wires(
         drivers: Vec<(usize, ValueId, u64, u32, ValueId)>,
     }
     let mut cands: Vec<Cand> = Vec::new();
+    let log = std::env::var_os("CARC_BITLANE_LOG").is_some();
+    let mut why: BTreeMap<&'static str, usize> = BTreeMap::new();
+    macro_rules! no {
+        ($r:expr) => {{
+            if log {
+                *why.entry($r).or_default() += 1;
+            }
+            continue;
+        }};
+    }
     for (g, var) in def.vars.iter_enumerated() {
         let i = g.index();
-        if u.pinned[i]
-            || u.writes[i].is_empty()
-            || u.reads[i].len() != 1
-            || !matches!(var.kind, VarKind::Net { .. } | VarKind::Variable { .. })
+        if u.writes[i].is_empty() {
+            continue;
+        }
+        if u.pinned[i] {
+            no!("pinned")
+        }
+        if u.reads[i].len() != 1 {
+            no!("reads != 1")
+        }
+        if !matches!(var.kind, VarKind::Net { .. } | VarKind::Variable { .. })
             || var.attrs.public
             || var.attrs.forceable
             || var.attrs.proc_tri
             || var.attrs.public_rd
         {
-            continue;
+            no!("kind/attrs")
         }
         let Some(gw) = plain_two_state(types, var.ty) else {
-            continue;
+            no!("type")
         };
         let (reader, read) = u.reads[i][0];
         if reader == usize::MAX || removed[reader] {
-            continue;
+            no!("reader shared/removed")
         }
         let Some(rst) = simple_assign(def, reader, &driven, &shared) else {
-            continue;
+            no!("reader not simple")
         };
         // drivers: disjoint slices that cover the variable
         let mut ds: Vec<(usize, ValueId, u64, u32, ValueId)> = Vec::new();
@@ -493,7 +563,7 @@ fn wires(
             ds.push((p, w, lsb, w_, val));
         }
         if !ok {
-            continue;
+            no!("driver shape")
         }
         ds.sort_by_key(|d| d.2);
         let mut at = 0u64;
@@ -505,12 +575,12 @@ fn wires(
             at += u64::from(d.3);
         }
         if !ok || at != u64::from(gw) {
-            continue;
+            no!("coverage")
         }
         // the reader writes nothing the drivers read, the drivers do not read the wire
         let rb = &def.bodies[def.procs[carc_ir::ProcId::new(reader)].body];
         let Some((rd, ..)) = slice_store(types, def, rb, rst) else {
-            continue;
+            no!("reader store")
         };
         let mut bad = false;
         for d in &ds {
@@ -522,7 +592,7 @@ fn wires(
             }
         }
         if bad || ds.iter().any(|d| d.0 == reader) {
-            continue;
+            no!("alias")
         }
         cands.push(Cand {
             g,
@@ -530,6 +600,9 @@ fn wires(
             read,
             drivers: ds,
         });
+    }
+    if log {
+        eprintln!("bitlane A: {} candidates, rejected {:?}", cands.len(), why);
     }
     // apply: one candidate per reader and per driver in a round
     let mut touched: HashSet<usize> = HashSet::new();

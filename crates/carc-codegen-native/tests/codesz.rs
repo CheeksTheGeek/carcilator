@@ -86,7 +86,10 @@ fn wide_variable_offset_writes_are_word_operations() {
         .filter(|l| !l.trim_start().contains("fn "))
         .map(|l| l.matches("setb(").count() + l.matches("selb(").count())
         .sum::<usize>();
-    assert!(calls >= 4, "the 128-bit helpers are not exercised: {calls} calls");
+    assert!(
+        calls >= 4,
+        "the 128-bit helpers are not exercised: {calls} calls"
+    );
     assert!(
         src.contains("pub fn setb_slow(") && src.contains("#[cold]"),
         "the slow path of setb is not out of line"

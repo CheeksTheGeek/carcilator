@@ -956,6 +956,16 @@ impl<T: Pl, const W: u32> Qn<T, W> {
         if WP == 0 || n == 0 {
             return Self::zero();
         }
+        if WP == 1 {
+            // `{n{b}}` of one bit: every bit of each plane is that plane's bit (an all-ones or all-zeros limb), cut
+            // to the `n` bits of the result (the common case: a 1-bit select enable widened to a data word)
+            let (bv, bu) = (a.v.limb(0) & 1, a.u.limb(0) & 1);
+            let m = T::mask(n.min(W));
+            return Qn {
+                v: T::from_limbs(|_| 0u64.wrapping_sub(bv)).and(m),
+                u: T::from_limbs(|_| 0u64.wrapping_sub(bu)).and(m),
+            };
+        }
         let (mut bv, mut bu) = (a.v.cvt::<T>(), a.u.cvt::<T>());
         let (mut rv, mut ru) = (T::zero(), T::zero());
         let (mut off, mut blk, mut m) = (0u32, WP, n);
@@ -1187,12 +1197,18 @@ fn qput_slow<P: Pl, const WP: u32>(f: &mut [u64], qw: u32, lsb: i64, q: Qn<P, WP
 pub fn qsel_pl<U: Pl, const W2: u32>(v: &[u64], u: &[u64], qw: u32, lsb: i64) -> Qn<U, W2> {
     if W2 > 0 && lsb >= 0 && lsb as u64 + u64::from(W2) <= u64::from(qw) {
         let k = v.len();
-        debug_assert!(u.len() == k);
+        // (the planes hold the `qw` bits: every limb index below is `< k`, checked here once instead of per limb)
+        assert!(u.len() == k && k * 64 >= qw as usize);
         let (l, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
         let get = |p: &[u64], i: usize| -> u64 {
-            let lo = if l + i < k { p[l + i] >> sh } else { 0 };
+            // SAFETY: `l + i < k` and `l + i + 1 < k` are tested before each read, and `p.len() == k`.
+            let lo = if l + i < k {
+                (unsafe { *p.get_unchecked(l + i) }) >> sh
+            } else {
+                0
+            };
             let hi = if sh > 0 && l + i + 1 < k {
-                p[l + i + 1] << (64 - sh)
+                (unsafe { *p.get_unchecked(l + i + 1) }) << (64 - sh)
             } else {
                 0
             };
@@ -1260,6 +1276,8 @@ pub fn qput_pl<P: Pl, const WP: u32>(
 ) -> bool {
     if WP > 0 && lsb >= 0 && lsb as u64 + u64::from(WP) <= u64::from(qw) {
         let (l0, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
+        // the planes hold the `qw` bits and the store lies inside them, so every limb index below is `< k`
+        assert!(v.len() == u.len() && v.len() * 64 >= qw as usize);
         for plane in 0..2 {
             let f = if plane == 0 { &mut *v } else { &mut *u };
             let src = if plane == 0 { q.v } else { q.u };
@@ -1272,11 +1290,15 @@ pub fn qput_pl<P: Pl, const WP: u32>(
                 };
                 let x = src.limb(i) & m;
                 let l = l0 + i;
-                let e = &mut f[l];
-                *e = (*e & !(m << sh)) | (x << sh);
-                if sh > 0 && width + sh > 64 {
-                    let e = &mut f[l + 1];
-                    *e = (*e & !(m >> (64 - sh))) | (x >> (64 - sh));
+                // SAFETY: the stored bits are `lsb..lsb + WP <= qw`, so the limb of the last of them, which is
+                // `l` or `l + 1` (the straddling case), is below `f.len() * 64 >= qw` / 64.
+                unsafe {
+                    let e = f.get_unchecked_mut(l);
+                    *e = (*e & !(m << sh)) | (x << sh);
+                    if sh > 0 && width + sh > 64 {
+                        let e = f.get_unchecked_mut(l + 1);
+                        *e = (*e & !(m >> (64 - sh))) | (x >> (64 - sh));
+                    }
                 }
             }
         }

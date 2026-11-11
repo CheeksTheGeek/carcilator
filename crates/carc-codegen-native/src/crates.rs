@@ -34,7 +34,7 @@ use std::collections::HashMap;
 pub(crate) const HUGE_FN_BYTES: usize = 1 << 20;
 
 /// A function this big makes its crate a [`Lib::big`] one.
-pub(crate) const BIG_FN_BYTES: usize = 256 << 10;
+pub(crate) const BIG_FN_BYTES: usize = 384 << 10;
 
 /// Upper bound of the huge functions that still build at the ordinary split opt-level (see
 /// [`Lib::mid`]); measured: 4.2 MB at -O1 in 5 minutes and 1.8 GB.
@@ -63,7 +63,7 @@ pub(crate) struct Lib {
     pub cold: bool,
     /// Holds only the four-state bodies of units (`split_xs`): built at a lower opt-level, beside the hot code.
     pub low: bool,
-    /// Holds a function or impl of at least [`BIG_FN_BYTES`] (and no [`HUGE_FN_BYTES`] one): LLVM's -O2 pipeline is
+    /// Holds a function or impl of at least [`BIG_FN_BYTES`] (384 KB) (and no [`HUGE_FN_BYTES`] one): LLVM's -O2 pipeline is
     /// super-linear in function size (XiangShan four-state, one 544 KB dynamic process: 840 s at -O2, 49 s at -O1, same
     /// crate), so the crate is built at opt-level 1 when the design's default is higher. `CARC_NO_BIG_OPT=1` clears it.
     pub big: bool,

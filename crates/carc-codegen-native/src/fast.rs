@@ -5998,6 +5998,13 @@ pub fn selb(v: u128, wv: u32, l: i64, w: u32) -> u128 {
         let m = if w >= 128 { !0u128 } else { (1u128 << w) - 1 };
         return (v >> l) & m;
     }
+    selb_slow(v, wv, l, w)
+}
+/// The window starts below bit 0: bit by bit, out of line (the loop is long when `w` is large and a
+/// negative start is rare).
+#[cold]
+#[inline(never)]
+pub fn selb_slow(v: u128, wv: u32, l: i64, w: u32) -> u128 {
     let mut r = 0u128;
     for i in 0..w.min(128) {
         let p = l + i64::from(i);
@@ -6010,6 +6017,17 @@ pub fn selb(v: u128, wv: u32, l: i64, w: u32) -> u128 {
 #[inline(always)]
 pub fn setb(v: u128, wv: u32, l: i64, w: u32, val: u128) -> u128 {
     // v with bits [l +: w] replaced by val; bits outside the vector are ignored.
+    if w != 0 && l >= 0 && l + i64::from(w) <= i64::from(wv) {
+        // a window inside the vector (`l < 128`): one masked insert, not `w` single-bit steps
+        let m = if w >= 128 { !0u128 } else { (1u128 << w) - 1 };
+        return (v & !(m << l)) | ((val & m) << l);
+    }
+    setb_slow(v, wv, l, w, val)
+}
+/// `setb` bit by bit, for a window partly outside the vector (or empty), out of line.
+#[cold]
+#[inline(never)]
+pub fn setb_slow(v: u128, wv: u32, l: i64, w: u32, val: u128) -> u128 {
     let mut r = v;
     for i in 0..w {
         let p = l + i64::from(i);
@@ -6031,6 +6049,12 @@ pub fn selb64(v: u64, wv: u32, l: i64, w: u32) -> u64 {
         let m = if w >= 64 { !0u64 } else { (1u64 << w) - 1 };
         return (v >> l) & m;
     }
+    selb64_slow(v, wv, l, w)
+}
+/// `selb64` for a window that starts below bit 0, out of line.
+#[cold]
+#[inline(never)]
+pub fn selb64_slow(v: u64, wv: u32, l: i64, w: u32) -> u64 {
     let mut r = 0u64;
     for i in 0..w.min(64) {
         let p = l + i64::from(i);
@@ -6041,13 +6065,18 @@ pub fn selb64(v: u64, wv: u32, l: i64, w: u32) -> u64 {
     r
 }
 /// `setb` for `wv <= 64` and `w <= 64`: a window inside the vector is one masked insert; a window
-/// partly outside goes bit by bit as `setb` does.
+/// partly outside goes bit by bit as `setb` does, out of line.
 #[inline(always)]
 pub fn setb64(v: u64, wv: u32, l: i64, w: u32, val: u64) -> u64 {
     if l >= 0 && l + i64::from(w) <= i64::from(wv) {
         let m = if w >= 64 { !0u64 } else { (1u64 << w) - 1 };
         return (v & !(m << l)) | ((val & m) << l);
     }
+    setb64_slow(v, wv, l, w, val)
+}
+#[cold]
+#[inline(never)]
+pub fn setb64_slow(v: u64, wv: u32, l: i64, w: u32, val: u64) -> u64 {
     let mut r = v;
     for i in 0..w {
         let p = l + i64::from(i);

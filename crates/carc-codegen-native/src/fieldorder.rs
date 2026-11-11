@@ -69,7 +69,8 @@ pub(crate) fn sort_fields(
     let body_start = h + head.len();
     let body_end = body_start + src[body_start..].find("\n}\n")? + 1;
     let body = &src[body_start..body_end];
-    type Key = (bool, bool, Reverse<u32>, usize, bool, usize);
+    // (four-state shadow plane `nv<i>`, not a scalar, cold, widest first, rank, shadow, position)
+    type Key = (bool, bool, bool, Reverse<u32>, usize, bool, usize);
     let mut scalars: Vec<(Key, &str)> = Vec::new();
     let mut first: Option<usize> = None;
     let mut out_lines: Vec<Option<&str>> = Vec::new();
@@ -79,7 +80,10 @@ pub(crate) fn sort_fields(
         match var_field(name) {
             Some((v, shadow)) => {
                 let ty = ty.trim_end_matches(',');
+                // the shadow planes of the four-state variables come after every value plane (they are touched at the
+                // commit of a clocked unit only): the value planes keep the two-state layout
                 let key: Key = (
+                    name.starts_with("nv"),
                     align_of(ty).is_none(),
                     !hot.contains(&v),
                     Reverse(align_of(ty).unwrap_or(0)),
@@ -108,8 +112,11 @@ pub(crate) fn sort_fields(
     for (k, l) in &mut scalars {
         let name = l.trim().strip_prefix("pub ")?.split(':').next()?;
         let (v, shadow) = var_field(name)?;
-        if shadow && let Some(vk) = by_var.get(&v) {
-            *k = (vk.0, vk.1, vk.2, vk.3, true, vk.5);
+        if shadow
+            && !name.starts_with("nv")
+            && let Some(vk) = by_var.get(&v)
+        {
+            *k = (vk.0, vk.1, vk.2, vk.3, vk.4, true, vk.6);
         }
     }
     scalars.sort_by_key(|(k, _)| *k);

@@ -6868,8 +6868,7 @@ fn plan_with(
                     // every writer: an analysed unit of this cluster that names the variable
                     let wok = ws.iter().all(|w| {
                         pos.get(w).is_some_and(|&wp| {
-                            inlined(wp, Some(x))
-                                && part_ios.get(w).is_some_and(Option::is_some)
+                            inlined(wp, Some(x)) && part_ios.get(w).is_some_and(Option::is_some)
                         })
                     });
                     // every reader: an inlined unit of this cluster after the covering unit
@@ -6966,7 +6965,11 @@ fn plan_with(
                                 continue;
                             }
                             let w = w.min(xw - lsb);
-                            let m = if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
+                            let m = if w >= 128 {
+                                u128::MAX
+                            } else {
+                                (1u128 << w) - 1
+                            };
                             *cov_masks.entry(x).or_default() |= m << lsb;
                         }
                     }
@@ -6974,7 +6977,11 @@ fn plan_with(
             }
             for (x, m) in &cov_masks {
                 let xw = crate::fast::qsplit_w(*x).unwrap_or(0);
-                let full = if xw >= 128 { u128::MAX } else { (1u128 << xw) - 1 };
+                let full = if xw >= 128 {
+                    u128::MAX
+                } else {
+                    (1u128 << xw) - 1
+                };
                 if *m == full {
                     dset_all.insert(*x);
                 }
@@ -7941,13 +7948,14 @@ fn plan_with(
                 // a wide output that the cluster writes in small parts: only those bytes are compared
                 // a split two-plane variable is compared on its planes (`plane_pair`)
                 let split = crate::fast::plane_pair(*v) != format!("s.v{v}");
-                let narrowed: Option<Vec<(usize, usize)>> = if narrow_cmp && nat_top[v] > 128 && !split {
-                    let size = crate::fast::tbits(nat_top[v]) as usize / 8;
-                    write_ranges(*v, lo, hi, 8, size)
-                        .filter(|w| w.iter().map(|(a, b)| b - a).sum::<usize>() * 2 <= size)
-                } else {
-                    None
-                };
+                let narrowed: Option<Vec<(usize, usize)>> =
+                    if narrow_cmp && nat_top[v] > 128 && !split {
+                        let size = crate::fast::tbits(nat_top[v]) as usize / 8;
+                        write_ranges(*v, lo, hi, 8, size)
+                            .filter(|w| w.iter().map(|(a, b)| b - a).sum::<usize>() * 2 <= size)
+                    } else {
+                        None
+                    };
                 let (cmp_kind, cmp_extra, cmp_e) = match &narrowed {
                     Some(w) => (
                         "narrow",

@@ -604,6 +604,21 @@ fn parts_of_very_wide_four_state_variables_build_no_bitvec() {
     }
 }
 
+/// `force`/`release` of parts of forced four-state variables in clocked testbench blocks (a generate loop of
+/// `always @(negedge clk)`, as in Caliptra's testbench) are static units on the force mask of the native two-plane
+/// field: the three blocks stay in the static partition, with X and Z in the forced value.
+#[test]
+fn forces_of_four_state_variables_in_clocked_blocks_are_static() {
+    reducer("xthru_force_static", true);
+    let (units, dynamic) = (last_static_units(), last_dynamic_units());
+    assert!(
+        // (the six followers of the forces, comb units that re-apply the expression, stay event-driven as in
+        // two-state, with the clock and the initial block: eight)
+        units >= 8 && dynamic <= 8,
+        "{units} static / {dynamic} dynamic units: a clocked block with a force left the static partition"
+    );
+}
+
 #[test]
 #[ignore]
 fn show_output() {

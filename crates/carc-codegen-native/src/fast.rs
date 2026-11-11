@@ -98,7 +98,15 @@ pub(crate) fn set_forced_native(
 
 /// The forced native variables (`(Definition, variable)`).
 pub(crate) fn forced_native_set() -> std::collections::HashSet<(usize, usize)> {
-    FORCED_NATIVE.with(|c| c.borrow().clone())
+    let mut s = FORCED_NATIVE.with(|c| c.borrow().clone());
+    // (a forced four-state variable counts once the plan has made it a two-plane field)
+    FORCED_QUAD.with(|f| {
+        QUAD_NATIVE.with(|q| {
+            let q = q.borrow();
+            s.extend(f.borrow().iter().filter(|k| q.contains(*k)).copied());
+        })
+    });
+    s
 }
 
 thread_local! {

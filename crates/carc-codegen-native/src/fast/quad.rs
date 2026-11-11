@@ -1189,6 +1189,89 @@ impl Fast<'_> {
         Ok(out)
     }
 
+    /// `force place = value` / `release place` of a forced two-plane variable at a constant offset, in a static unit
+    /// (see [`Fast::emit_force_static`]): a force sets the bits of the mask `fe` (logical width, both planes), puts the
+    /// forced four-state value into `fv` (the field's layout), raises `fa` and stores like a blocking write (whose
+    /// force fix puts the forced bits back); a release clears the mask bits and keeps the value (LRM 10.6.2). The
+    /// unit has no fast body: the forced bits may be unknown whatever the inputs are.
+    pub(super) fn emit_force_static_q(
+        &mut self,
+        l: &Loc,
+        value: ValueId,
+        kind: WriteKind,
+    ) -> Res<()> {
+        let Root::QF(pre, v, o) = &l.root else {
+            return unsup("force of a variable that is not a two-plane field");
+        };
+        let (pre, v, o) = (pre.clone(), *v, *o);
+        if !is_forced_native(o.index(), v) || self.sunk.contains(&(pre.clone(), v)) {
+            return unsup("force of a native variable");
+        }
+        if xfast() {
+            xbirth(|| "forces a two-plane variable".into());
+            return Ok(());
+        }
+        if self.proc.is_some() || self.fsig.is_some() {
+            return unsup("force in a dynamic process or a called function");
+        }
+        let (qw, w) = (l.root_w, l.w);
+        let c = match l.off {
+            Off::Never => return Ok(()),
+            Off::Const(c) if c >= 0 && (c as u64) + u64::from(w) <= u64::from(qw) => c,
+            _ => return unsup("force of a part select at a run-time offset"),
+        };
+        if w > 128 {
+            return unsup("force of more than 128 bits in a static unit");
+        }
+        let release = kind == WriteKind::Release;
+        let mut out = String::new();
+        // the mask update: `set` ORs the bits of the part in, else clears them
+        let mask_stmt = |set: bool| -> String {
+            if qw <= 128 {
+                let m = lit(mask_u128(!0, w) << c, qw);
+                if set {
+                    format!("{pre}.fe{v} |= {m};")
+                } else {
+                    format!(
+                        "{pre}.fe{v} &= !{m}; {pre}.fa{v} = {pre}.fe{v} != {};",
+                        lit(0, qw)
+                    )
+                }
+            } else {
+                let k = kw(qw);
+                let mk = format!(
+                    "let mut m = [0u64; {k}]; w_ins(&mut m, {qw}, {c}, {w}, &w_mask([!0u64; {}], {w}));",
+                    kw(w)
+                );
+                if set {
+                    format!("{{ {mk} for i in 0..{k} {{ {pre}.fe{v}[i] |= m[i]; }} }}")
+                } else {
+                    format!(
+                        "{{ {mk} let mut any = false; for i in 0..{k} {{ {pre}.fe{v}[i] &= !m[i]; any |= {pre}.fe{v}[i] != 0; }} {pre}.fa{v} = any; }}"
+                    )
+                }
+            }
+        };
+        if release {
+            let _ = writeln!(out, "if {pre}.fa{v} {{ {} }}", mask_stmt(false));
+        } else {
+            let q = self.sq(&QSrc::Val(value), w)?;
+            let fvx = format!("{pre}.fv{v}");
+            let put = if qw <= MAX_QUAD {
+                qfield::write_packed_bits(&fvx, qw, &format!("{c}i64"), &q)
+            } else {
+                qfield::write_limbs_bits(&fvx, qw, &format!("{c}i64"), &q)
+            };
+            let _ = writeln!(out, "{{ {} {put} {pre}.fa{v} = true; }}", mask_stmt(true));
+        }
+        self.out.push_str(&out);
+        if !release {
+            let s = self.store_qf_src(l, &QSrc::Val(value), false)?;
+            self.out.push_str(&s);
+        }
+        Ok(())
+    }
+
     fn store_qf_src(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
         let mut st = self.store_qf_src_plain(l, value, nba)?;
         if let Root::QF(pre, v, o) = &l.root

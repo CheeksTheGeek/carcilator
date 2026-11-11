@@ -1548,11 +1548,25 @@ fn plan_with(
             }
         }
     }
+    let static_force = crate::fast::forced_native_set();
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() && !static_force.is_empty() {
+        eprintln!(
+            "carc-native: {} forced native variables ({} of them two-plane)",
+            static_force.len(),
+            static_force
+                .iter()
+                .filter(
+                    |(df, v)| quad_w(d, carc_ir::DefId::new(*df), carc_ir::VarId::new(*v))
+                        .is_some()
+                )
+                .count()
+        );
+    }
     let so = carc_schedule::SchedOptions {
         dynamic: dynamic.clone(),
         boundary: std::env::var_os("CARC_NO_BOUNDARY").is_none(),
         opaque,
-        static_force: crate::fast::forced_native_set(),
+        static_force,
         ..Default::default()
     };
     crate::memlog("plan_with: schedule start");

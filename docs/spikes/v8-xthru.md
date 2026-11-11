@@ -147,4 +147,5 @@ testbench's TRST X, v8-xchain): `instructions:u` base 7.1005e9, branch 7.0951e9 
 Gates on the final commit: `cargo fmt --all -- --check` clean; `cargo clippy --workspace --exclude carc-passes --exclude carc-ast --exclude carc-emit
 --exclude carc-sched --all-targets --release -- -D warnings` clean; `tests/xspec.rs` with `CARC_XB_CHECK=1`: 52 passed, 2 ignored (the seven new reducers are red with
 their switch); scheduling-filter regress (401 tests), base against branch: native 288 / 288 pass, interpreter 272 / 272, with `CARC_REGRESS_LRM=1` native 256 / 256,
-interpreter 246 / 246, no pass -> non-pass in any of the four.
+interpreter 246 / 246, no pass -> non-pass in any of the four; `cargo test --release -p carc-codegen-native -p carc-schedule -p carc-analyze --no-fail-fast`
+(`CARC_XB_CHECK=1`): 721 passed, 0 failed.

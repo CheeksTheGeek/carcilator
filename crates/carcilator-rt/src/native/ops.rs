@@ -91,7 +91,7 @@ pub fn fit(mut b: BitVec, width: u32, four_state: bool) -> BitVec {
 /// `skip kind w [w2] [val limbs] [unk limbs]` with every number a LEB128 varint:
 /// `skip` is the gap to the next field after the previous record (the first counts from field
 /// 0), `kind` 0 = zero, 6 = a two-state value of at most 64 bits (`w`, the value), 1 = `ops::fit(from_planes(w, ..), w, false)`, 2 = the same with a second
-/// width `w2`, 3 = all-X, 4 = all-Z, 5 = all-ones. A plane has `max(1, ceil(w / 64))` limbs.
+/// width `w2`, 7 and 8 = 1 and 2 with `fit(.., true)` (unknown bits kept), 3 = all-X, 4 = all-Z, 5 = all-ones. A plane has `max(1, ceil(w / 64))` limbs.
 /// The values are the ones the statements would build: the same constructors are called.
 ///
 /// # Safety
@@ -158,8 +158,12 @@ pub unsafe fn init_bitvecs(base: *mut BitVec, tab: &str) {
         let bv = match kind {
             0 => BitVec::zero_init(w),
             6 => BitVec::small_val(w, r.var()),
-            1 | 2 => {
-                let w2 = if kind == 2 { r.var() as u32 } else { w };
+            1 | 2 | 7 | 8 => {
+                let w2 = if kind == 2 || kind == 8 {
+                    r.var() as u32
+                } else {
+                    w
+                };
                 let n = (w as usize).div_ceil(64).max(1);
                 let (v, u): (&[u64], &[u64]) = if n <= 8 {
                     for x in &mut val[..n] {
@@ -180,7 +184,7 @@ pub unsafe fn init_bitvecs(base: *mut BitVec, tab: &str) {
                     }
                     (&vbig, &ubig)
                 };
-                fit(BitVec::from_exact_planes(w, v, u), w2, false)
+                fit(BitVec::from_exact_planes(w, v, u), w2, kind >= 7)
             }
             3 => BitVec::all_x(w),
             4 => BitVec::all_z(w),

@@ -1072,8 +1072,13 @@ impl Fast<'_> {
         let mut out = String::new();
         for l in &ls {
             sh -= l.w;
-            if !matches!(l.root, Root::QF(..)) {
+            let quad_arr_part = matches!(&l.root, Root::Arr(_, v, o, _)
+                if quad_arr(self.d, *o, VarId::new(*v)).is_some());
+            if !(matches!(l.root, Root::QF(..) | Root::QL(..)) || quad_arr_part) {
                 return unsup("lvalue concatenation of a two-plane variable and another place");
+            }
+            if matches!(l.root, Root::QL(..)) && nba {
+                return unsup("non-blocking write to a local");
             }
             let piece = match &vq {
                 Some(q) if l.w <= QMAX => QSrc::Q(format!("{q}.sel{}({sh}i64)", targs(l.w))),
@@ -1083,7 +1088,13 @@ impl Fast<'_> {
                     lw = l.w
                 )),
             };
-            out.push_str(&self.store_qf_src(l, &piece, nba)?);
+            out.push_str(&if matches!(l.root, Root::QL(..)) {
+                self.store_ql_src(l, &piece)?
+            } else if quad_arr_part {
+                self.store_qa_src(l, &piece, nba)?
+            } else {
+                self.store_qf_src(l, &piece, nba)?
+            });
         }
         Ok(out)
     }
@@ -1235,6 +1246,11 @@ impl Fast<'_> {
     /// store, or a queued non-blocking one): the packed element goes through the plain array
     /// store. Bits of an element are refused (the unit then stays event-driven).
     pub(super) fn store_qa(&mut self, l: &Loc, value: ValueId, nba: bool) -> Res<String> {
+        self.store_qa_src(l, &QSrc::Val(value), nba)
+    }
+
+    /// [`Fast::store_qa`] of any store source (a part of an lvalue concatenation stores a slice).
+    fn store_qa_src(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
         let Root::Arr(_, v, o, _) = &l.root else {
             return unsup("not a two-plane array");
         };
@@ -1250,7 +1266,7 @@ impl Fast<'_> {
         if !matches!(l.off, Off::Const(0)) || l.w != qw || l.root_w != qw {
             return self.store_qa_bits(l, value, nba, qw);
         }
-        let q = self.qx_fit(value, qw)?;
+        let q = self.sq(value, qw)?;
         let packed = qfield::pack(&q, qw);
         let (pre, v, o, lin) = match &l.root {
             Root::Arr(p, v, o, lin) => (p.clone(), *v, *o, lin.clone()),
@@ -1266,7 +1282,7 @@ impl Fast<'_> {
     /// plane): in place (`to_field`, `qput` on the element), or queued as (position, element, mask) over both
     /// planes for a non-blocking store. A select outside the element, or a position outside the array, drops
     /// the write.
-    fn store_qa_wide(&mut self, l: &Loc, value: ValueId, nba: bool, qw: u32) -> Res<String> {
+    fn store_qa_wide(&mut self, l: &Loc, value: &QSrc, nba: bool, qw: u32) -> Res<String> {
         const RT: &str = "carcilator_rt::native::quad";
         const QP: &str = "carcilator_rt::native::qp";
         let Root::Arr(pre, v, o, lin) = &l.root else {
@@ -1279,9 +1295,9 @@ impl Fast<'_> {
         let typed = qw <= QMAX && w <= QMAX;
         // the value: a `Qn` of `w` bits, or (an element wider than the typed limit) a `BitVec`
         let val = if typed {
-            self.qx_fit(value, w)?
+            self.sq(value, w)?
         } else {
-            format!("ops::fit({}.clone(), {w}, true)", self.bvx(value)?)
+            format!("ops::fit({}.clone(), {w}, true)", self.sbv(value)?)
         };
         // the statement for the element at position `p` and the bit offset `lb`
         let one = |p: &str, lb: &str| {
@@ -1321,14 +1337,14 @@ impl Fast<'_> {
     /// Bits of an element of a two-plane array: both planes of the selected bits are replaced in
     /// the packed element, in place (blocking) or queued with a mask over both planes (non-blocking).
     /// A select outside the element, or an element position outside the array, drops the write.
-    fn store_qa_bits(&mut self, l: &Loc, value: ValueId, nba: bool, qw: u32) -> Res<String> {
+    fn store_qa_bits(&mut self, l: &Loc, value: &QSrc, nba: bool, qw: u32) -> Res<String> {
         let Root::Arr(pre, v, o, lin) = &l.root else {
             return unsup("not a two-plane array");
         };
         let (pre, v, o) = (pre.clone(), *v, *o);
         self.wr.push((pre.clone(), v, o, nba, false));
         let (w, t) = (l.w, ty(2 * qw));
-        let q = self.qx_fit(value, w)?;
+        let q = self.sq(value, w)?;
         let ones = mask_u128(!0, w);
         let one = |p: &str, lb: &str| {
             let apply = if nba {

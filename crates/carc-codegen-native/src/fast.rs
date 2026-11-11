@@ -366,6 +366,25 @@ pub(crate) fn tzero(w: u32) -> String {
 }
 
 /// The zero of [`tyd`].
+/// The mask over both planes of a two-plane element of logical width `qw`, as a literal of its
+/// physical type ([`qf_phys`]): the queued non-blocking write of a whole element replaces everything.
+fn qfull(qw: u32) -> String {
+    if qw <= MAX_QUAD {
+        lit(mask_u128(!0, 2 * qw), 2 * qw)
+    } else {
+        let k = kw(qw) as usize;
+        let top = if qw.is_multiple_of(64) {
+            !0u64
+        } else {
+            (1u64 << (qw % 64)) - 1
+        };
+        let plane: Vec<String> = (0..k)
+            .map(|i| format!("{:#x}u64", if i + 1 == k { top } else { !0u64 }))
+            .collect();
+        format!("[{0}, {0}]", plane.join(", "))
+    }
+}
+
 pub(crate) fn zero(w: u32) -> String {
     if w > 128 {
         format!("[0u64; {}]", kw(w))
@@ -1512,6 +1531,9 @@ pub(crate) struct Fast<'a> {
     aggs: HashMap<ValueId, AggLoc>,
     /// Constant aggregates (`'{default: 0}`): value -> the literal of every element in storage order.
     aggc: HashMap<ValueId, Vec<String>>,
+    /// The same constants as two-plane storage values (value plane, zero unknown plane), for an array
+    /// of four-state elements, whose physical element type is wider than the logical one.
+    aggq: HashMap<ValueId, Vec<String>>,
     /// Variables (prefix, variable) the body writes, any part of them (`plan_written`).
     written: Option<std::collections::HashSet<(String, usize)>>,
     /// Guarded scans of the unit (`scan.rs`) and the block being emitted.
@@ -1950,6 +1972,7 @@ impl<'a> Fast<'a> {
             scans: Vec::new(),
             aggs: HashMap::new(),
             aggc: HashMap::new(),
+            aggq: HashMap::new(),
             written: None,
             cur_blk: 0,
             gfacts: HashMap::new(),
@@ -2605,6 +2628,7 @@ impl<'a> Fast<'a> {
                     }
                 }
                 let mut lits = Vec::with_capacity(flat.len());
+                let mut qlits = Vec::with_capacity(flat.len());
                 for b in flat {
                     if b.unknown.iter().any(|u| *u != 0) {
                         return unsup("aggregate constant with unknown bits");
@@ -2613,6 +2637,24 @@ impl<'a> Fast<'a> {
                     if w > max_wide() {
                         return unsup("aggregate constant element too wide");
                     }
+                    qlits.push(if w > MAX_QUAD {
+                        let k = kw(w) as usize;
+                        let mut words: Vec<String> = (0..k)
+                            .map(|i| {
+                                let x = b.value.get(i).copied().unwrap_or(0);
+                                let x = if i + 1 == k && w % 64 != 0 {
+                                    x & ((1u64 << (w % 64)) - 1)
+                                } else {
+                                    x
+                                };
+                                format!("{x:#x}u64")
+                            })
+                            .collect();
+                        words.extend((0..k).map(|_| "0x0u64".to_string()));
+                        format!("[{}]", words.join(", "))
+                    } else {
+                        lit(mask_u128(const_u128(&b.value), w), 2 * w)
+                    });
                     lits.push(if w > 128 {
                         let n = kw(w) as usize;
                         let mut words: Vec<String> = (0..n)
@@ -2631,6 +2673,7 @@ impl<'a> Fast<'a> {
                     });
                 }
                 self.aggc.insert(vid, lits);
+                self.aggq.insert(vid, qlits);
                 Ok(true)
             }
             Op::Write { place, value, kind } if self.aggc.contains_key(value) => {
@@ -2639,11 +2682,18 @@ impl<'a> Fast<'a> {
                     WriteKind::NonBlocking { delay: None } => true,
                     _ => return unsup("delayed non-blocking write, force or deassign"),
                 };
-                let lits = self.aggc[value].clone();
+                let mut lits = self.aggc[value].clone();
                 let l = self.resolve(place)?;
                 let Some(dst) = self.agg_loc(&l) else {
                     return unsup("write of an aggregate constant to a part of an array");
                 };
+                // an array of four-state elements holds two-plane storage values, not the logical ones
+                let quad = dst.local.is_none()
+                    && nat_array(self.d, dst.owner, VarId::new(dst.v))
+                        .is_some_and(|a| a.qw.is_some());
+                if quad {
+                    lits = self.aggq[value].clone();
+                }
                 let ok = dst.n == lits.len()
                     && (dst.local.is_some()
                         || nat_array(self.d, dst.owner, VarId::new(dst.v))
@@ -2670,7 +2720,9 @@ impl<'a> Fast<'a> {
                 if local.is_none() {
                     self.wr.push((dpre.clone(), dv, dd, nba, false));
                 }
-                let m = if ew > 128 {
+                let m = if quad {
+                    qfull(ew)
+                } else if ew > 128 {
                     format!("w_mask([!0u64; {}], {ew})", kw(ew))
                 } else {
                     lit(mask_u128(!0, ew), ew)
@@ -2729,7 +2781,10 @@ impl<'a> Fast<'a> {
                 }
                 let ew = dst.ew;
                 let n = dst.n;
-                let z = zero(ew);
+                let quad = dst.local.is_none()
+                    && nat_array(self.d, dst.owner, VarId::new(dst.v))
+                        .is_some_and(|a| a.qw.is_some());
+                let z = zero(if quad { qf_phys(ew) } else { ew });
                 if dst.local.is_none() {
                     self.wr
                         .push((dst.pre.clone(), dst.v, dst.owner, nba, false));
@@ -2754,7 +2809,9 @@ impl<'a> Fast<'a> {
                 };
                 let mut code = String::new();
                 if nba {
-                    let m = if ew > 128 {
+                    let m = if quad {
+                        qfull(ew)
+                    } else if ew > 128 {
                         format!("w_mask([!0u64; {}], {ew})", kw(ew))
                     } else {
                         lit(mask_u128(!0, ew), ew)
@@ -3926,6 +3983,24 @@ impl<'a> Fast<'a> {
         )
     }
 
+    /// Is the place (or a part of an lvalue concatenation) a four-state local held as a `Qn`?
+    pub(super) fn ql_place(&mut self, p: &Place) -> bool {
+        if let Place::Concat(ps) = p {
+            return ps.iter().any(|q| self.ql_place(q));
+        }
+        match self.resolve(p) {
+            Ok(Loc {
+                root: Root::QL(..), ..
+            }) => true,
+            // an element of a two-plane array is stored like a two-plane variable
+            Ok(Loc {
+                root: Root::Arr(_, v, o, _),
+                ..
+            }) => quad_arr(self.d, o, VarId::new(v)).is_some(),
+            _ => false,
+        }
+    }
+
     /// Statement storing `val` (an expression of width `vw`) into the place.
     fn store(&mut self, p: &Place, val: &str, vw: u32, nba: bool) -> Res<String> {
         if let Place::Concat(ps) = p {
@@ -4427,7 +4502,7 @@ impl<'a> Fast<'a> {
                 if self.quad
                     && !xfast()
                     && let Place::Concat(ps) = place
-                    && ps.iter().any(|q| self.qf_place(q))
+                    && ps.iter().any(|q| self.qf_place(q) || self.ql_place(q))
                 {
                     let st = self.store_concat_q(ps, *value, nba)?;
                     self.out.push_str(&st);

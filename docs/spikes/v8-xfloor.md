@@ -1,42 +1,131 @@
 # v8-xfloor: a four-state run with no live X must cost what a two-state run costs
 
-Base integ/v69 668b605f (v8-xport tip). EL2 `dhry +iterations=100`, `instructions:u` (perf stat), CPUs 20-23 (SMT siblings of 4-7: count metrics
-only; cycles are noisy and only quoted as min of several runs). Three configurations from the same binary, native-only: two-state
-(`--two-state`), `--x-initial 0` ("x0") and the LRM default with the TRST testbench fix ("def").
+Base integ/v69 668b605f (the v8-xport tip). VeeR-EL2 `dhry +iterations=100`, `instructions:u` (perf stat, one run: instruction counts are
+stable), CPUs 20-23 (SMT siblings of 4-7: count metrics only; cycles are noisy and not used as a verdict). Three configurations from one binary,
+native-only: two-state (`--two-state`), `--x-initial 0` ("x0") and the LRM default four-state with the TRST testbench fix ("def").
+stdout of all three equals the base's stdout (modulo the `$finish` source path line).
+
+## Result
+
+| | two-state | x0 | def |
+|---|---:|---:|---:|
+| base 668b605f (v8-xgap's measurement of the same commit) | 3.442 G | 7.101 G (2.06x) | 11.716 G (3.40x) |
+| this lane (6b560712) | 3.442 G | 6.630 G (**1.93x**) | 11.145 G (**3.24x**) |
+| this lane merged with lane/v8-xgap (scratch merge, not committed) | 3.442 G | 6.040 G (**1.76x**) | 8.431 G (**2.45x**) |
+| lane/v8-xgap alone (its hand-back) | 3.442 G | 6.563 G (1.91x) | 9.088 G (2.64x) |
+| targets | | <= 1.25x | <= 2.0x |
+
+The targets are **not met**. Section 4 says where the rest is. L1d misses of x0 fell from 48.6 M to 34 M (the shadow planes and their copies
+are gone), generated source of x0 from 39.7 MB to 35.7 MB, the generated crates of x0 build in 174 s wall / 231 s user on 4 CPUs.
+Two-state generated code is byte-identical to the base for EL2 and BlackParrot (gen-only, Cargo.toml and Cargo.lock excluded).
+
+Other designs, LRM default, same binary (one build each): **E902 cmark +iterations=20: 6.351e11 instr:u** (base 7.018e11 in the v8-xport measurement,
+two-state 1.985e11: 3.20x, from 3.54x), stdout identical to v8-xgap's run (which equals the xport run). **Vortex mini hello: 4.63e9 instr:u**,
+`TEST PASSED`, 0.8 s; stdout equals Verilator's except 634 `[5] %Error ... Assertion failed` lines at time 5 (the assertions see X before reset, LRM 6.8;
+v8-xgap found the same on sgemm). No base Vortex build exists in this lane (one build budgeted), so the hello number has no base column.
+
+Per class (M instructions, `perf record -e instructions:u`, scaled to the `perf stat` total; the unscaled sample count is 25-30 % of it; samples are
+skewed towards stalled instructions, so a class is good to a few percent, the total is exact):
+
+| class | two-state | x0 base | x0 now | def base | def now |
+|---|---:|---:|---:|---:|---:|
+| dc cluster functions | 2789 | 5150 | 5037 | 5637 | 5331 |
+| `_s` four-state bodies | 0 | 323 | 285 | 3630 | 3583 |
+| `_f` fast bodies not inlined | 0 | 142 | 120 | 231 | 217 |
+| static_eval | 56 | 459 | 213 | 489 | 215 |
+| libc (`memmove`) | 13 | 361 | 339 | 658 | 727 |
+| BitVec | 54 | 73 | 55 | 341 | 361 |
+| rest | 530 | 592 | 583 | 731 | 711 |
+| total | 3442 | 7101 | 6630 | 11716 | 11145 |
+
+(two-state, x0 base and def base are v8-xgap's profiles of the same commit; ts 2763/68/33/74/504 there vs 2789/56/13/54/530 here is the sampling noise.)
 
 ## 1. Why four-state kept 2284 shadow variables
 
 The two-state emitter stores a non-blocking target without a shadow when the writer is its only writer, a clocked unit, and every other clocked
-reader runs before it in the group (`stat.rs`, "non-blocking targets without a shadow": the `direct` list, the readers-before-writer order). The
-value goes into a local (`d<N>`) or straight into the field, and the store is a blocking store as far as the commit pass is concerned: there is no
-`n<N>` field, no copy-in before the group and no compare-and-copy commit after it. EL2 two-state ends with 8 shadow fields.
+reader runs before it in the group (`stat.rs`, "non-blocking targets without a shadow": the `direct` list and the readers-before-writer order of the
+group). The value goes into a local (`d<N>`) or straight into the field, and the store is a blocking store as far as the commit pass is concerned:
+there is no `n<N>` field, no copy-in before the group and no compare-and-copy commit after it. EL2 two-state ends with 8 shadow fields.
 
 For a two-plane variable that list was cut off at the door (`if quad_w(..).is_some() { return None }`: "a two-plane variable is stored whole from the
 unit's `Q`, no local copy"), and `Fast::store_qf_src` / `store_qk` refused a direct target. So every non-blocking target of a four-state variable kept
-its shadow planes `nv<N>`/`nx<N>` and the `nb` bit, and because the unit's store is conditional or inside a branching body (`self.multi || !whole`:
-the `partial` flag) the group copied `nv = qv` (and `nx = qx` under a bitmap test) before every clocked iteration, and committed with a compare and
-a copy after it. x0 EL2: 2284 shadow variables, 4 747 copy-in statements, 311 KB of text inside `static_eval` (+0.39 G instructions) and the wide plane
-copies behind it.
+its shadow planes `nv<N>`/`nx<N>` and the `nb` bit, and because the store is conditional or sits in a branching body (`self.multi || !whole`: the
+`partial` flag) the group copied `nv = qv` (and `nx = qx` under a bitmap test) before every clocked iteration and committed with a compare and a copy
+after it. x0 EL2: 2284 shadow variables, 4747 copy-in statements, 311 KB of text inside `static_eval` (+0.39 G instructions) and the plane copies
+behind it.
 
-## 2. The rule now
+### The rule now (`Fast::plan_dq`, `stat.rs` second emission)
 
-A non-blocking store to a whole or partial two-plane variable is stored in place, as the planes of a blocking store, when
-* the writer is the variable's only writer and a clocked unit that runs once per group, no other clocked unit reads it after the writer's position
-  (the existing `direct` eligibility: the readers-before-writer order of the group, `ordered`), the variable is not forced, and the unit has no
-  intra-assignment delay or lvalue concatenation on it (`Fast::plan_dq`);
-* the writing unit never reads the variable itself (an operation that could read it by a route the scan does not see keeps every shadow). A unit
-  that reads its own target (`cnt <= cnt + 1`) keeps its shadow: 24 of the 2284 variables on EL2.
+A non-blocking store to a two-plane variable is a blocking store of its planes (the value plane as in two-state, the unknown plane only when the
+bitmap bit says it may be non-zero: `xb_known_store` / `store_qf_src`) when
+* the writer is the variable's only writer, a clocked unit that runs once per group, no other clocked unit reads it after the writer's position
+  (the existing `direct` eligibility: `ordered`), the variable is not forced, and the unit has no intra-assignment delay or lvalue concatenation on it;
+* the writing unit reads it only before its first store: never (any unit), or, in a straight-line unit, every read comes earlier in the operation list
+  than the first store (`r <= r + 1`). A branching unit that reads its own target, and a unit that reads it after the store (`q <= d; r <= q;`), keep the
+  shadow: 24 of the 2284 variables on EL2 (testbench inputs and counters in branching units).
 
-LRM 10.4.2: non-blocking assignments "shall be evaluated in two steps": the right-hand sides are evaluated, and the update is scheduled for the end
-of the time step. The in-place store is the second step performed at once; it is unobservable exactly when no other evaluation of the same clocked
-set reads the target afterwards (the order rule) and the unit does not read it after the store (the read rule). The comb readers, the event triggers
-and the testbench run after the clocked groups, as in two-state.
+LRM 10.4.2: non-blocking assignments "shall be evaluated in two steps": the right-hand sides are evaluated, the update lands at the end of the time
+step. The in-place store is the second step performed at once; it is unobservable exactly when nothing of the same clocked set reads the target after it
+(the order rule, the read rule). The comb readers, the event triggers and the testbench run after the clocked groups, as in two-state.
 
-The change of the target is detected by the unit wrapper (`wrap_q` in `stat.rs`): the value plane is compared, the unknown plane only when the
-bitmap bit of the old or the new value is set (a clear bit means a zero plane). A unit stored in place keeps its fast body: the second emission of a
-unit with direct targets rebuilds the dual (`_f` + `_s`) with the same direct targets.
+The unit wrapper detects the change (`wrap_q`): the value plane is compared, the unknown plane only when the bitmap bit of the old or the new value
+is set. A unit stored in place keeps its fast body: the second emission rebuilds the dual (`_f` + `_s`) with the same targets (before that fix 2253 of
+16927 units lost their fast body; `units_have_a_fast_and_a_four_state_body` caught it).
 
-Reducers (`tests/xspec.rs`, native == interpreter with `CARC_XB_CHECK=1`): `xfloor_nba.sv` (a swap through two processes, readers written after the
-writer, a unit reading its target after the assignment, X to 0 and 0 to X, partial X stores, a memory written with X data and read at an X index,
-intra-assignment delays, a flop read only by combinational logic) and `xfloor_dual.sv` (no shadow for in-place flops, the fast bodies stay). Each
-rule has a knob that breaks it (`CARC_DQ_UNSAFE=order|reads`, generation time, unsound) and a test that the reducer then differs from the interpreter.
+Reducers (`tests/xspec.rs`, native == interpreter, `CARC_XB_CHECK=1`): `xfloor_nba.sv` (a swap through two processes, readers written after the writer,
+a unit reading its target after the assignment, X to 0 and 0 to X, partial X stores, a memory written with X data and read at an X index,
+intra-assignment delays, a flop read only by combinational logic), `xfloor_dual.sv` (no shadow for in-place flops, a read-after-store keeps one, the fast
+bodies stay). Each rule has a knob that breaks it (`CARC_DQ_UNSAFE=order|reads`, generation time, unsound) and a test that the reducer then differs
+from the interpreter (`without_the_reader_order_...`, `without_the_read_scan_...`: both fail with the rule broken).
+
+Effect (x0): 7.101 G -> 6.815 G, static_eval 459 M -> 238 M, L1d misses 48.6 M -> 26.3 M.
+
+## 2. One guard test per cluster entry
+
+What a guarded cluster with no live X executes beyond the two-state cluster, measured by removing parts (probes `CARC_XFLOOR_PROBE=noguard,noxo`,
+`CARC_XEPI_OFF=1`: generation time, unsound, numbers only; x0 after step 1): guard 0.76 G (`noguard`: 6.815 -> 6.051), output compare and epilogue
+0.69 G (-> 5.363 G with everything off). Most of that is **not** test overhead: with the guard off the slow branch never runs, and at x0 EL2 it does
+(next section). The tests themselves were a masked load per 8 bytes of the cluster's input set (up to 25 words in a guard), twice for the outputs, once
+for the epilogue.
+
+Change: one counter per distinct set of bitmap bits a cluster tests (`XSets` in `stat.rs`), `s.cx[k]` = number of its bits that are set. All writers
+of the bitmap go through `xbp`/`xbc` (generated, `#[inline(always)]`), which call the cold `xflip` only when a bit changes; `xflip` updates `xb`, `xn` and
+the counters of every set the bit belongs to (a static table `XFO`/`XFL`). The guard, the unknown-plane compare of the outputs (entry and exit) and the
+epilogue test are `s.cx[k] != 0`: one load. Limb/array tests of wide variables keep their form. `CARC_XB_CHECK=1` verifies every counter against the
+bitmap after every evaluation (`xb_verify_set`; EL2 x0, 10 iterations, clean). `CARC_NO_XCOUNT=1` keeps the bit tests (A/B).
+
+Reducers: `xfloor_cx.sv` (40 known cycles in the one-load guard, then an input becomes X, known again, X again with the same value plane as the known value
+it replaces, a second input), the existing `xspec_cluster_epi` (epilogue clears once when X leaves), `xspec_region_x` (the bf8d714e shape: X confined to the
+unknown plane). The rule has a proof knob, `CARC_XCOUNT_UNSAFE=noinc` (a bit turning on does not raise the counters): both `xfloor_cx` and
+`xspec_cluster_epi` then differ from the interpreter (`without_the_counters_rising_the_cluster_reducers_fail`).
+
+Also: the guarded slow sequence of a cluster runs out of line (`dc<N>_x`, flags returned as a mask) when it needs no local but the flags and the
+cluster-internal variables (`free_locals`, unit-tested): the fast branch is then a function without the slow code's register pressure. `CARC_NO_XSLOW_OOL=1`
+keeps it inline. 450 clusters.
+
+Effect (x0): 6.815 G -> 6.658 G (counters) -> 6.630 G (slow sequence out of line).
+
+## 3. Floor after each step (x0, 100 iterations)
+
+| step | x0 instr:u | x0 / ts | L1d misses |
+|---|---:|---:|---:|
+| base | 7.101 G | 2.06 | 48.6 M |
+| 1 in-place stores (+ dual rebuilt) | 6.815 G | 1.98 | 26.3 M |
+| 2 counters | 6.658 G | 1.93 | 34.5 M |
+| 2 slow sequence out of line (final) | 6.630 G | 1.93 | |
+
+## 4. What is left (EL2 x0, final)
+
+* **Live X, not floor.** `--x-initial 0` does not mean X-free: the RAM macros assign `'x` to their output on every write. 9.03 M cluster runs of 100
+  iterations take the fast branch, 264 k the slow one (2.8 %; `CARC_XCL_STATS`), 266 M instructions more than the same clusters cost with the guard
+  off, plus the `_s` bodies (285 M), `memmove` of the wide plane copies in the I-cache read loop (about 300 M) and BitVec (55 M): about 0.9 G of the
+  3.2 G above two-state is work the LRM requires while X is live. Check-at-use (stage D) is the lever for it.
+* 9 clusters have no guarded fast branch at the base (a select the emitter cannot prove in range): 1.1 G of dc in them, about 0.8 G above
+  two-state. lane v8-xgap's loop-counter ranges remove them (their x0: 6.563 G alone; merged with this lane: see Result).
+* never-slow clusters (275 of 397, 6.0 M runs) still cost 1.44x the matching two-state clusters: about 100 instructions per run of fast-branch scaffolding
+  (the change flags `f<N>`, the block snapshot compare, the unknown-plane compare of the outputs) on top of text that is the two-state text.
+  Cluster-by-cluster comparison with two-state is not possible (the schedules differ, the units of a cluster are not the same).
+
+Not done: a cheaper change test for in-place stores (the wrapper loads the bitmap byte before and after the call: about 8 instructions per unit run;
+a flag set by the cold `xflip` and by the four-state stores would remove it), the flop micro of v8-xmeas (192 flops in a dependency ring: 2.35x
+four-state / two-state, unchanged: a ring forces shadows for the back edges, as in two-state).

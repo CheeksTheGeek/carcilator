@@ -3529,7 +3529,7 @@ impl<'a> Fast<'a> {
                         .flatten();
                         match from_bit {
                             Some(t) => {
-                                let _ = write!(code, "if {t} != 0 {{ {set} }}\n");
+                                let _ = writeln!(code, "if {t} != 0 {{ {set} }}");
                             }
                             None => code.push_str(&set),
                         }

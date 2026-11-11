@@ -6302,6 +6302,15 @@ fn plan_with(
             .filter(|v| !marks_for(*v, Some(c)).is_empty() || self_remark(*v))
             .collect()
     };
+    // Bytes a scalar output takes in a contiguous block: its field's, which for a split two-plane variable is the
+    // value plane `qv<v>` (the unknown plane is compared apart, through the X-present bitmap); `None`: no block.
+    let plane_bytes = |v: usize, nat: Option<u32>| -> Option<u32> {
+        let w = match crate::fast::qsplit_w(v) {
+            Some(qw) => (qw <= crate::fast::MAX_QUAD).then_some(qw)?,
+            None => nat.filter(|w| *w <= 128)?,
+        };
+        Some(crate::fast::tbits(w) / 8)
+    };
     let mut blocks: Vec<crate::region::Block> = Vec::new();
     let mut cl_blocks: Vec<Vec<usize>> = vec![Vec::new(); ncl];
     // variable -> (block, byte offset in it)
@@ -6313,10 +6322,7 @@ fn plan_with(
                 .filter(|v| {
                     !is_arr(*v) && !var_block.contains_key(v) && !slice_info.contains_key(v)
                 })
-                .filter_map(|v| {
-                    let w = *nat_top.get(&v)?;
-                    (w <= 128).then(|| (v, crate::fast::tbits(w) / 8))
-                })
+                .filter_map(|v| Some((v, plane_bytes(v, nat_top.get(&v).copied())?)))
                 .collect();
             for b in crate::region::blocks_of(cand) {
                 let k = blocks.len();
@@ -6366,10 +6372,11 @@ fn plan_with(
                     {
                         continue;
                     }
-                    if let Some(w) = nat_top.get(v)
-                        && *w <= 128
+                    // (the unit wrappers keep the per-variable compare of the split two-plane variables)
+                    if crate::fast::qsplit_w(*v).is_none()
+                        && let Some(n) = plane_bytes(*v, nat_top.get(v).copied())
                     {
-                        cand.push((*v, crate::fast::tbits(*w) / 8));
+                        cand.push((*v, n));
                     }
                 }
                 if cand.len() < min {
@@ -7696,7 +7703,7 @@ fn plan_with(
             for (j, v) in outs.iter().enumerate() {
                 if in_region(*v) {
                     let (k, off) = var_block[v];
-                    let n = u64::from(crate::fast::tbits(nat_top[v]) / 8);
+                    let n = u64::from(plane_bytes(*v, nat_top.get(v).copied()).unwrap_or(0));
                     let bits = ((1u64 << n) - 1) << off;
                     *gb.entry((group_of[&j], k)).or_default() |= bits;
                 }
@@ -7707,8 +7714,9 @@ fn plan_with(
                     let first = b.vars[0].0;
                     let _ = write!(
                         a,
-                        "let rb{k}: [u8; {}] = carcilator_rt::native::track::snap(&s.v{first}); ",
-                        b.size()
+                        "let rb{k}: [u8; {}] = carcilator_rt::native::track::snap(&{}); ",
+                        b.size(),
+                        crate::fast::plane_val(first)
                     );
                 }
             }
@@ -7788,11 +7796,14 @@ fn plan_with(
             // the unknown planes of the split outputs, compared apart (see below): (output, group, variable)
             let mut xouts: Vec<(usize, usize, usize)> = Vec::new();
             for (j, v) in outs.iter().enumerate() {
-                if is_arr(*v) || in_region(*v) || wtrack.contains_key(v) {
+                if is_arr(*v) {
                     continue;
                 }
                 if late && !sliced_chk.contains_key(&j) && crate::fast::plane_x(*v).is_some() {
                     xouts.push((j, group_of[&j], *v));
+                }
+                if in_region(*v) || wtrack.contains_key(v) {
+                    continue;
                 }
                 let key = format!("s.v{v}");
                 let first = (lo..hi).find(|i| ios[*i].1.contains(&key));
@@ -8379,8 +8390,9 @@ fn plan_with(
                         format!("{}vars", b.vars.len()),
                         (0, false),
                         format!(
-                            "carcilator_rt::native::track::diff(&rb{k}, &carcilator_rt::native::track::snap::<_, {}>(&s.v{first}))",
-                            b.size()
+                            "carcilator_rt::native::track::diff(&rb{k}, &carcilator_rt::native::track::snap::<_, {}>(&{}))",
+                            b.size(),
+                            crate::fast::plane_val(first)
                         ),
                     );
                     let _ = write!(a, "let rm{k} = {e}; ");

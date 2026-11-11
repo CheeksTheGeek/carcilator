@@ -113,6 +113,8 @@ pub(crate) fn reorder(src: &str, di: usize, blocks: &[Block]) -> Option<String> 
     for (k, b) in blocks.iter().enumerate() {
         for (v, _) in &b.vars {
             want.insert(format!("v{v}"), k);
+            // a split two-plane variable: its value plane
+            want.insert(format!("qv{v}"), k);
         }
     }
     let mut lines_of: Vec<std::collections::HashMap<String, &str>> =
@@ -138,7 +140,10 @@ pub(crate) fn reorder(src: &str, di: usize, blocks: &[Block]) -> Option<String> 
     for (k, b) in blocks.iter().enumerate() {
         new_body.push_str(&format!("    pub rs{k}: [u8; 0],\n"));
         for (v, _) in &b.vars {
-            new_body.push_str(lines_of[k].get(&format!("v{v}"))?);
+            let l = lines_of[k]
+                .get(&format!("v{v}"))
+                .or_else(|| lines_of[k].get(&format!("qv{v}")))?;
+            new_body.push_str(l);
             new_body.push('\n');
         }
         let pad = pad_of[k];

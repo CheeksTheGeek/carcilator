@@ -672,6 +672,16 @@ pub(crate) fn qplane_local(v: usize) -> Option<String> {
     ))
 }
 
+/// The field that holds the value bits of `v` in the top struct: its value plane `qv<v>` when it is a split two-plane
+/// variable, else `v<v>`. Unlike [`plane_pair`] it names a place (a block snapshot reads the struct's own bytes).
+pub(crate) fn plane_val(v: usize) -> String {
+    if QSPLIT.with(|c| c.borrow().contains_key(&v)) {
+        format!("s.qv{v}")
+    } else {
+        format!("s.v{v}")
+    }
+}
+
 /// Record that variable `v` of logical width `qw` is a split two-plane field of the top struct.
 pub(crate) fn qsplit_note(v: usize, qw: u32) {
     QSPLIT.with(|c| c.borrow_mut().insert(v, qw));

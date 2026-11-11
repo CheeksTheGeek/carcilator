@@ -523,6 +523,21 @@ fn struct_member_copy_follows_x_to_zero() {
     assert!(got.1.contains("t=20 req=0 wr=0 ack=0"), "{}", got.1);
 }
 
+/// A four-state variable above 5632 bits (Caliptra's register-block `field_storage`) that the testbench
+/// writes is a native two-plane field the schedule can cross, as in `--two-state`: the logic that reads it
+/// stays static. `reducer` checks the static/dynamic counts against the two-state model.
+#[test]
+fn wide_four_state_variables_above_5632_bits_cross_the_boundary() {
+    reducer("xthru_wide_var", true);
+    // the harness' "two-state" model keeps four-state types, so it is no bound here: the three
+    // readers and the clocked group are static, only the testbench and the clock are not
+    let (units, dynamic) = (last_static_units(), last_dynamic_units());
+    assert!(
+        units >= 4 && dynamic <= 2,
+        "{units} static / {dynamic} dynamic units: a reader of the wide variable left the static partition"
+    );
+}
+
 #[test]
 #[ignore]
 fn show_output() {

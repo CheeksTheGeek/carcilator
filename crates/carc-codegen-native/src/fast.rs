@@ -410,8 +410,14 @@ thread_local! {
 /// Widest four-state variable held as a native two-plane field: both planes pack into a `u128`.
 pub(crate) const MAX_QUAD: u32 = 64;
 
-/// Widest four-state variable held as a native two-plane field (wide layout, [`qf_phys`]).
-pub(crate) const MAX_QWIDE: u32 = 5632;
+/// Widest four-state variable held as a native two-plane field (wide layout, [`qf_phys`]): the
+/// width of a plain wide two-state variable ([`PLAIN_WIDE`]), so a four-state variable crosses the
+/// schedule's boundary wherever the two-state one does (the register blocks' `field_storage` of
+/// Caliptra are 8 550 to 12 000 bits). `CARC_QWIDE_LEGACY=1` (generation time): the old 5632.
+pub(crate) const MAX_QWIDE: u32 = PLAIN_WIDE;
+
+/// The old limit of [`MAX_QWIDE`].
+const MAX_QWIDE_LEGACY: u32 = 5632;
 
 /// Width in bits of the storage of a two-plane variable of logical width `qw`. Up to
 /// [`MAX_QUAD`] bits both planes pack into one integer (value plane low, unknown plane above);
@@ -539,12 +545,12 @@ pub(crate) fn quad_candidate(d: &Design, def: DefId, v: VarId) -> Option<u32> {
     (i.four_state && (1..=quad_max()).contains(&i.width)).then_some(i.width)
 }
 
-/// Widest element of a two-plane array: [`MAX_QWIDE`] (`CARC_NO_QWIDE_ARR=1`, generation time: [`MAX_QUAD`]).
+/// Widest element of a two-plane array: 5632 bits (`CARC_NO_QWIDE_ARR=1`, generation time: [`MAX_QUAD`]).
 pub(crate) fn quad_max_arr() -> u32 {
     if std::env::var_os("CARC_NO_QWIDE_ARR").is_some() {
         MAX_QUAD
     } else {
-        quad_max()
+        quad_max().min(MAX_QWIDE_LEGACY)
     }
 }
 
@@ -552,6 +558,8 @@ pub(crate) fn quad_max_arr() -> u32 {
 pub(crate) fn quad_max() -> u32 {
     if std::env::var_os("CARC_NO_QWIDE").is_some() {
         MAX_QUAD
+    } else if std::env::var_os("CARC_QWIDE_LEGACY").is_some() {
+        MAX_QWIDE_LEGACY
     } else {
         MAX_QWIDE
     }

@@ -215,20 +215,17 @@ fn hier_pins(d: &Design) -> Vec<HashSet<usize>> {
             }
         }
         for pb in &inst.ports {
-            match pb {
-                carc_ir::PortBinding::Alias { port, target } => {
-                    pins[inst.def.index()].insert(port.index());
-                    let from = inst.parent.unwrap_or(iid);
-                    match carc_analyze::slots::resolve_path(d, from, &target.path) {
-                        Some(t) => {
-                            pins[d.insts[t].def.index()].insert(target.var.index());
-                        }
-                        None => {
-                            anywhere.insert(target.var.index());
-                        }
+            if let carc_ir::PortBinding::Alias { port, target } = pb {
+                pins[inst.def.index()].insert(port.index());
+                let from = inst.parent.unwrap_or(iid);
+                match carc_analyze::slots::resolve_path(d, from, &target.path) {
+                    Some(t) => {
+                        pins[d.insts[t].def.index()].insert(target.var.index());
+                    }
+                    None => {
+                        anywhere.insert(target.var.index());
                     }
                 }
-                _ => {}
             }
         }
     }
@@ -1240,8 +1237,8 @@ fn lanes(
     let shared = shared_bodies(def);
     // normalise every simple assignment into a lane
     let mut groups: BTreeMap<(usize, u32, String), Vec<Lane>> = BTreeMap::new();
-    for pid in 0..def.procs.len() {
-        if removed[pid] {
+    for (pid, &gone) in removed.iter().enumerate() {
+        if gone {
             continue;
         }
         let Some(store) = simple_assign(def, pid, &driven, &shared) else {

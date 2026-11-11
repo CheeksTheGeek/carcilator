@@ -1082,3 +1082,13 @@ Remaining gaps, with the smallest failing probe:
 * `t_case_write1` and `t_case_write1_noexpand` compile a 1.17 MB generated function: `rustc` needs about 1800 s of CPU
   time, which is the regress driver's per-process limit (`CARC_TEST_CPU_LIMIT`, default 1800), so under load they end with
   `signal: 24` (SIGXCPU) whatever the source; the generated source of v66, v67 base and this integration differs by 26 bytes.
+* **Part-select writes partly outside the vector (11.5.1; lane v8-psel).** `w[i +: 16] = v` with some of the bits outside
+  the declared range writes the bits inside and ignores the others, in the interpreter and in the native two-state and
+  four-state bodies alike (a select of a select, `pa[2][42 +: 16]` of a packed array, is clipped to the element, not to
+  the vector). The native fast bodies used to drop the whole write, and the interpreter folded a constant select of a
+  select into one window that spilled into the neighbouring element. Verilator 5.032 differs both ways: it writes the
+  in-range bits when the window is partly above the top (like the LRM) but drops the whole write when it starts below the
+  lowest bit (`w[-6 +: 16] = 16'hbeef` leaves a 200-bit `w` unchanged), and it dies with an internal error on a constant
+  partly-outside indexed select of a wide variable (`V3EmitCFunc.cpp:105`). The old drop-all behaviour matched Verilator
+  in neither case, so there is no compat switch. Probes: `crates/carc-codegen-native/tests/sv/psel_*.sv`
+  (`tests/gen/psel_gen.py`), tests `psel_*` in `tests/xspec.rs`.

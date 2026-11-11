@@ -558,6 +558,14 @@ struct PRes {
     pre: String,
 }
 
+/// `Some(<n>i64)` (the index text of a constant): `n`.
+fn some_const(e: &str) -> Option<i64> {
+    e.strip_prefix("Some(")
+        .and_then(|r| r.strip_suffix(')'))
+        .map(|r| r.trim_end_matches("i64"))
+        .and_then(|r| r.parse::<i64>().ok())
+}
+
 impl PRes {
     /// The condition under which the process's store is a driver of the net: a continuous
     /// driver always, a procedural one only for a variable procedural blocks drive.
@@ -577,9 +585,23 @@ impl PRes {
         s
     }
 
+    /// The window `[lsb +: w]` of the current one. LRM 11.5.1: the bits of a select of a select that lie outside the
+    /// first window are not written and read X; they are not bits of the variable beyond it. A window inside the first
+    /// is the sum of the offsets; a select that is wholly outside, or (a bit select, or a part select not provably
+    /// inside) not wholly inside, has no offset: `None`, which drops a write and reads X. A part select partly outside
+    /// the first window is dropped whole here (the static path clips it, `Fast::nest_window`).
     fn push_bits(&mut self, lsb: String, w: u32) {
+        let (w0, c) = (self.width, some_const(&lsb));
         self.lsb = Some(match self.lsb.take() {
-            Some(o) => format!("ops::addo({o}, {lsb})"),
+            Some(o) => match c {
+                Some(c) if c >= 0 && c + i64::from(w) <= i64::from(w0) => {
+                    format!("ops::addo({o}, {lsb})")
+                }
+                Some(_) => "None".to_string(),
+                None => format!(
+                    "ops::addo({o}, match {lsb} {{ Some(i) if i >= 0 && i + {w}i64 <= {w0}i64 => Some(i), _ => None }})"
+                ),
+            },
             None => lsb,
         });
         self.width = w;
@@ -677,6 +699,9 @@ pub(crate) struct Em<'a, 'b> {
     /// A select inside a lazy wide read that is itself only selected from: value -> window. Never
     /// built as a value (`CARC_NO_LAZY_CHAIN=1` = off).
     lazy_win: std::collections::BTreeMap<ValueId, LazyWin>,
+    /// The part select being stored one bit at a time (address of its `Place`): the loop variable `kk` is the bit
+    /// (`Em::emit_write`, LRM 11.5.1 for a select partly outside its window).
+    clip_at: Option<usize>,
 }
 
 /// A select of a lazy wide read that is only selected from, kept as text (see `Em::lazy_win`).
@@ -734,6 +759,7 @@ impl<'a, 'b> Em<'a, 'b> {
             lazy_expr: std::collections::BTreeMap::new(),
             lazy_wide: std::collections::BTreeMap::new(),
             lazy_win: std::collections::BTreeMap::new(),
+            clip_at: None,
         }
     }
 
@@ -1342,6 +1368,13 @@ impl<'a, 'b> Em<'a, 'b> {
                 let mut r = self.resolve(b)?;
                 let f = self.pty_bits(r.pty).is_some_and(|i| i.four_state);
                 let idx = self.idx_expr(*i);
+                if self.clip_at == Some(p as *const Place as usize) {
+                    // bit `kk` of the select: a bit select of the window
+                    let bit = format!("(match {idx} {{ Some(i) => Some(i + kk), None => None }})");
+                    r.push_bits(bit, 1);
+                    r.pty = Pty::Raw(1, f);
+                    return Ok(r);
+                }
                 r.push_bits(idx, *w);
                 r.pty = Pty::Raw(*w, f);
                 r
@@ -3733,6 +3766,53 @@ impl<'a, 'b> Em<'a, 'b> {
     }
 
     fn emit_write(&mut self, place: &Place, value: ValueId, kind: WriteKind) -> Res<()> {
+        if let Place::Slice(b, i, w, _) = place
+            && *w > 1
+            && !matches!(**b, Place::Var(_) | Place::Local(_))
+            && let Ok(base) = self.resolve(b)
+            && base.lsb.is_some()
+        {
+            // A part select of a part of a variable (an element of a packed array, a member of a packed struct): the
+            // bits of the select outside that window are not written, the ones inside are (LRM 11.5.1), one bit at a
+            // time unless the whole select lies inside the window.
+            let (w, w0) = (*w, base.width);
+            let idx = self.idx_expr(*i);
+            let konst = some_const(&idx);
+            if konst.is_some_and(|c| c >= 0 && c + i64::from(w) <= i64::from(w0)) {
+                // a constant select inside its window: the whole select is one store
+                return self.emit_write_plain(place, value, kind);
+            }
+            let inside =
+                |e: &str| format!("matches!({e}, Some(i) if i >= 0 && i + {w}i64 <= {w0}i64)");
+            let v = self.vn(value);
+            let was = self.clip_at.replace(place as *const Place as usize);
+            let saved = std::mem::take(&mut self.out);
+            let r = self.emit_store(place, &format!("{v}.sel(kk, 1)"), kind);
+            let looped = std::mem::replace(&mut self.out, saved);
+            self.clip_at = was;
+            r?;
+            let normal = {
+                let saved = std::mem::take(&mut self.out);
+                let r = self.emit_write_plain(place, value, kind);
+                let n = std::mem::replace(&mut self.out, saved);
+                r?;
+                n
+            };
+            if konst.is_some() {
+                let _ = write!(self.out, "for kk in 0i64..{w}i64 {{\n{looped}}}\n");
+                return Ok(());
+            }
+            let _ = write!(
+                self.out,
+                "if {} {{\n{normal}}} else {{ for kk in 0i64..{w}i64 {{\n{looped}}} }}\n",
+                inside(&idx)
+            );
+            return Ok(());
+        }
+        self.emit_write_plain(place, value, kind)
+    }
+
+    fn emit_write_plain(&mut self, place: &Place, value: ValueId, kind: WriteKind) -> Res<()> {
         if let Some((i, lw)) = self.scalar_of(place) {
             let e = match self.tv(value) {
                 Some((vw, _)) => crate::fast::conv(&self.fld(value), vw, lw),

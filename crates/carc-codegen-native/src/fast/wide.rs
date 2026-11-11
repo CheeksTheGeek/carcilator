@@ -206,8 +206,7 @@ impl Fast<'_> {
                     _ => return unsup("delayed non-blocking write, force or deassign"),
                 };
                 let (vw, _) = self.vwd(*value)?;
-                let s = self.store_w(place, &self.vn(*value), vw, nba)?;
-                self.out.push_str(&s);
+                self.write_store_w(place, *value, vw, nba)?;
             }
             Op::Un(op, a) => {
                 use carc_ir::UnOp as U;
@@ -671,6 +670,58 @@ impl Fast<'_> {
         Ok(())
     }
 
+    /// [`Fast::write_store`] of a wide value or into a wide variable: the whole select when it lies inside its
+    /// window, else one single-bit store per bit of the select that is inside (LRM 11.5.1).
+    fn write_store_w(&mut self, place: &Place, value: ValueId, vw: u32, nba: bool) -> Res<()> {
+        let Some(cl) = self.nested_clip(place)? else {
+            let s = self.store_w(place, &self.vn(value), vw, nba)?;
+            self.out.push_str(&s);
+            return Ok(());
+        };
+        let (w, w0) = (cl.w, cl.w0);
+        if w > 128 {
+            return unsup(
+                "part select of a select that may be partly outside the first, wider than 128 bits",
+            );
+        }
+        let bit_off = match &cl.idx {
+            Off::Never => return Ok(()),
+            Off::Const(c) => Off::Dyn(format!(
+                "(if {c}i64 + kk >= 0 && {c}i64 + kk < {w0}i64 {{ Some({c}i64 + kk) }} else {{ None }})"
+            )),
+            Off::Dyn(e) => Off::Dyn(format!(
+                "(match {e} {{ Some(i) if i + kk >= 0 && i + kk < {w0}i64 => Some(i + kk), _ => None }})"
+            )),
+        };
+        let mut bl = cl.base.clone();
+        bl.off = bl.off.clone().add(bit_off);
+        bl.w = 1;
+        bl.pty = Pty::Raw;
+        let vn = self.vn(value);
+        let bit = if vw > 128 {
+            format!("w_get(&{vn}, {vw}, kk, 1)")
+        } else {
+            format!("(((({vn}) as u128) >> kk) & 1)")
+        };
+        let stmt = if matches!(bl.root, Root::QF(..)) {
+            self.store_loc(bl, &bit, 1, nba)?
+        } else {
+            self.store_w_loc(bl, &bit, 1, nba)?
+        };
+        let looped = format!("for kk in 0i64..{w}i64 {{\n{stmt}}}\n");
+        match &cl.idx {
+            Off::Dyn(e) => {
+                let normal = self.store_w(place, &vn, vw, nba)?;
+                let _ = write!(
+                    self.out,
+                    "if matches!({e}, Some(i) if i >= 0 && i + {w}i64 <= {w0}i64) {{\n{normal}}} else {{\n{looped}}}\n"
+                );
+            }
+            _ => self.out.push_str(&looped),
+        }
+        Ok(())
+    }
+
     pub(super) fn store_w(&mut self, p: &Place, val: &str, vw: u32, nba: bool) -> Res<String> {
         if let Place::Concat(ps) = p {
             // `{a, b} = v`: the first part takes the most significant bits; every part is cut
@@ -711,6 +762,11 @@ impl Fast<'_> {
         if matches!(l.root, Root::QF(..)) {
             return self.store(p, val, vw, nba);
         }
+        self.store_w_loc(l, val, vw, nba)
+    }
+
+    /// [`Fast::store_w`] into the resolved location `l`.
+    pub(super) fn store_w_loc(&mut self, l: Loc, val: &str, vw: u32, nba: bool) -> Res<String> {
         if matches!(l.root, Root::Const(_)) {
             return unsup("write to a wide parameter");
         }

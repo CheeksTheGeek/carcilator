@@ -613,7 +613,13 @@ impl<'d> Interp<'d> {
     }
 
     fn push_bits(steps: &mut Vec<Step>, lsb: i64, w: u32) {
-        if let Some(Step::Bits(l0, _)) = steps.last().cloned() {
+        // A select of a select folds into one window only when it lies inside the first one; a window
+        // partly outside it (LRM 11.5.1: the bits outside read x and are not written) stays a second
+        // step, which `get_steps`/`set_steps` apply to the value of the first.
+        if let Some(Step::Bits(l0, w0)) = steps.last().cloned()
+            && lsb >= 0
+            && lsb + i64::from(w) <= i64::from(w0)
+        {
             steps.pop();
             steps.push(Step::Bits(l0 + lsb, w));
         } else {

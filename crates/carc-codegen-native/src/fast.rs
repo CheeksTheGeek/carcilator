@@ -1821,6 +1821,22 @@ pub(crate) enum Off {
     Dyn(String),
 }
 
+/// A store window `[off +: w]` of a `qw`-bit variable that is partly outside it (LRM 11.5.1: the bits inside are
+/// written, the bits outside are ignored) is a run-time window for the clipping store; a constant window wholly
+/// outside stays `Off::Const` (the stores drop it).
+fn clip_off(off: &Off, w: u32, qw: u32) -> Off {
+    match off {
+        Off::Const(c)
+            if (*c < 0 || (*c as u64) + u64::from(w) > u64::from(qw))
+                && *c + i64::from(w) > 0
+                && *c < i64::from(qw) =>
+        {
+            Off::Dyn(format!("Some({c}i64)"))
+        }
+        o => o.clone(),
+    }
+}
+
 /// Name, parameters (variable, direction, width) and result width of a generated function.
 struct EnsuredFn {
     name: String,
@@ -1871,6 +1887,14 @@ impl Off {
 enum Pty {
     T(carc_ir::TypeId),
     Raw,
+}
+
+/// A part select that may lie partly outside its enclosing window (see `Fast::nested_clip`).
+struct Clip {
+    base: Loc,
+    idx: Off,
+    w: u32,
+    w0: u32,
 }
 
 #[derive(Clone)]
@@ -3798,8 +3822,7 @@ impl<'a> Fast<'a> {
                 let idx = self.index_of(*i)?;
                 match l.pty {
                     Pty::Raw => {
-                        l.off = l.off.add(idx);
-                        l.w = 1;
+                        self.nest_window(&mut l, idx, *i, 1)?;
                         l.pty = Pty::Raw;
                     }
                     Pty::T(t) => match types.get(t) {
@@ -3875,13 +3898,11 @@ impl<'a> Fast<'a> {
                             l.pty = Pty::T(*elem);
                         }
                         Type::Bits { .. } => {
-                            l.off = l.off.add(idx);
-                            l.w = 1;
+                            self.nest_window(&mut l, idx, *i, 1)?;
                             l.pty = Pty::Raw;
                         }
                         Type::Enum { .. } => {
-                            l.off = l.off.add(idx);
-                            l.w = 1;
+                            self.nest_window(&mut l, idx, *i, 1)?;
                             l.pty = Pty::Raw;
                         }
                         other => return unsup(format!("index into {other:?}")),
@@ -3892,8 +3913,7 @@ impl<'a> Fast<'a> {
             Place::Slice(b, i, w, _) => {
                 let mut l = self.resolve(b)?;
                 let idx = self.index_of(*i)?;
-                l.off = l.off.add(idx);
-                l.w = *w;
+                self.nest_window(&mut l, idx, *i, *w)?;
                 l.pty = Pty::Raw;
                 l
             }
@@ -3919,6 +3939,42 @@ impl<'a> Fast<'a> {
             }
             other => return unsup(format!("place {other:?} in the static path")),
         })
+    }
+
+    /// The window `[idx +: w]` of the window `l` (the whole variable, or a part of it: an element of a packed array,
+    /// a member of a packed struct, an earlier select). LRM 11.5.1: the bits of the new window outside the old one
+    /// are not written and read X, they are not the neighbouring bits of the variable. A window inside the old one
+    /// (provably, or at run time) is the sum of the offsets; a bit select outside it has no offset (`Off::Never`, or
+    /// `None` at run time: a write is dropped, a read is X). A part select partly outside the old window is not
+    /// clipped here but treated as wholly outside (residual: the interpreter clips it).
+    fn nest_window(&self, l: &mut Loc, idx: Off, i: ValueId, w: u32) -> Res<()> {
+        let whole = matches!(l.off, Off::Const(0)) && l.w == l.root_w;
+        let w0 = l.w;
+        let idx = if whole {
+            idx
+        } else {
+            match idx {
+                Off::Never => Off::Never,
+                Off::Const(c) if c >= 0 && c + i64::from(w) <= i64::from(w0) => Off::Const(c),
+                Off::Const(_) => Off::Never,
+                Off::Dyn(e) => {
+                    let inside = self.idx_within(i, w, w0)
+                        || self.irange(i, 0).is_some_and(|(lo, hi)| {
+                            lo >= 0 && hi + i128::from(w) <= i128::from(w0)
+                        });
+                    if inside {
+                        Off::Dyn(e)
+                    } else {
+                        Off::Dyn(format!(
+                            "(match {e} {{ Some(i) if i >= 0 && i + {w}i64 <= {w0}i64 => Some(i), _ => None }})"
+                        ))
+                    }
+                }
+            }
+        };
+        l.off = l.off.clone().add(idx);
+        l.w = w;
+        Ok(())
     }
 
     fn var_loc(&self, def: DefId, st: &str, v: VarId) -> Res<Loc> {
@@ -4668,22 +4724,23 @@ impl<'a> Fast<'a> {
         let (qw, w) = (l.root_w, l.w);
         let phys = qf_phys(qw);
         let whole = matches!(l.off, Off::Const(0)) && w == qw;
+        let loff = clip_off(&l.off, w, qw);
         self.wr
             .push((pre.to_string(), v, o, nba, self.multi || !whole));
         let x = self.root_expr(&l.root, nba);
         if !nba {
             // the planes of the variable: the value plane takes the value, the unknown bits written clear
-            return Ok(Self::store_qk_split(pre, v, qw, &l.off, w, val, vw));
+            return Ok(Self::store_qk_split(pre, v, qw, &loff, w, val, vw));
         }
         if nshadow_split(qw) && xbit(v).is_some() {
-            return Ok(Self::store_qk_nshadow(pre, v, qw, &l.off, w, val, vw));
+            return Ok(Self::store_qk_nshadow(pre, v, qw, &loff, w, val, vw));
         }
         if qw > MAX_QUAD {
             return Ok(Self::store_qk_wide(
                 &format!("{x}[..{}]", kw(qw)),
                 &format!("{x}[{}..]", kw(qw)),
                 qw,
-                &l.off,
+                &loff,
                 w,
                 val,
                 vw,
@@ -4693,7 +4750,7 @@ impl<'a> Fast<'a> {
         let nv = conv(val, vw, w);
         let t = ty(phys);
         // the written bits become known: their unknown-plane bits are cleared with the value bits
-        Ok(match &l.off {
+        Ok(match &loff {
             _ if whole => format!("{x} = ({nv}) as {t};\n"),
             Off::Never => String::new(),
             Off::Const(c) if *c < 0 || (*c as u64) + u64::from(w) > u64::from(qw) => String::new(),
@@ -4708,7 +4765,7 @@ impl<'a> Fast<'a> {
             Off::Dyn(e) => {
                 let m = mask_u128(!0, w);
                 format!(
-                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {x} = ({x} & !(m | (m << {qw}))) | (({nv} as {t}) << lb); }} }}\n",
+                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {x} = ({x} & !(m | (m << {qw}))) | (({nv} as {t}) << lb); }} else {{ let mk = setb(0, {qw}, lb, {w}, {m}u128) as {t}; let nvc = setb(0, {qw}, lb, {w}, ({nv}) as u128) as {t}; {x} = ({x} & !(mk | (mk << {qw}))) | nvc; }} }}\n",
                     lit(m, phys)
                 )
             }
@@ -4746,7 +4803,7 @@ impl<'a> Fast<'a> {
             Off::Dyn(e) => {
                 let m = mask_u128(!0, w);
                 format!(
-                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {vf} = ({vf} & !m) | (({nv} as {t}) << lb); if {g} {{ {xf} &= !m; {sync} }} }} }}\n",
+                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {vf} = ({vf} & !m) | (({nv} as {t}) << lb); if {g} {{ {xf} &= !m; {sync} }} }} else {{ let m = setb(0, {qw}, lb, {w}, {m}u128) as {t}; {vf} = ({vf} & !m) | (setb(0, {qw}, lb, {w}, ({nv}) as u128) as {t}); if {g} {{ {xf} &= !m; {sync} }} }} }}\n",
                     lit(m, qw)
                 )
             }
@@ -4786,8 +4843,9 @@ impl<'a> Fast<'a> {
             Off::Dyn(e) => {
                 let m = mask_u128(!0, w);
                 format!(
-                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {vf} = ({vf} & !m) | (({nv} as {t}) << lb); {} }} }}\n",
+                    "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let m = (({}) as {t}) << lb; {vf} = ({vf} & !m) | (({nv} as {t}) << lb); {} }} else {{ let m = setb(0, {qw}, lb, {w}, {m}u128) as {t}; {vf} = ({vf} & !m) | (setb(0, {qw}, lb, {w}, ({nv}) as u128) as {t}); {} }} }}\n",
                     lit(m, qw),
+                    xb_known_store(pre, v, qw, false, &format!("{xf} &= !m;")),
                     xb_known_store(pre, v, qw, false, &format!("{xf} &= !m;"))
                 )
             }
@@ -4853,10 +4911,8 @@ impl<'a> Fast<'a> {
             }
             Off::Const(c) if *c < 0 || (*c as u64) + u64::from(w) > u64::from(qw) => String::new(),
             Off::Const(c) => format!("{{ {} }}\n", put(&c.to_string())),
-            Off::Dyn(e) => format!(
-                "if let Some(lb) = {e} {{ if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {} }} }}\n",
-                put("lb")
-            ),
+            // `w_put` / `w_ins` write the bits inside the variable and ignore the others (LRM 11.5.1)
+            Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
         }
     }
 
@@ -4909,6 +4965,163 @@ impl<'a> Fast<'a> {
         }
     }
 
+    /// A part select `[i +: w]` (`w > 1`) of a window that is a part of its variable (an element of a packed array, a
+    /// member of a packed struct, an earlier select) and may lie partly outside that window: LRM 11.5.1 writes the
+    /// bits inside it. `None` for the other places (a window provably inside, a bit select, a whole variable).
+    fn nested_clip(&mut self, p: &Place) -> Res<Option<Clip>> {
+        let Place::Slice(b, i, w, _) = p else {
+            return Ok(None);
+        };
+        if *w < 2 || !matches!(**b, Place::Slice(..) | Place::Field(..) | Place::Index(..)) {
+            return Ok(None);
+        }
+        let base = self.resolve(b)?;
+        if matches!(base.off, Off::Const(0)) && base.w == base.root_w {
+            return Ok(None);
+        }
+        let (w0, w) = (base.w, *w);
+        let idx = self.index_of(*i)?;
+        let inside = match &idx {
+            Off::Const(c) => *c >= 0 && *c + i64::from(w) <= i64::from(w0),
+            Off::Never => true,
+            Off::Dyn(_) => {
+                self.idx_within(*i, w, w0)
+                    || self
+                        .irange(*i, 0)
+                        .is_some_and(|(lo, hi)| lo >= 0 && hi + i128::from(w) <= i128::from(w0))
+            }
+        };
+        Ok((!inside).then_some(Clip { base, idx, w, w0 }))
+    }
+
+    /// The store of `value` into a [`Clip`]ped place: the whole select when it is inside the window (the store of
+    /// `write_store_plain`), else one single-bit store per bit of the select that is inside.
+    fn write_store(&mut self, place: &Place, value: ValueId, nba: bool) -> Res<()> {
+        let Some(cl) = self.nested_clip(place)? else {
+            return self.write_store_plain(place, value, nba);
+        };
+        let (w, w0) = (cl.w, cl.w0);
+        if w > 128 || self.is_wq(value) {
+            return unsup(
+                "part select of a select that may be partly outside the first, wider than 128 bits",
+            );
+        }
+        let bit_off = match &cl.idx {
+            Off::Never => return Ok(()),
+            Off::Const(c) => Off::Dyn(format!(
+                "(if {c}i64 + kk >= 0 && {c}i64 + kk < {w0}i64 {{ Some({c}i64 + kk) }} else {{ None }})"
+            )),
+            Off::Dyn(e) => Off::Dyn(format!(
+                "(match {e} {{ Some(i) if i + kk >= 0 && i + kk < {w0}i64 => Some(i + kk), _ => None }})"
+            )),
+        };
+        let mut bl = cl.base.clone();
+        bl.off = bl.off.clone().add(bit_off);
+        bl.w = 1;
+        bl.pty = Pty::Raw;
+        let isq = self.is_q(value);
+        let vn = self.vn(value);
+        let known = if isq {
+            format!("{vn}.known_v()")
+        } else {
+            vn.clone()
+        };
+        let bit = format!("(((({known}) as u128) >> kk) & 1)");
+        let qbit = if isq {
+            format!("({vn}).sel{}(kk)", quad::targs(1))
+        } else {
+            format!("{}::known_from_u128({bit})", quad::qpath(1))
+        };
+        let stmt = if !xfast() && matches!(bl.root, Root::QF(..)) {
+            self.store_qf_src(&bl, &quad::QSrc::Q(qbit), nba)?
+        } else if !xfast() && matches!(bl.root, Root::QL(..)) {
+            if nba {
+                return unsup("non-blocking write to a local");
+            }
+            self.store_ql_src(&bl, &quad::QSrc::Q(qbit))?
+        } else if !xfast()
+            && let Root::Arr(_, v, o, _) = &bl.root
+            && quad_arr(self.d, *o, VarId::new(*v)).is_some()
+        {
+            self.store_qa_src(&bl, &quad::QSrc::Q(qbit), nba)?
+        } else {
+            self.store_loc(bl, &bit, 1, nba)?
+        };
+        let looped = format!("for kk in 0i64..{w}i64 {{\n{stmt}}}\n");
+        match &cl.idx {
+            Off::Dyn(e) => {
+                let saved = std::mem::take(&mut self.out);
+                let r = self.write_store_plain(place, value, nba);
+                let normal = std::mem::replace(&mut self.out, saved);
+                r?;
+                let _ = write!(
+                    self.out,
+                    "if matches!({e}, Some(i) if i >= 0 && i + {w}i64 <= {w0}i64) {{\n{normal}}} else {{\n{looped}}}\n"
+                );
+            }
+            _ => self.out.push_str(&looped),
+        }
+        Ok(())
+    }
+
+    /// The store of the value `value` into `place` (not forced, not delayed): the four-state, two-plane or
+    /// two-state store the place needs.
+    fn write_store_plain(&mut self, place: &Place, value: ValueId, nba: bool) -> Res<()> {
+        if self.quad
+            && !xfast()
+            && let Place::Concat(ps) = place
+            && ps.iter().any(|q| self.qf_place(q) || self.ql_place(q))
+        {
+            let st = self.store_concat_q(ps, value, nba)?;
+            self.out.push_str(&st);
+            return Ok(());
+        }
+        if !matches!(place, Place::Concat(_))
+            && !xfast()
+            && let Ok(l) = self.resolve(place)
+        {
+            if matches!(l.root, Root::QF(..)) {
+                let s = self.store_qf(&l, value, nba)?;
+                self.out.push_str(&s);
+                return Ok(());
+            }
+            if matches!(l.root, Root::QL(..)) {
+                if nba {
+                    return unsup("non-blocking write to a local");
+                }
+                let s = self.store_ql_src(&l, &quad::QSrc::Val(value))?;
+                self.out.push_str(&s);
+                return Ok(());
+            }
+            if let Root::Arr(_, v, o, _) = &l.root
+                && quad_arr(self.d, *o, VarId::new(*v)).is_some()
+            {
+                let s = self.store_qa(&l, value, nba)?;
+                self.out.push_str(&s);
+                return Ok(());
+            }
+        }
+        if self.is_wq(value) {
+            return unsup(
+                "wide four-state value stored to a place that is not a two-plane variable",
+            );
+        }
+        let (vw, val) = if self.is_q(value) {
+            let (w, _, _) = self.qinfo(value)?;
+            if w > 128 {
+                return unsup(
+                    "wide four-state value stored to a place that is not a two-plane variable",
+                );
+            }
+            (w, format!("{}.known_v()", self.vn(value)))
+        } else {
+            (self.vw(value)?.0, self.vn(value))
+        };
+        let s = self.store(place, &val, vw, nba)?;
+        self.out.push_str(&s);
+        Ok(())
+    }
+
     /// Statement storing `val` (an expression of width `vw`) into the place.
     fn store(&mut self, p: &Place, val: &str, vw: u32, nba: bool) -> Res<String> {
         if let Place::Concat(ps) = p {
@@ -4931,6 +5144,11 @@ impl<'a> Fast<'a> {
             return Ok(out);
         }
         let l = self.resolve(p)?;
+        self.store_loc(l, val, vw, nba)
+    }
+
+    /// [`Fast::store`] into the resolved location `l`.
+    fn store_loc(&mut self, l: Loc, val: &str, vw: u32, nba: bool) -> Res<String> {
         if let Root::Assoc(ptr, a, key) = &l.root {
             let Some(key) = key else {
                 return unsup("whole associative array write");
@@ -5108,7 +5326,7 @@ impl<'a> Fast<'a> {
                 format!("let ex = &mut {pre}.v{v}[{p}]; *ex = (*ex & !mk) | nv;")
             };
             format!(
-                "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let mk: {t} = (({ones}u128 as {t}) << lb) | (({ones}u128 as {t}) << (lb + {qw})); let nv: {t} = ((({nv}) as {t}) & ({ones}u128 as {t})) << lb; {apply} }} }}\n"
+                "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ let mk: {t} = (({ones}u128 as {t}) << lb) | (({ones}u128 as {t}) << (lb + {qw})); let nv: {t} = ((({nv}) as {t}) & ({ones}u128 as {t})) << lb; {apply} }} else {{ let mk1 = setb(0, {qw}, lb, {w}, {ones}u128) as {t}; let mk: {t} = mk1 | (mk1 << {qw}); let nv: {t} = setb(0, {qw}, lb, {w}, ({nv}) as u128) as {t}; {apply} }} }}\n"
             )
         };
         let at = |lb: &str| match lin {
@@ -5413,58 +5631,7 @@ impl<'a> Fast<'a> {
                 if nba && self.dly_target(place) {
                     return self.emit_delayed_nba(place, *value, None);
                 }
-                if self.quad
-                    && !xfast()
-                    && let Place::Concat(ps) = place
-                    && ps.iter().any(|q| self.qf_place(q) || self.ql_place(q))
-                {
-                    let st = self.store_concat_q(ps, *value, nba)?;
-                    self.out.push_str(&st);
-                    return Ok(());
-                }
-                if !matches!(place, Place::Concat(_))
-                    && !xfast()
-                    && let Ok(l) = self.resolve(place)
-                {
-                    if matches!(l.root, Root::QF(..)) {
-                        let s = self.store_qf(&l, *value, nba)?;
-                        self.out.push_str(&s);
-                        return Ok(());
-                    }
-                    if matches!(l.root, Root::QL(..)) {
-                        if nba {
-                            return unsup("non-blocking write to a local");
-                        }
-                        let s = self.store_ql_src(&l, &quad::QSrc::Val(*value))?;
-                        self.out.push_str(&s);
-                        return Ok(());
-                    }
-                    if let Root::Arr(_, v, o, _) = &l.root
-                        && quad_arr(self.d, *o, VarId::new(*v)).is_some()
-                    {
-                        let s = self.store_qa(&l, *value, nba)?;
-                        self.out.push_str(&s);
-                        return Ok(());
-                    }
-                }
-                if self.is_wq(*value) {
-                    return unsup(
-                        "wide four-state value stored to a place that is not a two-plane variable",
-                    );
-                }
-                let (vw, val) = if self.is_q(*value) {
-                    let (w, _, _) = self.qinfo(*value)?;
-                    if w > 128 {
-                        return unsup(
-                            "wide four-state value stored to a place that is not a two-plane variable",
-                        );
-                    }
-                    (w, format!("{}.known_v()", self.vn(*value)))
-                } else {
-                    (self.vw(*value)?.0, self.vn(*value))
-                };
-                let s = self.store(place, &val, vw, nba)?;
-                self.out.push_str(&s);
+                self.write_store(place, *value, nba)?;
             }
             Op::Un(op, a) => {
                 let (w, _) = w_of(self.d, vd.ty)?;

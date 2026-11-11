@@ -819,4 +819,4 @@ Full account: `docs/spikes/v8-xfloor.md`. Three changes on the v8-xport emitter,
 
 EL2 `dhry` +iterations=100, instructions:u: two-state 3.442 G; x0 7.101 G -> 6.630 G (2.06x -> 1.93x; 1.76x merged with v8-xgap); LRM default 11.716 G ->
 11.145 G (3.40x -> 3.24x; 2.45x merged). Not at the 1.25x / 2.0x targets: about 0.9 G of the x0 gap is live X (the RAM macros write `'x`), 0.8 G is the
-clusters v8-xgap's loop ranges give a fast branch. Probes `CARC_XFLOOR_PROBE=noguard|noxo|nowrapx` (unsound, measurement only).
+clusters v8-xgap's loop ranges give a fast branch. Probes `CARC_XFLOOR_PROBE=noguard|noxo|nowrapx` (unsound, measurement only; `nowrapx` compares the value plane only and the EL2 run does not finish: an X to known change is never noticed).

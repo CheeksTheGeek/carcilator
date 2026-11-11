@@ -269,6 +269,9 @@ mod native_run {
             .split_inclusive('\n')
             .filter(|l| !(l.starts_with("- S i m u l a t i o n") || l.starts_with("- Verilator: ")))
             .collect();
+        if out.status.code().is_none() || out.status.code() == Some(101) {
+            eprintln!("{name}: the model died ({:?}):\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+        }
         (out.status.code().unwrap_or(-1), text)
     }
 }

@@ -1397,15 +1397,41 @@ impl Fast<'_> {
 
     /// [`Fast::store_qa`] of any store source (a part of an lvalue concatenation stores a slice).
     fn store_qa_src(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
+        let Root::Arr(pre, v, o, _) = &l.root else {
+            return unsup("not a two-plane array");
+        };
+        let (pre, v) = (pre.clone(), *v);
+        let Some(_) = quad_arr(self.d, *o, VarId::new(v)) else {
+            return unsup("not a two-plane array");
+        };
+        if self.proc.is_some() || (nba && self.fsig.is_some()) {
+            return unsup("four-state array stored by a process or function");
+        }
+        // The array's bit of the X-present bitmap is set when the stored value has an unknown bit (a blocking
+        // store, or the entry queued by a non-blocking one: the bit is raised when the store is made, which is
+        // before the commit and so on the safe side); a value held as a `BitVec` sets it unconditionally.
+        let set = crate::fast::xarr_set_all(&pre, v);
+        if set.is_empty() {
+            return self.store_qa_inner(l, value, nba);
+        }
+        if l.w <= QMAX && !matches!(value, QSrc::Bv(_)) {
+            let q = self.sq(value, l.w)?;
+            let st = self.store_qa_inner(l, &QSrc::Q("xq".to_string()), nba)?;
+            return Ok(format!(
+                "{{ let xq = {q}; {st} if xq.has_unknown() {{ {set} }} }}\n"
+            ));
+        }
+        let st = self.store_qa_inner(l, value, nba)?;
+        Ok(format!("{st}{set}"))
+    }
+
+    fn store_qa_inner(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
         let Root::Arr(_, v, o, _) = &l.root else {
             return unsup("not a two-plane array");
         };
         let Some(qw) = quad_arr(self.d, *o, VarId::new(*v)) else {
             return unsup("not a two-plane array");
         };
-        if self.proc.is_some() || (nba && self.fsig.is_some()) {
-            return unsup("four-state array stored by a process or function");
-        }
         if qw > MAX_QUAD {
             return self.store_qa_wide(l, value, nba, qw);
         }

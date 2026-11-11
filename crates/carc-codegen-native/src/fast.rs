@@ -284,6 +284,17 @@ pub(crate) fn qf_ub(qw: u32, b: &str) -> String {
 /// Longest two-plane array a unit's entry scans for unknown bits to take the fast body.
 pub(crate) const XARR_SCAN_MAX: usize = 64;
 
+/// The `u64` expression that is non-zero when element `i` of the two-plane array `pre.v<v>` (logical element width
+/// `qw`) has an unknown bit.
+pub(crate) fn xarr_elem_test(pre: &str, v: usize, i: usize, qw: u32) -> String {
+    if qw > MAX_QUAD {
+        let k = kw(qw);
+        format!("({pre}.v{v}[{i}][{k}..].iter().fold(0u64, |a, x| a | *x))")
+    } else {
+        format!("(({pre}.v{v}[{i}] >> {qw}) as u64)")
+    }
+}
+
 /// The unknown-plane bits of the elements of the two-plane array `pre.v<v>` (logical element width `qw`) ORed
 /// together, as a `u64` (non-zero: some element has an unknown bit; a `Vec` or an inline array: `iter` serves
 /// both). An OR over the elements has no early exit: the compiler vectorises it, where `any` is a compare and
@@ -720,6 +731,146 @@ pub(crate) fn qsplit_note(v: usize, qw: u32) {
 pub(crate) fn qsplit_reset() {
     NSHADOW.with(|c| c.borrow_mut().clear());
     QSPLIT.with(|c| c.borrow_mut().clear());
+    QARR.with(|c| c.borrow_mut().clear());
+}
+
+thread_local! {
+    /// The two-plane arrays of the top struct, each with a bit of the X-present bitmap (lane v8-xarr): variable ->
+    /// (logical element width, number of elements). The bit is set whenever any element's unknown plane may be non-zero.
+    static QARR: RefCell<std::collections::BTreeMap<usize, (u32, usize)>> = const { RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+/// Record that variable `v` of the top struct is a two-plane array (`qw` bits per element, `len` elements).
+pub(crate) fn qarr_note(v: usize, qw: u32, len: usize) {
+    QARR.with(|c| c.borrow_mut().insert(v, (qw, len)));
+}
+
+/// The two-plane arrays of the top struct (variable, element width, length).
+pub(crate) fn qarr_vars() -> Vec<(usize, u32, usize)> {
+    QARR.with(|c| c.borrow().iter().map(|(v, (w, n))| (*v, *w, *n)).collect())
+}
+
+/// Does the X-present bitmap exist (a split variable or a two-plane array has a bit)?
+pub(crate) fn xb_present() -> bool {
+    QSPLIT.with(|c| !c.borrow().is_empty()) || QARR.with(|c| !c.borrow().is_empty())
+}
+
+/// The per-array X-present bit is on (`CARC_NO_XARR=1`, generation time, keeps the plane scan of the entry).
+pub(crate) fn xarr_on() -> bool {
+    std::env::var_os("CARC_NO_XARR").is_none()
+}
+
+/// `CARC_XARR_UNSAFE=<rule>` (generation time; UNSOUND, for the reducers that prove each rule load-bearing): `noset`
+/// (a four-state store does not set the array's bit), `noevent` (an event-driven store does not), `blind` (the
+/// rescan clears the bit without looking).
+pub(crate) fn xarr_unsafe(rule: &str) -> bool {
+    std::env::var("CARC_XARR_UNSAFE").is_ok_and(|v| v.split(',').any(|r| r == rule))
+}
+
+/// The rank of array `v` among the two-plane arrays of the top struct (the index of its rescan counter `s.xa[..]`).
+fn xarr_rank(v: usize) -> Option<usize> {
+    QARR.with(|c| c.borrow().keys().position(|k| *k == v))
+}
+
+/// The statement noting that the element at position `p` (a `usize` expression) of array `v` of the top struct `pre`
+/// has just been stored by code that may store X: the array's bit is set when the element's unknown plane is not zero
+/// (the bit is also set then when the element's other bits were X: they set it before).
+pub(crate) fn xarr_set_elem(pre: &str, v: usize, p: &str) -> String {
+    if xbit(v).is_none() || !xarr_on() {
+        return String::new();
+    }
+    if xarr_unsafe("noset") {
+        return String::new();
+    }
+    format!("xas{v}({}, {p});\n", st_arg(pre))
+}
+
+/// [`xarr_set_elem`] for the event-driven emitter (`CARC_XARR_UNSAFE=noevent` leaves it out).
+pub(crate) fn xarr_set_elem_ev(pre: &str, v: usize, p: &str) -> String {
+    if xarr_unsafe("noevent") {
+        return String::new();
+    }
+    xarr_set_elem(pre, v, p)
+}
+
+/// [`xarr_set_all`] for the event-driven emitter.
+pub(crate) fn xarr_set_all_ev(pre: &str, v: usize) -> String {
+    if xarr_unsafe("noevent") {
+        return String::new();
+    }
+    xarr_set_all(pre, v)
+}
+
+/// The statement noting that elements of array `v` were stored by code that may store X, not saying which: the array's
+/// bit is set.
+pub(crate) fn xarr_set_all(pre: &str, v: usize) -> String {
+    if xbit(v).is_none() || !xarr_on() {
+        return String::new();
+    }
+    if xarr_unsafe("noset") {
+        return String::new();
+    }
+    format!("xaa{v}({});\n", st_arg(pre))
+}
+
+/// The statement of the entry of a four-state body that reads array `v`: it counts the entry and rescans the array
+/// now and then, clearing the bit when no unknown bit is left (see [`xarr_helpers`]).
+pub(crate) fn xarr_tick(st: &str, v: usize) -> String {
+    format!("xat{v}({st});")
+}
+
+/// The generated functions of the per-array X-present bits of the top struct `D{tdi}` (lane v8-xarr; the bitmap
+/// and `xbp` are defined where the counters are, `stat.rs`):
+///
+/// * `xau<v>(s)`: does any element have an unknown bit? (the rescan, also the `CARC_XB_CHECK` invariant)
+/// * `xas<v>(s, p)`: after a store of element `p` that may have stored X: set the bit when the element has one
+/// * `xaa<v>(s)`: set the bit (a whole-array store of unknown content)
+/// * `xat<v>(s)`: the entry of a four-state body of a reader: when the bit is set, count; every `len` counts rescan
+///   (amortised one element per entry), and clear the bit when the scan finds none
+///
+/// Clearing policy: a lazy rescan, driven by the readers that were sent to their four-state body by the bit. A store of
+/// known data never clears (it would have to know the rest of the array is known); the scan is the only way down, so
+/// the bit can only be wrong on the safe side (set while no element has an unknown bit).
+pub(crate) fn xarr_helpers(tdi: usize) -> String {
+    let mut out = String::new();
+    for (v, qw, len) in qarr_vars() {
+        let (Some(b), Some(rank)) = (xbit(v), xarr_rank(v)) else {
+            continue;
+        };
+        let unk = if qw > MAX_QUAD {
+            let k = kw(qw);
+            format!(
+                "{{ let mut a = 0u64; for e in s.v{v}.iter() {{ for x in &e[{k}..] {{ a |= *x; }} }} a != 0 }}"
+            )
+        } else {
+            format!("s.v{v}.iter().fold(0u128, |a, e| a | ((*e as u128) >> {qw})) != 0")
+        };
+        let el = if qw > MAX_QUAD {
+            let k = kw(qw);
+            format!("s.v{v}[p][{k}..].iter().any(|x| *x != 0)")
+        } else {
+            format!("((s.v{v}[p] as u128) >> {qw}) != 0")
+        };
+        let (wd, mk) = (b >> 3, 1u32 << (b & 7));
+        let th = len.max(8);
+        let nz = if xarr_unsafe("blind") {
+            "false".to_string()
+        } else {
+            format!("xau{v}(s)")
+        };
+        out.push_str(&format!(
+            "#[inline(never)]\npub fn xau{v}(s: &D{tdi}) -> bool {{ {unk} }}\n\n#[inline(always)]\npub fn xas{v}(s: &mut D{tdi}, p: usize) {{ if {el} {{ {}; }} }}\n\n#[inline(always)]\npub fn xaa{v}(s: &mut D{tdi}) {{ {}; }}\n\n#[inline(never)]\npub fn xat{v}(s: &mut D{tdi}) {{\n    if s.xb[{wd}] & {mk:#x} == 0 {{ return; }}\n    s.xa[{rank}] += 1;\n    if (s.xa[{rank}] as usize) < {th} {{ return; }}\n    s.xa[{rank}] = 0;\n    let nz = {nz};\n    {};\n}}\n\n",
+            xb_put_txt("s", b, "true"),
+            xb_put_txt("s", b, "true"),
+            xb_put_txt("s", b, "nz"),
+        ));
+    }
+    out
+}
+
+/// The number of rescan counters (`s.xa`): one per two-plane array.
+pub(crate) fn xarr_count() -> usize {
+    QARR.with(|c| c.borrow().len())
 }
 
 /// The split two-plane variables of the top struct (variable index, logical width).
@@ -3366,6 +3517,24 @@ impl<'a> Fast<'a> {
                         "match {sexp} {{ Some(s0) => {dbase}[{d0}..{d0} + {n}].copy_from_slice(&{sbase}[s0..s0 + {n}]), None => {dbase}[{d0}..{d0} + {n}].fill({z}) }}"
                     );
                 }
+                // a four-state body copies the planes: when the source may hold X, so may the destination (the
+                // fast body copies known data: its entry proved the source known)
+                if quad && !xfast() {
+                    let set = xarr_set_all(dpre, dv);
+                    if !set.is_empty() {
+                        let from_bit = (src.local.is_none()
+                            && nat_array(self.d, src.owner, VarId::new(src.v))
+                                .is_some_and(|a| a.qw.is_some()))
+                        .then(|| xb_test(&src.pre, src.v))
+                        .flatten();
+                        match from_bit {
+                            Some(t) => {
+                                let _ = write!(code, "if {t} != 0 {{ {set} }}\n");
+                            }
+                            None => code.push_str(&set),
+                        }
+                    }
+                }
                 let _ = write!(self.out, "{dopen}{code}{dclose}");
                 Ok(true)
             }
@@ -3851,7 +4020,7 @@ impl<'a> Fast<'a> {
             if !xfast() && !self.quad {
                 return unsup("four-state value in the static path");
             }
-            if xfast() && qw > MAX_QUAD {
+            if xfast() && qw > MAX_QUAD && !(xarr_on() && xbit(v.index()).is_some()) {
                 return unsup("array of wide four-state elements in the fast body");
             }
         }
@@ -4191,7 +4360,9 @@ impl<'a> Fast<'a> {
                     )
                 });
             }
-            if len > XARR_SCAN_MAX && !matches!(lin, Off::Const(_)) {
+            // (the entry tests the array's bit of the X-present bitmap, not its elements, when it has one)
+            let has_bit = xarr_on() && pre == "s" && xbit(*v).is_some();
+            if len > XARR_SCAN_MAX && !has_bit && !matches!(lin, Off::Const(_)) {
                 xbirth(|| "four-state array too long for the entry test".into());
             }
             self.rd.push((pre.clone(), *v, *o));
@@ -4206,6 +4377,28 @@ impl<'a> Fast<'a> {
                     _ => XSpan::All,
                 },
             );
+            if qw > MAX_QUAD {
+                // an element of `[u64; 2K]` limbs: the fast body reads the `K` limbs of the value plane in place
+                let k = kw(qw);
+                let sl = match lin {
+                    Off::Never => format!("[0u64; {k}]"),
+                    Off::Const(i) => format!("{pre}.v{v}[{i}][..{k}]"),
+                    Off::Dyn(e) => format!(
+                        "(*match {e} {{ Some(p) => &{pre}.v{v}[p as usize][..{k}], None => &[0u64; {k}][..] }})"
+                    ),
+                };
+                let e = if qw > 128 {
+                    if matches!(l.off, Off::Const(0)) && l.w == qw {
+                        format!("carcilator_rt::native::quad::w_head::<{k}>(&{sl})")
+                    } else {
+                        wide::sel_expr_w(&sl, qw, &l.off, l.w)
+                    }
+                } else {
+                    let base = format!("{{ let sl = &{sl}; ((sl[0] as u128) | ((sl[1] as u128) << 64)) }}");
+                    self.sel_expr(&base, qw, &l.off, l.w)
+                };
+                return Ok(conv(&e, l.w, vw));
+            }
             let el = self.root_expr(&l.root, false);
             let base = format!(
                 "(({el} & {}) as {})",
@@ -4827,6 +5020,9 @@ impl<'a> Fast<'a> {
                 // The fast body stores a known value into an element of a two-plane array: the value
                 // plane, and a zero unknown plane for the bits written (the entry of the unit tested
                 // what it reads; a store only makes the array more known).
+                if qw > MAX_QUAD {
+                    return self.store_kw(&l, val, vw, nba, qw);
+                }
                 if !matches!(l.off, Off::Const(0)) || l.w != qw || l.root_w != qw {
                     return self.store_ka_bits(&l, val, vw, nba, qw);
                 }
@@ -4937,6 +5133,65 @@ impl<'a> Fast<'a> {
             ));
         }
         Ok(format!("{stmt}{fix}{after}"))
+    }
+
+    /// The fast body stores the known value `val` (`vw` bits) into an element, or bits of one, of an array of wide
+    /// two-plane elements (`[u64; 2K]`: `K` value limbs, then `K` unknown limbs): the bits written take the value and a
+    /// zero unknown plane, the rest of the element is kept; a non-blocking store is queued with a mask over both planes.
+    /// A select outside the element, or a position outside the array, drops the write (as `store_qa_wide`). The value is
+    /// known (the entry of the unit proved its inputs known), so the array's bit of the X-present bitmap is not touched.
+    fn store_kw(&mut self, l: &Loc, val: &str, vw: u32, nba: bool, qw: u32) -> Res<String> {
+        let Root::Arr(pre, v, o, lin) = &l.root else {
+            return unsup("not a two-plane array");
+        };
+        let (pre, v, o) = (pre.clone(), *v, *o);
+        self.wr.push((pre.clone(), v, o, nba, false));
+        let qpe = self.qpend(&pre, v);
+        let (w, k) = (l.w, kw(qw) as usize);
+        let n = 2 * k;
+        let kv = kw(w);
+        let nv = conv(val, vw, w);
+        let arr = if w > 128 {
+            nv.clone()
+        } else {
+            format!("w_from::<{kv}>(({nv}) as u128)")
+        };
+        let ones = format!("w_mask([!0u64; {kv}], {w})");
+        let whole = matches!(l.off, Off::Const(0)) && w == qw;
+        let one = |p: &str, lb: &str| {
+            let body = if nba {
+                if whole {
+                    format!(
+                        "let nvl = {arr}; let mut ev = [0u64; {n}]; let mut em = [0u64; {n}]; let ex = {ones}; for i in 0..{k} {{ ev[i] = nvl[i]; em[i] = ex[i]; em[{k} + i] = ex[i]; }} {qpe}{pre}.q{v}.push(({p}, ev, em));"
+                    )
+                } else {
+                    format!(
+                        "let nvl = {arr}; let mut ev = [0u64; {n}]; let mut em = [0u64; {n}]; w_ins(&mut ev[..{k}], {qw}, lb, {w}, &nvl); w_ins(&mut em[..{k}], {qw}, lb, {w}, &{ones}); w_ins(&mut em[{k}..], {qw}, lb, {w}, &{ones}); {qpe}{pre}.q{v}.push(({p}, ev, em));"
+                    )
+                }
+            } else if whole {
+                format!(
+                    "let nvl = {arr}; let ex = &mut {pre}.v{v}[{p}]; for i in 0..{k} {{ ex[i] = nvl[i]; ex[{k} + i] = 0; }}"
+                )
+            } else {
+                format!(
+                    "let nvl = {arr}; let ex = &mut {pre}.v{v}[{p}]; w_ins(&mut ex[..{k}], {qw}, lb, {w}, &nvl); w_ins(&mut ex[{k}..], {qw}, lb, {w}, &[0u64; {kv}]);"
+                )
+            };
+            format!(
+                "{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {body} }} }}\n"
+            )
+        };
+        let at = |lb: &str| match lin {
+            Off::Never => String::new(),
+            Off::Const(p) => one(&format!("{p}usize"), lb),
+            Off::Dyn(le) => format!("if let Some(p) = {le} {{ {} }}\n", one("p as usize", lb)),
+        };
+        Ok(match &l.off {
+            Off::Never => String::new(),
+            Off::Const(c) => at(&format!("{c}i64")),
+            Off::Dyn(e) => format!("if let Some(lbo) = {e} {{ {} }}\n", at("lbo")),
+        })
     }
 
     /// The fast body stores the known value `val` into bits of an element of a two-plane array (`qw` bits

@@ -406,6 +406,8 @@ fn dual_unit(
         Vec::new()
     };
     let mut tests: Vec<String> = Vec::new();
+    // the arrays whose bit guards the unit: the four-state body counts its entries (`fast::xarr_tick`)
+    let mut ticks: Vec<usize> = Vec::new();
     // which of `tests` read the X-present bitmap (the guard `xn != 0 && ..` covers those); the others scan planes
     let mut bit_tests: BTreeSet<String> = BTreeSet::new();
     // `CARC_XSPEC_STATS=2`: per test the attribution tuple (field address, variable name, test)
@@ -441,14 +443,20 @@ fn dual_unit(
                 es.sort_unstable();
                 es.dedup();
                 if es.len() <= 8 {
-                    ts.extend(
-                        es.iter()
-                            .map(|i| format!("(({pre}.v{v}[{i}] >> {qw}) as u64)")),
-                    );
+                    ts.extend(es.iter().map(|i| crate::fast::xarr_elem_test(pre, *v, *i, qw)));
                 }
             }
             if ts.is_empty() {
-                ts.push(crate::fast::xarr_unk_test(pre, *v, qw));
+                // one bit of the X-present bitmap for the whole array (lane v8-xarr); the entry of the four-state body
+                // counts and rescans (`fast::xarr_helpers`)
+                match crate::fast::xb_test(pre, *v) {
+                    Some(b) if pre == "s" && *o == def && crate::fast::xarr_on() => {
+                        ts.push(b);
+                        ts_bit = true;
+                        ticks.push(*v);
+                    }
+                    _ => ts.push(crate::fast::xarr_unk_test(pre, *v, qw)),
+                }
             }
         } else if let Some(qw) = quad_w(d, *o, vid) {
             if *o == def && pre == "s" && first.iter().any(|x| x.index() == *v) {
@@ -526,6 +534,24 @@ fn dual_unit(
     // body is rare and stays out of line (`CARC_NO_XINLINE=1` keeps the old attributes).
     let inline_fast = std::env::var_os("CARC_NO_XINLINE").is_none();
     let slow = slow.replacen(&head, &format!("fn {name}_s("), 1);
+    let slow = if ticks.is_empty() {
+        slow
+    } else {
+        let sig = format!("fn {name}_s(");
+        match slow.find(&sig).and_then(|i| slow[i..].find(") {\n").map(|j| i + j + 4)) {
+            Some(at) => {
+                let st = args.first().copied().unwrap_or("s");
+                let t: String = ticks
+                    .iter()
+                    .map(|v| format!("{}\n", crate::fast::xarr_tick(st, *v)))
+                    .collect();
+                let mut slow = slow;
+                slow.insert_str(at, &t);
+                slow
+            }
+            None => slow,
+        }
+    };
     let slow = if inline_fast {
         slow.replacen("#[inline]\n", "#[inline(never)]\n", 1)
     } else {
@@ -4101,6 +4127,13 @@ fn plan_with(
                 }
                 if def == top_def {
                     nat_arr.insert(i, a.ew);
+                    if let Some(qw) = a.qw
+                        && crate::fast::xbit(i).is_some()
+                        && crate::fast::xarr_on()
+                    {
+                        // the array has a bit of the X-present bitmap (lane v8-xarr)
+                        crate::fast::qarr_note(i, qw, a.len);
+                    }
                     // Flattened designs mark the readers of an array that event-driven code
                     // stored to through the dirty list (`k.dirty_in`, no value to compare).
                     if watch.contains(&i) && !dirty_ok {
@@ -4309,13 +4342,18 @@ fn plan_with(
             // the X-present bitmap and its count, first in the struct (the entry tests and the change tests read
             // them, the unknown planes only when a bit is set); every plane starts unknown under `--x-initial x`
             let qs = crate::fast::qsplit_vars();
-            if !qs.is_empty() {
+            if crate::fast::xb_present() {
                 let nw = crate::fast::xb_words();
                 let mut words = vec![0u8; nw];
                 let mut cnt = 0u64;
                 if crate::ty::x_init() {
-                    for (v, _) in &qs {
-                        if let Some(b) = crate::fast::xbit(*v) {
+                    // (an array of four-state elements starts unknown too: LRM 6.8, 7.4.6)
+                    for v in qs
+                        .iter()
+                        .map(|(v, _)| *v)
+                        .chain(crate::fast::qarr_vars().iter().map(|(v, ..)| *v))
+                    {
+                        if let Some(b) = crate::fast::xbit(v) {
                             words[b >> 3] |= 1u8 << (b & 7);
                             cnt += 1;
                         }
@@ -4333,11 +4371,21 @@ fn plan_with(
                 } else {
                     ""
                 };
+                // the rescan counters of the two-plane arrays (`fast::xarr_helpers`)
+                let na = crate::fast::xarr_count();
+                let (xa, xai) = if na > 0 {
+                    (
+                        format!("    pub xa: [u32; {na}],\n"),
+                        format!("            xa: [0u32; {na}],\n"),
+                    )
+                } else {
+                    (String::new(), String::new())
+                };
                 fields = format!(
-                    "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{cx}{fields}"
+                    "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{cx}{xa}{fields}"
                 );
                 inits = format!(
-                    "            xn: {cnt},\n            xb: [{}],\n            nb: [0u8; {nw}],\n{cxi}{inits}",
+                    "            xn: {cnt},\n            xb: [{}],\n            nb: [0u8; {nw}],\n{cxi}{xai}{inits}",
                     ws.join(", ")
                 );
             }
@@ -9489,14 +9537,16 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     // The counters of the bit sets the clusters test (`xs`): their number, their start values, the tables of which
     // sets a bit belongs to and the functions that flip a bit and keep the counters (lane v8-xfloor).
     let mut cx_chk = String::new();
-    if !crate::fast::qsplit_vars().is_empty() && crate::fast::xcount_on() {
+    if crate::fast::xb_present() && crate::fast::xcount_on() {
         let nbits = crate::fast::xb_words() * 8;
         let n = xs.sets.len();
         let init = if crate::ty::x_init() {
             // every variable starts unknown: each counter starts at the number of bits of its set that name a variable
             let live: BTreeSet<usize> = crate::fast::qsplit_vars()
                 .iter()
-                .filter_map(|(v, _)| crate::fast::xbit(*v))
+                .map(|(v, _)| *v)
+                .chain(crate::fast::qarr_vars().iter().map(|(v, ..)| *v))
+                .filter_map(crate::fast::xbit)
                 .collect();
             let cs: Vec<String> = xs
                 .sets
@@ -9585,10 +9635,16 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             );
         }
     }
+    // the functions of the per-array X-present bits (lane v8-xarr)
+    let xa_fns = crate::fast::xarr_helpers(tdi);
+    if !xa_fns.is_empty() {
+        code.push_str(&xa_fns);
+        functions += crate::fast::qarr_vars().len() * 4;
+    }
     // `CARC_XB_CHECK=1` (generation time): the X-present bitmap is verified against the unknown planes at the end of
     // every evaluation function (a writer of a plane that forgot the bitmap panics there)
     let (xchk, xchk_fn) = if std::env::var_os("CARC_XB_CHECK").is_some()
-        && !crate::fast::qsplit_vars().is_empty()
+        && crate::fast::xb_present()
     {
         let ents: Vec<String> = crate::fast::qsplit_vars()
             .iter()
@@ -9600,6 +9656,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     format!("({b}, s.qx{v} != 0)")
                 })
             })
+            .collect();
+        // an array's bit may be set while no element has an unknown bit (the rescan is lazy), never the other way round
+        let aents: Vec<String> = crate::fast::qarr_vars()
+            .iter()
+            .filter_map(|(v, ..)| Some(format!("({}, xau{v}(s))", crate::fast::xbit(*v)?)))
             .collect();
         let nents: Vec<String> = crate::fast::nshadow_vars()
             .iter()
@@ -9615,6 +9676,14 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 c.join(", ")
             );
             let _ = writeln!(calls, "    xb_chk{k}(s, what);");
+        }
+        for (k, c) in aents.chunks(256).enumerate() {
+            let _ = writeln!(
+                fns,
+                "#[inline(never)]\nfn xa_chk{k}(s: &D{tdi}, what: &str) {{\n    carcilator_rt::native::quad::xb_verify_sup(&s.xb, &[{}], what);\n}}",
+                c.join(", ")
+            );
+            let _ = writeln!(calls, "    xa_chk{k}(s, what);");
         }
         for (k, c) in nents.chunks(256).enumerate() {
             let _ = writeln!(

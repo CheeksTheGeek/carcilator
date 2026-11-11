@@ -956,3 +956,12 @@ fn wide_variables_above_the_typed_limit_are_read_and_written_in_place() {
         "the plane compare of a wide split variable is not the inline one"
     );
 }
+
+#[test]
+fn wide_four_state_rams_have_a_per_array_x_bit() {
+    let out = reducer("xarr_wide_ram", true);
+    // LRM 6.8/7.4.6 goldens: before any write the RAM reads X; after known data everywhere it reads known data
+    assert!(out.contains("p0 "), "{out}");
+    let src = last_source();
+    assert!(src.contains("fn xat"), "no per-array bit in the generated code");
+}

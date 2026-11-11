@@ -1908,6 +1908,10 @@ impl<'a, 'b> Em<'a, 'b> {
         }
         let cell = if let Some((i, w)) = pr.native {
             let _ = writeln!(s, "{} = {};", nat(i), self.nat_ub(i, w, "&cur"));
+            // a two-plane array: the element may hold X now (the array's bit of the X-present bitmap)
+            if pr.narr && self.nq(i).is_some() {
+                s.push_str(&crate::fast::xarr_set_elem_ev("w.sd", i, "e0 as usize"));
+            }
             "cur".to_string()
         } else {
             pr.root.clone()
@@ -3820,7 +3824,12 @@ impl<'a, 'b> Em<'a, 'b> {
             } else {
                 String::new()
             };
-            let core = format!("nats(&mut w.sd.v{v}, &nv, |b| {set});{dirty}{sync}");
+            let xa = if self.nq(v).is_some() {
+                crate::fast::xarr_set_all_ev("w.sd", v)
+            } else {
+                String::new()
+            };
+            let core = format!("nats(&mut w.sd.v{v}, &nv, |b| {set});{xa}{dirty}{sync}");
             if matches!(kind, WriteKind::NonBlocking { .. }) {
                 let _ = writeln!(
                     self.out,

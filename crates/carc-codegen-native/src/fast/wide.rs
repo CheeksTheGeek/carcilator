@@ -543,8 +543,9 @@ impl Fast<'_> {
         let l = self.resolve(p).ok()?;
         let written = self.alias_written.as_ref()?;
         match (&l.root, &l.off) {
-            (Root::Arr(pre, v, _, Off::Const(i)), Off::Const(0))
-                if l.w == l.root_w
+            (Root::Arr(pre, v, o, Off::Const(i)), Off::Const(0))
+                if quad_arr(self.d, *o, VarId::new(*v)).is_none()
+                    && l.w == l.root_w
                     && l.root_w > 128
                     && l.w == vw
                     && !self.whole_array(&l)
@@ -560,6 +561,13 @@ impl Fast<'_> {
         let l = self.resolve(p)?;
         if matches!(l.root, Root::QF(..)) {
             // a wide two-plane field: its value plane (the fast body)
+            return self.read_place(p, vw);
+        }
+        if xfast()
+            && let Root::Arr(_, v, o, _) = &l.root
+            && quad_arr(self.d, *o, VarId::new(*v)).is_some()
+        {
+            // an element of an array of two-plane elements: its value limbs (the fast body)
             return self.read_place(p, vw);
         }
         if self.whole_array(&l) {
@@ -706,6 +714,12 @@ impl Fast<'_> {
         }
         let l = self.resolve(p)?;
         if matches!(l.root, Root::QF(..)) {
+            return self.store(p, val, vw, nba);
+        }
+        if xfast()
+            && let Root::Arr(_, v, o, _) = &l.root
+            && quad_arr(self.d, *o, VarId::new(*v)).is_some()
+        {
             return self.store(p, val, vw, nba);
         }
         if matches!(l.root, Root::Const(_)) {

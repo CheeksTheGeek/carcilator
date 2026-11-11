@@ -465,7 +465,9 @@ impl<'a, 'b> Em<'a, 'b> {
             String::new()
         };
         let tail = if pr.narr {
-            format!("{dirty}{sync}")
+            // the element may hold X now (the array's bit of the X-present bitmap)
+            let xa = crate::fast::xarr_set_elem_ev("w.sd", i, "e0 as usize");
+            format!("{xa}{dirty}{sync}")
         } else {
             let back = if packed {
                 qfield::read_packed(&cell, qw)

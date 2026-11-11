@@ -1328,24 +1328,24 @@ fn emit_with(
             && std::env::var_os("CARC_NO_TICK").is_none()
         {
             let kids = crate::fast::ChildMap::new();
-            let mk_cfg = || crate::fast::ProcCfg {
+            let mk_cfg = |split: bool| crate::fast::ProcCfg {
                 pid: n,
                 tf,
                 unit: i32::from(def.time_unit.0),
                 scope: cx.scope.clone(),
                 dirty: pl.inputs.clone(),
                 completion: String::new(),
-                split: false,
+                split,
             };
             let fa = crate::fast::Fast::new(design, design.insts[inst].def, &kids, body, "w.sd")
                 .with_lazy(pl.lazy.clone());
-            let mut gen_ = fa.clock_gen(mk_cfg());
+            let mut gen_ = fa.clock_gen(mk_cfg(false));
             if !matches!(gen_, Ok(Some(_))) && !crate::fast::no_quad() {
                 // a four-state clock (`logic clk`): typed planes, still a tick (lane v8-xdyn)
                 gen_ = crate::fast::Fast::new(design, design.insts[inst].def, &kids, body, "w.sd")
                     .with_lazy(pl.lazy.clone())
                     .with_quad(crate::fast::quad_cells(&cx, inst.index()))
-                    .clock_gen(mk_cfg());
+                    .clock_gen(mk_cfg(true));
             }
             if let Ok(Some(text)) = gen_ {
                 funcs.push_str(&text);

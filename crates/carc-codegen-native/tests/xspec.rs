@@ -1028,17 +1028,40 @@ fn without_the_outputs_in_the_guard_the_clean_reducer_fails() {
 /// lane v8-xtwin: an index-select loop over a four-state invariant (`for (j < 256) if (addr == 8'(j)) ..`, the branch-history read of
 /// VeeR-EL2) runs only the iterations a guard can take, as in the two-state build; an invariant with an unknown bit takes none
 /// (LRM 11.4.5: the equality is not true). Native equals the interpreter with the address X, partly X, Z, out of range and in
-/// two guards of one loop; the generated loops hold the jump block (`CARC_NO_IDXSEL_X=1` at generation time removes it and fails
-/// this test).
+/// two guards of one loop. `CARC_NO_IDXSEL_X=1` (generation time) keeps these loops as written: the loop count is then lower and
+/// this test fails.
 #[test]
 fn index_select_loops_over_four_state_invariants_skip_to_the_next_match() {
-    reducer("xtwin_idxsel", true);
-    let src = last_source();
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let name = "xtwin_idxsel";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let mut d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let cfg = carc_codegen_native::BitFoldConfig::default();
+    // the loops the rewrite finds with the four-state invariants refused (the old rule)
+    let mut d_off = elaborate_with(&path, true, false);
+    let restore = std::env::var_os("CARC_NO_IDXSEL_X");
+    unsafe { std::env::set_var("CARC_NO_IDXSEL_X", "1") };
+    let n_off = carc_codegen_native::fold_bit_loops(&mut d_off, &cfg);
+    unsafe {
+        match &restore {
+            Some(v) => std::env::set_var("CARC_NO_IDXSEL_X", v),
+            None => std::env::remove_var("CARC_NO_IDXSEL_X"),
+        }
+    }
+    let n = carc_codegen_native::fold_bit_loops(&mut d, &cfg);
+    carc_ir::verify(&d).expect("rewritten design verifies");
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert!(
-        src.lines()
-            .filter(|l| l.contains(" >= v") && l.contains(") as u8;"))
-            .count()
-            >= 4,
-        "the index-select loops run all their iterations"
+        got.1.contains('x') && got.1.contains("hits="),
+        "{name}: the output has no X:\n{}",
+        got.1
+    );
+    assert!(
+        n >= n_off + 4,
+        "the four-state index-select loops are not rewritten ({n} loops, {n_off} with the old rule)"
     );
 }

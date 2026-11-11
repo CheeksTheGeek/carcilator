@@ -353,13 +353,23 @@ impl<'a, 'b> Em<'a, 'b> {
         };
         let packed = qw <= MAX_QUAD;
         let lw = if pr.lsb.is_some() { pr.width } else { qw };
+        // a scalar of the top struct the plan splits is two fields (`qv<N>`, `qx<N>`, lane v8-xsplit): read in place
+        let split = !pr.narr && crate::fast::qsplit_w(i).is_some();
         let e = match &pr.lsb {
+            None if split && packed => qfield::read_split("w.sd", i, qw),
+            None if split => qfield::read_planes("w.sd", i, qw, &Off::Const(0), qw),
             None if packed => qfield::read_packed(&cell, qw),
             None => qfield::read_limbs(&cell, qw, &Off::Const(0), qw),
             Some(l) => {
                 let off = off_of(l);
-                if packed {
-                    let b = qfield::read_packed(&cell, qw);
+                if split && !packed {
+                    qfield::read_planes("w.sd", i, qw, &off, lw)
+                } else if packed {
+                    let b = if split {
+                        qfield::read_split("w.sd", i, qw)
+                    } else {
+                        qfield::read_packed(&cell, qw)
+                    };
                     match off {
                         Off::Const(c) => format!("{b}.sel{}({c}i64)", targs(lw)),
                         Off::Never => format!("{}::all_x()", qpath(lw)),
@@ -448,7 +458,14 @@ impl<'a, 'b> Em<'a, 'b> {
         } else {
             format!("w.sd.v{i}")
         };
+        // a scalar of the top struct the plan splits is two fields (`qv<N>`, `qx<N>`, lane v8-xsplit): both planes are
+        // written in place and the X-present bitmap follows
+        let split = !pr.narr && crate::fast::qsplit_w(i).is_some();
         let store = match (&pr.lsb, packed) {
+            (None, true) if split => qfield::write_split("w.sd", i, "q"),
+            (None, false) if split => qfield::write_planes("w.sd", i, "q"),
+            (Some(_), true) if split => qfield::write_split_bits("w.sd", i, qw, "lb", "q"),
+            (Some(_), false) if split => qfield::write_planes_bits("w.sd", i, qw, "lb", "q"),
             (None, true) => qfield::write_packed(&cell, qw, "q"),
             (None, false) => qfield::write_limbs(&cell, "q"),
             (Some(_), true) => qfield::write_packed_bits(&cell, qw, "lb", "q"),
@@ -467,7 +484,11 @@ impl<'a, 'b> Em<'a, 'b> {
         let tail = if pr.narr {
             format!("{dirty}{sync}")
         } else {
-            let back = if packed {
+            let back = if split && packed {
+                qfield::read_split("w.sd", i, qw)
+            } else if split {
+                qfield::read_planes("w.sd", i, qw, &Off::Const(0), qw)
+            } else if packed {
                 qfield::read_packed(&cell, qw)
             } else {
                 qfield::read_limbs(&cell, qw, &Off::Const(0), qw)

@@ -374,8 +374,6 @@ pub(crate) fn apply(
     mut groups: Vec<crate::design::GroupSrc>,
 ) -> Result<(String, Option<String>, Vec<crate::design::GroupSrc>), crate::GenError> {
     let qs = crate::fast::qsplit_vars();
-    // the set belongs to the design just emitted
-    crate::fast::qsplit_reset();
     if qs.is_empty() {
         return Ok((s, pre_rs, groups));
     }
@@ -395,6 +393,11 @@ pub(crate) fn apply(
     for g in &mut groups {
         g.src = f(&g.src)?;
     }
+    // the set belongs to the design just emitted; it is dropped only once the text is rewritten: a failed
+    // rewrite makes the caller emit the same plan again (`hier::emit_planned` after `emit_with`), and that
+    // emission needs the same set (an empty one rewrites nothing and leaves `w.sd.v<N>` of a struct that
+    // only has `qv<N>`)
+    crate::fast::qsplit_reset();
     Ok((s, pre_rs, groups))
 }
 

@@ -1265,3 +1265,21 @@ fn without_the_outputs_in_the_guard_the_clean_reducer_fails() {
     unsafe { std::env::remove_var("CARC_XCLEAN_UNSAFE") };
     assert_ne!(want, got, "{name}: outputs outside the guard changed nothing");
 }
+
+/// lane v8-xtwin: an index-select loop over a four-state invariant (`for (j < 256) if (addr == 8'(j)) ..`, the branch-history read of
+/// VeeR-EL2) runs only the iterations a guard can take, as in the two-state build; an invariant with an unknown bit takes none
+/// (LRM 11.4.5: the equality is not true). Native equals the interpreter with the address X, partly X, Z, out of range and in
+/// two guards of one loop; the generated loops hold the jump block (`CARC_NO_IDXSEL_X=1` at generation time removes it and fails
+/// this test).
+#[test]
+fn index_select_loops_over_four_state_invariants_skip_to_the_next_match() {
+    reducer("xtwin_idxsel", true);
+    let src = last_source();
+    assert!(
+        src.lines()
+            .filter(|l| l.contains(" >= v") && l.contains(") as u8;"))
+            .count()
+            >= 4,
+        "the index-select loops run all their iterations"
+    );
+}

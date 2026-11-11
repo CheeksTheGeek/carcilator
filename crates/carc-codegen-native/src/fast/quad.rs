@@ -1108,7 +1108,7 @@ impl Fast<'_> {
         Ok(out)
     }
 
-    fn store_qf_src(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
+    pub(super) fn store_qf_src(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
         let Root::QF(pre, v, o) = &l.root else {
             return unsup("not a two-plane variable");
         };
@@ -1288,7 +1288,7 @@ impl Fast<'_> {
     }
 
     /// [`Fast::store_qa`] of any store source (a part of an lvalue concatenation stores a slice).
-    fn store_qa_src(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
+    pub(super) fn store_qa_src(&mut self, l: &Loc, value: &QSrc, nba: bool) -> Res<String> {
         let Root::Arr(_, v, o, _) = &l.root else {
             return unsup("not a two-plane array");
         };

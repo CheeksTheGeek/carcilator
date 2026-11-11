@@ -107,6 +107,11 @@ fn dynamic_processes_over_every_operator_class_with_x_and_z() {
     assert!(out.contains('x'));
 }
 #[test]
+fn dynamic_processes_over_wide_typed_values() {
+    let out = dyn_reducer("xdyn_wide");
+    assert!(out.contains('x'));
+}
+#[test]
 fn dynamic_processes_with_calls_waits_loops_and_branches_on_x() {
     let out = dyn_reducer("xdyn_flow");
     assert!(out.contains("else"), "{out}");

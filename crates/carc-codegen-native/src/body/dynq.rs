@@ -24,6 +24,14 @@ fn no_dynq() -> bool {
     *OFF.get_or_init(|| std::env::var_os("CARC_NO_DYNQ").is_some())
 }
 
+/// `CARC_DYNQ_OFF=store,ops,...`: switch single parts off (bisecting a miscompile).
+fn off(part: &str) -> bool {
+    static OFF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    OFF.get_or_init(|| std::env::var("CARC_DYNQ_OFF").unwrap_or_default())
+        .split(',')
+        .any(|p| p == part)
+}
+
 /// The bit offset of an `Option<i64>` expression the resolver wrote.
 fn off_of(idx: &str) -> Off {
     if idx == "None" {
@@ -103,6 +111,9 @@ impl<'a, 'b> Em<'a, 'b> {
     /// result type is two-state and an operand is a `Qn` (the value plane: X and Z read 0, as
     /// `ops::fit(.., four = false)`). `false`: not handled, the `BitVec` path emits it.
     pub(crate) fn emit_typed_q(&mut self, vid: ValueId, vd: &ValueDef) -> Res<bool> {
+        if off("ops") {
+            return Ok(false);
+        }
         let (w, four) = match (self.tq(vid), self.tv(vid)) {
             (Some((w, _)), _) => (w, true),
             (None, Some((w, _))) => {
@@ -314,7 +325,7 @@ impl<'a, 'b> Em<'a, 'b> {
     /// A `Qn` read of a native two-plane variable (whole or bit-selected), `None` for any other place
     /// (a kernel cell is read as a `BitVec` and converted by `assign`).
     fn read_typed_q(&mut self, p: &Place, w: u32) -> Res<Option<String>> {
-        if matches!(p, Place::Concat(_)) || self.scalar_of(p).is_some() {
+        if matches!(p, Place::Concat(_)) || self.scalar_of(p).is_some() || off("read") {
             return Ok(None);
         }
         let pr = self.resolve(p)?;
@@ -380,7 +391,7 @@ impl<'a, 'b> Em<'a, 'b> {
         value: ValueId,
         kind: WriteKind,
     ) -> Res<bool> {
-        if no_dynq() || !self.cx.typed || self.qw(value).is_none() {
+        if no_dynq() || off("store") || !self.cx.typed || self.qw(value).is_none() {
             return Ok(false);
         }
         let nba = match kind {
@@ -492,6 +503,9 @@ impl<'a, 'b> Em<'a, 'b> {
         cm: CaseMode,
     ) -> Option<Vec<Vec<String>>> {
         let (wv, _) = self.qw(value)?;
+        if off("switch") {
+            return None;
+        }
         if self.tq(value).is_none()
             && !cases.iter().any(|(l, _)| {
                 l.items

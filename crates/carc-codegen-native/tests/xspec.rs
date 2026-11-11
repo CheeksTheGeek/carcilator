@@ -673,3 +673,38 @@ fn x_present_bitmap_follows_the_planes() {
     );
     assert!(src.contains("xb["), "the guards do not read the bitmap");
 }
+
+#[test]
+fn non_blocking_stores_to_two_plane_variables_go_in_place_and_readers_see_old_values() {
+    reducer("xfloor_nba", true);
+}
+
+/// The design `name` run natively with a rule of the in-place two-plane stores broken (`CARC_DQ_UNSAFE`, generation
+/// time, unsound): it must differ from the interpreter, else the reducer cannot see the rule.
+fn broken_dq_rule(name: &str, rule: &str) {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_DQ_UNSAFE", rule);
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, &format!("{name}_no_{rule}"));
+    unsafe { std::env::remove_var("CARC_DQ_UNSAFE") };
+    assert_ne!(
+        want, got,
+        "breaking the `{rule}` rule changed nothing: the reducer cannot see it"
+    );
+}
+
+#[test]
+fn without_the_reader_order_the_in_place_store_reducer_fails() {
+    broken_dq_rule("xfloor_nba", "order");
+}
+
+#[test]
+fn without_the_read_scan_the_in_place_store_reducer_fails() {
+    broken_dq_rule("xfloor_nba", "reads");
+}

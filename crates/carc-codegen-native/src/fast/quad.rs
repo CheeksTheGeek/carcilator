@@ -872,6 +872,7 @@ impl Fast<'_> {
         {
             return unsup("four-state variable stored by a process, function or direct unit");
         }
+        let nba = nba && !self.qin.contains(&(pre.clone(), *v));
         self.wr.push((pre.clone(), *v, *o, nba, self.multi));
         if !nba {
             // the planes of the variable: the packed source is split
@@ -1112,6 +1113,8 @@ impl Fast<'_> {
         let Root::QF(pre, v, o) = &l.root else {
             return unsup("not a two-plane variable");
         };
+        // a target stored in place (`Fast::plan_dq`): a blocking store of the planes
+        let nba = nba && !self.qin.contains(&(pre.clone(), *v));
         let whole = matches!(l.off, Off::Const(0)) && l.w == l.root_w;
         if !whole && !crate::fast::xspec_on() {
             return unsup("partial write of a four-state variable");

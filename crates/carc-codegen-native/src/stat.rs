@@ -3252,15 +3252,18 @@ fn plan_with(
             let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index())) else {
                 continue;
             };
-            for (pre, v, _, nba, _) in wr {
+            for (pre, v, o, nba, _) in wr {
                 if !*nba {
                     continue;
                 }
                 let f = fp(i, pre, *v);
+                // `CARC_DQ_UNSAFE=order` (generation time; UNSOUND, for the reducer that proves the rule): a two-plane
+                // target is stored in place whatever clocked units read it
+                let unordered = unsafe_dq("order") && quad_w(d, *o, carc_ir::VarId::new(*v)).is_some();
                 let ok = clocked_count.get(&key) == Some(&1)
                     && writers[&f].len() == 1
                     && writers[&f][0].1
-                    && readers.get(&f).is_none_or(|r| {
+                    && (unordered || readers.get(&f).is_none_or(|r| {
                         r.iter().all(|k| {
                             *k == key
                                 || (ordered
@@ -3269,7 +3272,7 @@ fn plan_with(
                                         .zip(pos_first.get(&key))
                                         .is_some_and(|(rl, wf)| rl < wf))
                         })
-                    });
+                    }));
                 let e = elig
                     .entry((i.def.index(), u.unit.index()))
                     .or_default()
@@ -3282,6 +3285,8 @@ fn plan_with(
             if split_units.contains_key(&(di, ui)) {
                 continue;
             }
+            // two-plane targets the unit may store in place (`Fast::plan_dq` decides per unit whether it reads them)
+            let mut direct_q: Vec<(String, usize)> = Vec::new();
             let direct: Vec<(String, usize, u32)> = vars
                 .into_iter()
                 .filter(|(_, ok)| *ok)
@@ -3291,8 +3296,16 @@ fn plan_with(
                         .iter()
                         .find(|w| w.0 == pre && w.1 == v)
                         .map(|w| w.2)?;
-                    // a two-plane variable is stored whole from the unit's `Q` (no local copy)
+                    // a two-plane variable is stored whole from the unit's `Q` (no local copy); one the unit never
+                    // reads is stored in place, as a blocking store of its planes
                     if quad_w(d, owner, carc_ir::VarId::new(v)).is_some() {
+                        if !crate::fast::is_forced_native(owner.index(), v)
+                            && crate::fast::xspec_on()
+                            && crate::fast::xbit(v).is_some()
+                            && std::env::var_os("CARC_NO_DQ").is_none()
+                        {
+                            direct_q.push((pre, v));
+                        }
                         return None;
                     }
                     // a forced native variable keeps its shadow: the commit pass applies the
@@ -3303,7 +3316,7 @@ fn plan_with(
                     nat_width(d, owner, carc_ir::VarId::new(v)).map(|w| (pre, v, w))
                 })
                 .collect();
-            if direct.is_empty() {
+            if direct.is_empty() && direct_q.is_empty() {
                 continue;
             }
             let def = carc_ir::DefId::new(di);
@@ -3322,7 +3335,8 @@ fn plan_with(
             let mut f = Fast::new(d, def, &kids, body, "s")
                 .with_warn(warn_ok, ((di as u32) << 20) | ui as u32)
                 .with_funcs(fsink.clone())
-                .with_direct(direct);
+                .with_direct(direct)
+                .with_direct_q(direct_q);
             if clocked_units.contains(&(di, ui)) {
                 f = f.with_assoc(crate::fast::AssocMode::Static);
             }
@@ -5891,6 +5905,34 @@ fn plan_with(
     let is_arr = |v: usize| nat_array(d, top_def, carc_ir::VarId::new(v)).is_some();
     // a top variable of more than 128 bits is a `[u64; N]` (`ne_txt`)
     let is_wide_top = |v: usize| !is_arr(v) && nat_top.get(&v).is_some_and(|w| *w > 128);
+    // A narrow split two-plane output a clocked unit stores in place: its change is a change of the value plane, or of
+    // the unknown plane when the bitmap says either the old or the new one may be non-zero (a clear bit means a
+    // zero plane, so the plane is not read in the common case).
+    let wrap_q = |v: usize| -> bool {
+        !is_arr(v)
+            && crate::fast::qsplit_w(v).is_some_and(|w| w <= crate::fast::MAX_QUAD)
+            && crate::fast::xb_gate("s", v).is_some()
+    };
+    let wrap_snap = |v: usize| -> String {
+        if wrap_q(v) {
+            let g = crate::fast::xb_gate("s", v).unwrap_or_default();
+            format!(
+                "let bq{v} = s.qv{v}; let bg{v} = {g}; let bx{v} = if bg{v} {{ carcilator_rt::native::quad::xld(&s.qx{v}) }} else {{ 0 }}; "
+            )
+        } else {
+            format!("let b{v} = s.v{v}; ")
+        }
+    };
+    let wrap_ne = |v: usize| -> String {
+        if wrap_q(v) {
+            let g = crate::fast::xb_gate("s", v).unwrap_or_default();
+            format!(
+                "((s.qv{v} != bq{v}) | ((bg{v} | {g}) && carcilator_rt::native::quad::xld(&s.qx{v}) != bx{v}))"
+            )
+        } else {
+            ne_txt(is_wide_top(v), &format!("s.v{v}"), &format!("b{v}"))
+        }
+    };
     // ---- loop arrays: which readers a changed element wakes ------------------------------------
     // For every array a proven loop iterates through (`loop_arrays`): per element the dirty bits
     // of the readers that can read it (the access intervals of the units, in elements), and the
@@ -9773,18 +9815,19 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         let _ = write!(wrap_post, " {m}");
                     } else if cl_bf {
                         // an output in one of the unit's blocks is compared with its block
-                        let blocked = var_block.get(v).is_some_and(|(k, _)| {
-                            unit_blocks
-                                .get(&(i.def.index(), u.unit.index()))
-                                .is_some_and(|ks| ks.contains(k))
-                        });
+                        let blocked = !wrap_q(*v)
+                            && var_block.get(v).is_some_and(|(k, _)| {
+                                unit_blocks
+                                    .get(&(i.def.index(), u.unit.index()))
+                                    .is_some_and(|ks| ks.contains(k))
+                            });
                         if !blocked {
-                            let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
+                            wrap_pre.push_str(&wrap_snap(*v));
                         }
                         wrap_vars.push((*v, marks_parts(*v, None)));
                     } else {
-                        let _ = write!(wrap_pre, "let b{v} = s.v{v}; ");
-                        let ne = ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("b{v}"));
+                        wrap_pre.push_str(&wrap_snap(*v));
+                        let ne = wrap_ne(*v);
                         let _ = write!(wrap_post, " if {ne} {{ {m} }}");
                     }
                 }
@@ -9804,6 +9847,9 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     // the unit's blocks: one snapshot before the call, one compare after it
                     let ukey = (i.def.index(), u.unit.index());
                     let in_block = |v: &usize| -> Option<(usize, u32)> {
+                        if wrap_q(*v) {
+                            return None;
+                        }
                         var_block.get(v).copied().filter(|(k, _)| {
                             unit_blocks.get(&ukey).is_some_and(|ks| ks.contains(k))
                         })
@@ -9838,10 +9884,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                     let n = u64::from(crate::fast::tbits(nat_top[v]) / 8);
                                     *bits.entry(k).or_default() |= ((1u64 << n) - 1) << off;
                                 }
-                                None => cmp.push(format!(
-                                    "({})",
-                                    ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("b{v}"))
-                                )),
+                                None => cmp.push(format!("({})", wrap_ne(*v))),
                             }
                         }
                         for (k, m) in &bits {
@@ -9888,7 +9931,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         let _ = write!(
                             wrap_post,
                             " {{ let ch = (({}) as u64).wrapping_neg();{}{uchg1} }}",
-                            ne_txt(is_wide_top(*v), &format!("s.v{v}"), &format!("b{v}")),
+                            wrap_ne(*v),
                             bf_marks(parts)
                         );
                     }
@@ -12275,6 +12318,12 @@ fn wide_candidates(
         out.remove(&(top_def.index(), v));
     }
     out
+}
+
+/// `CARC_DQ_UNSAFE` names a rule of the in-place two-plane stores to break (`order`, `reads`), for the reducers that
+/// prove each rule load-bearing (generation time; unsound).
+pub(crate) fn unsafe_dq(rule: &str) -> bool {
+    std::env::var("CARC_DQ_UNSAFE").is_ok_and(|v| v.split(',').any(|r| r == rule))
 }
 
 /// A constant step is hoisted out of the clusters only when it writes a variable of at least this many bits.

@@ -1948,6 +1948,11 @@ pub(crate) struct Fast<'a> {
     /// (instance prefix, variable, width): no shadow field, no commit pass. Valid only when no
     /// other clocked unit reads the variable in the same evaluation (decided by the caller).
     direct: Vec<(String, usize, u32)>,
+    /// Two-plane targets of non-blocking stores that may be stored in place (lane v8-xfloor): candidates chosen by the
+    /// caller (the same rule as `direct`), and the ones this unit never reads (`plan_dq`), whose stores are blocking
+    /// stores of the planes: no shadow `nv`/`nx`, no copy-in, no commit.
+    direct_q: Vec<(String, usize)>,
+    qin: std::collections::HashSet<(String, usize)>,
     /// Direct targets of a straight-line unit written once, whole and unconditionally: the value
     /// is stored into the field right after the last operation that reads the variable, so no
     /// local (and no register pressure from hundreds of pending values) is needed.
@@ -2369,6 +2374,8 @@ impl<'a> Fast<'a> {
             warn_ok: false,
             warn_id: 0,
             direct: Vec::new(),
+            direct_q: Vec::new(),
+            qin: std::collections::HashSet::new(),
             sunk: std::collections::HashSet::new(),
             inplace: std::collections::HashSet::new(),
             sink_at: HashMap::new(),
@@ -2540,6 +2547,78 @@ impl<'a> Fast<'a> {
                 self.inplace.insert((pre, v));
             }
         }
+    }
+
+    /// Two-plane non-blocking targets stored in place when the unit never reads them (see `direct_q`).
+    pub fn with_direct_q(mut self, d: Vec<(String, usize)>) -> Self {
+        self.direct_q = d;
+        self
+    }
+
+    /// Which two-plane direct candidates this unit may store in place: the ones it never reads (any operation that
+    /// could read one by a route this scan does not see keeps every shadow), and writes only by whole-statement
+    /// non-blocking assignments (no delay, no lvalue concatenation).
+    fn plan_dq(&mut self) {
+        if self.direct_q.is_empty() || std::env::var_os("CARC_NO_DQ").is_some() || self.proc.is_some() {
+            return;
+        }
+        let mut ok: std::collections::HashSet<(String, usize)> =
+            self.direct_q.iter().cloned().collect();
+        let key = |me: &mut Self, p: &Place| -> Option<(String, usize)> {
+            match me.resolve(p) {
+                Ok(Loc {
+                    root: Root::QF(pre, v, _) | Root::Field(pre, v, _),
+                    ..
+                }) => Some((pre, v)),
+                _ => None,
+            }
+        };
+        for (_, vd) in self.body.values.iter_enumerated() {
+            match &vd.op {
+                Op::Read(p) => match self.resolve(p) {
+                    Ok(l) => {
+                        if let Root::QF(pre, v, _) | Root::Field(pre, v, _) = l.root
+                            && !crate::stat::unsafe_dq("reads")
+                        {
+                            ok.remove(&(pre, v));
+                        }
+                    }
+                    Err(_) => return,
+                },
+                Op::Write { place, kind, .. } => {
+                    let plain = matches!(kind, WriteKind::NonBlocking { delay: None });
+                    match place {
+                        Place::Concat(ps) => {
+                            for q in ps {
+                                if let Some(k) = key(self, q) {
+                                    ok.remove(&k);
+                                }
+                            }
+                        }
+                        _ => {
+                            if !plain && let Some(k) = key(self, place) {
+                                ok.remove(&k);
+                            }
+                        }
+                    }
+                }
+                Op::Const(_)
+                | Op::Un(..)
+                | Op::Bin(..)
+                | Op::Inside(..)
+                | Op::Concat(_)
+                | Op::Replicate(..)
+                | Op::Extract { .. }
+                | Op::ZExt(_)
+                | Op::SExt(_)
+                | Op::Trunc(_)
+                | Op::Cast(_)
+                | Op::Mux(..) => {}
+                Op::SysCall(_, args) if args.iter().all(|a| matches!(a, carc_ir::Arg::Val(_))) => {}
+                _ => return,
+            }
+        }
+        self.qin = ok;
     }
 
     /// Non-blocking targets handled through a local (see the `direct` field).
@@ -4257,6 +4336,8 @@ impl<'a> Fast<'a> {
         if self.proc.is_some() || (nba && self.fsig.is_some()) {
             return unsup("four-state variable stored by a process or function");
         }
+        // a target stored in place (`plan_dq`): a blocking store of the planes
+        let nba = nba && !self.qin.contains(&(pre.to_string(), v));
         let (qw, w) = (l.root_w, l.w);
         let phys = qf_phys(qw);
         let whole = matches!(l.off, Off::Const(0)) && w == qw;
@@ -6809,6 +6890,7 @@ impl<'a> Fast<'a> {
         } else {
             self.plan_inplace();
         }
+        self.plan_dq();
         self.fname = name.to_string();
         for (id, l) in body.locals.iter_enumerated() {
             if matches!(self.d.types.get(l.ty), Type::Unpacked { .. }) {

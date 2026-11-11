@@ -245,9 +245,10 @@ fn def_ok(def: &carc_ir::Definition) -> bool {
     !def.bodies.iter().any(|b| {
         b.blocks.iter().any(|blk| {
             matches!(&blk.term, Terminator::Disable(carc_ir::Target::Process(_)))
-                || blk.ops.iter().any(|v| {
-                    matches!(&b.values[*v].op, Op::Disable(carc_ir::Target::Process(_)))
-                })
+                || blk
+                    .ops
+                    .iter()
+                    .any(|v| matches!(&b.values[*v].op, Op::Disable(carc_ir::Target::Process(_))))
         })
     })
 }
@@ -610,15 +611,23 @@ fn fold_wires(
             };
             debug_assert_eq!(x, g);
             // a slice of the wire written from selects and constants only: nothing is computed twice
-            if !matches!(&body.values[w].op, Op::Write { place: Place::Slice(..), .. })
-                || !selects_only(body, w)
+            if !matches!(
+                &body.values[w].op,
+                Op::Write {
+                    place: Place::Slice(..),
+                    ..
+                }
+            ) || !selects_only(body, w)
                 || u.writes[i].len() > MAX_PARTS
             {
                 ok = false;
                 break;
             }
             // the value must have the slice's width and be plain two-state
-            if types.bits_info(body.values[val].ty).map(|b| (b.width, b.four_state)) != Some((w_, false))
+            if types
+                .bits_info(body.values[val].ty)
+                .map(|b| (b.width, b.four_state))
+                != Some((w_, false))
             {
                 ok = false;
                 break;
@@ -690,7 +699,9 @@ fn fold_wires(
                 .find_map(|&v| match &rb0.values[v].op {
                     Op::Write { place, .. } => {
                         let mut n = String::new();
-                        carc_opt::util::place_vars(place, &mut |x| n = def.vars[x].name.as_str().to_string());
+                        carc_opt::util::place_vars(place, &mut |x| {
+                            n = def.vars[x].name.as_str().to_string()
+                        });
                         Some(n)
                     }
                     _ => None,
@@ -1134,9 +1145,9 @@ fn scc(def: &carc_ir::Definition, removed: &[bool]) -> Vec<u32> {
                     Op::Read(pl) => {
                         carc_opt::util::place_vars(pl, &mut |x| adj[x.index()].push(pn))
                     }
-                    Op::Write { place, .. } => {
-                        carc_opt::util::place_vars(place, &mut |x| adj[pn as usize].push(x.index() as u32))
-                    }
+                    Op::Write { place, .. } => carc_opt::util::place_vars(place, &mut |x| {
+                        adj[pn as usize].push(x.index() as u32)
+                    }),
                     _ => carc_opt::util::op_places(op, &mut |pl| {
                         carc_opt::util::place_vars(pl, &mut |x| {
                             adj[x.index()].push(pn);

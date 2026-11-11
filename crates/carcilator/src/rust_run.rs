@@ -704,9 +704,18 @@ fn main_rust_inner(opts: &Options, design: sv_lang::Design, diag: &mut Diag) -> 
         } else {
             Default::default()
         };
-        crate::stats::count("Codegen, bit-gather wires folded into their reader", bl.wires as u64);
-        crate::stats::count("Codegen, bit-lane groups merged into words", bl.groups as u64);
-        crate::stats::count("Codegen, processes removed by lane folding", (bl.wire_procs + bl.lane_procs) as u64);
+        crate::stats::count(
+            "Codegen, bit-gather wires folded into their reader",
+            bl.wires as u64,
+        );
+        crate::stats::count(
+            "Codegen, bit-lane groups merged into words",
+            bl.groups as u64,
+        );
+        crate::stats::count(
+            "Codegen, processes removed by lane folding",
+            (bl.wire_procs + bl.lane_procs) as u64,
+        );
         let n = carc_codegen_native::fold_nba_latches(&mut d);
         crate::stats::count("Codegen, non-blocking latches made clocked", n as u64);
     }

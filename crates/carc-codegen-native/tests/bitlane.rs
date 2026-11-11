@@ -59,7 +59,11 @@ fn check(
         d = carc_schedule::flatten::flatten(&d).expect("flatten").design;
     }
     let before = procs(&d);
-    let st = carc_codegen_native::fold_bit_lanes_with(&mut d, false, carc_codegen_native::BitLaneWires::On);
+    let st = carc_codegen_native::fold_bit_lanes_with(
+        &mut d,
+        false,
+        carc_codegen_native::BitLaneWires::On,
+    );
     carc_ir::verify(&d).expect("rewritten design verifies");
     let got = run_generated(&d, name);
     assert_eq!(want, got, "{name}: native differs from the interpreter");
@@ -182,13 +186,20 @@ endmodule
 fn lane_shapes_keep_the_result() {
     let (st, before, after) = check("lanes", LANES, false);
     assert!(st.groups >= 4, "lane groups merged: {st:?}");
-    assert!(after + 150 <= before, "processes before {before}, after {after}");
+    assert!(
+        after + 150 <= before,
+        "processes before {before}, after {after}"
+    );
 }
 
 #[test]
 fn four_state_designs_are_left_alone() {
     let (st, before, after) = check("mux4", MUX, true);
-    assert_eq!(st.groups + st.wires, 0, "four-state lanes rewritten: {st:?}");
+    assert_eq!(
+        st.groups + st.wires,
+        0,
+        "four-state lanes rewritten: {st:?}"
+    );
     assert_eq!(before, after);
 }
 

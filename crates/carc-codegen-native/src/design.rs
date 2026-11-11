@@ -894,7 +894,10 @@ fn emit_planned_in2(design: &Design, testbench: Option<&str>, lay: &Layout) -> R
                 .and_then(|mut f| {
                     crate::memlog("flattened");
                     // the port connections of the hierarchy are one-bit assignments now
-                    let bl = crate::bitlane::fold_bit_lanes(&mut f.design, lay.trace.is_some() || lay.vpi);
+                    let bl = crate::bitlane::fold_bit_lanes(
+                        &mut f.design,
+                        lay.trace.is_some() || lay.vpi,
+                    );
                     if std::env::var_os("CARC_NATIVE_LOG").is_some() {
                         eprintln!("carc-native: bit lanes after flatten: {bl:?}");
                     }

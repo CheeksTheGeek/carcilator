@@ -35,6 +35,46 @@ pub(super) fn read_limbs(f: &str, rw: u32, off: &Off, lw: u32) -> String {
     }
 }
 
+/// [`read_limbs`] of the planes of the split wide variable `v` of `pre` (`qv<v>`, `qx<v>`, `K` limbs each): only the
+/// limbs the select covers are read, and no packed copy of the variable is made (lane v8-xslow).
+pub(super) fn read_planes(pre: &str, v: usize, rw: u32, off: &Off, lw: u32) -> String {
+    let (pv, px) = (format!("{pre}.qv{v}"), format!("{pre}.qx{v}"));
+    match off {
+        Off::Never => format!("{}::all_x()", qpath(lw)),
+        Off::Const(0) if lw == rw => format!("{}::from_planes(&{pv}, &{px})", qpath(rw)),
+        Off::Const(c) => format!("{QP}::qsel_pl{}(&{pv}, &{px}, {rw}, {c}i64)", targs(lw)),
+        Off::Dyn(e) => format!(
+            "(match {e} {{ Some(lb) => {QP}::qsel_pl{}(&{pv}, &{px}, {rw}, lb), None => {}::all_x() }})",
+            targs(lw),
+            qpath(lw)
+        ),
+    }
+}
+
+/// The statement storing the `Qn` expression `q` (of the variable's width) into both planes of the split wide
+/// variable `v` of `pre`, in place, and making the X-present bit agree with the unknown plane.
+pub(super) fn write_planes(pre: &str, v: usize, q: &str) -> String {
+    let put = format!("{q}.to_planes(&mut {pre}.qv{v}, &mut {pre}.qx{v})");
+    match crate::fast::xbit(v) {
+        None => format!("{{ {put}; }}\n"),
+        Some(b) => format!(
+            "{{ let nz = {put}; carcilator_rt::native::quad::xb_put(&mut {pre}.xb, &mut {pre}.xn, {b}, nz); }}\n"
+        ),
+    }
+}
+
+/// The statement storing `q` into the bits at `lb` of the split wide variable `v` of `pre` (logical width `qw`), in
+/// place; the X-present bit follows (see `quad::xb_after_put`).
+pub(super) fn write_planes_bits(pre: &str, v: usize, qw: u32, lb: &str, q: &str) -> String {
+    let put = format!("{QP}::qput_pl(&mut {pre}.qv{v}, &mut {pre}.qx{v}, {qw}, {lb}, qq)");
+    match crate::fast::xbit(v) {
+        None => format!("{{ let qq = {q}; {put}; }}\n"),
+        Some(b) => format!(
+            "{{ let qq = {q}; let unk = {put}; carcilator_rt::native::quad::xb_after_put(&mut {pre}.xb, &mut {pre}.xn, {b}, &{pre}.qx{v}, unk); }}\n"
+        ),
+    }
+}
+
 /// The packed integer holding the `Qn` expression `q` of width `w`.
 pub(super) fn pack(q: &str, w: u32) -> String {
     let t = ty(2 * w);

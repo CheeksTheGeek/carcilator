@@ -509,6 +509,25 @@ impl<T: Pl, const W: u32> Qn<T, W> {
             u: T::from_limbs(|i| if i < k { f[k + i] } else { 0 }),
         }
     }
+    /// From the two planes of a split wide variable (`K` limbs each): [`Qn::from_field`] without the packed copy.
+    #[inline(always)]
+    pub fn from_planes(v: &[u64], u: &[u64]) -> Self {
+        let k = W.div_ceil(64) as usize;
+        Qn {
+            v: T::from_limbs(|i| if i < k { v[i] } else { 0 }),
+            u: T::from_limbs(|i| if i < k { u[i] } else { 0 }),
+        }
+    }
+    /// Store into the two planes of a split wide variable; whether the unknown plane is not zero.
+    #[inline(always)]
+    pub fn to_planes(self, v: &mut [u64], u: &mut [u64]) -> bool {
+        let k = W.div_ceil(64) as usize;
+        for i in 0..k {
+            v[i] = self.v.limb(i);
+            u[i] = self.u.limb(i);
+        }
+        !self.u.is_zero()
+    }
     /// Store into a wide two-plane field (see [`Qn::from_field`]).
     #[inline(always)]
     pub fn to_field(self, f: &mut [u64]) {
@@ -1155,6 +1174,134 @@ fn qput_slow<P: Pl, const WP: u32>(f: &mut [u64], qw: u32, lsb: i64, q: Qn<P, WP
             f[k + l] = (f[k + l] & !(1u64 << s)) | (u64::from(q.u.bit(i)) << s);
         }
     }
+}
+
+/// [`qsel`] on the two planes of a split wide variable (`v`: the value limbs, `u`: the unknown limbs, `K` each): no
+/// packed copy of the variable is made, only the limbs the select covers are read (lane v8-xslow).
+#[inline(always)]
+pub fn qsel_pl<U: Pl, const W2: u32>(v: &[u64], u: &[u64], qw: u32, lsb: i64) -> Qn<U, W2> {
+    if W2 > 0 && lsb >= 0 && lsb as u64 + u64::from(W2) <= u64::from(qw) {
+        let k = v.len();
+        debug_assert!(u.len() == k);
+        let (l, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
+        let get = |p: &[u64], i: usize| -> u64 {
+            let lo = if l + i < k { p[l + i] >> sh } else { 0 };
+            let hi = if sh > 0 && l + i + 1 < k {
+                p[l + i + 1] << (64 - sh)
+            } else {
+                0
+            };
+            lo | hi
+        };
+        Qn::<U, W2>::new(U::from_limbs(|i| get(v, i)), U::from_limbs(|i| get(u, i)))
+    } else {
+        qsel_pl_slow::<U, W2>(v, u, qw, lsb)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn qsel_pl_slow<U: Pl, const W2: u32>(v: &[u64], u: &[u64], qw: u32, lsb: i64) -> Qn<U, W2> {
+    let (mut rv, mut ru) = (U::zero(), U::zero());
+    for i in 0..W2 {
+        let src = lsb.saturating_add(i64::from(i));
+        let (bv, bu) = if src < 0 || src >= i64::from(qw) {
+            (false, true)
+        } else {
+            let (l, s) = ((src as usize) / 64, (src as usize % 64) as u32);
+            ((v[l] >> s) & 1 != 0, (u[l] >> s) & 1 != 0)
+        };
+        if bv {
+            rv = rv.or(U::one().shl(i));
+        }
+        if bu {
+            ru = ru.or(U::one().shl(i));
+        }
+    }
+    Qn::<U, W2>::new(rv, ru)
+}
+
+/// A nested select of the two planes of a split wide variable: bits `[lsb2 +: W2]` of the value
+/// `[lsb1 +: W1]` of the variable. Equal to `qsel_pl::<_, W1>(.., lsb1).extract::<_, W2>(lsb2)`: when both selects
+/// lie inside what they select from it is one select at `lsb1 + lsb2`, else the two are made in turn (a bit outside
+/// reads X at either level, LRM 11.5.1). `P1` is the plane type of a `W1`-bit value.
+#[inline(always)]
+pub fn qsel2_pl<P1: Pl, U: Pl, const W1: u32, const W2: u32>(
+    v: &[u64],
+    u: &[u64],
+    qw: u32,
+    lsb1: i64,
+    lsb2: i64,
+) -> Qn<U, W2> {
+    let inner_in = lsb1 >= 0 && lsb1 as u64 + u64::from(W1) <= u64::from(qw);
+    let outer_in = lsb2 >= 0 && lsb2 as u64 + u64::from(W2) <= u64::from(W1);
+    if inner_in && outer_in {
+        qsel_pl::<U, W2>(v, u, qw, lsb1 + lsb2)
+    } else {
+        qsel_pl::<P1, W1>(v, u, qw, lsb1).sel::<U, W2>(lsb2)
+    }
+}
+
+/// Replace the bits `[lsb +: WP]` of both planes of a split wide variable (`v`, `u`: `K` limbs each, logical width
+/// `qw`) by `q`, in place; a select that is not inside the variable drops the write (LRM 11.5.1). Returns whether `q`
+/// has an unknown bit among the bits stored (then the unknown plane of the variable is not zero).
+#[inline(always)]
+pub fn qput_pl<P: Pl, const WP: u32>(
+    v: &mut [u64],
+    u: &mut [u64],
+    qw: u32,
+    lsb: i64,
+    q: Qn<P, WP>,
+) -> bool {
+    if WP > 0 && lsb >= 0 && lsb as u64 + u64::from(WP) <= u64::from(qw) {
+        let (l0, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
+        for plane in 0..2 {
+            let f = if plane == 0 { &mut *v } else { &mut *u };
+            let src = if plane == 0 { q.v } else { q.u };
+            for i in 0..(WP as usize).div_ceil(64) {
+                let width = (WP - 64 * i as u32).min(64);
+                let m = if width == 64 {
+                    !0u64
+                } else {
+                    (1u64 << width) - 1
+                };
+                let x = src.limb(i) & m;
+                let l = l0 + i;
+                let e = &mut f[l];
+                *e = (*e & !(m << sh)) | (x << sh);
+                if sh > 0 && width + sh > 64 {
+                    let e = &mut f[l + 1];
+                    *e = (*e & !(m >> (64 - sh))) | (x >> (64 - sh));
+                }
+            }
+        }
+        !q.u.is_zero()
+    } else {
+        qput_pl_slow::<P, WP>(v, u, qw, lsb, q)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn qput_pl_slow<P: Pl, const WP: u32>(
+    v: &mut [u64],
+    u: &mut [u64],
+    qw: u32,
+    lsb: i64,
+    q: Qn<P, WP>,
+) -> bool {
+    // whether a bit that was stored (inside the variable) is unknown
+    let mut unk = false;
+    for i in 0..WP {
+        let d = lsb.saturating_add(i64::from(i));
+        if d >= 0 && d < i64::from(qw) {
+            let (l, s) = ((d as usize) / 64, (d as usize % 64) as u32);
+            v[l] = (v[l] & !(1u64 << s)) | (u64::from(q.v.bit(i)) << s);
+            u[l] = (u[l] & !(1u64 << s)) | (u64::from(q.u.bit(i)) << s);
+            unk |= q.u.bit(i);
+        }
+    }
+    unk
 }
 
 /// The element of a wide two-plane array (`N = 2K` limbs, logical width `qw`) that holds `q` at bit `lb` and zero in every

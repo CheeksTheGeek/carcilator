@@ -151,6 +151,25 @@ fn partial_ors_into_a_wide_variable_with_replication() {
     reducer("xgap_icloop", true);
 }
 #[test]
+fn wide_variables_are_read_and_written_on_their_planes() {
+    let out = reducer("xslow_planes", true);
+    assert!(
+        out.contains("fails=0") && !out.contains("FAIL"),
+        "a check of the reducer failed:\n{out}"
+    );
+    // no packed copy of a wide variable in front of a select or a store: only the planes are touched
+    let src = last_source();
+    assert!(
+        src.contains("qsel_pl::<") && src.contains("qput_pl("),
+        "the four-state bodies do not read and write the planes in place"
+    );
+    assert!(
+        !src.lines().any(|l| l.contains("quad::qpack::<")
+            && (l.contains("qsel::<") || l.contains("qput("))),
+        "a packed copy of a wide variable in front of a select"
+    );
+}
+#[test]
 fn loop_counters_in_range() {
     reducer("xgap_loop_ok", true);
 }
@@ -213,7 +232,10 @@ fn wide_four_state_copies_and_constant_selects_build_no_bitvec() {
     // the slow bodies move limbs: no whole-field BitVec conversion in front of a select or a copy
     let src = last_source();
     assert!(
-        src.contains("qsel::<") || src.contains("::from_field(&"),
+        src.contains("qsel::<")
+            || src.contains("qsel_pl::<")
+            || src.contains("::from_field(&")
+            || src.contains("::from_planes(&"),
         "no limb select in the four-state bodies"
     );
     // (only the notifications of waiters build a BitVec of a field)

@@ -568,3 +568,89 @@ fn replication_by_doubling() {
     one::<L<3>, 64, 192>(&mut r, 3);
     one::<L<3>, 65, 130>(&mut r, 2);
 }
+
+/// The selects and stores of a split wide variable on its two planes (`qsel_pl`, `qsel2_pl`, `qput_pl`; lane
+/// v8-xslow) equal the `BitVec` ones for every position from before the variable to past its end (a bit outside reads
+/// X, a store drops the bits outside, LRM 11.5.1), and `qput_pl` reports an unknown stored bit exactly.
+#[test]
+fn plane_selects_and_stores_equal_the_bitvec_ones() {
+    use carcilator_rt::native::qp::{qput_pl, qsel_pl, qsel2_pl};
+    fn planes(b: &BitVec) -> (Vec<u64>, Vec<u64>) {
+        let k = b.width().div_ceil(64) as usize;
+        let (mut v, mut u) = (vec![0u64; k], vec![0u64; k]);
+        for (i, x) in b.val_plane().iter().enumerate().take(k) {
+            v[i] = *x;
+        }
+        for (i, x) in b.unk_plane().iter().enumerate().take(k) {
+            u[i] = *x;
+        }
+        (v, u)
+    }
+    fn one<P: Pl, const W2: u32, const W: u32>(r: &mut Rng) {
+        for _ in 0..600 {
+            let ba = rand_bv(r, W);
+            let (mut v, mut u) = planes(&ba);
+            let lsb = (r.next() % u64::from(W + 2 * W2 + 8)) as i64 - i64::from(W2) - 4;
+            // read
+            let got = qsel_pl::<P, W2>(&v, &u, W, lsb);
+            assert_eq!(
+                got.to_bv(),
+                ba.sel(lsb, W2),
+                "qsel_pl W={W} W2={W2} lsb={lsb}\n{ba}"
+            );
+            // store
+            let bs = rand_bv(r, W2);
+            let q = Qn::<P, W2>::from_bv(&bs);
+            let mut want = ba.clone();
+            want.set_slice(lsb, &bs);
+            let unk = qput_pl::<P, W2>(&mut v, &mut u, W, lsb, q);
+            assert_eq!(
+                BitVec::from_planes(W, &v, &u),
+                want,
+                "qput_pl W={W} W2={W2} lsb={lsb}"
+            );
+            let inside: Vec<u32> = (0..W2)
+                .filter(|i| {
+                    let d = lsb + i64::from(*i);
+                    d >= 0 && d < i64::from(W)
+                })
+                .collect();
+            let want_unk = inside
+                .iter()
+                .any(|i| bs.bit(*i) == Bit::X || bs.bit(*i) == Bit::Z);
+            assert_eq!(
+                unk, want_unk,
+                "qput_pl unknown flag W={W} W2={W2} lsb={lsb}"
+            );
+        }
+    }
+    fn nested<P1: Pl, U: Pl, const W1: u32, const W2: u32, const W: u32>(r: &mut Rng) {
+        for _ in 0..800 {
+            let ba = rand_bv(r, W);
+            let (v, u) = planes(&ba);
+            let l1 = (r.next() % u64::from(W + W1 + 8)) as i64 - i64::from(W1) / 2 - 4;
+            let l2 = (r.next() % u64::from(W1 + W2 + 8)) as i64 - i64::from(W2) / 2 - 4;
+            let inner = ba.sel(l1, W1);
+            let want = inner.sel(l2, W2);
+            let got = qsel2_pl::<P1, U, W1, W2>(&v, &u, W, l1, l2);
+            assert_eq!(
+                got.to_bv(),
+                want,
+                "qsel2_pl W={W} W1={W1} W2={W2} l1={l1} l2={l2}"
+            );
+        }
+    }
+    let mut r = Rng(0x2545_f491_4f6c_dd1d);
+    one::<u8, 1, 284>(&mut r);
+    one::<u8, 8, 129>(&mut r);
+    one::<u128, 71, 284>(&mut r);
+    one::<u128, 71, 200>(&mut r);
+    one::<u64, 64, 200>(&mut r);
+    one::<u128, 100, 129>(&mut r);
+    one::<L<3>, 142, 284>(&mut r);
+    one::<L<5>, 284, 284>(&mut r);
+    nested::<L<3>, u128, 142, 71, 284>(&mut r);
+    nested::<L<3>, u8, 142, 8, 284>(&mut r);
+    nested::<u128, u16, 100, 12, 200>(&mut r);
+    nested::<L<3>, u64, 130, 64, 200>(&mut r);
+}

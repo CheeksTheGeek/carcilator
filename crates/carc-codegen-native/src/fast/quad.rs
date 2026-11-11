@@ -306,6 +306,11 @@ impl Fast<'_> {
     /// The operations of a body with four-state values (see the module doc).
     pub(super) fn emit_op_q(&mut self, vid: ValueId, vd: &ValueDef) -> Res<()> {
         if let Op::Extract { value, lsb, width } = &vd.op
+            && (self.qsel.contains_key(value) || self.qsel1.contains_key(value))
+        {
+            return self.emit_qsel(vid, *value, *lsb, *width);
+        }
+        if let Op::Extract { value, lsb, width } = &vd.op
             && let Some((f, qw)) = self.lazy_wq.get(value).cloned()
         {
             let Ok(Off::Const(c)) = self.index_of(*lsb) else {
@@ -803,6 +808,41 @@ impl Fast<'_> {
         self.setbv(vid, &e)
     }
 
+    /// A select of a read that `plan_qsel` left unmaterialised: of the whole split variable (read from its planes
+    /// in place), or of such a select (one nested select, `qsel2_pl`).
+    fn emit_qsel(&mut self, vid: ValueId, value: ValueId, lsb: ValueId, width: u32) -> Res<()> {
+        let (w, _, _) = self.qinfo(vid)?;
+        let off = self.index_of(lsb)?;
+        let to_w = |e: String| {
+            if w == width {
+                e
+            } else {
+                format!("{e}.ext{}()", targs(w))
+            }
+        };
+        if let Some((pre, v, _, qw)) = self.qsel.get(&value).cloned() {
+            if self.qsel_mid.contains(&vid) {
+                self.qsel1.insert(vid, (pre, v, qw, width, off));
+                return Ok(());
+            }
+            let e = qfield::read_planes(&pre, v, qw, &off, width);
+            return self.setq(vid, &to_w(e));
+        }
+        let Some((pre, v, qw, w1, off1)) = self.qsel1.get(&value).cloned() else {
+            return unsup("select of an unmaterialised read");
+        };
+        let (Some(o1), Some(o2)) = (Self::off_opt(&off1), Self::off_opt(&off)) else {
+            return self.setq(vid, &to_w(format!("{}::all_x()", qpath(width))));
+        };
+        let e = format!(
+            "(match ({o1}, {o2}) {{ (Some(a), Some(b)) => carcilator_rt::native::qp::qsel2_pl::<{}, {}, {w1}, {width}>(&{pre}.qv{v}, &{pre}.qx{v}, {qw}, a, b), _ => {}::all_x() }})",
+            plane_ty(w1),
+            plane_ty(width),
+            qpath(width)
+        );
+        self.setq(vid, &to_w(e))
+    }
+
     /// May the whole read `vid` of the wide two-plane variable `v` (width `qw`) stay unmaterialised?
     /// The unit must not write `v`, and every use must be a constant select of at most 128 bits
     /// with a four-state result, or a whole store into a two-plane variable of the same width.
@@ -951,6 +991,10 @@ impl Fast<'_> {
                     let base = qfield::read_split(pre, *v, l.root_w);
                     rooted(self, base, l.root_w)
                 } else {
+                    if std::env::var_os("CARC_NO_QPLANES").is_none() {
+                        // a split wide variable: the select reads the limbs it covers from the planes in place
+                        return Ok(ext(qfield::read_planes(pre, *v, l.root_w, &l.off, l.w)));
+                    }
                     // a wide variable: the generic text packs the planes (`qsplit.rs`) for the limb selects
                     let f = format!("{pre}.v{v}");
                     Ok(ext(self.field_sel(&f, l.root_w, &l.off, l.w)))
@@ -1242,6 +1286,20 @@ impl Fast<'_> {
         let Some((pre, v)) = split else {
             return self.store_qf_wide_on(x, l, value, whole);
         };
+        let (qw, lw) = (l.root_w, l.w);
+        if qw <= QMAX && lw <= QMAX && std::env::var_os("CARC_NO_QPLANES").is_none() {
+            // the planes are written in place (no packed copy of the variable, only the limbs the store covers)
+            if whole {
+                return Ok(qfield::write_planes(&pre, v, &self.sq(value, qw)?));
+            }
+            let q = self.sq(value, lw)?;
+            let put = |lb: &str| qfield::write_planes_bits(&pre, v, qw, lb, &q);
+            return Ok(match &l.off {
+                Off::Never => String::new(),
+                Off::Const(c) => put(&format!("{c}i64")),
+                Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {} }}\n", put("lb")),
+            });
+        }
         // a split variable: the packed field is built, stored into, and split again
         let body = self.store_qf_wide_on("t", l, value, whole)?;
         Ok(qfield::with_packed_wide(&pre, v, l.root_w, !whole, &body))

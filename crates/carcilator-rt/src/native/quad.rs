@@ -747,6 +747,24 @@ pub fn xb_clr<const N: usize>(xb: &mut [u8; N], xn: &mut u64, b: usize) -> bool 
     true
 }
 
+/// The X-present bit `b` of a split variable after a partial store into it: `unk` says the stored value has an
+/// unknown bit (the plane is then not zero); otherwise the bit can only fall when it was set, and the plane is scanned
+/// then.
+#[inline(always)]
+pub fn xb_after_put<const N: usize>(
+    xb: &mut [u8; N],
+    xn: &mut u64,
+    b: usize,
+    qx: &[u64],
+    unk: bool,
+) {
+    if unk {
+        xb_put(xb, xn, b, true);
+    } else if xb[b >> 3] & (1u8 << (b & 7)) != 0 {
+        xb_put(xb, xn, b, plane_nz(qx));
+    }
+}
+
 /// Does a plane hold a non-zero limb?
 #[inline(always)]
 pub fn plane_nz(p: &[u64]) -> bool {

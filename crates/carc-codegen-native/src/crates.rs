@@ -1001,6 +1001,16 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         chain_of(&cdeps, &cbytes, &mut path, 0);
         let limit = path.iter().copied().max().unwrap_or(0);
         let mut kept_back = 0usize;
+        let mut kept_kinds: std::collections::BTreeMap<String, usize> = Default::default();
+        let mut moved_kinds: std::collections::BTreeMap<String, usize> = Default::default();
+        let kind_of = |g: usize| -> String {
+            gnodes[g]
+                .first()
+                .and_then(|&i| nodes[i].name.as_deref())
+                .unwrap_or("?")
+                .trim_end_matches(|c: char| c.is_ascii_digit() || c == '_')
+                .to_string()
+        };
         for comp in &comps {
             if comp.len() != 1 {
                 continue;
@@ -1043,17 +1053,19 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                         cbytes[to] -= gsize[g];
                         cbytes[old] += gsize[g];
                         kept_back += 1;
+                        *kept_kinds.entry(kind_of(g)).or_default() += 1;
                         continue;
                     }
                     path = np;
                 }
+                *moved_kinds.entry(kind_of(g)).or_default() += 1;
                 crates[old].retain(|&x| x as usize != g);
                 crates[to].push(g as u32);
                 crate_of[g] = to;
             }
         }
         if std::env::var_os("CARC_NATIVE_LOG").is_some() {
-            eprintln!("carc-native: caller move: {kept_back} chunks stay (they would lengthen the crate chain past {} MB)", limit >> 20);
+            eprintln!("carc-native: caller move: {kept_back} chunks stay {kept_kinds:?} (they would lengthen the crate chain past {} MB); moved {moved_kinds:?}", limit >> 20);
         }
     }
     // crates the move emptied are dropped (the others keep their order, so dependencies still

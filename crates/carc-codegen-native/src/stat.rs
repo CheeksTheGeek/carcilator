@@ -8704,9 +8704,12 @@ fn plan_with(
                         let v: usize = n.strip_prefix("fv")?.parse().ok()?;
                         fuse_locals[c].contains(&v).then_some(v)
                     };
+                    // (the changed flags come back as the bits of one integer: at most 64 of them; the outputs
+                    // a clean fast branch compares only here made the count of some clusters pass 32)
                     if free
                         .iter()
                         .all(|n| n == "s" || n == "k" || is_flag(n) || fvar(n).is_some())
+                        && free.iter().filter(|n| is_flag(n)).count() <= 64
                     {
                         let flags: Vec<&String> = free.iter().filter(|n| is_flag(n)).collect();
                         let mut decl: String = flags
@@ -8718,18 +8721,18 @@ fn plan_with(
                             let _ = write!(decl, "let mut fv{n}: {} = {}; ", tyd(w), zero(w));
                         }
                         let ret = if flags.is_empty() {
-                            "0u32".to_string()
+                            "0u64".to_string()
                         } else {
                             flags
                                 .iter()
                                 .enumerate()
-                                .map(|(j, f)| format!("(({f} as u32) << {j})"))
+                                .map(|(j, f)| format!("(({f} as u64) << {j})"))
                                 .collect::<Vec<_>>()
                                 .join(" | ")
                         };
                         let _ = writeln!(
                             code,
-                            "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}_x(s: &mut D{tdi}, k: &mut Kernel<World>) -> u32 {{ {decl}{slow_full} {ret} }}\n"
+                            "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}_x(s: &mut D{tdi}, k: &mut Kernel<World>) -> u64 {{ {decl}{slow_full} {ret} }}\n"
                         );
                         functions += 1;
                         slow_call = if flags.is_empty() {

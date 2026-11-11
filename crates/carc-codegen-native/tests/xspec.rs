@@ -1306,3 +1306,16 @@ fn index_select_loops_over_four_state_invariants_skip_to_the_next_match() {
         "the four-state index-select loops are not rewritten ({n} loops, {n_off} with the old rule)"
     );
 }
+
+/// lane v8-xtwin: a cluster whose guarded slow sequence compares outputs of more than 32 reader groups hands its changed flags back in
+/// one integer wide enough for them (the generated crate did not build with 41 flags in a `u32`: VeeR-EL2 `dc87`); native equals the
+/// interpreter with X in the data and the enables.
+#[test]
+fn many_changed_flags_come_back_from_the_out_of_line_slow_sequence() {
+    reducer("xtwin_many_groups", true);
+    let src = last_source();
+    assert!(
+        src.contains("(fx >> 40) & 1"),
+        "no cluster with more than 40 changed flags in the generated source"
+    );
+}

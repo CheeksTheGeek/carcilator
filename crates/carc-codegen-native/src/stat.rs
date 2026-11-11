@@ -7196,6 +7196,11 @@ fn plan_with(
             match crate::region::reorder(src, tdi, &blocks) {
                 Some(n) => *src = n,
                 None => {
+                    if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                        eprintln!(
+                            "carc-native: contiguous output blocks dropped: the struct fields are not `v<N>` (split two-plane `qv<N>`)"
+                        );
+                    }
                     // the struct text is not in the expected format: keep the scalars
                     blocks.clear();
                     cl_blocks.iter_mut().for_each(Vec::clear);

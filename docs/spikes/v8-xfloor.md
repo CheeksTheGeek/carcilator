@@ -7,6 +7,13 @@ stdout of all three equals the base's stdout (modulo the `$finish` source path l
 
 ## Result
 
+**The targets are missed** (x0 <= 1.25x, default <= 2.0x two-state): 1.93x and 3.24x with this lane alone, 1.76x and 2.45x merged with v8-xgap. The finding
+that reframes them: `--x-initial 0` is not X-free on EL2. The RAM macros assign `'x` to their output on every write, so 264 k of 9.3 M cluster runs
+(2.8 %) take the slow branch even at x0, and the probe that turns the guard, the output compare and the epilogue off altogether (unsound) still costs
+1.56x. Scaffolding removal alone cannot reach 1.25x on this design; the rest is live-X work (stage D, check at use), the clusters without a fast branch
+(v8-xgap) and fast-branch scaffolding that this lane could not attribute per instruction (no valgrind or pin on the host; `perf` samples skid to
+stalled instructions).
+
 | | two-state | x0 | def |
 |---|---:|---:|---:|
 | base 668b605f (v8-xgap's measurement of the same commit) | 3.442 G | 7.101 G (2.06x) | 11.716 G (3.40x) |
@@ -109,6 +116,10 @@ Effect (x0): 6.815 G -> 6.658 G (counters) -> 6.630 G (slow sequence out of line
 
 ## 4. What is left (EL2 x0, final)
 
+* **The brief's accounting of `memmove` was off.** The 0.33 G of libc `memmove` was attributed to the shadow copy-in and the cluster epilogues. The copy-in
+  is gone and libc stayed at 0.3 G (338 M after step 1, 339 M final, 309 M in the probe with every test off): the callers are the fast and slow bodies of
+  the wide I-cache clusters (dc384, dc197, dc146 by a `perf --call-graph dwarf` sample), the by-value limb copies v8-xgap found in `Qn<L<K>>` loops. Unexplained
+  for the next lane.
 * **Live X, not floor.** `--x-initial 0` does not mean X-free: the RAM macros assign `'x` to their output on every write. 9.03 M cluster runs of 100
   iterations take the fast branch, 264 k the slow one (2.8 %; `CARC_XCL_STATS`), 266 M instructions more than the same clusters cost with the guard
   off, plus the `_s` bodies (285 M), `memmove` of the wide plane copies in the I-cache read loop (about 300 M) and BitVec (55 M): about 0.9 G of the
@@ -118,6 +129,11 @@ Effect (x0): 6.815 G -> 6.658 G (counters) -> 6.630 G (slow sequence out of line
 * never-slow clusters (275 of 397, 6.0 M runs) still cost 1.44x the matching two-state clusters: about 100 instructions per run of fast-branch scaffolding
   (the change flags `f<N>`, the block snapshot compare, the unknown-plane compare of the outputs) on top of text that is the two-state text.
   Cluster-by-cluster comparison with two-state is not possible (the schedules differ, the units of a cluster are not the same).
+
+`unique_report_flushed_by_the_fast_body` fails at the base commit too (run here in a detached worktree at 668b605f: same failure; v8-xgap saw it as well).
+Intra-assignment delays (`xfloor_nba.sv` (g)): a delayed non-blocking write to a four-state variable is not emitted by a static unit
+(`delayed non-blocking write of a concatenation or four-state value`), the unit is event-driven, so the reducer checks that path against the interpreter
+and does not exercise an in-place store; nothing can be stored in place with a delay.
 
 Not done: a cheaper change test for in-place stores (the wrapper loads the bitmap byte before and after the call: about 8 instructions per unit run;
 a flag set by the cold `xflip` and by the four-state stores would remove it), the flop micro of v8-xmeas (192 flops in a dependency ring: 2.35x

@@ -86,13 +86,13 @@ fn root_locals(p: &Place, out: &mut Vec<usize>) {
 /// Immediate dominators of the blocks reachable from the entry (Cooper, Harvey, Kennedy).
 fn dominators(body: &Body) -> (Vec<usize>, Vec<Vec<usize>>) {
     let n = body.blocks.len();
-    let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let succ: Vec<Vec<usize>> = (0..n)
+        .map(|b| {
+            let t = &body.blocks[carc_ir::BlockId::new(b)].term;
+            t.successors().iter().map(|s| s.index()).collect()
+        })
+        .collect();
     let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for b in 0..n {
-        for s in body.blocks[carc_ir::BlockId::new(b)].term.successors() {
-            succ[b].push(s.index());
-        }
-    }
     // reverse post-order from the entry
     let entry = body.entry.index();
     let mut order: Vec<usize> = Vec::new();

@@ -9,12 +9,13 @@
 //!
 //! A body-local `l` (not a parameter, two-state, written only as a whole by blocking writes, never passed by
 //! reference or used as an array) holds one of: its initial value 0, a constant written to it, or the result of
-//! `l = r + k` where `r` is a read of `l` and `k` a positive constant. If every such increment sits in a block
-//! entered only by the true edge of `r < N` (or `r <= N`) on that very read `r`, then every value `l` ever holds
-//! is at most `max(constants, N - 1 + k)` (`N + k` for `<=`), whatever the number of iterations. A read value `r`
-//! with such a test as its block's terminator is (as an immutable SSA value) below `N` at every block that the
-//! then-edge dominates, so there the select index lies in `0 ..= N - 1`; elsewhere (the loop header itself, the
-//! code after the loop) only the global bound holds. `CARC_NO_LOOPRANGE=1` (generation time) turns it off.
+//! `l = r + d` where `r` is a read of `l` and `d` a non-zero constant (`i++`, `i += 2`, `i--`). If every step up
+//! sits in a block entered only by the true edge of `r < N` (or `<=`) on that very read `r`, and every step down
+//! in one entered by `r >= N` (or `>`), then every value `l` ever holds is at most `max(constants, N - 1 + d)` and
+//! at least `min(constants, N + d)`, whatever the number of iterations. A read value `r` with such a test as its
+//! block's terminator is (as an immutable SSA value) inside the bound at every block that the then-edge dominates,
+//! so there a select index lies in `0 ..= N - 1`; elsewhere (the loop header itself, the code after the loop) only
+//! the global bound holds. `CARC_NO_LOOPRANGE=1` (generation time) turns it off.
 
 use carc_ir::{Arg, BinOp, Body, Idx, Op, Place, Terminator, TypeTable, ValueId, WriteKind};
 use std::collections::HashMap;
@@ -180,18 +181,20 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
         ok[p.index()] = false;
     }
     let mut reads: Vec<Vec<ValueId>> = vec![Vec::new(); nl];
-    let mut writes: Vec<Vec<(usize, ValueId)>> = vec![Vec::new(); nl];
+    let mut writes: Vec<Vec<(usize, ValueId, usize)>> = vec![Vec::new(); nl];
+    let mut pos: HashMap<ValueId, usize> = HashMap::new();
     let mut def_blk: HashMap<ValueId, usize> = HashMap::new();
     for (bi, blk) in body.blocks.iter().enumerate() {
-        for &v in &blk.ops {
+        for (pi, &v) in blk.ops.iter().enumerate() {
             def_blk.insert(v, bi);
+            pos.insert(v, pi);
             match &body.values[v].op {
                 Op::Read(Place::Local(l)) => reads[l.index()].push(v),
                 Op::Write {
                     place: Place::Local(l),
                     value,
                     kind: WriteKind::Blocking,
-                } => writes[l.index()].push((bi, *value)),
+                } => writes[l.index()].push((bi, *value, pi)),
                 op => {
                     let mut roots = Vec::new();
                     places_of(op, &mut |p| root_locals(p, &mut roots));
@@ -206,14 +209,23 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
         return LoopRanges::default();
     }
     let (idom, preds) = dominators(body);
+    let succ: Vec<Vec<usize>> = (0..body.blocks.len())
+        .map(|b| body.blocks[carc_ir::BlockId::new(b)].term.successors().iter().map(|s| s.index()).collect())
+        .collect();
     let dom = LoopRanges {
         idom: idom.clone(),
         ..LoopRanges::default()
     };
+    // a constant as a signed integer of its own width
     let konst = |v: ValueId| -> Option<i128> {
-        body.const_value(v)
-            .filter(|c| *c <= LIM)
-            .map(i128::from)
+        let c = body.const_value(v)?;
+        let w = types.bits_info(body.values[v].ty)?.width;
+        if w == 0 || w > 63 {
+            return None;
+        }
+        let c = i128::from(c) & ((1i128 << w) - 1);
+        let c = if c >= (1i128 << (w - 1)) { c - (1i128 << w) } else { c };
+        (c.unsigned_abs() <= u128::from(LIM)).then_some(c)
     };
     let mut out = LoopRanges {
         idom,
@@ -223,48 +235,96 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
         if !ok[l] || writes[l].is_empty() {
             continue;
         }
+        let Some(info) = types.bits_info(body.locals[carc_ir::LocalId::new(l)].ty) else {
+            continue;
+        };
+        let (tlo, thi) = if info.signed {
+            (-(1i128 << (info.width - 1)), (1i128 << (info.width - 1)) - 1)
+        } else {
+            (0, (1i128 << info.width) - 1)
+        };
         let is_read_of = |v: ValueId| matches!(&body.values[v].op, Op::Read(Place::Local(x)) if x.index() == l);
-        // the test `r < N` / `r <= N` that the block of the read `r` ends in: (then block, largest r in it)
-        let guard = |r: ValueId| -> Option<(usize, i128)> {
+        // the test that the block of the read `r` ends in: `r < N`, `r <= N` (an upper bound of `r` in the then
+        // block) or `r > N`, `r >= N` (a lower bound), on the then block and the bound
+        let guard = |r: ValueId| -> Option<Guard> {
             let bi = *def_blk.get(&r)?;
-            let Terminator::Branch {
-                cond,
-                then_,
-                x_is: _,
-                else_: _,
-            } = &body.blocks[carc_ir::BlockId::new(bi)].term
+            let Terminator::Branch { cond, then_, .. } =
+                &body.blocks[carc_ir::BlockId::new(bi)].term
             else {
                 return None;
             };
             let Op::Bin(op, a, b) = &body.values[*cond].op else {
                 return None;
             };
-            let bound = match (op, *a == r, *b == r) {
-                (BinOp::Lt, true, false) => konst(*b)? - 1,
-                (BinOp::Le, true, false) => konst(*b)?,
-                (BinOp::Gt, false, true) => konst(*a)? - 1,
-                (BinOp::Ge, false, true) => konst(*a)?,
+            let g = match (op, *a == r, *b == r) {
+                (BinOp::Lt, true, false) => (true, konst(*b)? - 1),
+                (BinOp::Le, true, false) => (true, konst(*b)?),
+                (BinOp::Gt, false, true) => (true, konst(*a)? - 1),
+                (BinOp::Ge, false, true) => (true, konst(*a)?),
+                (BinOp::Gt, true, false) => (false, konst(*b)? + 1),
+                (BinOp::Ge, true, false) => (false, konst(*b)?),
+                (BinOp::Lt, false, true) => (false, konst(*a)? + 1),
+                (BinOp::Le, false, true) => (false, konst(*a)?),
                 _ => return None,
             };
             let t = then_.index();
-            (preds[t].len() == 1 && preds[t][0] == bi && t != bi).then_some((t, bound))
+            (preds[t].len() == 1 && preds[t][0] == bi && t != bi).then_some(Guard {
+                then_: t,
+                upper: g.0,
+                bound: g.1,
+            })
         };
-        let mut hi: i128 = 0;
+        // the reads whose block ends in a test of them, and the guard each other read of the local can borrow
+        let direct: Vec<(usize, Guard)> = reads[l]
+            .iter()
+            .filter_map(|&r| guard(r).map(|g| (def_blk[&r], g)))
+            .collect();
+        // The guard of a read `r`: its own block's test, or (a later read, as the body of a nested loop reads the
+        // outer counter again: the optimiser does not merge reads across blocks) that of a block `h` whose then block
+        // is above `r` when no write to the local can run between `h` and `r`: a write in `h` or before `r` in
+        // `r`'s block, or a write block that reaches `r`'s block without passing through `h` again (a path through
+        // `h` reads the local anew), voids it.
+        let find_guard = |r: ValueId| -> Option<Guard> {
+            if let Some(g) = guard(r) {
+                return Some(g);
+            }
+            let b = *def_blk.get(&r)?;
+            let rp = *pos.get(&r)?;
+            direct.iter().find_map(|(h, g)| {
+                (dom.dominates(g.then_, b)
+                    && writes[l].iter().all(|&(w, _, wp)| {
+                        w != *h && (w != b || wp > rp) && !reaches_avoiding(&succ, w, b, *h)
+                    }))
+                .then_some(Guard {
+                    then_: g.then_,
+                    upper: g.upper,
+                    bound: g.bound,
+                })
+            })
+        };
+        let (mut lo, mut hi): (i128, i128) = (0, 0);
         let mut good = true;
-        for &(wb, val) in &writes[l] {
-            match &body.values[val].op {
-                _ if konst(val).is_some() => hi = hi.max(konst(val).unwrap_or(0)),
-                Op::Bin(BinOp::Add, a, b) => {
-                    let (r, k) = match (is_read_of(*a), is_read_of(*b)) {
-                        (true, false) => (*a, konst(*b)),
-                        (false, true) => (*b, konst(*a)),
-                        _ => (*a, None),
-                    };
-                    match (k, guard(r)) {
-                        (Some(k), Some((t, bound))) if k >= 1 && out_dom(&dom, t, wb) => {
-                            hi = hi.max(bound + k);
-                        }
-                        _ => good = false,
+        for &(wb, val, _) in &writes[l] {
+            if let Some(c) = konst(val) {
+                lo = lo.min(c);
+                hi = hi.max(c);
+                continue;
+            }
+            // `l = r + d` / `l = r - d` for a read `r` of `l` and a non-zero constant step
+            let (r, d) = match &body.values[val].op {
+                Op::Bin(BinOp::Add, a, b) if is_read_of(*a) => (*a, konst(*b)),
+                Op::Bin(BinOp::Add, a, b) if is_read_of(*b) => (*b, konst(*a)),
+                Op::Bin(BinOp::Sub, a, b) if is_read_of(*a) => (*a, konst(*b).map(|k| -k)),
+                _ => (val, None),
+            };
+            match (d, find_guard(r)) {
+                (Some(d), Some(g)) if d != 0 && dom.dominates(g.then_, wb) => {
+                    if d > 0 && g.upper {
+                        hi = hi.max(g.bound + d);
+                    } else if d < 0 && !g.upper {
+                        lo = lo.min(g.bound + d);
+                    } else {
+                        good = false;
                     }
                 }
                 _ => good = false,
@@ -273,21 +333,47 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
                 break;
             }
         }
-        if !good || hi < 0 || hi > i128::from(LIM) * 2 {
+        if !good || lo < tlo || hi > thi {
             continue;
         }
         for &r in &reads[l] {
-            out.global.insert(r, (0, hi));
-            if let Some((t, bound)) = guard(r)
-                && bound >= 0
-            {
-                out.guarded.insert(r, (t, 0, hi.min(bound)));
+            out.global.insert(r, (lo, hi));
+            if let Some(g) = find_guard(r) {
+                let (glo, ghi) = if g.upper {
+                    (lo, hi.min(g.bound))
+                } else {
+                    (lo.max(g.bound), hi)
+                };
+                if glo <= ghi {
+                    out.guarded.insert(r, (g.then_, glo, ghi));
+                }
             }
         }
     }
     out
 }
 
-fn out_dom(d: &LoopRanges, t: usize, b: usize) -> bool {
-    d.dominates(t, b)
+/// A test that bounds a read value in the block entered by its true edge.
+struct Guard {
+    then_: usize,
+    /// An upper bound (`r < N`, `r <= N`) or a lower bound (`r > N`, `r >= N`).
+    upper: bool,
+    bound: i128,
+}
+
+/// Is `to` reachable from the successors of `from` without entering `cut`?
+fn reaches_avoiding(succ: &[Vec<usize>], from: usize, to: usize, cut: usize) -> bool {
+    let mut seen = vec![false; succ.len()];
+    let mut stack: Vec<usize> = succ[from].clone();
+    while let Some(b) = stack.pop() {
+        if b == cut || seen[b] {
+            continue;
+        }
+        if b == to {
+            return true;
+        }
+        seen[b] = true;
+        stack.extend(succ[b].iter().copied());
+    }
+    false
 }

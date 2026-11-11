@@ -9,6 +9,9 @@ module tb;
   reg [15:0] bus;
   reg [3:0] sel;
   reg [3:0] n2, n3, n4, n5, n6;
+  reg [3:0] selb;
+  reg [3:0] wrb [0:3];
+  reg [1:0] addr;
   integer cyc = 0;
   always_comb begin
     int k;
@@ -34,7 +37,14 @@ module tb;
     n6 = 4'd0;
     for (int i = 0; i < 4; i++) n6 = n6 ^ bus[i*4+4 +: 4];
   end
+  always_comb begin
+    for (int i = 0; i < 4; i++) begin
+      selb[i] = (addr == i[1:0]);
+      wrb[i] = selb[i] ? a[i+1] : {4{bus[i]}};
+    end
+  end
   always @(posedge clk) begin
+    addr <= addr + 2'd1;
     cyc <= cyc + 1;
     sel <= sel + 4'd3;
     a[0] <= a[0] + 4'd1;
@@ -43,11 +53,11 @@ module tb;
     a[3] <= {a[3][2:0], a[3][3]};
     bus <= {bus[14:0], bus[15] ^ bus[0]};
     if (cyc < 12)
-      $display("%0d n2=%b n3=%b n4=%b n5=%b n6=%b", cyc, n2, n3, n4, n5, n6);
+      $display("%0d n2=%b n3=%b n4=%b n5=%b n6=%b selb=%b wrb=%b %b %b %b", cyc, n2, n3, n4, n5, n6, selb, wrb[0], wrb[1], wrb[2], wrb[3]);
     if (cyc == 12) $finish;
   end
   initial begin
     a[0] = 4'd1; a[1] = 4'd2; a[2] = 4'd3; a[3] = 4'd9;
-    bus = 16'hbeef; sel = 4'b0101;
+    bus = 16'hbeef; sel = 4'b0101; addr = 0;
   end
 endmodule

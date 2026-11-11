@@ -13,6 +13,9 @@ module tb;
   reg [3:0] hit;
   reg [15:0] m;
   reg [3:0] r3;
+  reg [3:0] selb;
+  reg [3:0] wrb [0:3];
+  reg [1:0] addr;
   integer cyc = 0;
   always_comb begin
     r1 = 4'd0;
@@ -28,7 +31,16 @@ module tb;
     r3 = 4'd0;
     for (int i = 3; i >= 0; i--) r3 = {r3[2:0], a[i][0]};
   end
+  // the counter indexes a variable the unit stores in the same iteration (a read before a dynamic-index store: the
+  // unit cannot be redone from its start, so its fast body needs the select proved inside)
+  always_comb begin
+    for (int i = 0; i < 4; i++) begin
+      selb[i] = (addr == i[1:0]);
+      wrb[i] = selb[i] ? a[i] : {4{bus[i]}};
+    end
+  end
   always @(posedge clk) begin
+    addr <= addr + 2'd1;
     cyc <= cyc + 1;
     sel <= sel + 4'd3;
     a[0] <= a[0] + 4'd1;
@@ -37,11 +49,11 @@ module tb;
     a[3] <= {a[3][2:0], a[3][3]};
     bus <= (cyc == 11) ? {bus[15:4], 4'bxz01} : {bus[14:0], bus[15] ^ bus[0]};
     if (cyc < 30)
-      $display("%0d r1=%b r2=%b hit=%b m=%b r3=%b", cyc, r1, r2, hit, m, r3);
+      $display("%0d r1=%b r2=%b hit=%b m=%b r3=%b selb=%b wrb=%b %b %b %b", cyc, r1, r2, hit, m, r3, selb, wrb[0], wrb[1], wrb[2], wrb[3]);
     if (cyc == 30) $finish;
   end
   initial begin
     a[0] = 4'd1; a[1] = 4'd2; a[2] = 4'd3; a[3] = 4'd9;
-    bus = 16'hbeef; sel = 4'b0101;
+    bus = 16'hbeef; sel = 4'b0101; addr = 0;
   end
 endmodule

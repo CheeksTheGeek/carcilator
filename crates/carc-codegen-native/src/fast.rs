@@ -3925,7 +3925,11 @@ impl<'a> Fast<'a> {
             // of the unit proved the whole array known. An index that may lie outside the array
             // reads X (LRM 7.4.6), and a long array would make that entry test slow.
             let len = nat_array(self.d, *o, VarId::new(*v)).map_or(0, |a| a.len);
-            if !matches!(lin, Off::Const(i) if *i >= 0 && (*i as usize) < len) {
+            // (an index that is a counter of a constant-bound loop, a masked value or a small unsigned one is proved
+            // inside by `place_idx_safe`)
+            if !matches!(lin, Off::Const(i) if *i >= 0 && (*i as usize) < len)
+                && !self.place_idx_safe(p)
+            {
                 let cond = match lin {
                     Off::Dyn(e) => Some(format!(
                         "matches!({e}, Some(p) if p >= 0 && (p as usize) < {len})"

@@ -210,7 +210,14 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
     }
     let (idom, preds) = dominators(body);
     let succ: Vec<Vec<usize>> = (0..body.blocks.len())
-        .map(|b| body.blocks[carc_ir::BlockId::new(b)].term.successors().iter().map(|s| s.index()).collect())
+        .map(|b| {
+            body.blocks[carc_ir::BlockId::new(b)]
+                .term
+                .successors()
+                .iter()
+                .map(|s| s.index())
+                .collect()
+        })
         .collect();
     let dom = LoopRanges {
         idom: idom.clone(),
@@ -224,7 +231,11 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
             return None;
         }
         let c = i128::from(c) & ((1i128 << w) - 1);
-        let c = if c >= (1i128 << (w - 1)) { c - (1i128 << w) } else { c };
+        let c = if c >= (1i128 << (w - 1)) {
+            c - (1i128 << w)
+        } else {
+            c
+        };
         (c.unsigned_abs() <= u128::from(LIM)).then_some(c)
     };
     let mut out = LoopRanges {
@@ -239,11 +250,15 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
             continue;
         };
         let (tlo, thi) = if info.signed {
-            (-(1i128 << (info.width - 1)), (1i128 << (info.width - 1)) - 1)
+            (
+                -(1i128 << (info.width - 1)),
+                (1i128 << (info.width - 1)) - 1,
+            )
         } else {
             (0, (1i128 << info.width) - 1)
         };
-        let is_read_of = |v: ValueId| matches!(&body.values[v].op, Op::Read(Place::Local(x)) if x.index() == l);
+        let is_read_of =
+            |v: ValueId| matches!(&body.values[v].op, Op::Read(Place::Local(x)) if x.index() == l);
         // the test that the block of the read `r` ends in: `r < N`, `r <= N` (an upper bound of `r` in the then
         // block) or `r > N`, `r >= N` (a lower bound), on the then block and the bound
         let guard = |r: ValueId| -> Option<Guard> {
@@ -265,7 +280,8 @@ pub(crate) fn analyse(body: &Body, types: &TypeTable) -> LoopRanges {
                             types.bits_info(body.values[*x].ty)?,
                             types.bits_info(body.values[v].ty)?,
                         );
-                        (from.width == to.width && (from.signed == to.signed || (from.signed && !to.signed)))
+                        (from.width == to.width
+                            && (from.signed == to.signed || (from.signed && !to.signed)))
                             .then_some((*x, from.signed != to.signed))
                     }
                     _ => Some((v, false)),

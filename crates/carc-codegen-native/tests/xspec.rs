@@ -508,6 +508,14 @@ fn interface_clock_wait_through_a_cast_copy() {
     assert!(out.contains("done n=3 t=25"), "{out}");
 }
 
+/// A member of a packed struct, driven by an always_comb, copied by a continuous assignment: when
+/// the member goes X -> 0 the copy follows (LRM 10.3.2).
+#[test]
+fn struct_member_copy_follows_x_to_zero() {
+    let out = reducer("xspec_struct_member_assign", true);
+    assert!(out.contains("t=20 req=0 wr=0 ack=0"), "{out}");
+}
+
 #[test]
 #[ignore]
 fn show_output() {

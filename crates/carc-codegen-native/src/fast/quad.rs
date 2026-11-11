@@ -761,12 +761,14 @@ impl Fast<'_> {
         l.off = l.off.add(idx);
         l.w = width;
         self.rd.push((pre.clone(), v, o));
-        Ok(Some(qfield::read_limbs(
-            &format!("{pre}.v{v}"),
-            l.root_w,
-            &l.off,
-            l.w,
-        )))
+        // a wide variable of the top struct is two planes (`qv<N>`, `qx<N>`, lane v8-xslow): read them in place, as
+        // `place_wbv` does; the packed name `{pre}.v{v}` would be rewritten into a packed copy of the whole variable
+        // in front of the select (`CARC_NO_QPLANES=1` keeps that form)
+        Ok(Some(if std::env::var_os("CARC_NO_QPLANES").is_none() {
+            qfield::read_planes(&pre, v, l.root_w, &l.off, l.w)
+        } else {
+            qfield::read_limbs(&format!("{pre}.v{v}"), l.root_w, &l.off, l.w)
+        }))
     }
 
     /// `BitVec` expression of the bits a place of a wide two-plane variable selects, fitted to

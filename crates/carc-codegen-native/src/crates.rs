@@ -33,9 +33,20 @@ use std::collections::HashMap;
 /// gigabytes at -O1.
 pub(crate) const HUGE_FN_BYTES: usize = 1 << 20;
 
+/// A function this big makes its crate a [`Lib::big`] one.
+pub(crate) const BIG_FN_BYTES: usize = 384 << 10;
+
 /// Upper bound of the huge functions that still build at the ordinary split opt-level (see
 /// [`Lib::mid`]); measured: 4.2 MB at -O1 in 5 minutes and 1.8 GB.
 pub(crate) const MID_FN_BYTES: usize = 6 << 20;
+
+/// A function, or an `impl` (the constructor of the state struct: XiangShan four-state, `D0::new` is a 17 MB struct
+/// literal, 354 s at -O1 and 5 s at -O0), of at least [`HUGE_FN_BYTES`]. `CARC_NO_HUGE_IMPL=1` counts functions only.
+fn is_huge_item(n: &Node) -> bool {
+    n.text.len() >= HUGE_FN_BYTES
+        && (n.kind == Kind::Fn
+            || (n.kind == Kind::Impl && std::env::var_os("CARC_NO_HUGE_IMPL").is_none()))
+}
 
 /// Huge generated functions that are not hot (the error report, the scan of the dirty
 /// list: 0.1 % of the run time): they stay at opt-level 0 whatever their size.
@@ -60,8 +71,20 @@ pub(crate) struct Lib {
     pub cold: bool,
     /// Holds only the four-state bodies of units (`split_xs`): built at a lower opt-level, beside the hot code.
     pub low: bool,
+    /// Holds a function or impl of at least [`BIG_FN_BYTES`] (384 KB) (and no [`HUGE_FN_BYTES`] one): LLVM's -O2 pipeline is
+    /// super-linear in function size (XiangShan four-state, one 544 KB dynamic process: 840 s at -O2, 49 s at -O1, same
+    /// crate), so the crate is built at opt-level 1 when the design's default is higher. `CARC_NO_BIG_OPT=1` clears it.
+    pub big: bool,
     /// Indices of the libraries this one imports (all lower than its own index).
     pub deps: Vec<usize>,
+}
+
+/// [`BIG_FN_BYTES`], or `CARC_BIG_FN_BYTES`.
+fn big_fn_bytes() -> usize {
+    std::env::var("CARC_BIG_FN_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(BIG_FN_BYTES)
 }
 
 /// The crate is built at the huge-function opt-level (0): start-up code, or a function over
@@ -843,11 +866,9 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
         .iter()
         .map(|comp| {
             isolate_huge
-                && comp.iter().any(|&g| {
-                    gnodes[g as usize]
-                        .iter()
-                        .any(|&i| nodes[i].kind == Kind::Fn && nodes[i].text.len() >= HUGE_FN_BYTES)
-                })
+                && comp
+                    .iter()
+                    .any(|&g| gnodes[g as usize].iter().any(|&i| is_huge_item(&nodes[i])))
         })
         .collect();
     let comp_size: Vec<usize> = comps
@@ -960,6 +981,58 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             .iter()
             .map(|ns| !ns.is_empty() && ns.iter().all(|&i| nodes[i].kind == Kind::Fn))
             .collect();
+        // A move makes the target crate import every crate its callees sit in. Chunks call the units in
+        // numbering order, so the unit crates fill up in that order and each moved chunk made crate k import
+        // crate k-1: the crates formed a chain and cargo built them one after the other (XiangShan mini: a
+        // critical chain of 88 of 139 MB two-state, 235 of 537 MB four-state; 47 MB two-state without the move).
+        // A move is therefore taken only while the critical chain (bytes) stays what the packed placement
+        // had. `CARC_CALLER_MOVE_ALL=1` takes every move (the old rule).
+        let chain_guard = std::env::var_os("CARC_CALLER_MOVE_ALL").is_none();
+        let nc = crates.len();
+        let mut cbytes: Vec<usize> = crates
+            .iter()
+            .map(|gs| gs.iter().map(|&g| gsize[g as usize]).sum())
+            .collect();
+        let mut cdeps: Vec<Vec<usize>> = vec![Vec::new(); nc];
+        if chain_guard {
+            for (k, gs) in crates.iter().enumerate() {
+                for &g in gs {
+                    for &h in &adj[g as usize] {
+                        let c = crate_of[h as usize];
+                        if c != usize::MAX && c != k && !cdeps[k].contains(&c) {
+                            cdeps[k].push(c);
+                        }
+                    }
+                }
+            }
+        }
+        // longest chain of bytes through crates `from..` (dependencies have lower indices)
+        let chain_of =
+            |cdeps: &[Vec<usize>], cbytes: &[usize], path: &mut Vec<usize>, from: usize| {
+                for k in from..cdeps.len() {
+                    let m = cdeps[k]
+                        .iter()
+                        .filter(|&&d| d < k)
+                        .map(|&d| path[d])
+                        .max()
+                        .unwrap_or(0);
+                    path[k] = m + cbytes[k];
+                }
+            };
+        let mut path = vec![0usize; nc];
+        chain_of(&cdeps, &cbytes, &mut path, 0);
+        let limit = path.iter().copied().max().unwrap_or(0);
+        let mut kept_back = 0usize;
+        let mut kept_kinds: std::collections::BTreeMap<String, usize> = Default::default();
+        let mut moved_kinds: std::collections::BTreeMap<String, usize> = Default::default();
+        let kind_of = |g: usize| -> String {
+            gnodes[g]
+                .first()
+                .and_then(|&i| nodes[i].name.as_deref())
+                .unwrap_or("?")
+                .trim_end_matches(|c: char| c.is_ascii_digit() || c == '_')
+                .to_string()
+        };
         for comp in &comps {
             if comp.len() != 1 {
                 continue;
@@ -983,10 +1056,41 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                 continue;
             };
             if to < old && cold_crate[to] == cold_crate[old] {
+                if chain_guard {
+                    let mut add: Vec<usize> = adj[g]
+                        .iter()
+                        .map(|&h| crate_of[h as usize])
+                        .filter(|&c| c != usize::MAX && c != to && !cdeps[to].contains(&c))
+                        .collect();
+                    add.sort_unstable();
+                    add.dedup();
+                    let old_deps = cdeps[to].clone();
+                    cdeps[to].extend(add);
+                    cbytes[to] += gsize[g];
+                    cbytes[old] -= gsize[g];
+                    let mut np = path.clone();
+                    chain_of(&cdeps, &cbytes, &mut np, to);
+                    if np.iter().copied().max().unwrap_or(0) > limit {
+                        cdeps[to] = old_deps;
+                        cbytes[to] -= gsize[g];
+                        cbytes[old] += gsize[g];
+                        kept_back += 1;
+                        *kept_kinds.entry(kind_of(g)).or_default() += 1;
+                        continue;
+                    }
+                    path = np;
+                }
+                *moved_kinds.entry(kind_of(g)).or_default() += 1;
                 crates[old].retain(|&x| x as usize != g);
                 crates[to].push(g as u32);
                 crate_of[g] = to;
             }
+        }
+        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!(
+                "carc-native: caller move: {kept_back} chunks stay {kept_kinds:?} (they would lengthen the crate chain past {} MB); moved {moved_kinds:?}",
+                limit >> 20
+            );
         }
     }
     // crates the move emptied are dropped (the others keep their order, so dependencies still
@@ -1181,30 +1285,39 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                 "\n#[allow(unused_imports)]\npub mod m{m} {{\nuse super::*;\n{body}\n}}\n"
             ));
         }
-        let huge = gs.iter().any(|&g| {
-            gnodes[g as usize]
-                .iter()
-                .any(|&i| nodes[i].kind == Kind::Fn && nodes[i].text.len() >= HUGE_FN_BYTES)
-        });
+        let huge = gs
+            .iter()
+            .any(|&g| gnodes[g as usize].iter().any(|&i| is_huge_item(&nodes[i])));
         let mid = huge && std::env::var_os("CARC_NO_MID_OPT").is_none() && {
             let mut all_mid = true;
             for &g in gs {
                 for &i in &gnodes[g as usize] {
                     let n = &nodes[i];
-                    if n.kind == Kind::Fn && n.text.len() >= HUGE_FN_BYTES {
-                        all_mid &= n.text.len() < MID_FN_BYTES
+                    if is_huge_item(n) {
+                        // an `impl` this big is a constructor (`D0::new`: a 17 MB struct literal): run-once code
+                        all_mid &= n.kind == Kind::Fn
+                            && n.text.len() < MID_FN_BYTES
                             && !n.name.as_deref().is_some_and(is_cold_huge_name);
                     }
                 }
             }
             all_mid
         };
+        let big = !huge
+            && std::env::var_os("CARC_NO_BIG_OPT").is_none()
+            && gs.iter().any(|&g| {
+                gnodes[g as usize].iter().any(|&i| {
+                    matches!(nodes[i].kind, Kind::Fn | Kind::Impl)
+                        && nodes[i].text.len() >= big_fn_bytes()
+                })
+            });
         libs.push(Lib {
             src: s,
             huge,
             mid,
             cold: cold_crate[k],
             low: false,
+            big,
             deps,
         });
     }
@@ -1571,6 +1684,7 @@ pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) 
             mid: false,
             cold: false,
             low: k > 0,
+            big: false,
             deps,
         });
     }
@@ -1587,9 +1701,25 @@ pub(crate) fn split_xs(src: &str, prefix: &str, budget: usize, fn_lines: usize) 
         .flat_map(|&g| gnodes[g as usize].iter().copied())
         .collect();
     idxs.sort_unstable();
+    let msplit = std::env::var_os("CARC_NO_XMODSPLIT").is_none();
     for i in idxs {
-        main_rs.push_str(nodes[i].text);
+        let nd = &nodes[i];
+        if msplit && nd.kind == Kind::Fn && !nd.pinned {
+            // `flatten_mods` left the `pub(crate)` of the module split: `split_modules` moves plain `fn`s
+            let (rest, _) = crate::modsplit::strip_prefix_attrs(nd.text);
+            let off = nd.text.len() - rest.len();
+            main_rs.push_str(&nd.text[..off]);
+            main_rs.push_str(strip_vis(rest));
+        } else {
+            main_rs.push_str(nd.text);
+        }
         main_rs.push('\n');
+    }
+    // `flatten_mods` dissolved the `mod m<k>` blocks that the generator gave the hot crate: without them
+    // the whole crate is one module and rustc puts it all in ONE codegen unit (EL2 four-state: 97 % of the
+    // 4.3 M IR lines in cgu.00, the build serial on one LLVM thread). `CARC_NO_XMODSPLIT=1` keeps one module.
+    if msplit {
+        main_rs = crate::modsplit::split_modules(main_rs);
     }
     Some(Split {
         libs,
@@ -1769,7 +1899,10 @@ mod tests {
             if off {
                 unsafe { std::env::set_var("CARC_NO_CALLER_MOVE", "1") };
             }
+            // every caller moves, whatever it does to the crate chain (that guard has its own test)
+            unsafe { std::env::set_var("CARC_CALLER_MOVE_ALL", "1") };
             let sp = split(&src, "t", 6_000, 100_000).expect("split");
+            unsafe { std::env::remove_var("CARC_CALLER_MOVE_ALL") };
             unsafe { std::env::remove_var("CARC_NO_CALLER_MOVE") };
             assert!(sp.libs.len() >= 3);
             sp.libs
@@ -1971,5 +2104,165 @@ mod tests {
         assert!(c.iter().any(|x| x.contains("fn p(")));
         assert!(!c.iter().any(|x| x.trim_start().starts_with("use m0")));
         assert!(!c.iter().any(|x| x.contains("mod m0")));
+    }
+
+    /// The hot crate that `split_xs` leaves (the binary) keeps a `mod m<k>` split: rustc makes one codegen unit per module,
+    /// and a flat 25 MB crate held 97 % of its IR in one of them (EL2 four-state). Red first with `CARC_NO_XMODSPLIT=1`.
+    #[test]
+    fn xs_split_gives_the_hot_crate_its_modules_back() {
+        let _g = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut src = String::from(
+            "#![allow(unused)]\npub struct D0 { pub a: u8 }\npub fn u0_1_s(s: &mut D0) {\n  s.a = 1;\n}\n",
+        );
+        for i in 0..40 {
+            src.push_str(&format!(
+                "pub(crate) fn h{i}(s: &mut D0) {{\n  u0_1_s(s);\n  s.a += {i};\n  s.a ^= 1;\n}}\n"
+            ));
+        }
+        src.push_str("fn main() { let mut s = D0 { a: 0 }; h0(&mut s); }\n");
+        // SAFETY: the tests that set generation-time variables hold `ENV`.
+        unsafe { std::env::set_var("CARC_MODSPLIT_LINES", "30") };
+        let on = split_xs(&src, "t", 1 << 20, 20_000).expect("xs split");
+        unsafe { std::env::set_var("CARC_NO_XMODSPLIT", "1") };
+        let off = split_xs(&src, "t", 1 << 20, 20_000).expect("xs split");
+        unsafe {
+            std::env::remove_var("CARC_NO_XMODSPLIT");
+            std::env::remove_var("CARC_MODSPLIT_LINES");
+        }
+        assert!(on.main_rs.contains("mod m1 {"), "{}", on.main_rs);
+        assert!(on.main_rs.contains("fn main()"), "main stays in the root");
+        assert!(
+            !off.main_rs.contains("mod m0"),
+            "the switch keeps one module"
+        );
+        for i in 0..40 {
+            assert_eq!(on.main_rs.matches(&format!("fn h{i}(")).count(), 1);
+        }
+    }
+
+    /// Call-dense chunk functions go into the crate of their latest callee only while the crate chain does not
+    /// grow: chunks calling consecutive units made every unit crate import the one before (XiangShan mini: a
+    /// critical chain of 235 of 537 MB). Red first with `CARC_CALLER_MOVE_ALL=1`.
+    #[test]
+    fn caller_move_does_not_chain_the_unit_crates() {
+        let _g = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut src = String::from("#![allow(unused)]\npub struct D0 { pub a: u8 }\n");
+        for i in 0..400 {
+            src.push_str(&format!(
+                "pub fn u0_{i}(s: &mut D0) {{\n  s.a = s.a.wrapping_add({}); s.a ^= {};\n  let _ = \"padding padding padding padding padding\";\n}}\n",
+                i % 7,
+                i % 5
+            ));
+        }
+        // chunks of 100 consecutive units, shifted by 50 so that each spans two neighbouring unit crates
+        for c in 0..6 {
+            src.push_str(&format!("fn icochunk_{c}(s: &mut D0) {{\n"));
+            for i in (c * 50)..(c * 50 + 100).min(400) {
+                src.push_str(&format!("  u0_{i}(s);\n"));
+            }
+            src.push_str("}\n");
+        }
+        src.push_str("fn main() { let mut s = D0 { a: 0 };");
+        for c in 0..6 {
+            src.push_str(&format!(" icochunk_{c}(&mut s);"));
+        }
+        src.push_str(" }\n");
+        let chain = |sp: &Split| -> usize {
+            let mut path = vec![0usize; sp.libs.len()];
+            for (k, l) in sp.libs.iter().enumerate() {
+                let m = l.deps.iter().map(|&d| path[d]).max().unwrap_or(0);
+                path[k] = m + l.src.len();
+            }
+            path.into_iter().max().unwrap_or(0)
+        };
+        let guarded = split(&src, "t", 4000, 100_000).expect("split");
+        // SAFETY: the tests that set generation-time variables hold `ENV`.
+        unsafe { std::env::set_var("CARC_CALLER_MOVE_ALL", "1") };
+        let all = split(&src, "t", 4000, 100_000).expect("split");
+        unsafe { std::env::remove_var("CARC_CALLER_MOVE_ALL") };
+        assert!(
+            chain(&guarded) < chain(&all),
+            "chain {} bytes with the guard, {} without",
+            chain(&guarded),
+            chain(&all)
+        );
+    }
+
+    /// A crate that holds a function of `BIG_FN_BYTES` or more is flagged for the lower opt-level (XiangShan four-state:
+    /// a 544 KB process took 840 s at -O2 and 49 s at -O1); the crates beside it are not. Red first with
+    /// `CARC_NO_BIG_OPT=1`.
+    #[test]
+    fn a_crate_with_a_big_function_is_flagged() {
+        let _g = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut src = String::from("#![allow(unused)]\npub struct W { pub a: u64 }\n");
+        for i in 0..40 {
+            src.push_str(&format!("pub fn small{i}(w: &mut W) {{ w.a += {i}; }}\n"));
+        }
+        src.push_str("pub fn big(w: &mut W) {\n");
+        for i in 0..8000 {
+            src.push_str(&format!(
+                "  w.a = w.a.wrapping_mul({}).wrapping_add({i});\n",
+                i | 1
+            ));
+        }
+        src.push_str("}\nfn main() { let mut w = W { a: 1 }; big(&mut w); }\n");
+        assert!(src.len() > BIG_FN_BYTES);
+        let sp = split(&src, "t", 20_000, 100_000).expect("split");
+        let flagged: Vec<bool> = sp.libs.iter().map(|l| l.big).collect();
+        assert_eq!(flagged.iter().filter(|&&b| b).count(), 1, "{flagged:?}");
+        let k = flagged.iter().position(|&b| b).unwrap();
+        assert!(sp.libs[k].src.contains("pub fn big("));
+        // SAFETY: the tests that set generation-time variables hold `ENV`.
+        unsafe { std::env::set_var("CARC_NO_BIG_OPT", "1") };
+        let off = split(&src, "t", 20_000, 100_000).expect("split");
+        unsafe { std::env::remove_var("CARC_NO_BIG_OPT") };
+        assert!(off.libs.iter().all(|l| !l.big));
+    }
+
+    /// The constructor of the state struct (an `impl` of a megabyte or more: XiangShan four-state, 17 MB, 354 s at -O1 and
+    /// 5 s at -O0) builds at opt-level 0 like a huge function. Red first with `CARC_NO_HUGE_IMPL=1`.
+    #[test]
+    fn a_huge_constructor_impl_is_built_at_opt_level_zero() {
+        let _g = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut src = String::from("#![allow(unused)]\npub struct W {\n");
+        let n = 40_000;
+        for i in 0..n {
+            src.push_str(&format!("    pub f{i}: u64,\n"));
+        }
+        src.push_str("}\nimpl W {\n    pub fn new() -> Self {\n        W {\n");
+        for i in 0..n {
+            src.push_str(&format!("            f{i}: 0x{i:x}u64,\n"));
+        }
+        src.push_str("        }\n    }\n}\n");
+        for i in 0..200 {
+            src.push_str(&format!("pub fn g{i}(w: &mut W) {{ w.f1 += {i}; }}\n"));
+        }
+        src.push_str("fn main() { let w = W::new(); }\n");
+        assert!(src.len() > HUGE_FN_BYTES, "{}", src.len());
+        let sp = split(&src, "t", 200_000, 100_000).expect("split");
+        let k = sp
+            .libs
+            .iter()
+            .position(|l| l.src.contains("pub fn new("))
+            .expect("the constructor's crate");
+        assert!(
+            lib_opt_is_huge(&sp.libs[k]),
+            "huge {} mid {}",
+            sp.libs[k].huge,
+            sp.libs[k].mid
+        );
+        // SAFETY: the tests that set generation-time variables hold `ENV`.
+        unsafe { std::env::set_var("CARC_NO_HUGE_IMPL", "1") };
+        let off = split(&src, "t", 200_000, 100_000).expect("split");
+        unsafe { std::env::remove_var("CARC_NO_HUGE_IMPL") };
+        assert!(off.libs.iter().all(|l| !lib_opt_is_huge(l)));
     }
 }

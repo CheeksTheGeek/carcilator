@@ -205,8 +205,68 @@ pub fn unknown(width: u32, four_state: bool) -> BitVec {
     }
 }
 
+/// The value of a fully known vector of 1..=128 bits (`None` otherwise): the operand test of the machine-word
+/// fast paths of [`un`] and [`bin`].
+#[inline(always)]
+fn known128(a: &BitVec) -> Option<u128> {
+    let w = a.width();
+    if w == 0 || w > 128 || a.has_unknown() {
+        return None;
+    }
+    let v = a.val_plane();
+    Some(u128::from(v[0]) | (u128::from(v.get(1).copied().unwrap_or(0)) << 64))
+}
+
+#[inline(always)]
+fn mask128(w: u32) -> u128 {
+    if w >= 128 { !0 } else { (1u128 << w) - 1 }
+}
+
+/// `x` (`w` bits, high bits zero) sign-extended to an `i128`.
+#[inline(always)]
+fn sx128(x: u128, w: u32) -> i128 {
+    let sh = 128 - w;
+    ((x << sh) as i128) >> sh
+}
+
+/// A known result of `rw` natural bits, fitted to the stored type `w` (what `fit` does to a known vector:
+/// truncate or zero-extend; a two-state type loses nothing).
+#[inline(always)]
+fn known_result(r: u128, rw: u32, w: u32) -> BitVec {
+    let r = r & mask128(rw.min(w).min(128));
+    BitVec::from_planes(w, &[r as u64, (r >> 64) as u64], &[0, 0])
+}
+
+/// [`un`] of a known operand of at most 128 bits in machine words: `(value, natural width)`.
+#[inline]
+fn un_known(op: Uop, x: u128, wa: u32) -> (u128, u32) {
+    let m = mask128(wa);
+    match op {
+        Uop::Neg => (0u128.wrapping_sub(x) & m, wa),
+        Uop::Not => (!x & m, wa),
+        Uop::RedAnd => (u128::from(x == m), 1),
+        Uop::RedOr => (u128::from(x != 0), 1),
+        Uop::RedXor => (u128::from(x.count_ones() & 1), 1),
+        Uop::RedNand => (u128::from(x != m), 1),
+        Uop::RedNor => (u128::from(x == 0), 1),
+        Uop::RedXnor => (u128::from(x.count_ones() & 1 == 0), 1),
+        Uop::LogNot => (u128::from(x == 0), 1),
+    }
+}
+
 /// `Op::Un`; `w`/`four` describe the result type.
 pub fn un(op: Uop, a: &BitVec, w: u32, four: bool) -> BitVec {
+    if w != 0
+        && let Some(x) = known128(a)
+    {
+        let (r, rw) = un_known(op, x, a.width());
+        return known_result(r, rw, w);
+    }
+    un_general(op, a, w, four)
+}
+
+/// [`un`] on the general four-state vectors (the reference of the machine-word path).
+pub fn un_general(op: Uop, a: &BitVec, w: u32, four: bool) -> BitVec {
     let r = match op {
         Uop::Neg => a.neg(),
         Uop::Not => a.not(),
@@ -221,8 +281,145 @@ pub fn un(op: Uop, a: &BitVec, w: u32, four: bool) -> BitVec {
     fit(r, w, four)
 }
 
+/// [`bin`] of known operands of at most 128 bits in machine words: `(value, natural width)`, `None` for the
+/// cases left to the general path (division by zero, a negative signed exponent).
+#[inline]
+fn bin_known(
+    op: Bop,
+    x: u128,
+    wa: u32,
+    sa: bool,
+    y: u128,
+    wb: u32,
+    sb: bool,
+) -> Option<(u128, u32)> {
+    let signed = sa && sb;
+    let b1 = |c: bool| Some((u128::from(c), 1));
+    match op {
+        Bop::LogAnd => return b1(x != 0 && y != 0),
+        Bop::LogOr => return b1(x != 0 || y != 0),
+        Bop::LogImpl => return b1(x == 0 || y != 0),
+        Bop::LogEquiv => return b1((x != 0) == (y != 0)),
+        Bop::Shl | Bop::Shr | Bop::AShr => {
+            // the amount is unsigned and may not fit: it then shifts everything out
+            let n = if y > u128::from(u32::MAX) {
+                u32::MAX
+            } else {
+                y as u32
+            };
+            let m = mask128(wa);
+            return Some((
+                match op {
+                    Bop::Shl if n < wa => (x << n) & m,
+                    Bop::Shr if n < wa => x >> n,
+                    Bop::AShr if sa => ((sx128(x, wa) >> n.min(127)) as u128) & m,
+                    Bop::AShr if n < wa => x >> n,
+                    _ => 0,
+                },
+                wa,
+            ));
+        }
+        Bop::Pow => {
+            if sb && wb > 0 && (y >> (wb - 1)) & 1 == 1 {
+                return None;
+            }
+            let m = mask128(wa);
+            let (mut e, mut p, mut r) = (y, x, 1u128 & m);
+            if e == 0 {
+                return Some((r, wa));
+            }
+            if x == 0 {
+                return Some((0, wa));
+            }
+            while e != 0 {
+                if e & 1 == 1 {
+                    r = r.wrapping_mul(p) & m;
+                }
+                p = p.wrapping_mul(p) & m;
+                e >>= 1;
+            }
+            return Some((r, wa));
+        }
+        _ => {}
+    }
+    let m = wa.max(wb);
+    let mm = mask128(m);
+    let ext = |v: u128, w: u32| {
+        if signed && w < m {
+            (sx128(v, w) as u128) & mm
+        } else {
+            v
+        }
+    };
+    let (ex, ey) = (ext(x, wa), ext(y, wb));
+    let cmp = || {
+        if signed {
+            sx128(ex, m).cmp(&sx128(ey, m))
+        } else {
+            ex.cmp(&ey)
+        }
+    };
+    use std::cmp::Ordering::{Greater, Less};
+    match op {
+        Bop::Add => Some((ex.wrapping_add(ey) & mm, m)),
+        Bop::Sub => Some((ex.wrapping_sub(ey) & mm, m)),
+        Bop::Mul => Some((ex.wrapping_mul(ey) & mm, m)),
+        Bop::Div | Bop::Mod => {
+            if ey == 0 {
+                return None;
+            }
+            let r = if signed {
+                let (sx, sy) = (sx128(ex, m), sx128(ey, m));
+                (if op == Bop::Mod {
+                    sx.wrapping_rem(sy)
+                } else {
+                    sx.wrapping_div(sy)
+                }) as u128
+            } else if op == Bop::Mod {
+                ex % ey
+            } else {
+                ex / ey
+            };
+            Some((r & mm, m))
+        }
+        Bop::And => Some((ex & ey, m)),
+        Bop::Or => Some((ex | ey, m)),
+        Bop::Xor => Some((ex ^ ey, m)),
+        Bop::Xnor => Some((!(ex ^ ey) & mm, m)),
+        Bop::Eq | Bop::CaseEq | Bop::WildEq => b1(ex == ey),
+        Bop::Ne | Bop::CaseNe | Bop::WildNe => b1(ex != ey),
+        Bop::Lt => b1(cmp() == Less),
+        Bop::Le => b1(cmp() != Greater),
+        Bop::Gt => b1(cmp() == Greater),
+        Bop::Ge => b1(cmp() != Less),
+        _ => None,
+    }
+}
+
 /// `Op::Bin`; `sa`/`sb` are the operand signedness, `w`/`four` the result type.
+///
+/// Fully known operands of at most 128 bits (a testbench counter, an address) are computed in machine words and
+/// the result is built once; everything else, and every special case, takes [`bin_general`].
 pub fn bin(op: Bop, a: &BitVec, sa: bool, b: &BitVec, sb: bool, w: u32, four: bool) -> BitVec {
+    if w != 0
+        && let (Some(x), Some(y)) = (known128(a), known128(b))
+        && let Some((r, rw)) = bin_known(op, x, a.width(), sa, y, b.width(), sb)
+    {
+        return known_result(r, rw, w);
+    }
+    bin_general(op, a, sa, b, sb, w, four)
+}
+
+/// [`bin`] on the general four-state vectors (the reference of the machine-word path).
+pub fn bin_general(
+    op: Bop,
+    a: &BitVec,
+    sa: bool,
+    b: &BitVec,
+    sb: bool,
+    w: u32,
+    four: bool,
+) -> BitVec {
     let signed = sa && sb;
     let (xe, ye);
     let (x, y) = if !op.is_shift_or_pow() && !op.is_logical() {
@@ -595,5 +792,133 @@ mod extract_words_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod machine_word_tests {
+    use super::*;
+
+    const OPS: [Bop; 27] = [
+        Bop::Add,
+        Bop::Sub,
+        Bop::Mul,
+        Bop::Div,
+        Bop::Mod,
+        Bop::Pow,
+        Bop::And,
+        Bop::Or,
+        Bop::Xor,
+        Bop::Xnor,
+        Bop::Shl,
+        Bop::Shr,
+        Bop::AShr,
+        Bop::Eq,
+        Bop::Ne,
+        Bop::CaseEq,
+        Bop::CaseNe,
+        Bop::WildEq,
+        Bop::WildNe,
+        Bop::Lt,
+        Bop::Le,
+        Bop::Gt,
+        Bop::Ge,
+        Bop::LogAnd,
+        Bop::LogOr,
+        Bop::LogImpl,
+        Bop::LogEquiv,
+    ];
+    const UOPS: [Uop; 9] = [
+        Uop::Neg,
+        Uop::Not,
+        Uop::RedAnd,
+        Uop::RedOr,
+        Uop::RedXor,
+        Uop::RedNand,
+        Uop::RedNor,
+        Uop::RedXnor,
+        Uop::LogNot,
+    ];
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        /// A value of width `w`: random, zero, one, all ones, the sign bit alone, a small number or a power of two.
+        fn value(&mut self, w: u32, unknown_pct: u64) -> BitVec {
+            let n = (w as usize).div_ceil(64);
+            let mut v: Vec<u64> = (0..n).map(|_| self.next()).collect();
+            match self.next() % 8 {
+                0 => v.iter_mut().for_each(|x| *x = 0),
+                1 => {
+                    v.iter_mut().for_each(|x| *x = 0);
+                    v[0] = 1;
+                }
+                2 => v.iter_mut().for_each(|x| *x = !0),
+                3 => {
+                    v.iter_mut().for_each(|x| *x = 0);
+                    let b = w - 1;
+                    v[(b / 64) as usize] = 1 << (b % 64);
+                }
+                4 => {
+                    let s = self.next() % 12;
+                    v.iter_mut().skip(1).for_each(|x| *x = 0);
+                    v[0] = (self.next() % 300) >> s;
+                }
+                _ => {}
+            }
+            let u: Vec<u64> = if self.next() % 100 < unknown_pct {
+                (0..n).map(|_| self.next() & self.next()).collect()
+            } else {
+                vec![0; n]
+            };
+            BitVec::from_planes(w, &v, &u)
+        }
+    }
+
+    /// The machine-word paths of `ops::bin` and `ops::un` equal the general four-state paths for every operator,
+    /// width on both sides of 64 and 128, signedness, result width and two-/four-state result type
+    /// (division by zero and unknown operands included: they take the general path).
+    #[test]
+    fn machine_word_ops_match_the_general_vectors() {
+        let widths = [
+            1u32, 2, 7, 8, 31, 32, 33, 63, 64, 65, 100, 127, 128, 129, 200,
+        ];
+        let rws = [1u32, 8, 32, 64, 65, 128, 130];
+        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+        let mut cases = 0u64;
+        for _ in 0..40_000 {
+            let wa = widths[(rng.next() % widths.len() as u64) as usize];
+            let wb = widths[(rng.next() % widths.len() as u64) as usize];
+            let (a, b) = (rng.value(wa, 3), rng.value(wb, 3));
+            for op in OPS {
+                for (sa, sb) in [(false, false), (true, true), (true, false), (false, true)] {
+                    let w = rws[(rng.next() % rws.len() as u64) as usize];
+                    let four = rng.next() & 1 == 1;
+                    let want = bin_general(op, &a, sa, &b, sb, w, four);
+                    let got = bin(op, &a, sa, &b, sb, w, four);
+                    assert_eq!(
+                        got, want,
+                        "{op:?} a {a} ({wa}, signed {sa}) b {b} ({wb}, signed {sb}) w {w} four {four}"
+                    );
+                    cases += 1;
+                }
+            }
+            for op in UOPS {
+                let w = rws[(rng.next() % rws.len() as u64) as usize];
+                let four = rng.next() & 1 == 1;
+                assert_eq!(
+                    un(op, &a, w, four),
+                    un_general(op, &a, w, four),
+                    "{op:?} a {a} ({wa}) w {w}"
+                );
+                cases += 1;
+            }
+        }
+        assert!(cases > 4_000_000, "{cases}");
     }
 }

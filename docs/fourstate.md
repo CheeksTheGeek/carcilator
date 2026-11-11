@@ -724,3 +724,38 @@ test in 4.9 s CPU with the same `minstret = 46828, mcycle = 49176`. So the stall
 merge, the typed `Qn` bodies, `fast/qfield.rs`), not by stages A to C. It needs a bisect (one default-mode EL2 build per commit). The
 three counts at the LRM default are therefore reported per evaluation only (stage C: 26.2 k instructions and 1.04 k taken branches per
 static evaluation over the first 8.75 M evaluations).
+
+## Plane split on top of the two-state emitter (lane v8-xport)
+
+Stages A-C of lane v8-xsplit/v8-xdiag (17 commits, built on 6a039651) were re-applied commit by commit onto integ/v68 8a69aa55
+(cluster fusion moved, `qp_freeze`, `widechg`, `rdinfo`/`wc_wrap`, `ne_txt`, dirty-word groups). Two conflicts needed more than a textual
+merge: stage B3 (change compares: split variables are compared on their planes, `plane_pair`, and take the whole-compare path, never the
+byte-range/`ne_all` forms of the base) and stage C1 (the fusion section moved: the base's *coverage locals* now live inside C1's `pick`
+closure and use its `inlined` predicate and `local_w`). After every commit the generated code of `--two-state` EL2 and BlackParrot was
+byte-identical to the base (gen-only, Cargo.toml excluded: it holds a hash).
+
+What the fast branch shares with the two-state emitter: the compares (`pre`/`post` maps, `wc_wrap`, `rdinfo`, dirty-word groups and
+the mark emission are one code path for both branches and both modes; widechg is skipped for split variables, which are not wide
+value variables). Found and fixed: the three bit/wide non-blocking array pushes of `fast/quad.rs` and `fast.rs::store_ka_bits` did not set the
+queue's pending bit (`fast::qpend`) that the base's commit now tests (reducer `xspec_qpend`: failed before).
+
+**Contiguous blocks for `qv<N>`.** `region::reorder` accepts `qv<N>`, block snapshots read the value plane's own bytes (`fast::plane_val`;
+xdiag's patch snapped `plane_pair`, a tuple temporary), the unknown planes are compared apart (`xouts` moved before the `in_region` continue).
+The EL2 x0 hang was a lost wakeup, found by bisecting clusters with `CARC_REGION_CL=lo:hi` (builds: 0:230 ok, 230:459 hang, ... cluster 369):
+the marks of a cluster with blocks were emitted under `if rm != 0 || f<g>` where `f<g>` was only included for groups with a
+non-region member, so a cluster whose only change was an unknown plane (X to 0: equal value planes, flagged by the epilogue or the
+`xouts` compare) set no marks and its readers kept the old X forever. Reducer `xspec_region_x` fails before, passes after.
+
+**Partial stores that cover a variable.** In a cluster's fast branch, constant-position part writes (`fuse::part_io`, straight-line bodies)
+whose union covers every bit of a split variable count as a whole store: the per-store X-clear check is cut and the epilogue clears the
+plane (`CARC_NO_XCOVER=1` keeps the checks). EL2 x0: partial-store clears in `dc` functions 2493 -> 1934 (the rest are stores that are
+conditional, in variable positions, or in clusters without a fast branch). Reducer `xspec_cover`.
+
+**Layout.** The shadow planes `nv<N>` sort after every value plane (`fieldorder.rs`): value planes occupy 10 groups like two-state (were 11,
+interleaved with 2 284 shadows). Struct 70.2 KB (qv 26.3 KB + `v` 3.0 KB value bytes, qx 26.3 KB, nv/nx 4.7 KB each, xb/nb 1.9 KB each) against
+28.9 KB two-state; the hot value bytes are 29.3 KB against 28.5 KB.
+
+Also ported from lane v8-xfast dd35a60e: wide two-plane packs/stores with constant-size copies (`quad::qunpack`).
+
+Measured (EL2 dhry +iterations=100, instructions:u): two-state 3.428e9; `--x-initial 0` 7.096e9 (was 8.22e9 stage C stats build); LRM default
+with the TRST testbench fix 1.170e10; E902 cmark +iterations=20 LRM default 7.02e11 (two-state 1.985e11). Stdout identical to two-state.

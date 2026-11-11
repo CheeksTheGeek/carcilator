@@ -718,7 +718,7 @@ fn flops_stored_in_place_keep_their_fast_body_and_have_no_shadow() {
     let got = run_generated(&d, "xfloor_dual");
     assert_eq!(want, got);
     let src = last_source();
-    // only the counter, which reads itself, has a shadow
+    // only `p`, which its own unit reads after the store, has a shadow (the counter reads itself before it stores)
     let mut shadows: Vec<&str> = src
         .match_indices("s.nv")
         .map(|(i, _)| {
@@ -728,7 +728,7 @@ fn flops_stored_in_place_keep_their_fast_body_and_have_no_shadow() {
         .collect();
     shadows.sort_unstable();
     shadows.dedup();
-    assert!(shadows.len() <= 1, "shadows of {shadows:?}");
+    assert_eq!(shadows.len(), 1, "shadows of {shadows:?}");
     let fast = src.matches("_f(s: &mut D0)").count();
     assert!(fast >= 4, "{fast} fast bodies");
 }

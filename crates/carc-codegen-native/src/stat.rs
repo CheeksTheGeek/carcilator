@@ -5988,7 +5988,9 @@ fn plan_with(
             && crate::fast::xb_gate("s", v).is_some()
     };
     let wrap_snap = |v: usize| -> String {
-        if wrap_q(v) {
+        if wrap_q(v) && probe_floor("nowrapx") {
+            format!("let bq{v} = s.qv{v}; ")
+        } else if wrap_q(v) {
             let g = crate::fast::xb_gate("s", v).unwrap_or_default();
             format!(
                 "let bq{v} = s.qv{v}; let bg{v} = {g}; let bx{v} = if bg{v} {{ carcilator_rt::native::quad::xld(&s.qx{v}) }} else {{ 0 }}; "
@@ -5998,7 +6000,9 @@ fn plan_with(
         }
     };
     let wrap_ne = |v: usize| -> String {
-        if wrap_q(v) {
+        if wrap_q(v) && probe_floor("nowrapx") {
+            format!("(s.qv{v} != bq{v})")
+        } else if wrap_q(v) {
             let g = crate::fast::xb_gate("s", v).unwrap_or_default();
             format!(
                 "((s.qv{v} != bq{v}) | ((bg{v} | {g}) && carcilator_rt::native::quad::xld(&s.qx{v}) != bx{v}))"
@@ -8430,7 +8434,7 @@ fn plan_with(
                     } else {
                         String::new()
                     };
-                    let _ = write!(fast, "}} if bail {{ {all}{seq} }} ");
+                    let _ = write!(fast, "}} if bail {{ {all}/*BAILSEQ*/ }} ");
                 }
                 a.truncate(seq_start);
                 // the guard: the bitmap bits of the plain variables merged by byte (one masked load per byte or
@@ -8484,13 +8488,71 @@ fn plan_with(
                 } else {
                     (String::new(), String::new())
                 };
+                // The guarded slow sequence (the units with their own tests, the unknown-plane compares) runs out of
+                // line when it needs no local of this function but the changed flags (they come back as a mask): the
+                // fast branch is then a function of its own, without the slow code's register pressure and spills
+                // (`CARC_NO_XSLOW_OOL=1`: inline, the old shape).
+                let slow_full = format!("{stat_slow}{slow_x_pre}{seq}{slow_x_post}");
+                let mut slow_call = slow_full.clone();
+                let mut bail_call = seq.clone();
+                if std::env::var_os("CARC_NO_XSLOW_OOL").is_none()
+                    && !guard.is_empty()
+                    && let Some(free) = free_locals(&slow_full)
+                {
+                    let is_flag = |n: &str| {
+                        n.len() > 1 && n.starts_with('f') && n[1..].bytes().all(|c| c.is_ascii_digit())
+                    };
+                    // a cluster-internal variable (`fv<N>`) the sequence uses: declared again in the function
+                    let fvar = |n: &str| -> Option<usize> {
+                        let v: usize = n.strip_prefix("fv")?.parse().ok()?;
+                        fuse_locals[c].contains(&v).then_some(v)
+                    };
+                    if free
+                        .iter()
+                        .all(|n| n == "s" || n == "k" || is_flag(n) || fvar(n).is_some())
+                    {
+                        let flags: Vec<&String> = free.iter().filter(|n| is_flag(n)).collect();
+                        let mut decl: String = flags.iter().map(|f| format!("let mut {f} = false; ")).collect();
+                        for n in free.iter().filter_map(|n| fvar(n)) {
+                            let w = nat_top[&n];
+                            let _ = write!(decl, "let mut fv{n}: {} = {}; ", tyd(w), zero(w));
+                        }
+                        let ret = if flags.is_empty() {
+                            "0u32".to_string()
+                        } else {
+                            flags
+                                .iter()
+                                .enumerate()
+                                .map(|(j, f)| format!("(({f} as u32) << {j})"))
+                                .collect::<Vec<_>>()
+                                .join(" | ")
+                        };
+                        let _ = writeln!(
+                            code,
+                            "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn dc{c}_x(s: &mut D{tdi}, k: &mut Kernel<World>) -> u32 {{ {decl}{slow_full} {ret} }}\n"
+                        );
+                        functions += 1;
+                        slow_call = if flags.is_empty() {
+                            format!("dc{c}_x(s, k);")
+                        } else {
+                            let merge: String = flags
+                                .iter()
+                                .enumerate()
+                                .map(|(j, f)| format!("{f} |= (fx >> {j}) & 1 != 0; "))
+                                .collect();
+                            format!("let fx = dc{c}_x(s, k); {merge}")
+                        };
+                        bail_call = format!("dc{c}_x(s, k);");
+                    }
+                }
+                let fast = fast.replace("/*BAILSEQ*/", &bail_call);
                 if guard.is_empty() {
                     a.push_str(&stat_fast);
                     a.push_str(&fast);
                 } else {
                     let _ = write!(
                         a,
-                        "if carcilator_rt::native::quad::xl(({}) != 0) {{ {stat_slow}{slow_x_pre}{seq}{slow_x_post} }} else {{ {stat_fast}{fast} }} ",
+                        "if carcilator_rt::native::quad::xl(({}) != 0) {{ {slow_call} }} else {{ {stat_fast}{fast} }} ",
                         guard.join(" | ")
                     );
                 }
@@ -12532,9 +12594,78 @@ impl XSets {
     }
 }
 
+/// The identifiers `text` uses as plain variables without declaring them (`let` inside it): the locals it needs from the
+/// function it sits in. Function names, fields, methods, paths, labels, macros, literals, keywords and primitive types
+/// are not variables. `None` when the text holds a construct the scan does not follow (a closure, a `for` binding).
+fn free_locals(text: &str) -> Option<BTreeSet<String>> {
+    const SKIP: [&str; 31] = [
+        "let", "mut", "if", "else", "true", "false", "as", "for", "in", "while", "loop", "break", "continue",
+        "return", "match", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128",
+        "isize", "bool", "ref", "unsafe", "None",
+    ];
+    let b = text.as_bytes();
+    let id = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let (mut used, mut declared) = (BTreeSet::new(), BTreeSet::new());
+    let mut i = 0;
+    let mut prev_let = false;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'|' && text[i..].starts_with("|a") {
+            return None;
+        }
+        if c.is_ascii_digit() {
+            while i < b.len() && id(b[i]) {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'\'' {
+            // a label (`'u12`) or a char literal: skip the identifier
+            i += 1;
+            while i < b.len() && id(b[i]) {
+                i += 1;
+            }
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == b'_' {
+            let st = i;
+            while i < b.len() && id(b[i]) {
+                i += 1;
+            }
+            let w = &text[st..i];
+            let before = text[..st].trim_end();
+            let after = text[i..].trim_start();
+            if w == "for" {
+                return None;
+            }
+            if w == "let" {
+                prev_let = true;
+                continue;
+            }
+            if w == "mut" && prev_let {
+                continue;
+            }
+            if prev_let {
+                declared.insert(w.to_string());
+                prev_let = false;
+                continue;
+            }
+            let path = before.ends_with("::") || after.starts_with("::");
+            let member = before.ends_with('.');
+            let call = after.starts_with('(') || after.starts_with('!');
+            if !(path || member || call || SKIP.contains(&w)) {
+                used.insert(w.to_string());
+            }
+            continue;
+        }
+        i += 1;
+    }
+    Some(used.difference(&declared).cloned().collect())
+}
+
 /// `CARC_XFLOOR_PROBE=<list>` (generation time; UNSOUND, measurement only: the build computes wrong results when X is
 /// live): `noguard` (every guarded cluster takes its fast branch), `noxo` (no unknown-plane compare of the outputs
-/// of the fast branch). With `CARC_XEPI_OFF=1` it measures what each part of the four-state floor costs.
+/// of the fast branch), `nowrapx` (the wrapper of a unit stored in place compares the value plane only). With `CARC_XEPI_OFF=1` it measures what each part of the four-state floor costs.
 pub(crate) fn probe_floor(what: &str) -> bool {
     std::env::var("CARC_XFLOOR_PROBE").is_ok_and(|v| v.split(',').any(|r| r == what))
 }
@@ -12670,5 +12801,16 @@ mod mentions_tests {
         }
         let odd: BTreeSet<String> = ["a+b".to_string()].into_iter().collect();
         assert!(!moved_keys_are_paths(&odd));
+    }
+
+    #[test]
+    fn free_locals_names_the_locals_a_slow_sequence_needs_from_its_function() {
+        let seq = "let xo1 = (s.cx[3] as u64) != 0; let mut ox0: u8 = 0; if carcilator_rt::native::quad::xl(xo1) { ox0 = carcilator_rt::native::quad::xld(&s.g9.qx381); } u0_313(s); let o8 = s.g6.qv23434; u0_11370(s); f3 |= s.g6.qv23434 != o8; 'u5: { let v0: u8 = s.g1.qv2 as u8; fv7 = v0; break 'u5; } lg4(s, lmf);";
+        let free = free_locals(seq).unwrap();
+        let want: BTreeSet<String> = ["s", "f3", "fv7", "lmf"].iter().map(|x| x.to_string()).collect();
+        assert_eq!(free, want);
+        // a closure or a `for` binding is not followed
+        assert!(free_locals("x.iter().fold(0u64, |a, e| a | *e);").is_none());
+        assert!(free_locals("for i in 0..3 { s.a = i; }").is_none());
     }
 }

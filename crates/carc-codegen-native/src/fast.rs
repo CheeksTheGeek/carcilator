@@ -2587,7 +2587,7 @@ impl<'a> Fast<'a> {
     /// Which two-plane direct candidates this unit may store in place: the ones it never reads (any operation that
     /// could read one by a route this scan does not see keeps every shadow), and writes only by whole-statement
     /// non-blocking assignments (no delay, no lvalue concatenation).
-    fn plan_dq(&mut self) {
+    fn plan_dq(&mut self, entry: BlockId) {
         if self.direct_q.is_empty() || std::env::var_os("CARC_NO_DQ").is_some() || self.proc.is_some() {
             return;
         }
@@ -2602,14 +2602,33 @@ impl<'a> Fast<'a> {
                 _ => None,
             }
         };
-        for (_, vd) in self.body.values.iter_enumerated() {
+        // A straight-line unit (one block, no branch) emits its operations in order: a target all of whose reads come
+        // before its first store is read before the in-place store lands (`r <= r + 1`). A branching unit may read it
+        // after a store on some path: any read keeps the shadow.
+        let mut at: HashMap<ValueId, usize> = HashMap::new();
+        if !self.multi {
+            for (j, v) in self.body.blocks[entry].ops.iter().enumerate() {
+                at.insert(*v, j);
+            }
+        }
+        let mut last_read: HashMap<(String, usize), usize> = HashMap::new();
+        let mut first_write: HashMap<(String, usize), usize> = HashMap::new();
+        for (id, vd) in self.body.values.iter_enumerated() {
             match &vd.op {
                 Op::Read(p) => match self.resolve(p) {
                     Ok(l) => {
                         if let Root::QF(pre, v, _) | Root::Field(pre, v, _) = l.root
                             && !crate::stat::unsafe_dq("reads")
                         {
-                            ok.remove(&(pre, v));
+                            match at.get(&id) {
+                                Some(j) => {
+                                    let e = last_read.entry((pre, v)).or_insert(*j);
+                                    *e = (*e).max(*j);
+                                }
+                                None => {
+                                    ok.remove(&(pre, v));
+                                }
+                            }
                         }
                     }
                     Err(_) => return,
@@ -2625,8 +2644,13 @@ impl<'a> Fast<'a> {
                             }
                         }
                         _ => {
-                            if !plain && let Some(k) = key(self, place) {
-                                ok.remove(&k);
+                            if let Some(k) = key(self, place) {
+                                if !plain {
+                                    ok.remove(&k);
+                                } else if let Some(j) = at.get(&id) {
+                                    let e = first_write.entry(k).or_insert(*j);
+                                    *e = (*e).min(*j);
+                                }
                             }
                         }
                     }
@@ -2645,6 +2669,12 @@ impl<'a> Fast<'a> {
                 | Op::Mux(..) => {}
                 Op::SysCall(_, args) if args.iter().all(|a| matches!(a, carc_ir::Arg::Val(_))) => {}
                 _ => return,
+            }
+        }
+        // (a target read in a straight-line unit: every read before the first store)
+        for (k, r) in &last_read {
+            if first_write.get(k).is_none_or(|w| r >= w) {
+                ok.remove(k);
             }
         }
         self.qin = ok;
@@ -6919,7 +6949,7 @@ impl<'a> Fast<'a> {
         } else {
             self.plan_inplace();
         }
-        self.plan_dq();
+        self.plan_dq(entry);
         self.fname = name.to_string();
         for (id, l) in body.locals.iter_enumerated() {
             if matches!(self.d.types.get(l.ty), Type::Unpacked { .. }) {

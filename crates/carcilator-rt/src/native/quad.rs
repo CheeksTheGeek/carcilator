@@ -1025,7 +1025,9 @@ fn xs_cl_dump() {
     let (tf, ts): (u64, u64) = t.iter().fold((0, 0), |a, x| (a.0 + x.1, a.1 + x.2));
     eprintln!("CARC_XCL total clusters={} fast={tf} slow={ts}", t.len());
     t.sort_by_key(|x| std::cmp::Reverse(x.2));
-    for (c, f, s) in t.iter().take(40) {
+    // (`CARC_XCL_ALL=1`: every cluster, for the per-run cost accounting)
+    let top = if std::env::var_os("CARC_XCL_ALL").is_some() { usize::MAX } else { 40 };
+    for (c, f, s) in t.iter().take(top) {
         eprintln!("CARC_XCL cluster={c} fast={f} slow={s}");
     }
     let g = XS_CLV.lock().unwrap();

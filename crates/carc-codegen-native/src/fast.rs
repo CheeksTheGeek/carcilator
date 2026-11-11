@@ -669,8 +669,85 @@ pub(crate) fn xb_known_store(pre: &str, v: usize, qw: u32, zero: bool, xbody: &s
     } else {
         format!("if {g} {{ {xbody} {} }}", xb_sync(pre, v, qw))
     };
-    // marked so that a cluster whose epilogue clears the unknown plane of `v` can drop the check (`strip_xmarks`)
-    format!("{XMARK}{v}*/{t}{XEND}")
+    // marked so that a cluster whose epilogue clears the unknown plane of `v` can drop the check (`strip_xmarks`); `z`: a whole store
+    // (`dedup_xmarks` keeps the first of several in one straight-line stretch)
+    format!("{XMARK}{v}{}*/{t}{XEND}", if zero { "z" } else { "" })
+}
+
+/// `text` with the whole-store checks that an earlier one of the same variable dominates cut out (`CARC_NO_XDEDUP=1`, generation time,
+/// keeps them). A fast body stores known bits only, so once the first check of a whole store has run the variable's bit is clear and its
+/// unknown plane is zero; the checks of the later whole stores of that variable on the same path cannot fire. Dominance is by block
+/// structure: a check inside `{ .. }` does not count after the closing brace, and a check directly inside a `match` block (an arm
+/// without braces) counts for nothing. The marks of the checks that stay are kept (`strip_xmarks`).
+pub(crate) fn dedup_xmarks(text: &str) -> String {
+    if std::env::var_os("CARC_NO_XDEDUP").is_some() || text.contains('"') || !text.contains(XMARK) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    // (variables whose whole-store check dominates this point, a `match` block)
+    let mut frames: Vec<(std::collections::HashSet<usize>, bool)> =
+        vec![(std::collections::HashSet::new(), false)];
+    let mut pending_match = false;
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    // `CARC_XDEDUP_UNSAFE=1` (unsound, for the proof test): a check counts after the block that holds it closes
+    let flat = std::env::var_os("CARC_XDEDUP_UNSAFE").is_some();
+    let mut scan = |seg: &str, frames: &mut Vec<(std::collections::HashSet<usize>, bool)>| {
+        if flat {
+            return;
+        }
+        let b = seg.as_bytes();
+        for (i, &c) in b.iter().enumerate() {
+            match c {
+                b'{' => {
+                    let top = frames.last().map_or_else(Default::default, |f| f.0.clone());
+                    frames.push((top, pending_match));
+                    pending_match = false;
+                }
+                b'}' => {
+                    if frames.len() > 1 {
+                        frames.pop();
+                    }
+                }
+                b'm' if seg[i..].starts_with("match")
+                    && (i == 0 || !word(b[i - 1]))
+                    && b.get(i + 5).is_some_and(|n| !word(*n)) =>
+                {
+                    pending_match = true;
+                }
+                _ => {}
+            }
+        }
+    };
+    let mut rest = text;
+    while let Some(p) = rest.find(XMARK) {
+        scan(&rest[..p], &mut frames);
+        out.push_str(&rest[..p]);
+        let tail = &rest[p + XMARK.len()..];
+        let n: String = tail.chars().take_while(char::is_ascii_digit).collect();
+        let (Some(close), Some(v)) = (tail.find("*/"), n.parse::<usize>().ok()) else {
+            out.push_str(&rest[p..]);
+            return out;
+        };
+        let whole = &tail[n.len()..close] == "z";
+        let body = &tail[close + 2..];
+        let Some(e) = body.find(XEND) else {
+            out.push_str(&rest[p..]);
+            return out;
+        };
+        let end = p + XMARK.len() + close + 2 + e + XEND.len();
+        let top = frames.last_mut().expect("a frame");
+        if whole && top.0.contains(&v) {
+            // dominated by an earlier check of the same variable
+        } else {
+            out.push_str(&rest[p..end]);
+            if whole && !top.1 {
+                top.0.insert(v);
+            }
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Start of a store's X-present check in a fast body: `/*XS<var>*/` (a comment; the check follows it), up to [`XEND`].
@@ -1106,6 +1183,17 @@ pub(crate) fn take_xreads() -> Vec<(String, usize, DefId, XSpan)> {
 /// `CARC_NO_XALIAS=1` (generation time): the fast body copies a wide four-state variable at every read, as before lane v8-xtwin.
 fn no_xalias() -> bool {
     std::env::var_os("CARC_NO_XALIAS").is_some()
+}
+
+/// `CARC_NO_XFWD=1` (generation time): readers of a two-plane copy do not read its source (copy forwarding stops at two-state fields).
+pub(crate) fn xfwd_on() -> bool {
+    std::env::var_os("CARC_NO_XFWD").is_none()
+}
+
+/// `CARC_XFWD_UNSAFE=dropall` (generation time, unsound, for the proof test): every forwarded copy unit is dropped but the readers of
+/// a two-plane copy keep reading the copy.
+pub(crate) fn xfwd_unsafe() -> bool {
+    std::env::var("CARC_XFWD_UNSAFE").is_ok_and(|v| v == "dropall")
 }
 
 /// Is the speculative fast body being emitted?
@@ -2911,7 +2999,7 @@ impl<'a> Fast<'a> {
         let mut first_write: HashMap<(String, usize), usize> = HashMap::new();
         for (id, vd) in self.body.values.iter_enumerated() {
             match &vd.op {
-                Op::Read(p) => match self.resolve(p) {
+                Op::Read(p) => match self.resolve_rd(p) {
                     Ok(l) => {
                         if let Root::QF(pre, v, _) | Root::Field(pre, v, _) = l.root
                             && !crate::stat::unsafe_dq("reads")
@@ -4450,16 +4538,40 @@ impl<'a> Fast<'a> {
             && matches!(l.pty, Pty::T(t) if matches!(self.d.types.get(t), Type::Unpacked { .. }))
     }
 
-    fn read_place(&mut self, p: &Place, vw: u32) -> Res<String> {
-        let mut l = self.resolve(p)?;
-        if self.proc.is_none()
-            && !self.fwd.is_empty()
-            && let Root::Field(pre, v, _) = &mut l.root
-            && *pre == self.st
-            && let Some(src) = self.fwd.get(v)
-        {
-            *v = *src;
+    /// Copy forwarding (`carc_schedule::fwd`): a static unit that reads the copy `b` of `a` reads `a`.
+    /// A two-plane copy has the planes, the layout and the bitmap bit of its source (the copy unit
+    /// stores both planes whole), so the same substitution holds: `CARC_NO_XFWD=1` (generation time)
+    /// keeps the four-state reads of the copy.
+    fn fwd_loc(&self, l: &mut Loc) {
+        if self.proc.is_some() || self.fwd.is_empty() {
+            return;
         }
+        match &mut l.root {
+            Root::Field(pre, v, _) if *pre == self.st => {
+                if let Some(src) = self.fwd.get(v) {
+                    *v = *src;
+                }
+            }
+            Root::QF(pre, v, o) if *pre == self.st && xfwd_on() && !xfwd_unsafe() => {
+                if let Some(&src) = self.fwd.get(v)
+                    && quad_w(self.d, *o, VarId::new(src)) == Some(l.root_w)
+                {
+                    *v = src;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `resolve` of a place that is read (not written): the copy forwarding applies.
+    fn resolve_rd(&mut self, p: &Place) -> Res<Loc> {
+        let mut l = self.resolve(p)?;
+        self.fwd_loc(&mut l);
+        Ok(l)
+    }
+
+    fn read_place(&mut self, p: &Place, vw: u32) -> Res<String> {
+        let l = self.resolve_rd(p)?;
         if self.whole_array(&l) {
             return unsup("whole unpacked array read");
         }
@@ -9121,6 +9233,33 @@ mod xcluster_tests {
         // nothing named: every check stays, its comments go
         let keep = strip_xmarks(t, &BTreeSet::new());
         assert!(keep.contains("if c1 { s.qx1 = 0; }") && !keep.contains("/*"));
+    }
+
+    #[test]
+    fn a_whole_store_check_is_dominated_by_an_earlier_one_on_the_same_path_only() {
+        let chk = |v: usize| format!("{XMARK}{v}z*/if c{v} {{ s.qx{v} = 0; }}{XEND}");
+        // straight line: the second check of variable 1 goes, the one of variable 2 stays
+        let t = format!("{} a; {} b; {} c;", chk(1), chk(2), chk(1));
+        let d = dedup_xmarks(&t);
+        assert_eq!(d.matches("c1 {").count(), 1, "{d}");
+        assert_eq!(d.matches("c2 {").count(), 1, "{d}");
+        // a check inside a branch does not dominate the one after it; an outer one dominates the inner
+        let t = format!(
+            "if p {{ {} a; }} {} b; if q {{ {} c; }}",
+            chk(1),
+            chk(1),
+            chk(1)
+        );
+        let d = dedup_xmarks(&t);
+        assert_eq!(d.matches("c1 {").count(), 2, "{d}");
+        // a check directly in a `match` block (an arm without braces) counts for nothing
+        let t = format!("match m {{ A => {}, B => 0 }} {} z;", chk(3), chk(3));
+        let d = dedup_xmarks(&t);
+        assert_eq!(d.matches("c3 {").count(), 2, "{d}");
+        // a partial store's check (no `z`) is never cut
+        let part = format!("{XMARK}4*/if m4 {{ s.qx4 &= !1; }}{XEND}");
+        let t = format!("{part} {part}");
+        assert_eq!(dedup_xmarks(&t).matches("m4 {").count(), 2);
     }
 
     #[test]

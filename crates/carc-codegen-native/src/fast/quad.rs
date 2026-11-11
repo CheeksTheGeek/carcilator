@@ -684,7 +684,7 @@ impl Fast<'_> {
             Op::Extract { value, lsb, width } if self.wsel.contains_key(value) => {
                 // the select of a wide two-plane place, read here: only the limbs it covers become a `BitVec`
                 let p = self.wsel[value].clone();
-                let mut l = self.resolve(&p)?;
+                let mut l = self.resolve_rd(&p)?;
                 let idx = if self.is_q(*lsb) {
                     let (_, sl, _) = self.qinfo(*lsb)?;
                     Off::Dyn(format!("{}.index({sl})", self.vn(*lsb)))
@@ -889,7 +889,7 @@ impl Fast<'_> {
     /// wider than 128 bits taken from one.
     pub(super) fn read_wq(&mut self, vid: ValueId, p: &Place) -> Res<()> {
         let (w, _, four) = self.binfo(vid)?;
-        let l = self.resolve(p)?;
+        let l = self.resolve_rd(p)?;
         let typed_root = match &l.root {
             Root::QF(..) => true,
             Root::Arr(_, v, o, _) => {
@@ -1060,7 +1060,7 @@ impl Fast<'_> {
     /// A read of a four-state value.
     pub(super) fn read_q(&mut self, vid: ValueId, p: &Place) -> Res<()> {
         let (w, _, four) = self.qinfo(vid)?;
-        let l = self.resolve(p)?;
+        let l = self.resolve_rd(p)?;
         let e = self.place_q(&l, w, four)?;
         self.setq(vid, &e)
     }

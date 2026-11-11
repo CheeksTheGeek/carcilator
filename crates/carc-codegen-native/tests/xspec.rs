@@ -1322,3 +1322,225 @@ fn many_changed_flags_come_back_from_the_out_of_line_slow_sequence() {
         "no cluster with more than 40 changed flags in the generated source"
     );
 }
+
+/// Static unit calls in the generated source (a dropped copy keeps its function but is never called).
+fn unit_calls(src: &str) -> usize {
+    let b = src.as_bytes();
+    let (mut n, mut from) = (0, 0);
+    while let Some(i) = src[from..].find("u0_") {
+        let s = from + i + 3;
+        let mut e = s;
+        while e < b.len() && b[e].is_ascii_digit() {
+            e += 1;
+        }
+        if e > s && src[e..].starts_with("(s)") && !src[..from + i].ends_with("fn ") {
+            n += 1;
+        }
+        from = s;
+    }
+    n
+}
+
+/// lane v8-xfwd: a static reader of a copy `assign b = a;` of a four-state variable reads `a` (both planes, as for a two-state field):
+/// the copies nothing reads any more leave the schedule. Native equals the interpreter with X and Z in the source, an X-only change
+/// of it, a chain with an X break, copies of a clock read through posedge/negedge with the clock going through X and Z, a clocked
+/// reader and a flop reading the copy of its own output. `CARC_NO_XFWD=1` (generation time) keeps the reads of the copies: more
+/// unit calls.
+#[test]
+fn readers_of_four_state_copies_read_the_source_and_the_copies_leave_the_schedule() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::remove_var("CARC_NO_XFWD");
+    }
+    let name = "xfwd_copy";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = unit_calls(&last_source());
+    unsafe { std::env::set_var("CARC_NO_XFWD", "1") };
+    let got_off = run_generated(&d, "xoff_fwdcopy");
+    let off = unit_calls(&last_source());
+    unsafe { std::env::remove_var("CARC_NO_XFWD") };
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: the output has no X and Z:\n{}",
+        got.1
+    );
+    assert!(
+        on > 0 && off > 0,
+        "static path taken: {on} {off} unit calls"
+    );
+    assert!(
+        on + 4 <= off,
+        "four-state copies still in the schedule: {on} unit calls with forwarding, {off} without"
+    );
+}
+
+/// Without the reads of the copies forwarded (`CARC_XFWD_UNSAFE=dropall`, unsound: the copy units are dropped and their readers keep
+/// reading them) the readers see a stale copy: the reducer must see it.
+#[test]
+fn dropping_the_copies_without_forwarding_the_reads_fails_the_copy_reducer() {
+    let _env = env_lock();
+    let name = "xfwd_copy";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_XFWD_UNSAFE", "dropall");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xdrop_fwdcopy");
+    unsafe { std::env::remove_var("CARC_XFWD_UNSAFE") };
+    assert_ne!(want, got, "{name}: dropping the copies changed nothing");
+}
+
+/// lane v8-xfwd: the any-changed condition of a cluster tests one flag `xf` for the groups whose value planes sit in region blocks
+/// (an unknown-plane compare, an epilogue clear or the guarded slow sequence set it), not one test per group. Without anything
+/// setting `xf` (`CARC_XF_UNSAFE=1`, unsound) a cluster whose only change is an unknown plane does not mark its readers: the
+/// reducers of that change must see it.
+#[test]
+fn without_the_unknown_plane_flag_the_cluster_change_reducers_fail() {
+    let _env = env_lock();
+    let mut differing = Vec::new();
+    for name in [
+        "xspec_region_x",
+        "xspec_cluster_epi",
+        "xfloor_cx",
+        "xtwin_clean_out",
+    ] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::remove_var("CARC_XB_CHECK");
+            std::env::set_var("CARC_XF_UNSAFE", "1");
+        }
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("xfunsafe_{name}"));
+        unsafe { std::env::remove_var("CARC_XF_UNSAFE") };
+        if want != got {
+            differing.push(name);
+        }
+    }
+    assert!(
+        !differing.is_empty(),
+        "no cluster reducer saw the unknown-plane flag missing"
+    );
+}
+
+/// lane v8-xfwd: constant-control loops in `always_comb` bodies of a four-state design are fully unrolled (the positions of the selects and
+/// stores become constants; the generic limb code of a run-time position is gone from the four-state body). Native equals the
+/// interpreter with X and Z in the data and the selects, an X select index, and a loop whose branch depends on data (left as written).
+/// `CARC_NO_UNROLL_COMB=1` (generation time) keeps the loops: fewer are rewritten and this test fails.
+#[test]
+fn constant_control_loops_of_comb_blocks_unroll_in_four_state_designs() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let name = "xfwd_unroll";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let cfg = carc_codegen_native::TraceUnrollConfig::default();
+    let mut d_off = elaborate_with(&path, true, false);
+    let restore = std::env::var_os("CARC_NO_UNROLL_COMB");
+    unsafe { std::env::set_var("CARC_NO_UNROLL_COMB", "1") };
+    let n_off = carc_codegen_native::unroll_const_loops(&mut d_off, &cfg);
+    unsafe {
+        match &restore {
+            Some(v) => std::env::set_var("CARC_NO_UNROLL_COMB", v),
+            None => std::env::remove_var("CARC_NO_UNROLL_COMB"),
+        }
+    }
+    let mut d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let n = carc_codegen_native::unroll_const_loops(&mut d, &cfg);
+    carc_ir::verify(&d).expect("rewritten design verifies");
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: the output has no X and Z:\n{}",
+        got.1
+    );
+    assert!(
+        n >= n_off + 3,
+        "the comb loops are not unrolled ({n} loops, {n_off} with the switch)"
+    );
+}
+
+/// lane v8-xfwd: of several whole stores of one variable in one straight-line stretch of a fast body only the first keeps its X-present
+/// check (a fast body stores known bits only, so the later checks cannot fire). A store inside a branch does not dominate a store after
+/// it. Native equals the interpreter with X and Z inputs that leave unknown planes the later stores must clear; `CARC_NO_XDEDUP=1`
+/// (generation time) keeps every check: more `xbc(` in the generated source, and this test fails.
+#[test]
+fn repeated_whole_stores_keep_one_check_and_branches_do_not_dominate() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let name = "xfwd_dedup";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    unsafe { std::env::remove_var("CARC_NO_XDEDUP") };
+    let got = run_generated(&d, name);
+    let on = last_source().matches("xbc(").count();
+    unsafe { std::env::set_var("CARC_NO_XDEDUP", "1") };
+    let off_got = run_generated(&d, "xdedupoff_fwd");
+    let off = last_source().matches("xbc(").count();
+    unsafe { std::env::remove_var("CARC_NO_XDEDUP") };
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, off_got,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: the output has no X and Z:\n{}",
+        got.1
+    );
+    assert!(
+        on < off,
+        "the repeated whole-store checks are still there: {on} checks with the pass, {off} without"
+    );
+}
+
+/// Without the block structure (`CARC_XDEDUP_UNSAFE=1`, unsound: a check inside a branch counts after the branch) the later whole store
+/// of `w` and `u` loses the check that clears an unknown plane the X inputs left: the reducer must see it.
+#[test]
+fn without_block_dominance_the_dedup_reducer_fails() {
+    let _env = env_lock();
+    let name = "xfwd_dedup";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_XDEDUP_UNSAFE", "1");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xdedupunsafe_fwd");
+    unsafe { std::env::remove_var("CARC_XDEDUP_UNSAFE") };
+    assert_ne!(want, got, "{name}: ignoring the blocks changed nothing");
+}
+
+/// lane v8-xfwd: a two-state design with a four-state net (Verilator's `t_tri_cond_eqcase_with_1`) has no split two-plane variables, so the
+/// any-changed flag `xf` is not declared there; the generated crate must still build and run like the interpreter.
+#[test]
+fn a_two_state_design_with_a_tristate_net_builds_without_the_xf_flag() {
+    let _env = env_lock();
+    let name = "xfwd_tri2s";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, false, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(got.1.contains("n=6"), "{}", got.1);
+}

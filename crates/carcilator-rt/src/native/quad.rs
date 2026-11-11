@@ -713,8 +713,47 @@ pub fn nb_put<const N: usize>(nb: &mut [u8; N], b: usize, on: bool) {
 /// `#[cold]` call this was) it costs no call, return or taken branch.
 #[inline(always)]
 pub fn xld<T: Copy>(p: &T) -> T {
+    if core::mem::size_of::<T>() > 16
+        && core::mem::size_of::<T>().is_multiple_of(8)
+        && core::mem::align_of::<T>() >= 8
+    {
+        // a plane of more than 128 bits (`[u64; K]`): a volatile read of the aggregate is a call of `memcpy`; read it limb by limb
+        let mut out = core::mem::MaybeUninit::<T>::uninit();
+        let n = core::mem::size_of::<T>() / 8;
+        let src = core::ptr::from_ref(p).cast::<u64>();
+        let dst = out.as_mut_ptr().cast::<u64>();
+        for i in 0..n {
+            // SAFETY: `p` is a valid reference to `n` limbs (size and alignment checked above); `out` has room for `n`.
+            unsafe { dst.add(i).write(core::ptr::read_volatile(src.add(i))) };
+        }
+        // SAFETY: all `n` limbs of `out` were written.
+        return unsafe { out.assume_init() };
+    }
     // SAFETY: `p` is a valid, aligned reference.
     unsafe { core::ptr::read_volatile(p) }
+}
+
+/// `*p` (read like [`xld`]) differs from `*o`: for a plane of more than 128 bits an inline limb loop, not the `bcmp` call that `!=` on
+/// `[u64; K]` becomes.
+#[inline(always)]
+pub fn xne<T: Copy + PartialEq>(p: &T, o: &T) -> bool {
+    if core::mem::size_of::<T>() > 16
+        && core::mem::size_of::<T>().is_multiple_of(8)
+        && core::mem::align_of::<T>() >= 8
+    {
+        let n = core::mem::size_of::<T>() / 8;
+        let (a, b) = (
+            core::ptr::from_ref(p).cast::<u64>(),
+            core::ptr::from_ref(o).cast::<u64>(),
+        );
+        let mut d = 0u64;
+        for i in 0..n {
+            // SAFETY: both are valid references to `n` limbs (size and alignment checked above).
+            d |= unsafe { core::ptr::read_volatile(a.add(i)) ^ *b.add(i) };
+        }
+        return d != 0;
+    }
+    xld(p) != *o
 }
 
 /// `b`, hinted as the rare outcome: the code of the `true` side is laid out away from the hot path, so the

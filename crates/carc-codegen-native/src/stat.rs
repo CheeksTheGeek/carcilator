@@ -2147,6 +2147,7 @@ fn plan_with(
                 }
                 let slow = match (fast, birth) {
                     (Ok((ftext, _, frd, ..)), None) => {
+                        let ftext = crate::fast::dedup_xmarks(&ftext);
                         let mut recs = Vec::new();
                         let text = dual_unit(
                             d,
@@ -2446,7 +2447,11 @@ fn plan_with(
             let cont = matches!(unit.origin, UnitOrigin::Proc(_));
             let same_planes = quad_w(d, rd[0].2, carc_ir::VarId::new(rd[0].1))
                 == quad_w(d, wr[0].2, carc_ir::VarId::new(wr[0].1));
-            if w0.is_some() && wd(&rd[0]) == w0 && same_planes && (!cont || w0 == Some(1)) {
+            // (a one-bit four-state signal is a two-plane field of two bits: `quad_w` is its width)
+            let one_bit = w0 == Some(1)
+                || (crate::fast::xfwd_on()
+                    && quad_w(d, wr[0].2, carc_ir::VarId::new(wr[0].1)) == Some(1));
+            if w0.is_some() && wd(&rd[0]) == w0 && same_planes && (!cont || one_bit) {
                 alias_ok.insert((di, ui));
                 if cont {
                     alias_cont.insert((di, ui));
@@ -3537,6 +3542,10 @@ fn plan_with(
     // A forwarded copy nothing reads any more (no emitted read, trigger or event-driven use)
     for (b, u) in &cfwd.unit {
         let w = format!("s.v{b}");
+        if crate::fast::xfwd_unsafe() {
+            dead.insert((u.inst.index(), u.unit.index()));
+            continue;
+        }
         let trig_use = trig_cur
             .iter()
             .any(|t| *t == w || (!is_plain(t) && mentions(t, &w)));
@@ -3553,6 +3562,40 @@ fn plan_with(
     // The alias rules below (a copy dead when no unit reads its target, dynamic reads redirected to
     // the source) were decided for designs whose static units read the copy: keep deciding them as
     // if the forwarded reads were still there.
+    if std::env::var_os("CARC_FWD_LOG").is_some() {
+        let dead_copies = cfwd
+            .unit
+            .values()
+            .filter(|u| dead.contains(&(u.inst.index(), u.unit.index())))
+            .count();
+        eprintln!(
+            "carc-native: copy forwarding: {} copy units dead of {}",
+            dead_copies,
+            cfwd.unit.len()
+        );
+        if std::env::var("CARC_FWD_LOG").is_ok_and(|v| v == "all") {
+            for (b, u) in &cfwd.unit {
+                if !dead.contains(&(u.inst.index(), u.unit.index())) {
+                    let nm = d.defs[top_def].vars[carc_ir::VarId::new(*b)].name.as_str();
+                    let w = format!("s.v{b}");
+                    eprintln!(
+                        "fwd-live: v{b} {nm} (reads_all {} trig {} dyn_refs {} dyn_evt {} dyn_writes {} init {})",
+                        reads_all.contains(&w),
+                        trig_cur
+                            .iter()
+                            .any(|t| *t == w || (!is_plain(t) && mentions(t, &w))),
+                        dyn_refs.contains(b),
+                        dyn_evt.contains(b),
+                        dyn_writes.contains(b),
+                        init_refs.contains(b)
+                    );
+                    for t in trig_cur.iter().filter(|t| **t == w || mentions(t, &w)) {
+                        eprintln!("fwd-live-trig: {t}");
+                    }
+                }
+            }
+        }
+    }
     for b in &cfwd.was_read {
         reads_all.insert(format!("s.v{b}"));
     }
@@ -8343,9 +8386,19 @@ fn plan_with(
                     }
                 }
             }
+            // `xf` exists only where a design has split two-plane variables (a two-state design with a four-state net has a
+            // fast branch that can bail out and no flag to name): every use below follows this one decision
+            let xf_decl = late && xf_on() && !crate::fast::qsplit_vars().is_empty();
             if late {
                 for gi in 0..groups.len() {
                     let _ = write!(a, "let mut f{gi} = false; ");
+                }
+                // `xf`: an unknown-plane compare, an epilogue clear or the guarded slow sequence set a flag of a group
+                // whose value planes sit in a region block: those flags need no test of their own in the any-changed
+                // condition (`CARC_NO_XF=1` keeps one test per flag)
+                // (a two-state design has no unknown planes: its clusters stay as they were)
+                if xf_decl {
+                    a.push_str("let mut xf = false; ");
                 }
             }
             // The unknown planes of the outputs: each is read only when the X-present bit of its variable is set
@@ -8405,10 +8458,18 @@ fn plan_with(
                     let (px, t, z) = crate::fast::plane_x(*v).expect("split variable");
                     let _ = write!(decls, "let mut ox{j}: {t} = {z}; ");
                     let _ = write!(loads, "ox{j} = carcilator_rt::native::quad::xld(&{px}); ");
-                    let _ = write!(
-                        cmps,
-                        "f{gi} |= carcilator_rt::native::quad::xld(&{px}) != ox{j}; "
-                    );
+                    if si == 0 && xf_decl {
+                        let _ = write!(
+                            cmps,
+                            "{{ let xc = carcilator_rt::native::quad::xne(&{px}, &ox{j}); f{gi} |= xc; {}}} ",
+                            if xf_unsafe() { "" } else { "xf |= xc; " }
+                        );
+                    } else {
+                        let _ = write!(
+                            cmps,
+                            "f{gi} |= carcilator_rt::native::quad::xne(&{px}, &ox{j}); "
+                        );
+                    }
                 }
                 let _ = write!(
                     pre_s,
@@ -8602,10 +8663,16 @@ fn plan_with(
                             format!("s.qx{v} = 0;")
                         };
                         // an unknown plane that went from non-zero to zero is a change for the readers
-                        let flag = xouts
-                            .iter()
-                            .find(|(_, _, x)| x == v)
-                            .map_or(String::new(), |(_, gi, _)| format!(" f{gi} = true;"));
+                        let flag = xouts.iter().find(|(_, _, x)| x == v).map_or(
+                            String::new(),
+                            |(_, gi, _)| {
+                                if xf_decl && !xf_unsafe() {
+                                    format!(" f{gi} = true; xf = true;")
+                                } else {
+                                    format!(" f{gi} = true;")
+                                }
+                            },
+                        );
                         let _ = write!(
                             body,
                             "if {} {{ {clear}{flag} }} ",
@@ -8625,6 +8692,7 @@ fn plan_with(
                     let all: String = if late {
                         (0..groups.len())
                             .map(|gi| format!("f{gi} = true; "))
+                            .chain((xf_decl && !xf_unsafe()).then(|| "xf = true; ".to_string()))
                             .collect()
                     } else {
                         String::new()
@@ -8750,7 +8818,12 @@ fn plan_with(
                                 .enumerate()
                                 .map(|(j, f)| format!("{f} |= (fx >> {j}) & 1 != 0; "))
                                 .collect();
-                            format!("let fx = dc{c}_x(s, k); {merge}")
+                            let xf = if xf_decl && !xf_unsafe() {
+                                "xf |= fx != 0; "
+                            } else {
+                                ""
+                            };
+                            format!("let fx = dc{c}_x(s, k); {merge}{xf}")
                         };
                         bail_call = format!("dc{c}_x(s, k);");
                     }
@@ -9018,15 +9091,22 @@ fn plan_with(
                     // the groups with a scalar-compared member are flags of their own
                     let mut conds: Vec<String> =
                         cl_blocks[c].iter().map(|k| format!("rm{k} != 0")).collect();
+                    let mut need_xf = false;
                     for (gi, (_, js)) in groups.iter().enumerate() {
                         // a region output whose unknown plane is compared apart (`xouts`) or cleared by the epilogue sets
                         // its flag without a change of the block
-                        if js
-                            .iter()
-                            .any(|j| !in_region(outs[*j]) || xouts.iter().any(|x| x.0 == *j))
-                        {
+                        if js.iter().any(|j| !in_region(outs[*j])) {
                             conds.push(format!("f{gi}"));
+                        } else if js.iter().any(|j| xouts.iter().any(|x| x.0 == *j)) {
+                            if xf_decl {
+                                need_xf = true;
+                            } else {
+                                conds.push(format!("f{gi}"));
+                            }
                         }
+                    }
+                    if need_xf {
+                        conds.push("xf".to_string());
                     }
                     if fixed.is_empty() && groups.len() > 1 {
                         let tail = a.split_off(marks_at);
@@ -11864,6 +11944,17 @@ fn q4_edge(pos: bool, tp: &str, c: &str) -> String {
 }
 
 /// Expression reading a trigger's place from the state of its instance, and its width.
+/// `CARC_NO_XF=1` (generation time): one test per flag in the any-changed condition of a cluster, as before lane v8-xfwd.
+fn xf_on() -> bool {
+    std::env::var_os("CARC_NO_XF").is_none()
+}
+
+/// `CARC_XF_UNSAFE=1` (generation time, unsound, for the proof test): the any-changed condition tests `xf` but nothing sets it, so a
+/// cluster whose only change is an unknown plane (X to known with equal value planes) does not mark its readers.
+fn xf_unsafe() -> bool {
+    std::env::var_os("CARC_XF_UNSAFE").is_some()
+}
+
 fn trigger_expr(
     d: &Design,
     an: &carc_analyze::Analysis,

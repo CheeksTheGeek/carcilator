@@ -63,15 +63,24 @@ pub fn unroll_const_loops(d: &mut Design, cfg: &Config) -> usize {
     if !cfg.on {
         return 0;
     }
+    // `always_comb` bodies with constant-control loops too, in a four-state design (`CARC_NO_UNROLL_COMB=1` keeps them rolled): the
+    // four-state body of a rolled loop selects and stores at run-time positions (generic limb code per iteration), where the
+    // unrolled one has constant positions; the two-state emitter leaves this to LLVM, whose output stays as it was
+    let comb_env = std::env::var_os("CARC_NO_UNROLL_COMB").is_none();
     let Design { types, defs, .. } = d;
     let mut n = 0;
     for def in defs.iter_mut() {
+        let comb = comb_env && def.four_state;
         let var_ty: Vec<TypeId> = def.vars.iter().map(|v| v.ty).collect();
         // bodies of `always @(events)` processes whose event list does not index with body values
         let mut cand: Vec<carc_ir::BodyId> = Vec::new();
         let mut users: HashMap<carc_ir::BodyId, usize> = HashMap::new();
         for p in def.procs.iter() {
             *users.entry(p.body).or_default() += 1;
+            if comb && p.kind == ProcKind::AlwaysComb && matches!(p.sens, Sensitivity::Implicit) {
+                cand.push(p.body);
+                continue;
+            }
             let Sensitivity::Explicit(e) = &p.sens else {
                 continue;
             };

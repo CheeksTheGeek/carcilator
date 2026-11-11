@@ -437,6 +437,11 @@ impl<'a, 'b> Em<'a, 'b> {
         if sw == 0 || sw > qw {
             return Ok(false);
         }
+        // a wide variable the plan splits into planes (`qv`/`qx`) is stored by the generic route: the in-place limb store
+        // below mutates `w.sd.v<N>`, a field the split struct does not have (`qsplit.rs` refuses it)
+        if qw > MAX_QUAD && !pr.narr {
+            return Ok(false);
+        }
         let Some(q) = self.qexto(value, sw, false) else {
             return Ok(false);
         };
@@ -465,7 +470,9 @@ impl<'a, 'b> Em<'a, 'b> {
             String::new()
         };
         let tail = if pr.narr {
-            format!("{dirty}{sync}")
+            // the element may hold X now (the array's bit of the X-present bitmap)
+            let xa = crate::fast::xarr_set_elem_ev("w.sd", i, "e0 as usize");
+            format!("{xa}{dirty}{sync}")
         } else {
             let back = if packed {
                 qfield::read_packed(&cell, qw)

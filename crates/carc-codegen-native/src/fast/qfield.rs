@@ -58,7 +58,8 @@ pub(super) fn write_planes(pre: &str, v: usize, q: &str) -> String {
     match crate::fast::xbit(v) {
         None => format!("{{ {put}; }}\n"),
         Some(b) => format!(
-            "{{ let nz = {put}; carcilator_rt::native::quad::xb_put(&mut {pre}.xb, &mut {pre}.xn, {b}, nz); }}\n"
+            "{{ let nz = {put}; {}; }}\n",
+            crate::fast::xb_put_txt(pre, b, "nz")
         ),
     }
 }
@@ -70,7 +71,10 @@ pub(super) fn write_planes_bits(pre: &str, v: usize, qw: u32, lb: &str, q: &str)
     match crate::fast::xbit(v) {
         None => format!("{{ let qq = {q}; {put}; }}\n"),
         Some(b) => format!(
-            "{{ let qq = {q}; let unk = {put}; carcilator_rt::native::quad::xb_after_put(&mut {pre}.xb, &mut {pre}.xn, {b}, &{pre}.qx{v}, unk); }}\n"
+            "{{ let qq = {q}; let unk = {put}; if unk {{ {on}; }} else if {t} != 0 {{ let nz = carcilator_rt::native::quad::plane_nz(&{pre}.qx{v}); {sync}; }} }}\n",
+            on = crate::fast::xb_put_txt(pre, b, "true"),
+            t = crate::fast::xb_test(pre, v).unwrap_or_else(|| "1u64".into()),
+            sync = crate::fast::xb_put_txt(pre, b, "nz")
         ),
     }
 }

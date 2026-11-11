@@ -542,8 +542,9 @@ impl Fast<'_> {
         let l = self.resolve(p).ok()?;
         let written = self.alias_written.as_ref()?;
         match (&l.root, &l.off) {
-            (Root::Arr(pre, v, _, Off::Const(i)), Off::Const(0))
-                if l.w == l.root_w
+            (Root::Arr(pre, v, o, Off::Const(i)), Off::Const(0))
+                if quad_arr(self.d, *o, VarId::new(*v)).is_none()
+                    && l.w == l.root_w
                     && l.root_w > 128
                     && l.w == vw
                     && !self.whole_array(&l)
@@ -559,6 +560,13 @@ impl Fast<'_> {
         let l = self.resolve(p)?;
         if matches!(l.root, Root::QF(..)) {
             // a wide two-plane field: its value plane (the fast body)
+            return self.read_place(p, vw);
+        }
+        if xfast()
+            && let Root::Arr(_, v, o, _) = &l.root
+            && quad_arr(self.d, *o, VarId::new(*v)).is_some()
+        {
+            // an element of an array of two-plane elements: its value limbs (the fast body)
             return self.read_place(p, vw);
         }
         if self.whole_array(&l) {
@@ -767,6 +775,13 @@ impl Fast<'_> {
 
     /// [`Fast::store_w`] into the resolved location `l`.
     pub(super) fn store_w_loc(&mut self, l: Loc, val: &str, vw: u32, nba: bool) -> Res<String> {
+        if xfast()
+            && let Root::Arr(_, v, o, _) = &l.root
+            && quad_arr(self.d, *o, VarId::new(*v)).is_some()
+        {
+            // a two-plane array in a four-state fast body: its store sets the array's X-present bit (v8-xarr)
+            return self.store_loc(l, val, vw, nba);
+        }
         if matches!(l.root, Root::Const(_)) {
             return unsup("write to a wide parameter");
         }

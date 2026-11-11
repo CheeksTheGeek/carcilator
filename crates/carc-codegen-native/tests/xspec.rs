@@ -1122,3 +1122,78 @@ fn psel_packed_array_elements() {
 fn psel_packed_array_elements_in_an_initial_block() {
     psel("psel_elem_initial", 4);
 }
+
+#[test]
+fn wide_four_state_rams_have_a_per_array_x_bit() {
+    let out = reducer("xarr_wide_ram", true);
+    // LRM 6.8/7.4.6 goldens: before any write the RAM reads X; after known data everywhere it reads known data
+    assert!(out.contains("p0 "), "{out}");
+    let src = last_source();
+    assert!(
+        src.contains("fn xat"),
+        "no per-array bit in the generated code"
+    );
+}
+
+#[test]
+fn long_narrow_arrays_and_whole_array_copies_have_a_per_array_x_bit() {
+    let out = reducer("xarr_narrow_long", true);
+    assert!(out.contains("a0 "), "{out}");
+    // a long array read at a run-time index has a fast body now (it had none: "too long for the entry test")
+    assert!(
+        last_source().contains("fn xat"),
+        "no per-array bit in the generated code"
+    );
+}
+
+#[test]
+fn testbench_stores_into_four_state_arrays_set_their_bit() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xarr_event.sv");
+    // x0: the arrays start known, so the bit is clear until an X is stored
+    let d = elaborate_with(&path, true, true);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xarr_event");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        got.1.contains("e1 rm=xxxxxxxxxxxxxxxxxxxxxxxxx"),
+        "{}",
+        got.1
+    );
+}
+
+/// The design `name` run natively with a rule of the per-array X bit broken (`CARC_XARR_UNSAFE`, generation time,
+/// unsound): it must differ from the interpreter, else the reducer cannot see the rule.
+fn broken_xarr_rule(name: &str, rule: &str, x0: bool) {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_XARR_UNSAFE", rule);
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, x0);
+    let want = interp_x(&d);
+    let got = run_generated(&d, &format!("{name}_no_{rule}"));
+    unsafe { std::env::remove_var("CARC_XARR_UNSAFE") };
+    assert_ne!(
+        want, got,
+        "breaking the `{rule}` rule changed nothing: the reducer cannot see it"
+    );
+}
+
+#[test]
+fn without_setting_the_bit_on_a_four_state_store_the_wide_ram_reducer_fails() {
+    broken_xarr_rule("xarr_wide_ram", "noset", true);
+}
+
+#[test]
+fn without_setting_the_bit_on_a_testbench_store_the_event_reducer_fails() {
+    broken_xarr_rule("xarr_event", "noevent", true);
+}
+
+#[test]
+fn a_rescan_that_clears_without_looking_fails_the_wide_ram_reducer() {
+    broken_xarr_rule("xarr_wide_ram", "blind", false);
+}

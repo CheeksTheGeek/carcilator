@@ -307,8 +307,11 @@ pub(crate) fn rewrite(src: &str, vars: &[(usize, u32)]) -> Result<String, String
             // a read builds a temporary: a mutation through it would be lost without a word, so the
             // emitter of such a site must name the planes itself
             if let Some(why) = mutation_through(src, r0, end) {
+                let from = src.floor_char_boundary(r0.saturating_sub(60));
+                let to = src.ceil_char_boundary((end + 40).min(src.len()));
                 return Err(format!(
-                    "{recv}.{fc}{n} of a split two-plane variable is mutated in place ({why})"
+                    "{recv}.{fc}{n} of a split two-plane variable is mutated in place ({why}): {:?}",
+                    &src[from..to]
                 ));
             }
             // `R.v<N> != P` against a packed value (the shadow of a non-blocking target): compare the planes

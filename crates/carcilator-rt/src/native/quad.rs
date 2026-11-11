@@ -628,6 +628,18 @@ pub fn stq_wide(f: &mut [u64], b: &BitVec, w: u32) {
     f[k + n..].fill(0);
 }
 
+/// The first `K` limbs of `a` (the value plane of a wide two-plane array element read in place by a fast body).
+#[inline(always)]
+pub fn w_head<const K: usize>(a: &[u64]) -> [u64; K] {
+    let mut r = [0u64; K];
+    let mut i = 0;
+    while i < K {
+        r[i] = a[i];
+        i += 1;
+    }
+    r
+}
+
 /// The packed wide two-plane field (`2K` limbs: the value limbs, then the unknown limbs) of the two planes of a
 /// split variable (`qv<N>`, `qx<N>`: `K` limbs each).
 #[inline(always)]
@@ -779,6 +791,18 @@ pub fn xb_verify_bits<const N: usize>(xb: &[u8; N], nz: &[(usize, bool)], what: 
         assert!(
             set == *z,
             "xb invariant ({what}): bit {b} is {set}, unknown plane non-zero is {z}"
+        );
+    }
+}
+
+/// [`xb_verify_bits`] for a two-plane array (lane v8-xarr): the bit of each entry is set whenever the array has an
+/// unknown bit (`nz[i]`); a set bit over an array with none is allowed (the clearing is a lazy rescan).
+pub fn xb_verify_sup<const N: usize>(xb: &[u8; N], nz: &[(usize, bool)], what: &str) {
+    for (b, z) in nz {
+        let set = xb[b >> 3] & (1u8 << (b & 7)) != 0;
+        assert!(
+            set || !*z,
+            "xb array invariant ({what}): bit {b} is clear but an element has an unknown bit"
         );
     }
 }

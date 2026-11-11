@@ -96,7 +96,7 @@ pub fn fold_bit_lanes(d: &mut Design, traced: bool) -> Stats {
                 }
             }
         }
-        lanes(types, def, &mut removed, &mut st);
+        lanes(types, def, hier, &mut removed, &mut st);
         if removed.iter().any(|r| *r) {
             remove_procs(def, &removed);
         }
@@ -615,6 +615,27 @@ fn wires(
         for d in &c.drivers {
             touched.insert(d.0);
         }
+        if std::env::var_os("CARC_BITLANE_NAMES").is_some() {
+            let rb0 = &def.bodies[def.procs[carc_ir::ProcId::new(c.reader)].body];
+            let dn = rb0.blocks[rb0.entry]
+                .ops
+                .iter()
+                .find_map(|&v| match &rb0.values[v].op {
+                    Op::Write { place, .. } => {
+                        let mut n = String::new();
+                        carc_opt::util::place_vars(place, &mut |x| n = def.vars[x].name.as_str().to_string());
+                        Some(n)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_default();
+            eprintln!(
+                "bitlane wire {} ({} parts) -> {}",
+                def.vars[c.g].name.as_str(),
+                c.drivers.len(),
+                dn
+            );
+        }
         // the cloned parts, MSB first
         let rbid = def.procs[carc_ir::ProcId::new(c.reader)].body;
         let mut parts: Vec<(ValueId, u32)> = Vec::new();
@@ -773,6 +794,8 @@ struct Lane {
     offs: Vec<u64>,
     /// The select (index in `offs`) must not advance (a multiplexer condition).
     fixed: Vec<bool>,
+    /// The variables the expression reads.
+    leaves: Vec<VarId>,
 }
 
 fn two_state_w(types: &TypeTable, body: &Body, v: ValueId) -> Option<u32> {
@@ -881,6 +904,7 @@ fn lane_of(
         sig: l.0,
         offs: l.1,
         fixed: l.2,
+        leaves: l.3,
     })
 }
 
@@ -1005,13 +1029,135 @@ impl Emit<'_> {
     }
 }
 
+/// Strongly connected components of the combinational dependence graph on variables (an edge
+/// from every variable a process reads to every variable it writes; processes that wait for an
+/// edge are sequential and add none). Returns the component of each variable.
+fn scc(def: &carc_ir::Definition, removed: &[bool]) -> Vec<u32> {
+    let nv = def.vars.len();
+    let np = def.procs.len();
+    let n = nv + np;
+    let mut adj: Vec<Vec<u32>> = vec![Vec::new(); n];
+    for (pid, p) in def.procs.iter_enumerated() {
+        if removed[pid.index()] {
+            continue;
+        }
+        let comb = match p.kind {
+            carc_ir::ProcKind::ContAssign
+            | carc_ir::ProcKind::AlwaysComb
+            | carc_ir::ProcKind::AlwaysLatch => true,
+            carc_ir::ProcKind::Always => match &p.sens {
+                Sensitivity::Implicit => true,
+                Sensitivity::Explicit(e) => e
+                    .terms
+                    .iter()
+                    .any(|t| !matches!(t.edge, carc_ir::Edge::Pos | carc_ir::Edge::Neg)),
+                Sensitivity::None => false,
+            },
+            _ => false,
+        };
+        if !comb {
+            continue;
+        }
+        let pn = (nv + pid.index()) as u32;
+        let body = &def.bodies[p.body];
+        for blk in body.blocks.iter() {
+            for &v in &blk.ops {
+                let op = &body.values[v].op;
+                match op {
+                    Op::Read(pl) => {
+                        carc_opt::util::place_vars(pl, &mut |x| adj[x.index()].push(pn))
+                    }
+                    Op::Write { place, .. } => {
+                        carc_opt::util::place_vars(place, &mut |x| adj[pn as usize].push(x.index() as u32))
+                    }
+                    _ => carc_opt::util::op_places(op, &mut |pl| {
+                        carc_opt::util::place_vars(pl, &mut |x| {
+                            adj[x.index()].push(pn);
+                            adj[pn as usize].push(x.index() as u32);
+                        })
+                    }),
+                }
+            }
+        }
+    }
+    // iterative Tarjan
+    let mut index = vec![u32::MAX; n];
+    let mut low = vec![0u32; n];
+    let mut on = vec![false; n];
+    let mut comp = vec![u32::MAX; n];
+    let mut stack: Vec<u32> = Vec::new();
+    let mut next = 0u32;
+    let mut ncomp = 0u32;
+    for root in 0..n {
+        if index[root] != u32::MAX {
+            continue;
+        }
+        let mut call: Vec<(u32, usize)> = vec![(root as u32, 0)];
+        index[root] = next;
+        low[root] = next;
+        next += 1;
+        stack.push(root as u32);
+        on[root] = true;
+        while let Some(&mut (v, ref mut k)) = call.last_mut() {
+            let vi = v as usize;
+            if *k < adj[vi].len() {
+                let w = adj[vi][*k] as usize;
+                *k += 1;
+                if index[w] == u32::MAX {
+                    index[w] = next;
+                    low[w] = next;
+                    next += 1;
+                    stack.push(w as u32);
+                    on[w] = true;
+                    call.push((w as u32, 0));
+                } else if on[w] {
+                    low[vi] = low[vi].min(index[w]);
+                }
+            } else {
+                if low[vi] == index[vi] {
+                    loop {
+                        let w = stack.pop().expect("stack") as usize;
+                        on[w] = false;
+                        comp[w] = ncomp;
+                        if w == vi {
+                            break;
+                        }
+                    }
+                    ncomp += 1;
+                }
+                call.pop();
+                if let Some(&(u, _)) = call.last() {
+                    let ui = u as usize;
+                    low[ui] = low[ui].min(low[vi]);
+                }
+            }
+        }
+    }
+    // a variable on a cycle (a tree stored in one vector: bits of it are read by the processes that
+    // write other bits of it) gets the component `u32::MAX - 1`, so no two such variables compare equal
+    // to a variable off every cycle; the caller treats it as "do not merge"
+    let mut size = vec![0u32; ncomp as usize];
+    for c in comp.iter() {
+        size[*c as usize] += 1;
+    }
+    let mut out: Vec<u32> = comp[..nv].to_vec();
+    for v in 0..nv {
+        if size[comp[v] as usize] > 1 {
+            out[v] = u32::MAX;
+        }
+    }
+    out
+}
+
 /// Pass B on one definition.
 fn lanes(
     types: &mut TypeTable,
     def: &mut carc_ir::Definition,
+    hier: &HashSet<usize>,
     removed: &mut [bool],
     st: &mut Stats,
 ) {
+    let comp = scc(def, removed);
     let driven: HashSet<usize> = def.drives.iter().map(|(p, _)| p.index()).collect();
     let shared = shared_bodies(def);
     // normalise every simple assignment into a lane
@@ -1026,6 +1172,17 @@ fn lanes(
         let Some(l) = lane_of(types, def, pid, store) else {
             continue;
         };
+        // a lane whose sources depend on its destination (a loop through other processes, or
+        // through another instance) would become one process that is its own cone
+        let d = l.dst.index();
+        if hier.contains(&d)
+            || comp[d] == u32::MAX
+            || l.leaves
+                .iter()
+                .any(|x| hier.contains(&x.index()) || comp[x.index()] == u32::MAX)
+        {
+            continue;
+        }
         groups
             .entry((l.dst.index(), l.w, l.sig.clone()))
             .or_default()
@@ -1079,6 +1236,17 @@ fn lanes(
             }
             let n = j - i;
             if n >= 2 {
+                if std::env::var_os("CARC_BITLANE_NAMES").is_some() {
+                    eprintln!(
+                        "bitlane lanes {} x{} w{} bits [{}..{}] leaves {:?}",
+                        def.vars[g[i].dst].name.as_str(),
+                        n,
+                        g[i].w,
+                        g[i].dlsb,
+                        g[i].dlsb + (n as u64) * w,
+                        delta
+                    );
+                }
                 merge(types, def, &g[i..j], &delta);
                 for l in &g[i + 1..j] {
                     removed[l.pid] = true;

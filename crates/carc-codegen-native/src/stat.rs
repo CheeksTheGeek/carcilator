@@ -7317,9 +7317,14 @@ fn plan_with(
                 // branch per output, one read-modify-write per word instead of one per output).
                 let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
                 let marks_at = a.len();
+                // a one-bit mask is a shift of the flag (`CARC_NO_SHIFT_MARK=1` keeps the mask form)
+                let shift_marks = late && std::env::var_os("CARC_NO_SHIFT_MARK").is_none();
                 for (gi, (parts, js)) in groups.iter().enumerate() {
                     if late {
-                        let _ = write!(a, "let c{gi} = (f{gi} as u64).wrapping_neg(); ");
+                        let need_c = !shift_marks || parts.values().any(|m| m.count_ones() != 1);
+                        if need_c {
+                            let _ = write!(a, "let c{gi} = (f{gi} as u64).wrapping_neg(); ");
+                        }
                     } else {
                         let diff: Vec<String> = js
                             .iter()
@@ -7332,10 +7337,12 @@ fn plan_with(
                         );
                     }
                     for (k, m) in parts {
-                        terms
-                            .entry(*k)
-                            .or_default()
-                            .push(format!("(c{gi} & {m:#x}u64)"));
+                        let t = if shift_marks && m.count_ones() == 1 {
+                            format!("((f{gi} as u64) << {})", m.trailing_zeros())
+                        } else {
+                            format!("(c{gi} & {m:#x}u64)")
+                        };
+                        terms.entry(*k).or_default().push(t);
                     }
                 }
                 let keys: BTreeSet<(&str, usize)> =
@@ -7357,7 +7364,11 @@ fn plan_with(
                     if gdm.is_empty() {
                         continue;
                     }
-                    let _ = write!(a, "if c{gi} != 0 {{ ");
+                    if shift_marks {
+                        let _ = write!(a, "if f{gi} {{ ");
+                    } else {
+                        let _ = write!(a, "if c{gi} != 0 {{ ");
+                    }
                     for (w, e) in gdm {
                         let _ = write!(a, "s.cm[{w}] |= {e}; ");
                     }

@@ -3259,20 +3259,22 @@ fn plan_with(
                 let f = fp(i, pre, *v);
                 // `CARC_DQ_UNSAFE=order` (generation time; UNSOUND, for the reducer that proves the rule): a two-plane
                 // target is stored in place whatever clocked units read it
-                let unordered = unsafe_dq("order") && quad_w(d, *o, carc_ir::VarId::new(*v)).is_some();
+                let unordered =
+                    unsafe_dq("order") && quad_w(d, *o, carc_ir::VarId::new(*v)).is_some();
                 let ok = clocked_count.get(&key) == Some(&1)
                     && writers[&f].len() == 1
                     && writers[&f][0].1
-                    && (unordered || readers.get(&f).is_none_or(|r| {
-                        r.iter().all(|k| {
-                            *k == key
-                                || (ordered
-                                    && pos_last
-                                        .get(k)
-                                        .zip(pos_first.get(&key))
-                                        .is_some_and(|(rl, wf)| rl < wf))
-                        })
-                    }));
+                    && (unordered
+                        || readers.get(&f).is_none_or(|r| {
+                            r.iter().all(|k| {
+                                *k == key
+                                    || (ordered
+                                        && pos_last
+                                            .get(k)
+                                            .zip(pos_first.get(&key))
+                                            .is_some_and(|(rl, wf)| rl < wf))
+                            })
+                        }));
                 let e = elig
                     .entry((i.def.index(), u.unit.index()))
                     .or_default()
@@ -3364,7 +3366,8 @@ fn plan_with(
             let uname = format!("u{di}_{ui}");
             let quad_unit = quad_units.contains(&(di, ui));
             // (an in-place store that the emitter cannot express leaves the unit as the first emission made it)
-            let emitted = match build(quad_unit, &direct_q).function_io_g(&uname, FMode::Unit, None) {
+            let emitted = match build(quad_unit, &direct_q).function_io_g(&uname, FMode::Unit, None)
+            {
                 Err(_) if direct.is_empty() => continue,
                 e => e?,
             };
@@ -8500,7 +8503,9 @@ fn plan_with(
                     && let Some(free) = free_locals(&slow_full)
                 {
                     let is_flag = |n: &str| {
-                        n.len() > 1 && n.starts_with('f') && n[1..].bytes().all(|c| c.is_ascii_digit())
+                        n.len() > 1
+                            && n.starts_with('f')
+                            && n[1..].bytes().all(|c| c.is_ascii_digit())
                     };
                     // a cluster-internal variable (`fv<N>`) the sequence uses: declared again in the function
                     let fvar = |n: &str| -> Option<usize> {
@@ -8512,7 +8517,10 @@ fn plan_with(
                         .all(|n| n == "s" || n == "k" || is_flag(n) || fvar(n).is_some())
                     {
                         let flags: Vec<&String> = free.iter().filter(|n| is_flag(n)).collect();
-                        let mut decl: String = flags.iter().map(|f| format!("let mut {f} = false; ")).collect();
+                        let mut decl: String = flags
+                            .iter()
+                            .map(|f| format!("let mut {f} = false; "))
+                            .collect();
                         for n in free.iter().filter_map(|n| fvar(n)) {
                             let w = nat_top[&n];
                             let _ = write!(decl, "let mut fv{n}: {} = {}; ", tyd(w), zero(w));
@@ -9417,7 +9425,9 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     set.iter()
                         .map(|(byte, mask)| {
                             (0..8)
-                                .filter(|i| mask & (1u8 << i) != 0 && live.contains(&(byte * 8 + i)))
+                                .filter(|i| {
+                                    mask & (1u8 << i) != 0 && live.contains(&(byte * 8 + i))
+                                })
                                 .count()
                         })
                         .sum::<usize>()
@@ -9478,7 +9488,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         for (c, chunk) in xs.sets.chunks(128).enumerate() {
             let mut body = String::new();
             for (j, set) in chunk.iter().enumerate() {
-                let bits: Vec<String> = set.iter().map(|(b, m)| format!("({b}, {m:#x}u8)")).collect();
+                let bits: Vec<String> = set
+                    .iter()
+                    .map(|(b, m)| format!("({b}, {m:#x}u8)"))
+                    .collect();
                 let _ = writeln!(
                     body,
                     "    carcilator_rt::native::quad::xb_verify_set(&s.xb, &[{}], s.cx[{}], what);",
@@ -12599,9 +12612,9 @@ impl XSets {
 /// are not variables. `None` when the text holds a construct the scan does not follow (a closure, a `for` binding).
 fn free_locals(text: &str) -> Option<BTreeSet<String>> {
     const SKIP: [&str; 31] = [
-        "let", "mut", "if", "else", "true", "false", "as", "for", "in", "while", "loop", "break", "continue",
-        "return", "match", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128",
-        "isize", "bool", "ref", "unsafe", "None",
+        "let", "mut", "if", "else", "true", "false", "as", "for", "in", "while", "loop", "break",
+        "continue", "return", "match", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16",
+        "i32", "i64", "i128", "isize", "bool", "ref", "unsafe", "None",
     ];
     let b = text.as_bytes();
     let id = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
@@ -12807,7 +12820,10 @@ mod mentions_tests {
     fn free_locals_names_the_locals_a_slow_sequence_needs_from_its_function() {
         let seq = "let xo1 = (s.cx[3] as u64) != 0; let mut ox0: u8 = 0; if carcilator_rt::native::quad::xl(xo1) { ox0 = carcilator_rt::native::quad::xld(&s.g9.qx381); } u0_313(s); let o8 = s.g6.qv23434; u0_11370(s); f3 |= s.g6.qv23434 != o8; 'u5: { let v0: u8 = s.g1.qv2 as u8; fv7 = v0; break 'u5; } lg4(s, lmf);";
         let free = free_locals(seq).unwrap();
-        let want: BTreeSet<String> = ["s", "f3", "fv7", "lmf"].iter().map(|x| x.to_string()).collect();
+        let want: BTreeSet<String> = ["s", "f3", "fv7", "lmf"]
+            .iter()
+            .map(|x| x.to_string())
+            .collect();
         assert_eq!(free, want);
         // a closure or a `for` binding is not followed
         assert!(free_locals("x.iter().fold(0u64, |a, e| a | *e);").is_none());

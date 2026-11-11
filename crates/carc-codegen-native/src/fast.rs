@@ -2588,7 +2588,10 @@ impl<'a> Fast<'a> {
     /// could read one by a route this scan does not see keeps every shadow), and writes only by whole-statement
     /// non-blocking assignments (no delay, no lvalue concatenation).
     fn plan_dq(&mut self, entry: BlockId) {
-        if self.direct_q.is_empty() || std::env::var_os("CARC_NO_DQ").is_some() || self.proc.is_some() {
+        if self.direct_q.is_empty()
+            || std::env::var_os("CARC_NO_DQ").is_some()
+            || self.proc.is_some()
+        {
             return;
         }
         let mut ok: std::collections::HashSet<(String, usize)> =

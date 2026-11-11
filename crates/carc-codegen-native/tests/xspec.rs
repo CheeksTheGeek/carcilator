@@ -404,10 +404,7 @@ fn a_cluster_fast_branch_clears_unknown_planes_in_its_epilogue() {
         "the fast bodies are not inlined into the cluster"
     );
     // the epilogue is one test of the bitmap, then the clears
-    assert!(
-        src.contains("xbc(s, "),
-        "no epilogue clears"
-    );
+    assert!(src.contains("xbc(s, "), "no epilogue clears");
 }
 
 /// A cluster with a unit that can create X from known inputs (an out-of-range select or index): its fast branch is
@@ -755,6 +752,9 @@ fn without_the_counters_rising_the_cluster_reducers_fail() {
         let want = interp_x(&d);
         let got = run_generated(&d, &format!("{name}_noinc"));
         unsafe { std::env::remove_var("CARC_XCOUNT_UNSAFE") };
-        assert_ne!(want, got, "{name}: counters that never rise changed nothing");
+        assert_ne!(
+            want, got,
+            "{name}: counters that never rise changed nothing"
+        );
     }
 }

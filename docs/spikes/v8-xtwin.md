@@ -227,3 +227,12 @@ Changes (generation-time switches off with `CARC_NO_*`, one reducer each, red wi
 5. **Whole-store X checks deduplicated in a fast body** (`fast.rs` `dedup_xmarks`): of several whole stores of one variable on one path only the first keeps its check (block structure decides dominance; an arm of a `match` without braces counts for nothing). `CARC_NO_XDEDUP=1` off, `CARC_XDEDUP_UNSAFE=1` (a branch's check counts after the branch) turns the reducer red.
 
 Not done / measured and dropped: the clocked-unit wrapper change test (`wrap_snap`/`wrap_ne`) rewritten with one bitmap byte read before and after the call: -0.8 M of 4.4 G, dropped (LLVM already emits the same code); the four-state crates at `opt-level = 2` instead of 1: -0.1 % (x0), -0.7 % (default), not worth the build time. The 9 persistent-X clusters stay the bulk of the default's excess (`dc_x` 0.96 G + `_s` 0.62 G + `_f` 0.33 G of the 2.4 G over two-state): their bodies are plane arithmetic at about 3x the instructions of the two-state text per operation and run 1.5x as often as in two-state (genuine X/known transitions of the RAM macros' `Q <= 'x`, the debug and CSR paths); making them cheaper needs a different representation of X-live data paths, not a cheaper emitter. dc215 (the reset tree) runs 101 364 times against 6 in two-state, `dc225`/`dc228` 50 000 times against about none: the inputs that toggle are not found yet.
+
+## 7. Continued in v8-xpers (run counts explained, cluster size, bail flags)
+
+The run counts of 6 (dc215 / dc225 / dc228 / dc380) are explained in `docs/spikes/v8-xpers.md` section 1: the extra runs are not X events (the unknown
+plane of an input changes a handful of times per input); one was a spurious wake-up (a bailing cluster flagged every output changed, fixed), one a copy
+of a two-state clock read by four-state clock variables (genuine events, avoidable work), one the I-cache read logic that follows the fetch address of
+every cycle (genuine). The cost of the persistent-X clusters was mostly the 32-unit slow sequence: clusters of 10 steps for four-state designs take the
+LRM default from 5.82 G to 4.68 G instructions.
+

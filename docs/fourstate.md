@@ -943,3 +943,15 @@ sequence compares their unknown planes (`CARC_NO_XCLEAN=1`); index-select loops 
 out-of-line slow sequence returns its changed flags in a `u64`. EL2 dhry +iterations=100 instructions:u: x0 6.145 G -> 4.845 G (two-state 3.448 G, 1.405x; cycles
 1.34x -> 1.03x of Verilator two-state), LRM default 7.310 G -> 6.211 G (cycles 1.78x -> 1.45x). Targets (x0 <= 1.15x, default < 1.0x Verilator) are not met; the
 rest is live X from the RAM macros (about 1.1 G), copy variables the two-state build forwards (about 0.25 G) and the wrapper/`static_eval` scaffolding.
+
+## Persistent X: cluster size, bail flags, unit entry tests (lane v8-xpers)
+
+Full account: `docs/spikes/v8-xpers.md`. Three changes, all in the four-state emitter (the `--two-state` generated code of EL2 and BlackParrot 1x1 is
+byte-identical to the base): a design with two-plane variables is scheduled in clusters of 10 steps instead of 32 (`cluster_steps`, `XCLUSTER_STEPS`;
+`CARC_CLUSTER` overrides; two-state keeps 32), because a cluster in its slow sequence runs the entry test and the four-state body of every unit it
+holds and the I-cache/ICCM read paths of EL2 at the LRM default are slow in 80 % of their cluster runs; a cluster whose fast branch bails no longer flags every
+output group changed (the block diff and the slow sequence's own flags decide for the groups in region blocks; `CARC_NO_BAILFLAGS=1`), which woke the
+readers of unchanged outputs at every run; the entry test of a dual unit merges the bitmap bits of its variables by 8-byte word (`CARC_NO_UXWORD=1`).
+`CARC_XWAKE=<clusters|all>` (generation time) is the instrument of the run counts: per cluster and input, runs with no input changed, with an input
+changed and no output, with an output changed. EL2 dhry +iterations=100 instructions:u: LRM default 5.823 G -> 4.681 G, x0 4.353 G -> 4.103 G, E902 cmark
++iterations=20 4.446e11 -> 3.615e11.

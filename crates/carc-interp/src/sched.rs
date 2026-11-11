@@ -754,6 +754,13 @@ impl<'d> Interp<'d> {
             self.meta[tid].snap = Some(locs.iter().map(|l| self.get_loc(l)).collect());
         }
         self.activations += 1;
+        if let Some(st) = self.stat_runs.as_mut() {
+            *st.runs.entry(tid).or_insert(0) += 1;
+            st.total += 1;
+            if st.total.is_multiple_of(1 << 18) {
+                self.stat_dump("activations");
+            }
+        }
         let limit = if self.opts.max_activations == 0 {
             50_000_000
         } else {
@@ -2050,6 +2057,7 @@ impl<'d> Interp<'d> {
                 break;
             };
             let items = self.timeq.remove(&t).unwrap_or_default();
+            self.stat_step();
             self.ctx.time = t;
             self.activations = 0;
             self.steps = 0;
@@ -2057,6 +2065,64 @@ impl<'d> Interp<'d> {
             self.release_items(items);
         }
         self.run_finals()
+    }
+
+    /// `CARC_RT_STATS`: record the end of a time step; every `CARC_RT_STATS` window of 500 steps print the
+    /// busiest processes and the time stamps.
+    pub(crate) fn stat_step(&mut self) {
+        let Some(mut st) = self.stat_runs.take() else {
+            return;
+        };
+        st.times.push((self.ctx.time, self.activations));
+        self.stat_runs = Some(st);
+        if self
+            .stat_runs
+            .as_ref()
+            .is_some_and(|st| st.times.len() as u64 >= self.stat_window)
+        {
+            self.stat_dump("window");
+        }
+    }
+
+    fn stat_dump(&mut self, why: &str) {
+        let Some(mut st) = self.stat_runs.take() else {
+            return;
+        };
+        {
+            let tot: u64 = st.times.iter().map(|x| x.1).sum();
+            eprintln!(
+                "STAT {why}: steps={} activations={} t_now={} act_in_step={} steps_in_step={}",
+                st.times.len(),
+                tot,
+                self.ctx.time,
+                self.activations,
+                self.steps
+            );
+            let mut v: Vec<(usize, u64)> = st.runs.iter().map(|(a, b)| (*a, *b)).collect();
+            v.sort_by_key(|x| std::cmp::Reverse(x.1));
+            for (tid, n) in v.into_iter().take(14) {
+                let what = match self.meta[tid].proc_info.as_ref() {
+                    Some(pi) => {
+                        let b = pi.body;
+                        let loc = b.blocks[b.entry].ops.first().map(|v| b.values[*v].loc);
+                        let (f, l) = loc.map(|x| self.fileline(x)).unwrap_or_default();
+                        format!("inst={} {}:{} {:?}", pi.inst.index(), f, l, pi.kind)
+                    }
+                    None => "(no proc)".to_string(),
+                };
+                eprintln!("STAT   tid={tid} runs={n} {what}");
+            }
+            let tv: Vec<String> = st
+                .times
+                .iter()
+                .take(24)
+                .map(|x| format!("{}:{}", x.0, x.1))
+                .collect();
+            eprintln!("STAT   first steps (time:activations) {}", tv.join(" "));
+            st.times.clear();
+            st.runs.clear();
+        }
+        self.stat_runs = Some(st);
     }
 
     /// Move the items of a time slot into the regions they run in.
@@ -2530,6 +2596,14 @@ impl<'d> Interp<'d> {
 }
 
 /// Marks the driver id of a procedural process (`initial`, `always`).
+/// `CARC_RT_STATS` window counters of the interpreter.
+#[derive(Default)]
+pub(crate) struct StepStats {
+    pub runs: HashMap<usize, u64>,
+    pub times: Vec<(u64, u64)>,
+    pub total: u64,
+}
+
 pub(crate) const PROC_DRIVER: usize = 1 << 41;
 
 /// Resolve the drivers of a net bit by bit (IEEE 1800-2023 section 28.12 for the strength-free

@@ -759,3 +759,45 @@ Also ported from lane v8-xfast dd35a60e: wide two-plane packs/stores with consta
 
 Measured (EL2 dhry +iterations=100, instructions:u): two-state 3.428e9; `--x-initial 0` 7.096e9 (was 8.22e9 stage C stats build); LRM default
 with the TRST testbench fix 1.170e10; E902 cmark +iterations=20 LRM default 7.02e11 (two-state 1.985e11). Stdout identical to two-state.
+
+## Caliptra four-state at "0.3 clock cycles per second" (lane v8-calx)
+
+Base 41888b61, builds on CPUs 12-15 (`taskset`), default LRM (four-state, initial X). New diagnostics behind the stats switches:
+`CARC_RT_STATS=<window>` in the interpreter (per-process run counts and activations per time step, printed every `window` steps or
+2^18 activations) and `CARC_RT_STEPLOG=<from>[:<n>]` in the native kernel (per time step: runs, static-comb passes, static evals; for
+`n` steps from tick `from` the event sequence, the dirty cells behind each pass, the wake edges and the waits of the non-persistent
+threads, then the run ends).
+
+**The premise was wrong: nothing re-triggers.** The "80 time steps/s, 0.3 cycles/s, 120 settle steps per edge" came from a probe on
+`Kernel::run_preponed`, which is entered more often than once per time step, and from the interpreter's own speed. Measured:
+
+| engine | time per clock edge | speed |
+|---|---|---|
+| interpreter | 13 k to 27 k activations per half period, every process 1 to 2 times (`CARC_RT_STATS`), no zero-delay loop | 12 k activations/s, about 0.4 cycles/s (hello would take hours) |
+| native, four-state default | posedge 3 987 thread runs (3 789 distinct threads), 8 to 23 static-comb passes, 2 static evals; negedge 842 runs, 1 pass, 2 evals; time 0 once: 32 127 runs, 4 522 passes | 85 time steps/s = 42 cycles/s (Verilator: about 1 400) |
+
+Occasionally one step carries a long ripple of dynamic threads each followed by a comb pass (t=9050: 177 threads writing one cell,
+531 passes); it is a dependency chain through forced-dynamic units, not a loop, and it settles. LRM 4.4/4.5/9.2.2.2 need no
+repeated evaluation beyond that chain, and none is oscillating, so there is no change-detection artifact to fix (nothing was
+changed in semantics for speed).
+
+**What did go wrong in native: the default build never leaves the first AXI write.** The run is not slow; the testbench stops after
+`SoC: Writing obfuscated UDS` (awvalid stays 1, DUT `req_valid=1 req_ready=0 txn_active=1`, the BFM never reaches its `fork`). The
+interpreter completes each write in 3 cycles. The same BFM tasks with the real `axi_sub`, `soc_ifc_arb`, a gated clock, wrapper
+levels and calls through an interface port all pass natively as reducers (kept out of the tree: they never failed). The hang depends
+on the generated world layout: adding one `$display` inside the `do @(posedge clk) while(!awready)` loop (it changes the
+group layout, the clock moves from group g51 to g0) makes the native model run to `$finish`: 157 s wall, 157 s user, `TESTCASE PASSED`,
+`mcycle = 4731`, stdout equal to Verilator's except the `BOOTFSM_GO` line (the testbench draws `$urandom_range(1,0)` for the
+breakpoint, 1 here and in the interpreter, 0 in Verilator) and the file path. Not found: the layout-dependent defect itself.
+The clean testbench still hangs; localising it needs a layout-preserving probe (no source change), e.g. the waiter dump of
+`CARC_RT_STEPLOG` on a build whose testbench is untouched.
+
+**`unique case` warning at time 0 (fixed).** `entropy_src_reg_top.sv:3825` is a `unique case` on a selector that is X when the
+always_comb first runs and known later in the same time step. LRM 12.5.3.1: a violation check "shall be immune to false violation
+reports due to zero-delay glitches"; the report matures in the Observed region and is discarded when the process is resumed (12.4.2.1
+flush point). The interpreter was right. Native flushed in the unit entry only; a dual cluster calls the fast body directly, so a
+pending report of an earlier four-state run survived. `add_flush` now flushes in both bodies of a dual unit. Reducers
+`xspec_unique_flush.sv` (red before: native printed the report, interpreter did not) and `xspec_unique_persist.sv` (a selector
+that stays X to the end of the step is still reported once), tests in `tests/xspec.rs`. Verified on Caliptra: no warning.
+
+Build (one run each, 36 crates): 1 273 s wall / 4 353 user / 5.8 GB, with the instrumented testbench 1 555 s / 5 197 s.

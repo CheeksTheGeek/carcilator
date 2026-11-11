@@ -1257,3 +1257,12 @@ mod pack_tests {
         go::<9, 18>();
     }
 }
+
+/// `CARC_XB_CHECK`: the counter `cx` of a set of bitmap bits (`(byte, mask)`) equals the number of its set bits.
+pub fn xb_verify_set<const N: usize>(xb: &[u8; N], bits: &[(usize, u8)], cx: u32, what: &str) {
+    let cnt: u32 = bits.iter().map(|(b, m)| (xb[*b] & *m).count_ones()).sum();
+    assert!(
+        cnt == cx,
+        "xb counter invariant ({what}): counter {cx} but {cnt} bits set in the set {bits:?}"
+    );
+}

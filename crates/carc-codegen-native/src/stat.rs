@@ -4293,11 +4293,22 @@ fn plan_with(
                     }
                 }
                 let ws: Vec<String> = words.iter().map(|w| format!("{w:#x}")).collect();
+                // (the counters of set bits per tested set: `XCX_F`/`XCX_I` are replaced when the sets are known)
+                let cx = if crate::fast::xcount_on() {
+                    "    pub cx: [u32; /*XCX_N*/],\n"
+                } else {
+                    ""
+                };
+                let cxi = if crate::fast::xcount_on() {
+                    "            cx: /*XCX_I*/,\n"
+                } else {
+                    ""
+                };
                 fields = format!(
-                    "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{fields}"
+                    "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{cx}{fields}"
                 );
                 inits = format!(
-                    "            xn: {cnt},\n            xb: [{}],\n            nb: [0u8; {nw}],\n{inits}",
+                    "            xn: {cnt},\n            xb: [{}],\n            nb: [0u8; {nw}],\n{cxi}{inits}",
                     ws.join(", ")
                 );
             }
@@ -6524,6 +6535,8 @@ fn plan_with(
     let mut fuse_unit: HashMap<usize, crate::fuse::UnitBody> = HashMap::new();
     let mut fuse_locals: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); ncl];
     let mut fast_plans: Vec<Option<FastCl>> = (0..ncl).map(|_| None).collect();
+    // the sets of X-present bits the clusters test, each with a counter of its set bits (`xcount`)
+    let mut xs = XSets::default();
     if fuse_on {
         let fuse_ops: usize = std::env::var("CARC_FUSE_OPS")
             .ok()
@@ -8182,7 +8195,7 @@ fn plan_with(
                     }
                 }
                 let any = if all_bits {
-                    format!("({}) != 0", crate::fast::xb_any("s", &bits))
+                    format!("({}) != 0", xs.any(&bits))
                 } else {
                     "true".to_string()
                 };
@@ -8396,13 +8409,14 @@ fn plan_with(
                             .map_or(String::new(), |(_, gi, _)| format!(" f{gi} = true;"));
                         let _ = write!(
                             body,
-                            "if carcilator_rt::native::quad::xb_clr(&mut s.xb, &mut s.xn, {b}) {{ {clear}{flag} }} "
+                            "if {} {{ {clear}{flag} }} ",
+                            crate::fast::xb_clr_txt("s", b)
                         );
                     }
                     let _ = write!(
                         fast,
                         "if carcilator_rt::native::quad::xl({} != 0) {{ {body}}} ",
-                        crate::fast::xb_any("s", &bits)
+                        xs.any(&bits)
                     );
                 }
                 if plan.bail {
@@ -8435,7 +8449,7 @@ fn plan_with(
                     }
                 }
                 if !bits.is_empty() {
-                    guard.push(crate::fast::xb_any("s", &bits));
+                    guard.push(xs.any(&bits));
                 }
                 guard.extend(other);
                 if probe_floor("noguard") {
@@ -9322,6 +9336,100 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         ));
         functions += 1;
     }
+    // The counters of the bit sets the clusters test (`xs`): their number, their start values, the tables of which
+    // sets a bit belongs to and the functions that flip a bit and keep the counters (lane v8-xfloor).
+    let mut cx_chk = String::new();
+    if !crate::fast::qsplit_vars().is_empty() && crate::fast::xcount_on() {
+        let nbits = crate::fast::xb_words() * 8;
+        let n = xs.sets.len();
+        let init = if crate::ty::x_init() {
+            // every variable starts unknown: each counter starts at the number of bits of its set that name a variable
+            let live: BTreeSet<usize> = crate::fast::qsplit_vars()
+                .iter()
+                .filter_map(|(v, _)| crate::fast::xbit(*v))
+                .collect();
+            let cs: Vec<String> = xs
+                .sets
+                .iter()
+                .map(|set| {
+                    set.iter()
+                        .map(|(byte, mask)| {
+                            (0..8)
+                                .filter(|i| mask & (1u8 << i) != 0 && live.contains(&(byte * 8 + i)))
+                                .count()
+                        })
+                        .sum::<usize>()
+                        .to_string()
+                })
+                .collect();
+            format!("[{}]", cs.join(", "))
+        } else {
+            format!("[0u32; {n}]")
+        };
+        if let Some(t) = def_code.get_mut(&tdi) {
+            *t = t
+                .replacen("/*XCX_N*/", &n.to_string(), 1)
+                .replacen("/*XCX_I*/", &init, 1);
+        }
+        let mut of_bit: Vec<Vec<usize>> = vec![Vec::new(); nbits];
+        for (k, set) in xs.sets.iter().enumerate() {
+            for (byte, mask) in set {
+                for i in 0..8 {
+                    if mask & (1u8 << i) != 0 {
+                        of_bit[byte * 8 + i].push(k);
+                    }
+                }
+            }
+        }
+        let mut offs: Vec<String> = Vec::with_capacity(nbits + 1);
+        let mut list: Vec<String> = Vec::new();
+        for ks in &of_bit {
+            offs.push(list.len().to_string());
+            list.extend(ks.iter().map(|k| k.to_string()));
+        }
+        offs.push(list.len().to_string());
+        let _ = writeln!(
+            code,
+            "static XFO: [u32; {}] = [{}];\nstatic XFL: [u32; {}] = [{}];\n",
+            offs.len(),
+            offs.join(", "),
+            list.len().max(1),
+            if list.is_empty() {
+                "0".to_string()
+            } else {
+                list.join(", ")
+            }
+        );
+        // `CARC_XCOUNT_UNSAFE=noinc` (generation time; UNSOUND, for the reducer that proves the counters load-bearing):
+        // a bit that turns on does not raise the counters of its sets
+        let inc = if std::env::var("CARC_XCOUNT_UNSAFE").is_ok_and(|v| v == "noinc") {
+            ""
+        } else {
+            "for &k in &XFL[lo..hi] { s.cx[k as usize] += 1; }"
+        };
+        let _ = writeln!(
+            code,
+            "#[cold]\n#[inline(never)]\npub fn xflip(s: &mut D{tdi}, b: usize, on: bool) {{\n    s.xb[b >> 3] ^= 1u8 << (b & 7);\n    let (lo, hi) = (XFO[b] as usize, XFO[b + 1] as usize);\n    if on {{\n        s.xn += 1;\n        {inc}\n    }} else {{\n        s.xn -= 1;\n        for &k in &XFL[lo..hi] {{ s.cx[k as usize] -= 1; }}\n    }}\n}}\n\n#[inline(always)]\npub fn xbp(s: &mut D{tdi}, b: usize, on: bool) {{\n    if (s.xb[b >> 3] & (1u8 << (b & 7)) != 0) != on {{\n        xflip(s, b, on);\n    }}\n}}\n\n#[inline(always)]\npub fn xbc(s: &mut D{tdi}, b: usize) -> bool {{\n    if s.xb[b >> 3] & (1u8 << (b & 7)) == 0 {{\n        return false;\n    }}\n    xflip(s, b, false);\n    true\n}}\n"
+        );
+        functions += 3;
+        // the counters against the bitmap, in chunks (`CARC_XB_CHECK`)
+        for (c, chunk) in xs.sets.chunks(128).enumerate() {
+            let mut body = String::new();
+            for (j, set) in chunk.iter().enumerate() {
+                let bits: Vec<String> = set.iter().map(|(b, m)| format!("({b}, {m:#x}u8)")).collect();
+                let _ = writeln!(
+                    body,
+                    "    carcilator_rt::native::quad::xb_verify_set(&s.xb, &[{}], s.cx[{}], what);",
+                    bits.join(", "),
+                    c * 128 + j
+                );
+            }
+            let _ = writeln!(
+                cx_chk,
+                "#[inline(never)]\nfn cx_chk{c}(s: &D{tdi}, what: &str) {{\n{body}}}"
+            );
+        }
+    }
     // `CARC_XB_CHECK=1` (generation time): the X-present bitmap is verified against the unknown planes at the end of
     // every evaluation function (a writer of a plane that forgot the bitmap panics there)
     let (xchk, xchk_fn) = if std::env::var_os("CARC_XB_CHECK").is_some()
@@ -9361,10 +9469,14 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             );
             let _ = writeln!(calls, "    nb_chk{k}(s, what);");
         }
+        let mut calls = calls;
+        for c in 0..xs.sets.len().div_ceil(128) {
+            let _ = writeln!(calls, "    cx_chk{c}(s, what);");
+        }
         (
             true,
             format!(
-                "{fns}#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n{calls}    carcilator_rt::native::quad::xb_verify_count(&s.xb, s.xn, what);\n}}\n"
+                "{fns}{cx_chk}#[inline(never)]\nfn xb_check(s: &D{tdi}, what: &str) {{\n{calls}    carcilator_rt::native::quad::xb_verify_count(&s.xb, s.xn, what);\n}}\n"
             ),
         )
     } else {
@@ -12384,6 +12496,40 @@ fn wide_candidates(
         out.remove(&(top_def.index(), v));
     }
     out
+}
+
+/// The sets of bits of the X-present bitmap that cluster functions test (the guard, the unknown-plane compare of the
+/// outputs, the epilogue), each with a counter `s.cx[k]` of its set bits that every flip of a bit updates
+/// (`xflip`): a test is one load and a compare, where a test of the bits is a masked load per 8 bytes (lane v8-xfloor).
+#[derive(Default)]
+struct XSets {
+    sets: Vec<Vec<(usize, u8)>>,
+    ix: HashMap<Vec<(usize, u8)>, usize>,
+}
+
+impl XSets {
+    /// The counter of the set `bits` (byte -> mask).
+    fn reg(&mut self, bits: &BTreeMap<usize, u8>) -> usize {
+        let key: Vec<(usize, u8)> = bits.iter().map(|(b, m)| (*b, *m)).collect();
+        if let Some(k) = self.ix.get(&key) {
+            return *k;
+        }
+        let k = self.sets.len();
+        self.sets.push(key.clone());
+        self.ix.insert(key, k);
+        k
+    }
+
+    /// The `u64` expression that is non-zero when a bit of `bits` is set.
+    fn any(&mut self, bits: &BTreeMap<usize, u8>) -> String {
+        if !crate::fast::xcount_on() {
+            return crate::fast::xb_any("s", bits);
+        }
+        if bits.is_empty() {
+            return "0u64".to_string();
+        }
+        format!("(s.cx[{}] as u64)", self.reg(bits))
+    }
 }
 
 /// `CARC_XFLOOR_PROBE=<list>` (generation time; UNSOUND, measurement only: the build computes wrong results when X is

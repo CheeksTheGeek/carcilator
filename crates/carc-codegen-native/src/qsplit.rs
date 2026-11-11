@@ -246,7 +246,8 @@ fn shadow_copy(recv: &str, n: usize, qw: u32, sh: bool, rhs: &str) -> Option<Str
     if !sh && rhs == format!("{recv}.n{n}") {
         let b = crate::fast::xbit(n)?;
         return Some(format!(
-            "{{ {recv}.qv{n} = {recv}.nv{n}; if {g} {{ {recv}.qx{n} = {recv}.nx{n}; let on = {recv}.nx{n} != 0; carcilator_rt::native::quad::xb_put(&mut {recv}.xb, &mut {recv}.xn, {b}, on); }} }}"
+            "{{ {recv}.qv{n} = {recv}.nv{n}; if {g} {{ {recv}.qx{n} = {recv}.nx{n}; let on = {recv}.nx{n} != 0; {}; }} }}",
+            crate::fast::xb_put_txt(recv, b, "on")
         ));
     }
     if sh && rhs == format!("{recv}.v{n}") {

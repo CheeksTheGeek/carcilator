@@ -453,9 +453,40 @@ pub(crate) fn xb_sync(pre: &str, v: usize, qw: u32) -> String {
     } else {
         format!("{pre}.qx{v} != 0")
     };
-    format!(
-        "{{ let nz = {nz}; carcilator_rt::native::quad::xb_put(&mut {pre}.xb, &mut {pre}.xn, {b}, nz); }}"
-    )
+    format!("{{ let nz = {nz}; {}; }}", xb_put_txt(pre, b, "nz"))
+}
+
+/// The per-cluster counters of set X-present bits are on (lane v8-xfloor; `CARC_NO_XCOUNT=1`, generation time, keeps the
+/// plain bitmap functions of the runtime).
+pub(crate) fn xcount_on() -> bool {
+    std::env::var_os("CARC_NO_XCOUNT").is_none()
+}
+
+/// The argument passing the state `pre` (a `&mut D` parameter, or a place like `w.sd`) to a function taking `&mut D`.
+fn st_arg(pre: &str) -> String {
+    if pre == "s" {
+        "s".to_string()
+    } else {
+        format!("&mut {pre}")
+    }
+}
+
+/// The expression making bit `b` of the X-present bitmap of the state `pre` equal to `on` (a `bool` expression).
+pub(crate) fn xb_put_txt(pre: &str, b: usize, on: &str) -> String {
+    if xcount_on() {
+        format!("xbp({}, {b}, {on})", st_arg(pre))
+    } else {
+        format!("carcilator_rt::native::quad::xb_put(&mut {pre}.xb, &mut {pre}.xn, {b}, {on})")
+    }
+}
+
+/// The `bool` expression clearing bit `b` of the X-present bitmap of the state `pre`: true when it was set.
+pub(crate) fn xb_clr_txt(pre: &str, b: usize) -> String {
+    if xcount_on() {
+        format!("xbc({}, {b})", st_arg(pre))
+    } else {
+        format!("carcilator_rt::native::quad::xb_clr(&mut {pre}.xb, &mut {pre}.xn, {b})")
+    }
 }
 
 /// The copy-in lines of a clock group (`s.n<N> = s.v<N>;` one per line) with each run of two-plane variables whose
@@ -535,9 +566,7 @@ pub(crate) fn xb_known_store(pre: &str, v: usize, qw: u32, zero: bool, xbody: &s
         } else {
             format!("{pre}.qx{v} = 0;")
         };
-        format!(
-            "if carcilator_rt::native::quad::xb_clr(&mut {pre}.xb, &mut {pre}.xn, {b}) {{ {clr} }}"
-        )
+        format!("if {} {{ {clr} }}", xb_clr_txt(pre, b))
     } else {
         format!("if {g} {{ {xbody} {} }}", xb_sync(pre, v, qw))
     };

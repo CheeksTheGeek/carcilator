@@ -1060,6 +1060,11 @@ pub(crate) fn state_vars(text: &str) -> Option<BTreeSet<usize>> {
                 i += 4;
                 continue;
             }
+            // the bitmap functions of the counters (`xbp(s, bit, on)`, `xbc(s, bit)`) name no variable either
+            if (text[..i].ends_with("xbp(") || text[..i].ends_with("xbc(")) && b.get(i + 1) == Some(&b',') {
+                i += 1;
+                continue;
+            }
             return None;
         }
         if is_ident(b[i]) {

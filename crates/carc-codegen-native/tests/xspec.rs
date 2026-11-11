@@ -405,7 +405,7 @@ fn a_cluster_fast_branch_clears_unknown_planes_in_its_epilogue() {
     );
     // the epilogue is one test of the bitmap, then the clears
     assert!(
-        src.contains("xb_clr(&mut s.xb, &mut s.xn,"),
+        src.contains("xbc(s, "),
         "no epilogue clears"
     );
 }
@@ -731,4 +731,30 @@ fn flops_stored_in_place_keep_their_fast_body_and_have_no_shadow() {
     assert!(shadows.len() <= 1, "shadows of {shadows:?}");
     let fast = src.matches("_f(s: &mut D0)").count();
     assert!(fast >= 4, "{fast} fast bodies");
+}
+
+#[test]
+fn counters_of_set_bitmap_bits_follow_x_arriving_leaving_and_hiding_in_the_unknown_plane() {
+    let out = reducer("xfloor_cx", true);
+    assert!(out.contains("n=45"), "{out}");
+}
+
+/// Without the increment of the counters (`CARC_XCOUNT_UNSAFE=noinc`, unsound) an unknown input reaches the cluster's
+/// fast branch unnoticed: the reducer must see it.
+#[test]
+fn without_the_counters_rising_the_cluster_reducers_fail() {
+    let _env = env_lock();
+    for name in ["xfloor_cx", "xspec_cluster_epi"] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::remove_var("CARC_XB_CHECK");
+            std::env::set_var("CARC_XCOUNT_UNSAFE", "noinc");
+        }
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("{name}_noinc"));
+        unsafe { std::env::remove_var("CARC_XCOUNT_UNSAFE") };
+        assert_ne!(want, got, "{name}: counters that never rise changed nothing");
+    }
 }

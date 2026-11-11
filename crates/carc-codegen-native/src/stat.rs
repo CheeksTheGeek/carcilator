@@ -6891,6 +6891,8 @@ fn plan_with(
         // locals, run after one guard.
         let fast_off = std::env::var_os("CARC_NO_XFUSE").is_some();
         let mut defined_f: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+        let mut part_f: HashMap<usize, Option<crate::fuse::PartIo>> = HashMap::new();
+        let cover_on = std::env::var_os("CARC_NO_XCOVER").is_none();
         for c in 0..ncl {
             let (lo, hi) = (cl_start[c], cl_start[c + 1]);
             fuse_locals[c] = pick(
@@ -6912,6 +6914,7 @@ fn plan_with(
             // the fast bodies that are inlined: a plain function of the state, not too long
             let mut fb: HashMap<usize, &crate::fuse::UnitBody> = HashMap::new();
             let mut dset_all: BTreeSet<usize> = BTreeSet::new();
+            let mut cov_masks: BTreeMap<usize, u128> = BTreeMap::new();
             let mut marks: BTreeSet<usize> = BTreeSet::new();
             #[allow(clippy::needless_range_loop)]
             for i in lo..hi {
@@ -6933,42 +6936,48 @@ fn plan_with(
                         UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
                         UnitOrigin::Conn { body, .. } => body,
                     };
-                    let body = &d.defs[top_def].bodies[bid];
-                    let mut dv = crate::fuse::defined_vars(body);
-                    // Partial stores that together cover every bit of a variable on every path (a straight-line
-                    // body, constant positions) store it whole: no per-store X-clear check is needed, the epilogue
-                    // clears the unknown plane (`CARC_NO_XCOVER=1`, generation time, keeps the checks)
-                    if std::env::var_os("CARC_NO_XCOVER").is_none()
-                        && let Some(io) = crate::fuse::part_io(body, &|x| {
+                    crate::fuse::defined_vars(&d.defs[top_def].bodies[bid])
+                });
+                dset_all.extend(dv.iter().copied());
+                // Partial stores that together cover every bit of a variable (constant positions, straight-line bodies
+                // of this cluster's fast branch) store it whole: the epilogue clears its unknown plane, so the
+                // per-store X-clear checks go (`CARC_NO_XCOVER=1`, generation time, keeps them). A read of the
+                // variable before it is covered is tested by the guard, the same as for a whole store.
+                if cover_on {
+                    let io = part_f.entry(key.1).or_insert_with(|| {
+                        let unit = &an.defs[top_def].units[u.unit];
+                        let bid = match unit.origin {
+                            UnitOrigin::Proc(p) => d.defs[top_def].procs[p].body,
+                            UnitOrigin::Conn { body, .. } => body,
+                        };
+                        crate::fuse::part_io(&d.defs[top_def].bodies[bid], &|x| {
                             matches!(
                                 d.types.get(d.defs[top_def].vars[carc_ir::VarId::new(x)].ty),
                                 carc_ir::Type::Bits { view: None, .. }
                             )
                         })
-                    {
-                        let mut cov: BTreeMap<usize, u128> = BTreeMap::new();
+                    });
+                    if let Some(io) = io {
                         for &(x, lsb, w) in &io.ranges {
                             let Some(xw) = crate::fast::qsplit_w(x) else {
                                 continue;
                             };
-                            if lsb >= xw || xw > 128 {
+                            if lsb >= xw || xw > 128 || io.other.contains(&x) {
                                 continue;
                             }
                             let w = w.min(xw - lsb);
                             let m = if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
-                            *cov.entry(x).or_default() |= m << lsb;
-                        }
-                        for (x, m) in cov {
-                            let xw = crate::fast::qsplit_w(x).unwrap_or(0);
-                            let full = if xw >= 128 { u128::MAX } else { (1u128 << xw) - 1 };
-                            if m == full && !io.other.contains(&x) {
-                                dv.insert(x);
-                            }
+                            *cov_masks.entry(x).or_default() |= m << lsb;
                         }
                     }
-                    dv
-                });
-                dset_all.extend(dv.iter().copied());
+                }
+            }
+            for (x, m) in &cov_masks {
+                let xw = crate::fast::qsplit_w(*x).unwrap_or(0);
+                let full = if xw >= 128 { u128::MAX } else { (1u128 << xw) - 1 };
+                if *m == full {
+                    dset_all.insert(*x);
+                }
             }
             let mut dset: BTreeSet<usize> = dset_all.intersection(&marks).copied().collect();
             let mut locals = pick(

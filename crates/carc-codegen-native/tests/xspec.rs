@@ -451,6 +451,11 @@ fn bit_and_whole_non_blocking_stores_into_a_four_state_array_share_the_pending_b
 }
 
 #[test]
+fn part_stores_covering_a_variable_count_as_a_whole_store() {
+    reducer("xspec_cover", false);
+}
+
+#[test]
 fn net_written_by_several_processes_through_an_output_reg() {
     let out = reducer("xspec_net_reg", true);
     // LRM 6.8: "variables of four-state types shall default to the value x" (a net with no driver would read z):

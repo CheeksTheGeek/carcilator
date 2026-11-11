@@ -933,3 +933,13 @@ calls with four-state arguments, `wait`, `@`, `$display` of X, memories, branch 
 `four_state_clock_generator_is_a_tick` (`xdyn_clock.sv`, also asserts `new_tick` in the generated source).
 Edits outside the brief's own files: `fast.rs` (`clock_gen` four-state values, `mod qfield`/`mod quad` made `pub(crate)`), `fast/qfield.rs`
 (`pub(super)` -> `pub(crate)` on its seven functions).
+
+## The fast path as the two-state code (lane v8-xtwin)
+
+Full account and the twin accounting (per class, per cluster pair): `docs/spikes/v8-xtwin.md`. Four changes on the v8-xport emitter, all native-only (the `--two-state`
+generated code of EL2 and BlackParrot is byte-identical to the base): fast bodies read wide four-state variables in place like the two-state emitter
+(`CARC_NO_XALIAS=1`); the outputs whose store checks a fast branch still held join the cluster guard, so the branch stores without checks and only the guarded slow
+sequence compares their unknown planes (`CARC_NO_XCLEAN=1`); index-select loops over four-state invariants jump to the next match (`CARC_NO_IDXSEL_X=1`); the
+out-of-line slow sequence returns its changed flags in a `u64`. EL2 dhry +iterations=100 instructions:u: x0 6.145 G -> 4.845 G (two-state 3.448 G, 1.405x; cycles
+1.34x -> 1.03x of Verilator two-state), LRM default 7.310 G -> 6.211 G (cycles 1.78x -> 1.45x). Targets (x0 <= 1.15x, default < 1.0x Verilator) are not met; the
+rest is live X from the RAM macros (about 1.1 G), copy variables the two-state build forwards (about 0.25 G) and the wrapper/`static_eval` scaffolding.

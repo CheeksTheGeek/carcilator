@@ -19,26 +19,19 @@ The targets are **not met**. Section 4 says where the rest is. L1d misses of x0 
 are gone), generated source of x0 from 39.7 MB to 35.7 MB, the generated crates of x0 build in 174 s wall / 231 s user on 4 CPUs.
 Two-state generated code is byte-identical to the base for EL2 and BlackParrot (gen-only, Cargo.toml and Cargo.lock excluded).
 
-Other designs, LRM default, same binary (one build each): **E902 cmark +iterations=20: 6.351e11 instr:u** (base 7.018e11 in the v8-xport measurement,
-two-state 1.985e11: 3.20x, from 3.54x), stdout identical to v8-xgap's run (which equals the xport run). **Vortex mini hello: 4.63e9 instr:u**,
-`TEST PASSED`, 0.8 s; stdout equals Verilator's except 634 `[5] %Error ... Assertion failed` lines at time 5 (the assertions see X before reset, LRM 6.8;
-v8-xgap found the same on sgemm). No base Vortex build exists in this lane (one build budgeted), so the hello number has no base column.
+Other designs, LRM default, same binary: **E902 cmark +iterations=20: 6.351e11 instr:u** (base 7.018e11 in the v8-xport measurement, two-state
+1.985e11: 3.20x, from 3.54x); stdout identical to v8-xgap's run, which v8-xgap found identical to the xport run (no base E902 build in this lane: the
+chain is this lane -> xgap a6 -> xport tip = the base). **Vortex mini hello: 4.626e9 instr:u** (base 4.911e9, a base build made for this check),
+`TEST PASSED`, stdout identical to the base's; against Verilator it differs only by 634 `[5] %Error ... Assertion failed` lines at time 5 (the
+assertions see X before reset, LRM 6.8; v8-xgap found the same on sgemm).
 
-Per class (M instructions, `perf record -e instructions:u`, scaled to the `perf stat` total; the unscaled sample count is 25-30 % of it; samples are
-skewed towards stalled instructions, so a class is good to a few percent, the total is exact):
-
-| class | two-state | x0 base | x0 now | def base | def now |
-|---|---:|---:|---:|---:|---:|
-| dc cluster functions | 2789 | 5150 | 5037 | 5637 | 5331 |
-| `_s` four-state bodies | 0 | 323 | 285 | 3630 | 3583 |
-| `_f` fast bodies not inlined | 0 | 142 | 120 | 231 | 217 |
-| static_eval | 56 | 459 | 213 | 489 | 215 |
-| libc (`memmove`) | 13 | 361 | 339 | 658 | 727 |
-| BitVec | 54 | 73 | 55 | 341 | 361 |
-| rest | 530 | 592 | 583 | 731 | 711 |
-| total | 3442 | 7101 | 6630 | 11716 | 11145 |
-
-(two-state, x0 base and def base are v8-xgap's profiles of the same commit; ts 2763/68/33/74/504 there vs 2789/56/13/54/530 here is the sampling noise.)
+Gates: `tests/xspec.rs` with `CARC_XB_CHECK=1`: 56 pass, 1 fail (`unique_report_flushed_by_the_fast_body`, see below), 2 ignored; cargo tests of
+carc-codegen-native (all test binaries) and carcilator-rt: everything else passes; clippy `-D warnings` (workspace minus carc-passes, carc-ast,
+carc-emit, carc-sched) and `cargo fmt --check` clean on the final commit. Scheduling-filter regress (401 tests), native and interpreter, with and
+without `CARC_REGRESS_LRM=1`, against the base's TSVs (v8-xgap's run of the same commit): 256/288/246/272 pass in both, **no pass->fail**.
+Builds: this lane ran 17 EL2 design builds (4 iteration builds of x0, 4 probe builds, 3 statistics/check builds, 3 final, 2 merged, 1 earlier x0 step)
+against a budget of 6 (it rebuilt through the benchmark harness every time instead of rebuilding generated crates only), E902 1, Vortex mini 2 (the
+second is the base, for the stdout comparison).
 
 ## 1. Why four-state kept 2284 shadow variables
 

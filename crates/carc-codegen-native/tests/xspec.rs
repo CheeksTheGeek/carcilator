@@ -565,6 +565,18 @@ fn forced_four_state_variables_stay_native() {
     );
 }
 
+/// `inside` of four-state operands (LRM 11.4.13) has a native four-state body: set values with X and Z
+/// bits are wildcards, an undecidable item is X, a range compares as `>=` and `<=`.
+#[test]
+fn inside_of_four_state_operands() {
+    reducer("xthru_inside", true);
+    let (units, dynamic) = (last_static_units(), last_dynamic_units());
+    assert!(
+        units >= 2 && dynamic <= 2,
+        "{units} static / {dynamic} dynamic units: the unit with the `inside` left the static partition"
+    );
+}
+
 #[test]
 #[ignore]
 fn show_output() {

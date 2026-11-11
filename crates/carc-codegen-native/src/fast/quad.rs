@@ -544,6 +544,46 @@ impl Fast<'_> {
                 };
                 self.setq(vid, &format!("{}::known({e} as {})", qpath(w), plane_ty(w)))?;
             }
+            Op::Inside(a, items) if std::env::var_os("CARC_NO_QINSIDE").is_none() => {
+                // `a inside {..}` is the four-state OR of `a ==? item` and, for a range, of `a >= lo && a <= hi`
+                // (LRM 11.4.13): 1 when any item surely matches, else X when one is unknown, else 0
+                let (wa, sa, _) = self.qinfo(*a)?;
+                let mut acc: Option<String> = None;
+                for it in items {
+                    let term = match it {
+                        carc_ir::InsideItem::Value(y) => {
+                            let (wy, sy, _) = self.qinfo(*y)?;
+                            let (signed, m) = (sa && sy, wa.max(wy));
+                            format!(
+                                "{}.wild_eq({})",
+                                self.qext(*a, m, signed)?,
+                                self.qext(*y, m, signed)?
+                            )
+                        }
+                        carc_ir::InsideItem::Range(lo, hi) => {
+                            let (wl, sl, _) = self.qinfo(*lo)?;
+                            let (wh, sh, _) = self.qinfo(*hi)?;
+                            let signed = sa && sl;
+                            let (ml, mh) = (wa.max(wl), wa.max(wh));
+                            let (ge, le) = if signed { ("ge_s", "le_s") } else { ("ge", "le") };
+                            let _ = sh;
+                            format!(
+                                "{}.{ge}({}).log_and({}.{le}({}))",
+                                self.qext(*a, ml, signed)?,
+                                self.qext(*lo, ml, signed)?,
+                                self.qext(*a, mh, signed)?,
+                                self.qext(*hi, mh, signed)?
+                            )
+                        }
+                    };
+                    acc = Some(match acc {
+                        None => term,
+                        Some(p) => format!("{p}.log_or({term})"),
+                    });
+                }
+                let e = acc.unwrap_or_else(|| format!("{}::known(0u8)", qpath(1)));
+                self.setq(vid, &to_w(e, 1))?;
+            }
             other => return unsup(format!("op {other:?} on four-state values")),
         }
         Ok(())

@@ -4287,7 +4287,22 @@ fn plan_with(
         }
     };
     let tdi = top_def.index();
+    // The start-up passes (`eval_ico` runs on the first evaluation only, `static_settle` once) call the four-state body
+    // of a dual unit directly: it is right for any input, and the wrapper would inline the fast body once more into
+    // every chunk (EL2 four-state: the chunks were 43 % of the hot crate's 3.5 M IR lines, in code that runs once).
+    // `CARC_XCOLD_WRAP=1` keeps the wrapper.
+    let cold_s = |u: &UnitRef| -> String {
+        let key = (insts[&u.inst].def.index(), u.unit.index());
+        let c = call(u);
+        if dual_info.contains_key(&key) && std::env::var_os("CARC_XCOLD_WRAP").is_none() {
+            c.replacen('(', "_s(", 1)
+        } else {
+            c
+        }
+    };
     let steps = |list: &[&CombStep], tag: &str, code: &mut String, fns: &mut usize| -> String {
+        let startup = matches!(tag, "ico" | "set" | "setc");
+        let call = |u: &UnitRef| if startup { cold_s(u) } else { call(u) };
         let mut stmts: Vec<String> = Vec::new();
         for (si, st) in list.iter().enumerate() {
             match st {

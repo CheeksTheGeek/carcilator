@@ -960,6 +960,47 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
             .iter()
             .map(|ns| !ns.is_empty() && ns.iter().all(|&i| nodes[i].kind == Kind::Fn))
             .collect();
+        // A move makes the target crate import every crate its callees sit in. Chunks call the units in
+        // numbering order, so the unit crates fill up in that order and each moved chunk made crate k import
+        // crate k-1: the crates formed a chain and cargo built them one after the other (XiangShan mini: a
+        // critical chain of 88 of 139 MB two-state, 235 of 537 MB four-state; 47 MB two-state without the move).
+        // A move is therefore taken only while the critical chain (bytes) stays what the packed placement
+        // had. `CARC_CALLER_MOVE_ALL=1` takes every move (the old rule).
+        let chain_guard = std::env::var_os("CARC_CALLER_MOVE_ALL").is_none();
+        let nc = crates.len();
+        let mut cbytes: Vec<usize> = crates
+            .iter()
+            .map(|gs| gs.iter().map(|&g| gsize[g as usize]).sum())
+            .collect();
+        let mut cdeps: Vec<Vec<usize>> = vec![Vec::new(); nc];
+        if chain_guard {
+            for (k, gs) in crates.iter().enumerate() {
+                for &g in gs {
+                    for &h in &adj[g as usize] {
+                        let c = crate_of[h as usize];
+                        if c != usize::MAX && c != k && !cdeps[k].contains(&c) {
+                            cdeps[k].push(c);
+                        }
+                    }
+                }
+            }
+        }
+        // longest chain of bytes through crates `from..` (dependencies have lower indices)
+        let chain_of = |cdeps: &[Vec<usize>], cbytes: &[usize], path: &mut Vec<usize>, from: usize| {
+            for k in from..cdeps.len() {
+                let m = cdeps[k]
+                    .iter()
+                    .filter(|&&d| d < k)
+                    .map(|&d| path[d])
+                    .max()
+                    .unwrap_or(0);
+                path[k] = m + cbytes[k];
+            }
+        };
+        let mut path = vec![0usize; nc];
+        chain_of(&cdeps, &cbytes, &mut path, 0);
+        let limit = path.iter().copied().max().unwrap_or(0);
+        let mut kept_back = 0usize;
         for comp in &comps {
             if comp.len() != 1 {
                 continue;
@@ -983,10 +1024,36 @@ pub(crate) fn split(src: &str, prefix: &str, budget: usize, fn_lines: usize) -> 
                 continue;
             };
             if to < old && cold_crate[to] == cold_crate[old] {
+                if chain_guard {
+                    let mut add: Vec<usize> = adj[g]
+                        .iter()
+                        .map(|&h| crate_of[h as usize])
+                        .filter(|&c| c != usize::MAX && c != to && !cdeps[to].contains(&c))
+                        .collect();
+                    add.sort_unstable();
+                    add.dedup();
+                    let old_deps = cdeps[to].clone();
+                    cdeps[to].extend(add);
+                    cbytes[to] += gsize[g];
+                    cbytes[old] -= gsize[g];
+                    let mut np = path.clone();
+                    chain_of(&cdeps, &cbytes, &mut np, to);
+                    if np.iter().copied().max().unwrap_or(0) > limit {
+                        cdeps[to] = old_deps;
+                        cbytes[to] -= gsize[g];
+                        cbytes[old] += gsize[g];
+                        kept_back += 1;
+                        continue;
+                    }
+                    path = np;
+                }
                 crates[old].retain(|&x| x as usize != g);
                 crates[to].push(g as u32);
                 crate_of[g] = to;
             }
+        }
+        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
+            eprintln!("carc-native: caller move: {kept_back} chunks stay (they would lengthen the crate chain past {} MB)", limit >> 20);
         }
     }
     // crates the move emptied are dropped (the others keep their order, so dependencies still

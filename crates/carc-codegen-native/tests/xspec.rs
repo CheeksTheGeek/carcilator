@@ -2245,3 +2245,37 @@ fn four_state_edge_samples_read_one_plane_while_the_unknown_bit_is_clear() {
         "{fast} fast samples with the rule, {old} without it"
     );
 }
+
+/// A dense round samples the triggers by the bare edge terms (`s.tpN = c` with no `dfr`/`xie` terms) and keeps the
+/// general text, with the deferred time-0 and initial-edge terms, behind one `xl(dfr || xie)` test; the dispatch words
+/// are raised by the trigger flags (`fw[w] |= (tN as u64)...`), not by a flag per group. `CARC_NO_TRIGSPLIT=1` and
+/// `CARC_NO_FWFUSE=1` keep the old text. Native equals the interpreter in both forms.
+#[test]
+fn dense_round_splits_the_general_sample_and_fuses_the_dispatch_words() {
+    let _env = env_lock();
+    let _ = reducer_locked("xtrigfast", false);
+    let new = last_source();
+    let (split, fuse) = (
+        new.matches("xl(dfr || xie)").count(),
+        new.matches("] |= (t").count(),
+    );
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_NO_TRIGSPLIT", "1") };
+    unsafe { std::env::set_var("CARC_NO_FWFUSE", "1") };
+    let _ = reducer_locked("xtrigfast", false);
+    unsafe { std::env::remove_var("CARC_NO_TRIGSPLIT") };
+    unsafe { std::env::remove_var("CARC_NO_FWFUSE") };
+    let old = last_source();
+    let (osplit, ofuse) = (
+        old.matches("xl(dfr || xie)").count(),
+        old.matches("] |= (t").count(),
+    );
+    assert!(
+        split > 0 && osplit == 0,
+        "split sample: {split} with the rule, {osplit} without"
+    );
+    assert!(
+        fuse > 0 && ofuse == 0,
+        "fused words: {fuse} with the rule, {ofuse} without"
+    );
+}

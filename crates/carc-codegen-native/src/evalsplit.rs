@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 /// generation time; the tests use it to reach this shape with a small design).
 pub(crate) const MIN_GROUPS: usize = 3000;
 
-fn min_groups() -> usize {
+pub(crate) fn min_groups() -> usize {
     std::env::var("CARC_EVALSPLIT_MIN")
         .ok()
         .and_then(|v| v.parse().ok())

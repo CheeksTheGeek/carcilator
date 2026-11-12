@@ -6995,6 +6995,9 @@ impl<'a> Fast<'a> {
                     parts.join(", ")
                 );
             }
+            SysFn::FinishQuiet => {
+                let _ = writeln!(self.out, "{cx}.finish_quiet = true;");
+            }
             SysFn::Finish { .. } if in_unit => {
                 // The kernel learns of it from `got_finish` after the static evaluation.
                 let _ = writeln!(self.out, "c.finish(FileLine::new({file:?}, {line}));");

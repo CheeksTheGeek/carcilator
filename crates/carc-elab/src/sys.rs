@@ -472,6 +472,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.stop_maybe(sp);
                     return self.b.uint(1, 0);
                 }
+                if level == 0 && self.cx.mode.lrm_sysio {
+                    self.sys_emit(void, SysFn::FinishQuiet, vec![]);
+                }
                 self.sys_emit(void, SysFn::Finish { level }, vec![])
             }
             "$fatal" | "$error" | "$warning" | "$info" => {

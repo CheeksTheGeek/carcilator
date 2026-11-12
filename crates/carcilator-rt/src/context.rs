@@ -107,6 +107,8 @@ pub struct Context {
     pub rand_reset: i32,
     /// `+verilator+quiet`.
     pub quiet: bool,
+    /// `$finish(0)` ran: nothing is printed for the finish (LRM 20.2).
+    pub finish_quiet: bool,
     /// `--converge-limit` the model was built with (default 100).
     pub converge_limit: u32,
     /// `$timeformat` state.
@@ -185,6 +187,7 @@ impl Context {
             error_limit: 1,
             rand_reset: 0,
             quiet: false,
+            finish_quiet: false,
             converge_limit: 100,
             time_format: TimeFormat::default(),
             command_args: Vec::new(),
@@ -291,7 +294,7 @@ impl Context {
     /// `VerilatedContext::statsPrintSummary` (`verilated.cpp:3795`). The memory and cpu
     /// figures are approximations (wall-clock for cpu, zero MB).
     pub fn stats_print_summary(&mut self) {
-        if self.quiet {
+        if self.quiet || self.finish_quiet {
             return;
         }
         let name = format!(
@@ -471,8 +474,10 @@ impl Context {
 
     /// `vl_finish`: prints `- file:line: Verilog $finish` and sets `got_finish`.
     pub fn finish(&mut self, fl: FileLine<'_>) {
-        let line = format!("- {}:{}: Verilog $finish\n", fl.file, fl.line);
-        self.print(line.as_bytes());
+        if !self.finish_quiet {
+            let line = format!("- {}:{}: Verilog $finish\n", fl.file, fl.line);
+            self.print(line.as_bytes());
+        }
         self.got_finish = true;
     }
 

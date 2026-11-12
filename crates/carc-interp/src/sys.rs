@@ -526,6 +526,10 @@ impl<'d> Interp<'d> {
                     carcilator_rt::probdist::dist_packed(kind.code(), seed, a, b),
                 )
             }
+            SysFn::FinishQuiet => {
+                self.ctx.finish_quiet = true;
+                Value::Void
+            }
             SysFn::Finish { level } => {
                 self.do_finish(vd.loc, *level, false);
                 self.finish_in_fork(_tid, fr);

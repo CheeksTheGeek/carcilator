@@ -202,6 +202,7 @@ struct PackedRoot<'a> {
 /// variable's value; nested packed structs and unions recurse (`base` is the bit offset of `ty`
 /// within the variable). A member that is a packed struct/union is itself a `vpiStructVar` /
 /// `vpiUnionVar` (kind 10/11).
+#[allow(clippy::too_many_arguments)]
 fn packed_members(
     d: &Design,
     ty: TypeId,

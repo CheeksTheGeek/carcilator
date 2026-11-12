@@ -439,6 +439,7 @@ mod tests {
             lrm: true,
             scopes: vec![scope("top.sub"), scope("top"), scope("TOP")],
             vars: vec![var(1, "port_o"), var(1, "PARAM"), var(0, "x"), var(2, "p")],
+            systf: Vec::new(),
         });
         let text = scopes_dump_text();
         let norm: String = text

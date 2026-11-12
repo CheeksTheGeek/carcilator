@@ -158,6 +158,8 @@ enum Kind {
 #[derive(Clone, Debug, Default)]
 struct TItem {
     ranges: Vec<(i128, i128)>,
+    /// Repetition: kind (0 none, 1 `[*]`, 2 `[=]`, 3 `[->]`), minimum and maximum count.
+    rep: (u8, u128, u128),
 }
 
 #[derive(Clone, Debug)]
@@ -686,6 +688,18 @@ impl Cp {
             {
                 // `bins auto[4];`: the values of the coverpoint.
                 ranges = vec![(dlo, dhi)];
+            }
+            if d.shape == 'a' && !d.seqs.is_empty() {
+                // `bins b[] = (..), (..)`: a bin for each bounded sequence the sets stand for
+                // (IEEE 1800-2023 19.5.2), named `b[v1=>v2]`.
+                for seq in &d.seqs {
+                    for (nm, items) in array_seqs(seq, dlo, dhi, max_bins as usize) {
+                        let mut b = mk(d, format!("{}[{}]", d.name, nm), Vec::new());
+                        b.seqs = vec![items];
+                        out.push(b);
+                    }
+                }
+                continue;
             }
             if d.shape != 'a' || !d.seqs.is_empty() {
                 let mut b = mk(d, d.name.clone(), ranges);
@@ -1304,30 +1318,113 @@ fn calculate(weighted: f64, weights: f64, weight: i64) -> f64 {
     weighted / weights
 }
 
-/// One step of a flattened transition sequence: the values that advance it, and the values that
-/// may be skipped (staying in place) before it matches, for `[->]` and `[=]` repeats.
+/// One step of a flattened transition sequence: the values that advance it, and the value sets
+/// a pending match may wait through: it stays at the step while the value is outside any of them
+/// (before each occurrence of a `[->]`/`[=]` item, and after a `[=]` item before the next one).
 #[derive(Clone, Debug)]
 struct TStep {
     ranges: Vec<(i128, i128)>,
-    /// Values a step may wait through: `Some(ranges)` stays while the value is outside them.
-    wait_outside: Option<Vec<(i128, i128)>>,
+    waits: Vec<Vec<(i128, i128)>>,
 }
 
 fn in_ranges(r: &[(i128, i128)], v: i128) -> bool {
     r.iter().any(|&(l, h)| l <= v && v <= h)
 }
 
-/// Flatten a transition sequence into plain steps. Verilator ignores repeat suffixes
-/// (`a [-> 2]` matches as `a`, t_covergroup_trans), so every item is one step.
+/// Most alternative step lists one transition set expands to (repeat ranges multiply).
+const MAX_ALTS: usize = 4096;
+
+/// Flatten a transition set into the plain step lists it stands for (IEEE 1800-2023 19.5.2):
+/// `x [*n:m]` is `n..m` consecutive copies of `x`; `x [->n:m]` is `n..m` occurrences of `x`, each
+/// preceded by any number of values other than `x`; `x [=n:m]` is the same followed, before the
+/// next item, by any number of values other than `x`.
 fn flatten_seq(seq: &[TItem]) -> Vec<Vec<TStep>> {
-    let steps = seq
-        .iter()
-        .map(|it| TStep {
-            ranges: it.ranges.clone(),
-            wait_outside: None,
-        })
-        .collect();
-    vec![steps]
+    let mut alts: Vec<Vec<TStep>> = vec![Vec::new()];
+    let mut trail: Option<Vec<(i128, i128)>> = None;
+    for it in seq {
+        let (kind, from, to) = it.rep;
+        let (from, to) = if kind == 0 {
+            (1usize, 1usize)
+        } else {
+            let f = usize::try_from(from).unwrap_or(usize::MAX).clamp(1, 4096);
+            (f, usize::try_from(to).unwrap_or(f).clamp(f, 4096))
+        };
+        let mut next: Vec<Vec<TStep>> = Vec::new();
+        for a in &alts {
+            for c in from..=to {
+                let mut v = a.clone();
+                for j in 0..c {
+                    let mut waits = Vec::new();
+                    if kind >= 2 {
+                        waits.push(it.ranges.clone());
+                    }
+                    if j == 0 && let Some(t) = &trail {
+                        waits.push(t.clone());
+                    }
+                    v.push(TStep {
+                        ranges: it.ranges.clone(),
+                        waits,
+                    });
+                }
+                next.push(v);
+                if next.len() >= MAX_ALTS {
+                    break;
+                }
+            }
+        }
+        alts = next;
+        trail = (kind == 2).then(|| it.ranges.clone());
+    }
+    alts
+}
+
+/// The single-value sequences of one transition set for an array bin (`b[]`): the cross product
+/// of its items' values and consecutive repeat counts, with their `v1=>v2` names. An item with an
+/// unbounded repeat (`[->]`, `[=]`) stays one item (IEEE 1800-2023 19.5.2 makes that an error).
+fn array_seqs(seq: &[TItem], dlo: i128, dhi: i128, cap: usize) -> Vec<(String, Vec<TItem>)> {
+    let mut out: Vec<(Vec<String>, Vec<TItem>)> = vec![(Vec::new(), Vec::new())];
+    for it in seq {
+        let mut vals: Vec<i128> = Vec::new();
+        for &(l, h) in &it.ranges {
+            let (l, h) = (l.max(dlo), h.min(dhi));
+            if l <= h {
+                vals.extend(l..=h.min(l + cap as i128));
+            }
+        }
+        vals.sort_unstable();
+        vals.dedup();
+        let (kind, from, to) = it.rep;
+        let (from, to) = if kind == 1 {
+            let f = usize::try_from(from).unwrap_or(1).clamp(1, 4096);
+            (f, usize::try_from(to).unwrap_or(f).clamp(f, 4096))
+        } else {
+            (1, 1)
+        };
+        let mut next = Vec::new();
+        for (names, items) in &out {
+            for &v in &vals {
+                for c in from..=to {
+                    let mut n = names.clone();
+                    let mut i = items.clone();
+                    for _ in 0..c {
+                        n.push(v.to_string());
+                        i.push(TItem {
+                            ranges: vec![(v, v)],
+                            rep: if kind >= 2 { it.rep } else { (0, 1, 1) },
+                        });
+                    }
+                    next.push((n, i));
+                    if next.len() >= cap {
+                        break;
+                    }
+                }
+            }
+        }
+        out = next;
+    }
+    out.into_iter()
+        .map(|(n, i)| (n.join("=>"), i))
+        .collect()
 }
 
 /// Advance the partial matches of a transition bin on a new value; true when it completed.
@@ -1335,7 +1432,9 @@ fn trans_step(b: &mut Bin, kv: i128, _prev: Option<i128>, _signed: bool, _width:
     if b.state.is_empty() {
         for seq in &b.seqs {
             for flat in flatten_seq(seq) {
-                b.flat.push(flat);
+                if !flat.is_empty() {
+                    b.flat.push(flat);
+                }
             }
         }
         b.state = b.flat.iter().map(|_| Vec::new()).collect();
@@ -1352,12 +1451,8 @@ fn trans_step(b: &mut Bin, kv: i128, _prev: Option<i128>, _signed: bool, _width:
                 } else {
                     next.push(pos + 1);
                 }
-            } else if pos > 0
-                && step
-                    .wait_outside
-                    .as_ref()
-                    .is_some_and(|w| !in_ranges(w, kv))
-            {
+            }
+            if pos > 0 && step.waits.iter().any(|w| !in_ranges(w, kv)) {
                 next.push(pos);
             }
         }
@@ -1579,7 +1674,10 @@ impl CovDb {
                             op::TSEQ => d.seqs.push(Vec::new()),
                             _ => {
                                 if let Some(s) = d.seqs.last_mut() {
-                                    s.push(TItem { ranges: Vec::new() });
+                                    s.push(TItem {
+                                        ranges: Vec::new(),
+                                        rep: (lo as u8, hi, arg(4)),
+                                    });
                                 }
                             }
                         }

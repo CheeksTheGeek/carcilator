@@ -139,7 +139,15 @@ that **a footprint of about 450-500 KB gives no fills and 870-950 KB gives 6-27 
 
 ## 6. Verification
 
-GATES
+* Gates (final tree 9c6f5423 = the code of 36acf23c, formatting only):
+  * `tests/xspec.rs` with `CARC_XB_CHECK=1`: **126 passed, 0 failed, 2 ignored** (the two new reducers included); `cargo test --release --no-fail-fast -p carc-codegen-native` with `CARC_XB_CHECK=1`: **697 passed,
+    0 failed, 4 ignored**; `carcilator-rt`: 123 passed, 0 failed, 1 ignored (the new `plan` test included). Each new reducer is red with its switch (`CARC_NO_TEXT_ALIGN=1`: "a big design is not linked with 2 MB segment
+    alignment"; `CARC_NO_COLD_SECTION=1`: "not every cold function is marked").
+  * Scheduling-filter regress (401 tests), native and interpreter, with and without `CARC_REGRESS_LRM=1`, base 7d5559c6 run once: pass counts 258 / 290 (native LRM / compat) and 248 / 274 (interpreter LRM /
+    compat); the final binary: the same, **0 pass->fail, 0 fail->pass** in all four configs.
+  * `cargo clippy --workspace --exclude carc-passes --exclude carc-ast --exclude carc-emit --exclude carc-sched --all-targets --release -- -D warnings`: clean. `cargo fmt --all --check`: the first gate run
+    failed on the formatting of my new test (fixed in 9c6f5423), clean after.
+  * NOT RUN: `carc-schedule` tests (the crate is untouched); BlackParrot run (below); `--two-state` and x0 regress (the generated Rust of two-state is unchanged and x0 differs only by the section attribute lines).
 
 * The final EL2 binary: `.carc_cold` is a section of the same `R E` segment as `.text` (`readelf -SW`: `.text` 3.6 MB at 0x3303c0, `.carc_cold` 6.3 MB at 0x699120; one `LOAD` of 9.8 MB), so `hugetext` replaces both:
   `CARC_HUGE_TEXT_LOG=1` says `Ok(12582912)`.

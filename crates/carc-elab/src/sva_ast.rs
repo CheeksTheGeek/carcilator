@@ -199,6 +199,12 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
     fn ident_value(&mut self, name: &str) -> Option<Bound> {
         for f in self.frames.iter().rev() {
             if let Some(e) = f.get(name) {
+                // IEEE 1800-2023 16.8: `$` as the actual of an untyped formal used as an upper bound.
+                if e.kind() == sv_lang_kinds::ExpressionKind::UnboundedLiteral
+                    || matches!(e.constant_value(), Some(sv_lang::ConstantValue::Unbounded))
+                {
+                    return Some(None);
+                }
                 let v = Self::actual_value(*e)?;
                 return u32::try_from(v).ok().map(Some);
             }

@@ -4100,6 +4100,8 @@ pub(crate) fn rand_method<'d>(
         }
     }
     // the constraints of the nested objects (18.5.8) join the same system
+    let main_blocks = pb.prog.blocks.len();
+    let mut nested_ranges: Vec<(usize, usize)> = Vec::with_capacity(nested_info.len());
     for (ni, (via, cls)) in nested_info.iter().enumerate() {
         let nh = nhs[ni];
         let (nblocks, _) = lw.class_blocks(*cls);
@@ -4166,7 +4168,42 @@ pub(crate) fn rand_method<'d>(
         for (i, l, t) in spills {
             pb.args[i] = lw.b.read(Place::Local(l), t);
         }
+        let s0 = pb.prog.blocks.len();
         pb.prog.blocks.extend(staged);
+        nested_ranges.push((s0, pb.prog.blocks.len()));
+    }
+    // 18.5.13.1: the constraints of a contained object rank below all those of its container,
+    // and below those of the objects whose handles are declared earlier... (the later handle
+    // wins), so the blocks run lowest priority first: a post-order walk of the handle tree
+    // (the nested objects come in declaration order, parents first), then the container's own
+    if !nested_ranges.is_empty() {
+        let tail: Vec<Block> = pb.prog.blocks.split_off(main_blocks);
+        let mut order: Vec<usize> = Vec::new();
+        let mut open: Vec<usize> = Vec::new();
+        let is_prefix = |p: &[SSym<'d>], q: &[SSym<'d>]| {
+            p.len() < q.len() && p.iter().zip(q).all(|(a, b)| a.id() == b.id())
+        };
+        for ni in 0..nested_info.len() {
+            while let Some(&top) = open.last() {
+                if is_prefix(&nested_info[top].0, &nested_info[ni].0) {
+                    break;
+                }
+                order.push(top);
+                open.pop();
+            }
+            open.push(ni);
+        }
+        while let Some(top) = open.pop() {
+            order.push(top);
+        }
+        let mut reordered: Vec<Block> = Vec::with_capacity(tail.len());
+        for ni in order {
+            let (a, b) = nested_ranges[ni];
+            reordered.extend(tail[a - main_blocks..b - main_blocks].iter().cloned());
+        }
+        let head: Vec<Block> = std::mem::take(&mut pb.prog.blocks);
+        pb.prog.blocks = reordered;
+        pb.prog.blocks.extend(head);
     }
     // a constraint the solver cannot take is a build error: randomize() must never succeed with
     // a constraint ignored

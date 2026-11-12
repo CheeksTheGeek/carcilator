@@ -107,3 +107,7 @@ PASS 18.5.8.1.state-arrays-unchanged-by-randomize
 # probe foreach_nested_sub_array
 PASS 18.5.8.1.foreach-over-selected-sub-array-two-dimensions
 PASS 18.5.8.1.foreach-over-selected-sub-array-three-dimensions
+# probe soft_contained_objects
+PASS 18.5.13.1.container-soft-beats-contained-soft
+PASS 18.5.13.1.later-contained-handle-wins
+PASS 18.5.13.1.container-soft-beats-two-level-contained-soft

@@ -644,3 +644,27 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE soft_contained_objects
+module t;
+  // 18.5.13.1: contained objects rank below their container; of two contained objects the later handle ranks higher
+  class Sub; rand int t; constraint c { soft t == 1000; } endclass
+  class SA; rand int x; constraint c { soft x == 1; } endclass
+  class SB; rand int x; constraint c { soft x == 2; } endclass
+  class Mid; rand Sub m; function new(); m = new(); endfunction constraint c { soft m.t == 7000; } endclass
+  class Top; rand Mid mid; rand Sub s; rand SA a; rand SB b;
+    constraint k { soft s.t == 5000; a.x == b.x; soft mid.m.t == 9; }
+    function new(); mid = new(); s = new(); a = new(); b = new(); endfunction endclass
+  Top o = new; int ok1 = 1, ok2 = 1, ok3 = 1, ok4 = 1;
+  initial begin
+    for (int i = 0; i < 10; i++) begin
+      void'(o.randomize());
+      if (o.s.t != 5000) ok1 = 0;
+      if (o.a.x != 2 || o.b.x != 2) ok2 = 0;
+      if (o.mid.m.t != 9) ok3 = 0;
+    end
+    chk("18.5.13.1.container-soft-beats-contained-soft", ok1);
+    chk("18.5.13.1.later-contained-handle-wins", ok2);
+    chk("18.5.13.1.container-soft-beats-two-level-contained-soft", ok3);
+    $finish;
+  end
+endmodule

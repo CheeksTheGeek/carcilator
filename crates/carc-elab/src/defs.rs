@@ -208,7 +208,7 @@ pub(crate) struct DefInfo<'d> {
     pub free_vars: HashMap<VarId, crate::checker::FreeVar<'d>>,
     /// Nets of a user nettype with a resolution function: the net, the function and one hidden
     /// variable per driver. The resolution process calls the function on the drivers' values.
-    pub user_res: Vec<(VarId, FuncId, Vec<VarId>)>,
+    pub user_res: Vec<(VarId, SSym<'d>, Vec<VarId>)>,
     /// Item index of a driver of such a net to the net's symbol and its hidden driver variable.
     pub user_drv: HashMap<usize, (SymbolId, VarId)>,
 }
@@ -1445,13 +1445,6 @@ impl<'d> P1<'d> {
             }
         }
         for (v, f, net) in user_nets {
-            let Some(&fid) = self.infos[di].funcs.get(&f.id()) else {
-                self.note(format!(
-                    "Unsupported in carcilator: resolution function '{}' of a nettype declared outside the module of its net",
-                    f.name()
-                ));
-                continue;
-            };
             // Every continuous assignment to the net drives a hidden variable of its own; the
             // resolution process combines them (the function sees every driver's value).
             let ty = self.infos[di].var_ty[v.index()];
@@ -1489,7 +1482,7 @@ impl<'d> P1<'d> {
                 drivers.push(hv);
             }
             let info = &mut self.infos[di];
-            info.user_res.push((v, fid, drivers));
+            info.user_res.push((v, f, drivers));
             let k = info.user_res.len() - 1;
             info.items.push(Item::UserRes(k));
         }
@@ -3340,9 +3333,9 @@ fn lower_item<'d>(
             (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
         }
         Item::UserRes(k) => {
-            let (net, fid, drivers) = cx.info().user_res[k].clone();
+            let (net, f, drivers) = cx.info().user_res[k].clone();
             let mut lw = Lower::new(cx, BodyBuilder::new(types));
-            lw.lower_user_res(net, fid, &drivers);
+            lw.lower_user_res(net, f, &drivers);
             lw.b.ret(None);
             (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
         }
@@ -3382,15 +3375,26 @@ fn lower_item<'d>(
 impl<'d> Lower<'_, '_, 'd, '_> {
     /// The resolution process of a user-nettype net: `net = f('{drivers})` (LRM 6.6.7). It runs
     /// at time zero even when nothing drives the net (6.7.3).
-    fn lower_user_res(&mut self, net: VarId, fid: FuncId, drivers: &[VarId]) {
+    fn lower_user_res(&mut self, net: VarId, f: SSym<'d>, drivers: &[VarId]) {
         let ty = self.cx.info().var_ty[net.index()];
+        let fid = if let Some(&fid) = self.cx.info().funcs.get(&f.id()) {
+            carc_ir::Callee::Func(fid)
+        } else if let Some(&(p, fid)) = self.cx.pkgs.funcs.get(&f.id()) {
+            carc_ir::Callee::Pkg(p, fid)
+        } else {
+            self.unsup(
+                Default::default(),
+                &format!("resolution function '{}' of this nettype", f.name()),
+            );
+            return;
+        };
         let places: Vec<Place> = drivers.iter().map(|d| Place::Var(*d)).collect();
         self.user_res_at(ty, Place::Var(net), &places, fid);
     }
 
     /// Resolve the net `target` of type `ty` from its drivers `drv`; an array of nets resolves
     /// each element on its own (LRM 6.6.7: every element is a net of the nettype).
-    fn user_res_at(&mut self, ty: TypeId, target: Place, drv: &[Place], fid: FuncId) {
+    fn user_res_at(&mut self, ty: TypeId, target: Place, drv: &[Place], fid: carc_ir::Callee) {
         if let carc_ir::Type::Unpacked { elem, range } = self.b.types().get(ty).clone() {
             let (lo, hi) = (range.left.min(range.right), range.left.max(range.right));
             let ix = if range.left <= range.right {
@@ -3405,7 +3409,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     .iter()
                     .map(|p| Place::Index(Box::new(p.clone()), iv))
                     .collect();
-                self.user_res_at(elem, t, &d, fid);
+                self.user_res_at(elem, t, &d, fid.clone());
             }
             return;
         }
@@ -3428,7 +3432,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let r = self.b.emit(
             ty,
             Op::Call {
-                callee: carc_ir::Callee::Func(fid),
+                callee: fid,
                 args: vec![carc_ir::Arg::Val(a)],
             },
         );

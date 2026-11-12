@@ -1148,7 +1148,10 @@ pub(crate) struct Pb<'d> {
     pub defer_ok: bool,
     /// The deferred calls: the call expression and the argument slot that holds its value in
     /// the second solve.
-    pub calls: Vec<(Expression<'d>, u32)>,
+    pub calls: Vec<(Expression<'d>, u32, Option<usize>)>,
+    /// The nested object (index into the program's nested objects) whose constraints are being
+    /// translated: a deferred call in them runs with that object as `this`.
+    pub cur_nested: Option<usize>,
     /// The variables named in the arguments of a deferred call: they are solved first.
     pub frozen: Vec<u32>,
     /// The argument that is 0 in the first solve and 1 in the second.
@@ -1182,6 +1185,7 @@ impl<'d> Pb<'d> {
             exprs: Vec::new(),
             defer_ok: false,
             calls: Vec::new(),
+            cur_nested: None,
             frozen: Vec::new(),
             phase_arg: None,
             cur_elem: None,
@@ -2930,7 +2934,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let zero = self.b.sint(32, 0);
                 let n = self.state_arg(pb, zero, w, s);
                 let K::Arg(idx) = n.k else { unreachable!() };
-                pb.calls.push((e, idx));
+                pb.calls.push((e, idx, pb.cur_nested));
                 Some(n)
             }
             _ => self.rbad(pb, sp, &format!("call of '{name}' with a random argument")),
@@ -3627,6 +3631,12 @@ pub(crate) fn rand_method<'d>(
 
     let tab = lw.var_table(ci.sym);
     let (blocks, _names) = lw.class_blocks(ci.sym);
+    // an explicit `this` in a constraint names the object being randomized
+    for blk in &blocks {
+        if let Some(tv) = blk.sym.constraint_block_this_var() {
+            lw.locals.insert(tv.id(), (this_l, ci.ty));
+        }
+    }
     // the objects solved together with this one (18.5.8): resolved once, with their hooks
     let nested_info: Vec<(Vec<SSym<'d>>, SSym<'d>)> = tab
         .nested
@@ -4003,8 +4013,12 @@ pub(crate) fn rand_method<'d>(
         lw.cur_class = Some(nh.cls);
         lw.cur_class_sym = Some(*cls);
         pb.prefix = via.iter().map(|v| v.id()).collect();
+        pb.cur_nested = Some(ni);
         let mut staged: Vec<Block> = Vec::new();
         for blk in &nblocks {
+            if let Some(tv) = blk.sym.constraint_block_this_var() {
+                lw.locals.insert(tv.id(), (hloc, nh.hty));
+            }
             let en = ncm_f.map(|_| {
                 let bstat = blk
                     .sym
@@ -4031,6 +4045,7 @@ pub(crate) fn rand_method<'d>(
             staged.push(Block { en, cons, label });
         }
         pb.prefix.clear();
+        pb.cur_nested = None;
         (lw.this, lw.cur_class, lw.cur_class_sym) = saved;
         // values made inside the branch are spilled to locals for the code after the join
         let mut spills = Vec::new();
@@ -4131,11 +4146,30 @@ pub(crate) fn rand_method<'d>(
                 args_b[cur_args[v as usize] as usize] = cur;
             }
             let calls = pb.calls.clone();
-            for (ce, idx) in calls {
+            for (ce, idx, cn) in calls {
                 let (w, sg) = pb.prog.args[idx as usize];
-                let val = lw.expr(ce);
                 let bt = lw.b.types().bits(w, sg, false);
-                args_b[idx as usize] = lw.convert(val, bt);
+                args_b[idx as usize] = match cn {
+                    None => {
+                        let val = lw.expr(ce);
+                        lw.convert(val, bt)
+                    }
+                    Some(ni) => {
+                        // a call in the constraints of a nested object runs on that object
+                        let (nh, ncls) = (nhs[ni], nested_info[ni].1);
+                        lw.when_present(&nh, w, sg, |lw, h| {
+                            let hloc = lw.b.local("$nthis", nh.hty);
+                            lw.b.write(Place::Local(hloc), h, WriteKind::Blocking);
+                            let saved = (lw.this, lw.cur_class, lw.cur_class_sym);
+                            lw.this = Some((hloc, nh.hty));
+                            lw.cur_class = Some(nh.cls);
+                            lw.cur_class_sym = Some(ncls);
+                            let val = lw.expr(ce);
+                            (lw.this, lw.cur_class, lw.cur_class_sym) = saved;
+                            lw.convert(val, bt)
+                        })
+                    }
+                };
             }
         }
         let args = lw.pack(if phase == 0 { &pb.args } else { &args_b });

@@ -576,3 +576,23 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE func_this_nested
+module t;
+  // 18.5.12 and 18.5.9: a function called in the constraints of a rand sub-object runs on that sub-object; explicit this
+  class A; rand int x, t, r; int k = 10;
+    function int add(int v); return v + k; endfunction
+    constraint c { t == 100 + this.add(1); r == add(x); x inside {[1:5]}; } endclass
+  class B; rand A a; rand int q; function new(); a = new(); endfunction constraint c { q == a.add(a.x); } endclass
+  class O; rand B b; function new(); b = new(); endfunction endclass
+  B b = new; O o = new; int ok = 1;
+  initial begin
+    for (int i = 0; i < 20; i++) begin
+      automatic int r1 = b.randomize(), r2 = o.randomize();
+      if (!r1 || !r2) ok = 0;
+      if (b.a.t != 111 || b.a.r != b.a.x + 10 || b.q != b.a.x + 10) ok = 0;
+      if (o.b.a.t != 111 || o.b.a.r != o.b.a.x + 10 || o.b.q != o.b.a.x + 10) ok = 0;
+    end
+    chk("18.5.12.function-in-sub-object-constraint-runs-on-sub-object", ok);
+    $finish;
+  end
+endmodule

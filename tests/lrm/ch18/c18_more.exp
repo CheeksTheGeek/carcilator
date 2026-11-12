@@ -98,3 +98,5 @@ PASS 18.17.4.repeat
 PASS 18.16.randcase-weights-above-32-bits
 # probe inline_names
 PASS 18.7.inline-names-resolve-into-object-first
+# probe func_this_nested
+PASS 18.5.12.function-in-sub-object-constraint-runs-on-sub-object

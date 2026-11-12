@@ -153,6 +153,9 @@ pub struct SystfArg {
     pub width: u32,
     /// A constant expression.
     pub konst: bool,
+    /// A `real` value (the host receives its IEEE bits, 64 wide).
+    #[serde(default)]
+    pub real: bool,
     /// A plain variable of the calling scope: its name, which a public variable carries in the
     /// VPI table (the argument handle then reads and writes the variable).
     pub var: Option<String>,

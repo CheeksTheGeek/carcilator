@@ -1159,11 +1159,22 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let konst = o.constant_value().is_some();
             let v = self.expr(o);
             let vt = self.b.ty(v);
-            let Some(w) = self.b.types().bits_info(vt).map(|i| i.width) else {
-                self.unsup(sp, &format!("an argument of {name} that is not a bit vector"));
+            let real = matches!(self.b.types().get(vt), carc_ir::Type::Real(_));
+            let (v, w) = if real {
+                let u64t = self.b.types().bits(64, false, false);
+                (self.b.emit(u64t, Op::RealToBits(v)), 64)
+            } else if let Some(w) = self.b.types().bits_info(vt).map(|i| i.width) {
+                (v, w)
+            } else {
+                self.unsup(sp, &format!("an argument of {name} that is neither a bit vector nor real"));
                 return self.poison(ty);
             };
-            desc.push(format!("{w},{},{}", u8::from(konst), var.unwrap_or_default()));
+            desc.push(format!(
+                "{w},{},{},{}",
+                u8::from(konst),
+                u8::from(real),
+                var.unwrap_or_default()
+            ));
             args.push(Arg::Val(v));
         }
         self.sys_emit(
@@ -1210,11 +1221,17 @@ pub(crate) fn resolve_systf(d: &mut carc_ir::Design) {
                     .split('\u{2}')
                     .filter(|a| !a.is_empty())
                     .map(|a| {
-                        let mut f = a.splitn(3, ',');
+                        let mut f = a.splitn(4, ',');
                         let width = f.next().and_then(|x| x.parse().ok()).unwrap_or(0);
                         let konst = f.next() == Some("1");
+                        let real = f.next() == Some("1");
                         let var = f.next().filter(|s| !s.is_empty()).map(str::to_string);
-                        carc_ir::SystfArg { width, konst, var }
+                        carc_ir::SystfArg {
+                            width,
+                            konst,
+                            real,
+                            var,
+                        }
                     })
                     .collect();
                 let idx = systf.len();

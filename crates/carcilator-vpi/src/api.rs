@@ -922,11 +922,23 @@ pub extern "C" fn vpi_get_value(object: vpiHandle, valuep: *mut SVpiValue) {
     };
     match &mut h.kind {
         Kind::SysTf(site) => store_bits(&crate::systf::ret_bits(*site), 32, vp),
-        Kind::Arg { site, idx } => store_bits(
-            &crate::systf::arg_bits(*site, *idx),
-            crate::systf::arg_width(*site, *idx).max(1),
-            vp,
-        ),
+        Kind::Arg { site, idx } => {
+            let bits = crate::systf::arg_bits(*site, *idx);
+            if crate::systf::arg_real(*site, *idx) {
+                // A `real` argument arrives as its IEEE bits: `vpiRealVal` (also the object
+                // type format) takes it as is, an integer format truncates it (clause 38.15).
+                let r = f64::from_bits(bits.low_u64());
+                if vp.format == vpiObjTypeVal || vp.format == vpiRealVal {
+                    vp.format = vpiRealVal;
+                    vp.value.real = r;
+                } else {
+                    let i = BitVec::from_i64(64, r as i64);
+                    store_bits(&i, 64, vp);
+                }
+            } else {
+                store_bits(&bits, crate::systf::arg_width(*site, *idx).max(1), vp);
+            }
+        }
         Kind::Var(v) => {
             if vp.format == vpiObjTypeVal
                 && lrm()

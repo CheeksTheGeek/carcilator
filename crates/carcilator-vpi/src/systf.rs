@@ -219,6 +219,16 @@ pub fn arg_width(site: usize, idx: usize) -> u32 {
     })
 }
 
+/// Is argument `idx` of `site` a `real` value?
+pub fn arg_real(site: usize, idx: usize) -> bool {
+    vpi::table().is_some_and(|t| {
+        t.systf
+            .get(site)
+            .and_then(|s| s.args.get(idx))
+            .is_some_and(|a| a.real)
+    })
+}
+
 /// Is argument `idx` of `site` a constant?
 pub fn arg_const(site: usize, idx: usize) -> bool {
     vpi::table().is_some_and(|t| {

@@ -151,6 +151,8 @@ pub struct SystfArg {
     pub width: u32,
     /// A constant expression.
     pub konst: bool,
+    /// A `real` value (its IEEE bits).
+    pub real: bool,
     /// The name, within the calling scope, of the variable this argument is.
     pub var: Option<String>,
 }

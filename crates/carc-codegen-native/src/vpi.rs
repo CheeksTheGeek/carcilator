@@ -603,9 +603,10 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
             .iter()
             .map(|a| {
                 format!(
-                    "SystfArg {{ width: {}, konst: {}, var: {} }}",
+                    "SystfArg {{ width: {}, konst: {}, real: {}, var: {} }}",
                     a.width,
                     a.konst,
+                    a.real,
                     match &a.var {
                         Some(v) => format!("Some({v:?}.to_string())"),
                         None => "None".to_string(),

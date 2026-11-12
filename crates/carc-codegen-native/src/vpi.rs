@@ -448,14 +448,42 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
                 fns,
                 "unsafe fn vpi_get{key}(w: *const (), e: usize) -> BitVec {{ let w = unsafe {{ &*(w as *const World) }}; {get} }}\nunsafe fn vpi_put{key}(w: *mut (), k: *mut (), e: usize, v: &BitVec) {{ let w = unsafe {{ &mut *(w as *mut World) }}; let k = unsafe {{ &mut *(k as *mut Kernel<World>) }}; {put} }}\n"
             );
-            // `vpi_put_value` with vpiForceFlag/vpiReleaseFlag: a plain variable (not a net or
-            // port, which would need their drivers re-resolved) that is one bit-vector cell.
-            let forceable =
-                !sh.real && sh.unpacked.is_empty() && matches!(var.kind, VarKind::Variable { .. });
+            // `vpi_put_value` with vpiForceFlag/vpiReleaseFlag: a variable, port or net that is one
+            // bit-vector cell. A resolved net of the hierarchy layout (a driver list `d{var}`)
+            // takes the drivers' value again when released.
+            let forceable = !sh.real
+                && sh.unpacked.is_empty()
+                && matches!(
+                    var.kind,
+                    VarKind::Variable { .. } | VarKind::Port { .. } | VarKind::Net { .. }
+                );
             if forceable {
+                let redrive = match inst_struct(main_rs, ii)
+                    .filter(|b| b.contains(&format!("    pub d{i}: ")))
+                    .filter(|_| matches!(var.kind, VarKind::Net { .. }))
+                {
+                    Some(_) => {
+                        let k: u8 = match &var.kind {
+                            VarKind::Net { resolution, .. } => match resolution {
+                                carc_ir::Resolution::Wand => 1,
+                                carc_ir::Resolution::Wor => 2,
+                                carc_ir::Resolution::Tri0 => 3,
+                                carc_ir::Resolution::Tri1 => 4,
+                                carc_ir::Resolution::Trireg => 5,
+                                _ => 0,
+                            },
+                            _ => 0,
+                        };
+                        let k = if def.four_state { k } else { k | 0x80 };
+                        format!(
+                            "if !w.i{ii}.d{i}.is_empty() {{ let drv = net::resolve_net({k}, &w.i{ii}.d{i}, &w.strn, &w.{fld}); w.{fld} = match m {{ Some(m) => w.{fld}.merge_masked(&drv, m), None => drv }}; }} "
+                        )
+                    }
+                    None => String::new(),
+                };
                 let _ = writeln!(
                     fns,
-                    "unsafe fn vpi_force{key}(w: *mut (), k: *mut (), _e: usize, v: Option<&BitVec>, m: Option<&BitVec>) {{ let w = unsafe {{ &mut *(w as *mut World) }}; let k = unsafe {{ &mut *(k as *mut Kernel<World>) }}; match v {{ Some(v) => {{ w.{fld} = ops::fit(v.clone(), {}, {}); k.force_mark({cell}, m.cloned()); if k.watched({cell}) {{ k.notify({cell}, &w.{fld}); }} }} None => {{ if k.force_release({cell}, m.cloned()).is_some() && k.watched({cell}) {{ k.notify({cell}, &w.{fld}); }} }} }} }}",
+                    "unsafe fn vpi_force{key}(w: *mut (), k: *mut (), _e: usize, v: Option<&BitVec>, m: Option<&BitVec>) {{ let w = unsafe {{ &mut *(w as *mut World) }}; let k = unsafe {{ &mut *(k as *mut Kernel<World>) }}; match v {{ Some(v) => {{ w.{fld} = ops::fit(v.clone(), {}, {}); k.force_mark({cell}, m.cloned()); if k.watched({cell}) {{ k.notify({cell}, &w.{fld}); }} }} None => {{ if k.force_release({cell}, m.cloned()).is_some() {{ {redrive}if k.watched({cell}) {{ k.notify({cell}, &w.{fld}); }} }} }} }} }}",
                     sh.width, sh.four
                 );
             }

@@ -179,8 +179,24 @@ pub(crate) fn scan_disables(d: &Design) -> (bool, std::collections::BTreeSet<(us
     (any, funcs)
 }
 
+thread_local! {
+    /// `--vpi`: a client may `vpi_put_value(vpiForceFlag)` any public variable (clause 38.34), so
+    /// the design is built with the force state on every store (like a `force` statement).
+    static VPI_FORCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Set for the emission that follows: see `VPI_FORCE`.
+pub(crate) fn set_vpi_force(on: bool) {
+    VPI_FORCE.with(|c| c.set(on));
+}
+
 /// Does any body of the design `force` or `release`?
 pub(crate) fn design_has_force(d: &Design) -> bool {
+    if VPI_FORCE.with(std::cell::Cell::get)
+        && d.defs.iter().any(|df| df.vars.iter().any(|v| v.attrs.public))
+    {
+        return true;
+    }
     let force = |b: &Body| {
         b.values.iter().any(|vd| {
             matches!(

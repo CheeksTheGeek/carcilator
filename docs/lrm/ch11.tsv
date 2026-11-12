@@ -6,7 +6,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.2.2	11.2.2-aggregate-expr	Equality on structs and unpacked arrays compares members, and inequality against a literal works	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3	11.3-general	Operators	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (11.3.1 ...)
 11.3.1	11.3.1-real-bitwise	Bitwise operators are illegal on real operands	diag	pass	pass	tests/lrm/ch11/ops.sv	
-11.3.1	11.3.1-real-case-equality	Case equality operators are illegal on real operands	diag	fail	fail	tests/lrm/ch11/ops.sv	accepted illegal code
+11.3.1	11.3.1-real-case-equality	Case equality operators are illegal on real operands	diag	fail	fail	tests/lrm/ch11/ops.sv	case equality on a real operand is illegal (Table 11-1: === and !== take any type except real and shortreal) but accepted: slang emits no diagnostic for it, and Verilator accepts it too (apt verilator lints it clean), so a check would have to be added in carc-
 11.3.1	11.3.1-real-corners	shortreal sums round to single precision, real comparisons with NaN and infinity, real conditions, the power operator on reals, one-bit results	sim	pass	pass	tests/lrm/ch11/ops2.sv	
 11.3.1	11.3.1-real-mixed	Real and integral operands mix, while integer division truncates when both operands are integers	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.1	11.3.1-real-operands	Real operands support arithmetic, power, logical and comparison operators with the expected results	sim	pass	pass	tests/lrm/ch11/ops.sv	
@@ -190,10 +190,12 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.8.4	11.8.4-signed-xz-msb-known	Sign-extending a signed value with a known msb replicates that msb and keeps x bits in place	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.9	11.9-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 4 (interp 3/4, native 3/4): ch11/11.9--tagged_union.sv, ch11/11.9--tagged_union_member_access-sim.sv, ch11/11.9--tagged_union_member_access.sv, ch11/11.9--tagged_union_member_access_inv.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 11.9	11.9-matches-in-expression	matches is only legal in a condition predicate, not as an operand of && or !	diag	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-casez-casex-matches	casez and casex with matches treat the x/z bits of a constant pattern as wildcards	sim	pass	pass	tests/lrm/ch11/tagged.sv	
 11.9	11.9-tagged-instr	The Instr example: nested tagged unions with struct members, built with positional and named assignment patterns, and matched in case statements	sim	pass	pass	tests/lrm/ch11/tagged.sv	
 11.9	11.9-tagged-matches-guards	matches with &&& filters in a case statement, a ?: and an if chain	sim	pass	pass	tests/lrm/ch11/tagged.sv	
 11.9	11.9-tagged-member-assign	Assigning a vector member of a tagged union	sim	pass	pass	tests/lrm/ch11/tagged.sv	
 11.9	11.9-tagged-members-real-array	Tagged union members that are real, shortreal, arrays or void	sim	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-named-struct-pattern	Named structure patterns match in any member order, ignore omitted members and take constant and wildcard sub-patterns (12.6)	sim	pass	pass	tests/lrm/ch11/tagged.sv	
 11.9	11.9-tagged-packed	A packed tagged union: size, tag in the most significant bits, member bits right-justified	sim	pass	pass	tests/lrm/ch11/tagged.sv	
 11.9	11.9-tagged-struct-pattern-no-union	Structure patterns on a plain struct	sim	pass	pass	tests/lrm/ch11/tagged.sv	
 11.9	11.9-tagged-union-expr	A tagged union expression yields a value whose tag matches and whose member holds the value	sim	pass	pass	tests/lrm/ch11/ops.sv	

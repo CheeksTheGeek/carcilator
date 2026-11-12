@@ -135,7 +135,8 @@ pub struct Context {
     /// The assertion-control state when [`Context::assert_changed`] last looked.
     assert_seen: crate::assertctl::AssertState,
     /// Per-assertion states once a scoped assertion control ran, and the rule count they were made for.
-    pub(crate) assert_cache: std::collections::HashMap<(String, String), crate::assertctl::AssertState>,
+    pub(crate) assert_cache:
+        std::collections::HashMap<(String, String), crate::assertctl::AssertState>,
     pub(crate) assert_cache_n: usize,
     pub(crate) files: crate::fileio::FileTable,
     /// Functional coverage (covergroups).

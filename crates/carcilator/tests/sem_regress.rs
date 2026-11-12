@@ -39,6 +39,8 @@ fn run(file: &str, native: bool) -> String {
             "--top-module",
             "t",
         ])
+        // `%p` of an aggregate: Verilator's `'h` layout (the LRM run prints decimal, tests/lrm/c21/pattern.sv)
+        .args(file.starts_with("pattern_").then_some("--verilator-compat"))
         .arg(&sv)
         .output()
         .unwrap();

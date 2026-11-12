@@ -872,7 +872,9 @@ impl<'d> Interp<'d> {
                     // a scope list (20.11): the levels, then the targets' hierarchical paths
                     let targets = ids[3..]
                         .iter()
-                        .map(|v| String::from_utf8_lossy(&fr.vals[v.index()].string_bytes()).into_owned())
+                        .map(|v| {
+                            String::from_utf8_lossy(&fr.vals[v.index()].string_bytes()).into_owned()
+                        })
                         .collect();
                     self.ctx
                         .assert_ctl_scoped(ctl, types, u32::from(*directives), arg(2), targets);
@@ -1144,6 +1146,7 @@ impl<'d> Interp<'d> {
         (start, step)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn read_mem(
         &mut self,
         fr: &Frame<'d>,

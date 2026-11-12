@@ -155,7 +155,10 @@ fn writemem_readmem_ranges() {
         sys(
             b,
             int,
-            SysFn::ReadMem { hex: false },
+            SysFn::ReadMem {
+                hex: false,
+                lrm: false,
+            },
             vec![Arg::Val(name), Arg::Place(mem.clone()), Arg::Val(s)],
         );
         for k in 10..14 {

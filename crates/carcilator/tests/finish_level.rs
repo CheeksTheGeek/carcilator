@@ -7,7 +7,12 @@ fn run(native: bool, flags: &[&str]) -> String {
     let tmp = std::env::var_os("TMPDIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join(format!("carc-finlvl-{}-{}-{}", native, std::process::id(), flags.len()));
+        .join(format!(
+            "carc-finlvl-{}-{}-{}",
+            native,
+            std::process::id(),
+            flags.len()
+        ));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let sv = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sv/finish_level0.sv");
@@ -19,12 +24,25 @@ fn run(native: bool, flags: &[&str]) -> String {
         c.arg("--interp");
     }
     let b = c
-        .args(["--binary", "-Wno-fatal", "--prefix", "Vt", "-Mdir", "obj", "--top-module", "t"])
+        .args([
+            "--binary",
+            "-Wno-fatal",
+            "--prefix",
+            "Vt",
+            "-Mdir",
+            "obj",
+            "--top-module",
+            "t",
+        ])
         .args(flags)
         .arg(&sv)
         .output()
         .unwrap();
-    assert!(b.status.success(), "build: {}", String::from_utf8_lossy(&b.stderr));
+    assert!(
+        b.status.success(),
+        "build: {}",
+        String::from_utf8_lossy(&b.stderr)
+    );
     let r = Command::new(tmp.join("obj/Vt")).output().unwrap();
     let all = String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr);
     let _ = std::fs::remove_dir_all(&tmp);
@@ -37,7 +55,13 @@ fn finish_level_zero_prints_nothing() {
         let out = run(native, &[]);
         assert_eq!(out, "before\n", "native={native}");
         let compat = run(native, &["--verilator-compat"]);
-        assert!(compat.contains("Verilog $finish"), "native={native}: {compat}");
-        assert!(compat.contains("S i m u l a t i o n"), "native={native}: {compat}");
+        assert!(
+            compat.contains("Verilog $finish"),
+            "native={native}: {compat}"
+        );
+        assert!(
+            compat.contains("S i m u l a t i o n"),
+            "native={native}: {compat}"
+        );
     }
 }

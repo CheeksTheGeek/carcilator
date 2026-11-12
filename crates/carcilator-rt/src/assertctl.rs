@@ -277,7 +277,10 @@ impl Context {
         levels: u32,
         targets: Vec<String>,
     ) {
-        if !self.assert.control_scoped(ctl, types, directives, levels, targets) {
+        if !self
+            .assert
+            .control_scoped(ctl, types, directives, levels, targets)
+        {
             let msg =
                 format!("Bad $assertcontrol control_type '{ctl}' (IEEE 1800-2023 Table 20-5)");
             self.warn(FileLine::new("", 0), &msg);
@@ -305,9 +308,7 @@ impl Context {
         if !self.assert_cache.contains_key(&key) {
             // the flattened design (`carc-schedule` flatten) gives `<instance path below inst>\u{1}<label>`
             let st = match label.split_once('\u{1}') {
-                Some((below, name)) => self
-                    .assert
-                    .effective(&format!("{inst}.{below}"), name),
+                Some((below, name)) => self.assert.effective(&format!("{inst}.{below}"), name),
                 None => self.assert.effective(inst, label),
             };
             self.assert_cache.insert(key.clone(), st);

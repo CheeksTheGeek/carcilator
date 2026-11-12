@@ -190,7 +190,14 @@ fn interp_readmem_error_aborts_at_once() {
     let b = Command::new(env!("CARGO_BIN_EXE_carcilator"))
         .current_dir(&tmp)
         .args([
-            "--interp", "--binary", "--prefix", "Vt", "-Mdir", "obj", "t.sv",
+            "--interp",
+            "--binary",
+            "--verilator-compat", // Verilator's fatal; the LRM run drops the word and goes on (21.4)
+            "--prefix",
+            "Vt",
+            "-Mdir",
+            "obj",
+            "t.sv",
         ])
         .output()
         .unwrap();

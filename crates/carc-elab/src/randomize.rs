@@ -456,7 +456,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     fn var_table_in(&mut self, sym: SSym<'d>, stack: &mut Vec<SymbolId>) -> VarTab<'d> {
         let mut tab = VarTab::default();
-        let state_arrays = self.state_foreach_arrays(sym);
+        // (only for the class being randomized: a nested object's table is merged without the
+        // inactive state, so its arrays would be randomized)
+        let state_arrays = if stack.len() <= 1 {
+            self.state_foreach_arrays(sym)
+        } else {
+            HashSet::new()
+        };
         for c in chain(sym) {
             for m in c.members() {
                 if m.kind() != YK::ClassProperty {

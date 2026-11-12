@@ -27,6 +27,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 .is_some_and(|t| matches!(t.kind(), TK::Delay | TK::Delay3))
         {
             self.cont_delay = self.delay_amount_of(n, a.source_range());
+            self.cont_delays = self.delay_list_of(n);
         }
         // A variable index in the target is an error to slang and accepted by Verilator
         // (t_tri_select `assign W[A1] = ...`): the assignment is wrapped in an `Invalid` node.

@@ -51,6 +51,115 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         Some(self.delay_value(e))
     }
 
+    /// The amounts of a delay list `#(rise, fall[, turn-off])` (a `Delay3` control with two or
+    /// three amounts); `None` for a single delay, which `delay_amount_of` gives.
+    pub(crate) fn delay_list_of(&mut self, tc: sv_lang::SemNode<'d>) -> Option<Vec<ValueId>> {
+        let t = tc.as_timing_control()?;
+        if t.kind() != TK::Delay3 {
+            return None;
+        }
+        let es: Vec<Expression<'d>> = t
+            .children()
+            .iter()
+            .filter_map(|c| c.as_expression())
+            .collect();
+        if es.len() < 2 {
+            return None;
+        }
+        let vs: Vec<ValueId> = es.into_iter().map(|e| self.delay_value(e)).collect();
+        // one type throughout: a real amount makes the others real
+        let rt = self.b.types().real();
+        let mut real = Vec::new();
+        for &v in &vs {
+            let t = self.b.ty(v);
+            real.push(matches!(self.b.types().get(t), carc_ir::Type::Real(_)));
+        }
+        Some(if real.iter().any(|&r| r) {
+            let mut out = Vec::new();
+            for (v, r) in vs.into_iter().zip(real) {
+                out.push(if r {
+                    v
+                } else {
+                    self.b.emit(rt, carc_ir::Op::IntToReal(v))
+                });
+            }
+            out
+        } else {
+            vs
+        })
+    }
+
+    /// The delay of the update of `p` (type `pty`) to `new` under a rise/fall/turn-off list
+    /// (IEEE 1800-2023 10.3.3, 28.16.1): a scalar takes the rise delay for a change to 1, the
+    /// fall delay for 0, the turn-off delay for z and the smallest of the three for x; a vector
+    /// takes the fall delay when the value goes from nonzero to zero, the turn-off delay when it
+    /// goes to all z, and the rise delay otherwise. A missing turn-off delay is the smaller of
+    /// rise and fall.
+    pub(crate) fn select_delay(
+        &mut self,
+        list: &[ValueId],
+        p: &carc_ir::Place,
+        pty: carc_ir::TypeId,
+        new: ValueId,
+    ) -> ValueId {
+        use carc_ir::{BinOp, Op, Place, RealBinOp, WriteKind};
+        let dt = self.b.ty(list[0]);
+        let is_real = matches!(self.b.types().get(dt), carc_ir::Type::Real(_));
+        let lt = |me: &mut Self, a: ValueId, b: ValueId| {
+            if is_real {
+                let bit = me.b.types().bits(1, false, false);
+                me.b.emit(bit, Op::RealBin(RealBinOp::Lt, a, b))
+            } else {
+                me.b.bin(BinOp::Lt, a, b)
+            }
+        };
+        // `if c0 then v0 else if c1 then v1 ... else dflt`, as a run-time choice
+        let choose = |me: &mut Self, arms: &[(ValueId, ValueId)], dflt: ValueId| -> ValueId {
+            let res = me.b.local("$dly", dt);
+            let join = me.b.new_block();
+            for &(c, v) in arms {
+                let (then, next) = (me.b.new_block(), me.b.new_block());
+                me.b.branch(c, then, next);
+                me.b.switch_to(then);
+                me.b.write(Place::Local(res), v, WriteKind::Blocking);
+                me.b.jump(join);
+                me.b.switch_to(next);
+            }
+            me.b.write(Place::Local(res), dflt, WriteKind::Blocking);
+            me.b.jump(join);
+            me.b.switch_to(join);
+            me.b.read(Place::Local(res), dt)
+        };
+        let (rise, fall) = (list[0], list[1]);
+        let c = lt(self, rise, fall);
+        let rf = choose(self, &[(c, rise)], fall);
+        let off = list.get(2).copied().unwrap_or(rf);
+        let w = self.b.info(new).width;
+        let ty = self.b.ty(new);
+        let _ = pty;
+        let zero = self.b.lit(&format!("{w}'b{}", "0".repeat(w as usize)));
+        let allz = self.b.lit(&format!("{w}'b{}", "z".repeat(w as usize)));
+        let new_zero = self.b.bin(BinOp::CaseEq, new, zero);
+        let new_z = self.b.bin(BinOp::CaseEq, new, allz);
+        let _ = ty;
+        if w == 1 {
+            let one = self.b.lit("1'b1");
+            let new_one = self.b.bin(BinOp::CaseEq, new, one);
+            let c = lt(self, off, rf);
+            let m3 = choose(self, &[(c, off)], rf);
+            return choose(
+                self,
+                &[(new_one, rise), (new_zero, fall), (new_z, off)],
+                m3,
+            );
+        }
+        let old = self.b.read(p.clone(), pty);
+        let old_zero = self.b.bin(BinOp::CaseEq, old, zero);
+        let old_nz = self.b.un(carc_ir::UnOp::LogNot, old_zero);
+        let falling = self.b.bin(BinOp::LogAnd, new_zero, old_nz);
+        choose(self, &[(falling, fall), (new_z, off)], rise)
+    }
+
     /// `wait` on `ev` and continue at `resume`. When the control `event_expr` just read has `iff`
     /// guards the caller cannot apply, or an expression instead of a signal, the wait is a loop:
     /// each wake-up checks whether a signal of the control really had its event (value change or

@@ -3182,13 +3182,18 @@ fn lower_item<'d>(
             if let Some(init) = s.initializer().or(port_init) {
                 if let Some(d) = s.net_delay() {
                     lw.net_delay = lw.delay_amount_of(d, init.source_range());
+                    lw.net_delays = lw.delay_list_of(d);
                 }
                 let ty = lw.cx.info().var_ty[v.index()];
                 lw.expr4 = lw.cx.expr4_item();
                 let val = lw.expr(init);
                 lw.expr4 = false;
                 let val = lw.fit(val, ty);
-                let kind = match lw.net_delay {
+                let delay = match lw.net_delays.clone() {
+                    Some(list) => Some(lw.select_delay(&list, &Place::Var(v), ty, val)),
+                    None => lw.net_delay,
+                };
+                let kind = match delay {
                     Some(delay) => WriteKind::NonBlocking { delay: Some(delay) },
                     None => WriteKind::Blocking,
                 };

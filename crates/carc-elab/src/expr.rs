@@ -383,6 +383,11 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Delay of the continuous assignment being lowered (`assign #d x = y;`): the write
     /// becomes a delayed (transport) update, as Verilator's timing lowering does.
     pub cont_delay: Option<ValueId>,
+    /// The rise, fall and turn-off delays of a delay list `#(r, f, o)` of the continuous
+    /// assignment being lowered (two or three amounts); `cont_delay` holds the first.
+    pub cont_delays: Option<Vec<ValueId>>,
+    /// As `cont_delays`, for the delay of the net declaration being lowered.
+    pub net_delays: Option<Vec<ValueId>>,
     /// Set by `event_terms` for a signal event through a virtual interface handle that can
     /// designate several instances: the handle value and the candidate count (the terms are
     /// the candidates' in order, `edges` per candidate).
@@ -470,6 +475,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             rand_recv: None,
             pending_inits: None,
             cont_delay: None,
+            cont_delays: None,
+            net_delays: None,
             vif_dispatch: None,
             sampled: false,
             assert_locals: HashMap::new(),
@@ -4518,6 +4525,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             }
             let cd = self.cont_delay.take().or(self.net_delay);
+            let list = self.cont_delays.take().or_else(|| self.net_delays.clone());
+            let cd = match list {
+                Some(list) if !self.cx.mode.no_timing => {
+                    Some(self.select_delay(&list, &p, pty, val))
+                }
+                _ => cd,
+            };
             match cd.filter(|_| !self.cx.mode.no_timing) {
                 Some(d) => WriteKind::NonBlocking { delay: Some(d) },
                 None => WriteKind::Blocking,

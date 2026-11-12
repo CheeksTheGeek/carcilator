@@ -15,7 +15,7 @@ module r_6_3_2_2_general;
   assign (strong1, weak0) a = 1'b1;  assign (weak1, strong0) a = 1'b0;
   assign (supply0, strong1) b = 1'b0; assign (strong0, strong1) b = 1'b1;
   assign (highz1, strong0) c = 1'b1;
-  assign (pull1, weak0) e = 1'b1; assign (weak1, pull0) e = 1'b0;
+  assign (pull1, weak0) e = 1'b1; assign (weak1, weak0) e = 1'b0;
   initial begin #1 `CHK("6.3.2.2-general", a === 1'bx && b === 1'b0 && c === 1'bz && e === 1'b1) end
 endmodule
 //@rule 6.6.4.1-general

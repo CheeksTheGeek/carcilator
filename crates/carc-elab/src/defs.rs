@@ -1027,6 +1027,9 @@ impl<'d> P1<'d> {
         let did: DefId = carc_ir::id(di);
         let (alias_group, alias_ok) = net_alias_groups(members);
         let mut alias_var: HashMap<SymbolId, carc_ir::VarId> = HashMap::new();
+        // Nets of a user nettype with a resolution function: the variable and the function symbol
+        // (the function may be declared after the net, so the id is patched in after the loop).
+        let mut user_nets: Vec<(carc_ir::VarId, SSym<'d>)> = Vec::new();
         self.infos[di].ev_dyn = crate::events::dynamic_events(members);
         let has_checkers = members.iter().any(|(m, _)| m.kind() == YK::CheckerInstance);
         for (m, prefix) in members {
@@ -1197,6 +1200,12 @@ impl<'d> P1<'d> {
                         && let (_, r @ (Resolution::Tri0 | Resolution::Tri1)) = net_kinds(nk)
                     {
                         self.pull_ports.push((did, v, r));
+                    }
+                    if is_net
+                        && port.is_none()
+                        && let Some(f) = self.user_net_resolution(m)
+                    {
+                        user_nets.push((v, f));
                     }
                     let info = &mut self.infos[di];
                     if is_net
@@ -1398,6 +1407,8 @@ impl<'d> P1<'d> {
                 // slang resolves `defparam` itself: the target parameter already carries the value.
                 | YK::DefParam
                 | YK::GenericClassDef
+                // `nettype`: a net of it reads its data type and resolution function from the declaration.
+                | YK::NetType
                 // Expanded by slang at each use.
                 | YK::LetDecl
                 // Named sequences and properties are expanded by slang at each use.
@@ -1411,6 +1422,19 @@ impl<'d> P1<'d> {
                     "Unsupported in carcilator: module item {k:?} '{}'",
                     m.name()
                 )),
+            }
+        }
+        for (v, f) in user_nets {
+            if let Some(&fid) = self.infos[di].funcs.get(&f.id()) {
+                self.out.defs[did].vars[v].kind = VarKind::Net {
+                    kind: NetKind::Wire,
+                    resolution: Resolution::User(fid),
+                };
+            } else {
+                self.note(format!(
+                    "Unsupported in carcilator: resolution function '{}' of a nettype declared outside the module of its net",
+                    f.name()
+                ));
             }
         }
         // The pool of event objects the dynamic events of this definition refer to.
@@ -1838,6 +1862,31 @@ impl<'d> P1<'d> {
             }
         }
         self.infos[di].ifaces.push(info);
+    }
+
+    /// The resolution function of the user-defined nettype of net `m`, if it has one (LRM 6.6.7).
+    /// slang has no `Net -> NetType` accessor: the nettype is the declaration's first word, found
+    /// in the enclosing scopes.
+    fn user_net_resolution(&self, m: &SSym<'d>) -> Option<SSym<'d>> {
+        for t in &self.trees {
+            let Some(n) = m.syntax(t) else { continue };
+            let decl = n.parent()?;
+            let word = decl.first_token()?.text().to_string();
+            if !word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+                return None;
+            }
+            let mut scope = m.parent();
+            while let Some(sc) = scope {
+                if let Some(nt) = sc.find(&word)
+                    && nt.kind() == YK::NetType
+                {
+                    return nt.net_type_resolution_function();
+                }
+                scope = sc.parent();
+            }
+            return None;
+        }
+        None
     }
 
     /// The net-type keyword of a net declaration (`wire` when it is implicit or not found).

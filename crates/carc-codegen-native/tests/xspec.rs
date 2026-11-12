@@ -1865,7 +1865,7 @@ fn a_wide_variable_filled_in_parts_is_accumulated_in_a_local() {
 }
 
 /// lane v8-xlayout: a cluster function has one call site, its dirty-walk word, and is `#[inline(always)]` into it when its text is at most
-/// `DC_INLINE_MAX` bytes (EL2 at the LRM default: taken branches 202 M -> 184 M, decoder redirects 6.5 M -> 4.0 M, instructions -2.9 %; the
+/// `DC_INLINE_MAX` bytes (EL2 at the LRM default: taken branches 202 M -> 176 M, decoder redirects 6.4 M -> 3.2 M, instructions -3.1 %; the
 /// call, the return, the callee-saved pushes and the fetch restart of every cluster run are gone). Bigger clusters keep the call, and so does a
 /// design scheduled in clusters of 32 steps (two-state, `--x-initial 0`: generated code unchanged): inlined, the two-state EL2 (7 KB median)
 /// runs 1 to 5 % slower, because the bit tests of the walk are then spread over the bodies.

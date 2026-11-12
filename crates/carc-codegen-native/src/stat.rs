@@ -1279,24 +1279,24 @@ fn cold_names() -> bool {
 /// Lane v8-xlayout: a cluster function `dc<N>` has one call site, the dirty walk `dw<w>` (`if s.dm[w] & bit != 0 { .. dc<N>(s, k); }`),
 /// and is `#[inline(always)]` into it. EL2 at the LRM default runs 27 M cluster runs of about 100 instructions; with the call out of line each
 /// run costs a taken `call`, a taken `ret`, the callee-saved pushes and pops and a fetch restart at a line the L1i does not hold (the model
-/// streams its 1 MB of executed code from the L2: 372 M L1i fills). Inlined (clusters of up to 6 000 source bytes), EL2's taken branches fall
-/// 202 M -> 184 M, decoder redirects 6.5 M -> 3.9 M, instructions -2.9 %, cycles -3 to -4 %; E902 instructions -2.7 %. All of them inlined
-/// (24 000 bytes) is 168 M taken branches and -4 % cycles on EL2 at the LRM default, but the two-state EL2 (32-step clusters, 7 KB median)
-/// then runs 5 % slower: the bit tests of the walk are spread over the inlined bodies. `CARC_NO_DC_INLINE=1` (generation time) keeps the
-/// call. A cluster function whose text is over [`DC_INLINE_MAX`] bytes (`CARC_DC_INLINE_MAX=<n>` overrides it) stays a call, and so does
-/// every cluster that would take its dirty-walk word's inlined text over [`DW_INLINE_BUDGET`] (`CARC_DW_INLINE_BUDGET=<n>` overrides it): one
-/// walk function is one unit of LLVM work, so a word with 64 clusters of 6 KB is the long pole of the build (E902 at 600 000 bytes: build wall 57 s ->
-/// 112 s, +21 % compiler instructions; at 256 000: 95 s, +15 %, the same -2.7 % run instructions; at 128 000: 79 s, +5 %, -1.6 %; EL2: +6 %).
+/// streams its 1 MB of executed code from the L2: 372 M L1i fills). Inlined, EL2's taken branches fall 202 M -> 176 M, decoder redirects
+/// 6.4 M -> 3.2 M, instructions -3.1 %, cycles -3 to -5 % (min of 15 interleaved runs); E902 instructions -2.7 %. Only for a design scheduled
+/// in small clusters ([`DC_INLINE_STEPS`]): the two-state EL2 (32-step clusters, 7 KB median) runs 1 to 5 % slower with its bodies between
+/// the walk's bit tests, and `--x-initial 0` gains nothing. `CARC_NO_DC_INLINE=1` (generation time) keeps the call. A cluster function whose
+/// text is over [`DC_INLINE_MAX`] bytes (`CARC_DC_INLINE_MAX=<n>` overrides it) stays a call, and so does every cluster that would take its
+/// dirty-walk word's inlined text over [`DW_INLINE_BUDGET`] (`CARC_DW_INLINE_BUDGET=<n>`): one walk function is one unit of LLVM work, so a
+/// word with 64 clusters of 6 KB is the long pole of the build (E902 at 600 000 bytes: build wall 57 s -> 112 s, +21 % compiler instructions;
+/// at 256 000: 95 s, +15 %, the same -2.7 % run instructions; at 128 000: 79 s, +5 %, -1.6 %; EL2: +6 %).
 fn dc_inline_on() -> bool {
     std::env::var_os("CARC_NO_DC_INLINE").is_none()
 }
 
 /// The rule is for designs scheduled in small clusters (`cluster_steps`: 12 for the LRM default with X initial values): a cluster of 32 steps
-/// (two-state, `--x-initial 0`) is 7 KB at the median and runs 1 % slower, even capped, with its bodies between the walk's bit tests.
+/// (two-state, `--x-initial 0`) is 7 KB at the median and runs 1 to 5 % slower with its bodies between the walk's bit tests.
 const DC_INLINE_STEPS: usize = 16;
 
 /// The largest cluster function (bytes of generated source) that is inlined into its dirty-walk word.
-const DC_INLINE_MAX: usize = 6_000;
+const DC_INLINE_MAX: usize = 24_000;
 
 fn dc_inline_max() -> usize {
     std::env::var("CARC_DC_INLINE_MAX")

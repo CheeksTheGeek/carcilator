@@ -75,6 +75,8 @@ pub(crate) struct Cx<'a, 'd> {
     pub dis_clears: Vec<DisClear<'d>>,
     /// Asynchronous `accept_on` / `reject_on` conditions (`lower_async_abort`).
     pub async_aborts: Vec<AsyncAbort<'d>>,
+    /// Procedural concurrent assertions to lower as processes of their own (`concurrent_assert`).
+    pub hoisted: Vec<Hoisted<'d>>,
     /// Deferred assertions (`assert #0`, `assert final`) lowered so far: `defs` builds the process
     /// that runs their reports in the Reactive (or Postponed) region.
     pub deferred: Vec<DeferredSite<'d>>,
@@ -130,6 +132,9 @@ pub(crate) struct Cx<'a, 'd> {
     /// The process being lowered is a static assertion of a procedurally instantiated checker
     /// (17.3): the variable holding the time (plus one) its instantiation was last reached.
     pub checker_reach: Option<carc_ir::VarId>,
+    /// The process being lowered is the hoisted form of a procedural concurrent assertion that
+    /// has no clock of its own to run in: the flag the statement sets when it is reached.
+    pub arm: Option<carc_ir::VarId>,
     /// The checker instance holding the process being lowered (innermost), for `$inferred_clock`,
     /// `$inferred_disable` and the default disable of the instantiation scope (17.4).
     pub checker_inst: Option<sv_lang::Symbol<'d>>,
@@ -224,6 +229,13 @@ pub(crate) struct ForceSite<'d> {
     pub rhs: Expression<'d>,
     /// `assign`/`deassign` (10.6.1) instead of `force`/`release` (10.6.2).
     pub assign: bool,
+}
+
+/// A procedural concurrent assertion run by a clocked process of its own.
+pub(crate) struct Hoisted<'d> {
+    pub stmt: sv_lang::Statement<'d>,
+    pub arm: carc_ir::VarId,
+    pub clock: carc_ir::EventExpr,
 }
 
 /// An asynchronous `accept_on` / `reject_on` (IEEE 1800-2023 16.12.14): whenever `cond` holds, the

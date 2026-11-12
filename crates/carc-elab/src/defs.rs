@@ -2367,6 +2367,7 @@ fn build_def<'d>(
         cyc_drives: Vec::new(),
         dis_clears: Vec::new(),
         async_aborts: Vec::new(),
+        hoisted: Vec::new(),
         deferred: Vec::new(),
         deferred_labels: Default::default(),
         cyc_applied: Default::default(),
@@ -2389,6 +2390,7 @@ fn build_def<'d>(
         item_z: false,
         proc_item: false,
         checker_reach: None,
+        arm: None,
         checker_inst: None,
         defdis_cache: Default::default(),
         ptv: Vec::new(),
@@ -2631,6 +2633,32 @@ fn build_def<'d>(
         def.procs.push(Process {
             kind: ProcKind::Always,
             sens: Sensitivity::Implicit,
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // Concurrent assertions in procedural code that has no clock (an `initial` block, an
+    // `always` with delays): a clocked process of their own starts one attempt at the first tick
+    // after the statement was reached (16.14.6).
+    for h in std::mem::take(&mut cx.hoisted) {
+        cx.arm = Some(h.arm);
+        cx.checker_reach = None;
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        lw.expr4 = lw.cx.expr4_item();
+        lw.clock = Some(h.clock.clone());
+        lw.concurrent_assert(h.stmt);
+        lw.b.ret(None);
+        let body = lw.b.finish();
+        cx.arm = None;
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: if cx.lrm_assertions() {
+                ProcKind::Reactive
+            } else {
+                ProcKind::Always
+            },
+            sens: Sensitivity::Explicit(h.clock),
             body: bid,
             loc: SrcLoc::NONE,
         });
@@ -2916,6 +2944,7 @@ fn build_pkg<'d>(
         cyc_drives: Vec::new(),
         dis_clears: Vec::new(),
         async_aborts: Vec::new(),
+        hoisted: Vec::new(),
         deferred: Vec::new(),
         deferred_labels: Default::default(),
         cyc_applied: Default::default(),
@@ -2931,6 +2960,7 @@ fn build_pkg<'d>(
         item_z: false,
         proc_item: false,
         checker_reach: None,
+        arm: None,
         checker_inst: None,
         defdis_cache: Default::default(),
         ptv: Vec::new(),
@@ -3277,6 +3307,7 @@ fn lower_proc<'d>(
         P::AlwaysFF => ProcKind::AlwaysFF,
     };
     cx.checker_reach = None;
+    cx.arm = None;
     cx.checker_inst = crate::checker::enclosing_instance(s);
     let b = BodyBuilder::new(types);
     let mut lw = Lower::new(cx, b);

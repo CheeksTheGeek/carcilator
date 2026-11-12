@@ -132,3 +132,37 @@ module t;
     chk("16.13.2.negedge-clock-pass", pn >= 1);
     $finish; end
 endmodule
+//// PROBE mc_named
+// 16.13.4 (a)-(c), (e): a named multiclocked sequence, as a property, and in an implication.
+module t;
+  bit clk = 0, clk1 = 0;
+  initial begin #5; forever #5 clk = ~clk; end
+  initial begin #10; forever #5 clk1 = ~clk1; end
+  bit a = 0, b = 0, c = 0;
+  // a [12,22) -> clk 20; b [23,28) -> clk1 25; c [29,36) -> clk 30.
+  initial begin #12 a = 1; #10 a = 0; #1 b = 1; #5 b = 0; #1 c = 1; #7 c = 0; end
+  sequence mult_s; @(posedge clk) a ##1 @(posedge clk1) b ##1 @(posedge clk) c; endsequence
+  property mult_p2; mult_s; endproperty
+  int m = 0, f = 0, p = 0;
+  cover sequence (mult_s) m++;
+  assert property (@(posedge clk) a |-> mult_p2) p++; else f++;
+  initial begin #50;
+    chk("16.13.4.named-multiclock-sequence-cover", m == 1);
+    chk("16.13.4.named-multiclock-property-in-implication", f == 0 && p >= 1);
+    $finish; end
+endmodule
+//// PROBE mc_local
+// 16.13.7 / 16.10: a local variable assigned in the clk stage is read in the clk1 stage of the same attempt.
+module t;
+  bit clk = 0, clk1 = 0;
+  initial begin #5; forever #5 clk = ~clk; end
+  initial begin #10; forever #5 clk1 = ~clk1; end
+  bit a = 0, b = 0, d = 0;
+  initial begin #12 a = 1; d = 1; b = 1; #10 a = 0; d = 0; end   // a, d, b high [12,22): d=1 at clk 20, b=1 at clk1 15 and 25? b stays high to the end
+  sequence s; int x; @(posedge clk) (a, x = d) ##1 @(posedge clk1) (b == x); endsequence
+  int m = 0;
+  cover sequence (s) m++;
+  initial begin #50;
+    chk("16.13.7.local-variable-flows-across-clock-change", m == 1);
+    $finish; end
+endmodule

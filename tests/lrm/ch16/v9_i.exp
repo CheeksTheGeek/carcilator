@@ -24,3 +24,8 @@ PASS 16.13.3.rose-uses-stage-clock-pass
 PASS 16.13.2.negedge-clock-strictly-later-than-coincident-tick
 PASS 16.12.14.disable-iff-aborts-multiclock-attempt
 PASS 16.13.2.negedge-clock-pass
+# probe mc_named
+PASS 16.13.4.named-multiclock-sequence-cover
+PASS 16.13.4.named-multiclock-property-in-implication
+# probe mc_local
+PASS 16.13.7.local-variable-flows-across-clock-change

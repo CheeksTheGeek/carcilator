@@ -1444,7 +1444,9 @@ fn flatten_seq(seq: &[TItem]) -> Vec<Vec<TStep>> {
                     if kind >= 2 {
                         waits.push(it.ranges.clone());
                     }
-                    if j == 0 && let Some(t) = &trail {
+                    if j == 0
+                        && let Some(t) = &trail
+                    {
                         waits.push(t.clone());
                     }
                     v.push(TStep {
@@ -1508,9 +1510,7 @@ fn array_seqs(seq: &[TItem], dlo: i128, dhi: i128, cap: usize) -> Vec<(String, V
         }
         out = next;
     }
-    out.into_iter()
-        .map(|(n, i)| (n.join("=>"), i))
-        .collect()
+    out.into_iter().map(|(n, i)| (n.join("=>"), i)).collect()
 }
 
 /// Does every match of `seq` contain a match of `x` (some window of `seq` whose steps' values all
@@ -1524,7 +1524,12 @@ fn seq_contains(seq: &[TStep], x: &[TStep]) -> bool {
             // [l, h] must be covered by the union of the ranges of b.
             let mut at = l;
             loop {
-                match b.iter().filter(|&&(bl, bh)| bl <= at && at <= bh).map(|&(_, bh)| bh).max() {
+                match b
+                    .iter()
+                    .filter(|&&(bl, bh)| bl <= at && at <= bh)
+                    .map(|&(_, bh)| bh)
+                    .max()
+                {
                     Some(e) if e >= h => return true,
                     Some(e) => at = e + 1,
                     None => return false,
@@ -1532,7 +1537,8 @@ fn seq_contains(seq: &[TStep], x: &[TStep]) -> bool {
             }
         })
     };
-    (0..=seq.len() - x.len()).any(|k| (0..x.len()).all(|j| inside(&seq[k + j].ranges, &x[j].ranges)))
+    (0..=seq.len() - x.len())
+        .any(|k| (0..x.len()).all(|j| inside(&seq[k + j].ranges, &x[j].ranges)))
 }
 
 /// Advance the partial matches of a transition bin on a new value; true when it completed.
@@ -2048,7 +2054,9 @@ impl CovDb {
                 let (c, t) = self.type_parts(field(text, 0), arg(0) != 0, arg(1));
                 Ret::Int(if arg(2) == 0 { c } else { t })
             }
-            op::TITEM_COV => Ret::Real(self.type_item_coverage(field(text, 0), arg(0) != 0, arg(1))),
+            op::TITEM_COV => {
+                Ret::Real(self.type_item_coverage(field(text, 0), arg(0) != 0, arg(1)))
+            }
             _ => Ret::Void,
         }
     }

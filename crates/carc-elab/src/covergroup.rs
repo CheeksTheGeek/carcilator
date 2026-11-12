@@ -153,11 +153,13 @@ fn cov_const_int(e: Expression<'_>) -> Option<i128> {
         return None;
     }
     let signed = e.expr_type().is_some_and(|t| t.is_signed());
-    Some(if signed && (1..128).contains(&w) && v >> (w - 1) & 1 == 1 {
-        (v as i128) - (1i128 << w)
-    } else {
-        v as i128
-    })
+    Some(
+        if signed && (1..128).contains(&w) && v >> (w - 1) & 1 == 1 {
+            (v as i128) - (1i128 << w)
+        } else {
+            v as i128
+        },
+    )
 }
 
 /// The `item` iterator of a bin `with` expression.
@@ -405,7 +407,10 @@ fn cov_const_str(mut e: Expression<'_>) -> Option<String> {
         if e.kind() == EK::StringLiteral {
             return e.string_literal_value();
         }
-        if let Some(s) = e.constant_value().and_then(|c| c.as_str().map(str::to_string)) {
+        if let Some(s) = e
+            .constant_value()
+            .and_then(|c| c.as_str().map(str::to_string))
+        {
             return Some(s);
         }
         if e.kind() != EK::Conversion {
@@ -472,7 +477,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     }
 
     /// One `SysFn::Cov` call.
-    pub(crate) fn cov_call_op(&mut self, opc: u16, text: &str, args: &[ValueId], ret: TypeId) -> ValueId {
+    pub(crate) fn cov_call_op(
+        &mut self,
+        opc: u16,
+        text: &str,
+        args: &[ValueId],
+        ret: TypeId,
+    ) -> ValueId {
         let a = args.iter().map(|v| Arg::Val(*v)).collect();
         self.b.emit(
             ret,
@@ -726,9 +737,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         // formals are read through their actual, see `cov_bind_ctor_args`).
         for (f, a) in formals.iter().zip(actuals.iter()) {
             if f.formal_argument_direction() == sv_lang::ArgumentDirection::Ref {
-                self.cx
-                    .cov_refs
-                    .insert((cg.id(), f.name().to_string()), *a);
+                self.cx.cov_refs.insert((cg.id(), f.name().to_string()), *a);
                 continue;
             }
             let Some(&(l, lty)) = self.locals.get(&f.id()) else {
@@ -1105,10 +1114,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let wild = flags & cov::BIN_WILDCARD != 0;
         if let Some(we) = b.coverage_bin_with_expr() {
             self.cov_with_values(hv, cpi, b, we, w, signed, wild);
-        } else if let Some(se) = b
-            .coverage_bin_set_coverage_expr()
-            .filter(|se| se.expr_type().is_some_and(|t| !t.is_error() && !t.is_integral()))
-        {
+        } else if let Some(se) = b.coverage_bin_set_coverage_expr().filter(|se| {
+            se.expr_type()
+                .is_some_and(|t| !t.is_error() && !t.is_integral())
+        }) {
             self.cov_set_values(hv, cpi, se);
         } else {
             for v in b.coverage_bin_values() {
@@ -1185,7 +1194,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let c = match &range {
             Some(r) => {
                 let rt = self.b.sint(32, i64::from(r.right));
-                let op = if r.left >= r.right { BinOp::Ge } else { BinOp::Le };
+                let op = if r.left >= r.right {
+                    BinOp::Ge
+                } else {
+                    BinOp::Le
+                };
                 self.b.bin(op, cur, rt)
             }
             None => {
@@ -1228,6 +1241,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// set (constant bounds) for which `expr` holds, with `item` bound to the candidate
     /// (IEEE 1800-2023 19.5.1.1). The filter is lowered once per candidate, so it may read
     /// covergroup arguments; each candidate is a `WRANGE` taken only when its filter is true.
+    #[allow(clippy::too_many_arguments)]
     fn cov_with_values(
         &mut self,
         hv: ValueId,
@@ -1278,7 +1292,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let full = (1u128 << w) - 1;
                 let free = unk & full;
                 if free.count_ones() > 16 {
-                    self.unsup(v.source_range(), "wildcard bin with clause over more than 16 wildcard bits");
+                    self.unsup(
+                        v.source_range(),
+                        "wildcard bin with clause over more than 16 wildcard bits",
+                    );
                     return;
                 }
                 let mut sub = free;
@@ -1333,7 +1350,14 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     /// An item of a wildcard transition (`2'b0x => 2'b1x`): X, Z and ? bits match both values
     /// (IEEE 1800-2023 19.5.4), so the item stands for every value the pattern covers.
-    fn cov_wild_item(&mut self, hv: ValueId, cpi: ValueId, v: Expression<'d>, w: u32, signed: bool) {
+    fn cov_wild_item(
+        &mut self,
+        hv: ValueId,
+        cpi: ValueId,
+        v: Expression<'d>,
+        w: u32,
+        signed: bool,
+    ) {
         let void = self.b.types().void();
         let Some((val, unk, _)) = const_planes(cov_unconverted(v)) else {
             self.cov_bin_value(hv, cpi, v, w, signed, false);
@@ -1346,7 +1370,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let full = (1u128 << w) - 1;
         let free = unk & full;
         if free.count_ones() > 12 {
-            self.unsup(v.source_range(), "wildcard transition item with more than 12 wildcard bits");
+            self.unsup(
+                v.source_range(),
+                "wildcard transition item with more than 12 wildcard bits",
+            );
             return;
         }
         let base = val & full & !free;
@@ -1666,7 +1693,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         // The property belongs to the covergroup, or to one of its coverpoints or crosses.
         let owner = o.parent()?;
         let item = matches!(owner.kind(), YK::Coverpoint | YK::CoverCross).then_some(owner);
-        let body = if item.is_some() { owner.parent()? } else { owner };
+        let body = if item.is_some() {
+            owner.parent()?
+        } else {
+            owner
+        };
         let body = Some(body).filter(|b| b.kind() == YK::CovergroupBody)?;
         let cg = body.parent().filter(|c| c.kind() == YK::CovergroupType)?;
         if o.name() == "type_option" {
@@ -1791,7 +1822,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 self.cov_call_op(op::TOPT_SET, &tn, &[k, v], void);
             }
             OptRef::TypeStr(_) | OptRef::TypeConst(_) => {
-                self.unsup(lhs.source_range(), "assignment to this covergroup type option");
+                self.unsup(
+                    lhs.source_range(),
+                    "assignment to this covergroup type option",
+                );
             }
             OptRef::Inst(hv, scope, key, is_str) => {
                 let s = self.cov_konst(scope);
@@ -2113,7 +2147,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             .collect();
         for g in &formals {
             let name = g.name().to_string();
-            if !used.contains(&name) || self.locals.contains_key(&g.id()) || !seen.insert(name.clone())
+            if !used.contains(&name)
+                || self.locals.contains_key(&g.id())
+                || !seen.insert(name.clone())
             {
                 continue;
             }

@@ -1,0 +1,100 @@
+# probe inside_array
+PASS 18.5.3.inside-dynamic-array-set
+PASS 18.5.3.inside-array-and-open-range-set
+PASS 18.5.3.inside-array-all-elements-reachable
+PASS 18.5.3.inside-fixed-array-and-queue-in-set
+# probe inside_open_ranges
+PASS 18.5.3.inside-dollar-low-and-high
+PASS 18.5.3.inside-dollar-upper-is-type-max-signed
+PASS 18.5.3.inside-dollar-with-state-bound
+# probe reduce_sum
+PASS 18.5.8.2.sum-with-item-widened
+PASS 18.5.8.2.sum-of-int-array
+# probe reduce_sum_width
+PASS 18.5.8.2.sum-is-element-width-wraps
+# probe reduce_ops
+PASS 18.5.8.2.xor-reduction
+PASS 18.5.8.2.or-reduction
+PASS 18.5.8.2.and-reduction
+PASS 18.5.8.2.product-with
+# probe foreach_forms
+PASS 18.5.8.1.foreach-index-arithmetic-ordering
+PASS 18.5.8.1.foreach-two-dimensions
+PASS 18.5.8.1.foreach-dynamic-array-size-and-index
+PASS 18.5.8.1.foreach-queue-size-and-sum
+# probe foreach_skip_dim
+PASS 18.5.8.1.foreach-omitted-loop-variables
+# probe foreach_dist
+PASS 18.5.8.1.foreach-dist
+# probe foreach_objects
+PASS 18.5.9.foreach-over-object-array-global-constraint
+# probe global_joint
+PASS 18.5.9.global-constraint-restricts-sub-object-variable
+# probe global_three_levels
+PASS 18.5.9.global-constraint-three-levels
+# probe solve_before_dist
+PASS 18.5.10.solve-s-before-x-uniform-s
+PASS 18.5.10.solve-x-before-s-x-uniform
+# probe solve_before_list
+PASS 18.5.10.solve-lists-order-and-constraint
+# probe func_over_rand
+PASS 18.5.12.function-over-rand-argument
+# probe func_implicit_order
+PASS 18.5.12.function-result-constrained
+PASS 18.5.12.function-argument-uniform
+# probe rand_packed_struct
+PASS 18.4.rand-packed-struct-member-constraints
+PASS 18.4.rand-packed-union-member-constraint
+PASS 18.4.rand-packed-struct-array-element
+# probe rand_unpacked_struct
+PASS 18.4.unpacked-struct-rand-member-constraint
+PASS 18.4.unpacked-struct-nonrand-member-untouched
+# probe wide_vars
+PASS 18.4.wide-variable-part-select-constraints
+PASS 18.4.wide-variable-compare-constraint
+# probe wide_arith
+PASS 18.4.wide-arithmetic-constraint
+# probe assoc_rand
+PASS 18.4.associative-array-existing-elements-randomized
+# probe randc_multi
+PASS 18.4.2.randc-three-bit-full-cycles-two-vars
+PASS 18.4.2.randc-two-bit-full-cycles-two-vars
+# probe soft_chain
+PASS 18.5.13.soft-base
+PASS 18.5.13.1.soft-derived-overrides-base
+PASS 18.5.13.1.soft-inline-overrides-class
+PASS 18.5.13.hard-overrides-all-soft
+PASS 18.5.13.1.later-soft-higher-priority-when-conflicting
+# probe soft_disable_forms
+PASS 18.5.13.2.disable-soft-removes-lower-priority-only
+# probe randomize_args
+PASS 18.11.randomize-args-only-listed-vars-random
+PASS 18.11.randomize-args-with-inline-constraints
+# probe null_check_arrays
+PASS 18.6.3.null-checker-holds
+PASS 18.6.3.null-checker-array-element-violation
+PASS 18.6.3.null-checker-scalar-violation-values-unchanged
+# probe std_randomize_aggr
+PASS 18.12.std-randomize-fixed-array-with-foreach
+PASS 18.12.std-randomize-dynamic-array
+PASS 18.12.std-randomize-packed-struct
+PASS 18.12.std-randomize-queue-sum
+# probe seed_replay
+PASS 18.13.3.same-srandom-same-randomize-sequence
+PASS 18.13.3.srandom-reseeds-to-the-same-sequence
+PASS 18.13.3.different-seeds-different-sequences
+PASS 18.13.4.set-randstate-replays
+# probe seed_urandom
+PASS 18.13.1.urandom-seed-restarts-the-thread-sequence
+PASS 18.13.5.process-srandom-reproduces
+PASS 18.13.2.urandom-range-swaps-reversed-bounds
+# probe randsequence_more
+PASS 18.17.basic-sequence-order
+PASS 18.17.7.production-return-value-assigned
+PASS 18.17.5.rand-join-all-productions-once
+PASS 18.17.2.weights
+PASS 18.17.4.repeat
+# probe randcase_big
+PASS 18.16.randcase-weights-above-32-bits
+# probe inline_names
+PASS 18.7.inline-names-resolve-into-object-first

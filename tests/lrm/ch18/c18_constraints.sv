@@ -117,7 +117,7 @@ module t;
     end
     chk("18.5.6.implication-holds", ok);
     begin
-      int free_ok = (n1 >= 118 && n1 <= 282) && (nz >= 2918 && nz <= 3082);
+      automatic int free_ok = (n1 >= 118 && n1 <= 282) && (nz >= 2918 && nz <= 3082);   // automatic: a static initializer would run before time 0 (LRM 6.21)
       for (int v = 0; v < 16; v++) if (cnt[v] < 118 || cnt[v] > 282) free_ok = 0;
       chk("18.5.6.implication-antecedent-false-free", free_ok);
     end

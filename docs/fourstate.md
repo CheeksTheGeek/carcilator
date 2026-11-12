@@ -1031,3 +1031,7 @@ Full account: `docs/spikes/v9-xfoot.md`. The target (default below Verilator two
 (`-z max-page-size=0x200000`, `hugetext::plan`: L1 iTLB misses 9.8 M -> 0.0005 M, and the explanation of the `if2m` variance) and the cold functions (`dc<N>_x`, `u<d>_<u>_s`) in a section of their own
 (`.carc_cold`: `ic_cache_fill_sys` median -22 % to -33 %, median cycles -1 % to -2 %, minimum cycles inside the noise). Measured and dropped: `opt-level = "s"` for the four-state crates (instructions +36 %), software prefetch of
 the next dirty cluster (no fewer fills), data on huge pages. Left: layout by line hotness (29-33 % of the L2 sets hold more than 8 executed lines; needs a profile), shared code across identical instances, a compact slow path.
+
+## Shrinking the executed footprint (lane v9-xslim)
+
+Full account: `docs/spikes/v9-xslim.md`. No behaviour change; default stays at 1.146x-1.151x. The cycle gap to Verilator two-state is instructions x1.063 times IPC x1.078 (both front-end bound alike), not beyond-L2 fills. 58 % of the clusters (53 % of cluster bytes) run under 0.1 times per evaluation but the static activity estimate cannot name them. Profile-oracle slow-only clusters raise fills and instructions; oracle not-inlining of rare clusters is -0.7 % at best; static inline budgets and `_s` opt-level 2/3 are noise. Shared-instance code is bounded at 5-9 % of the footprint and not prototyped.

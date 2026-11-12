@@ -1945,6 +1945,7 @@ fn main() {{
         );
     }
     let (s, pre_rs, groups) = crate::qsplit::apply(s, pre_rs, groups)?;
+    let s = huge_text_main(s);
     Ok(Emitted {
         main_rs: crate::modsplit::split_modules(s),
         groups,
@@ -2138,4 +2139,16 @@ fn vl_initials(design: &Design, spawns: &mut [SpawnStmt]) {
     for (&slot, code) in slots.iter().zip(codes) {
         spawns[slot].code = code;
     }
+}
+
+/// The generated `main` first remaps the binary's text onto huge pages (`carcilator_rt::hugetext`, lane v8-xlive: best effort,
+/// no privilege; `CARC_NO_HUGE_TEXT=1` at generation time leaves the call out, at run time makes it return at once).
+pub(crate) fn huge_text_main(s: String) -> String {
+    if std::env::var_os("CARC_NO_HUGE_TEXT").is_some() {
+        return s;
+    }
+    s.replace(
+        "fn main() {\n    let h = std::thread::Builder::new()",
+        "fn main() {\n    carcilator_rt::hugetext::remap();\n    let h = std::thread::Builder::new()",
+    )
 }

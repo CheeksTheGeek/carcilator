@@ -19,6 +19,7 @@ pub mod covpts;
 pub mod driver_main;
 pub mod eval_loop;
 pub mod fileio;
+pub mod hugetext;
 pub mod fmt;
 pub mod inline;
 pub mod lrm_dump;

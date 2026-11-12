@@ -2017,3 +2017,74 @@ fn the_x_census_and_unit_instruments_do_not_change_the_result() {
     let plain = run_with_switches("xpers_clusters", "xplain", &[]);
     assert!(!plain.contains("xc_sample") && !plain.contains("xu_enter"));
 }
+
+/// Lane v9-xram: the steps of a memory read cone's cluster carry unit marks (`s.um`): the slow sequence runs a step only when an
+/// input of it changed (a writer's flag raises the bit with the cluster's own) or an earlier step it reads ran. Native equals the
+/// interpreter through known, X and Z values, equal writes, unknown-plane-only changes and inputs that move while the RAM output
+/// stays; red with `CARC_NO_UMARK=1`.
+#[test]
+fn unit_marks_skip_the_steps_of_a_ram_read_cone_whose_inputs_did_not_change() {
+    let _env = env_lock();
+    // the marks are opt-in (`CARC_UMARK=1`); "on" otherwise runs with the caller's environment, so `CARC_NO_UMARK=1 cargo test`
+    // (which wins over `CARC_UMARK`) turns this check red
+    let off_default = run_with_switches("umark_cone", "um_default", &[]);
+    assert!(
+        !off_default.contains("s.um["),
+        "unit marks are on without CARC_UMARK=1"
+    );
+    let on = run_with_switches("umark_cone", "um_on", &[("CARC_UMARK", "1")]);
+    assert!(
+        on.contains("let mut um = s.um[") && on.contains("s.um["),
+        "the cone's slow sequence has no unit marks"
+    );
+    let off = run_with_switches(
+        "umark_cone",
+        "um_off",
+        &[("CARC_UMARK", "1"), ("CARC_NO_UMARK", "1")],
+    );
+    assert!(!off.contains("s.um["), "CARC_NO_UMARK=1 still marks units");
+    // every cluster (no depth limit), the smallest steps included, and a cluster size that holds the whole chain
+    let all = run_with_switches(
+        "umark_cone",
+        "um_all",
+        &[("CARC_UMARK", "1"), ("CARC_UMARK_DEPTH", "1000")],
+    );
+    assert!(all.contains("s.um["));
+    let big = run_with_switches(
+        "umark_cone",
+        "um_big",
+        &[
+            ("CARC_UMARK", "1"),
+            ("CARC_UMARK_DEPTH", "1000"),
+            ("CARC_CLUSTER", "32"),
+        ],
+    );
+    assert!(big.contains("s.um["));
+}
+
+/// The guard against a unit-mark reducer that cannot fail: with the writers' marks left out (`CARC_UMARK_UNSAFE=nowriter`) or the
+/// in-cluster consumers not told (`nocons`), the steps that are skipped hold stale values and the run differs from the interpreter.
+#[test]
+fn without_the_writers_or_consumers_the_unit_mark_reducer_fails() {
+    let _env = env_lock();
+    for (tag, what) in [("nowriter", "writers"), ("nocons", "consumers")] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::remove_var("CARC_XB_CHECK");
+            std::env::set_var("CARC_UMARK", "1");
+            std::env::set_var("CARC_UMARK_UNSAFE", tag);
+        }
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/umark_cone.sv");
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("umark_cone_{tag}"));
+        unsafe {
+            std::env::remove_var("CARC_UMARK_UNSAFE");
+            std::env::remove_var("CARC_UMARK");
+        }
+        assert_ne!(
+            want, got,
+            "leaving out the {what} changed nothing: the reducer cannot see the defect"
+        );
+    }
+}

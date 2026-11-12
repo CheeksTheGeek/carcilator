@@ -1184,6 +1184,15 @@ pub fn xs_cl_slow(c: usize, items: &[(u64, bool)]) {
     }
 }
 
+static UM_STAT: [std::sync::atomic::AtomicU64; 2 * XS_NCL] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2 * XS_NCL];
+
+/// `CARC_UMARK_STATS` (generation time, measurement only): step `step` of a cluster with unit marks ran (`ran`) or was skipped.
+pub fn um_count(step: usize, ran: bool) {
+    UM_STAT[(step & (XS_NCL - 1)) * 2 + usize::from(ran)]
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn xs_cl_dump() {
     use std::sync::atomic::Ordering::Relaxed;
     let mut t: Vec<(usize, u64, u64)> = (0..XS_NCL)
@@ -1198,6 +1207,15 @@ fn xs_cl_dump() {
         .collect();
     if t.is_empty() {
         return;
+    }
+    for st in 0..XS_NCL {
+        let (k, r) = (
+            UM_STAT[2 * st].load(Relaxed),
+            UM_STAT[2 * st + 1].load(Relaxed),
+        );
+        if k + r > 0 {
+            eprintln!("UMS step={st} skipped={k} ran={r}");
+        }
     }
     let (tf, ts): (u64, u64) = t.iter().fold((0, 0), |a, x| (a.0 + x.1, a.1 + x.2));
     eprintln!("CARC_XCL total clusters={} fast={tf} slow={ts}", t.len());

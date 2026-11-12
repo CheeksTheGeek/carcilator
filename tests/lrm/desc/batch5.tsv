@@ -29,3 +29,5 @@
 11.9-matches-in-expression	diag	matches is only legal in a condition predicate, not as an operand of && or !
 11.3.1-shortreal-arith-real-lhs	sim	A shortreal product or quotient rounds to single precision even when it is assigned to a real (the expression type does not depend on the left-hand side, 11.8.1)
 11.11-gate-delay-lists	sim	A gate with a delay list takes the rise delay to 1, the fall delay to 0 and the turn-off delay to z
+11.9-tagged-named-struct-pattern	sim	Named structure patterns match in any member order, ignore omitted members and take constant and wildcard sub-patterns (12.6)
+11.9-tagged-casez-casex-matches	sim	casez and casex with matches treat the x/z bits of a constant pattern as wildcards

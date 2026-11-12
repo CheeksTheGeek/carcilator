@@ -99,6 +99,59 @@ pub(crate) struct Tagged<'d> {
     pub members: Vec<Member<'d>>,
 }
 
+/// The member names of the structure pattern in `text` (`'{reg2: .r2, reg1: .r1}`) in the order
+/// written, or `None` when the pattern is positional (`'{.r1, .r2}`).
+fn struct_pattern_names(text: &str) -> Option<Vec<String>> {
+    let body = &text[text.find("'{")? + 2..];
+    let (mut depth, mut in_str) = (0i32, false);
+    let (mut items, mut cur) = (Vec::new(), String::new());
+    for ch in body.chars() {
+        if in_str {
+            cur.push(ch);
+            in_str = ch != '"';
+            continue;
+        }
+        match ch {
+            '"' => {
+                in_str = true;
+                cur.push(ch);
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                cur.push(ch);
+            }
+            ')' | ']' => {
+                depth -= 1;
+                cur.push(ch);
+            }
+            '}' if depth == 0 => {
+                items.push(std::mem::take(&mut cur));
+                break;
+            }
+            '}' => {
+                depth -= 1;
+                cur.push(ch);
+            }
+            ',' if depth == 0 => items.push(std::mem::take(&mut cur)),
+            _ => cur.push(ch),
+        }
+    }
+    let mut names = Vec::new();
+    for it in &items {
+        let t = it.trim_start();
+        let id: String = t
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        let rest = t[id.len()..].trim_start();
+        if id.is_empty() || !rest.starts_with(':') || rest.starts_with("::") {
+            return None;
+        }
+        names.push(id);
+    }
+    Some(names)
+}
+
 /// `s` without the leading `tagged` keyword and white space, up to the end of the identifier
 /// after it.
 fn member_name_in(text: &str) -> Option<String> {
@@ -493,7 +546,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         .bits(w, vi.signed && ci.signed, vi.four_state || ci.four_state);
                 let (a, b) = (self.convert(v, ct), self.convert(c, ct));
                 self.set_loc(sp);
-                Some(self.b.bin(BinOp::CaseEq, a, b))
+                // `casez`/`casex` (... matches): the x/z bits of the constant are wildcards
+                let op = if self.pattern_wild {
+                    BinOp::WildEq
+                } else {
+                    BinOp::CaseEq
+                };
+                Some(self.b.bin(op, a, b))
             }
             PK::Tagged => {
                 let info = self.tagged_of(vt, sp)?;
@@ -539,10 +598,36 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     .into_iter()
                     .filter_map(|c| c.as_pattern())
                     .collect();
-                if subs.len() != fields.len() {
-                    self.unsup(sp, "structure pattern that does not list every member");
-                    return None;
-                }
+                // `'{a: p, b: q}` names its members and may list them in any order or leave
+                // some out (12.6); `'{p, q}` lists every member in declaration order. slang gives
+                // the sub-patterns in the order written, so the names come from the pattern's text.
+                let text =
+                    self.node_text(|t| p.syntax(t).map(|n| crate::expr::strip_comments(&n.text())));
+                let pairs: Vec<(usize, Pattern<'d>)> = match text
+                    .as_deref()
+                    .and_then(struct_pattern_names)
+                    .filter(|n| n.len() == subs.len())
+                {
+                    Some(names) => {
+                        let mut out = Vec::new();
+                        for (nm, sub) in names.iter().zip(subs) {
+                            let Some(i) = fields.iter().position(|f| f.name() == nm) else {
+                                self.unsup(
+                                    sp,
+                                    "structure pattern member that is not in the struct",
+                                );
+                                return None;
+                            };
+                            out.push((i, sub));
+                        }
+                        out
+                    }
+                    None if subs.len() == fields.len() => subs.into_iter().enumerate().collect(),
+                    None => {
+                        self.unsup(sp, "structure pattern that does not list every member");
+                        return None;
+                    }
+                };
                 let vty = self.b.ty(v);
                 // a packed struct is a vector (select by offset); an unpacked one is spilled
                 let place = if self.bi(v).is_some() {
@@ -551,7 +636,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     Some(self.spill(v, vty))
                 };
                 let mut all = self.b.uint(1, 1);
-                for (k, (f, sub)) in fields.iter().zip(subs).enumerate() {
+                for (k, sub) in pairs {
+                    let f = &fields[k];
                     let fty = f.declared_type().or_else(|| f.value_type())?;
                     let fc = self.lty(&fty).ok()?;
                     let fv = match &place {
@@ -693,6 +779,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let sty = self.b.ty(sv);
         let place = self.spill(sv, sty);
         let join = self.b.new_block();
+        // (the x/z of the subject stay exact: only the constant patterns' x/z bits are wildcards)
+        self.pattern_wild = matches!(
+            s.pattern_case_condition(),
+            Some(sv_lang::CaseStatementCondition::WildcardXOrZ)
+                | Some(sv_lang::CaseStatementCondition::WildcardJustZ)
+        );
         for it in s.pattern_case_items() {
             let (bind, hit, miss) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
             let v = self.b.read(place.clone(), sty);
@@ -717,6 +809,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.b.jump(join);
             self.b.switch_to(miss);
         }
+        self.pattern_wild = false;
         if let Some(d) = s.pattern_case_default() {
             self.stmt(d);
         }

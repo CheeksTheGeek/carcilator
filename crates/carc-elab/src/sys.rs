@@ -803,18 +803,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             },
             "$rtoi" => match args.first() {
                 Some(x) => {
-                    // truncation toward zero (LRM 20.5), not the rounding of a cast: floor of a
-                    // nonnegative value, ceiling of a negative one
+                    // truncation toward zero (LRM 20.5), not the rounding of a cast
                     let v = self.expr(*x);
-                    let rt = self.b.ty(v);
-                    let z = self.b.konst(rt, carc_ir::Const::Real(0.0));
-                    let bit = self.b.types().bits(1, false, false);
-                    let pos = self.b.emit(bit, Op::RealBin(RealBinOp::Ge, v, z));
-                    let fl = self.b.emit(rt, Op::RealUn(RealUnOp::Floor, v));
-                    let ce = self.b.emit(rt, Op::RealUn(RealUnOp::Ceil, v));
-                    let fi = self.b.emit(ty, Op::RealToInt(fl));
-                    let ci = self.b.emit(ty, Op::RealToInt(ce));
-                    self.b.mux(pos, fi, ci)
+                    self.real_trunc_to_int(v, ty)
                 }
                 None => self.poison(ty),
             },

@@ -390,6 +390,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub net_delays: Option<Vec<ValueId>>,
     /// As `cont_delays`, for the gate instance being lowered (`prim.rs`).
     pub gate_delays: Option<Vec<ValueId>>,
+    /// Lowering the patterns of a `casez`/`casex ... matches`: constant patterns match with
+    /// their x/z bits as wildcards.
+    pub pattern_wild: bool,
     /// Set by `event_terms` for a signal event through a virtual interface handle that can
     /// designate several instances: the handle value and the candidate count (the terms are
     /// the candidates' in order, `edges` per candidate).
@@ -480,6 +483,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             cont_delays: None,
             net_delays: None,
             gate_delays: None,
+            pattern_wild: false,
             vif_dispatch: None,
             sampled: false,
             assert_locals: HashMap::new(),
@@ -3905,23 +3909,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 q
             } else {
                 // truncation toward zero, not the rounding of a real-to-integral cast
-                // (`RealToInt` rounds half away from zero, so `round(q -/+ 0.5)` truncates.)
-                let z = self.b.konst(rt, Const::Real(0.0));
-                let half = self.b.konst(rt, Const::Real(0.5));
-                let bit = self.b.types().bits(1, false, false);
-                let pos = self.b.emit(bit, Op::RealBin(RealBinOp::Ge, q, z));
-                let qd = self.b.emit(rt, Op::RealBin(RealBinOp::Sub, q, half));
-                let qu = self.b.emit(rt, Op::RealBin(RealBinOp::Add, q, half));
-                let (w, sg) = self
-                    .b
-                    .types()
-                    .bits_info(at)
-                    .map_or((32, true), |i| (i.width, i.signed));
-                let it = self.b.types().bits(w, sg, false);
-                let td = self.b.emit(it, Op::RealToInt(qd));
-                let tu = self.b.emit(it, Op::RealToInt(qu));
-                let t = self.b.mux(pos, td, tu);
-                self.convert(t, at)
+                self.real_trunc_to_int(q, at)
             }
         } else if a_real {
             if is_real(self, bt) {
@@ -3930,7 +3918,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.emit(rt, Op::IntToReal(b))
             }
         } else if is_real(self, bt) {
-            self.real_int_convert(b, at)
+            // the offset of an integral `a` is truncated, not rounded (11.4.13)
+            self.real_trunc_to_int(b, at)
         } else {
             self.convert(b, at)
         };
@@ -4403,6 +4392,83 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
+    /// `fixed = dyn_or_queue;` (7.6): the number of elements of the source is known only at run
+    /// time, and a source whose size differs from the target's is a run-time error that performs
+    /// no assignment. `None` when this is not such an assignment (the caller lowers it as usual).
+    fn fixed_from_dynamic_assign(
+        &mut self,
+        lhs: Expression<'d>,
+        rhs: Expression<'d>,
+    ) -> Option<ValueId> {
+        let lt = lhs.expr_type()?.canonical();
+        if !lt.is_unpacked_array()
+            || lt.is_queue()
+            || lt.is_dynamically_sized_array()
+            || lt.is_associative_array()
+        {
+            return None;
+        }
+        let mut src = rhs;
+        while src.kind() == EK::Conversion {
+            src = src.conversion_operand()?;
+        }
+        let st = src.expr_type()?.canonical();
+        if !(st.is_queue() || st.is_dynamically_sized_array()) {
+            return None;
+        }
+        // the source is read twice (its size, then its elements): only a plain variable, member
+        // or select of one qualifies, never a call
+        if !matches!(
+            src.kind(),
+            EK::NamedValue | EK::MemberAccess | EK::ElementSelect
+        ) {
+            return None;
+        }
+        let sp = rhs.source_range();
+        let (p, pty) = self.place(lhs)?;
+        let carc_ir::Type::Unpacked { range, .. } = self.b.types().get(pty).clone() else {
+            return None;
+        };
+        let (sp_place, _) = self.place(src)?;
+        let int = self.b.types().bits(32, true, false);
+        self.set_loc(sp);
+        let size = self.b.emit(
+            int,
+            Op::Agg {
+                op: carc_ir::AggOp::Size,
+                target: sp_place,
+                args: vec![],
+                with: None,
+            },
+        );
+        let want = self.b.sint(32, i64::from(range.len()));
+        let bad = self.b.bin(BinOp::Ne, size, want);
+        let (err, ok, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.branch(bad, err, ok);
+        self.b.switch_to(err);
+        let void = self.b.types().void();
+        self.sys_emit(
+            void,
+            carc_ir::SysFn::Severity {
+                sev: carc_ir::Severity::Error,
+                fmt: format!(
+                    "dynamic array or queue assigned to a fixed-size array of {} elements: the sizes differ, no assignment is made",
+                    range.len()
+                ),
+            },
+            vec![],
+        );
+        self.b.jump(join);
+        self.b.switch_to(ok);
+        let rv = self.expr(rhs);
+        let v = self.fit(rv, pty);
+        self.b.write(p, v, WriteKind::Blocking);
+        self.b.jump(join);
+        self.b.switch_to(join);
+        let (lp, _) = self.place(lhs)?;
+        Some(self.b.read(lp, pty))
+    }
+
     pub(crate) fn assign_expr(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
         let ops = e.operands();
@@ -4440,6 +4506,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         if e.assignment_op().is_none()
             && let Some(v) = self.payload_member_assign(lhs, rhs, ty)
+        {
+            return v;
+        }
+        if e.assignment_op().is_none()
+            && e.assignment_timing().is_none()
+            && e.is_nonblocking() != Some(true)
+            && let Some(v) = self.fixed_from_dynamic_assign(lhs, rhs)
         {
             return v;
         }
@@ -5277,6 +5350,27 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             && (self.is_bits(fty) || is_real(self, fty))
             && (self.is_bits(actual) || is_real(self, actual)))
         .then_some(fty)
+    }
+
+    /// The real `v` truncated toward zero to the integral type `to` (`$rtoi`, the tolerance of a
+    /// range, 11.4.13, 20.5): the floor of a nonnegative value, the ceiling of a negative one.
+    pub(crate) fn real_trunc_to_int(&mut self, v: ValueId, to: TypeId) -> ValueId {
+        let rt = self.b.ty(v);
+        let (w, sg) = self
+            .b
+            .types()
+            .bits_info(to)
+            .map_or((32, true), |i| (i.width, i.signed));
+        let it = self.b.types().bits(w, sg, false);
+        let z = self.b.konst(rt, Const::Real(0.0));
+        let bit = self.b.types().bits(1, false, false);
+        let pos = self.b.emit(bit, Op::RealBin(RealBinOp::Ge, v, z));
+        let fl = self.b.emit(rt, Op::RealUn(carc_ir::RealUnOp::Floor, v));
+        let ce = self.b.emit(rt, Op::RealUn(carc_ir::RealUnOp::Ceil, v));
+        let fi = self.b.emit(it, Op::RealToInt(fl));
+        let ci = self.b.emit(it, Op::RealToInt(ce));
+        let t = self.b.mux(pos, fi, ci);
+        self.convert(t, to)
     }
 
     /// `v` converted between a real and an integral type (`IntToReal` / rounding `RealToInt`).

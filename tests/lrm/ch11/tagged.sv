@@ -90,6 +90,39 @@ module r_11_9_tagged_struct_pattern_no_union;
     `CHK("11.9-tagged-struct-pattern-no-union/other", k == 15)
   end
 endmodule
+//@rule 11.9-tagged-named-struct-pattern
+module r_11_9_tagged_named_struct_pattern;
+  typedef struct { bit [4:0] reg1, reg2, regd; } S;
+  typedef union tagged { S Add; bit [9:0] Jmp; } Instr;
+  S s; Instr i; int r1, r2, r3, r4, r5, r6;
+  initial begin
+    s = '{1, 2, 3}; i = tagged Add '{1, 2, 3};
+    // named members in another order (LRM 12.6.1 example 6)
+    case (s) matches '{regd: .d, reg1: .a, reg2: .b}: r1 = a * 100 + b * 10 + d; endcase
+    case (i) matches tagged Add '{reg2:.p2,regd:.pd,reg1:.p1} &&& (pd != 0): r2 = p1 * 100 + p2 * 10 + pd; endcase
+    // omitted members are ignored
+    case (s) matches '{reg2: .b}: r3 = b; endcase
+    case (i) matches tagged Add '{reg1: .a, regd: .d}: r4 = a * 10 + d; endcase
+    // constant and wildcard patterns inside a named pattern
+    case (s) matches '{reg1: 1, reg2: .b, regd: .*}: r5 = b; default: r5 = -1; endcase
+    case (s) matches '{reg1: 9, reg2: .b, regd: .*}: r6 = b; default: r6 = -1; endcase
+    `CHK("11.9-tagged-named-struct-pattern/reordered", r1 == 123 && r2 == 123)
+    `CHK("11.9-tagged-named-struct-pattern/omitted", r3 == 2 && r4 == 13)
+    `CHK("11.9-tagged-named-struct-pattern/constant", r5 == 2 && r6 == -1)
+  end
+endmodule
+//@rule 11.9-tagged-casez-casex-matches
+module r_11_9_tagged_casez_casex_matches;
+  logic [3:0] x; int a, b, c, d;
+  // casez/casex ... matches: the x/z bits of a constant pattern are wildcards; a plain case matches is exact
+  initial begin
+    x = 4'b1011; casez (x) matches 4'b1?1?: a = 1; default: a = 2; endcase
+    x = 4'b0011; casex (x) matches 4'b1x1x: b = 1; default: b = 2; endcase
+    x = 4'b1111; case (x) matches 4'b1111: c = 1; default: c = 2; endcase
+    x = 4'b1110; case (x) matches 4'b1111: d = 1; default: d = 2; endcase
+    `CHK("11.9-tagged-casez-casex-matches", a == 1 && b == 2 && c == 1 && d == 2)
+  end
+endmodule
 //@rule 11.9-tagged-members-real-array
 module r_11_9_tagged_members_real_array;
   typedef union tagged { int I; real R; shortreal S; bit [7:0] Arr [3]; void N; } u_t;

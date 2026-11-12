@@ -148,7 +148,7 @@ module r_11_4_11_cond_merge_wide;
 endmodule
 //@rule 11.4.13-inside-extra
 module r_11_4_13_inside_extra;
-  int a = 7; int na = -7; real ra = 7.0; real r1 = 5.25, r2 = 8.75, r3 = 8.76; string s = "b", s2 = "q"; bit [3:0] u0 = 0, u15 = 15; int lo = -100;
+  int a = 7; int na = -7; real ra = 7.0; real tol = 2.5; int t4 = 4, t5 = 5, t9 = 9, t10 = 10; real r1 = 5.25, r2 = 8.75, r3 = 8.76; string s = "b", s2 = "q"; bit [3:0] u0 = 0, u15 = 15; int lo = -100;
   logic [2:0] zlhs = 3'bz11, k1 = 3'b1x1, k0 = 3'b0x1, k5 = 3'b101;
   initial begin
     `CHK("11.4.13-inside-extra/abs-tol", (a inside {[5 +/- 2]}) && !(a inside {[10 +/- 2]}) && (a inside {[9 +/- 2]}))
@@ -162,6 +162,8 @@ module r_11_4_13_inside_extra;
     `CHK("11.4.13-inside-extra/lhs-x-wild-hit", (k1 inside {3'b1?1}) === 1'b1)
     `CHK("11.4.13-inside-extra/lhs-x-known-rhs", (k1 inside {3'b101}) === 1'bx)
     `CHK("11.4.13-inside-extra/lhs-x-mismatch", (k0 inside {3'b1?1}) === 1'b0)
+    // (non-constant operands: slang folds a constant `7 +/- 2.5` itself and rounds the offset)
+    `CHK("11.4.13-inside-extra/tol-real-offset-truncates", !(t4 inside {[a +/- tol]}) && (t5 inside {[a +/- tol]}) && (t9 inside {[a +/- tol]}) && !(t10 inside {[a +/- tol]}))
     `CHK("11.4.13-inside-extra/dollar-signed", (lo inside {[$:5]}) && !(lo inside {[5:$]}))
     `CHK("11.4.13-inside-extra/dollar-unsigned", (u0 inside {[$:5]}) && (u15 inside {[5:$]}) && !(u15 inside {[$:5]}))
     `CHK("11.4.13-inside-extra/result-1bit", $bits(a inside {1, 2}) == 1)

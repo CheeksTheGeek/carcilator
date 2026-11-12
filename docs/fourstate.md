@@ -1031,3 +1031,12 @@ Full account: `docs/spikes/v9-xfoot.md`. The target (default below Verilator two
 (`-z max-page-size=0x200000`, `hugetext::plan`: L1 iTLB misses 9.8 M -> 0.0005 M, and the explanation of the `if2m` variance) and the cold functions (`dc<N>_x`, `u<d>_<u>_s`) in a section of their own
 (`.carc_cold`: `ic_cache_fill_sys` median -22 % to -33 %, median cycles -1 % to -2 %, minimum cycles inside the noise). Measured and dropped: `opt-level = "s"` for the four-state crates (instructions +36 %), software prefetch of
 the next dirty cluster (no fewer fills), data on huge pages. Left: layout by line hotness (29-33 % of the L2 sets hold more than 8 executed lines; needs a profile), shared code across identical instances, a compact slow path.
+
+## Top-down stall attribution (lane v9-xtop)
+
+Full account: `docs/spikes/v9-xtop.md`. A measurement lane; no behaviour change. At this base, on one testbench (`work2`) and one session, min of 15 interleaved cycles: default 1.14x of Verilator two-state, x0 at 32-step clusters 1.025x
+(x0's own default), **x0 at 12-step clusters 0.990x**, our two-state 0.71x; E902 cmark at the LRM default 1.303x. The brief's x0@32 = 0.93x came from a x0 crate built on the stock testbench (TRST held): on `work2` it is 1.025x,
+so x0@12 is faster than x0@32 (IPC 2.57 against 2.89, but 14 % fewer instructions). The default's gap to x0@12 is instructions only (same IPC); its gap to Verilator is 1.063x instructions times 1.07x IPC, and in
+dispatch slots it is all front end (+0.253 G cycles; the backend is 0.110 G better than Verilator's). The 12-step machinery (dirty walk 140 M cycles at 1.05 cycles per added instruction, guard, marks) is where the IPC
+falls; the cluster functions cost the same cycles at 12 and 32 steps with 494 M fewer instructions. Measured negative: 8-byte loads for the output compares (store-forwarding of `w_put`'s two stores: IPC unchanged).
+Bounds: persistent-X removal 0.99x, plus x0@32's IPC 0.88x. No static lever is named.

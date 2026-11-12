@@ -2525,20 +2525,7 @@ fn build_def<'d>(
             loc: SrcLoc::NONE,
         });
     }
-    // Sequence events: a process that matches the sequence at its clock and triggers the event.
-    for (ev, e) in std::mem::take(&mut cx.seq_events) {
-        let b = BodyBuilder::new(&mut types);
-        let mut lw = Lower::new(&mut cx, b);
-        let sens = lw.lower_seq_event(ev, e);
-        let body = lw.b.finish();
-        let bid = def.bodies.push(body);
-        def.procs.push(Process {
-            kind: ProcKind::Always,
-            sens: sens.map_or(Sensitivity::None, Sensitivity::Explicit),
-            body: bid,
-            loc: SrcLoc::NONE,
-        });
-    }
+    lower_seq_events(&mut cx, &mut types, &mut def);
     // Expressions used as events: a process that keeps a hidden variable equal to each.
     for (v, e) in std::mem::take(&mut cx.expr_events) {
         let b = BodyBuilder::new(&mut types);
@@ -2712,14 +2699,17 @@ fn build_def<'d>(
         debug_assert_eq!(id, req.id);
         ci += 1;
     }
-    crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
-    crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
+    // `wait (seq.triggered)` conditions are lowered here and may make helper variables and
+    // sequence events, so this comes before the helper variables are added to the definition.
     finish_waits(
         &mut cx,
         &mut types,
         &mut def.bodies,
         def.procs.as_mut_slice(),
     );
+    lower_seq_events(&mut cx, &mut types, &mut def);
+    crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
+    crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
     let ptv = std::mem::take(&mut cx.ptv);
     DefOut {
         def,
@@ -2828,6 +2818,23 @@ pub(crate) fn finish_waits<'d>(
                 }
             }
         }
+    }
+}
+
+/// Sequence events: a process that matches the sequence at its clock and triggers the event.
+fn lower_seq_events<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, def: &mut Definition) {
+    for (ev, e) in std::mem::take(&mut cx.seq_events) {
+        let b = BodyBuilder::new(types);
+        let mut lw = Lower::new(cx, b);
+        let sens = lw.lower_seq_event(ev, e);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: ProcKind::Always,
+            sens: sens.map_or(Sensitivity::None, Sensitivity::Explicit),
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
     }
 }
 

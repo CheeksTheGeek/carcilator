@@ -83,6 +83,13 @@ pub enum Kind {
         parent: usize,
         base: String,
     },
+    /// An `io decl` (`vpiIODecl`, clause 37.13): the port variable `var` seen as its declaration.
+    IoDecl(usize),
+    /// The io decls of a module.
+    IoIter {
+        items: Vec<usize>,
+        pos: usize,
+    },
     /// Ports of a scope.
     PortIter {
         items: Vec<usize>,
@@ -93,6 +100,21 @@ pub enum Kind {
         items: Vec<MixItem>,
         pos: usize,
     },
+    /// A call of a user system task or function (`vpiSysFuncCall`/`vpiSysTaskCall`): the call
+    /// site's index in the table (clause 38.37).
+    SysTf(usize),
+    /// The arguments of a call (`vpiArgument` iteration).
+    ArgIter {
+        site: usize,
+        pos: usize,
+    },
+    /// Argument `idx` of call site `site`.
+    Arg {
+        site: usize,
+        idx: usize,
+    },
+    /// A registered user system task/function (`vpiUserSystf`): index of the registration.
+    UserSystf(usize),
 }
 
 /// One result of a `vpiInternalScope` iteration.
@@ -350,6 +372,9 @@ pub fn set_error(level: i32, file: &str, line: i32, msg: String) {
         fatal(file, line, &message.to_string_lossy());
     }
     call_cbs(cbPLIError);
+    if lrm() {
+        call_cbs(cbError);
+    }
 }
 
 /// `Verilated::fatalOnVpiError(flag)`.
@@ -588,7 +613,10 @@ pub fn with_index_h(src: &VarH, index: i32) -> Option<VarH> {
         if index < lo || index > hi {
             return None;
         }
-        let chunk: u32 = v.packed[pi + 1..].iter().map(dims_len).product();
+        // Bits of a struct or union element under the last packed dimension (1 for a vector).
+        let all: u32 = v.packed.iter().map(dims_len).product::<u32>().max(1);
+        let leaf = if v.width % all == 0 { v.width / all } else { 1 };
+        let chunk: u32 = v.packed[pi + 1..].iter().map(dims_len).product::<u32>() * leaf;
         vh.bit_off = src.bit_off + chunk * (index - r).unsigned_abs();
         vh.bit_w = chunk;
     }
@@ -648,7 +676,18 @@ pub fn register_cb(
     mut var: Option<VarH>,
 ) -> Option<Registered> {
     let reason = data.reason;
+    // Reasons Verilator does not have (clause 38.36): `cbEndOfCompile`, `cbError`, `cbNBASynch`.
+    if lrm() && matches!(reason, cbEndOfCompile | cbError) {
+        let id = next_id();
+        cb_current_add(id, data, rust, None);
+        return Some(Registered { id, time: 0 });
+    }
     match reason {
+        cbNBASynch if lrm() => {
+            let id = next_id();
+            cb_current_add(id, data, rust, None);
+            Some(Registered { id, time: 0 })
+        }
         cbAfterDelay | cbAtEndOfSimTime | cbAtStartOfSimTime | cbReadOnlySynch
         | cbReadWriteSynch => {
             let abs = reason == cbAtStartOfSimTime || reason == cbAtEndOfSimTime;
@@ -928,6 +967,8 @@ pub fn call_value_cbs() -> bool {
 
 fn hook_start() {
     run_startup_routines();
+    crate::systf::compile_all();
+    call_cbs(cbEndOfCompile);
     call_cbs(cbStartOfSimulation);
 }
 
@@ -943,6 +984,8 @@ fn hook_before_eval() {
 fn hook_after_eval() {
     call_value_cbs();
     call_cbs(cbAtEndOfSimTime);
+    // The model's non-blocking assignments of the step are done once `eval` returns.
+    call_cbs(cbNBASynch);
     call_cbs(cbReadWriteSynch);
 }
 
@@ -990,6 +1033,7 @@ pub fn install() {
         read_only: hook_read_only,
         deadline: cb_next_deadline,
         end: hook_end,
+        systf: crate::systf::call,
     });
 }
 
@@ -1015,7 +1059,15 @@ pub(crate) fn var_type(vh: &VarH) -> i32 {
     if vh.part {
         return vpiPartSelect;
     }
-    if vh.n_idx > v.unpacked.len() && vh.bit_w == 1 {
+    if matches!(v.vkind, 12 | 13) && lrm() && vh.n_idx >= v.unpacked.len() + v.packed.len() {
+        // The leaf element of a packed array of structs or unions (37.18 detail 3).
+        return if v.vkind == 12 {
+            vpiStructVar
+        } else {
+            vpiUnionVar
+        };
+    }
+    if vh.n_idx > v.unpacked.len() && vh.bit_w == 1 && !matches!(v.vkind, 12 | 13) {
         return vpiBitSelect;
     }
     class_of(v)
@@ -1046,6 +1098,9 @@ pub(crate) fn class_of(v: &vpi::VarInfo) -> i32 {
             7 => vpiTimeVar,
             8 => vpiEnumVar,
             9 => vpiNet,
+            10 => vpiStructVar,
+            11 => vpiUnionVar,
+            12 | 13 => vpiPackedArrayVar,
             _ => vpiReg,
         },
     }
@@ -1253,7 +1308,7 @@ pub fn lookup(name: &str, within: Within<'_>) -> Option<Found> {
     // (`VerilatedVpioVar::withMember`).
     if let Within::Struct(sv) = within {
         let var = &t.vars[sv.var];
-        if var.kind != VarKind::Struct {
+        if var.kind != VarKind::Struct && !is_packed_agg(var) {
             return None;
         }
         let full = format!("{}.{}", var.name, name);
@@ -1371,13 +1426,19 @@ pub fn scope_children(s: Option<usize>) -> Vec<usize> {
     }
 }
 
+/// A packed struct or union variable (kind 10 or 11): a bit vector whose members are table
+/// variables named `var.member`.
+pub(crate) fn is_packed_agg(v: &vpi::VarInfo) -> bool {
+    v.kind == VarKind::Bits && matches!(v.vkind, 10 | 11)
+}
+
 /// Members of the struct variable `var` (`vpiMember`).
 pub fn struct_members(var: usize) -> Vec<usize> {
     let Some(t) = vpi::table() else {
         return Vec::new();
     };
     let v = &t.vars[var];
-    if v.kind != VarKind::Struct {
+    if v.kind != VarKind::Struct && !is_packed_agg(v) {
         return Vec::new();
     }
     let pre = format!("{}.", v.name);

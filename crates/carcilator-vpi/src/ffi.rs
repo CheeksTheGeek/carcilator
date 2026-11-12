@@ -106,7 +106,35 @@ pub struct SVpiVlogInfo {
     pub version: *mut c_char,
 }
 
+/// `s_vpi_systf_data` (clause 38.37).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SVpiSystfData {
+    pub type_: i32,
+    pub sysfunctype: i32,
+    pub tfname: *mut c_char,
+    pub calltf: Option<unsafe extern "C" fn(*mut c_char) -> i32>,
+    pub compiletf: Option<unsafe extern "C" fn(*mut c_char) -> i32>,
+    pub sizetf: Option<unsafe extern "C" fn(*mut c_char) -> i32>,
+    pub user_data: *mut c_char,
+}
+
 // Object types.
+pub const vpiOperation: i32 = 39;
+pub const vpiIODecl: i32 = 28;
+pub const vpiPortType: i32 = 611;
+pub const vpiConnByName: i32 = 21;
+pub const vpiExplicitName: i32 = 19;
+pub const vpiUnionVar: i32 = 619;
+pub const vpiElement: i32 = 743;
+pub const vpiSysFuncCall: i32 = 56;
+pub const vpiSysTaskCall: i32 = 57;
+pub const vpiUserSystf: i32 = 67;
+pub const vpiSysTfCall: i32 = 85;
+pub const vpiArgument: i32 = 89;
+pub const vpiFuncType: i32 = 44;
+pub const vpiSysTask: i32 = 1;
+pub const vpiSysFunc: i32 = 2;
 pub const vpiConstant: i32 = 7;
 pub const vpiIntegerVar: i32 = 25;
 pub const vpiModule: i32 = 32;
@@ -204,8 +232,11 @@ pub const cbReadWriteSynch: i32 = 6;
 pub const cbReadOnlySynch: i32 = 7;
 pub const cbNextSimTime: i32 = 8;
 pub const cbAfterDelay: i32 = 9;
+pub const cbEndOfCompile: i32 = 10;
 pub const cbStartOfSimulation: i32 = 11;
 pub const cbEndOfSimulation: i32 = 12;
+pub const cbError: i32 = 13;
+pub const cbNBASynch: i32 = 30;
 pub const cbEnterInteractive: i32 = 21;
 pub const cbExitInteractive: i32 = 22;
 pub const cbInteractiveScopeChange: i32 = 23;

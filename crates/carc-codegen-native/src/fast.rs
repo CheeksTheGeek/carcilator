@@ -7028,6 +7028,9 @@ impl<'a> Fast<'a> {
                     &conv(&format!("u128::from({cx}.test_plusargs({text:?}))"), 128, w),
                 );
             }
+            SysFn::Ignored(n) if n.starts_with("systf\u{1}") => {
+                return unsup("a user system task or function (VPI) in static code");
+            }
             SysFn::Ignored(_) => {}
             SysFn::Fopen if in_unit => {
                 // The static evaluation keeps its descriptors in the `Context` table (`Context::fopen`,

@@ -127,6 +127,34 @@ pub struct Table {
     pub scopes: Vec<ScopeInfo>,
     /// Variables.
     pub vars: Vec<VarInfo>,
+    /// Call sites of user system tasks and functions (IEEE 1800-2023 36.5).
+    pub systf: Vec<SystfSite>,
+}
+
+/// One call of a user system task or function in the source.
+#[derive(Clone, Default)]
+pub struct SystfSite {
+    /// Name with its `$`.
+    pub name: String,
+    /// Source file.
+    pub file: String,
+    /// Source line.
+    pub line: u32,
+    /// The arguments.
+    pub args: Vec<SystfArg>,
+}
+
+/// An argument of a [`SystfSite`].
+#[derive(Clone, Default)]
+pub struct SystfArg {
+    /// Width in bits.
+    pub width: u32,
+    /// A constant expression.
+    pub konst: bool,
+    /// A `real` value (its IEEE bits).
+    pub real: bool,
+    /// The name, within the calling scope, of the variable this argument is.
+    pub var: Option<String>,
 }
 
 /// Dispatchers the VPI crate installs; each runs with [`access`] set.
@@ -148,6 +176,18 @@ pub struct Hooks {
     pub deadline: fn() -> u64,
     /// After `final()`: `cbEndOfSimulation`.
     pub end: fn(),
+    /// A call of a user system task or function: `(site, calling scope, argument values)`; the
+    /// result is the function value (32 bits).
+    pub systf: fn(usize, &str, &[BitVec]) -> BitVec,
+}
+
+/// Run the user system task or function of call site `site` (`calltf`); zero without a VPI layer.
+#[inline(never)]
+pub fn systf_call(site: usize, scope: &str, args: &[BitVec]) -> BitVec {
+    match hooks() {
+        Some(h) => (h.systf)(site, scope, args),
+        None => BitVec::zero(32),
+    }
 }
 
 /// Raw pointers to the running model, valid while a hook or a callback it calls runs.
@@ -182,7 +222,9 @@ fn split_generate_scopes(t: &mut Table) {
     let structs: std::collections::HashSet<(usize, String)> = t
         .vars
         .iter()
-        .filter(|v| v.kind == VarKind::Struct)
+        .filter(|v| {
+            v.kind == VarKind::Struct || (v.kind == VarKind::Bits && matches!(v.vkind, 10 | 11))
+        })
         .map(|v| (v.scope, v.name.clone()))
         .collect();
     let mut made: HashMap<(usize, String), usize> = HashMap::new();
@@ -397,6 +439,7 @@ mod tests {
             lrm: true,
             scopes: vec![scope("top.sub"), scope("top"), scope("TOP")],
             vars: vec![var(1, "port_o"), var(1, "PARAM"), var(0, "x"), var(2, "p")],
+            systf: Vec::new(),
         });
         let text = scopes_dump_text();
         let norm: String = text

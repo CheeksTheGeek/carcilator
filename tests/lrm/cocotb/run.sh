@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 V=${COCOTB_VENV:?set COCOTB_VENV}; W=${WORK:?set WORK}; mkdir -p $W/obj
 S=$(echo $V/lib/python*/site-packages/cocotb)
 export CARCILATOR_CODEGEN=native-only
-(cd $W && timeout 900 $CARCILATOR_BIN --cc --exe --vpi --public-flat-rw -Wno-fatal --top-module top --timing --timescale 1ns/1ps \
+(cd $W && timeout 900 $CARCILATOR_BIN --cc --exe --vpi --public-flat-rw $EXTRA_FLAGS -Wno-fatal --top-module top --timing --timescale 1ns/1ps \
   -CFLAGS -I$S/share/include -LDFLAGS "-Wl,-rpath,$S/libs -L$S/libs -lcocotbvpi_verilator" $here/$1 $S/share/lib/verilator/verilator.cpp -Mdir $W/obj)
 export GPI_USERS="$($V/bin/cocotb-config --libpython);$($V/bin/cocotb-config --pygpi-entry-point)"
 export PYTHONPATH=$here COCOTB_TEST_MODULES=$2 COCOTB_TOPLEVEL=top TOPLEVEL_LANG=verilog LIBPYTHON_LOC=$($V/bin/cocotb-config --libpython) \

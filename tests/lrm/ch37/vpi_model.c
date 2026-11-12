@@ -72,6 +72,11 @@ static PLI_INT32 probe(p_cb_data d) {
   CHK("37.12.enclosing-module", gv && ({ vpiHandle md = vpi_handle(vpiModule, gv); md && strcmp(vpi_get_str(vpiFullName, md), "t") == 0; }));
   CHK("37.14.port-iteration", u1 && count(vpi_iterate(vpiPort, u1)) == 2);
   CHK("37.13.port-direction", ({ vpiHandle a = vpi_handle_by_name("t.u1.a", 0), y = vpi_handle_by_name("t.u1.y", 0); a && y && vpi_get(vpiDirection, a) == vpiInput && vpi_get(vpiDirection, y) == vpiOutput; }));
+  CHK("37.13.iodecl-iteration", u1 && count(vpi_iterate(vpiIODecl, u1)) == 2 && has(vpi_iterate(vpiIODecl, u1), "a") && has(vpi_iterate(vpiIODecl, u1), "y"));
+  { vpiHandle it = u1 ? vpi_iterate(vpiIODecl, u1) : NULL, io = it ? vpi_scan(it) : NULL;
+    CHK("37.13.iodecl-properties", io && vpi_get(vpiType, io) == vpiIODecl && vpi_get(vpiSize, io) == 5 && vpi_get(vpiVector, io) == 1 && vpi_get(vpiDirection, io) == vpiInput && !strcmp(vpi_get_str(vpiName, io), "a")); }
+  { vpiHandle it = u1 ? vpi_iterate(vpiPort, u1) : NULL, p = it ? vpi_scan(it) : NULL;
+    CHK("37.14.port-type", p && vpi_get(vpiPortType, p) == vpiPort); }
   vpiHandle us = H2("t.us");
   CHK("37.26.struct-var", us && vpi_get(vpiType, us) == vpiStructVar);
   CHK("37.26.struct-members", us && has(vpi_iterate(vpiMember, us), "a") && has(vpi_iterate(vpiMember, us), "b"));

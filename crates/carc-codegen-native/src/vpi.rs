@@ -187,6 +187,80 @@ fn struct_leaves(
     }
 }
 
+/// The accessors of a packed struct or union variable, which its members slice.
+struct PackedRoot<'a> {
+    /// Suffix of the variable's `vpi_get`/`vpi_put` functions.
+    key: &'a str,
+    /// Table scope.
+    scope: usize,
+    /// `public_flat_rd`.
+    readonly: bool,
+}
+
+/// Register the members of a packed struct or union variable `name` of type `ty` (clause 37.26:
+/// `vpiMember`) as table variables `name.member`, each reading and writing its bit range of the
+/// variable's value; nested packed structs and unions recurse (`base` is the bit offset of `ty`
+/// within the variable). A member that is a packed struct/union is itself a `vpiStructVar` /
+/// `vpiUnionVar` (kind 10/11).
+#[allow(clippy::too_many_arguments)]
+fn packed_members(
+    d: &Design,
+    ty: TypeId,
+    name: &str,
+    root: &PackedRoot<'_>,
+    base: u32,
+    n: &mut usize,
+    s: &mut String,
+    fns: &mut String,
+) {
+    let Type::Bits {
+        view: Some(PackedView::Struct(fields) | PackedView::Union(fields)),
+        ..
+    } = d.types.get(ty)
+    else {
+        return;
+    };
+    for f in fields {
+        let Some(sh) = shape(d, f.ty).filter(|sh| sh.unpacked.is_empty() && !sh.real) else {
+            continue;
+        };
+        *n += 1;
+        let (key, id, sc) = (root.key, format!("{}_m{n}", root.key), root.scope);
+        let lsb = base + f.lsb;
+        let full = format!("{name}.{}", f.name.as_str());
+        let vkind = match d.types.get(f.ty) {
+            Type::Bits {
+                view: Some(PackedView::Struct(_)),
+                ..
+            } => 10,
+            Type::Bits {
+                view: Some(PackedView::Union(_)),
+                ..
+            } => 11,
+            _ if sh.four => 0,
+            _ => 1,
+        };
+        let _ = write!(
+            fns,
+            "unsafe fn vpi_get{id}(w: *const (), e: usize) -> BitVec {{ unsafe {{ vpi_get{key}(w, e) }}.sel({lsb}, {w}) }}\nunsafe fn vpi_put{id}(w: *mut (), k: *mut (), e: usize, v: &BitVec) {{ let mut p = unsafe {{ vpi_get{key}(w.cast_const(), e) }}; p.set_slice({lsb}, &ops::fit(v.clone(), {w}, {four})); unsafe {{ vpi_put{key}(w, k, e, &p) }}; }}\n",
+            w = sh.width,
+            four = sh.four
+        );
+        let _ = writeln!(
+            s,
+            "    t.vars.push(VarInfo {{ scope: {sc}, name: {full:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: {}, vkind: {vkind}, param: false, readonly: {}, dir: Dir::None, packed: {}, unpacked: Vec::new(), get: vpi_get{id}, put: vpi_put{id}, force: None }});",
+            sh.width,
+            sh.signed,
+            sh.four,
+            root.readonly,
+            dims(&sh.packed)
+        );
+        if vkind >= 10 {
+            packed_members(d, f.ty, &full, root, lsb, n, s, fns);
+        }
+    }
+}
+
 /// The `<name>__VforceEn` and `<name>__VforceVal` controls of a `forceable` bit-vector variable
 /// (V3Force): two public variables of the scope whose writes force the variable through the
 /// kernel's force state (`Kernel::force_ctl`). Their values live in a thread-local pair (one
@@ -235,7 +309,7 @@ const MEMBER_HELPERS: &str = "unsafe fn vpi_get_none(_w: *const (), _e: usize) -
 /// instance that the emitted `World` can reach.
 fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
     let mut s = String::from(
-        "fn vpi_register() {\n    use carcilator_rt::native::vpi::{Dir, ScopeInfo, ScopeKind, Table, VarInfo, VarKind as VK};\n    let mut t = Table::default();\n",
+        "fn vpi_register() {\n    use carcilator_rt::native::vpi::{Dir, ScopeInfo, ScopeKind, SystfArg, Table, VarInfo, VarKind as VK};\n    let mut t = Table::default();\n",
     );
     let _ = writeln!(s, "    t.lrm = {lrm};");
     // Scopes: depth-first from the top; names are dotted paths.
@@ -393,7 +467,12 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
                 );
                 continue;
             }
-            let Some(sh) = shape(d, var.ty) else { continue };
+            let Some(mut sh) = shape(d, var.ty) else {
+                continue;
+            };
+            if lrm && !var.attrs.vpi_packed.is_empty() {
+                sh.packed = var.attrs.vpi_packed.clone();
+            }
             if var.attrs.forceable
                 && sh.unpacked.is_empty()
                 && !sh.real
@@ -505,6 +584,23 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
                 dims(&sh.packed),
                 dims(&sh.unpacked)
             );
+            if lrm && sh.unpacked.is_empty() && !sh.real && matches!(vpi_kind(var), 10 | 11) {
+                let mut n = 0usize;
+                packed_members(
+                    d,
+                    var.ty,
+                    var.name.as_str(),
+                    &PackedRoot {
+                        key,
+                        scope: sc,
+                        readonly: var.attrs.public_rd,
+                    },
+                    0,
+                    &mut n,
+                    &mut s,
+                    &mut fns,
+                );
+            }
         }
     }
     // Parameters (`public`): constants, read through a getter that rebuilds the value.
@@ -596,6 +692,32 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
                 dims(&unpacked)
             );
         }
+    }
+    for site in &d.systf {
+        let args: Vec<String> = site
+            .args
+            .iter()
+            .map(|a| {
+                format!(
+                    "SystfArg {{ width: {}, konst: {}, real: {}, var: {} }}",
+                    a.width,
+                    a.konst,
+                    a.real,
+                    match &a.var {
+                        Some(v) => format!("Some({v:?}.to_string())"),
+                        None => "None".to_string(),
+                    }
+                )
+            })
+            .collect();
+        let _ = writeln!(
+            s,
+            "    t.systf.push(carcilator_rt::native::vpi::SystfSite {{ name: {:?}.to_string(), file: {:?}.to_string(), line: {}, args: vec![{}] }});",
+            site.name,
+            site.at.0,
+            site.at.1,
+            args.join(", ")
+        );
     }
     s.push_str("    carcilator_rt::native::vpi::register_table(t);\n}\n\n");
     // Table scope of each instance, for the handle of a Rust `$c` (`carcilator_rt::inline`).

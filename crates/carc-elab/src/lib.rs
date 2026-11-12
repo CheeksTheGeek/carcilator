@@ -130,6 +130,10 @@ pub struct ElabOptions {
     /// `--inline-rust`: the text of `$c`/`$cpure` is Rust, not C++. The calls become imports
     /// flagged `inline_rust` whose operands keep their natural types (`docs/rust-api.md`).
     pub inline_rust: bool,
+    /// `--vpi`: a `$name` no built-in handles is a call of a user system task or function that a
+    /// PLI library registers (`vpi_register_systf`, IEEE 1800-2023 36.5); it reaches the host
+    /// through `SysFn::Ignored("systf...")` (resolved by `sys::resolve_systf`).
+    pub vpi: bool,
     /// `--timescale-override`: the time unit and precision exponents (powers of ten of a second)
     /// every definition takes whatever its own `timescale` says (`V3LinkLevel.cpp:132`,
     /// `V3Options::timeComputeUnit`/`timeComputePrec`); `None` leaves that one alone.
@@ -163,6 +167,7 @@ impl Default for ElabOptions {
             code_cov: CodeCov::default(),
             lint_only: false,
             inline_rust: false,
+            vpi: false,
             time_override: (None, None),
         }
     }
@@ -266,6 +271,7 @@ pub fn elaborate_with(design: &sv_lang::Design, diag: &mut Diag, opts: ElabOptio
     let inline_rust = opts.inline_rust;
     let (mut d, msgs) = defs::elaborate(design, opts);
     sys::resolve_inline_c(&mut d, inline_rust);
+    sys::resolve_systf(&mut d);
     let mut located = false;
     for m in msgs {
         if let Some(i) = &m.diag {

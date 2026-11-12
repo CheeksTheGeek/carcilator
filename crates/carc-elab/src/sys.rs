@@ -1010,6 +1010,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if let Some(v) = self.enum_method(&name, e, ty) {
                     return v;
                 }
+                if self.cx.mode.vpi && name.starts_with('$') {
+                    return self.user_systf(sp, &name, e, ty);
+                }
                 self.unsup(sp, &format!("system call {name}"));
                 self.poison(ty)
             }
@@ -1130,6 +1133,142 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             )),
             args,
         )
+    }
+}
+
+impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// A call of a user system task or function (`--vpi`; the front end registered the name with
+    /// its call-site argument count). The operands are read without slang's conversion to the
+    /// signature type, so the host sees their own width and four-state values.
+    fn user_systf(&mut self, sp: SourceSpan, name: &str, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let mut args = Vec::new();
+        let mut desc = Vec::new();
+        for op in e.operands() {
+            let mut o = op;
+            while o.kind() == EK::Conversion {
+                match o.conversion_operand() {
+                    Some(x) => o = x,
+                    None => break,
+                }
+            }
+            let var = (o.kind() == EK::NamedValue)
+                .then(|| {
+                    let sym = o.referenced_symbol()?;
+                    self.cx
+                        .info()
+                        .var_of
+                        .contains_key(&sym.id())
+                        .then(|| sym.name().to_string())
+                })
+                .flatten();
+            let konst = o.constant_value().is_some();
+            let v = self.expr(o);
+            let vt = self.b.ty(v);
+            let real = matches!(self.b.types().get(vt), carc_ir::Type::Real(_));
+            let (v, w) = if real {
+                let u64t = self.b.types().bits(64, false, false);
+                (self.b.emit(u64t, Op::RealToBits(v)), 64)
+            } else if let Some(w) = self.b.types().bits_info(vt).map(|i| i.width) {
+                (v, w)
+            } else {
+                self.unsup(
+                    sp,
+                    &format!("an argument of {name} that is neither a bit vector nor real"),
+                );
+                return self.poison(ty);
+            };
+            desc.push(format!(
+                "{w},{},{},{}",
+                u8::from(konst),
+                u8::from(real),
+                var.unwrap_or_default()
+            ));
+            args.push(Arg::Val(v));
+        }
+        self.sys_emit(
+            ty,
+            SysFn::Ignored(format!("{SYSTF}\u{1}{name}\u{1}{}", desc.join("\u{2}"))),
+            args,
+        )
+    }
+}
+
+/// Prefix of the `SysFn::Ignored` placeholder of a user system task or function call
+/// ([`resolve_systf`]).
+pub const SYSTF: &str = "systf";
+
+/// Give every user system task/function call a site in `d.systf` and rewrite its placeholder to
+/// `systf\u{1}<name>\u{1}<site>`.
+pub(crate) fn resolve_systf(d: &mut carc_ir::Design) {
+    let carc_ir::Design {
+        defs,
+        packages,
+        classes,
+        systf,
+        files,
+        ..
+    } = d;
+    let mut fix = |bodies: &mut [carc_ir::Body]| {
+        for b in bodies.iter_mut() {
+            for vi in 0..b.values.len() {
+                let vid = ValueId::new(vi);
+                let Op::SysCall(SysFn::Ignored(text), _) = &b.values[vid].op else {
+                    continue;
+                };
+                let Some(rest) = text
+                    .strip_prefix(SYSTF)
+                    .and_then(|r| r.strip_prefix('\u{1}'))
+                else {
+                    continue;
+                };
+                let mut it = rest.splitn(2, '\u{1}');
+                let (Some(name), Some(desc)) = (it.next(), it.next()) else {
+                    continue;
+                };
+                if desc.starts_with(|c: char| c.is_ascii_digit()) && !desc.contains(',') {
+                    continue;
+                }
+                let args = desc
+                    .split('\u{2}')
+                    .filter(|a| !a.is_empty())
+                    .map(|a| {
+                        let mut f = a.splitn(4, ',');
+                        let width = f.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+                        let konst = f.next() == Some("1");
+                        let real = f.next() == Some("1");
+                        let var = f.next().filter(|s| !s.is_empty()).map(str::to_string);
+                        carc_ir::SystfArg {
+                            width,
+                            konst,
+                            real,
+                            var,
+                        }
+                    })
+                    .collect();
+                let idx = systf.len();
+                systf.push(carc_ir::SystfSite {
+                    name: name.to_string(),
+                    at: (
+                        files.file_name(b.values[vid].loc).to_string(),
+                        b.values[vid].loc.line,
+                    ),
+                    args,
+                });
+                let new = format!("{SYSTF}\u{1}{name}\u{1}{idx}");
+                if let Op::SysCall(SysFn::Ignored(t), _) = &mut b.values[vid].op {
+                    *t = new;
+                }
+            }
+        }
+    };
+    for def in defs.iter_mut() {
+        fix(def.bodies.as_mut_slice());
+    }
+    for pkg in packages.iter_mut() {
+        fix(pkg.bodies.as_mut_slice());
+    }
+    for c in classes.iter_mut() {
+        fix(c.bodies.as_mut_slice());
     }
 }
 

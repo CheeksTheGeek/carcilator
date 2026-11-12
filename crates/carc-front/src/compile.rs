@@ -691,6 +691,11 @@ fn build(
             {
                 return Some(r);
             }
+            if opts.flag("vpi")
+                && let Some(r) = compile_with_user_systf(&driver, &items)
+            {
+                return Some(r);
+            }
             Some((d, items))
         }
         Err(e) => {
@@ -775,6 +780,108 @@ fn compile_with_c_functions(driver: &Driver) -> Option<(sv_lang::Design, Vec<Dia
         !line.is_some_and(|l| l.contains("$c(") || l.contains("$cpure"))
     });
     Some((d, items))
+}
+
+/// The user system tasks and functions a PLI library may register (IEEE 1800-2023 36.5, 38.37):
+/// with `--vpi`, an unknown `$name` is not an error but a call of a routine that
+/// `vpi_register_systf` provides at run time. The names are not known here, so the compile is
+/// repeated with every unknown `$name` registered as a non-constant function (result `integer`;
+/// the argument count is the one at its call sites, read from the source: slang's signatures
+/// are fixed) and the elaborator lowers a call of a name no built-in handles to the host
+/// (`carc-elab` `user_systf`). A name called with differing argument counts keeps slang's
+/// argument-count error for the odd call sites.
+fn compile_with_user_systf(
+    driver: &Driver,
+    items: &[Diagnostic],
+) -> Option<(sv_lang::Design, Vec<Diagnostic>)> {
+    use sv_lang::SystemFunctionType as T;
+    let mut names: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for d in items {
+        if d.code != diag::UnknownSystemName || is_unknown_c_function(d) {
+            continue;
+        }
+        let Some(name) = quoted_name(&d.message) else {
+            continue;
+        };
+        let arity = d.source.as_deref().map_or(0, |src| {
+            call_arity(src, d.byte_offset.min(src.len()) + name.len())
+        });
+        names.entry(name.to_string()).or_insert(arity);
+    }
+    if names.is_empty() {
+        return None;
+    }
+    let bag = driver.create_option_bag().ok()?;
+    let mut comp = sv_lang::Compilation::from_option_bag(driver.session(), &bag).ok()?;
+    for (n, k) in &names {
+        let args = vec![T::Time; *k];
+        comp.add_nonconstant_system_function_typed(n, T::Integer, &args)
+            .ok()?;
+    }
+    for t in driver.trees() {
+        comp.add(&t).ok()?;
+    }
+    let d = comp.compile().ok()?;
+    let mut items = crate::with_diag_format_lock(|| d.diagnostics().items().to_vec());
+    // A task call (`$name(a);`) ignores the function result; a wide or real argument is
+    // converted to the signature's type for slang only (the elaborator reads the unconverted
+    // operand).
+    items.retain(|i| {
+        if i.code == diag::UnusedResult {
+            return !names.keys().any(|n| i.message.contains(&format!("'{n}'")));
+        }
+        if i.code != diag::WidthTruncate && i.code != diag::WidthExpand {
+            return true;
+        }
+        let line = i.source.as_deref().and_then(|src| {
+            let at = i.byte_offset.min(src.len());
+            let a = src[..at].rfind('\n').map_or(0, |k| k + 1);
+            let b = src[at..].find('\n').map_or(src.len(), |k| at + k);
+            src.get(a..b)
+        });
+        !line.is_some_and(|l| names.keys().any(|n| l.contains(n.as_str())))
+    });
+    Some((d, items))
+}
+
+/// The number of top-level arguments of the call whose name ends at byte `at` of `src` (zero
+/// without parentheses or with an empty list).
+fn call_arity(src: &str, at: usize) -> usize {
+    let b = src.as_bytes();
+    let mut i = at;
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i >= b.len() || b[i] != b'(' {
+        return 0;
+    }
+    let (mut depth, mut commas, mut any) = (0i32, 0usize, false);
+    while i < b.len() {
+        match b[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            b',' if depth == 1 => commas += 1,
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    if b[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                any = true;
+            }
+            c if depth >= 1 && !c.is_ascii_whitespace() => any = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    if any { commas + 1 } else { 0 }
 }
 
 /// The identifier of an "identifier 'X' used before its declaration" message.

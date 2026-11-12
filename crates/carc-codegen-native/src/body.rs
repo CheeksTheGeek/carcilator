@@ -5672,6 +5672,24 @@ for (ma{n}, mv{n}) in fa{n} {{",
                 );
                 let _ = writeln!(self.out, "k.ctx.print({}.as_bytes());", rust_str(&text));
             }
+            SysFn::Ignored(n) if n.starts_with("systf\u{1}") => {
+                // A user system task/function (`--vpi`): the VPI layer runs its `calltf` with
+                // the argument values; the function value is its `vpi_put_value` on the call.
+                let site = n.rsplit('\u{1}').next().unwrap_or("0");
+                let a: Vec<String> = vals
+                    .iter()
+                    .map(|v| format!("{}.clone()", self.vn(*v)))
+                    .collect();
+                let e = format!(
+                    "ops::fit(carcilator_rt::native::vpi::systf_call({site}, {scope}, &[{}]), {w}, {four})",
+                    a.join(", "),
+                    w = out_w.max(1),
+                    four = self
+                        .rtv(vd.ty)
+                        .is_ok_and(|r| matches!(r, Rt::Bits { four: true, .. })),
+                );
+                self.assign(vid, &e);
+            }
             SysFn::Ignored(_) => {}
             SysFn::DumpFile => {
                 let name = match vals.first() {

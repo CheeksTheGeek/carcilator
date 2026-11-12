@@ -409,8 +409,54 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         !self.cx.classes.has_rand_descendant(cid)
     }
 
+    /// The non-random array properties the constraints of `sym` (and its bases) iterate with
+    /// `foreach` or index inside a `foreach` body (18.5.8): they join the solver as inactive
+    /// arrays, so a loop over them runs over their current contents and `q[i]` reads them.
+    fn state_foreach_arrays(&self, sym: SSym<'d>) -> HashSet<SymbolId> {
+        fn walk<'d>(n: SemNode<'d>, depth: u32, out: &mut HashSet<SymbolId>) {
+            let mut depth = depth;
+            if let Some(c) = n.as_constraint()
+                && c.kind() == CK::Foreach
+            {
+                if let Some(a) = c.children().first().and_then(|k| k.as_expression())
+                    && a.kind() == EK::NamedValue
+                    && let Some(s) = a.referenced_symbol()
+                    && s.kind() == YK::ClassProperty
+                {
+                    out.insert(s.id());
+                }
+                depth += 1;
+            }
+            if depth > 0
+                && let Some(e) = n.as_expression()
+                && e.kind() == EK::ElementSelect
+                && let Some(b) = e.select_value()
+                && b.kind() == EK::NamedValue
+                && let Some(s) = b.referenced_symbol()
+                && s.kind() == YK::ClassProperty
+            {
+                out.insert(s.id());
+            }
+            for c in n.children() {
+                walk(c, depth, out);
+            }
+        }
+        let mut out = HashSet::new();
+        for c in chain(sym) {
+            for m in c.members() {
+                if m.kind() == YK::ConstraintBlock
+                    && let Some(t) = m.constraint_block_constraints()
+                {
+                    walk(t, 0, &mut out);
+                }
+            }
+        }
+        out
+    }
+
     fn var_table_in(&mut self, sym: SSym<'d>, stack: &mut Vec<SymbolId>) -> VarTab<'d> {
         let mut tab = VarTab::default();
+        let state_arrays = self.state_foreach_arrays(sym);
         for c in chain(sym) {
             for m in c.members() {
                 if m.kind() != YK::ClassProperty {
@@ -422,6 +468,29 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     // 18.11: `randomize(x)` makes a non-random member random. Such a member is a
                     // variable that stays fixed unless an argument list names it.
                     let named = self.cx.classes.inline_names.contains(m.name());
+                    // an array a `foreach` constraint iterates: inactive state in the solver
+                    let state_arr = state_arrays.contains(&m.id())
+                        && m.variable_lifetime() != sv_lang::VariableLifetime::Static
+                        && m.declared_type().or_else(|| m.value_type()).is_some_and(|t| {
+                            let tc = t.canonical();
+                            if tc.is_associative_array() {
+                                false
+                            } else if tc.is_queue() || tc.is_dynamically_sized_array() {
+                                tc.element_type()
+                                    .is_some_and(|el| geom(&el).is_some_and(|(w, _)| w <= MAXW))
+                            } else {
+                                fixed_dims(&t).is_some_and(|(d, el)| {
+                                    !d.is_empty()
+                                        && geom(&el).is_some()
+                                        && d.iter().map(|x| u64::from(dim_len(*x))).product::<u64>()
+                                            <= 4096
+                                })
+                            }
+                        });
+                    if state_arr {
+                        rm = sv_lang::RandMode::Rand;
+                        optional = true;
+                    }
                     let simple = m
                         .declared_type()
                         .or_else(|| m.value_type())
@@ -433,14 +502,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                                 && !tc.is_dynamically_sized_array()
                                 && !tc.is_associative_array()
                         });
-                    if !named
-                        || !simple
-                        || m.variable_lifetime() == sv_lang::VariableLifetime::Static
-                    {
-                        continue;
+                    if !state_arr {
+                        if !named
+                            || !simple
+                            || m.variable_lifetime() == sv_lang::VariableLifetime::Static
+                        {
+                            continue;
+                        }
+                        rm = sv_lang::RandMode::Rand;
+                        optional = true;
                     }
-                    rm = sv_lang::RandMode::Rand;
-                    optional = true;
                 }
                 let randc = rm == sv_lang::RandMode::RandC;
                 let Some(t) = m.declared_type().or_else(|| m.value_type()) else {
@@ -3242,11 +3313,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let text = self.con_text(con);
         // `foreach ( a [ i , j ] )`: the loop variable names (empty: not iterated)
+        // (`foreach (m[i][j])` selects the sub-array `m[i]` and iterates it: the last bracket
+        // group holds the loop variables)
         let names: Vec<String> = {
-            let mut out = Vec::new();
+            let mut groups: Vec<Vec<String>> = Vec::new();
             if let Some(start) = text.find('[') {
                 let mut depth = 0i32;
                 let mut cur = String::new();
+                let mut names = Vec::new();
                 for ch in text[start..].chars() {
                     match ch {
                         '[' => {
@@ -3258,21 +3332,52 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         ']' => {
                             depth -= 1;
                             if depth == 0 {
-                                break;
+                                names.push(std::mem::take(&mut cur).trim().to_string());
+                                groups.push(std::mem::take(&mut names));
+                                continue;
                             }
                             cur.push(ch);
                         }
-                        ',' if depth == 1 => out.push(std::mem::take(&mut cur).trim().to_string()),
-                        _ => cur.push(ch),
+                        ',' if depth == 1 => {
+                            names.push(std::mem::take(&mut cur).trim().to_string())
+                        }
+                        // the group list ends at the `)` that closes `foreach (`
+                        ')' if depth == 0 => break,
+                        _ if depth > 0 => cur.push(ch),
+                        _ => {}
                     }
                 }
-                out.push(cur.trim().to_string());
             }
-            out
+            groups.pop().unwrap_or_default()
         };
-        let Some(id) = self.rand_ref(pb, arr) else {
-            self.rnote(pb, arr.source_range(), "foreach over this array");
-            return;
+        // the array, or a sub-array `m[i]` of a multi-dimensional fixed array (the dimensions
+        // already selected are skipped)
+        let (id, skip) = match self.rand_ref(pb, arr) {
+            Some(id) => (id, 0usize),
+            None => {
+                let mut cur = arr;
+                let mut depth = 0usize;
+                while cur.kind() == EK::ElementSelect
+                    && let Some(b) = cur.select_value()
+                {
+                    cur = b;
+                    depth += 1;
+                }
+                match self.rand_ref(pb, cur) {
+                    Some(id)
+                        if depth > 0
+                            && pb.tab.props.get(&id).is_some_and(|p| {
+                                p.dyn_arr.is_none() && p.dims.len() > depth
+                            }) =>
+                    {
+                        (id, depth)
+                    }
+                    _ => {
+                        self.rnote(pb, arr.source_range(), "foreach over this array");
+                        return;
+                    }
+                }
+            }
         };
         if let Some(k) = pb.tab.props.get(&id).and_then(|p| p.dyn_arr) {
             // a dynamic array: the loop is unrolled when the size is known
@@ -3310,7 +3415,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             .tab
             .props
             .get(&id)
-            .map(|p| p.dims.clone())
+            .map(|p| p.dims[skip.min(p.dims.len())..].to_vec())
             .unwrap_or_default();
         // find the loop variable symbols by name in the body
         let mut syms: HashMap<String, SymbolId> = HashMap::new();

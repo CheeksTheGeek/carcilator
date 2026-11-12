@@ -596,3 +596,51 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE foreach_state_array
+module t;
+  // 18.5.8: foreach over arrays that are not random (state): iterated over their current contents; index them in loops of other arrays
+  class C;
+    rand int x; rand bit [3:0] r[4];
+    int q[$]; bit [3:0] lim[4] = '{1, 2, 3, 4}; byte dd[];
+    constraint c1 { foreach (q[i]) x != q[i]; x inside {[0:6]}; }
+    constraint c2 { foreach (r[i]) r[i] > lim[i]; }
+    constraint c3 { foreach (dd[k]) x != dd[k] + 10; }
+  endclass
+  C o = new; int ok = 1, okq = 1, okr = 1, oku = 1;
+  initial begin
+    o.dd = new[2]; o.dd[0] = -4; o.dd[1] = 7;
+    for (int n = 0; n < 40; n++) begin
+      automatic int r;
+      o.q = {}; for (int i = 0; i <= n % 5; i++) o.q.push_back(i);
+      r = o.randomize();
+      if (!r) ok = 0;
+      foreach (o.q[i]) if (o.x == o.q[i]) okq = 0;
+      if (o.x == 6) okq = 0;
+      foreach (o.r[i]) if (o.r[i] <= o.lim[i]) okr = 0;
+      if (o.q.size() != n % 5 + 1 || o.lim[2] != 3 || o.dd.size() != 2 || o.dd[0] != -4) oku = 0;
+    end
+    chk("18.5.8.1.foreach-over-state-queue-and-dynamic-array", ok && okq);
+    chk("18.5.8.1.state-array-indexed-by-the-loop-variable-of-a-rand-array", okr);
+    chk("18.5.8.1.state-arrays-unchanged-by-randomize", oku);
+    $finish;
+  end
+endmodule
+//// PROBE foreach_nested_sub_array
+module t;
+  // 18.5.8.1: foreach (m[i][j]) iterates the sub-array m[i] selected by the enclosing loop
+  class C; rand bit [2:0] m[2][4]; rand bit [3:0] c[2][3][2];
+    constraint k { foreach (m[i]) foreach (m[i][j]) m[i][j] == i * 4 + j;
+                   foreach (c[i]) foreach (c[i][j]) foreach (c[i][j][l]) c[i][j][l] == i + j + l; } endclass
+  C o = new; int ok = 1, ok2 = 1;
+  initial begin
+    for (int n = 0; n < 10; n++) begin
+      automatic int r = o.randomize();
+      if (!r) ok = 0;
+      foreach (o.m[i, j]) if (o.m[i][j] != i * 4 + j) ok = 0;
+      foreach (o.c[i, j, l]) if (o.c[i][j][l] != i + j + l) ok2 = 0;
+    end
+    chk("18.5.8.1.foreach-over-selected-sub-array-two-dimensions", ok);
+    chk("18.5.8.1.foreach-over-selected-sub-array-three-dimensions", ok2);
+    $finish;
+  end
+endmodule

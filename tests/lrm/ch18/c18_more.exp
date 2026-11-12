@@ -100,3 +100,10 @@ PASS 18.16.randcase-weights-above-32-bits
 PASS 18.7.inline-names-resolve-into-object-first
 # probe func_this_nested
 PASS 18.5.12.function-in-sub-object-constraint-runs-on-sub-object
+# probe foreach_state_array
+PASS 18.5.8.1.foreach-over-state-queue-and-dynamic-array
+PASS 18.5.8.1.state-array-indexed-by-the-loop-variable-of-a-rand-array
+PASS 18.5.8.1.state-arrays-unchanged-by-randomize
+# probe foreach_nested_sub_array
+PASS 18.5.8.1.foreach-over-selected-sub-array-two-dimensions
+PASS 18.5.8.1.foreach-over-selected-sub-array-three-dimensions

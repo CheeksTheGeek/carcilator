@@ -995,19 +995,56 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let carc_ir::Type::Unpacked { range: brange, .. } = self.b.types().get(bty).clone() else {
             return None;
         };
-        let (a, b) = Self::slice_bounds(e, brange)?;
+        let sp = e.source_range();
+        // `a[i +: 2]` with a run-time position: the width is constant, the first element's index
+        // is `i` plus a constant (LRM 7.4.3).
+        let dynamic = match Self::slice_bounds(e, brange) {
+            Some(_) => None,
+            None => {
+                let kind = e.range_selection_kind().unwrap_or(0);
+                let w = Self::const_i64(e.range_right()?)?;
+                let desc = brange.left >= brange.right;
+                let off = match (kind, desc) {
+                    (1, true) | (2, false) => {
+                        if kind == 1 {
+                            w - 1
+                        } else {
+                            1 - w
+                        }
+                    }
+                    _ => 0,
+                };
+                if kind == 0 || w < 1 {
+                    return None;
+                }
+                let int = self.b.types().bits(32, true, false);
+                let bv = self.expr(e.range_left()?);
+                let bv = self.convert(bv, int);
+                Some((bv, off, w))
+            }
+        };
+        let desc = brange.left >= brange.right;
+        let (a, b) = match &dynamic {
+            None => Self::slice_bounds(e, brange)?,
+            Some((_, _, w)) => (0, if desc { 1 - w } else { w - 1 }),
+        };
         if u64::from(range.len()) != a.abs_diff(b) + 1 {
             return None;
         }
-        let sp = e.source_range();
         self.set_loc(sp);
         let tmp = self.b.local("slice", ty);
         let (step, tstep) = (
-            if a >= b { -1 } else { 1 },
+            if desc { -1 } else { 1 },
             if range.left >= range.right { -1 } else { 1 },
         );
         for k in 0..i64::from(range.len()) {
-            let si = self.b.sint(32, a + k * step);
+            let si = match &dynamic {
+                None => self.b.sint(32, a + k * step),
+                Some((bv, off, _)) => {
+                    let c = self.b.sint(32, off + k * step);
+                    self.b.bin(BinOp::Add, *bv, c)
+                }
+            };
             let v = self.b.read(BodyBuilder::index(bp.clone(), si), elem);
             let ti = self.b.sint(32, i64::from(range.left) + k * tstep);
             self.b.assign(BodyBuilder::index(Place::Local(tmp), ti), v);

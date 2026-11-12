@@ -471,22 +471,26 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     // an array a `foreach` constraint iterates: inactive state in the solver
                     let state_arr = state_arrays.contains(&m.id())
                         && m.variable_lifetime() != sv_lang::VariableLifetime::Static
-                        && m.declared_type().or_else(|| m.value_type()).is_some_and(|t| {
-                            let tc = t.canonical();
-                            if tc.is_associative_array() {
-                                false
-                            } else if tc.is_queue() || tc.is_dynamically_sized_array() {
-                                tc.element_type()
-                                    .is_some_and(|el| geom(&el).is_some_and(|(w, _)| w <= MAXW))
-                            } else {
-                                fixed_dims(&t).is_some_and(|(d, el)| {
-                                    !d.is_empty()
-                                        && geom(&el).is_some()
-                                        && d.iter().map(|x| u64::from(dim_len(*x))).product::<u64>()
-                                            <= 4096
-                                })
-                            }
-                        });
+                        && m.declared_type()
+                            .or_else(|| m.value_type())
+                            .is_some_and(|t| {
+                                let tc = t.canonical();
+                                if tc.is_associative_array() {
+                                    false
+                                } else if tc.is_queue() || tc.is_dynamically_sized_array() {
+                                    tc.element_type()
+                                        .is_some_and(|el| geom(&el).is_some_and(|(w, _)| w <= MAXW))
+                                } else {
+                                    fixed_dims(&t).is_some_and(|(d, el)| {
+                                        !d.is_empty()
+                                            && geom(&el).is_some()
+                                            && d.iter()
+                                                .map(|x| u64::from(dim_len(*x)))
+                                                .product::<u64>()
+                                                <= 4096
+                                    })
+                                }
+                            });
                     if state_arr {
                         rm = sv_lang::RandMode::Rand;
                         optional = true;
@@ -2985,7 +2989,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 let aw = a.w;
                 let ones = Node::new(w, s, K::Fun(Fun::CountOnes, Box::new(a)));
-                let zeros = Node::bin(Bin::Sub, w, s, Node::konst(w, s, i128::from(aw)), ones.clone());
+                let zeros = Node::bin(
+                    Bin::Sub,
+                    w,
+                    s,
+                    Node::konst(w, s, i128::from(aw)),
+                    ones.clone(),
+                );
                 return Some(match (c1, c0) {
                     (true, true) => Node::konst(w, s, i128::from(aw)),
                     (true, false) => ones,
@@ -3374,33 +3384,34 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         // the array, or a sub-array `m[i]` of a multi-dimensional fixed array (the dimensions
         // already selected are skipped)
-        let (id, skip) = match self.rand_ref(pb, arr) {
-            Some(id) => (id, 0usize),
-            None => {
-                let mut cur = arr;
-                let mut depth = 0usize;
-                while cur.kind() == EK::ElementSelect
-                    && let Some(b) = cur.select_value()
-                {
-                    cur = b;
-                    depth += 1;
-                }
-                match self.rand_ref(pb, cur) {
-                    Some(id)
-                        if depth > 0
-                            && pb.tab.props.get(&id).is_some_and(|p| {
-                                p.dyn_arr.is_none() && p.dims.len() > depth
-                            }) =>
+        let (id, skip) =
+            match self.rand_ref(pb, arr) {
+                Some(id) => (id, 0usize),
+                None => {
+                    let mut cur = arr;
+                    let mut depth = 0usize;
+                    while cur.kind() == EK::ElementSelect
+                        && let Some(b) = cur.select_value()
                     {
-                        (id, depth)
+                        cur = b;
+                        depth += 1;
                     }
-                    _ => {
-                        self.rnote(pb, arr.source_range(), "foreach over this array");
-                        return;
+                    match self.rand_ref(pb, cur) {
+                        Some(id)
+                            if depth > 0
+                                && pb.tab.props.get(&id).is_some_and(|p| {
+                                    p.dyn_arr.is_none() && p.dims.len() > depth
+                                }) =>
+                        {
+                            (id, depth)
+                        }
+                        _ => {
+                            self.rnote(pb, arr.source_range(), "foreach over this array");
+                            return;
+                        }
                     }
                 }
-            }
-        };
+            };
         if let Some(k) = pb.tab.props.get(&id).and_then(|p| p.dyn_arr) {
             // a dynamic array: the loop is unrolled when the size is known
             let mut syms: HashMap<String, SymbolId> = HashMap::new();

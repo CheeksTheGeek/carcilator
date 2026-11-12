@@ -2117,7 +2117,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let wide = w > 32;
         let tw = self.b.types().bits(w, false, false);
         // the type the draw and the comparisons use
-        let u = self.b.types().bits(if wide { 64 } else { 32 }, false, false);
+        let u = self
+            .b
+            .types()
+            .bits(if wide { 64 } else { 32 }, false, false);
         let mut cum = Vec::new();
         let mut sum = self.b.uint(w, 0);
         for &x in weights {

@@ -332,6 +332,10 @@ impl Env<'_> {
                 let v = i64::from_str_radix(&digits, radix).unwrap_or(0);
                 num(if neg { -v } else { v })
             }
+            StrOp::AtoLrm(radix) => {
+                let v = carcilator_rt::native::strops::atoi_lrm(&s(0), u32::from(radix));
+                num(v)
+            }
             StrOp::Atoreal => Value::Real(
                 String::from_utf8_lossy(&s(0))
                     .trim()

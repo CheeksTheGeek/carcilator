@@ -228,6 +228,9 @@ pub enum StrOp {
     Atohex,
     Atooct,
     Atobin,
+    /// `(s) -> int`, `atoi`/`atohex`/`atooct`/`atobin` as LRM 6.16.9 words it: the leading run of
+    /// digits and underscores, with no sign and no leading white space (radix 2, 8, 10 or 16).
+    AtoLrm(u8),
     /// `(s) -> real`
     Atoreal,
     /// `(s, i) -> byte`
@@ -558,6 +561,9 @@ pub enum SysFn {
     /// `ObjCopy(h) -> handle`: a new object of the run-time class of `h` with a copy of its
     /// property values, no constructor run (`new h`, LRM 8.12). A null `h` is a fatal error.
     ObjCopy,
+    /// `ObjId(h) -> longint`: a nonzero number identifying the object `h` points to (stable for
+    /// the object's life), 0 for `null` (`weak_reference::get_id`, LRM 8.30.5).
+    ObjId,
     /// `StreamStr(stream) -> string`: the whole bytes of the stream as a string (a stream
     /// assigned to a `string`).
     StreamStr,

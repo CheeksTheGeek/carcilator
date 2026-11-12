@@ -370,6 +370,10 @@ impl<'d> Interp<'d> {
                 }
                 _ => return Err("null object dereference".into()),
             },
+            SysFn::ObjId => match ids.first().map(|v| &fr.vals[v.index()]) {
+                Some(Value::Handle(Some(o))) => Value::u(out_w, Rc::as_ptr(o) as usize as u64),
+                _ => Value::u(out_w, 0),
+            },
             SysFn::ArrEq => {
                 let eq = match (ids.first(), ids.get(1)) {
                     (Some(a), Some(b)) => fr.vals[a.index()] == fr.vals[b.index()],

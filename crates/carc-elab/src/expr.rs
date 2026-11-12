@@ -91,6 +91,9 @@ pub(crate) struct Cx<'a, 'd> {
     /// Sequence events (`@seq`) lowered so far: the hidden event variable and the sequence
     /// instance. `defs` builds one matching process for each.
     pub seq_events: Vec<(carc_ir::VarId, Expression<'d>)>,
+    /// While lowering a driver of a user-nettype net with a resolution function: the net's symbol
+    /// and the hidden variable the driver writes instead.
+    pub drv_redirect: Option<(SymbolId, carc_ir::VarId)>,
     /// Scope numbers of the named blocks of this definition (`Target::Scope`).
     pub scope_ids: HashMap<SymbolId, u32>,
     /// Named blocks of this definition that some `disable` outside the block names (another

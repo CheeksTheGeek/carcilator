@@ -1,0 +1,15 @@
+6.3.2.1-general	sim	trireg nets of each charge strength (small, medium, large) hold their last driven value
+6.3.2.2-general	sim	drive strengths resolve: stronger driver wins, equal strengths with different values give x, a highz side contributes nothing
+6.6.4.1-general	sim	connected trireg nets share charge: the larger charge strength decides the value
+6.6.4.2-general	sim	a trireg's stored charge decays to x after its decay time
+6.7.2-general	sim	nets and net arrays of unresolved and resolved user-defined nettypes (struct, array data types) take their driver values
+6.7.3-general	sim	a user-nettype net starts as its data type's default (struct member initialisers, x for logic) and the resolution function runs at time zero with no drivers
+6.19.5.7-general	sim	enum methods first, last, next, prev, num and name walk and describe an enumeration
+8.26.1-general	sim	interface class declaration, a class implementing several interface classes and use through each handle type
+8.26.8-general	sim	interface class method default argument values are used through an interface handle
+8.26.8-default-mismatch	diag	default argument values of an interface class method differing between the interface and its implementation are rejected
+8.26.9-constraint	diag	constraint blocks are rejected in interface classes
+8.26.9-rand	diag	rand properties are rejected in interface classes
+8.26.9-covergroup	diag	covergroups are rejected in interface classes
+9.2.2.2.2-general	sim	always_comb runs once at time zero and sees function-body reads; always @* does not run at time zero
+9.4.4-general	sim	wait on a sequence's triggered state resumes when the sequence matches

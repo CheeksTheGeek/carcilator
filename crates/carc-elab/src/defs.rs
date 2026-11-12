@@ -25,6 +25,9 @@ use sv_lang_kinds::SymbolKind as YK;
 #[allow(clippy::enum_variant_names)]
 pub(crate) enum Item<'d> {
     Cont(SSym<'d>),
+    /// The resolution process of a net of a user nettype with a resolution function: entry
+    /// `.0` of `DefInfo::user_res` (LRM 6.6.7).
+    UserRes(usize),
     Proc(SSym<'d>),
     /// `wire w = expr;`
     NetInit(SSym<'d>, VarId),
@@ -203,6 +206,11 @@ pub(crate) struct DefInfo<'d> {
     pub checker_clock: HashMap<SymbolId, sv_lang::TimingControl<'d>>,
     /// Checker free variables (`rand`, 17.7).
     pub free_vars: HashMap<VarId, crate::checker::FreeVar<'d>>,
+    /// Nets of a user nettype with a resolution function: the net, the function and one hidden
+    /// variable per driver. The resolution process calls the function on the drivers' values.
+    pub user_res: Vec<(VarId, SSym<'d>, Vec<VarId>)>,
+    /// Item index of a driver of such a net to the net's symbol and its hidden driver variable.
+    pub user_drv: HashMap<usize, (SymbolId, VarId)>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -897,6 +905,8 @@ impl<'d> P1<'d> {
                     checker_reach: HashMap::new(),
                     checker_clock: HashMap::new(),
                     free_vars: HashMap::new(),
+                    user_res: Vec::new(),
+                    user_drv: HashMap::new(),
                 });
                 (i, true)
             }
@@ -1027,6 +1037,9 @@ impl<'d> P1<'d> {
         let did: DefId = carc_ir::id(di);
         let (alias_group, alias_ok) = net_alias_groups(members);
         let mut alias_var: HashMap<SymbolId, carc_ir::VarId> = HashMap::new();
+        // Nets of a user nettype with a resolution function: the variable and the function symbol
+        // (the function may be declared after the net, so the id is patched in after the loop).
+        let mut user_nets: Vec<(carc_ir::VarId, SSym<'d>, SSym<'d>)> = Vec::new();
         self.infos[di].ev_dyn = crate::events::dynamic_events(members);
         let has_checkers = members.iter().any(|(m, _)| m.kind() == YK::CheckerInstance);
         for (m, prefix) in members {
@@ -1138,6 +1151,11 @@ impl<'d> P1<'d> {
                             .mode
                             .z
                             .is_some_and(|z| z.ptv.contains(&(di, name.clone())));
+                    let user_nt = if is_net && port.is_none() {
+                        self.user_nettype_of(m)
+                    } else {
+                        None
+                    };
                     let kind = match (port, is_net) {
                         (None, false) if proc_tri => VarKind::Net {
                             kind: carc_ir::NetKind::Wire,
@@ -1152,6 +1170,14 @@ impl<'d> P1<'d> {
                             VarKind::Net { kind, resolution }
                         }
                         (Some(dir), _) => VarKind::Port { dir },
+                        // A net of a user nettype without a resolution function has one driver and
+                        // starts as the data type's default (LRM 6.7.3): a variable that one
+                        // continuous assignment drives.
+                        (None, true) if user_nt.is_some() => {
+                            VarKind::Variable {
+                                lifetime: Lifetime::Static,
+                            }
+                        }
                         (None, true) => {
                             let (kind, resolution) = net_kinds(nk);
                             VarKind::Net { kind, resolution }
@@ -1197,6 +1223,9 @@ impl<'d> P1<'d> {
                         && let (_, r @ (Resolution::Tri0 | Resolution::Tri1)) = net_kinds(nk)
                     {
                         self.pull_ports.push((did, v, r));
+                    }
+                    if let Some(f) = user_nt.and_then(|n| n.net_type_resolution_function()) {
+                        user_nets.push((v, f, *m));
                     }
                     let info = &mut self.infos[di];
                     if is_net
@@ -1398,6 +1427,8 @@ impl<'d> P1<'d> {
                 // slang resolves `defparam` itself: the target parameter already carries the value.
                 | YK::DefParam
                 | YK::GenericClassDef
+                // `nettype`: a net of it reads its data type and resolution function from the declaration.
+                | YK::NetType
                 // Expanded by slang at each use.
                 | YK::LetDecl
                 // Named sequences and properties are expanded by slang at each use.
@@ -1412,6 +1443,48 @@ impl<'d> P1<'d> {
                     m.name()
                 )),
             }
+        }
+        for (v, f, net) in user_nets {
+            // Every continuous assignment to the net drives a hidden variable of its own; the
+            // resolution process combines them (the function sees every driver's value).
+            let ty = self.infos[di].var_ty[v.index()];
+            let nname = net.name().to_string();
+            let mut drivers = Vec::new();
+            for idx in 0..self.infos[di].items.len() {
+                let drives = match self.infos[di].items[idx] {
+                    Item::Cont(a) => a
+                        .continuous_assign_assignment()
+                        .and_then(|e| e.operands().first().copied())
+                        .and_then(|l| l.referenced_symbol())
+                        .is_some_and(|s| s.id() == net.id()),
+                    Item::NetInit(_, nv) => nv == v,
+                    _ => false,
+                };
+                if !drives {
+                    continue;
+                }
+                let hn = format!("{nname}.__Vdrv{}", drivers.len());
+                let hv = self.out.defs[did].vars.push(Var {
+                    name: Symbol::new(&hn),
+                    ty,
+                    kind: VarKind::Variable {
+                        lifetime: Lifetime::Static,
+                    },
+                    init: None,
+                    attrs: VarAttrs::default(),
+                    loc: SrcLoc::NONE,
+                });
+                let info = &mut self.infos[di];
+                info.var_ty.push(ty);
+                info.var_syms.push(None);
+                info.var_by_name.insert(hn, hv);
+                info.user_drv.insert(idx, (net.id(), hv));
+                drivers.push(hv);
+            }
+            let info = &mut self.infos[di];
+            info.user_res.push((v, f, drivers));
+            let k = info.user_res.len() - 1;
+            info.items.push(Item::UserRes(k));
         }
         // The pool of event objects the dynamic events of this definition refer to.
         if self.infos[di].ev_next > 1 {
@@ -1840,6 +1913,31 @@ impl<'d> P1<'d> {
         self.infos[di].ifaces.push(info);
     }
 
+    /// The user-defined nettype of net `m` (LRM 6.6.7).
+    /// slang has no `Net -> NetType` accessor: the nettype is the declaration's first word, found
+    /// in the enclosing scopes.
+    fn user_nettype_of(&self, m: &SSym<'d>) -> Option<SSym<'d>> {
+        for t in &self.trees {
+            let Some(n) = m.syntax(t) else { continue };
+            let decl = n.parent()?;
+            let word = decl.first_token()?.text().to_string();
+            if !word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+                return None;
+            }
+            let mut scope = m.parent();
+            while let Some(sc) = scope {
+                if let Some(nt) = sc.find(&word)
+                    && nt.kind() == YK::NetType
+                {
+                    return Some(nt);
+                }
+                scope = sc.parent();
+            }
+            return None;
+        }
+        None
+    }
+
     /// The net-type keyword of a net declaration (`wire` when it is implicit or not found).
     /// slang's `Net::netType` has no safe accessor yet, so read the declaration's keyword.
     fn net_keyword(&self, m: &SSym<'_>) -> sv_lang::NetKind {
@@ -1902,6 +2000,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         trace: opts.trace,
         dump_lrm: opts.dump_lrm && !opts.trace,
         lrm_sysio: opts.lrm_sysio,
+        lrm_strict: opts.lrm_strict,
         lrm_assertions: opts.lrm_assertions,
         coverage: opts.coverage,
         coverage_user: opts.coverage_user || opts.coverage,
@@ -2373,6 +2472,7 @@ fn build_def<'d>(
         cyc_applied: Default::default(),
         cyc_seq: None,
         seq_events: Vec::new(),
+        drv_redirect: None,
         allow_clones: true,
         clone_reqs: Vec::new(),
         ext_disables: None,
@@ -2413,7 +2513,12 @@ fn build_def<'d>(
     // Declaration initializers.
     for (vi, vs) in info.var_syms.iter().enumerate() {
         let Some(vs) = vs else { continue };
-        if vs.kind() == YK::Net {
+        if vs.kind() == YK::Net
+            && matches!(
+                def.vars[carc_ir::id::<VarId>(vi)].kind,
+                VarKind::Net { .. } | VarKind::Port { .. }
+            )
+        {
             // A net initialised by a constant already holds it when the variable initialisers
             // run: Verilator folds the constant into its readers (t_tri_select_eqcase,
             // `wire [3:0] a = 4'b11z1; logic b = 1'bz === a[1];`). The driving process follows.
@@ -2505,7 +2610,16 @@ fn build_def<'d>(
         cx.item_z = mode.z.is_none_or(|z| z.procs.contains(&(me, idx)));
         cx.proc_item = matches!(it, Item::Proc(_));
         let saw_before = std::mem::replace(&mut cx.saw_z, false);
-        let (kind, sens, body) = lower_item(&mut cx, &mut types, it);
+        cx.drv_redirect = info.user_drv.get(&idx).cloned();
+        let (kind, mut sens, mut body) = lower_item(&mut cx, &mut types, it);
+        cx.drv_redirect = None;
+        if kind == ProcKind::Always
+            && matches!(sens, Sensitivity::Implicit)
+            && cx.mode.lrm_strict
+            && star_without_callee_reads(&def, &mut body)
+        {
+            sens = Sensitivity::None;
+        }
         if cx.saw_z
             && matches!(
                 it,
@@ -2528,20 +2642,7 @@ fn build_def<'d>(
             loc: SrcLoc::NONE,
         });
     }
-    // Sequence events: a process that matches the sequence at its clock and triggers the event.
-    for (ev, e) in std::mem::take(&mut cx.seq_events) {
-        let b = BodyBuilder::new(&mut types);
-        let mut lw = Lower::new(&mut cx, b);
-        let sens = lw.lower_seq_event(ev, e);
-        let body = lw.b.finish();
-        let bid = def.bodies.push(body);
-        def.procs.push(Process {
-            kind: ProcKind::Always,
-            sens: sens.map_or(Sensitivity::None, Sensitivity::Explicit),
-            body: bid,
-            loc: SrcLoc::NONE,
-        });
-    }
+    lower_seq_events(&mut cx, &mut types, &mut def);
     // Expressions used as events: a process that keeps a hidden variable equal to each.
     for (v, e) in std::mem::take(&mut cx.expr_events) {
         let b = BodyBuilder::new(&mut types);
@@ -2755,14 +2856,17 @@ fn build_def<'d>(
         debug_assert_eq!(id, req.id);
         ci += 1;
     }
-    crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
-    crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
+    // `wait (seq.triggered)` conditions are lowered here and may make helper variables and
+    // sequence events, so this comes before the helper variables are added to the definition.
     finish_waits(
         &mut cx,
         &mut types,
         &mut def.bodies,
         def.procs.as_mut_slice(),
     );
+    lower_seq_events(&mut cx, &mut types, &mut def);
+    crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
+    crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
     let ptv = std::mem::take(&mut cx.ptv);
     DefOut {
         def,
@@ -2874,6 +2978,23 @@ pub(crate) fn finish_waits<'d>(
     }
 }
 
+/// Sequence events: a process that matches the sequence at its clock and triggers the event.
+fn lower_seq_events<'d>(cx: &mut Cx<'_, 'd>, types: &mut TypeTable, def: &mut Definition) {
+    for (ev, e) in std::mem::take(&mut cx.seq_events) {
+        let b = BodyBuilder::new(types);
+        let mut lw = Lower::new(cx, b);
+        let sens = lw.lower_seq_event(ev, e);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: ProcKind::Always,
+            sens: sens.map_or(Sensitivity::None, Sensitivity::Explicit),
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+}
+
 /// Verilator gives the arguments of a recursive subroutine that cannot suspend one copy per
 /// call (the LRM's static storage would share them between the recursion levels).
 fn fix_recursive(
@@ -2950,6 +3071,7 @@ fn build_pkg<'d>(
         cyc_applied: Default::default(),
         cyc_seq: None,
         seq_events: Vec::new(),
+        drv_redirect: None,
         allow_clones: false,
         clone_reqs: Vec::new(),
         ext_disables: None,
@@ -3216,6 +3338,11 @@ fn lower_item<'d>(
             if !crate::prim::pair_is_default(&ds) {
                 lw.cx.drive = Some(crate::prim::drive_of(&ds));
             }
+            if let Some((sid, hv)) = lw.cx.drv_redirect.clone() {
+                // a driver of a user-nettype net with a resolution function writes its own variable
+                let hty = lw.cx.info().var_ty[hv.index()];
+                lw.ref_alias.insert(sid, (Place::Var(hv), hty));
+            }
             if let Some(a) = s.continuous_assign_assignment() {
                 if let Some(g) = lw.cx.cov.as_mut()
                     && let Some(rhs) = a.operands().get(1).copied()
@@ -3253,8 +3380,16 @@ fn lower_item<'d>(
                     Some(delay) => WriteKind::NonBlocking { delay: Some(delay) },
                     None => WriteKind::Blocking,
                 };
-                lw.b.write(Place::Var(v), val, kind);
+                let target = lw.cx.drv_redirect.as_ref().map_or(v, |(_, h)| *h);
+                lw.b.write(Place::Var(target), val, kind);
             }
+            lw.b.ret(None);
+            (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
+        }
+        Item::UserRes(k) => {
+            let (net, f, drivers) = cx.info().user_res[k].clone();
+            let mut lw = Lower::new(cx, BodyBuilder::new(types));
+            lw.lower_user_res(net, f, &drivers);
             lw.b.ret(None);
             (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
         }
@@ -3289,6 +3424,155 @@ fn lower_item<'d>(
             (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
         }
     }
+}
+
+impl<'d> Lower<'_, '_, 'd, '_> {
+    /// The resolution process of a user-nettype net: `net = f('{drivers})` (LRM 6.6.7). It runs
+    /// at time zero even when nothing drives the net (6.7.3).
+    fn lower_user_res(&mut self, net: VarId, f: SSym<'d>, drivers: &[VarId]) {
+        let ty = self.cx.info().var_ty[net.index()];
+        let fid = if let Some(&fid) = self.cx.info().funcs.get(&f.id()) {
+            carc_ir::Callee::Func(fid)
+        } else if let Some(&(p, fid)) = self.cx.pkgs.funcs.get(&f.id()) {
+            carc_ir::Callee::Pkg(p, fid)
+        } else {
+            self.unsup(
+                Default::default(),
+                &format!("resolution function '{}' of this nettype", f.name()),
+            );
+            return;
+        };
+        let places: Vec<Place> = drivers.iter().map(|d| Place::Var(*d)).collect();
+        self.user_res_at(ty, Place::Var(net), &places, fid);
+    }
+
+    /// Resolve the net `target` of type `ty` from its drivers `drv`; an array of nets resolves
+    /// each element on its own (LRM 6.6.7: every element is a net of the nettype).
+    fn user_res_at(&mut self, ty: TypeId, target: Place, drv: &[Place], fid: carc_ir::Callee) {
+        if let carc_ir::Type::Unpacked { elem, range } = self.b.types().get(ty).clone() {
+            let (lo, hi) = (range.left.min(range.right), range.left.max(range.right));
+            let ix = if range.left <= range.right {
+                (lo..=hi).collect::<Vec<_>>()
+            } else {
+                (lo..=hi).rev().collect()
+            };
+            for i in ix {
+                let iv = self.b.sint(32, i64::from(i));
+                let t = Place::Index(Box::new(target.clone()), iv);
+                let d: Vec<Place> = drv
+                    .iter()
+                    .map(|p| Place::Index(Box::new(p.clone()), iv))
+                    .collect();
+                self.user_res_at(elem, t, &d, fid.clone());
+            }
+            return;
+        }
+        let dty = self.b.types().intern(carc_ir::Type::Dynamic { elem: ty });
+        let void = self.b.types().void();
+        let arr = self.b.local("$drivers", dty);
+        for d in drv {
+            let v = self.b.read(d.clone(), ty);
+            self.b.emit(
+                void,
+                Op::Agg {
+                    op: carc_ir::AggOp::PushBack,
+                    target: Place::Local(arr),
+                    args: vec![v],
+                    with: None,
+                },
+            );
+        }
+        let a = self.b.read(Place::Local(arr), dty);
+        let r = self.b.emit(
+            ty,
+            Op::Call {
+                callee: fid,
+                args: vec![carc_ir::Arg::Val(a)],
+            },
+        );
+        self.b.write(target, r, WriteKind::Blocking);
+    }
+}
+
+/// LRM 9.4.2.2: `always @*` is sensitive to what its own statements read, not to what a function
+/// it calls reads (only the call's arguments count). Where a called function reads state outside
+/// itself, the process becomes a loop that runs the body and then waits for a change of the
+/// variables the body itself reads; time zero still runs it once, as for every `@*` here. `true`:
+/// the body was rewritten (the caller drops the implicit sensitivity). Bodies without such a call
+/// stay as they are.
+fn star_without_callee_reads(def: &Definition, body: &mut Body) -> bool {
+    use carc_ir::{Callee, Edge, EventExpr, EventTerm, Terminator};
+    if body.may_suspend() {
+        return false;
+    }
+    // does a function read module state (transitively)?
+    fn reads_state(def: &Definition, f: FuncId, seen: &mut Vec<FuncId>) -> bool {
+        if seen.contains(&f) {
+            return false;
+        }
+        seen.push(f);
+        let b = &def.bodies[def.funcs[f].body];
+        b.values.iter().any(|v| match &v.op {
+            Op::Read(p) | Op::Triggered(p) => !matches!(p.root(), Some(Place::Local(_)) | None),
+            Op::Call {
+                callee: Callee::Func(g),
+                ..
+            } => reads_state(def, *g, seen),
+            _ => false,
+        })
+    }
+    let mut impure = false;
+    for v in body.values.iter() {
+        if let Op::Call { callee, .. } = &v.op {
+            match callee {
+                Callee::Func(f) => impure |= reads_state(def, *f, &mut Vec::new()),
+                // a call this rewrite cannot see into: leave the process alone
+                _ => return false,
+            }
+        }
+    }
+    if !impure {
+        return false;
+    }
+    let skip = body.written_first_vars();
+    let mut vars: Vec<VarId> = Vec::new();
+    for v in body.values.iter() {
+        if let Op::Read(p) | Op::Triggered(p) = &v.op {
+            match p.root() {
+                Some(Place::Var(x)) => {
+                    if !skip.contains(x) && !vars.contains(x) {
+                        vars.push(*x);
+                    }
+                }
+                Some(Place::Local(_)) => {}
+                _ => return false,
+            }
+        }
+    }
+    if vars.is_empty() {
+        return false;
+    }
+    vars.sort_by_key(|v| v.index());
+    let event = EventExpr {
+        terms: vars
+            .into_iter()
+            .map(|v| EventTerm {
+                edge: Edge::Change,
+                place: Place::Var(v),
+                iff: None,
+            })
+            .collect(),
+    };
+    let entry = body.entry;
+    for blk in body.blocks.iter_mut() {
+        if matches!(blk.term, Terminator::Return(None)) {
+            blk.term = Terminator::Wait {
+                event: event.clone(),
+                resume: entry,
+            };
+        }
+    }
+    true
 }
 
 fn lower_proc<'d>(

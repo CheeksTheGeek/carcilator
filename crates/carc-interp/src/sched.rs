@@ -2037,9 +2037,11 @@ impl<'d> Interp<'d> {
     }
 
     fn run_inner(&mut self) -> Res<()> {
-        self.init_vars()
+        self.init_pkg_vars()
             .map_err(|e| format!("{e} (initialising variables)"))?;
         self.init_class_statics()?;
+        self.init_vars()
+            .map_err(|e| format!("{e} (initialising variables)"))?;
         self.init_user_nets()
             .map_err(|e| format!("{e} (initialising nets)"))?;
         self.collect_preponed();
@@ -2227,6 +2229,13 @@ impl<'d> Interp<'d> {
 
     pub(crate) fn init_vars(&mut self) -> Res<()> {
         let d = self.d;
+        let init_keys = d.var_init_rng_keys();
+        self.init_inst_vars(init_keys)
+    }
+
+    /// Package variable initialisers, before the class statics (which may read them).
+    pub(crate) fn init_pkg_vars(&mut self) -> Res<()> {
+        let d = self.d;
         for (pid, p) in d.packages.iter_enumerated() {
             for (vid, v) in p.vars.iter_enumerated() {
                 if let Some(b) = v.init {
@@ -2237,7 +2246,14 @@ impl<'d> Interp<'d> {
                 }
             }
         }
-        let init_keys = d.var_init_rng_keys();
+        Ok(())
+    }
+
+    fn init_inst_vars(
+        &mut self,
+        init_keys: std::collections::HashMap<(usize, usize), u64>,
+    ) -> Res<()> {
+        let d = self.d;
         for (iid, inst) in d.insts.iter_enumerated() {
             let def = &d.defs[inst.def];
             for (vid, v) in def.vars.iter_enumerated() {

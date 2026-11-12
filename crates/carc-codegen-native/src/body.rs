@@ -3226,6 +3226,7 @@ impl<'a, 'b> Em<'a, 'b> {
             S::Atohex => num(format!("{H}::atoi(&{}, 16)", sarg(0)?)),
             S::Atooct => num(format!("{H}::atoi(&{}, 8)", sarg(0)?)),
             S::Atobin => num(format!("{H}::atoi(&{}, 2)", sarg(0)?)),
+            S::AtoLrm(r) => num(format!("{H}::atoi_lrm(&{}, {r})", sarg(0)?)),
             S::Atoreal => format!("{H}::atoreal(&{})", sarg(0)?),
             S::Getc => num(format!("{H}::getc(&{}, {})", sarg(0)?, iarg(1)?)),
             S::Putc => format!("{H}::putc({}, {}, {})", sarg(0)?, iarg(1)?, iarg(2)?),
@@ -5248,6 +5249,16 @@ for (ma{n}, mv{n}) in fa{n} {{",
                     self.out,
                     "{n} = match dynv::copy_object(&{src}) {{ Ok(c) => c, Err(m) => {{ k.fail(m.to_string()); {bail} }} }};"
                 );
+            }
+            SysFn::ObjId => {
+                let Some(a) = vals.first() else {
+                    return unsup("obj_id operand");
+                };
+                let e = format!(
+                    "BitVec::from_u64({out_w}, match &{} {{ Value::Handle(Some(o)) => std::rc::Rc::as_ptr(o) as usize as u64, _ => 0 }})",
+                    self.vn(*a)
+                );
+                self.assign(vid, &e);
             }
             SysFn::ArrEq => {
                 let (Some(a), Some(b)) = (vals.first(), vals.get(1)) else {

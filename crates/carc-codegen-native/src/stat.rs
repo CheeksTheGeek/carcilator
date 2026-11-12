@@ -8662,6 +8662,23 @@ fn plan_with(
                     *gb.entry((group_of[&j], k)).or_default() |= bits;
                 }
             }
+            if late && std::env::var_os("CARC_CHGST_LOG").is_some() {
+                // census line (measurement): cluster, steps, outputs, how they are tracked
+                let n_reg = outs.iter().filter(|v| in_region(**v)).count();
+                let n_arr = outs.iter().filter(|v| is_arr(**v)).count();
+                let n_wide = outs
+                    .iter()
+                    .filter(|v| nat_top.get(v).is_some_and(|w| *w > 128))
+                    .count();
+                let bbytes: u32 = cl_blocks[c].iter().map(|k| blocks[*k].size()).sum();
+                eprintln!(
+                    "CHGST c {c} steps {} outs {} in_block {n_reg} arr {n_arr} wide {n_wide} blocks {} block_bytes {bbytes} groups {}",
+                    hi - lo,
+                    outs.len(),
+                    cl_blocks[c].len(),
+                    groups.len()
+                );
+            }
             for &k in &cl_blocks[c] {
                 if late {
                     let b = &blocks[k];
@@ -10759,14 +10776,32 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         } else {
             format!("({ptp} == 1 && c == 0)")
         };
+        // A four-state edge whose source has a clear bit in the unknown-plane bitmap reads one plane: with a
+        // known sample `c` (0 or 1) the table 9-2 terms reduce to `c == 1 && prev != 1` (posedge) and
+        // `c == 0 && prev != 0` (negedge). `CARC_NO_TRIGFAST=1` keeps the general terms.
+        let tfast = if q4.is_some() && std::env::var_os("CARC_NO_TRIGFAST").is_none() {
+            trig_known_parts(&cur)
+        } else {
+            None
+        };
+        let (c_init, pos_e, neg_e) = match tfast {
+            Some((gate, qv)) => (
+                format!(
+                    "let xg = {gate}; let c = if xg {{ {lsb_cur} }} else {{ (({qv}) & 1) as u8 }};"
+                ),
+                format!("(if xg {{ {pos_e} }} else {{ (c != 0) & ({ptp} != 1) }})"),
+                format!("(if xg {{ {neg_e} }} else {{ (c == 0) & ({ptp} != 0) }})"),
+            ),
+            None => (format!("let c = {lsb_cur};"), pos_e, neg_e),
+        };
         if sparse_on {
             let fire = &fire_of[ti];
             let stmt = match t.edge {
                 Edge::Pos => Some(format!(
-                    "{{ let c = {lsb_cur}; let t = ({pos_e} & !dfr) | xie; s.tp{ti} = if dfr {{ s.tp{ti} }} else {{ c }}; {fire}}} "
+                    "{{ {c_init} let t = ({pos_e} & !dfr) | xie; s.tp{ti} = if dfr {{ s.tp{ti} }} else {{ c }}; {fire}}} "
                 )),
                 Edge::Neg => Some(format!(
-                    "{{ let c = {lsb_cur}; let t = ({neg_e} & !dfr) | xie; s.tp{ti} = if dfr {{ s.tp{ti} }} else {{ c }}; {fire}}} "
+                    "{{ {c_init} let t = ({neg_e} & !dfr) | xie; s.tp{ti} = if dfr {{ s.tp{ti} }} else {{ c }}; {fire}}} "
                 )),
                 Edge::Change => Some(format!(
                     "{{ let c = {cur}; let t = (s.tp{ti} != c) | xie | cf; s.tp{ti} = c; {fire}}} "
@@ -10788,12 +10823,12 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         if let Some(b) = tgb_d {
             let stmt = match t.edge {
                 Edge::Pos => format!(
-                    "{{ let c = {lsb_cur}; let t = ({pos_e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} tf[{}] |= u64::from(t) << {}; }} ",
+                    "{{ {c_init} let t = ({pos_e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} tf[{}] |= u64::from(t) << {}; }} ",
                     ti / 64,
                     ti % 64
                 ),
                 Edge::Neg => format!(
-                    "{{ let c = {lsb_cur}; let t = ({neg_e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} tf[{}] |= u64::from(t) << {}; }} ",
+                    "{{ {c_init} let t = ({neg_e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} tf[{}] |= u64::from(t) << {}; }} ",
                     ti / 64,
                     ti % 64
                 ),
@@ -10816,13 +10851,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             Edge::Pos => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = ({pos_e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
+                    "        let t{ti}; {{ {c_init} t{ti} = ({pos_e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
                 );
             }
             Edge::Neg => {
                 let _ = writeln!(
                     sample,
-                    "        let t{ti}; {{ let c = {lsb_cur}; t{ti} = ({neg_e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
+                    "        let t{ti}; {{ {c_init} t{ti} = ({neg_e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
                 );
             }
             Edge::Change => {
@@ -12667,6 +12702,21 @@ fn trigger_q4(
     // an edge of a wide two-plane field is not sampled (`trigger_expr` refuses it)
     quad_w(d, insts[&t.unit.inst].def, root).filter(|_| tw <= 128)?;
     Some(tw / 2)
+}
+
+/// The "bit 0 may be unknown" test and the value-plane place of the two-plane trigger source `cur` (a packed `s.v<N>`
+/// whose variable is split into planes `s.qv<N>`, `s.qx<N>`); `None` for another shape.
+fn trig_known_parts(cur: &str) -> Option<(String, String)> {
+    let n: usize = cur.strip_prefix("s.v")?.parse().ok()?;
+    let w = crate::fast::qsplit_w(n)?;
+    if w > crate::fast::MAX_QUAD {
+        return None;
+    }
+    let (qx, _, _) = crate::fast::plane_x(n)?;
+    Some((
+        format!("carcilator_rt::native::quad::xl((({qx}) as u64 & 1) != 0)"),
+        format!("s.qv{n}"),
+    ))
 }
 
 /// An edge on a four-state bit (LRM 9.4.2, table 9-2) between two samples of its state (0 is 0,

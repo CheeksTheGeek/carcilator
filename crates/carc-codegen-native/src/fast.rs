@@ -3708,6 +3708,13 @@ impl<'a> Fast<'a> {
                         "}\n".to_string(),
                     ),
                 };
+                // a local array is typed by its own element type, which can be wider than the literal's
+                // (`[u128; 2]` filled with `0x0u64`): the numeric cast infers it
+                if local.is_some() {
+                    for x in lits.iter_mut().filter(|x| !x.starts_with('[')) {
+                        *x = format!("({x} as _)");
+                    }
+                }
                 if !nba && lits.windows(2).all(|w| w[0] == w[1]) {
                     let _ = writeln!(code, "{dbase}[{s0}..{s0} + {n}].fill({});", lits[0]);
                 } else {

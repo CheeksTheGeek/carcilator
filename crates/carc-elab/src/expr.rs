@@ -1623,7 +1623,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if bt.canonical().is_virtual_interface() {
                     return self.vif_member(e, base, f, e.source_range());
                 }
-                if bt.canonical().is_tagged_union() {
+                if bt.canonical().is_tagged_union() || self.is_payload_union(&bt) {
                     return self.tagged_member_place(e, base, f);
                 }
                 if bt.canonical().is_class() {
@@ -2562,7 +2562,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if bt.canonical().is_virtual_interface() && f.kind() == YK::Instance {
                     return self.vif_sub_handle(base, f, ty, sp);
                 }
-                if bt.canonical().is_tagged_union() {
+                if bt.canonical().is_tagged_union() || self.is_payload_union(&bt) {
                     return self.tagged_member_read(e, base, f, ty);
                 }
                 // `obj.P` of a class parameter (8.25): its value in that specialization.
@@ -4425,6 +4425,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             && !crate::randomize::dyn_stream_disabled()
         {
             return self.stream_assign(lhs, rhs, ty);
+        }
+        if e.assignment_op().is_none()
+            && let Some(v) = self.payload_member_assign(lhs, rhs, ty)
+        {
+            return v;
+        }
+        if self.lvalue_in_tagged_payload(lhs) {
+            self.unsup(
+                lhs.source_range(),
+                "assignment into a tagged union member that is not a vector",
+            );
+            return self.poison(ty);
         }
         let multi = self.vif_multi(lhs);
         // The target of an assignment is the variable itself, also where reads are sampled.

@@ -148,10 +148,14 @@ endmodule
 //@rule 7.3.2-tagged-union
 module r_7_3_2_tagged_union;
   typedef union tagged { void Invalid; int Valid; } vi_t;
-  vi_t v, w;
+  vi_t v, w; bit a, b, c;
+  // `matches` is legal only in a cond_predicate (12.6): never as an operand of `&&` or `!`
   initial begin
-    v = tagged Valid (42); w = tagged Invalid;
-    `CHK("7.3.2-tagged-union", v matches tagged Valid && w matches tagged Invalid && !(v matches tagged Invalid))
+    v = tagged Valid (42); w = tagged Invalid; a = 0; b = 0; c = 0;
+    if (v matches tagged Valid) a = 1;
+    if (w matches tagged Invalid) b = 1;
+    if (v matches tagged Invalid) c = 1;
+    `CHK("7.3.2-tagged-union", a && b && !c)
   end
 endmodule
 //@rule 7.3.2-tagged-union-case-matches
@@ -184,13 +188,15 @@ module r_7_3_2_tagged_union_member_access;
 endmodule
 //@rule 7.3.2-tagged-union-wrong-member
 module r_7_3_2_tagged_union_wrong_member;
-  typedef union tagged { int A; real B; } u_t; u_t u; int x;
-  initial begin u = tagged A 5; x = 1; `CHK("7.3.2-tagged-union-wrong-member", 1) end
+  typedef union tagged { int A; real B; } u_t; u_t u; int x; real y;
+  // reading the member the tag does not select is a run-time error (reported); the run goes on
+  initial begin u = tagged A 5; y = u.B; x = 1; `CHK("7.3.2-tagged-union-wrong-member", x == 1) end
 endmodule
 //@rule 7.3.2-tagged-packed
 module r_7_3_2_tagged_packed;
   typedef union tagged packed { logic [3:0] A; logic [3:0] B; } u_t; u_t u;
-  initial begin u = tagged B 4'h5; `CHK("7.3.2-tagged-packed", u matches tagged B && u.B == 5 && $bits(u) == 5) end
+  bit isb;
+  initial begin u = tagged B 4'h5; isb = 0; if (u matches tagged B) isb = 1; `CHK("7.3.2-tagged-packed", isb && u.B == 5 && $bits(u) == 5) end
 endmodule
 //@rule 7.3.2-tagged-nested-pattern
 module r_7_3_2_tagged_nested_pattern;

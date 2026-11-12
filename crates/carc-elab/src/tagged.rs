@@ -46,19 +46,41 @@ fn four_state_inside(types: &mut TypeTable, ty: TypeId) -> bool {
     }
 }
 
-/// The layout of a tagged union with members of CIR types `members`: the tag width, the payload
-/// width (the widest member) and the CIR type of the whole value.
-pub(crate) fn layout(types: &mut TypeTable, members: &[TypeId]) -> Option<(u32, u32, TypeId)> {
+/// The layout of a tagged union (or, with `tagged` false, an untagged unpacked union whose members
+/// are not all vectors) with members of CIR types `members`: the tag width, the payload width (the
+/// widest member) and the CIR type of the whole value.
+pub(crate) fn layout(
+    types: &mut TypeTable,
+    members: &[(TypeId, u32)],
+    tagged: bool,
+) -> Option<(u32, u32, TypeId)> {
     let n = members.len() as u32;
-    let tag_w = if n <= 1 { 0 } else { 32 - (n - 1).leading_zeros() };
+    let tag_w = if !tagged || n <= 1 {
+        0
+    } else {
+        32 - (n - 1).leading_zeros()
+    };
     let mut pay_w = 0;
     let mut fs = false;
-    for &m in members {
-        pay_w = pay_w.max(stream_bits(types, m)?);
+    for &(m, w) in members {
+        // a member without a fixed-size bit stream (string, dynamic array, handle) has no layout
+        stream_bits(types, m)?;
+        pay_w = pay_w.max(w);
         fs |= four_state_inside(types, m);
     }
     let total = (tag_w + pay_w).max(1);
     Some((tag_w, pay_w, types.bits(total, false, fs)))
+}
+
+/// Width of the bit stream of a member of slang type `t` (a shortreal is 32 bits, though the
+/// CIR holds it in a double).
+pub(crate) fn member_width(t: &Type<'_>) -> u32 {
+    let c = t.canonical();
+    if c.is_void() {
+        0
+    } else {
+        c.bitstream_width() as u32
+    }
 }
 
 /// A tagged union member as the lowering sees it.
@@ -78,7 +100,11 @@ pub(crate) struct Tagged<'d> {
 /// `s` without the leading `tagged` keyword and white space, up to the end of the identifier
 /// after it.
 fn member_name_in(text: &str) -> Option<String> {
-    let t = text.trim_start();
+    // slang hands a parenthesised operand the syntax of its parentheses: `(tagged M v)`
+    let mut t = text.trim_start();
+    while let Some(r) = t.strip_prefix('(') {
+        t = r.trim_start();
+    }
     let t = t.strip_prefix("tagged")?.trim_start();
     // `tagged` may be preceded by parentheses of a pattern: callers pass the node's own text
     let name: String = t
@@ -96,10 +122,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         for f in ut.canonical().fields() {
             let st = f.declared_type().or_else(|| f.value_type())?;
             let cty = self.lty(&st).ok()?;
-            let Some(width) = stream_bits(self.b.types(), cty) else {
+            if stream_bits(self.b.types(), cty).is_none() {
                 self.unsup(sp, "tagged union member without a fixed-size bit stream");
                 return None;
-            };
+            }
+            let width = member_width(&st);
             members.push(Member {
                 name: f.name().to_string(),
                 sty: st,
@@ -107,8 +134,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 width,
             });
         }
-        let cts: Vec<TypeId> = members.iter().map(|m| m.cty).collect();
-        let (tag_w, pay_w, _) = layout(self.b.types(), &cts)?;
+        let cts: Vec<(TypeId, u32)> = members.iter().map(|m| (m.cty, m.width)).collect();
+        let (tag_w, pay_w, _) = layout(self.b.types(), &cts, ut.canonical().is_tagged_union())?;
         Some(Tagged {
             tag_w,
             pay_w,
@@ -122,12 +149,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// `v` (of the member's CIR type `cty`) as `width` bits of payload.
-    fn to_payload(&mut self, v: ValueId, cty: TypeId, sp: SourceSpan) -> Option<ValueId> {
+    fn to_payload(
+        &mut self,
+        v: ValueId,
+        sty: &Type<'d>,
+        cty: TypeId,
+        sp: SourceSpan,
+    ) -> Option<ValueId> {
         match self.b.types().get(cty).clone() {
             IrType::Bits { .. } => Some(self.fit(v, cty)),
-            IrType::Real(k) => {
+            IrType::Real(_) => {
                 self.set_loc(sp);
-                let (w, op) = if k == RealKind::ShortReal {
+                let (w, op) = if sty.canonical().bit_width() == 32 {
                     (32, Op::ShortToBits(v))
                 } else {
                     (64, Op::RealToBits(v))
@@ -136,7 +169,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 Some(self.b.emit(bt, op))
             }
             IrType::Struct { .. } | IrType::Unpacked { .. } => {
-                let w = stream_bits(self.b.types(), cty)?;
+                let w = member_width(sty);
                 let bt = self.b.types().bits(w.max(1), false, false);
                 self.bitstream_cast(v, bt, sp)
             }
@@ -145,18 +178,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// The member value of CIR type `cty` held in the low bits of `payload`.
-    fn from_payload(&mut self, payload: ValueId, cty: TypeId, sp: SourceSpan) -> Option<ValueId> {
+    fn from_payload(
+        &mut self,
+        payload: ValueId,
+        sty: &Type<'d>,
+        cty: TypeId,
+        sp: SourceSpan,
+    ) -> Option<ValueId> {
         self.set_loc(sp);
         match self.b.types().get(cty).clone() {
             IrType::Bits { .. } => Some(self.fit(payload, cty)),
-            IrType::Real(k) => {
+            IrType::Real(_) => {
                 let i = self.b.info(payload);
                 let two = if i.four_state {
                     self.b.cast(payload, false, false)
                 } else {
                     payload
                 };
-                let op = if k == RealKind::ShortReal {
+                let op = if sty.canonical().bit_width() == 32 {
                     Op::BitsToShort(two)
                 } else {
                     Op::BitsToReal(two)
@@ -189,7 +228,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.poison(ty);
         };
         let m = &info.members[idx];
-        let (mcty, mw) = (m.cty, m.width);
+        let (mcty, mw, msty) = (m.cty, m.width, m.sty.clone());
         let mut parts = Vec::new();
         if info.tag_w > 0 {
             parts.push(self.b.uint(info.tag_w, idx as u64));
@@ -204,7 +243,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return self.poison(ty);
             };
             let v = self.expr(val);
-            let Some(p) = self.to_payload(v, mcty, sp) else {
+            let Some(p) = self.to_payload(v, &msty, mcty, sp) else {
                 self.unsup(sp, "tagged union member value of this type");
                 return self.poison(ty);
             };
@@ -275,13 +314,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let v = self.expr(base);
         self.tag_check(v, &info, idx, sp);
         let (w, cty) = (info.members[idx].width, info.members[idx].cty);
+        let sty = info.members[idx].sty.clone();
         if w == 0 {
             return self.poison(ty);
         }
         self.set_loc(sp);
         let z = self.b.sint(32, 0);
         let payload = self.b.extract(v, z, w);
-        match self.from_payload(payload, cty, sp) {
+        match self.from_payload(payload, &sty, cty, sp) {
             Some(m) => self.fit_any(m, ty),
             None => self.poison(ty),
         }
@@ -311,8 +351,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let fs = match self.b.types().get(cty) {
             IrType::Bits { four_state, .. } => *four_state,
             _ => {
-                self.unsup(sp, "assignment to a tagged union member that is not a vector");
-                return None;
+                // not a vector: only a read can reach here (`lvalue_in_tagged_payload` refuses
+                // an assignment); a select of it addresses a temporary holding the member
+                let v = self.tagged_member_read(e, base, member, cty);
+                return Some((self.spill(v, cty), cty));
             }
         };
         let (bp, _) = self.place(base)?;
@@ -322,6 +364,95 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             carc_ir::BodyBuilder::slice(bp, lsb, w, carc_ir::SliceDir::Fixed),
             ty,
         ))
+    }
+
+    /// Is `t` an untagged unpacked union kept as one bit vector because a member is not a vector
+    /// (a `real`, a struct, an array)? Its members are read and written as in a tagged union,
+    /// without a tag.
+    pub(crate) fn is_payload_union(&mut self, t: &Type<'d>) -> bool {
+        let c = t.canonical();
+        if !c.is_unpacked_union() || c.is_tagged_union() {
+            return false;
+        }
+        matches!(
+            self.lty(t).map(|ty| self.b.types().get(ty).clone()),
+            Ok(IrType::Bits { view: None, .. })
+        )
+    }
+
+    /// `u.M = v` where `M` is a member that is not a vector of a tagged or payload union: the
+    /// value is packed into the payload bits (a tagged union also checks the tag).
+    pub(crate) fn payload_member_assign(
+        &mut self,
+        lhs: Expression<'d>,
+        rhs: Expression<'d>,
+        ty: TypeId,
+    ) -> Option<ValueId> {
+        use sv_lang_kinds::ExpressionKind as EK;
+        if lhs.kind() != EK::MemberAccess {
+            return None;
+        }
+        let base = lhs.operands().first().copied().or_else(|| lhs.operand())?;
+        let bt = base.expr_type()?;
+        if !(bt.canonical().is_tagged_union() || self.is_payload_union(&bt)) {
+            return None;
+        }
+        if lhs.expr_type().is_some_and(|t| t.canonical().is_integral()) {
+            return None;
+        }
+        let sp = lhs.source_range();
+        let member = lhs.member_symbol()?;
+        let info = self.tagged_of(&bt, sp)?;
+        let idx = Self::tagged_member_index(&info, member.name())?;
+        let (w, cty) = (info.members[idx].width, info.members[idx].cty);
+        let sty = info.members[idx].sty.clone();
+        let v = self.expr(rhs);
+        let pb = self.to_payload(v, &sty, cty, sp)?;
+        let (bp, bty) = self.place(base)?;
+        if info.tag_w > 0 {
+            let cur = self.b.read(bp.clone(), bty);
+            self.tag_check(cur, &info, idx, sp);
+        }
+        if w > 0 {
+            self.set_loc(sp);
+            let lsb = self.b.sint(32, 0);
+            let pt = self.b.types().bits(w, false, false);
+            let pv = self.fit(pb, pt);
+            self.b.write(
+                carc_ir::BodyBuilder::slice(bp, lsb, w, carc_ir::SliceDir::Fixed),
+                pv,
+                WriteKind::Blocking,
+            );
+        }
+        let _ = ty;
+        Some(v)
+    }
+
+    /// Does the assignment target `e` write into the payload of a tagged union member that is
+    /// not a vector (a real, a struct, an array)? Those have no addressable storage here.
+    pub(crate) fn lvalue_in_tagged_payload(&self, mut e: Expression<'d>) -> bool {
+        use sv_lang_kinds::ExpressionKind as EK;
+        loop {
+            match e.kind() {
+                EK::MemberAccess => {
+                    let Some(base) = e.operands().first().copied().or_else(|| e.operand()) else {
+                        return false;
+                    };
+                    if base.expr_type().is_some_and(|t| {
+                        let c = t.canonical();
+                        c.is_tagged_union() || (c.is_unpacked_union() && !c.is_integral())
+                    }) {
+                        return !e.expr_type().is_some_and(|t| t.canonical().is_integral());
+                    }
+                    e = base;
+                }
+                EK::ElementSelect | EK::RangeSelect => match e.select_value() {
+                    Some(b) => e = b,
+                    None => return false,
+                },
+                _ => return false,
+            }
+        }
     }
 
     // ---- patterns -----------------------------------------------------------------------------
@@ -383,7 +514,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     if w > 0 {
                         let z = self.b.sint(32, 0);
                         let payload = self.b.extract(v, z, w);
-                        let mv = self.from_payload(payload, cty, sp)?;
+                        let mv = self.from_payload(payload, &sty, cty, sp)?;
                         let sm = self.match_pattern(mv, &sty, sp_, binds, sp)?;
                         m = self.b.bin(BinOp::LogAnd, m, sm);
                     } else {

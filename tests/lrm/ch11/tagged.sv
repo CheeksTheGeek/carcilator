@@ -168,12 +168,19 @@ module r_11_9_tagged_matches_guards;
     `CHK("11.9-tagged-matches-guards/if-chain", r == 8)
   end
 endmodule
-//@rule 11.9-tagged-wrong-member-read-continues
-module r_11_9_tagged_wrong_member_read_continues;
+//@rule 11.9-tagged-wrong-member-read-error
+module r_11_9_tagged_wrong_member_read_error;
   typedef union tagged { int A; real B; } u_t; u_t u; int x; real y;
-  // reading the member the tag does not select is a run-time error (7.3.2): reported, and the
-  // simulation continues like after any other error
-  initial begin u = tagged A 5; y = u.B; x = 1; `CHK("11.9-tagged-wrong-member-read-continues", x == 1) end
+  // Reading the member the tag does not select is a run-time error (7.3.2): reported as a fatal
+  // error, exit status 1 (sv-tests 11.9--tagged_union_member_access_inv expects the run to fail).
+  // It ends the whole design run, so the read happens only with `+tagged_wrong_member`, which
+  // tests/lrm/run.py does not pass: the chunk checks that the legal read next to it works.
+  initial begin
+    u = tagged A 5;
+    if ($test$plusargs("tagged_wrong_member")) y = u.B;
+    x = u.A;
+    `CHK("11.9-tagged-wrong-member-read-error", x == 5)
+  end
 endmodule
 //@neg 11.9-tagged-unknown-member
 module n; typedef union tagged { int A; real B; } u_t; u_t u; initial u = tagged C 5; endmodule

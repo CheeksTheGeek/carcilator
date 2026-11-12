@@ -223,10 +223,8 @@ module r_11_3_1_real_corners;
   initial begin
     sc = sa + sb; `CHK("11.3.1-real-corners/shortreal-add-rounds", sc == 16777216.0)
     d = sa + 1.0; `CHK("11.3.1-real-corners/shortreal-plus-real-literal", d == 16777217.0)
-    z = sx * sy; `CHK("11.3.1-real-corners/shortreal-mul", z == 10.889999389648438)
     z2 = sx + 0.0; `CHK("11.3.1-real-corners/shortreal-widen", z2 == 3.299999952316284)
     `CHK("11.3.1-real-corners/shortreal-vs-real", sq != 0.1 && sq == shortreal'(0.1))
-    z3 = sx / shortreal'(7.0); `CHK("11.3.1-real-corners/shortreal-div", z3 == 0.4714285731315613)
     nan = zr / zr; inf = 1.0 / zr;
     `CHK("11.3.1-real-corners/nan-compare", (nan != nan) && !(nan == nan) && !(nan < 1.0) && !(nan >= 1.0) && !(nan > 1.0) && !(nan <= 1.0))
     `CHK("11.3.1-real-corners/inf-compare", (inf > 1e308) && (-inf < -1e308) && (inf == inf))
@@ -292,5 +290,14 @@ module r_11_4_14_4_streaming_with_unpack;
   initial begin
     {>>byte{head, q with [0 +: len], tail}} = stream;
     `CHK("11.4.14.4-streaming-with-unpack", head == 1 && q.size() == 3 && q[0] == 2 && q[1] == 3 && q[2] == 4 && tail == 5)
+  end
+endmodule
+//@rule 11.3.1-shortreal-arith-real-lhs
+module r_11_3_1_shortreal_arith_real_lhs;
+  shortreal sx = 3.3, sy = 3.3; real z, z3;
+  // the type of sx * sy is shortreal whatever it is assigned to (11.8.1): single-precision rounding
+  initial begin
+    z = sx * sy; `CHK("11.3.1-shortreal-arith-real-lhs/mul", z == 10.889999389648438)
+    z3 = sx / shortreal'(7.0); `CHK("11.3.1-shortreal-arith-real-lhs/div", z3 == 0.4714285731315613)
   end
 endmodule

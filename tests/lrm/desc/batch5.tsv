@@ -9,7 +9,7 @@
 11.4.13-inside-extra	sim	inside with tolerance ranges, strings, real values and ranges, x/z operands, and open ($) bounds of signed and unsigned operands
 11.4.1-assign-ops-shifts	sim	Assignment operators (including shifts and arithmetic shifts) compute at the common width, wrap into the target, and propagate x
 11.8-cast-conversions	sim	Casts and assignment conversions: real to integral rounds away from zero, size casts truncate or extend by the operand sign, $signed/$unsigned and signed/unsigned casts
-11.3.1-real-corners	sim	shortreal arithmetic rounds to single precision, real comparisons with NaN and infinity, real conditions, power operator on reals, one-bit results
+11.3.1-real-corners	sim	shortreal sums round to single precision, real comparisons with NaN and infinity, real conditions, the power operator on reals, one-bit results
 11.4.14-streaming-lrm-examples	sim	The streaming operator examples of 11.4.14.2 and 11.4.14.3 (slice sizes, unaligned slices, nesting, widening on the right, unpacking from wider streams and arrays)
 11.4.14.4-streaming-with-forms	sim	with on a fixed array, queue or dynamic array in a pack: [a:b], [a +: n], [a -: n] and a single index
 11.4.14.4-streaming-with-oob-default	sim	A with range past the end of the array streams the array and then nonexistent-entry values
@@ -23,7 +23,8 @@
 11.9-tagged-packed	sim	A packed tagged union: size, tag in the most significant bits, member bits right-justified
 11.9-tagged-member-assign	sim	Assigning a vector member of a tagged union
 11.9-tagged-matches-guards	sim	matches with &&& filters in a case statement, a ?: and an if chain
-11.9-tagged-wrong-member-read-continues	sim	Reading a member the tag does not select is a run-time error that is reported and the run goes on
+11.9-tagged-wrong-member-read-error	sim	Reading a member the tag does not select is a run-time error (a fatal error with exit status 1); checked by hand with +tagged_wrong_member and by sv-tests 11.9--tagged_union_member_access_inv
 11.9-tagged-unknown-member	diag	A tagged expression names a member of the union type
 11.9-tagged-void-with-value	diag	A void member takes no value in a tagged expression
 11.9-matches-in-expression	diag	matches is only legal in a condition predicate, not as an operand of && or !
+11.3.1-shortreal-arith-real-lhs	sim	A shortreal product or quotient rounds to single precision even when it is assigned to a real (the expression type does not depend on the left-hand side, 11.8.1)

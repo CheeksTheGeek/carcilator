@@ -491,12 +491,17 @@ module r_12_3_syntax_null_statement;
 endmodule
 //@rule 12.3-syntax-block-decls
 module r_12_3_syntax_block_decls;
-  int r;
+  int r, rs;
+  // A block variable with an initializer is static unless declared automatic (6.8, 6.21): a static
+  // one is initialized once, before time 0, so `c` sees the initial value of `b` (0), not the
+  // `b = a + 1` assignment executed later; an automatic one is initialized on entering its block.
   initial begin
-    int a = 1; int b;
-    b = a + 1;
-    begin int c = b + 1; r = c; end
-    `CHK("12.3-syntax-block-decls", r == 3)
+    automatic int a = 1; automatic int b;
+    int sa = 1; int sb;
+    b = a + 1; sb = sa + 1;
+    begin automatic int c = b + 1; r = c; end
+    begin int sc = sb + 1; rs = sc; end
+    `CHK("12.3-syntax-block-decls", r == 3 && rs == 1)
   end
 endmodule
 //@rule 12.3-syntax-statement-in-begin-end-labels

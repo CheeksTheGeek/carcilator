@@ -3,16 +3,18 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.2	11.2-general	Overview	sim	n/a	n/a		introductory text, no normative rules
 11.2.1	11.2.1-constant-expr	Constant expressions with clog2, string length and casts evaluate at elaboration to parameter values	elab	pass	pass	tests/lrm/ch11/ops.sv	
 11.2.1	11.2.1-constant-expr-sysfunc	Constant system functions such as bits, countones, onehot and sqrt evaluate in constant expressions	elab	pass	pass	tests/lrm/ch11/ops.sv	
-11.2.2	11.2.2-aggregate-expr	Equality on structs and unpacked arrays compares members, and inequality against a literal works	sim	fail	fail	tests/lrm/ch11/ops.sv	compile/run error: %Error-UNSUPPORTED: w_h/ops/interp_11_2_2_aggregate_expr/p.sv:6:12: Unsupported in carcilator: binary operator Equality on non-integral operands (strings, aggregates): r_11_2_2_aggregate_expr.s_t and r_11_2_2_aggregate_expr.s_t |            
+11.2.2	11.2.2-aggregate-expr	Equality on structs and unpacked arrays compares members, and inequality against a literal works	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3	11.3-general	Operators	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (11.3.1 ...)
 11.3.1	11.3.1-real-bitwise	Bitwise operators are illegal on real operands	diag	pass	pass	tests/lrm/ch11/ops.sv	
-11.3.1	11.3.1-real-case-equality	Case equality operators are illegal on real operands	diag	partial	partial	tests/lrm/ch11/ops.sv	rejected only as a fatal-by-default warning: %Error: Exiting due to 1 warning(s)
+11.3.1	11.3.1-real-case-equality	Case equality operators are illegal on real operands	diag	fail	fail	tests/lrm/ch11/ops.sv	accepted illegal code
+11.3.1	11.3.1-real-corners	shortreal sums round to single precision, real comparisons with NaN and infinity, real conditions, the power operator on reals, one-bit results	sim	pass	pass	tests/lrm/ch11/ops2.sv	
 11.3.1	11.3.1-real-mixed	Real and integral operands mix, while integer division truncates when both operands are integers	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.1	11.3.1-real-operands	Real operands support arithmetic, power, logical and comparison operators with the expected results	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.3.1	11.3.1-real-ops-unary-incr	Real variables support increment and compound assignment operators	sim	fail	fail	tests/lrm/ch11/ops.sv	compile/run error: %Error-UNSUPPORTED: w_h/ops/interp_11_3_1_real_ops_unary_incr/p.sv:4:17: Unsupported in carcilator: increment of a non-integral variable |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | nat
+11.3.1	11.3.1-real-ops-unary-incr	Real variables support increment and compound assignment operators	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.1	11.3.1-real-pow	The real power operator handles integer and real exponents, including negative exponents	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.1	11.3.1-real-reduction	Reduction operators are illegal on real operands	diag	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.1	11.3.1-real-shift	Shift operators are illegal on real operands	diag	pass	pass	tests/lrm/ch11/ops.sv	
+11.3.1	11.3.1-shortreal-arith-real-lhs	A shortreal product or quotient rounds to single precision even when it is assigned to a real (the expression type does not depend on the left-hand side, 11.8.1)	sim	fail	fail	tests/lrm/ch11/ops2.sv	shortreal * shortreal assigned to a real: slang propagates the real type of the left-hand side down to the operands (implicit conversions of kind 1), so carc-elab expr.rs binary() multiplies in double; LRM 11.8.1 says the expression type does not depend on the
 11.3.2	11.3.2-assoc-conditional-right	The conditional operator associates to the right, so chained ternaries pick the first true branch	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.2	11.3.2-implication-equivalence	Implication and equivalence operators produce the logic-table result for each operand pair	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.2	11.3.2-implication-right-assoc	Implication associates to the right, so a implies b implies c equals a implies (b implies c)	sim	pass	pass	tests/lrm/ch11/ops.sv	
@@ -20,7 +22,8 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.3.2	11.3.2-precedence-bitwise-vs-compare	Equality binds tighter than bitwise and and or, so the comparison result is the bitwise operand	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.2	11.3.2-precedence-shift-arith	Arithmetic binds tighter than shift, so shift amounts include the additive and multiplicative sums	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.2	11.3.2-precedence-unary-binary	Unary operators bind tighter than binary ones, so negation and reduction apply before binary operators	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.3.2	11.3.2-unary-stacked	A unary operator may be applied directly to another unary expression (!!x, - -x, ~ ~x)	parse	fail	fail	tests/lrm/ch11/ops.sv	compile/run error: %Error: w_h/ops/interp_11_3_2_unary_stacked/p.sv:4:22: expected expression | %Error: w_h/ops/interp_11_3_2_unary_stacked/p.sv:4:23: expression is not allowed as a statement | native: compile/run error: %Error: w_h/ops/native_11_3_2_unary_sta
+11.3.2	11.3.2-unary-stacked	Unary operators stack when the operand is parenthesised (!(!x), -(-x), ~(~x), -(+x))	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.3.2	11.3.2-unary-stacked-unparenthesized	A unary operator takes a primary, so a stacked unary operator without parentheses (!!x) is rejected	diag	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.3	11.3.3-integer-literals	Sized and unsized integer literals, including high-bit values, compare correctly with their signedness	lex	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.3	11.3.3-integer-literals-width	Unsized integer literals are 32 bits wide, while sized literals keep their declared widths	lex	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.4	11.3.4-2state-bit	Assigning four-state values to a two-state variable converts unknown bits to zero	sim	pass	pass	tests/lrm/ch11/ops.sv	
@@ -30,7 +33,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.3.5	11.3.5-short-circuit	Logical and, or and conditional operators skip evaluating the operand they do not need	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.5	11.3.5-short-circuit-cond-op-x	With an x condition the conditional operator evaluates both branches and merges their bits	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.5	11.3.5-short-circuit-logical-and-x	Logical and and or with x operands follow the four-state truth table, short-circuiting on definite values	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.3.5	11.3.5-short-circuit-side-effects-and-lazy	Logical operators skip the side effects of an unevaluated right operand	sim	fail	fail	tests/lrm/ch11/ops.sv	
+11.3.5	11.3.5-short-circuit-side-effects-and-lazy	Logical operators skip the side effects of an unevaluated right operand	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.6	11.3.6-assignment-in-expression	Assignment operators inside expressions update their target and yield the value in conditions and indexes	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.6	11.3.6-assignment-in-expression-types	An assignment expression yields the value of its left operand after width conversion	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.3.6	11.3.6-compound-assign-value	A compound assignment expression yields the updated left-hand value	sim	pass	pass	tests/lrm/ch11/ops.sv	
@@ -39,6 +42,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.4.1	11.4.1-assign-ops	Each compound assignment operator updates the variable with its corresponding binary operation	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.1	11.4.1-assign-ops-context-width	The right side of a compound assignment is evaluated at the target's context width	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.1	11.4.1-assign-ops-lhs-once	A compound assignment evaluates its left-hand index expression only once	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.4.1	11.4.1-assign-ops-shifts	Assignment operators (including shifts and arithmetic shifts) compute at the common width, wrap into the target, and propagate x	sim	pass	pass	tests/lrm/ch11/ops2.sv	
 11.4.1	11.4.1-assign-ops-signed	Arithmetic right shift assignment on signed values keeps the sign, while unsigned fills with zeros	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.1	11.4.1-assign-ops-width	A compound assignment operates at the target width, wrapping any overflow	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.1	11.4.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch11/11.4.1--assignment-sim.sv	Verilator-parity verdicts, sv-tests@b4b52ab
@@ -47,28 +51,32 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.4.2	11.4.2-incr-decr-4state-x	Incrementing or decrementing an x value leaves it x for four-state types	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.2	11.4.2-incr-decr-element	Increment and decrement apply to array elements, queue elements and struct members	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.2	11.4.2-incr-decr-in-loop-for	Increment and decrement used as for-loop steps run the loop the expected number of times	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.4.2	11.4.2-incr-decr-types	Increment and decrement wrap at the type width for packed, byte and bit types, and apply to reals	sim	fail	fail	tests/lrm/ch11/ops.sv	compile/run error: %Error-UNSUPPORTED: w_h/ops/interp_11_4_2_incr_decr_types/p.sv:4:27: Unsupported in carcilator: increment of a non-integral variable |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native:
+11.4.2	11.4.2-incr-decr-types	Increment and decrement wrap at the type width for packed, byte and bit types, and apply to reals	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.3	11.4.3-arith-overflow-wrap	Arithmetic results wrap at the context width, for unsigned, signed and byte types alike	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.3	11.4.3-arith-x	Any x or z bit in an arithmetic operand makes the whole arithmetic result x	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.3	11.4.3-arithmetic	Integer division truncates toward zero and the remainder takes the sign of the dividend	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.3	11.4.3-div-by-zero	Division or modulo by zero with four-state operands yields all x	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.3	11.4.3-div-by-zero-2state	Division by zero with two-state operands yields zero	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.4.3	11.4.3-div-overflow	Division and modulus truncate toward zero, the remainder takes the sign of the first operand, and the most negative value divided by -1 wraps without a trap	sim	pass	pass	tests/lrm/ch11/ops2.sv	
 11.4.3	11.4.3-power-int	Integer power follows the table for zero, negative and one bases, including zero to the zero power	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.3	11.4.3-power-int-x	Power with an x or z operand yields all x	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.4.3	11.4.3-power-table	The integral power operator follows Table 11-4 (negative, zero, one and larger bases against negative, zero and positive exponents), wraps in the context width and treats 0 ** -1 as x	sim	pass	pass	tests/lrm/ch11/ops2.sv	
 11.4.3	11.4.3-unary-arith	Unary minus and plus apply to unsigned, signed and integer operands with two's complement semantics	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.4.3	11.4.3-wide-ops	Multi-word (33 to 130 bit) arithmetic, shifts, comparisons, reductions, selects and x propagation, checked against algebraic identities	sim	pass	pass	tests/lrm/ch11/wide.sv	
 11.4.3.1	11.4.3.1-arith-expr-context-width	Arithmetic operands are extended to the context width before the operation, keeping carries	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.4.3.1	11.4.3.1-arith-expr-mixed-sign-unsigned	An expression mixing signed and unsigned operands is evaluated as unsigned, zero-extending the signed one	sim	fail	fail	tests/lrm/ch11/ops.sv	
+11.4.3.1	11.4.3.1-arith-expr-mixed-sign-unsigned	An expression mixing signed and unsigned operands is evaluated as unsigned, zero-extending the signed one	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.3.1	11.4.3.1-arith-expr-signed-signed	Two signed operands are sign-extended to the expression width before arithmetic	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.4	11.4.4-relational	Relational operators return x when either operand has x or z bits, and otherwise compare by value	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.4	11.4.4-relational-signed-mix	A comparison is unsigned when either operand is unsigned, so a signed negative value compares large	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.4	11.4.4-relational-signed-mix-unsigned-op	With mixed signed and unsigned operands, a signed value greater than an unsigned one compares unsigned	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.4	11.4.4-relational-width-ext	Relational operators extend operands to a common width before comparing	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.5	11.4.5-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch11/11.4.5--equality-op.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+11.4.5	11.4.5-eq-x-corners	Equality, case equality and wildcard equality with x/z bits, and the sign rules for mixed signed and unsigned operands of ==, < and >	sim	pass	pass	tests/lrm/ch11/ops2.sv	
 11.4.5	11.4.5-equality	Logical equality yields x on x or z operands, while case equality compares all four states exactly	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.5	11.4.5-equality-case-xz-extension	Case equality with unknown bits compares the zero-extended operands bit by bit	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.5	11.4.5-equality-class-handles	Class handle equality compares object identity, and null compares equal to null	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.5	11.4.5-equality-enum-int	An enum value compares equal to its integer encoding and to its own name	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.4.5	11.4.5-equality-mismatched-size	Equality with differing widths extends the shorter operand (sign-extending only when the propagated type is signed), and x bits make logical equality x	sim	fail	fail	tests/lrm/ch11/ops.sv	
+11.4.5	11.4.5-equality-mismatched-size	Equality with differing widths extends the shorter operand (sign-extending only when the propagated type is signed), and x bits make logical equality x	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.5	11.4.5-equality-real	Real equality compares by value against both integer and real operands	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.5	11.4.5-equality-strings	String equality compares contents for logical and case equality, and literals compare by value	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.5	11.4.5-equality-unpacked-aggregates	Equality and case equality on unpacked arrays compare all elements	sim	pass	pass	tests/lrm/ch11/ops.sv	
@@ -77,9 +85,11 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.4.6	11.4.6-wildcard-eq-width	Wildcard equality zero-extends operands to the wider width before the don't-care comparison	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.7	11.4.7-logical	Logical not, and and or yield x or 0/1 per the logical truth table, treating nonzero bits as true	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.7	11.4.7-logical-implication	Logical implication and equivalence on vectors reduce each operand to one truth value	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.4.7	11.4.7-logical-real-string	Logical operators accept real operands, treating a nonzero real as true	sim	fail	fail	tests/lrm/ch11/ops.sv	compile/run error: %Error-CARC-INTERP: expected a real, found Bits(BitVec { w: 32, val: [1], unk: [0] }) (at w_h/ops/interp_11_4_7_logical_real_string/p.sv:4) (starting processes) | native: compile/run error: error[E0308]: mismatched types | For more informati
+11.4.7	11.4.7-logical-real-string	Logical operators accept real operands, treating a nonzero real as true	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.4.7	11.4.7-logical-x	Logical operators on x/z operands: a vector with a known 1 bit is true, an all-unknown or unknown-and-zero vector is x, and short circuiting values (0 && x, x || 1) are known	sim	pass	pass	tests/lrm/ch11/ops2.sv	
 11.4.8	11.4.8-bitwise	Bitwise not, and, or, xor and xnor operate bit by bit on equal-width operands	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.8	11.4.8-bitwise-width-sign	Bitwise operators extend the narrower operand by its signedness, zero-extending unsigned operands	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.4.8	11.4.8-bitwise-xz-tables	Bitwise operators on x and z follow the tables of 11.4.8 (z is treated as x)	sim	pass	pass	tests/lrm/ch11/ops2.sv	
 11.4.9	11.4.9-reduction	Reduction operators collapse all bits to one value according to the reduction truth table	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.9	11.4.9-reduction-1bit	A reduction operator on a one-bit operand returns that bit unchanged	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.9	11.4.9-reduction-x-cases	Reduction and and or with x bits give x unless a definite 0 or 1 dominates	sim	pass	pass	tests/lrm/ch11/ops.sv	
@@ -88,13 +98,15 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.4.10	11.4.10-shift-amount	An x or z shift amount gives all x; oversized shifts give zero or sign fill; the amount is unsigned	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.10	11.4.10-shift-amount-unsigned-always	The shift amount is always unsigned, so a negative amount becomes a large shift that clears the value	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.10	11.4.10-shift-context-width	Shift results take the context width, so bits shifted left are kept when the target is wider	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.4.10	11.4.10-shift-corner	Shifts by the width or more, by an amount wider than 32 bits, by x or z, and of x operands, keep the logical and arithmetic fill rules of 11.4.10	sim	pass	pass	tests/lrm/ch11/ops2.sv	
 11.4.10	11.4.10-shift-signed-expression-context	A right shift in a signed expression is arithmetic	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.4.11	11.4.11-cond-merge-wide	An ambiguous ?: condition merges the two arms bit by bit (Table 11-20: equal 0/1 bits are kept, everything else, z included, becomes x), also for multi-word vectors	sim	pass	pass	tests/lrm/ch11/ops2.sv	
 11.4.11	11.4.11-conditional	The conditional operator returns the selected branch, and an x selector merges both branches bitwise	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.11	11.4.11-conditional-lazy	The conditional operator evaluates only the selected branch	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.11	11.4.11-conditional-nested-lhs-class	The conditional operator on class handles selects the chosen object handle	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.11	11.4.11-conditional-signed-both	A conditional with two signed operands keeps a signed result, so a negative value stays negative	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.11	11.4.11-conditional-string	The conditional operator on strings selects the chosen string value	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.4.11	11.4.11-conditional-types	A conditional with mixed signed, unsigned and real operands converts both to a common type	sim	fail	fail	tests/lrm/ch11/ops.sv	
+11.4.11	11.4.11-conditional-types	A conditional with mixed signed, unsigned and real operands converts both to a common type	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.11	11.4.11-conditional-width-context	Conditional branches are evaluated at the assignment context width	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.11	11.4.11-conditional-x-z-merge	With an x selector the conditional merges branches bit by bit, giving x where they differ	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.11	11.4.11-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 3 (interp 3/3, native 3/3): ch11/11.4.11--cond_op-sim.sv, ch11/11.4.11--cond_op.sv, ch11/simple/11.4.11--simple_cond_op-sim.sv	Verilator-parity verdicts, sv-tests@b4b52ab
@@ -118,15 +130,17 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.4.12.2	11.4.12.2-string-concat-lhs-mixed	A concatenation with a string on the left converts packed operands into string bytes	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.12.2	11.4.12.2-string-replication	Replication of a string repeats its characters, and a zero count gives an empty string	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.13	11.4.13-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 3 (interp 3/3, native 3/3): ch11/11.4.13--set_member-sim.sv, ch11/11.4.13--set_member.sv, ch11/simple/11.4.13--simple_set_member-sim.sv; Verilator t_* 16 (interp 10, native 10 pass): t_inside, t_inside2, t_inside3, t_inside_assoc_unsup...	Verilator-parity verdicts, sv-tests@b4b52ab
-11.4.13	11.4.13-inside	The inside operator tests membership in value lists, ranges, wildcard items and unpacked arrays	sim	fail	fail	tests/lrm/ch11/ops.sv	compile/run error: %Error-UNSUPPORTED: w_h/ops/interp_11_4_13_inside/p.sv:4:0: Unsupported in carcilator: inside item of this type |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: compile/run error: %
-11.4.13	11.4.13-inside-ranges	The inside operator checks value ranges with inclusive bounds, and dollar gives open-ended ranges	sim	fail	fail	tests/lrm/ch11/ops.sv	compile/run error: %Error-UNSUPPORTED: w_h/ops/interp_11_4_13_inside_ranges/p.sv:4:0: Unsupported in carcilator: inside on a non-integral value |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: compile
+11.4.13	11.4.13-inside	The inside operator tests membership in value lists, ranges, wildcard items and unpacked arrays	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.4.13	11.4.13-inside-extra	inside with tolerance ranges, strings, real values and ranges, x/z operands, and open ($) bounds of signed and unsigned operands	sim	pass	pass	tests/lrm/ch11/ops2.sv	
+11.4.13	11.4.13-inside-ranges	The inside operator checks value ranges with inclusive bounds, and dollar gives open-ended ranges	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.13	11.4.13-inside-types-width	The inside operator compares operands of different widths and signedness by value	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.4.13	11.4.13-inside-unpacked-array-elements	The inside operator accepts unpacked arrays and queues as set elements	sim	fail	fail	tests/lrm/ch11/ops.sv	compile/run error: %Error-UNSUPPORTED: w_h/ops/interp_11_4_13_inside_unpacked_array_elements/p.sv:4:0: Unsupported in carcilator: inside item of this type |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | nati
+11.4.13	11.4.13-inside-unpacked-array-elements	The inside operator accepts unpacked arrays and queues as set elements	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.13	11.4.13-inside-wildcard-lhs-x	A wildcard set element matches despite unknown bits in the left operand	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.13	11.4.13-inside-x-z	The inside operator yields x when x or z bits prevent a definite match	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.14	11.4.14-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	Verilator t_* 26 (interp 14, native 15 pass): t_stream, t_stream2, t_stream3, t_stream4...	Verilator-parity verdicts, sv-tests@b4b52ab
 11.4.14	11.4.14-streaming	Streaming operators reverse or reorder bits and bytes according to the given slice size	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.14	11.4.14-streaming-lhs	A streaming operator on the left side distributes the right operand bits into reordered targets	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.4.14	11.4.14-streaming-lrm-examples	The streaming operator examples of 11.4.14.2 and 11.4.14.3 (slice sizes, unaligned slices, nesting, widening on the right, unpacking from wider streams and arrays)	sim	pass	pass	tests/lrm/ch11/ops2.sv	
 11.4.14.1	11.4.14.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch11/11.4.14.1--stream_concat-sim.sv, ch11/11.4.14.1--stream_concat.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 11.4.14.1	11.4.14.1-streaming-concat	Streaming concatenation with a slice size reorders its operands, while plain right streaming keeps order	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.14.2	11.4.14.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 4 (interp 4/4, native 4/4): ch11/11.4.14.2--reorder_stream-sim.sv, ch11/11.4.14.2--reorder_stream.sv, ch11/11.4.14.2--reorder_stream_byte-sim.sv, ch11/11.4.14.2--reorder_stream_byte.sv	Verilator-parity verdicts, sv-tests@b4b52ab
@@ -138,7 +152,10 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.4.14.4	11.4.14.4-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 3 (interp 2/3, native 2/3): ch11/11.4.14.4--dynamic_array_stream-sim.sv, ch11/11.4.14.4--dynamic_array_stream.sv, ch11/11.4.14.4--dynamic_array_stream_with.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 11.4.14.4	11.4.14.4-streaming-dynamic	Streaming into and out of dynamic arrays and queues packs and unpacks their elements	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.4.14.4	11.4.14.4-streaming-dynamic-lhs-resize	Streaming into a queue on the left resizes the queue to fit the packed right operand	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.4.14.4	11.4.14.4-streaming-with	Streaming with a with-range streams only the selected elements of an array	sim	fail	fail	tests/lrm/ch11/ops.sv	compile/run error: %Error-UNSUPPORTED: w_h/ops/interp_11_4_14_4_streaming_with/p.sv:4:21: Unsupported in carcilator: streaming with an array slice |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: comp
+11.4.14.4	11.4.14.4-streaming-with	Streaming with a with-range streams only the selected elements of an array	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.4.14.4	11.4.14.4-streaming-with-forms	with on a fixed array, queue or dynamic array in a pack: [a:b], [a +: n], [a -: n] and a single index	sim	pass	pass	tests/lrm/ch11/ops2.sv	
+11.4.14.4	11.4.14.4-streaming-with-oob-default	A with range past the end of the array streams the array and then nonexistent-entry values	sim	fail	fail	tests/lrm/ch11/ops2.sv	pack with a range past the end of the array: AggOp::Slice clamps to the array (queue slices, 7.10.1), the LRM wants the array followed by nonexistent-entry values (Table 7-1); needs a padding step after the slice in expr.rs stream_with_slice
+11.4.14.4	11.4.14.4-streaming-with-unpack	with on a queue or dynamic array in an unpack resizes it to the range	sim	fail	fail	tests/lrm/ch11/ops2.sv	unpack into `q with [a +: n]`: SysFn::StreamArr/StreamTake take constant offsets and a whole-array count, but the element count and the offset of the following operands are run-time values here; needs an optional run-time count argument in carc-ir SysFn, carc-
 11.5	11.5-general	Operands	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (11.5.1 ...)
 11.5.1	11.5.1-bit-part-select	Bit and part selects index by declared bounds, including indexed up and down selects on both range orders	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.5.1	11.5.1-bit-select-x	A bit select with an x or out-of-range index returns x	sim	pass	pass	tests/lrm/ch11/ops.sv	
@@ -150,7 +167,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.5.2	11.5.2-array-oob-x	Reading an out-of-range array element or indexing with x yields x or the default value	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.5.2	11.5.2-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 5 (interp 5/5, native 5/5): ch11/11.5.2--array_addressing-sim.sv, ch11/11.5.2--array_addressing.sv, ch11/11.5.2--multi_dim_array_addressing-sim.sv, ch11/11.5.2--multi_dim_array_addressing.sv, ch11/simple/11.5.2--simple_array_addressing-sim.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 11.5.3	11.5.3-longest-static-prefix	Sensitivity to an array element with a constant index ignores writes to other elements	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.5.3	11.5.3-longest-static-prefix-nonconst	Sensitivity to an array element with a variable index follows the index when it changes	sim	fail	fail	tests/lrm/ch11/ops.sv	
+11.5.3	11.5.3-longest-static-prefix-nonconst	Sensitivity to an array element with a variable index follows the index when it changes	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.6	11.6-general	Expression bit lengths	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (11.6.1 ...)
 11.6.1	11.6.1-expr-bit-length	Expression bit length is set by the operands and context under the self-determined width rules	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.6.1	11.6.1-expr-bit-length-self-determined-operands	A shift amount is self-determined and does not widen the shifted operand	sim	pass	pass	tests/lrm/ch11/ops.sv	
@@ -160,10 +177,10 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.7	11.7-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 4 (interp 4/4, native 4/4): ch11/11.7--signed_func-sim.sv, ch11/11.7--signed_func.sv, ch11/11.7--unsigned_func-sim.sv, ch11/11.7--unsigned_func.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 11.7	11.7-signed-expressions	Signed expressions follow signed rules for multiply and shift, and $signed or $unsigned casts control sign	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.7	11.7-signed-expressions-literal	Sized signed literals sign-extend, and unsized literals behave as signed 32-bit values	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.7	11.7-signed-expressions-mixed-unsigned-poisons	An unsigned operand makes the whole expression unsigned, so a signed operand is zero-extended	sim	fail	fail	tests/lrm/ch11/ops.sv	
+11.7	11.7-signed-expressions-mixed-unsigned-poisons	An unsigned operand makes the whole expression unsigned, so a signed operand is zero-extended	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.7	11.7-signed-expressions-sign-ext	Signed values sign-extend when widened in an expression, while unsigned values zero-extend	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.7	11.7-signed-expressions-ternary	The ternary operator is signed only if both branches are signed, so one unsigned branch makes it unsigned	sim	fail	fail	tests/lrm/ch11/ops.sv	
-11.8	11.8-general	Expression evaluation rules	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (11.8.1 ...)
+11.7	11.7-signed-expressions-ternary	The ternary operator is signed only if both branches are signed, so one unsigned branch makes it unsigned	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.8	11.8-cast-conversions	Casts and assignment conversions: real to integral rounds away from zero, size casts truncate or extend by the operand sign, $signed/$unsigned and signed/unsigned casts	sim	pass	pass	tests/lrm/ch11/ops2.sv	
 11.8.1	11.8.1-expression-types	Expression signedness comes from the combined operands, so a signed value compared with unsigned is unsigned	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.8.1	11.8.1-expression-types-concat-select-unsigned	Concatenations, selects and reductions are unsigned, so comparisons against zero are unsigned	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.8.1	11.8.1-expression-types-real	Mixing real and integer operands yields a real result, so the arithmetic is not truncated	sim	pass	pass	tests/lrm/ch11/ops.sv	
@@ -172,7 +189,19 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.8.4	11.8.4-signed-xz-ext-msb	Sign-extending an x or z msb replicates it into all upper bits	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.8.4	11.8.4-signed-xz-msb-known	Sign-extending a signed value with a known msb replicates that msb and keeps x bits in place	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.9	11.9-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 4 (interp 3/4, native 3/4): ch11/11.9--tagged_union.sv, ch11/11.9--tagged_union_member_access-sim.sv, ch11/11.9--tagged_union_member_access.sv, ch11/11.9--tagged_union_member_access_inv.sv	Verilator-parity verdicts, sv-tests@b4b52ab
-11.9	11.9-tagged-union-expr	A tagged union expression yields a value whose tag matches and whose member holds the value	sim	fail	fail	tests/lrm/ch11/ops.sv	compile/run error: %Error: w_h/ops/interp_11_9_tagged_union_expr/p.sv:4:0: expected expression | %Error: w_h/ops/interp_11_9_tagged_union_expr/p.sv:4:0: expected statement | native: compile/run error: %Error: w_h/ops/native_11_9_tagged_union_expr/p.sv:4:0: exp
+11.9	11.9-matches-in-expression	matches is only legal in a condition predicate, not as an operand of && or !	diag	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-instr	The Instr example: nested tagged unions with struct members, built with positional and named assignment patterns, and matched in case statements	sim	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-matches-guards	matches with &&& filters in a case statement, a ?: and an if chain	sim	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-member-assign	Assigning a vector member of a tagged union	sim	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-members-real-array	Tagged union members that are real, shortreal, arrays or void	sim	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-packed	A packed tagged union: size, tag in the most significant bits, member bits right-justified	sim	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-struct-pattern-no-union	Structure patterns on a plain struct	sim	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-union-expr	A tagged union expression yields a value whose tag matches and whose member holds the value	sim	pass	pass	tests/lrm/ch11/ops.sv	
+11.9	11.9-tagged-unknown-member	A tagged expression names a member of the union type	diag	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-vint	A tagged union with a void member: the tagged expression, matching the tag, reading the valid member	sim	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-void-with-value	A void member takes no value in a tagged expression	diag	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-wildcard-constant	Wildcard and constant patterns inside a tagged struct pattern	sim	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-wrong-member-read-continues	Reading a member the tag does not select is a run-time error that is reported and the run goes on	sim	pass	pass	tests/lrm/ch11/tagged.sv	
 11.10	11.10-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch11/11.10--string_bit_array-sim.sv, ch11/11.10--string_bit_array.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 11.10	11.10-string-literal-expr	String literals are unsigned packed byte vectors, left-padded with zeros, that compare as integers	lex	pass	pass	tests/lrm/ch11/ops.sv	
 11.10.1	11.10.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 3 (interp 3/3, native 3/3): ch11/11.10.1--string_compare.sv, ch11/11.10.1--string_concat.sv, ch11/11.10.1--string_copy.sv	Verilator-parity verdicts, sv-tests@b4b52ab
@@ -185,7 +214,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.11	11.11-min-typ-max	A min:typ:max delay selects its typical value for the delay	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.11	11.11-min-typ-max-const-expr	A min:typ:max delay may use constant parameters, and its middle value is the typical delay	elab	pass	pass	tests/lrm/ch11/ops.sv	
 11.11	11.11-min-typ-max-in-expr	A min:typ:max expression used as a value yields its typical value	sim	pass	pass	tests/lrm/ch11/ops.sv	
-11.11	11.11-min-typ-max-rise-fall	Min:typ:max rise and fall delays apply separately to 0-to-1 and 1-to-0 transitions	sim	fail	fail	tests/lrm/ch11/ops.sv	
+11.11	11.11-min-typ-max-rise-fall	Min:typ:max rise and fall delays apply separately to 0-to-1 and 1-to-0 transitions	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.12	11.12-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 1 (interp 1/1, native 1/1): ch11/11.12--let_construct.sv; Verilator t_* 5 (interp 2, native 2 pass): t_let, t_let_arg_bad, t_let_recurse_bad, t_let_stmt_bad...	Verilator-parity verdicts, sv-tests@b4b52ab
 11.12	11.12-let	let declarations define parameterized expression macros with defaults, expanded in place of the call	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.12	11.12-let-in-package	A let declared in a package can be imported and used by other modules	sim	pass	pass	tests/lrm/ch11/ops.sv	

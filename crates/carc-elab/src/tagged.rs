@@ -288,7 +288,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.sys_emit(
             void,
             carc_ir::SysFn::Severity {
-                sev: carc_ir::Severity::Error,
+                sev: carc_ir::Severity::Fatal,
                 fmt: format!(
                     "tagged union: member '{}' accessed while the tag selects another member",
                     info.members[idx].name

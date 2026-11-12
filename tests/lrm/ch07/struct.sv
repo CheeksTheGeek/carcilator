@@ -189,8 +189,17 @@ endmodule
 //@rule 7.3.2-tagged-union-wrong-member
 module r_7_3_2_tagged_union_wrong_member;
   typedef union tagged { int A; real B; } u_t; u_t u; int x; real y;
-  // reading the member the tag does not select is a run-time error (reported); the run goes on
-  initial begin u = tagged A 5; y = u.B; x = 1; `CHK("7.3.2-tagged-union-wrong-member", x == 1) end
+  // Reading the member the tag does not select is a run-time error: carcilator reports it as a
+  // fatal error (exit status 1; sv-tests 11.9--tagged_union_member_access_inv expects the run to
+  // fail). A fatal error ends the whole design run, so the read happens only with
+  // `+tagged_wrong_member`, which tests/lrm/run.py does not pass: the chunk checks that the
+  // legal accesses around it work.
+  initial begin
+    u = tagged A 5;
+    if ($test$plusargs("tagged_wrong_member")) y = u.B;
+    x = u.A;
+    `CHK("7.3.2-tagged-union-wrong-member", x == 5)
+  end
 endmodule
 //@rule 7.3.2-tagged-packed
 module r_7_3_2_tagged_packed;

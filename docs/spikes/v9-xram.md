@@ -166,7 +166,7 @@ Final tree: see `git log lane/v9-xram` (code commits acb9d3ff, c32bcd9c, 8f31e4c
   measurement was taken for them. With `CARC_UMARK=1` the other designs were not run (**NOT RUN**: E902 and BlackParrot with marks, the build cost of a marked crate).
 * stdout: every EL2 run above (base, the eight marked variants, the instrumented builds at +iterations=20 and 100) has the base's md5 (finish line excluded).
 * `cargo fmt --all --check` and clippy `-D warnings` (workspace excluding carc-passes carc-ast carc-emit carc-sched, all targets, release): clean.
-* Builds: EL2 4 harness-equivalent builds were not used; every number is a free rebuild of a generated crate of one generator output (gen-only: 24 EL2 outputs, 10 for the identity checks, 2 identity E902/BlackParrot
+* Builds: no harness build was run (EL2 4, E902 1, BlackParrot 1 were allowed); every number is a free rebuild of a generated crate of one generator output (gen-only: 24 EL2 outputs, 10 for the identity checks, 2 identity E902/BlackParrot
   pairs). No harness build was run: the default generated code is the base's, so the harness figures of v8-xlive (EL2 default 4.51443 G, x0 4.32995 G, E902 3.55392e11) stand.
 * Tooling kept out of the repository (scratch under /mnt/ssd/carc-lanes/v9-xram, deleted at hand-back): `genb.sh`, `bgen.sh`, `runb.sh`, `cycn.sh` (interleaved cycles), `acct.py` / `xtab2.py` / `tab27.py` /
   `writers.py` (census join and the cluster table), `ident.sh`, `regress.sh` / `regchain.sh` / `regcmp.sh`, `fin.sh`, `gates.sh`.

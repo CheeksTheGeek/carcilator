@@ -125,3 +125,8 @@ PASS 19.4.ref-arg-tracks-actual
 PASS 19.4.ctor-arg-per-instance-1
 PASS 19.4.ctor-arg-per-instance-2
 PASS 19.4.ctor-arg-per-instance-1-second
+# probe cross_with_matches
+PASS 19.6.1.2.with-matches-n-ignores-tuple
+PASS 19.6.1.2.with-matches-n-ignored-tuple-not-counted
+PASS 19.6.1.2.with-matches-dollar-all-value-tuples
+PASS 19.6.1.2.with-complex-select

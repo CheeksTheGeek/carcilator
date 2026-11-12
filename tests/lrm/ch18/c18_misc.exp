@@ -1,0 +1,14 @@
+# probe no_rand_vars
+PASS 18.6.1.no-rand-variables-returns-1
+PASS 18.6.1.state-variable-constraint-satisfied-returns-1
+PASS 18.6.1.state-variable-constraint-violated-returns-0
+# probe null_checker
+PASS 18.11.1.null-argument-checks-without-changing
+PASS 18.11.1.null-argument-violated-returns-0
+PASS 18.11.1.null-with-inline-satisfied
+PASS 18.11.1.null-with-inline-violated
+# probe randc_mode
+PASS 18.8.randc-rand-mode-off-holds-value
+PASS 18.4.randc-covers-all-values-per-cycle
+# probe global_randc
+PASS 18.5.9.randc-in-contained-object-with-global-constraint

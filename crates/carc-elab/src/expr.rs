@@ -1457,6 +1457,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 .rand_recv
                 .as_ref()
                 .filter(|(_, chain)| sym.parent().is_some_and(|p| chain.contains(&p.id())))
+                // 18.7.1: `local::name` names the caller's member even when the randomized
+                // object has one of that name
+                .filter(|_| !self.span_is_local_qualified(span))
                 .map(|(h, _)| *h);
             let this = if self.cx.classes.stat.contains_key(&id) {
                 None
@@ -5745,5 +5748,25 @@ fn inside_items<'d>(e: Expression<'d>) -> Vec<Expression<'d>> {
         e.dist_items().iter().map(|i| i.value()).collect()
     } else {
         e.inside_range_list()
+    }
+}
+
+impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// Does the source text at `span` begin with the qualifier `local::` (18.7.1)?
+    pub(crate) fn span_is_local_qualified(&self, span: SourceSpan) -> bool {
+        let Some(l) = self.cx.design.session().resolve_location(span.start) else {
+            return false;
+        };
+        let Ok(src) = std::fs::read_to_string(&l.file) else {
+            return false;
+        };
+        let Some(line) = src.lines().nth(l.line.saturating_sub(1)) else {
+            return false;
+        };
+        let Some(rest) = line.get(l.column.saturating_sub(1)..) else {
+            return false;
+        };
+        rest.strip_prefix("local")
+            .is_some_and(|r| r.trim_start().starts_with("::"))
     }
 }

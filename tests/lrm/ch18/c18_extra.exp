@@ -1,0 +1,39 @@
+# probe fe_index_arith
+PASS fe.solved-monotone
+PASS fe.size
+# probe reduction_sum
+PASS red.sum-with
+PASS red.queue-sum
+PASS red.sum-range
+# probe randomize_with_locals
+PASS rw.with-local
+PASS rw.args-with
+PASS rw.std-scope-vars
+PASS rw.nonrand-var-arg
+# probe global_object_constraint
+PASS glob.chained
+# probe guards_null
+PASS guard.null-handle
+PASS guard.nonnull
+# probe func_in_constraint
+PASS fn.call-rand-arg
+# probe dist_forms
+PASS dist.range-div
+PASS dist.var-weight
+PASS dist.k-eq
+PASS dist.y
+# probe solve_before_dist
+PASS sb.half
+PASS sb.joint-uniform
+# probe static_constraint_mode
+PASS static-cm.shared
+PASS static-cm.reenabled
+# probe packed_struct_rand
+PASS ps.members-wide
+# probe srandom_stability
+PASS seed.same-seed-same-seq
+PASS seed.reseed-replays
+PASS seed.urandom-replay
+# probe local_shared_base
+PASS 18.7.1.local-names-caller-member-of-shared-base
+PASS 18.7.names-resolve-into-object-first

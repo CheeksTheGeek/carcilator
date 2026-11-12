@@ -130,10 +130,10 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 19.6.1	19.6.1.ignore-intersect-array-bin-value	ignore intersect array bin value	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_bin_array_binsof	
 19.6.1	19.6.1.others-remain	others remain	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_bin_array_binsof	
 19.6.1	19.6.1.cross-not-binsof	cross not binsof	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_not	
-19.6.1	19.6.1.cross-with-select-all-remaining	cross with select all remaining	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::cross_with	
-19.6.1	19.6.1.cross-with-select-excludes-2-bins	cross with select excludes 2 bins	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::cross_with	binsof(x) with (expr) filter ignored (cov_emit_sel BinSelectWithFilterExpr); needs construction-time evaluation of expr over value tuples (rt expression bytecode) and matches N
+19.6.1	19.6.1.cross-with-select-all-remaining	cross with select all remaining	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_with	binsof(x) with (expr): cross items are iterators lowered once per value tuple at construction (covergroup.rs cov_emit_with), counted at run time (cov.rs Sel::With); v9-lrm18b
+19.6.1	19.6.1.cross-with-select-excludes-2-bins	cross with select excludes 2 bins	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_with	as above
 19.6.1.1	19.6.1.1.untested	Example of user-defined cross coverage and select expressions: no probe written	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_user_bins | tests/lrm/ch19/c19_cov2.sv::cross_three	no observable rule probed
-19.6.1.2	19.6.1.2.untested	Cross bin with covergroup expressions: no probe written	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::cross_with	no observable rule probed
+19.6.1.2	19.6.1.2.untested	Cross bin with covergroup expressions: no probe written	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_with_matches	with (expr) [matches n | $] over a complex select, ignore_bins and user bins; limit: filter items of at most 12 bits and 4096 value tuples (else a build error)
 19.6.1.3	19.6.1.3.untested	Cross bin automatically defined types: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
 19.6.1.4	19.6.1.4.untested	Cross bin set expression: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
 19.6.2	19.6.2.untested	Excluding cross products: no probe written	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_ignore | tests/lrm/ch19/c19_cov2.sv::cross_ignore_intersect	no observable rule probed
@@ -190,7 +190,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 19.11	19.11.type-coverage-union-of-instances	type coverage union of instances	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::merge_instances_option	
 19.11	coverage-computation-weights	cg = sum(w*cp)/sum(w); empty coverpoints and per-instance vs type	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::weight | tests/lrm/ch19/c19_cov.sv::weight_cross | tests/lrm/ch19/c19_cov.sv::weight_zero | tests/lrm/ch19/c19_cov2.sv::cross_weight_item	probed through weight/cross probes
 19.11	19.11.weighted-average-three-items	weighted average three items	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_weight_item	
-19.11	19.11.get_coverage-no-instances-100	get_coverage no instances 100	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::get_coverage_system	
+19.11	19.11.get_coverage-no-instances-100	get_coverage no instances 100	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::get_coverage_system	row was stale: the probe failed (0.0) until v9-lrm18b made $get_coverage 100.0 with no instance
 19.11	19.11.get_coverage-system-overall	get_coverage system overall	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::get_coverage_system	
 19.11	19.11.zero-denominator-args-zero	zero denominator args zero	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::zero_denominator_args	
 19.11	19.11.zero-denominator-weight-nonzero-gives-0	zero denominator weight nonzero gives 0	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::zero_denominator_args	

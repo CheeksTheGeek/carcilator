@@ -505,7 +505,7 @@ mod tests {
             width: w,
             signed: false,
             four: false,
-            bit_var: false,
+            vkind: 0,
             param: false,
             readonly: ro,
             dir: Dir::None,

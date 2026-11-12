@@ -67,6 +67,15 @@ pub(crate) fn shape(d: &Design, mut ty: TypeId) -> Option<Shape> {
     })
 }
 
+/// `VarInfo::vkind` of a variable: its declared class, or 9 for a net.
+fn vpi_kind(var: &carc_ir::Var) -> u8 {
+    if matches!(var.kind, VarKind::Net { .. }) {
+        9
+    } else {
+        var.attrs.vpi_kind
+    }
+}
+
 fn dims(v: &[(i32, i32)]) -> String {
     let mut s = String::from("vec![");
     for (l, r) in v {
@@ -122,7 +131,7 @@ fn struct_var(
     );
     let _ = writeln!(
         s,
-        "    t.vars.push(VarInfo {{ scope: {sc}, name: {name:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, bit_var: false, param: false, readonly: false, dir: Dir::{dir}, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get{i}, put: vpi_put{i}, force: None }});"
+        "    t.vars.push(VarInfo {{ scope: {sc}, name: {name:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, vkind: 0, param: false, readonly: false, dir: Dir::{dir}, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get{i}, put: vpi_put{i}, force: None }});"
     );
     let mut n = 0usize;
     struct_leaves(d, slot, name, ty, &mut Vec::new(), s, fns, &mut n);
@@ -149,7 +158,7 @@ fn struct_leaves(
         if let Type::Struct { .. } = d.types.get(*fty) {
             let _ = writeln!(
                 s,
-                "    t.vars.push(VarInfo {{ scope: {sc}, name: {full:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, bit_var: false, param: false, readonly: false, dir: Dir::None, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get_none, put: vpi_put_none, force: None }});"
+                "    t.vars.push(VarInfo {{ scope: {sc}, name: {full:?}.to_string(), kind: VK::Struct, width: 0, signed: false, four: false, vkind: 0, param: false, readonly: false, dir: Dir::None, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get_none, put: vpi_put_none, force: None }});"
             );
             struct_leaves(d, slot, &full, *fty, path, s, fns, n);
         } else if let Some(sh) = shape(d, *fty).filter(|sh| sh.unpacked.is_empty() && !sh.real) {
@@ -167,7 +176,7 @@ fn struct_leaves(
             );
             let _ = writeln!(
                 s,
-                "    t.vars.push(VarInfo {{ scope: {sc}, name: {full:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: {}, bit_var: false, param: false, readonly: false, dir: Dir::None, packed: {}, unpacked: Vec::new(), get: vpi_get{id}, put: vpi_put{id}, force: None }});",
+                "    t.vars.push(VarInfo {{ scope: {sc}, name: {full:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: {}, vkind: 0, param: false, readonly: false, dir: Dir::None, packed: {}, unpacked: Vec::new(), get: vpi_get{id}, put: vpi_put{id}, force: None }});",
                 sh.width,
                 sh.signed,
                 sh.four,
@@ -212,7 +221,7 @@ unsafe fn vpi_put_fv{key}(w: *mut (), k: *mut (), _e: usize, v: &BitVec) {{ FC{k
     for (suffix, g, p) in [("__VforceEn", "fe", "fe"), ("__VforceVal", "fv", "fv")] {
         let _ = writeln!(
             s,
-            "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::Bits, width: {w}, signed: false, four: {four}, bit_var: false, param: false, readonly: false, dir: Dir::None, packed: {}, unpacked: Vec::new(), get: vpi_get_{g}{key}, put: vpi_put_{p}{key}, force: None }});",
+            "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::Bits, width: {w}, signed: false, four: {four}, vkind: 0, param: false, readonly: false, dir: Dir::None, packed: {}, unpacked: Vec::new(), get: vpi_get_{g}{key}, put: vpi_put_{p}{key}, force: None }});",
             format!("{name}{suffix}"),
             dims(&sh.packed)
         );
@@ -342,11 +351,11 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
                 };
                 let _ = writeln!(
                     s,
-                    "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: false, bit_var: {}, param: false, readonly: {}, dir: Dir::{kind}, packed: {}, unpacked: Vec::new(), get: vpi_get{key}, put: vpi_put{key}, force: None }});",
+                    "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::Bits, width: {}, signed: {}, four: false, vkind: {}, param: false, readonly: {}, dir: Dir::{kind}, packed: {}, unpacked: Vec::new(), get: vpi_get{key}, put: vpi_put{key}, force: None }});",
                     var.name.as_str(),
                     sh.width,
                     sh.signed,
-                    var.attrs.bit_var,
+                    vpi_kind(var),
                     var.attrs.public_rd,
                     dims(&sh.packed)
                 );
@@ -364,6 +373,23 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
             let (key, fld, cell, sc) = (&slot.key, &slot.field, slot.cell, slot.scope);
             if let Type::Struct { .. } = d.types.get(var.ty) {
                 struct_var(d, &slot, var.name.as_str(), var.ty, dir, &mut s, &mut fns);
+                continue;
+            }
+            if matches!(d.types.get(var.ty), Type::String)
+                && matches!(var.kind, VarKind::Variable { .. })
+            {
+                // A `string` variable (`Vec<u8>`, text order): a `vpiStringVar` whose value is
+                // its bytes (`vpiStringVal`), most significant character first.
+                let _ = write!(
+                    fns,
+                    "unsafe fn vpi_get{key}(w: *const (), _e: usize) -> BitVec {{ let w = unsafe {{ &*(w as *const World) }}; let b = &w.{fld}; if b.is_empty() {{ return BitVec::zero(8); }} let mut planes = vec![0u64; b.len().div_ceil(8)]; for (j, &c) in b.iter().rev().enumerate() {{ planes[j / 8] |= u64::from(c) << ((j % 8) * 8); }} BitVec::from_planes(b.len() as u32 * 8, &planes, &[]) }}\nunsafe fn vpi_put{key}(w: *mut (), _k: *mut (), _e: usize, v: &BitVec) {{ let w = unsafe {{ &mut *(w as *mut World) }}; let n = (v.width() / 8) as usize; let mut out = Vec::with_capacity(n); for j in (0..n).rev() {{ let c = v.sel(j as i64 * 8, 8).low_u64() as u8; if c != 0 || !out.is_empty() {{ out.push(c); }} }} w.{fld} = out; }}\n"
+                );
+                let _ = writeln!(
+                    s,
+                    "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::Str, width: 8, signed: false, four: false, vkind: 0, param: false, readonly: {}, dir: Dir::{dir}, packed: Vec::new(), unpacked: Vec::new(), get: vpi_get{key}, put: vpi_put{key}, force: None }});",
+                    var.name.as_str(),
+                    var.attrs.public_rd
+                );
                 continue;
             }
             let Some(sh) = shape(d, var.ty) else { continue };
@@ -440,12 +466,12 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
             };
             let _ = writeln!(
                 s,
-                "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::{kind}, width: {}, signed: {}, four: {}, bit_var: {}, param: false, readonly: {}, dir: Dir::{dir}, packed: {}, unpacked: {}, get: vpi_get{key}, put: vpi_put{key}, force: {force} }});",
+                "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::{kind}, width: {}, signed: {}, four: {}, vkind: {}, param: false, readonly: {}, dir: Dir::{dir}, packed: {}, unpacked: {}, get: vpi_get{key}, put: vpi_put{key}, force: {force} }});",
                 var.name.as_str(),
                 sh.width,
                 sh.signed,
                 sh.four,
-                var.attrs.bit_var,
+                vpi_kind(var),
                 var.attrs.public_rd,
                 dims(&sh.packed),
                 dims(&sh.unpacked)
@@ -535,7 +561,7 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
             );
             let _ = writeln!(
                 s,
-                "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::{kind}, width: {width}, signed: {signed}, four: false, bit_var: false, param: true, readonly: true, dir: Dir::None, packed: {}, unpacked: {}, get: vpi_get{key}, put: vpi_put{key}, force: None }});",
+                "    t.vars.push(VarInfo {{ scope: {sc}, name: {:?}.to_string(), kind: VK::{kind}, width: {width}, signed: {signed}, four: false, vkind: 0, param: true, readonly: true, dir: Dir::None, packed: {}, unpacked: {}, get: vpi_get{key}, put: vpi_put{key}, force: None }});",
                 var.name.as_str(),
                 dims(&packed),
                 dims(&unpacked)

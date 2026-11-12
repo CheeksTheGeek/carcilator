@@ -23,6 +23,23 @@ thread_local! {
     static ARGV: RefCell<(Vec<CString>, Vec<*mut c_char>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
+/// `CARC_VPI_TRACE=1` prints each call of the object-model routines to stderr (debugging aid for
+/// VPI clients such as cocotb).
+fn trace(f: &str, a: i64, h: vpiHandle) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("CARC_VPI_TRACE").is_some()) {
+        // SAFETY: user handle.
+        let what = match unsafe { cast(h) }.map(|x| &x.kind) {
+            Some(Kind::Scope(s)) => vpi::table().map_or("?".into(), |t| format!("scope {}", t.scopes[*s].name)),
+            Some(Kind::Var(v)) => format!("var {}", var_fullname(v)),
+            Some(Kind::GenArr { base, .. }) => format!("genarr {base}"),
+            Some(_) => "other".into(),
+            None => "null".into(),
+        };
+        eprintln!("VPI {f}({a}, {what})");
+    }
+}
+
 /// `VerilatedVpi::doInertialPuts`.
 pub fn do_inertial_puts() {
     crate::value::do_inertial_puts();
@@ -140,6 +157,7 @@ pub extern "C" fn vpi_handle_by_name(namep: *mut c_char, scope: vpiHandle) -> vp
     }
     // SAFETY: C string from the caller.
     let name = unsafe { cstr(namep) };
+    trace(&format!("vpi_handle_by_name {name}"), 0, scope);
     let within = if let Some(sv) = var_of(scope) {
         Within::Struct(sv)
     } else if let Some(si) = scope_of(scope) {
@@ -149,6 +167,7 @@ pub extern "C" fn vpi_handle_by_name(namep: *mut c_char, scope: vpiHandle) -> vp
     };
     match lookup(&name, within) {
         Some(Found::Scope(si)) => scope_handle(si),
+        Some(Found::GenArr(parent, base)) => new_handle(Kind::GenArr { parent, base }),
         Some(Found::Var(vh)) => new_handle(Kind::Var(Box::new(vh))),
         None => std::ptr::null_mut(),
     }
@@ -157,6 +176,15 @@ pub extern "C" fn vpi_handle_by_name(namep: *mut c_char, scope: vpiHandle) -> vp
 #[unsafe(no_mangle)]
 pub extern "C" fn vpi_handle_by_index(object: vpiHandle, indx: i32) -> vpiHandle {
     reset_error();
+    trace("vpi_handle_by_index", i64::from(indx), object);
+    // SAFETY: user handle.
+    if let Some(Kind::GenArr { parent, base }) = unsafe { cast(object) }.map(|h| &h.kind) {
+        let Some(t) = vpi::table() else {
+            return std::ptr::null_mut();
+        };
+        let want = format!("{}.{}[{}]", t.scopes[*parent].name, base, indx);
+        return scope_find(&want).map_or(std::ptr::null_mut(), scope_handle);
+    }
     match var_of(object) {
         Some(v) => with_index(v, indx).unwrap_or(std::ptr::null_mut()),
         None => std::ptr::null_mut(),
@@ -183,6 +211,7 @@ pub extern "C" fn vpi_handle_by_multi_index(
 #[unsafe(no_mangle)]
 pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
     reset_error();
+    trace("vpi_handle", i64::from(ty), object);
     // SAFETY: user handle.
     let kind = unsafe { cast(object) }.map(|h| &mut h.kind);
     let warn = |m: &str| {
@@ -220,10 +249,36 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
             Some(Kind::Var(v)) => {
                 vpi::table().map_or(std::ptr::null_mut(), |t| scope_handle(t.vars[v.var].scope))
             }
+            Some(Kind::Scope(s)) => scope_parent(*s).map_or(std::ptr::null_mut(), scope_handle),
+            Some(Kind::GenArr { parent, .. }) => scope_handle(*parent),
             _ => std::ptr::null_mut(),
         },
+        vpiModule => {
+            let from = match kind {
+                Some(Kind::Var(v)) => vpi::table().map(|t| t.vars[v.var].scope),
+                Some(Kind::Scope(s)) => Some(*s),
+                Some(Kind::GenArr { parent, .. }) => Some(*parent),
+                _ => None,
+            };
+            from.and_then(enclosing_module)
+                .map_or(std::ptr::null_mut(), scope_handle)
+        }
         vpiParent => match kind {
             Some(Kind::Var(v)) => var_handle(v.var).unwrap_or(std::ptr::null_mut()),
+            Some(Kind::Scope(s)) => {
+                let t = vpi::table();
+                let name = t.as_ref().map(|t| t.scopes[*s].name.clone());
+                match (name, scope_parent(*s)) {
+                    (Some(n), Some(p)) => match gen_index(last_component(&n)) {
+                        Some((b, _)) => new_handle(Kind::GenArr {
+                            parent: p,
+                            base: b.to_owned(),
+                        }),
+                        None => scope_handle(p),
+                    },
+                    _ => std::ptr::null_mut(),
+                }
+            }
             _ => std::ptr::null_mut(),
         },
         _ => {
@@ -239,12 +294,26 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
 #[unsafe(no_mangle)]
 pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
     reset_error();
+    trace("vpi_iterate", i64::from(ty), object);
     let Some(t) = vpi::table() else {
         return std::ptr::null_mut();
     };
     // SAFETY: user handle.
     let kind = unsafe { cast(object) }.map(|h| &mut h.kind);
     match ty {
+        vpiRange if matches!(kind, Some(Kind::GenArr { .. })) => {
+            let Some(Kind::GenArr { parent, base }) = kind else {
+                return std::ptr::null_mut();
+            };
+            let ix = gen_array_indices(*parent, base);
+            let (Some(&lo), Some(&hi)) = (ix.first(), ix.last()) else {
+                return std::ptr::null_mut();
+            };
+            new_handle(Kind::RangeIter {
+                dims: vec![(lo as i32, hi as i32)],
+                pos: 0,
+            })
+        }
         vpiRange => {
             let Some(Kind::Var(v)) = kind else {
                 return std::ptr::null_mut();
@@ -273,10 +342,13 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
                     pos: 0,
                 })
             }
-            Some(Kind::Scope(s)) => new_handle(Kind::VarIter {
-                items: scope_vars(*s),
-                pos: 0,
-            }),
+            Some(Kind::Scope(s)) => {
+                let items = scope_vars_of(*s, vpiReg);
+                if items.is_empty() {
+                    return std::ptr::null_mut();
+                }
+                new_handle(Kind::VarIter { items, pos: 0 })
+            }
             _ => std::ptr::null_mut(),
         },
         // A null object keys the hierarchy map's top-level scopes (`verilated_vpi.cpp:3176-3192`).
@@ -295,6 +367,41 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
                 return std::ptr::null_mut();
             }
             new_handle(Kind::ScopeIter { items, pos: 0 })
+        }
+        vpiGenScopeArray => {
+            let Some(Kind::Scope(s)) = kind else {
+                return std::ptr::null_mut();
+            };
+            let items = gen_arrays(*s);
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::MixIter { items, pos: 0 })
+        }
+        vpiGenScope => {
+            let items: Vec<usize> = match kind {
+                Some(Kind::GenArr { parent, base }) => gen_array_scopes(*parent, base),
+                Some(Kind::Scope(s)) => plain_children(*s)
+                    .into_iter()
+                    .filter(|&c| t.scopes[c].kind == vpi::ScopeKind::Other)
+                    .collect(),
+                _ => return std::ptr::null_mut(),
+            };
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::ScopeIter { items, pos: 0 })
+        }
+        vpiInternalScope if matches!(kind, Some(Kind::Scope(_))) => {
+            let Some(Kind::Scope(s)) = kind else {
+                return std::ptr::null_mut();
+            };
+            let mut items: Vec<MixItem> = plain_children(*s)
+                .into_iter()
+                .map(MixItem::Scope)
+                .collect();
+            items.extend(gen_arrays(*s));
+            new_handle(Kind::MixIter { items, pos: 0 })
         }
         vpiModule | vpiInterface | vpiInternalScope => {
             let Some(Kind::Scope(s)) = kind else {
@@ -333,6 +440,18 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             }
             new_handle(Kind::ScopeIter { items, pos: 0 })
         }
+        vpiNet | vpiNetArray | vpiRegArray | vpiVariables | vpiIntVar | vpiIntegerVar
+        | vpiByteVar | vpiShortIntVar | vpiLongIntVar | vpiTimeVar | vpiEnumVar | vpiBitVar
+        | vpiRealVar | vpiStringVar | vpiStructVar => match kind {
+            Some(Kind::Scope(s)) => {
+                let items = scope_vars_of(*s, ty);
+                if items.is_empty() {
+                    return std::ptr::null_mut();
+                }
+                new_handle(Kind::VarIter { items, pos: 0 })
+            }
+            _ => std::ptr::null_mut(),
+        },
         vpiParameter => {
             if let Some(Kind::Scope(s)) = kind {
                 new_handle(Kind::VarIter {
@@ -356,6 +475,7 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
 #[unsafe(no_mangle)]
 pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
     reset_error();
+    trace("vpi_scan", 0, object);
     // SAFETY: user handle.
     let Some(h) = (unsafe { cast(object) }) else {
         return std::ptr::null_mut();
@@ -381,6 +501,13 @@ pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
             *pos += 1;
             scope_handle(s)
         }),
+        Kind::MixIter { items, pos } => items.get(*pos).cloned().map(|m| {
+            *pos += 1;
+            match m {
+                MixItem::Scope(s) => scope_handle(s),
+                MixItem::Arr(parent, base) => new_handle(Kind::GenArr { parent, base }),
+            }
+        }),
         _ => return std::ptr::null_mut(),
     };
     match out {
@@ -398,6 +525,7 @@ pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
 #[unsafe(no_mangle)]
 pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
     reset_error();
+    trace("vpi_get", i64::from(property), object);
     // SAFETY: user handle.
     let kind = unsafe { cast(object) }.map(|h| &mut h.kind);
     match property {
@@ -415,6 +543,7 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                     vpi::table().map_or(vpiUndefined, |t| scope_vpi_type(t.scopes[*s].kind))
                 }
                 Some(Kind::Var(v)) => var_type(v),
+                Some(Kind::GenArr { .. }) => vpiGenScopeArray,
                 Some(Kind::Const(_)) => vpiConstant,
                 Some(Kind::Cb { .. }) => vpiCallback,
                 Some(Kind::Range { .. }) => vpiRange,
@@ -446,6 +575,9 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
         vpiDirection | vpiScalar | vpiVector | vpiSize | vpiSigned => {
             let v = match &kind {
                 Some(Kind::Var(v)) => &**v,
+                Some(Kind::GenArr { parent, base }) if property == vpiSize => {
+                    return gen_array_scopes(*parent, base).len() as i32;
+                }
                 Some(Kind::Range { left, right }) if property == vpiSize => {
                     return (left - right).abs() + 1;
                 }
@@ -490,6 +622,7 @@ pub extern "C" fn vpi_get64(_property: i32, _object: vpiHandle) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn vpi_get_str(property: i32, object: vpiHandle) -> *mut c_char {
     reset_error();
+    trace("vpi_get_str", i64::from(property), object);
     // SAFETY: user handle.
     let Some(h) = (unsafe { cast(object) }) else {
         return std::ptr::null_mut();
@@ -499,6 +632,10 @@ pub extern "C" fn vpi_get_str(property: i32, object: vpiHandle) -> *mut c_char {
         (vpiName, Kind::Scope(s)) => t.map(|t| last_component(&t.scopes[*s].name).to_owned()),
         (vpiFullName, Kind::Scope(s)) => t.map(|t| scope_fullname(&t.scopes[*s].name).to_owned()),
         (vpiDefName, Kind::Scope(s)) => t.map(|t| t.scopes[*s].defname.clone()),
+        (vpiName, Kind::GenArr { base, .. }) => Some(base.clone()),
+        (vpiFullName, Kind::GenArr { parent, base }) => t.map(|t| {
+            format!("{}.{}", scope_fullname(&t.scopes[*parent].name), base)
+        }),
         (vpiName, Kind::Var(v)) => t.map(|t| {
             let n = &t.vars[v.var].name;
             n.rsplit_once('.').map_or(n.clone(), |(_, m)| m.to_owned())

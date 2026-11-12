@@ -1173,6 +1173,10 @@ impl<'d> P1<'d> {
                             .declared_type()
                             .or_else(|| m.value_type())
                             .is_some_and(|t| declared_bit(&t)),
+                        vpi_kind: m
+                            .declared_type()
+                            .or_else(|| m.value_type())
+                            .map_or(0, |t| declared_vpi_kind(&t)),
                         ..VarAttrs::default()
                     };
                     let def = &mut self.out.defs[did];
@@ -3677,6 +3681,27 @@ fn declared_vcd_kw(t: &sv_lang::Type) -> u8 {
     } else if t.is_predefined_integer()
         && t.predefined_integer_kind() == sv_lang::PredefinedIntegerKind::Time
     {
+        1
+    } else {
+        0
+    }
+}
+
+/// The VPI object class of a variable declared with type `t` (`VarAttrs::vpi_kind`).
+fn declared_vpi_kind(t: &sv_lang::Type) -> u8 {
+    use sv_lang::PredefinedIntegerKind as P;
+    if t.is_enum() {
+        8
+    } else if t.is_predefined_integer() {
+        match t.predefined_integer_kind() {
+            P::Int => 2,
+            P::Integer => 3,
+            P::Byte => 4,
+            P::ShortInt => 5,
+            P::LongInt => 6,
+            P::Time => 7,
+        }
+    } else if declared_bit(t) {
         1
     } else {
         0

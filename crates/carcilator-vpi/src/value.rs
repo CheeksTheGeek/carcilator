@@ -258,7 +258,9 @@ pub fn format_ok(info: &VarInfo, fmt: i32, put: bool) -> bool {
             _ => false,
         },
         VarKind::Real => matches!(fmt, vpiRealVal | vpiSuppressVal),
-        VarKind::Str => matches!(fmt, vpiStringVal | vpiSuppressVal) && !put,
+        VarKind::Str => {
+            matches!(fmt, vpiStringVal | vpiSuppressVal) && !(put && (info.readonly || info.param))
+        }
         VarKind::Struct => false,
     }
 }
@@ -442,6 +444,19 @@ fn value_to_bits(vh: &VarH, info: &VarInfo, value: &Value) -> Option<BitVec> {
                 }
                 acc
             }
+        }
+        Value::Str(s) if info.kind == VarKind::Str => {
+            // A string variable takes the whole text (the NUL-free bytes, first character most
+            // significant), whatever its present length.
+            let n = s.len();
+            if n == 0 {
+                return Some(BitVec::zero(8));
+            }
+            let mut acc = BitVec::zero(n as u32 * 8);
+            for (k, &c) in s.iter().rev().enumerate() {
+                acc.set_slice(k as i64 * 8, &BitVec::from_u64(8, u64::from(c)));
+            }
+            acc
         }
         Value::Str(s) => {
             let mut acc = BitVec::zero(w);

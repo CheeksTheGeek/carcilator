@@ -100,6 +100,24 @@ pub mod op {
     pub const WILDX: u16 = 35;
     /// args `[h]` -> the source line of the first pending illegal hit (0: none).
     pub const ILLLINE: u16 = 36;
+    /// args `[h, cp, lo, hi, cond]`: `RANGE`, taken only when `cond` is nonzero (one candidate
+    /// value of a bin's `with` clause, IEEE 1800-2023 19.5.1.1).
+    pub const WRANGE: u16 = 37;
+    /// args `[h, scope, which]` -> covered (`which` 0) or total (1) bins of a coverpoint, a cross
+    /// (`SCOPE_CROSS + index`) or the whole instance (`SCOPE_GROUP`): `get_inst_coverage(c, t)`.
+    pub const COUNTS: u16 = 38;
+    /// text `[type name]`, args `[merge, scope, which]` -> the same, over every instance of the
+    /// type: `get_coverage(c, t)`.
+    pub const TCOUNTS: u16 = 39;
+    /// text `[type name]`, args `[merge, scope]` -> real: `get_coverage()` of one coverpoint or
+    /// cross over every instance of the type (19.11.3).
+    pub const TITEM_COV: u16 = 40;
+    /// text `[formal name]`, args `[h, value]`: the value a constructor argument had at `new`.
+    pub const ARGSET: u16 = 41;
+    /// text `[formal name]`, args `[h]` -> the stored value (0 if none): read when sampling.
+    pub const ARGGET: u16 = 42;
+    /// no args -> real: `$get_coverage()`, the overall coverage of all covergroup types.
+    pub const OVERALL: u16 = 43;
 }
 
 /// `OPT` scope of the covergroup itself.
@@ -155,6 +173,8 @@ enum Kind {
 #[derive(Clone, Debug, Default)]
 struct TItem {
     ranges: Vec<(i128, i128)>,
+    /// Repetition: kind (0 none, 1 `[*]`, 2 `[=]`, 3 `[->]`), minimum and maximum count.
+    rep: (u8, u128, u128),
 }
 
 #[derive(Clone, Debug)]
@@ -174,6 +194,8 @@ struct Bin {
     state: Vec<Vec<usize>>,
     /// The flattened alternatives of `seqs`.
     flat: Vec<Vec<TStep>>,
+    /// `flat` and `state` are built (an empty `flat` is then a bin with no sequence left).
+    flat_ready: bool,
     count: u64,
     file: String,
     line: u32,
@@ -336,6 +358,8 @@ struct Inst {
     pending: Vec<String>,
     finished: bool,
     strs: BTreeMap<u128, String>,
+    /// Constructor argument values by formal name (`op::ARGSET`).
+    cargs: BTreeMap<String, u128>,
     /// The module instance that constructed it (0: none; see [`op::OWNER`]).
     owner: u128,
     /// `type_option.merge_instances`: the instances of the type count as one.
@@ -647,6 +671,7 @@ impl Cp {
             seqs: d.seqs.clone(),
             state: Vec::new(),
             flat: Vec::new(),
+            flat_ready: false,
             count: 0,
             file: d.file.clone(),
             line: d.line,
@@ -683,6 +708,18 @@ impl Cp {
             {
                 // `bins auto[4];`: the values of the coverpoint.
                 ranges = vec![(dlo, dhi)];
+            }
+            if d.shape == 'a' && !d.seqs.is_empty() {
+                // `bins b[] = (..), (..)`: a bin for each bounded sequence the sets stand for
+                // (IEEE 1800-2023 19.5.2), named `b[v1=>v2]`.
+                for seq in &d.seqs {
+                    for (nm, items) in array_seqs(seq, dlo, dhi, max_bins as usize) {
+                        let mut b = mk(d, format!("{}[{}]", d.name, nm), Vec::new());
+                        b.seqs = vec![items];
+                        out.push(b);
+                    }
+                }
+                continue;
             }
             if d.shape != 'a' || !d.seqs.is_empty() {
                 let mut b = mk(d, d.name.clone(), ranges);
@@ -920,6 +957,31 @@ impl Inst {
                                     .any(|&(iv, im)| im & !m == 0 && (v ^ iv) & im == 0)
                         });
                     }
+                }
+            }
+            // A transition sequence of a bin that cannot match without also matching an ignored or
+            // illegal sequence is removed from the bin (IEEE 1800-2023 19.5.5, 19.5.6); a bin
+            // left with none holds no sequence and is excluded from coverage.
+            let excl_seqs: Vec<Vec<TStep>> = cp
+                .bins
+                .iter()
+                .filter(|b| b.kind != Kind::Normal)
+                .flat_map(|b| b.seqs.iter().flat_map(|q| flatten_seq(q)))
+                .collect();
+            if !excl_seqs.is_empty() {
+                for b in &mut cp.bins {
+                    if b.kind != Kind::Normal || b.deflt || b.seqs.is_empty() {
+                        continue;
+                    }
+                    b.flat = b
+                        .seqs
+                        .iter()
+                        .flat_map(|q| flatten_seq(q))
+                        .filter(|f| !f.is_empty() && !excl_seqs.iter().any(|x| seq_contains(f, x)))
+                        .collect();
+                    b.state = b.flat.iter().map(|_| Vec::new()).collect();
+                    b.flat_ready = true;
+                    b.live = !b.flat.is_empty();
                 }
             }
             cp.build_index();
@@ -1284,6 +1346,47 @@ impl Inst {
         opt(&self.opts, OPT_WEIGHT, 1) as i64
     }
 
+    /// Covered and total bins of one item (`SCOPE_GROUP`: all items of the instance).
+    fn item_parts(&self, scope: u128) -> (u64, u64) {
+        let one = |(c, t): (f64, f64)| (c as u64, t as u64);
+        if scope == SCOPE_GROUP {
+            let mut r = (0, 0);
+            for p in self
+                .cps
+                .iter()
+                .map(Self::cp_parts)
+                .chain(self.crosses.iter().map(Self::cross_parts))
+            {
+                let (c, t) = one(p);
+                r = (r.0 + c, r.1 + t);
+            }
+            r
+        } else if scope >= SCOPE_CROSS {
+            self.crosses
+                .get((scope - SCOPE_CROSS) as usize)
+                .map_or((0, 0), |x| one(Self::cross_parts(x)))
+        } else {
+            self.cps
+                .get(scope as usize)
+                .map_or((0, 0), |c| one(Self::cp_parts(c)))
+        }
+    }
+
+    /// Weight of one item (the instance's own for `SCOPE_GROUP`).
+    fn item_weight(&self, scope: u128) -> i64 {
+        if scope == SCOPE_GROUP {
+            self.weight()
+        } else if scope >= SCOPE_CROSS {
+            self.crosses
+                .get((scope - SCOPE_CROSS) as usize)
+                .map_or(1, |x| opt(&x.opts, OPT_WEIGHT, 1) as i64)
+        } else {
+            self.cps
+                .get(scope as usize)
+                .map_or(1, |c| opt(&c.opts, OPT_WEIGHT, 1) as i64)
+        }
+    }
+
     fn coverage(&mut self) -> f64 {
         if !self.finished {
             self.finish();
@@ -1301,41 +1404,155 @@ fn calculate(weighted: f64, weights: f64, weight: i64) -> f64 {
     weighted / weights
 }
 
-/// One step of a flattened transition sequence: the values that advance it, and the values that
-/// may be skipped (staying in place) before it matches, for `[->]` and `[=]` repeats.
+/// One step of a flattened transition sequence: the values that advance it, and the value sets
+/// a pending match may wait through: it stays at the step while the value is outside any of them
+/// (before each occurrence of a `[->]`/`[=]` item, and after a `[=]` item before the next one).
 #[derive(Clone, Debug)]
 struct TStep {
     ranges: Vec<(i128, i128)>,
-    /// Values a step may wait through: `Some(ranges)` stays while the value is outside them.
-    wait_outside: Option<Vec<(i128, i128)>>,
+    waits: Vec<Vec<(i128, i128)>>,
 }
 
 fn in_ranges(r: &[(i128, i128)], v: i128) -> bool {
     r.iter().any(|&(l, h)| l <= v && v <= h)
 }
 
-/// Flatten a transition sequence into plain steps. Verilator ignores repeat suffixes
-/// (`a [-> 2]` matches as `a`, t_covergroup_trans), so every item is one step.
+/// Most alternative step lists one transition set expands to (repeat ranges multiply).
+const MAX_ALTS: usize = 4096;
+
+/// Flatten a transition set into the plain step lists it stands for (IEEE 1800-2023 19.5.2):
+/// `x [*n:m]` is `n..m` consecutive copies of `x`; `x [->n:m]` is `n..m` occurrences of `x`, each
+/// preceded by any number of values other than `x`; `x [=n:m]` is the same followed, before the
+/// next item, by any number of values other than `x`.
 fn flatten_seq(seq: &[TItem]) -> Vec<Vec<TStep>> {
-    let steps = seq
-        .iter()
-        .map(|it| TStep {
-            ranges: it.ranges.clone(),
-            wait_outside: None,
+    let mut alts: Vec<Vec<TStep>> = vec![Vec::new()];
+    let mut trail: Option<Vec<(i128, i128)>> = None;
+    for it in seq {
+        let (kind, from, to) = it.rep;
+        let (from, to) = if kind == 0 {
+            (1usize, 1usize)
+        } else {
+            let f = usize::try_from(from).unwrap_or(usize::MAX).clamp(1, 4096);
+            (f, usize::try_from(to).unwrap_or(f).clamp(f, 4096))
+        };
+        let mut next: Vec<Vec<TStep>> = Vec::new();
+        for a in &alts {
+            for c in from..=to {
+                let mut v = a.clone();
+                for j in 0..c {
+                    let mut waits = Vec::new();
+                    if kind >= 2 {
+                        waits.push(it.ranges.clone());
+                    }
+                    if j == 0
+                        && let Some(t) = &trail
+                    {
+                        waits.push(t.clone());
+                    }
+                    v.push(TStep {
+                        ranges: it.ranges.clone(),
+                        waits,
+                    });
+                }
+                next.push(v);
+                if next.len() >= MAX_ALTS {
+                    break;
+                }
+            }
+        }
+        alts = next;
+        trail = (kind == 2).then(|| it.ranges.clone());
+    }
+    alts
+}
+
+/// The single-value sequences of one transition set for an array bin (`b[]`): the cross product
+/// of its items' values and consecutive repeat counts, with their `v1=>v2` names. An item with an
+/// unbounded repeat (`[->]`, `[=]`) stays one item (IEEE 1800-2023 19.5.2 makes that an error).
+fn array_seqs(seq: &[TItem], dlo: i128, dhi: i128, cap: usize) -> Vec<(String, Vec<TItem>)> {
+    let mut out: Vec<(Vec<String>, Vec<TItem>)> = vec![(Vec::new(), Vec::new())];
+    for it in seq {
+        let mut vals: Vec<i128> = Vec::new();
+        for &(l, h) in &it.ranges {
+            let (l, h) = (l.max(dlo), h.min(dhi));
+            if l <= h {
+                vals.extend(l..=h.min(l + cap as i128));
+            }
+        }
+        vals.sort_unstable();
+        vals.dedup();
+        let (kind, from, to) = it.rep;
+        let (from, to) = if kind == 1 {
+            let f = usize::try_from(from).unwrap_or(1).clamp(1, 4096);
+            (f, usize::try_from(to).unwrap_or(f).clamp(f, 4096))
+        } else {
+            (1, 1)
+        };
+        let mut next = Vec::new();
+        for (names, items) in &out {
+            for &v in &vals {
+                for c in from..=to {
+                    let mut n = names.clone();
+                    let mut i = items.clone();
+                    for _ in 0..c {
+                        n.push(v.to_string());
+                        i.push(TItem {
+                            ranges: vec![(v, v)],
+                            rep: if kind >= 2 { it.rep } else { (0, 1, 1) },
+                        });
+                    }
+                    next.push((n, i));
+                    if next.len() >= cap {
+                        break;
+                    }
+                }
+            }
+        }
+        out = next;
+    }
+    out.into_iter().map(|(n, i)| (n.join("=>"), i)).collect()
+}
+
+/// Does every match of `seq` contain a match of `x` (some window of `seq` whose steps' values all
+/// lie inside the steps of `x`)? Waiting steps match unbounded gaps, so they never qualify.
+fn seq_contains(seq: &[TStep], x: &[TStep]) -> bool {
+    if x.is_empty() || x.len() > seq.len() || x.iter().chain(seq).any(|t| !t.waits.is_empty()) {
+        return false;
+    }
+    let inside = |a: &[(i128, i128)], b: &[(i128, i128)]| {
+        a.iter().all(|&(l, h)| {
+            // [l, h] must be covered by the union of the ranges of b.
+            let mut at = l;
+            loop {
+                match b
+                    .iter()
+                    .filter(|&&(bl, bh)| bl <= at && at <= bh)
+                    .map(|&(_, bh)| bh)
+                    .max()
+                {
+                    Some(e) if e >= h => return true,
+                    Some(e) => at = e + 1,
+                    None => return false,
+                }
+            }
         })
-        .collect();
-    vec![steps]
+    };
+    (0..=seq.len() - x.len())
+        .any(|k| (0..x.len()).all(|j| inside(&seq[k + j].ranges, &x[j].ranges)))
 }
 
 /// Advance the partial matches of a transition bin on a new value; true when it completed.
 fn trans_step(b: &mut Bin, kv: i128, _prev: Option<i128>, _signed: bool, _width: u32) -> bool {
-    if b.state.is_empty() {
+    if !b.flat_ready {
         for seq in &b.seqs {
             for flat in flatten_seq(seq) {
-                b.flat.push(flat);
+                if !flat.is_empty() {
+                    b.flat.push(flat);
+                }
             }
         }
         b.state = b.flat.iter().map(|_| Vec::new()).collect();
+        b.flat_ready = true;
     }
     let mut done = false;
     for (si, flat) in b.flat.iter().enumerate() {
@@ -1349,12 +1566,8 @@ fn trans_step(b: &mut Bin, kv: i128, _prev: Option<i128>, _signed: bool, _width:
                 } else {
                     next.push(pos + 1);
                 }
-            } else if pos > 0
-                && step
-                    .wait_outside
-                    .as_ref()
-                    .is_some_and(|w| !in_ranges(w, kv))
-            {
+            }
+            if pos > 0 && step.waits.iter().any(|w| !in_ranges(w, kv)) {
                 next.push(pos);
             }
         }
@@ -1464,6 +1677,21 @@ impl CovDb {
                 if let Some(inst) = self.inst(arg(0)) {
                     let (scope, k, v) = (arg(1), arg(2), arg(3));
                     if scope == SCOPE_GROUP {
+                        // A group `at_least` assigned after construction reaches the items that
+                        // took the group's value (`finish` copied it into them).
+                        if k == OPT_AT_LEAST && inst.finished {
+                            let old = opt(&inst.opts, OPT_AT_LEAST, 1);
+                            for cp in &mut inst.cps {
+                                if opt(&cp.opts, OPT_AT_LEAST, old) == old {
+                                    cp.opts.insert(k, v);
+                                }
+                            }
+                            for x in &mut inst.crosses {
+                                if opt(&x.opts, OPT_AT_LEAST, old) == old {
+                                    x.opts.insert(k, v);
+                                }
+                            }
+                        }
                         inst.opts.insert(k, v);
                     } else if scope >= SCOPE_CROSS {
                         if let Some(x) = inst.crosses.get_mut((scope - SCOPE_CROSS) as usize) {
@@ -1545,7 +1773,10 @@ impl CovDb {
                 }
                 Ret::Void
             }
-            op::RANGE | op::WILD | op::WILDX | op::TSEQ | op::TITEM => {
+            op::RANGE | op::WRANGE | op::WILD | op::WILDX | op::TSEQ | op::TITEM => {
+                if opc == op::WRANGE && arg(4) == 0 {
+                    return Ret::Void;
+                }
                 if let Some(cp) = self
                     .inst(arg(0))
                     .and_then(|i| i.cps.get_mut(arg(1) as usize))
@@ -1561,7 +1792,7 @@ impl CovDb {
                     let _ = signed;
                     if let Some(d) = cp.decls.last_mut() {
                         match opc {
-                            op::RANGE => {
+                            op::RANGE | op::WRANGE => {
                                 if let Some(it) = d.seqs.last_mut().and_then(|s| s.last_mut()) {
                                     it.ranges.push((klo, khi));
                                 } else {
@@ -1573,7 +1804,10 @@ impl CovDb {
                             op::TSEQ => d.seqs.push(Vec::new()),
                             _ => {
                                 if let Some(s) = d.seqs.last_mut() {
-                                    s.push(TItem { ranges: Vec::new() });
+                                    s.push(TItem {
+                                        ranges: Vec::new(),
+                                        rep: (lo as u8, hi, arg(4)),
+                                    });
                                 }
                             }
                         }
@@ -1667,6 +1901,18 @@ impl CovDb {
                 }
                 Ret::Void
             }
+            op::OVERALL => Ret::Real(self.overall_coverage()),
+            op::ARGSET => {
+                if let Some(i) = self.inst(arg(0)) {
+                    i.cargs.insert(field(text, 0).to_string(), arg(1));
+                }
+                Ret::Void
+            }
+            op::ARGGET => Ret::Int(
+                self.inst(arg(0))
+                    .and_then(|i| i.cargs.get(field(text, 0)).copied())
+                    .unwrap_or(0) as u64,
+            ),
             op::OPT_STR => {
                 if let Some(i) = self.inst(arg(0)) {
                     i.strs.insert(arg(2), field(text, 0).to_string());
@@ -1766,6 +2012,7 @@ impl CovDb {
             op::SETNAME => {
                 if let Some(i) = self.inst(arg(0)) {
                     i.inst_name = field(text, 0).to_string();
+                    i.strs.insert(OPT_NAME, i.inst_name.clone());
                 }
                 Ret::Void
             }
@@ -1784,10 +2031,121 @@ impl CovDb {
                         .get(scope as usize)
                         .map_or((0.0, 0.0), Inst::cp_parts)
                 };
-                Ret::Real(if t == 0.0 { 0.0 } else { 100.0 * c / t })
+                let wt = if scope >= SCOPE_CROSS {
+                    inst.crosses
+                        .get((scope - SCOPE_CROSS) as usize)
+                        .map_or(1, |x| opt(&x.opts, OPT_WEIGHT, 1) as i64)
+                } else {
+                    inst.cps
+                        .get(scope as usize)
+                        .map_or(1, |c| opt(&c.opts, OPT_WEIGHT, 1) as i64)
+                };
+                Ret::Real(calculate(100.0 * c, t, wt))
+            }
+            op::COUNTS => {
+                let Some(inst) = self.inst(arg(0)) else {
+                    return Ret::Int(0);
+                };
+                inst.finish();
+                let (c, t) = inst.item_parts(arg(1));
+                Ret::Int(if arg(2) == 0 { c } else { t })
+            }
+            op::TCOUNTS => {
+                let (c, t) = self.type_parts(field(text, 0), arg(0) != 0, arg(1));
+                Ret::Int(if arg(2) == 0 { c } else { t })
+            }
+            op::TITEM_COV => {
+                Ret::Real(self.type_item_coverage(field(text, 0), arg(0) != 0, arg(1)))
             }
             _ => Ret::Void,
         }
+    }
+
+    /// `$get_coverage()`: the type coverages of all covergroup types weighted by their type
+    /// weights; a type with no live item does not contribute, and none left gives 100.0
+    /// (IEEE 1800-2023 19.11).
+    fn overall_coverage(&mut self) -> f64 {
+        let mut types: Vec<(String, bool, i64)> = Vec::new();
+        for i in &self.insts {
+            if !types.iter().any(|t| t.0 == i.tyname) {
+                types.push((i.tyname.clone(), i.merge, i.type_weight));
+            }
+        }
+        let (mut sum, mut ws) = (0.0, 0.0);
+        for (tn, merge, tw) in types {
+            let mut live = false;
+            for i in self.insts.iter_mut().filter(|i| i.tyname == tn) {
+                i.finish();
+                live |= i.sums().1 != 0.0;
+            }
+            if !live {
+                continue;
+            }
+            let c = self.type_coverage(&tn, merge, tw);
+            sum += tw as f64 * c;
+            ws += tw as f64;
+        }
+        if ws == 0.0 { 100.0 } else { sum / ws }
+    }
+
+    /// Covered and total bins of an item over the instances of a type (merged: of the union).
+    fn type_parts(&mut self, tyname: &str, merge: bool, scope: u128) -> (u64, u64) {
+        let mut it = self.insts.iter_mut().filter(|i| i.tyname == tyname);
+        let Some(first) = it.next() else {
+            return (0, 0);
+        };
+        first.finish();
+        if merge {
+            let mut m = first.clone();
+            for o in it {
+                o.finish();
+                m.add_hits(o);
+            }
+            return m.item_parts(scope);
+        }
+        let mut r = first.item_parts(scope);
+        for o in it {
+            o.finish();
+            let (c, t) = o.item_parts(scope);
+            r = (r.0 + c, r.1 + t);
+        }
+        r
+    }
+
+    /// `get_coverage()` of one coverpoint or cross over the instances of a type: the average of
+    /// the instances' item coverage weighted by the item's weight there, or the coverage of the
+    /// merged item (IEEE 1800-2023 19.11.3).
+    fn type_item_coverage(&mut self, tyname: &str, merge: bool, scope: u128) -> f64 {
+        let mut it = self.insts.iter_mut().filter(|i| i.tyname == tyname);
+        let Some(first) = it.next() else {
+            return 0.0;
+        };
+        first.finish();
+        let wt = first.item_weight(scope);
+        if merge {
+            let mut m = first.clone();
+            for o in it {
+                o.finish();
+                m.add_hits(o);
+            }
+            let (c, t) = m.item_parts(scope);
+            return calculate(100.0 * c as f64, t as f64, wt);
+        }
+        let (mut sum, mut ws) = (0.0, 0.0);
+        let mut acc = |i: &Inst| {
+            let (c, t) = i.item_parts(scope);
+            if t != 0 {
+                let w = i.item_weight(scope) as f64;
+                sum += w * (c as f64 / t as f64);
+                ws += w;
+            }
+        };
+        acc(first);
+        for o in it {
+            o.finish();
+            acc(o);
+        }
+        calculate(100.0 * sum, ws, wt)
     }
 
     fn type_coverage(&mut self, tyname: &str, merge: bool, tweight: i64) -> f64 {

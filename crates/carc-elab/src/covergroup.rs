@@ -22,8 +22,12 @@ use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
 
 /// A resolved `option.x` reference.
 enum OptRef {
-    /// Instance option: handle, key, is a string option.
-    Inst(ValueId, u128, bool),
+    /// Instance option: handle, `OPT` scope, key, is a string option.
+    Inst(ValueId, u128, u128, bool),
+    /// A type option that is fixed by the declaration: a string (`comment`).
+    TypeStr(String),
+    /// A type option that is fixed by the declaration: an integer (`strobe`).
+    TypeConst(u128),
     /// Type option: type name, key, declared value.
     Type(String, u128, u128),
 }
@@ -141,6 +145,38 @@ fn opt_rhs<'d>(o: sv_lang::CoverageOption<'d>) -> Option<Expression<'d>> {
 
 /// A coverpoint whose expression has a type (an implicit coverpoint of a cross item that names
 /// no variable has none: Verilator drops it).
+/// A constant integer expression as a mathematical integer (sign-extended by its own type).
+fn cov_const_int(e: Expression<'_>) -> Option<i128> {
+    let e = cov_unconverted(e);
+    let (v, unk, w) = const_planes(e)?;
+    if unk != 0 {
+        return None;
+    }
+    let signed = e.expr_type().is_some_and(|t| t.is_signed());
+    Some(
+        if signed && (1..128).contains(&w) && v >> (w - 1) & 1 == 1 {
+            (v as i128) - (1i128 << w)
+        } else {
+            v as i128
+        },
+    )
+}
+
+/// The `item` iterator of a bin `with` expression.
+fn cov_find_item<'d>(e: Expression<'d>) -> Option<Symbol<'d>> {
+    if e.kind() == EK::NamedValue
+        && let Some(s) = e.referenced_symbol()
+        && s.kind() == YK::Iterator
+    {
+        return Some(s);
+    }
+    e.as_sem_node()
+        .children()
+        .into_iter()
+        .filter_map(|c| c.as_expression())
+        .find_map(cov_find_item)
+}
+
 fn cov_cp_ok(cp: Symbol<'_>) -> bool {
     let Some(e) = cp.coverpoint_coverage_expr() else {
         return false;
@@ -365,6 +401,25 @@ fn cov_real_const(mut e: Expression<'_>) -> Option<f64> {
     }
 }
 
+/// A constant string expression: a string literal, possibly converted, or a string constant.
+fn cov_const_str(mut e: Expression<'_>) -> Option<String> {
+    loop {
+        if e.kind() == EK::StringLiteral {
+            return e.string_literal_value();
+        }
+        if let Some(s) = e
+            .constant_value()
+            .and_then(|c| c.as_str().map(str::to_string))
+        {
+            return Some(s);
+        }
+        if e.kind() != EK::Conversion {
+            return None;
+        }
+        e = e.operands().first().copied()?;
+    }
+}
+
 /// `e` without the implicit conversions to the coverpoint type around it.
 fn cov_unconverted(mut e: Expression<'_>) -> Expression<'_> {
     // `'1` takes its width and signing from the context: keep the conversion.
@@ -422,7 +477,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     }
 
     /// One `SysFn::Cov` call.
-    fn cov_call_op(&mut self, opc: u16, text: &str, args: &[ValueId], ret: TypeId) -> ValueId {
+    pub(crate) fn cov_call_op(
+        &mut self,
+        opc: u16,
+        text: &str,
+        args: &[ValueId],
+        ret: TypeId,
+    ) -> ValueId {
         let a = args.iter().map(|v| Arg::Val(*v)).collect();
         self.b.emit(
             ret,
@@ -664,6 +725,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let c_wr = self.cov_konst(u128::from(self.cx.mode.coverage));
         let owner = self.cov_owner_token(cg, &tyname, &t);
         let c_max = self.cov_konst(u128::from(self.cx.mode.cov_max_bins));
+        let void_ty = self.b.types().void();
         let h = self.cov_call_op(
             op::NEW,
             &format!("{tyname}{SEP}{file}"),
@@ -671,6 +733,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             i32t,
         );
         let hv = self.cov_u128_of(h);
+        // Keep the constructor arguments the coverpoint expressions read when sampling (`ref`
+        // formals are read through their actual, see `cov_bind_ctor_args`).
+        for (f, a) in formals.iter().zip(actuals.iter()) {
+            if f.formal_argument_direction() == sv_lang::ArgumentDirection::Ref {
+                self.cx.cov_refs.insert((cg.id(), f.name().to_string()), *a);
+                continue;
+            }
+            let Some(&(l, lty)) = self.locals.get(&f.id()) else {
+                continue;
+            };
+            if !f
+                .declared_type()
+                .or_else(|| f.value_type())
+                .is_some_and(|t| t.is_integral() && t.bit_width() <= 64)
+            {
+                continue;
+            }
+            let u128t = self.cov_u128();
+            let v = self.b.read(carc_ir::Place::Local(l), lty);
+            let v = self.fit(v, u128t);
+            self.cov_call_op(op::ARGSET, f.name(), &[hv, v], void_ty);
+        }
         // Group options.
         for o in body.covergroup_options() {
             self.cov_option(hv, cov::SCOPE_GROUP, o);
@@ -845,6 +929,27 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             "at_least" => cov::OPT_AT_LEAST,
             "auto_bin_max" => cov::OPT_AUTO_BIN_MAX,
             "per_instance" => cov::OPT_PER_INSTANCE,
+            "name" | "comment" => {
+                // A string option of the covergroup (a coverpoint's or cross's own comment is
+                // not kept).
+                if scope != cov::SCOPE_GROUP {
+                    return;
+                }
+                let Some(e) = opt_rhs(o) else { return };
+                let Some(text) = cov_const_str(e) else {
+                    self.unsup(e.source_range(), "non-constant covergroup string option");
+                    return;
+                };
+                let s = self.cov_konst(scope);
+                let k = self.cov_konst(if o.name() == "name" {
+                    cov::OPT_NAME
+                } else {
+                    cov::OPT_COMMENT
+                });
+                let void = self.b.types().void();
+                self.cov_call_op(op::OPT_STR, &text, &[hv, s, k], void);
+                return;
+            }
             _ => return,
         };
         let Some(e) = opt_rhs(o) else { return };
@@ -1007,8 +1112,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             void,
         );
         let wild = flags & cov::BIN_WILDCARD != 0;
-        for v in b.coverage_bin_values() {
-            self.cov_bin_value(hv, cpi, v, w, signed, wild);
+        if let Some(we) = b.coverage_bin_with_expr() {
+            self.cov_with_values(hv, cpi, b, we, w, signed, wild);
+        } else if let Some(se) = b.coverage_bin_set_coverage_expr().filter(|se| {
+            se.expr_type()
+                .is_some_and(|t| !t.is_error() && !t.is_integral())
+        }) {
+            self.cov_set_values(hv, cpi, se);
+        } else {
+            for v in b.coverage_bin_values() {
+                self.cov_bin_value(hv, cpi, v, w, signed, wild);
+            }
         }
         for set in b.coverage_bin_trans_sets() {
             self.cov_call_op(op::TSEQ, "", &[hv, cpi], void);
@@ -1032,9 +1146,251 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let tv = self.cov_konst(to);
                 self.cov_call_op(op::TITEM, "", &[hv, cpi, rkv, fv, tv], void);
                 for it in r.items() {
-                    self.cov_bin_value(hv, cpi, it, w, signed, false);
+                    if wild {
+                        self.cov_wild_item(hv, cpi, it, w, signed);
+                    } else {
+                        self.cov_bin_value(hv, cpi, it, w, signed, false);
+                    }
                 }
             }
+        }
+    }
+
+    /// `bins b[] = arr;` (19.5.1.2): the elements of the array expression, read when the
+    /// covergroup instance is constructed, are the values of the bin.
+    fn cov_set_values(&mut self, hv: ValueId, cpi: ValueId, se: Expression<'d>) {
+        use carc_ir::{BinOp, Type as T, WriteKind};
+        let void = self.b.types().void();
+        let u128t = self.cov_u128();
+        let sp = se.source_range();
+        let Some((base, aty)) = self.place(se) else {
+            self.unsup(sp, "covergroup bin set expression that is not a variable");
+            return;
+        };
+        let (elem, range) = match self.b.types().get(aty).clone() {
+            T::Unpacked { elem, range } => (elem, Some(range)),
+            T::Dynamic { elem } | T::Queue { elem, .. } => (elem, None),
+            _ => {
+                self.unsup(sp, "covergroup bin set expression of this type");
+                return;
+            }
+        };
+        let int = self.b.types().bits(32, true, false);
+        let var = carc_ir::Place::Local(self.b.local("__Vcovi", int));
+        let (cond, body, step, exit) = (
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+        );
+        let start = match &range {
+            Some(r) => self.b.sint(32, i64::from(r.left)),
+            None => self.b.sint(32, 0),
+        };
+        self.b.write(var.clone(), start, WriteKind::Blocking);
+        self.b.jump(cond);
+        self.b.switch_to(cond);
+        let cur = self.b.read(var.clone(), int);
+        let c = match &range {
+            Some(r) => {
+                let rt = self.b.sint(32, i64::from(r.right));
+                let op = if r.left >= r.right {
+                    BinOp::Ge
+                } else {
+                    BinOp::Le
+                };
+                self.b.bin(op, cur, rt)
+            }
+            None => {
+                let size = self.b.emit(
+                    int,
+                    Op::Agg {
+                        op: carc_ir::AggOp::Size,
+                        target: base.clone(),
+                        args: vec![],
+                        with: None,
+                    },
+                );
+                self.b.bin(BinOp::Lt, cur, size)
+            }
+        };
+        self.b.branch(c, body, exit);
+        self.b.switch_to(body);
+        let at = self.b.read(var.clone(), int);
+        let ev = self
+            .b
+            .read(carc_ir::BodyBuilder::index(base.clone(), at), elem);
+        let v = self.fit(ev, u128t);
+        self.cov_call_op(op::RANGE, "", &[hv, cpi, v, v], void);
+        self.b.jump(step);
+        self.b.switch_to(step);
+        let cur = self.b.read(var.clone(), int);
+        let d = match &range {
+            Some(r) if r.left >= r.right => -1,
+            _ => 1,
+        };
+        let one = self.b.sint(32, d);
+        let n = self.b.bin(BinOp::Add, cur, one);
+        let n = self.fit(n, int);
+        self.b.write(var, n, WriteKind::Blocking);
+        self.b.jump(cond);
+        self.b.switch_to(exit);
+    }
+
+    /// The values of a bin with a `with (expr)` clause: every candidate value of the bin's
+    /// set (constant bounds) for which `expr` holds, with `item` bound to the candidate
+    /// (IEEE 1800-2023 19.5.1.1). The filter is lowered once per candidate, so it may read
+    /// covergroup arguments; each candidate is a `WRANGE` taken only when its filter is true.
+    #[allow(clippy::too_many_arguments)]
+    fn cov_with_values(
+        &mut self,
+        hv: ValueId,
+        cpi: ValueId,
+        b: Symbol<'d>,
+        we: Expression<'d>,
+        w: u32,
+        signed: bool,
+        wild: bool,
+    ) {
+        const MAX_CANDIDATES: i128 = 1 << 16;
+        let void = self.b.types().void();
+        let u128t = self.cov_u128();
+        let span = we.source_range();
+        // The filter may not mention `item` (`b[] = cp with (f++ >= 0)`): it is still evaluated once
+        // per candidate.
+        let item_place = match cov_find_item(we) {
+            Some(item) => match self.sym_place(item, span) {
+                Some(p) => Some(p),
+                None => return,
+            },
+            None => None,
+        };
+        let mut cands: Vec<i128> = vec![];
+        let mut vals: Vec<Expression<'d>> = b.coverage_bin_values().collect();
+        if vals.is_empty() && b.coverage_bin_is_array() {
+            // `bins b[N] with (...)`: the values of the coverpoint itself.
+            if w >= 17 {
+                self.unsup(span, "covergroup bin with clause over a wide coverpoint");
+                return;
+            }
+            let (lo, hi) = if signed {
+                (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
+            } else {
+                (0, (1i128 << w) - 1)
+            };
+            cands.extend(lo..=hi);
+            vals.clear();
+        }
+        for v in vals {
+            if wild
+                && v.kind() != EK::ValueRange
+                && w < 64
+                && let Some((val, unk, _)) = const_planes(cov_unconverted(v))
+                && unk != 0
+            {
+                // A wildcard pattern: every value it matches is a candidate.
+                let full = (1u128 << w) - 1;
+                let free = unk & full;
+                if free.count_ones() > 16 {
+                    self.unsup(
+                        v.source_range(),
+                        "wildcard bin with clause over more than 16 wildcard bits",
+                    );
+                    return;
+                }
+                let mut sub = free;
+                loop {
+                    cands.push(((val & full & !free) | sub) as i128);
+                    if sub == 0 {
+                        break;
+                    }
+                    sub = (sub - 1) & free;
+                }
+                continue;
+            }
+            let (lo, hi) = if v.kind() == EK::ValueRange {
+                let ops = v.operands();
+                let [l, r] = ops[..] else { continue };
+                (cov_const_int(l), cov_const_int(r))
+            } else {
+                let c = cov_const_int(v);
+                (c, c)
+            };
+            let (Some(lo), Some(hi)) = (lo, hi) else {
+                self.unsup(
+                    v.source_range(),
+                    "covergroup bin with clause over non-constant values",
+                );
+                return;
+            };
+            if hi < lo {
+                continue;
+            }
+            if hi - lo >= MAX_CANDIDATES || cands.len() as i128 + (hi - lo) >= MAX_CANDIDATES {
+                self.unsup(
+                    v.source_range(),
+                    "covergroup bin with clause over more than 65536 candidate values",
+                );
+                return;
+            }
+            cands.extend(lo..=hi);
+        }
+        for c in cands {
+            let k = self.cov_konst(c as u128);
+            if let Some((place, ity)) = &item_place {
+                let kv = self.fit(k, *ity);
+                self.b
+                    .write(place.clone(), kv, carc_ir::WriteKind::Blocking);
+            }
+            let cond = self.expr(we);
+            let cond = self.fit(cond, u128t);
+            self.cov_call_op(op::WRANGE, "", &[hv, cpi, k, k, cond], void);
+        }
+    }
+
+    /// An item of a wildcard transition (`2'b0x => 2'b1x`): X, Z and ? bits match both values
+    /// (IEEE 1800-2023 19.5.4), so the item stands for every value the pattern covers.
+    fn cov_wild_item(
+        &mut self,
+        hv: ValueId,
+        cpi: ValueId,
+        v: Expression<'d>,
+        w: u32,
+        signed: bool,
+    ) {
+        let void = self.b.types().void();
+        let Some((val, unk, _)) = const_planes(cov_unconverted(v)) else {
+            self.cov_bin_value(hv, cpi, v, w, signed, false);
+            return;
+        };
+        if v.kind() == EK::ValueRange || w >= 128 {
+            self.cov_bin_value(hv, cpi, v, w, signed, false);
+            return;
+        }
+        let full = (1u128 << w) - 1;
+        let free = unk & full;
+        if free.count_ones() > 12 {
+            self.unsup(
+                v.source_range(),
+                "wildcard transition item with more than 12 wildcard bits",
+            );
+            return;
+        }
+        let base = val & full & !free;
+        let mut sub = free;
+        loop {
+            let raw = base | sub;
+            let x = if signed && raw >> (w - 1) & 1 == 1 {
+                (raw as i128 - (1i128 << w)) as u128
+            } else {
+                raw
+            };
+            let k = self.cov_konst(x);
+            self.cov_call_op(op::RANGE, "", &[hv, cpi, k, k], void);
+            if sub == 0 {
+                break;
+            }
+            sub = (sub - 1) & free;
         }
     }
 
@@ -1334,7 +1690,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if o.kind() != YK::ClassProperty || !matches!(o.name(), "option" | "type_option") {
             return None;
         }
-        let body = o.parent().filter(|b| b.kind() == YK::CovergroupBody)?;
+        // The property belongs to the covergroup, or to one of its coverpoints or crosses.
+        let owner = o.parent()?;
+        let item = matches!(owner.kind(), YK::Coverpoint | YK::CoverCross).then_some(owner);
+        let body = if item.is_some() {
+            owner.parent()?
+        } else {
+            owner
+        };
+        let body = Some(body).filter(|b| b.kind() == YK::CovergroupBody)?;
         let cg = body.parent().filter(|c| c.kind() == YK::CovergroupType)?;
         if o.name() == "type_option" {
             // Type options belong to the type: no instance needed.
@@ -1343,6 +1707,24 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 "weight" => cov::OPT_WEIGHT,
                 "goal" => cov::OPT_GOAL,
                 "merge_instances" => cov::OPT_MERGE,
+                "comment" => {
+                    let text = body
+                        .covergroup_options()
+                        .filter(|op| op.is_type_option() && op.name() == "comment")
+                        .find_map(opt_rhs)
+                        .and_then(cov_const_str)
+                        .unwrap_or_default();
+                    return Some(OptRef::TypeStr(text));
+                }
+                "strobe" => {
+                    let v = body
+                        .covergroup_options()
+                        .filter(|op| op.is_type_option() && op.name() == "strobe")
+                        .find_map(opt_rhs)
+                        .and_then(const_planes)
+                        .map_or(0, |(v, _, _)| v);
+                    return Some(OptRef::TypeConst(v));
+                }
                 _ => return None,
             };
             let declared = body
@@ -1362,7 +1744,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             return Some(OptRef::Type(self.cov_type_name(cg), key, declared));
         }
         let recv = inner.operands().first().copied()?;
-        if !recv.expr_type()?.canonical().is_covergroup() {
+        let (inst_recv, scope) = match item {
+            // `cg_inst.cp.option.weight`: the receiver is the item of an instance.
+            Some(it) => {
+                let base = (recv.kind() == EK::MemberAccess)
+                    .then(|| recv.operands().first().copied())
+                    .flatten()?;
+                (base, self.cov_item_scope(body, it)?)
+            }
+            None => (recv, cov::SCOPE_GROUP),
+        };
+        if !inst_recv.expr_type()?.canonical().is_covergroup() {
             return None;
         }
         let (key, is_str) = match f.name() {
@@ -1376,9 +1768,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             "comment" => (cov::OPT_COMMENT, true),
             _ => return None,
         };
-        let h = self.expr(recv);
+        let h = self.expr(inst_recv);
         let hv = self.cov_u128_of(h);
-        Some(OptRef::Inst(hv, key, is_str))
+        Some(OptRef::Inst(hv, scope, key, is_str))
     }
 
     /// Read of an option.
@@ -1392,8 +1784,16 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let v = self.cov_call_op(op::TOPT_GET, &tn, &[k, d], i32t);
                 self.fit(v, ty)
             }
-            OptRef::Inst(hv, key, is_str) => {
-                let s = self.cov_konst(cov::SCOPE_GROUP);
+            OptRef::TypeStr(text) => {
+                let st = self.b.types().string();
+                self.b.konst(st, Const::Str(text))
+            }
+            OptRef::TypeConst(v) => {
+                let k = self.cov_konst(v);
+                self.fit(k, ty)
+            }
+            OptRef::Inst(hv, scope, key, is_str) => {
+                let s = self.cov_konst(scope);
                 let k = self.cov_konst(key);
                 if is_str {
                     let st = self.b.types().string();
@@ -1421,14 +1821,20 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let v = self.cov_arg_expr(rhs);
                 self.cov_call_op(op::TOPT_SET, &tn, &[k, v], void);
             }
-            OptRef::Inst(hv, key, is_str) => {
-                let s = self.cov_konst(cov::SCOPE_GROUP);
+            OptRef::TypeStr(_) | OptRef::TypeConst(_) => {
+                self.unsup(
+                    lhs.source_range(),
+                    "assignment to this covergroup type option",
+                );
+            }
+            OptRef::Inst(hv, scope, key, is_str) => {
+                let s = self.cov_konst(scope);
                 let k = self.cov_konst(key);
                 if is_str {
-                    let text = rhs
-                        .constant_value()
-                        .and_then(|c| c.as_str().map(str::to_string))
-                        .unwrap_or_default();
+                    let Some(text) = cov_const_str(rhs) else {
+                        self.unsup(rhs.source_range(), "non-constant covergroup string option");
+                        return Some(self.poison(ty));
+                    };
                     self.cov_call_op(op::OPT_STR, &text, &[hv, s, k], void);
                 } else {
                     let v = self.cov_arg_expr(rhs);
@@ -1447,6 +1853,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         ty: TypeId,
     ) -> Option<ValueId> {
         let parent = sub.parent()?;
+        if matches!(parent.kind(), YK::Coverpoint | YK::CoverCross) {
+            return self.cov_item_method(e, sub, parent, ty);
+        }
         if parent.kind() != YK::CovergroupBody {
             return None;
         }
@@ -1508,6 +1917,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             "get_inst_coverage" => {
                 let real = self.b.types().real();
                 let r = self.cov_call_op(op::INST_COV, "", &[hv], real);
+                let sc = self.cov_konst(cov::SCOPE_GROUP);
+                self.cov_store_counts(e, |s, which| {
+                    let wv = s.cov_konst(which);
+                    let i32t = s.b.types().bits(32, false, false);
+                    s.cov_call_op(op::COUNTS, "", &[hv, sc, wv], i32t)
+                });
                 self.convert(r, ty)
             }
             "get_coverage" => {
@@ -1517,6 +1932,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let w = self.cov_konst(tw);
                 let tn = self.cov_type_name(cg);
                 let r = self.cov_call_op(op::TYPE_COV, &tn, &[m, w], real);
+                let sc = self.cov_konst(cov::SCOPE_GROUP);
+                self.cov_store_counts(e, |s, which| {
+                    let wv = s.cov_konst(which);
+                    let i32t = s.b.types().bits(32, false, false);
+                    s.cov_call_op(op::TCOUNTS, &tn, &[m, sc, wv], i32t)
+                });
                 self.convert(r, ty)
             }
             "start" | "stop" => {
@@ -1524,12 +1945,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 self.cov_call_op(opc, "", &[hv], void)
             }
             "set_inst_name" => {
-                let nm = e
-                    .operands()
-                    .last()
-                    .and_then(|a| a.constant_value())
-                    .and_then(|c| c.as_str().map(str::to_string))
-                    .unwrap_or_default();
+                let Some(nm) = e.operands().last().copied().and_then(cov_const_str) else {
+                    self.unsup(sp, "set_inst_name with a non-constant name");
+                    return Some(self.poison(ty));
+                };
                 self.cov_call_op(op::SETNAME, &nm, &[hv], void)
             }
             _ => {
@@ -1537,6 +1956,111 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 self.poison(ty)
             }
         })
+    }
+
+    /// The `(ref int covered, ref int total)` arguments of `get_coverage` / `get_inst_coverage`
+    /// (IEEE 1800-2023 19.9): when the call has them, `counts(0)` and `counts(1)` are stored.
+    fn cov_store_counts(
+        &mut self,
+        e: Expression<'d>,
+        mut counts: impl FnMut(&mut Self, u128) -> ValueId,
+    ) {
+        let ops = e.operands();
+        if ops.len() < 2 {
+            return;
+        }
+        for (k, a) in ops[ops.len() - 2..].iter().enumerate() {
+            let a = crate::defs::lvalue_of(*a);
+            // An omitted argument is filled with its (constant) default.
+            if a.kind() == EK::IntegerLiteral {
+                continue;
+            }
+            let Some((pl, pty)) = self.place(a) else {
+                continue;
+            };
+            let v = counts(self, k as u128);
+            let v = self.fit(v, pty);
+            self.b.write(pl, v, carc_ir::WriteKind::Blocking);
+        }
+    }
+
+    /// The `OPT` scope of a coverpoint or cross of a covergroup body (its index among the
+    /// items `cov_decl_*` declare), or `None` for one that is not declared.
+    fn cov_item_scope(&self, body: Symbol<'d>, item: Symbol<'d>) -> Option<u128> {
+        let (mut cps, mut crosses) = (0u128, 0u128);
+        let mut idx: std::collections::HashSet<sv_lang::SymbolId> = Default::default();
+        for m in body.members() {
+            match m.kind() {
+                YK::Coverpoint if cov_cp_ok(m) => {
+                    if m.id() == item.id() {
+                        return Some(cps);
+                    }
+                    idx.insert(m.id());
+                    cps += 1;
+                }
+                YK::CoverCross => {
+                    let all: Vec<_> = m.cover_cross_targets().collect();
+                    if all.is_empty() || !all.iter().all(|t| idx.contains(&t.id())) {
+                        continue;
+                    }
+                    if m.id() == item.id() {
+                        return Some(cov::SCOPE_CROSS + crosses);
+                    }
+                    crosses += 1;
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// `cg_inst.cp.get_coverage()` / `.get_inst_coverage()` (with the optional count arguments)
+    /// on a coverpoint or cross.
+    fn cov_item_method(
+        &mut self,
+        e: Expression<'d>,
+        sub: Symbol<'d>,
+        item: Symbol<'d>,
+        ty: TypeId,
+    ) -> Option<ValueId> {
+        let body = item.parent().filter(|b| b.kind() == YK::CovergroupBody)?;
+        let cg = body.parent().filter(|c| c.kind() == YK::CovergroupType)?;
+        let sp = e.source_range();
+        let scope = self.cov_item_scope(body, item)?;
+        let real = self.b.types().real();
+        let i32t = self.b.types().bits(32, false, false);
+        let sc = self.cov_konst(scope);
+        let name = sub.name();
+        match name {
+            "get_inst_coverage" => {
+                let recv = e.call_this_class()?;
+                let base = (recv.kind() == EK::MemberAccess)
+                    .then(|| recv.operands().first().copied())
+                    .flatten()?;
+                let h = self.expr(base);
+                let hv = self.cov_u128_of(h);
+                self.set_loc(sp);
+                let r = self.cov_call_op(op::ITEM_COV, "", &[hv, sc], real);
+                self.cov_store_counts(e, |s, which| {
+                    let wv = s.cov_konst(which);
+                    s.cov_call_op(op::COUNTS, "", &[hv, sc, wv], i32t)
+                });
+                Some(self.convert(r, ty))
+            }
+            "get_coverage" => {
+                let (merge, _) = self.cov_type_options(body);
+                let m = self.cov_konst(merge);
+                let tn = self.cov_type_name(cg);
+                self.set_loc(sp);
+                let r = self.cov_call_op(op::TITEM_COV, &tn, &[m, sc], real);
+                self.cov_store_counts(e, |s, which| {
+                    let wv = s.cov_konst(which);
+                    s.cov_call_op(op::TCOUNTS, &tn, &[m, sc, wv], i32t)
+                });
+                Some(self.convert(r, ty))
+            }
+            _ => None,
+        }
     }
 
     /// `cg.sample(args)` outside a class: evaluate the coverpoints here and hand the values to the
@@ -1571,6 +2095,103 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.cov_sample_emit(cg, hv);
     }
 
+    /// Bind the constructor arguments of the covergroup that its sampling expressions (coverpoint
+    /// expressions, `iff` guards) read: a value argument is loaded from the instance (`ARGGET`),
+    /// a `ref` argument is read through the actual the constructor was given.
+    fn cov_bind_ctor_args(
+        &mut self,
+        cg: Symbol<'d>,
+        body: Symbol<'d>,
+        hv: ValueId,
+    ) -> Vec<sv_lang::SymbolId> {
+        let mut bound = Vec::new();
+        let mut sampled: Vec<Expression<'d>> = vec![];
+        for m in body.members() {
+            match m.kind() {
+                YK::Coverpoint => {
+                    sampled.extend(m.coverpoint_coverage_expr());
+                    sampled.extend(m.coverpoint_iff_expr());
+                    for b in m.members().filter(|b| b.kind() == YK::CoverageBin) {
+                        sampled.extend(b.coverage_bin_iff_expr());
+                    }
+                }
+                YK::CoverCross => sampled.extend(m.cover_cross_iff_expr()),
+                _ => {}
+            }
+        }
+        let mut used: std::collections::HashSet<String> = Default::default();
+        fn names<'d>(e: Expression<'d>, out: &mut std::collections::HashSet<String>) {
+            if e.kind() == EK::NamedValue
+                && let Some(s) = e.referenced_symbol()
+                && s.kind() == YK::FormalArgument
+            {
+                out.insert(s.name().to_string());
+            }
+            for c in e.as_sem_node().children() {
+                if let Some(x) = c.as_expression() {
+                    names(x, out);
+                }
+            }
+        }
+        for e in sampled {
+            names(e, &mut used);
+        }
+        if used.is_empty() {
+            return bound;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let formals: Vec<Symbol<'d>> = cg
+            .members()
+            .chain(body.members())
+            .filter(|m| m.kind() == YK::FormalArgument)
+            .collect();
+        for g in &formals {
+            let name = g.name().to_string();
+            if !used.contains(&name)
+                || self.locals.contains_key(&g.id())
+                || !seen.insert(name.clone())
+            {
+                continue;
+            }
+            let ids: Vec<_> = formals
+                .iter()
+                .filter(|x| x.name() == name)
+                .map(|x| x.id())
+                .collect();
+            if g.formal_argument_direction() == sv_lang::ArgumentDirection::Ref {
+                let Some(actual) = self.cx.cov_refs.get(&(cg.id(), name.clone())).copied() else {
+                    self.unsup(
+                        sv_lang::SourceSpan::default(),
+                        &format!("covergroup ref argument '{name}' sampled before its constructor"),
+                    );
+                    continue;
+                };
+                if let Some((pl, pty)) = self.place(actual) {
+                    for id in ids {
+                        self.ref_alias.insert(id.clone(), (pl.clone(), pty));
+                        bound.push(id);
+                    }
+                }
+                continue;
+            }
+            let Some(ft) = g.declared_type().or_else(|| g.value_type()) else {
+                continue;
+            };
+            let Ok(lty) = self.lty(&ft) else { continue };
+            let u64t = self.b.types().bits(64, false, false);
+            let r = self.cov_call_op(op::ARGGET, &name, &[hv], u64t);
+            let v = self.fit(r, lty);
+            let l = self.b.local(&name, lty);
+            self.b
+                .write(carc_ir::Place::Local(l), v, carc_ir::WriteKind::Blocking);
+            for id in ids {
+                self.locals.insert(id.clone(), (l, lty));
+                bound.push(id);
+            }
+        }
+        bound
+    }
+
     /// Make the sample argument `f` visible to the coverpoint expressions, which refer to the
     /// covergroup's own copy of the symbol.
     fn cov_bind_sample_arg(
@@ -1593,6 +2214,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// follow the coverpoint pairs, in declaration order.
     fn cov_sample_emit(&mut self, cg: Symbol<'d>, hv: ValueId) {
         let Some(body) = body_of(cg) else { return };
+        let bound = self.cov_bind_ctor_args(cg, body, hv);
         let mut pairs = vec![];
         let mut guards = vec![];
         let mut declared = std::collections::HashSet::new();
@@ -1635,6 +2257,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let i32t = self.b.types().bits(32, false, false);
         let illegal = self.cov_call_op(op::SAMPLE, "", &args, i32t);
         self.cov_report_illegal(cg, hv, illegal);
+        // The bindings belong to this handle only.
+        for id in bound {
+            self.locals.remove(&id);
+            self.ref_alias.remove(&id);
+        }
     }
 
     /// Report the illegal bins the sample hit, each as a failed assertion followed by `$stop`

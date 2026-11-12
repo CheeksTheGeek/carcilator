@@ -55,6 +55,9 @@ pub(crate) struct Cx<'a, 'd> {
     pub mode: Mode,
     /// A literal with a Z bit was lowered (the design needs four-state nets in two-state mode).
     pub saw_z: bool,
+    /// Actual arguments of the `ref` formals of covergroup constructors lowered so far, by
+    /// (covergroup, formal name): sampling reads the actual through them.
+    pub cov_refs: HashMap<(SymbolId, String), Expression<'d>>,
     /// Package subroutines called by the code lowered so far (reachability of package code).
     pub pkg_calls: Vec<(carc_ir::PkgId, carc_ir::FuncId)>,
     /// Conditions of `wait (cond)` statements lowered so far. The terminator names the body of

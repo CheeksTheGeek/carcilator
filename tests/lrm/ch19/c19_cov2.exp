@@ -1,0 +1,127 @@
+# probe auto_remainder
+PASS 19.5.3.last-auto-bin-takes-remainder-hi
+PASS 19.5.3.last-auto-bin-4-5-6-7-one-bin
+PASS 19.5.3.second-auto-bin-2-3
+PASS 19.5.3.first-auto-bin-0-1
+# probe auto_max_exceeds_values
+PASS 19.5.3.N-is-min-of-2M-and-auto_bin_max
+# probe auto_with_ignore
+PASS 19.5.3.auto-bins-with-ignore-bins-total-3
+# probe ignore_removes_from_bins
+PASS 19.5.5.ignored-value-not-counted-in-bin
+PASS 19.5.5.bin-emptied-by-ignore-excluded-from-total
+# probe ignore_transition_removes_sequence
+PASS 19.5.5.sequence-containing-ignored-sequence-removed
+PASS 19.5.5.other-sequence-of-bin-still-counts
+# probe ignore_transition_only_bin
+PASS 19.11.1.coverpoint-with-no-live-bin-is-zero
+# probe illegal_hit_error
+PASS 19.5.6.illegal-value-run-time-error
+# probe illegal_precedence
+PASS 19.5.6.illegal-excluded-from-other-bin-total
+PASS 19.5.6.illegal-wins-over-other-bin
+# probe illegal_transition_error
+PASS 19.5.6.illegal-transition-run-time-error
+# probe wildcard_transition
+PASS 19.5.4.wildcard-transition-01-to-11
+# probe wildcard_transition_no_match
+PASS 19.5.4.wildcard-transition-wrong-direction
+# probe wildcard_array
+PASS 19.5.4.wildcard-array-one-bin-per-value
+PASS 19.5.4.wildcard-array-nonmatching
+# probe value_resolution_unsigned
+PASS 19.5.7.b1-treated-as-1-2:5-6:7
+# probe value_resolution_unsigned_b2
+PASS 19.5.7.zero-in-neither-bin
+PASS 19.5.7.b2-treated-as-1:7-no-negative-one
+# probe value_resolution_signed
+PASS 19.5.7.b4-keeps-minus-one
+PASS 19.5.7.minus-4-in-neither
+PASS 19.5.7.b3-1-2:3-and-b4-1:3
+# probe default_sequence
+PASS 19.5.2.default-sequence-not-in-coverage
+PASS 19.5.2.default-sequence-total-excludes
+# probe bins_count_expr
+PASS 19.5.1.1.bin-count-from-covergroup-argument
+PASS 19.5.1.1.bin-count-second
+# probe bins_set_expression
+PASS 19.5.1.2.bins-from-array-expression
+PASS 19.5.1.2.value-not-in-array
+# probe cross_three
+PASS 19.6.three-way-cross-8-products
+# probe cross_with
+PASS 19.6.1.cross-with-select-excludes-2-bins
+PASS 19.6.1.cross-with-select-all-remaining
+# probe cross_ignore_intersect
+PASS 19.6.2.ignore-intersect-values-not-counted
+# probe cross_not
+PASS 19.6.1.cross-not-binsof
+# probe cross_illegal
+PASS 19.6.2.illegal-cross-bin-run-time-error
+# probe cross_bin_array_binsof
+PASS 19.6.1.ignore-intersect-array-bin-value
+PASS 19.6.1.others-remain
+# probe cross_weight_item
+PASS 19.11.weighted-average-three-items
+# probe empty_coverpoint_excluded
+PASS 19.11.1.coverpoint-without-live-bins-excluded
+# probe zero_weight_group_all_excluded
+PASS 19.11.zero-denominator-weight-zero-gives-100
+# probe zero_denominator_args
+PASS 19.11.zero-denominator-weight-nonzero-gives-0
+PASS 19.11.zero-denominator-args-zero
+# probe proc_option_assign
+PASS 19.7.before-weight-assignment-50
+PASS 19.7.coverpoint-weight-assigned-after-construction
+# probe proc_at_least_assign
+PASS 19.7.group-at_least-assigned-not-yet
+PASS 19.7.group-at_least-assigned-reached
+# probe type_option_read
+PASS 19.7.type_option-weight-read
+PASS 19.7.type_option-goal-read
+PASS 19.7.type_option-comment-read
+PASS 19.7.type_option-default-goal-via-instance
+# probe option_defaults
+PASS 19.7.default-weight-1
+PASS 19.7.default-goal-100
+PASS 19.7.default-at_least-1
+PASS 19.7.default-auto_bin_max-64
+PASS 19.7.default-per_instance-0
+PASS 19.7.default-comment-empty
+# probe sample_method_args_iff
+PASS 19.8.sample-arg-used-in-iff-false
+PASS 19.8.sample-arg-used-in-iff-true
+# probe block_event_begin
+PASS 19.8.begin-block-event-samples-before-body
+# probe block_event_end
+PASS 19.8.end-block-event-samples-after-body
+# probe cg_in_program
+PASS 19.3.covergroup-in-program
+# probe cg_in_interface
+PASS 19.3.covergroup-in-interface
+# probe cg_in_package
+PASS 19.3.covergroup-in-package
+# probe cg_in_checker
+PASS 19.3.covergroup-in-checker
+# probe cg_class_inherit_embedded
+PASS 19.4.1.embedded-covergroup-inherited
+# probe cg_class_extends
+PASS 19.4.1.derived-covergroup-adds-coverpoint
+PASS 19.4.1.base-method-samples-derived-covergroup
+# probe real_coverpoint
+PASS 19.5.real-coverpoint-user-bins
+# probe get_coverage_system
+PASS 19.11.get_coverage-no-instances-100
+PASS 19.11.get_coverage-system-overall
+# probe coverpoint_cp_name_unique_type
+PASS 19.5.two-coverpoints-same-expression
+PASS 19.6.item-handle-cp1
+PASS 19.6.item-handle-cp2
+# probe ctor_arg_in_coverpoint
+PASS 19.4.ctor-value-arg-in-coverpoint-expression
+PASS 19.4.ref-arg-in-iff-guard-false
+PASS 19.4.ref-arg-tracks-actual
+# probe ctor_arg_two_instances
+PASS 19.4.ctor-arg-per-instance-1
+PASS 19.4.ctor-arg-per-instance-2
+PASS 19.4.ctor-arg-per-instance-1-second

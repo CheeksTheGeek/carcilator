@@ -1098,3 +1098,7 @@ Remaining gaps, with the smallest failing probe:
   partly-outside indexed select of a wide variable (`V3EmitCFunc.cpp:105`). The old drop-all behaviour matched Verilator
   in neither case, so there is no compat switch. Probes: `crates/carc-codegen-native/tests/sv/psel_*.sv`
   (`tests/gen/psel_gen.py`), tests `psel_*` in `tests/xspec.rs`.
+* **Transition bin repetition (19.5.2; lane v9-lrm19).** `[*n:m]`, `[->n:m]` and `[=n:m]` in a transition bin follow the
+  LRM: `3 [*3]` needs three consecutive `3`s, a goto repetition allows any values other than the item before each
+  occurrence and a `[=]` repetition also after the last one. Verilator 5.053 ignores the repeat suffix (`0 => 1 [-> 2]`
+  matches as `0 => 1`; its test `t_covergroup_trans` expects that), so that test now fails here by design. No compat switch.

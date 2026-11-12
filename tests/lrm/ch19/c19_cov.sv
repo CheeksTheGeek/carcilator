@@ -355,7 +355,8 @@ module t;
     v = 2; c2.sample();
     chk("19.4.per-instance-coverage-separate-1", near(c1.get_inst_coverage(), 50.0));
     chk("19.4.per-instance-coverage-separate-2", near(c2.get_inst_coverage(), 50.0));
-    chk("19.4.type-coverage-merges-instances", near(cg::get_coverage(), 100.0));
+    // 19.11.3: with merge_instances false (the default) type coverage is the weighted average of the instances (50 and 50).
+    chk("19.4.type-coverage-merges-instances", near(cg::get_coverage(), 50.0));
     $finish;
   end
 endmodule

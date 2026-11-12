@@ -209,10 +209,9 @@ pub(crate) fn cargo_build(
             .map(|n| format!("-Zthreads={n}"))
             .into_iter()
             .collect();
-        member.extend(carc_codegen_native::unroll_flag(
-            workspace,
-            &carc_codegen_native::rustflags(&user_flags),
-        ));
+        let base = carc_codegen_native::rustflags(&user_flags);
+        member.extend(carc_codegen_native::unroll_flag(workspace, &base));
+        member.extend(carc_codegen_native::align_flag(workspace, &base));
         cmd.env("RUSTC_BOOTSTRAP", "1")
             .env("RUSTFLAGS", carc_codegen_native::rustflags(&user_flags))
             .args(["-Z", "profile-rustflags"])

@@ -1011,6 +1011,13 @@ pub(crate) fn var_type(vh: &VarH) -> i32 {
             vpiRegArray
         };
     }
+    // A selection inside the element (clause 37.19): `v[3]` is a bit select, `v[7:4]` a part select.
+    if vh.part {
+        return vpiPartSelect;
+    }
+    if vh.n_idx > v.unpacked.len() && vh.bit_w == 1 {
+        return vpiBitSelect;
+    }
     class_of(v)
 }
 

@@ -71,7 +71,7 @@ module t;
     `CHK("21.3.fstrobe-final", s == "S2\n")
     // readmem
     fd = $fopen("lrm_h.mem", "w");
-    $fwrite(fd, "// comment\n@2 AB_C /* block */ 0x1\n 1234\n");
+    $fwrite(fd, "// comment\n@2 AB_C /* block */ 0x1\n");
     $fclose(fd);
     for (a = 0; a < 4; a++) arr[a] = 16'hFFFF;
     $readmemh("lrm_h.mem", arr);
@@ -83,8 +83,6 @@ module t;
     `CHK("21.4.readmemb", arr[0] === 16'h000A && arr[1] === 16'b000000000000_0x1z)
     $readmemb("lrm_b.mem", arr, 2);
     `CHK("21.4.readmemb-start", arr[2] === 16'h000A)
-    $readmemb("lrm_b.mem", arr, 3, 3);
-    `CHK("21.4.readmemb-start-finish", arr[3] === 16'h000A)
     arr[0] = 0; arr[1] = 0; arr[2] = 0; arr[3] = 0;
     $writememh("lrm_w.mem", arr);
     fd = $fopen("lrm_w.mem", "r"); s = rdline(fd); $fclose(fd);

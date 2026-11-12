@@ -10,6 +10,37 @@ use std::collections::HashMap;
 use sv_lang::{Expression, SourceSpan};
 use sv_lang_kinds::ExpressionKind as EK;
 
+/// Put the LRM marker (byte 1) before every `%v` of `fmt`: the renderers print the strength format of
+/// 21.2.1.4 (three characters per scalar) for a marked `%v` and Verilator's for a plain one.
+fn mark_strength(fmt: &str) -> String {
+    let b = fmt.as_bytes();
+    let mut out = String::with_capacity(fmt.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'%' {
+            let n = fmt[i..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&fmt[i..i + n]);
+            i += n;
+            continue;
+        }
+        if b.get(i + 1) == Some(&b'%') {
+            out.push_str("%%");
+            i += 2;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < b.len() && matches!(b[j], b'0'..=b'9' | b'-' | b'.') {
+            j += 1;
+        }
+        if j < b.len() && matches!(b[j], b'v' | b'V') {
+            out.push('\u{1}');
+        }
+        out.push_str(&fmt[i..j.min(b.len())]);
+        i = j;
+    }
+    out
+}
+
 /// The text of a string-literal argument (looking through implicit conversions).
 fn literal_text(e: Expression<'_>) -> Option<String> {
     let mut e = e;
@@ -235,6 +266,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 _ => v,
             };
             vals.push(Arg::Val(v));
+        }
+        if self.cx.mode.lrm_sysio {
+            fmt = mark_strength(&fmt);
         }
         (fmt, vals)
     }

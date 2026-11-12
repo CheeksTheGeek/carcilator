@@ -242,7 +242,7 @@ impl Files {
 
     /// `$fread` into a scalar: up to `n` bytes; a short result marks the end of the file.
     pub fn read_bytes(&mut self, fd: u32, n: usize) -> Vec<u8> {
-                let mut out = Vec::with_capacity(n);
+        let mut out = Vec::with_capacity(n);
         for _ in 0..n {
             let c = self.fgetc(fd);
             if c < 0 {

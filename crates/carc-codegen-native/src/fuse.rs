@@ -305,21 +305,45 @@ pub(crate) fn activity_order(
             succs[p].push(i);
         }
     }
-    // ready steps per class, ordered by original index
-    let mut ready: std::collections::BTreeMap<u32, BTreeSet<usize>> = Default::default();
+    // ready steps per class, ordered by (affinity to the cluster being filled, original index):
+    // with the affinity on, a step that reads what the cluster already holds comes first, so a
+    // value is more often written and read inside one cluster (no change detection at its boundary)
+    let aff_on = cluster_affinity();
+    let mut aff: Vec<u32> = vec![0; n];
+    let key = |aff: &[u32], i: usize| (std::cmp::Reverse(if aff_on { aff[i] } else { 0 }), i);
+    let mut ready: std::collections::BTreeMap<u32, BTreeSet<(std::cmp::Reverse<u32>, usize)>> =
+        Default::default();
     let mut first_ready: BTreeSet<usize> = BTreeSet::new();
     for (i, m) in missing.iter().enumerate() {
         if *m == 0 {
-            ready.entry(class[i]).or_default().insert(i);
+            ready.entry(class[i]).or_default().insert(key(&aff, i));
             first_ready.insert(i);
         }
     }
     let mut out = Vec::with_capacity(n);
+    let mut in_cluster: Vec<usize> = Vec::new();
     while out.len() < n {
         let Some(&head) = first_ready.iter().next() else {
             break;
         };
         let want = class[head];
+        // the affinity counts the steps of the cluster being filled only
+        for &i in &in_cluster {
+            for &s in &succs[i] {
+                aff[s] = 0;
+            }
+        }
+        in_cluster.clear();
+        // rebuild the keys of the ready steps (their affinity is 0 again)
+        if aff_on {
+            for set in ready.values_mut() {
+                let items: Vec<usize> = set.iter().map(|(_, i)| *i).collect();
+                set.clear();
+                for i in items {
+                    set.insert(key(&aff, i));
+                }
+            }
+        }
         for _ in 0..cs {
             if first_ready.is_empty() {
                 break;
@@ -331,20 +355,43 @@ pub(crate) fn activity_order(
                 .min_by_key(|(c, _)| (c.abs_diff(want), **c))
                 .map(|(c, _)| *c)
                 .expect("a ready step");
-            let i = *ready[&cls].iter().next().expect("non-empty");
-            ready.get_mut(&cls).map(|s| s.remove(&i));
+            let k0 = *ready[&cls].iter().next().expect("non-empty");
+            let i = k0.1;
+            ready.get_mut(&cls).map(|s| s.remove(&k0));
             first_ready.remove(&i);
             out.push(i);
+            in_cluster.push(i);
             for &s in &succs[i] {
                 missing[s] -= 1;
-                if missing[s] == 0 {
-                    ready.entry(class[s]).or_default().insert(s);
+                if aff_on {
+                    // a ready step changes its place in its class
+                    if missing[s] == 0 {
+                        aff[s] += 1;
+                        ready.entry(class[s]).or_default().insert(key(&aff, s));
+                        first_ready.insert(s);
+                    } else {
+                        aff[s] += 1;
+                    }
+                } else if missing[s] == 0 {
+                    ready.entry(class[s]).or_default().insert(key(&aff, s));
                     first_ready.insert(s);
                 }
+            }
+            if aff_on {
+                // the ready successors of `i` were inserted with their final affinity above; the
+                // other ready steps that read a variable `i` wrote are the successors too (a
+                // successor that was ready before is in `succs[i]` only when `i` is its
+                // predecessor, which cannot be: it would not be ready)
             }
         }
     }
     out
+}
+
+/// `CARC_CL_AFF=1` (generation time): [`activity_order`] prefers, among the ready steps of a
+/// class, the ones that read what the cluster being filled already holds.
+pub(crate) fn cluster_affinity() -> bool {
+    std::env::var("CARC_CL_AFF").is_ok_and(|v| v != "0" && !v.is_empty())
 }
 
 /// `CARC_RDSEP=<mode>` (generation time, 0/unset off): see [`read_classes`].

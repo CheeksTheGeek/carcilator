@@ -10,8 +10,9 @@ use std::collections::HashMap;
 use sv_lang::{Expression, SourceSpan};
 use sv_lang_kinds::ExpressionKind as EK;
 
-/// Put the LRM marker (byte 1) before every `%v` of `fmt`: the renderers print the strength format of
-/// 21.2.1.4 (three characters per scalar) for a marked `%v` and Verilator's for a plain one.
+/// Put the LRM marker (byte 1) before every `%v` and `%p` of `fmt`: the renderers print the strength format of
+/// 21.2.1.4 (three characters per scalar) for a marked `%v` and Verilator's for a plain one, and the
+/// assignment pattern of 21.2.1.6 (packed structures by member, an unknown scalar as `x`) for a marked `%p`.
 fn mark_strength(fmt: &str) -> String {
     let b = fmt.as_bytes();
     let mut out = String::with_capacity(fmt.len());
@@ -32,7 +33,7 @@ fn mark_strength(fmt: &str) -> String {
         while j < b.len() && matches!(b[j], b'0'..=b'9' | b'-' | b'.') {
             j += 1;
         }
-        if j < b.len() && matches!(b[j], b'v' | b'V') {
+        if j < b.len() && matches!(b[j], b'v' | b'V' | b'p' | b'P') {
             out.push('\u{1}');
         }
         out.push_str(&fmt[i..j.min(b.len())]);

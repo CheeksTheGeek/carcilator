@@ -97,6 +97,10 @@ pub struct Design {
     /// `None`: compute from the instance tree.
     #[serde(default)]
     pub static_rng: Option<StaticRng>,
+    /// `%p` follows IEEE 1800-2023 21.2.1.6 (`ElabOptions::lrm_sysio`): the integral elements of an
+    /// aggregate print as they would unformatted (decimal, `x`/`z` kept), not as Verilator's `'h`.
+    #[serde(default)]
+    pub lrm_pattern: bool,
 }
 
 /// Seeds of the static processes and initializer objects of a design whose hierarchy was merged
@@ -215,6 +219,7 @@ impl Design {
             systf: Vec::new(),
             x_initial: false,
             static_rng: None,
+            lrm_pattern: false,
         }
     }
 

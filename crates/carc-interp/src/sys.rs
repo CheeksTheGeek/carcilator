@@ -70,8 +70,36 @@ impl<'d> Interp<'d> {
             .map(|v| FmtArg {
                 text: match &fr.vals[v.index()] {
                     val @ (Value::Array(_) | Value::Map(_)) => {
-                        pattern_text(&self.ctx, &self.d.types, val, fr.body.values[*v].ty)
+                        pattern_text(
+                            &self.ctx,
+                            &self.d.types,
+                            val,
+                            fr.body.values[*v].ty,
+                            self.d.lrm_pattern,
+                        )
                             .map(String::into_bytes)
+                    }
+                    _ => None,
+                },
+                ptext: match &fr.vals[v.index()] {
+                    val @ Value::Bits(_)
+                        if self.d.lrm_pattern
+                            && matches!(
+                                self.d.types.get(fr.body.values[*v].ty),
+                                carc_ir::Type::Bits {
+                                    view: Some(carc_ir::types::PackedView::Struct(_)),
+                                    ..
+                                }
+                            ) =>
+                    {
+                        pattern_text(
+                            &self.ctx,
+                            &self.d.types,
+                            val,
+                            fr.body.values[*v].ty,
+                            true,
+                        )
+                        .map(String::into_bytes)
                     }
                     _ => None,
                 },

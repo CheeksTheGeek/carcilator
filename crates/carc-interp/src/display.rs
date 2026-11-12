@@ -17,11 +17,19 @@ pub struct FmtArg {
     pub signed: bool,
     /// `%p` text of an aggregate (unpacked array, queue, associative array, struct).
     pub text: Option<Vec<u8>>,
+    /// `%p` text of a packed structure (IEEE 1800-2023 21.2.1.6), used by a marked `%p` only.
+    pub ptext: Option<Vec<u8>>,
 }
 
 /// The `%p` rendering of `v` of type `ty` inside an aggregate (Verilator's `VL_TO_STRING`):
 /// integers as `'h<hex>`, strings quoted, structs as `'{name:value, ...}`.
-pub fn pattern_text(ctx: &Context, types: &TypeTable, v: &Value, ty: TypeId) -> Option<String> {
+pub fn pattern_text(
+    ctx: &Context,
+    types: &TypeTable,
+    v: &Value,
+    ty: TypeId,
+    lrm: bool,
+) -> Option<String> {
     let join = |items: Vec<String>| format!("'{{{}}}", items.join(", "));
     Some(match (types.get(ty), v) {
         (
@@ -29,24 +37,24 @@ pub fn pattern_text(ctx: &Context, types: &TypeTable, v: &Value, ty: TypeId) -> 
             Value::Array(a),
         ) => join(
             a.iter()
-                .map(|x| pattern_text(ctx, types, x, *elem))
+                .map(|x| pattern_text(ctx, types, x, *elem, lrm))
                 .collect::<Option<_>>()?,
         ),
         (Type::Struct { fields }, Value::Array(a)) => join(
             fields
                 .iter()
                 .zip(a)
-                .map(|((n, t), x)| Some(format!("{}:{}", n, pattern_text(ctx, types, x, *t)?)))
+                .map(|((n, t), x)| Some(format!("{}:{}", n, pattern_text(ctx, types, x, *t, lrm)?)))
                 .collect::<Option<_>>()?,
         ),
         (Type::Assoc { elem, key }, Value::Map(m)) => join(
             m.iter()
                 .map(|(k, x)| {
                     let k = match key {
-                        Some(kt) => pattern_text(ctx, types, k, *kt)?,
-                        None => pattern_text(ctx, types, k, *elem)?,
+                        Some(kt) => pattern_text(ctx, types, k, *kt, lrm)?,
+                        None => pattern_text(ctx, types, k, *elem, lrm)?,
                     };
-                    Some(format!("{k}:{}", pattern_text(ctx, types, x, *elem)?))
+                    Some(format!("{k}:{}", pattern_text(ctx, types, x, *elem, lrm)?))
                 })
                 .collect::<Option<_>>()?,
         ),
@@ -56,12 +64,36 @@ pub fn pattern_text(ctx: &Context, types: &TypeTable, v: &Value, ty: TypeId) -> 
                 .find(|(_, c)| b.to_u64() == c.value.first().copied())
             {
                 Some((n, _)) => n.to_string(),
-                None => pattern_text(ctx, types, v, *base)?,
+                None => pattern_text(ctx, types, v, *base, lrm)?,
             }
         }
         (Type::String, Value::Str(s)) => format!("\"{}\"", String::from_utf8_lossy(s)),
         (Type::Real(_), Value::Real(r)) => {
             String::from_utf8_lossy(&format(ctx, &FmtSpec::new(b"%g"), &[Arg::Real(*r)])).into()
+        }
+        (
+            Type::Bits {
+                view: Some(carc_ir::types::PackedView::Struct(fields)),
+                ..
+            },
+            Value::Bits(b),
+        ) if lrm => join(
+            fields
+                .iter()
+                .map(|f| {
+                    let w = types.bits_info(f.ty)?.width;
+                    let sub = Value::Bits(b.sel(i64::from(f.lsb), w));
+                    Some(format!(
+                        "{}:{}",
+                        f.name,
+                        pattern_text(ctx, types, &sub, f.ty, lrm)?
+                    ))
+                })
+                .collect::<Option<_>>()?,
+        ),
+        (_, Value::Bits(b)) if lrm => {
+            let signed = types.bits_info(ty).is_some_and(|i| i.signed);
+            carcilator_rt::fmt::pattern_int(b.val_plane(), b.unk_plane(), b.width(), signed)
         }
         (_, Value::Bits(b)) => {
             let t = radix_string(b, 4);
@@ -219,6 +251,41 @@ pub fn render(
                 let idx = subst.len();
                 let minimal = zero_minimal && width_digits.is_empty();
                 match args.get(idx).and_then(|a| render_unknown(conv, a, minimal)) {
+                    Some(text) => {
+                        new_fmt.push(b'%');
+                        if left {
+                            new_fmt.push(b'-');
+                        }
+                        new_fmt.extend_from_slice(width_digits.as_bytes());
+                        new_fmt.push(b's');
+                        subst.push(Some(text));
+                    }
+                    None => {
+                        new_fmt.extend_from_slice(&bytes[start..i]);
+                        subst.push(None);
+                    }
+                }
+            }
+            // `%p` after the LRM marker (21.2.1.6): a packed structure prints by member, an unknown
+            // scalar as `x`/`z`/`X`/`Z`
+            b'p' if start > 0 && bytes[start - 1] == 1 => {
+                if new_fmt.last() == Some(&1) {
+                    new_fmt.pop();
+                }
+                let idx = subst.len();
+                let text = args.get(idx).and_then(|a| {
+                    if let Some(t) = &a.ptext {
+                        return Some(String::from_utf8_lossy(t).into_owned());
+                    }
+                    let b = a.value.bits().ok().filter(|b| b.has_unknown())?;
+                    Some(carcilator_rt::fmt::pattern_int(
+                        b.val_plane(),
+                        b.unk_plane(),
+                        b.width(),
+                        a.signed,
+                    ))
+                });
+                match text {
                     Some(text) => {
                         new_fmt.push(b'%');
                         if left {

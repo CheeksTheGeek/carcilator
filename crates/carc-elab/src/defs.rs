@@ -1962,7 +1962,10 @@ fn elaborate_in(
         classes: ClassSet::default(),
         hier_block_vars: hier_block_vars(design),
         design,
-        out: Design::new(),
+        out: Design {
+            lrm_pattern: opts.lrm_sysio,
+            ..Design::new()
+        },
         infos: Vec::new(),
         buckets: HashMap::new(),
         msgs: Vec::new(),

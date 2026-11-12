@@ -1,0 +1,16 @@
+PASS 21.2.1.6.packed-struct
+PASS 21.2.1.6.packed-struct-nested
+PASS 21.2.1.6.unpacked-struct-with-packed-member
+PASS 21.2.1.6.array-of-packed-struct
+PASS 21.2.1.6.array-elements-decimal
+PASS 21.2.1.6.assoc-array
+PASS 21.2.1.6.packed-struct-xz-members
+PASS 21.2.1.6.singular-x
+PASS 21.2.1.6.singular-all-x
+PASS 21.2.1.6.singular-all-z
+PASS 21.2.1.6.singular-int
+PASS 21.2.1.6.singular-string
+PASS 21.2.1.6.singular-enum
+PASS 21.2.1.6.singular-real
+PASS 21.2.1.6.swrite
+PASS 21.2.1.6.d-of-packed-struct-is-a-number

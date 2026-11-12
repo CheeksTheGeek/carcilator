@@ -2324,11 +2324,25 @@ impl<'a, 'b> Em<'a, 'b> {
             let signed = self.vinfo(*v).signed;
             parts.push(match self.rtv(self.body.values[*v].ty)? {
                 Rt::Bits { .. } => {
-                    format!("FmtArg {{ value: FmtVal::Bits(&{n}), signed: {signed} }}")
+                    let packed = matches!(
+                        self.types().get(self.body.values[*v].ty),
+                        carc_ir::Type::Bits {
+                            view: Some(carc_ir::PackedView::Struct(_)),
+                            ..
+                        }
+                    );
+                    match pattern_shape(self.types(), self.body.values[*v].ty, self.cx.d.lrm_pattern)
+                        .filter(|_| packed && self.cx.d.lrm_pattern)
+                    {
+                        Some(sh) => format!(
+                            "FmtArg {{ value: FmtVal::PBits(&{n}, {sh:?}), signed: {signed} }}"
+                        ),
+                        None => format!("FmtArg {{ value: FmtVal::Bits(&{n}), signed: {signed} }}"),
+                    }
                 }
                 Rt::Real => format!("FmtArg {{ value: FmtVal::Real({n}), signed: false }}"),
                 Rt::Str => format!("FmtArg {{ value: FmtVal::Str(&{n}), signed: false }}"),
-                Rt::Dyn => match pattern_shape(self.types(), self.body.values[*v].ty) {
+                Rt::Dyn => match pattern_shape(self.types(), self.body.values[*v].ty, self.cx.d.lrm_pattern) {
                     Some(sh) => {
                         format!("FmtArg {{ value: FmtVal::Pat(&{n}, {sh:?}), signed: false }}")
                     }
@@ -6459,26 +6473,47 @@ fn block_on_cycle(body: &carc_ir::Body, start: carc_ir::BlockId) -> bool {
 /// The shape string of an aggregate type for the runtime's `%p` printer
 /// (`carcilator_rt::native::display`): `h` integer, `s` string, `r` real, `a(E)` array or queue,
 /// `m(K,E)` associative array, `t(name:S,...)` struct. `None` for anything else.
-fn pattern_shape(t: &carc_ir::TypeTable, ty: carc_ir::TypeId) -> Option<String> {
+fn pattern_shape(t: &carc_ir::TypeTable, ty: carc_ir::TypeId, lrm: bool) -> Option<String> {
     use carc_ir::Type as T;
     Some(match t.get(ty) {
         T::Unpacked { elem, .. } | T::Dynamic { elem } | T::Queue { elem, .. } => {
-            format!("a({})", pattern_shape(t, *elem)?)
+            format!("a({})", pattern_shape(t, *elem, lrm)?)
         }
         T::Assoc { elem, key } => format!(
             "m({},{})",
-            pattern_shape(t, (*key)?)?,
-            pattern_shape(t, *elem)?
+            pattern_shape(t, (*key)?, lrm)?,
+            pattern_shape(t, *elem, lrm)?
         ),
         T::Struct { fields } => {
             let parts: Option<Vec<String>> = fields
                 .iter()
-                .map(|(n, ft)| Some(format!("{n}:{}", pattern_shape(t, *ft)?)))
+                .map(|(n, ft)| Some(format!("{n}:{}", pattern_shape(t, *ft, lrm)?)))
                 .collect();
             format!("t({})", parts?.join(","))
         }
         T::String => "s".into(),
         T::Real(_) => "r".into(),
+        T::Bits {
+            view: Some(carc_ir::PackedView::Struct(fields)),
+            ..
+        } if lrm => {
+            let parts: Option<Vec<String>> = fields
+                .iter()
+                .map(|f| {
+                    let w = t.bits_info(f.ty)?.width;
+                    Some(format!(
+                        "{}@{}@{w}:{}",
+                        f.name,
+                        f.lsb,
+                        pattern_shape(t, f.ty, lrm)?
+                    ))
+                })
+                .collect();
+            format!("k({})", parts?.join(","))
+        }
+        T::Bits { .. } | T::Enum { .. } if lrm => {
+            if t.bits_info(ty).is_some_and(|i| i.signed) { "i" } else { "d" }.into()
+        }
         T::Bits { .. } | T::Enum { .. } => "h".into(),
         _ => return None,
     })

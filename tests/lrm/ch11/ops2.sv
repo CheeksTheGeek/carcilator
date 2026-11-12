@@ -213,6 +213,8 @@ module r_11_8_cast_conversions;
     `CHK("11.8-cast-conversions/shortreal-cast", shortreal'(0.1) != 0.1)
     `CHK("11.8-cast-conversions/bit-cast-trunc", bit'(2'b10) == 1'b0)
     `CHK("11.8-cast-conversions/longint-neg", longint'(-1) < 0)
+    // $rtoi truncates toward zero (20.5), unlike the casts above that round
+    `CHK("11.8-cast-conversions/rtoi-truncates", $rtoi(33.55) == 33 && $rtoi(-33.55) == -33 && $rtoi(0.99) == 0 && $rtoi(-0.5) == 0 && $rtoi(2.0) == 2 && $rtoi(r25) == 2 && $rtoi(rm25) == -2)
   end
 endmodule
 //@rule 11.3.1-real-corners
@@ -238,27 +240,27 @@ module r_11_3_1_real_corners;
     `CHK("11.3.1-real-corners/logical-not-nan", !nan == 0)
   end
 endmodule
-//@rule 11.4.12-streaming-lrm-examples
-module r_11_4_12_streaming_lrm_examples;
+//@rule 11.4.14-streaming-lrm-examples
+module r_11_4_14_streaming_lrm_examples;
   int j = { "A", "B", "C", "D" }; logic [31:0] r32; logic [5:0] r6; logic [7:0] r8; logic [3:0] r4;
   int a, b, c; logic [10:0] up [3:0]; logic [11:1] p1, p2, p3, p4; bit [96:1] y; bit [99:0] d; logic [3:0] x4 = 4'b1x0z;
   initial begin
-    r32 = {>>{j}}; `CHK("11.4.12-streaming-lrm-examples/fwd", r32 === 32'h41424344)
-    r32 = {<<byte{j}}; `CHK("11.4.12-streaming-lrm-examples/byte-rev", r32 === 32'h44434241)
-    r32 = {<<16{j}}; `CHK("11.4.12-streaming-lrm-examples/half-rev", r32 === 32'h43444142)
-    r8 = {<<{8'b0011_0101}}; `CHK("11.4.12-streaming-lrm-examples/bit-rev", r8 === 8'b1010_1100)
-    r6 = {<<4{6'b11_0101}}; `CHK("11.4.12-streaming-lrm-examples/unaligned-slice", r6 === 6'b0101_11)
-    r6 = {>>4{6'b11_0101}}; `CHK("11.4.12-streaming-lrm-examples/unaligned-fwd", r6 === 6'b1101_01)
-    r4 = {<<2{ {<<{4'b1101}} }}; `CHK("11.4.12-streaming-lrm-examples/nested", r4 === 4'b1110)
-    r8 = {>>{4'b1101}}; `CHK("11.4.12-streaming-lrm-examples/widen-right-fwd", r8 === 8'b1101_0000)
-    r8 = {<<{4'b1101}}; `CHK("11.4.12-streaming-lrm-examples/widen-right-rev", r8 === 8'b1011_0000)
-    r4 = {<<{x4}}; `CHK("11.4.12-streaming-lrm-examples/four-state", r4 === 4'bz0x1)
-    a = 32'h1111; b = 32'h2222; c = 32'h3333; y = {>>{a, b, c}}; `CHK("11.4.12-streaming-lrm-examples/pack-abc", y === {a, b, c})
-    d = {>>{a, b, c}}; `CHK("11.4.12-streaming-lrm-examples/pack-padded", d === {a, b, c, 4'b0})
-    {>>{a, b, c}} = 96'b1; `CHK("11.4.12-streaming-lrm-examples/unpack-exact", a == 0 && b == 0 && c == 1)
-    a = 5; {>>{a, b, c}} = 100'b11111; `CHK("11.4.12-streaming-lrm-examples/unpack-truncate", a == 0 && b == 0 && c == 1)
+    r32 = {>>{j}}; `CHK("11.4.14-streaming-lrm-examples/fwd", r32 === 32'h41424344)
+    r32 = {<<byte{j}}; `CHK("11.4.14-streaming-lrm-examples/byte-rev", r32 === 32'h44434241)
+    r32 = {<<16{j}}; `CHK("11.4.14-streaming-lrm-examples/half-rev", r32 === 32'h43444142)
+    r8 = {<<{8'b0011_0101}}; `CHK("11.4.14-streaming-lrm-examples/bit-rev", r8 === 8'b1010_1100)
+    r6 = {<<4{6'b11_0101}}; `CHK("11.4.14-streaming-lrm-examples/unaligned-slice", r6 === 6'b0101_11)
+    r6 = {>>4{6'b11_0101}}; `CHK("11.4.14-streaming-lrm-examples/unaligned-fwd", r6 === 6'b1101_01)
+    r4 = {<<2{ {<<{4'b1101}} }}; `CHK("11.4.14-streaming-lrm-examples/nested", r4 === 4'b1110)
+    r8 = {>>{4'b1101}}; `CHK("11.4.14-streaming-lrm-examples/widen-right-fwd", r8 === 8'b1101_0000)
+    r8 = {<<{4'b1101}}; `CHK("11.4.14-streaming-lrm-examples/widen-right-rev", r8 === 8'b1011_0000)
+    r4 = {<<{x4}}; `CHK("11.4.14-streaming-lrm-examples/four-state", r4 === 4'bz0x1)
+    a = 32'h1111; b = 32'h2222; c = 32'h3333; y = {>>{a, b, c}}; `CHK("11.4.14-streaming-lrm-examples/pack-abc", y === {a, b, c})
+    d = {>>{a, b, c}}; `CHK("11.4.14-streaming-lrm-examples/pack-padded", d === {a, b, c, 4'b0})
+    {>>{a, b, c}} = 96'b1; `CHK("11.4.14-streaming-lrm-examples/unpack-exact", a == 0 && b == 0 && c == 1)
+    a = 5; {>>{a, b, c}} = 100'b11111; `CHK("11.4.14-streaming-lrm-examples/unpack-truncate", a == 0 && b == 0 && c == 1)
     up[3] = 11'h111; up[2] = 11'h222; up[1] = 11'h333; up[0] = 11'h444;
-    {>>{p1, p2, p3, p4}} = up; `CHK("11.4.12-streaming-lrm-examples/unpack-array", p1 == 11'h111 && p2 == 11'h222 && p3 == 11'h333 && p4 == 11'h444)
+    {>>{p1, p2, p3, p4}} = up; `CHK("11.4.14-streaming-lrm-examples/unpack-array", p1 == 11'h111 && p2 == 11'h222 && p3 == 11'h333 && p4 == 11'h444)
   end
 endmodule
 //@rule 11.4.14.4-streaming-with-forms

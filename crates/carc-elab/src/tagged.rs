@@ -72,14 +72,16 @@ pub(crate) fn layout(
     Some((tag_w, pay_w, types.bits(total, false, fs)))
 }
 
-/// Width of the bit stream of a member of slang type `t` (a shortreal is 32 bits, though the
-/// CIR holds it in a double).
-pub(crate) fn member_width(t: &Type<'_>) -> u32 {
+/// Width of the bit stream of a member of slang type `t` and CIR type `cty` (a shortreal is 32
+/// bits, though the CIR holds it in a double; every other width is that of the CIR type).
+pub(crate) fn member_width(types: &mut TypeTable, t: &Type<'_>, cty: TypeId) -> u32 {
     let c = t.canonical();
     if c.is_void() {
         0
+    } else if c.is_floating() {
+        c.bit_width() as u32
     } else {
-        c.bitstream_width() as u32
+        stream_bits(types, cty).unwrap_or(0)
     }
 }
 
@@ -126,7 +128,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.unsup(sp, "tagged union member without a fixed-size bit stream");
                 return None;
             }
-            let width = member_width(&st);
+            let width = member_width(self.b.types(), &st, cty);
             members.push(Member {
                 name: f.name().to_string(),
                 sty: st,
@@ -169,7 +171,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 Some(self.b.emit(bt, op))
             }
             IrType::Struct { .. } | IrType::Unpacked { .. } => {
-                let w = member_width(sty);
+                let w = stream_bits(self.b.types(), cty)?;
                 let bt = self.b.types().bits(w.max(1), false, false);
                 self.bitstream_cast(v, bt, sp)
             }

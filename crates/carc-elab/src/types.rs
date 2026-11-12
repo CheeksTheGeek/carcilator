@@ -164,7 +164,8 @@ pub(crate) fn lower_type(
             let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
                 return Err("member without a type".into());
             };
-            members.push((lower_type(types, &ft, four, cl)?, crate::tagged::member_width(&ft)));
+            let cty = lower_type(types, &ft, four, cl)?;
+            members.push((cty, crate::tagged::member_width(types, &ft, cty)));
         }
         return crate::tagged::layout(types, &members, true)
             .map(|(_, _, ty)| ty)
@@ -294,7 +295,7 @@ pub(crate) fn lower_type(
                     let w = f
                         .declared_type()
                         .or_else(|| f.value_type())
-                        .map_or(0, |st| crate::tagged::member_width(&st));
+                        .map_or(0, |st| crate::tagged::member_width(types, &st, *ty));
                     (*ty, w)
                 })
                 .collect();

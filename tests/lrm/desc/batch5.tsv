@@ -1,0 +1,29 @@
+11.3.2-unary-stacked-unparenthesized	diag	A unary operator takes a primary, so a stacked unary operator without parentheses (!!x) is rejected
+11.4.3-power-table	sim	The integral power operator follows Table 11-4 (negative, zero, one and larger bases against negative, zero and positive exponents), wraps in the context width and treats 0 ** -1 as x
+11.4.3-div-overflow	sim	Division and modulus truncate toward zero, the remainder takes the sign of the first operand, and the most negative value divided by -1 wraps without a trap
+11.4.10-shift-corner	sim	Shifts by the width or more, by an amount wider than 32 bits, by x or z, and of x operands, keep the logical and arithmetic fill rules of 11.4.10
+11.4.7-logical-x	sim	Logical operators on x/z operands: a vector with a known 1 bit is true, an all-unknown or unknown-and-zero vector is x, and short circuiting values (0 && x, x || 1) are known
+11.4.8-bitwise-xz-tables	sim	Bitwise operators on x and z follow the tables of 11.4.8 (z is treated as x)
+11.4.5-eq-x-corners	sim	Equality, case equality and wildcard equality with x/z bits, and the sign rules for mixed signed and unsigned operands of ==, < and >
+11.4.11-cond-merge-wide	sim	An ambiguous ?: condition merges the two arms bit by bit (Table 11-20: equal 0/1 bits are kept, everything else, z included, becomes x), also for multi-word vectors
+11.4.13-inside-extra	sim	inside with tolerance ranges, strings, real values and ranges, x/z operands, and open ($) bounds of signed and unsigned operands
+11.4.1-assign-ops-shifts	sim	Assignment operators (including shifts and arithmetic shifts) compute at the common width, wrap into the target, and propagate x
+11.8-cast-conversions	sim	Casts and assignment conversions: real to integral rounds away from zero, size casts truncate or extend by the operand sign, $signed/$unsigned and signed/unsigned casts
+11.3.1-real-corners	sim	shortreal arithmetic rounds to single precision, real comparisons with NaN and infinity, real conditions, power operator on reals, one-bit results
+11.4.14-streaming-lrm-examples	sim	The streaming operator examples of 11.4.14.2 and 11.4.14.3 (slice sizes, unaligned slices, nesting, widening on the right, unpacking from wider streams and arrays)
+11.4.14.4-streaming-with-forms	sim	with on a fixed array, queue or dynamic array in a pack: [a:b], [a +: n], [a -: n] and a single index
+11.4.14.4-streaming-with-oob-default	sim	A with range past the end of the array streams the array and then nonexistent-entry values
+11.4.14.4-streaming-with-unpack	sim	with on a queue or dynamic array in an unpack resizes it to the range
+11.4.3-wide-ops	sim	Multi-word (33 to 130 bit) arithmetic, shifts, comparisons, reductions, selects and x propagation, checked against algebraic identities
+11.9-tagged-vint	sim	A tagged union with a void member: the tagged expression, matching the tag, reading the valid member
+11.9-tagged-instr	sim	The Instr example: nested tagged unions with struct members, built with positional and named assignment patterns, and matched in case statements
+11.9-tagged-wildcard-constant	sim	Wildcard and constant patterns inside a tagged struct pattern
+11.9-tagged-struct-pattern-no-union	sim	Structure patterns on a plain struct
+11.9-tagged-members-real-array	sim	Tagged union members that are real, shortreal, arrays or void
+11.9-tagged-packed	sim	A packed tagged union: size, tag in the most significant bits, member bits right-justified
+11.9-tagged-member-assign	sim	Assigning a vector member of a tagged union
+11.9-tagged-matches-guards	sim	matches with &&& filters in a case statement, a ?: and an if chain
+11.9-tagged-wrong-member-read-continues	sim	Reading a member the tag does not select is a run-time error that is reported and the run goes on
+11.9-tagged-unknown-member	diag	A tagged expression names a member of the union type
+11.9-tagged-void-with-value	diag	A void member takes no value in a tagged expression
+11.9-matches-in-expression	diag	matches is only legal in a condition predicate, not as an operand of && or !

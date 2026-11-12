@@ -22,6 +22,7 @@ mod asyn;
 mod bitfold;
 mod bitlane;
 mod body;
+mod coldsec;
 mod crates;
 mod design;
 mod dpi;
@@ -352,6 +353,10 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
     }
     let mut main_rs = em.main_rs.clone();
     main_rs.push_str(&opts.main_tail);
+    // the cold functions (guarded slow sequences, four-state bodies) in a section of their own (`coldsec.rs`)
+    if coldsec::enabled(main_rs.len()) {
+        main_rs = coldsec::mark(&main_rs);
+    }
     let mut build_body = String::new();
     let mut dpi_dep = String::new();
     if em.uses_dpi || opts.dpi_archive.is_some() {

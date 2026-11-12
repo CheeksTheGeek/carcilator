@@ -2123,3 +2123,35 @@ fn a_big_design_is_linked_with_two_megabyte_segment_alignment() {
         "a design that does not remap its text is aligned"
     );
 }
+
+/// Lane v9-xfoot: the guarded slow sequences (`dc<N>_x`) and the four-state bodies (`u<d>_<u>_s`) of a big design get a link section of
+/// their own (`.carc_cold`), so that the code that runs in every evaluation is contiguous. `CARC_COLD_SECTION_MIN=<bytes>` is the size
+/// threshold (the reducer is small), `CARC_NO_COLD_SECTION=1` leaves the attribute out. Native equals the interpreter in every case (the
+/// linked binary runs with the functions in the section).
+#[test]
+fn the_cold_functions_of_a_big_design_get_a_section_of_their_own() {
+    let _env = env_lock();
+    let attr = "#[unsafe(link_section = \".carc_cold\")]";
+    let on = run_with_switches("xpers_clusters", "cs_on", &[("CARC_COLD_SECTION_MIN", "1")]);
+    let off = run_with_switches(
+        "xpers_clusters",
+        "cs_off",
+        &[("CARC_COLD_SECTION_MIN", "1"), ("CARC_NO_COLD_SECTION", "1")],
+    );
+    let small = run_with_switches("xpers_clusters", "cs_small", &[]);
+    // every slow sequence and four-state body of the design is marked, and nothing else
+    let heads = |s: &str, f: &dyn Fn(&str) -> bool| s.lines().filter(|l| f(l)).count();
+    let cold_fn = |l: &str| {
+        let l = l.trim_start_matches("pub(crate) ").trim_start_matches("pub ");
+        l.starts_with("fn ")
+            && (l.contains("_x(s: &mut") && l[3..].starts_with("dc") || {
+                let n = l[3..].split('(').next().unwrap_or("");
+                n.starts_with('u') && n.ends_with("_s")
+            })
+    };
+    let cold = heads(&on, &cold_fn);
+    assert!(cold > 0, "the reducer has no slow sequence or four-state body");
+    assert_eq!(on.matches(attr).count(), cold, "not every cold function is marked");
+    assert!(!off.contains(attr), "CARC_NO_COLD_SECTION=1 still marks");
+    assert!(!small.contains(attr), "a small design is marked");
+}

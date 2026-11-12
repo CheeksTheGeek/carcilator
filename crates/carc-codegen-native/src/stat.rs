@@ -1276,6 +1276,23 @@ fn cold_names() -> bool {
     std::env::var_os("CARC_NO_COLD").is_none()
 }
 
+/// Lane v8-xlayout: a cluster function `dc<N>` has one call site, the dirty walk `dw<w>` (`if s.dm[w] & bit != 0 { .. dc<N>(s, k); }`),
+/// and is `#[inline(always)]` into it. EL2 at the LRM default runs 27 M cluster runs of about 100 instructions; with the call out of line each
+/// run costs a taken `call`, a taken `ret`, the callee-saved pushes and pops and a fetch restart at a line the L1i does not hold (the model
+/// streams its 1 MB of executed code from the L2: 372 M L1i fills). Inlined, EL2's taken branches fall 202 M -> 168 M, decoder redirects 6.5 M
+/// -> 2.6 M, instructions -3.7 %. `CARC_NO_DC_INLINE=1` (generation time) keeps the call. A cluster function whose text is over
+/// [`DC_INLINE_MAX`] bytes stays a call, and so does every cluster that would take its dirty-walk word's inlined text over
+/// [`DW_INLINE_BUDGET`] (rustc time grows with the size of one function).
+fn dc_inline_on() -> bool {
+    std::env::var_os("CARC_NO_DC_INLINE").is_none()
+}
+
+/// The largest cluster function (bytes of generated source) that is inlined into its dirty-walk word.
+const DC_INLINE_MAX: usize = 24_000;
+
+/// The most generated source one dirty-walk word (64 clusters) takes by inlining.
+const DW_INLINE_BUDGET: usize = 600_000;
+
 fn chunked(
     name: &str,
     defn: usize,
@@ -7901,6 +7918,8 @@ fn plan_with(
             (n, fwd)
         };
         let mut cl_map = String::new();
+        // bytes of cluster-function source inlined into each dirty-walk word (`dc_inline_on`)
+        let mut dw_inl: BTreeMap<usize, usize> = BTreeMap::new();
         let mut cl_calls: Vec<String> = Vec::with_capacity(ncl);
         // what the policy of `hot.rs` needs of each cluster
         let mut cl_info: Vec<crate::hot::ClInfo> = Vec::with_capacity(ncl);
@@ -9513,9 +9532,19 @@ fn plan_with(
                 functions += 1;
                 fname = format!("dc{c}b");
             }
+            let inl = if fname == format!("dc{c}")
+                && dc_inline_on()
+                && a.len() <= DC_INLINE_MAX
+                && *dw_inl.entry(c / 64).or_default() + a.len() <= DW_INLINE_BUDGET
+            {
+                *dw_inl.entry(c / 64).or_default() += a.len();
+                "always"
+            } else {
+                "never"
+            };
             let _ = writeln!(
                 code,
-                "#[inline(never)]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn {fname}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
+                "#[inline({inl})]\n#[allow(unused_variables, unused_assignments, unused_mut)]\nfn {fname}(s: &mut D{tdi}, k: &mut Kernel<World>) {{ {cnt}{a} }}\n"
             );
             functions += 1;
             {

@@ -157,6 +157,20 @@ pub(crate) fn lower_type(
     if t.is_void() {
         return Ok(types.void());
     }
+    if t.is_tagged_union() {
+        // tag in the top bits, the widest member below (`tagged.rs`)
+        let mut members = Vec::new();
+        for f in t.fields() {
+            let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
+                return Err("member without a type".into());
+            };
+            let cty = lower_type(types, &ft, four, cl)?;
+            members.push((cty, crate::tagged::member_width(types, &ft, cty)));
+        }
+        return crate::tagged::layout(types, &members, true)
+            .map(|(_, _, ty)| ty)
+            .ok_or_else(|| "tagged union member without a fixed-size bit stream".into());
+    }
     if t.is_integral() {
         let w = t.bit_width();
         if w == 0 || w > u64::from(u32::MAX) {
@@ -268,6 +282,25 @@ pub(crate) fn lower_type(
                     four_state,
                     view: Some(view),
                 }));
+            }
+        }
+        // A union with a member that is not a vector (a real, a struct, an array of vectors) is
+        // one bit vector too: the members read and write its low bits as their bit stream
+        // (`tagged.rs`).
+        if t.is_unpacked_union() {
+            let members: Vec<(TypeId, u32)> = fields
+                .iter()
+                .zip(t.fields())
+                .map(|((_, ty), f)| {
+                    let w = f
+                        .declared_type()
+                        .or_else(|| f.value_type())
+                        .map_or(0, |st| crate::tagged::member_width(types, &st, *ty));
+                    (*ty, w)
+                })
+                .collect();
+            if let Some((_, _, ty)) = crate::tagged::layout(types, &members, false) {
+                return Ok(ty);
             }
         }
         return Ok(types.intern(if t.is_unpacked_struct() {

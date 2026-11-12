@@ -383,6 +383,16 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Delay of the continuous assignment being lowered (`assign #d x = y;`): the write
     /// becomes a delayed (transport) update, as Verilator's timing lowering does.
     pub cont_delay: Option<ValueId>,
+    /// The rise, fall and turn-off delays of a delay list `#(r, f, o)` of the continuous
+    /// assignment being lowered (two or three amounts); `cont_delay` holds the first.
+    pub cont_delays: Option<Vec<ValueId>>,
+    /// As `cont_delays`, for the delay of the net declaration being lowered.
+    pub net_delays: Option<Vec<ValueId>>,
+    /// As `cont_delays`, for the gate instance being lowered (`prim.rs`).
+    pub gate_delays: Option<Vec<ValueId>>,
+    /// Lowering the patterns of a `casez`/`casex ... matches`: constant patterns match with
+    /// their x/z bits as wildcards.
+    pub pattern_wild: bool,
     /// Set by `event_terms` for a signal event through a virtual interface handle that can
     /// designate several instances: the handle value and the candidate count (the terms are
     /// the candidates' in order, `edges` per candidate).
@@ -470,6 +480,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             rand_recv: None,
             pending_inits: None,
             cont_delay: None,
+            cont_delays: None,
+            net_delays: None,
+            gate_delays: None,
+            pattern_wild: false,
             vif_dispatch: None,
             sampled: false,
             assert_locals: HashMap::new(),
@@ -1616,6 +1630,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if bt.canonical().is_virtual_interface() {
                     return self.vif_member(e, base, f, e.source_range());
                 }
+                if bt.canonical().is_tagged_union() || self.is_payload_union(&bt) {
+                    return self.tagged_member_place(e, base, f);
+                }
                 if bt.canonical().is_class() {
                     let h = if self.cx.classes.stat.contains_key(&f.id()) {
                         None
@@ -2390,9 +2407,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             EK::BinaryOp => self.binary(e, ty),
             EK::ConditionalOp => {
                 let conds = e.conditions();
-                if conds.len() != 1 {
-                    self.unsup(sp, "pattern or multi-condition ?:");
-                    return self.poison(ty);
+                if conds.len() != 1 || conds[0].pattern().is_some() {
+                    return self.pattern_cond_expr(e, &conds, ty);
                 }
                 let wild = self.cur_wild;
                 let c = self.expr(conds[0].expr());
@@ -2553,6 +2569,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if bt.canonical().is_virtual_interface() && f.kind() == YK::Instance {
                     return self.vif_sub_handle(base, f, ty, sp);
                 }
+                if bt.canonical().is_tagged_union() || self.is_payload_union(&bt) {
+                    return self.tagged_member_read(e, base, f, ty);
+                }
                 // `obj.P` of a class parameter (8.25): its value in that specialization.
                 if f.kind() == YK::Parameter
                     && bt.canonical().is_class()
@@ -2642,6 +2661,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.sys_emit(ty, carc_ir::SysFn::ObjCopy, vec![carc_ir::Arg::Val(h)])
             }
             EK::NewCovergroup => self.cov_new(e, ty),
+            EK::TaggedUnion => self.tagged_union_expr(e, ty),
             EK::Call => self.call(e, ty),
             k => {
                 self.unsup(sp, &format!("{k:?} expression"));
@@ -2672,16 +2692,84 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let slice = e.streaming_slice_size().unwrap_or(0) as u32;
         let mut args = Vec::new();
         for st in e.streams() {
-            if st.with_expr().is_some() {
-                self.unsup(sp, "streaming with an array slice");
-                return None;
-            }
-            let v = self.expr(st.operand());
+            let v = match st.with_expr() {
+                Some(w) => self.stream_with_slice(st.operand(), w, sp)?,
+                None => self.expr(st.operand()),
+            };
             args.push(carc_ir::Arg::Val(v));
         }
         self.set_loc(sp);
         let stt = self.b.types().string();
         Some(self.sys_emit(stt, carc_ir::SysFn::StreamPack { slice }, args))
+    }
+
+    /// The elements `array with [range]` selects, for packing (LRM 11.4.14.4: "it behaves the
+    /// same as an array slice"): `[a : b]`, `[a +: n]`, `[a -: n]` or a single index. A queue or
+    /// dynamic array gives the clamped queue slice (run-time bounds); a fixed-size array a slice
+    /// of constant (or `i +: n`) bounds. `None` after reporting what is unsupported.
+    fn stream_with_slice(
+        &mut self,
+        operand: Expression<'d>,
+        w: Expression<'d>,
+        sp: SourceSpan,
+    ) -> Option<ValueId> {
+        let (bp, bty) = self.place(operand)?;
+        let int = self.b.types().bits(32, true, false);
+        if matches!(
+            self.b.types().get(bty),
+            carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
+        ) {
+            self.queue_stack.push(bp.clone());
+            let (lo, hi) = if w.kind() == EK::RangeSelect {
+                let (l, r) = (self.expr(w.range_left()?), self.expr(w.range_right()?));
+                let (l, r) = (self.convert(l, int), self.convert(r, int));
+                match w.range_selection_kind().unwrap_or(0) {
+                    1 => {
+                        let (one, n) = (self.b.sint(32, 1), self.b.bin(BinOp::Add, l, r));
+                        (l, self.b.bin(BinOp::Sub, n, one))
+                    }
+                    2 => {
+                        let (one, n) = (self.b.sint(32, 1), self.b.bin(BinOp::Sub, l, r));
+                        (self.b.bin(BinOp::Add, n, one), l)
+                    }
+                    _ => (l, r),
+                }
+            } else {
+                // `[i]` binds as an element select of the array: the index is its selector
+                let i = self.expr(w.selector()?);
+                let i = self.convert(i, int);
+                (i, i)
+            };
+            self.queue_stack.pop();
+            self.set_loc(sp);
+            return Some(self.b.emit(
+                bty,
+                Op::Agg {
+                    op: carc_ir::AggOp::Slice,
+                    target: bp,
+                    args: vec![lo, hi],
+                    with: None,
+                },
+            ));
+        }
+        if w.kind() == EK::RangeSelect
+            && let Some(wt) = w.expr_type()
+            && let Ok(sty) = self.lty(&wt)
+            && let Some(v) = self.unpacked_slice(w, operand, sty)
+        {
+            return Some(v);
+        }
+        if w.kind() != EK::RangeSelect
+            && let carc_ir::Type::Unpacked { elem, .. } = self.b.types().get(bty).clone()
+        {
+            // `a with [i]`: the one element
+            let i = self.expr(w.selector()?);
+            let i = self.convert(i, int);
+            self.set_loc(sp);
+            return Some(self.b.read(BodyBuilder::index(bp, i), elem));
+        }
+        self.unsup(sp, "streaming with an array slice of this form");
+        None
     }
 
     /// `(leaf width, dims)` of an array type `ty` of integral leaves: the dimensions outermost
@@ -2775,7 +2863,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// A bit-stream cast (LRM 6.24.3): the source flattened into a bit stream, then unpacked into
     /// a value of the target type. Handles unpacked structs and arrays (fixed, dynamic, queue) on
     /// either side against integral values or each other.
-    fn bitstream_cast(&mut self, v: ValueId, ty: TypeId, sp: SourceSpan) -> Option<ValueId> {
+    pub(crate) fn bitstream_cast(
+        &mut self,
+        v: ValueId,
+        ty: TypeId,
+        sp: SourceSpan,
+    ) -> Option<ValueId> {
         let vt = self.b.ty(v);
         let stream_type = |me: &mut Self, t: TypeId| {
             matches!(
@@ -3465,6 +3558,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let Some((p, pty)) = self.place(a) else {
             return self.poison(ty);
         };
+        if matches!(self.b.types().get(pty), carc_ir::Type::Real(_)) {
+            // `++`/`--` on a real or shortreal change it by 1.0 (LRM 11.4.2).
+            self.set_loc(sp);
+            let short = a
+                .expr_type()
+                .is_some_and(|t| t.canonical().is_floating() && t.canonical().bit_width() == 32);
+            let old = self.b.read(p.clone(), pty);
+            let one = self.b.konst(pty, Const::Real(1.0));
+            let rop = if matches!(op, UnaryOp::Preincrement | UnaryOp::Postincrement) {
+                RealBinOp::Add
+            } else {
+                RealBinOp::Sub
+            };
+            let new = self.b.emit(pty, Op::RealBin(rop, old, one));
+            let new = self.round_short(new, pty, short);
+            self.b.assign(p, new);
+            return if matches!(op, UnaryOp::Preincrement | UnaryOp::Predecrement) {
+                new
+            } else {
+                old
+            };
+        }
         let Some(info) = self.b.types().bits_info(pty) else {
             self.unsup(sp, "increment of a non-integral variable");
             return self.poison(ty);
@@ -3604,6 +3719,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             |me: &mut Self, t: TypeId| matches!(me.b.types().get(t), carc_ir::Type::Real(_));
         if is_real(self, at) || is_real(self, bt) {
             use BinaryOp as B;
+            // `&& || -> <->` take one real and one integral operand too (LRM 11.3.1, Table 11-1):
+            // each side is reduced to its truth value first (nonzero is true).
+            let lop = match op {
+                B::LogicalAnd => Some(BinOp::LogAnd),
+                B::LogicalOr => Some(BinOp::LogOr),
+                B::LogicalImplication => Some(BinOp::LogImpl),
+                B::LogicalEquivalence => Some(BinOp::LogEquiv),
+                _ => None,
+            };
+            if let Some(lop) = lop {
+                let (ta, tb) = (self.cond_bit(a), self.cond_bit(b));
+                let v = self.b.bin(lop, ta, tb);
+                return self.fit(v, ty);
+            }
             let rop = match op {
                 B::Add => RealBinOp::Add,
                 B::Subtract => RealBinOp::Sub,
@@ -3714,6 +3843,190 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.bin(bop, a, b)
     }
 
+    /// How the value range `it` (`ops` its two bounds) is written: 0 `[a:b]`, 1 `[a +/- b]`,
+    /// 2 `[a +%- b]`. The binding does not expose slang's range kind, so it is read from the
+    /// source text between the two bounds.
+    fn value_range_kind(&self, it: Expression<'d>, ops: &[Expression<'d>]) -> u8 {
+        let text = |e: Expression<'d>| {
+            self.cx
+                .design
+                .syntax_trees()
+                .iter()
+                .find_map(|t| e.syntax(t).map(|n| strip_comments(&n.text())))
+        };
+        let (Some(whole), Some(l), Some(r)) = (text(it), text(ops[0]), text(ops[1])) else {
+            return 0;
+        };
+        let Some(lp) = whole.find(l.as_str()) else {
+            return 0;
+        };
+        let after = &whole[lp + l.len()..];
+        let Some(rp) = after.rfind(r.as_str()) else {
+            return 0;
+        };
+        let mid = &after[..rp];
+        if mid.contains("+/-") {
+            1
+        } else if mid.contains("+%-") {
+            2
+        } else {
+            0
+        }
+    }
+
+    /// The bounds `[low:high]` of the tolerance range `[a +/- b]` (`rel` false) or
+    /// `[a +%- b]` (`rel` true), IEEE 1800-2023 11.4.13: the offset is `type(a)'(b)` or
+    /// `type(a)'(a*b/100.0)`, converted to an integral `a` by truncation, and the two bounds
+    /// are swapped when needed so that `low <= high`.
+    fn tolerance_bounds(
+        &mut self,
+        a: ValueId,
+        b: ValueId,
+        rel: bool,
+        sp: SourceSpan,
+    ) -> (ValueId, ValueId) {
+        self.set_loc(sp);
+        let (at, bt) = (self.b.ty(a), self.b.ty(b));
+        let is_real =
+            |me: &mut Self, t: TypeId| matches!(me.b.types().get(t), carc_ir::Type::Real(_));
+        let a_real = is_real(self, at);
+        let rt = self.b.types().real();
+        let tol = if rel {
+            let ar = if a_real {
+                a
+            } else {
+                self.b.emit(rt, Op::IntToReal(a))
+            };
+            let br = if is_real(self, bt) {
+                b
+            } else {
+                self.b.emit(rt, Op::IntToReal(b))
+            };
+            let prod = self.b.emit(rt, Op::RealBin(RealBinOp::Mul, ar, br));
+            let h = self.b.konst(rt, Const::Real(100.0));
+            let q = self.b.emit(rt, Op::RealBin(RealBinOp::Div, prod, h));
+            if a_real {
+                q
+            } else {
+                // truncation toward zero, not the rounding of a real-to-integral cast
+                self.real_trunc_to_int(q, at)
+            }
+        } else if a_real {
+            if is_real(self, bt) {
+                b
+            } else {
+                self.b.emit(rt, Op::IntToReal(b))
+            }
+        } else if is_real(self, bt) {
+            // the offset of an integral `a` is truncated, not rounded (11.4.13)
+            self.real_trunc_to_int(b, at)
+        } else {
+            self.convert(b, at)
+        };
+        let (lo, hi) = if a_real {
+            (
+                self.b.emit(at, Op::RealBin(RealBinOp::Sub, a, tol)),
+                self.b.emit(at, Op::RealBin(RealBinOp::Add, a, tol)),
+            )
+        } else {
+            (
+                self.b.bin(BinOp::Sub, a, tol),
+                self.b.bin(BinOp::Add, a, tol),
+            )
+        };
+        if a_real {
+            // (a mux of reals does not exist: the caller tests both orders)
+            return (lo, hi);
+        }
+        let in_order = self.b.bin(BinOp::Le, lo, hi);
+        (self.b.mux(in_order, lo, hi), self.b.mux(in_order, hi, lo))
+    }
+
+    /// `x inside {...}` where the left operand or an item is real or shortreal: equality for
+    /// value items and `<=` / `>=` for ranges, all on reals (IEEE 1800-2023 11.4.13). `$` is an
+    /// infinite bound.
+    fn inside_real(&mut self, e: Expression<'d>, lv: ValueId, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let bit = self.b.types().bits(1, false, false);
+        let rt = self.b.types().real();
+        let is_float =
+            |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_floating());
+        let to_real = |me: &mut Self, v: ValueId| {
+            let t = me.b.ty(v);
+            if matches!(me.b.types().get(t), carc_ir::Type::Real(_)) {
+                v
+            } else {
+                me.real_int_convert(v, rt)
+            }
+        };
+        let lv = to_real(self, lv);
+        let mut acc = self.b.uint(1, 0);
+        for it in e.inside_range_list() {
+            if it.kind() != EK::ValueRange
+                && it.expr_type().is_some_and(|t| {
+                    let t = t.canonical();
+                    t.is_unpacked_array() || t.is_queue() || t.is_associative_array()
+                })
+            {
+                self.unsup(it.source_range(), "an array item in a real `inside`");
+                return self.poison(ty);
+            }
+            let hit = if it.kind() == EK::ValueRange {
+                let ops = it.operands();
+                if ops.len() != 2 {
+                    self.unsup(it.source_range(), "inside range form");
+                    return self.poison(ty);
+                }
+                let (lo_open, hi_open) = (is_unbounded(ops[0]), is_unbounded(ops[1]));
+                let (lo, hi) = if lo_open || hi_open {
+                    let lo = if lo_open {
+                        self.b.konst(rt, Const::Real(f64::NEG_INFINITY))
+                    } else {
+                        let v = self.expr(ops[0]);
+                        to_real(self, v)
+                    };
+                    let hi = if hi_open {
+                        self.b.konst(rt, Const::Real(f64::INFINITY))
+                    } else {
+                        let v = self.expr(ops[1]);
+                        to_real(self, v)
+                    };
+                    (lo, hi)
+                } else {
+                    let (a, b) = (self.expr(ops[0]), self.expr(ops[1]));
+                    match self.value_range_kind(it, &ops) {
+                        0 => (to_real(self, a), to_real(self, b)),
+                        k => {
+                            // the range has the type of `a`: an integral `a` truncates the offset
+                            let (lo, hi) = self.tolerance_bounds(a, b, k == 2, it.source_range());
+                            (to_real(self, lo), to_real(self, hi))
+                        }
+                    }
+                };
+                self.set_loc(sp);
+                let ge = self.b.emit(bit, Op::RealBin(RealBinOp::Ge, lv, lo));
+                let le = self.b.emit(bit, Op::RealBin(RealBinOp::Le, lv, hi));
+                let fwd = self.b.bin(BinOp::LogAnd, ge, le);
+                if self.value_range_kind(it, &ops) != 0 && is_float(ops[0]) {
+                    // the bounds of a real tolerance range come unordered
+                    let ge = self.b.emit(bit, Op::RealBin(RealBinOp::Ge, lv, hi));
+                    let le = self.b.emit(bit, Op::RealBin(RealBinOp::Le, lv, lo));
+                    let rev = self.b.bin(BinOp::LogAnd, ge, le);
+                    self.b.bin(BinOp::LogOr, fwd, rev)
+                } else {
+                    fwd
+                }
+            } else {
+                let v = self.expr(it);
+                let v = to_real(self, v);
+                self.set_loc(sp);
+                self.b.emit(bit, Op::RealBin(RealBinOp::Eq, lv, v))
+            };
+            acc = self.b.bin(BinOp::LogOr, acc, hit);
+        }
+        self.fit(acc, ty)
+    }
+
     /// `s inside {"a", "b"}` on a string: true when `s` equals one of the items (IEEE 1800-2023
     /// 11.4.13; a string has no ranges, so only value items are accepted).
     fn inside_string(&mut self, e: Expression<'d>, lv: ValueId, ty: TypeId) -> ValueId {
@@ -3722,8 +4035,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let mut acc = self.b.uint(1, 0);
         for it in e.inside_range_list() {
             if it.kind() == EK::ValueRange {
-                self.unsup(it.source_range(), "range item in a string `inside`");
-                return self.poison(ty);
+                let ops = it.operands();
+                if ops.len() != 2 || self.value_range_kind(it, &ops) != 0 {
+                    self.unsup(it.source_range(), "range item in a string `inside`");
+                    return self.poison(ty);
+                }
+                // `["lo":"hi"]` holds the strings between the bounds, inclusive (11.4.13).
+                let (lo, hi) = (self.expr(ops[0]), self.expr(ops[1]));
+                let (lo, hi) = (self.as_string_value(lo), self.as_string_value(hi));
+                self.set_loc(sp);
+                let ge = self.b.emit(bit, Op::Str(StrOp::Ge, vec![lv, lo]));
+                let le = self.b.emit(bit, Op::Str(StrOp::Le, vec![lv, hi]));
+                let both = self.b.bin(BinOp::LogAnd, ge, le);
+                acc = self.b.bin(BinOp::LogOr, acc, both);
+                continue;
             }
             if it.expr_type().is_some_and(|t| {
                 let t = t.canonical();
@@ -3748,6 +4073,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.poison(ty);
         };
         let lv = self.expr(l);
+        let is_float =
+            |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_floating());
+        // `==` / `<=` / `>=` apply when any operand is real or shortreal (11.4.13): the
+        // integral operands convert to real.
+        if is_float(l)
+            || e.inside_range_list().iter().any(|it| {
+                if it.kind() == EK::ValueRange {
+                    it.operands().iter().any(|o| is_float(*o))
+                } else {
+                    is_float(*it)
+                }
+            })
+        {
+            return self.inside_real(e, lv, ty);
+        }
         let li = self.bi(lv);
         let Some(li) = li else {
             let lt = self.b.ty(lv);
@@ -3795,7 +4135,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     continue;
                 }
                 let (a, b) = (self.expr(ops[0]), self.expr(ops[1]));
-                raw.push(Raw::R(a, b));
+                match self.value_range_kind(it, &ops) {
+                    0 => raw.push(Raw::R(a, b)),
+                    k => {
+                        let (lo, hi) = self.tolerance_bounds(a, b, k == 2, it.source_range());
+                        raw.push(Raw::R(lo, hi));
+                    }
+                }
             } else {
                 raw.push(Raw::V(self.expr_wild(it)));
             }
@@ -4046,6 +4392,83 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
+    /// `fixed = dyn_or_queue;` (7.6): the number of elements of the source is known only at run
+    /// time, and a source whose size differs from the target's is a run-time error that performs
+    /// no assignment. `None` when this is not such an assignment (the caller lowers it as usual).
+    fn fixed_from_dynamic_assign(
+        &mut self,
+        lhs: Expression<'d>,
+        rhs: Expression<'d>,
+    ) -> Option<ValueId> {
+        let lt = lhs.expr_type()?.canonical();
+        if !lt.is_unpacked_array()
+            || lt.is_queue()
+            || lt.is_dynamically_sized_array()
+            || lt.is_associative_array()
+        {
+            return None;
+        }
+        let mut src = rhs;
+        while src.kind() == EK::Conversion {
+            src = src.conversion_operand()?;
+        }
+        let st = src.expr_type()?.canonical();
+        if !(st.is_queue() || st.is_dynamically_sized_array()) {
+            return None;
+        }
+        // the source is read twice (its size, then its elements): only a plain variable, member
+        // or select of one qualifies, never a call
+        if !matches!(
+            src.kind(),
+            EK::NamedValue | EK::MemberAccess | EK::ElementSelect
+        ) {
+            return None;
+        }
+        let sp = rhs.source_range();
+        let (p, pty) = self.place(lhs)?;
+        let carc_ir::Type::Unpacked { range, .. } = self.b.types().get(pty).clone() else {
+            return None;
+        };
+        let (sp_place, _) = self.place(src)?;
+        let int = self.b.types().bits(32, true, false);
+        self.set_loc(sp);
+        let size = self.b.emit(
+            int,
+            Op::Agg {
+                op: carc_ir::AggOp::Size,
+                target: sp_place,
+                args: vec![],
+                with: None,
+            },
+        );
+        let want = self.b.sint(32, i64::from(range.len()));
+        let bad = self.b.bin(BinOp::Ne, size, want);
+        let (err, ok, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.branch(bad, err, ok);
+        self.b.switch_to(err);
+        let void = self.b.types().void();
+        self.sys_emit(
+            void,
+            carc_ir::SysFn::Severity {
+                sev: carc_ir::Severity::Error,
+                fmt: format!(
+                    "dynamic array or queue assigned to a fixed-size array of {} elements: the sizes differ, no assignment is made",
+                    range.len()
+                ),
+            },
+            vec![],
+        );
+        self.b.jump(join);
+        self.b.switch_to(ok);
+        let rv = self.expr(rhs);
+        let v = self.fit(rv, pty);
+        self.b.write(p, v, WriteKind::Blocking);
+        self.b.jump(join);
+        self.b.switch_to(join);
+        let (lp, _) = self.place(lhs)?;
+        Some(self.b.read(lp, pty))
+    }
+
     pub(crate) fn assign_expr(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
         let ops = e.operands();
@@ -4080,6 +4503,25 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             && !crate::randomize::dyn_stream_disabled()
         {
             return self.stream_assign(lhs, rhs, ty);
+        }
+        if e.assignment_op().is_none()
+            && let Some(v) = self.payload_member_assign(lhs, rhs, ty)
+        {
+            return v;
+        }
+        if e.assignment_op().is_none()
+            && e.assignment_timing().is_none()
+            && e.is_nonblocking() != Some(true)
+            && let Some(v) = self.fixed_from_dynamic_assign(lhs, rhs)
+        {
+            return v;
+        }
+        if self.lvalue_in_tagged_payload(lhs) {
+            self.unsup(
+                lhs.source_range(),
+                "assignment into a tagged union member that is not a vector",
+            );
+            return self.poison(ty);
         }
         let multi = self.vif_multi(lhs);
         // The target of an assignment is the variable itself, also where reads are sampled.
@@ -4186,6 +4628,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
             }
             let cd = self.cont_delay.take().or(self.net_delay);
+            let list = self.cont_delays.take().or_else(|| self.net_delays.clone());
+            let cd = match list {
+                Some(list) if !self.cx.mode.no_timing => {
+                    Some(self.select_delay(&list, &p, pty, val))
+                }
+                _ => cd,
+            };
             match cd.filter(|_| !self.cx.mode.no_timing) {
                 Some(d) => WriteKind::NonBlocking { delay: Some(d) },
                 None => WriteKind::Blocking,
@@ -4903,6 +5352,27 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         .then_some(fty)
     }
 
+    /// The real `v` truncated toward zero to the integral type `to` (`$rtoi`, the tolerance of a
+    /// range, 11.4.13, 20.5): the floor of a nonnegative value, the ceiling of a negative one.
+    pub(crate) fn real_trunc_to_int(&mut self, v: ValueId, to: TypeId) -> ValueId {
+        let rt = self.b.ty(v);
+        let (w, sg) = self
+            .b
+            .types()
+            .bits_info(to)
+            .map_or((32, true), |i| (i.width, i.signed));
+        let it = self.b.types().bits(w, sg, false);
+        let z = self.b.konst(rt, Const::Real(0.0));
+        let bit = self.b.types().bits(1, false, false);
+        let pos = self.b.emit(bit, Op::RealBin(RealBinOp::Ge, v, z));
+        let fl = self.b.emit(rt, Op::RealUn(carc_ir::RealUnOp::Floor, v));
+        let ce = self.b.emit(rt, Op::RealUn(carc_ir::RealUnOp::Ceil, v));
+        let fi = self.b.emit(it, Op::RealToInt(fl));
+        let ci = self.b.emit(it, Op::RealToInt(ce));
+        let t = self.b.mux(pos, fi, ci);
+        self.convert(t, to)
+    }
+
     /// `v` converted between a real and an integral type (`IntToReal` / rounding `RealToInt`).
     fn real_int_convert(&mut self, v: ValueId, to: TypeId) -> ValueId {
         let from = self.b.ty(v);
@@ -5079,7 +5549,7 @@ fn vif_type_def(t: &Type<'_>) -> Option<String> {
 }
 
 /// `src` without `//` and `/* */` comments (a syntax node's text carries its leading trivia).
-fn strip_comments(src: &str) -> String {
+pub(crate) fn strip_comments(src: &str) -> String {
     let mut out = String::new();
     let mut rest = src;
     while !rest.is_empty() {

@@ -803,8 +803,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             },
             "$rtoi" => match args.first() {
                 Some(x) => {
+                    // truncation toward zero (LRM 20.5), not the rounding of a cast
                     let v = self.expr(*x);
-                    self.b.emit(ty, Op::RealToInt(v))
+                    self.real_trunc_to_int(v, ty)
                 }
                 None => self.poison(ty),
             },

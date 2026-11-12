@@ -1132,3 +1132,7 @@ Plain runs follow clauses 37-38; `--verilator-compat` (or `--no-lrm-vpi`) restor
 * Not switched (these are correctness fixes, not departures): four-state values in `vpi_get_value`/`vpi_put_value`, the extra
   evaluation after a read-write-synch put (38.36), removed `cbAfterDelay` callbacks leaving the deadline queue, force of ports
   and nets from `vpi_put_value`, generate-block variables registered in their own scopes, string variables, MCD bit masks.
+
+## Constant `inside` with an absolute tolerance range and a real offset (11.4.13)
+
+For `x inside {[A +/- B]}` with an integral `A` and a real `B`, the LRM says the real-to-integral conversion of the tolerance truncates ("truncation occurs instead of rounding"). carcilator lowers a run-time range that way (`[7 +/- 2.5]` is `[5:9]`), but slang's constant evaluator (`ValueRangeExpression::checkInside`) truncates only the relative form `+%-` and rounds the offset of `+/-` (`[4:10]`), so the same expression gives different answers as a constant expression and as a run-time one. The probe (`tests/lrm/ch11/ops2.sv`, `11.4.13-inside-extra`) uses non-constant operands. The fix belongs to slang.

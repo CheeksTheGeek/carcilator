@@ -55,6 +55,7 @@ mod sva;
 mod sva_ast;
 mod sva_prop;
 mod sys;
+mod tagged;
 mod timing;
 mod tricheck;
 mod types;

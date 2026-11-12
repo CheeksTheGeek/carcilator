@@ -28,7 +28,7 @@ endmodule
 //@rule 11.3.1-real-ops-unary-incr
 module r_11_3_1_real_ops_unary_incr;
   real a = 1.5;
-  initial begin a++; a += 2; a *= 2; a -= 1; a /= 2; `CHK("11.3.1-real-ops-unary-incr", a == 3.25) end
+  initial begin a++; a += 2; a *= 2; a -= 1; a /= 2; `CHK("11.3.1-real-ops-unary-incr", a == 4.0) end
 endmodule
 //@neg 11.3.1-real-bitwise
 module n; real a = 1.0; real b = a ~^ 2.0; endmodule
@@ -37,7 +37,7 @@ module n; real a = 1.0; real b = a << 1; endmodule
 //@neg 11.3.1-real-reduction
 module n; real a = 1.0; int b = &a; endmodule
 //@neg 11.3.1-real-case-equality
-module n; real a = 1.0; int b = (a === 1.0); endmodule
+module n; real a = 1.0; logic b = (a === 1.0); endmodule
 //@rule 11.3.1-real-mixed
 module r_11_3_1_real_mixed;
   real r; int i = 3; logic [3:0] u = 4'd7;
@@ -51,8 +51,10 @@ endmodule
 //@rule 11.3.2-unary-stacked
 module r_11_3_2_unary_stacked;
   int i = 5, x, y, z, w;
-  initial begin x = !!i; y = - -i; z = ~ ~i; w = -+i; `CHK("11.3.2-unary-stacked", x == 1 && y == 5 && z == 5 && w == -5) end
+  initial begin x = !(!i); y = -(-i); z = ~(~i); w = -(+i); `CHK("11.3.2-unary-stacked", x == 1 && y == 5 && z == 5 && w == -5) end
 endmodule
+//@neg 11.3.2-unary-stacked-unparenthesized
+module n; int i = 5; int x = !!i; endmodule
 //@rule 11.3.2-precedence
 module r_11_3_2_precedence;
   initial `CHK("11.3.2-precedence", (1 + 2 * 3 == 7) && (2 ** 3 ** 2 == 64) && (8 >> 1 + 1 == 2) && (!1 + 1 == 1) && (-2 ** 2 == 4) && (10 - 2 - 3 == 5) && (1 ? 2 : 3 ? 4 : 5) == 2 && (0 ? 2 : 0 ? 4 : 5) == 5 && (1 < 2 == 1) && (4 / 2 * 3 == 6) && (7 % 4 * 2 == 6) && ((1 && 0 || 1) == 1) && (~0 & 1 == 1))
@@ -377,7 +379,7 @@ endmodule
 //@rule 11.4.8-bitwise-width-sign
 module r_11_4_8_bitwise_width_sign;
   logic [3:0] a = 4'b1100; logic [7:0] b = 8'b0000_1010; logic signed [3:0] s = 4'sb1100; logic [7:0] r;
-  initial begin r = a & b; `CHK("11.4.8-bitwise-width-sign/a", r == 8'b0000_1000) ; r = s | 8'b0; `CHK("11.4.8-bitwise-width-sign/b", r == 8'b1111_1100) ; r = ~a; `CHK("11.4.8-bitwise-width-sign/c", r == 8'b1111_0011) end
+  initial begin r = a & b; `CHK("11.4.8-bitwise-width-sign/a", r == 8'b0000_1000) ; r = s | 8'b0; `CHK("11.4.8-bitwise-width-sign/b", r == 8'b0000_1100) ; r = ~a; `CHK("11.4.8-bitwise-width-sign/c", r == 8'b1111_0011) end
 endmodule
 //@rule 11.4.9-reduction
 module r_11_4_9_reduction;
@@ -566,7 +568,7 @@ endmodule
 //@rule 11.4.13-inside-types-width
 module r_11_4_13_inside_types_width;
   logic [3:0] a = 4'hF; logic [7:0] b = 8'h0F; logic signed [3:0] s = -1;
-  initial `CHK("11.4.13-inside-types-width", (a inside {b}) && (b inside {a}) && !(s inside {8'h0F}) && (s inside {-1}))
+  initial `CHK("11.4.13-inside-types-width", (a inside {b}) && (b inside {a}) && (s inside {8'h0F}) && !(s inside {8'hFF}) && (s inside {-1}))
 endmodule
 //@rule 11.4.14-streaming
 module r_11_4_14_streaming;
@@ -762,7 +764,7 @@ endmodule
 //@rule 11.8.3-assignment-evaluation
 module r_11_8_3_assignment_evaluation;
   logic signed [3:0] s = -1; logic [7:0] r; logic signed [7:0] t; logic [3:0] u = 4'hF;
-  initial begin r = s + u; t = s + 4'sd0; `CHK("11.8.3-assignment-evaluation", r == 8'h0E && t == -1) end
+  initial begin r = s + u; t = s + 4'sd0; `CHK("11.8.3-assignment-evaluation", r == 8'h1E && t == -1) end
 endmodule
 //@rule 11.8.4-signed-xz-ext-msb
 module r_11_8_4_signed_xz_ext_msb;
@@ -777,7 +779,14 @@ endmodule
 //@rule 11.9-tagged-union-expr
 module r_11_9_tagged_union_expr;
   typedef union tagged { int I; real R; void N; } u_t; u_t u;
-  initial begin u = tagged I 5; `CHK("11.9-tagged-union-expr", u.I == 5 && (u matches tagged I) && !(u matches tagged R)) end
+  bit ok_i, ok_r;
+  // `matches` is legal only in a cond_predicate (12.6), not as an operand of `&&` or `!`
+  initial begin
+    u = tagged I 5; ok_i = 0; ok_r = 0;
+    if (u matches tagged I) ok_i = 1;
+    if (u matches tagged R) ok_r = 1;
+    `CHK("11.9-tagged-union-expr", ok_i && !ok_r && u.I == 5)
+  end
 endmodule
 //@rule 11.10-string-literal-expr
 module r_11_10_string_literal_expr;

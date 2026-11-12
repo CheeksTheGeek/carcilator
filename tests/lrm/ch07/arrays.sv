@@ -260,8 +260,17 @@ module r_7_6_array_assign_fixed_dyn;
 endmodule
 //@rule 7.6-array-assign-dyn-size-mismatch
 module r_7_6_array_assign_dyn_size_mismatch;
-  int f [3]; int d [] = '{1, 2};
-  initial begin f = d; `CHK("7.6-array-assign-dyn-size-mismatch", 1) end
+  int f [3]; int d [] = '{1, 2}; int q [$] = '{1, 2, 3, 4}; int e [] = '{7, 8, 9};
+  // a source of a different size is a run-time error (reported, the run goes on) and no assignment is made
+  initial begin
+    f = '{5, 5, 5};
+    f = d;
+    `CHK("7.6-array-assign-dyn-size-mismatch/dyn", f[0] == 5 && f[1] == 5 && f[2] == 5)
+    f = q;
+    `CHK("7.6-array-assign-dyn-size-mismatch/queue", f[0] == 5 && f[1] == 5 && f[2] == 5)
+    f = e;
+    `CHK("7.6-array-assign-dyn-size-mismatch/match", f[0] == 7 && f[1] == 8 && f[2] == 9)
+  end
 endmodule
 //@rule 7.6-array-assign-queue
 module r_7_6_array_assign_queue;

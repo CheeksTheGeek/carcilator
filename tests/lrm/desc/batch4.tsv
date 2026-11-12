@@ -437,7 +437,7 @@
 13.5-function-arg-evaluated-once	sim	A function call argument expression is evaluated exactly once per call
 13.5-function-call-as-statement-ignore	sim	A function called as a statement executes its body and discards its return value
 13.5-function-output-arg	sim	A function with input, output and inout arguments updates its outputs and returns its value
-11.3.2-unary-stacked	parse	A unary operator may be applied directly to another unary expression (!!x, - -x, ~ ~x)
+11.3.2-unary-stacked	sim	Unary operators stack when the operand is parenthesised (!(!x), -(-x), ~(~x), -(+x))
 3.12.1-compilation-unit	elab	Declarations outside any module live in the compilation-unit scope $unit and are visible to the modules that follow
 3.14.2.2-timeunit-keywords	sim	timeunit and timeprecision set a module's own time unit and precision, visible through $timeunit and $timeprecision
 3.14.2.1-timescale-directive	sim	The timescale directive sets unit and precision for following modules and a delay rounds to that precision

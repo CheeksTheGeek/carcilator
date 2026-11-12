@@ -89,7 +89,8 @@ change in the SVA lowering. Not attempted: `carc-schedule`/`carc-interp` are out
 * `.triggered` / `.matched` on a sequence: Verilator rejects `s.triggered` ("Can't find definition of
   method"), there is no regress test, and slang models the receiver as a `sequence` typed value. The
   hidden-event machinery of `@seq` (`lower_seq_event`) is the place to build it.
-* `first_match` killing later matches of a level-matrix box (see `divergences.md`).
+* `first_match` killing later matches of a level-matrix box (see `divergences.md`); the unbounded-wait
+  shapes (goto, `[=]`, `##[k:$] b`) are fixed by a rewrite (v9-lrm16).
 * Local variables read across a range delay or composite operator (Verilator rejects these too; they
   are reported as unsupported, not mis-simulated).
 

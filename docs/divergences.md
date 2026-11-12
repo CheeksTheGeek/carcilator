@@ -529,7 +529,10 @@ are a ring of `N` bits and one loop node, so `##1024` and `a[*1025]` cost O(1) v
   `w` age bits in one vector); a run of a boolean `b[*lo:hi]` is a count register (unbounded
   sequences) or a level matrix (unknown entry age). Large matrices are constants of `hi * w`
   bits (`t_assert_seq_event_overflow`: 1.6 MB of generated source, 35 s to run 600 ticks).
-  A matrix box does not honour `first_match`'s kill of the attempt's later matches.
+  A matrix box does not honour `first_match`'s kill of the attempt's later matches (lane v9-lrm16:
+  `first_match` of a sequence that waits without a bound is rewritten to its first occurrence,
+  `sva_ast.rs first_norm`: `b[->n:m]`, `b[=n:m]`, `b[*n:m]`, `x ##[k:$] b`; other unbounded
+  shapes are an explicit `%Error-UNSUPPORTED`, not a wrong count).
 * **An attempt that never reached a range fails at once; one inside a range waits for its last
   endpoint** (V3AssertNfa keeps the thread in a ring). A `throughout` guard that fails kills the
   threads in flight and the attempt fails then (`t_property_sexpr_range_delay`,
@@ -576,8 +579,8 @@ are a ring of `N` bits and one loop node, so `##1024` and `a[*1025]` cost O(1) v
   against other processes of the same time step (`t_property_if_else`, `t_property_pexpr`,
   `t_property_nfa_stop_error_limit*`: Verilator runs a reader before the writer of the variable, the
   interpreter and static schedule do not), `default disable iff` (not exposed by the bindings),
-  property-level `and`/`or` between attempts of different ages (merged), `expect`, multi-clocked
-  properties. See `docs/sva-triage.md` for every failing SVA test by cause. Tests that encode
+  property-level `and`/`or` between attempts of different ages (merged), multi-clocked
+  properties (`expect` is implemented, lane v9-lrm16: `assertion.rs expect_stmt`). See `docs/sva-triage.md` for every failing SVA test by cause. Tests that encode
   Verilator's own counts for ambiguous multi-match cases (`t_assert_nonconsec_rep`,
   `t_sequence_within`, `t_property_abort_implication`, ...) differ from the LRM counts computed
   by the in-tree behavioural models.

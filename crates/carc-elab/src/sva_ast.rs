@@ -106,6 +106,60 @@ fn at_most_one(s: &Seq<'_>) -> bool {
     }
 }
 
+/// Does the sequence assign an assertion local variable in a match item?
+fn assigns_local(s: &Seq<'_>) -> bool {
+    match s {
+        Seq::Bool(_) => false,
+        Seq::Match(inner, items) => items.iter().any(|i| i.var.is_some()) || assigns_local(inner),
+        Seq::Clocked(_, s) | Seq::FirstMatch(s) | Seq::Throughout(_, s) | Seq::Rep { s, .. } => {
+            assigns_local(s)
+        }
+        Seq::Cat { lhs, rhs, .. } => {
+            lhs.as_ref().is_some_and(|l| assigns_local(l)) || assigns_local(rhs)
+        }
+        Seq::And(a, b) | Seq::Or(a, b) | Seq::Intersect(a, b) | Seq::Within(a, b) => {
+            assigns_local(a) || assigns_local(b)
+        }
+    }
+}
+
+fn ends_in_local_or(s: &Seq<'_>) -> bool {
+    match s {
+        Seq::Or(a, b) => assigns_local(a) || assigns_local(b),
+        Seq::Cat { rhs, .. } => ends_in_local_or(rhs),
+        _ => false,
+    }
+}
+
+/// `lhs ##[min:max] rhs`. Where `lhs` ends in an `or` whose branches assign local variables, the
+/// continuation is copied into each branch: `(A or B) ##1 C` is `(A ##1 C) or (B ##1 C)`, so every
+/// thread reads its own branch's values (IEEE 1800-2023 16.10: each thread keeps its own copy).
+fn cat_into<'d>(lhs: Seq<'d>, min: u32, max: Bound, rhs: Seq<'d>) -> Seq<'d> {
+    match lhs {
+        Seq::Or(a, b) if assigns_local(&a) || assigns_local(&b) => Seq::Or(
+            Box::new(cat_into(*a, min, max, rhs.clone())),
+            Box::new(cat_into(*b, min, max, rhs)),
+        ),
+        Seq::Cat {
+            lhs: l2,
+            min: m2,
+            max: x2,
+            rhs: r2,
+        } if ends_in_local_or(&r2) => Seq::Cat {
+            lhs: l2,
+            min: m2,
+            max: x2,
+            rhs: Box::new(cat_into(*r2, min, max, rhs)),
+        },
+        l => Seq::Cat {
+            lhs: Some(Box::new(l)),
+            min,
+            max,
+            rhs: Box::new(rhs),
+        },
+    }
+}
+
 /// Does the sequence contain a clock change?
 pub(crate) fn has_clocked(s: &Seq<'_>) -> bool {
     match s {
@@ -123,6 +177,7 @@ pub(crate) fn has_clocked(s: &Seq<'_>) -> bool {
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum Seq<'d> {
     /// A boolean at one tick.
     Bool(Expression<'d>),
@@ -155,6 +210,7 @@ pub(crate) enum Seq<'d> {
 
 /// A sequence match item: an assertion local variable assignment `var = rhs`, or (`var` is `None`)
 /// a subroutine call `rhs` that runs at each match (IEEE 1800-2023 16.11).
+#[derive(Clone)]
 pub(crate) struct MatchItem<'d> {
     pub var: Option<sv_lang::Symbol<'d>>,
     pub rhs: Expression<'d>,
@@ -570,11 +626,14 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                             self.fail("sequence delay that is not a constant");
                             return None;
                         };
-                        acc = Some(Seq::Cat {
-                            lhs: acc.map(Box::new),
-                            min,
-                            max,
-                            rhs: Box::new(sub),
+                        acc = Some(match acc {
+                            Some(l) => cat_into(l, min, max, sub),
+                            None => Seq::Cat {
+                                lhs: None,
+                                min,
+                                max,
+                                rhs: Box::new(sub),
+                            },
                         });
                     } else if acc.is_none() {
                         acc = Some(sub);

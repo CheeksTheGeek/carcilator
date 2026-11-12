@@ -1010,14 +1010,23 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 None
             }
             Seq::Or(a, b) => {
+                // Both branches are entered at the age the `or` is entered at.
                 let mut parts = Vec::new();
-                if let Some(f) = self.build(g, a) {
+                self.entry_age = ea;
+                let fa = self.build(g, a);
+                let xa = self.exit_age;
+                if let Some(f) = fa {
                     parts.push(f);
                 }
-                if let Some(f) = self.build(g, b) {
+                self.entry_age = ea;
+                let fb = self.build(g, b);
+                let xb = self.exit_age;
+                if let Some(f) = fb {
                     parts.push(f);
                 }
-                self.alt(g, parts)
+                let f = self.alt(g, parts);
+                self.exit_age = if xa == xb { xa } else { None };
+                f
             }
             Seq::Match(inner, items) => {
                 self.entry_age = ea;

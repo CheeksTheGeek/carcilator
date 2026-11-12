@@ -2,20 +2,20 @@
 18.2	overview-informative	overview: informative	sim	n/a	n/a		informative
 18.3	constraint-solver-uniform-distribution	solutions are uniformly distributed over the solution space unless dist/solve-before applies	sim	untested	untested		probed through dist/solve-before only
 18.3	constraint-real-and-integral-only	constraints may only use integral or real operands for random subexpressions	diag	untested	untested		
-18.4	rand-struct-unpacked-members	unpacked struct members individually rand/randc; unpacked union cannot be rand	diag	untested	untested		
-18.4	rand-associative-array	associative arrays declared rand (elements only for existing indices)	sim	untested	untested		
+18.4	rand-struct-unpacked-members	unpacked struct members individually rand/randc; unpacked union cannot be rand	diag	untested	untested		covered by tests/lrm/ch18/c18_more.sv
+18.4	rand-associative-array	associative arrays declared rand (elements only for existing indices)	sim	untested	untested		covered by tests/lrm/ch18/c18_more.sv
 18.5	constraint-prototype-forms	extern/pure/implicit forms combined with static/virtual	sim	untested	untested		
 18.5	constraint-block-body-items	constraint_expression forms: expression, soft, uniqueness, ->, if, foreach, disable soft	parse	untested	untested		
-18.5.3	set-membership-array	inside with an array (unpacked) as the set	sim	untested	untested		
+18.5.3	set-membership-array	inside with an array (unpacked) as the set	sim	untested	untested		covered by tests/lrm/ch18/c18_more.sv
 18.5.4	dist-inside-implication-weights	dist weights with implication/conditionals	sim	untested	untested		distribution in implication not probed
-18.5.8.2	array-reduction-and-or-xor-product	sum/product/and/or/xor reductions in iterative constraints	sim	untested	untested		sum probed
+18.5.8.2	array-reduction-and-or-xor-product	sum/product/and/or/xor reductions in iterative constraints	sim	untested	untested		covered by tests/lrm/ch18/c18_more.sv
 18.5.9	global-constraint-randc-excluded	global constraints on randc members	sim	untested	untested		
-18.5.10	solve-before-multiple-lists	solve a, b before c, d	sim	untested	untested		
+18.5.10	solve-before-multiple-lists	solve a, b before c, d	sim	untested	untested		covered by tests/lrm/ch18/c18_more.sv
 18.5.13	guard-eval-nonrandom	guard expressions with unrandomized state and null	sim	untested	untested		probed: 18.5.13.*
-18.5.14.1	soft-constraint-priority-nesting	priority among soft constraints in class hierarchy, nested objects and inline	sim	untested	untested		derived/order/inline probed
+18.5.14.1	soft-constraint-priority-nesting	priority among soft constraints in class hierarchy, nested objects and inline	sim	untested	untested		covered by tests/lrm/ch18/c18_more.sv
 18.6	randomize-method-virtual-final	randomize() is virtual and cannot be overridden by the user	diag	untested	untested		
 18.6.1	randomize-with-no-rand-vars-ok	randomize() with no rand variables returns 1	sim	untested	untested		
-18.6.3	randomize-null-checker-all-types	randomize(null) as a checker for rand and randc members	sim	untested	untested		partly probed
+18.6.3	randomize-null-checker-all-types	randomize(null) as a checker for rand and randc members	sim	untested	untested		covered by tests/lrm/ch18/c18_more.sv
 18.7	inline-constraint-scoping-object-vs-local	names in with {} resolve into the object first, then the caller scope; local:: forces the caller	sim	untested	untested		local::/object scope probed
 18.7	inline-constraint-on-null-checker	randomize(null) with {...} acts as a checker for the inline constraint	sim	untested	untested		
 18.8	rand_mode-on-nonrand-error	rand_mode on a non-rand variable is a compile error	diag	untested	untested		
@@ -23,13 +23,23 @@
 18.10	dynamic-modification-randc-cannot-change	rand_mode cannot turn a randc into a non-cyclic variable	sim	untested	untested		
 18.11	randomize-inline-var-args-class-vars-only	argument list restricted to class variables for object randomize()	diag	untested	untested		
 18.11.1	inline-constraint-checker	randomize(null) with inline constraints (18.11.1)	sim	untested	untested		sv-tests 18.11.1 rows
-18.12	std-randomize-local-vars-array-struct	std::randomize on arrays and structs	sim	untested	untested		
-18.13	srandom-process-and-object	srandom on an object and on process; $urandom seeding rules	sim	untested	untested		partly probed
+18.12	std-randomize-local-vars-array-struct	std::randomize on arrays and structs	sim	untested	untested		covered by tests/lrm/ch18/c18_more.sv
+18.13	srandom-process-and-object	srandom on an object and on process; $urandom seeding rules	sim	untested	untested		covered by tests/lrm/ch18/c18_more.sv
 18.13.6	random-number-functions-deprecated	$random vs $urandom distinct generators	sim	untested	untested		
 18.14	random-stability-initialization-order	hierarchical seeding: module/object/thread RNG initialisation order; identical run-to-run	sim	untested	untested		needs run-to-run comparison
 18.14.1	thread-stability	adding a thread does not shift the random streams of existing threads	sim	untested	untested		needs run-to-run comparison
 18.14.2	object-stability	adding an object does not shift the streams of other objects	sim	untested	untested		needs run-to-run comparison
 18.15	manual-seed-hierarchy	manually seeding randomize() by srandom of the object	sim	untested	untested		probed
-18.16	randcase-unsigned-sum-overflow	randcase weights sum beyond 32 bits	sim	untested	untested		Verilator sv-sim divergence noted in memory
+18.16	randcase-unsigned-sum-overflow	randcase weights sum beyond 32 bits	sim	untested	untested		covered by tests/lrm/ch18/c18_more.sv
 18.17	randsequence-rand-join-weights	rand join (0.5) partial interleave	sim	untested	untested		
 18.17.5	randsequence-rand-join-ratio	rand join with a real-number ratio	sim	untested	untested		
+
+18.7	inline-restricted-empty-identifier-list	with () (restricted, empty list): every name resolves in the caller scope	sim	fail	fail	Verilator t_randomize_with_constraint (func_empty)	slang binds an empty identifier list as unrestricted (ASTContext nameRestrictions empty = unrestricted), so a class member of the same name wins over the caller's variable; would need the list text from the syntax tree and a re-lookup in the caller scope
+18.7.1	local-qualifier-member-of-shared-base	local::name where caller and randomized object inherit name from one base class	sim	fail	fail	Verilator t_randomize_method_with (test_capture_of_callers_derived_var)	slang binds both to the same property symbol; the object's wins (expr.rs rand_recv); would need the local:: text of the expression
+18.7	inline-constraint-object-named-through-module-path	with {} naming the randomized object by a module variable path (od_arr[i].items[0].val)	sim	fail	fail	Verilator t_constraint_foreach_classref (test 4)	only names rooted at the call's receiver expression or this are random variables
+18.5.4	dist-value-items-with-random-variable	dist items whose value is a random variable (x dist { y := 90, 9 := 10 })	sim	fail	fail	Verilator t_constraint_dist_nonconst (RandItems)	the weight applies to the drawn value, not to the item that holds a random expression
+18.5.8	foreach-queue-of-queues-assoc-of-objects-struct-arrays	foreach over queues of queues, associative arrays of objects, dynamic arrays of structs holding arrays	sim	fail	fail	Verilator t_constraint_dyn_queue_basic, t_constraint_struct_complex, t_constraint_assoc_class_member	Unsupported at build time (loud, never ignored); solver arrays are one level (carc-elab/src/randomize.rs rforeach)
+18.5.8	foreach-state-array-inside-contained-object	foreach over a non-random array declared in a rand sub-object	sim	fail	fail	Verilator t_randomize_copy_constr	Unsupported at build time; the sub-object's table is merged without inactive state arrays (merge_nested)
+18.12	std-randomize-associative-array	std::randomize of an associative array	sim	fail	fail	Verilator t_std_randomize_assoc	Unsupported at build time (non-integral variable)
+18.17.1	randsequence-recursive-production	a production that refers to itself	sim	fail	fail	Verilator t_randsequence_recurse	Unsupported at build time: productions are expanded inline (carc-elab/src/randseq.rs); would need one function per recursive production
+18.5.5	unique-small-domain-performance	unique {a[6]} over 4-bit elements	sim	partial	partial	tests/lrm/ch18/c18_constraints.sv::uniqueness	correct, but about 0.4 s per randomize() in both engines (uniform exact sampler over 24 bits, solve.rs uniform_needs_exact); the probe's 60 s run bound is exceeded on a loaded host

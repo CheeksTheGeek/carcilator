@@ -10,7 +10,7 @@ load_buildmsg_later = True
 # resdir normally holds rNN.txt (+ d*.interp.log); the committed copy is tests/lrm/lrmB/results
 heads = json.load(open(headsf))
 SVT = '/mnt/bulk/carc-scratch-ia/'
-VT = '/mnt/bulk/carc-scratch-ia/integ-v63/'
+VT = os.environ.get('LRM_VT', '/mnt/bulk/carc-scratch-ia/integ-v63/')
 
 def load_tsv(p, cols):
     d = {}
@@ -126,7 +126,7 @@ def vt_evidence(ch, clause):
     if not names: return ''
     for t in names: VT_USED.setdefault(ch, {}).setdefault(t, set()).add(clause)
     np_ = sum(1 for t in names if vt_n.get(t) == 'pass'); ip = sum(1 for t in names if vt_i.get(t) == 'pass')
-    return 'Verilator t_* (%d tests, native pass %d, interp pass %d, v63; per test: docs/lrm/vt_ch%d.tsv)' % (len(names), np_, ip, ch)
+    return 'Verilator t_* (%d tests, native pass %d, interp pass %d, v63 or LRM_VT dir; per test: docs/lrm/vt_ch%d.tsv)' % (len(names), np_, ip, ch)
 
 def main():
     load_buildmsg(resdir)

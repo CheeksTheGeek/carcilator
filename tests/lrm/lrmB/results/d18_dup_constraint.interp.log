@@ -1,4 +1,4 @@
-%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch18/d18_dup_constraint.sv:2:57: Duplicate declaration of signal: 'c'
+%Error: /root/carcilator/.claude/worktrees/v9-lrm18/tests/lrm/ch18/d18_dup_constraint.sv:2:57: Duplicate declaration of signal: 'c'
     2 | class C; rand int x; constraint c { x > 0; } constraint c { x < 10; } endclass
       |                                                         ^
         ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.

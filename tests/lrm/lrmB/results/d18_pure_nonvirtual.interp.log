@@ -1,4 +1,4 @@
-%Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch18/d18_pure_nonvirtual.sv:2:26: pure constraints can only be declared in virtual classes
+%Error: /root/carcilator/.claude/worktrees/v9-lrm18/tests/lrm/ch18/d18_pure_nonvirtual.sv:2:26: pure constraints can only be declared in virtual classes
     2 | class C; pure constraint c; endclass
       |                          ^
         ... See the manual at https://verilator.org/verilator_doc.html?v=5.053 for more assistance.

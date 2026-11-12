@@ -2061,13 +2061,35 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     fn randcase(&mut self, s: Statement<'d>) {
         let items = s.randcase_items();
         let sp = s.source_range();
-        let u = self.b.types().bits(32, false, false);
-        let mut ws = Vec::new();
+        // The weights are summed with the precision of the widest weight, each summand unsigned
+        // (18.16): a 64-bit weight counts in full, a 4-bit one wraps with the sum.
+        let mut vals = Vec::new();
+        let mut w = 1u32;
         for it in &items {
-            let w = self.expr(it.expr());
-            ws.push(self.convert(w, u));
+            let v = self.expr(it.expr());
+            if let Some(i) = self.bi(v) {
+                w = w.max(i.width);
+            }
+            vals.push(v);
         }
-        self.weighted_pick(sp, &ws, &mut |l, i| l.stmt(items[i].stmt()));
+        if w > 64 {
+            self.unsup(sp, "randcase weight wider than 64 bits");
+            return;
+        }
+        let u = self.b.types().bits(w, false, false);
+        let mut ws = Vec::new();
+        for v in vals {
+            let v = match self.bi(v) {
+                // a signed weight is reinterpreted as unsigned (18.16: "each summand is unsigned")
+                Some(i) if i.signed => {
+                    let same = self.b.types().bits(i.width, false, false);
+                    self.convert(v, same)
+                }
+                _ => v,
+            };
+            ws.push(self.convert(v, u));
+        }
+        self.weighted_pick_w(sp, &ws, w, &mut |l, i| l.stmt(items[i].stmt()));
     }
 
     /// Runs `body(i)` for one index `i` drawn with probability `weights[i] / sum` (`u32` values;
@@ -2079,17 +2101,37 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         weights: &[ValueId],
         body: &mut dyn FnMut(&mut Self, usize),
     ) {
-        let u = self.b.types().bits(32, false, false);
+        self.weighted_pick_w(sp, weights, 32, body)
+    }
+
+    /// `weighted_pick` over unsigned `w`-bit weights (1 to 64), the sum wrapping at `w` bits.
+    /// Up to 32 bits the draw is one `$urandom_range(sum - 1, 0)`; a wider sum takes the
+    /// remainder of a 64-bit random number (two `$urandom` calls, 18.16: "multiple calls").
+    fn weighted_pick_w(
+        &mut self,
+        sp: sv_lang::SourceSpan,
+        weights: &[ValueId],
+        w: u32,
+        body: &mut dyn FnMut(&mut Self, usize),
+    ) {
+        let wide = w > 32;
+        let tw = self.b.types().bits(w, false, false);
+        // the type the draw and the comparisons use
+        let u = self
+            .b
+            .types()
+            .bits(if wide { 64 } else { 32 }, false, false);
         let mut cum = Vec::new();
-        let mut sum = self.b.uint(32, 0);
-        for &w in weights {
-            sum = self.b.bin(BinOp::Add, sum, w);
-            sum = self.convert(sum, u);
-            cum.push(sum);
+        let mut sum = self.b.uint(w, 0);
+        for &x in weights {
+            sum = self.b.bin(BinOp::Add, sum, x);
+            sum = self.convert(sum, tw);
+            cum.push(self.convert(sum, u));
         }
+        let sum = self.convert(sum, u);
         let join = self.b.new_block();
         let (pick, none) = (self.b.new_block(), self.b.new_block());
-        let zero = self.b.uint(32, 0);
+        let zero = self.b.uint(if wide { 64 } else { 32 }, 0);
         let nz = self.b.bin(BinOp::Ne, sum, zero);
         self.b.branch(nz, pick, none);
         self.b.switch_to(none);
@@ -2103,10 +2145,22 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         );
         self.b.jump(join);
         self.b.switch_to(pick);
-        let one = self.b.uint(32, 1);
-        let hi = self.b.bin(BinOp::Sub, sum, one);
-        let hi = self.convert(hi, u);
-        let r = self.sys_emit(u, SysFn::UrandomRange, vec![Arg::Val(hi), Arg::Val(zero)]);
+        let r = if wide {
+            let u32t = self.b.types().bits(32, false, false);
+            let hi = self.sys_emit(u32t, SysFn::Urandom, vec![]);
+            let lo = self.sys_emit(u32t, SysFn::Urandom, vec![]);
+            let hi = self.b.zext(hi, 64);
+            let lo = self.b.zext(lo, 64);
+            let k32 = self.b.uint(64, 32);
+            let hi = self.b.bin(BinOp::Shl, hi, k32);
+            let any = self.b.bin(BinOp::Or, hi, lo);
+            self.b.bin(BinOp::Mod, any, sum)
+        } else {
+            let one = self.b.uint(32, 1);
+            let hi = self.b.bin(BinOp::Sub, sum, one);
+            let hi = self.convert(hi, u);
+            self.sys_emit(u, SysFn::UrandomRange, vec![Arg::Val(hi), Arg::Val(zero)])
+        };
         for (i, &c) in cum.iter().enumerate() {
             let lt = self.b.bin(BinOp::Lt, r, c);
             let (hit, next) = (self.b.new_block(), self.b.new_block());

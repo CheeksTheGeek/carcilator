@@ -409,8 +409,60 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         !self.cx.classes.has_rand_descendant(cid)
     }
 
+    /// The non-random array properties the constraints of `sym` (and its bases) iterate with
+    /// `foreach` or index inside a `foreach` body (18.5.8): they join the solver as inactive
+    /// arrays, so a loop over them runs over their current contents and `q[i]` reads them.
+    fn state_foreach_arrays(&self, sym: SSym<'d>) -> HashSet<SymbolId> {
+        fn walk<'d>(n: SemNode<'d>, depth: u32, out: &mut HashSet<SymbolId>) {
+            let mut depth = depth;
+            if let Some(c) = n.as_constraint()
+                && c.kind() == CK::Foreach
+            {
+                if let Some(a) = c.children().first().and_then(|k| k.as_expression())
+                    && a.kind() == EK::NamedValue
+                    && let Some(s) = a.referenced_symbol()
+                    && s.kind() == YK::ClassProperty
+                {
+                    out.insert(s.id());
+                }
+                depth += 1;
+            }
+            if depth > 0
+                && let Some(e) = n.as_expression()
+                && e.kind() == EK::ElementSelect
+                && let Some(b) = e.select_value()
+                && b.kind() == EK::NamedValue
+                && let Some(s) = b.referenced_symbol()
+                && s.kind() == YK::ClassProperty
+            {
+                out.insert(s.id());
+            }
+            for c in n.children() {
+                walk(c, depth, out);
+            }
+        }
+        let mut out = HashSet::new();
+        for c in chain(sym) {
+            for m in c.members() {
+                if m.kind() == YK::ConstraintBlock
+                    && let Some(t) = m.constraint_block_constraints()
+                {
+                    walk(t, 0, &mut out);
+                }
+            }
+        }
+        out
+    }
+
     fn var_table_in(&mut self, sym: SSym<'d>, stack: &mut Vec<SymbolId>) -> VarTab<'d> {
         let mut tab = VarTab::default();
+        // (only for the class being randomized: a nested object's table is merged without the
+        // inactive state, so its arrays would be randomized)
+        let state_arrays = if stack.len() <= 1 {
+            self.state_foreach_arrays(sym)
+        } else {
+            HashSet::new()
+        };
         for c in chain(sym) {
             for m in c.members() {
                 if m.kind() != YK::ClassProperty {
@@ -422,6 +474,33 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     // 18.11: `randomize(x)` makes a non-random member random. Such a member is a
                     // variable that stays fixed unless an argument list names it.
                     let named = self.cx.classes.inline_names.contains(m.name());
+                    // an array a `foreach` constraint iterates: inactive state in the solver
+                    let state_arr = state_arrays.contains(&m.id())
+                        && m.variable_lifetime() != sv_lang::VariableLifetime::Static
+                        && m.declared_type()
+                            .or_else(|| m.value_type())
+                            .is_some_and(|t| {
+                                let tc = t.canonical();
+                                if tc.is_associative_array() {
+                                    false
+                                } else if tc.is_queue() || tc.is_dynamically_sized_array() {
+                                    tc.element_type()
+                                        .is_some_and(|el| geom(&el).is_some_and(|(w, _)| w <= MAXW))
+                                } else {
+                                    fixed_dims(&t).is_some_and(|(d, el)| {
+                                        !d.is_empty()
+                                            && geom(&el).is_some()
+                                            && d.iter()
+                                                .map(|x| u64::from(dim_len(*x)))
+                                                .product::<u64>()
+                                                <= 4096
+                                    })
+                                }
+                            });
+                    if state_arr {
+                        rm = sv_lang::RandMode::Rand;
+                        optional = true;
+                    }
                     let simple = m
                         .declared_type()
                         .or_else(|| m.value_type())
@@ -433,14 +512,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                                 && !tc.is_dynamically_sized_array()
                                 && !tc.is_associative_array()
                         });
-                    if !named
-                        || !simple
-                        || m.variable_lifetime() == sv_lang::VariableLifetime::Static
-                    {
-                        continue;
+                    if !state_arr {
+                        if !named
+                            || !simple
+                            || m.variable_lifetime() == sv_lang::VariableLifetime::Static
+                        {
+                            continue;
+                        }
+                        rm = sv_lang::RandMode::Rand;
+                        optional = true;
                     }
-                    rm = sv_lang::RandMode::Rand;
-                    optional = true;
                 }
                 let randc = rm == sv_lang::RandMode::RandC;
                 let Some(t) = m.declared_type().or_else(|| m.value_type()) else {
@@ -1148,7 +1229,10 @@ pub(crate) struct Pb<'d> {
     pub defer_ok: bool,
     /// The deferred calls: the call expression and the argument slot that holds its value in
     /// the second solve.
-    pub calls: Vec<(Expression<'d>, u32)>,
+    pub calls: Vec<(Expression<'d>, u32, Option<usize>)>,
+    /// The nested object (index into the program's nested objects) whose constraints are being
+    /// translated: a deferred call in them runs with that object as `this`.
+    pub cur_nested: Option<usize>,
     /// The variables named in the arguments of a deferred call: they are solved first.
     pub frozen: Vec<u32>,
     /// The argument that is 0 in the first solve and 1 in the second.
@@ -1182,6 +1266,7 @@ impl<'d> Pb<'d> {
             exprs: Vec::new(),
             defer_ok: false,
             calls: Vec::new(),
+            cur_nested: None,
             frozen: Vec::new(),
             phase_arg: None,
             cur_elem: None,
@@ -2896,6 +2981,34 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let a = self.rtr(pb, *args.first()?)?;
                 return Some(Node::new(w, s, K::Cast(Box::new(a))));
             }
+            // 20.9: the number of bits equal to one of the control bits; a random value has no
+            // x or z bit, so only the controls 0 and 1 count
+            "$countbits" if args.len() > 1 => {
+                let a = self.rtr(pb, *args.first()?)?;
+                let (mut c1, mut c0) = (false, false);
+                for c in &args[1..] {
+                    match const_of(*c) {
+                        Some(v) if v & 1 == 1 => c1 = true,
+                        Some(_) => c0 = true,
+                        None => {}
+                    }
+                }
+                let aw = a.w;
+                let ones = Node::new(w, s, K::Fun(Fun::CountOnes, Box::new(a)));
+                let zeros = Node::bin(
+                    Bin::Sub,
+                    w,
+                    s,
+                    Node::konst(w, s, i128::from(aw)),
+                    ones.clone(),
+                );
+                return Some(match (c1, c0) {
+                    (true, true) => Node::konst(w, s, i128::from(aw)),
+                    (true, false) => ones,
+                    (false, true) => zeros,
+                    (false, false) => Node::konst(w, s, 0),
+                });
+            }
             _ => None,
         };
         match (f, args.first()) {
@@ -2930,7 +3043,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let zero = self.b.sint(32, 0);
                 let n = self.state_arg(pb, zero, w, s);
                 let K::Arg(idx) = n.k else { unreachable!() };
-                pb.calls.push((e, idx));
+                pb.calls.push((e, idx, pb.cur_nested));
                 Some(n)
             }
             _ => self.rbad(pb, sp, &format!("call of '{name}' with a random argument")),
@@ -3238,11 +3351,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let text = self.con_text(con);
         // `foreach ( a [ i , j ] )`: the loop variable names (empty: not iterated)
+        // (`foreach (m[i][j])` selects the sub-array `m[i]` and iterates it: the last bracket
+        // group holds the loop variables)
         let names: Vec<String> = {
-            let mut out = Vec::new();
+            let mut groups: Vec<Vec<String>> = Vec::new();
             if let Some(start) = text.find('[') {
                 let mut depth = 0i32;
                 let mut cur = String::new();
+                let mut names = Vec::new();
                 for ch in text[start..].chars() {
                     match ch {
                         '[' => {
@@ -3254,22 +3370,54 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         ']' => {
                             depth -= 1;
                             if depth == 0 {
-                                break;
+                                names.push(std::mem::take(&mut cur).trim().to_string());
+                                groups.push(std::mem::take(&mut names));
+                                continue;
                             }
                             cur.push(ch);
                         }
-                        ',' if depth == 1 => out.push(std::mem::take(&mut cur).trim().to_string()),
-                        _ => cur.push(ch),
+                        ',' if depth == 1 => {
+                            names.push(std::mem::take(&mut cur).trim().to_string())
+                        }
+                        // the group list ends at the `)` that closes `foreach (`
+                        ')' if depth == 0 => break,
+                        _ if depth > 0 => cur.push(ch),
+                        _ => {}
                     }
                 }
-                out.push(cur.trim().to_string());
             }
-            out
+            groups.pop().unwrap_or_default()
         };
-        let Some(id) = self.rand_ref(pb, arr) else {
-            self.rnote(pb, arr.source_range(), "foreach over this array");
-            return;
-        };
+        // the array, or a sub-array `m[i]` of a multi-dimensional fixed array (the dimensions
+        // already selected are skipped)
+        let (id, skip) =
+            match self.rand_ref(pb, arr) {
+                Some(id) => (id, 0usize),
+                None => {
+                    let mut cur = arr;
+                    let mut depth = 0usize;
+                    while cur.kind() == EK::ElementSelect
+                        && let Some(b) = cur.select_value()
+                    {
+                        cur = b;
+                        depth += 1;
+                    }
+                    match self.rand_ref(pb, cur) {
+                        Some(id)
+                            if depth > 0
+                                && pb.tab.props.get(&id).is_some_and(|p| {
+                                    p.dyn_arr.is_none() && p.dims.len() > depth
+                                }) =>
+                        {
+                            (id, depth)
+                        }
+                        _ => {
+                            self.rnote(pb, arr.source_range(), "foreach over this array");
+                            return;
+                        }
+                    }
+                }
+            };
         if let Some(k) = pb.tab.props.get(&id).and_then(|p| p.dyn_arr) {
             // a dynamic array: the loop is unrolled when the size is known
             let mut syms: HashMap<String, SymbolId> = HashMap::new();
@@ -3306,7 +3454,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             .tab
             .props
             .get(&id)
-            .map(|p| p.dims.clone())
+            .map(|p| p.dims[skip.min(p.dims.len())..].to_vec())
             .unwrap_or_default();
         // find the loop variable symbols by name in the body
         let mut syms: HashMap<String, SymbolId> = HashMap::new();
@@ -3627,6 +3775,12 @@ pub(crate) fn rand_method<'d>(
 
     let tab = lw.var_table(ci.sym);
     let (blocks, _names) = lw.class_blocks(ci.sym);
+    // an explicit `this` in a constraint names the object being randomized
+    for blk in &blocks {
+        if let Some(tv) = blk.sym.constraint_block_this_var() {
+            lw.locals.insert(tv.id(), (this_l, ci.ty));
+        }
+    }
     // the objects solved together with this one (18.5.8): resolved once, with their hooks
     let nested_info: Vec<(Vec<SSym<'d>>, SSym<'d>)> = tab
         .nested
@@ -3985,6 +4139,8 @@ pub(crate) fn rand_method<'d>(
         }
     }
     // the constraints of the nested objects (18.5.8) join the same system
+    let main_blocks = pb.prog.blocks.len();
+    let mut nested_ranges: Vec<(usize, usize)> = Vec::with_capacity(nested_info.len());
     for (ni, (via, cls)) in nested_info.iter().enumerate() {
         let nh = nhs[ni];
         let (nblocks, _) = lw.class_blocks(*cls);
@@ -4003,8 +4159,12 @@ pub(crate) fn rand_method<'d>(
         lw.cur_class = Some(nh.cls);
         lw.cur_class_sym = Some(*cls);
         pb.prefix = via.iter().map(|v| v.id()).collect();
+        pb.cur_nested = Some(ni);
         let mut staged: Vec<Block> = Vec::new();
         for blk in &nblocks {
+            if let Some(tv) = blk.sym.constraint_block_this_var() {
+                lw.locals.insert(tv.id(), (hloc, nh.hty));
+            }
             let en = ncm_f.map(|_| {
                 let bstat = blk
                     .sym
@@ -4031,6 +4191,7 @@ pub(crate) fn rand_method<'d>(
             staged.push(Block { en, cons, label });
         }
         pb.prefix.clear();
+        pb.cur_nested = None;
         (lw.this, lw.cur_class, lw.cur_class_sym) = saved;
         // values made inside the branch are spilled to locals for the code after the join
         let mut spills = Vec::new();
@@ -4046,7 +4207,42 @@ pub(crate) fn rand_method<'d>(
         for (i, l, t) in spills {
             pb.args[i] = lw.b.read(Place::Local(l), t);
         }
+        let s0 = pb.prog.blocks.len();
         pb.prog.blocks.extend(staged);
+        nested_ranges.push((s0, pb.prog.blocks.len()));
+    }
+    // 18.5.13.1: the constraints of a contained object rank below all those of its container,
+    // and below those of the objects whose handles are declared earlier... (the later handle
+    // wins), so the blocks run lowest priority first: a post-order walk of the handle tree
+    // (the nested objects come in declaration order, parents first), then the container's own
+    if !nested_ranges.is_empty() {
+        let tail: Vec<Block> = pb.prog.blocks.split_off(main_blocks);
+        let mut order: Vec<usize> = Vec::new();
+        let mut open: Vec<usize> = Vec::new();
+        let is_prefix = |p: &[SSym<'d>], q: &[SSym<'d>]| {
+            p.len() < q.len() && p.iter().zip(q).all(|(a, b)| a.id() == b.id())
+        };
+        for ni in 0..nested_info.len() {
+            while let Some(&top) = open.last() {
+                if is_prefix(&nested_info[top].0, &nested_info[ni].0) {
+                    break;
+                }
+                order.push(top);
+                open.pop();
+            }
+            open.push(ni);
+        }
+        while let Some(top) = open.pop() {
+            order.push(top);
+        }
+        let mut reordered: Vec<Block> = Vec::with_capacity(tail.len());
+        for ni in order {
+            let (a, b) = nested_ranges[ni];
+            reordered.extend(tail[a - main_blocks..b - main_blocks].iter().cloned());
+        }
+        let head: Vec<Block> = std::mem::take(&mut pb.prog.blocks);
+        pb.prog.blocks = reordered;
+        pb.prog.blocks.extend(head);
     }
     // a constraint the solver cannot take is a build error: randomize() must never succeed with
     // a constraint ignored
@@ -4131,11 +4327,30 @@ pub(crate) fn rand_method<'d>(
                 args_b[cur_args[v as usize] as usize] = cur;
             }
             let calls = pb.calls.clone();
-            for (ce, idx) in calls {
+            for (ce, idx, cn) in calls {
                 let (w, sg) = pb.prog.args[idx as usize];
-                let val = lw.expr(ce);
                 let bt = lw.b.types().bits(w, sg, false);
-                args_b[idx as usize] = lw.convert(val, bt);
+                args_b[idx as usize] = match cn {
+                    None => {
+                        let val = lw.expr(ce);
+                        lw.convert(val, bt)
+                    }
+                    Some(ni) => {
+                        // a call in the constraints of a nested object runs on that object
+                        let (nh, ncls) = (nhs[ni], nested_info[ni].1);
+                        lw.when_present(&nh, w, sg, |lw, h| {
+                            let hloc = lw.b.local("$nthis", nh.hty);
+                            lw.b.write(Place::Local(hloc), h, WriteKind::Blocking);
+                            let saved = (lw.this, lw.cur_class, lw.cur_class_sym);
+                            lw.this = Some((hloc, nh.hty));
+                            lw.cur_class = Some(nh.cls);
+                            lw.cur_class_sym = Some(ncls);
+                            let val = lw.expr(ce);
+                            (lw.this, lw.cur_class, lw.cur_class_sym) = saved;
+                            lw.convert(val, bt)
+                        })
+                    }
+                };
             }
         }
         let args = lw.pack(if phase == 0 { &pb.args } else { &args_b });

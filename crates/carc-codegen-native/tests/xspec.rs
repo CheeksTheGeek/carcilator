@@ -1991,7 +1991,10 @@ fn the_generated_main_remaps_its_text_onto_huge_pages() {
     // the call is the first statement of `main`, before the thread that runs the simulation is spawned
     let m = on.find("fn main() {").expect("a main");
     assert!(
-        on[m..].trim_start_matches("fn main() {").trim_start().starts_with(call),
+        on[m..]
+            .trim_start_matches("fn main() {")
+            .trim_start()
+            .starts_with(call),
         "the remap is not the first statement of main"
     );
 }

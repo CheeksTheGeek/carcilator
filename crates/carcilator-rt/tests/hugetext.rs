@@ -24,7 +24,11 @@ fn a_range_is_replaced_by_a_copy_at_the_same_address() {
         // code too: `mov eax, 42; ret` at the start of the range, run through the range before and after
         let code = [0xb8u8, 42, 0, 0, 0, 0xc3];
         std::ptr::copy_nonoverlapping(code.as_ptr(), lo as *mut u8, code.len());
-        libc::mprotect(lo as *mut libc::c_void, len, libc::PROT_READ | libc::PROT_EXEC);
+        libc::mprotect(
+            lo as *mut libc::c_void,
+            len,
+            libc::PROT_READ | libc::PROT_EXEC,
+        );
         let f: extern "C" fn() -> i32 = std::mem::transmute(lo);
         assert_eq!(f(), 42);
         let r = carcilator_rt::hugetext::replace(lo, len, libc::PROT_READ | libc::PROT_EXEC);
@@ -40,7 +44,10 @@ fn a_range_is_replaced_by_a_copy_at_the_same_address() {
             .lines()
             .find(|l| l.starts_with(&format!("{lo:x}-")))
             .unwrap_or_else(|| panic!("no mapping starts at {lo:x}:\n{maps}"));
-        assert!(line.split_whitespace().nth(1).unwrap().starts_with("r-x"), "{line}");
+        assert!(
+            line.split_whitespace().nth(1).unwrap().starts_with("r-x"),
+            "{line}"
+        );
         libc::munmap(raw, 4 * HP);
     }
 }
@@ -51,7 +58,10 @@ fn the_process_keeps_running_after_its_text_is_remapped() {
     // allocation, formatting, a thread, a caught panic (unwinding reads the text's tables) and a second remap
     let v: Vec<u64> = (0..1000).collect();
     assert_eq!(v.iter().sum::<u64>(), 499_500);
-    assert_eq!(std::thread::spawn(|| format!("{}", 42)).join().unwrap(), "42");
+    assert_eq!(
+        std::thread::spawn(|| format!("{}", 42)).join().unwrap(),
+        "42"
+    );
     assert!(std::panic::catch_unwind(|| panic!("expected")).is_err());
     let again = carcilator_rt::hugetext::remap();
     eprintln!("remapped: {done}, again: {again}");

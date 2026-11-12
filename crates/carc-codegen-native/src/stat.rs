@@ -10164,7 +10164,9 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             if let Some(b) = crate::fast::xbit(v) {
                 names.insert(
                     b,
-                    d.defs[top_def].vars[carc_ir::VarId::new(v)].name.to_string(),
+                    d.defs[top_def].vars[carc_ir::VarId::new(v)]
+                        .name
+                        .to_string(),
                 );
             }
         }

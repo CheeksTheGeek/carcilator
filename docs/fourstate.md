@@ -994,3 +994,13 @@ deterministic (same file, same generated code, same binary): `CARC_XLIVE=<profil
 their four-state body often into clusters of 4 and the others into clusters of 16 with the guard of the live ones hinted as taken (EL2 default cycles -5.5 %; E902 does not benefit), and
 `CARC_RUSTC_PGO_GEN`/`CARC_RUSTC_PGO_USE` (`tools/bench/pgo_rustc.sh`) build the generated crates with rustc's profile-guided optimisation (EL2 default cycles -14 % with a profile of another program,
 -18 % with a profile of the measured run). The default stays at 1.24x of the Verilator two-state cycles; with both opt-ins 1.059x.
+
+## Persistent X, huge-page text (lane v8-xlive)
+
+Full account: `docs/spikes/v8-xlive.md`. At the LRM default VeeR-EL2 holds X in 4 745 variables for the whole run (never in a turn: the census `CARC_XCENSUS=1` samples the
+X-present bitmap at the end of every evaluation; 10 014 more are X only while reset settles, about 200 flip) and **27 clusters of the RAM read cones (I-cache, ICCM) are 0.55 G of
+the 4.51 G instructions**: a slow cluster runs every unit of it, 72 % of the four-state unit runs have no input changed since the unit's last run (`CARC_XUNIT=1`), and nothing static separates them:
+a per-unit input memo of the four-state body (+5 % instructions, 13 385 units; no gain above 600 bytes either) and the cone of the X sources by construction (precision 0.04, 1.0 M of 3.6 M slow
+runs outside it) were measured and removed. One change lands: the generated `main` first replaces its own text mapping by a copy on transparent huge pages (`carcilator_rt::hugetext`,
+`mremap(MREMAP_FIXED)` at the same address, no privilege, `CARC_NO_HUGE_TEXT=1` leaves it out): iTLB second-level misses 4.8 M -> 0.56 M, EL2 default cycles -3.3 %
+(1.186x -> 1.146x of Verilator two-state), BlackParrot 1x1 two-state -4.0 %, E902 -1 %, x0 and two-state equal; instructions unchanged. The target (default below 1.0x) is not met.

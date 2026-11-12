@@ -20,3 +20,8 @@ PASS 16.18.clocking-input-sampled-like-signal
 PASS 16.14.6.procedural-assertion-with-sibling-statements
 # probe proc_initial_block
 PASS 16.14.6.procedural-in-initial-block-one-attempt
+# probe abort_async_between_ticks
+PASS 16.12.14.accept_on-async-sees-pulse-between-ticks
+PASS 16.12.14.sync_accept_on-ignores-pulse-between-ticks
+PASS 16.12.14.reject_on-async-sees-pulse-between-ticks
+PASS 16.12.14.sync_reject_on-ignores-pulse-between-ticks

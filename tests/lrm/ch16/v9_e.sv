@@ -133,3 +133,23 @@ module t;
     chk("16.14.6.procedural-in-initial-block-one-attempt", f == 1);
     $finish; end
 endmodule
+//// PROBE abort_async_between_ticks
+// a is high at tick 2 (t=25).  acc pulses from t=32 to t=33, between ticks 2 and 3, and is low at every tick.  The
+// asynchronous accept_on/reject_on look at it in every time step (using the sampled value of that step), so the pulse
+// ends the attempt; the synchronous forms only look at ticks and never see it.
+module t;
+  bit clk = 0; always #5 clk = ~clk; int tick = 0; always @(posedge clk) tick <= tick + 1;
+  bit a = 0, b = 0, acc = 0, rj = 0; always @(negedge clk) a <= (tick == 2);
+  initial begin #32 acc = 1; rj = 1; #1 acc = 0; rj = 0; end
+  int f_async_acc = 0, f_sync_acc = 0, f_async_rej = 0, f_sync_rej = 0;
+  assert property (@(posedge clk) a |-> accept_on(acc) (##2 b)) else f_async_acc++;
+  assert property (@(posedge clk) a |-> sync_accept_on(acc) (##2 b)) else f_sync_acc++;
+  assert property (@(posedge clk) a |-> reject_on(rj) (##2 1'b1)) else f_async_rej++;
+  assert property (@(posedge clk) a |-> sync_reject_on(rj) (##2 1'b1)) else f_sync_rej++;
+  initial begin #100;
+    chk("16.12.14.accept_on-async-sees-pulse-between-ticks", f_async_acc == 0);
+    chk("16.12.14.sync_accept_on-ignores-pulse-between-ticks", f_sync_acc == 1);
+    chk("16.12.14.reject_on-async-sees-pulse-between-ticks", f_async_rej == 1);
+    chk("16.12.14.sync_reject_on-ignores-pulse-between-ticks", f_sync_rej == 0);
+    $finish; end
+endmodule

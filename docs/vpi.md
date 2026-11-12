@@ -103,8 +103,11 @@ reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
   `vpiIntegerVar`, `vpiByteVar`, `vpiShortIntVar`, `vpiLongIntVar`, `vpiTimeVar`, `vpiEnumVar`, `vpiRealVar`,
   `vpiStringVar`, `vpiNet`; arrays are `vpiRegArray` / `vpiNetArray`. `vpi_iterate(<class>, scope)` lists only that class
   (`vpiVariables` all variables, `vpiNet` nets, `vpiReg` regs; a parameter is never in a variable iteration). This differs
-  from Verilator, whose `vpiReg` iteration lists everything. Packed-array and packed-struct variables are still `vpiReg`
-  (LRM: `vpiPackedArrayVar`/`vpiStructVar` with `vpiPacked`); `string` variables are readable and writable
+  from Verilator, whose `vpiReg` iteration lists everything. Packed structs and unions are `vpiStructVar`/`vpiUnionVar`
+  (`vpiPacked` 1; members are table variables `s.member` that slice the parent's accessors: `packed_members` in
+  `carc-codegen-native/src/vpi.rs`, `VarInfo::vkind` 10/11), and a packed array of them is `vpiPackedArrayVar` (`vkind` 12/13, dimensions
+  from `VarAttrs::vpi_packed` because the IR type keeps only the width; `vpi_iterate(vpiElement, ..)`); a packed array of plain vectors
+  stays `vpiReg` (37.18 detail 1). Under `--verilator-compat` they are `vpiReg`. `string` variables are readable and writable
   (`vpiStringVal`), with no value-change callbacks.
 * **Generate scopes.** The elaborated design names a generate block's variables `gen[0].v`; `register_table` turns
   every such prefix into a `ScopeKind::Other` scope (`vpiGenScope`). `vpi_handle_by_name("t.gen")` is a

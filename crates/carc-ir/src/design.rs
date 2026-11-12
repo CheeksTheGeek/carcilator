@@ -1069,8 +1069,13 @@ pub struct VarAttrs {
     /// `vpiReg`, as `VLVF_BITVAR` in `V3EmitCSyms.cpp:327`).
     pub bit_var: bool,
     /// The declared type's VPI object class (clause 37.17): 0 `reg`/`logic`, 1 `bit`, 2 `int`,
-    /// 3 `integer`, 4 `byte`, 5 `shortint`, 6 `longint`, 7 `time`, 8 enum.
+    /// 3 `integer`, 4 `byte`, 5 `shortint`, 6 `longint`, 7 `time`, 8 enum, 10 packed struct, 11 packed
+    /// union, 12 packed array of packed structs, 13 packed array of packed unions.
     pub vpi_kind: u8,
+    /// The packed dimensions `[left:right]`, outermost first, of a packed array of structs or
+    /// unions (`vpi_kind` 12/13): the IR type keeps only the width.
+    #[serde(default)]
+    pub vpi_packed: Vec<(i32, i32)>,
     /// Declared `time` (1) or `realtime` (2): the VCD `var_type` keyword of clause 21.7.2.1 (the
     /// IR types of `time` and `realtime` are the same as `logic [63:0]` and `real`).
     pub vcd_kw: u8,

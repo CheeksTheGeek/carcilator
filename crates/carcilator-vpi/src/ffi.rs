@@ -121,6 +121,8 @@ pub struct SVpiSystfData {
 
 // Object types.
 pub const vpiOperation: i32 = 39;
+pub const vpiUnionVar: i32 = 619;
+pub const vpiElement: i32 = 743;
 pub const vpiSysFuncCall: i32 = 56;
 pub const vpiSysTaskCall: i32 = 57;
 pub const vpiUserSystf: i32 = 67;

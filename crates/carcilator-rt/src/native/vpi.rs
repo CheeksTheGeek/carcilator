@@ -222,7 +222,7 @@ fn split_generate_scopes(t: &mut Table) {
     let structs: std::collections::HashSet<(usize, String)> = t
         .vars
         .iter()
-        .filter(|v| v.kind == VarKind::Struct)
+        .filter(|v| v.kind == VarKind::Struct || (v.kind == VarKind::Bits && matches!(v.vkind, 10 | 11)))
         .map(|v| (v.scope, v.name.clone()))
         .collect();
     let mut made: HashMap<(usize, String), usize> = HashMap::new();

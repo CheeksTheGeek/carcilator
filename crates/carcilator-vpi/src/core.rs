@@ -603,7 +603,10 @@ pub fn with_index_h(src: &VarH, index: i32) -> Option<VarH> {
         if index < lo || index > hi {
             return None;
         }
-        let chunk: u32 = v.packed[pi + 1..].iter().map(dims_len).product();
+        // Bits of a struct or union element under the last packed dimension (1 for a vector).
+        let all: u32 = v.packed.iter().map(dims_len).product::<u32>().max(1);
+        let leaf = if v.width % all == 0 { v.width / all } else { 1 };
+        let chunk: u32 = v.packed[pi + 1..].iter().map(dims_len).product::<u32>() * leaf;
         vh.bit_off = src.bit_off + chunk * (index - r).unsigned_abs();
         vh.bit_w = chunk;
     }
@@ -1032,7 +1035,11 @@ pub(crate) fn var_type(vh: &VarH) -> i32 {
     if vh.part {
         return vpiPartSelect;
     }
-    if vh.n_idx > v.unpacked.len() && vh.bit_w == 1 {
+    if matches!(v.vkind, 12 | 13) && lrm() && vh.n_idx >= v.unpacked.len() + v.packed.len() {
+        // The leaf element of a packed array of structs or unions (37.18 detail 3).
+        return if v.vkind == 12 { vpiStructVar } else { vpiUnionVar };
+    }
+    if vh.n_idx > v.unpacked.len() && vh.bit_w == 1 && !matches!(v.vkind, 12 | 13) {
         return vpiBitSelect;
     }
     class_of(v)
@@ -1063,6 +1070,9 @@ pub(crate) fn class_of(v: &vpi::VarInfo) -> i32 {
             7 => vpiTimeVar,
             8 => vpiEnumVar,
             9 => vpiNet,
+            10 => vpiStructVar,
+            11 => vpiUnionVar,
+            12 | 13 => vpiPackedArrayVar,
             _ => vpiReg,
         },
     }
@@ -1270,7 +1280,7 @@ pub fn lookup(name: &str, within: Within<'_>) -> Option<Found> {
     // (`VerilatedVpioVar::withMember`).
     if let Within::Struct(sv) = within {
         let var = &t.vars[sv.var];
-        if var.kind != VarKind::Struct {
+        if var.kind != VarKind::Struct && !is_packed_agg(var) {
             return None;
         }
         let full = format!("{}.{}", var.name, name);
@@ -1388,13 +1398,19 @@ pub fn scope_children(s: Option<usize>) -> Vec<usize> {
     }
 }
 
+/// A packed struct or union variable (kind 10 or 11): a bit vector whose members are table
+/// variables named `var.member`.
+pub(crate) fn is_packed_agg(v: &vpi::VarInfo) -> bool {
+    v.kind == VarKind::Bits && matches!(v.vkind, 10 | 11)
+}
+
 /// Members of the struct variable `var` (`vpiMember`).
 pub fn struct_members(var: usize) -> Vec<usize> {
     let Some(t) = vpi::table() else {
         return Vec::new();
     };
     let v = &t.vars[var];
-    if v.kind != VarKind::Struct {
+    if v.kind != VarKind::Struct && !is_packed_agg(v) {
         return Vec::new();
     }
     let pre = format!("{}.", v.name);

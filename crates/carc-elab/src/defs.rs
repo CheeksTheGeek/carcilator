@@ -1177,6 +1177,11 @@ impl<'d> P1<'d> {
                             .declared_type()
                             .or_else(|| m.value_type())
                             .map_or(0, |t| declared_vpi_kind(&t)),
+                        vpi_packed: m
+                            .declared_type()
+                            .or_else(|| m.value_type())
+                            .map(|t| declared_packed_dims(&t))
+                            .unwrap_or_default(),
                         ..VarAttrs::default()
                     };
                     let def = &mut self.out.defs[did];
@@ -3693,6 +3698,17 @@ fn declared_vpi_kind(t: &sv_lang::Type) -> u8 {
     use sv_lang::PredefinedIntegerKind as P;
     if t.is_enum() {
         8
+    } else if t.is_struct() && !t.is_unpacked_struct() {
+        10
+    } else if t.is_union() && !t.is_unpacked_union() {
+        11
+    } else if t.is_packed_array()
+        && let Some(leaf) = packed_array_leaf(t)
+        && ((leaf.is_struct() && !leaf.is_unpacked_struct())
+            || (leaf.is_union() && !leaf.is_unpacked_union()))
+    {
+        // A packed array of packed structs (12) or unions (13): `vpiPackedArrayVar` (37.18).
+        if leaf.is_struct() { 12 } else { 13 }
     } else if t.is_predefined_integer() {
         match t.predefined_integer_kind() {
             P::Int => 2,
@@ -3707,6 +3723,34 @@ fn declared_vpi_kind(t: &sv_lang::Type) -> u8 {
     } else {
         0
     }
+}
+
+/// The packed array dimensions of `t` when its element is a packed struct or union
+/// (`VarAttrs::vpi_packed`), outermost first; empty otherwise.
+fn declared_packed_dims(t: &sv_lang::Type) -> Vec<(i32, i32)> {
+    if !matches!(declared_vpi_kind(t), 12 | 13) {
+        return Vec::new();
+    }
+    let mut dims = Vec::new();
+    let mut t = *t;
+    while t.is_packed_array() {
+        let r = t.fixed_range();
+        dims.push((r.left, r.right));
+        match t.element_type() {
+            Some(e) => t = e,
+            None => break,
+        }
+    }
+    dims
+}
+
+/// The element type under all packed array dimensions of `t`.
+fn packed_array_leaf<'a>(t: &sv_lang::Type<'a>) -> Option<sv_lang::Type<'a>> {
+    let mut t = *t;
+    while t.is_packed_array() {
+        t = t.element_type()?;
+    }
+    Some(t)
 }
 
 /// Is `t` (through packed array dimensions) the `bit` scalar? Only that keyword makes a VPI

@@ -386,6 +386,29 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             }
             new_handle(Kind::ArgIter { site: *site, pos: 0 })
         }
+        vpiElement if lrm() => {
+            // One packed dimension at a time (37.18 detail 3).
+            let Some(Kind::Var(v)) = kind else {
+                return std::ptr::null_mut();
+            };
+            let var = &t.vars[v.var];
+            if !matches!(var.vkind, 12 | 13) || v.n_idx < var.unpacked.len() {
+                return std::ptr::null_mut();
+            }
+            let Some(&(l, r)) = var.packed.get(v.n_idx - var.unpacked.len()) else {
+                return std::ptr::null_mut();
+            };
+            let idx: Vec<i32> = if l >= r {
+                (r..=l).rev().collect()
+            } else {
+                (l..=r).collect()
+            };
+            new_handle(Kind::RegIter {
+                base: v.clone(),
+                tuples: idx.into_iter().map(|i| vec![i]).collect(),
+                pos: 0,
+            })
+        }
         vpiMember => {
             let Some(Kind::Var(v)) = kind else {
                 return std::ptr::null_mut();
@@ -688,6 +711,13 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                 && vpi::table().is_some_and(|t| t.vars[v.var].kind == VarKind::Struct)
             {
                 return 0;
+            }
+            // A packed struct, union, or packed array of them (37.26, 37.18).
+            if let Some(Kind::Var(v)) = &kind
+                && lrm()
+                && vpi::table().is_some_and(|t| matches!(t.vars[v.var].vkind, 10..=13))
+            {
+                return 1;
             }
             vpi_error(format!(
                 "vpi_get: Unsupported property '{}', nothing will be returned",

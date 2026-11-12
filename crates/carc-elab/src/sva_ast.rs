@@ -26,6 +26,86 @@ pub(crate) enum RepKind {
     NonConsec,
 }
 
+/// `first_match(s)` keeps the earliest match of each attempt (IEEE 1800-2023 16.9.8). Where `s`
+/// waits for an unbounded time, the earliest match is the first occurrence: `b[->n:m]` and
+/// `b[=n:m]` match first at the `n`th `b`, `b[*n:m]` first after `n` cycles, and `x ##[k:$] b`
+/// first at the first `b` from `k` ticks after `x` (`x ##k b[->1]`). Only the final element of the
+/// sequence is rewritten (the earliest end of a suffix does not depend on the thread it follows).
+fn first_norm(s: Seq<'_>) -> Seq<'_> {
+    match s {
+        Seq::Rep {
+            s: inner,
+            kind,
+            min,
+            ..
+        } if min >= 1 && matches!(*inner, Seq::Bool(_)) => Seq::Rep {
+            s: inner,
+            kind: if kind == RepKind::NonConsec {
+                RepKind::Goto
+            } else {
+                kind
+            },
+            min,
+            max: Some(min),
+        },
+        Seq::Cat {
+            lhs,
+            min,
+            max: None,
+            rhs,
+        } if matches!(*rhs, Seq::Bool(_)) => Seq::Cat {
+            lhs,
+            min,
+            max: Some(min),
+            rhs: Box::new(Seq::Rep {
+                s: rhs,
+                kind: RepKind::Goto,
+                min: 1,
+                max: Some(1),
+            }),
+        },
+        Seq::Cat { lhs, min, max, rhs } => Seq::Cat {
+            lhs,
+            min,
+            max,
+            rhs: Box::new(first_norm(*rhs)),
+        },
+        Seq::Or(a, b) => Seq::Or(Box::new(first_norm(*a)), Box::new(first_norm(*b))),
+        Seq::Match(s, items) => Seq::Match(Box::new(first_norm(*s)), items),
+        other => other,
+    }
+}
+
+/// A top-level `first_match(s)` of a sequence that waits without a bound and matches at most
+/// once per attempt is just `s`: the merged (counting) engine then reports one match per attempt.
+pub(crate) fn unwrap_first<'a, 'd>(s: &'a Seq<'d>) -> &'a Seq<'d> {
+    match s {
+        Seq::FirstMatch(inner) if crate::sva::latency(inner).is_none() && at_most_one(inner) => {
+            inner
+        }
+        _ => s,
+    }
+}
+
+/// Does every attempt match `s` at most once?
+fn at_most_one(s: &Seq<'_>) -> bool {
+    match s {
+        Seq::Bool(_) => true,
+        Seq::Cat { lhs, min, max, rhs } => {
+            *max == Some(*min) && lhs.as_ref().is_none_or(|l| at_most_one(l)) && at_most_one(rhs)
+        }
+        Seq::Rep { s, kind, min, max } => {
+            matches!(**s, Seq::Bool(_))
+                && *kind != RepKind::NonConsec
+                && *max == Some(*min)
+                && *min >= 1
+        }
+        Seq::FirstMatch(_) => true,
+        Seq::Match(s, _) => at_most_one(s),
+        _ => false,
+    }
+}
+
 pub(crate) enum Seq<'d> {
     /// A boolean at one tick.
     Bool(Expression<'d>),
@@ -199,6 +279,12 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
     fn ident_value(&mut self, name: &str) -> Option<Bound> {
         for f in self.frames.iter().rev() {
             if let Some(e) = f.get(name) {
+                // IEEE 1800-2023 16.8: `$` as the actual of an untyped formal used as an upper bound.
+                if e.kind() == sv_lang_kinds::ExpressionKind::UnboundedLiteral
+                    || matches!(e.constant_value(), Some(sv_lang::ConstantValue::Unbounded))
+                {
+                    return Some(None);
+                }
                 let v = Self::actual_value(*e)?;
                 return u32::try_from(v).ok().map(Some);
             }
@@ -453,7 +539,16 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                     }
                 }
             }
-            AK::FirstMatch => Some(Seq::FirstMatch(Box::new(self.seq(*kids.first()?)?))),
+            AK::FirstMatch => {
+                let inner = first_norm(self.seq(*kids.first()?)?);
+                // A sequence with an unbounded wait keeps one thread per attempt only when it can
+                // match at most once (the engine does not tell the attempts apart then).
+                if crate::sva::latency(&inner).is_none() && !at_most_one(&inner) {
+                    self.fail("first_match over a sequence with unbounded alternative matches");
+                    return None;
+                }
+                Some(Seq::FirstMatch(Box::new(inner)))
+            }
             k => {
                 self.fail(&format!("{k:?} sequence expression"));
                 None

@@ -241,6 +241,24 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
     }
 
+    /// Is the input clockvar `k` of clocking block `ci` sampled with the default `#1step`?
+    pub(crate) fn clockvar_input_is_1step(&mut self, ci: usize, k: usize) -> bool {
+        let info = self.cx.info();
+        let it = info.clocking[ci].items[k].sym;
+        let cb = info.clocking[ci].sym;
+        let mut sk = it.clock_var_input_skew();
+        if !sk.has_value() {
+            sk = cb.clocking_block_default_input_skew();
+        }
+        if !sk.has_value() {
+            return true;
+        }
+        // A skew written as `#1step` has a one-step delay timing control.
+        sk.delay
+            .and_then(|d| d.as_timing_control())
+            .is_some_and(|tc| tc.kind() == TK::OneStepDelay)
+    }
+
     fn effective_input_skew(&mut self, ci: usize, k: usize) -> Option<Skew<'d>> {
         let info = self.cx.info();
         let it = info.clocking[ci].items[k].sym;

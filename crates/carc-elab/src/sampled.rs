@@ -49,6 +49,9 @@ pub(crate) struct Sampling<'d> {
     pub cov_owner: Option<VarId>,
     /// `__Vxrand___N` variables handed out so far (`--x-assign unique`).
     pub xrands: u32,
+    /// Reactive-region hops of `expect` statements: toggling `.0` wakes a Reactive process that
+    /// toggles `.1`, on which the expecting process waits.
+    pub expect_hops: Vec<(VarId, VarId)>,
 }
 
 impl<'d> Sampling<'d> {
@@ -106,6 +109,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let defuture = self.cx.samp.enabled && self.defuture.is_none() && Self::has_future(x);
         if defuture {
             self.defuture = self.global_event(x.source_range());
+        }
+        if self.cx.samp.enabled {
+            self.check_clockvar_skews(x);
         }
         let old = std::mem::replace(&mut self.sampled, true);
         let v = self.expr(x);
@@ -339,6 +345,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             "$changing_gclk" => "$changed",
             _ => return None,
         })
+    }
+
+    /// IEEE 1800-2023 16.5.1: an input of a clocking block read by an assertion shall be sampled
+    /// with `#1step`; any other input skew is an error.
+    fn check_clockvar_skews(&mut self, e: Expression<'d>) {
+        if let Some(sym) = e.referenced_symbol()
+            && sym.kind() == sv_lang_kinds::SymbolKind::ClockVar
+            && let Some(&(ci, k)) = self.cx.info().clk_item_of.get(&sym.id())
+            && !matches!(
+                self.cx.info().clocking[ci].items[k].dir,
+                sv_lang::ArgumentDirection::Out
+            )
+            && !self.clockvar_input_is_1step(ci, k)
+        {
+            self.unsup(
+                e.source_range(),
+                "a clocking-block input with a sampling skew other than #1step in an assertion (IEEE 1800-2023 16.5.1)",
+            );
+        }
+        for c in e.children().iter().filter_map(|c| c.as_expression()) {
+            self.check_clockvar_skews(c);
+        }
     }
 
     /// Does `e` call a function that needs the value at the next global clock tick?

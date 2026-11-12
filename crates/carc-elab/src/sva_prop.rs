@@ -89,6 +89,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     pub(crate) fn prop_out(&mut self, p: &Prop<'d>, start: ValueId) -> Option<Outcome> {
         match p {
             Prop::Seq(s) | Prop::Strength(s) => {
+                let s = crate::sva_ast::unwrap_first(s);
                 let eos_ages = self.eos_ages.take();
                 let Some(w) = width_of(latency(s)) else {
                     self.fail("sequence longer than the supported attempt window");

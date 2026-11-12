@@ -1,0 +1,13 @@
+# probe seq_formals
+PASS 16.8.untyped-formal-delay-constant-actual
+PASS 16.8.dollar-actual-as-upper-bound
+PASS 16.9.2.plus-repetition-shorthand
+PASS 16.7.delay-plus-shorthand
+PASS 16.7.delay-star-shorthand
+PASS 16.8.formal-in-bounded-range
+# probe typed_formal
+PASS 16.8.1.typed-formal-actual-cast-to-formal-type
+# probe action_region
+PASS 16.14.1.fail-action-sees-post-nba-value
+PASS 16.5.1.assertion-expression-uses-preponed-value
+PASS 16.14.1.pass-action-sees-post-nba-value

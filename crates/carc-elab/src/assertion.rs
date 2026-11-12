@@ -355,10 +355,168 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         unknown_const && !self.b.info(a).four_state
     }
 
+    /// `expect (@(clk) prop) pass else fail` (IEEE 1800-2023 16.17): the executing process blocks;
+    /// one attempt of `prop` starts at the next clocking event and the process goes on at the first
+    /// tick at which that attempt succeeds or fails, running the pass or the fail statement. The
+    /// attempt is evaluated inline (a loop over clocking events with the assertion engine advanced
+    /// once per tick), so the property may read automatic variables of the process.
+    fn expect_stmt(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        let ev = match self.assertion_clock(s) {
+            Some(ev) => Some(ev),
+            None => self
+                .default_clocking()
+                .and_then(|ci| self.clocking_event(ci)),
+        };
+        let Some(ev) = ev else {
+            self.unsup(sp, "expect without a clocking event");
+            return;
+        };
+        let Some(top) = s.as_sem_node().children().first().copied() else {
+            return;
+        };
+        let trees = self.cx.design.syntax_trees();
+        let root = {
+            let mut p = Parser::new(self, &trees, sp);
+            let r = p.root(top);
+            if p.failed {
+                return;
+            }
+            r
+        };
+        let Some(root) = root else {
+            self.unsup(sp, "expect property");
+            return;
+        };
+        if !root.disable.is_empty() {
+            self.unsup(sp, "disable iff in an expect property");
+            return;
+        }
+        let action = |a: Option<Statement<'d>>| {
+            a.filter(|a| a.kind() != sv_lang_kinds::StatementKind::Empty)
+        };
+        let (pass, fail) = (
+            action(s.assertion_if_true()),
+            action(s.assertion_if_false()),
+        );
+        if !self.cx.samp.enabled {
+            self.unsup(sp, "expect outside a module, interface or program");
+            return;
+        }
+        let bt: TypeId = self.b.types().bits(1, false, false);
+        let n = self.cx.samp.pasts.len() + self.cx.samp.vars.len();
+        let first = self.cx.samp.alloc(format!("__Vexpect{n}_first"), bt, None);
+        let req = self.cx.samp.alloc(format!("__Vexpect{n}_req"), bt, None);
+        let ack = self.cx.samp.alloc(format!("__Vexpect{n}_ack"), bt, None);
+        self.cx.samp.expect_hops.push((req, ack));
+        let one = self.b.uint(1, 1);
+        self.b.write(Place::Var(first), one, WriteKind::Blocking);
+        let (lp, body, ok, bad, join) = (
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+        );
+        self.b.jump(lp);
+        self.b.switch_to(lp);
+        self.b.wait(ev.clone(), body);
+        self.b.switch_to(body);
+        let saved_clock = self.clock.replace(ev);
+        let (outcome, state) = {
+            let start = self.b.read(Place::Var(first), bt);
+            let mut eng = Eng::new(self, sp, n);
+            eng.bind_inits(&root.local_inits);
+            let o = eng.prop_out(&root.prop, start);
+            if o.is_some() && !eng.failed {
+                eng.flush();
+            }
+            (if eng.failed { None } else { o }, eng.state.clone())
+        };
+        self.clock = saved_clock;
+        let Some(out) = outcome else {
+            self.b.ret(None);
+            self.b.switch_to(join);
+            return;
+        };
+        if out.implication && out.vacuous.is_none() {
+            self.unsup(
+                sp,
+                "expect over an implication whose antecedent spans several ticks",
+            );
+            self.b.ret(None);
+            self.b.switch_to(join);
+            return;
+        }
+        let zero1 = self.b.uint(1, 0);
+        self.b.write(Place::Var(first), zero1, WriteKind::Blocking);
+        let reject = out
+            .bads
+            .iter()
+            .copied()
+            .reduce(|a, b| self.b.bin(BinOp::LogOr, a, b));
+        let success = match out.vacuous {
+            Some(v) => self.b.bin(BinOp::LogOr, out.matched, v),
+            None => out.matched,
+        };
+        let chk = self.b.new_block();
+        match reject {
+            Some(r) => self.b.branch(r, bad, chk),
+            None => self.b.jump(chk),
+        }
+        self.b.switch_to(chk);
+        self.b.branch(success, ok, lp);
+        // Both exits leave the engine's state clear for the next execution of the statement.
+        for (blk, passed) in [(ok, true), (bad, false)] {
+            self.b.switch_to(blk);
+            for &(p, w) in &state {
+                let z = self.b.uint(w, 0);
+                self.b.write(Place::Var(p), z, WriteKind::Blocking);
+            }
+            // The statement after the expect runs after the Observed region of this time step.
+            let r = self.b.read(Place::Var(req), bt);
+            let nr = self.b.un(UnOp::Not, r);
+            self.b.write(Place::Var(req), nr, WriteKind::Blocking);
+            let resume = self.b.new_block();
+            let hop = carc_ir::EventExpr {
+                terms: vec![carc_ir::EventTerm {
+                    edge: carc_ir::Edge::Change,
+                    place: Place::Var(ack),
+                    iff: None,
+                }],
+            };
+            self.b.wait(hop, resume);
+            self.b.switch_to(resume);
+            match (passed, pass, fail) {
+                (true, Some(p), _) => self.stmt(p),
+                (false, _, Some(f)) => self.stmt(f),
+                (false, _, None) => {
+                    use crate::assertctl::CONCURRENT;
+                    use carc_ir::AssertQuery;
+                    let on = self.assert_ctl_get(
+                        AssertQuery::FailOn,
+                        CONCURRENT,
+                        crate::assertctl::ASSERT,
+                    );
+                    self.when(on, |lw| {
+                        lw.fire_assert_message(sp, "'expect' failed.");
+                    });
+                }
+                _ => {}
+            }
+            self.b.jump(join);
+        }
+        self.b.switch_to(join);
+    }
+
     /// Lower one concurrent assertion at a clock tick (the enclosing process is `always @(clock)`).
     pub(crate) fn concurrent_assert(&mut self, s: Statement<'d>) {
         let sp = s.source_range();
         let kind = s.assertion_kind();
+        if kind == Some(sv_lang::AssertionKind::Expect) {
+            self.expect_stmt(s);
+            return;
+        }
         if kind == Some(sv_lang::AssertionKind::Restrict) {
             // `restrict property` constrains formal tools only.
             return;

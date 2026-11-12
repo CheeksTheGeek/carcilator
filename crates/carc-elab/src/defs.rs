@@ -2567,6 +2567,32 @@ fn build_def<'d>(
             loc: SrcLoc::NONE,
         });
     }
+    // `expect` statements continue after the Observed region (16.17): a Reactive process per
+    // statement answers the expecting process's request.
+    for (req, ack) in std::mem::take(&mut cx.samp.expect_hops) {
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        let bt: carc_ir::TypeId = lw.b.types().bits(1, false, false);
+        let cur = lw.b.read(carc_ir::Place::Var(ack), bt);
+        let nxt = lw.b.un(carc_ir::UnOp::Not, cur);
+        lw.b.write(carc_ir::Place::Var(ack), nxt, carc_ir::WriteKind::Blocking);
+        lw.b.ret(None);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        let ev = carc_ir::EventExpr {
+            terms: vec![carc_ir::EventTerm {
+                edge: carc_ir::Edge::Change,
+                place: carc_ir::Place::Var(req),
+                iff: None,
+            }],
+        };
+        def.procs.push(Process {
+            kind: ProcKind::Reactive,
+            sens: Sensitivity::Explicit(ev),
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
     // `force`/`assign` sites that keep following their expression (force.rs).
     for site in std::mem::take(&mut cx.force_sites) {
         let b = BodyBuilder::new(&mut types);

@@ -1,0 +1,37 @@
+# probe lv_basic
+PASS 16.10.local-var-per-thread-matches
+PASS 16.10.local-var-property-fail-count
+# probe seq_triggered
+PASS 16.9.11.triggered-at-endpoint-ticks
+PASS 16.9.11.sequence-matches
+# probe sampled_fns
+PASS 16.9.3.rose-uses-lsb
+PASS 16.9.3.fell-uses-lsb
+PASS 16.9.3.stable
+PASS 16.9.3.changed
+PASS 16.9.3.rose-bit-select
+# probe expect_basic
+PASS 16.17.expect-pass-count
+PASS 16.17.expect-fail-count
+PASS 16.17.expect-blocks-until-pass
+PASS 16.17.expect-starts-next-tick-after
+PASS 16.17.expect-fail-time
+# probe past_gated
+PASS 16.9.3.past-default-is-declared-initial-value
+PASS 16.9.3.past2-gated-kth-prior-enabled-tick
+PASS 16.9.3.past2-gated-later
+PASS 16.9.3.past1-gated-omitted-ticks
+PASS 16.9.3.past-default-x-for-uninitialised-logic
+# probe expect_task
+PASS 16.17.expect-in-task-automatic-argument-success
+PASS 16.17.expect-in-task-failure-after-window
+PASS 16.17.expect-vacuous-implication-succeeds-next-tick
+PASS 16.17.expect-implication-success-time
+PASS 16.17.expect-implication-failure-time
+# probe expect_after_observed
+PASS 16.17.continuation-after-observed-sees-nba
+# probe expect_default_error
+PASS 16.17.expect-default-error-continues
+# probe expect_repeat_and_local
+PASS 16.17.expect-in-loop-all-succeed
+PASS 16.17.expect-loop-takes-three-ticks-each

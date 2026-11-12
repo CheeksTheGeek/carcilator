@@ -221,6 +221,13 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         let entries = std::mem::take(&mut self.range_entries);
         let kills = std::mem::take(&mut self.guard_kills);
         let matched = self.any(o.m);
+        if std::mem::take(&mut self.strong_open) {
+            // `strong(s)`: an attempt that still has a thread after the last tick never
+            // matches, so it fails when the simulation ends.
+            let open = self.any(o.cont);
+            self.eos.push((open, false));
+            self.eos_action = true;
+        }
         if let Some((lo, hi)) = eos_ages
             && w > 1
         {
@@ -321,6 +328,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     pub(crate) fn prop_out(&mut self, p: &Prop<'d>, start: ValueId) -> Option<Outcome> {
         match p {
             Prop::Seq(s) | Prop::Strength(s) => self.seq_out(s, start),
+            Prop::Strong(s) => {
+                self.strong_open = true;
+                self.seq_out(s, start)
+            }
             Prop::Clocked(c, q) => self.stage(*c, q, start, false),
             Prop::McSeq {
                 head,
@@ -433,7 +444,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 // An unbounded sequence under `not` cannot be shown to fail (its attempts are
                 // merged), so the negation passes wherever the sequence does not match.
                 let unbounded_seq =
-                    matches!(&**q, Prop::Seq(s) | Prop::Strength(s) if latency(s).is_none());
+                    matches!(&**q, Prop::Seq(s) | Prop::Strength(s) | Prop::Strong(s) if latency(s).is_none());
                 let mut fails = inner.bads.iter().copied().filter(|_| !unbounded_seq);
                 let first = fails.next();
                 let any_fail =
@@ -989,7 +1000,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
 /// The expression of a property that is a single boolean.
 fn bool_of<'d>(p: &Prop<'d>) -> Option<sv_lang::Expression<'d>> {
     match p {
-        Prop::Seq(Seq::Bool(e)) | Prop::Strength(Seq::Bool(e)) => Some(*e),
+        Prop::Seq(Seq::Bool(e)) | Prop::Strength(Seq::Bool(e)) | Prop::Strong(Seq::Bool(e)) => {
+            Some(*e)
+        }
         _ => None,
     }
 }

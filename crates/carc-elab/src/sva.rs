@@ -232,6 +232,8 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     pub cur_tick: Option<ValueId>,
     /// Stages (clock changes) built so far.
     pub(crate) nstages: u32,
+    /// The next sequence built is the operand of `strong(...)`.
+    pub(crate) strong_open: bool,
 }
 
 /// An assertion local variable. A match item or initializer assigns it at one fixed age of the
@@ -281,6 +283,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             gated_idx: Default::default(),
             cur_tick: None,
             nstages: 0,
+            strong_open: false,
         }
     }
 

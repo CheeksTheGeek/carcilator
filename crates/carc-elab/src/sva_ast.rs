@@ -271,6 +271,9 @@ pub(crate) enum Prop<'d> {
     },
     /// `strong(s)` / `weak(s)`.
     Strength(Seq<'d>),
+    /// `strong(s)`: a match is required; an attempt still open at the end of the simulation fails
+    /// (16.12.2).
+    Strong(Seq<'d>),
     /// `@(c) p`: the property is evaluated on clock `c`, started at the nearest tick of `c` at or
     /// after the point the enclosing operator reaches it (16.13.2-16.13.3).
     Clocked(usize, Box<Prop<'d>>),
@@ -863,7 +866,18 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 let (min, max) = self.temporal_range(n, op)?;
                 Some(Prop::Temporal { op, min, max, p })
             }
-            AK::StrongWeak => Some(Prop::Strength(self.seq(*kids.first()?)?)),
+            AK::StrongWeak => {
+                let strong = self
+                    .op_syntax(n)
+                    .and_then(|s| s.first_token())
+                    .is_some_and(|t| t.text() == "strong");
+                let s = self.seq(*kids.first()?)?;
+                Some(if strong {
+                    Prop::Strong(s)
+                } else {
+                    Prop::Strength(s)
+                })
+            }
             AK::Abort => {
                 let cond = kids.first()?.as_expression()?;
                 let p = Box::new(self.prop(*kids.get(1)?)?);

@@ -1,123 +1,202 @@
 clause	rule_id	rule	kind	interp	native	evidence	note
 19.1	general-informative	clause scope list	sim	n/a	n/a		informative
 19.2	overview-informative	overview: informative	sim	n/a	n/a		informative
-19.3	19.3.clocking-event-samples-automatically	clocking event samples automatically	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::clocked_event | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.3	19.3.covergroup-constructor-arguments	covergroup constructor arguments	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::ctor_args | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.3	19.3.no-sample-without-event	no sample without event	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::clocked_not_sampled_between | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.3	covergroup-placement	covergroup in module, program, interface, checker, package, class; not in procedural scope	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	class/module probed
+19.3	19.3.clocking-event-samples-automatically	clocking event samples automatically	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::clocked_event	
+19.3	19.3.covergroup-constructor-arguments	covergroup constructor arguments	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::ctor_args	
+19.3	19.3.no-sample-without-event	no sample without event	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::clocked_not_sampled_between	
+19.3	covergroup-placement	covergroup in module, program, interface, checker, package, class; not in procedural scope	sim	partial	partial	tests/lrm/ch19/c19_cov.sv::in_class | tests/lrm/ch19/c19_cov2.sv::cg_in_checker | tests/lrm/ch19/c19_cov2.sv::cg_in_interface | tests/lrm/ch19/c19_cov2.sv::cg_in_package	class/module probed
 19.3	d19_cg_in_procedural	covergroup cannot be declared inside a procedural block	diag	pass	pass	tests/lrm/ch19/d19_cg_in_procedural.sv | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	first error: %Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch19/d19_cg_in_procedural.sv:2:25: expected state (front end shared by both engines)
 19.3	d19_with_function_event	a covergroup cannot have both a clocking event and a sample function	diag	pass	pass	tests/lrm/ch19/d19_with_function_event.sv | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	first error: %Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch19/d19_with_function_event.sv:2:48: expected '; (front end shared by both engines)
+19.3	19.3.covergroup-in-checker	covergroup in checker	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cg_in_checker	
+19.3	19.3.covergroup-in-interface	covergroup in interface	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::cg_in_interface	u.c.sample() called from OUTSIDE the declaring interface evaluates the coverpoint expressions in the caller scope (reads wrong variables). Needs a per-covergroup sample function in the declaring instance (defs.rs) called hierarchically
+19.3	19.3.covergroup-in-package	covergroup in package	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cg_in_package	
+19.3	19.3.covergroup-in-program	covergroup in program	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cg_in_program	
 19.4	19.4.covergroup-embedded-in-class-per-object	covergroup embedded in class per object	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::in_class	
-19.4	19.4.covergroup-ref-argument-tracks-variable	covergroup ref argument tracks variable	sim	fail	fail	tests/lrm/ch19/c19_cov.sv::ref_arg	
+19.4	19.4.covergroup-ref-argument-tracks-variable	covergroup ref argument tracks variable	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::ref_arg	
 19.4	19.4.per-instance-coverage-separate-1	per instance coverage separate 1	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::per_instance	
 19.4	19.4.per-instance-coverage-separate-2	per instance coverage separate 2	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::per_instance	
-19.4	19.4.type-coverage-merges-instances	type coverage merges instances	sim	fail	fail	tests/lrm/ch19/c19_cov.sv::per_instance	
-19.4	embedded-covergroup-in-class-inheritance	embedded covergroup inheritance (19.4.1)	sim	untested	untested		
-19.4.1	19.4.1.untested	Embedded covergroup inheritance: no probe written	sim	untested	untested		no observable rule probed
-19.5	19.5.auto-bins-4bit-16-bins	auto bins 4bit 16 bins	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::auto_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.auto-bins-full	auto bins full	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::auto_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.auto_bin_max-4-bins	auto_bin_max 4 bins	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::auto_bin_max | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.auto_bin_max-ranges-of-64	auto_bin_max ranges of 64	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::auto_bin_max | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.bin-iff-false	bin iff false	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bin_iff | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.bin-iff-true	bin iff true	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bin_iff | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.bins-with-clause-4-bins	bins with clause 4 bins	sim	fail	fail	tests/lrm/ch19/c19_cov.sv::bins_with | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.bins-with-excludes-odd	bins with excludes odd	sim	fail	fail	tests/lrm/ch19/c19_cov.sv::bins_with | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.coverpoint-expression	coverpoint expression	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::coverpoint_expr | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.default-bin-not-in-coverage-calculation	default bin not in coverage calculation	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::default_bin | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.default-bin-total-excludes-default	default bin total excludes default	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::default_bin | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.dollar-in-bin-ranges	dollar in bin ranges	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::open_range | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.enum-coverpoint-auto-bin-per-value	enum coverpoint auto bin per value	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::enum_cp | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.explicit-bin-covered-by-any-value	explicit bin covered by any value	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::explicit_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.explicit-bins-all	explicit bins all	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::explicit_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.iff-guard-false	iff guard false	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cp_iff | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.iff-guard-true	iff guard true	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cp_iff | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.ignore_bins-removed-from-total	ignore_bins removed from total	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::ignore_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.ignore_bins-rest-covered	ignore_bins rest covered	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::ignore_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.ignore_bins-value-not-counted	ignore_bins value not counted	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::ignore_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.illegal_bins-excluded-from-total	illegal_bins excluded from total	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::illegal_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.signed-ranges	signed ranges	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::signed_cp | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.single-bit-coverpoint-2-bins	single bit coverpoint 2 bins	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bool_cp | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.value-outside-bins-ignored	value outside bins ignored	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::explicit_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.wildcard-bin-match	wildcard bin match	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::wildcard_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.wildcard-bin-no-match	wildcard bin no match	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::wildcard_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5	19.5.wildcard-bin-second	wildcard bin second	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::wildcard_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
+19.4	19.4.type-coverage-merges-instances	type coverage merges instances	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::per_instance	
+19.4	embedded-covergroup-in-class-inheritance	embedded covergroup inheritance (19.4.1)	sim	partial	partial	tests/lrm/ch19/c19_cov2.sv::cg_class_extends | tests/lrm/ch19/c19_cov2.sv::cg_class_inherit_embedded	
+19.4	19.4.ctor-value-arg-in-coverpoint-expression	ctor value arg in coverpoint expression	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::ctor_arg_in_coverpoint	
+19.4	19.4.ref-arg-in-iff-guard-false	ref arg in iff guard false	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::ctor_arg_in_coverpoint	
+19.4	19.4.ref-arg-tracks-actual	ref arg tracks actual	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::ctor_arg_in_coverpoint	
+19.4	19.4.ctor-arg-per-instance-1	ctor arg per instance 1	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::ctor_arg_two_instances	
+19.4	19.4.ctor-arg-per-instance-1-second	ctor arg per instance 1 second	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::ctor_arg_two_instances	
+19.4	19.4.ctor-arg-per-instance-2	ctor arg per instance 2	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::ctor_arg_two_instances	
+19.4.1	19.4.1.untested	Embedded covergroup inheritance: no probe written	sim	partial	partial	tests/lrm/ch19/c19_cov2.sv::cg_class_extends | tests/lrm/ch19/c19_cov2.sv::cg_class_inherit_embedded	no observable rule probed
+19.4.1	19.4.1.base-method-samples-derived-covergroup	base method samples derived covergroup	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::cg_class_extends	covergroup extends base_cg (19.4.1) not implemented
+19.4.1	19.4.1.derived-covergroup-adds-coverpoint	derived covergroup adds coverpoint	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::cg_class_extends	covergroup extends base_cg (19.4.1) not implemented
+19.4.1	19.4.1.embedded-covergroup-inherited	embedded covergroup inherited	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cg_class_inherit_embedded	
+19.5	19.5.auto-bins-4bit-16-bins	auto bins 4bit 16 bins	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::auto_bins	
+19.5	19.5.auto-bins-full	auto bins full	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::auto_bins	
+19.5	19.5.auto_bin_max-4-bins	auto_bin_max 4 bins	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::auto_bin_max	
+19.5	19.5.auto_bin_max-ranges-of-64	auto_bin_max ranges of 64	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::auto_bin_max	
+19.5	19.5.bin-iff-false	bin iff false	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bin_iff	
+19.5	19.5.bin-iff-true	bin iff true	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bin_iff	
+19.5	19.5.bins-with-clause-4-bins	bins with clause 4 bins	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bins_with	
+19.5	19.5.bins-with-excludes-odd	bins with excludes odd	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bins_with	
+19.5	19.5.coverpoint-expression	coverpoint expression	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::coverpoint_expr	
+19.5	19.5.default-bin-not-in-coverage-calculation	default bin not in coverage calculation	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::default_bin	
+19.5	19.5.default-bin-total-excludes-default	default bin total excludes default	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::default_bin	
+19.5	19.5.dollar-in-bin-ranges	dollar in bin ranges	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::open_range	
+19.5	19.5.enum-coverpoint-auto-bin-per-value	enum coverpoint auto bin per value	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::enum_cp	
+19.5	19.5.explicit-bin-covered-by-any-value	explicit bin covered by any value	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::explicit_bins	
+19.5	19.5.explicit-bins-all	explicit bins all	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::explicit_bins	
+19.5	19.5.iff-guard-false	iff guard false	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cp_iff	
+19.5	19.5.iff-guard-true	iff guard true	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cp_iff	
+19.5	19.5.ignore_bins-removed-from-total	ignore_bins removed from total	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::ignore_bins	
+19.5	19.5.ignore_bins-rest-covered	ignore_bins rest covered	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::ignore_bins	
+19.5	19.5.ignore_bins-value-not-counted	ignore_bins value not counted	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::ignore_bins	
+19.5	19.5.illegal_bins-excluded-from-total	illegal_bins excluded from total	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::illegal_bins	
+19.5	19.5.signed-ranges	signed ranges	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::signed_cp	
+19.5	19.5.single-bit-coverpoint-2-bins	single bit coverpoint 2 bins	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bool_cp	
+19.5	19.5.value-outside-bins-ignored	value outside bins ignored	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::explicit_bins	
+19.5	19.5.wildcard-bin-match	wildcard bin match	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::wildcard_bins	
+19.5	19.5.wildcard-bin-no-match	wildcard bin no match	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::wildcard_bins	
+19.5	19.5.wildcard-bin-second	wildcard bin second	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::wildcard_bins	
 19.5	coverpoint-bin-name-uniqueness	bins names unique within a coverpoint	diag	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	probed as d19_diag
 19.5	d19_diag	illegal_bins on a covergroup must name a bin that is not also in ignore list (duplicate bin names)	diag	pass	pass	tests/lrm/ch19/d19_diag.sv | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	first error: %Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch19/d19_diag.sv:2:73: Duplicate declaration of s (front end shared by both engines)
-19.5.1	19.5.1.bin-array-fixed-count	bin array fixed count	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bin_arrays | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.1	19.5.1.bin-array-fixed-count-second-bin	bin array fixed count second bin	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bin_arrays | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.1	19.5.1.bin-array-one-bin-per-value	bin array one bin per value	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bin_arrays | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.1	bins-with-covergroup-expressions	bins ranges that use covergroup arguments (19.5.1.1, 19.5.1.2)	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	ctor_args probed
-19.5.1.1	19.5.1.1.untested	Coverpoint bin with covergroup expressions: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
-19.5.1.2	19.5.1.2.untested	Coverpoint bin set covergroup expressions: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
-19.5.2	19.5.2.consecutive-repetition	consecutive repetition	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_repeat | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.2	19.5.2.consecutive-repetition-incomplete	consecutive repetition incomplete	sim	fail	fail	tests/lrm/ch19/c19_cov.sv::transition_repeat | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.2	19.5.2.goto-repetition-transition	goto repetition transition	sim	fail	fail	tests/lrm/ch19/c19_cov.sv::transition_goto | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.2	19.5.2.illegal-transition-bins-excluded	illegal transition bins excluded	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::illegal_transition | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.2	19.5.2.nonconsecutive-repetition-transition	nonconsecutive repetition transition	sim	fail	fail	tests/lrm/ch19/c19_cov.sv::transition_nonconsec | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.2	19.5.2.second-transition	second transition	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.2	19.5.2.transition-bin-array-3-bins	transition bin array 3 bins	sim	fail	fail	tests/lrm/ch19/c19_cov.sv::transition_array | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.2	19.5.2.transition-incomplete	transition incomplete	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.2	19.5.2.transition-range-sets	transition range sets	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_ranges | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.2	19.5.2.transition-requires-consecutive-samples	transition requires consecutive samples	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.2	19.5.2.transition-sequence-hit	transition sequence hit	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.5.3	auto-bins-count-rounding	auto_bin_max not a divisor of the value range: the last bin takes the remainder	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
+19.5	19.5.two-coverpoints-same-expression	two coverpoints same expression	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::coverpoint_cp_name_unique_type	
+19.5	19.5.real-coverpoint-user-bins	real coverpoint user bins	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::real_coverpoint	
+19.5.1	19.5.1.bin-array-fixed-count	bin array fixed count	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bin_arrays	
+19.5.1	19.5.1.bin-array-fixed-count-second-bin	bin array fixed count second bin	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bin_arrays	
+19.5.1	19.5.1.bin-array-one-bin-per-value	bin array one bin per value	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bin_arrays	
+19.5.1	bins-with-covergroup-expressions	bins ranges that use covergroup arguments (19.5.1.1, 19.5.1.2)	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bins_with | tests/lrm/ch19/c19_cov.sv::ctor_args | tests/lrm/ch19/c19_cov2.sv::bins_count_expr	ctor_args probed
+19.5.1.1	19.5.1.1.untested	Coverpoint bin with covergroup expressions: no probe written	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::bins_with | tests/lrm/ch19/c19_cov2.sv::bins_count_expr	no observable rule probed
+19.5.1.1	19.5.1.1.bin-count-from-covergroup-argument	bin count from covergroup argument	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::bins_count_expr	
+19.5.1.1	19.5.1.1.bin-count-second	bin count second	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::bins_count_expr	
+19.5.1.2	19.5.1.2.untested	Coverpoint bin set covergroup expressions: no probe written	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::bins_set_expression	no observable rule probed
+19.5.1.2	19.5.1.2.bins-from-array-expression	bins from array expression	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::bins_set_expression	
+19.5.1.2	19.5.1.2.value-not-in-array	value not in array	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::bins_set_expression	
+19.5.2	19.5.2.consecutive-repetition	consecutive repetition	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_repeat	
+19.5.2	19.5.2.consecutive-repetition-incomplete	consecutive repetition incomplete	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_repeat	
+19.5.2	19.5.2.goto-repetition-transition	goto repetition transition	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_goto	
+19.5.2	19.5.2.illegal-transition-bins-excluded	illegal transition bins excluded	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::illegal_transition	
+19.5.2	19.5.2.nonconsecutive-repetition-transition	nonconsecutive repetition transition	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_nonconsec	
+19.5.2	19.5.2.second-transition	second transition	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_bins	
+19.5.2	19.5.2.transition-bin-array-3-bins	transition bin array 3 bins	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_array	
+19.5.2	19.5.2.transition-incomplete	transition incomplete	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_bins	
+19.5.2	19.5.2.transition-range-sets	transition range sets	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_ranges	
+19.5.2	19.5.2.transition-requires-consecutive-samples	transition requires consecutive samples	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_bins	
+19.5.2	19.5.2.transition-sequence-hit	transition sequence hit	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::transition_bins	
+19.5.2	19.5.2.default-sequence-not-in-coverage	default sequence not in coverage	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::default_sequence	
+19.5.2	19.5.2.default-sequence-total-excludes	default sequence total excludes	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::default_sequence	
+19.5.3	auto-bins-count-rounding	auto_bin_max not a divisor of the value range: the last bin takes the remainder	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::auto_max_exceeds_values | tests/lrm/ch19/c19_cov2.sv::auto_remainder | tests/lrm/ch19/c19_cov2.sv::auto_with_ignore	
 19.5.3	auto-bins-names	auto bin names auto[lo:hi]	api	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	visible only through the coverage database
-19.5.4	19.5.4.untested	Wildcard specification of coverage point bins: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
-19.5.5	19.5.5.untested	Excluding coverage point values or transitions: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
-19.5.6	19.5.6.untested	Specifying Illegal coverage point values or transitions: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
-19.5.7	value-resolution	value resolution of coverpoint expressions and bin ranges (19.5.7)	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.6	19.6.coverpoint-item-coverage	coverpoint item coverage	sim	fail	fail	tests/lrm/ch19/c19_cov.sv::cross_coverage_value | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	interp: build failed: unsupported: call of 'get_coverage' [Subroutine] (package, class or hierarchical subroutine); native: build failed: unsupported: call of 'get_coverage' [Subroutine] (package, class or hierarchical subroutine)
-19.6	19.6.cross-all	cross all	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_basic | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.6	19.6.cross-item-coverage	cross item coverage	sim	fail	fail	tests/lrm/ch19/c19_cov.sv::cross_coverage_value | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	interp: build failed: unsupported: call of 'get_coverage' [Subroutine] (package, class or hierarchical subroutine); native: build failed: unsupported: call of 'get_coverage' [Subroutine] (package, class or hierarchical subroutine)
-19.6	19.6.cross-of-auto-bins-16	cross of auto bins 16	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_auto_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.6	19.6.cross-weighted-average	cross weighted average	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_basic | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
+19.5.3	19.5.3.N-is-min-of-2M-and-auto_bin_max	N is min of 2M and auto_bin_max	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::auto_max_exceeds_values	
+19.5.3	19.5.3.first-auto-bin-0-1	first auto bin 0 1	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::auto_remainder	
+19.5.3	19.5.3.last-auto-bin-4-5-6-7-one-bin	last auto bin 4 5 6 7 one bin	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::auto_remainder	
+19.5.3	19.5.3.last-auto-bin-takes-remainder-hi	last auto bin takes remainder hi	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::auto_remainder	
+19.5.3	19.5.3.second-auto-bin-2-3	second auto bin 2 3	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::auto_remainder	
+19.5.3	19.5.3.auto-bins-with-ignore-bins-total-3	auto bins with ignore bins total 3	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::auto_with_ignore	
+19.5.4	19.5.4.untested	Wildcard specification of coverage point bins: no probe written	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::wildcard_bins | tests/lrm/ch19/c19_cov2.sv::wildcard_array | tests/lrm/ch19/c19_cov2.sv::wildcard_transition | tests/lrm/ch19/c19_cov2.sv::wildcard_transition_no_match	no observable rule probed
+19.5.4	19.5.4.wildcard-array-nonmatching	wildcard array nonmatching	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::wildcard_array	
+19.5.4	19.5.4.wildcard-array-one-bin-per-value	wildcard array one bin per value	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::wildcard_array	
+19.5.4	19.5.4.wildcard-transition-01-to-11	wildcard transition 01 to 11	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::wildcard_transition	
+19.5.4	19.5.4.wildcard-transition-wrong-direction	wildcard transition wrong direction	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::wildcard_transition_no_match	
+19.5.5	19.5.5.untested	Excluding coverage point values or transitions: no probe written	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::ignore_bins | tests/lrm/ch19/c19_cov2.sv::ignore_removes_from_bins | tests/lrm/ch19/c19_cov2.sv::ignore_transition_only_bin | tests/lrm/ch19/c19_cov2.sv::ignore_transition_removes_sequence	no observable rule probed
+19.5.5	19.5.5.bin-emptied-by-ignore-excluded-from-total	bin emptied by ignore excluded from total	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::ignore_removes_from_bins	
+19.5.5	19.5.5.ignored-value-not-counted-in-bin	ignored value not counted in bin	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::ignore_removes_from_bins	
+19.5.5	19.5.5.other-sequence-of-bin-still-counts	other sequence of bin still counts	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::ignore_transition_removes_sequence	
+19.5.5	19.5.5.sequence-containing-ignored-sequence-removed	sequence containing ignored sequence removed	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::ignore_transition_removes_sequence	
+19.5.6	19.5.6.untested	Specifying Illegal coverage point values or transitions: no probe written	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::illegal_bins | tests/lrm/ch19/c19_cov2.sv::illegal_hit_error | tests/lrm/ch19/c19_cov2.sv::illegal_precedence | tests/lrm/ch19/c19_cov2.sv::illegal_transition_error	no observable rule probed
+19.5.6	19.5.6.illegal-value-run-time-error	illegal value run time error	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::illegal_hit_error	
+19.5.6	19.5.6.illegal-excluded-from-other-bin-total	illegal excluded from other bin total	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::illegal_precedence	
+19.5.6	19.5.6.illegal-wins-over-other-bin	illegal wins over other bin	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::illegal_precedence	
+19.5.6	19.5.6.illegal-transition-run-time-error	illegal transition run time error	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::illegal_transition_error	
+19.5.7	value-resolution	value resolution of coverpoint expressions and bin ranges (19.5.7)	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::value_resolution_signed | tests/lrm/ch19/c19_cov2.sv::value_resolution_unsigned | tests/lrm/ch19/c19_cov2.sv::value_resolution_unsigned_b2	
+19.5.7	19.5.7.b3-1-2:3-and-b4-1:3	b3 1 2:3 and b4 1:3	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::value_resolution_signed	
+19.5.7	19.5.7.b4-keeps-minus-one	b4 keeps minus one	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::value_resolution_signed	
+19.5.7	19.5.7.minus-4-in-neither	minus 4 in neither	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::value_resolution_signed	
+19.5.7	19.5.7.b1-treated-as-1-2:5-6:7	b1 treated as 1 2:5 6:7	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::value_resolution_unsigned	
+19.5.7	19.5.7.b2-treated-as-1:7-no-negative-one	b2 treated as 1:7 no negative one	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::value_resolution_unsigned_b2	
+19.5.7	19.5.7.zero-in-neither-bin	zero in neither bin	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::value_resolution_unsigned_b2	
+19.6	19.6.coverpoint-item-coverage	coverpoint item coverage	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_coverage_value	interp: build failed: unsupported: call of 'get_coverage' [Subroutine] (package, class or hierarchical subroutine); native: build failed: unsupported: call of 'get_coverage' [Subroutine] (package, class or hierarchical subroutine)
+19.6	19.6.cross-all	cross all	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_basic	
+19.6	19.6.cross-item-coverage	cross item coverage	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_coverage_value	interp: build failed: unsupported: call of 'get_coverage' [Subroutine] (package, class or hierarchical subroutine); native: build failed: unsupported: call of 'get_coverage' [Subroutine] (package, class or hierarchical subroutine)
+19.6	19.6.cross-of-auto-bins-16	cross of auto bins 16	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_auto_bins	
+19.6	19.6.cross-weighted-average	cross weighted average	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_basic	
 19.6	d19_cross_unknown_cp	cross of an undeclared coverpoint	diag	pass	pass	tests/lrm/ch19/d19_cross_unknown_cp.sv | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	first error: %Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch19/d19_cross_unknown_cp.sv:2:65: use of undecla (front end shared by both engines)
-19.6.1	19.6.1.cross-ignore_bins-binsof	cross ignore_bins binsof	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_ignore | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.6.1	19.6.1.cross-intersect-bin-hit-auto-retained	cross intersect bin hit auto retained	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_intersect | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.6.1	19.6.1.cross-intersect-same-bin-again	cross intersect same bin again	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_intersect | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.6.1	19.6.1.cross-user-bins-and	cross user bins and	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_user_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.6.1	19.6.1.cross-user-bins-or	cross user bins or	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_user_bins | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.6.1	cross-select-expressions	binsof/intersect with &&, ||, !, with; cross bin set expressions (19.6.1.4)	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	binsof/intersect probed
+19.6	19.6.item-handle-cp1	item handle cp1	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::coverpoint_cp_name_unique_type	
+19.6	19.6.item-handle-cp2	item handle cp2	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::coverpoint_cp_name_unique_type	
+19.6	19.6.three-way-cross-8-products	three way cross 8 products	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_three	
+19.6.1	19.6.1.cross-ignore_bins-binsof	cross ignore_bins binsof	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_ignore	
+19.6.1	19.6.1.cross-intersect-bin-hit-auto-retained	cross intersect bin hit auto retained	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_intersect	
+19.6.1	19.6.1.cross-intersect-same-bin-again	cross intersect same bin again	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_intersect	
+19.6.1	19.6.1.cross-user-bins-and	cross user bins and	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_user_bins	
+19.6.1	19.6.1.cross-user-bins-or	cross user bins or	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_user_bins	
+19.6.1	cross-select-expressions	binsof/intersect with &&, ||, !, with; cross bin set expressions (19.6.1.4)	sim	partial	partial	tests/lrm/ch19/c19_cov2.sv::cross_bin_array_binsof | tests/lrm/ch19/c19_cov2.sv::cross_not | tests/lrm/ch19/c19_cov2.sv::cross_with	binsof/intersect probed
 19.6.1	d19_binsof_unknown	binsof of an unknown bin	diag	pass	pass	tests/lrm/ch19/d19_binsof_unknown.sv | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	first error: %Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch19/d19_binsof_unknown.sv:2:133: no member named (front end shared by both engines)
-19.6.1.1	19.6.1.1.untested	Example of user-defined cross coverage and select expressions: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
-19.6.1.2	19.6.1.2.untested	Cross bin with covergroup expressions: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
+19.6.1	19.6.1.ignore-intersect-array-bin-value	ignore intersect array bin value	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_bin_array_binsof	
+19.6.1	19.6.1.others-remain	others remain	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_bin_array_binsof	
+19.6.1	19.6.1.cross-not-binsof	cross not binsof	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_not	
+19.6.1	19.6.1.cross-with-select-all-remaining	cross with select all remaining	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::cross_with	
+19.6.1	19.6.1.cross-with-select-excludes-2-bins	cross with select excludes 2 bins	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::cross_with	binsof(x) with (expr) filter ignored (cov_emit_sel BinSelectWithFilterExpr); needs construction-time evaluation of expr over value tuples (rt expression bytecode) and matches N
+19.6.1.1	19.6.1.1.untested	Example of user-defined cross coverage and select expressions: no probe written	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_user_bins | tests/lrm/ch19/c19_cov2.sv::cross_three	no observable rule probed
+19.6.1.2	19.6.1.2.untested	Cross bin with covergroup expressions: no probe written	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::cross_with	no observable rule probed
 19.6.1.3	19.6.1.3.untested	Cross bin automatically defined types: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
 19.6.1.4	19.6.1.4.untested	Cross bin set expression: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
-19.6.2	19.6.2.untested	Excluding cross products: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
-19.6.3	cross-illegal-bins	illegal cross products report an error when hit	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.7	19.7.at_least-not-yet	at_least not yet	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::at_least | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.7	19.7.at_least-reached	at_least reached	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::at_least | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.7	19.7.coverpoint-level-at_least	coverpoint level at_least	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::option_cp_level | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.7	19.7.cross-weight-zero	cross weight zero	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::weight_cross | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.7	19.7.goal-does-not-change-percentage	goal does not change percentage	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::goal_comment | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.7	19.7.group-level-auto_bin_max	group level auto_bin_max	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::auto_bin_max_group | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.7	19.7.group-weight-does-not-change-instance-coverage	group weight does not change instance coverage	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cg_weight | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.7	19.7.option-comment-readable	option comment readable	sim	fail	fail	tests/lrm/ch19/c19_cov.sv::goal_comment | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.7	19.7.option-goal-readable	option goal readable	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::goal_comment | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.7	19.7.type_option-accepted	type_option accepted	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::type_option | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.7	19.7.weight-weighted-average	weight weighted average	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::weight | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.7	19.7.weight-zero-excluded	weight zero excluded	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::weight_zero | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
+19.6.2	19.6.2.untested	Excluding cross products: no probe written	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_ignore | tests/lrm/ch19/c19_cov2.sv::cross_ignore_intersect	no observable rule probed
+19.6.2	19.6.2.ignore-intersect-values-not-counted	ignore intersect values not counted	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_ignore_intersect	
+19.6.2	19.6.2.illegal-cross-bin-run-time-error	illegal cross bin run time error	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_illegal	
+19.6.3	cross-illegal-bins	illegal cross products report an error when hit	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_illegal	
+19.7	19.7.at_least-not-yet	at_least not yet	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::at_least	
+19.7	19.7.at_least-reached	at_least reached	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::at_least	
+19.7	19.7.coverpoint-level-at_least	coverpoint level at_least	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::option_cp_level	
+19.7	19.7.cross-weight-zero	cross weight zero	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::weight_cross	
+19.7	19.7.goal-does-not-change-percentage	goal does not change percentage	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::goal_comment	
+19.7	19.7.group-level-auto_bin_max	group level auto_bin_max	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::auto_bin_max_group	
+19.7	19.7.group-weight-does-not-change-instance-coverage	group weight does not change instance coverage	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cg_weight	
+19.7	19.7.option-comment-readable	option comment readable	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::goal_comment	
+19.7	19.7.option-goal-readable	option goal readable	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::goal_comment	
+19.7	19.7.type_option-accepted	type_option accepted	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::type_option	
+19.7	19.7.weight-weighted-average	weight weighted average	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::weight	
+19.7	19.7.weight-zero-excluded	weight zero excluded	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::weight_zero	
 19.7	d19_option_unknown	unknown covergroup option name	diag	pass	pass	tests/lrm/ch19/d19_option_unknown.sv | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	first error: %Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch19/d19_option_unknown.sv:2:46: no member named  (front end shared by both engines)
 19.7	d19_type_option_inst	type_option members are constants: assigning from a non-constant is illegal	diag	pass	pass	tests/lrm/ch19/d19_type_option_inst.sv | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	first error: %Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch19/d19_type_option_inst.sv:2:67: reference to n (front end shared by both engines)
-19.7	option-assignments-time	option.* may be assigned procedurally after construction; type_option shall be constant	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.7.1	type-option-weight-goal-strobe-merge	type_option.weight/goal/strobe/merge_instances/comment	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	weight/merge probed
-19.8	19.8.procedural-sample-call	procedural sample call	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::sample_in_always | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.8	19.8.strobe-samples-final-values	strobe samples final values	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::strobe | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.8	block-event-sampling	covergroup sampled on @@(begin task) / @@(end task)	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.8	sample-method-timing	sample() takes the values at the call; @@(begin/end) block events	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.8.1	19.8.1.sample-with-arguments	sample with arguments	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::sample_args | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
+19.7	option-assignments-time	option.* may be assigned procedurally after construction; type_option shall be constant	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::proc_at_least_assign | tests/lrm/ch19/c19_cov2.sv::proc_option_assign	
+19.7	19.7.default-at_least-1	default at_least 1	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::option_defaults	
+19.7	19.7.default-auto_bin_max-64	default auto_bin_max 64	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::option_defaults	
+19.7	19.7.default-comment-empty	default comment empty	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::option_defaults	
+19.7	19.7.default-goal-100	default goal 100	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::option_defaults	
+19.7	19.7.default-per_instance-0	default per_instance 0	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::option_defaults	
+19.7	19.7.default-weight-1	default weight 1	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::option_defaults	
+19.7	19.7.group-at_least-assigned-not-yet	group at_least assigned not yet	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::proc_at_least_assign	
+19.7	19.7.group-at_least-assigned-reached	group at_least assigned reached	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::proc_at_least_assign	
+19.7	19.7.before-weight-assignment-50	before weight assignment 50	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::proc_option_assign	
+19.7	19.7.coverpoint-weight-assigned-after-construction	coverpoint weight assigned after construction	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::proc_option_assign	
+19.7	19.7.type_option-comment-read	type_option comment read	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::type_option_read	
+19.7	19.7.type_option-default-goal-via-instance	type_option default goal via instance	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::type_option_read	
+19.7	19.7.type_option-goal-read	type_option goal read	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::type_option_read	
+19.7	19.7.type_option-weight-read	type_option weight read	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::type_option_read	
+19.7.1	type-option-weight-goal-strobe-merge	type_option.weight/goal/strobe/merge_instances/comment	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::merge_instances_option | tests/lrm/ch19/c19_cov2.sv::type_option_read	weight/merge probed
+19.8	19.8.procedural-sample-call	procedural sample call	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::sample_in_always	
+19.8	19.8.strobe-samples-final-values	strobe samples final values	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::strobe	
+19.8	block-event-sampling	covergroup sampled on @@(begin task) / @@(end task)	sim	fail	fail	tests/lrm/ch19/c19_cov2.sv::block_event_begin | block_event_end	covergroup @@(begin/end task) rejected: "Unsupported: this event control"; would go in the covergroup coverage-event lowering (carc-elab sampled.rs/covergroup.rs) plus a hook at task call/return
+19.8	sample-method-timing	sample() takes the values at the call; @@(begin/end) block events	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::sample_in_always | tests/lrm/ch19/c19_cov2.sv::sample_method_args_iff	
+19.8	19.8.sample-arg-used-in-iff-false	sample arg used in iff false	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::sample_method_args_iff	
+19.8	19.8.sample-arg-used-in-iff-true	sample arg used in iff true	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::sample_method_args_iff	
+19.8.1	19.8.1.sample-with-arguments	sample with arguments	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::sample_args	
 19.8.1	d19_sample_arg_type	sample() argument count mismatch for a covergroup with a custom sample function	diag	pass	pass	tests/lrm/ch19/d19_sample_arg_type.sv | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	first error: %Error: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch19/d19_sample_arg_type.sv:2:97: too few argumen (front end shared by both engines)
-19.9	19.9.get_coverage-covered-total-out	get_coverage covered total out	sim	fail	fail	tests/lrm/ch19/c19_cov.sv::get_coverage_args	
+19.9	19.9.get_coverage-covered-total-out	get_coverage covered total out	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::get_coverage_args	
 19.9	19.9.get_coverage-percentage	get_coverage percentage	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::get_coverage_args	
-19.9	19.9.set_inst_name-option-name	set_inst_name option name	sim	fail	fail	tests/lrm/ch19/c19_cov.sv::inst_name	
+19.9	19.9.set_inst_name-option-name	set_inst_name option name	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::inst_name	
 19.9	19.9.start-resumes-collection	start resumes collection	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::start_stop	
 19.9	19.9.stop-disables-collection	stop disables collection	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::start_stop	
-19.9	system-functions-get_coverage	$get_coverage, $set_coverage_db_name, $load_coverage_db, $coverage_control	sim	untested	untested		see Clause 40
-19.10	option-type-option-member-table	which options exist at which level (Table 19-1/19-2)	sim	untested	untested		
-19.11	19.11.coverage-before-sampling-zero	coverage before sampling zero	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cg_no_coverpoint_sample | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.11	19.11.type-coverage-covered-bins-union	type coverage covered bins union	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::type_coverage_not_averaged | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.11	19.11.type-coverage-union-of-instances	type coverage union of instances	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::merge_instances_option | Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	
-19.11	coverage-computation-weights	cg = sum(w*cp)/sum(w); empty coverpoints and per-instance vs type	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	probed through weight/cross probes
-19.11.1	coverpoint-coverage-computation	coverpoint = covered bins / (bins - ignored - illegal - default)	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	probed through bins/ignore probes
-19.11.2	19.11.2.untested	Cross coverage computation: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
-19.11.3	19.11.3.untested	Type coverage computation: no probe written	sim	untested	untested	Verilator t_* (209 tests, native pass 109, interp pass 103, v63; per test: docs/lrm/vt_ch19.tsv)	no observable rule probed
+19.9	system-functions-get_coverage	$get_coverage, $set_coverage_db_name, $load_coverage_db, $coverage_control	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::get_coverage_system	see Clause 40
+19.10	option-type-option-member-table	which options exist at which level (Table 19-1/19-2)	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::option_defaults	
+19.11	19.11.coverage-before-sampling-zero	coverage before sampling zero	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cg_no_coverpoint_sample	
+19.11	19.11.type-coverage-covered-bins-union	type coverage covered bins union	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::type_coverage_not_averaged	
+19.11	19.11.type-coverage-union-of-instances	type coverage union of instances	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::merge_instances_option	
+19.11	coverage-computation-weights	cg = sum(w*cp)/sum(w); empty coverpoints and per-instance vs type	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::weight | tests/lrm/ch19/c19_cov.sv::weight_cross | tests/lrm/ch19/c19_cov.sv::weight_zero | tests/lrm/ch19/c19_cov2.sv::cross_weight_item	probed through weight/cross probes
+19.11	19.11.weighted-average-three-items	weighted average three items	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::cross_weight_item	
+19.11	19.11.get_coverage-no-instances-100	get_coverage no instances 100	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::get_coverage_system	
+19.11	19.11.get_coverage-system-overall	get_coverage system overall	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::get_coverage_system	
+19.11	19.11.zero-denominator-args-zero	zero denominator args zero	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::zero_denominator_args	
+19.11	19.11.zero-denominator-weight-nonzero-gives-0	zero denominator weight nonzero gives 0	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::zero_denominator_args	
+19.11	19.11.zero-denominator-weight-zero-gives-100	zero denominator weight zero gives 100	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::zero_weight_group_all_excluded	
+19.11.1	coverpoint-coverage-computation	coverpoint = covered bins / (bins - ignored - illegal - default)	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::default_bin | tests/lrm/ch19/c19_cov.sv::ignore_bins | tests/lrm/ch19/c19_cov2.sv::empty_coverpoint_excluded	probed through bins/ignore probes
+19.11.1	19.11.1.coverpoint-without-live-bins-excluded	coverpoint without live bins excluded	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::empty_coverpoint_excluded	
+19.11.1	19.11.1.coverpoint-with-no-live-bin-is-zero	coverpoint with no live bin is zero	sim	pass	pass	tests/lrm/ch19/c19_cov2.sv::ignore_transition_only_bin	
+19.11.2	19.11.2.untested	Cross coverage computation: no probe written	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::cross_basic | tests/lrm/ch19/c19_cov2.sv::cross_weight_item | tests/lrm/ch19/c19_cov2.sv::zero_denominator_args	no observable rule probed
+19.11.3	19.11.3.untested	Type coverage computation: no probe written	sim	pass	pass	tests/lrm/ch19/c19_cov.sv::merge_instances_option | tests/lrm/ch19/c19_cov.sv::per_instance | tests/lrm/ch19/c19_cov.sv::type_coverage_not_averaged	no observable rule probed

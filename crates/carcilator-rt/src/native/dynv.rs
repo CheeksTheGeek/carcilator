@@ -390,6 +390,11 @@ pub fn cmp_keys(a: &Value, b: &Value, signed: bool) -> Ordering {
         }
         (Value::Str(x), Value::Str(y)) => x.cmp(y),
         (Value::Real(x), Value::Real(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+        // Class-handle keys (LRM 7.8.3): `null` first, then the objects in address order.
+        (Value::Handle(x), Value::Handle(y)) => {
+            let addr = |h: &Option<Rc<Object>>| h.as_ref().map_or(0, |o| Rc::as_ptr(o) as usize);
+            addr(x).cmp(&addr(y))
+        }
         _ => Ordering::Equal,
     }
 }

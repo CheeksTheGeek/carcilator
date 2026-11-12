@@ -57,11 +57,11 @@ module r_6_21_for_static_block;
   int sum = 0;
   initial begin
     for (int i = 0; i < 3; i++) begin
-      int k = 10;
+      static int k = 10;
       k++;
       sum += k;
     end
-    `CHK("6.21-for-loop-static-init-block", sum == 33)
+    `CHK("6.21-for-loop-static-init-block", sum == 36)
   end
 endmodule
 //@rule 6.21-automatic-block-init-each

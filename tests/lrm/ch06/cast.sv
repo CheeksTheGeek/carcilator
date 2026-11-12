@@ -190,11 +190,11 @@ endmodule
 //@rule 6.24.3-bitstream-cast
 module r_6_24_3_bitstream_cast;
   typedef struct packed { logic [3:0] a; logic [3:0] b; } p_t;
-  typedef struct { byte x; byte y; } u_t;
+  typedef struct { byte x; byte y; } u_t; typedef logic [15:0] w_t;
   p_t p; u_t u; logic [7:0] v = 8'h12;
   initial begin
     u = u_t'(16'h3456); 
-    `CHK("6.24.3-bitstream-cast", u.x == 8'h34 && u.y == 8'h56 && 16'(u) == 16'h3456)
+    `CHK("6.24.3-bitstream-cast", u.x == 8'h34 && u.y == 8'h56 && w_t'(u) == 16'h3456)
   end
 endmodule
 //@rule 6.24.3-bitstream-cast-array

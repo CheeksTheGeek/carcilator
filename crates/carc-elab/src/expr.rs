@@ -761,6 +761,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `a == b` / `a != b` of two fixed-size unpacked arrays of integral or string elements
     /// (7.6, 11.4.5): the elements are compared in order and combined with `&&`. `None` when the
     /// operands are not such arrays of the same length.
+    /// `v` of type `ty` rounded to single precision when `ty` is `shortreal` (LRM 6.12): the
+    /// value is kept in a double, so each operation that produces a shortreal rounds.
+    fn round_short(&mut self, v: ValueId, ty: TypeId, short: bool) -> ValueId {
+        if short && matches!(self.b.types().get(ty), carc_ir::Type::Real(_)) {
+            self.b.emit(ty, Op::RealUn(carc_ir::RealUnOp::ToShort, v))
+        } else {
+            v
+        }
+    }
+
     fn unpacked_compare(
         &mut self,
         a: ValueId,
@@ -948,7 +958,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.queue_stack.push(bp.clone());
         let (lo, hi) = (self.expr(lv), self.expr(rv));
         self.queue_stack.pop();
-        let (lo, hi) = (self.convert(lo, int), self.convert(hi, int));
+        // An x/z bit in either bound gives the empty queue (LRM 7.10.1): bounds 1 > 0.
+        let mut unk: Option<ValueId> = None;
+        for v in [lo, hi] {
+            if self.b.info(v).four_state {
+                let r = self.b.un(UnOp::RedXor, v);
+                let (z, o) = (self.b.uint(1, 0), self.b.uint(1, 1));
+                let k0 = self.b.bin(BinOp::CaseEq, r, z);
+                let k1 = self.b.bin(BinOp::CaseEq, r, o);
+                let known = self.b.bin(BinOp::LogOr, k0, k1);
+                let u = self.b.un(UnOp::LogNot, known);
+                unk = Some(match unk {
+                    None => u,
+                    Some(a) => self.b.bin(BinOp::LogOr, a, u),
+                });
+            }
+        }
+        let (mut lo, mut hi) = (self.convert(lo, int), self.convert(hi, int));
+        if let Some(u) = unk {
+            let (one, zero) = (self.b.sint(32, 1), self.b.sint(32, 0));
+            lo = self.b.mux(u, one, lo);
+            hi = self.b.mux(u, zero, hi);
+        }
         self.set_loc(e.source_range());
         Some(self.b.emit(
             ty,
@@ -974,19 +1005,56 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let carc_ir::Type::Unpacked { range: brange, .. } = self.b.types().get(bty).clone() else {
             return None;
         };
-        let (a, b) = Self::slice_bounds(e, brange)?;
+        let sp = e.source_range();
+        // `a[i +: 2]` with a run-time position: the width is constant, the first element's index
+        // is `i` plus a constant (LRM 7.4.3).
+        let dynamic = match Self::slice_bounds(e, brange) {
+            Some(_) => None,
+            None => {
+                let kind = e.range_selection_kind().unwrap_or(0);
+                let w = Self::const_i64(e.range_right()?)?;
+                let desc = brange.left >= brange.right;
+                let off = match (kind, desc) {
+                    (1, true) | (2, false) => {
+                        if kind == 1 {
+                            w - 1
+                        } else {
+                            1 - w
+                        }
+                    }
+                    _ => 0,
+                };
+                if kind == 0 || w < 1 {
+                    return None;
+                }
+                let int = self.b.types().bits(32, true, false);
+                let bv = self.expr(e.range_left()?);
+                let bv = self.convert(bv, int);
+                Some((bv, off, w))
+            }
+        };
+        let desc = brange.left >= brange.right;
+        let (a, b) = match &dynamic {
+            None => Self::slice_bounds(e, brange)?,
+            Some((_, _, w)) => (0, if desc { 1 - w } else { w - 1 }),
+        };
         if u64::from(range.len()) != a.abs_diff(b) + 1 {
             return None;
         }
-        let sp = e.source_range();
         self.set_loc(sp);
         let tmp = self.b.local("slice", ty);
         let (step, tstep) = (
-            if a >= b { -1 } else { 1 },
+            if desc { -1 } else { 1 },
             if range.left >= range.right { -1 } else { 1 },
         );
         for k in 0..i64::from(range.len()) {
-            let si = self.b.sint(32, a + k * step);
+            let si = match &dynamic {
+                None => self.b.sint(32, a + k * step),
+                Some((bv, off, _)) => {
+                    let c = self.b.sint(32, off + k * step);
+                    self.b.bin(BinOp::Add, *bv, c)
+                }
+            };
             let v = self.b.read(BodyBuilder::index(bp.clone(), si), elem);
             let ti = self.b.sint(32, i64::from(range.left) + k * tstep);
             self.b.assign(BodyBuilder::index(Place::Local(tmp), ti), v);
@@ -1378,7 +1446,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             // A parameter of an unpacked or aggregate type selected at run time
             // (`PartInfo[k].offset` with a loop `k`, OpenTitan): a temporary holding its value.
-            YK::Parameter => {
+            YK::Parameter | YK::Specparam => {
                 let (Some(t), Some(cv)) = (sym.value_type(), sym.constant_value()) else {
                     self.unsup(span, &format!("reference to parameter '{}'", sym.name()));
                     return None;
@@ -2671,6 +2739,42 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.uint(1, 0)
     }
 
+    /// A bit-stream cast (LRM 6.24.3): the source flattened into a bit stream, then unpacked into
+    /// a value of the target type. Handles unpacked structs and arrays (fixed, dynamic, queue) on
+    /// either side against integral values or each other.
+    fn bitstream_cast(&mut self, v: ValueId, ty: TypeId, sp: SourceSpan) -> Option<ValueId> {
+        let vt = self.b.ty(v);
+        let stream_type = |me: &mut Self, t: TypeId| {
+            matches!(
+                me.b.types().get(t),
+                carc_ir::Type::Struct { .. }
+                    | carc_ir::Type::Unpacked { .. }
+                    | carc_ir::Type::Queue { .. }
+                    | carc_ir::Type::Dynamic { .. }
+            )
+        };
+        let (sagg, tagg) = (stream_type(self, vt), stream_type(self, ty));
+        if !(sagg || self.is_bits(vt)) || !(tagg || self.is_bits(ty)) || !(sagg || tagg) {
+            return None;
+        }
+        self.set_loc(sp);
+        let stt = self.b.types().string();
+        let s = self.sys_emit(
+            stt,
+            carc_ir::SysFn::StreamPack { slice: 0 },
+            vec![carc_ir::Arg::Val(v)],
+        );
+        if !tagg {
+            return Some(self.stream_to(s, ty));
+        }
+        let tmp = self.b.local("bitstream", ty);
+        let (mut s, mut off) = (s, 0u32);
+        if !self.stream_target(&mut s, &mut off, Place::Local(tmp), ty, sp) {
+            return None;
+        }
+        Some(self.b.read(Place::Local(tmp), ty))
+    }
+
     fn stream_target(
         &mut self,
         s: &mut ValueId,
@@ -2707,6 +2811,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 return true;
             }
+        }
+        if let carc_ir::Type::Struct { fields } = self.b.types().get(pty).clone() {
+            for (i, (_, fty)) in fields.iter().enumerate() {
+                let p = Place::Field(Box::new(place.clone()), i as u32);
+                if !self.stream_target(s, off, p, *fty, sp) {
+                    return false;
+                }
+            }
+            return true;
         }
         let Some(i) = self.b.types().bits_info(pty) else {
             return false;
@@ -3208,9 +3321,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             };
             self.convert(v, ty)
         } else if st.is_floating() && tc.is_floating() {
-            v
+            self.round_short(v, ty, tc.bit_width() == 32)
         } else if st.is_integral() && tc.is_floating() {
-            self.b.emit(ty, Op::IntToReal(v))
+            let r = self.b.emit(ty, Op::IntToReal(v));
+            self.round_short(r, ty, tc.bit_width() == 32)
         } else if st.is_floating() && tc.is_integral() {
             let w = tc.bit_width() as u32;
             let it = self.b.types().bits(w, tc.is_signed(), false);
@@ -3233,12 +3347,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.types().get(ty),
                 carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
             );
-            if dynamic {
+            let vty = self.b.ty(v);
+            let from_dyn = matches!(
+                self.b.types().get(vty),
+                carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
+            );
+            if dynamic
+                || (from_dyn && matches!(self.b.types().get(ty), carc_ir::Type::Unpacked { .. }))
+            {
                 self.b.emit(ty, Op::Build(vec![(v, true)]))
             } else {
                 self.unsup(sp, "conversion between unpacked array types");
                 self.poison(ty)
             }
+        } else if let Some(r) = self.bitstream_cast(v, ty, sp) {
+            r
         } else {
             self.unsup(
                 sp,
@@ -3467,7 +3590,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 }
             };
-            return self.b.emit(ty, Op::RealBin(rop, a, b));
+            let r = self.b.emit(ty, Op::RealBin(rop, a, b));
+            let short = l
+                .expr_type()
+                .is_some_and(|t| t.canonical().is_floating() && t.canonical().bit_width() == 32);
+            return self.round_short(r, ty, short);
         }
         if let Some(v) = self.string_binary(op, a, b, ty) {
             return v;

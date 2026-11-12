@@ -194,6 +194,8 @@ pub enum RealUnOp {
     Asinh,
     Acosh,
     Atanh,
+    /// Round to single precision (the value of a `shortreal`, LRM 6.12).
+    ToShort,
 }
 
 /// String operations. Operand order is documented per variant.

@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 
 use carc_util::{Code, Diag, FileLineId, Severity};
-use sv_lang::kinds::DiagSeverity;
+use sv_lang::kinds::{DiagSeverity, diag};
 use sv_lang::{Design, Diagnostic};
 
 use crate::lint_pragmas::LintPragmas;
@@ -34,6 +34,9 @@ pub struct RoutePolicy {
     /// Print unmapped slang warnings as non-fatal `-Info:` lines (`-Wall`). Default: drop them,
     /// because Verilator has no such warning and must not fail or change its output.
     pub show_slang_only: bool,
+    /// Keep the errors slang reports where the LRM says the code is illegal but Verilator accepts
+    /// it (a `chandle` used as an integer, `docs/divergences.md`). Set unless `--verilator-compat`.
+    pub lrm_strict: bool,
 }
 
 pub struct DiagRouter;
@@ -97,6 +100,20 @@ impl DiagRouter {
         if let Some(routed) = crate::slang_reword::route(d) {
             return routed;
         }
+        // LRM 6.5 / 10.3.2: a variable has one continuous driver and no procedural one. Verilator
+        // does not check this; the default follows the LRM (`--verilator-compat` drops it).
+        if policy.lrm_strict
+            && (d.code == diag::MultipleContAssigns
+                || d.code == diag::MixedVarAssigns
+                // LRM 7.4.6, 11.5.1: a part-select runs in the declared direction
+                || d.code.name() == "RangeSelectReversed")
+        {
+            return Some(Routed {
+                severity: Severity::Error,
+                code: None,
+                message: d.message.clone(),
+            });
+        }
         if let Some(row) = routing_table::lookup(d.code) {
             if crate::slang_quirks::is_false_positive(d) {
                 return None;
@@ -113,7 +130,10 @@ impl DiagRouter {
         if routing_table::accepted_error(d.code).is_some() {
             return None;
         }
-        if d.is_error() && crate::slang_accepts::accepted(d).is_some() {
+        if d.is_error()
+            && !(policy.lrm_strict && crate::slang_accepts::verilator_only(d))
+            && crate::slang_accepts::accepted(d).is_some()
+        {
             return None;
         }
         let (severity, code) = match d.severity {

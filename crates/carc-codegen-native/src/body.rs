@@ -2968,6 +2968,7 @@ impl<'a, 'b> Em<'a, 'b> {
                     Asinh => format!("{x}.asinh()"),
                     Acosh => format!("{x}.acosh()"),
                     Atanh => format!("{x}.atanh()"),
+                    ToShort => format!("(({x}) as f32 as f64)"),
                 };
                 self.assign(vid, &e);
             }
@@ -6280,7 +6281,9 @@ pub(crate) fn const_val(c: &Const) -> String {
 /// Element type of a queue or dynamic array.
 fn elem_of(t: &carc_ir::TypeTable, ty: carc_ir::TypeId) -> Option<carc_ir::TypeId> {
     match t.get(ty) {
-        Type::Queue { elem, .. } | Type::Dynamic { elem } => Some(*elem),
+        Type::Queue { elem, .. } | Type::Dynamic { elem } | Type::Unpacked { elem, .. } => {
+            Some(*elem)
+        }
         _ => None,
     }
 }

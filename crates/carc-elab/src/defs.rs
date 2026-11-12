@@ -1380,6 +1380,8 @@ impl<'d> P1<'d> {
                 | YK::Attribute
                 | YK::TransparentMember
                 | YK::TypeParameter
+                // A specparam is a constant slang folds into every use (LRM 6.20.5).
+                | YK::Specparam
                 | YK::EnumValue
                 | YK::ExplicitImport
                 | YK::WildcardImport

@@ -109,6 +109,14 @@ module r_7_4_3_array_slice_dyn_position;
   int a [6] = '{0, 1, 2, 3, 4, 5}; int b [2]; int i = 2;
   initial begin b = a[i +: 2]; `CHK("7.4.3-array-slice-dyn-position", b[0] == 2 && b[1] == 3) end
 endmodule
+//@rule 7.4.3-array-slice-dyn-desc
+module r_7_4_3_array_slice_dyn_desc;
+  int a [5:0] = '{50, 40, 30, 20, 10, 0}; int b [1:0]; int c [0:1]; int i = 4;
+  initial begin
+    b = a[i -: 2]; c = a[1 +: 2];
+    `CHK("7.4.3-array-slice-dyn-desc", b[1] == 40 && b[0] == 30 && c[0] == 20 && c[1] == 10)
+  end
+endmodule
 //@rule 7.4.3-array-copy-element-types
 module r_7_4_3_array_copy_element_types;
   logic [3:0] a [2] = '{4'h1, 4'h2}; logic [3:0] b [2];

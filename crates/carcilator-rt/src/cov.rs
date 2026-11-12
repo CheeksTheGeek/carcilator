@@ -521,7 +521,10 @@ impl Cp {
             return None;
         }
         let (lo, hi) = if self.signed {
-            (-(1i128 << (self.width - 1)), (1i128 << (self.width - 1)) - 1)
+            (
+                -(1i128 << (self.width - 1)),
+                (1i128 << (self.width - 1)) - 1,
+            )
         } else {
             (0, (1i128 << self.width) - 1)
         };

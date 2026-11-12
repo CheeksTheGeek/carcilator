@@ -1741,7 +1741,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         for (d, _) in &used {
             let (_, w, sg) = &dims[*d];
             if *w > 12 {
-                self.unsup(span, "cross bin select `with` over a coverpoint of more than 12 bits");
+                self.unsup(
+                    span,
+                    "cross bin select `with` over a coverpoint of more than 12 bits",
+                );
                 return;
             }
             let (lo, hi) = if *sg {
@@ -1751,12 +1754,20 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             };
             total *= hi - lo + 1;
             if total > MAX_TUPLES {
-                self.unsup(span, "cross bin select `with` over more than 4096 value tuples");
+                self.unsup(
+                    span,
+                    "cross bin select `with` over more than 4096 value tuples",
+                );
                 return;
             }
             domains.push((lo..=hi).collect());
         }
-        let mut args = vec![hv, hx, self.cov_konst(matches), self.cov_konst(used.len() as u128)];
+        let mut args = vec![
+            hv,
+            hx,
+            self.cov_konst(matches),
+            self.cov_konst(used.len() as u128),
+        ];
         for (d, _) in &used {
             args.push(self.cov_konst(*d as u128));
         }
@@ -1777,7 +1788,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let v = domains[k][pos[k]];
                 let kv = self.cov_konst(v as u128);
                 let kv = self.fit(kv, *ity);
-                self.b.write(place.clone(), kv, carc_ir::WriteKind::Blocking);
+                self.b
+                    .write(place.clone(), kv, carc_ir::WriteKind::Blocking);
                 vals.push(self.cov_konst(v as u128));
             }
             let cond = self.expr(filter);

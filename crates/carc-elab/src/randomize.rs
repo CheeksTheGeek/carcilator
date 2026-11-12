@@ -296,11 +296,7 @@ fn merge_nested<'d>(tab: &mut VarTab<'d>, m: SSym<'d>, h: SSym<'d>, inner: VarTa
         };
         let mut via = vec![m];
         via.extend(a.via.iter().copied());
-        tab.arrays.push(RArr {
-            size_var,
-            via,
-            ..a
-        });
+        tab.arrays.push(RArr { size_var, via, ..a });
     }
     for r in &inner.reals {
         if let Some(Some(n)) = remap.get(*r) {
@@ -4026,11 +4022,7 @@ pub(crate) fn rand_method<'d>(
                         .optional_via
                         .contains(&(pb.tab.vars[i].via.iter().map(|h| h.id()).collect(), pidx)),
                 };
-                let bit = if inactive {
-                    lw.b.uint(1, 0)
-                } else {
-                    bit
-                };
+                let bit = if inactive { lw.b.uint(1, 0) } else { bit };
                 let n = lw.state_arg(&mut pb, bit, 1, false);
                 match n.k {
                     K::Arg(i) => i,
@@ -4622,7 +4614,11 @@ pub(crate) fn rand_method<'d>(
                 vec![Arg::Val(res)],
             );
             let ids: Vec<SymbolId> = pb.tab.arrays[k].via.iter().map(|h| h.id()).collect();
-            match nested_ids.iter().position(|n| *n == ids).filter(|_| !ids.is_empty()) {
+            match nested_ids
+                .iter()
+                .position(|n| *n == ids)
+                .filter(|_| !ids.is_empty())
+            {
                 Some(ni) => {
                     lw.when_present(&nhs[ni], 1, false, |lw, h| {
                         lw.b.write(Place::ClassField(h, fid), v, WriteKind::Blocking);

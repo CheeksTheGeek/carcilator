@@ -920,6 +920,8 @@ impl Options {
             // concurrent assertions: attempts merged per tick and run in the Active region (Verilator)
             // instead of per-attempt reports in the Reactive region (16.14.1)
             ("legacy-assertions", true, false),
+            // errors for code the LRM makes illegal and Verilator accepts (6.5, 7.4.6, 6.14)
+            ("lrm-strict", false, true),
         ] {
             if !self.flags.contains_key(k) {
                 self.flags

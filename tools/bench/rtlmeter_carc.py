@@ -84,6 +84,13 @@ def comb_nba(cfg):
 COMPAT = {"0": [], "two-state": ["--two-state"], "x0": ["--x-initial", "0"]}.get(os.environ.get("RTLMETER_COMPAT", ""), ["--verilator-compat"])
 
 
+# Caliptra's testbench drives `axi_sram_if` variables with `assign` while `axi_if`'s tasks (`rst_mgr`, `axi_*`) write the
+# same variables procedurally: illegal under LRM 6.5, so the LRM default (`--lrm-strict`) rejects it. Caliptra's
+# references come from Verilator, which accepts it; outside `--verilator-compat` its builds name `--no-lrm-strict`.
+def lrm_strict(cfg):
+    return ["--no-lrm-strict"] if "--verilator-compat" not in COMPAT and cfg.startswith("Caliptra:") else []
+
+
 # Skipping clocked units that report on some path while silent is the generator's default since v8-bp3 (3 % of the
 # instructions and 7 % of the cycles on BlackParrot, OpenTitan +0.17 % instructions: docs/spikes/v8-compat.md).
 # SILENT_SKIP=none runs with CARC_NO_SILENT_SKIP=1 (the old default) for A/B.
@@ -333,7 +340,7 @@ def run_tests(fp, cfg, d, c, od, args):
             int_state = "skipped"
             mode_dead["interp"] = "skipped (native only)"
         if int_state is None:
-            b = sh([CARC, "--interp", "--binary", "--Mdir", f"{od}/int"] + COMPAT + ["--no-legacy-change-init", "--no-comb-nba-blocking"] + args, od, T_BUILD,
+            b = sh([CARC, "--interp", "--binary", "--Mdir", f"{od}/int"] + COMPAT + lrm_strict(cfg) + ["--no-legacy-change-init", "--no-comb-nba-blocking"] + args, od, T_BUILD,
                    outfile=f"{od}/interp.build.log")
             f = classify(b)
             int_exe = f"{od}/int/Vsim"
@@ -366,7 +373,7 @@ def run_tests(fp, cfg, d, c, od, args):
                 env["CARC_NO_SILENT_SKIP"] = "1"
             if NATIVE_ONLY:
                 env["CARC_NATIVE_LOG"] = "1"
-            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + COMPAT + legacy_init(cfg) + legacy_random(cfg) + comb_nba(cfg) + args, od, T_BUILD, env=env,
+            b = sh([CARC, "--binary", "--Mdir", f"{od}/nat"] + COMPAT + lrm_strict(cfg) + legacy_init(cfg) + legacy_random(cfg) + comb_nba(cfg) + args, od, T_BUILD, env=env,
                    outfile=f"{od}/native.build.log", scope=True)
             f = classify(b)
             exe = f"{od}/nat/Vsim"

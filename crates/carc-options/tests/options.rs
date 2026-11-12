@@ -448,6 +448,7 @@ fn lrm_defaults_and_verilator_compat() {
         ("legacy-random-stream", false, true),
         ("dump-lrm", true, false),
         ("legacy-assertions", false, true),
+        ("lrm-strict", true, false),
     ];
     for (k, lrm, compat) in table {
         assert_eq!(parse("t.v").flag(k), lrm, "default of {k}");
@@ -482,6 +483,8 @@ fn lrm_defaults_and_verilator_compat() {
     assert!(!parse("--no-dump-lrm t.v").flag("dump-lrm"));
     assert!(!parse("--verilator-compat --no-legacy-assertions t.v").flag("legacy-assertions"));
     assert!(parse("--legacy-assertions t.v").flag("legacy-assertions"));
+    assert!(!parse("--no-lrm-strict t.v").flag("lrm-strict"));
+    assert!(parse("--verilator-compat --lrm-strict t.v").flag("lrm-strict"));
 }
 
 #[test]

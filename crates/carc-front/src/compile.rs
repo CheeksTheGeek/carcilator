@@ -481,7 +481,7 @@ pub fn compile_with_filter(
     register_input_names(&resolved_files(opts));
     let policy = RoutePolicy {
         show_slang_only: opts.wall,
-        lrm_strict: !opts.flag("verilator-compat"),
+        lrm_strict: opts.flag("lrm-strict"),
     };
     SHADOW.with(|s| *s.borrow_mut() = crate::inline_c::plan(opts));
     let (mut design, mut items) = build(opts, diag, false, false)?;

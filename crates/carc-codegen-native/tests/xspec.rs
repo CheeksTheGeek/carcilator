@@ -2240,5 +2240,8 @@ fn four_state_edge_samples_read_one_plane_while_the_unknown_bit_is_clear() {
     let _ = reducer_locked("xtrigfast", false);
     unsafe { std::env::remove_var("CARC_NO_TRIGFAST") };
     let old = last_source().matches("let xg = ").count();
-    assert!(fast > 0 && old == 0, "{fast} fast samples with the rule, {old} without it");
+    assert!(
+        fast > 0 && old == 0,
+        "{fast} fast samples with the rule, {old} without it"
+    );
 }

@@ -353,7 +353,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if let Some(sym) = e.referenced_symbol()
             && sym.kind() == sv_lang_kinds::SymbolKind::ClockVar
             && let Some(&(ci, k)) = self.cx.info().clk_item_of.get(&sym.id())
-            && !matches!(self.cx.info().clocking[ci].items[k].dir, sv_lang::ArgumentDirection::Out)
+            && !matches!(
+                self.cx.info().clocking[ci].items[k].dir,
+                sv_lang::ArgumentDirection::Out
+            )
             && !self.clockvar_input_is_1step(ci, k)
         {
             self.unsup(

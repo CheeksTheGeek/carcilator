@@ -493,7 +493,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 (false, _, None) => {
                     use crate::assertctl::CONCURRENT;
                     use carc_ir::AssertQuery;
-                    let on = self.assert_ctl_get(AssertQuery::FailOn, CONCURRENT, crate::assertctl::ASSERT);
+                    let on = self.assert_ctl_get(
+                        AssertQuery::FailOn,
+                        CONCURRENT,
+                        crate::assertctl::ASSERT,
+                    );
                     self.when(on, |lw| {
                         lw.fire_assert_message(sp, "'expect' failed.");
                     });

@@ -80,9 +80,7 @@ fn first_norm(s: Seq<'_>) -> Seq<'_> {
 /// once per attempt is just `s`: the merged (counting) engine then reports one match per attempt.
 pub(crate) fn unwrap_first<'a, 'd>(s: &'a Seq<'d>) -> &'a Seq<'d> {
     match s {
-        Seq::FirstMatch(inner)
-            if crate::sva::latency(inner).is_none() && at_most_one(inner) =>
-        {
+        Seq::FirstMatch(inner) if crate::sva::latency(inner).is_none() && at_most_one(inner) => {
             inner
         }
         _ => s,

@@ -498,7 +498,7 @@ impl Printer<'_> {
             SysFn::Fread => "fread".into(),
             SysFn::Fscanf { fmt } => format!("fscanf {fmt:?}"),
             SysFn::Sscanf { fmt } => format!("sscanf {fmt:?}"),
-            SysFn::ReadMem { hex } => format!("readmem{}", if *hex { "h" } else { "b" }),
+            SysFn::ReadMem { hex, .. } => format!("readmem{}", if *hex { "h" } else { "b" }),
             SysFn::ValuePlusargs { fmt } => format!("value_plusargs({fmt:?})"),
             SysFn::DumpFile => "dumpfile".to_string(),
             SysFn::DumpVars {

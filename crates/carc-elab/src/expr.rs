@@ -2234,6 +2234,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.b.konst(ty, c);
         }
         let v = self.expr_inner(e, &t, ty);
+        // `$past_gclk(x)` has the type of `x` (16.9.3) though slang types it as one bit: keep the
+        // value's own width (`sampled_call`).
+        if e.kind() == EK::Call && e.call_subroutine_name().as_deref() == Some("$past_gclk") {
+            return v;
+        }
         self.fit(v, ty)
     }
 

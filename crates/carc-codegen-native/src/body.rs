@@ -4896,7 +4896,7 @@ for (ma{n}, mv{n}) in fa{n} {{",
     /// `$readmemh`/`$readmemb(file, mem[, start[, finish]])` into an unpacked array of vectors:
     /// the runtime scans the file (`memio::readmem`, the interpreter's `read_mem`), then each
     /// element is stored through the array place with the generated model's ordinary store.
-    fn emit_readmem(&mut self, hex: bool, args: &[Arg]) -> Res<()> {
+    fn emit_readmem(&mut self, hex: bool, lrm: bool, args: &[Arg]) -> Res<()> {
         let (Some(Arg::Val(file)), Some(Arg::Place(p))) = (args.first(), args.get(1)) else {
             return unsup("$readmem without a file and a memory");
         };
@@ -4955,7 +4955,7 @@ for (ma{n}, mv{n}) in fa{n} {{",
         };
         let _ = writeln!(
             self.out,
-            "for (ma{n}, mv{n}) in carcilator_rt::native::memio::readmem(k, &{name}, {hex}, {start}, {finish}, {rd_left}, {rd_right}, {}, {}) {{",
+            "for (ma{n}, mv{n}) in carcilator_rt::native::memio::readmem(k, &{name}, {hex}, {start}, {finish}, {rd_left}, {rd_right}, {}, {}, {lrm}) {{",
             ei.width,
             assoc.is_some()
         );
@@ -5088,8 +5088,8 @@ for (ma{n}, mv{n}) in fa{n} {{",
     fn emit_sys(&mut self, vid: ValueId, vd: &ValueDef, f: &SysFn, args: &[Arg]) -> Res<()> {
         let (file, line) = self.fileline(vd.loc);
         let out_w = self.types().bits_info(vd.ty).map_or(32, |i| i.width);
-        if let SysFn::ReadMem { hex } = f {
-            return self.emit_readmem(*hex, args);
+        if let SysFn::ReadMem { hex, lrm } = f {
+            return self.emit_readmem(*hex, *lrm, args);
         }
         if let SysFn::WriteMem { hex } = f {
             return self.emit_writemem(*hex, args);

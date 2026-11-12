@@ -640,6 +640,10 @@ pub enum SysFn {
     /// optional start and finish address values).
     ReadMem {
         hex: bool,
+        /// IEEE 1800-2023 21.4 range rules (`Mode::lrm_sysio`): words past the end of the range are
+        /// dropped, an `@address` outside it is a (non-fatal) error that ends the load. False keeps
+        /// Verilator's fatal "address beyond bounds".
+        lrm: bool,
     },
     /// `$writememh`/`$writememb(file, mem[, start[, finish]])`, same operands as `ReadMem`.
     WriteMem {

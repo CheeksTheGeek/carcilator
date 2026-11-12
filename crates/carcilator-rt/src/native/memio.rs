@@ -18,6 +18,10 @@ struct MemScan<'t> {
     descending: bool,
     addr: u64,
     any_addr: bool,
+    /// An `@address` was read since the last value returned / the address of the value last
+    /// returned came from one.
+    fresh: bool,
+    last_fresh: bool,
     line: u32,
     /// The "file ended before specified final address" warning, once seen.
     warning: Option<(u32, &'static str)>,
@@ -33,6 +37,8 @@ impl<'t> MemScan<'t> {
             descending: start > end,
             addr: start,
             any_addr: false,
+            fresh: false,
+            last_fresh: false,
             line: 0, // m_linenum starts at 0 (verilated_types.h)
             warning: None,
         }
@@ -56,6 +62,7 @@ impl<'t> MemScan<'t> {
             if in_data && !is_hex4 {
                 self.pos -= 1; // ungetc
                 let a = self.addr;
+                self.last_fresh = std::mem::take(&mut self.fresh);
                 self.addr = if self.descending {
                     a.wrapping_sub(1)
                 } else {
@@ -83,6 +90,7 @@ impl<'t> MemScan<'t> {
                 } else if c == b'@' {
                     reading_addr = true;
                     self.any_addr = true;
+                    self.fresh = true;
                     self.addr = 0;
                 } else if reading_addr && is_hex2 {
                     let d = u64::from((c.to_ascii_lowercase() as char).to_digit(16).unwrap_or(0));
@@ -112,6 +120,7 @@ impl<'t> MemScan<'t> {
                 "$readmem file ended before specified final address (IEEE 1800-2023 21.4)",
             ));
         }
+        self.last_fresh = in_data && std::mem::take(&mut self.fresh);
         Ok(if in_data {
             Some((self.addr, value, self.line))
         } else {
@@ -134,6 +143,7 @@ pub fn readmem<W>(
     right: i32,
     w: u32,
     assoc: bool,
+    lrm: bool,
 ) -> Vec<(i64, BitVec)> {
     let name = String::from_utf8_lossy(name).into_owned();
     let mut out = Vec::new();
@@ -155,6 +165,11 @@ pub fn readmem<W>(
     let start_u = start.map_or(lsb, |v| v.max(lsb)) as u64;
     let end_u = finish.map_or(u64::MAX, |v| v as u64);
     let mut scan = MemScan::new(&text, hex, start_u, end_u);
+    let arr_hi = lsb + len - 1;
+    let (lo, hi) = match finish {
+        None => (start_u as i64, arr_hi),
+        Some(f) => ((start_u as i64).min(f).max(lsb), (start_u as i64).max(f).min(arr_hi)),
+    };
     let mut fatal = None;
     while let Some((addr_u, tok, line)) = match scan.get() {
         Ok(v) => v,
@@ -164,6 +179,24 @@ pub fn readmem<W>(
         }
     } {
         let addr = addr_u as i64;
+        if lrm && !assoc && (addr < lo || addr > hi) {
+            // IEEE 1800-2023 21.4: words past the range are dropped and end the load; an `@address`
+            // outside it is an error that ends the load.
+            if scan.last_fresh {
+                k.ctx.print_warn_error(
+                    "%Error",
+                    FileLine::new(&name, line as i32),
+                    "$readmem file address outside the specified range (IEEE 1800-2023 21.4)",
+                );
+            } else if !scan.any_addr {
+                k.ctx.print_warn_error(
+                    "%Warning",
+                    FileLine::new(&name, line as i32),
+                    "$readmem file has more data than the specified range (IEEE 1800-2023 21.4)",
+                );
+            }
+            break;
+        }
         let d = (addr - i64::from(left)) * if left >= right { -1 } else { 1 };
         if !assoc && (d < 0 || d >= len) {
             // VL_READMEM_N: an address outside the array is fatal.

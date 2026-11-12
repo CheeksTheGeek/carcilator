@@ -33,6 +33,10 @@ struct ReadMem {
     addr: u64,
     linenum: i32,
     any_addr: bool,
+    /// An `@address` was read since the last value returned / the address of the value last
+    /// returned came from one.
+    fresh: bool,
+    last_fresh: bool,
 }
 
 impl ReadMem {
@@ -61,6 +65,7 @@ impl ReadMem {
                 // SAFETY: as above.
                 unsafe { libc::ungetc(c, self.fp) };
                 let a = self.addr;
+                self.last_fresh = std::mem::take(&mut self.fresh);
                 self.addr = if self.descending {
                     a.wrapping_sub(1)
                 } else {
@@ -89,6 +94,7 @@ impl ReadMem {
                 } else if c == i32::from(b'@') {
                     reading_address = true;
                     self.any_addr = true;
+                    self.fresh = true;
                     self.addr = 0;
                 } else if reading_address && is_hex2 {
                     let l = b.to_ascii_lowercase();
@@ -126,7 +132,12 @@ impl ReadMem {
                 "$readmem file ended before specified final address (IEEE 1800-2023 21.4)",
             );
         }
-        if in_data { Some(self.addr) } else { None }
+        if in_data {
+            self.last_fresh = std::mem::take(&mut self.fresh);
+            Some(self.addr)
+        } else {
+            None
+        }
     }
 
     /// `VlReadMem::setData`.
@@ -170,6 +181,7 @@ impl Context {
         mem: &mut [u64],
         mut start: u64,
         end: u64,
+        lrm: bool,
     ) {
         if start < array_lsb as u64 {
             start = array_lsb as u64;
@@ -194,10 +206,34 @@ impl Context {
             addr: start,
             linenum: 0,
             any_addr: false,
+            fresh: false,
+            last_fresh: false,
         };
         let row = limbs(bits);
+        // IEEE 1800-2023 21.4: the addresses the task may load.
+        let arr_hi = (array_lsb as u64).wrapping_add(depth).wrapping_sub(1);
+        let (lo, hi) = if end == !0 {
+            (start.min(arr_hi), arr_hi)
+        } else {
+            (start.min(end).max(array_lsb as u64), start.max(end).min(arr_hi))
+        };
         let mut value = Vec::new();
         while let Some(addr) = r.get(self, filename, &mut value) {
+            if lrm && (addr < lo || addr > hi) {
+                if r.last_fresh {
+                    self.print_warn_error(
+                        "%Error",
+                        FileLine::new(filename, r.linenum),
+                        "$readmem file address outside the specified range (IEEE 1800-2023 21.4)",
+                    );
+                } else if !r.any_addr {
+                    self.warn(
+                        FileLine::new(filename, r.linenum),
+                        "$readmem file has more data than the specified range (IEEE 1800-2023 21.4)",
+                    );
+                }
+                break;
+            }
             if addr < array_lsb as u64 || addr >= (array_lsb as u64).wrapping_add(depth) {
                 self.fatal(
                     FileLine::new(filename, r.linenum),

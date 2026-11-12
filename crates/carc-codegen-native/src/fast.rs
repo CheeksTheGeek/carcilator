@@ -6731,7 +6731,7 @@ impl<'a> Fast<'a> {
     /// are copied out in Verilator's order (every dimension from its lowest index, rightmost
     /// fastest), `Context::readmem` (a port of `VL_READMEM_N`) fills them and they are copied
     /// back, so rows the file does not mention keep their value.
-    fn emit_readmem(&mut self, hex: bool, args: &[carc_ir::Arg], cx: &str) -> Res<()> {
+    fn emit_readmem(&mut self, hex: bool, lrm: bool, args: &[carc_ir::Arg], cx: &str) -> Res<()> {
         use carc_ir::Arg;
         let (Some(Arg::Val(file)), Some(Arg::Place(mem))) = (args.first(), args.get(1)) else {
             return unsup("$readmem without a file and a memory");
@@ -6831,7 +6831,7 @@ impl<'a> Fast<'a> {
         };
         let _ = writeln!(
             self.out,
-            "{{ let mut m = vec![0u64; {n} * {nl}];\nfor r in 0..{n}usize {{ let p = {pos}; {getv} }}\n{cx}.readmem({hex}, {ew}, {n}, {lsb}, {file:?}, &mut m, {start}, {finish});\nfor r in 0..{n}usize {{ let p = {pos}; {setv} }} }}"
+            "{{ let mut m = vec![0u64; {n} * {nl}];\nfor r in 0..{n}usize {{ let p = {pos}; {getv} }}\n{cx}.readmem({hex}, {ew}, {n}, {lsb}, {file:?}, &mut m, {start}, {finish}, {lrm});\nfor r in 0..{n}usize {{ let p = {pos}; {setv} }} }}"
         );
         self.wr.push((pre.clone(), *v, *o, false, false));
         if let Some(cfg) = &self.proc {
@@ -6893,8 +6893,8 @@ impl<'a> Fast<'a> {
         } else {
             return unsup("system task in the static path");
         };
-        if let SysFn::ReadMem { hex } = f {
-            return self.emit_readmem(*hex, args, cx);
+        if let SysFn::ReadMem { hex, lrm } = f {
+            return self.emit_readmem(*hex, *lrm, args, cx);
         }
         if let SysFn::ValuePlusargs { fmt } = f {
             return self.emit_value_plusargs(vid, fmt, args, cx);

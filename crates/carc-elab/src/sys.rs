@@ -672,7 +672,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 let hex = name.ends_with('h');
                 let f = if name.starts_with("$readmem") {
-                    SysFn::ReadMem { hex }
+                    SysFn::ReadMem {
+                        hex,
+                        lrm: self.cx.mode.lrm_sysio,
+                    }
                 } else {
                     SysFn::WriteMem { hex }
                 };

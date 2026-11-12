@@ -295,6 +295,17 @@ pub(crate) fn activity_order(
     class: &[u32],
     cs: usize,
 ) -> Vec<usize> {
+    activity_order_with(rw, nvars, class, cs, cluster_affinity())
+}
+
+/// [`activity_order`] with the affinity given (see [`cluster_affinity`]).
+pub(crate) fn activity_order_with(
+    rw: &[(Vec<usize>, Vec<usize>)],
+    nvars: usize,
+    class: &[u32],
+    cs: usize,
+    aff_on: bool,
+) -> Vec<usize> {
     use std::collections::BTreeSet;
     let n = rw.len();
     let preds = step_preds(rw, nvars);
@@ -305,21 +316,44 @@ pub(crate) fn activity_order(
             succs[p].push(i);
         }
     }
-    // ready steps per class, ordered by original index
-    let mut ready: std::collections::BTreeMap<u32, BTreeSet<usize>> = Default::default();
+    // ready steps per class, ordered by (affinity to the cluster being filled, original index):
+    // with the affinity on, a step that reads what the cluster already holds comes first, so a
+    // value is more often written and read inside one cluster (no change detection at its boundary)
+    let mut aff: Vec<u32> = vec![0; n];
+    let key = |aff: &[u32], i: usize| (std::cmp::Reverse(if aff_on { aff[i] } else { 0 }), i);
+    let mut ready: std::collections::BTreeMap<u32, BTreeSet<(std::cmp::Reverse<u32>, usize)>> =
+        Default::default();
     let mut first_ready: BTreeSet<usize> = BTreeSet::new();
     for (i, m) in missing.iter().enumerate() {
         if *m == 0 {
-            ready.entry(class[i]).or_default().insert(i);
+            ready.entry(class[i]).or_default().insert(key(&aff, i));
             first_ready.insert(i);
         }
     }
     let mut out = Vec::with_capacity(n);
+    let mut in_cluster: Vec<usize> = Vec::new();
     while out.len() < n {
         let Some(&head) = first_ready.iter().next() else {
             break;
         };
         let want = class[head];
+        // the affinity counts the steps of the cluster being filled only
+        for &i in &in_cluster {
+            for &s in &succs[i] {
+                aff[s] = 0;
+            }
+        }
+        in_cluster.clear();
+        // rebuild the keys of the ready steps (their affinity is 0 again)
+        if aff_on {
+            for set in ready.values_mut() {
+                let items: Vec<usize> = set.iter().map(|(_, i)| *i).collect();
+                set.clear();
+                for i in items {
+                    set.insert(key(&aff, i));
+                }
+            }
+        }
         for _ in 0..cs {
             if first_ready.is_empty() {
                 break;
@@ -331,20 +365,37 @@ pub(crate) fn activity_order(
                 .min_by_key(|(c, _)| (c.abs_diff(want), **c))
                 .map(|(c, _)| *c)
                 .expect("a ready step");
-            let i = *ready[&cls].iter().next().expect("non-empty");
-            ready.get_mut(&cls).map(|s| s.remove(&i));
+            let k0 = *ready[&cls].iter().next().expect("non-empty");
+            let i = k0.1;
+            ready.get_mut(&cls).map(|s| s.remove(&k0));
             first_ready.remove(&i);
             out.push(i);
+            in_cluster.push(i);
             for &s in &succs[i] {
                 missing[s] -= 1;
-                if missing[s] == 0 {
-                    ready.entry(class[s]).or_default().insert(s);
+                if aff_on {
+                    // a ready step changes its place in its class
+                    aff[s] += 1;
+                    if missing[s] == 0 {
+                        ready.entry(class[s]).or_default().insert(key(&aff, s));
+                        first_ready.insert(s);
+                    }
+                } else if missing[s] == 0 {
+                    ready.entry(class[s]).or_default().insert(key(&aff, s));
                     first_ready.insert(s);
                 }
             }
         }
     }
     out
+}
+
+/// Cluster affinity of [`activity_order`], on unless `CARC_NO_CL_AFF=1` (generation time): among the
+/// ready steps of a class the one that reads from most steps of the cluster being filled comes first
+/// (then the schedule's own order). A value is then more often written and read inside one cluster:
+/// it stays a local, with no snapshot, compare, group test or wake mark at a cluster boundary.
+pub(crate) fn cluster_affinity() -> bool {
+    std::env::var_os("CARC_NO_CL_AFF").is_none()
 }
 
 /// `CARC_RDSEP=<mode>` (generation time, 0/unset off): see [`read_classes`].
@@ -1235,6 +1286,36 @@ mod tests {
         assert!(state_vars("s.dm[0] |= 1;").is_none());
         assert!(state_vars("let x = s.v1x;").is_none());
         assert!(state_vars("let x = w.s.v1;").is_some());
+    }
+
+    /// Two interleaved chains of one class, clusters of three: in the schedule's order each cluster takes
+    /// a step of each chain (every value crosses a cluster boundary); with the affinity a cluster holds a
+    /// chain (the value stays in the cluster). Every order keeps the dependences.
+    #[test]
+    fn cluster_affinity_keeps_a_chain_in_one_cluster() {
+        let mut rw = Vec::new();
+        for i in 0..6usize {
+            // steps 0,2,4 chain A, 1,3,5 chain B: each reads what the previous of its chain wrote
+            let prev = if i >= 2 { vec![i - 2] } else { vec![] };
+            rw.push((prev, vec![i]));
+        }
+        let class = vec![0u32; 6];
+        for aff in [false, true] {
+            let order = activity_order_with(&rw, 6, &class, 3, aff);
+            let pos = |i: usize| order.iter().position(|x| *x == i).unwrap();
+            for i in 2..6usize {
+                assert!(pos(i - 2) < pos(i), "affinity {aff}: {order:?}");
+            }
+            let same = |a: usize, b: usize| pos(a) / 3 == pos(b) / 3;
+            if !aff {
+                assert!(!same(2, 4), "{order:?}");
+            } else {
+                assert!(
+                    same(0, 2) && same(2, 4) && same(1, 3) && same(3, 5),
+                    "affinity {aff}: {order:?}"
+                );
+            }
+        }
     }
 
     #[test]

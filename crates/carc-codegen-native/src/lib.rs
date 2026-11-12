@@ -731,32 +731,69 @@ fn workspace_toml_with(bytes: usize, off: bool) -> String {
     }
 }
 
-/// [`rustflags`] for the generated workspace at `workspace`: with the unroll threshold when its manifest carries the
-/// marker ([`UNROLL_MARK`]) and `existing` does not set one itself.
+/// [`rustflags`] for the generated workspace at `workspace`: with the unroll threshold and the function alignment
+/// when its manifest carries the marker ([`UNROLL_MARK`]) and `existing` does not set them itself.
 #[must_use]
 pub fn rustflags_for(workspace: &Path, existing: &str) -> String {
-    let base = rustflags(existing);
-    match unroll_flag(workspace, &base) {
-        None => base,
-        Some(f) if base.is_empty() => f,
-        Some(f) => format!("{base} {f}"),
+    let mut out = rustflags(existing);
+    for f in [unroll_flag(workspace, &out), align_flag(workspace, &out)]
+        .into_iter()
+        .flatten()
+    {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&f);
     }
+    out
+}
+
+/// Is the manifest of `workspace` marked ([`UNROLL_MARK`]: a design that stays one crate)?
+fn marked(workspace: &Path) -> bool {
+    std::fs::read_to_string(workspace.join("Cargo.toml")).is_ok_and(|t| t.starts_with(UNROLL_MARK))
 }
 
 /// The `-C llvm-args=-unroll-threshold=<n>` flag of the generated workspace at `workspace`: `Some` when its manifest
 /// carries the marker ([`UNROLL_MARK`]), the threshold is not switched off and `existing` does not set one itself.
 #[must_use]
 pub fn unroll_flag(workspace: &Path, existing: &str) -> Option<String> {
-    let marked = std::fs::read_to_string(workspace.join("Cargo.toml"))
-        .is_ok_and(|t| t.starts_with(UNROLL_MARK));
     let n = std::env::var("CARC_UNROLL_THRESHOLD")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(UNROLL_THRESHOLD);
-    if !marked || n == 0 || existing.contains("unroll-threshold") {
+    if !marked(workspace) || n == 0 || existing.contains("unroll-threshold") {
         return None;
     }
     Some(format!("-C llvm-args=-unroll-threshold={n}"))
+}
+
+/// Log2 of the alignment of every function of a single-crate design (`CARC_ALIGN_FN=<log2>` sets it, `0` or
+/// `CARC_NO_ALIGN_FN=1` keeps LLVM's default of 16 bytes).
+///
+/// The hot code is a few thousand cluster functions of 1 to 4 KB. Starting each at 128 bytes took BlackParrot dhry
+/// from 9.65 to 9.44 G cycles (-2.2 %, min of 11 interleaved runs) at the same instruction count: branch misses
+/// 26 M -> 20 M (32 bytes -0.8 %, 64 bytes -0.8 %, 256 bytes -1.9 %). The text grows by 2.5 % (5.42 -> 5.56 MB);
+/// VeeR-EL2 two-state and XuanTie-E902 are 0.8 % and 1.1 % faster. Only the designs that stay one crate (the marker of
+/// the unroll threshold) take it: a split design has tens of thousands of small unit functions, and the padding of
+/// each would add megabytes of text that nothing measured.
+const ALIGN_FN_LOG2: u32 = 7;
+
+/// The `-C llvm-args=-align-all-functions=<log2>` flag of the generated workspace at `workspace` (see [`ALIGN_FN_LOG2`]):
+/// `Some` when its manifest carries the marker, it is not switched off and `existing` does not set one itself.
+#[must_use]
+pub fn align_flag(workspace: &Path, existing: &str) -> Option<String> {
+    let n = std::env::var("CARC_ALIGN_FN")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(ALIGN_FN_LOG2);
+    if !marked(workspace)
+        || n == 0
+        || std::env::var_os("CARC_NO_ALIGN_FN").is_some()
+        || existing.contains("align-all-functions")
+    {
+        return None;
+    }
+    Some(format!("-C llvm-args=-align-all-functions={n}"))
 }
 
 /// The manifest of the workspace that builds the runtime crate alone (`carcilator::rtpool`): a generated design's
@@ -982,12 +1019,17 @@ mod unroll_tests {
         std::fs::write(dir.join("Cargo.toml"), workspace_toml_with(1 << 20, false)).unwrap();
         let on = rustflags_for(&dir, "");
         assert!(on.contains("-C llvm-args=-unroll-threshold=1000"), "{on}");
+        assert!(on.contains("-C llvm-args=-align-all-functions=7"), "{on}");
         assert!(on.contains("relro-level=partial"), "{on}");
+        // a caller's own alignment wins
+        let own = rustflags_for(&dir, "-C llvm-args=-align-all-functions=5");
+        assert!(own.contains("=5") && !own.contains("=7"), "{own}");
         // a caller's own threshold wins
         let own = rustflags_for(&dir, "-C llvm-args=-unroll-threshold=77");
         assert!(!own.contains("=1000") && own.contains("=77"), "{own}");
         std::fs::write(dir.join("Cargo.toml"), workspace_base()).unwrap();
         assert!(!rustflags_for(&dir, "").contains("unroll"));
+        assert!(!rustflags_for(&dir, "").contains("align-all-functions"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

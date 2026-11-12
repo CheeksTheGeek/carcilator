@@ -1022,3 +1022,12 @@ sampling of a line-tables build, classified by inline frame and generated-source
 instructions (a third of that the units' own fast bodies, 6.8 % machinery: entry tests 2.6 %, frame 1.6 %, output compares and snapshots 1.8 %), `_s` bodies 11 % of the ops (six units are 39 % of them), and the
 per-cluster machinery shared with x0 (marks 9 %, dirty walk 4.5 %, guards 2.8 %, snapshots and diffs 3.4 %) is 20 %. Measured and dropped: unit marks at 32-step clusters (5.65 G instructions without,
 5.64-5.79 G with marks), static X-live sets (wide bodies, big bodies: +2.3 %) and a static RAM cone with larger clusters elsewhere (+7 % to +19 %). Bound: a zero-cost slow path leaves about 1.0x at 12-step clusters.
+
+## Executed code footprint (lane v9-xfoot)
+
+Full account: `docs/spikes/v9-xfoot.md`. The target (default below Verilator two-state cycles) stays unmet: 1.144x-1.148x (base 1.135x-1.151x, min of 15 interleaved, two quiet sets). The default executes 949 KB of 64-byte lines
+(Verilator 247 KB, our two-state build 453 KB, x0 873 KB; LBR, `tools/bench/lbr_*.py`); 405 KB of it runs less than once in ten evaluations and is 7 % of the instruction fetches, the share that is served from beyond the L2
+(`ic_cache_fill_sys`: 0.1 M at 453 KB, 6-9 M at 873 KB, 16-27 M at 949 KB: a cliff). Two profile-free static rules land (default-on for designs over 4 MB of generated source): the whole text on huge pages whatever ASLR does
+(`-z max-page-size=0x200000`, `hugetext::plan`: L1 iTLB misses 9.8 M -> 0.0005 M, and the explanation of the `if2m` variance) and the cold functions (`dc<N>_x`, `u<d>_<u>_s`) in a section of their own
+(`.carc_cold`: `ic_cache_fill_sys` median -22 % to -33 %, median cycles -1 % to -2 %, minimum cycles inside the noise). Measured and dropped: `opt-level = "s"` for the four-state crates (instructions +36 %), software prefetch of
+the next dirty cluster (no fewer fills), data on huge pages. Left: layout by line hotness (29-33 % of the L2 sets hold more than 8 executed lines; needs a profile), shared code across identical instances, a compact slow path.

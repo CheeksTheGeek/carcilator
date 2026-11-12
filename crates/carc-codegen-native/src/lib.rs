@@ -786,11 +786,42 @@ fn write_if_changed(path: &Path, content: &[u8], count: &mut usize) -> std::io::
 /// relocation sections make the file about a third larger; the loaded image is unchanged).
 #[must_use]
 pub fn rustflags(existing: &str) -> String {
-    rustflags_with(
+    let base = rustflags_with(
         existing,
         std::env::var_os("CARC_EMIT_RELOCS").is_some(),
         std::env::var_os("CARC_NO_EXT_TSP").is_none(),
-    )
+    );
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    match pgo_flags(
+        env("CARC_RUSTC_PGO_GEN").as_deref(),
+        env("CARC_RUSTC_PGO_USE").as_deref(),
+        &base,
+    ) {
+        None => base,
+        Some(f) if base.is_empty() => f,
+        Some(f) => format!("{base} {f}"),
+    }
+}
+
+/// The rustc profile-guided-optimisation flags of the opt-in two-pass build (lane v8-xbody; `tools/bench/pgo_rustc.sh`):
+/// `CARC_RUSTC_PGO_GEN=<dir>` builds an instrumented model (it writes `*.profraw` into `<dir>` or `$LLVM_PROFILE_FILE`),
+/// `CARC_RUSTC_PGO_USE=<file.profdata>` builds with the merged profile. The profile decides block layout, inlining and
+/// hot/cold function placement; the model's behaviour is unchanged. EL2 at the LRM default is front-end bound (1.5x the
+/// L1i misses, 14x the iTLB misses and 4x the decoder redirects of its two-state build) and the profile removes 14 to 18 %
+/// of its cycles. The same profile file with the same generated code gives the same binary. `GEN` wins when both are set;
+/// a caller's own `profile-` flag wins over both.
+#[must_use]
+pub fn pgo_flags(gen_dir: Option<&str>, use_file: Option<&str>, existing: &str) -> Option<String> {
+    if existing.contains("profile-generate") || existing.contains("profile-use") {
+        return None;
+    }
+    match (gen_dir, use_file) {
+        (Some(d), _) => Some(format!("-C profile-generate={d}")),
+        (None, Some(f)) => Some(format!(
+            "-C profile-use={f} -C llvm-args=-pgo-warn-missing-function=false"
+        )),
+        (None, None) => None,
+    }
 }
 
 fn rustflags_with(existing: &str, emit_relocs: bool, ext_tsp: bool) -> String {
@@ -868,6 +899,20 @@ mod unroll_tests {
             workspace_base()
         );
         assert_eq!(workspace_toml_with(1 << 20, true), workspace_base());
+    }
+
+    #[test]
+    fn rustc_pgo_flags_are_opt_in_and_the_generating_build_wins() {
+        assert_eq!(pgo_flags(None, None, ""), None);
+        assert_eq!(
+            pgo_flags(Some("/p"), Some("/q.profdata"), "").as_deref(),
+            Some("-C profile-generate=/p")
+        );
+        assert_eq!(
+            pgo_flags(None, Some("/q.profdata"), "").as_deref(),
+            Some("-C profile-use=/q.profdata -C llvm-args=-pgo-warn-missing-function=false")
+        );
+        assert_eq!(pgo_flags(None, Some("/q"), "-C profile-use=/own"), None);
     }
 
     #[test]

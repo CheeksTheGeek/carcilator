@@ -756,6 +756,17 @@ pub fn xne<T: Copy + PartialEq>(p: &T, o: &T) -> bool {
     xld(p) != *o
 }
 
+/// `b`, hinted as the common outcome (the guard of a cluster that is X-live, `CARC_XLIVE_HINT`).
+#[inline(always)]
+pub fn xh(b: bool) -> bool {
+    if b {
+        true
+    } else {
+        core::hint::cold_path();
+        false
+    }
+}
+
 /// `b`, hinted as the rare outcome: the code of the `true` side is laid out away from the hot path, so the
 /// common outcome of an X-present test is a fall-through (a taken branch per test site breaks instruction
 /// prefetch and overflowed the branch predictor on EL2).
@@ -1140,28 +1151,30 @@ pub fn xs_hit(id: usize, slow: bool) {
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-static XS_CL: [std::sync::atomic::AtomicU64; 2 * 4096] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 2 * 4096];
+static XS_CL: [std::sync::atomic::AtomicU64; 2 * XS_NCL] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2 * XS_NCL];
+/// Clusters the `CARC_XCL_STATS` tables hold (a profile build with `CARC_CLUSTER=1` has one per step).
+const XS_NCL: usize = 1 << 15;
 static XS_CLV: std::sync::Mutex<Option<std::collections::HashMap<(usize, u64), u64>>> =
     std::sync::Mutex::new(None);
 
 /// `CARC_XCL_STATS` (generation time): cluster `c` took its fast branch.
 pub fn xs_cl_fast(c: usize) {
-    XS_CL[(c & 4095) * 2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    XS_CL[(c & (XS_NCL - 1)) * 2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-static XS_CLB: [std::sync::atomic::AtomicU64; 4096] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 4096];
+static XS_CLB: [std::sync::atomic::AtomicU64; XS_NCL] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; XS_NCL];
 
 /// `CARC_XCL_STATS`: the fast branch of cluster `c` bailed out to its slow sequence.
 pub fn xs_cl_bail(c: usize) {
-    XS_CLB[c & 4095].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    XS_CLB[c & (XS_NCL - 1)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// `CARC_XCL_STATS`: cluster `c` took its guarded slow branch; `items` are the tests of its guard (key of the
 /// variable or test, whether it fired): every one that fired is counted against the cluster.
 pub fn xs_cl_slow(c: usize, items: &[(u64, bool)]) {
-    XS_CL[(c & 4095) * 2 + 1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    XS_CL[(c & (XS_NCL - 1)) * 2 + 1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut g = XS_CLV.lock().unwrap();
     let m = g.get_or_insert_with(Default::default);
     for (k, on) in items {
@@ -1173,7 +1186,7 @@ pub fn xs_cl_slow(c: usize, items: &[(u64, bool)]) {
 
 fn xs_cl_dump() {
     use std::sync::atomic::Ordering::Relaxed;
-    let mut t: Vec<(usize, u64, u64)> = (0..4096usize)
+    let mut t: Vec<(usize, u64, u64)> = (0..XS_NCL)
         .map(|c| {
             (
                 c,
@@ -1360,7 +1373,13 @@ pub fn xs_dump() {
         t.len()
     );
     t.sort_by_key(|x| std::cmp::Reverse(x.2));
-    for (n, f, s) in t.iter().take(40) {
+    // (`CARC_XSPEC_ALL=1`: every unit, the input of `tools/xlive_profile.py`)
+    let top = if std::env::var_os("CARC_XSPEC_ALL").is_some() {
+        usize::MAX
+    } else {
+        40
+    };
+    for (n, f, s) in t.iter().take(top) {
         eprintln!("CARC_XSPEC unit={n} fast={f} four_state={s}");
     }
 }

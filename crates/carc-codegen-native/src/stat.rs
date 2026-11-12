@@ -5195,7 +5195,45 @@ fn plan_with(
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0);
-            if crate::fuse::rdsep_mode() == 0 && class.iter().filter(|c| **c != 0).count() < min_clk
+            if let Some(xl) = crate::fuse::xlive_profile() {
+                // `CARC_XLIVE=<file>` (lane v8-xbody): the steps that take their four-state body often fill small clusters
+                // (`CARC_XLIVE_STEPS`, default 4) and the others larger ones (`CARC_XLIVE_DEAD`, default 16)
+                let live: Vec<bool> = (0..rw.len())
+                    .map(|i| {
+                        dsteps_owned[i].units().first().is_some_and(|u| {
+                            xl.contains(&(insts[&u.inst].def.index(), u.unit.index()))
+                        })
+                    })
+                    .collect();
+                let cap = |k: &str, d: usize| -> usize {
+                    std::env::var(k)
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .filter(|v: &usize| *v >= 1)
+                        .unwrap_or(d)
+                };
+                // (EL2 at the LRM default, cycles: live 1/dead 12 2.50 G, 4/12 1.99 G, 4/16 1.89 G, 4/24 1.89 G, 4/32 1.95 G,
+                // the design's 12 everywhere 2.00 G)
+                let (cap_live, cap_dead) = (
+                    cap("CARC_XLIVE_STEPS", XLIVE_STEPS),
+                    cap("CARC_XLIVE_DEAD", XLIVE_DEAD),
+                );
+                let class2: Vec<u32> = (0..rw.len())
+                    .map(|i| class[i] + if live[i] { 2 } else { 0 })
+                    .collect();
+                let order = crate::fuse::activity_order(&rw, ids.len(), &class2, cap_dead);
+                let starts = crate::fuse::xlive_starts(&order, &live, cap_live, cap_dead);
+                if std::env::var_os("CARC_XLIVE_LOG").is_some() {
+                    eprintln!(
+                        "XLIVE steps {} live {} clusters {}",
+                        live.len(),
+                        live.iter().filter(|l| **l).count(),
+                        starts.len() - 1
+                    );
+                }
+                (order, Some(starts))
+            } else if crate::fuse::rdsep_mode() == 0
+                && class.iter().filter(|c| **c != 0).count() < min_clk
             {
                 ((0..rw.len()).collect(), None)
             } else {
@@ -7867,6 +7905,13 @@ fn plan_with(
         let mut skip_masks_out: Option<String> =
             std::env::var_os("CARC_SKIP_MASKS").map(|_| String::new());
         #[allow(clippy::needless_range_loop)]
+        // the guard of a cluster whose steps are all X-live is hinted as taken (`CARC_XLIVE_NO_HINT=1` keeps the rare hint)
+        let xlive_hint = std::env::var_os("CARC_XLIVE_NO_HINT").is_none();
+        let xlive_set = if xlive_hint {
+            crate::fuse::xlive_profile().unwrap_or_default()
+        } else {
+            Default::default()
+        };
         for c in 0..ncl {
             let lo = cl_start[c];
             let hi = cl_start[c + 1];
@@ -8907,9 +8952,20 @@ fn plan_with(
                     a.push_str(&stat_fast);
                     a.push_str(&fast);
                 } else {
+                    // a cluster of X-live steps (`CARC_XLIVE`) takes the slow sequence in most runs: the hint says so
+                    let hint = if xlive_hint
+                        && dsteps[lo..hi].iter().all(|st| {
+                            st.units().first().is_some_and(|u| {
+                                xlive_set.contains(&(insts[&u.inst].def.index(), u.unit.index()))
+                            })
+                        }) {
+                        "xh"
+                    } else {
+                        "xl"
+                    };
                     let _ = write!(
                         a,
-                        "if carcilator_rt::native::quad::xl(({}) != 0) {{ {slow_call} }} else {{ {stat_fast}{fast} }} ",
+                        "if carcilator_rt::native::quad::{hint}(({}) != 0) {{ {slow_call} }} else {{ {stat_fast}{fast} }} ",
                         guard.join(" | ")
                     );
                 }
@@ -13065,6 +13121,10 @@ pub(crate) fn cluster_steps() -> usize {
 
 /// Steps per cluster of a design with two-plane variables and X initial values (see [`cluster_steps`]).
 const XCLUSTER_STEPS: usize = 12;
+
+/// Steps of a cluster of X-live steps and of the others when a `CARC_XLIVE` profile is given (see [`crate::fuse::xlive_profile`]).
+const XLIVE_STEPS: usize = 4;
+const XLIVE_DEAD: usize = 16;
 
 /// The sets of bits of the X-present bitmap that cluster functions test (the guard, the unknown-plane compare of the
 /// outputs, the epilogue), each with a counter `s.cx[k]` of its set bits that every flip of a bit updates

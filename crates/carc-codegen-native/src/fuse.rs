@@ -189,6 +189,94 @@ pub(crate) fn pgo_profile_env(var: &str) -> Option<HashMap<(usize, usize), u64>>
     Some(m)
 }
 
+/// `CARC_XLIVE=<file>` (lane v8-xbody): the steps whose four-state bodies run in most of their runs ("X-live": the
+/// RAM macros return X for contents never written and the core's selects hide it, so a static rule cannot see it).
+/// One `u0_<unit> <fast> <four_state>` line per unit of the top Definition, made by `tools/xlive_profile.py` from a profiling build
+/// of the same design and options (`CARC_XSPEC_STATS=1`, run with `CARC_RT_STATS=1 CARC_XSPEC_ALL=1`: the unit numbers of a
+/// replanned design depend on the options). A unit is live when its four-state body ran at least `CARC_XLIVE_SLOW` (default 1000) times
+/// and in at least `CARC_XLIVE_MIN` percent (default 0: not tested) of the runs counted. The same file always gives the same set:
+/// the generated code is a function of (design, options, profile file).
+pub(crate) fn xlive_profile() -> Option<std::collections::HashSet<(usize, usize)>> {
+    // (`CARC_NO_XLIVE=1`: the profile is ignored, for the reducer that proves the mechanism)
+    if std::env::var_os("CARC_NO_XLIVE").is_some() {
+        return None;
+    }
+    let path = std::env::var_os("CARC_XLIVE")?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let env = |k: &str, d: u64| -> u64 {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(d)
+    };
+    Some(xlive_parse(
+        &text,
+        env("CARC_XLIVE_MIN", 0),
+        env("CARC_XLIVE_SLOW", 1000),
+    ))
+}
+
+/// The units of a `CARC_XLIVE` file's text that are live: `min_slow` four-state runs, at least `min` percent of the runs counted.
+pub(crate) fn xlive_parse(
+    text: &str,
+    min: u64,
+    min_slow: u64,
+) -> std::collections::HashSet<(usize, usize)> {
+    let mut m = std::collections::HashSet::new();
+    for l in text.lines() {
+        let mut it = l.split_whitespace();
+        let (Some(k), Some(f), Some(s)) = (it.next(), it.next(), it.next()) else {
+            continue;
+        };
+        let Some((d, u)) = k.strip_prefix('u').and_then(|k| k.split_once('_')) else {
+            continue;
+        };
+        if let (Ok(d), Ok(u), Ok(f), Ok(s)) = (
+            d.parse::<usize>(),
+            u.parse::<usize>(),
+            f.parse::<u64>(),
+            s.parse::<u64>(),
+        ) && s > 0
+            && s >= min_slow
+            && s * 100 >= (f + s) * min
+        {
+            m.insert((d, u));
+        }
+    }
+    m
+}
+
+/// Cluster starts over the steps in `order`: a run of steps of one liveness (`live[i]`, indexed by step) is cut into
+/// clusters of at most `cap_live` (live) or `cap_dead` (not live) steps, and no cluster mixes the two. A live cluster
+/// takes its slow sequence at nearly every run, so each live step is best in a cluster of its own, where the slow
+/// sequence does not repeat for units whose inputs did not change; a dead one takes its fast branch, and the larger
+/// it is the less guard, epilogue, dirty-walk and branch cost it pays per step.
+pub(crate) fn xlive_starts(
+    order: &[usize],
+    live: &[bool],
+    cap_live: usize,
+    cap_dead: usize,
+) -> Vec<usize> {
+    if order.is_empty() {
+        return vec![0];
+    }
+    let mut starts = vec![0usize];
+    let mut len = 0usize;
+    for p in 0..order.len() {
+        if p > 0 {
+            let (a, b) = (live[order[p - 1]], live[order[p]]);
+            let cap = if b { cap_live } else { cap_dead };
+            if a != b || len >= cap.max(1) {
+                starts.push(p);
+                len = 0;
+            }
+        }
+        len += 1;
+    }
+    starts.push(order.len());
+    starts
+}
+
 /// Activity class of a step from its wake count: 0 never woken, then one class per power of two.
 pub(crate) fn activity_class(wakes: u64) -> u32 {
     if wakes == 0 { 0 } else { 1 + wakes.ilog2() }
@@ -1170,6 +1258,27 @@ mod tests {
         // the original order interleaves them
         let o0 = cone_order(&rw, 8);
         assert!(!o0[..4].iter().all(|i| class[*i] == class[o0[0]]));
+    }
+
+    #[test]
+    fn xlive_clusters_never_mix_liveness_and_respect_the_caps() {
+        let live = [
+            false, false, false, true, true, true, false, false, false, false, true,
+        ];
+        let order: Vec<usize> = (0..live.len()).collect();
+        let s = xlive_starts(&order, &live, 1, 3);
+        assert_eq!(s, vec![0, 3, 4, 5, 6, 9, 10, 11]);
+        let s = xlive_starts(&order, &live, 2, 32);
+        assert_eq!(s, vec![0, 3, 5, 6, 10, 11]);
+        assert_eq!(xlive_starts(&[], &[], 1, 3), vec![0]);
+        let l = xlive_parse(
+            "u0_5 4 6\nu0_6 6 4\nu1_2 0 0\nbad line\nu0_7 0 4\nu0_8 99 1\n",
+            50,
+            4,
+        );
+        assert!(l.contains(&(0, 5)) && l.contains(&(0, 7)));
+        assert!(!xlive_parse("u0_5 4 6\n", 50, 7).contains(&(0, 5)));
+        assert!(!l.contains(&(0, 6)) && !l.contains(&(1, 2)));
     }
 
     #[test]

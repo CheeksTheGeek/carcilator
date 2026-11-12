@@ -1752,3 +1752,91 @@ fn four_state_designs_with_x_initial_values_are_scheduled_in_small_clusters() {
         sizes[3]
     );
 }
+
+/// The `(steps, units)` of the cluster of the `CARC_PROF_CL=<prefix>` map that holds unit `unit` (`u<def>_<n>`).
+fn cluster_of_unit(prefix: &std::path::Path, unit: &str) -> Option<(usize, Vec<String>)> {
+    let map = std::fs::read_to_string(prefix).expect("CARC_PROF_CL map");
+    map.lines().find_map(|l| {
+        let p: Vec<&str> = l.split_whitespace().collect();
+        let w = p.iter().position(|x| *x == "w")?;
+        let units: Vec<String> = p.get(4..w)?.iter().map(|u| u.to_string()).collect();
+        if !units.iter().any(|u| u == unit) {
+            return None;
+        }
+        let (a, b) = p.get(3)?.split_once('-')?;
+        Some((b.parse::<usize>().ok()? - a.parse::<usize>().ok()?, units))
+    })
+}
+
+/// lane v8-xbody: `CARC_XLIVE=<profile>` (from `tools/xlive_profile.py`) puts the units whose four-state body ran often into clusters of
+/// their own (`CARC_XLIVE_STEPS` steps, here 1) and keeps the others at the cluster size of the design; native equals the interpreter with
+/// X and Z in the data in both. The unit a profile names sits in a cluster of one step with the profile and in a larger one without it (the
+/// switch off), which is the check that must fail when the mechanism is broken.
+#[test]
+fn a_profile_isolates_the_x_live_units_into_their_own_clusters() {
+    let _env = env_lock();
+    let name = "xpers_clusters";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let dir = std::env::temp_dir().join(format!("xlive-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut unit = String::new();
+    let profile = dir.join("xlive.txt");
+    let mut sizes: Vec<usize> = Vec::new();
+    for (tag, live) in [("base", false), ("live", true)] {
+        let prefix = dir.join(format!("pcl_{tag}"));
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::set_var("CARC_XB_CHECK", "1");
+            std::env::set_var("CARC_PROF_CL", &prefix);
+            if live {
+                std::env::set_var("CARC_XLIVE", &profile);
+                std::env::set_var("CARC_XLIVE_STEPS", "1");
+            }
+        }
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("{name}_xlive_{tag}"));
+        unsafe {
+            std::env::remove_var("CARC_PROF_CL");
+            std::env::remove_var("CARC_XLIVE");
+            std::env::remove_var("CARC_XLIVE_STEPS");
+        }
+        assert_eq!(
+            want, got,
+            "{name} ({tag}): native differs from the interpreter"
+        );
+        assert!(
+            got.1.contains('x'),
+            "{name}: the output has no X:\n{}",
+            got.1
+        );
+        if !live {
+            // the unit to name: the second step of the largest cluster
+            let map = std::fs::read_to_string(&prefix).unwrap();
+            let big = map
+                .lines()
+                .max_by_key(|l| {
+                    let r = l.split_whitespace().nth(3).unwrap_or("0-0");
+                    let (a, b) = r.split_once('-').unwrap_or(("0", "0"));
+                    b.parse::<usize>().unwrap_or(0) - a.parse::<usize>().unwrap_or(0)
+                })
+                .unwrap();
+            let p: Vec<&str> = big.split_whitespace().collect();
+            unit = p[5].to_string();
+            std::fs::write(&profile, format!("{unit} 0 5000\n")).unwrap();
+        }
+        let (n, _) = cluster_of_unit(&prefix, &unit).expect("the unit is in a cluster");
+        sizes.push(n);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        sizes[0] > 1,
+        "without a profile {unit} shares its cluster ({} steps)",
+        sizes[0]
+    );
+    assert_eq!(
+        sizes[1], 1,
+        "with the profile {unit} is alone in its cluster ({} steps)",
+        sizes[1]
+    );
+}

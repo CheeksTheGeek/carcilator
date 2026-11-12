@@ -544,6 +544,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     /// Lower one concurrent assertion at a clock tick (the enclosing process is `always @(clock)`).
     pub(crate) fn concurrent_assert(&mut self, s: Statement<'d>) {
+        self.cur_assert = Some(s);
         let sp = s.source_range();
         let kind = s.assertion_kind();
         if kind == Some(sv_lang::AssertionKind::Expect) {

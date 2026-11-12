@@ -425,6 +425,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Values of the assertion local variables a sequence boolean reads (`sva.rs` binds them for
     /// the tick distance since their assignment).
     pub assert_locals: HashMap<SymbolId, ValueId>,
+    /// The concurrent assertion statement being lowered: where `$inferred_disable` looks for the
+    /// `default disable iff` of its scope.
+    pub cur_assert: Option<sv_lang::Statement<'d>>,
     /// Lowering an expression with a future value function (`$future_gclk`): variables outside
     /// it read the previous tick of this (global) clock.
     pub defuture: Option<carc_ir::EventExpr>,
@@ -510,6 +513,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             vif_dispatch: None,
             sampled: false,
             assert_locals: HashMap::new(),
+            cur_assert: None,
             defuture: None,
             in_future: false,
             default_mode: false,

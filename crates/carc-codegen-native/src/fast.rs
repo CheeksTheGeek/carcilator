@@ -433,7 +433,7 @@ pub(crate) fn qplane_ty(qw: u32) -> String {
 }
 
 /// A plane of `qw` bits that is all ones (`ones`) or all zeros, as a literal of [`qplane_ty`].
-pub(crate) fn qplane_lit(qw: u32, ones: bool) -> String {
+fn qplane_lit(qw: u32, ones: bool) -> String {
     if qw > MAX_QUAD {
         let k = kw(qw) as usize;
         let limbs: Vec<String> = (0..k)

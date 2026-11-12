@@ -60,7 +60,6 @@ mod trace;
 mod ty;
 mod vpi;
 mod widechg;
-mod xcone;
 
 pub use trace::{TraceFormat, TraceOpts};
 

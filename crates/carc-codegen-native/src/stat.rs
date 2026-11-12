@@ -337,8 +337,6 @@ fn bit_disjoint_writers(
 /// What a cluster needs to know of a dual unit: whether its fast body can leave for the four-state body, and
 /// the unknown-plane tests of its entry (the top variable each reads, when it is one, and the `u64` expression).
 struct DualRec {
-    /// The valid flag index of the unit's input memo (`s.xmv[k]`): a fast run of the unit must clear it.
-    memo: Option<usize>,
     bail: bool,
     tests: Vec<(Option<usize>, String, bool)>,
     /// The fast body as text between the braces (`fuse::unit_body`), for a cluster that inlines it.
@@ -386,8 +384,6 @@ fn dual_unit(
     class: &carc_analyze::UnitClass,
     body: &carc_ir::Body,
     recs: &mut Vec<(Option<usize>, String, bool)>,
-    memo_ok: bool,
-    memo: &mut Option<usize>,
 ) -> String {
     let head = format!("pub fn {name}(");
     let Some(i) = slow.find(&head) else {
@@ -579,102 +575,6 @@ fn dual_unit(
         ftext
     };
     let call = args.join(", ");
-    // Input memo of the four-state body (`CARC_XMEMO=1` on, off by default: it did not pay; `CARC_XMEMO_MIN=<bytes>` smallest body text, default 300; lane
-    // v8-xlive): the body is a pure function of its inputs' planes, so a run with every input plane equal to that of its last
-    // four-state run, and no fast run of the unit since (`s.xmv[k]`: every fast body of the unit clears it), would store what is
-    // already stored. 72 % of the four-state runs of VeeR-EL2's I-cache cone are such runs.
-    let xmemo_min: usize = std::env::var("CARC_XMEMO_MIN")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(300);
-    let memo_vars: Option<Vec<(usize, u32)>> = if memo_ok
-        && std::env::var_os("CARC_XMEMO").is_some()
-        && std::env::var_os("CARC_XUNIT").is_none()
-        && !std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2")
-        && !tests.is_empty()
-        && slow.len() >= xmemo_min
-    {
-        let mut vs: Vec<(usize, u32)> = Vec::new();
-        let mut ok = true;
-        for (pre, v, o) in rd {
-            let vid = carc_ir::VarId::new(*v);
-            let qw = if pre == "s" && *o == def {
-                quad_w(d, *o, vid)
-            } else {
-                None
-            };
-            let Some(qw) = qw.filter(|_| {
-                crate::fast::nat_array(d, *o, vid).is_none()
-                    && crate::fast::quad_arr(d, *o, vid).is_none()
-            }) else {
-                ok = false;
-                break;
-            };
-            if !vs.iter().any(|x| x.0 == *v) {
-                vs.push((*v, qw));
-            }
-        }
-        (ok && !vs.is_empty() && vs.len() <= 12).then_some(vs)
-    } else {
-        None
-    };
-    if std::env::var_os("CARC_XMEMO_LOG").is_some() {
-        eprintln!(
-            "XMEMO {name} ok={memo_ok} tests={} len={} vars={:?}",
-            tests.len(),
-            slow.len(),
-            memo_vars.as_ref().map(Vec::len),
-        );
-    }
-    let st_name = args.first().copied().unwrap_or("s");
-    let mut memo_decl = String::new();
-    let mut memo_call: Option<String> = None;
-    let ftext = if let Some(vs) = &memo_vars {
-        let k = xmemo_idx(name);
-        *memo = Some(k);
-        let ty: String = vs
-            .iter()
-            .map(|(_, w)| {
-                let t = crate::fast::qplane_ty(*w);
-                format!("({t}, {t}),")
-            })
-            .collect();
-        let zero: String = vs
-            .iter()
-            .map(|(_, w)| {
-                let l = crate::fast::qplane_lit(*w, false);
-                format!("({l}, {l}),")
-            })
-            .collect();
-        let cur: String = vs
-            .iter()
-            .map(|(v, _)| format!("({st_name}.qv{v}, {st_name}.qx{v}),"))
-            .collect();
-        let _ = writeln!(memo_decl, "pub static mut XM{k}: ({ty}) = ({zero});");
-        memo_call = Some(format!(
-            "{{ let cur = ({cur}); let m = unsafe {{ &mut *std::ptr::addr_of_mut!(XM{k}) }}; if !({st_name}.xmv[{k}] && *m == cur) {{ *m = cur; {st_name}.xmv[{k}] = true; {name}_s({call}) }} }}"
-        ));
-        // every fast run of the unit clears the flag: its outputs are no longer those of the last four-state run
-        let sig = format!("fn {name}_f(");
-        match ftext
-            .find(&sig)
-            .and_then(|i| ftext[i..].find(") {\n").map(|j| i + j + 4))
-        {
-            Some(at) => {
-                let mut t = ftext;
-                t.insert_str(at, &format!("{st_name}.xmv[{k}] = false;\n"));
-                t
-            }
-            None => {
-                *memo = None;
-                memo_call = None;
-                memo_decl.clear();
-                ftext
-            }
-        }
-    } else {
-        ftext
-    };
     // The tests of the bitmap bit of a whole variable (a clean unknown plane, the common test) are merged by 8-byte word of the
     // bitmap: one masked `u64` load for the bits of a word, not one masked byte load for each (a unit that tests twelve
     // variables of one module tests two or three words). `CARC_NO_UXWORD=1` (generation time) keeps the byte tests.
@@ -765,9 +665,8 @@ fn dual_unit(
     } else if tests.is_empty() {
         format!("{}{fast_call}", hit(false))
     } else {
-        let slow_call = memo_call.unwrap_or_else(|| format!("{name}_s({call})"));
         format!(
-            "if {} {{ {}{slow_call} }} else {{ {}{fast_call} }}",
+            "if {} {{ {}{name}_s({call}) }} else {{ {}{fast_call} }}",
             guard_text(&tests, &bit_tests),
             hit(true),
             hit(false)
@@ -778,7 +677,7 @@ fn dual_unit(
     } else {
         "#[inline]"
     };
-    format!("{slow}\n{ftext}\n{memo_decl}{wrap_attr}\npub fn {name}({params}) {{\n{sel}\n}}\n")
+    format!("{slow}\n{ftext}\n{wrap_attr}\npub fn {name}({params}) {{\n{sel}\n}}\n")
 }
 
 /// The condition that sends a unit or a cluster to its four-state body: the tests that read the X-present bitmap
@@ -2362,22 +2261,6 @@ fn plan_with(
                     (Ok((ftext, _, frd, ..)), None) => {
                         let ftext = crate::fast::dedup_xmarks(&ftext);
                         let mut recs = Vec::new();
-                        let mut memo: Option<usize> = None;
-                        let f = &unit.flags;
-                        // a combinational unit with no effect, no suspension, no non-blocking write: a function of its inputs
-                        let memo_ok = def == top_def
-                            && unit.class == carc_analyze::UnitClass::Comb
-                            && !sys_units.contains(&(di, ui))
-                            && split_pid.is_none()
-                            && !(f.suspends
-                                || f.side_effects
-                                || f.opaque_calls
-                                || f.dpi
-                                || f.dpi_call
-                                || f.forces
-                                || f.forks
-                                || f.finishes)
-                            && unit.writes_nba.is_empty();
                         let text = dual_unit(
                             d,
                             def,
@@ -2391,13 +2274,10 @@ fn plan_with(
                             &an.defs[def].units[uid].class,
                             body,
                             &mut recs,
-                            memo_ok,
-                            &mut memo,
                         );
                         dual_info.insert(
                             (di, ui),
                             DualRec {
-                                memo,
                                 // the fast body leaves for the four-state body (`Fast::bail`): it can write
                                 // an unknown value although every input is known
                                 bail: ftext.contains(&format!("{name}_s(s); return;")),
@@ -3716,14 +3596,11 @@ fn plan_with(
                         &an.defs[def].units[uid].class,
                         body,
                         &mut recs,
-                        false,
-                        &mut None,
                     );
                     let bail = ftext.contains(&format!("{uname}_s(s); return;"));
                     dual_info.insert(
                         (di, ui),
                         DualRec {
-                            memo: None,
                             bail,
                             tests: recs,
                             fbody: crate::fuse::unit_body(
@@ -4688,20 +4565,11 @@ fn plan_with(
                 } else {
                     (String::new(), String::new())
                 };
-                let nm = xmemo_count();
-                let (xm, xmi) = if nm > 0 {
-                    (
-                        format!("    pub xmv: [bool; {nm}],\n"),
-                        format!("            xmv: [false; {nm}],\n"),
-                    )
-                } else {
-                    (String::new(), String::new())
-                };
                 fields = format!(
-                    "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{cx}{xa}{xm}{fields}"
+                    "    pub xn: u64,\n    pub xb: [u8; {nw}],\n    pub nb: [u8; {nw}],\n{cx}{xa}{fields}"
                 );
                 inits = format!(
-                    "            xn: {cnt},\n            xb: [{}],\n            nb: [0u8; {nw}],\n{cxi}{xai}{xmi}{inits}",
+                    "            xn: {cnt},\n            xb: [{}],\n            nb: [0u8; {nw}],\n{cxi}{xai}{inits}",
                     ws.join(", ")
                 );
             }
@@ -5194,8 +5062,6 @@ fn plan_with(
         dirty_ok && pgo.is_none() && !domain_on && !cone_on && crate::fuse::clksep_enabled();
     let wakes_eval = crate::fuse::pgo_profile_env("CARC_WAKES").is_some();
     let mut domain_starts: Option<Vec<usize>> = None;
-    // the X-live units of the static cone rule (`xcone.rs`), for the guard hint of the clusters made of them
-    let mut xlive_static: std::collections::HashSet<(usize, usize)> = Default::default();
     let dsteps_owned = if dirty_ok
         && (pgo.is_some()
             || domain_on
@@ -5406,52 +5272,7 @@ fn plan_with(
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0);
-            let xl_opt = crate::fuse::xlive_profile().or_else(|| {
-                // no profile: the combinational fan-out of the X sources by construction (`CARC_XLIVE_STATIC=1`, lane v8-xlive)
-                std::env::var_os("CARC_XLIVE_STATIC")?;
-                let seeds = crate::xcone::x_seeds(d, top_def);
-                let max_depth: u32 = std::env::var("CARC_XLIVE_DEPTH")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(u32::MAX);
-                let depth = crate::xcone::cone_depth(&seeds, &rw);
-                let live: Vec<bool> = depth
-                    .iter()
-                    .map(|d| d.is_some_and(|d| d <= max_depth))
-                    .collect();
-                let set: std::collections::HashSet<(usize, usize)> = (0..rw.len())
-                    .filter(|i| live[*i])
-                    .filter_map(|i| {
-                        dsteps_owned[i]
-                            .units()
-                            .first()
-                            .map(|u| (insts[&u.inst].def.index(), u.unit.index()))
-                    })
-                    .collect();
-                if std::env::var_os("CARC_XLIVE_LOG").is_some() {
-                    eprintln!(
-                        "XLIVE-STATIC seeds {} live steps {} of {}",
-                        seeds.len(),
-                        live.iter().filter(|l| **l).count(),
-                        live.len()
-                    );
-                    for i in 0..rw.len() {
-                        if live[i]
-                            && let Some(u) = dsteps_owned[i].units().first()
-                        {
-                            eprintln!(
-                                "XLIVEU u{}_{} depth {}",
-                                insts[&u.inst].def.index(),
-                                u.unit.index(),
-                                depth[i].unwrap_or(0)
-                            );
-                        }
-                    }
-                }
-                xlive_static = set.clone();
-                Some(set)
-            });
-            if let Some(xl) = xl_opt {
+            if let Some(xl) = crate::fuse::xlive_profile() {
                 // `CARC_XLIVE=<file>` (lane v8-xbody): the steps that take their four-state body often fill small clusters
                 // (`CARC_XLIVE_STEPS`, default 4) and the others larger ones (`CARC_XLIVE_DEAD`, default 16)
                 let live: Vec<bool> = (0..rw.len())
@@ -8166,7 +7987,7 @@ fn plan_with(
         // the guard of a cluster whose steps are all X-live is hinted as taken (`CARC_XLIVE_NO_HINT=1` keeps the rare hint)
         let xlive_hint = std::env::var_os("CARC_XLIVE_NO_HINT").is_none();
         let xlive_set = if xlive_hint {
-            crate::fuse::xlive_profile().unwrap_or_else(|| xlive_static.clone())
+            crate::fuse::xlive_profile().unwrap_or_default()
         } else {
             Default::default()
         };
@@ -8923,12 +8744,6 @@ fn plan_with(
                 let flocals: HashMap<usize, String> =
                     plan.locals.iter().map(|v| (*v, format!("fv{v}"))).collect();
                 let mut fast = String::new();
-                // the fast bodies run in place of the units' four-state bodies: their memos (`dual_unit`) are stale
-                for n in &plan.duals {
-                    if let Some(k) = dual_info.get(&(tdef, *n)).and_then(|r| r.memo) {
-                        let _ = write!(fast, "s.xmv[{k}] = false; ");
-                    }
-                }
                 if plan.bail {
                     fast.push_str("let mut bail = false; 'fc: { ");
                 }
@@ -13446,27 +13261,6 @@ thread_local! {
 /// Forget the registered sets (the bit numbers of the bitmap are about to change).
 pub(crate) fn xsets_reset() {
     XCXSETS.with(|c| *c.borrow_mut() = Default::default());
-    XMEMO.with(|c| c.borrow_mut().clear());
-}
-
-thread_local! {
-    /// Units whose four-state body is memoised on its inputs (`CARC_XMEMO=1`, off by default): unit name -> dense index of its
-    /// valid flag `s.xmv[k]` (lane v8-xlive).
-    static XMEMO: std::cell::RefCell<BTreeMap<String, usize>> = const { std::cell::RefCell::new(BTreeMap::new()) };
-}
-
-/// The dense index of the memo of unit `name` (assigned on first use within a plan).
-fn xmemo_idx(name: &str) -> usize {
-    XMEMO.with(|c| {
-        let mut c = c.borrow_mut();
-        let n = c.len();
-        *c.entry(name.to_string()).or_insert(n)
-    })
-}
-
-/// Number of memoised units of the plan being emitted.
-fn xmemo_count() -> usize {
-    XMEMO.with(|c| c.borrow().len())
 }
 
 /// The counter of the set `bits` (byte -> mask).

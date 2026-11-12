@@ -1939,3 +1939,78 @@ fn cluster_functions_are_inlined_into_the_dirty_walk_when_small() {
     assert_eq!(n("cap"), 0, "the size cap is ignored: {inlined:?}");
     assert_eq!(n("big"), 0, "clusters of 32 steps are inlined: {inlined:?}");
 }
+
+/// Run `name` under the interpreter and natively with the generation-time switches `set` (each restored afterwards), and return the
+/// generated source of the native run.
+fn run_with_switches(name: &str, tag: &str, set: &[(&str, &str)]) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let saved: Vec<(String, Option<std::ffi::OsString>)> = set
+        .iter()
+        .map(|(k, _)| (k.to_string(), std::env::var_os(k)))
+        .collect();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        for (k, v) in set {
+            std::env::set_var(k, v);
+        }
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, &format!("{name}_{tag}"));
+    let src = last_source();
+    unsafe {
+        for (k, v) in saved {
+            match v {
+                Some(v) => std::env::set_var(&k, v),
+                None => std::env::remove_var(&k),
+            }
+        }
+    }
+    assert_eq!(
+        want, got,
+        "{name} ({tag}): native differs from the interpreter"
+    );
+    src
+}
+
+/// Lane v8-xlive: the generated `main` remaps the binary's text onto huge pages before it spawns the simulation thread
+/// (`carcilator_rt::hugetext`); `CARC_NO_HUGE_TEXT=1` at generation time leaves the call out. Native equals the interpreter either way.
+#[test]
+fn the_generated_main_remaps_its_text_onto_huge_pages() {
+    let _env = env_lock();
+    // "on" runs with the caller's environment, so `CARC_NO_HUGE_TEXT=1 cargo test` turns this check red
+    let on = run_with_switches("xpers_clusters", "ht_on", &[]);
+    let off = run_with_switches("xpers_clusters", "ht_off", &[("CARC_NO_HUGE_TEXT", "1")]);
+    let call = "carcilator_rt::hugetext::remap();";
+    assert!(
+        on.contains(call),
+        "the generated main does not remap its text"
+    );
+    assert!(!off.contains(call), "CARC_NO_HUGE_TEXT=1 still remaps");
+    // the call is the first statement of `main`, before the thread that runs the simulation is spawned
+    let m = on.find("fn main() {").expect("a main");
+    assert!(
+        on[m..].trim_start_matches("fn main() {").trim_start().starts_with(call),
+        "the remap is not the first statement of main"
+    );
+}
+
+/// Lane v8-xlive: the measurement-only instruments (`CARC_XCENSUS`: the X-present bitmap sampled at the end of every evaluation;
+/// `CARC_XUNIT`: per unit whether an input changed since its last run) change nothing the design computes.
+#[test]
+fn the_x_census_and_unit_instruments_do_not_change_the_result() {
+    let _env = env_lock();
+    let census = run_with_switches("xpers_clusters", "xcensus", &[("CARC_XCENSUS", "1")]);
+    assert!(
+        census.contains("xc_sample"),
+        "no census sampling in the generated source"
+    );
+    let unit = run_with_switches("xpers_clusters", "xunit", &[("CARC_XUNIT", "1")]);
+    assert!(
+        unit.contains("xu_enter"),
+        "no unit-input counting in the generated source"
+    );
+    let plain = run_with_switches("xpers_clusters", "xplain", &[]);
+    assert!(!plain.contains("xc_sample") && !plain.contains("xu_enter"));
+}

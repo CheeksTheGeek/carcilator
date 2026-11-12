@@ -28,7 +28,7 @@ pub fn remap() -> bool {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn imp() -> Result<usize, &'static str> {
     const HP: usize = 2 << 20;
-    let me = imp as usize;
+    let me = imp as *const () as usize;
     let maps = std::fs::read_to_string("/proc/self/maps").map_err(|_| "no /proc/self/maps")?;
     let mut range = None;
     for l in maps.lines() {
@@ -53,9 +53,20 @@ fn imp() -> Result<usize, &'static str> {
     if hi <= lo {
         return Err("text smaller than a huge page");
     }
-    let len = hi - lo;
-    // SAFETY: the mappings are anonymous or the process's own text; the copy is of bytes the process already executes from,
-    // moved to the same address, so a return address or a pointer into the text stays valid. Single-threaded at this point.
+    // SAFETY: the range is part of the process's own text, replaced by a copy of itself (see `replace`).
+    unsafe { replace(lo, hi - lo, libc::PROT_READ | libc::PROT_EXEC) }.map(|()| hi - lo)
+}
+
+/// Replace the 2 MB-aligned range `[lo, lo + len)` by a copy of itself on huge pages, protection `prot`, at the same address.
+///
+/// # Safety
+/// The range must be mapped, 2 MB aligned at both ends, and nothing may depend on it being the same pages afterwards (a
+/// pointer into it stays valid: the address and the bytes are the same). Code may run from it while it is replaced.
+#[doc(hidden)]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub unsafe fn replace(lo: usize, len: usize, prot: i32) -> Result<(), &'static str> {
+    const HP: usize = 2 << 20;
+    // SAFETY: the mappings are anonymous or the range handed in; the copy moves the same bytes to the same address.
     unsafe {
         let raw = libc::mmap(
             std::ptr::null_mut(),
@@ -78,12 +89,7 @@ fn imp() -> Result<usize, &'static str> {
             return fail("madvise(MADV_HUGEPAGE) failed");
         }
         std::ptr::copy_nonoverlapping(lo as *const u8, tmp as *mut u8, len);
-        if libc::mprotect(
-            tmp as *mut libc::c_void,
-            len,
-            libc::PROT_READ | libc::PROT_EXEC,
-        ) != 0
-        {
+        if libc::mprotect(tmp as *mut libc::c_void, len, prot) != 0 {
             return fail("mprotect failed");
         }
         let r = libc::mremap(
@@ -105,7 +111,7 @@ fn imp() -> Result<usize, &'static str> {
             libc::munmap((tmp + len) as *mut libc::c_void, tail);
         }
     }
-    Ok(len)
+    Ok(())
 }
 
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]

@@ -9035,8 +9035,15 @@ fn plan_with(
                 .map(|v| (*v, format!("fv{v}")))
                 .collect();
             for v in &fuse_locals[c] {
-                let w = nat_top[v];
-                let _ = write!(a, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
+                // a split two-plane variable keeps its unknown plane in the struct: its local is the value plane, typed
+                // like the plane (not like the packed field `nat_top` sizes: u16 against u8 for 8 bits)
+                match crate::fast::qplane_local(*v) {
+                    Some(t) => a.push_str(&t),
+                    None => {
+                        let w = nat_top[v];
+                        let _ = write!(a, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
+                    }
+                }
             }
             let seq_start = a.len();
             // the text of each step's body as the slow sequence holds it (the guarded fast branch reuses the calls)
@@ -9370,8 +9377,13 @@ fn plan_with(
                             .map(|f| format!("let mut {f} = false; "))
                             .collect();
                         for n in free.iter().filter_map(|n| fvar(n)) {
-                            let w = nat_top[&n];
-                            let _ = write!(decl, "let mut fv{n}: {} = {}; ", tyd(w), zero(w));
+                            match crate::fast::qplane_local(n) {
+                                Some(t) => decl.push_str(&t),
+                                None => {
+                                    let w = nat_top[&n];
+                                    let _ = write!(decl, "let mut fv{n}: {} = {}; ", tyd(w), zero(w));
+                                }
+                            }
                         }
                         // (`CARC_XFLAGS_U32=1`, generation time: the old `u32` of the flags, for the test that proves the reducer
                         // needs the wide one)

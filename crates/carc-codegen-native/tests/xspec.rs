@@ -2226,3 +2226,26 @@ fn the_cold_functions_of_a_big_design_get_a_section_of_their_own() {
     assert!(!off.contains(attr), "CARC_NO_COLD_SECTION=1 still marks");
     assert!(!small.contains(attr), "a small design is marked");
 }
+
+/// Lane v9-xbfix: native equals the interpreter (with the X-present bitmap check) on a design that holds X/Z, without the
+/// census comparison of [`reducer`] (a unit count is not what these reducers prove).
+fn equal_to_interp(name: &str) -> String {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    got.1
+}
+
+/// Lane v9-xbfix: the variable of an unconnected input port (OpenPiton 1x1 `system.sw`, driven with 'z by a unit of its
+/// own) is a local of its cluster function; the local has the type of the value plane, not of the packed two-plane
+/// field (`u16` against the `u8` plane: E0308 at the LRM default).
+#[test]
+fn an_unconnected_port_local_has_the_type_of_its_value_plane() {
+    let out = equal_to_interp("xbfix_local_qplane");
+    assert!(out.contains("sw "), "{out}");
+}

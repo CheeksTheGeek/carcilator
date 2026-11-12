@@ -668,3 +668,18 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE countbits_constraint
+module t;
+  // 20.9 $countbits in a constraint: controls '1, '0 and both
+  class C; rand bit [7:0] a, b, c;
+    constraint k { $countbits(a, '1) == 3; $countbits(b, '0) == 6; $countbits(c, '0, '1) == 8; $countbits(c, 'x) == 0; } endclass
+  C o = new; int ok = 1;
+  initial begin
+    for (int i = 0; i < 60; i++) begin
+      automatic int r = o.randomize();
+      if (!r || $countones(o.a) != 3 || $countones(o.b) != 2) ok = 0;
+    end
+    chk("18.5.12.countbits-in-constraint", ok);
+    $finish;
+  end
+endmodule

@@ -2971,6 +2971,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let a = self.rtr(pb, *args.first()?)?;
                 return Some(Node::new(w, s, K::Cast(Box::new(a))));
             }
+            // 20.9: the number of bits equal to one of the control bits; a random value has no
+            // x or z bit, so only the controls 0 and 1 count
+            "$countbits" if args.len() > 1 => {
+                let a = self.rtr(pb, *args.first()?)?;
+                let (mut c1, mut c0) = (false, false);
+                for c in &args[1..] {
+                    match const_of(*c) {
+                        Some(v) if v & 1 == 1 => c1 = true,
+                        Some(_) => c0 = true,
+                        None => {}
+                    }
+                }
+                let aw = a.w;
+                let ones = Node::new(w, s, K::Fun(Fun::CountOnes, Box::new(a)));
+                let zeros = Node::bin(Bin::Sub, w, s, Node::konst(w, s, i128::from(aw)), ones.clone());
+                return Some(match (c1, c0) {
+                    (true, true) => Node::konst(w, s, i128::from(aw)),
+                    (true, false) => ones,
+                    (false, true) => zeros,
+                    (false, false) => Node::konst(w, s, 0),
+                });
+            }
             _ => None,
         };
         match (f, args.first()) {

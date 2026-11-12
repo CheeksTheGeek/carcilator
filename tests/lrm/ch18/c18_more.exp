@@ -111,3 +111,5 @@ PASS 18.5.8.1.foreach-over-selected-sub-array-three-dimensions
 PASS 18.5.13.1.container-soft-beats-contained-soft
 PASS 18.5.13.1.later-contained-handle-wins
 PASS 18.5.13.1.container-soft-beats-two-level-contained-soft
+# probe countbits_constraint
+PASS 18.5.12.countbits-in-constraint

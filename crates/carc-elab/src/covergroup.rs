@@ -1104,8 +1104,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         );
         let wild = flags & cov::BIN_WILDCARD != 0;
         if let Some(we) = b.coverage_bin_with_expr() {
-            self.cov_with_values(hv, cpi, b, we, w, signed);
-        } else if let Some(se) = b.coverage_bin_set_coverage_expr() {
+            self.cov_with_values(hv, cpi, b, we, w, signed, wild);
+        } else if let Some(se) = b
+            .coverage_bin_set_coverage_expr()
+            .filter(|se| se.expr_type().is_some_and(|t| !t.is_error() && !t.is_integral()))
+        {
             self.cov_set_values(hv, cpi, se);
         } else {
             for v in b.coverage_bin_values() {
@@ -1233,17 +1236,20 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         we: Expression<'d>,
         w: u32,
         signed: bool,
+        wild: bool,
     ) {
         const MAX_CANDIDATES: i128 = 1 << 16;
         let void = self.b.types().void();
         let u128t = self.cov_u128();
         let span = we.source_range();
-        let Some(item) = cov_find_item(we) else {
-            self.unsup(span, "covergroup bin with clause without an item reference");
-            return;
-        };
-        let Some((place, ity)) = self.sym_place(item, span) else {
-            return;
+        // The filter may not mention `item` (`b[] = cp with (f++ >= 0)`): it is still evaluated once
+        // per candidate.
+        let item_place = match cov_find_item(we) {
+            Some(item) => match self.sym_place(item, span) {
+                Some(p) => Some(p),
+                None => return,
+            },
+            None => None,
         };
         let mut cands: Vec<i128> = vec![];
         let mut vals: Vec<Expression<'d>> = b.coverage_bin_values().collect();
@@ -1262,6 +1268,29 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             vals.clear();
         }
         for v in vals {
+            if wild
+                && v.kind() != EK::ValueRange
+                && w < 64
+                && let Some((val, unk, _)) = const_planes(cov_unconverted(v))
+                && unk != 0
+            {
+                // A wildcard pattern: every value it matches is a candidate.
+                let full = (1u128 << w) - 1;
+                let free = unk & full;
+                if free.count_ones() > 16 {
+                    self.unsup(v.source_range(), "wildcard bin with clause over more than 16 wildcard bits");
+                    return;
+                }
+                let mut sub = free;
+                loop {
+                    cands.push(((val & full & !free) | sub) as i128);
+                    if sub == 0 {
+                        break;
+                    }
+                    sub = (sub - 1) & free;
+                }
+                continue;
+            }
             let (lo, hi) = if v.kind() == EK::ValueRange {
                 let ops = v.operands();
                 let [l, r] = ops[..] else { continue };
@@ -1291,9 +1320,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
         for c in cands {
             let k = self.cov_konst(c as u128);
-            let kv = self.fit(k, ity);
-            self.b
-                .write(place.clone(), kv, carc_ir::WriteKind::Blocking);
+            if let Some((place, ity)) = &item_place {
+                let kv = self.fit(k, *ity);
+                self.b
+                    .write(place.clone(), kv, carc_ir::WriteKind::Blocking);
+            }
             let cond = self.expr(we);
             let cond = self.fit(cond, u128t);
             self.cov_call_op(op::WRANGE, "", &[hv, cpi, k, k, cond], void);

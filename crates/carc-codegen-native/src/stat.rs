@@ -9381,7 +9381,8 @@ fn plan_with(
                                 Some(t) => decl.push_str(&t),
                                 None => {
                                     let w = nat_top[&n];
-                                    let _ = write!(decl, "let mut fv{n}: {} = {}; ", tyd(w), zero(w));
+                                    let _ =
+                                        write!(decl, "let mut fv{n}: {} = {}; ", tyd(w), zero(w));
                                 }
                             }
                         }

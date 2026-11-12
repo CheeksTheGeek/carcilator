@@ -5249,6 +5249,16 @@ for (ma{n}, mv{n}) in fa{n} {{",
                     "{n} = match dynv::copy_object(&{src}) {{ Ok(c) => c, Err(m) => {{ k.fail(m.to_string()); {bail} }} }};"
                 );
             }
+            SysFn::ObjId => {
+                let Some(a) = vals.first() else {
+                    return unsup("obj_id operand");
+                };
+                let e = format!(
+                    "BitVec::from_u64({out_w}, match &{} {{ Value::Handle(Some(o)) => std::rc::Rc::as_ptr(o) as usize as u64, _ => 0 }})",
+                    self.vn(*a)
+                );
+                self.assign(vid, &e);
+            }
             SysFn::ArrEq => {
                 let (Some(a), Some(b)) = (vals.first(), vals.get(1)) else {
                     return unsup("arr_eq operands");

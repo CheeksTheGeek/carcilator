@@ -4362,12 +4362,21 @@ fn plan_with(
                 // A two-plane variable starts as X (`--x-initial` default of a four-state variable,
                 // LRM 6.8) or 0, as the `BitVec` cell would (`ty::storage`): the unknown plane
                 // sits above the value plane.
+                // A `trireg` net starts as X, not Z (LRM 6.6.4).
+                let is_trireg = matches!(
+                    var.kind,
+                    carc_ir::VarKind::Net {
+                        resolution: carc_ir::Resolution::Trireg,
+                        ..
+                    }
+                );
                 let qinit = qwi.map(|qw| {
                     crate::fast::qf_init(
                         qw,
                         matches!(var.kind, carc_ir::VarKind::Net { .. })
-                            && !crate::fast::is_proc_net(def.index(), i),
-                        crate::ty::x_init(),
+                            && !crate::fast::is_proc_net(def.index(), i)
+                            && !is_trireg,
+                        crate::ty::x_init() || is_trireg,
                     )
                 });
                 // An undriven `tri1`/`supply1` net reads all ones (a `tri0` zero, the default).
@@ -4385,16 +4394,17 @@ fn plan_with(
                 };
                 if let Some(qw) = qwi {
                     let z = matches!(var.kind, carc_ir::VarKind::Net { .. })
-                        && !crate::fast::is_proc_net(def.index(), i);
+                        && !crate::fast::is_proc_net(def.index(), i)
+                        && !is_trireg;
                     let _ = writeln!(
                         inits,
                         "            qv{i}: {},",
-                        crate::fast::qv_init(qw, z, crate::ty::x_init())
+                        crate::fast::qv_init(qw, z, crate::ty::x_init() || is_trireg)
                     );
                     let _ = writeln!(
                         qx_inits,
                         "            qx{i}: {},",
-                        crate::fast::qx_init(qw, crate::ty::x_init())
+                        crate::fast::qx_init(qw, crate::ty::x_init() || is_trireg)
                     );
                 } else {
                     let _ = writeln!(inits, "            v{i}: {init},");

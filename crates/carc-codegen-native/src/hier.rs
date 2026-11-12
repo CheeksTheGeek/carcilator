@@ -1311,6 +1311,7 @@ pub(crate) fn emit_planned(
                     match resolution {
                         Resolution::Tri0 => format!("BitVec::zero({})", bi.0),
                         Resolution::Tri1 => format!("BitVec::ones({})", bi.0),
+                        Resolution::Trireg if bi.1 => format!("BitVec::all_x({})", bi.0),
                         _ if bi.1 => format!("BitVec::all_z({})", bi.0),
                         _ => format!("BitVec::zero({})", bi.0),
                     }

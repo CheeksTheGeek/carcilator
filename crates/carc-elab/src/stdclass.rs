@@ -24,6 +24,8 @@ pub(crate) enum StdKind {
     Mailbox,
     Semaphore,
     Process,
+    /// `std::weak_reference#(T)` (LRM 8.30): one handle field; never collected.
+    Weak,
 }
 
 /// A built-in class specialization.
@@ -98,6 +100,7 @@ impl StdInfo {
                 vec![("m_bound", int), ("m_queue", q), ("m_ver", int)]
             }
             StdKind::Process => vec![("m_pid", int), ("m_ver", int)],
+            StdKind::Weak => vec![("m_ref", self.elem.unwrap_or(int))],
             StdKind::Semaphore => {
                 let q = types.intern(Type::Queue {
                     elem: int,
@@ -128,6 +131,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if self.std_info_of(ty).is_none() {
             return;
         }
+        if self.std_info_of(ty).is_some_and(|i| i.kind == StdKind::Weak) {
+            if let Some(&a) = args.first() {
+                let v = self.expr(a);
+                self.b.assign(Place::ClassField(obj, FieldId::new(0)), v);
+            }
+            return;
+        }
         let int = self.b.types().bits(32, true, false);
         let v = match args.first() {
             Some(&a) => {
@@ -152,6 +162,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if info.kind == StdKind::Process {
             return self.process_method(e, sub, cid, ty);
         }
+        if info.kind == StdKind::Weak {
+            return self.weak_method(e, sub, cid, info, ty);
+        }
         let recv = e.call_this_class();
         let nformals = sub.subroutine_arguments().count();
         let mut args = e.operands();
@@ -172,12 +185,55 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let r = match info.kind {
             StdKind::Mailbox => self.mailbox_method(&name, hl, cty, info, &args, ty),
             StdKind::Semaphore => self.semaphore_method(&name, hl, cty, &args, ty),
-            StdKind::Process => None,
+            StdKind::Process | StdKind::Weak => None,
         };
         if r.is_none() {
             self.unsup(sp, &format!("call of '{name}' on a built-in class"));
         }
         Some(r.unwrap_or_else(|| self.b.uint(1, 0)))
+    }
+
+    /// `weak_reference` methods: `get`, `clear`, and the static `get_id`.
+    fn weak_method(
+        &mut self,
+        e: Expression<'d>,
+        sub: Symbol<'d>,
+        cid: carc_ir::ClassId,
+        info: StdInfo,
+        ty: TypeId,
+    ) -> Option<ValueId> {
+        use carc_ir::{Arg, SysFn};
+        let sp = e.source_range();
+        let name = sub.name().to_string();
+        if name == "get_id" {
+            let nformals = sub.subroutine_arguments().count();
+            let mut args = e.operands();
+            if args.len() > nformals {
+                args.remove(0);
+            }
+            let h = self.expr(*args.first()?);
+            self.set_loc(sp);
+            let lt = self.b.types().bits(64, true, false);
+            let v = self.b.emit(lt, Op::SysCall(SysFn::ObjId, vec![Arg::Val(h)]));
+            return Some(self.fit(v, ty));
+        }
+        let recv = e.call_this_class()?;
+        let hv = self.expr(recv);
+        let cty = self.b.types().intern(Type::Class(cid));
+        let hl = self.b.local("std_this", cty);
+        self.b.assign(Place::Local(hl), hv);
+        self.set_loc(sp);
+        let ety = info.elem?;
+        let p = self.fld(hl, cty, 0);
+        match name.as_str() {
+            "get" => Some(self.b.read(p, ety)),
+            "clear" => {
+                let null = self.b.konst(ety, carc_ir::Const::Null);
+                self.b.assign(p, null);
+                Some(self.b.uint(1, 0))
+            }
+            _ => None,
+        }
     }
 
     /// `process::self()`, `p.status()`, `p.kill()`, `p.await()`.

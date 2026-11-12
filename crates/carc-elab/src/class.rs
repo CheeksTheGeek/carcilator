@@ -595,10 +595,17 @@ impl<'d> ClassSet<'d> {
             "mailbox" => StdKind::Mailbox,
             "semaphore" => StdKind::Semaphore,
             "process" => StdKind::Process,
+            "weak_reference" => StdKind::Weak,
             _ => return None,
         };
         let mut typeless = false;
-        let elem = if kind == StdKind::Mailbox {
+        let elem = if kind == StdKind::Weak {
+            // `weak_reference#(T)`: the referent type is the return type of `get`.
+            let get = sym.members().find(|m| m.name() == "get")?;
+            let t = get.value_type().or_else(|| get.declared_type())?;
+            self.declare_type(out, &t);
+            lower_type(&mut out.types, &t, four, &self.table).ok()
+        } else if kind == StdKind::Mailbox {
             let put = sym.members().find(|m| m.name() == "put")?;
             let a = put.subroutine_arguments().next()?;
             let t = a.declared_type().or_else(|| a.value_type())?;

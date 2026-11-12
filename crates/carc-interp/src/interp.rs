@@ -476,6 +476,10 @@ impl<'d> Interp<'d> {
                 let value = match resolution {
                     Resolution::Tri0 => BitVec::zero(w),
                     Resolution::Tri1 => BitVec::ones(w),
+                    // A trireg starts as X (LRM 6.6.4).
+                    Resolution::Trireg if t.bits_info(v.ty).is_some_and(|i| i.four_state) => {
+                        BitVec::all_x(w)
+                    }
                     _ => z,
                 };
                 (

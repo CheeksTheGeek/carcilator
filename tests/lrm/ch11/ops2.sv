@@ -301,3 +301,16 @@ module r_11_3_1_shortreal_arith_real_lhs;
     z3 = sx / shortreal'(7.0); `CHK("11.3.1-shortreal-arith-real-lhs/div", z3 == 0.4714285731315613)
   end
 endmodule
+//@rule 11.11-gate-delay-lists
+module r_11_11_gate_delay_lists;
+  reg a = 0, en = 1; wire y1, y3; reg r1, r2, f1, f2, t1, t2;
+  // a gate output takes the rise delay to 1, the fall delay to 0 and the turn-off delay to z (28.16.1)
+  and #(2, 5) g1 (y1, a, 1'b1);
+  bufif1 #(2, 4, 6) g3 (y3, a, en);
+  initial begin
+    #10 a = 1; #1 r1 = y1; #2 r2 = y1;
+    #7 a = 0; #4 f1 = y1; #2 f2 = y1;
+    #10 en = 0; #5 t1 = y3; #2 t2 = y3;
+    `CHK("11.11-gate-delay-lists", r1 !== 1 && r2 === 1 && f1 === 1 && f2 === 0 && t1 === 0 && t2 === 1'bz)
+  end
+endmodule

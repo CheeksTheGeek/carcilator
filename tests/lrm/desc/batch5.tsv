@@ -28,3 +28,4 @@
 11.9-tagged-void-with-value	diag	A void member takes no value in a tagged expression
 11.9-matches-in-expression	diag	matches is only legal in a condition predicate, not as an operand of && or !
 11.3.1-shortreal-arith-real-lhs	sim	A shortreal product or quotient rounds to single precision even when it is assigned to a real (the expression type does not depend on the left-hand side, 11.8.1)
+11.11-gate-delay-lists	sim	A gate with a delay list takes the rise delay to 1, the fall delay to 0 and the turn-off delay to z

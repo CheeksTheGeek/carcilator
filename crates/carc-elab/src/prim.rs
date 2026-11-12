@@ -176,6 +176,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     fn pgate_delay(&mut self, inst: Sym<'d>, span: sv_lang::SourceSpan) -> Option<ValueId> {
+        self.gate_delays = None;
         let n = inst.primitive_instance_delay()?;
         if self.cx.mode.no_timing {
             return None;
@@ -183,7 +184,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         // slang hands a gate delay over as the delay expression itself, or as a timing control.
         match n.as_expression() {
             Some(e) => Some(self.delay_value(e)),
-            None => self.delay_amount_of(n, span),
+            None => {
+                // `#(rise, fall[, turn-off])`: `pout` picks the amount by the new value
+                self.gate_delays = self.delay_list_of(n);
+                self.delay_amount_of(n, span)
+            }
         }
     }
 
@@ -193,6 +198,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return;
         };
         let v = self.fit(val, pty);
+        let delay = match (delay, self.gate_delays.clone()) {
+            (Some(_), Some(list)) => Some(self.select_delay(&list, &p, pty, v)),
+            (d, _) => d,
+        };
         let kind = match delay {
             Some(d) => WriteKind::NonBlocking { delay: Some(d) },
             None => WriteKind::Blocking,

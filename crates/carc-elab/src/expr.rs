@@ -388,6 +388,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub cont_delays: Option<Vec<ValueId>>,
     /// As `cont_delays`, for the delay of the net declaration being lowered.
     pub net_delays: Option<Vec<ValueId>>,
+    /// As `cont_delays`, for the gate instance being lowered (`prim.rs`).
+    pub gate_delays: Option<Vec<ValueId>>,
     /// Set by `event_terms` for a signal event through a virtual interface handle that can
     /// designate several instances: the handle value and the candidate count (the terms are
     /// the candidates' in order, `edges` per candidate).
@@ -477,6 +479,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             cont_delay: None,
             cont_delays: None,
             net_delays: None,
+            gate_delays: None,
             vif_dispatch: None,
             sampled: false,
             assert_locals: HashMap::new(),

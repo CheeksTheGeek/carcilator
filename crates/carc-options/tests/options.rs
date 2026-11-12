@@ -447,6 +447,7 @@ fn lrm_defaults_and_verilator_compat() {
         ("legacy-packed-inout", false, true),
         ("legacy-random-stream", false, true),
         ("dump-lrm", true, false),
+        ("lrm-sysio", true, false),
         ("legacy-assertions", false, true),
         ("lrm-strict", true, false),
     ];

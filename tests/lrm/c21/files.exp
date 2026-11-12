@@ -26,6 +26,5 @@ PASS 21.4.readmemh-addr-underscore
 PASS 21.4.readmemh-x-digit
 PASS 21.4.readmemb
 PASS 21.4.readmemb-start
-PASS 21.4.readmemb-start-finish
 PASS 21.5.writememh
 PASS 21.5.writememb

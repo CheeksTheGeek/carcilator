@@ -1,0 +1,4 @@
+PASS 20.11.assertkill-before
+PASS 20.11.assertkill-stops-checking
+PASS 20.11.asserton-after-kill
+PASS 20.17.system-waits-for-command

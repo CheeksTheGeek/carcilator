@@ -43,12 +43,12 @@ endmodule
 fn timescale_is_the_default_of_a_module_without_one() {
     let out = run("def", &["--timescale", "1ns/100ps"], PLAIN);
     assert!(
-        out.starts_with("50 5 5\nTime scale of t is 1ns / 100ps\n"),
+        out.starts_with("50 5 5\nTime scale of (t) is 1ns / 100ps\n"),
         "{out}"
     );
     let out = run("none", &[], PLAIN);
     assert!(
-        out.starts_with("5 5 5\nTime scale of t is 1ps / 1ps\n"),
+        out.starts_with("5 5 5\nTime scale of (t) is 1ps / 1ps\n"),
         "{out}"
     );
 }
@@ -58,7 +58,7 @@ fn timescale_does_not_replace_an_explicit_timescale() {
     let sv = format!("`timescale 1us/1ns\n{PLAIN}");
     let out = run("keep", &["--timescale", "1ns/100ps"], &sv);
     assert!(
-        out.starts_with("5000 5 5\nTime scale of t is 1us / 1ns\n"),
+        out.starts_with("5000 5 5\nTime scale of (t) is 1us / 1ns\n"),
         "{out}"
     );
 }
@@ -68,7 +68,7 @@ fn timescale_override_replaces_an_explicit_timescale() {
     let sv = format!("`timescale 1us/1ns\n{PLAIN}");
     let out = run("ovr", &["--timescale-override", "1ns/100ps"], &sv);
     assert!(
-        out.starts_with("50 5 5\nTime scale of t is 1ns / 100ps\n"),
+        out.starts_with("50 5 5\nTime scale of (t) is 1ns / 100ps\n"),
         "{out}"
     );
 }
@@ -82,6 +82,30 @@ fn printtimescale_prints_the_module_name() {
 module sub; task pts; $write(\"sub: \"); $printtimescale; endtask endmodule
 ";
     let out = run("pts", &["--timescale", "1ms/1us", "-Wno-TIMESCALEMOD"], sv);
+    assert!(
+        out.starts_with("t: Time scale of (t) is 1ms / 1us\nsub: Time scale of (sub) is 1s / 1s\n"),
+        "{out}"
+    );
+}
+
+/// `--verilator-compat` (`--no-lrm-sysio`) keeps Verilator's `$printtimescale` layout: no
+/// parentheses, and the design's finest precision (`V3LinkParse.cpp:1049`).
+#[test]
+fn printtimescale_verilator_layout_under_compat() {
+    let sv = "module t; sub s(); initial begin $write(\"t: \"); $printtimescale; s.pts(); $finish; end endmodule
+`timescale 1s / 1s
+module sub; task pts; $write(\"sub: \"); $printtimescale; endtask endmodule
+";
+    let out = run(
+        "ptsc",
+        &[
+            "--verilator-compat",
+            "--timescale",
+            "1ms/1us",
+            "-Wno-TIMESCALEMOD",
+        ],
+        sv,
+    );
     assert!(
         out.starts_with("t: Time scale of t is 1ms / 1us\nsub: Time scale of sub is 1s / 1us\n"),
         "{out}"

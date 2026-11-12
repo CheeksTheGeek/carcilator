@@ -2369,6 +2369,7 @@ impl<'a, 'b> Em<'a, 'b> {
         let prefix = &blk.ops[..pos];
         let recomputable = |vd: &ValueDef| match &vd.op {
             Op::Read(p) => !matches!(p.root(), Some(Place::Local(_)) | None),
+            Op::SysCall(SysFn::Time | SysFn::STime | SysFn::RealTime, _) => true,
             Op::Write { .. }
             | Op::Call { .. }
             | Op::SysCall(..)
@@ -2398,6 +2399,13 @@ impl<'a, 'b> Em<'a, 'b> {
                 caps.insert(v.index());
             }
         }
+        // `$time` & co. among the arguments are re-read for each line but never trigger it (21.2.3)
+        let uses_time = rest.iter().any(|v| {
+            matches!(
+                body.values[*v].op,
+                Op::SysCall(SysFn::Time | SysFn::STime | SysFn::RealTime, _)
+            )
+        });
         let slots = self.slots()?;
         let slot_of = |i: usize| {
             let n = format!("v{i}");
@@ -2455,7 +2463,7 @@ impl<'a, 'b> Em<'a, 'b> {
         } else {
             let _ = writeln!(
                 self.out,
-                "k.monitor(Box::new(move |w, k| -> Vec<u8> {{ {decls}'run: loop {{ {ops} return {render}; }} return Vec::new(); }}), fdv); }}"
+                "k.monitor(Box::new(move |w, k| -> Vec<u8> {{ {decls}'run: loop {{ {ops} return {render}; }} return Vec::new(); }}), fdv, {uses_time}); }}"
             );
         }
         Ok(())
@@ -2993,6 +3001,14 @@ impl<'a, 'b> Em<'a, 'b> {
             }
             Op::RealToBits(a) => {
                 let e = format!("ops::real_to_bits({})", self.vn(*a));
+                self.assign(vid, &e);
+            }
+            Op::BitsToShort(a) => {
+                let e = format!("ops::bits_to_short(&{})", self.vn(*a));
+                self.assign(vid, &e);
+            }
+            Op::ShortToBits(a) => {
+                let e = format!("ops::short_to_bits({})", self.vn(*a));
                 self.assign(vid, &e);
             }
             Op::SysCall(f, args) => self.emit_sys(vid, vd, f, args)?,
@@ -4734,16 +4750,16 @@ impl<'a, 'b> Em<'a, 'b> {
         let (Some(Arg::Place(p)), Some(Arg::Val(fd))) = (args.first(), args.get(1)) else {
             return unsup("$fread without a destination and a file");
         };
-        if args.len() > 2 {
-            return unsup("$fread with a start or count");
-        }
         let pr = self.resolve(p)?;
         let Some(info) = (match pr.pty {
             Pty::T(t) if !pr.val => self.types().bits_info(t),
             _ => None,
         }) else {
-            return unsup("$fread into a memory or a non-vector");
+            return self.emit_fread_mem(vid, p, fd, args);
         };
+        if args.len() > 2 {
+            return unsup("$fread of a vector with a start or count");
+        }
         let nb = info.width.div_ceil(8) as usize;
         let e = self.scan_value_expr(p, "$fread", "b's'", "&bytes")?;
         let fd = format!("({}.to_u64().unwrap_or(0) as u32)", self.vn(*fd));
@@ -4755,6 +4771,62 @@ impl<'a, 'b> Em<'a, 'b> {
         self.emit_store(p, "sv", WriteKind::Blocking)?;
         self.out.push_str(" } n };\n");
         self.assign_i64(vid, &r);
+        Ok(())
+    }
+
+    /// `$fread(mem, fd[, start[, count]])` into an unpacked array of vectors (21.3.4.4): the runtime
+    /// reads the elements (`Files::fread_mem`), each is stored through the array place.
+    fn emit_fread_mem(&mut self, vid: ValueId, p: &Place, fd: &ValueId, args: &[Arg]) -> Res<()> {
+        let opt = |i: usize| match args.get(i) {
+            Some(Arg::Val(v)) => format!("{}.to_i64(true)", self.vn(*v)),
+            _ => "None".to_string(),
+        };
+        let (start, count) = (opt(2), opt(3));
+        let nat = self.native_arr_var(p);
+        let mut pr = match nat {
+            Some(v) => self.native_elem(v)?,
+            None => self.resolve(p)?,
+        };
+        let types = self.types();
+        let Pty::T(t) = pr.pty else {
+            return unsup("$fread into a non-array");
+        };
+        let (elem, (left, right)) = match types.get(t) {
+            Type::Unpacked { elem, range } if !pr.val => (*elem, (range.left, range.right)),
+            _ => return unsup("$fread into a memory or a non-vector"),
+        };
+        let Some(ei) = types.bits_info(elem) else {
+            return unsup("$fread into an array of non-vectors");
+        };
+        let fdx = format!("({}.to_u64().unwrap_or(0) as u32)", self.vn(*fd));
+        let n = self.next_label();
+        let _ = writeln!(
+            self.out,
+            "let (fa{n}, ftotal{n}) = k.files.fread_mem({fdx}, {}, {left}, {right}, {start}, {count});
+for (ma{n}, mv{n}) in fa{n} {{",
+            ei.width
+        );
+        pr.elems
+            .push(format!("ops::upos(Some(ma{n}), {left}, {right})"));
+        pr.pty = Pty::T(elem);
+        let l = format!("p{}", self.next_label());
+        let lines = pr.resolve_lines(&l);
+        let nv = if pr.val {
+            format!("Value::Bits(mv{n})")
+        } else {
+            format!("mv{n}")
+        };
+        let core = self.store_core(&pr, "nv");
+        let dr = if pr.net.is_some() {
+            "let dr = w.drv; "
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            self.out,
+            "'{l}: {{ {lines} let nv = {nv}; {dr}{core} }}\n}}"
+        );
+        self.assign_i64(vid, &format!("ftotal{n} as i64"));
         Ok(())
     }
 
@@ -5039,9 +5111,16 @@ impl<'a, 'b> Em<'a, 'b> {
                 } else {
                     ""
                 };
+                // the plain `$display`/`$write` keeps its direct form (descriptor-free designs generate what
+                // they always did); a descriptor goes through `Kernel::emit` (21.3.1)
+                let sink = if fdx == "None" {
+                    "match None { None | Some(1) => k.ctx.print(&s), Some(2) => { let _ = std::io::Write::write_all(&mut std::io::stderr(), &s); } Some(n) => k.files.write(n as u32, &s) }".to_string()
+                } else {
+                    format!("k.emit({fdx}, &s);")
+                };
                 let _ = writeln!(
                     self.out,
-                    "{{ let mut s = render(&k.ctx, {}, &{a}, {unit}, \"\", {scope}); {nl} match {fdx} {{ None | Some(1) => k.ctx.print(&s), Some(2) => {{ let _ = std::io::Write::write_all(&mut std::io::stderr(), &s); }} Some(n) => k.files.write(n as u32, &s) }} }}",
+                    "{{ let mut s = render(&k.ctx, {}, &{a}, {unit}, \"\", {scope}); {nl} {sink} }}",
                     rust_str(fmt)
                 );
             }
@@ -5454,10 +5533,15 @@ impl<'a, 'b> Em<'a, 'b> {
                         "String::from_utf8_lossy(&{}).into_owned()",
                         self.str_bytes(*m)?
                     ),
-                    None => "String::from(\"w\")".to_string(),
+                    None => String::new(),
+                };
+                let open = if mode.is_empty() {
+                    format!("k.files.open_mcd(&String::from_utf8_lossy(&{name}))")
+                } else {
+                    format!("k.files.open(&String::from_utf8_lossy(&{name}), &{mode})")
                 };
                 let e = format!(
-                    "ops::fit(BitVec::from_u64({w}, u64::from(k.files.open(&String::from_utf8_lossy(&{name}), &{mode}))), {w}, {four})",
+                    "ops::fit(BitVec::from_u64({w}, u64::from({open})), {w}, {four})",
                     w = out_w.max(1),
                     four = self
                         .rtv(vd.ty)
@@ -5476,7 +5560,7 @@ impl<'a, 'b> Em<'a, 'b> {
             SysFn::FerrorMsg => {
                 self.assign(
                     vid,
-                    "carcilator_rt::native::fileio::strerror(k.files.last_errno).into_bytes()",
+                    "if k.files.last_errno == 0 { Vec::new() } else { carcilator_rt::native::fileio::strerror(k.files.last_errno).into_bytes() }",
                 );
             }
             SysFn::Fclose | SysFn::Fflush => {
@@ -5550,13 +5634,23 @@ impl<'a, 'b> Em<'a, 'b> {
                     n(3)
                 );
             }
-            SysFn::PrintTimescale => {
+            SysFn::PrintTimescale(paren) => {
+                let name = self.cx.def().name.as_str();
+                let name = if *paren {
+                    format!("({name})")
+                } else {
+                    name.to_string()
+                };
                 let text = format!(
                     "Time scale of {} is {} / {}\n",
                     // the module's own name (V3LinkParse.cpp:1049: `nodep->name(m_modp->name())`)
-                    self.cx.def().name.as_str(),
+                    name,
                     scale_str(unit),
-                    scale_str(i32::from(self.cx.d.timescale.precision.0)),
+                    scale_str(i32::from(if *paren {
+                        self.cx.def().time_precision.0
+                    } else {
+                        self.cx.d.timescale.precision.0
+                    })),
                 );
                 let _ = writeln!(self.out, "k.ctx.print({}.as_bytes());", rust_str(&text));
             }

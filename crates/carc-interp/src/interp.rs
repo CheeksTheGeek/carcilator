@@ -304,6 +304,8 @@ pub struct Interp<'d> {
     /// `$monitoroff` in effect.
     pub(crate) monitor_off: bool,
     pub(crate) files: HashMap<u32, std::fs::File>,
+    /// Multichannel descriptor files (21.3.1): channel `i` (1..=30) is bit `i` of an mcd.
+    pub(crate) mcd: Vec<Option<std::fs::File>>,
     pub(crate) next_fd: u32,
     /// Characters pushed back by `$ungetc`, last in first out.
     pub(crate) unget: HashMap<u32, Vec<u8>>,
@@ -392,6 +394,7 @@ impl<'d> Interp<'d> {
             dpi: None,
             monitor_off: false,
             files: HashMap::new(),
+            mcd: (0..31).map(|_| None).collect(),
             next_fd: 3,
             unget: HashMap::new(),
             last_errno: 0,

@@ -218,7 +218,7 @@ module t;
   end
 endmodule
 "#,
-        &["0 [Success]", "2 [No such file or directory] fd=0"],
+        &["0 []", "2 [No such file or directory] fd=0"],
     );
 }
 

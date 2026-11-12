@@ -77,6 +77,7 @@ const TABLE: &[(&str, Kind, bool)] = &[
     ("-legacy-change-init", Kind::OnOff, false),  // carcilator-only: `always @(a or b)` change terms fire once at time 0 (Verilator 5.053)
     ("-legacy-random-stream", Kind::OnOff, false),  // carcilator-only: one global RNG stream for all processes (Verilator's vl_thread_rng) instead of IEEE 1800-2023 18.14 per-process RNGs
     ("-comb-nba-blocking", Kind::OnOff, false),  // carcilator-only: `<=` in always_comb/always_latch/always @* runs as `=` (Verilator COMBDLY)
+    ("-lrm-sysio", Kind::OnOff, false),  // carcilator-only: IEEE 1800-2023 clause 20/21 text/value rules where Verilator differs (`$printtimescale` as `Time scale of (m) is ...`); default on, off with --verilator-compat
     ("-dump-lrm", Kind::OnOff, false),  // carcilator-only: `$dumpvars` & co. write a clause 21.7 four-state VCD without --trace (default on; `--no-dump-lrm` is Verilator's "ignored, as Verilated without --trace")
     ("-lrm-strict", Kind::OnOff, false),  // carcilator-only: errors for code the LRM makes illegal and Verilator accepts (6.5 mixed/multiple variable drivers, 7.4.6 reversed part-select, 6.14 chandle as integer); default on, off with --verilator-compat
     ("-legacy-assertions", Kind::OnOff, false),  // carcilator-only: concurrent assertions as Verilator evaluates them (attempts merged per tick, Active region) instead of IEEE 1800-2023 16.14.1

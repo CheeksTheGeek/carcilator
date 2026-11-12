@@ -169,13 +169,9 @@ pub fn scan(fmt: &[u8], inp: &[u8]) -> (Vec<Scanned>, usize) {
         }
         let limit = if width == 0 { usize::MAX } else { width };
         let ok: &dyn Fn(usize, u8) -> bool = match conv {
+            b'd' | b't' => &|_, _| false,
             b'c' => &|k, _| k < 1,
             b's' => &|_, ch| !ch.is_ascii_whitespace(),
-            b'd' | b't' => &|k, ch| {
-                ch.is_ascii_digit()
-                    || matches!(ch.to_ascii_lowercase(), b'_' | b'x' | b'z' | b'?')
-                    || (k == 0 && matches!(ch, b'-' | b'+'))
-            },
             b'h' | b'x' => &|_, ch| {
                 ch.is_ascii_hexdigit()
                     || matches!(ch.to_ascii_lowercase(), b'_' | b'x' | b'z' | b'?')
@@ -194,8 +190,30 @@ pub fn scan(fmt: &[u8], inp: &[u8]) -> (Vec<Scanned>, usize) {
             _ => break,
         };
         let mut n = 0;
-        while i + n < inp.len() && n < limit && ok(n, inp[i + n]) {
-            n += 1;
+        if matches!(conv, b'd' | b't') {
+            // Table 21-7: an optional sign, then digits and `_`, or a single `x`, `z` or `?`
+            let unknown = |c: u8| matches!(c, b'x' | b'X' | b'z' | b'Z' | b'?');
+            let sign = n < limit && matches!(inp.get(i), Some(b'-' | b'+'));
+            if sign {
+                n = 1;
+            }
+            if i + n < inp.len() && n < limit && unknown(inp[i + n]) {
+                n += 1;
+            } else {
+                while i + n < inp.len()
+                    && n < limit
+                    && (inp[i + n].is_ascii_digit() || inp[i + n] == b'_')
+                {
+                    n += 1;
+                }
+            }
+            if sign && n == 1 {
+                n = 0; // a sign alone is no number
+            }
+        } else {
+            while i + n < inp.len() && n < limit && ok(n, inp[i + n]) {
+                n += 1;
+            }
         }
         if n == 0 {
             break;

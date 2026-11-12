@@ -10,6 +10,37 @@ use std::collections::HashMap;
 use sv_lang::{Expression, SourceSpan};
 use sv_lang_kinds::ExpressionKind as EK;
 
+/// Put the LRM marker (byte 1) before every `%v` of `fmt`: the renderers print the strength format of
+/// 21.2.1.4 (three characters per scalar) for a marked `%v` and Verilator's for a plain one.
+fn mark_strength(fmt: &str) -> String {
+    let b = fmt.as_bytes();
+    let mut out = String::with_capacity(fmt.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'%' {
+            let n = fmt[i..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&fmt[i..i + n]);
+            i += n;
+            continue;
+        }
+        if b.get(i + 1) == Some(&b'%') {
+            out.push_str("%%");
+            i += 2;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < b.len() && matches!(b[j], b'0'..=b'9' | b'-' | b'.') {
+            j += 1;
+        }
+        if j < b.len() && matches!(b[j], b'v' | b'V') {
+            out.push('\u{1}');
+        }
+        out.push_str(&fmt[i..j.min(b.len())]);
+        i = j;
+    }
+    out
+}
+
 /// The text of a string-literal argument (looking through implicit conversions).
 fn literal_text(e: Expression<'_>) -> Option<String> {
     let mut e = e;
@@ -235,6 +266,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 _ => v,
             };
             vals.push(Arg::Val(v));
+        }
+        if self.cx.mode.lrm_sysio {
+            fmt = mark_strength(&fmt);
         }
         (fmt, vals)
     }
@@ -466,6 +500,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 let mut a = Vec::new();
                 if let Some(x) = args.first() {
+                    if name == "$random" && self.cx.mode.lrm_sysio {
+                        // 20.14.1 / Annex N.1: `$random(seed)` is `rtl_dist_uniform(seed, LONG_MIN, LONG_MAX)`
+                        // on the 32-bit seed variable.
+                        return self.dist_call(
+                            *x,
+                            DistKind::Uniform,
+                            &[],
+                            Some((i32::MIN, i32::MAX)),
+                            ty,
+                        );
+                    }
                     if name == "$random" {
                         match self.place(*x) {
                             Some((p, _)) => a.push(Arg::Place(p)),
@@ -496,6 +541,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let msg = self.fit(msg, pty);
                 self.b.write(p, msg, WriteKind::Blocking);
                 self.sys_emit(ty, SysFn::Ferror, vec![Arg::Val(fd)])
+            }
+            "$shortrealtobits" | "$bitstoshortreal" if args.len() == 1 => {
+                let v = self.expr(args[0]);
+                self.set_loc(sp);
+                if name == "$shortrealtobits" {
+                    let u32t = self.b.types().bits(32, false, false);
+                    let v = self.b.emit(u32t, Op::ShortToBits(v));
+                    self.fit(v, ty)
+                } else {
+                    let u32t = self.b.types().bits(32, false, false);
+                    let v = self.convert(v, u32t);
+                    self.b.emit(ty, Op::BitsToShort(v))
+                }
             }
             "$realtobits" | "$bitstoreal" if args.len() == 1 => {
                 let v = self.expr(args[0]);
@@ -570,29 +628,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let Some(seed) = args.first() else {
                     return self.poison(ty);
                 };
-                let Some((place, pty)) = self.place(*seed) else {
-                    return self.poison(ty);
-                };
-                let u = self.b.types().bits(32, false, false);
-                let u64t = self.b.types().bits(64, false, false);
-                let sv = self.b.read(place.clone(), pty);
-                let mut a = vec![Arg::Val(self.convert(sv, u))];
-                for x in args[1..].iter().take(2) {
-                    let v = self.expr(*x);
-                    a.push(Arg::Val(self.convert(v, u)));
-                }
-                while a.len() < 3 {
-                    let z = self.b.uint(32, 0);
-                    a.push(Arg::Val(z));
-                }
-                let packed = self.sys_emit(u64t, SysFn::Dist(kind), a);
-                let res = self.b.trunc(packed, 32);
-                let c32 = self.b.uint(32, 32);
-                let hi = self.b.bin(BinOp::Shr, packed, c32);
-                let new_seed = self.b.trunc(hi, 32);
-                let new_seed = self.fit(new_seed, pty);
-                self.b.write(place, new_seed, WriteKind::Blocking);
-                self.fit(res, ty)
+                self.dist_call(*seed, kind, &args[1..], None, ty)
             }
             "$clog2" | "$countones" | "$onehot" | "$onehot0" | "$isunknown" => {
                 let f = match name.as_str() {
@@ -811,8 +847,45 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let (a, b) = (self.expr(args[0]), self.expr(args[1]));
                 self.b.emit(ty, Op::RealBin(op, a, b))
             }
+            // `$printtimescale(hier_ref)` (20.4.2): the unit and precision of the named instance's
+            // definition, printed at the call.
+            "$printtimescale" if args.len() == 1 && self.cx.mode.lrm_sysio => {
+                let sym = args[0]
+                    .arbitrary_symbol()
+                    .or_else(|| args[0].referenced_symbol());
+                let ts = sym
+                    .as_ref()
+                    .and_then(|s| s.instance_definition())
+                    .and_then(|d| d.definition_time_scale());
+                match (sym, ts) {
+                    (Some(s), Some(ts)) => {
+                        let fmt = format!(
+                            "Time scale of ({}) is {}{} / {}{}",
+                            s.hierarchical_path(),
+                            ts.base.magnitude,
+                            ts.base.unit,
+                            ts.precision.magnitude,
+                            ts.precision.unit
+                        );
+                        self.sys_emit(
+                            void,
+                            SysFn::Display {
+                                kind: DisplayKind::Display,
+                                fmt,
+                                fd: false,
+                            },
+                            vec![],
+                        )
+                    }
+                    _ => {
+                        self.unsup(sp, "$printtimescale of an instance without a timescale");
+                        self.poison(ty)
+                    }
+                }
+            }
             "$printtimescale" if args.is_empty() => {
-                self.sys_emit(void, SysFn::PrintTimescale, vec![])
+                let paren = self.cx.mode.lrm_sysio;
+                self.sys_emit(void, SysFn::PrintTimescale(paren), vec![])
             }
             // `$dumpfile(name)` and `$dumpports(scope, name)` name the dump file; `$dumpvars` and
             // `$dumpports` open the dumper. The level and scope arguments are ignored.
@@ -940,6 +1013,44 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.poison(ty)
             }
         }
+    }
+    /// `$dist_*(seed, a, b)` and `$random(seed)` (Annex N): `seed` is read, the packed
+    /// `{new_seed, result}` of the pure operation is split, and the new seed is stored back.
+    fn dist_call(
+        &mut self,
+        seed: Expression<'d>,
+        kind: DistKind,
+        params: &[Expression<'d>],
+        konst: Option<(i32, i32)>,
+        ty: TypeId,
+    ) -> ValueId {
+        let Some((place, pty)) = self.place(seed) else {
+            return self.poison(ty);
+        };
+        let u = self.b.types().bits(32, false, false);
+        let u64t = self.b.types().bits(64, false, false);
+        let sv = self.b.read(place.clone(), pty);
+        let mut a = vec![Arg::Val(self.convert(sv, u))];
+        if let Some((lo, hi)) = konst {
+            a.push(Arg::Val(self.b.uint(32, u64::from(lo as u32))));
+            a.push(Arg::Val(self.b.uint(32, u64::from(hi as u32))));
+        }
+        for x in params.iter().take(2) {
+            let v = self.expr(*x);
+            a.push(Arg::Val(self.convert(v, u)));
+        }
+        while a.len() < 3 {
+            let z = self.b.uint(32, 0);
+            a.push(Arg::Val(z));
+        }
+        let packed = self.sys_emit(u64t, SysFn::Dist(kind), a);
+        let res = self.b.trunc(packed, 32);
+        let c32 = self.b.uint(32, 32);
+        let hi = self.b.bin(BinOp::Shr, packed, c32);
+        let new_seed = self.b.trunc(hi, 32);
+        let new_seed = self.fit(new_seed, pty);
+        self.b.write(place, new_seed, WriteKind::Blocking);
+        self.fit(res, ty)
     }
 }
 

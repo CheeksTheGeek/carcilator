@@ -146,6 +146,21 @@ fn render_unknown(conv: u8, arg: &FmtArg, minimal: bool) -> Option<String> {
     Some(s)
 }
 
+/// `%v` (LRM 21.2.1.4, Table 21-3): the strength and value of each bit in three characters
+/// (`St0`, `St1`, `StX`, `HiZ`), blank separated for a vector.
+fn strength_text(b: &BitVec) -> String {
+    (0..b.width())
+        .rev()
+        .map(|i| match b.bit(i) {
+            Bit::Zero => "St0",
+            Bit::One => "St1",
+            Bit::X => "StX",
+            Bit::Z => "HiZ",
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Format `fmt` with `args`; `unit` is the module's time unit exponent for `%t`.
 pub fn render(
     ctx: &Context,
@@ -212,6 +227,28 @@ pub fn render(
                         new_fmt.extend_from_slice(width_digits.as_bytes());
                         new_fmt.push(b's');
                         subst.push(Some(text));
+                    }
+                    None => {
+                        new_fmt.extend_from_slice(&bytes[start..i]);
+                        subst.push(None);
+                    }
+                }
+            }
+            // `%v` after the LRM marker (`carc_elab`, 21.2.1.4): three characters per scalar
+            b'v' if start > 0 && bytes[start - 1] == 1 => {
+                if new_fmt.last() == Some(&1) {
+                    new_fmt.pop();
+                }
+                let idx = subst.len();
+                match args.get(idx).and_then(|a| a.value.bits().ok()) {
+                    Some(b) => {
+                        new_fmt.push(b'%');
+                        if left {
+                            new_fmt.push(b'-');
+                        }
+                        new_fmt.extend_from_slice(width_digits.as_bytes());
+                        new_fmt.push(b's');
+                        subst.push(Some(strength_text(b)));
                     }
                     None => {
                         new_fmt.extend_from_slice(&bytes[start..i]);

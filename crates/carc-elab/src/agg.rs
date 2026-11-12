@@ -954,17 +954,25 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     ) -> Option<ValueId> {
         if !matches!(
             name,
-            "$size" | "$left" | "$right" | "$low" | "$high" | "$increment"
+            "$size" | "$left" | "$right" | "$low" | "$high" | "$increment" | "$bits"
         ) {
             return None;
         }
         let args = e.operands();
         let recv = *args.first()?;
-        if let Some(d) = args.get(1) {
+        if name != "$bits"
+            && let Some(d) = args.get(1)
+        {
+            if Self::const_i64(*d).is_none() {
+                return self.array_query_dyn_dim(name, e);
+            }
             // Only the first dimension is dynamic data here.
             if Self::const_i64(*d)? != 1 {
                 return None;
             }
+        }
+        if name == "$bits" && args.len() != 1 {
+            return None;
         }
         if !recv.expr_type()?.canonical().is_unpacked_array() {
             return None;
@@ -988,6 +996,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             },
         );
         let one = self.b.sint(32, 1);
+        if name == "$bits" {
+            // 20.6.2: a dynamically sized array counts the elements it holds now.
+            let el = recv.expr_type()?.canonical().element_type()?;
+            if el.is_dynamically_sized_array() || el.is_associative_array() || el.is_queue() {
+                return None;
+            }
+            let w = self.b.sint(32, el.bit_width() as i64);
+            let v = self.b.bin(BinOp::Mul, size, w);
+            return Some(self.fit(v, ty));
+        }
         let v = match name {
             "$size" => size,
             "$left" | "$low" => self.b.sint(32, 0),
@@ -1000,5 +1018,53 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         };
         Some(self.fit(v, ty))
+    }
+    /// `$left(arr, d)` & co. with a run-time dimension number `d` (20.7): the value of each static
+    /// dimension of the array type selected by a mux chain, and `x` when `d` is out of range.
+    fn array_query_dyn_dim(&mut self, name: &str, e: Expression<'d>) -> Option<ValueId> {
+        let args = e.operands();
+        let recv = *args.first()?;
+        let d = *args.get(1)?;
+        let mut dims: Vec<(i32, i32)> = Vec::new();
+        let mut cur = recv.expr_type()?.canonical();
+        loop {
+            if cur.is_dynamically_sized_array() || cur.is_associative_array() || cur.is_queue() {
+                return None;
+            }
+            if cur.is_unpacked_array() || cur.is_packed_array() {
+                let r = cur.fixed_range();
+                dims.push((r.left, r.right));
+                cur = cur.element_type()?.canonical();
+            } else {
+                if cur.is_integral() && !cur.is_scalar() {
+                    dims.push((cur.bit_width() as i32 - 1, 0));
+                }
+                break;
+            }
+        }
+        self.set_loc(e.source_range());
+        let dv = self.expr(d);
+        let mut acc = self.b.lit("32'sbx");
+        for (i, &(l, r)) in dims.iter().enumerate().rev() {
+            let val = match name {
+                "$size" => (l - r).abs() + 1,
+                "$left" => l,
+                "$right" => r,
+                "$low" => l.min(r),
+                "$high" => l.max(r),
+                _ => {
+                    if l >= r {
+                        1
+                    } else {
+                        -1
+                    }
+                }
+            };
+            let k = self.b.sint(32, i as i64 + 1);
+            let c = self.b.bin(BinOp::Eq, dv, k);
+            let vv = self.b.sint(32, i64::from(val));
+            acc = self.b.mux(c, vv, acc);
+        }
+        Some(acc)
     }
 }

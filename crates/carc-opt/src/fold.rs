@@ -72,6 +72,8 @@ fn foldable(op: &Op) -> bool {
             | Op::RealToInt(_)
             | Op::BitsToReal(_)
             | Op::RealToBits(_)
+            | Op::BitsToShort(_)
+            | Op::ShortToBits(_)
             | Op::Str(..)
     )
 }

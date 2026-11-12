@@ -147,11 +147,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// The text of the syntax node `n` came from (without comments), if it has syntax.
     fn node_text(&self, f: impl Fn(&sv_lang::SyntaxTree) -> Option<String>) -> Option<String> {
-        self.cx.design.syntax_trees().iter().find_map(|t| f(t))
+        self.cx.design.syntax_trees().iter().find_map(f)
     }
 
     /// `v` (of the member's CIR type `cty`) as `width` bits of payload.
-    fn to_payload(
+    fn payload_of(
         &mut self,
         v: ValueId,
         sty: &Type<'d>,
@@ -180,7 +180,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// The member value of CIR type `cty` held in the low bits of `payload`.
-    fn from_payload(
+    fn value_of_payload(
         &mut self,
         payload: ValueId,
         sty: &Type<'d>,
@@ -204,7 +204,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 Some(self.b.emit(cty, op))
             }
-            IrType::Struct { .. } | IrType::Unpacked { .. } => self.bitstream_cast(payload, cty, sp),
+            IrType::Struct { .. } | IrType::Unpacked { .. } => {
+                self.bitstream_cast(payload, cty, sp)
+            }
             _ => None,
         }
     }
@@ -226,11 +228,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             .as_ref()
             .and_then(|nm| info.members.iter().position(|m| &m.name == nm))
         else {
-            self.unsup(sp, "tagged union expression whose member could not be determined");
+            self.unsup(
+                sp,
+                "tagged union expression whose member could not be determined",
+            );
             return self.poison(ty);
         };
         let m = &info.members[idx];
-        let (mcty, mw, msty) = (m.cty, m.width, m.sty.clone());
+        let (mcty, mw, msty) = (m.cty, m.width, m.sty);
         let mut parts = Vec::new();
         if info.tag_w > 0 {
             parts.push(self.b.uint(info.tag_w, idx as u64));
@@ -245,7 +250,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return self.poison(ty);
             };
             let v = self.expr(val);
-            let Some(p) = self.to_payload(v, &msty, mcty, sp) else {
+            let Some(p) = self.payload_of(v, &msty, mcty, sp) else {
                 self.unsup(sp, "tagged union member value of this type");
                 return self.poison(ty);
             };
@@ -316,14 +321,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let v = self.expr(base);
         self.tag_check(v, &info, idx, sp);
         let (w, cty) = (info.members[idx].width, info.members[idx].cty);
-        let sty = info.members[idx].sty.clone();
+        let sty = info.members[idx].sty;
         if w == 0 {
             return self.poison(ty);
         }
         self.set_loc(sp);
         let z = self.b.sint(32, 0);
         let payload = self.b.extract(v, z, w);
-        match self.from_payload(payload, &sty, cty, sp) {
+        match self.value_of_payload(payload, &sty, cty, sp) {
             Some(m) => self.fit_any(m, ty),
             None => self.poison(ty),
         }
@@ -407,9 +412,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let info = self.tagged_of(&bt, sp)?;
         let idx = Self::tagged_member_index(&info, member.name())?;
         let (w, cty) = (info.members[idx].width, info.members[idx].cty);
-        let sty = info.members[idx].sty.clone();
+        let sty = info.members[idx].sty;
         let v = self.expr(rhs);
-        let pb = self.to_payload(v, &sty, cty, sp)?;
+        let pb = self.payload_of(v, &sty, cty, sp)?;
         let (bp, bty) = self.place(base)?;
         if info.tag_w > 0 {
             let cur = self.b.read(bp.clone(), bty);
@@ -482,10 +487,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let vi = self.bi(v)?;
                 let ci = self.bi(c)?;
                 let w = vi.width.max(ci.width);
-                let ct = self
-                    .b
-                    .types()
-                    .bits(w, vi.signed && ci.signed, vi.four_state || ci.four_state);
+                let ct =
+                    self.b
+                        .types()
+                        .bits(w, vi.signed && ci.signed, vi.four_state || ci.four_state);
                 let (a, b) = (self.convert(v, ct), self.convert(c, ct));
                 self.set_loc(sp);
                 Some(self.b.bin(BinOp::CaseEq, a, b))
@@ -512,11 +517,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let sub = p.children().into_iter().find_map(|c| c.as_pattern());
                 if let Some(sp_) = sub {
                     let (w, cty) = (info.members[idx].width, info.members[idx].cty);
-                    let sty = info.members[idx].sty.clone();
+                    let sty = info.members[idx].sty;
                     if w > 0 {
                         let z = self.b.sint(32, 0);
                         let payload = self.b.extract(v, z, w);
-                        let mv = self.from_payload(payload, &sty, cty, sp)?;
+                        let mv = self.value_of_payload(payload, &sty, cty, sp)?;
                         let sm = self.match_pattern(mv, &sty, sp_, binds, sp)?;
                         m = self.b.bin(BinOp::LogAnd, m, sm);
                     } else {

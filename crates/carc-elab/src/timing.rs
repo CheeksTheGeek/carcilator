@@ -147,11 +147,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let new_one = self.b.bin(BinOp::CaseEq, new, one);
             let c = lt(self, off, rf);
             let m3 = choose(self, &[(c, off)], rf);
-            return choose(
-                self,
-                &[(new_one, rise), (new_zero, fall), (new_z, off)],
-                m3,
-            );
+            return choose(self, &[(new_one, rise), (new_zero, fall), (new_z, off)], m3);
         }
         let old = self.b.read(p.clone(), pty);
         let old_zero = self.b.bin(BinOp::CaseEq, old, zero);

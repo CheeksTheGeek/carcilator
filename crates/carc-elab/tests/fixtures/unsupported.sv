@@ -1,5 +1,5 @@
 module top;
-  typedef union tagged { int Valid; void Invalid; } u_t;
-  u_t u;
-  initial u = tagged Valid(42);
+  byte q [$];
+  int n = 2;
+  initial {>>byte{q with [0 +: n]}} = 24'h010203;
 endmodule

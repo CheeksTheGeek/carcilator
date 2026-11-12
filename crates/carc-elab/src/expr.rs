@@ -2706,9 +2706,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         w: Expression<'d>,
         sp: SourceSpan,
     ) -> Option<ValueId> {
-        let Some((bp, bty)) = self.place(operand) else {
-            return None;
-        };
+        let (bp, bty) = self.place(operand)?;
         let int = self.b.types().bits(32, true, false);
         if matches!(
             self.b.types().get(bty),
@@ -2858,7 +2856,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// A bit-stream cast (LRM 6.24.3): the source flattened into a bit stream, then unpacked into
     /// a value of the target type. Handles unpacked structs and arrays (fixed, dynamic, queue) on
     /// either side against integral values or each other.
-    pub(crate) fn bitstream_cast(&mut self, v: ValueId, ty: TypeId, sp: SourceSpan) -> Option<ValueId> {
+    pub(crate) fn bitstream_cast(
+        &mut self,
+        v: ValueId,
+        ty: TypeId,
+        sp: SourceSpan,
+    ) -> Option<ValueId> {
         let vt = self.b.ty(v);
         let stream_type = |me: &mut Self, t: TypeId| {
             matches!(
@@ -3906,7 +3909,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let pos = self.b.emit(bit, Op::RealBin(RealBinOp::Ge, q, z));
                 let qd = self.b.emit(rt, Op::RealBin(RealBinOp::Sub, q, half));
                 let qu = self.b.emit(rt, Op::RealBin(RealBinOp::Add, q, half));
-                let (w, sg) = self.b.types().bits_info(at).map_or((32, true), |i| (i.width, i.signed));
+                let (w, sg) = self
+                    .b
+                    .types()
+                    .bits_info(at)
+                    .map_or((32, true), |i| (i.width, i.signed));
                 let it = self.b.types().bits(w, sg, false);
                 let td = self.b.emit(it, Op::RealToInt(qd));
                 let tu = self.b.emit(it, Op::RealToInt(qu));
@@ -3930,7 +3937,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.emit(at, Op::RealBin(RealBinOp::Add, a, tol)),
             )
         } else {
-            (self.b.bin(BinOp::Sub, a, tol), self.b.bin(BinOp::Add, a, tol))
+            (
+                self.b.bin(BinOp::Sub, a, tol),
+                self.b.bin(BinOp::Add, a, tol),
+            )
         };
         if a_real {
             // (a mux of reals does not exist: the caller tests both orders)
@@ -3947,7 +3957,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let sp = e.source_range();
         let bit = self.b.types().bits(1, false, false);
         let rt = self.b.types().real();
-        let is_float = |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_floating());
+        let is_float =
+            |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_floating());
         let to_real = |me: &mut Self, v: ValueId| {
             let t = me.b.ty(v);
             if matches!(me.b.types().get(t), carc_ir::Type::Real(_)) {
@@ -4070,10 +4081,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.poison(ty);
         };
         let lv = self.expr(l);
-        let is_float = |x: Expression<'d>| {
-            x.expr_type()
-                .is_some_and(|t| t.canonical().is_floating())
-        };
+        let is_float =
+            |x: Expression<'d>| x.expr_type().is_some_and(|t| t.canonical().is_floating());
         // `==` / `<=` / `>=` apply when any operand is real or shortreal (11.4.13): the
         // integral operands convert to real.
         if is_float(l)

@@ -20,3 +20,7 @@ PASS 16.13.2.if-branch-other-clock-checked-at-next-tick
 # probe mc_sampled_clocked
 PASS 16.13.3.rose-uses-stage-clock-no-fail
 PASS 16.13.3.rose-uses-stage-clock-pass
+# probe mc_negedge_disable
+PASS 16.13.2.negedge-clock-strictly-later-than-coincident-tick
+PASS 16.12.14.disable-iff-aborts-multiclock-attempt
+PASS 16.13.2.negedge-clock-pass

@@ -992,7 +992,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 };
                 let bt = self.b.types().bits(1, false, false);
-                let flag = self.cx.samp.alloc(format!("__Vseqm{}", self.cx.seq_flags.len()), bt, None);
+                let flag =
+                    self.cx
+                        .samp
+                        .alloc(format!("__Vseqm{}", self.cx.seq_flags.len()), bt, None);
                 self.cx.seq_flags.push((ev, flag));
                 self.matched_reads.push((flag, self.clock.clone()));
                 let v = self.b.read(carc_ir::Place::Var(flag), bt);

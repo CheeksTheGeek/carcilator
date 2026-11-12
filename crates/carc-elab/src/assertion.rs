@@ -52,7 +52,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     ) -> Option<EventExpr> {
         let mut clocks = vec![lead.clone()];
         let root = s.as_sem_node().children().first().copied()?;
+        // Reading the nested clocking events must leave the leading event's `iff` guard alone.
+        let (guard, sigs) = (self.event_guard, self.signal_events);
         self.collect_clocks(root, s.source_range(), &mut clocks, 0);
+        self.event_guard = guard;
+        self.signal_events = sigs;
         if clocks.len() < 2 {
             return None;
         }
@@ -472,7 +476,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
         };
         if let Some(m) = matched {
-            let flag = self.cx.seq_flags.iter().find(|(e, _)| *e == ev).map(|x| x.1);
+            let flag = self
+                .cx
+                .seq_flags
+                .iter()
+                .find(|(e, _)| *e == ev)
+                .map(|x| x.1);
             self.when(m, |lw| {
                 let vt = lw.b.types().void();
                 lw.b.emit(vt, carc_ir::Op::Trigger(Place::Var(ev)));
@@ -918,7 +927,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let reads = std::mem::take(&mut eng.lw.matched_reads);
                 for (flag, clk) in reads {
                     let tick = match (&clk, mc) {
-                        (Some(c), true) => root.clocks.iter().position(|x| x == c).map(|i| ticks[i]),
+                        (Some(c), true) => {
+                            root.clocks.iter().position(|x| x == c).map(|i| ticks[i])
+                        }
                         _ => None,
                     };
                     let z = eng.lw.b.uint(1, 0);

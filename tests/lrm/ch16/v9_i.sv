@@ -114,3 +114,21 @@ module t;
     chk("16.13.3.rose-uses-stage-clock-pass", p >= 1);
     $finish; end
 endmodule
+//// PROBE mc_negedge_disable
+// clk posedge at 10, 20, ...; clk1 negedge at 20, 30, ... (coincides with clk posedges: the next tick must be strictly later).
+module t;
+  bit clk = 0, clk1 = 0, rst = 0;
+  initial begin #5; forever #5 clk = ~clk; end
+  initial begin #15; forever #5 clk1 = ~clk1; end   // posedge 15, 25, ..; negedge 20, 30, ...
+  bit a = 0, b = 0;
+  // a [22,32) -> sampled 1 at clk 30; b [33,43) -> sampled 1 at the negedge 40. a [52,62) -> clk 60; b low at 70; rst [63,73).
+  initial begin #22 a = 1; #10 a = 0; #1 b = 1; #10 b = 0; #9 a = 1; #10 a = 0; #1 rst = 1; #10 rst = 0; end
+  int fn = 0, fd = 0, pn = 0;
+  assert property (@(posedge clk) a |=> @(negedge clk1) b) pn++; else fn++;
+  assert property (@(posedge clk) disable iff (rst) a |=> @(negedge clk1) b) else fd++;
+  initial begin #100;
+    chk("16.13.2.negedge-clock-strictly-later-than-coincident-tick", fn == 1);
+    chk("16.12.14.disable-iff-aborts-multiclock-attempt", fd == 0);
+    chk("16.13.2.negedge-clock-pass", pn >= 1);
+    $finish; end
+endmodule

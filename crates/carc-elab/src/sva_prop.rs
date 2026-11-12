@@ -363,7 +363,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             )
             && has_stage(p)
         {
-            self.fail("a property operator over operands on different clocks (IEEE 1800-2023 16.13.2)");
+            self.fail(
+                "a property operator over operands on different clocks (IEEE 1800-2023 16.13.2)",
+            );
             return None;
         }
         match p {
@@ -483,8 +485,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let inner = self.prop_out(q, start)?;
                 // An unbounded sequence under `not` cannot be shown to fail (its attempts are
                 // merged), so the negation passes wherever the sequence does not match.
-                let unbounded_seq =
-                    matches!(&**q, Prop::Seq(s) | Prop::Strength(s) | Prop::Strong(s) if latency(s).is_none());
+                let unbounded_seq = matches!(&**q, Prop::Seq(s) | Prop::Strength(s) | Prop::Strong(s) if latency(s).is_none());
                 let mut fails = inner.bads.iter().copied().filter(|_| !unbounded_seq);
                 let first = fails.next();
                 let any_fail =

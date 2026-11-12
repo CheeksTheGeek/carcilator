@@ -345,7 +345,7 @@ struct DualRec {
     fbody: Option<crate::fuse::UnitBody>,
 }
 
-/// Writer-set unit marks (lane v9-xram, `CARC_NO_UMARK=1` off): a dual unit step of a cluster with a guarded slow
+/// Writer-set unit marks (lane v9-xram, opt-in: `CARC_UMARK=1`, `CARC_NO_UMARK=1` off): a dual unit step of a cluster with a guarded slow
 /// sequence gets a bit of `s.um`. Every writer that marks the reader cluster of a variable the unit reads sets the
 /// unit's bit with it (the same flag, the same OR: `marks_parts` kind `"um"`), a unit of the same cluster that runs sets
 /// the bits of the later units that read what it writes, and the slow sequence runs a unit only when its bit is up
@@ -7551,9 +7551,12 @@ fn plan_with(
                 bail: any_bail,
             });
         }
-        // ---- writer-set unit marks (`UmPlan`; `CARC_NO_UMARK=1` off, `CARC_UMARK_MIN=<bytes>` smallest four-state body,
-        // `CARC_UMARK_LOG=1` prints the verdict per step) ----
-        if std::env::var_os("CARC_NO_UMARK").is_none()
+        // ---- writer-set unit marks (`UmPlan`): OFF unless `CARC_UMARK=1` (measured: no profile-free choice of the clusters
+        // pays, docs/spikes/v9-xram.md); `CARC_NO_UMARK=1` wins over it, `CARC_UMARK_MIN=<bytes>` is the smallest four-state
+        // body, `CARC_UMARK_DEPTH`/`CARC_UMARK_WIDE`/`CARC_UMARK_ONLY` choose the clusters, `CARC_UMARK_LOG=1` prints the
+        // verdict per step ----
+        if std::env::var_os("CARC_UMARK").is_some()
+            && std::env::var_os("CARC_NO_UMARK").is_none()
             && std::env::var_os("CARC_PROF_STEP").is_none()
             && std::env::var_os("CARC_PROF_WAKE").is_none()
             && lm_bit.is_empty()
@@ -7663,7 +7666,27 @@ fn plan_with(
                 let dmin = (cl_start[c]..cl_start[c + 1])
                     .filter_map(|i| depth.get(&i).copied())
                     .min();
-                if !dmin.is_some_and(|d| d <= max_depth) {
+                // `CARC_UMARK_WIDE=1`: instead of the depth, the cluster must touch a variable wider than 128 bits (its
+                // four-state bodies are limb loops: a skipped run saves the most there); `=2`: both
+                let wide_mode: u32 = std::env::var("CARC_UMARK_WIDE")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                let touches_wide = (cl_start[c]..cl_start[c + 1]).any(|i| {
+                    ios[i].0.iter().chain(ios[i].1.iter()).filter_map(|x| var_of(x)).any(|v| {
+                        crate::fast::qsplit_w(v)
+                            .or_else(|| nat_top.get(&v).copied())
+                            .unwrap_or(0)
+                            > 128
+                    })
+                });
+                let by_depth = dmin.is_some_and(|d| d <= max_depth);
+                let take = match wide_mode {
+                    1 => touches_wide,
+                    2 => touches_wide && by_depth,
+                    _ => by_depth,
+                };
+                if !take {
                     continue;
                 }
                 // `CARC_UMARK_ONLY=<c1,c2,..>` (generation time, measurement only): only these clusters get unit marks

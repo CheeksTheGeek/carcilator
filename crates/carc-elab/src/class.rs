@@ -933,6 +933,7 @@ pub(crate) fn build_class<'d>(
         eos: Vec::new(),
         cyc_drives: Vec::new(),
         dis_clears: Vec::new(),
+        async_aborts: Vec::new(),
         deferred: Vec::new(),
         deferred_labels: Default::default(),
         cyc_applied: Default::default(),

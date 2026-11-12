@@ -185,10 +185,11 @@ pub(crate) enum Prop<'d> {
         l: Box<Prop<'d>>,
         r: Box<Prop<'d>>,
     },
-    /// `accept_on` / `reject_on` (sync variants alike).
+    /// `accept_on` / `reject_on`; `sync` for the `sync_` forms (16.12.14).
     Abort {
         cond: Expression<'d>,
         accept: bool,
+        sync: bool,
         p: Box<Prop<'d>>,
     },
     /// `strong(s)` / `weak(s)`.
@@ -730,11 +731,19 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             AK::Abort => {
                 let cond = kids.first()?.as_expression()?;
                 let p = Box::new(self.prop(*kids.get(1)?)?);
-                let accept = self
+                let tok = self
                     .op_syntax(n)
                     .and_then(|s| s.first_token())
-                    .is_some_and(|t| t.text().contains("accept"));
-                Some(Prop::Abort { cond, accept, p })
+                    .map(|t| t.text().to_string())
+                    .unwrap_or_default();
+                let accept = tok.contains("accept");
+                let sync = tok.starts_with("sync_");
+                Some(Prop::Abort {
+                    cond,
+                    accept,
+                    sync,
+                    p,
+                })
             }
             AK::Conditional => {
                 let cond = kids.first()?.as_expression()?;

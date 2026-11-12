@@ -240,6 +240,39 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.ret(None);
     }
 
+    /// The body of the process behind an asynchronous `accept_on` / `reject_on`: when the
+    /// condition holds (current value, in any time step) the live attempts are dropped, and for a
+    /// reject they are reported failed at the next tick.
+    pub(crate) fn lower_async_abort(&mut self, ab: crate::expr::AsyncAbort<'d>) {
+        let v = self.expr(ab.cond);
+        let c = self.cond_bit(v);
+        self.when(c, |lw| {
+            let mut live: Option<ValueId> = None;
+            if let Some(fail) = ab.fail {
+                for &(p, w) in &ab.state {
+                    let ty = lw.b.types().bits(w, false, false);
+                    let r = lw.b.read(Place::Var(p), ty);
+                    let nz = lw.b.un(UnOp::RedOr, r);
+                    live = Some(match live {
+                        Some(l) => lw.b.bin(BinOp::LogOr, l, nz),
+                        None => nz,
+                    });
+                }
+                let one = lw.b.uint(1, 1);
+                let bt = lw.b.types().bits(1, false, false);
+                let cur = lw.b.read(Place::Var(fail), bt);
+                let any = live.unwrap_or(one);
+                let nf = lw.b.bin(BinOp::LogOr, cur, any);
+                lw.b.write(Place::Var(fail), nf, WriteKind::Blocking);
+            }
+            for &(p, w) in &ab.state {
+                let z = lw.b.uint(w, 0);
+                lw.b.write(Place::Var(p), z, WriteKind::Blocking);
+            }
+        });
+        self.b.ret(None);
+    }
+
     /// The body of the process that triggers the hidden event `ev` of the sequence event `@seq`
     /// whenever the sequence `e` has a match at its clock. Returns the clocking event.
     pub(crate) fn lower_seq_event(

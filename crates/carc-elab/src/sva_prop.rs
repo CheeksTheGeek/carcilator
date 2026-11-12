@@ -255,7 +255,11 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let first = fails.next();
                 let any_fail =
                     first.map(|f| fails.fold(f, |a, b| self.lw.b.bin(BinOp::LogOr, a, b)));
-                let pass = match (any_fail, inner.vacuous) {
+                // IEEE 1800-2023 16.12.3: `not p` fails when `p` holds, and a vacuous success of `p`
+                // is a success: `not (a |-> b)` fails at every tick where `a` is false.
+                let lrm = self.lw.cx.lrm_assertions();
+                let vac = if lrm { None } else { inner.vacuous };
+                let pass = match (any_fail, vac) {
                     (Some(f), Some(v)) => Some(self.lw.b.bin(BinOp::LogOr, f, v)),
                     (Some(f), None) => Some(f),
                     (None, Some(v)) => Some(v),
@@ -271,9 +275,13 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         self.lw.b.bin(BinOp::LogAnd, start, nm)
                     }
                 };
+                let mut bads = vec![inner.matched];
+                if lrm && let Some(v) = inner.vacuous {
+                    bads.push(v);
+                }
                 Some(Outcome {
                     matched,
-                    bads: vec![inner.matched],
+                    bads,
                     vacuous: None,
                     implication: false,
                     matched_vec: None,
@@ -534,8 +542,17 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     replay: None,
                 })
             }
-            Prop::Abort { cond, accept, p } => {
+            Prop::Abort {
+                cond,
+                accept,
+                sync,
+                p,
+            } => {
                 let c = self.lw.sampled_bit(*cond);
+                // 16.12.14: `accept_on` / `reject_on` look at the condition in every time step, not
+                // only at ticks. A process of its own watches it (`lower_async_abort`); a reject
+                // leaves a pending failure for the next tick to report.
+                let fp = (!*sync && self.lw.cx.lrm_assertions()).then(|| self.state_var("afail", 1));
                 let first = self.state.len();
                 let wfirst = self.writes.len();
                 let efirst = self.eos.len();
@@ -584,6 +601,23 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 }
                 if let Some(v) = inner.vacuous {
                     inner.vacuous = Some(self.lw.b.bin(BinOp::LogAnd, v, nc));
+                }
+                if let Some((fv, fr)) = fp {
+                    let state: Vec<(carc_ir::VarId, u32)> = self.state[first..].to_vec();
+                    let fail_var = (!*accept).then_some(fv);
+                    if !state.is_empty() {
+                        self.lw.cx.async_aborts.push(crate::expr::AsyncAbort {
+                            cond: *cond,
+                            state,
+                            fail: fail_var,
+                        });
+                    }
+                    if !*accept {
+                        inner.bads.push(fr);
+                        inner.extra.attempt_bads = false;
+                        let z = self.lw.b.uint(1, 0);
+                        self.writes.push((fv, z));
+                    }
                 }
                 Some(inner)
             }

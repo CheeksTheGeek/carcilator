@@ -2366,6 +2366,7 @@ fn build_def<'d>(
         eos: Vec::new(),
         cyc_drives: Vec::new(),
         dis_clears: Vec::new(),
+        async_aborts: Vec::new(),
         deferred: Vec::new(),
         deferred_labels: Default::default(),
         cyc_applied: Default::default(),
@@ -2625,6 +2626,20 @@ fn build_def<'d>(
         let b = BodyBuilder::new(&mut types);
         let mut lw = Lower::new(&mut cx, b);
         lw.lower_disable_clear(dc);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: ProcKind::Always,
+            sens: Sensitivity::Implicit,
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // Asynchronous `accept_on` / `reject_on`: a process per condition drops the live attempts.
+    for ab in std::mem::take(&mut cx.async_aborts) {
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        lw.lower_async_abort(ab);
         let body = lw.b.finish();
         let bid = def.bodies.push(body);
         def.procs.push(Process {
@@ -2900,6 +2915,7 @@ fn build_pkg<'d>(
         eos: Vec::new(),
         cyc_drives: Vec::new(),
         dis_clears: Vec::new(),
+        async_aborts: Vec::new(),
         deferred: Vec::new(),
         deferred_labels: Default::default(),
         cyc_applied: Default::default(),

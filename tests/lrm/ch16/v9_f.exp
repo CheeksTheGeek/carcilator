@@ -24,6 +24,7 @@ PASS 16.11.subroutine-call-once-per-match
 PASS 16.11.subroutine-call-argument-local-variable
 # probe lv_flow
 PASS 16.10.local-var-flows-through-concatenation
+# probe lv_or
 PASS 16.10.local-var-or-threads-keep-own-copy
 # probe inferred_disable
 PASS 16.14.7.inferred-disable-default-actual

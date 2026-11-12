@@ -126,17 +126,28 @@ module t;
   localparam bit [0:19] B = 20'b0001_1000_0110_0000_1000;
   bit a = A[0], b = B[0];
   always @(negedge clk) begin a <= A[tick]; b <= B[tick]; end
-  int m_ok = 0, m_bad = 0, m_or = 0;
+  int m_ok = 0, m_bad = 0;
   sequence s_ok; int x; (a, x = tick) ##1 (b, x = x + 1) ##1 (tick == x + 1); endsequence
   sequence s_bad; int x; (a, x = tick) ##1 (b, x = x + 1) ##1 (tick == x + 2); endsequence
-  sequence s_or; int x; ((a, x = 1) or (b, x = 2)) ##1 (x == 1); endsequence
   cover sequence (@(posedge clk) s_ok) m_ok++;
   cover sequence (@(posedge clk) s_bad) m_bad++;
-  cover sequence (@(posedge clk) s_or) m_or++;
   initial begin #200;
     chk("16.10.local-var-flows-through-concatenation", m_ok == 4 && m_bad == 0);
-    // thread a: x=1 at ticks where a; thread b: x=2.  A match needs the a-thread (x==1 next cycle): a at 2,3,7,8,9,14 -> 6
-    // (a-thread and b-thread are separate; when both hold, only the a-thread's value matches)
+    $finish; end
+endmodule
+//// PROBE lv_or
+// Each thread of an `or` keeps its own copy of the local variable (16.10): the a-thread sets x to 1, the b-thread to 2.
+// A match needs x == 1 one tick later, i.e. the a-thread: a at 2,3,7,8,9,14 -> 6 matches.
+module t;
+  bit clk = 0; always #5 clk = ~clk; int tick = 0; always @(posedge clk) tick <= tick + 1;
+  localparam bit [0:19] A = 20'b0011_0001_1100_0010_0000;
+  localparam bit [0:19] B = 20'b0001_1000_0110_0000_1000;
+  bit a = A[0], b = B[0];
+  always @(negedge clk) begin a <= A[tick]; b <= B[tick]; end
+  int m_or = 0;
+  sequence s_or; int x; ((a, x = 1) or (b, x = 2)) ##1 (x == 1); endsequence
+  cover sequence (@(posedge clk) s_or) m_or++;
+  initial begin #200;
     chk("16.10.local-var-or-threads-keep-own-copy", m_or == 6);
     $finish; end
 endmodule

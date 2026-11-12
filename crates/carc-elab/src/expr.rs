@@ -73,6 +73,8 @@ pub(crate) struct Cx<'a, 'd> {
     /// `disable iff` conditions of concurrent assertions, which abort the live attempts at once,
     /// also between two clock ticks (16.12.14): a process per assertion clears its state.
     pub dis_clears: Vec<DisClear<'d>>,
+    /// Asynchronous `accept_on` / `reject_on` conditions (`lower_async_abort`).
+    pub async_aborts: Vec<AsyncAbort<'d>>,
     /// Deferred assertions (`assert #0`, `assert final`) lowered so far: `defs` builds the process
     /// that runs their reports in the Reactive (or Postponed) region.
     pub deferred: Vec<DeferredSite<'d>>,
@@ -222,6 +224,15 @@ pub(crate) struct ForceSite<'d> {
     pub rhs: Expression<'d>,
     /// `assign`/`deassign` (10.6.1) instead of `force`/`release` (10.6.2).
     pub assign: bool,
+}
+
+/// An asynchronous `accept_on` / `reject_on` (IEEE 1800-2023 16.12.14): whenever `cond` holds, the
+/// attempts in `state` are dropped; for a reject they also leave `fail` set, to be reported at the
+/// next clock tick.
+pub(crate) struct AsyncAbort<'d> {
+    pub cond: sv_lang::Expression<'d>,
+    pub state: Vec<(carc_ir::VarId, u32)>,
+    pub fail: Option<carc_ir::VarId>,
 }
 
 /// The asynchronous abort of a concurrent assertion's attempts (`lower_disable_clear`).

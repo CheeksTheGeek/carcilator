@@ -56,7 +56,9 @@ fn has_range(s: &Seq<'_>) -> bool {
         Seq::And(a, b) | Seq::Or(a, b) | Seq::Intersect(a, b) | Seq::Within(a, b) => {
             has_range(a) || has_range(b)
         }
-        Seq::Throughout(_, s) | Seq::FirstMatch(s) | Seq::Match(s, _) => has_range(s),
+        Seq::Throughout(_, s) | Seq::FirstMatch(s) | Seq::Match(s, _) | Seq::Clocked(_, s) => {
+            has_range(s)
+        }
     }
 }
 
@@ -86,120 +88,301 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             .collect()
     }
 
+    /// A stage of a multiclocked assertion: property `q` on clock `c`, started by the hand-off
+    /// `h` from the stage being built. See `docs/sva-multiclock.md`.
+    pub(crate) fn stage(
+        &mut self,
+        c: usize,
+        q: &Prop<'d>,
+        h: ValueId,
+        strict: bool,
+    ) -> Option<Outcome> {
+        let (Some(&t), Some(clk)) = (self.ticks.get(c), self.clocks.get(c).cloned()) else {
+            self.fail("clock change outside a plain module-level concurrent assertion");
+            return None;
+        };
+        // The hand-off is a match of the upstream stage at its own tick.
+        let h = match self.cur_tick {
+            Some(u) => self.lw.b.bin(BinOp::LogAnd, h, u),
+            None => h,
+        };
+        self.nstages += 1;
+        let (pv, pr) = self.state_var("hand", 1);
+        let held = self.lw.b.bin(BinOp::LogOr, pr, h);
+        let zero = self.lw.b.uint(1, 0);
+        let (avail, next) = if strict {
+            (pr, self.lw.b.mux(t, h, held))
+        } else {
+            (held, self.lw.b.mux(t, zero, held))
+        };
+        // The synchroniser advances at every activation: it is not gated by the upstream tick.
+        self.gated_idx.insert(self.writes.len());
+        self.writes.push((pv, next));
+        let start = self.lw.b.bin(BinOp::LogAnd, avail, t);
+        let saved_clock = self.lw.clock.replace(clk);
+        let saved_base = self.age_base.take();
+        let saved_tick = self.cur_tick.replace(t);
+        let o = self.gated(t, |e| e.prop_out(q, start));
+        self.cur_tick = saved_tick;
+        self.age_base = saved_base;
+        self.lw.clock = saved_clock;
+        o
+    }
+
+    /// Build a stage under the tick bit `g`: its state advances, and its outcome counts, only at
+    /// ticks of its own clock.
+    pub(crate) fn gated(
+        &mut self,
+        g: ValueId,
+        f: impl FnOnce(&mut Self) -> Option<Outcome>,
+    ) -> Option<Outcome> {
+        let w0 = self.writes.len();
+        let n0 = self.nstages;
+        let mut o = f(self)?;
+        for i in w0..self.writes.len() {
+            if self.gated_idx.contains(&i) {
+                continue;
+            }
+            let (v, new) = self.writes[i];
+            let Some(&(_, w)) = self.state.iter().find(|(sv, _)| *sv == v) else {
+                self.fail("state of a multiclocked stage");
+                return None;
+            };
+            let ty = self.vty(w);
+            let old = self.lw.b.read(carc_ir::Place::Var(v), ty);
+            self.writes[i].1 = self.lw.b.mux(g, new, old);
+            self.gated_idx.insert(i);
+        }
+        // An outcome that composes the outcomes of later stages was gated piece by piece where
+        // its parts were made (`seq_out`, the implication's vacuity).
+        if self.nstages == n0 {
+            self.gate_outcome(&mut o, g);
+        }
+        Some(o)
+    }
+
+    fn gate_outcome(&mut self, o: &mut Outcome, g: ValueId) {
+        o.matched = self.lw.b.bin(BinOp::LogAnd, o.matched, g);
+        for b in o.bads.iter_mut() {
+            *b = self.lw.b.bin(BinOp::LogAnd, *b, g);
+        }
+        if let Some(v) = o.vacuous {
+            o.vacuous = Some(self.lw.b.bin(BinOp::LogAnd, v, g));
+        }
+        if let Some((v, w)) = o.matched_vec {
+            let m = self.mask(g, w);
+            o.matched_vec = Some((self.lw.b.bin(BinOp::And, v, m), w));
+        }
+        if let Some((v, w)) = o.fail_vec {
+            let m = self.mask(g, w);
+            o.fail_vec = Some((self.lw.b.bin(BinOp::And, v, m), w));
+        }
+        if let Some(r) = o.replay.take() {
+            o.replay = Some(
+                r.into_iter()
+                    .map(|x| self.lw.b.bin(BinOp::LogAnd, x, g))
+                    .collect(),
+            );
+        }
+        for n in [&mut o.extra.bad_n, &mut o.extra.matched_n] {
+            if let Some(v) = *n {
+                let m = self.lw.b.replicate(g, CNT_W);
+                *n = Some(self.lw.b.bin(BinOp::And, v, m));
+            }
+        }
+    }
+
+    /// A sequence used as a property: its matches, and the attempts that fail.
+    pub(crate) fn seq_out(&mut self, s: &Seq<'d>, start: ValueId) -> Option<Outcome> {
+        let mut o = self.seq_out_raw(s, start)?;
+        // In a multiclocked assertion the matches of the threads in flight count only at ticks
+        // of the clock of the stage the sequence belongs to.
+        if let Some(t) = self.cur_tick {
+            self.gate_outcome(&mut o, t);
+        }
+        Some(o)
+    }
+
+    fn seq_out_raw(&mut self, s: &Seq<'d>, start: ValueId) -> Option<Outcome> {
+        let s = crate::sva_ast::unwrap_first(s);
+        let eos_ages = self.eos_ages.take();
+        let Some(w) = width_of(latency(s)) else {
+            self.fail("sequence longer than the supported attempt window");
+            return None;
+        };
+        let seed = self.lift(start, w);
+        let kill = !self.all_matches;
+        self.count_req = self.all_matches && latency(s).is_none() && self.lw.cx.lrm_assertions();
+        self.cnt = false;
+        self.range_entries.clear();
+        self.guard_kills.clear();
+        let o = self.matcher_top(s, w, seed, kill)?;
+        let cnt = std::mem::take(&mut self.cnt);
+        let entries = std::mem::take(&mut self.range_entries);
+        let kills = std::mem::take(&mut self.guard_kills);
+        let matched = self.any(o.m);
+        if let Some((lo, hi)) = eos_ages
+            && w > 1
+        {
+            // Attempts inside the window that have not finished.
+            let mk = self.age_mask_pub(w, lo, Some(hi));
+            let open = self.lw.b.bin(BinOp::And, o.cont, mk);
+            let pending = self.any(open);
+            self.eos.push((pending, true));
+        }
+        let mut fail_vec = None;
+        let bads = if latency(s).is_none() {
+            // The attempts are merged: the sequence fails when no thread is left (the
+            // first element of `b[+]` is false, a guard killed the last thread).
+            let nm = self.lw.b.un(UnOp::Not, o.m);
+            let nc = self.lw.b.un(UnOp::Not, o.cont);
+            let t = self.lw.b.bin(BinOp::And, o.alive, nm);
+            let fail = self.lw.b.bin(BinOp::And, t, nc);
+            self.age_bits(fail, w)
+        } else if w > 1 && has_range(s) {
+            // Verilator rejects an attempt over a delay or repetition range only when its
+            // last endpoint has passed (V3AssertNfa keeps it in a ring until then), so an
+            // attempt stays pending until a match clears it or it reaches its last age.
+            // An attempt that has entered a range stays pending until a match clears
+            // it or it reaches its last age; one whose threads all died before any range
+            // fails at once, like a sequence without ranges.
+            let (pv, pr) = self.state_var("pend", w);
+            let (ev, er) = self.state_var("ent", w);
+            let ent_now = {
+                let zero = self.zero(w);
+                entries
+                    .iter()
+                    .fold(zero, |a, &b| self.lw.b.bin(BinOp::Or, a, b))
+            };
+            let entered = self.lw.b.bin(BinOp::Or, er, ent_now);
+            let one32 = self.lw.b.uint(32, 1);
+            let next_ent = self.lw.b.bin(BinOp::Shl, entered, one32);
+            self.writes.push((ev, next_ent));
+            let now = self.lw.b.bin(BinOp::Or, pr, ent_now);
+            let nm = self.lw.b.un(UnOp::Not, o.m);
+            let unmatched = self.lw.b.bin(BinOp::And, now, nm);
+            // A `throughout` guard that fails kills the threads of an attempt in flight:
+            // it fails then, not at its last endpoint.
+            let guard_killed = {
+                let zero = self.zero(w);
+                let k = kills
+                    .iter()
+                    .fold(zero, |a, &b| self.lw.b.bin(BinOp::Or, a, b));
+                self.lw.b.bin(BinOp::And, unmatched, k)
+            };
+            let survivors = {
+                let nk = self.lw.b.un(UnOp::Not, guard_killed);
+                self.lw.b.bin(BinOp::And, unmatched, nk)
+            };
+            let top = self.lw.b.uint(32, u64::from(w - 1));
+            let one = self.lw.b.uint(w, 1);
+            let last = self.lw.b.bin(BinOp::Shl, one, top);
+            let at_last = self.lw.b.bin(BinOp::And, unmatched, last);
+            let pend_fail = self.lw.b.bin(BinOp::Or, at_last, guard_killed);
+            let nc = self.lw.b.un(UnOp::Not, o.cont);
+            let ne = self.lw.b.un(UnOp::Not, entered);
+            let dead = self.lw.b.bin(BinOp::And, o.alive, nm);
+            let dead = self.lw.b.bin(BinOp::And, dead, nc);
+            let early = self.lw.b.bin(BinOp::And, dead, ne);
+            let fail = self.lw.b.bin(BinOp::Or, pend_fail, early);
+            let one32 = self.lw.b.uint(32, 1);
+            let nxt = self.lw.b.bin(BinOp::Shl, survivors, one32);
+            self.writes.push((pv, nxt));
+            if w > 32 {
+                fail_vec = Some((fail, w));
+            }
+            self.age_bits(fail, w)
+        } else {
+            let nm = self.lw.b.un(UnOp::Not, o.m);
+            let nc = self.lw.b.un(UnOp::Not, o.cont);
+            let t = self.lw.b.bin(BinOp::And, o.alive, nm);
+            let fail = self.lw.b.bin(BinOp::And, t, nc);
+            if w > 32 {
+                fail_vec = Some((fail, w));
+            }
+            self.age_bits(fail, w)
+        };
+        Some(Outcome {
+            matched,
+            bads,
+            vacuous: None,
+            implication: false,
+            matched_vec: (w > 1 && !cnt).then_some((o.m, w)),
+            fail_vec,
+            extra: Extra {
+                attempt_bads: true,
+                bad_n: None,
+                matched_n: cnt.then_some(o.m),
+            },
+            replay: None,
+        })
+    }
+
     pub(crate) fn prop_out(&mut self, p: &Prop<'d>, start: ValueId) -> Option<Outcome> {
         match p {
-            Prop::Seq(s) | Prop::Strength(s) => {
-                let s = crate::sva_ast::unwrap_first(s);
-                let eos_ages = self.eos_ages.take();
-                let Some(w) = width_of(latency(s)) else {
-                    self.fail("sequence longer than the supported attempt window");
-                    return None;
-                };
-                let seed = self.lift(start, w);
-                let kill = !self.all_matches;
-                self.count_req =
-                    self.all_matches && latency(s).is_none() && self.lw.cx.lrm_assertions();
-                self.cnt = false;
-                self.range_entries.clear();
-                self.guard_kills.clear();
-                let o = self.matcher_top(s, w, seed, kill)?;
-                let cnt = std::mem::take(&mut self.cnt);
-                let entries = std::mem::take(&mut self.range_entries);
-                let kills = std::mem::take(&mut self.guard_kills);
-                let matched = self.any(o.m);
-                if let Some((lo, hi)) = eos_ages
-                    && w > 1
-                {
-                    // Attempts inside the window that have not finished.
-                    let mk = self.age_mask_pub(w, lo, Some(hi));
-                    let open = self.lw.b.bin(BinOp::And, o.cont, mk);
-                    let pending = self.any(open);
-                    self.eos.push((pending, true));
-                }
-                let mut fail_vec = None;
-                let bads = if latency(s).is_none() {
-                    // The attempts are merged: the sequence fails when no thread is left (the
-                    // first element of `b[+]` is false, a guard killed the last thread).
-                    let nm = self.lw.b.un(UnOp::Not, o.m);
-                    let nc = self.lw.b.un(UnOp::Not, o.cont);
-                    let t = self.lw.b.bin(BinOp::And, o.alive, nm);
-                    let fail = self.lw.b.bin(BinOp::And, t, nc);
-                    self.age_bits(fail, w)
-                } else if w > 1 && has_range(s) {
-                    // Verilator rejects an attempt over a delay or repetition range only when its
-                    // last endpoint has passed (V3AssertNfa keeps it in a ring until then), so an
-                    // attempt stays pending until a match clears it or it reaches its last age.
-                    // An attempt that has entered a range stays pending until a match clears
-                    // it or it reaches its last age; one whose threads all died before any range
-                    // fails at once, like a sequence without ranges.
-                    let (pv, pr) = self.state_var("pend", w);
-                    let (ev, er) = self.state_var("ent", w);
-                    let ent_now = {
-                        let zero = self.zero(w);
-                        entries
-                            .iter()
-                            .fold(zero, |a, &b| self.lw.b.bin(BinOp::Or, a, b))
-                    };
-                    let entered = self.lw.b.bin(BinOp::Or, er, ent_now);
-                    let one32 = self.lw.b.uint(32, 1);
-                    let next_ent = self.lw.b.bin(BinOp::Shl, entered, one32);
-                    self.writes.push((ev, next_ent));
-                    let now = self.lw.b.bin(BinOp::Or, pr, ent_now);
-                    let nm = self.lw.b.un(UnOp::Not, o.m);
-                    let unmatched = self.lw.b.bin(BinOp::And, now, nm);
-                    // A `throughout` guard that fails kills the threads of an attempt in flight:
-                    // it fails then, not at its last endpoint.
-                    let guard_killed = {
-                        let zero = self.zero(w);
-                        let k = kills
-                            .iter()
-                            .fold(zero, |a, &b| self.lw.b.bin(BinOp::Or, a, b));
-                        self.lw.b.bin(BinOp::And, unmatched, k)
-                    };
-                    let survivors = {
-                        let nk = self.lw.b.un(UnOp::Not, guard_killed);
-                        self.lw.b.bin(BinOp::And, unmatched, nk)
-                    };
-                    let top = self.lw.b.uint(32, u64::from(w - 1));
-                    let one = self.lw.b.uint(w, 1);
-                    let last = self.lw.b.bin(BinOp::Shl, one, top);
-                    let at_last = self.lw.b.bin(BinOp::And, unmatched, last);
-                    let pend_fail = self.lw.b.bin(BinOp::Or, at_last, guard_killed);
-                    let nc = self.lw.b.un(UnOp::Not, o.cont);
-                    let ne = self.lw.b.un(UnOp::Not, entered);
-                    let dead = self.lw.b.bin(BinOp::And, o.alive, nm);
-                    let dead = self.lw.b.bin(BinOp::And, dead, nc);
-                    let early = self.lw.b.bin(BinOp::And, dead, ne);
-                    let fail = self.lw.b.bin(BinOp::Or, pend_fail, early);
-                    let one32 = self.lw.b.uint(32, 1);
-                    let nxt = self.lw.b.bin(BinOp::Shl, survivors, one32);
-                    self.writes.push((pv, nxt));
-                    if w > 32 {
-                        fail_vec = Some((fail, w));
-                    }
-                    self.age_bits(fail, w)
-                } else {
-                    let nm = self.lw.b.un(UnOp::Not, o.m);
-                    let nc = self.lw.b.un(UnOp::Not, o.cont);
-                    let t = self.lw.b.bin(BinOp::And, o.alive, nm);
-                    let fail = self.lw.b.bin(BinOp::And, t, nc);
-                    if w > 32 {
-                        fail_vec = Some((fail, w));
-                    }
-                    self.age_bits(fail, w)
-                };
+            Prop::Seq(s) | Prop::Strength(s) => self.seq_out(s, start),
+            Prop::Clocked(c, q) => self.stage(*c, q, start, false),
+            Prop::McSeq {
+                head,
+                overlap,
+                clock,
+                tail,
+            } => {
+                // Multiclocked sequence as a property (16.13.1): the head runs on the current
+                // clock; each match of it is handed to the next stage.
+                let oh = self.seq_out(head, start)?;
+                let ot = self.stage(*clock, tail, oh.matched, !*overlap)?;
+                let mut bads = oh.bads;
+                bads.extend(ot.bads);
                 Some(Outcome {
-                    matched,
+                    matched: ot.matched,
                     bads,
                     vacuous: None,
                     implication: false,
-                    matched_vec: (w > 1 && !cnt).then_some((o.m, w)),
-                    fail_vec,
+                    matched_vec: None,
+                    fail_vec: None,
+                    replay: None,
                     extra: Extra {
                         attempt_bads: true,
                         bad_n: None,
-                        matched_n: cnt.then_some(o.m),
+                        matched_n: ot.extra.matched_n,
                     },
+                })
+            }
+            Prop::Impl {
+                ante,
+                cons,
+                overlap,
+                followed: false,
+            } if matches!(**cons, Prop::Clocked(..)) => {
+                // `ante |-> @(c) q` / `ante |=> @(c) q`: the consequent starts at the nearest
+                // tick of `c` at (`|->`) or strictly after (`|=>`) the end of the antecedent.
+                let Prop::Clocked(c, q) = &**cons else {
+                    return None;
+                };
+                let Some(wa) = width_of(latency(ante)) else {
+                    self.fail("antecedent longer than the supported attempt window");
+                    return None;
+                };
+                let seed = self.lift(start, wa);
+                let oa = self.matcher_top(ante, wa, seed, false)?;
+                let any_a = self.any(oa.m);
+                let inner = self.stage(*c, q, any_a, !*overlap)?;
+                let vacuous = (wa == 1).then(|| {
+                    let nv = self.lw.b.un(UnOp::LogNot, any_a);
+                    match self.cur_tick {
+                        Some(t) => self.lw.b.bin(BinOp::LogAnd, nv, t),
+                        None => nv,
+                    }
+                });
+                Some(Outcome {
+                    matched: inner.matched,
+                    bads: inner.bads,
+                    vacuous,
+                    implication: true,
+                    matched_vec: inner.matched_vec,
+                    fail_vec: inner.fail_vec,
+                    extra: inner.extra,
                     replay: None,
                 })
             }

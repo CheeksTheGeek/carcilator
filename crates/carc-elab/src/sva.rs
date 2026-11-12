@@ -67,7 +67,9 @@ pub(crate) fn latency(s: &Seq<'_>) -> Bound {
         },
         Seq::And(a, b) | Seq::Or(a, b) | Seq::Intersect(a, b) => Some(latency(a)?.max(latency(b)?)),
         Seq::Within(_, r) => latency(r),
-        Seq::Throughout(_, s) | Seq::FirstMatch(s) | Seq::Match(s, _) => latency(s),
+        Seq::Throughout(_, s) | Seq::FirstMatch(s) | Seq::Match(s, _) | Seq::Clocked(_, s) => {
+            latency(s)
+        }
     }
 }
 
@@ -85,7 +87,9 @@ fn can_empty(s: &Seq<'_>) -> bool {
         Seq::And(a, b) | Seq::Intersect(a, b) => can_empty(a) && can_empty(b),
         Seq::Or(a, b) => can_empty(a) || can_empty(b),
         Seq::Within(l, r) => can_empty(l) && can_empty(r),
-        Seq::Throughout(_, s) | Seq::FirstMatch(s) | Seq::Match(s, _) => can_empty(s),
+        Seq::Throughout(_, s) | Seq::FirstMatch(s) | Seq::Match(s, _) | Seq::Clocked(_, s) => {
+            can_empty(s)
+        }
     }
 }
 
@@ -218,6 +222,16 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     pub age_base: Option<u32>,
     /// The age of every thread at the end of the top fragment of the last matcher, if fixed.
     pub top_exit_age: Option<u32>,
+    /// The clocks of a multiclocked assertion and their tick bits for this activation
+    /// (`docs/sva-multiclock.md`); empty for a singly clocked one.
+    pub clocks: Vec<carc_ir::EventExpr>,
+    pub ticks: Vec<ValueId>,
+    /// Indices into `writes` already gated by the stage that queued them.
+    pub(crate) gated_idx: std::collections::HashSet<usize>,
+    /// The tick bit of the clock of the stage being built (a multiclocked assertion).
+    pub cur_tick: Option<ValueId>,
+    /// Stages (clock changes) built so far.
+    pub(crate) nstages: u32,
 }
 
 /// An assertion local variable. A match item or initializer assigns it at one fixed age of the
@@ -262,6 +276,11 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             locals: HashMap::new(),
             age_base: Some(0),
             top_exit_age: None,
+            clocks: Vec::new(),
+            ticks: Vec::new(),
+            gated_idx: Default::default(),
+            cur_tick: None,
+            nstages: 0,
         }
     }
 
@@ -288,7 +307,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     }
 
     /// A 1-bit value replicated to every position.
-    fn mask(&mut self, bit: ValueId, w: u32) -> ValueId {
+    pub(crate) fn mask(&mut self, bit: ValueId, w: u32) -> ValueId {
         if w == 1 {
             bit
         } else if w <= 64 {
@@ -984,6 +1003,12 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     })
                 }
             },
+            Seq::Clocked(..) => {
+                self.fail(
+                    "a clocking event inside this sequence operator (IEEE 1800-2023 16.13.1)",
+                );
+                None
+            }
             Seq::Or(a, b) => {
                 let mut parts = Vec::new();
                 if let Some(f) = self.build(g, a) {

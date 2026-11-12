@@ -106,6 +106,23 @@ fn at_most_one(s: &Seq<'_>) -> bool {
     }
 }
 
+/// Does the sequence contain a clock change?
+pub(crate) fn has_clocked(s: &Seq<'_>) -> bool {
+    match s {
+        Seq::Bool(_) => false,
+        Seq::Clocked(..) => true,
+        Seq::Cat { lhs, rhs, .. } => {
+            lhs.as_ref().is_some_and(|l| has_clocked(l)) || has_clocked(rhs)
+        }
+        Seq::Rep { s, .. } | Seq::FirstMatch(s) | Seq::Match(s, _) | Seq::Throughout(_, s) => {
+            has_clocked(s)
+        }
+        Seq::And(a, b) | Seq::Or(a, b) | Seq::Intersect(a, b) | Seq::Within(a, b) => {
+            has_clocked(a) || has_clocked(b)
+        }
+    }
+}
+
 pub(crate) enum Seq<'d> {
     /// A boolean at one tick.
     Bool(Expression<'d>),
@@ -130,6 +147,10 @@ pub(crate) enum Seq<'d> {
     FirstMatch(Box<Seq<'d>>),
     /// `(s, x = e, ...)`: the match items run at each match of `s` (IEEE 1800-2023 16.10).
     Match(Box<Seq<'d>>, Vec<MatchItem<'d>>),
+    /// `@(c) s`: the sequence runs on clock `c` (an index into `Root::clocks`, IEEE 1800-2023
+    /// 16.13.1). Only meaningful as the right operand of a delay, where `mc_split` turns it into
+    /// a hand-off between stages.
+    Clocked(usize, Box<Seq<'d>>),
 }
 
 /// A sequence match item: an assertion local variable assignment `var = rhs`, or (`var` is `None`)
@@ -194,6 +215,17 @@ pub(crate) enum Prop<'d> {
     },
     /// `strong(s)` / `weak(s)`.
     Strength(Seq<'d>),
+    /// `@(c) p`: the property is evaluated on clock `c`, started at the nearest tick of `c` at or
+    /// after the point the enclosing operator reaches it (16.13.2-16.13.3).
+    Clocked(usize, Box<Prop<'d>>),
+    /// A multiclocked sequence used as a property: `head ##d @(clock) tail` (`overlap`: `##0`).
+    /// `tail` is a `Seq` or another `McSeq` (16.13.1).
+    McSeq {
+        head: Seq<'d>,
+        overlap: bool,
+        clock: usize,
+        tail: Box<Prop<'d>>,
+    },
 }
 
 /// What a property was wrapped in: clock, `disable iff`.
@@ -202,6 +234,8 @@ pub(crate) struct Root<'d> {
     pub prop: Prop<'d>,
     /// Local variables with a declaration initializer, set at the start of every attempt.
     pub local_inits: Vec<(sv_lang::Symbol<'d>, Expression<'d>)>,
+    /// The distinct clocking events of the assertion; clock 0 is the leading clock.
+    pub clocks: Vec<carc_ir::EventExpr>,
 }
 
 pub(crate) struct Parser<'x, 'a, 'b, 'd, 't, 's> {
@@ -212,6 +246,9 @@ pub(crate) struct Parser<'x, 'a, 'b, 'd, 't, 's> {
     frames: Vec<HashMap<String, Expression<'d>>>,
     pub failed: bool,
     local_inits: Vec<(sv_lang::Symbol<'d>, Expression<'d>)>,
+    clocks: Vec<carc_ir::EventExpr>,
+    /// The clock in scope at the node being parsed (clock flow, 16.13.3).
+    cur_clock: usize,
 }
 
 fn tok_text(n: Node<'_>) -> String {
@@ -224,6 +261,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
         trees: &'s [sv_lang::SyntaxTree],
         span: SourceSpan,
     ) -> Self {
+        let clocks = lw.clock.iter().cloned().collect();
         Parser {
             lw,
             trees,
@@ -231,7 +269,33 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             frames: Vec::new(),
             failed: false,
             local_inits: Vec::new(),
+            clocks,
+            cur_clock: 0,
         }
+    }
+
+    /// The id of the clocking event `tc` among the assertion's clocks.
+    fn clock_id(&mut self, tc: sv_lang::TimingControl<'d>) -> Option<usize> {
+        let ev = self.lw.event_expr(tc, self.span)?;
+        if let Some(i) = self.clocks.iter().position(|c| *c == ev) {
+            return Some(i);
+        }
+        self.clocks.push(ev);
+        Some(self.clocks.len() - 1)
+    }
+
+    /// `@(c) x` inside a sequence or property: parse `x` with `c` as the current clock.
+    fn under_clock<T>(
+        &mut self,
+        kids: &[SemNode<'d>],
+        f: impl FnOnce(&mut Self, SemNode<'d>) -> Option<T>,
+    ) -> Option<(usize, T)> {
+        let tc = kids.first()?.as_timing_control()?;
+        let c = self.clock_id(tc)?;
+        let saved = std::mem::replace(&mut self.cur_clock, c);
+        let r = f(self, *kids.get(1)?);
+        self.cur_clock = saved;
+        Some((c, r?))
     }
 
     pub(crate) fn fail(&mut self, what: &str) {
@@ -541,6 +605,14 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                     }
                 }
             }
+            AK::Clocking if kids.len() == 2 => {
+                let (c, s) = self.under_clock(&kids, |p, n| p.seq(n))?;
+                if c == self.cur_clock {
+                    Some(s)
+                } else {
+                    Some(Seq::Clocked(c, Box::new(s)))
+                }
+            }
             AK::FirstMatch => {
                 let inner = first_norm(self.seq(*kids.first()?)?);
                 // A sequence with an unbounded wait keeps one thread per attempt only when it can
@@ -659,7 +731,12 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
         let a = n.as_assertion_expr()?;
         let kids = a.children();
         if self.is_seq_node(n) {
-            return Some(Prop::Seq(self.seq(n)?));
+            let s = self.seq(n)?;
+            return if has_clocked(&s) {
+                self.mc_split(s)
+            } else {
+                Some(Prop::Seq(s))
+            };
         }
         match a.kind() {
             AK::Simple => {
@@ -755,10 +832,13 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 Some(Prop::If { cond, then, els })
             }
             AK::Clocking if kids.len() == 2 => {
-                // A nested clocking event is the assertion's own clock when it is the first one;
-                // others (multiclocked properties) are not supported.
-                self.fail("multiclocked property");
-                None
+                // Clock flow (16.13.3): an event equal to the clock in scope changes nothing.
+                let (c, p) = self.under_clock(&kids, |p, n| p.prop(n))?;
+                if c == self.cur_clock {
+                    Some(p)
+                } else {
+                    Some(Prop::Clocked(c, Box::new(p)))
+                }
             }
             AK::DisableIff => {
                 // `disable iff ($inferred_disable)`: the condition slang could not bind is the
@@ -821,6 +901,40 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
     }
 
     /// The `[m:n]` of `nexttime[n]`, `always[m:n]`, `s_eventually[m:n]` (and the unranged forms).
+    /// A sequence with clock changes as a property: `head ##d @(c) tail` becomes an `McSeq`
+    /// chain (16.13.1). A clock change is legal only as the right operand of `##0` / `##1`.
+    fn mc_split(&mut self, s: Seq<'d>) -> Option<Prop<'d>> {
+        if !has_clocked(&s) {
+            return Some(Prop::Seq(s));
+        }
+        match s {
+            Seq::Clocked(c, r) => Some(Prop::Clocked(c, Box::new(self.mc_split(*r)?))),
+            Seq::Cat {
+                lhs: Some(l),
+                min,
+                max,
+                rhs,
+            } if max == Some(min) && min <= 1 && !has_clocked(&l) => match *rhs {
+                Seq::Clocked(c, r) => Some(Prop::McSeq {
+                    head: *l,
+                    overlap: min == 0,
+                    clock: c,
+                    tail: Box::new(self.mc_split(*r)?),
+                }),
+                _ => {
+                    self.fail("multiclocked sequence shape");
+                    None
+                }
+            },
+            _ => {
+                self.fail(
+                    "multiclocked sequence shape (differently clocked operands combine only with ##0 and ##1)",
+                );
+                None
+            }
+        }
+    }
+
     fn temporal_range(&mut self, n: SemNode<'d>, op: i32) -> Option<(u32, Bound)> {
         let syn = self.op_syntax(n);
         let sel = syn.and_then(|s| {
@@ -887,6 +1001,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             disable,
             prop,
             local_inits,
+            clocks: std::mem::take(&mut self.clocks),
         })
     }
 }

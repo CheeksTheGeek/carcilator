@@ -40,6 +40,11 @@ PASS 37.12.scope-of-variable
 PASS 37.12.enclosing-module
 PASS 37.14.port-iteration
 PASS 37.13.port-direction
+PASS 37.26.struct-var
+PASS 37.26.struct-members
+PASS 37.26.struct-member-value
+PASS 37.19.bit-select
+PASS 37.19.part-select
 PASS 37.80.callback-handle
 PASS 37.80.remove-callback
 PASS 37.2.free-object

@@ -7,6 +7,8 @@ module t;
   typedef enum logic [1:0] {A, B, C} e_t;
   e_t en = C;
   wire [3:0] w4 = 4'h6;
+  typedef struct { logic [3:0] a; int b; } us_t;
+  us_t us = '{4'h9, 32'd77};
   logic [7:0] mem [0:3];
   logic [4:0] a5 = 5'b10101;
   wire [4:0] y5;

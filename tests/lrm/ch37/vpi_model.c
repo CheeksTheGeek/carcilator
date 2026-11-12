@@ -10,6 +10,7 @@ static int has(vpiHandle it, const char *name) {
   return found;
 }
 static int count(vpiHandle it) { int n = 0; vpiHandle h; if (!it) return 0; while ((h = vpi_scan(it))) { n++; vpi_free_object(h); } return n; }
+static vpiHandle H2(const char *n) { return vpi_handle_by_name((char *)n, 0); }
 static int ty(const char *n) { vpiHandle h = vpi_handle_by_name((char *)n, 0); return h ? vpi_get(vpiType, h) : -99; }
 static PLI_INT32 dummy(p_cb_data d) { return 0; }
 static PLI_INT32 probe(p_cb_data d) {
@@ -71,6 +72,14 @@ static PLI_INT32 probe(p_cb_data d) {
   CHK("37.12.enclosing-module", gv && ({ vpiHandle md = vpi_handle(vpiModule, gv); md && strcmp(vpi_get_str(vpiFullName, md), "t") == 0; }));
   CHK("37.14.port-iteration", u1 && count(vpi_iterate(vpiPort, u1)) == 2);
   CHK("37.13.port-direction", ({ vpiHandle a = vpi_handle_by_name("t.u1.a", 0), y = vpi_handle_by_name("t.u1.y", 0); a && y && vpi_get(vpiDirection, a) == vpiInput && vpi_get(vpiDirection, y) == vpiOutput; }));
+  vpiHandle us = H2("t.us");
+  CHK("37.26.struct-var", us && vpi_get(vpiType, us) == vpiStructVar);
+  CHK("37.26.struct-members", us && has(vpi_iterate(vpiMember, us), "a") && has(vpi_iterate(vpiMember, us), "b"));
+  { vpiHandle b = H2("t.us.b"); s_vpi_value x; x.format = vpiIntVal; if (b) vpi_get_value(b, &x); CHK("37.26.struct-member-value", b && x.value.integer == 77); }
+  { vpiHandle bs = H2("t.r8[1]"); s_vpi_value x; x.format = vpiIntVal; if (bs) vpi_get_value(bs, &x);
+    CHK("37.19.bit-select", bs && vpi_get(vpiType, bs) == vpiBitSelect && x.value.integer == 1); }
+  { vpiHandle ps = H2("t.r8[7:4]"); s_vpi_value x; x.format = vpiIntVal; if (ps) vpi_get_value(ps, &x);
+    CHK("37.19.part-select", ps && vpi_get(vpiType, ps) == vpiPartSelect && x.value.integer == 5 && vpi_get(vpiSize, ps) == 4); }
   s_cb_data cb; memset(&cb, 0, sizeof cb); cb.reason = cbAfterDelay;   s_vpi_time tm; tm.type = vpiSimTime; tm.high = 0; tm.low = 5; cb.time = &tm; cb.cb_rtn = dummy;
   vpiHandle cbh = vpi_register_cb(&cb);
   CHK("37.80.callback-handle", cbh && vpi_get(vpiType, cbh) == vpiCallback);

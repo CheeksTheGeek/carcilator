@@ -3,6 +3,8 @@ function automatic void chk(string id, bit ok);
   $display("%s %s", ok ? "PASS" : "FAIL", id);
 endfunction
 //// PROBE seq_formals
+// a is high at ticks 1,2,4,7.  m1: a ##2 a -> only (2,4).  m2: a ##[1:$] a -> pairs (1,2)(1,4)(1,7)(2,4)(2,7)(4,7)=6.
+// m3: a[+] -> ends 1,2 (from 1), 2, 4, 7 = 5.  m5: a ##[0:$] a = 6 + 4 same-tick = 10.  m6: a ##[1:3] a -> (1,2)(1,4)(2,4)(4,7)=4.
 module t;
   bit clk = 0; always #5 clk = ~clk; int tick = 0; always @(posedge clk) tick <= tick + 1;
   localparam bit [0:15] A = 16'b0110_1001_0000_0000;

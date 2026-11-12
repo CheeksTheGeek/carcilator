@@ -38,6 +38,8 @@ module t;
     $finish; end
 endmodule
 //// PROBE sampled_fns
+// v by tick k=0..9: 0 1 3 2 2 6 6 6 6 6.  $rose(lsb 0->1): k1.  $fell(lsb 1->0): k3.  $stable: k4,k6,k7,k8,k9 (5).
+// $changed: k1,k2,k3,k5 (4).  $rose(v[1]): v[1] is 0,0,1,1,1,1.. so k2 only.
 module t;
   bit clk = 0; always #5 clk = ~clk; int tick = 0; always @(posedge clk) tick <= tick + 1;
   localparam bit [3:0] V [16] = '{0,1,3,2,2,6,6,6,6,6,6,6,6,6,6,6};
@@ -92,7 +94,7 @@ module t;
     r1[tick] = $past(q, , en);
     if (tick == 0) yx = ($past(y) === 8'bx);
   end
-  initial begin #170;
+  initial begin #160;
     chk("16.9.3.past-default-is-declared-initial-value", r[0] == 10 && r[1] == 10 && r[2] == 10);
     chk("16.9.3.past2-gated-kth-prior-enabled-tick", r[3] == 10 && r[4] == 12 && r[5] == 12 && r[6] == 13);
     chk("16.9.3.past2-gated-later", r[7] == 15 && r[8] == 15 && r[9] == 15);

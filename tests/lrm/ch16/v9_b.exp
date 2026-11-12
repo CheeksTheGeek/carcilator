@@ -1,0 +1,7 @@
+# probe deferred_reactive
+PASS 16.4.observed-action-in-reactive-fail
+PASS 16.4.observed-action-in-reactive-cover
+# probe multiclock_seq
+PASS 16.13.1.multiclock-concat-next-strictly-later-tick
+PASS 16.13.2.multiclock-implication-fail-count
+PASS 16.13.2.multiclock-implication-pass-count

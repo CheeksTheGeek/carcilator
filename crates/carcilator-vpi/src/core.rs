@@ -42,6 +42,8 @@ pub enum Kind {
     /// Released: the magic word is cleared, so a second release is detected.
     Dead,
     Scope(usize),
+    /// A module port (`vpiPort`, clause 37.14): the table variable `var` seen as a port.
+    Port(usize),
     Var(Box<VarH>),
     Const(i32),
     Cb {
@@ -80,6 +82,11 @@ pub enum Kind {
     GenArr {
         parent: usize,
         base: String,
+    },
+    /// Ports of a scope.
+    PortIter {
+        items: Vec<usize>,
+        pos: usize,
     },
     /// Scopes and generate scope arrays (`vpiInternalScope`).
     MixIter {
@@ -144,6 +151,19 @@ pub fn gen_array_scopes(parent: usize, base: &str) -> Vec<usize> {
         .collect();
     v.sort();
     v.into_iter().map(|(_, c)| c).collect()
+}
+
+/// The ports of scope `s` (`vpiPort`), in declaration order.
+pub fn scope_ports(s: usize) -> Vec<usize> {
+    let Some(t) = vpi::table() else {
+        return Vec::new();
+    };
+    (0..t.vars.len())
+        .filter(|&i| {
+            let v = &t.vars[i];
+            v.scope == s && v.dir != vpi::Dir::None && !v.param && !v.name.contains('.')
+        })
+        .collect()
 }
 
 /// The indices of the generate scope array `parent.base`, ascending.

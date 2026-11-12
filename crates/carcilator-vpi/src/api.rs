@@ -245,7 +245,14 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
                 .map_or(std::ptr::null_mut(), |&i| new_handle(Kind::Const(i))),
             _ => std::ptr::null_mut(),
         },
+        vpiLowConn => match kind {
+            Some(Kind::Port(vi)) => var_handle(*vi).unwrap_or(std::ptr::null_mut()),
+            _ => std::ptr::null_mut(),
+        },
         vpiScope => match kind {
+            Some(Kind::Port(vi)) => {
+                vpi::table().map_or(std::ptr::null_mut(), |t| scope_handle(t.vars[*vi].scope))
+            }
             Some(Kind::Var(v)) => {
                 vpi::table().map_or(std::ptr::null_mut(), |t| scope_handle(t.vars[v.var].scope))
             }
@@ -452,6 +459,16 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             }
             _ => std::ptr::null_mut(),
         },
+        vpiPort => {
+            let Some(Kind::Scope(s)) = kind else {
+                return std::ptr::null_mut();
+            };
+            let items = scope_ports(*s);
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::PortIter { items, pos: 0 })
+        }
         vpiParameter => {
             if let Some(Kind::Scope(s)) = kind {
                 new_handle(Kind::VarIter {
@@ -501,6 +518,10 @@ pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
             *pos += 1;
             scope_handle(s)
         }),
+        Kind::PortIter { items, pos } => items.get(*pos).map(|&v| {
+            *pos += 1;
+            new_handle(Kind::Port(v))
+        }),
         Kind::MixIter { items, pos } => items.get(*pos).cloned().map(|m| {
             *pos += 1;
             match m {
@@ -544,6 +565,7 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                 }
                 Some(Kind::Var(v)) => var_type(v),
                 Some(Kind::GenArr { .. }) => vpiGenScopeArray,
+                Some(Kind::Port(_)) => vpiPort,
                 Some(Kind::Const(_)) => vpiConstant,
                 Some(Kind::Cb { .. }) => vpiCallback,
                 Some(Kind::Range { .. }) => vpiRange,
@@ -572,6 +594,25 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
             ));
             return vpiUndefined;
         }
+        vpiPortIndex => {
+            if let Some(Kind::Port(vi)) = &kind
+                && let Some(t) = vpi::table()
+            {
+                let sc = t.vars[*vi].scope;
+                return scope_ports(sc).iter().position(|x| x == vi).map_or(0, |p| p as i32);
+            }
+        }
+        vpiDirection | vpiScalar | vpiVector | vpiSize | vpiSigned
+            if matches!(kind, Some(Kind::Port(_))) =>
+        {
+            let Some(Kind::Port(vi)) = &kind else {
+                return vpiUndefined;
+            };
+            let Some(vh) = var_h(*vi) else {
+                return vpiUndefined;
+            };
+            return vpi_get_var_prop(property, &vh);
+        }
         vpiDirection | vpiScalar | vpiVector | vpiSize | vpiSigned => {
             let v = match &kind {
                 Some(Kind::Var(v)) => &**v,
@@ -585,24 +626,7 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                     return vpiUndefined;
                 }
             };
-            let Some(t) = vpi::table() else {
-                return vpiUndefined;
-            };
-            let info = &t.vars[v.var];
-            return match property {
-                vpiDirection => match info.dir {
-                    Dir::In => vpiInput,
-                    Dir::Out => vpiOutput,
-                    Dir::InOut => vpiInout,
-                    Dir::None => vpiNoDirection,
-                },
-                vpiScalar | vpiVector => {
-                    let scalar_like = info.packed.is_empty() || var_range(v).is_none();
-                    i32::from((property == vpiVector) ^ scalar_like)
-                }
-                vpiSize => var_size(v),
-                _ => i32::from(info.signed),
-            };
+            return vpi_get_var_prop(property, v);
         }
         _ => {}
     }
@@ -611,6 +635,28 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
         prop_name(property)
     ));
     vpiUndefined
+}
+
+/// `vpiDirection`, `vpiScalar`, `vpiVector`, `vpiSize` and `vpiSigned` of a variable or port.
+fn vpi_get_var_prop(property: i32, v: &VarH) -> i32 {
+    let Some(t) = vpi::table() else {
+        return vpiUndefined;
+    };
+    let info = &t.vars[v.var];
+    match property {
+        vpiDirection => match info.dir {
+            Dir::In => vpiInput,
+            Dir::Out => vpiOutput,
+            Dir::InOut => vpiInout,
+            Dir::None => vpiNoDirection,
+        },
+        vpiScalar | vpiVector => {
+            let scalar_like = info.packed.is_empty() || var_range(v).is_none();
+            i32::from((property == vpiVector) ^ scalar_like)
+        }
+        vpiSize => var_size(v),
+        _ => i32::from(info.signed),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -635,6 +681,11 @@ pub extern "C" fn vpi_get_str(property: i32, object: vpiHandle) -> *mut c_char {
         (vpiName, Kind::GenArr { base, .. }) => Some(base.clone()),
         (vpiFullName, Kind::GenArr { parent, base }) => t.map(|t| {
             format!("{}.{}", scope_fullname(&t.scopes[*parent].name), base)
+        }),
+        (vpiName, Kind::Port(vi)) => t.map(|t| t.vars[*vi].name.clone()),
+        (vpiFullName, Kind::Port(vi)) => t.map(|t| {
+            let v = &t.vars[*vi];
+            format!("{}.{}", scope_fullname(&t.scopes[v.scope].name), v.name)
         }),
         (vpiName, Kind::Var(v)) => t.map(|t| {
             let n = &t.vars[v.var].name;

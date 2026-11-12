@@ -1863,3 +1863,67 @@ fn a_wide_variable_filled_in_parts_is_accumulated_in_a_local() {
         "no accumulator local in the generated four-state body"
     );
 }
+
+/// lane v8-xlayout: a cluster function has one call site, its dirty-walk word, and is `#[inline(always)]` into it when its text is at most
+/// `DC_INLINE_MAX` bytes (EL2 at the LRM default: taken branches 202 M -> 184 M, decoder redirects 6.5 M -> 4.0 M, instructions -2.9 %; the
+/// call, the return, the callee-saved pushes and the fetch restart of every cluster run are gone). Bigger clusters keep the call: inlined, the
+/// two-state EL2 (32-step clusters, 7 KB median) runs 5 % slower, because the bit tests of the walk are then spread over the bodies.
+/// Native equals the interpreter with the rule on, off (`CARC_NO_DC_INLINE=1`) and capped (`CARC_DC_INLINE_MAX=1`); only the rule on has an
+/// inlined `dc<N>`.
+#[test]
+fn cluster_functions_are_inlined_into_the_dirty_walk_when_small() {
+    let _env = env_lock();
+    let name = "xpers_clusters";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let mut inlined = Vec::new();
+    // the rule "on" runs with the caller's environment (so `CARC_NO_DC_INLINE=1 cargo test` turns this check red)
+    let outer = (
+        std::env::var_os("CARC_NO_DC_INLINE"),
+        std::env::var_os("CARC_DC_INLINE_MAX"),
+    );
+    for (tag, set) in [
+        ("on", None),
+        ("off", Some(("CARC_NO_DC_INLINE", "1"))),
+        ("cap", Some(("CARC_DC_INLINE_MAX", "1"))),
+    ] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::set_var("CARC_XB_CHECK", "1");
+            if let Some((k, v)) = set {
+                std::env::set_var(k, v);
+            }
+        }
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, &format!("{name}_inl_{tag}"));
+        unsafe {
+            for (k, v) in [("CARC_NO_DC_INLINE", &outer.0), ("CARC_DC_INLINE_MAX", &outer.1)] {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+        assert_eq!(
+            want, got,
+            "{name} ({tag}): native differs from the interpreter"
+        );
+        let src = last_source();
+        let n = src
+            .lines()
+            .collect::<Vec<_>>()
+            .windows(3)
+            .filter(|w| {
+                w[0] == "#[inline(always)]"
+                    && w[1].starts_with("#[allow(")
+                    && w[2].starts_with("fn dc")
+                    && w[2].contains("(s: &mut D")
+            })
+            .count();
+        inlined.push((tag, n));
+    }
+    let n = |t: &str| inlined.iter().find(|x| x.0 == t).unwrap().1;
+    assert!(n("on") > 0, "no cluster function is inlined: {inlined:?}");
+    assert_eq!(n("off"), 0, "CARC_NO_DC_INLINE=1 still inlines: {inlined:?}");
+    assert_eq!(n("cap"), 0, "the size cap is ignored: {inlined:?}");
+}

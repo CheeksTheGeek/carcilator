@@ -1288,7 +1288,14 @@ fn dc_inline_on() -> bool {
 }
 
 /// The largest cluster function (bytes of generated source) that is inlined into its dirty-walk word.
-const DC_INLINE_MAX: usize = 24_000;
+const DC_INLINE_MAX: usize = 6_000;
+
+fn dc_inline_max() -> usize {
+    std::env::var("CARC_DC_INLINE_MAX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(DC_INLINE_MAX)
+}
 
 /// The most generated source one dirty-walk word (64 clusters) takes by inlining.
 const DW_INLINE_BUDGET: usize = 600_000;
@@ -9261,7 +9268,16 @@ fn plan_with(
                     }
                     if fixed.is_empty() && groups.len() > 1 {
                         let tail = a.split_off(marks_at);
-                        let _ = write!(a, "if {} {{ {tail} }} ", conds.join(" || "));
+                        let hint = match std::env::var("CARC_ANY_HINT").as_deref() {
+                            Ok("likely") => "carcilator_rt::native::quad::xh",
+                            Ok("unlikely") => "carcilator_rt::native::quad::xl",
+                            _ => "",
+                        };
+                        if hint.is_empty() {
+                            let _ = write!(a, "if {} {{ {tail} }} ", conds.join(" || "));
+                        } else {
+                            let _ = write!(a, "if {hint}({}) {{ {tail} }} ", conds.join(" || "));
+                        }
                     }
                 }
             } else {
@@ -9534,7 +9550,7 @@ fn plan_with(
             }
             let inl = if fname == format!("dc{c}")
                 && dc_inline_on()
-                && a.len() <= DC_INLINE_MAX
+                && a.len() <= dc_inline_max()
                 && *dw_inl.entry(c / 64).or_default() + a.len() <= DW_INLINE_BUDGET
             {
                 *dw_inl.entry(c / 64).or_default() += a.len();
@@ -9806,9 +9822,14 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                             );
                             continue;
                         }
+                        let cp = if std::env::var_os("CARC_DW_COLD").is_some() {
+                            "core::hint::cold_path(); "
+                        } else {
+                            ""
+                        };
                         let _ = writeln!(
                             body,
-                            "        {ind}if s.dm[{w}] & {bit:#x}u64 != 0 {{ s.dm[{w}] &= !{bit:#x}u64; dc{}(s, k); }}",
+                            "        {ind}if s.dm[{w}] & {bit:#x}u64 != 0 {{ {cp}s.dm[{w}] &= !{bit:#x}u64; dc{}(s, k); }}",
                             w * 64 + b,
                             bit = 1u64 << b
                         );

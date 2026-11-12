@@ -1289,6 +1289,10 @@ fn dc_inline_on() -> bool {
     std::env::var_os("CARC_NO_DC_INLINE").is_none()
 }
 
+/// The rule is for designs scheduled in small clusters (`cluster_steps`: 12 for the LRM default with X initial values): a cluster of 32 steps
+/// (two-state, `--x-initial 0`) is 7 KB at the median and runs 1 % slower, even capped, with its bodies between the walk's bit tests.
+const DC_INLINE_STEPS: usize = 16;
+
 /// The largest cluster function (bytes of generated source) that is inlined into its dirty-walk word.
 const DC_INLINE_MAX: usize = 6_000;
 
@@ -9543,6 +9547,7 @@ fn plan_with(
             }
             let inl = if fname == format!("dc{c}")
                 && dc_inline_on()
+                && cluster_steps() <= DC_INLINE_STEPS
                 && a.len() <= dc_inline_max()
                 && *dw_inl.entry(c / 64).or_default() + a.len() <= DW_INLINE_BUDGET
             {

@@ -1866,10 +1866,11 @@ fn a_wide_variable_filled_in_parts_is_accumulated_in_a_local() {
 
 /// lane v8-xlayout: a cluster function has one call site, its dirty-walk word, and is `#[inline(always)]` into it when its text is at most
 /// `DC_INLINE_MAX` bytes (EL2 at the LRM default: taken branches 202 M -> 184 M, decoder redirects 6.5 M -> 4.0 M, instructions -2.9 %; the
-/// call, the return, the callee-saved pushes and the fetch restart of every cluster run are gone). Bigger clusters keep the call: inlined, the
-/// two-state EL2 (32-step clusters, 7 KB median) runs 5 % slower, because the bit tests of the walk are then spread over the bodies.
-/// Native equals the interpreter with the rule on, off (`CARC_NO_DC_INLINE=1`) and capped (`CARC_DC_INLINE_MAX=1`); only the rule on has an
-/// inlined `dc<N>`.
+/// call, the return, the callee-saved pushes and the fetch restart of every cluster run are gone). Bigger clusters keep the call, and so does a
+/// design scheduled in clusters of 32 steps (two-state, `--x-initial 0`: generated code unchanged): inlined, the two-state EL2 (7 KB median)
+/// runs 1 to 5 % slower, because the bit tests of the walk are then spread over the bodies.
+/// Native equals the interpreter with the rule on, off (`CARC_NO_DC_INLINE=1`), capped (`CARC_DC_INLINE_MAX=1`) and with 32-step clusters
+/// (`CARC_CLUSTER=32`); only the rule on has an inlined `dc<N>`.
 #[test]
 fn cluster_functions_are_inlined_into_the_dirty_walk_when_small() {
     let _env = env_lock();
@@ -1880,11 +1881,13 @@ fn cluster_functions_are_inlined_into_the_dirty_walk_when_small() {
     let outer = (
         std::env::var_os("CARC_NO_DC_INLINE"),
         std::env::var_os("CARC_DC_INLINE_MAX"),
+        std::env::var_os("CARC_CLUSTER"),
     );
     for (tag, set) in [
         ("on", None),
         ("off", Some(("CARC_NO_DC_INLINE", "1"))),
         ("cap", Some(("CARC_DC_INLINE_MAX", "1"))),
+        ("big", Some(("CARC_CLUSTER", "32"))),
     ] {
         // SAFETY: the tests of this binary hold `env_lock`.
         unsafe {
@@ -1900,6 +1903,7 @@ fn cluster_functions_are_inlined_into_the_dirty_walk_when_small() {
             for (k, v) in [
                 ("CARC_NO_DC_INLINE", &outer.0),
                 ("CARC_DC_INLINE_MAX", &outer.1),
+                ("CARC_CLUSTER", &outer.2),
             ] {
                 match v {
                     Some(v) => std::env::set_var(k, v),
@@ -1933,4 +1937,5 @@ fn cluster_functions_are_inlined_into_the_dirty_walk_when_small() {
         "CARC_NO_DC_INLINE=1 still inlines: {inlined:?}"
     );
     assert_eq!(n("cap"), 0, "the size cap is ignored: {inlined:?}");
+    assert_eq!(n("big"), 0, "clusters of 32 steps are inlined: {inlined:?}");
 }

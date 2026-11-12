@@ -2167,3 +2167,65 @@ fn the_cold_functions_of_a_big_design_get_a_section_of_their_own() {
     assert!(!off.contains(attr), "CARC_NO_COLD_SECTION=1 still marks");
     assert!(!small.contains(attr), "a small design is marked");
 }
+
+/// Number of `f<k> |= ..` statements of the generated source: the change flags the comb clusters test at their boundaries.
+fn change_flag_tests(src: &str) -> usize {
+    let toks: Vec<&str> = src.split_whitespace().collect();
+    toks.windows(2)
+        .filter(|w| {
+            w[0].len() > 1
+                && w[0].starts_with('f')
+                && w[0][1..].chars().all(|c| c.is_ascii_digit())
+                && w[1] == "|="
+        })
+        .count()
+}
+
+/// lane v9-bp2s: the clusters are filled with the ready steps that read most from the cluster being filled
+/// (`fuse::activity_order`), so more of the values the steps pass to each other stay inside one cluster: fewer change
+/// flags at the cluster boundaries. Native equals the interpreter in the four-state default and with `--two-state`
+/// values, the X-present bitmap checked (`CARC_XB_CHECK`), at a cluster size of 3 steps; `CARC_NO_CL_AFF=1` (generation time)
+/// keeps the schedule's own order of the ready steps: the design's source then has more change flags and this fails.
+#[test]
+fn cluster_affinity_leaves_fewer_values_at_cluster_boundaries() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/bhtmask.sv");
+    let mut flags = Vec::new();
+    for off in [false, true] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::set_var("CARC_XB_CHECK", "1");
+            std::env::set_var("CARC_CLUSTER", "3");
+            if off {
+                std::env::set_var("CARC_NO_CL_AFF", "1");
+            } else {
+                std::env::remove_var("CARC_NO_CL_AFF");
+            }
+        }
+        for four in [true, false] {
+            let d = elaborate_with(&path, four, false);
+            let want = interp_x(&d);
+            let got = run_generated(
+                &d,
+                &format!("cl_aff_{}_{}", if off { "off" } else { "on" }, four),
+            );
+            assert_eq!(
+                want, got,
+                "bhtmask (affinity off: {off}, four-state: {four}): native differs from the interpreter"
+            );
+            if four {
+                flags.push(change_flag_tests(&last_source()));
+            }
+        }
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_NO_CL_AFF");
+        }
+    }
+    assert!(
+        flags[0] < flags[1],
+        "the cluster affinity left {} change flags, the schedule's order {}: the reducer does not see it",
+        flags[0],
+        flags[1]
+    );
+}

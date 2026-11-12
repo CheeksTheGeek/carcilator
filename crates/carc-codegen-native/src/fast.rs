@@ -3001,6 +3001,21 @@ impl<'a> Fast<'a> {
                 at.insert(*v, j);
             }
         }
+        // A branching unit (`CARC_NO_DQ_CFG=1`, generation time, keeps the old rule that any read keeps the shadow): the
+        // site (block, position) of every operation. A read of a target is safe when no store of that target can reach it
+        // (the hold arm of `if (en) q <= d; else q <= q;`, the reads of a branch no store precedes): it sees the old
+        // value, as it does against a shadow.
+        let cfg_mode = self.multi && std::env::var_os("CARC_NO_DQ_CFG").is_none();
+        let mut site: HashMap<ValueId, (BlockId, usize)> = HashMap::new();
+        if cfg_mode {
+            for (b, blk) in self.body.blocks.iter_enumerated() {
+                for (j, v) in blk.ops.iter().enumerate() {
+                    site.insert(*v, (b, j));
+                }
+            }
+        }
+        let mut read_sites: HashMap<(String, usize), Vec<(BlockId, usize)>> = HashMap::new();
+        let mut write_sites: HashMap<(String, usize), Vec<(BlockId, usize)>> = HashMap::new();
         let mut last_read: HashMap<(String, usize), usize> = HashMap::new();
         let mut first_write: HashMap<(String, usize), usize> = HashMap::new();
         for (id, vd) in self.body.values.iter_enumerated() {
@@ -3010,12 +3025,15 @@ impl<'a> Fast<'a> {
                         if let Root::QF(pre, v, _) | Root::Field(pre, v, _) = l.root
                             && !crate::stat::unsafe_dq("reads")
                         {
-                            match at.get(&id) {
-                                Some(j) => {
+                            match (at.get(&id), site.get(&id)) {
+                                (Some(j), _) => {
                                     let e = last_read.entry((pre, v)).or_insert(*j);
                                     *e = (*e).max(*j);
                                 }
-                                None => {
+                                (None, Some(st)) => {
+                                    read_sites.entry((pre, v)).or_default().push(*st);
+                                }
+                                (None, None) => {
                                     ok.remove(&(pre, v));
                                 }
                             }
@@ -3040,6 +3058,10 @@ impl<'a> Fast<'a> {
                                 } else if let Some(j) = at.get(&id) {
                                     let e = first_write.entry(k).or_insert(*j);
                                     *e = (*e).min(*j);
+                                } else if let Some(st) = site.get(&id) {
+                                    write_sites.entry(k).or_default().push(*st);
+                                } else if cfg_mode {
+                                    ok.remove(&k);
                                 }
                             }
                         }
@@ -3065,6 +3087,36 @@ impl<'a> Fast<'a> {
         for (k, r) in &last_read {
             if first_write.get(k).is_none_or(|w| r >= w) {
                 ok.remove(k);
+            }
+        }
+        // (a target read in a branching unit: no store of it reaches any read: the store is later in the same block, or
+        // in a block that is not reachable from the read's block (and the read's block is not on a cycle with a store))
+        if !read_sites.is_empty() {
+            // blocks reachable from each block through one edge or more
+            let nb = self.body.blocks.len();
+            let mut reach: HashMap<BlockId, std::collections::HashSet<BlockId>> = HashMap::new();
+            for (b, _) in self.body.blocks.iter_enumerated() {
+                let mut seen: std::collections::HashSet<BlockId> = Default::default();
+                let mut stack: Vec<BlockId> = self.body.successors(b);
+                while let Some(x) = stack.pop() {
+                    if seen.insert(x) {
+                        stack.extend(self.body.successors(x));
+                    }
+                }
+                reach.insert(b, seen);
+                debug_assert!(reach.len() <= nb);
+            }
+            for (k, reads) in &read_sites {
+                let ws = write_sites.get(k).map(Vec::as_slice).unwrap_or(&[]);
+                let bad = !crate::stat::unsafe_dq("cfg")
+                    && reads.iter().any(|(rb, rj)| {
+                        ws.iter().any(|(wb, wj)| {
+                            (wb == rb && wj < rj) || reach.get(wb).is_some_and(|s| s.contains(rb))
+                        })
+                    });
+                if bad {
+                    ok.remove(k);
+                }
             }
         }
         self.qin = ok;
@@ -4789,6 +4841,52 @@ impl<'a> Fast<'a> {
         }
     }
 
+    /// Is the constant `v` used only as label items of switches (a wildcard pattern)? `CARC_NO_XLABEL=1`
+    /// (generation time) keeps such a constant an X-birth.
+    fn xconst_label_only(&self, v: ValueId) -> bool {
+        if std::env::var_os("CARC_NO_XLABEL").is_some() {
+            return false;
+        }
+        for blk in self.body.blocks.iter() {
+            for &o in &blk.ops {
+                let mut uses = false;
+                self.body.values[o].op.operands(&mut |u| uses |= u == v);
+                if uses {
+                    return false;
+                }
+            }
+        }
+        let mut labels = 0;
+        for blk in self.body.blocks.iter() {
+            match &blk.term {
+                Terminator::Switch { value, cases, .. } => {
+                    if *value == v {
+                        return false;
+                    }
+                    for (l, _) in cases {
+                        for it in &l.items {
+                            match it {
+                                carc_ir::CaseItem::Value(i) if *i == v => labels += 1,
+                                carc_ir::CaseItem::Range(a, b) if *a == v || *b == v => {
+                                    return false;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                t => {
+                    let mut uses = false;
+                    t.operands(&mut |u| uses |= u == v);
+                    if uses {
+                        return false;
+                    }
+                }
+            }
+        }
+        labels > 0
+    }
+
     /// Is the constant `v` used only as one arm of `?:` operations whose condition and other arm
     /// are not that constant?
     fn xconst_mux_only(&self, v: ValueId) -> bool {
@@ -5973,6 +6071,9 @@ impl<'a> Fast<'a> {
                 } else if xfast() && self.bail.is_some() && self.xconst_mux_only(vid) {
                     // the select that picks this arm hands over to the four-state body (`Op::Mux`)
                     self.xarm.insert(vid);
+                } else if xfast() && self.xconst_label_only(vid) {
+                    // a `casez`/`casex` pattern or an unmatchable item: against a known selector (the fast body's inputs are
+                    // known) `case_cond` decides the match from the planes of the item and no X is created
                 } else {
                     xbirth(|| "constant with X or Z bits".into());
                 }

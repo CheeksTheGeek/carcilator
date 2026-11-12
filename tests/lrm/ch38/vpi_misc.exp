@@ -1,0 +1,11 @@
+PASS 38.20.handle-by-multi-index
+PASS 38.16.get-value-array
+PASS 38.35.put-value-array
+PASS 38.27.mcd-open
+PASS 38.28.mcd-printf
+PASS 38.26.mcd-name
+PASS 38.25.mcd-flush
+PASS 38.24.mcd-close
+PASS 38.28.mcd-file-contents
+PASS 38.5.flush
+PASS 38.30.vpi-printf

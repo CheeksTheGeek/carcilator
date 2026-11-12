@@ -481,11 +481,13 @@ pub fn read_bits(vh: &VarH) -> Option<BitVec> {
     let v = &t.vars[vh.var];
     // SAFETY: the accessor was generated for this world type; `a.w` is the running world.
     let full = unsafe { (v.get)(a.w.cast_const(), vh.elem) };
-    Some(if v.kind == VarKind::Str || (vh.bit_off == 0 && vh.bit_w == full.width()) {
-        full
-    } else {
-        full.sel(i64::from(vh.bit_off), vh.bit_w)
-    })
+    Some(
+        if v.kind == VarKind::Str || (vh.bit_off == 0 && vh.bit_w == full.width()) {
+            full
+        } else {
+            full.sel(i64::from(vh.bit_off), vh.bit_w)
+        },
+    )
 }
 
 /// Write `value` (its low `bit_w` bits) into the handle and let the kernel see the change.
@@ -733,6 +735,22 @@ fn move_future_cbs() {
             }
         }
     });
+}
+
+/// The `s_cb_data` a still-registered callback `id` was registered with (`vpi_get_cb_info`).
+pub fn cb_info(id: u64) -> Option<SCbData> {
+    st(|s| {
+        let mut all = s.cur.iter().flatten().chain(s.call.iter());
+        all.find(|e| e.id == id && e.valid)
+            .map(|e| e.data)
+            .or_else(|| {
+                s.future
+                    .values()
+                    .chain(s.next.values())
+                    .find(|e| e.id == id && e.valid)
+                    .map(|e| e.data)
+            })
+    })
 }
 
 /// `VerilatedVpiImp::cbNextDeadline`.
@@ -987,7 +1005,11 @@ pub(crate) fn var_type(vh: &VarH) -> i32 {
         return vpiParameter;
     }
     if vh.n_idx < v.unpacked.len() {
-        return if v.vkind == 9 { vpiNetArray } else { vpiRegArray };
+        return if v.vkind == 9 {
+            vpiNetArray
+        } else {
+            vpiRegArray
+        };
     }
     class_of(v)
 }

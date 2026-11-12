@@ -74,6 +74,13 @@ static PLI_INT32 probe(p_cb_data d) {
   rm.reason = cbAfterDelay; rm.time = &t2; rm.cb_rtn = removed_cb; vpiHandle h = vpi_register_cb(&rm);
   CHK("38.39.remove-cb-returns-1", h && vpi_remove_cb(h) == 1);
   reg_after(12, fin_cb);
+  CHK("38.3.compare-objects", vpi_compare_objects(H("t.a"), H("t.a")) == 1 && vpi_compare_objects(H("t.a"), H("t.b")) == 0);
+  CHK("38.7.get64", vpi_get64(vpiSize, H("t.a")) == 4);
+  { s_cb_data c2; memset(&c2, 0, sizeof c2); s_vpi_time t3; t3.type = vpiSimTime; t3.high = 0; t3.low = 20;
+    c2.reason = cbAfterDelay; c2.time = &t3; c2.cb_rtn = removed_cb; vpiHandle ch = vpi_register_cb(&c2);
+    s_cb_data got; memset(&got, 0, sizeof got); vpi_get_cb_info(ch, &got);
+    CHK("38.8.get-cb-info", got.reason == cbAfterDelay && got.cb_rtn == removed_cb);
+    vpi_remove_cb(ch); }
   return 0;
 }
 static PLI_INT32 start_all(p_cb_data d) { start_cb(d); probe(d); return 0; }

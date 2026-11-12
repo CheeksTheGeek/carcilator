@@ -386,7 +386,11 @@ fn value_to_bits(vh: &VarH, info: &VarInfo, value: &Value) -> Option<BitVec> {
                 // x and z (either case) put an unknown bit (clause 38.34 Table 38-4).
                 let mut acc = BitVec::zero(w);
                 for i in 0..w {
-                    let c = if (i as usize) < b.len() { b[b.len() - i as usize - 1] } else { b'0' };
+                    let c = if (i as usize) < b.len() {
+                        b[b.len() - i as usize - 1]
+                    } else {
+                        b'0'
+                    };
                     match c {
                         b'1' => acc.set_bit(i, carcilator_rt::native::Bit::One),
                         b'x' | b'X' => acc.set_bit(i, carcilator_rt::native::Bit::X),

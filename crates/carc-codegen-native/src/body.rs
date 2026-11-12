@@ -193,7 +193,9 @@ pub(crate) fn set_vpi_force(on: bool) {
 /// Does any body of the design `force` or `release`?
 pub(crate) fn design_has_force(d: &Design) -> bool {
     if VPI_FORCE.with(std::cell::Cell::get)
-        && d.defs.iter().any(|df| df.vars.iter().any(|v| v.attrs.public))
+        && d.defs
+            .iter()
+            .any(|df| df.vars.iter().any(|v| v.attrs.public))
     {
         return true;
     }

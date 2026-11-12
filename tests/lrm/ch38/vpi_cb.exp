@@ -1,5 +1,8 @@
 PASS 38.17.vlog-info
 PASS 38.39.remove-cb-returns-1
+PASS 38.3.compare-objects
+PASS 38.7.get64
+PASS 38.8.get-cb-info
 PASS 38.36.start-once-at-time-0
 PASS 38.36.value-change-fires-on-change-only
 PASS 38.36.value-change-value-format

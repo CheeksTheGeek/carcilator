@@ -1597,6 +1597,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         ty: TypeId,
     ) -> Option<ValueId> {
         let parent = sub.parent()?;
+        if matches!(parent.kind(), YK::Coverpoint | YK::CoverCross) {
+            return self.cov_item_method(e, sub, parent, ty);
+        }
         if parent.kind() != YK::CovergroupBody {
             return None;
         }
@@ -1658,6 +1661,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             "get_inst_coverage" => {
                 let real = self.b.types().real();
                 let r = self.cov_call_op(op::INST_COV, "", &[hv], real);
+                let sc = self.cov_konst(cov::SCOPE_GROUP);
+                self.cov_store_counts(e, |s, which| {
+                    let wv = s.cov_konst(which);
+                    let i32t = s.b.types().bits(32, false, false);
+                    s.cov_call_op(op::COUNTS, "", &[hv, sc, wv], i32t)
+                });
                 self.convert(r, ty)
             }
             "get_coverage" => {
@@ -1667,6 +1676,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let w = self.cov_konst(tw);
                 let tn = self.cov_type_name(cg);
                 let r = self.cov_call_op(op::TYPE_COV, &tn, &[m, w], real);
+                let sc = self.cov_konst(cov::SCOPE_GROUP);
+                self.cov_store_counts(e, |s, which| {
+                    let wv = s.cov_konst(which);
+                    let i32t = s.b.types().bits(32, false, false);
+                    s.cov_call_op(op::TCOUNTS, &tn, &[m, sc, wv], i32t)
+                });
                 self.convert(r, ty)
             }
             "start" | "stop" => {
@@ -1685,6 +1700,111 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 self.poison(ty)
             }
         })
+    }
+
+    /// The `(ref int covered, ref int total)` arguments of `get_coverage` / `get_inst_coverage`
+    /// (IEEE 1800-2023 19.9): when the call has them, `counts(0)` and `counts(1)` are stored.
+    fn cov_store_counts(
+        &mut self,
+        e: Expression<'d>,
+        mut counts: impl FnMut(&mut Self, u128) -> ValueId,
+    ) {
+        let ops = e.operands();
+        if ops.len() < 2 {
+            return;
+        }
+        for (k, a) in ops[ops.len() - 2..].iter().enumerate() {
+            let a = crate::defs::lvalue_of(*a);
+            // An omitted argument is filled with its (constant) default.
+            if a.kind() == EK::IntegerLiteral {
+                continue;
+            }
+            let Some((pl, pty)) = self.place(a) else {
+                continue;
+            };
+            let v = counts(self, k as u128);
+            let v = self.fit(v, pty);
+            self.b.write(pl, v, carc_ir::WriteKind::Blocking);
+        }
+    }
+
+    /// The `OPT` scope of a coverpoint or cross of a covergroup body (its index among the
+    /// items `cov_decl_*` declare), or `None` for one that is not declared.
+    fn cov_item_scope(&self, body: Symbol<'d>, item: Symbol<'d>) -> Option<u128> {
+        let (mut cps, mut crosses) = (0u128, 0u128);
+        let mut idx: std::collections::HashSet<sv_lang::SymbolId> = Default::default();
+        for m in body.members() {
+            match m.kind() {
+                YK::Coverpoint if cov_cp_ok(m) => {
+                    if m.id() == item.id() {
+                        return Some(cps);
+                    }
+                    idx.insert(m.id());
+                    cps += 1;
+                }
+                YK::CoverCross => {
+                    let all: Vec<_> = m.cover_cross_targets().collect();
+                    if all.is_empty() || !all.iter().all(|t| idx.contains(&t.id())) {
+                        continue;
+                    }
+                    if m.id() == item.id() {
+                        return Some(cov::SCOPE_CROSS + crosses);
+                    }
+                    crosses += 1;
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// `cg_inst.cp.get_coverage()` / `.get_inst_coverage()` (with the optional count arguments)
+    /// on a coverpoint or cross.
+    fn cov_item_method(
+        &mut self,
+        e: Expression<'d>,
+        sub: Symbol<'d>,
+        item: Symbol<'d>,
+        ty: TypeId,
+    ) -> Option<ValueId> {
+        let body = item.parent().filter(|b| b.kind() == YK::CovergroupBody)?;
+        let cg = body.parent().filter(|c| c.kind() == YK::CovergroupType)?;
+        let sp = e.source_range();
+        let scope = self.cov_item_scope(body, item)?;
+        let real = self.b.types().real();
+        let i32t = self.b.types().bits(32, false, false);
+        let sc = self.cov_konst(scope);
+        let name = sub.name();
+        match name {
+            "get_inst_coverage" => {
+                let recv = e.call_this_class()?;
+                let base = (recv.kind() == EK::MemberAccess)
+                    .then(|| recv.operands().first().copied())
+                    .flatten()?;
+                let h = self.expr(base);
+                let hv = self.cov_u128_of(h);
+                self.set_loc(sp);
+                let r = self.cov_call_op(op::ITEM_COV, "", &[hv, sc], real);
+                self.cov_store_counts(e, |s, which| {
+                    let wv = s.cov_konst(which);
+                    s.cov_call_op(op::COUNTS, "", &[hv, sc, wv], i32t)
+                });
+                Some(self.convert(r, ty))
+            }
+            "get_coverage" => {
+                let (merge, _) = self.cov_type_options(body);
+                let m = self.cov_konst(merge);
+                let tn = self.cov_type_name(cg);
+                self.set_loc(sp);
+                let r = self.cov_call_op(op::TITEM_COV, &tn, &[m, sc], real);
+                self.cov_store_counts(e, |s, which| {
+                    let wv = s.cov_konst(which);
+                    s.cov_call_op(op::TCOUNTS, &tn, &[m, sc, wv], i32t)
+                });
+                Some(self.convert(r, ty))
+            }
+            _ => None,
+        }
     }
 
     /// `cg.sample(args)` outside a class: evaluate the coverpoints here and hand the values to the

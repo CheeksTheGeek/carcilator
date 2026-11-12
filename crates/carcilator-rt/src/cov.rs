@@ -103,6 +103,15 @@ pub mod op {
     /// args `[h, cp, lo, hi, cond]`: `RANGE`, taken only when `cond` is nonzero (one candidate
     /// value of a bin's `with` clause, IEEE 1800-2023 19.5.1.1).
     pub const WRANGE: u16 = 37;
+    /// args `[h, scope, which]` -> covered (`which` 0) or total (1) bins of a coverpoint, a cross
+    /// (`SCOPE_CROSS + index`) or the whole instance (`SCOPE_GROUP`): `get_inst_coverage(c, t)`.
+    pub const COUNTS: u16 = 38;
+    /// text `[type name]`, args `[merge, scope, which]` -> the same, over every instance of the
+    /// type: `get_coverage(c, t)`.
+    pub const TCOUNTS: u16 = 39;
+    /// text `[type name]`, args `[merge, scope]` -> real: `get_coverage()` of one coverpoint or
+    /// cross over every instance of the type (19.11.3).
+    pub const TITEM_COV: u16 = 40;
 }
 
 /// `OPT` scope of the covergroup itself.
@@ -1301,6 +1310,47 @@ impl Inst {
         opt(&self.opts, OPT_WEIGHT, 1) as i64
     }
 
+    /// Covered and total bins of one item (`SCOPE_GROUP`: all items of the instance).
+    fn item_parts(&self, scope: u128) -> (u64, u64) {
+        let one = |(c, t): (f64, f64)| (c as u64, t as u64);
+        if scope == SCOPE_GROUP {
+            let mut r = (0, 0);
+            for p in self
+                .cps
+                .iter()
+                .map(Self::cp_parts)
+                .chain(self.crosses.iter().map(Self::cross_parts))
+            {
+                let (c, t) = one(p);
+                r = (r.0 + c, r.1 + t);
+            }
+            r
+        } else if scope >= SCOPE_CROSS {
+            self.crosses
+                .get((scope - SCOPE_CROSS) as usize)
+                .map_or((0, 0), |x| one(Self::cross_parts(x)))
+        } else {
+            self.cps
+                .get(scope as usize)
+                .map_or((0, 0), |c| one(Self::cp_parts(c)))
+        }
+    }
+
+    /// Weight of one item (the instance's own for `SCOPE_GROUP`).
+    fn item_weight(&self, scope: u128) -> i64 {
+        if scope == SCOPE_GROUP {
+            self.weight()
+        } else if scope >= SCOPE_CROSS {
+            self.crosses
+                .get((scope - SCOPE_CROSS) as usize)
+                .map_or(1, |x| opt(&x.opts, OPT_WEIGHT, 1) as i64)
+        } else {
+            self.cps
+                .get(scope as usize)
+                .map_or(1, |c| opt(&c.opts, OPT_WEIGHT, 1) as i64)
+        }
+    }
+
     fn coverage(&mut self) -> f64 {
         if !self.finished {
             self.finish();
@@ -1889,10 +1939,92 @@ impl CovDb {
                         .get(scope as usize)
                         .map_or((0.0, 0.0), Inst::cp_parts)
                 };
-                Ret::Real(if t == 0.0 { 0.0 } else { 100.0 * c / t })
+                let wt = if scope >= SCOPE_CROSS {
+                    inst.crosses
+                        .get((scope - SCOPE_CROSS) as usize)
+                        .map_or(1, |x| opt(&x.opts, OPT_WEIGHT, 1) as i64)
+                } else {
+                    inst.cps
+                        .get(scope as usize)
+                        .map_or(1, |c| opt(&c.opts, OPT_WEIGHT, 1) as i64)
+                };
+                Ret::Real(calculate(100.0 * c, t, wt))
             }
+            op::COUNTS => {
+                let Some(inst) = self.inst(arg(0)) else {
+                    return Ret::Int(0);
+                };
+                inst.finish();
+                let (c, t) = inst.item_parts(arg(1));
+                Ret::Int(if arg(2) == 0 { c } else { t })
+            }
+            op::TCOUNTS => {
+                let (c, t) = self.type_parts(field(text, 0), arg(0) != 0, arg(1));
+                Ret::Int(if arg(2) == 0 { c } else { t })
+            }
+            op::TITEM_COV => Ret::Real(self.type_item_coverage(field(text, 0), arg(0) != 0, arg(1))),
             _ => Ret::Void,
         }
+    }
+
+    /// Covered and total bins of an item over the instances of a type (merged: of the union).
+    fn type_parts(&mut self, tyname: &str, merge: bool, scope: u128) -> (u64, u64) {
+        let mut it = self.insts.iter_mut().filter(|i| i.tyname == tyname);
+        let Some(first) = it.next() else {
+            return (0, 0);
+        };
+        first.finish();
+        if merge {
+            let mut m = first.clone();
+            for o in it {
+                o.finish();
+                m.add_hits(o);
+            }
+            return m.item_parts(scope);
+        }
+        let mut r = first.item_parts(scope);
+        for o in it {
+            o.finish();
+            let (c, t) = o.item_parts(scope);
+            r = (r.0 + c, r.1 + t);
+        }
+        r
+    }
+
+    /// `get_coverage()` of one coverpoint or cross over the instances of a type: the average of
+    /// the instances' item coverage weighted by the item's weight there, or the coverage of the
+    /// merged item (IEEE 1800-2023 19.11.3).
+    fn type_item_coverage(&mut self, tyname: &str, merge: bool, scope: u128) -> f64 {
+        let mut it = self.insts.iter_mut().filter(|i| i.tyname == tyname);
+        let Some(first) = it.next() else {
+            return 0.0;
+        };
+        first.finish();
+        let wt = first.item_weight(scope);
+        if merge {
+            let mut m = first.clone();
+            for o in it {
+                o.finish();
+                m.add_hits(o);
+            }
+            let (c, t) = m.item_parts(scope);
+            return calculate(100.0 * c as f64, t as f64, wt);
+        }
+        let (mut sum, mut ws) = (0.0, 0.0);
+        let mut acc = |i: &Inst| {
+            let (c, t) = i.item_parts(scope);
+            if t != 0 {
+                let w = i.item_weight(scope) as f64;
+                sum += w * (c as f64 / t as f64);
+                ws += w;
+            }
+        };
+        acc(first);
+        for o in it {
+            o.finish();
+            acc(o);
+        }
+        calculate(100.0 * sum, ws, wt)
     }
 
     fn type_coverage(&mut self, tyname: &str, merge: bool, tweight: i64) -> f64 {

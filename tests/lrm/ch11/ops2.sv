@@ -261,3 +261,34 @@ module r_11_4_12_streaming_lrm_examples;
     {>>{p1, p2, p3, p4}} = up; `CHK("11.4.12-streaming-lrm-examples/unpack-array", p1 == 11'h111 && p2 == 11'h222 && p3 == 11'h333 && p4 == 11'h444)
   end
 endmodule
+//@rule 11.4.14.4-streaming-with-forms
+module r_11_4_14_4_streaming_with_forms;
+  byte d [4] = '{1, 2, 3, 4}; byte q [$] = '{10, 20, 30, 40, 50}; byte dy []; int i = 1, n = 2; logic [15:0] r; logic [31:0] r32;
+  initial begin
+    r = {>>{d with [2:3]}}; `CHK("11.4.14.4-streaming-with-forms/fixed-colon", r == 16'h0304)
+    r = {>>{d with [i +: 2]}}; `CHK("11.4.14.4-streaming-with-forms/fixed-runtime-start", r == 16'h0203)
+    r = {>>{d with [3 -: 2]}}; `CHK("11.4.14.4-streaming-with-forms/fixed-minus", r == 16'h0304)
+    r = {>>{d with [2]}}; `CHK("11.4.14.4-streaming-with-forms/fixed-single", r == 16'h0300)
+    r = {>>{q with [1 +: 2]}}; `CHK("11.4.14.4-streaming-with-forms/queue-plus", r == 16'h141e)
+    r = {>>{q with [n:3]}}; `CHK("11.4.14.4-streaming-with-forms/queue-runtime-bounds", r == 16'h1e28)
+    r = {>>{q with [4 -: 2]}}; `CHK("11.4.14.4-streaming-with-forms/queue-minus", r == 16'h2832)
+    r = {>>{q with [i]}}; `CHK("11.4.14.4-streaming-with-forms/queue-single", r == 16'h1400)
+    r32 = {<<byte{q with [0 +: 4]}}; `CHK("11.4.14.4-streaming-with-forms/reverse-bytes", r32 == 32'h281e140a)
+    dy = new[3]; dy = '{7, 8, 9}; r = {>>{dy with [0 +: 2]}}; `CHK("11.4.14.4-streaming-with-forms/dynamic", r == 16'h0708)
+    r = {>>{8'hAA, q with [1 +: 1]}}; `CHK("11.4.14.4-streaming-with-forms/mixed-operands", r == 16'hAA14)
+  end
+endmodule
+//@rule 11.4.14.4-streaming-with-oob-default
+module r_11_4_14_4_streaming_with_oob_default;
+  byte q [$] = '{10, 20, 30, 40, 50}; logic [47:0] r;
+  // a range past the end streams the whole array and then nonexistent-entry values (Table 7-1)
+  initial begin r = {>>{q with [3 +: 4], 8'hAA}}; `CHK("11.4.14.4-streaming-with-oob-default", r == 48'h2832_0000_AA00) end
+endmodule
+//@rule 11.4.14.4-streaming-with-unpack
+module r_11_4_14_4_streaming_with_unpack;
+  byte q [$]; byte stream [$] = '{1, 2, 3, 4, 5, 6}; int len = 3; byte head, tail;
+  initial begin
+    {>>byte{head, q with [0 +: len], tail}} = stream;
+    `CHK("11.4.14.4-streaming-with-unpack", head == 1 && q.size() == 3 && q[0] == 2 && q[1] == 3 && q[2] == 4 && tail == 5)
+  end
+endmodule

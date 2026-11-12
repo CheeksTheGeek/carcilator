@@ -2672,16 +2672,86 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let slice = e.streaming_slice_size().unwrap_or(0) as u32;
         let mut args = Vec::new();
         for st in e.streams() {
-            if st.with_expr().is_some() {
-                self.unsup(sp, "streaming with an array slice");
-                return None;
-            }
-            let v = self.expr(st.operand());
+            let v = match st.with_expr() {
+                Some(w) => self.stream_with_slice(st.operand(), w, sp)?,
+                None => self.expr(st.operand()),
+            };
             args.push(carc_ir::Arg::Val(v));
         }
         self.set_loc(sp);
         let stt = self.b.types().string();
         Some(self.sys_emit(stt, carc_ir::SysFn::StreamPack { slice }, args))
+    }
+
+    /// The elements `array with [range]` selects, for packing (LRM 11.4.14.4: "it behaves the
+    /// same as an array slice"): `[a : b]`, `[a +: n]`, `[a -: n]` or a single index. A queue or
+    /// dynamic array gives the clamped queue slice (run-time bounds); a fixed-size array a slice
+    /// of constant (or `i +: n`) bounds. `None` after reporting what is unsupported.
+    fn stream_with_slice(
+        &mut self,
+        operand: Expression<'d>,
+        w: Expression<'d>,
+        sp: SourceSpan,
+    ) -> Option<ValueId> {
+        let Some((bp, bty)) = self.place(operand) else {
+            return None;
+        };
+        let int = self.b.types().bits(32, true, false);
+        if matches!(
+            self.b.types().get(bty),
+            carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
+        ) {
+            self.queue_stack.push(bp.clone());
+            let (lo, hi) = if w.kind() == EK::RangeSelect {
+                let (l, r) = (self.expr(w.range_left()?), self.expr(w.range_right()?));
+                let (l, r) = (self.convert(l, int), self.convert(r, int));
+                match w.range_selection_kind().unwrap_or(0) {
+                    1 => {
+                        let (one, n) = (self.b.sint(32, 1), self.b.bin(BinOp::Add, l, r));
+                        (l, self.b.bin(BinOp::Sub, n, one))
+                    }
+                    2 => {
+                        let (one, n) = (self.b.sint(32, 1), self.b.bin(BinOp::Sub, l, r));
+                        (self.b.bin(BinOp::Add, n, one), l)
+                    }
+                    _ => (l, r),
+                }
+            } else {
+                // `[i]` binds as an element select of the array: the index is its selector
+                let i = self.expr(w.selector()?);
+                let i = self.convert(i, int);
+                (i, i)
+            };
+            self.queue_stack.pop();
+            self.set_loc(sp);
+            return Some(self.b.emit(
+                bty,
+                Op::Agg {
+                    op: carc_ir::AggOp::Slice,
+                    target: bp,
+                    args: vec![lo, hi],
+                    with: None,
+                },
+            ));
+        }
+        if w.kind() == EK::RangeSelect
+            && let Some(wt) = w.expr_type()
+            && let Ok(sty) = self.lty(&wt)
+            && let Some(v) = self.unpacked_slice(w, operand, sty)
+        {
+            return Some(v);
+        }
+        if w.kind() != EK::RangeSelect
+            && let carc_ir::Type::Unpacked { elem, .. } = self.b.types().get(bty).clone()
+        {
+            // `a with [i]`: the one element
+            let i = self.expr(w.selector()?);
+            let i = self.convert(i, int);
+            self.set_loc(sp);
+            return Some(self.b.read(BodyBuilder::index(bp, i), elem));
+        }
+        self.unsup(sp, "streaming with an array slice of this form");
+        None
     }
 
     /// `(leaf width, dims)` of an array type `ty` of integral leaves: the dimensions outermost

@@ -1981,6 +1981,7 @@ fn main() {{
         return unsup("a testbench needs the static partition");
     }
     let (s, pre_rs, groups) = crate::qsplit::apply(s, pre_rs, groups)?;
+    let s = crate::hier::huge_text_main(s);
     Ok(Emitted {
         main_rs: crate::modsplit::split_modules(prune_notifies(s)),
         groups,

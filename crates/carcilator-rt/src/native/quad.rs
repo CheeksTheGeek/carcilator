@@ -1353,6 +1353,164 @@ fn xw_dump() {
     }
 }
 
+/// `CARC_XUNIT` (generation time, measurement only): per unit and body (fast / four-state) the runs, and the runs in which no
+/// input (value or unknown plane) differs from the previous run of the unit (a run that cannot change any output).
+#[derive(Default)]
+struct XuC {
+    last: Vec<(Vec<u8>, Vec<u8>)>,
+    /// [fast runs, fast runs with no input changed, four-state runs, four-state runs with no input changed,
+    /// four-state runs in which only unknown planes changed]
+    n: [u64; 5],
+}
+
+static XU: std::sync::Mutex<Option<std::collections::BTreeMap<usize, XuC>>> =
+    std::sync::Mutex::new(None);
+
+/// Entry of unit `id` (`slow`: it takes its four-state body): `ins` are the planes of its inputs.
+pub fn xu_enter(id: usize, slow: bool, ins: &[(&[u8], &[u8])]) {
+    let mut g = XU.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(|| {
+        super::kernel::at_exit(xu_dump);
+        Default::default()
+    });
+    let e = m.entry(id).or_default();
+    let first = e.last.is_empty();
+    if first {
+        e.last = ins.iter().map(|(a, b)| (a.to_vec(), b.to_vec())).collect();
+    }
+    let (mut vch, mut xch) = (first, false);
+    if !first {
+        for (i, (a, b)) in ins.iter().enumerate() {
+            if e.last[i].0 != *a {
+                vch = true;
+                e.last[i].0.clear();
+                e.last[i].0.extend_from_slice(a);
+            }
+            if e.last[i].1 != *b {
+                xch = true;
+                e.last[i].1.clear();
+                e.last[i].1.extend_from_slice(b);
+            }
+        }
+    }
+    let same = !vch && !xch;
+    if slow {
+        e.n[2] += 1;
+        e.n[3] += u64::from(same);
+        e.n[4] += u64::from(!vch && xch);
+    } else {
+        e.n[0] += 1;
+        e.n[1] += u64::from(same);
+    }
+}
+
+fn xu_dump() {
+    let g = XU.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(m) = g.as_ref() else { return };
+    for (id, e) in m {
+        if e.n[2] > 0 {
+            eprintln!(
+                "XU unit={id} fast={} fast_same={} slow={} slow_same={} slow_unk_only={}",
+                e.n[0], e.n[1], e.n[2], e.n[3], e.n[4]
+            );
+        }
+    }
+}
+
+/// `CARC_XCENSUS` (generation time, measurement only): per bit of the X-present bitmap the samples (one per evaluation) in
+/// which it was set, the turns on and the turns off between consecutive samples, and the first and last sample it was set.
+#[derive(Default)]
+struct XcS {
+    samples: u64,
+    prev: Vec<u8>,
+    on: Vec<u64>,
+    off: Vec<u64>,
+    set: Vec<u64>,
+    first: Vec<u64>,
+    last: Vec<u64>,
+    names: &'static [&'static str],
+    /// number of set bits per sample, summed (the mean X-present population)
+    pop: u64,
+    /// samples with no bit set
+    clean: u64,
+}
+
+static XC: std::sync::Mutex<Option<XcS>> = std::sync::Mutex::new(None);
+
+/// One sample of the bitmap (`CARC_XCENSUS`).
+pub fn xc_sample(xb: &[u8], names: &'static [&'static str]) {
+    let mut g = XC.lock().unwrap_or_else(|e| e.into_inner());
+    let c = g.get_or_insert_with(|| {
+        super::kernel::at_exit(xc_dump);
+        let n = names.len();
+        XcS {
+            prev: vec![0; xb.len()],
+            on: vec![0; n],
+            off: vec![0; n],
+            set: vec![0; n],
+            first: vec![u64::MAX; n],
+            last: vec![0; n],
+            names,
+            ..Default::default()
+        }
+    });
+    c.samples += 1;
+    let t = c.samples;
+    let mut pop = 0u64;
+    for (i, (&now, was)) in xb.iter().zip(c.prev.iter_mut()).enumerate() {
+        let ch = now ^ *was;
+        if now == 0 && ch == 0 {
+            continue;
+        }
+        pop += u64::from(now.count_ones());
+        for k in 0..8 {
+            let b = i * 8 + k;
+            if b >= c.set.len() {
+                break;
+            }
+            let m = 1u8 << k;
+            if now & m != 0 {
+                c.set[b] += 1;
+                if c.first[b] == u64::MAX {
+                    c.first[b] = t;
+                }
+                c.last[b] = t;
+            }
+            if ch & m != 0 {
+                if now & m != 0 {
+                    c.on[b] += 1;
+                } else {
+                    c.off[b] += 1;
+                }
+            }
+        }
+        *was = now;
+    }
+    c.pop += pop;
+    if pop == 0 {
+        c.clean += 1;
+    }
+}
+
+fn xc_dump() {
+    let g = XC.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(c) = g.as_ref() else { return };
+    eprintln!(
+        "XCSUM samples={} clean_samples={} mean_population={:.1}",
+        c.samples,
+        c.clean,
+        c.pop as f64 / c.samples.max(1) as f64
+    );
+    for b in 0..c.set.len() {
+        if c.set[b] > 0 {
+            eprintln!(
+                "XCVAR set={} on={} off={} first={} last={} name={}",
+                c.set[b], c.on[b], c.off[b], c.first[b], c.last[b], c.names[b]
+            );
+        }
+    }
+}
+
 /// Print the counts of [`xs_hit`], the most four-state runs first.
 pub fn xs_dump() {
     use std::sync::atomic::Ordering::Relaxed;

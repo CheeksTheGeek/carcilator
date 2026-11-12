@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! `hugetext::remap` replaces the process's own text mapping: everything must keep running afterwards (lane v8-xlive).
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_range_is_replaced_by_a_copy_at_the_same_address() {
+    const HP: usize = 2 << 20;
+    // SAFETY: the mapping is the test's own; the range handed to `replace` is inside it and 2 MB aligned.
+    unsafe {
+        let raw = libc::mmap(
+            std::ptr::null_mut(),
+            4 * HP,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        );
+        assert_ne!(raw, libc::MAP_FAILED);
+        let lo = (raw as usize).div_ceil(HP) * HP;
+        let len = 2 * HP;
+        for i in 0..len {
+            *((lo + i) as *mut u8) = (i % 251) as u8;
+        }
+        // code too: `mov eax, 42; ret` at the start of the range, run through the range before and after
+        let code = [0xb8u8, 42, 0, 0, 0, 0xc3];
+        std::ptr::copy_nonoverlapping(code.as_ptr(), lo as *mut u8, code.len());
+        libc::mprotect(
+            lo as *mut libc::c_void,
+            len,
+            libc::PROT_READ | libc::PROT_EXEC,
+        );
+        let f: extern "C" fn() -> i32 = std::mem::transmute(lo);
+        assert_eq!(f(), 42);
+        let r = carcilator_rt::hugetext::replace(lo, len, libc::PROT_READ | libc::PROT_EXEC);
+        eprintln!("replace: {r:?}");
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(f(), 42, "the code still runs from the replaced range");
+        for i in (6..len).step_by(4093) {
+            assert_eq!(*((lo + i) as *const u8), (i % 251) as u8, "byte {i}");
+        }
+        // protection is as asked: the range is still executable and not writable
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+        let line = maps
+            .lines()
+            .find(|l| l.starts_with(&format!("{lo:x}-")))
+            .unwrap_or_else(|| panic!("no mapping starts at {lo:x}:\n{maps}"));
+        assert!(
+            line.split_whitespace().nth(1).unwrap().starts_with("r-x"),
+            "{line}"
+        );
+        libc::munmap(raw, 4 * HP);
+    }
+}
+
+#[test]
+fn the_process_keeps_running_after_its_text_is_remapped() {
+    let done = carcilator_rt::hugetext::remap();
+    // allocation, formatting, a thread, a caught panic (unwinding reads the text's tables) and a second remap
+    let v: Vec<u64> = (0..1000).collect();
+    assert_eq!(v.iter().sum::<u64>(), 499_500);
+    assert_eq!(
+        std::thread::spawn(|| format!("{}", 42)).join().unwrap(),
+        "42"
+    );
+    assert!(std::panic::catch_unwind(|| panic!("expected")).is_err());
+    let again = carcilator_rt::hugetext::remap();
+    eprintln!("remapped: {done}, again: {again}");
+}
+
+#[test]
+fn the_run_time_switch_leaves_the_text_alone() {
+    // SAFETY: the other tests of this binary only read the variable through `remap`, and tolerate it being set.
+    unsafe { std::env::set_var("CARC_NO_HUGE_TEXT", "1") };
+    assert!(!carcilator_rt::hugetext::remap());
+    unsafe { std::env::remove_var("CARC_NO_HUGE_TEXT") };
+}

@@ -621,7 +621,43 @@ fn dual_unit(
     };
     let attribute = std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2");
     let fast_call = format!("{name}_f({call})");
-    let sel = if attribute && !tests.is_empty() {
+    // `CARC_XUNIT=1` (generation time, measurement only; lane v8-xlive): per unit, how often it ran with an input changed since its
+    // previous run and how often with none (`quad::xu_enter`), for the fast and the four-state body separately.
+    let xunit = std::env::var_os("CARC_XUNIT").is_some();
+    let xu_ins: String = if xunit {
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        rd.iter()
+            .filter(|(pre, v, o)| {
+                pre == "s"
+                    && *o == def
+                    && crate::fast::nat_array(d, *o, carc_ir::VarId::new(*v)).is_none()
+                    && crate::fast::quad_arr(d, *o, carc_ir::VarId::new(*v)).is_none()
+                    && seen.insert(*v)
+            })
+            .map(|(_, v, _)| {
+                let px = crate::fast::plane_x(*v).map_or("&[][..]".to_string(), |(x, _, _)| {
+                    format!("carcilator_rt::native::quad::xw_raw(&{x})")
+                });
+                format!(
+                    "(carcilator_rt::native::quad::xw_raw(&{}), {px}),",
+                    crate::fast::plane_val(*v)
+                )
+            })
+            .collect()
+    } else {
+        String::new()
+    };
+    let sel = if xunit && !attribute {
+        let id: String = name.rsplit('_').next().unwrap_or("0").to_string();
+        let cond = if tests.is_empty() {
+            "false".to_string()
+        } else {
+            guard_text(&tests, &bit_tests)
+        };
+        format!(
+            "let sl = {cond}; carcilator_rt::native::quad::xu_enter({id}, sl, &[{xu_ins}]); if sl {{ {name}_s({call}) }} else {{ {fast_call} }}"
+        )
+    } else if attribute && !tests.is_empty() {
         format!(
             "if carcilator_rt::native::quad::xs_run(\"{name}\", &[{}]) {{ {name}_s({call}) }} else {{ {fast_call} }}",
             attr.join(", ")
@@ -10115,7 +10151,37 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         }
     };
     code.push_str(&xchk_fn);
-    let xcm = xc("eval");
+    let mut xcm = xc("eval");
+    // `CARC_XCENSUS=1` (generation time, measurement only; lane v8-xlive): at the end of every evaluation the X-present bitmap is
+    // sampled: per variable how many samples had its bit set and how many times it turned on / off between samples.
+    if std::env::var_os("CARC_XCENSUS").is_some() && crate::fast::xb_present() {
+        let mut names: BTreeMap<usize, String> = BTreeMap::new();
+        for v in crate::fast::qsplit_vars()
+            .iter()
+            .map(|(v, _)| *v)
+            .chain(crate::fast::qarr_vars().iter().map(|(v, ..)| *v))
+        {
+            if let Some(b) = crate::fast::xbit(v) {
+                names.insert(
+                    b,
+                    d.defs[top_def].vars[carc_ir::VarId::new(v)]
+                        .name
+                        .to_string(),
+                );
+            }
+        }
+        let nb = names.keys().next_back().map_or(0, |b| b + 1);
+        let mut tab = vec![String::from("\"\""); nb];
+        for (b, n) in &names {
+            tab[*b] = format!("{n:?}");
+        }
+        let _ = writeln!(
+            code,
+            "static XC_NAMES: [&str; {nb}] = [{}];\n#[inline(never)]\nfn xcensus(s: &D{tdi}) {{ carcilator_rt::native::quad::xc_sample(&s.xb, &XC_NAMES); }}\n",
+            tab.join(", ")
+        );
+        xcm.push_str("    xcensus(s);\n");
+    }
     // The comb/ico functions that contain settle loops take the kernel; keep one signature.
     let comb_fn = format!(
         "#[inline(never)]\nfn eval_comb(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n{}\n{}}}\n",

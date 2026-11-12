@@ -231,6 +231,7 @@ impl Env<'_> {
                     Asinh => x.asinh(),
                     Acosh => x.acosh(),
                     Atanh => x.atanh(),
+                    ToShort => f64::from(x as f32),
                 })
             }
             Op::IntToReal(a) => {

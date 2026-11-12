@@ -2968,6 +2968,7 @@ impl<'a, 'b> Em<'a, 'b> {
                     Asinh => format!("{x}.asinh()"),
                     Acosh => format!("{x}.acosh()"),
                     Atanh => format!("{x}.atanh()"),
+                    ToShort => format!("(({x}) as f32 as f64)"),
                 };
                 self.assign(vid, &e);
             }

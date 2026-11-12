@@ -761,6 +761,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `a == b` / `a != b` of two fixed-size unpacked arrays of integral or string elements
     /// (7.6, 11.4.5): the elements are compared in order and combined with `&&`. `None` when the
     /// operands are not such arrays of the same length.
+    /// `v` of type `ty` rounded to single precision when `ty` is `shortreal` (LRM 6.12): the
+    /// value is kept in a double, so each operation that produces a shortreal rounds.
+    fn round_short(&mut self, v: ValueId, ty: TypeId, short: bool) -> ValueId {
+        if short && matches!(self.b.types().get(ty), carc_ir::Type::Real(_)) {
+            self.b.emit(ty, Op::RealUn(carc_ir::RealUnOp::ToShort, v))
+        } else {
+            v
+        }
+    }
+
     fn unpacked_compare(
         &mut self,
         a: ValueId,
@@ -3311,9 +3321,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             };
             self.convert(v, ty)
         } else if st.is_floating() && tc.is_floating() {
-            v
+            self.round_short(v, ty, tc.bit_width() == 32)
         } else if st.is_integral() && tc.is_floating() {
-            self.b.emit(ty, Op::IntToReal(v))
+            let r = self.b.emit(ty, Op::IntToReal(v));
+            self.round_short(r, ty, tc.bit_width() == 32)
         } else if st.is_floating() && tc.is_integral() {
             let w = tc.bit_width() as u32;
             let it = self.b.types().bits(w, tc.is_signed(), false);
@@ -3579,7 +3590,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     return self.poison(ty);
                 }
             };
-            return self.b.emit(ty, Op::RealBin(rop, a, b));
+            let r = self.b.emit(ty, Op::RealBin(rop, a, b));
+            let short = l
+                .expr_type()
+                .is_some_and(|t| t.canonical().is_floating() && t.canonical().bit_width() == 32);
+            return self.round_short(r, ty, short);
         }
         if let Some(v) = self.string_binary(op, a, b, ty) {
             return v;

@@ -2236,7 +2236,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let v = self.expr_inner(e, &t, ty);
         // `$past_gclk(x)` has the type of `x` (16.9.3) though slang types it as one bit: keep the
         // value's own width (`sampled_call`).
-        if e.kind() == EK::Call && e.call_subroutine_name().as_deref() == Some("$past_gclk") {
+        if e.kind() == EK::Call
+            && match e.call_subroutine_name().as_deref() {
+                Some("$past_gclk") => true,
+                // 20.7: `$low`/`$high` of an empty associative array is 'x (an `integer`)
+                Some("$low" | "$high") => {
+                    self.cx.mode.four_state
+                        && e.operands()
+                            .first()
+                            .and_then(|a| a.expr_type())
+                            .is_some_and(|t| t.canonical().is_associative_array())
+                }
+                _ => false,
+            }
+        {
             return v;
         }
         self.fit(v, ty)

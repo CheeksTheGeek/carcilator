@@ -2226,3 +2226,19 @@ fn the_cold_functions_of_a_big_design_get_a_section_of_their_own() {
     assert!(!off.contains(attr), "CARC_NO_COLD_SECTION=1 still marks");
     assert!(!small.contains(attr), "a small design is marked");
 }
+
+/// Lane v9-chgst: a four-state edge sample whose unknown bit is clear reads one plane (`let xg` in the generated trigger
+/// code; `CARC_NO_TRIGFAST=1` keeps the table 9-2 terms for every sample). Native equals the interpreter through every
+/// transition between 0, 1, X and Z.
+#[test]
+fn four_state_edge_samples_read_one_plane_while_the_unknown_bit_is_clear() {
+    let _env = env_lock();
+    let _ = reducer_locked("xtrigfast", false);
+    let fast = last_source().matches("let xg = ").count();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_NO_TRIGFAST", "1") };
+    let _ = reducer_locked("xtrigfast", false);
+    unsafe { std::env::remove_var("CARC_NO_TRIGFAST") };
+    let old = last_source().matches("let xg = ").count();
+    assert!(fast > 0 && old == 0, "{fast} fast samples with the rule, {old} without it");
+}

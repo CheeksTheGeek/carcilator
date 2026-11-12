@@ -195,6 +195,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 last: bool,
             },
             Fold(BinOp),
+            /// `min`/`max with`: the queue holds the first element of the extreme `with` value.
+            MinMax {
+                max: bool,
+            },
+            /// `map with`: the `with` value of every element.
+            Map,
         }
         let mode = match name {
             "find" => Mode::Find {
@@ -227,6 +233,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 first: false,
                 last: true,
             },
+            "min" => Mode::MinMax { max: false },
+            "max" => Mode::MinMax { max: true },
+            "map" => Mode::Map,
             "sum" => Mode::Fold(BinOp::Add),
             "product" => Mode::Fold(BinOp::Mul),
             "and" => Mode::Fold(BinOp::And),
@@ -261,8 +270,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             _ => None,
         };
         match mode {
-            Mode::Find { .. } => {
+            Mode::Find { .. } | Mode::MinMax { .. } | Mode::Map => {
                 res_elem?;
+                if matches!(mode, Mode::MinMax { .. }) {
+                    let f = self.b.uint(1, 0);
+                    self.b.write(Place::Local(seen_l), f, WriteKind::Blocking);
+                }
                 self.set_loc(sp);
                 self.b.emit(
                     void,
@@ -402,6 +415,60 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 } else {
                     self.b.jump(step_blk);
                 }
+            }
+            Mode::Map => {
+                let pushed = self.fit(w, res_elem?);
+                self.b.emit(
+                    void,
+                    Op::Agg {
+                        op: AggOp::PushBack,
+                        target: Place::Local(acc_l),
+                        args: vec![pushed],
+                        with: None,
+                    },
+                );
+                self.b.jump(step_blk);
+            }
+            Mode::MinMax { max } => {
+                let wty = self.b.ty(w);
+                if !self.is_bits(wty) {
+                    self.unsup(sp, "'min'/'max' with a non-integral 'with' value");
+                    return Some(self.poison(ty));
+                }
+                let best_l = self.b.local("best", wty);
+                let seen = self.b.read(Place::Local(seen_l), bit);
+                let best = self.b.read(Place::Local(best_l), wty);
+                let better = self.b.bin(if max { BinOp::Gt } else { BinOp::Lt }, w, best);
+                let unseen = self.b.un(carc_ir::UnOp::LogNot, seen);
+                let take = self.b.bin(BinOp::LogOr, unseen, better);
+                let take = self.cond_bit(take);
+                let hit = self.b.new_block();
+                self.b.branch(take, hit, step_blk);
+                self.b.switch_to(hit);
+                self.b.write(Place::Local(best_l), w, WriteKind::Blocking);
+                let t = self.b.uint(1, 1);
+                self.b.write(Place::Local(seen_l), t, WriteKind::Blocking);
+                self.b.emit(
+                    void,
+                    Op::Agg {
+                        op: AggOp::DeleteAll,
+                        target: Place::Local(acc_l),
+                        args: vec![],
+                        with: None,
+                    },
+                );
+                let it = self.b.read(Place::Local(item_l), elem);
+                let pushed = self.fit(it, res_elem?);
+                self.b.emit(
+                    void,
+                    Op::Agg {
+                        op: AggOp::PushBack,
+                        target: Place::Local(acc_l),
+                        args: vec![pushed],
+                        with: None,
+                    },
+                );
+                self.b.jump(step_blk);
             }
             Mode::Fold(op) => {
                 let w = self.fit(w, ty);

@@ -1014,3 +1014,11 @@ together with the reader cluster's dirty bit (`marks_parts` kind `"um"`) and by 
 `umark_cone.sv`, native equals the interpreter; two unsound switches show the reducer sees the defects) and with the 25 census clusters chosen it removes 81 M instructions (-1.8 %) and 4-5 % of the
 cycles; every choice a generator can make without a profile (body size, cone depth from the array-reading clocked units, wide variables) pays as much as it costs or less (+0.06 % to +9.4 % instructions).
 The generated code of every default configuration is byte-identical to the base; the target (EL2 default below 1.0x of Verilator two-state) is not met (1.148x).
+
+## Four-state cluster overhead, whole-design accounting (lane v9-xdcx)
+
+Full account: `docs/spikes/v9-xdcx.md`. No behaviour changes; the default stays at 1.150x of Verilator two-state cycles (1.8029 G against 1.5673 G, min of 15 interleaved). The whole-design attribution (AMD IBS op
+sampling of a line-tables build, classified by inline frame and generated-source column: `tools/bench/perf_symb.py`, `perf_kinds.py`) finds no single item above 3 % of the run: the `dcN_x` slow sequences are 10 % of the
+instructions (a third of that the units' own fast bodies, 6.8 % machinery: entry tests 2.6 %, frame 1.6 %, output compares and snapshots 1.8 %), `_s` bodies 11 % of the ops (six units are 39 % of them), and the
+per-cluster machinery shared with x0 (marks 9 %, dirty walk 4.5 %, guards 2.8 %, snapshots and diffs 3.4 %) is 20 %. Measured and dropped: unit marks at 32-step clusters (5.65 G instructions without,
+5.64-5.79 G with marks), static X-live sets (wide bodies, big bodies: +2.3 %) and a static RAM cone with larger clusters elsewhere (+7 % to +19 %). Bound: a zero-cost slow path leaves about 1.0x at 12-step clusters.

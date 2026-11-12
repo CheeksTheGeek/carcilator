@@ -1446,7 +1446,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             // A parameter of an unpacked or aggregate type selected at run time
             // (`PartInfo[k].offset` with a loop `k`, OpenTitan): a temporary holding its value.
-            YK::Parameter => {
+            YK::Parameter | YK::Specparam => {
                 let (Some(t), Some(cv)) = (sym.value_type(), sym.constant_value()) else {
                     self.unsup(span, &format!("reference to parameter '{}'", sym.name()));
                     return None;

@@ -2136,13 +2136,18 @@ fn the_cold_functions_of_a_big_design_get_a_section_of_their_own() {
     let off = run_with_switches(
         "xpers_clusters",
         "cs_off",
-        &[("CARC_COLD_SECTION_MIN", "1"), ("CARC_NO_COLD_SECTION", "1")],
+        &[
+            ("CARC_COLD_SECTION_MIN", "1"),
+            ("CARC_NO_COLD_SECTION", "1"),
+        ],
     );
     let small = run_with_switches("xpers_clusters", "cs_small", &[]);
     // every slow sequence and four-state body of the design is marked, and nothing else
     let heads = |s: &str, f: &dyn Fn(&str) -> bool| s.lines().filter(|l| f(l)).count();
     let cold_fn = |l: &str| {
-        let l = l.trim_start_matches("pub(crate) ").trim_start_matches("pub ");
+        let l = l
+            .trim_start_matches("pub(crate) ")
+            .trim_start_matches("pub ");
         l.starts_with("fn ")
             && (l.contains("_x(s: &mut") && l[3..].starts_with("dc") || {
                 let n = l[3..].split('(').next().unwrap_or("");
@@ -2150,8 +2155,15 @@ fn the_cold_functions_of_a_big_design_get_a_section_of_their_own() {
             })
     };
     let cold = heads(&on, &cold_fn);
-    assert!(cold > 0, "the reducer has no slow sequence or four-state body");
-    assert_eq!(on.matches(attr).count(), cold, "not every cold function is marked");
+    assert!(
+        cold > 0,
+        "the reducer has no slow sequence or four-state body"
+    );
+    assert_eq!(
+        on.matches(attr).count(),
+        cold,
+        "not every cold function is marked"
+    );
     assert!(!off.contains(attr), "CARC_NO_COLD_SECTION=1 still marks");
     assert!(!small.contains(attr), "a small design is marked");
 }

@@ -34,8 +34,8 @@ sampled, so "executed" misses lines that run a few times in a run; both sides of
 
 | build (EL2 dhry +iterations=100) | text of the `r-x` segment | executed lines (64 B) | lines of 99 % of the line visits | instr:u | L1i fills from L2 (`ic_cache_fill_l2`) | `ic_cache_fill_sys` min / median of 15 | branch misses (min) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Verilator two-state | 0.98 MB | 3 946 (**247 KB**) | 3 239 (202 KB) | 4.248 G | 263 M | 0.1 / 0.1 M | 1.6-1.9 M |
-| ours `--two-state` | 2.39 MB | 7 243 (453 KB) | 5 729 (358 KB) | 3.626 G | 225 M | 0.1 / 0.2 M | 0.9 M |
+| Verilator two-state | 0.98 MB | 3 946 (**247 KB**) | 3 239 (202 KB) | 4.248 G | 263 M | 0.1-0.5 / 0.1-0.7 M (0.43-0.47 M in the brief's loaded runs) | 1.6-1.9 M |
+| ours `--two-state` | 2.39 MB | 7 243 (453 KB) | 5 729 (358 KB) | 3.626 G | 225 M | 0.1 / 0.1-0.2 M (1.8 M in a loaded run) | 0.9 M |
 | ours x0 (`--x-initial 0`) | 9.75 MB | 13 974 (873 KB) | 11 340 (709 KB) | 4.636 G | 315-326 M | 5.1-6.7 / 6.6-9.1 M | 2.0 M |
 | **ours LRM default** (base) | 9.80 MB | 15 179 (**949 KB**) | 12 196 (762 KB) | 4.516 G | 364-375 M | 14.5-16.0 / 23.1-27.2 M | 4.3 M |
 | ours LRM default, final | 9.82 MB | 15 200 (950 KB) | 12 260 (766 KB) | 4.516 G | 371-372 M | 16.2-16.8 / 18.1-18.3 M | 4.3 M |
@@ -98,7 +98,7 @@ in `if4k` by the hardware here (357 M of `if4k` against 0.6-4 M of `if2m` with 8
 
 | # | rule (switches) | what | EL2 default | other designs | reducer |
 |---|---|---|---|---|---|
-| 1 | whole text on huge pages (`CARC_NO_TEXT_ALIGN=1` off, `CARC_TEXT_ALIGN_MIN=<bytes>` threshold, default 4 MB of generated source; `CARC_NO_HUGE_TEXT=1` off) | the generated `build.rs` links with `-z max-page-size=0x200000`: the kernel loads the image at a 2 MB boundary and the `r-x` segment starts 2 MB after the read-only one; `hugetext::remap` widens its window over the holes on both sides (`plan`: only where no other mapping intersects) and calls `MADV_COLLAPSE` when the faults gave 4 KB pages | L1 iTLB misses 9.8 M -> 0.0005 M; window 12 MB in every run; min cycles -0.6 % / +0.5 % (noise) | E902 (counts, rule 1 alone): iTLB misses 10.4 M -> 24 K, instructions equal; two-state, x0, BlackParrot: same code | `a_big_design_is_linked_with_two_megabyte_segment_alignment` (xspec; red with `CARC_NO_TEXT_ALIGN=1`), `the_window_is_widened_over_holes_and_not_over_neighbours` (hugetext tests) |
+| 1 | whole text on huge pages (`CARC_NO_TEXT_ALIGN=1` off, `CARC_TEXT_ALIGN_MIN=<bytes>` threshold, default 4 MB of generated source; `CARC_NO_HUGE_TEXT=1` off) | the generated `build.rs` links with `-z max-page-size=0x200000`: the kernel loads the image at a 2 MB boundary and the `r-x` segment starts 2 MB after the read-only one; `hugetext::remap` widens its window over the holes on both sides (`plan`: only where no other mapping intersects) and calls `MADV_COLLAPSE` when the faults gave 4 KB pages | L1 iTLB misses 9.8 M -> 0.0005 M; window 12 MB in every run; min cycles -0.6 % / +0.5 % (noise) | E902 (counts, rule 1 alone): iTLB misses 10.4 M -> 24 K, instructions equal; two-state, x0: same code, link layout changes; BlackParrot: not run | `a_big_design_is_linked_with_two_megabyte_segment_alignment` (xspec; red with `CARC_NO_TEXT_ALIGN=1`), `the_window_is_widened_over_holes_and_not_over_neighbours` (hugetext tests) |
 | 2 | cold functions in `.carc_cold` (`CARC_NO_COLD_SECTION=1` off, `CARC_COLD_SECTION_MIN=<bytes>`) | `#[unsafe(link_section = ".carc_cold")]` on every `dc<N>_x` and `u<d>_<u>_s` of a big design (a text pass before the crate split, `coldsec.rs`; ELF only); the linker puts the orphan section after `.text`, the cluster code is contiguous | `ic_cache_fill_sys` median -33 % / -22 % (27.2 -> 18.3 M, 23.1 -> 18.1 M), median cycles -2.1 % / -0.8 %, min cycles -0.6 % / +1.1 % | E902 (both rules, +iterations=2, min of 7): 37.9526 G -> 37.9516 G instructions, 13.9314 -> 13.9508 G cycles (+0.14 %, noise); x0: n = 30 min 1.5789 -> 1.5879 G (+0.6 %), median 1.6088 -> 1.6074 G; two-state and BlackParrot: no such functions, generated code unchanged | `the_cold_functions_of_a_big_design_get_a_section_of_their_own` (xspec; red with `CARC_NO_COLD_SECTION=1`), `coldsec::tests` |
 
 ## 3. Measured and not kept
@@ -141,10 +141,16 @@ that **a footprint of about 450-500 KB gives no fills and 870-950 KB gives 6-27 
 
 GATES
 
+* The final EL2 binary: `.carc_cold` is a section of the same `R E` segment as `.text` (`readelf -SW`: `.text` 3.6 MB at 0x3303c0, `.carc_cold` 6.3 MB at 0x699120; one `LOAD` of 9.8 MB), so `hugetext` replaces both:
+  `CARC_HUGE_TEXT_LOG=1` says `Ok(12582912)`.
+* x0, stated as measured: minimum cycles 1.5789 -> 1.5879 G (+0.6 %, n = 30 over two sets), median 1.6088 -> 1.6074 G (-0.1 %), `ic_cache_fill_sys` median 9.1 -> 6.6 M, instructions equal. "No worse"
+  holds for the counts and the median, not for the minimum, which is inside the noise (+-1 %) in the wrong direction.
 * Builds: 0 harness builds; every number is a free rebuild of a generated crate of one generator output (EL2: base, no-huge-text, line-tables, x0, two-state, final, the opt-level and no-inline and prefetch and noxo
-  variants, the two cold-section prototypes; E902: base, rule 1, final; BlackParrot two-state: base, rule 1, final: **the BlackParrot binary was not run**: my `dhry` run of it did not finish in 100 s where v8-xlive's took 5 s
-  and the cause was not found; its generated code is identical to the base's except `build.rs`/`Cargo.toml`, and it has no `dc_x`/`_s`).
-* Generated code: EL2 two-state, BlackParrot 1x1 two-state: identical to the base except `Cargo.toml` (`build = "build.rs"`) and the new `build.rs`; EL2 default, x0, E902: that plus the attribute line before every `dc<N>_x` and
+  variants, the two cold-section prototypes; E902: base, rule 1, final; BlackParrot two-state: base, rule 1, final). **BlackParrot was NOT RUN**: in this scratch the BlackParrot `dhry` binary of the *base* (7d5559c6) and the final one both do not finish in 40 s with `+iterations=1`
+  (empty stdout, 50 % CPU) where v8-xlive's ran 5 s at a8de2158 with `+iterations=1500`; identical behaviour, so it is not caused by this lane, cause undetermined (not chased; the integrator should check the BlackParrot run at HEAD). The
+  generated Rust is identical to the base's; the link differs (`-z max-page-size=0x200000`: the remap window grows from 2 MB to the whole text), `Cargo.toml`/`build.rs` differ.
+* Generated code: EL2 two-state, BlackParrot 1x1 two-state: Rust identical to the base, only `Cargo.toml` (`build = "build.rs"`) and the new `build.rs`; EL2 default, x0, E902: that plus the attribute line before every `dc<N>_x` and
   `u<d>_<u>_s` (the crate split moves items between modules because the bytes changed, the text of the items is the same).
-* Generated-crate build cost: BT
+* Generated-crate build cost (clean build of the generated crate, compiler `instructions:u` of the whole `cargo build`, load 14-17): EL2 default 972.71 G -> 970.60 G (-0.2 %), wall 83.3 -> 83.0 s;
+  E902 848.02 G -> 847.78 G (-0.03 %), wall 81.0 -> 80.3 s. (Only attribute lines and a `build.rs` are added; the crate split moves items between modules.)
 * Tooling kept out of the repository (scratch under /mnt/ssd/carc-lanes/v9-xfoot, deleted at hand-back): `ab.sh`/`abx.sh` + `ab.py` (interleaved runs, min/median), `stat.sh`, `genbx.sh`, `chain*.sh`.

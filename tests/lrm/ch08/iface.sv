@@ -18,6 +18,7 @@ endmodule
 module n;
   interface class IA; pure virtual function int f(int x = 5); endclass
   class C implements IA; virtual function int f(int x = 6); return x; endfunction endclass
+  C c = new;
 endmodule
 //@neg 8.26.9-constraint
 module n; interface class I; constraint c { 1 == 1; } endclass endmodule

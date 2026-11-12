@@ -22,8 +22,12 @@ use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
 
 /// A resolved `option.x` reference.
 enum OptRef {
-    /// Instance option: handle, key, is a string option.
-    Inst(ValueId, u128, bool),
+    /// Instance option: handle, `OPT` scope, key, is a string option.
+    Inst(ValueId, u128, u128, bool),
+    /// A type option that is fixed by the declaration: a string (`comment`).
+    TypeStr(String),
+    /// A type option that is fixed by the declaration: an integer (`strobe`).
+    TypeConst(u128),
     /// Type option: type name, key, declared value.
     Type(String, u128, u128),
 }
@@ -468,7 +472,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     }
 
     /// One `SysFn::Cov` call.
-    fn cov_call_op(&mut self, opc: u16, text: &str, args: &[ValueId], ret: TypeId) -> ValueId {
+    pub(crate) fn cov_call_op(&mut self, opc: u16, text: &str, args: &[ValueId], ret: TypeId) -> ValueId {
         let a = args.iter().map(|v| Arg::Val(*v)).collect();
         self.b.emit(
             ret,
@@ -1101,6 +1105,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let wild = flags & cov::BIN_WILDCARD != 0;
         if let Some(we) = b.coverage_bin_with_expr() {
             self.cov_with_values(hv, cpi, b, we, w, signed);
+        } else if let Some(se) = b.coverage_bin_set_coverage_expr() {
+            self.cov_set_values(hv, cpi, se);
         } else {
             for v in b.coverage_bin_values() {
                 self.cov_bin_value(hv, cpi, v, w, signed, wild);
@@ -1128,10 +1134,91 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let tv = self.cov_konst(to);
                 self.cov_call_op(op::TITEM, "", &[hv, cpi, rkv, fv, tv], void);
                 for it in r.items() {
-                    self.cov_bin_value(hv, cpi, it, w, signed, false);
+                    if wild {
+                        self.cov_wild_item(hv, cpi, it, w, signed);
+                    } else {
+                        self.cov_bin_value(hv, cpi, it, w, signed, false);
+                    }
                 }
             }
         }
+    }
+
+    /// `bins b[] = arr;` (19.5.1.2): the elements of the array expression, read when the
+    /// covergroup instance is constructed, are the values of the bin.
+    fn cov_set_values(&mut self, hv: ValueId, cpi: ValueId, se: Expression<'d>) {
+        use carc_ir::{BinOp, Type as T, WriteKind};
+        let void = self.b.types().void();
+        let u128t = self.cov_u128();
+        let sp = se.source_range();
+        let Some((base, aty)) = self.place(se) else {
+            self.unsup(sp, "covergroup bin set expression that is not a variable");
+            return;
+        };
+        let (elem, range) = match self.b.types().get(aty).clone() {
+            T::Unpacked { elem, range } => (elem, Some(range)),
+            T::Dynamic { elem } | T::Queue { elem, .. } => (elem, None),
+            _ => {
+                self.unsup(sp, "covergroup bin set expression of this type");
+                return;
+            }
+        };
+        let int = self.b.types().bits(32, true, false);
+        let var = carc_ir::Place::Local(self.b.local("__Vcovi", int));
+        let (cond, body, step, exit) = (
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+            self.b.new_block(),
+        );
+        let start = match &range {
+            Some(r) => self.b.sint(32, i64::from(r.left)),
+            None => self.b.sint(32, 0),
+        };
+        self.b.write(var.clone(), start, WriteKind::Blocking);
+        self.b.jump(cond);
+        self.b.switch_to(cond);
+        let cur = self.b.read(var.clone(), int);
+        let c = match &range {
+            Some(r) => {
+                let rt = self.b.sint(32, i64::from(r.right));
+                let op = if r.left >= r.right { BinOp::Ge } else { BinOp::Le };
+                self.b.bin(op, cur, rt)
+            }
+            None => {
+                let size = self.b.emit(
+                    int,
+                    Op::Agg {
+                        op: carc_ir::AggOp::Size,
+                        target: base.clone(),
+                        args: vec![],
+                        with: None,
+                    },
+                );
+                self.b.bin(BinOp::Lt, cur, size)
+            }
+        };
+        self.b.branch(c, body, exit);
+        self.b.switch_to(body);
+        let at = self.b.read(var.clone(), int);
+        let ev = self
+            .b
+            .read(carc_ir::BodyBuilder::index(base.clone(), at), elem);
+        let v = self.fit(ev, u128t);
+        self.cov_call_op(op::RANGE, "", &[hv, cpi, v, v], void);
+        self.b.jump(step);
+        self.b.switch_to(step);
+        let cur = self.b.read(var.clone(), int);
+        let d = match &range {
+            Some(r) if r.left >= r.right => -1,
+            _ => 1,
+        };
+        let one = self.b.sint(32, d);
+        let n = self.b.bin(BinOp::Add, cur, one);
+        let n = self.fit(n, int);
+        self.b.write(var, n, WriteKind::Blocking);
+        self.b.jump(cond);
+        self.b.switch_to(exit);
     }
 
     /// The values of a bin with a `with (expr)` clause: every candidate value of the bin's
@@ -1210,6 +1297,42 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             let cond = self.expr(we);
             let cond = self.fit(cond, u128t);
             self.cov_call_op(op::WRANGE, "", &[hv, cpi, k, k, cond], void);
+        }
+    }
+
+    /// An item of a wildcard transition (`2'b0x => 2'b1x`): X, Z and ? bits match both values
+    /// (IEEE 1800-2023 19.5.4), so the item stands for every value the pattern covers.
+    fn cov_wild_item(&mut self, hv: ValueId, cpi: ValueId, v: Expression<'d>, w: u32, signed: bool) {
+        let void = self.b.types().void();
+        let Some((val, unk, _)) = const_planes(cov_unconverted(v)) else {
+            self.cov_bin_value(hv, cpi, v, w, signed, false);
+            return;
+        };
+        if v.kind() == EK::ValueRange || w >= 128 {
+            self.cov_bin_value(hv, cpi, v, w, signed, false);
+            return;
+        }
+        let full = (1u128 << w) - 1;
+        let free = unk & full;
+        if free.count_ones() > 12 {
+            self.unsup(v.source_range(), "wildcard transition item with more than 12 wildcard bits");
+            return;
+        }
+        let base = val & full & !free;
+        let mut sub = free;
+        loop {
+            let raw = base | sub;
+            let x = if signed && raw >> (w - 1) & 1 == 1 {
+                (raw as i128 - (1i128 << w)) as u128
+            } else {
+                raw
+            };
+            let k = self.cov_konst(x);
+            self.cov_call_op(op::RANGE, "", &[hv, cpi, k, k], void);
+            if sub == 0 {
+                break;
+            }
+            sub = (sub - 1) & free;
         }
     }
 
@@ -1509,7 +1632,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if o.kind() != YK::ClassProperty || !matches!(o.name(), "option" | "type_option") {
             return None;
         }
-        let body = o.parent().filter(|b| b.kind() == YK::CovergroupBody)?;
+        // The property belongs to the covergroup, or to one of its coverpoints or crosses.
+        let owner = o.parent()?;
+        let item = matches!(owner.kind(), YK::Coverpoint | YK::CoverCross).then_some(owner);
+        let body = if item.is_some() { owner.parent()? } else { owner };
+        let body = Some(body).filter(|b| b.kind() == YK::CovergroupBody)?;
         let cg = body.parent().filter(|c| c.kind() == YK::CovergroupType)?;
         if o.name() == "type_option" {
             // Type options belong to the type: no instance needed.
@@ -1518,6 +1645,24 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 "weight" => cov::OPT_WEIGHT,
                 "goal" => cov::OPT_GOAL,
                 "merge_instances" => cov::OPT_MERGE,
+                "comment" => {
+                    let text = body
+                        .covergroup_options()
+                        .filter(|op| op.is_type_option() && op.name() == "comment")
+                        .find_map(opt_rhs)
+                        .and_then(cov_const_str)
+                        .unwrap_or_default();
+                    return Some(OptRef::TypeStr(text));
+                }
+                "strobe" => {
+                    let v = body
+                        .covergroup_options()
+                        .filter(|op| op.is_type_option() && op.name() == "strobe")
+                        .find_map(opt_rhs)
+                        .and_then(const_planes)
+                        .map_or(0, |(v, _, _)| v);
+                    return Some(OptRef::TypeConst(v));
+                }
                 _ => return None,
             };
             let declared = body
@@ -1537,7 +1682,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             return Some(OptRef::Type(self.cov_type_name(cg), key, declared));
         }
         let recv = inner.operands().first().copied()?;
-        if !recv.expr_type()?.canonical().is_covergroup() {
+        let (inst_recv, scope) = match item {
+            // `cg_inst.cp.option.weight`: the receiver is the item of an instance.
+            Some(it) => {
+                let base = (recv.kind() == EK::MemberAccess)
+                    .then(|| recv.operands().first().copied())
+                    .flatten()?;
+                (base, self.cov_item_scope(body, it)?)
+            }
+            None => (recv, cov::SCOPE_GROUP),
+        };
+        if !inst_recv.expr_type()?.canonical().is_covergroup() {
             return None;
         }
         let (key, is_str) = match f.name() {
@@ -1551,9 +1706,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             "comment" => (cov::OPT_COMMENT, true),
             _ => return None,
         };
-        let h = self.expr(recv);
+        let h = self.expr(inst_recv);
         let hv = self.cov_u128_of(h);
-        Some(OptRef::Inst(hv, key, is_str))
+        Some(OptRef::Inst(hv, scope, key, is_str))
     }
 
     /// Read of an option.
@@ -1567,8 +1722,16 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let v = self.cov_call_op(op::TOPT_GET, &tn, &[k, d], i32t);
                 self.fit(v, ty)
             }
-            OptRef::Inst(hv, key, is_str) => {
-                let s = self.cov_konst(cov::SCOPE_GROUP);
+            OptRef::TypeStr(text) => {
+                let st = self.b.types().string();
+                self.b.konst(st, Const::Str(text))
+            }
+            OptRef::TypeConst(v) => {
+                let k = self.cov_konst(v);
+                self.fit(k, ty)
+            }
+            OptRef::Inst(hv, scope, key, is_str) => {
+                let s = self.cov_konst(scope);
                 let k = self.cov_konst(key);
                 if is_str {
                     let st = self.b.types().string();
@@ -1596,8 +1759,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let v = self.cov_arg_expr(rhs);
                 self.cov_call_op(op::TOPT_SET, &tn, &[k, v], void);
             }
-            OptRef::Inst(hv, key, is_str) => {
-                let s = self.cov_konst(cov::SCOPE_GROUP);
+            OptRef::TypeStr(_) | OptRef::TypeConst(_) => {
+                self.unsup(lhs.source_range(), "assignment to this covergroup type option");
+            }
+            OptRef::Inst(hv, scope, key, is_str) => {
+                let s = self.cov_konst(scope);
                 let k = self.cov_konst(key);
                 if is_str {
                     let Some(text) = cov_const_str(rhs) else {

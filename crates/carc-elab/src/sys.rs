@@ -582,8 +582,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             "$get_coverage" => {
                 let real = self.b.types().real();
-                let z = self.b.konst(real, carc_ir::Const::Real(0.0));
-                self.fit(z, ty)
+                let r = self.cov_call_op(carcilator_rt::cov::op::OVERALL, "", &[], real);
+                self.convert(r, ty)
             }
             "$set_coverage_db_name" | "$load_coverage_db" => self.b.uint(1, 0),
             "$monitoron" | "$monitoroff" => {

@@ -116,6 +116,8 @@ pub mod op {
     pub const ARGSET: u16 = 41;
     /// text `[formal name]`, args `[h]` -> the stored value (0 if none): read when sampling.
     pub const ARGGET: u16 = 42;
+    /// no args -> real: `$get_coverage()`, the overall coverage of all covergroup types.
+    pub const OVERALL: u16 = 43;
 }
 
 /// `OPT` scope of the covergroup itself.
@@ -192,6 +194,8 @@ struct Bin {
     state: Vec<Vec<usize>>,
     /// The flattened alternatives of `seqs`.
     flat: Vec<Vec<TStep>>,
+    /// `flat` and `state` are built (an empty `flat` is then a bin with no sequence left).
+    flat_ready: bool,
     count: u64,
     file: String,
     line: u32,
@@ -667,6 +671,7 @@ impl Cp {
             seqs: d.seqs.clone(),
             state: Vec::new(),
             flat: Vec::new(),
+            flat_ready: false,
             count: 0,
             file: d.file.clone(),
             line: d.line,
@@ -952,6 +957,31 @@ impl Inst {
                                     .any(|&(iv, im)| im & !m == 0 && (v ^ iv) & im == 0)
                         });
                     }
+                }
+            }
+            // A transition sequence of a bin that cannot match without also matching an ignored or
+            // illegal sequence is removed from the bin (IEEE 1800-2023 19.5.5, 19.5.6); a bin
+            // left with none holds no sequence and is excluded from coverage.
+            let excl_seqs: Vec<Vec<TStep>> = cp
+                .bins
+                .iter()
+                .filter(|b| b.kind != Kind::Normal)
+                .flat_map(|b| b.seqs.iter().flat_map(|q| flatten_seq(q)))
+                .collect();
+            if !excl_seqs.is_empty() {
+                for b in &mut cp.bins {
+                    if b.kind != Kind::Normal || b.deflt || b.seqs.is_empty() {
+                        continue;
+                    }
+                    b.flat = b
+                        .seqs
+                        .iter()
+                        .flat_map(|q| flatten_seq(q))
+                        .filter(|f| !f.is_empty() && !excl_seqs.iter().any(|x| seq_contains(f, x)))
+                        .collect();
+                    b.state = b.flat.iter().map(|_| Vec::new()).collect();
+                    b.flat_ready = true;
+                    b.live = !b.flat.is_empty();
                 }
             }
             cp.build_index();
@@ -1483,9 +1513,31 @@ fn array_seqs(seq: &[TItem], dlo: i128, dhi: i128, cap: usize) -> Vec<(String, V
         .collect()
 }
 
+/// Does every match of `seq` contain a match of `x` (some window of `seq` whose steps' values all
+/// lie inside the steps of `x`)? Waiting steps match unbounded gaps, so they never qualify.
+fn seq_contains(seq: &[TStep], x: &[TStep]) -> bool {
+    if x.is_empty() || x.len() > seq.len() || x.iter().chain(seq).any(|t| !t.waits.is_empty()) {
+        return false;
+    }
+    let inside = |a: &[(i128, i128)], b: &[(i128, i128)]| {
+        a.iter().all(|&(l, h)| {
+            // [l, h] must be covered by the union of the ranges of b.
+            let mut at = l;
+            loop {
+                match b.iter().filter(|&&(bl, bh)| bl <= at && at <= bh).map(|&(_, bh)| bh).max() {
+                    Some(e) if e >= h => return true,
+                    Some(e) => at = e + 1,
+                    None => return false,
+                }
+            }
+        })
+    };
+    (0..=seq.len() - x.len()).any(|k| (0..x.len()).all(|j| inside(&seq[k + j].ranges, &x[j].ranges)))
+}
+
 /// Advance the partial matches of a transition bin on a new value; true when it completed.
 fn trans_step(b: &mut Bin, kv: i128, _prev: Option<i128>, _signed: bool, _width: u32) -> bool {
-    if b.state.is_empty() {
+    if !b.flat_ready {
         for seq in &b.seqs {
             for flat in flatten_seq(seq) {
                 if !flat.is_empty() {
@@ -1494,6 +1546,7 @@ fn trans_step(b: &mut Bin, kv: i128, _prev: Option<i128>, _signed: bool, _width:
             }
         }
         b.state = b.flat.iter().map(|_| Vec::new()).collect();
+        b.flat_ready = true;
     }
     let mut done = false;
     for (si, flat) in b.flat.iter().enumerate() {
@@ -1618,6 +1671,21 @@ impl CovDb {
                 if let Some(inst) = self.inst(arg(0)) {
                     let (scope, k, v) = (arg(1), arg(2), arg(3));
                     if scope == SCOPE_GROUP {
+                        // A group `at_least` assigned after construction reaches the items that
+                        // took the group's value (`finish` copied it into them).
+                        if k == OPT_AT_LEAST && inst.finished {
+                            let old = opt(&inst.opts, OPT_AT_LEAST, 1);
+                            for cp in &mut inst.cps {
+                                if opt(&cp.opts, OPT_AT_LEAST, old) == old {
+                                    cp.opts.insert(k, v);
+                                }
+                            }
+                            for x in &mut inst.crosses {
+                                if opt(&x.opts, OPT_AT_LEAST, old) == old {
+                                    x.opts.insert(k, v);
+                                }
+                            }
+                        }
                         inst.opts.insert(k, v);
                     } else if scope >= SCOPE_CROSS {
                         if let Some(x) = inst.crosses.get_mut((scope - SCOPE_CROSS) as usize) {
@@ -1827,6 +1895,7 @@ impl CovDb {
                 }
                 Ret::Void
             }
+            op::OVERALL => Ret::Real(self.overall_coverage()),
             op::ARGSET => {
                 if let Some(i) = self.inst(arg(0)) {
                     i.cargs.insert(field(text, 0).to_string(), arg(1));
@@ -1982,6 +2051,33 @@ impl CovDb {
             op::TITEM_COV => Ret::Real(self.type_item_coverage(field(text, 0), arg(0) != 0, arg(1))),
             _ => Ret::Void,
         }
+    }
+
+    /// `$get_coverage()`: the type coverages of all covergroup types weighted by their type
+    /// weights; a type with no live item does not contribute, and none left gives 100.0
+    /// (IEEE 1800-2023 19.11).
+    fn overall_coverage(&mut self) -> f64 {
+        let mut types: Vec<(String, bool, i64)> = Vec::new();
+        for i in &self.insts {
+            if !types.iter().any(|t| t.0 == i.tyname) {
+                types.push((i.tyname.clone(), i.merge, i.type_weight));
+            }
+        }
+        let (mut sum, mut ws) = (0.0, 0.0);
+        for (tn, merge, tw) in types {
+            let mut live = false;
+            for i in self.insts.iter_mut().filter(|i| i.tyname == tn) {
+                i.finish();
+                live |= i.sums().1 != 0.0;
+            }
+            if !live {
+                continue;
+            }
+            let c = self.type_coverage(&tn, merge, tw);
+            sum += tw as f64 * c;
+            ws += tw as f64;
+        }
+        if ws == 0.0 { 100.0 } else { sum / ws }
     }
 
     /// Covered and total bins of an item over the instances of a type (merged: of the union).

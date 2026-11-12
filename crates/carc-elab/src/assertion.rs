@@ -240,6 +240,39 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.ret(None);
     }
 
+    /// The body of the process behind an asynchronous `accept_on` / `reject_on`: when the
+    /// condition holds (current value, in any time step) the live attempts are dropped, and for a
+    /// reject they are reported failed at the next tick.
+    pub(crate) fn lower_async_abort(&mut self, ab: crate::expr::AsyncAbort<'d>) {
+        let v = self.expr(ab.cond);
+        let c = self.cond_bit(v);
+        self.when(c, |lw| {
+            let mut live: Option<ValueId> = None;
+            if let Some(fail) = ab.fail {
+                for &(p, w) in &ab.state {
+                    let ty = lw.b.types().bits(w, false, false);
+                    let r = lw.b.read(Place::Var(p), ty);
+                    let nz = lw.b.un(UnOp::RedOr, r);
+                    live = Some(match live {
+                        Some(l) => lw.b.bin(BinOp::LogOr, l, nz),
+                        None => nz,
+                    });
+                }
+                let one = lw.b.uint(1, 1);
+                let bt = lw.b.types().bits(1, false, false);
+                let cur = lw.b.read(Place::Var(fail), bt);
+                let any = live.unwrap_or(one);
+                let nf = lw.b.bin(BinOp::LogOr, cur, any);
+                lw.b.write(Place::Var(fail), nf, WriteKind::Blocking);
+            }
+            for &(p, w) in &ab.state {
+                let z = lw.b.uint(w, 0);
+                lw.b.write(Place::Var(p), z, WriteKind::Blocking);
+            }
+        });
+        self.b.ret(None);
+    }
+
     /// The body of the process that triggers the hidden event `ev` of the sequence event `@seq`
     /// whenever the sequence `e` has a match at its clock. Returns the clocking event.
     pub(crate) fn lower_seq_event(
@@ -511,6 +544,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     /// Lower one concurrent assertion at a clock tick (the enclosing process is `always @(clock)`).
     pub(crate) fn concurrent_assert(&mut self, s: Statement<'d>) {
+        self.cur_assert = Some(s);
         let sp = s.source_range();
         let kind = s.assertion_kind();
         if kind == Some(sv_lang::AssertionKind::Expect) {
@@ -539,6 +573,31 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         {
             self.unsup(sp, &format!("concurrent {kind:?}"));
             return;
+        }
+        if self.cx.samp.enabled
+            && self.clock.is_none()
+            && self.cx.arm.is_none()
+            && self.cx.lrm_assertions()
+            && self.cx.proc_item
+        {
+            // 16.14.6: reached in clockless procedural code, the statement starts one attempt at
+            // the next tick of its own clock (or the default clocking).
+            let ev = self.assertion_clock(s).or_else(|| {
+                let ci = self.default_clocking()?;
+                self.clocking_event(ci)
+            });
+            if let Some(ev) = ev {
+                let bit = self.b.types().bits(1, false, false);
+                let arm = self.cx.samp.alloc("__Vassert_arm".to_string(), bit, None);
+                let one = self.b.uint(1, 1);
+                self.b.write(Place::Var(arm), one, WriteKind::Blocking);
+                self.cx.hoisted.push(crate::expr::Hoisted {
+                    stmt: s,
+                    arm,
+                    clock: ev,
+                });
+                return;
+            }
         }
         if !self.cx.samp.enabled || self.clock.is_none() {
             self.unsup(
@@ -634,6 +693,14 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if let Some(r) = self.cx.checker_reach {
             let reached = self.checker_reached(r);
             start_on = self.b.bin(BinOp::LogAnd, start_on, reached);
+        }
+        // A hoisted procedural assertion starts its attempt at the first tick after the statement
+        // was reached.
+        if let Some(a) = self.cx.arm {
+            let armed = self.b.read(Place::Var(a), bt);
+            start_on = self.b.bin(BinOp::LogAnd, start_on, armed);
+            let z = self.b.uint(1, 0);
+            self.b.write(Place::Var(a), z, WriteKind::Blocking);
         }
 
         let (off, on, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());

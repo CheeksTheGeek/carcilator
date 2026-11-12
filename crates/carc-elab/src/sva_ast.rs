@@ -132,11 +132,12 @@ pub(crate) enum Seq<'d> {
     Match(Box<Seq<'d>>, Vec<MatchItem<'d>>),
 }
 
-/// An assertion local variable assigned by a match item: `var = rhs`.
+/// A sequence match item: an assertion local variable assignment `var = rhs`, or (`var` is `None`)
+/// a subroutine call `rhs` that runs at each match (IEEE 1800-2023 16.11).
 pub(crate) struct MatchItem<'d> {
-    pub var: sv_lang::Symbol<'d>,
+    pub var: Option<sv_lang::Symbol<'d>>,
     pub rhs: Expression<'d>,
-    pub left: Expression<'d>,
+    pub left: Option<Expression<'d>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -184,10 +185,11 @@ pub(crate) enum Prop<'d> {
         l: Box<Prop<'d>>,
         r: Box<Prop<'d>>,
     },
-    /// `accept_on` / `reject_on` (sync variants alike).
+    /// `accept_on` / `reject_on`; `sync` for the `sync_` forms (16.12.14).
     Abort {
         cond: Expression<'d>,
         accept: bool,
+        sync: bool,
         p: Box<Prop<'d>>,
     },
     /// `strong(s)` / `weak(s)`.
@@ -558,6 +560,13 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
 
     /// A match item `local = expression` (IEEE 1800-2023 16.10); `None` for anything else.
     fn match_item(&mut self, x: Expression<'d>) -> Option<MatchItem<'d>> {
+        if x.kind() == sv_lang_kinds::ExpressionKind::Call {
+            return Some(MatchItem {
+                var: None,
+                rhs: x,
+                left: None,
+            });
+        }
         if x.kind() != sv_lang_kinds::ExpressionKind::Assignment
             || x.is_compound_assignment() == Some(true)
         {
@@ -566,9 +575,9 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
         let (left, rhs) = (x.left()?, x.right()?);
         let var = left.referenced_symbol()?;
         (var.kind() == sv_lang_kinds::SymbolKind::LocalAssertionVar).then_some(MatchItem {
-            var,
+            var: Some(var),
             rhs,
-            left,
+            left: Some(left),
         })
     }
 
@@ -586,13 +595,22 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
     }
 
     fn instance_frame(&mut self, e: Expression<'d>) {
+        let args = e.assertion_arguments();
         for v in e.assertion_local_vars() {
             if let Some(init) = v.initializer() {
                 self.local_inits.push((v, init));
+            } else if let Some(x) = args
+                .iter()
+                .find(|a| a.port.name() == v.name())
+                .and_then(|a| a.actual.as_expression())
+            {
+                // A `local input` formal: bound to its actual, sampled when the attempt starts
+                // (16.8.2). Only an instance at the start of the attempt is exact.
+                self.local_inits.push((v, x));
             }
         }
         let mut f = HashMap::new();
-        for arg in e.assertion_arguments() {
+        for arg in args {
             if let Some(x) = arg.actual.as_expression() {
                 f.insert(arg.port.name().to_string(), x);
             }
@@ -713,11 +731,19 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             AK::Abort => {
                 let cond = kids.first()?.as_expression()?;
                 let p = Box::new(self.prop(*kids.get(1)?)?);
-                let accept = self
+                let tok = self
                     .op_syntax(n)
                     .and_then(|s| s.first_token())
-                    .is_some_and(|t| t.text().contains("accept"));
-                Some(Prop::Abort { cond, accept, p })
+                    .map(|t| t.text().to_string())
+                    .unwrap_or_default();
+                let accept = tok.contains("accept");
+                let sync = tok.starts_with("sync_");
+                Some(Prop::Abort {
+                    cond,
+                    accept,
+                    sync,
+                    p,
+                })
             }
             AK::Conditional => {
                 let cond = kids.first()?.as_expression()?;

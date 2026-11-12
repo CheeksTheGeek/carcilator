@@ -1,0 +1,15 @@
+# probe dyn_arr_of_struct
+PASS arr-of-struct.foreach
+# probe state_arr_in_subobj
+PASS state-array-in-rand-subobject
+# probe with_module_path
+PASS with.module-path-object
+# probe with_empty_restricted
+PASS with.restricted-empty-list
+# probe nested_rand_queue_own_constraints
+PASS 18.5.8.nested-object-dynamic-array-own-constraints
+# probe nested_rand_queue_outer_constraint
+PASS 18.5.8.container-constrains-nested-array-size
+# probe nested_null_handle_array
+PASS 18.5.8.null-handle-with-array-skipped
+PASS 18.5.8.handle-set-later-array-solved

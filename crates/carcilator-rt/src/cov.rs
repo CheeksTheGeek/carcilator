@@ -2066,8 +2066,9 @@ impl CovDb {
     /// (IEEE 1800-2023 19.11). With no covergroup instance at all there is no coverage to
     /// report and the result is 0.0, as for the coverage-database routines (20.14).
     fn overall_coverage(&mut self) -> f64 {
+        // 19.11: a design with no covergroup instance has an overall coverage of 100.0.
         if self.insts.is_empty() {
-            return 0.0;
+            return 100.0;
         }
         let mut types: Vec<(String, bool, i64)> = Vec::new();
         for i in &self.insts {

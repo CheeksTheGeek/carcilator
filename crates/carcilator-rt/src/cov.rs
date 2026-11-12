@@ -118,6 +118,13 @@ pub mod op {
     pub const ARGGET: u16 = 42;
     /// no args -> real: `$get_coverage()`, the overall coverage of all covergroup types.
     pub const OVERALL: u16 = 43;
+    /// args `[h, cross, matches, n, dim_1..dim_n]`: wrap the selection on top of the stack in a
+    /// `with` filter over the cross items `dim_1..dim_n` (19.6.1.2); `matches` is the number of
+    /// value tuples that must satisfy it (`u128::MAX`: all, `$`).
+    pub const XWBEGIN: u16 = 44;
+    /// args `[h, cross, cond, v_1..v_n]`: the value tuple `v` of the filter's items satisfies the
+    /// filter when `cond` is nonzero.
+    pub const XWTUP: u16 = 45;
 }
 
 /// `OPT` scope of the covergroup itself.
@@ -309,6 +316,14 @@ enum Sel {
     Not(Box<Sel>),
     And(Box<Sel>, Box<Sel>),
     Or(Box<Sel>, Box<Sel>),
+    /// `sub with (filter) matches m`: the bin tuples of `sub` that hold at least `matches` value
+    /// tuples satisfying the filter. `tuples` are the satisfying value tuples of the items `dims`.
+    With {
+        sub: Box<Sel>,
+        dims: Vec<usize>,
+        tuples: Vec<Vec<i128>>,
+        matches: u128,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -498,6 +513,24 @@ impl Cp {
         bin.pats
             .iter()
             .any(|&(val, m)| (raw & mask & m) == (val & m))
+    }
+
+    /// The values of a coverpoint of at most 16 bits that a bin holds, in increasing order.
+    fn bin_values(&self, bin: &Bin) -> Option<Vec<i128>> {
+        if self.width > 16 {
+            return None;
+        }
+        let (lo, hi) = if self.signed {
+            (-(1i128 << (self.width - 1)), (1i128 << (self.width - 1)) - 1)
+        } else {
+            (0, (1i128 << self.width) - 1)
+        };
+        let mask = (1u128 << self.width) - 1;
+        Some(
+            (lo..=hi)
+                .filter(|&kv| self.matches(bin, kv, (kv as u128) & mask))
+                .collect(),
+        )
     }
 
     /// A `w`-bit sample against a pattern of its own width: the sample extends to the pattern by
@@ -1116,6 +1149,57 @@ impl Inst {
             Sel::Not(a) => !self.sel_holds(a, dims, idx),
             Sel::And(a, b) => self.sel_holds(a, dims, idx) && self.sel_holds(b, dims, idx),
             Sel::Or(a, b) => self.sel_holds(a, dims, idx) || self.sel_holds(b, dims, idx),
+            Sel::With {
+                sub,
+                dims: wd,
+                tuples,
+                matches,
+            } => {
+                if !self.sel_holds(sub, dims, idx) {
+                    return false;
+                }
+                // the values of the bin of each dimension
+                let sets: Vec<Option<Vec<i128>>> = (0..dims.len())
+                    .map(|d| {
+                        let cp = &self.cps[dims[d]];
+                        cp.bin_values(&cp.bins[cp.normal[idx[d]]])
+                    })
+                    .collect();
+                let size = |d: usize| -> u128 {
+                    match &sets[d] {
+                        Some(v) => v.len() as u128,
+                        None => {
+                            let cp = &self.cps[dims[d]];
+                            let b = &cp.bins[cp.normal[idx[d]]];
+                            b.ranges
+                                .iter()
+                                .map(|&(l, h)| (h - l + 1).max(0) as u128)
+                                .sum::<u128>()
+                                .max(1)
+                        }
+                    }
+                };
+                let total: u128 = (0..dims.len()).map(size).product();
+                let mult: u128 = (0..dims.len())
+                    .filter(|d| !wd.contains(d))
+                    .map(size)
+                    .product();
+                let held = tuples
+                    .iter()
+                    .filter(|t| {
+                        t.iter().zip(wd).all(|(v, &d)| match &sets[d] {
+                            Some(vs) => vs.binary_search(v).is_ok(),
+                            None => true,
+                        })
+                    })
+                    .count() as u128;
+                let n = held * mult;
+                if *matches == u128::MAX {
+                    total > 0 && n == total
+                } else {
+                    n >= (*matches).max(1)
+                }
+            }
         }
     }
 
@@ -1897,6 +1981,31 @@ impl CovDb {
                                 });
                             }
                         }
+                    }
+                }
+                Ret::Void
+            }
+            op::XWBEGIN | op::XWTUP => {
+                if let Some(e) = self
+                    .inst(arg(0))
+                    .and_then(|i| i.crosses.get_mut(arg(1) as usize))
+                    .and_then(|x| x.exp.last_mut())
+                {
+                    if opc == op::XWBEGIN {
+                        if let Some(sub) = e.stack.pop() {
+                            let n = arg(3) as usize;
+                            e.stack.push(Sel::With {
+                                sub: Box::new(sub),
+                                dims: (0..n).map(|k| arg(4 + k) as usize).collect(),
+                                tuples: Vec::new(),
+                                matches: arg(2),
+                            });
+                        }
+                    } else if arg(2) != 0
+                        && let Some(Sel::With { dims, tuples, .. }) = e.stack.last_mut()
+                    {
+                        let n = dims.len();
+                        tuples.push((0..n).map(|k| arg(3 + k) as i128).collect());
                     }
                 }
                 Ret::Void

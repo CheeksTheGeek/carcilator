@@ -581,3 +581,37 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE cross_with_matches
+module t;
+  bit [2:0] a; bit [1:0] b;
+  covergroup cg;
+    ca: coverpoint a { bins low[] = {[0:3]}; bins high = {[4:7]}; }
+    cb: coverpoint b { bins two[] = cb with (item % 2 == 0); }
+    x: cross ca, cb { ignore_bins ig = x with (ca + cb < 6) matches 2; }
+  endgroup
+  covergroup cg2;
+    ca: coverpoint a { bins low[] = {[0:3]}; bins high = {[4:7]}; }
+    cb: coverpoint b { bins two[] = cb with (item % 2 == 0); }
+    x: cross ca, cb { ignore_bins all_low = binsof(ca) with (ca < 4) matches $; }
+  endgroup
+  covergroup cg3;
+    ca: coverpoint a { bins low[] = {[0:3]}; bins high = {[4:7]}; }
+    cb: coverpoint b { bins two[] = cb with (item % 2 == 0); }
+    x: cross ca, cb { bins eq = (binsof(ca.low) && binsof(cb)) with (ca == cb); }
+  endgroup
+  cg c1 = new; cg2 c2 = new; cg3 c3 = new;
+  initial begin
+    // cg: 10 bin tuples, <high,two[0]> holds two value tuples with a+b<6 (a=4,5) and is ignored: 9 remain
+    a = 0; b = 0; c1.sample();
+    chk("19.6.1.2.with-matches-n-ignores-tuple", near(c1.x.get_inst_coverage(), 100.0 / 9.0));
+    a = 5; b = 0; c1.sample();
+    chk("19.6.1.2.with-matches-n-ignored-tuple-not-counted", near(c1.x.get_inst_coverage(), 100.0 / 9.0));
+    // cg2: matches $ needs every value tuple of the bin tuple to satisfy; 2 tuples with ca=high remain
+    a = 5; b = 0; c2.sample();
+    chk("19.6.1.2.with-matches-dollar-all-value-tuples", near(c2.x.get_inst_coverage(), 50.0));
+    // cg3: bin eq holds the two tuples <low[i], two[j]> with equal values, (0,0) and (2,2): one user bin plus 8 automatic ones
+    a = 0; b = 0; c3.sample();
+    chk("19.6.1.2.with-complex-select", near(c3.x.get_inst_coverage(), 100.0 / 9.0));
+    $finish;
+  end
+endmodule

@@ -13,6 +13,8 @@
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <utility>
+#include <vector>
 #include <string>
 #include <vector>
 #include <cstddef>
@@ -40,6 +42,7 @@ using namespace std::literals;
 
 extern "C" {
 void carc_shim_eval_step(void);
+void carc_shim_set_legacy_time(uint64_t (*f)(void));
 void carc_shim_eval_end_step(void);
 void carc_shim_eval(void);
 void carc_shim_final(void);
@@ -165,6 +168,15 @@ template <std::size_t N> struct VlWide {
 class VerilatedContext;
 class VerilatedCov;
 
+// The legacy `double sc_time_stamp()` a testbench may define (`VerilatedContext::time()`).
+extern double sc_time_stamp() __attribute__((weak));
+namespace {
+struct CarcLegacyTime {
+    static uint64_t get() { return static_cast<uint64_t>(sc_time_stamp()); }
+    CarcLegacyTime() { if (&sc_time_stamp) carc_shim_set_legacy_time(&CarcLegacyTime::get); }
+} carcLegacyTime;
+}  // namespace
+
 struct Verilated {
     static void scopesDump();
     static void internalsDump();
@@ -197,7 +209,24 @@ struct Verilated {
     static bool quiet() { return carc_shim_quiet() != 0; }
     static void flushCall() { fflush(stdout); }
     static void runFlushCallbacks() { fflush(stdout); }
-    static void runExitCallbacks() {}
+    // Exit callbacks (`Verilated::addExitCb`): run once by `runExitCallbacks`, which a fatal error
+    // calls in Verilator; a testbench that also calls its own wrap-up gets no second run.
+    typedef void (*VoidPCb)(void*);
+    static void addExitCb(VoidPCb cb, void* datap) { exitCbs().push_back({cb, datap}); }
+    static void removeExitCb(VoidPCb cb, void* datap) {
+        auto& v = exitCbs();
+        for (auto it = v.begin(); it != v.end(); ++it)
+            if (it->first == cb && it->second == datap) { v.erase(it); return; }
+    }
+    static void runExitCallbacks() {
+        auto v = exitCbs();
+        exitCbs().clear();
+        for (auto& e : v) e.first(e.second);
+    }
+    static std::vector<std::pair<VoidPCb, void*>>& exitCbs() {
+        static std::vector<std::pair<VoidPCb, void*>> v;
+        return v;
+    }
     static void endOfEval(void*) {}
     static void endOfThreadMTask(void*) {}
     static int mtaskId() { return 0; }

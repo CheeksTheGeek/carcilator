@@ -151,8 +151,8 @@ pub enum Value {
     Int(i32),
     /// `vpiRealVal`.
     Real(f64),
-    /// `vpiScalarVal` (`vpi0` is false, `vpi1` true).
-    Scalar(bool),
+    /// `vpiScalarVal`: `vpi0`, `vpi1`, `vpiZ` or `vpiX`.
+    Scalar(i32),
 }
 
 impl Value {
@@ -198,8 +198,54 @@ fn words_of(b: &BitVec) -> Vec<u32> {
         .collect()
 }
 
-fn bit_known(b: &BitVec, i: u32) -> bool {
-    b.bit(i) == carcilator_rt::native::Bit::One
+/// The 32-bit `aval`/`bval` words of `b` (clause 38.15, Figure 38-8: `ab` 00 is 0, 10 is 1,
+/// 11 is x, 01 is z). `BitVec` keeps x as (val 0, unk 1) and z as (val 1, unk 1).
+fn planes32(b: &BitVec) -> Vec<Vecval> {
+    let n = (b.width() as usize).div_ceil(32).max(1);
+    let (val, unk) = (b.val_plane(), b.unk_plane());
+    (0..n)
+        .map(|i| {
+            let v = val.get(i / 2).copied().unwrap_or(0);
+            let u = unk.get(i / 2).copied().unwrap_or(0);
+            let sh = (i % 2) * 32;
+            Vecval {
+                aval: ((v ^ u) >> sh) as u32,
+                bval: (u >> sh) as u32,
+            }
+        })
+        .collect()
+}
+
+/// One digit of a radix-2^`k` string over bits `lo..lo+k` of `bits` (width `w`): `0-f`, or
+/// `x`/`z` when all of the bits are, `X`/`Z` when some are (Table 38-3).
+fn digit_char(bits: &BitVec, lo: u32, k: u32, w: u32) -> char {
+    use carcilator_rt::native::Bit;
+    let (mut v, mut nx, mut nz, mut n) = (0usize, 0, 0, 0);
+    for j in 0..k {
+        let i = lo + j;
+        if i >= w {
+            break;
+        }
+        n += 1;
+        match bits.bit(i) {
+            Bit::One if j < 8 => v |= 1 << j,
+            Bit::One => {}
+            Bit::Zero => {}
+            Bit::X => nx += 1,
+            Bit::Z => nz += 1,
+        }
+    }
+    if nx + nz == 0 {
+        char::from(b"0123456789abcdef"[v & 15])
+    } else if nx == n {
+        'x'
+    } else if nz == n {
+        'z'
+    } else if nx > 0 {
+        'X'
+    } else {
+        'Z'
+    }
 }
 
 /// Is `fmt` usable on `info` for a read (`put` false) or a write?
@@ -212,7 +258,9 @@ pub fn format_ok(info: &VarInfo, fmt: i32, put: bool) -> bool {
             _ => false,
         },
         VarKind::Real => matches!(fmt, vpiRealVal | vpiSuppressVal),
-        VarKind::Str => matches!(fmt, vpiStringVal | vpiSuppressVal) && !put,
+        VarKind::Str => {
+            matches!(fmt, vpiStringVal | vpiSuppressVal) && !(put && (info.readonly || info.param))
+        }
         VarKind::Struct => false,
     }
 }
@@ -223,56 +271,34 @@ fn bits_to_value(vh: &VarH, info: &VarInfo, bits: &BitVec, fmt: Format) -> Value
     match fmt {
         Format::Suppress => Value::Suppress,
         Format::Vector => {
-            let words = words_of(bits);
-            let n = (w as usize).div_ceil(32).max(1);
-            Value::Vector(
-                (0..n)
-                    .map(|i| {
-                        let mut a = words.get(i).copied().unwrap_or(0);
-                        if i == n - 1 && !w.is_multiple_of(32) {
-                            a &= (1u32 << (w % 32)) - 1;
-                        }
-                        Vecval { aval: a, bval: 0 }
-                    })
-                    .collect(),
-            )
+            let mut v = planes32(bits);
+            let n = v.len();
+            if !w.is_multiple_of(32)
+                && let Some(l) = v.get_mut(n - 1)
+            {
+                let m = (1u32 << (w % 32)) - 1;
+                l.aval &= m;
+                l.bval &= m;
+            }
+            Value::Vector(v)
         }
-        Format::BinStr => Value::BinStr(
-            (0..w)
-                .rev()
-                .map(|i| if bit_known(bits, i) { '1' } else { '0' })
-                .collect(),
-        ),
+        Format::BinStr => Value::BinStr((0..w).rev().map(|i| bits.bit(i).to_char()).collect()),
         Format::OctStr => Value::OctStr(
             (0..w.div_ceil(3))
                 .rev()
-                .map(|d| {
-                    let mut v = 0u8;
-                    for k in 0..3 {
-                        let i = d * 3 + k;
-                        if i < w && bit_known(bits, i) {
-                            v |= 1 << k;
-                        }
-                    }
-                    char::from(b'0' + v)
-                })
+                .map(|d| digit_char(bits, d * 3, 3, w))
                 .collect(),
         ),
         Format::HexStr => Value::HexStr(
-            (0..(w + 3) >> 2)
+            (0..w.div_ceil(4))
                 .rev()
-                .map(|d| {
-                    let mut v = 0u8;
-                    for k in 0..4 {
-                        let i = d * 4 + k;
-                        if i < w && bit_known(bits, i) {
-                            v |= 1 << k;
-                        }
-                    }
-                    char::from(b"0123456789abcdef"[v as usize])
-                })
+                .map(|d| digit_char(bits, d * 4, 4, w))
                 .collect(),
         ),
+        Format::DecStr if bits.has_unknown() => {
+            // As `%d` prints it (21.2.1.2): x/z when every bit is, X/Z when some are.
+            Value::DecStr(digit_char(bits, 0, w, w).to_string())
+        }
         Format::DecStr => {
             let v = words_of(bits);
             let q = u64::from(v[0]) | v.get(1).map_or(0, |&x| u64::from(x) << 32);
@@ -298,7 +324,12 @@ fn bits_to_value(vh: &VarH, info: &VarInfo, bits: &BitVec, fmt: Format) -> Value
         }
         Format::Int => Value::Int(words_of(bits)[0] as i32),
         Format::Real => Value::Real(f64::from_bits(bits.low_u64())),
-        Format::Scalar => Value::Scalar(bit_known(bits, 0)),
+        Format::Scalar => Value::Scalar(match bits.bit(0) {
+            carcilator_rt::native::Bit::Zero => vpi0,
+            carcilator_rt::native::Bit::One => vpi1,
+            carcilator_rt::native::Bit::Z => vpiZ,
+            carcilator_rt::native::Bit::X => vpiX,
+        }),
     }
 }
 
@@ -326,12 +357,16 @@ fn value_to_bits(vh: &VarH, info: &VarInfo, value: &Value) -> Option<BitVec> {
     let w = vh.bit_w;
     Some(match value {
         Value::Vector(v) => {
+            // aval/bval per bit (Figure 38-8): 00 is 0, 10 is 1, 11 is x, 01 is z. A two-state
+            // target drops the unknown planes when the value is stored.
             let n = (w as usize).div_ceil(32).max(1);
-            let mut acc = BitVec::zero(w.max(32 * n as u32));
+            let (mut val, mut unk) = (vec![0u64; n.div_ceil(2)], vec![0u64; n.div_ceil(2)]);
             for (i, e) in v.iter().take(n).enumerate() {
-                acc.set_slice(i as i64 * 32, &BitVec::from_u64(32, u64::from(e.aval)));
+                let (a, b) = (u64::from(e.aval), u64::from(e.bval));
+                val[i / 2] |= (a ^ b) << ((i % 2) * 32);
+                unk[i / 2] |= b << ((i % 2) * 32);
             }
-            acc.resize(w)
+            BitVec::from_planes(n as u32 * 32, &val, &unk).resize(w)
         }
         Value::BinStr(s) | Value::OctStr(s) | Value::HexStr(s) | Value::DecStr(s) => {
             let s = s.trim();
@@ -348,11 +383,19 @@ fn value_to_bits(vh: &VarH, info: &VarInfo, value: &Value) -> Option<BitVec> {
                 // `verilated_vpi.cpp:3986`: only '1' sets a bit; any other character, a '_'
                 // included, is a 0 in its position.
                 let b = s.as_bytes();
+                // x and z (either case) put an unknown bit (clause 38.34 Table 38-4).
                 let mut acc = BitVec::zero(w);
                 for i in 0..w {
-                    let set = (i as usize) < b.len() && b[b.len() - i as usize - 1] == b'1';
-                    if set {
-                        acc.set_slice(i64::from(i), &BitVec::from_u64(1, 1));
+                    let c = if (i as usize) < b.len() {
+                        b[b.len() - i as usize - 1]
+                    } else {
+                        b'0'
+                    };
+                    match c {
+                        b'1' => acc.set_bit(i, carcilator_rt::native::Bit::One),
+                        b'x' | b'X' => acc.set_bit(i, carcilator_rt::native::Bit::X),
+                        b'z' | b'Z' => acc.set_bit(i, carcilator_rt::native::Bit::Z),
+                        _ => {}
                     }
                 }
                 acc
@@ -366,6 +409,20 @@ fn value_to_bits(vh: &VarH, info: &VarInfo, value: &Value) -> Option<BitVec> {
                 let mut pos: i64 = 0;
                 for c in s.chars().rev() {
                     if c == '_' {
+                        continue;
+                    }
+                    if matches!(c, 'x' | 'X' | 'z' | 'Z') {
+                        let bit = if matches!(c, 'x' | 'X') {
+                            carcilator_rt::native::Bit::X
+                        } else {
+                            carcilator_rt::native::Bit::Z
+                        };
+                        for j in 0..bpd as i64 {
+                            if pos + j < i64::from(w) {
+                                acc.set_bit((pos + j) as u32, bit);
+                            }
+                        }
+                        pos += i64::from(bpd);
                         continue;
                     }
                     let d = c.to_digit(radix).unwrap_or_else(|| {
@@ -392,6 +449,19 @@ fn value_to_bits(vh: &VarH, info: &VarInfo, value: &Value) -> Option<BitVec> {
                 acc
             }
         }
+        Value::Str(s) if info.kind == VarKind::Str => {
+            // A string variable takes the whole text (the NUL-free bytes, first character most
+            // significant), whatever its present length.
+            let n = s.len();
+            if n == 0 {
+                return Some(BitVec::zero(8));
+            }
+            let mut acc = BitVec::zero(n as u32 * 8);
+            for (k, &c) in s.iter().rev().enumerate() {
+                acc.set_slice(k as i64 * 8, &BitVec::from_u64(8, u64::from(c)));
+            }
+            acc
+        }
         Value::Str(s) => {
             let mut acc = BitVec::zero(w);
             for (k, &c) in s.iter().rev().enumerate() {
@@ -405,7 +475,17 @@ fn value_to_bits(vh: &VarH, info: &VarInfo, value: &Value) -> Option<BitVec> {
             acc
         }
         Value::Int(i) => BitVec::from_i64(64, i64::from(*i)).resize(w),
-        Value::Scalar(b) => BitVec::from_u64(w, u64::from(*b)),
+        Value::Scalar(b) => {
+            let mut acc = BitVec::zero(w);
+            let bit = match *b {
+                vpi1 | vpiH => carcilator_rt::native::Bit::One,
+                vpiZ => carcilator_rt::native::Bit::Z,
+                vpiX => carcilator_rt::native::Bit::X,
+                _ => carcilator_rt::native::Bit::Zero,
+            };
+            acc.set_bit(0, bit);
+            acc
+        }
         Value::Real(r) => {
             if info.kind == VarKind::Real {
                 BitVec::from_u64(64, r.to_bits())
@@ -576,7 +656,7 @@ mod tests {
         assert_eq!(Value::text("ab").format(), Format::Str);
         assert_eq!(Value::Str(b"ab".to_vec()), Value::text("ab"));
         assert_eq!(Value::Vector(vec![]).format(), Format::Vector);
-        assert_eq!(Value::Scalar(true).format(), Format::Scalar);
+        assert_eq!(Value::Scalar(1).format(), Format::Scalar);
     }
 
     #[test]

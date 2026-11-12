@@ -87,3 +87,41 @@ reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
   (`vpi::apply`). Those tests now run; most still differ from the golden output in VPI detail
   (a two-state `logic` reports `vpiBitVar` where Verilator reports `vpiReg`, parameters and
   `string` variables are not registered, `vpiInternalScope` lists).
+
+## LRM object model and values (lane v9-lrm3738, clauses 37-38)
+
+* **Switch:** `--lrm-vpi` (default; off under `--verilator-compat`) chooses LRM classes/iteration/routines over Verilator's
+  (`docs/divergences.md`, "VPI object model and routines").
+* **Interpreter:** `--interp` has no VPI layer. It ignores `--vpi` and PLI sources without a diagnostic, so
+  every `docs/lrm/ch37.tsv` / `ch38.tsv` row is `n/a` for it; VPI is native-only by design.
+* **Four-state values.** `vpi_get_value`/`vpi_put_value` carry x and z in every format (clause 38.15 Table 38-3,
+  Figure 38-8): `vpiBinStrVal` `x`/`z` characters, `vpiHexStrVal`/`vpiOctStrVal` digits `x`/`X`/`z`/`Z`, `vpiVectorVal`
+  aval/bval (`ab`: 00 is 0, 10 is 1, 11 is x, 01 is z), `vpiScalarVal` `vpi0`/`vpi1`/`vpiZ`/`vpiX`; `vpiIntVal` maps x/z
+  to 0. A two-state target drops them on store. `vpiObjTypeVal` and `vpiTimeVal` are supported.
+  `vpiDecStrVal` of a value with unknown bits prints as `%d` does (`x`/`X`/`z`/`Z`): the LRM does not specify it.
+* **Variable classes.** `vpiType` follows the declared type: `vpiReg` (`reg`/`logic`), `vpiBitVar`, `vpiIntVar`,
+  `vpiIntegerVar`, `vpiByteVar`, `vpiShortIntVar`, `vpiLongIntVar`, `vpiTimeVar`, `vpiEnumVar`, `vpiRealVar`,
+  `vpiStringVar`, `vpiNet`; arrays are `vpiRegArray` / `vpiNetArray`. `vpi_iterate(<class>, scope)` lists only that class
+  (`vpiVariables` all variables, `vpiNet` nets, `vpiReg` regs; a parameter is never in a variable iteration). This differs
+  from Verilator, whose `vpiReg` iteration lists everything. Packed-array and packed-struct variables are still `vpiReg`
+  (LRM: `vpiPackedArrayVar`/`vpiStructVar` with `vpiPacked`); `string` variables are readable and writable
+  (`vpiStringVal`), with no value-change callbacks.
+* **Generate scopes.** The elaborated design names a generate block's variables `gen[0].v`; `register_table` turns
+  every such prefix into a `ScopeKind::Other` scope (`vpiGenScope`). `vpi_handle_by_name("t.gen")` is a
+  `vpiGenScopeArray` (`Kind::GenArr`: `vpiSize`, `vpi_handle_by_index`, `vpiRange`, `vpi_iterate(vpiGenScope, array)`);
+  `vpi_iterate(vpiInternalScope, module)` lists child modules, un-indexed generate scopes and generate scope arrays.
+  `vpi_handle(vpiScope|vpiParent|vpiModule, h)` walk back up. `vpiPort` iteration yields port objects (name, direction,
+  size, `vpiPortIndex`, `vpiLowConn`; no `vpiHighConn`).
+* **Callbacks.** After a callback writes the model (`cbReadWriteSynch`, a value-change callback) the time step
+  evaluates again (`Hooks::reeval`) before `cbReadOnlySynch` (`Hooks::read_only`), and `vpiInertialDelay` puts take
+  effect before the evaluation; a removed `cbAfterDelay` leaves the deadline queue. `vpi_get_cb_info`,
+  `vpi_compare_objects`, `vpi_get64` and the MCD routines (bit-mask descriptors, `vpi_mcd_name`) are implemented.
+* **Force.** Under `--vpi` every public variable can be forced (`vpiForceFlag`/`vpiReleaseFlag`, also ports and nets):
+  the design takes the kernel layout with the force state on every store (`body::set_vpi_force`).
+* **C++ shim.** `Verilated::addExitCb`/`removeExitCb`, and the legacy `double sc_time_stamp()` (context time wins
+  once `time(v)`/`timeInc(v)` was called with a non-zero value): cocotb's unmodified
+  `share/lib/verilator/verilator.cpp` builds and runs (`tests/lrm/cocotb/run.sh`).
+* **Debugging:** `CARC_VPI_TRACE=1` prints every `vpi_iterate`/`vpi_handle`/`vpi_get`/`vpi_get_str`/`vpi_scan` call.
+* **Not done:** user system tasks (`vpi_register_systf`: the front end rejects an unknown `$name`), `vpi_handle_multi`,
+  `vpi_get_userdata`/`vpi_put_userdata`, `vpi_get_systf_info`, specify objects/delays, `vpiHighConn`, `vpiStrengthVal`,
+  struct/union variable classes for packed aggregates, `vpiPackedArrayVar`.

@@ -97,8 +97,9 @@ pub struct VarInfo {
     pub signed: bool,
     /// Four-state (`logic`, `reg`).
     pub four: bool,
-    /// Declared with the `bit` keyword: `vpiBitVar` (everything else is `vpiReg`).
-    pub bit_var: bool,
+    /// The VPI object class: 0 `reg`/`logic`, 1 `bit` (`vpiBitVar`), 2 `int`, 3 `integer`,
+    /// 4 `byte`, 5 `shortint`, 6 `longint`, 7 `time`, 8 enum, 9 net (clause 37.16-37.17).
+    pub vkind: u8,
     /// A `parameter`/`localparam`: a constant (`vpiParameter`).
     pub param: bool,
     /// `public_flat_rd`: `vpi_put_value` is an error.
@@ -120,6 +121,8 @@ pub struct VarInfo {
 /// The scopes and public variables of the model.
 #[derive(Clone, Default)]
 pub struct Table {
+    /// VPI follows clauses 37-38 (`--lrm-vpi`); false: Verilator's classes, iteration and routines.
+    pub lrm: bool,
     /// Scopes.
     pub scopes: Vec<ScopeInfo>,
     /// Variables.
@@ -133,8 +136,14 @@ pub struct Hooks {
     pub start: fn(),
     /// Before `eval`: timed, `cbNextSimTime`, `cbAtStartOfSimTime`.
     pub before_eval: fn(),
-    /// After `eval`: value changes, `cbAtEndOfSimTime`, `cbReadWriteSynch`, `cbReadOnlySynch`.
+    /// After `eval`: value changes, `cbAtEndOfSimTime`, `cbReadWriteSynch`.
     pub after_eval: fn(),
+    /// Did a callback change the model (a `vpi_put_value`)? Held inertial puts are applied first.
+    /// The time step then evaluates again (clause 38.36: the read-write region re-enters the
+    /// active region); the flag is cleared.
+    pub reeval: fn() -> bool,
+    /// Once per time step, after the last evaluation: `cbReadOnlySynch`.
+    pub read_only: fn(),
     /// `VerilatedVpi::cbNextDeadline` (`u64::MAX`: none).
     pub deadline: fn() -> u64,
     /// After `final()`: `cbEndOfSimulation`.
@@ -159,8 +168,52 @@ thread_local! {
 }
 
 /// Register the model's scopes and variables (generated `make`).
-pub fn register_table(t: Table) {
+pub fn register_table(mut t: Table) {
+    split_generate_scopes(&mut t);
     TABLE.with(|c| *c.borrow_mut() = Some(Rc::new(t)));
+}
+
+/// The elaborated design names the variables of a generate block `gen[0].v` inside their
+/// instance. The VPI object model (clause 37.85) makes each generate block a scope: give every
+/// dotted prefix that is not a struct variable its own [`ScopeKind::Other`] scope and register
+/// the variable under it by its simple name. Struct members (`s.a`, `gen[0].s.a`) stay dotted.
+fn split_generate_scopes(t: &mut Table) {
+    use std::collections::HashMap;
+    let structs: std::collections::HashSet<(usize, String)> = t
+        .vars
+        .iter()
+        .filter(|v| v.kind == VarKind::Struct)
+        .map(|v| (v.scope, v.name.clone()))
+        .collect();
+    let mut made: HashMap<(usize, String), usize> = HashMap::new();
+    for vi in 0..t.vars.len() {
+        let (sc, name) = (t.vars[vi].scope, t.vars[vi].name.clone());
+        let mut cur = sc;
+        let mut end = None;
+        for (p, _) in name.match_indices('.') {
+            let prefix = &name[..p];
+            if structs.contains(&(sc, prefix.to_string())) {
+                break;
+            }
+            let idx = *made.entry((sc, prefix.to_string())).or_insert_with(|| {
+                let parent = t.scopes[cur].clone();
+                let leaf = prefix.rsplit('.').next().unwrap_or(prefix);
+                t.scopes.push(ScopeInfo {
+                    name: format!("{}.{}", parent.name, leaf),
+                    defname: String::new(),
+                    timeunit: parent.timeunit,
+                    kind: ScopeKind::Other,
+                });
+                t.scopes.len() - 1
+            });
+            cur = idx;
+            end = Some(p);
+        }
+        if let Some(p) = end {
+            t.vars[vi].scope = cur;
+            t.vars[vi].name = name[p + 1..].to_string();
+        }
+    }
 }
 
 /// The registered table, if any.
@@ -319,7 +372,7 @@ mod tests {
             width: 1,
             signed: false,
             four: false,
-            bit_var: false,
+            vkind: 0,
             param: false,
             readonly: false,
             dir: Dir::None,
@@ -341,6 +394,7 @@ mod tests {
             kind: ScopeKind::Module,
         };
         register_table(Table {
+            lrm: true,
             scopes: vec![scope("top.sub"), scope("top"), scope("TOP")],
             vars: vec![var(1, "port_o"), var(1, "PARAM"), var(0, "x"), var(2, "p")],
         });

@@ -42,6 +42,8 @@ pub enum Kind {
     /// Released: the magic word is cleared, so a second release is detected.
     Dead,
     Scope(usize),
+    /// A module port (`vpiPort`, clause 37.14): the table variable `var` seen as a port.
+    Port(usize),
     Var(Box<VarH>),
     Const(i32),
     Cb {
@@ -75,6 +77,123 @@ pub enum Kind {
         items: Vec<usize>,
         pos: usize,
     },
+    /// A generate scope array (`vpiGenScopeArray`, clause 37.85): the indexed generate scopes
+    /// `<parent>.<base>[i]`.
+    GenArr {
+        parent: usize,
+        base: String,
+    },
+    /// Ports of a scope.
+    PortIter {
+        items: Vec<usize>,
+        pos: usize,
+    },
+    /// Scopes and generate scope arrays (`vpiInternalScope`).
+    MixIter {
+        items: Vec<MixItem>,
+        pos: usize,
+    },
+}
+
+/// One result of a `vpiInternalScope` iteration.
+#[derive(Clone, Debug)]
+pub enum MixItem {
+    Scope(usize),
+    Arr(usize, String),
+}
+
+/// `base[index]` of a generate scope's last name component.
+pub fn gen_index(last: &str) -> Option<(&str, i64)> {
+    let (base, rest) = last.strip_suffix(']')?.split_once('[')?;
+    Some((base, rest.parse().ok()?))
+}
+
+/// Child scopes of `parent`, in table order, that are not members of a generate scope array.
+pub fn plain_children(parent: usize) -> Vec<usize> {
+    scope_children(Some(parent))
+        .into_iter()
+        .filter(|&c| {
+            vpi::table().is_some_and(|t| gen_index(last_component(&t.scopes[c].name)).is_none())
+        })
+        .collect()
+}
+
+/// The generate scope arrays directly under `parent`: `(parent, base)`, in table order.
+pub fn gen_arrays(parent: usize) -> Vec<MixItem> {
+    let mut out: Vec<MixItem> = Vec::new();
+    let Some(t) = vpi::table() else { return out };
+    for c in scope_children(Some(parent)) {
+        if t.scopes[c].kind != ScopeKind::Other {
+            continue;
+        }
+        if let Some((b, _)) = gen_index(last_component(&t.scopes[c].name))
+            && !out
+                .iter()
+                .any(|m| matches!(m, MixItem::Arr(_, x) if x == b))
+        {
+            out.push(MixItem::Arr(parent, b.to_owned()));
+        }
+    }
+    out
+}
+
+/// The scopes of the generate scope array `parent.base`, by ascending index.
+pub fn gen_array_scopes(parent: usize, base: &str) -> Vec<usize> {
+    let Some(t) = vpi::table() else {
+        return Vec::new();
+    };
+    let mut v: Vec<(i64, usize)> = scope_children(Some(parent))
+        .into_iter()
+        .filter_map(|c| {
+            let (b, i) = gen_index(last_component(&t.scopes[c].name))?;
+            (b == base && t.scopes[c].kind == ScopeKind::Other).then_some((i, c))
+        })
+        .collect();
+    v.sort();
+    v.into_iter().map(|(_, c)| c).collect()
+}
+
+/// The ports of scope `s` (`vpiPort`), in declaration order.
+pub fn scope_ports(s: usize) -> Vec<usize> {
+    let Some(t) = vpi::table() else {
+        return Vec::new();
+    };
+    (0..t.vars.len())
+        .filter(|&i| {
+            let v = &t.vars[i];
+            v.scope == s && v.dir != vpi::Dir::None && !v.param && !v.name.contains('.')
+        })
+        .collect()
+}
+
+/// The indices of the generate scope array `parent.base`, ascending.
+pub fn gen_array_indices(parent: usize, base: &str) -> Vec<i64> {
+    let Some(t) = vpi::table() else {
+        return Vec::new();
+    };
+    gen_array_scopes(parent, base)
+        .into_iter()
+        .filter_map(|c| gen_index(last_component(&t.scopes[c].name)).map(|(_, i)| i))
+        .collect()
+}
+
+/// The scope that encloses scope `s` (`None` for a top-level scope).
+pub fn scope_parent(s: usize) -> Option<usize> {
+    let t = vpi::table()?;
+    let name = &t.scopes[s].name;
+    let (pre, _) = name.rsplit_once('.')?;
+    scope_find(pre)
+}
+
+/// The nearest enclosing scope of kind module (the scope itself if it is one).
+pub fn enclosing_module(mut s: usize) -> Option<usize> {
+    let t = vpi::table()?;
+    loop {
+        if t.scopes[s].kind == ScopeKind::Module {
+            return Some(s);
+        }
+        s = scope_parent(s)?;
+    }
 }
 
 /// The object behind a `vpiHandle`.
@@ -362,11 +481,13 @@ pub fn read_bits(vh: &VarH) -> Option<BitVec> {
     let v = &t.vars[vh.var];
     // SAFETY: the accessor was generated for this world type; `a.w` is the running world.
     let full = unsafe { (v.get)(a.w.cast_const(), vh.elem) };
-    Some(if vh.bit_off == 0 && vh.bit_w == full.width() {
-        full
-    } else {
-        full.sel(i64::from(vh.bit_off), vh.bit_w)
-    })
+    Some(
+        if v.kind == VarKind::Str || (vh.bit_off == 0 && vh.bit_w == full.width()) {
+            full
+        } else {
+            full.sel(i64::from(vh.bit_off), vh.bit_w)
+        },
+    )
 }
 
 /// Write `value` (its low `bit_w` bits) into the handle and let the kernel see the change.
@@ -375,6 +496,11 @@ pub fn write_bits(vh: &VarH, value: &BitVec) -> bool {
         return false;
     };
     let v = &t.vars[vh.var];
+    if v.kind == VarKind::Str {
+        // SAFETY: as below; a string takes the whole value (its length is the value's).
+        unsafe { (v.put)(a.w, a.k, vh.elem, value) };
+        return true;
+    }
     // SAFETY: as in `read_bits`; `a.k` is the running kernel.
     unsafe {
         let mut full = (v.get)(a.w.cast_const(), vh.elem);
@@ -574,8 +700,8 @@ pub fn cb_reason_remove(id: u64, reason: i32, time: u64) {
             e.valid = false;
             return;
         }
-        if let Some(e) = s.future.get_mut(&(time, id)) {
-            e.valid = false;
+        // A removed future callback no longer holds the simulation at its time.
+        if s.future.remove(&(time, id)).is_some() {
             return;
         }
         if let Some(e) = s.next.get_mut(&(time, id)) {
@@ -609,6 +735,22 @@ fn move_future_cbs() {
             }
         }
     });
+}
+
+/// The `s_cb_data` a still-registered callback `id` was registered with (`vpi_get_cb_info`).
+pub fn cb_info(id: u64) -> Option<SCbData> {
+    st(|s| {
+        let mut all = s.cur.iter().flatten().chain(s.call.iter());
+        all.find(|e| e.id == id && e.valid)
+            .map(|e| e.data)
+            .or_else(|| {
+                s.future
+                    .values()
+                    .chain(s.next.values())
+                    .find(|e| e.id == id && e.valid)
+                    .map(|e| e.data)
+            })
+    })
 }
 
 /// `VerilatedVpiImp::cbNextDeadline`.
@@ -793,12 +935,25 @@ fn hook_before_eval() {
     call_cbs(cbAfterDelay);
     call_cbs(cbNextSimTime);
     call_cbs(cbAtStartOfSimTime);
+    // `vpiInertialDelay` puts made by those callbacks take effect before the evaluation.
+    crate::value::do_inertial_puts();
+    crate::value::clear_eval_needed();
 }
 
 fn hook_after_eval() {
     call_value_cbs();
     call_cbs(cbAtEndOfSimTime);
     call_cbs(cbReadWriteSynch);
+}
+
+fn hook_reeval() -> bool {
+    crate::value::do_inertial_puts();
+    let again = crate::value::eval_needed();
+    crate::value::clear_eval_needed();
+    again
+}
+
+fn hook_read_only() {
     call_cbs(cbReadOnlySynch);
 }
 
@@ -831,6 +986,8 @@ pub fn install() {
         start: hook_start,
         before_eval: hook_before_eval,
         after_eval: hook_after_eval,
+        reeval: hook_reeval,
+        read_only: hook_read_only,
         deadline: cb_next_deadline,
         end: hook_end,
     });
@@ -848,19 +1005,66 @@ pub(crate) fn var_type(vh: &VarH) -> i32 {
         return vpiParameter;
     }
     if vh.n_idx < v.unpacked.len() {
-        return vpiRegArray;
+        return if v.vkind == 9 && lrm() {
+            vpiNetArray
+        } else {
+            vpiRegArray
+        };
+    }
+    // A selection inside the element (clause 37.19): `v[3]` is a bit select, `v[7:4]` a part select.
+    if vh.part {
+        return vpiPartSelect;
+    }
+    if vh.n_idx > v.unpacked.len() && vh.bit_w == 1 {
+        return vpiBitSelect;
+    }
+    class_of(v)
+}
+
+/// Does VPI follow clauses 37-38 (`--lrm-vpi`, the default), not Verilator (`--verilator-compat`)?
+pub(crate) fn lrm() -> bool {
+    vpi::table().is_none_or(|t| t.lrm)
+}
+
+/// The VPI object class of a whole variable's elements (clauses 37.16 and 37.17); Verilator
+/// reports `vpiReg` for every integral variable but a `bit` (`V3EmitCSyms.cpp:327`).
+pub(crate) fn class_of(v: &vpi::VarInfo) -> i32 {
+    if !lrm() && v.kind == VarKind::Bits {
+        return if v.vkind == 1 { vpiBitVar } else { vpiReg };
     }
     match v.kind {
         VarKind::Real => vpiRealVar,
         VarKind::Str => vpiStringVar,
         VarKind::Struct => vpiStructVar,
-        VarKind::Bits => {
-            if v.bit_var {
-                vpiBitVar
-            } else {
-                vpiReg
-            }
-        }
+        VarKind::Bits => match v.vkind {
+            1 => vpiBitVar,
+            2 => vpiIntVar,
+            3 => vpiIntegerVar,
+            4 => vpiByteVar,
+            5 => vpiShortIntVar,
+            6 => vpiLongIntVar,
+            7 => vpiTimeVar,
+            8 => vpiEnumVar,
+            9 => vpiNet,
+            _ => vpiReg,
+        },
+    }
+}
+
+/// Does `vpi_iterate(ty, scope)` list variable `v`? `vpiVariables` is every variable, a class
+/// name (`vpiReg`, `vpiIntVar`, ...) only that class, `vpiNet`/`vpiNetArray` the nets and
+/// `vpiRegArray` the arrays of variables.
+pub(crate) fn iterates_as(ty: i32, v: &vpi::VarInfo) -> bool {
+    if v.param {
+        return false;
+    }
+    let array = !v.unpacked.is_empty();
+    match ty {
+        vpiVariables => v.vkind != 9,
+        vpiNet => v.vkind == 9 && !array,
+        vpiNetArray => v.vkind == 9 && array,
+        vpiRegArray => v.vkind != 9 && array,
+        _ => !array && class_of(v) == ty,
     }
 }
 
@@ -898,6 +1102,9 @@ pub(crate) fn var_size(vh: &VarH) -> i32 {
             .iter()
             .map(|d| dims_len(d) as i32)
             .product()
+    } else if v.kind == VarKind::Str && !v.param {
+        // The present length of the string (`vpiSize` of a `vpiStringVar`).
+        read_bits(vh).map_or(0, |b| (b.width() / 8) as i32)
     } else if v.kind == VarKind::Real {
         // Verilator registers a `real` with one bit (`vpiSize` is 1, not 64).
         1
@@ -1019,6 +1226,8 @@ pub fn apply_indices_h(base: &VarH, idx: &[i32]) -> Option<VarH> {
 pub enum Found {
     /// A scope (index into the table).
     Scope(usize),
+    /// A generate scope array `(parent scope, base name)`.
+    GenArr(usize, String),
     /// A variable, possibly indexed or part-selected.
     Var(VarH),
 }
@@ -1063,6 +1272,13 @@ pub fn lookup(name: &str, within: Within<'_>) -> Option<Found> {
     if let Some(si) = scope_find(&name) {
         return Some(Found::Scope(si));
     }
+    if lrm()
+        && let Some((pre, last)) = name.rsplit_once('.')
+        && let Some(p) = scope_find(pre)
+        && !gen_array_scopes(p, last).is_empty()
+    {
+        return Some(Found::GenArr(p, last.to_owned()));
+    }
     // The variable name may itself contain dots (a struct member, `s.a.b`): take the longest
     // prefix that is a scope.
     let mut split = name.rfind('.');
@@ -1101,6 +1317,20 @@ pub fn scope_vars(s: usize) -> Vec<usize> {
     };
     let mut items: Vec<usize> = (0..t.vars.len())
         .filter(|&i| t.vars[i].scope == s && !t.vars[i].name.contains('.'))
+        .collect();
+    items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));
+    items
+}
+
+/// Indices of the variables of scope `s` that `vpi_iterate(ty, scope)` lists, by name.
+pub fn scope_vars_of(s: usize, ty: i32) -> Vec<usize> {
+    let Some(t) = vpi::table() else {
+        return Vec::new();
+    };
+    let mut items: Vec<usize> = (0..t.vars.len())
+        .filter(|&i| {
+            t.vars[i].scope == s && !t.vars[i].name.contains('.') && iterates_as(ty, &t.vars[i])
+        })
         .collect();
     items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));
     items

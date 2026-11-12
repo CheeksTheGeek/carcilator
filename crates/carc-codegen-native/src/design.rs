@@ -71,6 +71,8 @@ pub(crate) struct Layout<'a> {
     pub vpi: bool,
     /// See `GenOptions::vpi_nonfatal`.
     pub vpi_nonfatal: bool,
+    /// See `GenOptions::vpi_lrm`.
+    pub vpi_lrm: bool,
     /// See `GenOptions::vpi_flat_scope`.
     pub vpi_flat_scope: bool,
     /// See `GenOptions::cxx_main`.
@@ -336,6 +338,7 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     crate::ty::set_x_init(design.x_initial, lay.x_initial_edge);
     crate::fast::set_legacy_rng(lay.legacy_random_stream);
     crate::fast::set_rng_keys(design);
+    crate::body::set_vpi_force(lay.vpi);
     crate::stat::set_observe_all(lay.trace.is_some() || lay.vpi);
     // Native two-plane variables are reached by static units only: not by a signal table, VPI,
     // a C++ or Rust testbench model (which address variables as kernel cells or typed ports).
@@ -363,9 +366,10 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 std::mem::take(&mut em.main_rs),
                 &scope,
                 lay.vpi_nonfatal,
+                lay.vpi_lrm,
             )
         } else {
-            crate::vpi::apply_table(design, std::mem::take(&mut em.main_rs), &scope)
+            crate::vpi::apply_table(design, std::mem::take(&mut em.main_rs), &scope, lay.vpi_lrm)
         };
     }
     Ok(em)

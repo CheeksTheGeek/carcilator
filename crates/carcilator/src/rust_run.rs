@@ -1083,6 +1083,7 @@ fn native_flow(
             .any(|df| df.vars.iter().any(|v| v.attrs.forceable));
     gopts.vpi = opts.flag("vpi") || forceable_main;
     gopts.vpi_nonfatal = parts.vpi_main;
+    gopts.vpi_lrm = opts.flag("lrm-vpi");
     // A Rust port of a test main (`test_regress_rs`) names the model "" like the C++ it replaces.
     gopts.vpi_flat_scope = parts.cpp_main.is_some() || parts.tb.is_some();
     gopts.cxx_main = parts.cpp_main.is_some();

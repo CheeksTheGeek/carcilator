@@ -1036,6 +1036,9 @@ pub struct VarAttrs {
     /// Declared with the `bit` keyword (VPI reports `vpiBitVar`; every other integral type is
     /// `vpiReg`, as `VLVF_BITVAR` in `V3EmitCSyms.cpp:327`).
     pub bit_var: bool,
+    /// The declared type's VPI object class (clause 37.17): 0 `reg`/`logic`, 1 `bit`, 2 `int`,
+    /// 3 `integer`, 4 `byte`, 5 `shortint`, 6 `longint`, 7 `time`, 8 enum.
+    pub vpi_kind: u8,
     /// Declared `time` (1) or `realtime` (2): the VCD `var_type` keyword of clause 21.7.2.1 (the
     /// IR types of `time` and `realtime` are the same as `logic [63:0]` and `real`).
     pub vcd_kw: u8,

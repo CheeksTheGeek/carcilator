@@ -3233,7 +3233,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.types().get(ty),
                 carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
             );
-            if dynamic {
+            let vty = self.b.ty(v);
+            let from_dyn = matches!(
+                self.b.types().get(vty),
+                carc_ir::Type::Queue { .. } | carc_ir::Type::Dynamic { .. }
+            );
+            if dynamic
+                || (from_dyn && matches!(self.b.types().get(ty), carc_ir::Type::Unpacked { .. }))
+            {
                 self.b.emit(ty, Op::Build(vec![(v, true)]))
             } else {
                 self.unsup(sp, "conversion between unpacked array types");

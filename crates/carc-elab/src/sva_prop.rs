@@ -552,7 +552,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 // 16.12.14: `accept_on` / `reject_on` look at the condition in every time step, not
                 // only at ticks. A process of its own watches it (`lower_async_abort`); a reject
                 // leaves a pending failure for the next tick to report.
-                let fp = (!*sync && self.lw.cx.lrm_assertions()).then(|| self.state_var("afail", 1));
+                let fp =
+                    (!*sync && self.lw.cx.lrm_assertions()).then(|| self.state_var("afail", 1));
                 let first = self.state.len();
                 let wfirst = self.writes.len();
                 let efirst = self.eos.len();

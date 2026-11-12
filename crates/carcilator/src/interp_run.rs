@@ -62,6 +62,7 @@ pub fn elaborate(
         coverage_user: opts.flag("coverage-user"),
         lint_only: opts.lint_only,
         inline_rust: opts.flag("inline-rust"),
+        vpi: opts.flag("vpi"),
         time_override: carc_front::compile::parse_timescale(&opts.timescale_override),
         coverage_max_bins: u32::try_from(opts.int("coverage-max-bins")).unwrap_or(u32::MAX),
         coverage_merge_instances: opts.flag("coverage-merge-instances"),

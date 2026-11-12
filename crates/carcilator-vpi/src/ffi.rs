@@ -106,7 +106,29 @@ pub struct SVpiVlogInfo {
     pub version: *mut c_char,
 }
 
+/// `s_vpi_systf_data` (clause 38.37).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SVpiSystfData {
+    pub type_: i32,
+    pub sysfunctype: i32,
+    pub tfname: *mut c_char,
+    pub calltf: Option<unsafe extern "C" fn(*mut c_char) -> i32>,
+    pub compiletf: Option<unsafe extern "C" fn(*mut c_char) -> i32>,
+    pub sizetf: Option<unsafe extern "C" fn(*mut c_char) -> i32>,
+    pub user_data: *mut c_char,
+}
+
 // Object types.
+pub const vpiOperation: i32 = 39;
+pub const vpiSysFuncCall: i32 = 56;
+pub const vpiSysTaskCall: i32 = 57;
+pub const vpiUserSystf: i32 = 67;
+pub const vpiSysTfCall: i32 = 85;
+pub const vpiArgument: i32 = 89;
+pub const vpiFuncType: i32 = 44;
+pub const vpiSysTask: i32 = 1;
+pub const vpiSysFunc: i32 = 2;
 pub const vpiConstant: i32 = 7;
 pub const vpiIntegerVar: i32 = 25;
 pub const vpiModule: i32 = 32;

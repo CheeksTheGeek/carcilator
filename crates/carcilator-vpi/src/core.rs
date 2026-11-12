@@ -93,6 +93,21 @@ pub enum Kind {
         items: Vec<MixItem>,
         pos: usize,
     },
+    /// A call of a user system task or function (`vpiSysFuncCall`/`vpiSysTaskCall`): the call
+    /// site's index in the table (clause 38.37).
+    SysTf(usize),
+    /// The arguments of a call (`vpiArgument` iteration).
+    ArgIter {
+        site: usize,
+        pos: usize,
+    },
+    /// Argument `idx` of call site `site`.
+    Arg {
+        site: usize,
+        idx: usize,
+    },
+    /// A registered user system task/function (`vpiUserSystf`): index of the registration.
+    UserSystf(usize),
 }
 
 /// One result of a `vpiInternalScope` iteration.
@@ -928,6 +943,7 @@ pub fn call_value_cbs() -> bool {
 
 fn hook_start() {
     run_startup_routines();
+    crate::systf::compile_all();
     call_cbs(cbStartOfSimulation);
 }
 
@@ -990,6 +1006,7 @@ pub fn install() {
         read_only: hook_read_only,
         deadline: cb_next_deadline,
         end: hook_end,
+        systf: crate::systf::call,
     });
 }
 

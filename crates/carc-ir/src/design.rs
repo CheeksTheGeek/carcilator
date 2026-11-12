@@ -83,6 +83,10 @@ pub struct Design {
     /// reaches it through the DPI import of the same name.
     #[serde(default)]
     pub inline_c: Vec<InlineC>,
+    /// Call sites of user system tasks and functions (`--vpi`, IEEE 1800-2023 36.5): the
+    /// placeholder `SysFn::Ignored("systf\u{1}<name>\u{1}<index>")` names its entry here.
+    #[serde(default)]
+    pub systf: Vec<SystfSite>,
     /// Four-state variables that nothing wrote start as X (`--four-state`, LRM 6.8) instead of 0
     /// (`--x-initial 0|fast`, and every two-state design, whose types hold no X anyway). Set by
     /// the driver after elaboration; every back end reads it, so they agree.
@@ -128,6 +132,30 @@ pub struct InlineC {
     /// Source file and line of the first `$c` with this text (error mapping, doc comments).
     #[serde(default)]
     pub at: (String, u32),
+}
+
+/// One call of a user system task or function (`$name(args)` of a PLI library's
+/// `vpi_register_systf`): the host function runs it through the VPI layer.
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Debug)]
+pub struct SystfSite {
+    /// The name with its `$`.
+    pub name: String,
+    /// Source file and line.
+    pub at: (String, u32),
+    /// The arguments in order.
+    pub args: Vec<SystfArg>,
+}
+
+/// One argument of a [`SystfSite`].
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Debug)]
+pub struct SystfArg {
+    /// Width in bits (0: not a bit vector).
+    pub width: u32,
+    /// A constant expression.
+    pub konst: bool,
+    /// A plain variable of the calling scope: its name, which a public variable carries in the
+    /// VPI table (the argument handle then reads and writes the variable).
+    pub var: Option<String>,
 }
 
 /// A piece of inline C++.
@@ -181,6 +209,7 @@ impl Design {
             no_inline: Vec::new(),
             vl_rank: Vec::new(),
             inline_c: Vec::new(),
+            systf: Vec::new(),
             x_initial: false,
             static_rng: None,
         }

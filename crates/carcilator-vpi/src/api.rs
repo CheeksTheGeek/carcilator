@@ -8,6 +8,7 @@
 
 use crate::core::*;
 use crate::ffi::*;
+use carcilator_rt::native::bitvec::BitVec;
 use crate::names::{cb_name, const_type_name, method_name, obj_type_name, prop_name, val_name};
 use crate::value::{self, Delay, Format, Value, Vecval, VpiError};
 use carcilator_rt::FileLine;
@@ -103,6 +104,36 @@ unsafe extern "C" {
 
 fn unimp(name: &str) {
     vpi_error(format!("Unsupported VPI function: {name}"));
+}
+
+/// A user system call argument that is a public variable is that variable: a temporary handle
+/// of it for the property, value and handle routines (the caller releases it).
+fn arg_as_var(object: vpiHandle) -> Option<vpiHandle> {
+    // SAFETY: user handle.
+    let Some(Kind::Arg { site, idx }) = unsafe { cast(object) }.map(|h| &h.kind) else {
+        return None;
+    };
+    let vh = crate::systf::arg_var(*site, *idx)?;
+    Some(new_handle(Kind::Var(Box::new(vh))))
+}
+
+/// `vpi_get_value` of a `w`-bit value that has no variable behind it (a call argument or the
+/// value of a call).
+fn store_bits(bits: &BitVec, w: u32, vp: &mut SVpiValue) {
+    if vp.format == vpiObjTypeVal {
+        vp.format = if w <= 32 { vpiIntVal } else { vpiVectorVal };
+    }
+    match Format::from_vpi(vp.format) {
+        Some(Format::Real) => {
+            let x = bits.to_i64(false).unwrap_or(0);
+            vp.value.real = x as f64;
+        }
+        Some(f) => store_value(value::bits_to_value_w(w, VarKind::Bits, bits, f), vp),
+        None => vpi_error(format!(
+            "vpi_get_value: Unsupported format ({})",
+            val_name(vp.format)
+        )),
+    }
 }
 
 // ----- name lookup -----
@@ -248,6 +279,19 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
                 .map_or(std::ptr::null_mut(), |&i| new_handle(Kind::Const(i))),
             _ => std::ptr::null_mut(),
         },
+        vpiSysTfCall if object.is_null() && lrm() => crate::systf::current()
+            .map_or(std::ptr::null_mut(), |s| new_handle(Kind::SysTf(s))),
+        vpiUserSystf if matches!(kind, Some(Kind::SysTf(_))) && lrm() => match kind {
+            Some(Kind::SysTf(s)) => crate::systf::reg_of_site(*s)
+                .map_or(std::ptr::null_mut(), |r| new_handle(Kind::UserSystf(r))),
+            _ => std::ptr::null_mut(),
+        },
+        vpiScope if matches!(kind, Some(Kind::SysTf(_) | Kind::Arg { .. })) => {
+            let Some(Kind::SysTf(site) | Kind::Arg { site, .. }) = kind else {
+                return std::ptr::null_mut();
+            };
+            crate::systf::scope(*site).map_or(std::ptr::null_mut(), scope_handle)
+        }
         vpiLowConn => match kind {
             Some(Kind::Port(vi)) => var_handle(*vi).unwrap_or(std::ptr::null_mut()),
             _ => std::ptr::null_mut(),
@@ -332,6 +376,15 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
                 dims: range_dims(v),
                 pos: 0,
             })
+        }
+        vpiArgument if lrm() => {
+            let Some(Kind::SysTf(site)) = kind else {
+                return std::ptr::null_mut();
+            };
+            if crate::systf::nargs(*site) == 0 {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::ArgIter { site: *site, pos: 0 })
         }
         vpiMember => {
             let Some(Kind::Var(v)) = kind else {
@@ -532,6 +585,13 @@ pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
             *pos += 1;
             new_handle(Kind::Port(v))
         }),
+        Kind::ArgIter { site, pos } => (*pos < crate::systf::nargs(*site)).then(|| {
+            *pos += 1;
+            new_handle(Kind::Arg {
+                site: *site,
+                idx: *pos - 1,
+            })
+        }),
         Kind::MixIter { items, pos } => items.get(*pos).cloned().map(|m| {
             *pos += 1;
             match m {
@@ -557,6 +617,11 @@ pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
 pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
     reset_error();
     trace("vpi_get", i64::from(property), object);
+    if let Some(t) = arg_as_var(object) {
+        let r = vpi_get(property, t);
+        release(t);
+        return r;
+    }
     // SAFETY: user handle.
     let kind = unsafe { cast(object) }.map(|h| &mut h.kind);
     match property {
@@ -577,6 +642,21 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                 Some(Kind::GenArr { .. }) => vpiGenScopeArray,
                 Some(Kind::Port(_)) => vpiPort,
                 Some(Kind::Const(_)) => vpiConstant,
+                Some(Kind::SysTf(s)) => {
+                    if crate::systf::is_func(*s) {
+                        vpiSysFuncCall
+                    } else {
+                        vpiSysTaskCall
+                    }
+                }
+                Some(Kind::Arg { site, idx }) => {
+                    if crate::systf::arg_const(*site, *idx) {
+                        vpiConstant
+                    } else {
+                        vpiOperation
+                    }
+                }
+                Some(Kind::UserSystf(_)) => vpiUserSystf,
                 Some(Kind::Cb { .. }) => vpiCallback,
                 Some(Kind::Range { .. }) => vpiRange,
                 Some(_) => vpiIterator,
@@ -625,6 +705,20 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                 return vpiUndefined;
             };
             return vpi_get_var_prop(property, &vh);
+        }
+        vpiSize if matches!(kind, Some(Kind::Arg { .. } | Kind::SysTf(_))) => {
+            return match &kind {
+                Some(Kind::Arg { site, idx }) => crate::systf::arg_width(*site, *idx) as i32,
+                _ => 32,
+            };
+        }
+        vpiFuncType if matches!(kind, Some(Kind::SysTf(_) | Kind::UserSystf(_))) && lrm() => {
+            let r = match &kind {
+                Some(Kind::SysTf(s)) => crate::systf::reg_of_site(*s),
+                Some(Kind::UserSystf(r)) => Some(*r),
+                _ => None,
+            };
+            return r.and_then(crate::systf::reg).map_or(vpiUndefined, |r| r.ftype);
         }
         vpiDirection | vpiScalar | vpiVector | vpiSize | vpiSigned => {
             let v = match &kind {
@@ -686,12 +780,20 @@ pub extern "C" fn vpi_get64(property: i32, object: vpiHandle) -> i64 {
 pub extern "C" fn vpi_get_str(property: i32, object: vpiHandle) -> *mut c_char {
     reset_error();
     trace("vpi_get_str", i64::from(property), object);
+    if let Some(t) = arg_as_var(object) {
+        let r = vpi_get_str(property, t);
+        release(t);
+        return r;
+    }
     // SAFETY: user handle.
     let Some(h) = (unsafe { cast(object) }) else {
         return std::ptr::null_mut();
     };
     let t = vpi::table();
     let s: Option<String> = match (property, &h.kind) {
+        (vpiName | vpiFullName, Kind::SysTf(s)) => Some(crate::systf::name(*s)),
+        (vpiName, Kind::UserSystf(r)) => crate::systf::reg(*r).map(|r| r.name),
+        (vpiName | vpiFullName, Kind::Arg { .. }) => Some(String::new()),
         (vpiName, Kind::Scope(s)) => t.map(|t| last_component(&t.scopes[*s].name).to_owned()),
         (vpiFullName, Kind::Scope(s)) => t.map(|t| scope_fullname(&t.scopes[*s].name).to_owned()),
         (vpiDefName, Kind::Scope(s)) => t.map(|t| t.scopes[*s].defname.clone()),
@@ -808,12 +910,23 @@ pub extern "C" fn vpi_get_value(object: vpiHandle, valuep: *mut SVpiValue) {
     }
     // SAFETY: caller-supplied struct.
     let vp = unsafe { &mut *valuep };
+    if let Some(t) = arg_as_var(object) {
+        vpi_get_value(t, valuep);
+        release(t);
+        return;
+    }
     // SAFETY: user handle.
     let Some(h) = (unsafe { cast(object) }) else {
         vpi_error(format!("vpi_get_value: Unsupported vpiHandle ({object:p})"));
         return;
     };
     match &mut h.kind {
+        Kind::SysTf(site) => store_bits(&crate::systf::ret_bits(*site), 32, vp),
+        Kind::Arg { site, idx } => store_bits(
+            &crate::systf::arg_bits(*site, *idx),
+            crate::systf::arg_width(*site, *idx).max(1),
+            vp,
+        ),
         Kind::Var(v) => {
             if vp.format == vpiObjTypeVal
                 && lrm()
@@ -1001,13 +1114,18 @@ pub extern "C" fn vpi_put_value_array(
 /// The [`Value`] a caller's `s_vpi_value` holds for the variable handle `vh`; `None` if its
 /// format is not one this layer supports.
 fn load_value(vh: &VarH, vp: &SVpiValue) -> Option<Value> {
+    load_value_w(vh.bit_w, vp)
+}
+
+/// [`load_value`] for an object `w` bits wide.
+fn load_value_w(w: u32, vp: &SVpiValue) -> Option<Value> {
     let fmt = Format::from_vpi(vp.format)?;
     // SAFETY: the caller set the union member matching `format`.
     unsafe {
         Some(match fmt {
             Format::Suppress => Value::Suppress,
             Format::Vector => {
-                let n = (vh.bit_w as usize).div_ceil(32).max(1);
+                let n = (w as usize).div_ceil(32).max(1);
                 if vp.value.vector.is_null() {
                     return None;
                 }
@@ -1051,12 +1169,43 @@ pub extern "C" fn vpi_put_value(
     }
     // SAFETY: caller-supplied struct.
     let vp = unsafe { &*valuep };
+    if let Some(t) = arg_as_var(object) {
+        let r = vpi_put_value(t, valuep, _time_p, flags);
+        release(t);
+        return if r.is_null() { r } else { object };
+    }
     // SAFETY: user handle.
     let Some(h) = (unsafe { cast(object) }) else {
         vpi_error(format!("vpi_put_value: Unsupported vpiHandle ({object:p})"));
         return std::ptr::null_mut();
     };
     match &mut h.kind {
+        Kind::SysTf(site) => {
+            // The value of a user system function (clause 38.34): 32 bits, `integer`.
+            let bits = load_value_w(32, vp).and_then(|v| {
+                value::value_to_bits_w(32, VarKind::Bits, &|| "the system function value".into(), &v)
+            });
+            match bits {
+                Some(b) => crate::systf::put_ret(*site, b),
+                None => vpi_error(format!(
+                    "vpi_put_value: Unsupported format ({}) for a system function value",
+                    val_name(vp.format)
+                )),
+            }
+        }
+        Kind::Arg { site, idx } => {
+            let w = crate::systf::arg_width(*site, *idx).max(1);
+            let bits = load_value_w(w, vp).and_then(|v| {
+                value::value_to_bits_w(w, VarKind::Bits, &|| "a system task argument".into(), &v)
+            });
+            match bits {
+                Some(b) => crate::systf::put_arg_snapshot(*site, *idx, b),
+                None => vpi_error(format!(
+                    "vpi_put_value: Unsupported format ({}) for a system task argument",
+                    val_name(vp.format)
+                )),
+            }
+        }
         Kind::Var(v) => {
             let fmt_err = || {
                 VpiError::Error(format!(
@@ -1191,14 +1340,54 @@ pub extern "C" fn vpi_get_cb_info(object: vpiHandle, cb: *mut SCbData) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn vpi_register_systf(_d: *mut c_void) -> vpiHandle {
-    unimp("vpi_register_systf");
-    std::ptr::null_mut()
+pub extern "C" fn vpi_register_systf(d: *mut c_void) -> vpiHandle {
+    reset_error();
+    if !lrm() {
+        unimp("vpi_register_systf");
+        return std::ptr::null_mut();
+    }
+    if d.is_null() {
+        vpi_error("vpi_register_systf: null s_vpi_systf_data".into());
+        return std::ptr::null_mut();
+    }
+    // SAFETY: the caller's `s_vpi_systf_data`, copied.
+    let data = unsafe { *d.cast::<SVpiSystfData>() };
+    crate::systf::register(&data).map_or(std::ptr::null_mut(), |r| new_handle(Kind::UserSystf(r)))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn vpi_get_systf_info(_object: vpiHandle, _d: *mut c_void) {
-    unimp("vpi_get_systf_info");
+pub extern "C" fn vpi_get_systf_info(object: vpiHandle, d: *mut c_void) {
+    reset_error();
+    if !lrm() {
+        unimp("vpi_get_systf_info");
+        return;
+    }
+    // SAFETY: user handle.
+    let r = match unsafe { cast(object) }.map(|h| &h.kind) {
+        Some(Kind::UserSystf(r)) => Some(*r),
+        Some(Kind::SysTf(s)) => crate::systf::reg_of_site(*s),
+        _ => None,
+    };
+    let Some(reg) = r.and_then(crate::systf::reg) else {
+        vpi_error("vpi_get_systf_info: not a user system task/function handle".into());
+        return;
+    };
+    if d.is_null() {
+        return;
+    }
+    let name = intern(&reg.name);
+    // SAFETY: caller-supplied `s_vpi_systf_data`.
+    unsafe {
+        *d.cast::<SVpiSystfData>() = SVpiSystfData {
+            type_: reg.ty,
+            sysfunctype: reg.ftype,
+            tfname: name.cast_mut(),
+            calltf: reg.calltf,
+            compiletf: reg.compiletf,
+            sizetf: reg.sizetf,
+            user_data: reg.user_data,
+        };
+    }
 }
 
 /// `VL_VPI_UNIMP_` for the C shim's variadic stubs.
@@ -1258,15 +1447,37 @@ pub extern "C" fn vpi_put_data(_id: i32, _loc: *mut c_char, _n: i32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn vpi_get_userdata(_object: vpiHandle) -> *mut c_void {
-    unimp("vpi_get_userdata");
-    std::ptr::null_mut()
+pub extern "C" fn vpi_get_userdata(object: vpiHandle) -> *mut c_void {
+    reset_error();
+    if !lrm() {
+        unimp("vpi_get_userdata");
+        return std::ptr::null_mut();
+    }
+    // SAFETY: user handle.
+    match unsafe { cast(object) }.map(|h| &h.kind) {
+        Some(Kind::SysTf(s)) => crate::systf::user_data(*s),
+        Some(Kind::UserSystf(r)) => {
+            crate::systf::reg(*r).map_or(std::ptr::null_mut(), |r| r.user_data.cast())
+        }
+        _ => std::ptr::null_mut(),
+    }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn vpi_put_userdata(_object: vpiHandle, _data: *mut c_void) -> i32 {
-    unimp("vpi_put_userdata");
-    0
+pub extern "C" fn vpi_put_userdata(object: vpiHandle, data: *mut c_void) -> i32 {
+    reset_error();
+    if !lrm() {
+        unimp("vpi_put_userdata");
+        return 0;
+    }
+    // SAFETY: user handle.
+    match unsafe { cast(object) }.map(|h| &h.kind) {
+        Some(Kind::SysTf(s)) => {
+            crate::systf::set_user_data(*s, data);
+            1
+        }
+        _ => 0,
+    }
 }
 
 // ----- release, errors, info -----

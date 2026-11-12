@@ -30,6 +30,8 @@ pub(crate) struct Mode {
     pub no_stop_fail: bool,
     /// `--inline-rust`: `$c`/`$cpure` text is Rust (see `ElabOptions::inline_rust`).
     pub inline_rust: bool,
+    /// `--vpi`: an unknown `$name` is a user system task/function (see `ElabOptions::vpi`).
+    pub vpi: bool,
     /// `%m` prefix of subroutines no instance names (see `ElabOptions::model_prefix`).
     pub model_prefix: &'static str,
     /// `--trace*` (see `ElabOptions::trace`).

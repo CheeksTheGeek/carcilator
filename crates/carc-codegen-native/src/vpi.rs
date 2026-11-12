@@ -235,7 +235,7 @@ const MEMBER_HELPERS: &str = "unsafe fn vpi_get_none(_w: *const (), _e: usize) -
 /// instance that the emitted `World` can reach.
 fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
     let mut s = String::from(
-        "fn vpi_register() {\n    use carcilator_rt::native::vpi::{Dir, ScopeInfo, ScopeKind, Table, VarInfo, VarKind as VK};\n    let mut t = Table::default();\n",
+        "fn vpi_register() {\n    use carcilator_rt::native::vpi::{Dir, ScopeInfo, ScopeKind, SystfArg, Table, VarInfo, VarKind as VK};\n    let mut t = Table::default();\n",
     );
     let _ = writeln!(s, "    t.lrm = {lrm};");
     // Scopes: depth-first from the top; names are dotted paths.
@@ -596,6 +596,31 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
                 dims(&unpacked)
             );
         }
+    }
+    for site in &d.systf {
+        let args: Vec<String> = site
+            .args
+            .iter()
+            .map(|a| {
+                format!(
+                    "SystfArg {{ width: {}, konst: {}, var: {} }}",
+                    a.width,
+                    a.konst,
+                    match &a.var {
+                        Some(v) => format!("Some({v:?}.to_string())"),
+                        None => "None".to_string(),
+                    }
+                )
+            })
+            .collect();
+        let _ = writeln!(
+            s,
+            "    t.systf.push(carcilator_rt::native::vpi::SystfSite {{ name: {:?}.to_string(), file: {:?}.to_string(), line: {}, args: vec![{}] }});",
+            site.name,
+            site.at.0,
+            site.at.1,
+            args.join(", ")
+        );
     }
     s.push_str("    carcilator_rt::native::vpi::register_table(t);\n}\n\n");
     // Table scope of each instance, for the handle of a Rust `$c` (`carcilator_rt::inline`).

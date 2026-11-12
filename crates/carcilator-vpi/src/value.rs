@@ -267,7 +267,11 @@ pub fn format_ok(info: &VarInfo, fmt: i32, put: bool) -> bool {
 
 /// `vl_vpi_get_value` on the bits `bits` the handle `vh` selects.
 fn bits_to_value(vh: &VarH, info: &VarInfo, bits: &BitVec, fmt: Format) -> Value {
-    let w = vh.bit_w;
+    bits_to_value_w(vh.bit_w, info.kind, bits, fmt)
+}
+
+/// [`bits_to_value`] for a `w`-bit object of storage kind `kind` (a system task argument).
+pub fn bits_to_value_w(w: u32, kind: VarKind, bits: &BitVec, fmt: Format) -> Value {
     match fmt {
         Format::Suppress => Value::Suppress,
         Format::Vector => {
@@ -306,7 +310,7 @@ fn bits_to_value(vh: &VarH, info: &VarInfo, bits: &BitVec, fmt: Format) -> Value
             Value::DecStr(q.to_string())
         }
         Format::Str => {
-            let bytes: Vec<u8> = if info.kind == VarKind::Str {
+            let bytes: Vec<u8> = if kind == VarKind::Str {
                 (0..bits.width() / 8)
                     .rev()
                     .map(|i| bits.sel(i64::from(i) * 8, 8).low_u64() as u8)
@@ -354,7 +358,17 @@ pub fn get(vh: &VarH, fmt: Format) -> Result<Value, VpiError> {
 
 /// The bits `value` stands for on the handle `vh`, `None` if it is not representable.
 fn value_to_bits(vh: &VarH, info: &VarInfo, value: &Value) -> Option<BitVec> {
-    let w = vh.bit_w;
+    value_to_bits_w(vh.bit_w, info.kind, &|| var_fullname(vh), value)
+}
+
+/// [`value_to_bits`] for a `w`-bit object of storage kind `kind` called `name` (a system task
+/// argument or return has no variable behind it).
+pub fn value_to_bits_w(
+    w: u32,
+    kind: VarKind,
+    name: &dyn Fn() -> String,
+    value: &Value,
+) -> Option<BitVec> {
     Some(match value {
         Value::Vector(v) => {
             // aval/bval per bit (Figure 38-8): 00 is 0, 10 is 1, 11 is x, 01 is z. A two-state
@@ -436,7 +450,7 @@ fn value_to_bits(vh: &VarH, info: &VarInfo, value: &Value) -> Option<BitVec> {
                             c,
                             s,
                             val_name(value.format().to_vpi()),
-                            var_fullname(vh)
+                            name()
                         ));
                         0
                     });
@@ -449,7 +463,7 @@ fn value_to_bits(vh: &VarH, info: &VarInfo, value: &Value) -> Option<BitVec> {
                 acc
             }
         }
-        Value::Str(s) if info.kind == VarKind::Str => {
+        Value::Str(s) if kind == VarKind::Str => {
             // A string variable takes the whole text (the NUL-free bytes, first character most
             // significant), whatever its present length.
             let n = s.len();
@@ -487,7 +501,7 @@ fn value_to_bits(vh: &VarH, info: &VarInfo, value: &Value) -> Option<BitVec> {
             acc
         }
         Value::Real(r) => {
-            if info.kind == VarKind::Real {
+            if kind == VarKind::Real {
                 BitVec::from_u64(64, r.to_bits())
             } else {
                 BitVec::from_i64(64, *r as i64).resize(w)

@@ -2995,6 +2995,14 @@ impl<'a, 'b> Em<'a, 'b> {
                 let e = format!("ops::real_to_bits({})", self.vn(*a));
                 self.assign(vid, &e);
             }
+            Op::BitsToShort(a) => {
+                let e = format!("ops::bits_to_short(&{})", self.vn(*a));
+                self.assign(vid, &e);
+            }
+            Op::ShortToBits(a) => {
+                let e = format!("ops::short_to_bits({})", self.vn(*a));
+                self.assign(vid, &e);
+            }
             Op::SysCall(f, args) => self.emit_sys(vid, vd, f, args)?,
             Op::Call { callee, args } => self.emit_call(vid, vd, callee, args)?,
             Op::DpiCall { import, args } => self.emit_dpi(vid, vd, import.index(), args)?,
@@ -5550,11 +5558,17 @@ impl<'a, 'b> Em<'a, 'b> {
                     n(3)
                 );
             }
-            SysFn::PrintTimescale => {
+            SysFn::PrintTimescale(paren) => {
+                let name = self.cx.def().name.as_str();
+                let name = if *paren {
+                    format!("({name})")
+                } else {
+                    name.to_string()
+                };
                 let text = format!(
                     "Time scale of {} is {} / {}\n",
                     // the module's own name (V3LinkParse.cpp:1049: `nodep->name(m_modp->name())`)
-                    self.cx.def().name.as_str(),
+                    name,
                     scale_str(unit),
                     scale_str(i32::from(self.cx.d.timescale.precision.0)),
                 );

@@ -261,6 +261,13 @@ impl Env<'_> {
             }
             Op::BitsToReal(a) => Value::Real(f64::from_bits(self.vbits(*a)?.low_u64())),
             Op::RealToBits(a) => Value::u(64, self.vals[a.index()].real()?.to_bits()),
+            Op::BitsToShort(a) => {
+                Value::Real(f64::from(f32::from_bits(self.vbits(*a)?.low_u64() as u32)))
+            }
+            Op::ShortToBits(a) => Value::u(
+                32,
+                u64::from((self.vals[a.index()].real()? as f32).to_bits()),
+            ),
             Op::Str(op, args) => self.eval_str(ty, *op, args)?,
             Op::HandleEq { a, b, ne } => {
                 let same = self.vals[a.index()] == self.vals[b.index()];

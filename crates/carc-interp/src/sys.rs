@@ -868,11 +868,17 @@ impl<'d> Interp<'d> {
                 self.ctx.timeformat(units, n(1), suffix.as_deref(), n(3));
                 Value::Void
             }
-            SysFn::PrintTimescale => {
+            SysFn::PrintTimescale(paren) => {
+                let name = self.d.defs[self.d.insts[fr.inst].def].name.as_str();
+                let name = if *paren {
+                    format!("({name})")
+                } else {
+                    name.to_string()
+                };
                 let s = format!(
                     "Time scale of {} is {} / {}\n",
                     // the module's own name (V3LinkParse.cpp:1049: `nodep->name(m_modp->name())`)
-                    self.d.defs[self.d.insts[fr.inst].def].name.as_str(),
+                    name,
                     scale_str(unit),
                     scale_str(i32::from(self.d.timescale.precision.0)),
                 );

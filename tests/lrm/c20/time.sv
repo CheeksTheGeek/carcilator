@@ -21,6 +21,5 @@ module t;
     $printtimescale;
     $printtimescale(t);
     $finish;
-    $display("NOTE 20.2.finish-process-continues");
   end
 endmodule

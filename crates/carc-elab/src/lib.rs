@@ -104,6 +104,9 @@ pub struct ElabOptions {
     /// no `--trace*` option is given; false keeps Verilator's "ignored, as Verilated without
     /// --trace" (`--verilator-dump-compat`).
     pub dump_lrm: bool,
+    /// IEEE 1800-2023 clause 20/21 text and value rules where Verilator differs (the `$printtimescale`
+    /// layout, ...): false (`--no-lrm-sysio`, implied by `--verilator-compat`) keeps Verilator's.
+    pub lrm_sysio: bool,
     /// IEEE 1800-2023 16.14.1 assertion semantics (every attempt evaluated and reported separately, actions
     /// in the Reactive region); false (`--legacy-assertions`, implied by `--verilator-compat`) merges the
     /// attempts that end at one tick and runs in the Active region, as Verilator does. The library
@@ -148,6 +151,7 @@ impl Default for ElabOptions {
             model_prefix: "",
             trace: false,
             dump_lrm: false,
+            lrm_sysio: true,
             lrm_assertions: true,
             coverage: false,
             coverage_user: false,

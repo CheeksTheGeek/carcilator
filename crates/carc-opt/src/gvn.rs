@@ -107,6 +107,8 @@ fn key_of(op: &Op, ty: TypeId) -> Option<Key> {
         | Op::RealToInt(_)
         | Op::BitsToReal(_)
         | Op::RealToBits(_)
+        | Op::BitsToShort(_)
+        | Op::ShortToBits(_)
         | Op::Str(..) => {
             k.extend([14, t]);
             push_str(&mut k, &format!("{op:?}"));

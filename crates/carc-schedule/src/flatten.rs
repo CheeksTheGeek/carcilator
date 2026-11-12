@@ -691,12 +691,18 @@ impl<'a> Flattener<'a> {
                             *text = suffix.clone();
                         }
                         // `$printtimescale` names its own module and unit, not the flat one's.
-                        SysFn::PrintTimescale => {
+                        SysFn::PrintTimescale(paren) => {
+                            let name = self.def(at).name.as_str();
+                            let name = if *paren {
+                                format!("({name})")
+                            } else {
+                                name.to_string()
+                            };
                             *f = SysFn::Display {
                                 kind: DisplayKind::Display,
                                 fmt: format!(
                                     "Time scale of {} is {} / {}",
-                                    self.def(at).name.as_str(),
+                                    name,
                                     scale_str(i32::from(self.def(at).time_unit.0)),
                                     scale_str(i32::from(self.d.timescale.precision.0)),
                                 ),

@@ -917,6 +917,8 @@ impl Options {
             ("legacy-random-stream", true, false),
             // `$dumpvars` & co. without `--trace*` are ignored (Verilator) instead of writing a 21.7 VCD
             ("dump-lrm", false, true),
+            // clause 20/21 text and value rules (`$printtimescale` layout, ...) where Verilator differs
+            ("lrm-sysio", false, true),
             // concurrent assertions: attempts merged per tick and run in the Active region (Verilator)
             // instead of per-attempt reports in the Reactive region (16.14.1)
             ("legacy-assertions", true, false),

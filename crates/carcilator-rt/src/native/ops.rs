@@ -678,6 +678,16 @@ pub fn real_to_bits(x: f64) -> BitVec {
     BitVec::from_u64(64, x.to_bits())
 }
 
+/// `Op::BitsToShort`.
+pub fn bits_to_short(a: &BitVec) -> f64 {
+    f64::from(f32::from_bits(a.low_u64() as u32))
+}
+
+/// `Op::ShortToBits`.
+pub fn short_to_bits(x: f64) -> BitVec {
+    BitVec::from_u64(32, u64::from((x as f32).to_bits()))
+}
+
 /// A one-bit 0/1.
 #[inline]
 pub fn flag(c: bool) -> BitVec {

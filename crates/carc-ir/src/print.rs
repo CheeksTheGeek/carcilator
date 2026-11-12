@@ -407,6 +407,8 @@ impl Printer<'_> {
             Op::RealToInt(a) => format!("realtoint {a}"),
             Op::BitsToReal(a) => format!("bitstoreal {a}"),
             Op::RealToBits(a) => format!("realtobits {a}"),
+            Op::BitsToShort(a) => format!("bitstoshortreal {a}"),
+            Op::ShortToBits(a) => format!("shortrealtobits {a}"),
             Op::Str(o, vs) => format!("str.{o:?} {}", self.vals(vs)).to_lowercase(),
             Op::Agg {
                 op,

@@ -466,6 +466,17 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 let mut a = Vec::new();
                 if let Some(x) = args.first() {
+                    if name == "$random" && self.cx.mode.lrm_sysio {
+                        // 20.14.1 / Annex N.1: `$random(seed)` is `rtl_dist_uniform(seed, LONG_MIN, LONG_MAX)`
+                        // on the 32-bit seed variable.
+                        return self.dist_call(
+                            *x,
+                            DistKind::Uniform,
+                            &[],
+                            Some((i32::MIN, i32::MAX)),
+                            ty,
+                        );
+                    }
                     if name == "$random" {
                         match self.place(*x) {
                             Some((p, _)) => a.push(Arg::Place(p)),
@@ -496,6 +507,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let msg = self.fit(msg, pty);
                 self.b.write(p, msg, WriteKind::Blocking);
                 self.sys_emit(ty, SysFn::Ferror, vec![Arg::Val(fd)])
+            }
+            "$shortrealtobits" | "$bitstoshortreal" if args.len() == 1 => {
+                let v = self.expr(args[0]);
+                self.set_loc(sp);
+                if name == "$shortrealtobits" {
+                    let u32t = self.b.types().bits(32, false, false);
+                    let v = self.b.emit(u32t, Op::ShortToBits(v));
+                    self.fit(v, ty)
+                } else {
+                    let u32t = self.b.types().bits(32, false, false);
+                    let v = self.convert(v, u32t);
+                    self.b.emit(ty, Op::BitsToShort(v))
+                }
             }
             "$realtobits" | "$bitstoreal" if args.len() == 1 => {
                 let v = self.expr(args[0]);
@@ -570,29 +594,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let Some(seed) = args.first() else {
                     return self.poison(ty);
                 };
-                let Some((place, pty)) = self.place(*seed) else {
-                    return self.poison(ty);
-                };
-                let u = self.b.types().bits(32, false, false);
-                let u64t = self.b.types().bits(64, false, false);
-                let sv = self.b.read(place.clone(), pty);
-                let mut a = vec![Arg::Val(self.convert(sv, u))];
-                for x in args[1..].iter().take(2) {
-                    let v = self.expr(*x);
-                    a.push(Arg::Val(self.convert(v, u)));
-                }
-                while a.len() < 3 {
-                    let z = self.b.uint(32, 0);
-                    a.push(Arg::Val(z));
-                }
-                let packed = self.sys_emit(u64t, SysFn::Dist(kind), a);
-                let res = self.b.trunc(packed, 32);
-                let c32 = self.b.uint(32, 32);
-                let hi = self.b.bin(BinOp::Shr, packed, c32);
-                let new_seed = self.b.trunc(hi, 32);
-                let new_seed = self.fit(new_seed, pty);
-                self.b.write(place, new_seed, WriteKind::Blocking);
-                self.fit(res, ty)
+                self.dist_call(*seed, kind, &args[1..], None, ty)
             }
             "$clog2" | "$countones" | "$onehot" | "$onehot0" | "$isunknown" => {
                 let f = match name.as_str() {
@@ -812,7 +814,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.emit(ty, Op::RealBin(op, a, b))
             }
             "$printtimescale" if args.is_empty() => {
-                self.sys_emit(void, SysFn::PrintTimescale, vec![])
+                let paren = self.cx.mode.lrm_sysio;
+                self.sys_emit(void, SysFn::PrintTimescale(paren), vec![])
             }
             // `$dumpfile(name)` and `$dumpports(scope, name)` name the dump file; `$dumpvars` and
             // `$dumpports` open the dumper. The level and scope arguments are ignored.
@@ -940,6 +943,44 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.poison(ty)
             }
         }
+    }
+    /// `$dist_*(seed, a, b)` and `$random(seed)` (Annex N): `seed` is read, the packed
+    /// `{new_seed, result}` of the pure operation is split, and the new seed is stored back.
+    fn dist_call(
+        &mut self,
+        seed: Expression<'d>,
+        kind: DistKind,
+        params: &[Expression<'d>],
+        konst: Option<(i32, i32)>,
+        ty: TypeId,
+    ) -> ValueId {
+        let Some((place, pty)) = self.place(seed) else {
+            return self.poison(ty);
+        };
+        let u = self.b.types().bits(32, false, false);
+        let u64t = self.b.types().bits(64, false, false);
+        let sv = self.b.read(place.clone(), pty);
+        let mut a = vec![Arg::Val(self.convert(sv, u))];
+        if let Some((lo, hi)) = konst {
+            a.push(Arg::Val(self.b.uint(32, u64::from(lo as u32))));
+            a.push(Arg::Val(self.b.uint(32, u64::from(hi as u32))));
+        }
+        for x in params.iter().take(2) {
+            let v = self.expr(*x);
+            a.push(Arg::Val(self.convert(v, u)));
+        }
+        while a.len() < 3 {
+            let z = self.b.uint(32, 0);
+            a.push(Arg::Val(z));
+        }
+        let packed = self.sys_emit(u64t, SysFn::Dist(kind), a);
+        let res = self.b.trunc(packed, 32);
+        let c32 = self.b.uint(32, 32);
+        let hi = self.b.bin(BinOp::Shr, packed, c32);
+        let new_seed = self.b.trunc(hi, 32);
+        let new_seed = self.fit(new_seed, pty);
+        self.b.write(place, new_seed, WriteKind::Blocking);
+        self.fit(res, ty)
     }
 }
 

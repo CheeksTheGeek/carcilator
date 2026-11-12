@@ -691,8 +691,8 @@ pub enum SysFn {
     },
     /// `$timeformat(units, prec, suffix, width)`.
     Timeformat,
-    /// `$printtimescale`.
-    PrintTimescale,
+    /// `$printtimescale`; `true`: the LRM 20.4.2 layout `Time scale of (m) is ...`.
+    PrintTimescale(bool),
     /// `$dumpfile(name)`: sets the context's dump file name (`VerilatedContext::dumpfile`).
     DumpFile,
     /// `$dumpvars(...)`. With `--trace*` (Verilator mode) the first one opens the model-internal
@@ -793,6 +793,10 @@ pub enum Op {
     BitsToReal(ValueId),
     /// `$realtobits`
     RealToBits(ValueId),
+    /// `$bitstoshortreal`
+    BitsToShort(ValueId),
+    /// `$shortrealtobits`
+    ShortToBits(ValueId),
     /// String operation.
     Str(StrOp, Vec<ValueId>),
     /// Aggregate intrinsic on the container at `target`.
@@ -870,6 +874,8 @@ impl Op {
             | Op::IntToReal(a)
             | Op::RealToInt(a)
             | Op::BitsToReal(a)
+            | Op::BitsToShort(a)
+            | Op::ShortToBits(a)
             | Op::RealToBits(a) => f(*a),
             Op::Bin(_, a, b) | Op::RealBin(_, a, b) => {
                 f(*a);
@@ -960,6 +966,8 @@ impl Op {
             | Op::IntToReal(a)
             | Op::RealToInt(a)
             | Op::BitsToReal(a)
+            | Op::BitsToShort(a)
+            | Op::ShortToBits(a)
             | Op::RealToBits(a) => f(a),
             Op::Bin(_, a, b) | Op::RealBin(_, a, b) => {
                 f(a);

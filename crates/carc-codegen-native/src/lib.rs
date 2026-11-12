@@ -445,6 +445,22 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         && opts.dpi_rust.is_none()
         && (dpi_split || opts.dpi_archive.is_none())
         && (dpi_split || build_body.is_empty());
+    // A big design is linked with 2 MB segment alignment: the kernel then loads the image at a 2 MB boundary and the text
+    // segment starts 2 MB after the read-only one, so `carcilator_rt::hugetext` (lane v9-xfoot) backs the whole text with huge
+    // pages and not a window of 6 or 8 MB of 9.8 MB depending on where ASLR put the binary. `CARC_NO_TEXT_ALIGN=1` leaves it.
+    let text_align_min: usize = std::env::var("CARC_TEXT_ALIGN_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(TEXT_ALIGN_MIN_BYTES);
+    if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && main_rs.len() >= text_align_min
+        && std::env::var_os("CARC_NO_HUGE_TEXT").is_none()
+        && std::env::var_os("CARC_NO_TEXT_ALIGN").is_none()
+    {
+        build_body.push_str(
+            "    println!(\"cargo:rustc-link-arg-bins=-Wl,-z,max-page-size=0x200000\");\n",
+        );
+    }
     let mut xs_mode = false;
     let mut found = if split_ok && main_rs.len() >= split_min {
         crates::split(&main_rs, &opts.crate_prefix, budget, 20_000)
@@ -641,6 +657,8 @@ pub(crate) fn memlog(what: &str) {
 
 /// A generated source at least this big is cut into library crates (`crates.rs`); below it one
 /// crate builds fine and keeps cross-function inlining.
+/// Generated source size from which the binary is linked with 2 MB segment alignment (its text is over a 2 MB page).
+const TEXT_ALIGN_MIN_BYTES: usize = 4 << 20;
 const SPLIT_MIN_BYTES: usize = 64 << 20;
 
 /// `opt-level` of a design that was split into crates.

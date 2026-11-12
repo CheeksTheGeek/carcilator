@@ -2088,3 +2088,38 @@ fn without_the_writers_or_consumers_the_unit_mark_reducer_fails() {
         );
     }
 }
+
+/// Lane v9-xfoot: a big design is linked with 2 MB segment alignment (`build.rs`: `-z max-page-size=0x200000`), so that
+/// `carcilator_rt::hugetext` backs the whole text with huge pages whatever address ASLR picks (without it a 6 or 8 MB window of the
+/// text, and the head with the hottest code on 4 KB pages half of the time). `CARC_TEXT_ALIGN_MIN=<bytes>` is the size threshold
+/// (the reducer is small), `CARC_NO_TEXT_ALIGN=1` leaves it out. Native equals the interpreter in every case (the linked binary runs).
+#[test]
+fn a_big_design_is_linked_with_two_megabyte_segment_alignment() {
+    let _env = env_lock();
+    let arg = "-z,max-page-size=0x200000";
+    let on = run_with_switches("xpers_clusters", "ta_on", &[("CARC_TEXT_ALIGN_MIN", "1")]);
+    let off = run_with_switches(
+        "xpers_clusters",
+        "ta_off",
+        &[("CARC_TEXT_ALIGN_MIN", "1"), ("CARC_NO_TEXT_ALIGN", "1")],
+    );
+    let small = run_with_switches("xpers_clusters", "ta_small", &[]);
+    let noht = run_with_switches(
+        "xpers_clusters",
+        "ta_noht",
+        &[("CARC_TEXT_ALIGN_MIN", "1"), ("CARC_NO_HUGE_TEXT", "1")],
+    );
+    assert!(
+        on.contains(arg),
+        "a big design is not linked with 2 MB segment alignment"
+    );
+    assert!(
+        !off.contains(arg),
+        "CARC_NO_TEXT_ALIGN=1 still aligns the segments"
+    );
+    assert!(!small.contains(arg), "a small design is aligned");
+    assert!(
+        !noht.contains(arg),
+        "a design that does not remap its text is aligned"
+    );
+}

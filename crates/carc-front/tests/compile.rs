@@ -423,7 +423,39 @@ fn command_line_file_found_via_incdir() {
 fn lint(name: &str, src: &str) -> String {
     let sb = Sandbox::new(name);
     sb.write("t.v", src);
-    run("--lint-only t.v").2
+    run("--lint-only --verilator-compat t.v").2
+}
+
+/// Without `--verilator-compat` the front end follows the LRM: a chandle used as an integer
+/// (6.14), two continuous drivers of a variable or a continuous plus a procedural one (6.5), and
+/// a reversed part-select (7.4.6) are errors.
+#[test]
+fn lrm_default_rejects_what_verilator_accepts() {
+    for (n, src) in [
+        (
+            "lrm_chandle",
+            "module t; chandle c; bit [63:0] b; initial b = c; endmodule\n",
+        ),
+        (
+            "lrm_multi_cont",
+            "module t; logic v; assign v = 1; assign v = 0; endmodule\n",
+        ),
+        (
+            "lrm_mixed",
+            "module t; logic v; assign v = 1; initial v = 0; endmodule\n",
+        ),
+        (
+            "lrm_reversed",
+            "module t; logic [7:0] v; logic [3:0] r; initial r = v[0:3]; endmodule\n",
+        ),
+    ] {
+        let sb = Sandbox::new(n);
+        sb.write("t.v", src);
+        let out = run("--lint-only t.v").2;
+        assert!(out.contains("%Error"), "{n}:\n{out}");
+        let compat = run("--lint-only --verilator-compat t.v").2;
+        assert!(!compat.contains("%Error"), "{n} compat:\n{compat}");
+    }
 }
 
 /// V3Undriven.cpp:548-566: a constant-LSB select never visits the VarRef, so PROCASSWIRE

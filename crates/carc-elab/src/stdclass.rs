@@ -131,7 +131,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if self.std_info_of(ty).is_none() {
             return;
         }
-        if self.std_info_of(ty).is_some_and(|i| i.kind == StdKind::Weak) {
+        if self
+            .std_info_of(ty)
+            .is_some_and(|i| i.kind == StdKind::Weak)
+        {
             if let Some(&a) = args.first() {
                 let v = self.expr(a);
                 self.b.assign(Place::ClassField(obj, FieldId::new(0)), v);
@@ -214,7 +217,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             let h = self.expr(*args.first()?);
             self.set_loc(sp);
             let lt = self.b.types().bits(64, true, false);
-            let v = self.b.emit(lt, Op::SysCall(SysFn::ObjId, vec![Arg::Val(h)]));
+            let v = self
+                .b
+                .emit(lt, Op::SysCall(SysFn::ObjId, vec![Arg::Val(h)]));
             return Some(self.fit(v, ty));
         }
         let recv = e.call_this_class()?;

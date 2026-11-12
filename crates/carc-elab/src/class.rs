@@ -535,12 +535,10 @@ impl<'d> ClassSet<'d> {
                     let mut imp = None;
                     while let Some(x) = k {
                         if let Some(xs) = sym_of.get(&x)
-                            && let Some(m) = xs
-                                .members()
-                                .find(|m| {
-                                    matches!(m.kind(), YK::Subroutine | YK::MethodPrototype)
-                                        && m.name() == im.name()
-                                })
+                            && let Some(m) = xs.members().find(|m| {
+                                matches!(m.kind(), YK::Subroutine | YK::MethodPrototype)
+                                    && m.name() == im.name()
+                            })
                         {
                             imp = Some(m);
                             break;

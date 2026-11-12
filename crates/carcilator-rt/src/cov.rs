@@ -2175,10 +2175,9 @@ impl CovDb {
 
     /// `$get_coverage()`: the type coverages of all covergroup types weighted by their type
     /// weights; a type with no live item does not contribute, and none left gives 100.0
-    /// (IEEE 1800-2023 19.11). With no covergroup instance at all there is no coverage to
-    /// report and the result is 0.0, as for the coverage-database routines (20.14).
+    /// (IEEE 1800-2023 19.11). With no covergroup instance at all the result is 100.0: "$get_coverage
+    /// shall return a value of 100.0 if called on a design that has no covergroup instances" (19.11).
     fn overall_coverage(&mut self) -> f64 {
-        // 19.11: a design with no covergroup instance has an overall coverage of 100.0.
         if self.insts.is_empty() {
             return 100.0;
         }

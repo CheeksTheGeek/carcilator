@@ -20,7 +20,8 @@ module t;
     $set_coverage_db_name("coverage.db");
     $load_coverage_db("coverage.db");
     r = $get_coverage();
-    if (r != 0.0) begin $display("FAIL get_coverage"); $stop; end
+    // 19.11: no covergroup instance in the design -> 100.0
+    if (r != 100.0) begin $display("FAIL get_coverage"); $stop; end
     $display("PASS");
     $finish;
   end

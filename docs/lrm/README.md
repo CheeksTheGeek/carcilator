@@ -36,7 +36,7 @@ The corpus rows (existing sv-tests / Verilator t_* coverage) are not counted her
 | 8 Classes | 65 / 0 / 13 / 3 / 4 | 65 / 0 / 13 / 3 / 4 |
 | 9 Processes | 64 / 1 / 10 / 2 / 6 | 64 / 1 / 10 / 2 / 6 |
 | 10 Assignments | 56 / 0 / 10 / 0 / 5 | 56 / 0 / 10 / 0 / 5 |
-| 11 Operators and expressions | 187 / 1 / 4 / 0 / 6 | 187 / 1 / 4 / 0 / 6 |
+| 11 Operators and expressions | 188 / 1 / 4 / 0 / 6 | 188 / 1 / 4 / 0 / 6 |
 | 12 Procedural statements | 73 / 0 / 1 / 0 / 3 | 73 / 0 / 1 / 0 / 3 |
 | 13 Tasks and functions | 57 / 1 / 5 / 0 / 1 | 58 / 1 / 4 / 0 / 1 |
 | **total** | **962 / 5 / 119 / 15 / 57** | **962 / 5 / 119 / 15 / 57** |

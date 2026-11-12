@@ -201,7 +201,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.9	11.9-tagged-vint	A tagged union with a void member: the tagged expression, matching the tag, reading the valid member	sim	pass	pass	tests/lrm/ch11/tagged.sv	
 11.9	11.9-tagged-void-with-value	A void member takes no value in a tagged expression	diag	pass	pass	tests/lrm/ch11/tagged.sv	
 11.9	11.9-tagged-wildcard-constant	Wildcard and constant patterns inside a tagged struct pattern	sim	pass	pass	tests/lrm/ch11/tagged.sv	
-11.9	11.9-tagged-wrong-member-read-continues	Reading a member the tag does not select is a run-time error that is reported and the run goes on	sim	pass	pass	tests/lrm/ch11/tagged.sv	
+11.9	11.9-tagged-wrong-member-read-error	Reading a member the tag does not select is a run-time error (a fatal error with exit status 1); checked by hand with +tagged_wrong_member and by sv-tests 11.9--tagged_union_member_access_inv	sim	pass	pass	tests/lrm/ch11/tagged.sv	
 11.10	11.10-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch11/11.10--string_bit_array-sim.sv, ch11/11.10--string_bit_array.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 11.10	11.10-string-literal-expr	String literals are unsigned packed byte vectors, left-padded with zeros, that compare as integers	lex	pass	pass	tests/lrm/ch11/ops.sv	
 11.10.1	11.10.1-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 3 (interp 3/3, native 3/3): ch11/11.10.1--string_compare.sv, ch11/11.10.1--string_concat.sv, ch11/11.10.1--string_copy.sv	Verilator-parity verdicts, sv-tests@b4b52ab
@@ -211,6 +211,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 11.10.3	11.10.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch11/11.10.3--empty_string-sim.sv, ch11/11.10.3--empty_string.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 11.10.3	11.10.3-empty-string	An empty string literal is a single zero byte, has length zero as a string, and zero-extends	lex	pass	pass	tests/lrm/ch11/ops.sv	
 11.11	11.11-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch11/11.11--min_max_avg_delay.sv	Verilator-parity verdicts, sv-tests@b4b52ab
+11.11	11.11-gate-delay-lists	A gate with a delay list takes the rise delay to 1, the fall delay to 0 and the turn-off delay to z	sim	pass	pass	tests/lrm/ch11/ops2.sv	
 11.11	11.11-min-typ-max	A min:typ:max delay selects its typical value for the delay	sim	pass	pass	tests/lrm/ch11/ops.sv	
 11.11	11.11-min-typ-max-const-expr	A min:typ:max delay may use constant parameters, and its middle value is the typical delay	elab	pass	pass	tests/lrm/ch11/ops.sv	
 11.11	11.11-min-typ-max-in-expr	A min:typ:max expression used as a value yields its typical value	sim	pass	pass	tests/lrm/ch11/ops.sv	

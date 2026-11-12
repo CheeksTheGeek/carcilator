@@ -2729,6 +2729,42 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.b.uint(1, 0)
     }
 
+    /// A bit-stream cast (LRM 6.24.3): the source flattened into a bit stream, then unpacked into
+    /// a value of the target type. Handles unpacked structs and arrays (fixed, dynamic, queue) on
+    /// either side against integral values or each other.
+    fn bitstream_cast(&mut self, v: ValueId, ty: TypeId, sp: SourceSpan) -> Option<ValueId> {
+        let vt = self.b.ty(v);
+        let stream_type = |me: &mut Self, t: TypeId| {
+            matches!(
+                me.b.types().get(t),
+                carc_ir::Type::Struct { .. }
+                    | carc_ir::Type::Unpacked { .. }
+                    | carc_ir::Type::Queue { .. }
+                    | carc_ir::Type::Dynamic { .. }
+            )
+        };
+        let (sagg, tagg) = (stream_type(self, vt), stream_type(self, ty));
+        if !(sagg || self.is_bits(vt)) || !(tagg || self.is_bits(ty)) || !(sagg || tagg) {
+            return None;
+        }
+        self.set_loc(sp);
+        let stt = self.b.types().string();
+        let s = self.sys_emit(
+            stt,
+            carc_ir::SysFn::StreamPack { slice: 0 },
+            vec![carc_ir::Arg::Val(v)],
+        );
+        if !tagg {
+            return Some(self.stream_to(s, ty));
+        }
+        let tmp = self.b.local("bitstream", ty);
+        let (mut s, mut off) = (s, 0u32);
+        if !self.stream_target(&mut s, &mut off, Place::Local(tmp), ty, sp) {
+            return None;
+        }
+        Some(self.b.read(Place::Local(tmp), ty))
+    }
+
     fn stream_target(
         &mut self,
         s: &mut ValueId,
@@ -2765,6 +2801,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 }
                 return true;
             }
+        }
+        if let carc_ir::Type::Struct { fields } = self.b.types().get(pty).clone() {
+            for (i, (_, fty)) in fields.iter().enumerate() {
+                let p = Place::Field(Box::new(place.clone()), i as u32);
+                if !self.stream_target(s, off, p, *fty, sp) {
+                    return false;
+                }
+            }
+            return true;
         }
         let Some(i) = self.b.types().bits_info(pty) else {
             return false;
@@ -3304,6 +3349,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.unsup(sp, "conversion between unpacked array types");
                 self.poison(ty)
             }
+        } else if let Some(r) = self.bitstream_cast(v, ty, sp) {
+            r
         } else {
             self.unsup(
                 sp,

@@ -4750,16 +4750,16 @@ impl<'a, 'b> Em<'a, 'b> {
         let (Some(Arg::Place(p)), Some(Arg::Val(fd))) = (args.first(), args.get(1)) else {
             return unsup("$fread without a destination and a file");
         };
-        if args.len() > 2 {
-            return unsup("$fread with a start or count");
-        }
         let pr = self.resolve(p)?;
         let Some(info) = (match pr.pty {
             Pty::T(t) if !pr.val => self.types().bits_info(t),
             _ => None,
         }) else {
-            return unsup("$fread into a memory or a non-vector");
+            return self.emit_fread_mem(vid, p, fd, args);
         };
+        if args.len() > 2 {
+            return unsup("$fread of a vector with a start or count");
+        }
         let nb = info.width.div_ceil(8) as usize;
         let e = self.scan_value_expr(p, "$fread", "b's'", "&bytes")?;
         let fd = format!("({}.to_u64().unwrap_or(0) as u32)", self.vn(*fd));
@@ -4771,6 +4771,68 @@ impl<'a, 'b> Em<'a, 'b> {
         self.emit_store(p, "sv", WriteKind::Blocking)?;
         self.out.push_str(" } n };\n");
         self.assign_i64(vid, &r);
+        Ok(())
+    }
+
+    /// `$fread(mem, fd[, start[, count]])` into an unpacked array of vectors (21.3.4.4): the runtime
+    /// reads the elements (`Files::fread_mem`), each is stored through the array place.
+    fn emit_fread_mem(
+        &mut self,
+        vid: ValueId,
+        p: &Place,
+        fd: &ValueId,
+        args: &[Arg],
+    ) -> Res<()> {
+        let opt = |i: usize| match args.get(i) {
+            Some(Arg::Val(v)) => format!("{}.to_i64(true)", self.vn(*v)),
+            _ => "None".to_string(),
+        };
+        let (start, count) = (opt(2), opt(3));
+        let nat = self.native_arr_var(p);
+        let mut pr = match nat {
+            Some(v) => self.native_elem(v)?,
+            None => self.resolve(p)?,
+        };
+        let types = self.types();
+        let Pty::T(t) = pr.pty else {
+            return unsup("$fread into a non-array");
+        };
+        let (elem, (left, right)) = match types.get(t) {
+            Type::Unpacked { elem, range } if !pr.val => (*elem, (range.left, range.right)),
+            _ => return unsup("$fread into a memory or a non-vector"),
+        };
+        let Some(ei) = types.bits_info(elem) else {
+            return unsup("$fread into an array of non-vectors");
+        };
+        let fdx = format!("({}.to_u64().unwrap_or(0) as u32)", self.vn(*fd));
+        let n = self.next_label();
+        let _ = writeln!(
+            self.out,
+            "let (fa{n}, ftotal{n}) = k.files.fread_mem({fdx}, {}, {left}, {right}, {start}, {count});
+for (ma{n}, mv{n}) in fa{n} {{",
+            ei.width
+        );
+        pr.elems
+            .push(format!("ops::upos(Some(ma{n}), {left}, {right})"));
+        pr.pty = Pty::T(elem);
+        let l = format!("p{}", self.next_label());
+        let lines = pr.resolve_lines(&l);
+        let nv = if pr.val {
+            format!("Value::Bits(mv{n})")
+        } else {
+            format!("mv{n}")
+        };
+        let core = self.store_core(&pr, "nv");
+        let dr = if pr.net.is_some() {
+            "let dr = w.drv; "
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            self.out,
+            "'{l}: {{ {lines} let nv = {nv}; {dr}{core} }}\n}}"
+        );
+        self.assign_i64(vid, &format!("ftotal{n} as i64"));
         Ok(())
     }
 

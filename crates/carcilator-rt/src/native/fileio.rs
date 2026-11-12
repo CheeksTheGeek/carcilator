@@ -5,6 +5,7 @@
 //! file is `32'h8000_0003`); a multichannel descriptor has one bit per open channel 1..=30, and bit 0
 //! is stdout.
 
+use super::bitvec::BitVec;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, Write};
 
@@ -251,6 +252,59 @@ impl Files {
             out.push(c as u8);
         }
         out
+    }
+
+    /// `$fread(mem, fd[, start[, count]])` into an unpacked array `[left:right]` of `w`-bit
+    /// elements: elements fill upward from the lowest address (or `start`), each from big-endian
+    /// bytes. Returns the elements read, each with its address, and the number of bytes read.
+    pub fn fread_mem(
+        &mut self,
+        fd: u32,
+        w: u32,
+        left: i32,
+        right: i32,
+        start: Option<i64>,
+        count: Option<i64>,
+    ) -> (Vec<(i64, BitVec)>, u64) {
+        let w = w.max(1);
+        let lowest = i64::from(left.min(right));
+        let len = i64::from((left - right).unsigned_abs()) + 1;
+        let first = start.map_or(0, |s| (s - lowest).max(0));
+        let limit = (len - first.min(len)).min(count.map_or(i64::MAX, |c| c.max(0)));
+        let mut out = Vec::new();
+        let mut total = 0u64;
+        'elems: for k in 0..limit {
+            let mut b = BitVec::zero(w);
+            let mut shift = ((w - 1) & !7) as i32;
+            let mut got = false;
+            while shift >= 0 {
+                let c = self.fgetc(fd);
+                if c < 0 {
+                    if got {
+                        out.push((lowest + first + k, b));
+                    }
+                    break 'elems;
+                }
+                got = true;
+                total += 1;
+                for bit in 0..8 {
+                    let at = shift as u32 + bit;
+                    if at < w {
+                        b.set_bit(
+                            at,
+                            if (c >> bit) & 1 == 1 {
+                                super::bitvec::Bit::One
+                            } else {
+                                super::bitvec::Bit::Zero
+                            },
+                        );
+                    }
+                }
+                shift -= 8;
+            }
+            out.push((lowest + first + k, b));
+        }
+        (out, total)
     }
 
     /// The rest of the file and the offset it starts at (for `$fscanf`).

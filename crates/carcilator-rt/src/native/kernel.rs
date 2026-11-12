@@ -3584,27 +3584,37 @@ impl<W> Kernel<W> {
         (hooks.start)();
         while !self.ctx.got_finish && self.status.is_none() {
             (hooks.before_eval)();
-            // eval(): release the delayed events due now and run to quiescence.
+            // eval(): release the delayed events due now and run to quiescence; a callback that
+            // writes the model (`cbReadWriteSynch`, a value-change callback) makes the time
+            // step evaluate again before `cbReadOnlySynch` and the advance of time.
             let now = self.ctx.time;
-            self.activations = 0;
-            self.run_preponed(w);
-            while self.peek_time().is_some_and(|x| x <= now) {
-                let Some(e) = self.pop_timed() else { break };
-                match e.item {
-                    Item::Run(tid, g) => {
-                        if self.th[tid as usize].run_gen == g {
-                            self.push_run(tid);
+            loop {
+                self.activations = 0;
+                self.run_preponed(w);
+                while self.peek_time().is_some_and(|x| x <= now) {
+                    let Some(e) = self.pop_timed() else { break };
+                    match e.item {
+                        Item::Run(tid, g) => {
+                            if self.th[tid as usize].run_gen == g {
+                                self.push_run(tid);
+                            }
                         }
+                        Item::Write(f) => self.nba.push_back(Item::Write(f)),
+                        Item::WriteT(f, v, l) => self.nba.push_back(Item::WriteT(f, v, l)),
+                        Item::Tick(i) => self.active.push_back(Item::Tick(i)),
                     }
-                    Item::Write(f) => self.nba.push_back(Item::Write(f)),
-                    Item::WriteT(f, v, l) => self.nba.push_back(Item::WriteT(f, v, l)),
-                    Item::Tick(i) => self.active.push_back(Item::Tick(i)),
+                }
+                self.settle(w);
+                self.postponed(w);
+                self.end_step(w);
+                (hooks.after_eval)();
+                if self.ctx.got_finish || self.status.is_some() || !(hooks.reeval)() {
+                    break;
                 }
             }
-            self.settle(w);
-            self.postponed(w);
-            self.end_step(w);
-            (hooks.after_eval)();
+            if !(self.ctx.got_finish || self.status.is_some()) {
+                (hooks.read_only)();
+            }
             if self.ctx.got_finish || self.status.is_some() {
                 break;
             }

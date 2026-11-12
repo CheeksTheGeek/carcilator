@@ -134,8 +134,14 @@ pub struct Hooks {
     pub start: fn(),
     /// Before `eval`: timed, `cbNextSimTime`, `cbAtStartOfSimTime`.
     pub before_eval: fn(),
-    /// After `eval`: value changes, `cbAtEndOfSimTime`, `cbReadWriteSynch`, `cbReadOnlySynch`.
+    /// After `eval`: value changes, `cbAtEndOfSimTime`, `cbReadWriteSynch`.
     pub after_eval: fn(),
+    /// Did a callback change the model (a `vpi_put_value`)? Held inertial puts are applied first.
+    /// The time step then evaluates again (clause 38.36: the read-write region re-enters the
+    /// active region); the flag is cleared.
+    pub reeval: fn() -> bool,
+    /// Once per time step, after the last evaluation: `cbReadOnlySynch`.
+    pub read_only: fn(),
     /// `VerilatedVpi::cbNextDeadline` (`u64::MAX`: none).
     pub deadline: fn() -> u64,
     /// After `final()`: `cbEndOfSimulation`.

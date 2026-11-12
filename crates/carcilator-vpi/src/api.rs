@@ -17,6 +17,7 @@ use std::ffi::{CString, c_char, c_void};
 
 thread_local! {
     static OUT_STR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static OUT_TIME: RefCell<SVpiTime> = const { RefCell::new(SVpiTime { type_: 0, high: 0, low: 0, real: 0.0 }) };
     static OUT_VEC: RefCell<Vec<SVpiVecval>> = const { RefCell::new(Vec::new()) };
     /// The result of the last `vpi_get_value_array` (8-byte aligned, like `t_out_data`).
     static OUT_ARR: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
@@ -798,6 +799,37 @@ pub extern "C" fn vpi_get_value(object: vpiHandle, valuep: *mut SVpiValue) {
     };
     match &mut h.kind {
         Kind::Var(v) => {
+            if vp.format == vpiObjTypeVal
+                && let Some(t) = vpi::table()
+            {
+                // Clause 38.15: the format becomes the one that suits the object.
+                let info = &t.vars[v.var];
+                vp.format = match (info.kind, info.vkind) {
+                    (VarKind::Real, _) => vpiRealVal,
+                    (VarKind::Str, _) => vpiStringVal,
+                    (VarKind::Bits, 7) => vpiTimeVal,
+                    (VarKind::Bits, 2..=5) => vpiIntVal,
+                    (VarKind::Bits, _) if v.bit_w == 1 && info.packed.is_empty() => vpiScalarVal,
+                    _ => vpiVectorVal,
+                };
+            }
+            if vp.format == vpiTimeVal {
+                if let Some(bits) = read_bits(v) {
+                    let q = bits.low_u64();
+                    let p = OUT_TIME.with(|o| {
+                        let mut o = o.borrow_mut();
+                        *o = SVpiTime {
+                            type_: vpiSimTime,
+                            high: (q >> 32) as u32,
+                            low: q as u32,
+                            real: 0.0,
+                        };
+                        std::ptr::addr_of_mut!(*o)
+                    });
+                    vp.value.time = p;
+                }
+                return;
+            }
             let Some(fmt) = Format::from_vpi(vp.format) else {
                 vpi_error(format!(
                     "vpi_get_value: Unsupported format ({}) for '{}'",

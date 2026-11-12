@@ -917,12 +917,25 @@ fn hook_before_eval() {
     call_cbs(cbAfterDelay);
     call_cbs(cbNextSimTime);
     call_cbs(cbAtStartOfSimTime);
+    // `vpiInertialDelay` puts made by those callbacks take effect before the evaluation.
+    crate::value::do_inertial_puts();
+    crate::value::clear_eval_needed();
 }
 
 fn hook_after_eval() {
     call_value_cbs();
     call_cbs(cbAtEndOfSimTime);
     call_cbs(cbReadWriteSynch);
+}
+
+fn hook_reeval() -> bool {
+    crate::value::do_inertial_puts();
+    let again = crate::value::eval_needed();
+    crate::value::clear_eval_needed();
+    again
+}
+
+fn hook_read_only() {
     call_cbs(cbReadOnlySynch);
 }
 
@@ -955,6 +968,8 @@ pub fn install() {
         start: hook_start,
         before_eval: hook_before_eval,
         after_eval: hook_after_eval,
+        reeval: hook_reeval,
+        read_only: hook_read_only,
         deadline: cb_next_deadline,
         end: hook_end,
     });

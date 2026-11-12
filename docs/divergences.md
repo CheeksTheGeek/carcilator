@@ -1129,6 +1129,15 @@ Plain runs follow clauses 37-38; `--verilator-compat` (or `--no-lrm-vpi`) restor
   lists every variable and parameter, and it has no generate scope array.
 * **Routines Verilator leaves unimplemented** and the LRM defines: `vpi_get64`, `vpi_compare_objects`, `vpi_get_cb_info`,
   `vpi_mcd_name`, and the `vpiObjTypeVal`/`vpiTimeVal` value formats (`t_vpi_unimpl` expects the "Unsupported VPI function" errors).
+* **Generate scope arrays, departure from the LRM for cocotb**: `vpiInternalScope` of a module lists the generate scope arrays
+  (37.85) and, after them, each element as a `gen[i]` scope. The LRM diagram lists the array only; cocotb's `VpiImpl` finds the
+  elements of `for g in dut.gen` by scanning the parent's internal scopes for such names (its pseudo-region logic) and drops the
+  array object, so without the extra scopes the iteration is empty (`tests/lrm/cocotb/t3.py`). A client that recurses through
+  `vpiInternalScope` sees each generate element twice (once through the array). Under `--verilator-compat` only the flat scopes
+  exist, as in Verilator.
+* **User system tasks and functions (`vpi_register_systf`, clause 38.37)**: the width of a user system function is fixed at 32
+  bits (`integer`) when the design is compiled; the PLI library registers at start-up, so `sizetf` runs but cannot widen the
+  result. Under `--verilator-compat` (Verilator: `vpi_register_systf` unimplemented) the routines report "Unsupported VPI function".
 * Not switched (these are correctness fixes, not departures): four-state values in `vpi_get_value`/`vpi_put_value`, the extra
   evaluation after a read-write-synch put (38.36), removed `cbAfterDelay` callbacks leaving the deadline queue, force of ports
   and nets from `vpi_put_value`, generate-block variables registered in their own scopes, string variables, MCD bit masks.

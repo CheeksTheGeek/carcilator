@@ -467,6 +467,17 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             let mut items: Vec<MixItem> =
                 plain_children(*s).into_iter().map(MixItem::Scope).collect();
             items.extend(gen_arrays(*s));
+            // Not in the LRM diagram (37.85 lists the array only): the elements of each generate
+            // scope array follow it as `gen[i]` scopes. cocotb's VpiImpl finds the elements of a
+            // generate array (`for g in dut.gen`) by scanning the parent's internal scopes for
+            // such names (its pseudo-region logic), as it does with Verilator's flat scopes.
+            for c in scope_children(Some(*s)) {
+                if t.scopes[c].kind == vpi::ScopeKind::Other
+                    && gen_index(last_component(&t.scopes[c].name)).is_some()
+                {
+                    items.push(MixItem::Scope(c));
+                }
+            }
             new_handle(Kind::MixIter { items, pos: 0 })
         }
         vpiModule | vpiInterface | vpiInternalScope => {

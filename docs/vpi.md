@@ -122,6 +122,15 @@ reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
   once `time(v)`/`timeInc(v)` was called with a non-zero value): cocotb's unmodified
   `share/lib/verilator/verilator.cpp` builds and runs (`tests/lrm/cocotb/run.sh`).
 * **Debugging:** `CARC_VPI_TRACE=1` prints every `vpi_iterate`/`vpi_handle`/`vpi_get`/`vpi_get_str`/`vpi_scan` call.
-* **Not done:** user system tasks (`vpi_register_systf`: the front end rejects an unknown `$name`), `vpi_handle_multi`,
-  `vpi_get_userdata`/`vpi_put_userdata`, `vpi_get_systf_info`, specify objects/delays, `vpiHighConn`, `vpiStrengthVal`,
+* **User system tasks and functions** (lane v9-vpi2, `crates/carcilator-vpi/src/systf.rs`): with `--vpi` an unknown `$name` is not an
+  error. `carc-front` `compile_with_user_systf` recompiles with each unknown name registered as a non-constant `integer` function whose
+  argument count is the one at the call site (read from the source at the diagnostic's offset); `carc-elab` `user_systf` lowers a call to
+  `SysFn::Ignored("systf\u{1}<name>\u{1}<site>")` (operands read without slang's conversion, so width, x/z and `real` survive) and
+  `resolve_systf` fills `Design::systf`; `carc-codegen-native` emits `vpi::systf_call(site, scope, &[args])` (the static `fast.rs` path
+  refuses it) and the `Table` carries the sites. At the end of compilation (`hook_start`, after the startup routines) each site's
+  `sizetf` and `compiletf` run, and a name no library registered is a fatal error with its source line. `calltf` runs per call with
+  `vpi_handle(vpiSysTfCall, NULL)` the site; `vpiArgument` iteration; an argument that is a plain public variable is that variable
+  (`vpi_get_value`/`vpi_put_value`), anything else a snapshot; `vpi_put_value` on the call sets the (32-bit) result;
+  `vpi_get_systf_info`, `vpi_get_userdata`/`vpi_put_userdata` on call handles. The interpreter has none of it.
+* **Not done:** `vpi_handle_multi`, specify objects/delays, `vpiHighConn`, `vpiStrengthVal`,
   struct/union variable classes for packed aggregates, `vpiPackedArrayVar`.

@@ -1035,3 +1035,12 @@ the next dirty cluster (no fewer fills), data on huge pages. Left: layout by lin
 ## Shrinking the executed footprint (lane v9-xslim)
 
 Full account: `docs/spikes/v9-xslim.md`. No behaviour change; default stays at 1.146x-1.151x. The cycle gap to Verilator two-state is instructions x1.063 times IPC x1.078 (both front-end bound alike), not beyond-L2 fills. 58 % of the clusters (53 % of cluster bytes) run under 0.1 times per evaluation but the static activity estimate cannot name them. Profile-oracle slow-only clusters raise fills and instructions; oracle not-inlining of rare clusters is -0.7 % at best; static inline budgets and `_s` opt-level 2/3 are noise. Shared-instance code is bounded at 5-9 % of the footprint and not prototyped.
+
+## Top-down stall attribution (lane v9-xtop)
+
+Full account: `docs/spikes/v9-xtop.md`. A measurement lane; no behaviour change. At this base, on one testbench (`work2`) and one session, min of 15 interleaved cycles: default 1.14x of Verilator two-state, x0 at 32-step clusters 1.025x
+(x0's own default), **x0 at 12-step clusters 0.990x**, our two-state 0.71x; E902 cmark at the LRM default 1.303x. The brief's x0@32 = 0.93x came from a x0 crate built on the stock testbench (TRST held): on `work2` it is 1.025x,
+so x0@12 is faster than x0@32 (IPC 2.57 against 2.89, but 14 % fewer instructions). The default's gap to x0@12 is instructions only (same IPC); its gap to Verilator is 1.063x instructions times 1.07x IPC, and in
+dispatch slots it is all front end (+0.253 G cycles; the backend is 0.110 G better than Verilator's). The 12-step machinery (dirty walk 140 M cycles at 1.05 cycles per added instruction, guard, marks) is where the IPC
+falls; the cluster functions cost the same cycles at 12 and 32 steps with 494 M fewer instructions. Measured negative: 8-byte loads for the output compares (store-forwarding of `w_put`'s two stores: IPC unchanged).
+Bounds: persistent-X removal 0.99x, plus x0@32's IPC 0.88x. No static lever is named.

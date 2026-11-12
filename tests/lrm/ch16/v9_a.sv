@@ -102,3 +102,72 @@ module t;
     chk("16.9.3.past-default-x-for-uninitialised-logic", yx === 1'b1);
     $finish; end
 endmodule
+//// PROBE expect_task
+// data holds the tick number (data == k at posedge k).  The LRM 16.17 example task waits 1 to 10 ticks for data == value.
+module t;
+  bit clk = 0; always #5 clk = ~clk; int tick = 0; always @(posedge clk) tick <= tick + 1;
+  integer data = 0;
+  always @(negedge clk) data <= tick;
+  task automatic wait_for(integer value, output bit success);
+    expect (@(posedge clk) ##[1:10] data == value) success = 1; else success = 0;
+  endtask
+  bit ok1, ok2, ok3, ok4, ok5; time t1, t2, t3, t4, t5;
+  initial begin
+    #12;                                  // between ticks 0 and 1: the attempt starts at tick 1 and sees data == 5 at tick 5
+    wait_for(5, ok1); t1 = $time;
+    wait_for(99, ok2); t2 = $time;        // starts at tick 6, window ticks 7..16: fails at tick 16
+    expect (@(posedge clk) data > 100 |-> ##1 data > 0) ok3 = 1; else ok3 = 0;
+    t3 = $time;                           // starts at tick 17: antecedent false, vacuous success at once
+    expect (@(posedge clk) data % 2 == 0 |-> ##1 data % 2 == 1) ok4 = 1; else ok4 = 0;
+    t4 = $time;                           // starts at tick 18 (even), tick 19 is odd: success at tick 19
+    expect (@(posedge clk) data % 2 == 0 |-> ##1 data % 2 == 0) ok5 = 1; else ok5 = 0;
+    t5 = $time;                           // starts at tick 20 (even), tick 21 is odd: fail at tick 21
+    chk("16.17.expect-in-task-automatic-argument-success", ok1 === 1 && t1 == 55);
+    chk("16.17.expect-in-task-failure-after-window", ok2 === 0 && t2 == 165);
+    chk("16.17.expect-vacuous-implication-succeeds-next-tick", ok3 === 1 && t3 == 175);
+    chk("16.17.expect-implication-success-time", ok4 === 1 && t4 == 195);
+    chk("16.17.expect-implication-failure-time", ok5 === 0 && t5 == 215);
+    $finish;
+  end
+endmodule
+//// PROBE expect_after_observed
+// The statement after an expect runs after the Observed region of the time step in which the property completes, so a
+// nonblocking assignment made at that clock edge has already taken effect.
+module t;
+  bit clk = 0; always #5 clk = ~clk; int tick = 0; always @(posedge clk) tick <= tick + 1;
+  int nbv = -1; always @(posedge clk) nbv <= tick;
+  bit a = 1;
+  int seen = -2;
+  initial begin
+    expect (@(posedge clk) a) ;                 // starts at tick 0 (t=5), succeeds there
+    seen = nbv;                                 // after Observed of tick 0: nbv == tick == 0
+    #20 chk("16.17.continuation-after-observed-sees-nba", seen == 0);
+    $finish;
+  end
+endmodule
+//// PROBE expect_default_error
+// LOG 16.17.expect-default-error-reported Error.*Assertion failed
+module t;
+  bit clk = 0; always #5 clk = ~clk; bit a = 0; int after = 0;
+  initial begin
+    expect (@(posedge clk) a);                 // fails at the first tick, no else clause: $error, then execution continues
+    after = 1;
+    #1 chk("16.17.expect-default-error-continues", after == 1);
+    $finish;
+  end
+endmodule
+//// PROBE expect_repeat_and_local
+// The same expect executed repeatedly in a loop starts a fresh attempt each time (engine state is clear), and a
+// local variable of the property is bound per attempt.
+module t;
+  bit clk = 0; always #5 clk = ~clk; int tick = 0; always @(posedge clk) tick <= tick + 1;
+  integer data = 0; always @(negedge clk) data <= tick;
+  int np = 0, nf = 0;
+  property p; int x; (1, x = data) ##2 (data == x + 2); endproperty
+  initial begin
+    for (int i = 0; i < 4; i++) expect (@(posedge clk) p) np++; else nf++;
+    #1 chk("16.17.expect-in-loop-all-succeed", np == 4 && nf == 0);
+    chk("16.17.expect-loop-takes-three-ticks-each", tick == 12);
+    $finish;
+  end
+endmodule

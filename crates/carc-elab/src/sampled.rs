@@ -49,6 +49,9 @@ pub(crate) struct Sampling<'d> {
     pub cov_owner: Option<VarId>,
     /// `__Vxrand___N` variables handed out so far (`--x-assign unique`).
     pub xrands: u32,
+    /// Reactive-region hops of `expect` statements: toggling `.0` wakes a Reactive process that
+    /// toggles `.1`, on which the expecting process waits.
+    pub expect_hops: Vec<(VarId, VarId)>,
 }
 
 impl<'d> Sampling<'d> {

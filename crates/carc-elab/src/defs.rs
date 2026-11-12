@@ -3375,7 +3375,7 @@ fn lower_proc<'d>(
         && let Some(ev) = lw.assertion_clock(asrt)
     {
         lw.clock = Some(ev.clone());
-        sens = Sensitivity::Explicit(lw.assertion_union_clock(asrt, &ev).unwrap_or(ev));
+        sens = Sensitivity::Explicit(lw.assertion_union_clock(asrt, &ev, true).unwrap_or(ev));
         // IEEE 1800-2023 16.14.1: the action blocks run in the Reactive region, with current values.
         if kind == ProcKind::Always && lw.cx.lrm_assertions() {
             kind = ProcKind::Reactive;
@@ -3387,7 +3387,7 @@ fn lower_proc<'d>(
     {
         // IEEE 1800-2023 16.14.6: the default clocking is the inferred clock.
         lw.clock = Some(ev.clone());
-        sens = Sensitivity::Explicit(lw.assertion_union_clock(asrt, &ev).unwrap_or(ev));
+        sens = Sensitivity::Explicit(lw.assertion_union_clock(asrt, &ev, false).unwrap_or(ev));
         if kind == ProcKind::Always && lw.cx.lrm_assertions() {
             kind = ProcKind::Reactive;
         }

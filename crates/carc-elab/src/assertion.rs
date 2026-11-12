@@ -49,9 +49,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         &mut self,
         s: Statement<'d>,
         lead: &EventExpr,
+        lead_in_tree: bool,
     ) -> Option<EventExpr> {
         let mut clocks = vec![lead.clone()];
         let root = s.as_sem_node().children().first().copied()?;
+        // A singly clocked assertion (the common case) has one clocking event, the leading one:
+        // nothing else to read.
+        if Self::count_clockings(root, 0) <= usize::from(lead_in_tree) {
+            return None;
+        }
         // Reading the nested clocking events must leave the leading event's `iff` guard alone.
         let (guard, sigs) = (self.event_guard, self.signal_events);
         self.collect_clocks(root, s.source_range(), &mut clocks, 0);
@@ -74,6 +80,32 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
         }
         Some(EventExpr { terms })
+    }
+
+    fn count_clockings(n: sv_lang::SemNode<'d>, depth: u32) -> usize {
+        if depth > 48 {
+            return 0;
+        }
+        if let Some(a) = n.as_assertion_expr() {
+            let own = usize::from(a.kind() == AK::Clocking);
+            return own
+                + a.children()
+                    .into_iter()
+                    .map(|k| Self::count_clockings(k, depth + 1))
+                    .sum::<usize>();
+        }
+        match n.as_expression() {
+            Some(e)
+                if e.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance
+                    && e.is_recursive_property() != Some(true) =>
+            {
+                e.children()
+                    .into_iter()
+                    .map(|k| Self::count_clockings(k, depth + 1))
+                    .sum()
+            }
+            _ => 0,
+        }
     }
 
     fn collect_clocks(

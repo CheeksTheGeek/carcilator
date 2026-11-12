@@ -2063,8 +2063,12 @@ impl CovDb {
 
     /// `$get_coverage()`: the type coverages of all covergroup types weighted by their type
     /// weights; a type with no live item does not contribute, and none left gives 100.0
-    /// (IEEE 1800-2023 19.11).
+    /// (IEEE 1800-2023 19.11). With no covergroup instance at all there is no coverage to
+    /// report and the result is 0.0, as for the coverage-database routines (20.14).
     fn overall_coverage(&mut self) -> f64 {
+        if self.insts.is_empty() {
+            return 0.0;
+        }
         let mut types: Vec<(String, bool, i64)> = Vec::new();
         for i in &self.insts {
             if !types.iter().any(|t| t.0 == i.tyname) {

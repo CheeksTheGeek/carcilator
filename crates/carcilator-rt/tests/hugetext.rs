@@ -74,3 +74,43 @@ fn the_run_time_switch_leaves_the_text_alone() {
     assert!(!carcilator_rt::hugetext::remap());
     unsafe { std::env::remove_var("CARC_NO_HUGE_TEXT") };
 }
+
+#[test]
+fn the_window_is_widened_over_holes_and_not_over_neighbours() {
+    const MB: usize = 1 << 20;
+    let base = 0x5555_5540_0000usize; // 2 MB aligned
+    // text [base+3.2 MB, base+13 MB): neighbours 0..1.2 MB before it and 14.2 MB.. after it, as `-z max-page-size=0x200000` lays out
+    let (a, b) = (base + 3 * MB + MB / 5, base + 13 * MB);
+    let others = [
+        (base, base + MB + MB / 5),
+        (base + 14 * MB + MB / 5, base + 15 * MB),
+    ];
+    let (lo, hi) = carcilator_rt::hugetext::plan(a, b, &others).unwrap();
+    assert_eq!(
+        (lo, hi),
+        (base + 2 * MB, base + 14 * MB),
+        "both holes are taken"
+    );
+    // a neighbour inside the 2 MB page of the head or of the tail keeps that side narrow
+    let others = [
+        (base + 2 * MB, base + 3 * MB),
+        (base + 13 * MB + MB / 2, base + 15 * MB),
+    ];
+    let (lo, hi) = carcilator_rt::hugetext::plan(a, b, &others).unwrap();
+    assert_eq!(
+        (lo, hi),
+        (base + 4 * MB, base + 12 * MB),
+        "neighbours keep the aligned part only"
+    );
+    // a text that holds no 2 MB page and has no hole to grow into is not remapped
+    let (a, b) = (base + MB / 2, base + 2 * MB - MB / 2);
+    assert_eq!(
+        carcilator_rt::hugetext::plan(a, b, &[(base, a), (b, base + 3 * MB)]),
+        None
+    );
+    // a short text in a big hole is widened to the one page
+    assert_eq!(
+        carcilator_rt::hugetext::plan(a, b, &[]),
+        Some((base, base + 2 * MB))
+    );
+}

@@ -337,10 +337,29 @@ fn bit_disjoint_writers(
 /// What a cluster needs to know of a dual unit: whether its fast body can leave for the four-state body, and
 /// the unknown-plane tests of its entry (the top variable each reads, when it is one, and the `u64` expression).
 struct DualRec {
+    /// Length of the unit's four-state body text (a size class for the writer-set marks, `umark`).
+    slen: usize,
     bail: bool,
     tests: Vec<(Option<usize>, String, bool)>,
     /// The fast body as text between the braces (`fuse::unit_body`), for a cluster that inlines it.
     fbody: Option<crate::fuse::UnitBody>,
+}
+
+/// Writer-set unit marks (lane v9-xram, `CARC_NO_UMARK=1` off): a dual unit step of a cluster with a guarded slow
+/// sequence gets a bit of `s.um`. Every writer that marks the reader cluster of a variable the unit reads sets the
+/// unit's bit with it (the same flag, the same OR: `marks_parts` kind `"um"`), a unit of the same cluster that runs sets
+/// the bits of the later units that read what it writes, and the slow sequence runs a unit only when its bit is up
+/// (and clears it): a unit none of whose inputs changed since it last ran stores what it already stores.
+#[derive(Default)]
+struct UmPlan {
+    /// step -> bit number in `s.um`
+    bit: HashMap<usize, usize>,
+    /// step -> bits (of the same word) of the later steps of its cluster that read what it writes
+    cons: HashMap<usize, u64>,
+    /// cluster -> word of `s.um` that holds the bits of its steps
+    word: HashMap<usize, usize>,
+    /// number of words of `s.um`
+    words: usize,
 }
 
 /// The guarded fast branch of a cluster whose steps are all dual units (or plain units): one test of the bitmap
@@ -2261,6 +2280,7 @@ fn plan_with(
                     (Ok((ftext, _, frd, ..)), None) => {
                         let ftext = crate::fast::dedup_xmarks(&ftext);
                         let mut recs = Vec::new();
+                        let slen = slow.len();
                         let text = dual_unit(
                             d,
                             def,
@@ -2278,6 +2298,7 @@ fn plan_with(
                         dual_info.insert(
                             (di, ui),
                             DualRec {
+                                slen,
                                 // the fast body leaves for the four-state body (`Fast::bail`): it can write
                                 // an unknown value although every input is known
                                 bail: ftext.contains(&format!("{name}_s(s); return;")),
@@ -3601,6 +3622,7 @@ fn plan_with(
                     dual_info.insert(
                         (di, ui),
                         DualRec {
+                            slen: 0,
                             bail,
                             tests: recs,
                             fbody: crate::fuse::unit_body(
@@ -6138,6 +6160,8 @@ fn plan_with(
     } else {
         ncl.div_ceil(64)
     };
+    // The writer-set unit marks (`UmPlan`): filled once the cluster plans are known, read by `marks_parts`.
+    let um_plan: std::cell::RefCell<UmPlan> = std::cell::RefCell::new(UmPlan::default());
     // The bits a change of variable `v` sets, as (array, word) -> mask with the arrays `dm` (dirty
     // clusters), `cm` (clocked units) and `om` (outputs event-driven code watches).
     let marks_parts = |v: usize, skip: Option<usize>| -> BTreeMap<(&'static str, usize), u64> {
@@ -6173,6 +6197,17 @@ fn plan_with(
                     }
                 }
             }
+            // the unit marks of the readers that have one (a writer's own cluster sets them itself, step by step)
+            let ump = um_plan.borrow();
+            for &r in rs {
+                if let Some(&b) = ump.bit.get(&r)
+                    && Some(cl_of[r]) != skip
+                    // (`CARC_UMARK_UNSAFE=nowriter`, generation time, UNSOUND: for the test that proves the reducer sees the defect)
+                    && !std::env::var("CARC_UMARK_UNSAFE").is_ok_and(|v| v == "nowriter")
+                {
+                    *out.entry(("um", b / 64)).or_default() |= 1u64 << (b % 64);
+                }
+            }
         }
         if let Some(rs) = clk_readers.get(&v) {
             for &r in rs {
@@ -6192,7 +6227,7 @@ fn plan_with(
     let marks_for = |v: usize, skip: Option<usize>| -> String {
         let parts = marks_parts(v, skip);
         let mut out: Vec<String> = Vec::new();
-        for kind in ["dm", "lm", "cm", "om", "tg"] {
+        for kind in ["dm", "um", "lm", "cm", "om", "tg"] {
             out.extend(
                 parts
                     .iter()
@@ -6205,7 +6240,7 @@ fn plan_with(
     // The statements setting the bits of `parts` when the flag `ch` (all ones or zero) is up.
     let bf_marks = |parts: &BTreeMap<(&'static str, usize), u64>| -> String {
         let mut out = String::new();
-        for kind in ["dm", "lm", "cm", "om", "tg"] {
+        for kind in ["dm", "um", "lm", "cm", "om", "tg"] {
             for ((k, w), m) in parts.iter().filter(|((k, _), _)| *k == kind) {
                 let _ = write!(out, " s.{k}[{w}] |= ch & {m:#x}u64;");
             }
@@ -7516,6 +7551,297 @@ fn plan_with(
                 bail: any_bail,
             });
         }
+        // ---- writer-set unit marks (`UmPlan`; `CARC_NO_UMARK=1` off, `CARC_UMARK_MIN=<bytes>` smallest four-state body,
+        // `CARC_UMARK_LOG=1` prints the verdict per step) ----
+        if std::env::var_os("CARC_NO_UMARK").is_none()
+            && std::env::var_os("CARC_PROF_STEP").is_none()
+            && std::env::var_os("CARC_PROF_WAKE").is_none()
+            && lm_bit.is_empty()
+        {
+            let umin: usize = std::env::var("CARC_UMARK_MIN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let ulog = std::env::var_os("CARC_UMARK_LOG").is_some();
+            // the bit ranges every static unit may write of each top variable
+            let mut wranges: HashMap<usize, Vec<((usize, usize), Vec<(u64, u64)>)>> = HashMap::new();
+            for u in &statics {
+                if insts[&u.inst].def != top_def || insts[&u.inst].path != "s" {
+                    continue;
+                }
+                let da = &an.defs[top_def];
+                let mut by: BTreeMap<usize, Vec<(u64, u64)>> = BTreeMap::new();
+                for a in da.units[u.unit].writes.iter() {
+                    if let carc_analyze::slots::SlotKind::Var(v) = &da.slots.slots[a.slot].kind {
+                        by.entry(v.index()).or_default().push((a.lo, a.hi));
+                    }
+                }
+                for (v, r) in by {
+                    wranges
+                        .entry(v)
+                        .or_default()
+                        .push(((u.inst.index(), u.unit.index()), r));
+                }
+            }
+            // the bits of `v` that no other unit may write (a unit that writes only its own bits of a variable can be
+            // skipped without the others noticing)
+            let exclusive = |at: (usize, usize), v: usize| -> bool {
+                let Some(ws) = wranges.get(&v) else {
+                    return false;
+                };
+                let Some((_, mine)) = ws.iter().find(|(k, _)| *k == at) else {
+                    return false;
+                };
+                ws.iter().filter(|(k, _)| *k != at).all(|(_, o)| {
+                    o.iter()
+                        .all(|(a, b)| mine.iter().all(|(x, y)| b <= x || y <= a))
+                })
+            };
+            // the comb steps by their distance (in steps) from the outputs of clocked units that read an array (RAM macros)
+            let max_depth: usize = std::env::var("CARC_UMARK_DEPTH")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(10);
+            let mut depth: HashMap<usize, usize> = HashMap::new();
+            {
+                let mut seeds: BTreeSet<usize> = BTreeSet::new();
+                for u in &statics {
+                    if insts[&u.inst].def != top_def || insts[&u.inst].path != "s" {
+                        continue;
+                    }
+                    let key = (top_def.index(), u.unit.index());
+                    if let Some((rd, wr)) = fn_io.get(&key)
+                        && rd.iter().any(|(pre, v, o)| pre == "s" && *o == top_def && is_arr(*v))
+                    {
+                        seeds.extend(
+                            wr.iter()
+                                .filter(|(pre, v, o, _, _)| pre == "s" && *o == top_def && !is_arr(*v))
+                                .map(|(_, v, ..)| *v),
+                        );
+                    }
+                }
+                let mut frontier: Vec<usize> = Vec::new();
+                for v in &seeds {
+                    for &r in dirty_readers.as_ref().and_then(|m| m.get(v)).into_iter().flatten() {
+                        if depth.insert(r, 1).is_none() {
+                            frontier.push(r);
+                        }
+                    }
+                }
+                let mut dd = 1usize;
+                while !frontier.is_empty() {
+                    dd += 1;
+                    let mut next = Vec::new();
+                    for i in frontier {
+                        for v in ios[i].1.iter().filter_map(|x| var_of(x)) {
+                            for &r in dirty_readers.as_ref().and_then(|m| m.get(&v)).into_iter().flatten() {
+                                if let std::collections::hash_map::Entry::Vacant(e) = depth.entry(r) {
+                                    e.insert(dd);
+                                    next.push(r);
+                                }
+                            }
+                        }
+                    }
+                    frontier = next;
+                }
+                if ulog {
+                    eprintln!("UMSEEDS {} variables, {} steps reached", seeds.len(), depth.len());
+                }
+            }
+            let mut plan = UmPlan::default();
+            let mut next_bit = 0usize;
+            let (mut n_clusters, mut n_steps) = (0usize, 0usize);
+            for c in 0..ncl {
+                let Some(fp) = fast_plans[c].as_ref() else {
+                    continue;
+                };
+                if fp.tests.is_empty() {
+                    continue;
+                }
+                // only the clusters within `max_depth` comb steps of an array-reading clocked unit's outputs (the memory
+                // read cones: their X comes from words nothing wrote, and the known inputs change every cycle)
+                let dmin = (cl_start[c]..cl_start[c + 1])
+                    .filter_map(|i| depth.get(&i).copied())
+                    .min();
+                if !dmin.is_some_and(|d| d <= max_depth) {
+                    continue;
+                }
+                // `CARC_UMARK_ONLY=<c1,c2,..>` (generation time, measurement only): only these clusters get unit marks
+                if let Ok(sel) = std::env::var("CARC_UMARK_ONLY")
+                    && !sel.split(',').any(|x| x.trim().parse() == Ok(c))
+                {
+                    continue;
+                }
+                let (lo, hi) = (cl_start[c], cl_start[c + 1]);
+                if ulog {
+                    // features of the cluster for the selection rule: four-state body bytes, the widest input, the
+                    // number of guard tests and of wide (more than 128 bit) inputs
+                    let mut slen = 0usize;
+                    let mut slen_max = 0usize;
+                    for i in lo..hi {
+                        if let CombStep::Unit(u) = dsteps[i]
+                            && let Some(r) = dual_info.get(&(insts[&u.inst].def.index(), u.unit.index()))
+                        {
+                            slen += r.slen;
+                            slen_max = slen_max.max(r.slen);
+                        }
+                    }
+                    let ins: BTreeSet<usize> = (lo..hi)
+                        .flat_map(|i| ios[i].0.iter().filter_map(|x| var_of(x)))
+                        .collect();
+                    let wmax = ins
+                        .iter()
+                        .map(|v| crate::fast::qsplit_w(*v).or_else(|| nat_top.get(v).copied()).unwrap_or(0))
+                        .max()
+                        .unwrap_or(0);
+                    let nwide = ins
+                        .iter()
+                        .filter(|v| {
+                            crate::fast::qsplit_w(**v)
+                                .or_else(|| nat_top.get(*v).copied())
+                                .unwrap_or(0)
+                                > 128
+                        })
+                        .count();
+                    let dmin = (lo..hi).filter_map(|i| depth.get(&i).copied()).min().unwrap_or(0);
+                    eprintln!(
+                        "UMFEAT cluster {c} slen {slen} slen_max {slen_max} wmax {wmax} nwide {nwide} tests {} depth {dmin}",
+                        fp.tests.len()
+                    );
+                }
+                let wvars: Vec<BTreeSet<usize>> = (lo..hi)
+                    .map(|i| ios[i].1.iter().filter_map(|x| var_of(x)).collect())
+                    .collect();
+                let rvars: Vec<BTreeSet<usize>> = (lo..hi)
+                    .map(|i| ios[i].0.iter().filter_map(|x| var_of(x)).collect())
+                    .collect();
+                // loop arrays, array outputs and backward edges (the cluster runs again after itself): not here
+                let written: BTreeSet<usize> = wvars.iter().flatten().copied().collect();
+                let back = written.iter().any(|v| {
+                    loop_arr.contains_key(v)
+                        || is_arr(*v)
+                        || dirty_readers
+                            .as_ref()
+                            .and_then(|r| r.get(v))
+                            .is_some_and(|rs| {
+                                let lw = (lo..hi).rev().find(|i| wvars[i - lo].contains(v));
+                                lw.is_some_and(|lw| rs.iter().any(|r| (lo..hi).contains(r) && *r < lw))
+                            })
+                });
+                if back {
+                    if ulog {
+                        eprintln!("UMARK cluster {c} no: array or backward edge");
+                    }
+                    continue;
+                }
+                let mut ok = vec![false; hi - lo];
+                for i in lo..hi {
+                    let why = (|| -> Result<(), String> {
+                        let CombStep::Unit(u) = dsteps[i] else {
+                            return Err("not a unit".into());
+                        };
+                        if u.inst != top {
+                            return Err("child instance".into());
+                        }
+                        let key = (insts[&u.inst].def.index(), u.unit.index());
+                        let Some(r) = dual_info.get(&key) else {
+                            return Err("not a dual unit".into());
+                        };
+                        if r.slen < umin {
+                            return Err(format!("small four-state body ({} bytes)", r.slen));
+                        }
+                        if fuse_unit.contains_key(&i)
+                            || sys_units.contains(&key)
+                            || split_units.contains_key(&key)
+                        {
+                            return Err("fused, system or split".into());
+                        }
+                        let un = &an.defs[top_def].units[u.unit];
+                        let f = &un.flags;
+                        if un.class != carc_analyze::UnitClass::Comb
+                            || f.suspends
+                            || f.side_effects
+                            || f.opaque_calls
+                            || f.dpi
+                            || f.dpi_call
+                            || f.forces
+                            || f.forks
+                            || f.finishes
+                            || !un.writes_nba.is_empty()
+                            || un.incomplete
+                        {
+                            return Err("not a plain combinational unit".into());
+                        }
+                        if let Some(v) = rvars[i - lo].iter().find(|v| {
+                            is_arr(**v)
+                                || crate::fast::quad_arr(d, top_def, carc_ir::VarId::new(**v)).is_some()
+                                || lazy.contains_key(*v)
+                        }) {
+                            return Err(format!("reads an array or lazy variable v{v}"));
+                        }
+                        for v in &wvars[i - lo] {
+                            if dyn_writes.contains(v) || lazy.contains_key(v) {
+                                return Err(format!("v{v} is written by event-driven code"));
+                            }
+                            if !exclusive((u.inst.index(), u.unit.index()), *v) {
+                                return Err(format!("another unit may write bits of v{v}"));
+                            }
+                        }
+                        for j in lo..i {
+                            if !ok[j - lo] && wvars[j - lo].intersection(&rvars[i - lo]).next().is_some()
+                            {
+                                return Err(format!("reads what the always-running step {j} writes"));
+                            }
+                        }
+                        Ok(())
+                    })();
+                    match why {
+                        Ok(()) => ok[i - lo] = true,
+                        Err(w) if ulog => eprintln!("UMARK cluster {c} step {i} no: {w}"),
+                        Err(_) => {}
+                    }
+                }
+                let elig: Vec<usize> = (lo..hi).filter(|i| ok[i - lo]).collect();
+                if elig.is_empty() {
+                    continue;
+                }
+                if next_bit % 64 + elig.len() > 64 {
+                    next_bit = next_bit.div_ceil(64) * 64;
+                }
+                for (k, &i) in elig.iter().enumerate() {
+                    plan.bit.insert(i, next_bit + k);
+                    if ulog && let CombStep::Unit(u) = dsteps[i] {
+                        let key = (insts[&u.inst].def.index(), u.unit.index());
+                        eprintln!(
+                            "UMSTEP cluster {c} step {i} unit {} slen {}",
+                            key.1,
+                            dual_info.get(&key).map_or(0, |r| r.slen)
+                        );
+                    }
+                }
+                for &i in &elig {
+                    let mut m = 0u64;
+                    for &j in elig.iter().filter(|j| **j > i) {
+                        if wvars[i - lo].intersection(&rvars[j - lo]).next().is_some() {
+                            m |= 1u64 << (plan.bit[&j] % 64);
+                        }
+                    }
+                    plan.cons.insert(i, m);
+                }
+                plan.word.insert(c, next_bit / 64);
+                if ulog {
+                    eprintln!("UMARK cluster {c} word {} steps {:?}", next_bit / 64, elig);
+                }
+                next_bit += elig.len();
+                n_clusters += 1;
+                n_steps += elig.len();
+            }
+            plan.words = next_bit.div_ceil(64);
+            if ulog || std::env::var_os("CARC_NATIVE_LOG").is_some() {
+                eprintln!("carc-native: unit marks: {n_steps} steps of {n_clusters} clusters, {} words", plan.words);
+            }
+            *um_plan.borrow_mut() = plan;
+        }
         // `CARC_STATE_CENSUS=<file>` (measurement only): one line per top variable with its width, the
         // clusters that write and read it, whether clocked units do, and whether it is a fusion local.
         if let Some(path) = std::env::var_os("CARC_STATE_CENSUS") {
@@ -7692,6 +8018,19 @@ fn plan_with(
             *src = src.replacen(
                 "            init_done: false,",
                 &format!("            dm: [0; {dirty_nw}],\n            init_done: false,"),
+                1,
+            );
+        }
+        if um_plan.borrow().words > 0 {
+            let nw = um_plan.borrow().words;
+            *src = src.replacen(
+                "    pub init_done: bool,",
+                &format!("    pub um: [u64; {nw}],\n    pub init_done: bool,"),
+                1,
+            );
+            *src = src.replacen(
+                "            init_done: false,",
+                &format!("            um: [!0u64; {nw}],\n            init_done: false,"),
                 1,
             );
         }
@@ -8710,7 +9049,15 @@ fn plan_with(
                     step_body.insert(i, format!("{lc}lg{i}(s, lmf); "));
                 } else {
                     let body = steps(&[*st], &format!("dc{i}_"), &mut code, &mut functions);
+                    // a step with a unit mark: the slow sequence guards it (`um_guard`)
+                    let um_here = um_plan.borrow().bit.contains_key(&i);
+                    if um_here {
+                        let _ = write!(a, "/*UM{i}*/");
+                    }
                     a.push_str(&body.replace('\n', " "));
+                    if um_here {
+                        a.push_str("/*UME*/");
+                    }
                     a.push(' ');
                     step_body.insert(i, format!("{} ", body.replace('\n', " ")));
                 }
@@ -8735,7 +9082,11 @@ fn plan_with(
             // The variables the cluster writes are known while its fast bodies run, so a unit's test of them
             // would be false.
             if let Some(plan) = fast_plans[c].as_ref().filter(|_| !prof_step) {
-                let seq = a[seq_start..].to_string();
+                let seq = um_guard(
+                    &a[seq_start..],
+                    &um_plan.borrow(),
+                    um_plan.borrow().word.get(&c).copied(),
+                );
                 let tdef = top_def.index();
                 // The fast branch: its locals, the steps (the fast bodies and the plain units inlined with the
                 // branch's own locals; a body that cannot be inlined stays a call of its `_f` function), and the
@@ -9101,7 +9452,7 @@ fn plan_with(
                     }
                 }
                 if eligible && !duals.is_empty() {
-                    let seq = a[seq_start..].to_string();
+                    let seq = um_strip(&a[seq_start..]);
                     let mut fast = seq.clone();
                     for n in &duals {
                         fast = fast.replace(
@@ -9120,6 +9471,9 @@ fn plan_with(
                         );
                     }
                 }
+            }
+            if a.contains("/*UM") {
+                a = um_strip(&a);
             }
             a.push_str(&end_cmp);
             if late {
@@ -9240,7 +9594,7 @@ fn plan_with(
                 }
                 let keys: BTreeSet<(&str, usize)> =
                     fixed.keys().chain(terms.keys()).copied().collect();
-                for kind in ["dm", "lm", "cm", "om", "tg"] {
+                for kind in ["dm", "um", "lm", "cm", "om", "tg"] {
                     for (k, w) in keys.iter().filter(|(k, _)| *k == kind) {
                         let mut parts: Vec<String> = Vec::new();
                         if let Some(m) = fixed.get(&(*k, *w)) {
@@ -10772,7 +11126,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     for gi in 0..grp.len() {
                         let _ = write!(body, "let uc{gi} = (uf{gi} as u64).wrapping_neg(); ");
                     }
-                    for kind in ["dm", "lm", "cm", "om", "tg"] {
+                    for kind in ["dm", "um", "lm", "cm", "om", "tg"] {
                         for ((k, w), t) in terms.iter().filter(|((k, _), _)| *k == kind) {
                             let _ = write!(body, "s.{k}[{w}] |= {}; ", t.join(" | "));
                         }
@@ -13306,6 +13660,71 @@ impl XSets {
 /// The identifiers `text` uses as plain variables without declaring them (`let` inside it): the locals it needs from the
 /// function it sits in. Function names, fields, methods, paths, labels, macros, literals, keywords and primitive types
 /// are not variables. `None` when the text holds a construct the scan does not follow (a closure, a `for` binding).
+/// `text` without the unit-mark markers (`/*UM<step>*/` .. `/*UME*/`): every step runs.
+fn um_strip(text: &str) -> String {
+    if !text.contains("/*UM") {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(p) = rest.find("/*UM") {
+        out.push_str(&rest[..p]);
+        let r = &rest[p + 4..];
+        let e = r.find("*/").expect("marker end");
+        rest = &r[e + 2..];
+        if let Some(q) = rest.find("/*UME*/")
+            && !rest[..q].contains("/*UM")
+        {
+            out.push_str(&rest[..q]);
+            rest = &rest[q + 7..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The slow sequence `text` of a cluster whose bits live in word `word` of `s.um` with its marked steps guarded: the step
+/// between `/*UM<i>*/` and `/*UME*/` runs only when its bit is up, clears it and raises the bits of the later steps that
+/// read what it writes; the word is loaded once at the start and stored once at the end.
+fn um_guard(text: &str, plan: &UmPlan, word: Option<usize>) -> String {
+    let (Some(w), true) = (word, text.contains("/*UM")) else {
+        return um_strip(text);
+    };
+    let mut out = format!("let mut um = s.um[{w}]; ");
+    let mut rest = text;
+    while let Some(p) = rest.find("/*UM") {
+        out.push_str(&rest[..p]);
+        let r = &rest[p + 4..];
+        let e = r.find("*/").expect("marker end");
+        let step: usize = r[..e].parse().expect("marker step");
+        let r = &r[e + 2..];
+        let q = r.find("/*UME*/").expect("marker close");
+        let body = &r[..q];
+        let bit = 1u64 << (plan.bit[&step] % 64);
+        // (`CARC_UMARK_UNSAFE=nocons`: UNSOUND, the later steps are not told that this one ran)
+        let cons = if std::env::var("CARC_UMARK_UNSAFE").is_ok_and(|v| v == "nocons") {
+            0
+        } else {
+            plan.cons.get(&step).copied().unwrap_or(0)
+        };
+        if std::env::var_os("CARC_UMARK_STATS").is_some() {
+            let _ = write!(
+                out,
+                "if um & {bit:#x}u64 != 0 {{ carcilator_rt::native::quad::um_count({step}, true); um = (um & !{bit:#x}u64) | {cons:#x}u64; {body}}} else {{ carcilator_rt::native::quad::um_count({step}, false); }} "
+            );
+        } else {
+            let _ = write!(
+                out,
+                "if um & {bit:#x}u64 != 0 {{ um = (um & !{bit:#x}u64) | {cons:#x}u64; {body}}} "
+            );
+        }
+        rest = &r[q + 7..];
+    }
+    out.push_str(rest);
+    let _ = write!(out, " s.um[{w}] = um; ");
+    out
+}
+
 fn free_locals(text: &str) -> Option<BTreeSet<String>> {
     const SKIP: [&str; 31] = [
         "let", "mut", "if", "else", "true", "false", "as", "for", "in", "while", "loop", "break",

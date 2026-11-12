@@ -710,6 +710,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let c_wr = self.cov_konst(u128::from(self.cx.mode.coverage));
         let owner = self.cov_owner_token(cg, &tyname, &t);
         let c_max = self.cov_konst(u128::from(self.cx.mode.cov_max_bins));
+        let void_ty = self.b.types().void();
         let h = self.cov_call_op(
             op::NEW,
             &format!("{tyname}{SEP}{file}"),
@@ -717,6 +718,30 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             i32t,
         );
         let hv = self.cov_u128_of(h);
+        // Keep the constructor arguments the coverpoint expressions read when sampling (`ref`
+        // formals are read through their actual, see `cov_bind_ctor_args`).
+        for (f, a) in formals.iter().zip(actuals.iter()) {
+            if f.formal_argument_direction() == sv_lang::ArgumentDirection::Ref {
+                self.cx
+                    .cov_refs
+                    .insert((cg.id(), f.name().to_string()), *a);
+                continue;
+            }
+            let Some(&(l, lty)) = self.locals.get(&f.id()) else {
+                continue;
+            };
+            if !f
+                .declared_type()
+                .or_else(|| f.value_type())
+                .is_some_and(|t| t.is_integral() && t.bit_width() <= 64)
+            {
+                continue;
+            }
+            let u128t = self.cov_u128();
+            let v = self.b.read(carc_ir::Place::Local(l), lty);
+            let v = self.fit(v, u128t);
+            self.cov_call_op(op::ARGSET, f.name(), &[hv, v], void_ty);
+        }
         // Group options.
         for o in body.covergroup_options() {
             self.cov_option(hv, cov::SCOPE_GROUP, o);
@@ -1839,6 +1864,101 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.cov_sample_emit(cg, hv);
     }
 
+    /// Bind the constructor arguments of the covergroup that its sampling expressions (coverpoint
+    /// expressions, `iff` guards) read: a value argument is loaded from the instance (`ARGGET`),
+    /// a `ref` argument is read through the actual the constructor was given.
+    fn cov_bind_ctor_args(
+        &mut self,
+        cg: Symbol<'d>,
+        body: Symbol<'d>,
+        hv: ValueId,
+    ) -> Vec<sv_lang::SymbolId> {
+        let mut bound = Vec::new();
+        let mut sampled: Vec<Expression<'d>> = vec![];
+        for m in body.members() {
+            match m.kind() {
+                YK::Coverpoint => {
+                    sampled.extend(m.coverpoint_coverage_expr());
+                    sampled.extend(m.coverpoint_iff_expr());
+                    for b in m.members().filter(|b| b.kind() == YK::CoverageBin) {
+                        sampled.extend(b.coverage_bin_iff_expr());
+                    }
+                }
+                YK::CoverCross => sampled.extend(m.cover_cross_iff_expr()),
+                _ => {}
+            }
+        }
+        let mut used: std::collections::HashSet<String> = Default::default();
+        fn names<'d>(e: Expression<'d>, out: &mut std::collections::HashSet<String>) {
+            if e.kind() == EK::NamedValue
+                && let Some(s) = e.referenced_symbol()
+                && s.kind() == YK::FormalArgument
+            {
+                out.insert(s.name().to_string());
+            }
+            for c in e.as_sem_node().children() {
+                if let Some(x) = c.as_expression() {
+                    names(x, out);
+                }
+            }
+        }
+        for e in sampled {
+            names(e, &mut used);
+        }
+        if used.is_empty() {
+            return bound;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let formals: Vec<Symbol<'d>> = cg
+            .members()
+            .chain(body.members())
+            .filter(|m| m.kind() == YK::FormalArgument)
+            .collect();
+        for g in &formals {
+            let name = g.name().to_string();
+            if !used.contains(&name) || self.locals.contains_key(&g.id()) || !seen.insert(name.clone())
+            {
+                continue;
+            }
+            let ids: Vec<_> = formals
+                .iter()
+                .filter(|x| x.name() == name)
+                .map(|x| x.id())
+                .collect();
+            if g.formal_argument_direction() == sv_lang::ArgumentDirection::Ref {
+                let Some(actual) = self.cx.cov_refs.get(&(cg.id(), name.clone())).copied() else {
+                    self.unsup(
+                        sv_lang::SourceSpan::default(),
+                        &format!("covergroup ref argument '{name}' sampled before its constructor"),
+                    );
+                    continue;
+                };
+                if let Some((pl, pty)) = self.place(actual) {
+                    for id in ids {
+                        self.ref_alias.insert(id.clone(), (pl.clone(), pty));
+                        bound.push(id);
+                    }
+                }
+                continue;
+            }
+            let Some(ft) = g.declared_type().or_else(|| g.value_type()) else {
+                continue;
+            };
+            let Ok(lty) = self.lty(&ft) else { continue };
+            let u64t = self.b.types().bits(64, false, false);
+            let r = self.cov_call_op(op::ARGGET, &name, &[hv], u64t);
+            let v = self.fit(r, lty);
+            let l = self.b.local(&name, lty);
+            self.b
+                .write(carc_ir::Place::Local(l), v, carc_ir::WriteKind::Blocking);
+            for id in ids {
+                self.locals.insert(id.clone(), (l, lty));
+                bound.push(id);
+            }
+        }
+        bound
+    }
+
     /// Make the sample argument `f` visible to the coverpoint expressions, which refer to the
     /// covergroup's own copy of the symbol.
     fn cov_bind_sample_arg(
@@ -1861,6 +1981,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// follow the coverpoint pairs, in declaration order.
     fn cov_sample_emit(&mut self, cg: Symbol<'d>, hv: ValueId) {
         let Some(body) = body_of(cg) else { return };
+        let bound = self.cov_bind_ctor_args(cg, body, hv);
         let mut pairs = vec![];
         let mut guards = vec![];
         let mut declared = std::collections::HashSet::new();
@@ -1903,6 +2024,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let i32t = self.b.types().bits(32, false, false);
         let illegal = self.cov_call_op(op::SAMPLE, "", &args, i32t);
         self.cov_report_illegal(cg, hv, illegal);
+        // The bindings belong to this handle only.
+        for id in bound {
+            self.locals.remove(&id);
+            self.ref_alias.remove(&id);
+        }
     }
 
     /// Report the illegal bins the sample hit, each as a failed assertion followed by `$stop`

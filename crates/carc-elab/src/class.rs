@@ -920,6 +920,7 @@ pub(crate) fn build_class<'d>(
         locs: Locs::new(design),
         mode,
         saw_z: false,
+        cov_refs: Default::default(),
         pkg_calls: Vec::new(),
         scope_ids: std::collections::HashMap::new(),
         ext_disabled: None,

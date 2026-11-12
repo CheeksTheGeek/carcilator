@@ -112,6 +112,10 @@ pub mod op {
     /// text `[type name]`, args `[merge, scope]` -> real: `get_coverage()` of one coverpoint or
     /// cross over every instance of the type (19.11.3).
     pub const TITEM_COV: u16 = 40;
+    /// text `[formal name]`, args `[h, value]`: the value a constructor argument had at `new`.
+    pub const ARGSET: u16 = 41;
+    /// text `[formal name]`, args `[h]` -> the stored value (0 if none): read when sampling.
+    pub const ARGGET: u16 = 42;
 }
 
 /// `OPT` scope of the covergroup itself.
@@ -350,6 +354,8 @@ struct Inst {
     pending: Vec<String>,
     finished: bool,
     strs: BTreeMap<u128, String>,
+    /// Constructor argument values by formal name (`op::ARGSET`).
+    cargs: BTreeMap<String, u128>,
     /// The module instance that constructed it (0: none; see [`op::OWNER`]).
     owner: u128,
     /// `type_option.merge_instances`: the instances of the type count as one.
@@ -1821,6 +1827,17 @@ impl CovDb {
                 }
                 Ret::Void
             }
+            op::ARGSET => {
+                if let Some(i) = self.inst(arg(0)) {
+                    i.cargs.insert(field(text, 0).to_string(), arg(1));
+                }
+                Ret::Void
+            }
+            op::ARGGET => Ret::Int(
+                self.inst(arg(0))
+                    .and_then(|i| i.cargs.get(field(text, 0)).copied())
+                    .unwrap_or(0) as u64,
+            ),
             op::OPT_STR => {
                 if let Some(i) = self.inst(arg(0)) {
                     i.strs.insert(arg(2), field(text, 0).to_string());

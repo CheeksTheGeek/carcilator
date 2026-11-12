@@ -1897,7 +1897,10 @@ fn cluster_functions_are_inlined_into_the_dirty_walk_when_small() {
         let want = interp_x(&d);
         let got = run_generated(&d, &format!("{name}_inl_{tag}"));
         unsafe {
-            for (k, v) in [("CARC_NO_DC_INLINE", &outer.0), ("CARC_DC_INLINE_MAX", &outer.1)] {
+            for (k, v) in [
+                ("CARC_NO_DC_INLINE", &outer.0),
+                ("CARC_DC_INLINE_MAX", &outer.1),
+            ] {
                 match v {
                     Some(v) => std::env::set_var(k, v),
                     None => std::env::remove_var(k),
@@ -1924,6 +1927,10 @@ fn cluster_functions_are_inlined_into_the_dirty_walk_when_small() {
     }
     let n = |t: &str| inlined.iter().find(|x| x.0 == t).unwrap().1;
     assert!(n("on") > 0, "no cluster function is inlined: {inlined:?}");
-    assert_eq!(n("off"), 0, "CARC_NO_DC_INLINE=1 still inlines: {inlined:?}");
+    assert_eq!(
+        n("off"),
+        0,
+        "CARC_NO_DC_INLINE=1 still inlines: {inlined:?}"
+    );
     assert_eq!(n("cap"), 0, "the size cap is ignored: {inlined:?}");
 }

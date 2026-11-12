@@ -1,0 +1,624 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Tagged unions (IEEE 1800-2023 7.3.2, 11.9) and pattern matching (12.6).
+//!
+//! A tagged union (packed or not) is one bit vector: the tag, the index of the member in
+//! declaration order in `ceil(log2(members))` bits, in the most significant bits, and below it
+//! the member value right-justified, zero-filled up to the widest member (the layout 7.3.2
+//! gives a packed tagged union). A member that is not a vector is stored as its bit stream: a
+//! `real` as its 64 bits, an unpacked struct or array as the concatenation of its elements
+//! (the bit-stream cast of 6.24.3). The tag and the member are read back with plain selects.
+//!
+//! slang's binding gives no accessor for the member a `tagged M v` expression or a `tagged M p`
+//! pattern names, so it is read from the source text of the node (`tagged`, then the identifier).
+
+use crate::expr::Lower;
+use carc_ir::{BinOp, Op, Place, RealKind, Type as IrType, TypeId, TypeTable, ValueId, WriteKind};
+use sv_lang::{Condition, ExprCondition, Expression, Pattern, SourceSpan, Statement, Symbol, Type};
+use sv_lang_kinds::PatternKind as PK;
+
+/// Width of the bit stream of a member of CIR type `ty`: a vector, a real, a struct or a fixed
+/// array of those, or nothing (`void`). `None` for a type without a fixed bit stream.
+pub(crate) fn stream_bits(types: &mut TypeTable, ty: TypeId) -> Option<u32> {
+    match types.get(ty).clone() {
+        IrType::Bits { width, .. } => Some(width),
+        IrType::Real(RealKind::ShortReal) => Some(32),
+        IrType::Real(_) => Some(64),
+        IrType::Void => Some(0),
+        IrType::Struct { fields } => {
+            let mut sum = 0u32;
+            for (_, f) in fields {
+                sum = sum.checked_add(stream_bits(types, f)?)?;
+            }
+            Some(sum)
+        }
+        IrType::Unpacked { elem, range } => stream_bits(types, elem)?.checked_mul(range.len()),
+        _ => None,
+    }
+}
+
+/// Is any vector inside `ty` four-state?
+fn four_state_inside(types: &mut TypeTable, ty: TypeId) -> bool {
+    match types.get(ty).clone() {
+        IrType::Bits { four_state, .. } => four_state,
+        IrType::Struct { fields } => fields.iter().any(|(_, f)| four_state_inside(types, *f)),
+        IrType::Unpacked { elem, .. } => four_state_inside(types, elem),
+        _ => false,
+    }
+}
+
+/// The layout of a tagged union with members of CIR types `members`: the tag width, the payload
+/// width (the widest member) and the CIR type of the whole value.
+pub(crate) fn layout(types: &mut TypeTable, members: &[TypeId]) -> Option<(u32, u32, TypeId)> {
+    let n = members.len() as u32;
+    let tag_w = if n <= 1 { 0 } else { 32 - (n - 1).leading_zeros() };
+    let mut pay_w = 0;
+    let mut fs = false;
+    for &m in members {
+        pay_w = pay_w.max(stream_bits(types, m)?);
+        fs |= four_state_inside(types, m);
+    }
+    let total = (tag_w + pay_w).max(1);
+    Some((tag_w, pay_w, types.bits(total, false, fs)))
+}
+
+/// A tagged union member as the lowering sees it.
+pub(crate) struct Member<'d> {
+    pub name: String,
+    pub sty: Type<'d>,
+    pub cty: TypeId,
+    pub width: u32,
+}
+
+pub(crate) struct Tagged<'d> {
+    pub tag_w: u32,
+    pub pay_w: u32,
+    pub members: Vec<Member<'d>>,
+}
+
+/// `s` without the leading `tagged` keyword and white space, up to the end of the identifier
+/// after it.
+fn member_name_in(text: &str) -> Option<String> {
+    let t = text.trim_start();
+    let t = t.strip_prefix("tagged")?.trim_start();
+    // `tagged` may be preceded by parentheses of a pattern: callers pass the node's own text
+    let name: String = t
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// The layout of the tagged union type `ut`, `None` (after reporting) if a member has no
+    /// bit stream (a string, a dynamic array, a class handle).
+    pub(crate) fn tagged_of(&mut self, ut: &Type<'d>, sp: SourceSpan) -> Option<Tagged<'d>> {
+        let mut members = Vec::new();
+        for f in ut.canonical().fields() {
+            let st = f.declared_type().or_else(|| f.value_type())?;
+            let cty = self.lty(&st).ok()?;
+            let Some(width) = stream_bits(self.b.types(), cty) else {
+                self.unsup(sp, "tagged union member without a fixed-size bit stream");
+                return None;
+            };
+            members.push(Member {
+                name: f.name().to_string(),
+                sty: st,
+                cty,
+                width,
+            });
+        }
+        let cts: Vec<TypeId> = members.iter().map(|m| m.cty).collect();
+        let (tag_w, pay_w, _) = layout(self.b.types(), &cts)?;
+        Some(Tagged {
+            tag_w,
+            pay_w,
+            members,
+        })
+    }
+
+    /// The text of the syntax node `n` came from (without comments), if it has syntax.
+    fn node_text(&self, f: impl Fn(&sv_lang::SyntaxTree) -> Option<String>) -> Option<String> {
+        self.cx.design.syntax_trees().iter().find_map(|t| f(t))
+    }
+
+    /// `v` (of the member's CIR type `cty`) as `width` bits of payload.
+    fn to_payload(&mut self, v: ValueId, cty: TypeId, sp: SourceSpan) -> Option<ValueId> {
+        match self.b.types().get(cty).clone() {
+            IrType::Bits { .. } => Some(self.fit(v, cty)),
+            IrType::Real(k) => {
+                self.set_loc(sp);
+                let (w, op) = if k == RealKind::ShortReal {
+                    (32, Op::ShortToBits(v))
+                } else {
+                    (64, Op::RealToBits(v))
+                };
+                let bt = self.b.types().bits(w, false, false);
+                Some(self.b.emit(bt, op))
+            }
+            IrType::Struct { .. } | IrType::Unpacked { .. } => {
+                let w = stream_bits(self.b.types(), cty)?;
+                let bt = self.b.types().bits(w.max(1), false, false);
+                self.bitstream_cast(v, bt, sp)
+            }
+            _ => None,
+        }
+    }
+
+    /// The member value of CIR type `cty` held in the low bits of `payload`.
+    fn from_payload(&mut self, payload: ValueId, cty: TypeId, sp: SourceSpan) -> Option<ValueId> {
+        self.set_loc(sp);
+        match self.b.types().get(cty).clone() {
+            IrType::Bits { .. } => Some(self.fit(payload, cty)),
+            IrType::Real(k) => {
+                let i = self.b.info(payload);
+                let two = if i.four_state {
+                    self.b.cast(payload, false, false)
+                } else {
+                    payload
+                };
+                let op = if k == RealKind::ShortReal {
+                    Op::BitsToShort(two)
+                } else {
+                    Op::BitsToReal(two)
+                };
+                Some(self.b.emit(cty, op))
+            }
+            IrType::Struct { .. } | IrType::Unpacked { .. } => self.bitstream_cast(payload, cty, sp),
+            _ => None,
+        }
+    }
+
+    /// `tagged M [v]` (11.9).
+    pub(crate) fn tagged_union_expr(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
+        let sp = e.source_range();
+        let Some(ut) = e.expr_type() else {
+            return self.poison(ty);
+        };
+        let Some(info) = self.tagged_of(&ut, sp) else {
+            return self.poison(ty);
+        };
+        let name = self.node_text(|t| {
+            e.syntax(t)
+                .and_then(|n| member_name_in(&crate::expr::strip_comments(&n.text())))
+        });
+        let Some(idx) = name
+            .as_ref()
+            .and_then(|nm| info.members.iter().position(|m| &m.name == nm))
+        else {
+            self.unsup(sp, "tagged union expression whose member could not be determined");
+            return self.poison(ty);
+        };
+        let m = &info.members[idx];
+        let (mcty, mw) = (m.cty, m.width);
+        let mut parts = Vec::new();
+        if info.tag_w > 0 {
+            parts.push(self.b.uint(info.tag_w, idx as u64));
+        }
+        if info.pay_w > mw {
+            let z = self.b.uint(info.pay_w - mw, 0);
+            parts.push(z);
+        }
+        if mw > 0 {
+            let Some(val) = e.tagged_union_value() else {
+                self.unsup(sp, "tagged union expression without a value");
+                return self.poison(ty);
+            };
+            let v = self.expr(val);
+            let Some(p) = self.to_payload(v, mcty, sp) else {
+                self.unsup(sp, "tagged union member value of this type");
+                return self.poison(ty);
+            };
+            parts.push(p);
+        }
+        self.set_loc(sp);
+        let all = if parts.len() == 1 {
+            parts[0]
+        } else {
+            self.b.concat(&parts)
+        };
+        self.fit(all, ty)
+    }
+
+    /// The index of member `f` of the tagged union `ut`.
+    fn tagged_member_index(info: &Tagged<'d>, name: &str) -> Option<usize> {
+        info.members.iter().position(|m| m.name == name)
+    }
+
+    /// Run-time check of a member access: the tag of `v` must be member `idx` (7.3.2: a read
+    /// or write that disagrees with the tag is a run-time error).
+    fn tag_check(&mut self, v: ValueId, info: &Tagged<'d>, idx: usize, sp: SourceSpan) {
+        if info.tag_w == 0 {
+            return;
+        }
+        self.set_loc(sp);
+        let lsb = self.b.sint(32, i64::from(info.pay_w));
+        let tag = self.b.extract(v, lsb, info.tag_w);
+        let want = self.b.uint(info.tag_w, idx as u64);
+        let bad = self.b.bin(BinOp::CaseNe, tag, want);
+        let (err, ok) = (self.b.new_block(), self.b.new_block());
+        self.b.branch(bad, err, ok);
+        self.b.switch_to(err);
+        let void = self.b.types().void();
+        self.sys_emit(
+            void,
+            carc_ir::SysFn::Severity {
+                sev: carc_ir::Severity::Error,
+                fmt: format!(
+                    "tagged union: member '{}' accessed while the tag selects another member",
+                    info.members[idx].name
+                ),
+            },
+            vec![],
+        );
+        self.b.jump(ok);
+        self.b.switch_to(ok);
+    }
+
+    /// `u.M` of a tagged union `u` (7.3.2, 11.9).
+    pub(crate) fn tagged_member_read(
+        &mut self,
+        e: Expression<'d>,
+        base: Expression<'d>,
+        member: Symbol<'d>,
+        ty: TypeId,
+    ) -> ValueId {
+        let sp = e.source_range();
+        let Some(ut) = base.expr_type() else {
+            return self.poison(ty);
+        };
+        let Some(info) = self.tagged_of(&ut, sp) else {
+            return self.poison(ty);
+        };
+        let Some(idx) = Self::tagged_member_index(&info, member.name()) else {
+            return self.poison(ty);
+        };
+        let v = self.expr(base);
+        self.tag_check(v, &info, idx, sp);
+        let (w, cty) = (info.members[idx].width, info.members[idx].cty);
+        if w == 0 {
+            return self.poison(ty);
+        }
+        self.set_loc(sp);
+        let z = self.b.sint(32, 0);
+        let payload = self.b.extract(v, z, w);
+        match self.from_payload(payload, cty, sp) {
+            Some(m) => self.fit_any(m, ty),
+            None => self.poison(ty),
+        }
+    }
+
+    /// `v` as the value of type `ty` (a vector fits, anything else is already of that type).
+    fn fit_any(&mut self, v: ValueId, ty: TypeId) -> ValueId {
+        if self.is_bits(ty) && self.bi(v).is_some() {
+            self.fit(v, ty)
+        } else {
+            v
+        }
+    }
+
+    /// The place of the vector member `u.M` of a tagged union at `bp`: its low bits.
+    pub(crate) fn tagged_member_place(
+        &mut self,
+        e: Expression<'d>,
+        base: Expression<'d>,
+        member: Symbol<'d>,
+    ) -> Option<(Place, TypeId)> {
+        let sp = e.source_range();
+        let ut = base.expr_type()?;
+        let info = self.tagged_of(&ut, sp)?;
+        let idx = Self::tagged_member_index(&info, member.name())?;
+        let (w, cty) = (info.members[idx].width, info.members[idx].cty);
+        let fs = match self.b.types().get(cty) {
+            IrType::Bits { four_state, .. } => *four_state,
+            _ => {
+                self.unsup(sp, "assignment to a tagged union member that is not a vector");
+                return None;
+            }
+        };
+        let (bp, _) = self.place(base)?;
+        let lsb = self.b.sint(32, 0);
+        let ty = self.b.types().bits(w, false, fs);
+        Some((
+            carc_ir::BodyBuilder::slice(bp, lsb, w, carc_ir::SliceDir::Fixed),
+            ty,
+        ))
+    }
+
+    // ---- patterns -----------------------------------------------------------------------------
+
+    /// The 1-bit result of matching the value `v` (of slang type `vt`) against `p` (12.6), and
+    /// the pattern variables with the values they bind when the match succeeds. All of it is
+    /// straight-line: the bindings are selects of `v`, applied by the caller only on a match.
+    pub(crate) fn match_pattern(
+        &mut self,
+        v: ValueId,
+        vt: &Type<'d>,
+        p: Pattern<'d>,
+        binds: &mut Vec<(Symbol<'d>, ValueId)>,
+        sp: SourceSpan,
+    ) -> Option<ValueId> {
+        let bit = self.b.types().bits(1, false, false);
+        match p.kind() {
+            PK::Wildcard => Some(self.b.uint(1, 1)),
+            PK::Variable => {
+                binds.push((p.variable()?, v));
+                Some(self.b.uint(1, 1))
+            }
+            PK::Constant => {
+                let c = self.expr(p.value_expr()?);
+                let vi = self.bi(v)?;
+                let ci = self.bi(c)?;
+                let w = vi.width.max(ci.width);
+                let ct = self
+                    .b
+                    .types()
+                    .bits(w, vi.signed && ci.signed, vi.four_state || ci.four_state);
+                let (a, b) = (self.convert(v, ct), self.convert(c, ct));
+                self.set_loc(sp);
+                Some(self.b.bin(BinOp::CaseEq, a, b))
+            }
+            PK::Tagged => {
+                let info = self.tagged_of(vt, sp)?;
+                let name = self.node_text(|t| {
+                    p.syntax(t)
+                        .and_then(|n| member_name_in(&crate::expr::strip_comments(&n.text())))
+                });
+                let idx = name
+                    .as_ref()
+                    .and_then(|nm| Self::tagged_member_index(&info, nm))?;
+                self.set_loc(sp);
+                let lsb = self.b.sint(32, i64::from(info.pay_w));
+                let tag = if info.tag_w > 0 {
+                    let t = self.b.extract(v, lsb, info.tag_w);
+                    let want = self.b.uint(info.tag_w, idx as u64);
+                    self.b.bin(BinOp::CaseEq, t, want)
+                } else {
+                    self.b.uint(1, 1)
+                };
+                let mut m = tag;
+                let sub = p.children().into_iter().find_map(|c| c.as_pattern());
+                if let Some(sp_) = sub {
+                    let (w, cty) = (info.members[idx].width, info.members[idx].cty);
+                    let sty = info.members[idx].sty.clone();
+                    if w > 0 {
+                        let z = self.b.sint(32, 0);
+                        let payload = self.b.extract(v, z, w);
+                        let mv = self.from_payload(payload, cty, sp)?;
+                        let sm = self.match_pattern(mv, &sty, sp_, binds, sp)?;
+                        m = self.b.bin(BinOp::LogAnd, m, sm);
+                    } else {
+                        // a void member: only a wildcard-like sub-pattern is meaningful
+                        let sm = self.match_pattern(tag, &sty, sp_, binds, sp)?;
+                        m = self.b.bin(BinOp::LogAnd, m, sm);
+                    }
+                }
+                Some(m)
+            }
+            PK::Structure => {
+                let fields: Vec<Symbol<'d>> = vt.canonical().fields().collect();
+                let subs: Vec<Pattern<'d>> = p
+                    .children()
+                    .into_iter()
+                    .filter_map(|c| c.as_pattern())
+                    .collect();
+                if subs.len() != fields.len() {
+                    self.unsup(sp, "structure pattern that does not list every member");
+                    return None;
+                }
+                let vty = self.b.ty(v);
+                // a packed struct is a vector (select by offset); an unpacked one is spilled
+                let place = if self.bi(v).is_some() {
+                    None
+                } else {
+                    Some(self.spill(v, vty))
+                };
+                let mut all = self.b.uint(1, 1);
+                for (k, (f, sub)) in fields.iter().zip(subs).enumerate() {
+                    let fty = f.declared_type().or_else(|| f.value_type())?;
+                    let fc = self.lty(&fty).ok()?;
+                    let fv = match &place {
+                        None => {
+                            let w = fty.canonical().bit_width() as u32;
+                            let lsb = self.b.sint(32, f.field_bit_offset() as i64);
+                            self.set_loc(sp);
+                            let x = self.b.extract(v, lsb, w);
+                            self.fit(x, fc)
+                        }
+                        Some(pl) => {
+                            self.set_loc(sp);
+                            self.b
+                                .read(Place::Field(Box::new(pl.clone()), k as u32), fc)
+                        }
+                    };
+                    let sm = self.match_pattern(fv, &fty, sub, binds, sp)?;
+                    all = self.b.bin(BinOp::LogAnd, all, sm);
+                }
+                let _ = bit;
+                Some(all)
+            }
+            _ => {
+                self.unsup(sp, "pattern of this kind");
+                None
+            }
+        }
+    }
+
+    /// Bind the pattern variables of a successful match: each gets a local of its own type.
+    pub(crate) fn bind_pattern_vars(&mut self, binds: &[(Symbol<'d>, ValueId)], sp: SourceSpan) {
+        for (sym, v) in binds {
+            let Some(st) = sym.declared_type().or_else(|| sym.value_type()) else {
+                continue;
+            };
+            let Ok(cty) = self.lty(&st) else {
+                continue;
+            };
+            let l = match self.locals.get(&sym.id()) {
+                Some(&(l, _)) => l,
+                None => {
+                    let l = self.b.local(sym.name(), cty);
+                    self.locals.insert(sym.id(), (l, cty));
+                    l
+                }
+            };
+            self.set_loc(sp);
+            let x = self.fit_any(*v, cty);
+            self.b.write(Place::Local(l), x, WriteKind::Blocking);
+        }
+    }
+
+    /// The conditions `conds` of an `if` or `?:` (`c1 &&& c2 ...`, each an expression or
+    /// `expr matches pattern`) in order: control reaches `ok` when all hold, `bad` as soon as one
+    /// fails. A pattern binds its variables before the next condition runs.
+    pub(crate) fn condition_chain(
+        &mut self,
+        conds: &[(Expression<'d>, Option<Pattern<'d>>)],
+        ok: carc_ir::BlockId,
+        bad: carc_ir::BlockId,
+        sp: SourceSpan,
+    ) -> bool {
+        for (e, pat) in conds {
+            let next = self.b.new_block();
+            let c = match pat {
+                Some(p) => {
+                    let v = self.expr(*e);
+                    let Some(vt) = e.expr_type() else {
+                        return false;
+                    };
+                    let mut binds = Vec::new();
+                    let Some(m) = self.match_pattern(v, &vt, *p, &mut binds, sp) else {
+                        return false;
+                    };
+                    self.set_loc(sp);
+                    self.b.branch(m, next, bad);
+                    self.b.switch_to(next);
+                    self.bind_pattern_vars(&binds, sp);
+                    continue;
+                }
+                None => {
+                    let v = self.expr(*e);
+                    self.cond_bit(v)
+                }
+            };
+            self.set_loc(sp);
+            self.b.branch(c, next, bad);
+            self.b.switch_to(next);
+        }
+        self.b.jump(ok);
+        true
+    }
+
+    /// `if (e matches p &&& ...) then else else` (12.6.2).
+    pub(crate) fn pattern_if(&mut self, s: Statement<'d>, conds: &[Condition<'d>]) {
+        let sp = s.source_range();
+        let list = Self::stmt_conditions(conds);
+        let (tb, join) = (self.b.new_block(), self.b.new_block());
+        let eb = if s.else_branch().is_some() {
+            self.b.new_block()
+        } else {
+            join
+        };
+        if !self.condition_chain(&list, tb, eb, sp) {
+            return;
+        }
+        self.b.switch_to(tb);
+        if let Some(t) = s.then_branch() {
+            self.stmt(t);
+        }
+        self.b.jump(join);
+        if eb != join {
+            self.b.switch_to(eb);
+            if let Some(e) = s.else_branch() {
+                self.stmt(e);
+            }
+            self.b.jump(join);
+        }
+        self.b.switch_to(join);
+    }
+
+    /// `case (e) matches` (12.6.1): the items in order; the first whose pattern matches and
+    /// whose `&&&` filter holds runs.
+    pub(crate) fn pattern_case(&mut self, s: Statement<'d>) {
+        let sp = s.source_range();
+        // (`Statement::expr` has no answer for a `PatternCase`: the subject is its first
+        // expression child.)
+        let Some(subj) = s
+            .as_sem_node()
+            .children()
+            .into_iter()
+            .find_map(|n| n.as_expression())
+        else {
+            self.unsup(sp, "pattern-matching case without a subject");
+            return;
+        };
+        let Some(svt) = subj.expr_type() else { return };
+        let sv = self.expr(subj);
+        let sty = self.b.ty(sv);
+        let place = self.spill(sv, sty);
+        let join = self.b.new_block();
+        for it in s.pattern_case_items() {
+            let (bind, hit, miss) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+            let v = self.b.read(place.clone(), sty);
+            let mut binds = Vec::new();
+            let Some(m) = self.match_pattern(v, &svt, it.pattern(), &mut binds, sp) else {
+                return;
+            };
+            self.set_loc(sp);
+            self.b.branch(m, bind, miss);
+            self.b.switch_to(bind);
+            self.bind_pattern_vars(&binds, sp);
+            match it.filter() {
+                Some(f) => {
+                    let fv = self.expr(f);
+                    let fv = self.cond_bit(fv);
+                    self.b.branch(fv, hit, miss);
+                }
+                None => self.b.jump(hit),
+            }
+            self.b.switch_to(hit);
+            self.stmt(it.stmt());
+            self.b.jump(join);
+            self.b.switch_to(miss);
+        }
+        if let Some(d) = s.pattern_case_default() {
+            self.stmt(d);
+        }
+        self.b.jump(join);
+        self.b.switch_to(join);
+    }
+
+    /// `(e matches p &&& ...) ? a : b` (12.6.3).
+    pub(crate) fn pattern_cond_expr(
+        &mut self,
+        e: Expression<'d>,
+        conds: &[ExprCondition<'d>],
+        ty: TypeId,
+    ) -> ValueId {
+        let sp = e.source_range();
+        let (Some(a), Some(b)) = (e.true_value(), e.false_value()) else {
+            return self.poison(ty);
+        };
+        let list: Vec<_> = conds.iter().map(|c| (c.expr(), c.pattern())).collect();
+        let res = self.b.local("$mcond", ty);
+        let (tb, eb, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        if !self.condition_chain(&list, tb, eb, sp) {
+            return self.poison(ty);
+        }
+        for (blk, arm) in [(tb, a), (eb, b)] {
+            self.b.switch_to(blk);
+            let v = self.expr(arm);
+            let v = self.fit_any(v, ty);
+            self.b.write(Place::Local(res), v, WriteKind::Blocking);
+            self.b.jump(join);
+        }
+        self.b.switch_to(join);
+        self.set_loc(sp);
+        self.b.read(Place::Local(res), ty)
+    }
+
+    /// `(Expression, Option<Pattern>)` pairs of an `if` statement's conditions.
+    pub(crate) fn stmt_conditions(
+        conds: &[Condition<'d>],
+    ) -> Vec<(Expression<'d>, Option<Pattern<'d>>)> {
+        conds.iter().map(|c| (c.expr(), c.pattern())).collect()
+    }
+}

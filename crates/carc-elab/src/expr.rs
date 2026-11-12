@@ -1623,6 +1623,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if bt.canonical().is_virtual_interface() {
                     return self.vif_member(e, base, f, e.source_range());
                 }
+                if bt.canonical().is_tagged_union() {
+                    return self.tagged_member_place(e, base, f);
+                }
                 if bt.canonical().is_class() {
                     let h = if self.cx.classes.stat.contains_key(&f.id()) {
                         None
@@ -2397,9 +2400,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             EK::BinaryOp => self.binary(e, ty),
             EK::ConditionalOp => {
                 let conds = e.conditions();
-                if conds.len() != 1 {
-                    self.unsup(sp, "pattern or multi-condition ?:");
-                    return self.poison(ty);
+                if conds.len() != 1 || conds[0].pattern().is_some() {
+                    return self.pattern_cond_expr(e, &conds, ty);
                 }
                 let wild = self.cur_wild;
                 let c = self.expr(conds[0].expr());
@@ -2560,6 +2562,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if bt.canonical().is_virtual_interface() && f.kind() == YK::Instance {
                     return self.vif_sub_handle(base, f, ty, sp);
                 }
+                if bt.canonical().is_tagged_union() {
+                    return self.tagged_member_read(e, base, f, ty);
+                }
                 // `obj.P` of a class parameter (8.25): its value in that specialization.
                 if f.kind() == YK::Parameter
                     && bt.canonical().is_class()
@@ -2649,6 +2654,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.sys_emit(ty, carc_ir::SysFn::ObjCopy, vec![carc_ir::Arg::Val(h)])
             }
             EK::NewCovergroup => self.cov_new(e, ty),
+            EK::TaggedUnion => self.tagged_union_expr(e, ty),
             EK::Call => self.call(e, ty),
             k => {
                 self.unsup(sp, &format!("{k:?} expression"));
@@ -2852,7 +2858,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// A bit-stream cast (LRM 6.24.3): the source flattened into a bit stream, then unpacked into
     /// a value of the target type. Handles unpacked structs and arrays (fixed, dynamic, queue) on
     /// either side against integral values or each other.
-    fn bitstream_cast(&mut self, v: ValueId, ty: TypeId, sp: SourceSpan) -> Option<ValueId> {
+    pub(crate) fn bitstream_cast(&mut self, v: ValueId, ty: TypeId, sp: SourceSpan) -> Option<ValueId> {
         let vt = self.b.ty(v);
         let stream_type = |me: &mut Self, t: TypeId| {
             matches!(
@@ -5425,7 +5431,7 @@ fn vif_type_def(t: &Type<'_>) -> Option<String> {
 }
 
 /// `src` without `//` and `/* */` comments (a syntax node's text carries its leading trivia).
-fn strip_comments(src: &str) -> String {
+pub(crate) fn strip_comments(src: &str) -> String {
     let mut out = String::new();
     let mut rest = src;
     while !rest.is_empty() {

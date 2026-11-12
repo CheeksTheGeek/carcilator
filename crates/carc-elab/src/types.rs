@@ -157,6 +157,19 @@ pub(crate) fn lower_type(
     if t.is_void() {
         return Ok(types.void());
     }
+    if t.is_tagged_union() {
+        // tag in the top bits, the widest member below (`tagged.rs`)
+        let mut members = Vec::new();
+        for f in t.fields() {
+            let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
+                return Err("member without a type".into());
+            };
+            members.push(lower_type(types, &ft, four, cl)?);
+        }
+        return crate::tagged::layout(types, &members)
+            .map(|(_, _, ty)| ty)
+            .ok_or_else(|| "tagged union member without a fixed-size bit stream".into());
+    }
     if t.is_integral() {
         let w = t.bit_width();
         if w == 0 || w > u64::from(u32::MAX) {

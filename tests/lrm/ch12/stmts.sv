@@ -299,7 +299,7 @@ endmodule
 //@rule 12.6.3-pattern-cond-op
 module r_12_6_3_pattern_cond_op;
   typedef union tagged { int I; void N; } u_t; u_t u; int r;
-  initial begin u = tagged I 4; r = (u matches tagged I .v) ? v * 2 : -1; `CHK("12.6.3-pattern-cond-op", r == 8) end
+  initial begin u = tagged I 4; r = u matches tagged I .v ? v * 2 : -1; `CHK("12.6.3-pattern-cond-op", r == 8) end
 endmodule
 //@rule 12.7.1-for
 module r_12_7_1_for;

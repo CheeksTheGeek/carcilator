@@ -302,6 +302,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             SK::Conditional => self.conditional(s),
             SK::Case => self.case(s),
+            SK::PatternCase => self.pattern_case(s),
             SK::ForLoop => self.for_loop(s),
             SK::WhileLoop => {
                 let (Some(c), Some(body)) = (s.condition(), s.body()) else {
@@ -973,8 +974,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return;
         }
         let conds = s.conditions();
-        if conds.len() != 1 {
-            self.unsup(s.source_range(), "pattern-matching if");
+        if conds.len() != 1 || conds[0].pattern().is_some() {
+            self.pattern_if(s, &conds);
             return;
         }
         let c = self.cond_of(conds[0].expr());

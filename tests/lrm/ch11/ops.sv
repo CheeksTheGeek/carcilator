@@ -37,7 +37,7 @@ module n; real a = 1.0; real b = a << 1; endmodule
 //@neg 11.3.1-real-reduction
 module n; real a = 1.0; int b = &a; endmodule
 //@neg 11.3.1-real-case-equality
-module n; real a = 1.0; int b = (a === 1.0); endmodule
+module n; real a = 1.0; logic b = (a === 1.0); endmodule
 //@rule 11.3.1-real-mixed
 module r_11_3_1_real_mixed;
   real r; int i = 3; logic [3:0] u = 4'd7;

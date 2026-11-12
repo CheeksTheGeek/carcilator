@@ -2210,6 +2210,7 @@ fn elaborate_in(
         files[k as usize] = v;
     }
     p.out.files.files = files;
+    p.out.assert_scoped = p.out.scan_assert_scoped();
     (p.out, msgs, saw_z, zseeds)
 }
 

@@ -2,8 +2,9 @@
 //! Assertion control (IEEE 1800-2023 20.11): `$assertcontrol` and its shorthands, and the
 //! checks assertions make of the control state (`V3Assert.cpp` `AssertVisitor::visit(AstAssertCtl)`,
 //! `assertOnCond`, `assertPassOnCond`, `assertFailOnCond`; the parser's fixed arguments are in
-//! `verilog.y` `yD_ASSERTON` and neighbours). Levels and scope lists are parsed and ignored, as
-//! in Verilator: control is global to the simulation.
+//! `verilog.y` `yD_ASSERTON` and neighbours). Levels and scope lists select the assertions a control
+//! reaches (IEEE 1800-2023 20.11: `carcilator_rt::assertctl` scoped rules, `Design::assert_scoped`);
+//! under `--no-lrm-sysio` they are parsed and ignored, as in Verilator: control is global.
 
 use crate::expr::Lower;
 use carc_ir::{Arg, AssertQuery, SysFn, ValueId};
@@ -49,6 +50,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 .copied()
                 .filter(|a| a.kind() != sv_lang_kinds::ExpressionKind::EmptyArgument)
         };
+        // `levels` and the scopes or assertions the control is limited to: operands 0 and 1.. of the
+        // shorthands, 3 and 4.. of `$assertcontrol`.
+        let first_scope = if fixed.is_some() { 1 } else { 4 };
+        // (Verilator ignores them: control is global; `--no-lrm-sysio` keeps that.)
+        let targets: Vec<String> = args
+            .iter()
+            .skip(first_scope)
+            .filter(|_| self.cx.mode.lrm_sysio)
+            .filter_map(|t| t.referenced_symbol().map(|s| s.hierarchical_path()))
+            .collect();
+        let levels = if fixed.is_some() { given(0) } else { given(3) };
         let (ctl, types, directives) = match fixed {
             Some((c, t)) => (self.b.sint(32, c), self.b.sint(32, t), 7u8),
             None => {
@@ -100,12 +112,26 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
         };
         self.set_loc(sp);
+        let mut operands = vec![Arg::Val(ctl), Arg::Val(types)];
+        if !targets.is_empty() {
+            // a scope list: the levels, then each target's hierarchical path as a string
+            let lv = match levels {
+                Some(l) => {
+                    let v = self.expr(l);
+                    self.convert(v, i32t)
+                }
+                None => self.b.sint(32, 0),
+            };
+            operands.push(Arg::Val(lv));
+            let st = self.b.types().string();
+            for t in targets {
+                let v = self.b.konst(st, carc_ir::Const::Str(t));
+                operands.push(Arg::Val(v));
+            }
+        }
         self.b.emit(
             void,
-            carc_ir::Op::SysCall(
-                SysFn::AssertCtl { directives },
-                vec![Arg::Val(ctl), Arg::Val(types)],
-            ),
+            carc_ir::Op::SysCall(SysFn::AssertCtl { directives }, operands),
         )
     }
 
@@ -130,6 +156,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     query,
                     types,
                     directives,
+                    label: self.assert_label.clone().unwrap_or_default(),
                 },
                 Vec::new(),
             ),

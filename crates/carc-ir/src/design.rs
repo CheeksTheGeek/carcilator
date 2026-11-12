@@ -101,6 +101,11 @@ pub struct Design {
     /// aggregate print as they would unformatted (decimal, `x`/`z` kept), not as Verilator's `'h`.
     #[serde(default)]
     pub lrm_pattern: bool,
+    /// Some `$assertoff`/`$assertcontrol`/... carries a scope list (IEEE 1800-2023 20.11): assertion
+    /// checks then ask for the state of their own instance and label. Set by elaboration
+    /// ([`Design::scan_assert_scoped`]); without it every check reads the one global state.
+    #[serde(default)]
+    pub assert_scoped: bool,
 }
 
 /// Seeds of the static processes and initializer objects of a design whose hierarchy was merged
@@ -220,6 +225,7 @@ impl Design {
             x_initial: false,
             static_rng: None,
             lrm_pattern: false,
+            assert_scoped: false,
         }
     }
 
@@ -829,6 +835,19 @@ impl Class {
 }
 
 impl Design {
+    /// True when a control call of any body names scopes or assertions (more than the control type
+    /// and the assertion-type mask among its operands).
+    pub fn scan_assert_scoped(&self) -> bool {
+        let scoped = |b: &crate::Body| {
+            b.values.iter().any(|vd| {
+                matches!(&vd.op, crate::Op::SysCall(crate::SysFn::AssertCtl { .. }, a) if a.len() > 2)
+            })
+        };
+        self.defs.iter().any(|d| d.bodies.iter().any(scoped))
+            || self.packages.iter().any(|p| p.bodies.iter().any(scoped))
+            || self.classes.iter().any(|c| c.bodies.iter().any(scoped))
+    }
+
     /// The flattened instance-field layout of `c`: base-class fields first.
     pub fn class_fields(&self, c: ClassId) -> Vec<(Symbol, TypeId)> {
         let mut chain = vec![c];

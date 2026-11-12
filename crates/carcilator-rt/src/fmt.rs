@@ -190,7 +190,11 @@ pub fn pattern_int(val: &[u64], unk: &[u64], width: u32, signed: bool) -> String
     let nw = (width as usize).div_ceil(64);
     let mask_of = |i: usize| -> u64 {
         let lo = (i as u32) * 64;
-        if width - lo >= 64 { !0 } else { (1u64 << (width - lo)) - 1 }
+        if width - lo >= 64 {
+            !0
+        } else {
+            (1u64 << (width - lo)) - 1
+        }
     };
     let get = |p: &[u64], i: usize| p.get(i).copied().unwrap_or(0) & mask_of(i);
     let any_unk = (0..nw).any(|i| get(unk, i) != 0);

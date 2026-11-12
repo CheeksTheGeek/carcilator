@@ -685,6 +685,8 @@ pub enum SysFn {
         query: AssertQuery,
         types: u8,
         directives: u8,
+        /// The assertion's label ("" when it has none), for a scoped control (`Design::assert_scoped`).
+        label: String,
     },
     /// `$system(cmd)` -> int: runs `cmd` with the shell and returns its exit status
     /// (`verilated.cpp` `VL_SYSTEM_IN`, `std::system(..) >> 8`); no argument runs nothing.

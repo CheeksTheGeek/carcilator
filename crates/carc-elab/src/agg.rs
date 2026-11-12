@@ -1065,7 +1065,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 // the smallest / largest allocated key, 'x when there is none
                 let kt = key?;
                 let kinfo = self.b.types().bits_info(kt)?;
-                let k0 = self.b.konst(kt, carc_ir::Const::Bits(carc_ir::ConstBits::zero(kinfo.width)));
+                let k0 = self.b.konst(
+                    kt,
+                    carc_ir::Const::Bits(carc_ir::ConstBits::zero(kinfo.width)),
+                );
                 let op = if name == "$low" {
                     AggOp::FirstKey
                 } else {
@@ -1104,8 +1107,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             _ => {
                 // the highest value of the (integral) index type, saturated to `integer`
                 let info = self.b.types().bits_info(key?)?;
-                let bits = if info.signed { info.width - 1 } else { info.width };
-                self.b.sint(32, if bits >= 31 { i64::from(i32::MAX) } else { (1i64 << bits) - 1 })
+                let bits = if info.signed {
+                    info.width - 1
+                } else {
+                    info.width
+                };
+                self.b.sint(
+                    32,
+                    if bits >= 31 {
+                        i64::from(i32::MAX)
+                    } else {
+                        (1i64 << bits) - 1
+                    },
+                )
             }
         };
         Some(self.fit(v, ty))

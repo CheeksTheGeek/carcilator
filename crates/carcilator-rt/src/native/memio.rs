@@ -168,7 +168,10 @@ pub fn readmem<W>(
     let arr_hi = lsb + len - 1;
     let (lo, hi) = match finish {
         None => (start_u as i64, arr_hi),
-        Some(f) => ((start_u as i64).min(f).max(lsb), (start_u as i64).max(f).min(arr_hi)),
+        Some(f) => (
+            (start_u as i64).min(f).max(lsb),
+            (start_u as i64).max(f).min(arr_hi),
+        ),
     };
     let mut fatal = None;
     while let Some((addr_u, tok, line)) = match scan.get() {

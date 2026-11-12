@@ -2331,8 +2331,12 @@ impl<'a, 'b> Em<'a, 'b> {
                             ..
                         }
                     );
-                    match pattern_shape(self.types(), self.body.values[*v].ty, self.cx.d.lrm_pattern)
-                        .filter(|_| packed && self.cx.d.lrm_pattern)
+                    match pattern_shape(
+                        self.types(),
+                        self.body.values[*v].ty,
+                        self.cx.d.lrm_pattern,
+                    )
+                    .filter(|_| packed && self.cx.d.lrm_pattern)
                     {
                         Some(sh) => format!(
                             "FmtArg {{ value: FmtVal::PBits(&{n}, {sh:?}), signed: {signed} }}"
@@ -2342,7 +2346,11 @@ impl<'a, 'b> Em<'a, 'b> {
                 }
                 Rt::Real => format!("FmtArg {{ value: FmtVal::Real({n}), signed: false }}"),
                 Rt::Str => format!("FmtArg {{ value: FmtVal::Str(&{n}), signed: false }}"),
-                Rt::Dyn => match pattern_shape(self.types(), self.body.values[*v].ty, self.cx.d.lrm_pattern) {
+                Rt::Dyn => match pattern_shape(
+                    self.types(),
+                    self.body.values[*v].ty,
+                    self.cx.d.lrm_pattern,
+                ) {
                     Some(sh) => {
                         format!("FmtArg {{ value: FmtVal::Pat(&{n}, {sh:?}), signed: false }}")
                     }
@@ -5457,29 +5465,52 @@ for (ma{n}, mv{n}) in fa{n} {{",
                         format!("({}.low_u64() as u32)", self.vn(*v))
                     })
                 };
-                let _ = writeln!(
-                    self.out,
-                    "k.ctx.assert_ctl({}, {}, {directives});",
-                    arg(0),
-                    arg(1)
-                );
+                if vals.len() > 2 {
+                    // a scope list (20.11): the levels, then the targets' hierarchical paths
+                    let targets: Vec<String> = vals[3..]
+                        .iter()
+                        .map(|v| format!("String::from_utf8_lossy(&{}).into_owned()", self.vn(*v)))
+                        .collect();
+                    let _ = writeln!(
+                        self.out,
+                        "k.ctx.assert_ctl_scoped({}, {}, {directives}, {}, vec![{}]);",
+                        arg(0),
+                        arg(1),
+                        arg(2),
+                        targets.join(", ")
+                    );
+                } else {
+                    let _ = writeln!(
+                        self.out,
+                        "k.ctx.assert_ctl({}, {}, {directives});",
+                        arg(0),
+                        arg(1)
+                    );
+                }
             }
             SysFn::AssertCtlGet {
                 query,
                 types,
                 directives,
+                label,
             } => {
+                // a design with a scoped control asks for the state of its own instance and label
+                let get = if self.cx.d.assert_scoped {
+                    format!(
+                        "k.ctx.assert_ctl_get_at(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives}, {}, {label:?})",
+                        rust_str(&self.cx.scope)
+                    )
+                } else {
+                    format!(
+                        "k.ctx.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives})"
+                    )
+                };
                 if let Some((w, _)) = self.tv(vid) {
                     // an integer result: no `BitVec` to build and drop per query
-                    let e = format!(
-                        "(u64::from(k.ctx.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives})) as {})",
-                        crate::fast::ty(w)
-                    );
+                    let e = format!("(u64::from({get}) as {})", crate::fast::ty(w));
                     self.assign_t(vid, &e);
                 } else {
-                    let e = format!(
-                        "BitVec::from_u64({out_w}, u64::from(k.ctx.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives})))"
-                    );
+                    let e = format!("BitVec::from_u64({out_w}, u64::from({get}))");
                     self.assign(vid, &e);
                 }
             }
@@ -6511,9 +6542,12 @@ fn pattern_shape(t: &carc_ir::TypeTable, ty: carc_ir::TypeId, lrm: bool) -> Opti
                 .collect();
             format!("k({})", parts?.join(","))
         }
-        T::Bits { .. } | T::Enum { .. } if lrm => {
-            if t.bits_info(ty).is_some_and(|i| i.signed) { "i" } else { "d" }.into()
+        T::Bits { .. } | T::Enum { .. } if lrm => if t.bits_info(ty).is_some_and(|i| i.signed) {
+            "i"
+        } else {
+            "d"
         }
+        .into(),
         T::Bits { .. } | T::Enum { .. } => "h".into(),
         _ => return None,
     })

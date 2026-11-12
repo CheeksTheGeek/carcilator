@@ -215,7 +215,10 @@ impl Context {
         let (lo, hi) = if end == !0 {
             (start.min(arr_hi), arr_hi)
         } else {
-            (start.min(end).max(array_lsb as u64), start.max(end).min(arr_hi))
+            (
+                start.min(end).max(array_lsb as u64),
+                start.max(end).min(arr_hi),
+            )
         };
         let mut value = Vec::new();
         while let Some(addr) = r.get(self, filename, &mut value) {

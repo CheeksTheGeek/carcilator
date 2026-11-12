@@ -456,7 +456,8 @@ fn matches_reference_verilator_run() {
         r.disp(format!("mem24[{i}]={v:06x}"));
     }
     let mut m8 = [0u64; 6];
-    r.ctx.readmem(false, 8, 6, 0, &f("mem.bin"), &mut m8, 1, 4, false);
+    r.ctx
+        .readmem(false, 8, 6, 0, &f("mem.bin"), &mut m8, 1, 4, false);
     for (i, v) in m8.iter().enumerate() {
         r.disp(format!("m8[{i}]={v:08b}"));
     }
@@ -595,7 +596,17 @@ fn readmem_errors() {
         let path = tmp.join(format!("c{i}"));
         std::fs::write(&path, text).unwrap();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            ctx.readmem(*hex, 8, 2, 0, path.to_str().unwrap(), &mut mem, 0, !0, false);
+            ctx.readmem(
+                *hex,
+                8,
+                2,
+                0,
+                path.to_str().unwrap(),
+                &mut mem,
+                0,
+                !0,
+                false,
+            );
         }));
         match (r, want.is_empty()) {
             (Ok(()), true) => {}

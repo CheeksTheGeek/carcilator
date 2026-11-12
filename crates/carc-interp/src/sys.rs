@@ -69,16 +69,14 @@ impl<'d> Interp<'d> {
         ids.iter()
             .map(|v| FmtArg {
                 text: match &fr.vals[v.index()] {
-                    val @ (Value::Array(_) | Value::Map(_)) => {
-                        pattern_text(
-                            &self.ctx,
-                            &self.d.types,
-                            val,
-                            fr.body.values[*v].ty,
-                            self.d.lrm_pattern,
-                        )
-                            .map(String::into_bytes)
-                    }
+                    val @ (Value::Array(_) | Value::Map(_)) => pattern_text(
+                        &self.ctx,
+                        &self.d.types,
+                        val,
+                        fr.body.values[*v].ty,
+                        self.d.lrm_pattern,
+                    )
+                    .map(String::into_bytes),
                     _ => None,
                 },
                 ptext: match &fr.vals[v.index()] {
@@ -92,14 +90,8 @@ impl<'d> Interp<'d> {
                                 }
                             ) =>
                     {
-                        pattern_text(
-                            &self.ctx,
-                            &self.d.types,
-                            val,
-                            fr.body.values[*v].ty,
-                            true,
-                        )
-                        .map(String::into_bytes)
+                        pattern_text(&self.ctx, &self.d.types, val, fr.body.values[*v].ty, true)
+                            .map(String::into_bytes)
                     }
                     _ => None,
                 },
@@ -872,13 +864,24 @@ impl<'d> Interp<'d> {
                         .unwrap_or(0) as u32
                 };
                 let (ctl, types) = (arg(0), arg(1));
-                self.ctx.assert_ctl(ctl, types, u32::from(*directives));
+                if ids.len() > 2 {
+                    // a scope list (20.11): the levels, then the targets' hierarchical paths
+                    let targets = ids[3..]
+                        .iter()
+                        .map(|v| String::from_utf8_lossy(&fr.vals[v.index()].string_bytes()).into_owned())
+                        .collect();
+                    self.ctx
+                        .assert_ctl_scoped(ctl, types, u32::from(*directives), arg(2), targets);
+                } else {
+                    self.ctx.assert_ctl(ctl, types, u32::from(*directives));
+                }
                 Value::u(out_w.max(1), 0)
             }
             SysFn::AssertCtlGet {
                 query,
                 types,
                 directives,
+                label,
             } => {
                 use carcilator_rt::assertctl::AssertQuery as Q;
                 let q = match query {
@@ -889,9 +892,18 @@ impl<'d> Interp<'d> {
                     carc_ir::AssertQuery::FailOn => Q::FailOn,
                     carc_ir::AssertQuery::AnyOn => Q::AnyOn,
                 };
-                let v = self
-                    .ctx
-                    .assert_ctl_get(q, u32::from(*types), u32::from(*directives));
+                let v = if self.d.assert_scoped {
+                    self.ctx.assert_ctl_get_at(
+                        q,
+                        u32::from(*types),
+                        u32::from(*directives),
+                        &scope,
+                        label,
+                    )
+                } else {
+                    self.ctx
+                        .assert_ctl_get(q, u32::from(*types), u32::from(*directives))
+                };
                 Value::u(out_w.max(1), u64::from(v))
             }
             SysFn::System => {
@@ -1176,7 +1188,10 @@ impl<'d> Interp<'d> {
         };
         let (lo, hi) = match finish {
             None => (start_u as i64, arr_hi),
-            Some(f) => ((start_u as i64).min(f).max(lsb), (start_u as i64).max(f).min(arr_hi)),
+            Some(f) => (
+                (start_u as i64).min(f).max(lsb),
+                (start_u as i64).max(f).min(arr_hi),
+            ),
         };
         let mut fatal = None;
         while let Some((addr_u, tok, line)) = match scan.get() {

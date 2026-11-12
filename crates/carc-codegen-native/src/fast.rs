@@ -7013,6 +7013,9 @@ impl<'a> Fast<'a> {
                 let _ = writeln!(self.out, "k.finish({file:?}, {line}, true);");
             }
             SysFn::AssertCtl { directives } => {
+                if vals.len() > 2 {
+                    return unsup("assertion control with a scope list in the static path");
+                }
                 let arg = |i: usize| {
                     vals.get(i)
                         .map_or("0u32".to_string(), |v| format!("({} as u32)", self.vn(*v)))
@@ -7028,11 +7031,21 @@ impl<'a> Fast<'a> {
                 query,
                 types,
                 directives,
+                label,
             } => {
                 let (w, _) = self.w_res(vd.ty)?;
-                let e = format!(
-                    "u64::from({cx}.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives}))"
-                );
+                let e = if self.d.assert_scoped {
+                    let Some(scope) = &scope else {
+                        return unsup("scoped assertion control below the top in the static path");
+                    };
+                    format!(
+                        "u64::from({cx}.assert_ctl_get_at(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives}, {scope}, {label:?}))"
+                    )
+                } else {
+                    format!(
+                        "u64::from({cx}.assert_ctl_get(carcilator_rt::assertctl::AssertQuery::{query:?}, {types}, {directives}))"
+                    )
+                };
                 self.set(vid, &conv(&e, 64, w));
             }
             SysFn::StopIgnored => {

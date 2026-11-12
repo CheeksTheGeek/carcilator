@@ -43,6 +43,54 @@ pub struct AssertState {
     kill: [u32; SLOTS],
     /// `+verilator+assert+lock`: every later control is ignored.
     pub locked: bool,
+    /// The state when the first control with a scope list ran (`$assertoff(0, t.dut)`, IEEE 1800-2023
+    /// 20.11): every later control is in `rules`, and an assertion's state is this one with the rules
+    /// that select it applied in order. `None` while every control has been global.
+    base: Option<Box<AssertState>>,
+    rules: Vec<ScopedRule>,
+}
+
+/// One control applied after the first scoped one: the Table 20-5 control type, the type and directive
+/// masks, the hierarchy `levels` below each target (0: all) and the targets (hierarchical paths; empty
+/// means the whole model).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ScopedRule {
+    ctl: u32,
+    types: u32,
+    directives: u32,
+    levels: u32,
+    targets: Vec<String>,
+}
+
+impl ScopedRule {
+    /// Does the rule select the assertion labelled `label` (may be empty) in the instance `inst`?
+    /// A target is an instance (the assertions in it and, within `levels`, below it) or the label of
+    /// one assertion. Paths compare by whole components; the instance path may carry one more leading
+    /// component than a target (the model's name).
+    fn selects(&self, inst: &str, label: &str) -> bool {
+        if self.targets.is_empty() {
+            return true;
+        }
+        let comps: Vec<&str> = inst.split('.').collect();
+        self.targets.iter().any(|t| {
+            let tc: Vec<&str> = t.split('.').collect();
+            (0..=1).any(|p| {
+                let at = |c: &[&str]| c.len() >= p + tc.len() && c[p..p + tc.len()] == tc[..];
+                if at(&comps) {
+                    let depth = (comps.len() - p - tc.len()) as u32;
+                    if self.levels == 0 || depth < self.levels {
+                        return true;
+                    }
+                }
+                if !label.is_empty() {
+                    let mut named = comps.clone();
+                    named.push(label);
+                    return at(&named) && named.len() == p + tc.len();
+                }
+                false
+            })
+        })
+    }
 }
 
 impl Default for AssertState {
@@ -55,6 +103,8 @@ impl Default for AssertState {
             fail_on: u32::MAX,
             kill: [0; SLOTS],
             locked: false,
+            base: None,
+            rules: Vec::new(),
         }
     }
 }
@@ -113,6 +163,59 @@ impl AssertState {
     /// `assertCtl(control_type, types, directives)`; `false` for a control type outside
     /// Table 20-5.
     pub fn control(&mut self, ctl: u32, types: u32, directives: u32) -> bool {
+        if self.base.is_some() {
+            // a control without a scope list reaches every assertion, after the scoped ones before it
+            self.rules.push(ScopedRule {
+                ctl,
+                types,
+                directives,
+                levels: 0,
+                targets: Vec::new(),
+            });
+        }
+        self.control_global(ctl, types, directives)
+    }
+
+    /// `$assertcontrol(ctl, types, directives, levels, targets...)` with a scope list: only the
+    /// assertions the targets select change.
+    pub fn control_scoped(
+        &mut self,
+        ctl: u32,
+        types: u32,
+        directives: u32,
+        levels: u32,
+        targets: Vec<String>,
+    ) -> bool {
+        if !(1..=11).contains(&ctl) {
+            return false;
+        }
+        if self.base.is_none() {
+            let mut base = self.clone();
+            base.rules.clear();
+            self.base = Some(Box::new(base));
+        }
+        self.rules.push(ScopedRule {
+            ctl,
+            types,
+            directives,
+            levels,
+            targets,
+        });
+        true
+    }
+
+    /// The state the assertion labelled `label` in instance `inst` sees.
+    fn effective(&self, inst: &str, label: &str) -> AssertState {
+        let mut st = self.base.as_deref().cloned().unwrap_or_default();
+        for r in &self.rules {
+            if r.selects(inst, label) {
+                st.control_global(r.ctl, r.types, r.directives);
+            }
+        }
+        st
+    }
+
+    fn control_global(&mut self, ctl: u32, types: u32, directives: u32) -> bool {
         if self.locked {
             return true;
         }
@@ -163,6 +266,53 @@ impl Context {
     #[inline]
     pub fn assert_ctl_get(&self, query: AssertQuery, types: u32, directives: u32) -> u32 {
         self.assert.get(query, types, directives)
+    }
+
+    /// `$assertcontrol` with a scope list (IEEE 1800-2023 20.11).
+    pub fn assert_ctl_scoped(
+        &mut self,
+        ctl: u32,
+        types: u32,
+        directives: u32,
+        levels: u32,
+        targets: Vec<String>,
+    ) {
+        if !self.assert.control_scoped(ctl, types, directives, levels, targets) {
+            let msg =
+                format!("Bad $assertcontrol control_type '{ctl}' (IEEE 1800-2023 Table 20-5)");
+            self.warn(FileLine::new("", 0), &msg);
+        }
+    }
+
+    /// The control query of the assertion labelled `label` ("" if unnamed) in instance `inst`, once a
+    /// control with a scope list has run (`Design::assert_scoped`); the plain query before that.
+    pub fn assert_ctl_get_at(
+        &mut self,
+        query: AssertQuery,
+        types: u32,
+        directives: u32,
+        inst: &str,
+        label: &str,
+    ) -> u32 {
+        if self.assert.base.is_none() {
+            return self.assert.get(query, types, directives);
+        }
+        if self.assert_cache_n != self.assert.rules.len() {
+            self.assert_cache.clear();
+            self.assert_cache_n = self.assert.rules.len();
+        }
+        let key = (inst.to_owned(), label.to_owned());
+        if !self.assert_cache.contains_key(&key) {
+            // the flattened design (`carc-schedule` flatten) gives `<instance path below inst>\u{1}<label>`
+            let st = match label.split_once('\u{1}') {
+                Some((below, name)) => self
+                    .assert
+                    .effective(&format!("{inst}.{below}"), name),
+                None => self.assert.effective(inst, label),
+            };
+            self.assert_cache.insert(key.clone(), st);
+        }
+        self.assert_cache[&key].get(query, types, directives)
     }
 }
 

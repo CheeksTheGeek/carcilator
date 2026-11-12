@@ -90,6 +90,8 @@ reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
 
 ## LRM object model and values (lane v9-lrm3738, clauses 37-38)
 
+* **Switch:** `--lrm-vpi` (default; off under `--verilator-compat`) chooses LRM classes/iteration/routines over Verilator's
+  (`docs/divergences.md`, "VPI object model and routines").
 * **Interpreter:** `--interp` has no VPI layer. It ignores `--vpi` and PLI sources without a diagnostic, so
   every `docs/lrm/ch37.tsv` / `ch38.tsv` row is `n/a` for it; VPI is native-only by design.
 * **Four-state values.** `vpi_get_value`/`vpi_put_value` carry x and z in every format (clause 38.15 Table 38-3,

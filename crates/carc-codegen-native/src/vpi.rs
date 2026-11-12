@@ -233,10 +233,11 @@ const MEMBER_HELPERS: &str = "unsafe fn vpi_get_none(_w: *const (), _e: usize) -
 
 /// The `vpi_register` function: scopes of every instance and the public variables of the top
 /// instance that the emitted `World` can reach.
-fn table_code(d: &Design, main_rs: &str, top_scope: &str) -> String {
+fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
     let mut s = String::from(
         "fn vpi_register() {\n    use carcilator_rt::native::vpi::{Dir, ScopeInfo, ScopeKind, Table, VarInfo, VarKind as VK};\n    let mut t = Table::default();\n",
     );
+    let _ = writeln!(s, "    t.lrm = {lrm};");
     // Scopes: depth-first from the top; names are dotted paths.
     fn walk(
         d: &Design,
@@ -625,8 +626,8 @@ pub(crate) fn has_public(d: &Design) -> bool {
 
 /// Register the model's table without the rest of `--vpi` (the handle of a Rust `$c` reads
 /// public variables through it).
-pub(crate) fn apply_table(d: &Design, main_rs: String, top_scope: &str) -> String {
-    let table = table_code(d, &main_rs, top_scope);
+pub(crate) fn apply_table(d: &Design, main_rs: String, top_scope: &str, lrm: bool) -> String {
+    let table = table_code(d, &main_rs, top_scope, lrm);
     let mut s = main_rs;
     for pat in [
         "    let mut k: Kernel<World> = Kernel::new(",
@@ -644,13 +645,19 @@ pub(crate) fn apply_table(d: &Design, main_rs: String, top_scope: &str) -> Strin
 
 /// Turn the emitted `main_rs` into a `--vpi` program. `top_scope` is the name of the top scope
 /// (`t`, or `top.t` under a driver main).
-pub(crate) fn apply(d: &Design, main_rs: String, top_scope: &str, nonfatal: bool) -> String {
+pub(crate) fn apply(
+    d: &Design,
+    main_rs: String,
+    top_scope: &str,
+    nonfatal: bool,
+    lrm: bool,
+) -> String {
     let init = if nonfatal {
         "carcilator_vpi::init();\n    carcilator_vpi::set_fatal_on_error(false);"
     } else {
         "carcilator_vpi::init();"
     };
-    let table = table_code(d, &main_rs, top_scope);
+    let table = table_code(d, &main_rs, top_scope, lrm);
     let mut s = main_rs;
     // Register in `make`, before the kernel exists.
     for pat in [

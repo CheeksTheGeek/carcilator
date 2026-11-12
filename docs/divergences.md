@@ -1115,3 +1115,20 @@ Checked against IEEE 1800-2023 with the probes `tests/lrm/ch18/c18_*.sv` (interp
   * `t_constraint_real_struct_field`: in `rand pair_t s;` only members declared `rand` in the struct type are random (18.4: "A member of an unpacked structure can be made random by having a rand or randc modifier in the declaration of its type"), so `s.a == 5` on a plain member is a constraint on a state variable and fails.
   * `t_randomize_real`: a `rand real` is drawn from a fixed-point range, not from random bit patterns of the IEEE format (the LRM gives no distribution).
 * **Known gaps (fail, with the reason)**: `with ()` (an empty restricted list, 18.7) is parsed by slang as unrestricted, so `with () { obj.x > lo; }` binds `lo` into the object when the class has a member `lo`; `local::name` where caller and randomized object inherit `name` from one base class resolves to the object's (both bind the same symbol); `x dist { y := 90, 9 := 10 }` with a random variable in a value item does not weight; a recursive `randsequence` production is Unsupported; `foreach` over an associative array of objects, a dynamic array of structs holding arrays, and queues of queues in constraints are Unsupported (`t_constraint_dyn_queue_basic`, `t_constraint_struct_complex`, `t_constraint_assoc_class_member`); `$isunbounded` over a random argument; `std::randomize` of an associative array; an inline `with` that names the randomized object through a module variable path (`od_arr[i].randomize() with { od_arr[i].items[0].val > 1; }`); slang rejects `rand_mode` without parentheses, `x -> (y -> a dist {...})`, and `randomize(v)` of a static member.
+
+## VPI object model and routines, chapters 37-38 (lane v9-lrm3738)
+
+Plain runs follow clauses 37-38; `--verilator-compat` (or `--no-lrm-vpi`) restores Verilator's behaviour. Switch: `--lrm-vpi`
+(default on; `GenOptions::vpi_lrm`, `Table::lrm`). What it selects (`docs/vpi.md`, "LRM object model and values"):
+
+* **Variable classes**: `vpiIntVar`, `vpiIntegerVar`, `vpiByteVar`, `vpiShortIntVar`, `vpiLongIntVar`, `vpiTimeVar`, `vpiEnumVar`,
+  `vpiNet`, `vpiNetArray` (37.16-37.17); Verilator reports `vpiReg` for every integral variable and net except a `bit`
+  (`V3EmitCSyms.cpp:327`).
+* **Iteration**: `vpi_iterate(<class>, scope)` lists only that class and never a parameter; `vpiVariables`, `vpiNet`, `vpiPort`,
+  `vpiGenScopeArray`, `vpiGenScope` exist, and `vpiInternalScope` lists generate scope arrays. Verilator's `vpiReg` iteration
+  lists every variable and parameter, and it has no generate scope array.
+* **Routines Verilator leaves unimplemented** and the LRM defines: `vpi_get64`, `vpi_compare_objects`, `vpi_get_cb_info`,
+  `vpi_mcd_name`, and the `vpiObjTypeVal`/`vpiTimeVal` value formats (`t_vpi_unimpl` expects the "Unsupported VPI function" errors).
+* Not switched (these are correctness fixes, not departures): four-state values in `vpi_get_value`/`vpi_put_value`, the extra
+  evaluation after a read-write-synch put (38.36), removed `cbAfterDelay` callbacks leaving the deadline queue, force of ports
+  and nets from `vpi_put_value`, generate-block variables registered in their own scopes, string variables, MCD bit masks.

@@ -71,6 +71,8 @@ pub(crate) struct Layout<'a> {
     pub vpi: bool,
     /// See `GenOptions::vpi_nonfatal`.
     pub vpi_nonfatal: bool,
+    /// See `GenOptions::vpi_lrm`.
+    pub vpi_lrm: bool,
     /// See `GenOptions::vpi_flat_scope`.
     pub vpi_flat_scope: bool,
     /// See `GenOptions::cxx_main`.
@@ -364,9 +366,10 @@ pub(crate) fn emit(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
                 std::mem::take(&mut em.main_rs),
                 &scope,
                 lay.vpi_nonfatal,
+                lay.vpi_lrm,
             )
         } else {
-            crate::vpi::apply_table(design, std::mem::take(&mut em.main_rs), &scope)
+            crate::vpi::apply_table(design, std::mem::take(&mut em.main_rs), &scope, lay.vpi_lrm)
         };
     }
     Ok(em)

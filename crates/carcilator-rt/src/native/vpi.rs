@@ -121,6 +121,8 @@ pub struct VarInfo {
 /// The scopes and public variables of the model.
 #[derive(Clone, Default)]
 pub struct Table {
+    /// VPI follows clauses 37-38 (`--lrm-vpi`); false: Verilator's classes, iteration and routines.
+    pub lrm: bool,
     /// Scopes.
     pub scopes: Vec<ScopeInfo>,
     /// Variables.

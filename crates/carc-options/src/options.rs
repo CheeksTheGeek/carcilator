@@ -924,6 +924,9 @@ impl Options {
             ("legacy-assertions", true, false),
             // errors for code the LRM makes illegal and Verilator accepts (6.5, 7.4.6, 6.14)
             ("lrm-strict", false, true),
+            // VPI object classes/iteration and routines per clauses 37-38 (Verilator: `vpiReg` for every
+            // integral variable, one flat variable iteration, several routines unimplemented)
+            ("lrm-vpi", false, true),
         ] {
             if !self.flags.contains_key(k) {
                 self.flags

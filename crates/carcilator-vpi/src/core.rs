@@ -1005,7 +1005,7 @@ pub(crate) fn var_type(vh: &VarH) -> i32 {
         return vpiParameter;
     }
     if vh.n_idx < v.unpacked.len() {
-        return if v.vkind == 9 {
+        return if v.vkind == 9 && lrm() {
             vpiNetArray
         } else {
             vpiRegArray
@@ -1021,8 +1021,17 @@ pub(crate) fn var_type(vh: &VarH) -> i32 {
     class_of(v)
 }
 
-/// The VPI object class of a whole variable's elements (clauses 37.16 and 37.17).
+/// Does VPI follow clauses 37-38 (`--lrm-vpi`, the default), not Verilator (`--verilator-compat`)?
+pub(crate) fn lrm() -> bool {
+    vpi::table().is_none_or(|t| t.lrm)
+}
+
+/// The VPI object class of a whole variable's elements (clauses 37.16 and 37.17); Verilator
+/// reports `vpiReg` for every integral variable but a `bit` (`V3EmitCSyms.cpp:327`).
 pub(crate) fn class_of(v: &vpi::VarInfo) -> i32 {
+    if !lrm() && v.kind == VarKind::Bits {
+        return if v.vkind == 1 { vpiBitVar } else { vpiReg };
+    }
     match v.kind {
         VarKind::Real => vpiRealVar,
         VarKind::Str => vpiStringVar,
@@ -1263,7 +1272,8 @@ pub fn lookup(name: &str, within: Within<'_>) -> Option<Found> {
     if let Some(si) = scope_find(&name) {
         return Some(Found::Scope(si));
     }
-    if let Some((pre, last)) = name.rsplit_once('.')
+    if lrm()
+        && let Some((pre, last)) = name.rsplit_once('.')
         && let Some(p) = scope_find(pre)
         && !gen_array_scopes(p, last).is_empty()
     {

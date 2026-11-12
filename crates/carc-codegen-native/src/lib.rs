@@ -98,6 +98,8 @@ pub struct GenOptions {
     pub vpi: bool,
     /// `contextp->fatalOnVpiError(false)` before the model runs (the `TestVpiMain.cpp` main).
     pub vpi_nonfatal: bool,
+    /// VPI follows clauses 37-38 rather than Verilator (`--lrm-vpi`, off with `--verilator-compat`).
+    pub vpi_lrm: bool,
     /// The testbench builds the model with the empty name (`new Vtop{ctx, ""}`): the top scope
     /// is the top module's own name (`t`), not `top.t`.
     pub vpi_flat_scope: bool,
@@ -144,6 +146,7 @@ impl Default for GenOptions {
             inline_hier: true,
             vpi: false,
             vpi_nonfatal: false,
+            vpi_lrm: true,
             vpi_flat_scope: false,
             cxx_main: false,
             extra_deps: Vec::new(),
@@ -228,6 +231,7 @@ pub fn check(design: &Design, opts: &GenOptions) -> Result<(), GenError> {
         inline_hier: opts.inline_hier,
         vpi: opts.vpi,
         vpi_nonfatal: opts.vpi_nonfatal,
+        vpi_lrm: opts.vpi_lrm,
         vpi_flat_scope: opts.vpi_flat_scope,
         cxx_main: opts.cxx_main,
         max_ops: opts.max_ops_per_fn,
@@ -253,6 +257,7 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
         inline_hier: opts.inline_hier,
         vpi: opts.vpi,
         vpi_nonfatal: opts.vpi_nonfatal,
+        vpi_lrm: opts.vpi_lrm,
         vpi_flat_scope: opts.vpi_flat_scope,
         cxx_main: opts.cxx_main,
         max_ops: opts.max_ops_per_fn,

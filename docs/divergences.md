@@ -1136,3 +1136,7 @@ Plain runs follow clauses 37-38; `--verilator-compat` (or `--no-lrm-vpi`) restor
 ## Constant `inside` with an absolute tolerance range and a real offset (11.4.13)
 
 For `x inside {[A +/- B]}` with an integral `A` and a real `B`, the LRM says the real-to-integral conversion of the tolerance truncates ("truncation occurs instead of rounding"). carcilator lowers a run-time range that way (`[7 +/- 2.5]` is `[5:9]`), but slang's constant evaluator (`ValueRangeExpression::checkInside`) truncates only the relative form `+%-` and rounds the offset of `+/-` (`[4:10]`), so the same expression gives different answers as a constant expression and as a run-time one. The probe (`tests/lrm/ch11/ops2.sv`, `11.4.13-inside-extra`) uses non-constant operands. The fix belongs to slang.
+
+## Covergroup constructor arguments that are handles or wider than 64 bits (19.4)
+
+A value argument of a covergroup constructor is captured when `new` runs (LRM 19.4); an integral of at most 64 bits is, but a class handle, a virtual interface or a wider vector is read through the actual expression of the constructor call each time the group samples. They agree unless the actual variable is assigned after `new` (`t_covergroup_args` does that with `global_state`, `param_input_state` and the interface arguments, and its coverage report differs from the reference in those bins). Capturing the handle needs per-instance storage the covergroup runtime does not have.

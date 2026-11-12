@@ -998,6 +998,62 @@ fn flops_stored_in_place_keep_their_fast_body_and_have_no_shadow() {
     assert!(fast >= 4, "{fast} fast bodies");
 }
 
+/// The distinct shadow variables (`s.nv<N>`) of the last generated source.
+fn shadow_vars() -> Vec<String> {
+    let src = last_source();
+    let mut shadows: Vec<String> = src
+        .match_indices("s.nv")
+        .map(|(i, _)| {
+            let t = &src[i + 4..];
+            t[..t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len())].to_string()
+        })
+        .collect();
+    shadows.sort_unstable();
+    shadows.dedup();
+    shadows
+}
+
+/// Lane v9-e902: a branching clocked unit stores its two-plane targets in place unless a store of the same unit can
+/// reach a read of the target (the hold arm `else a <= a` and the arms of an enable are reads no store reaches; `r <= p`
+/// after `p <= ..` on both paths, and the read in the join block after a store on one path, keep their shadows).
+#[test]
+fn branching_units_store_in_place_when_no_store_reaches_a_read_of_the_target() {
+    let _env = env_lock();
+    let out = reducer_locked("xe902_cfg", true);
+    assert!(out.contains("sel=1x01"), "{out}");
+    let with = shadow_vars();
+    assert_eq!(with.len(), 2, "shadows with the rule: {with:?}");
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_NO_DQ_CFG", "1") };
+    let _ = reducer_locked("xe902_cfg", true);
+    unsafe { std::env::remove_var("CARC_NO_DQ_CFG") };
+    let without = shadow_vars();
+    assert!(
+        without.len() > with.len() + 2,
+        "the old rule keeps every read's target shadowed: {without:?} against {with:?}"
+    );
+}
+
+#[test]
+fn without_the_store_reaches_read_rule_the_branching_in_place_reducer_fails() {
+    broken_dq_rule("xe902_cfg", "cfg");
+}
+
+/// Lane v9-e902: a `casez`/`casex` decoder keeps its fast body (the pattern's `?`/x/z bits are wildcards of the item, the
+/// selector is known there); an X selector bit takes the four-state body (equal to the interpreter in both).
+#[test]
+fn case_wildcard_items_do_not_cost_the_unit_its_fast_body() {
+    let _env = env_lock();
+    let _ = reducer_locked("xe902_cfg", true);
+    let fast = last_source().matches("_f(s: &mut D0)").count();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_NO_XLABEL", "1") };
+    let _ = reducer_locked("xe902_cfg", true);
+    unsafe { std::env::remove_var("CARC_NO_XLABEL") };
+    let old = last_source().matches("_f(s: &mut D0)").count();
+    assert!(fast > old, "{fast} fast bodies with the rule, {old} without it");
+}
+
 #[test]
 fn counters_of_set_bitmap_bits_follow_x_arriving_leaving_and_hiding_in_the_unknown_plane() {
     let out = reducer("xfloor_cx", true);

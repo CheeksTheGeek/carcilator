@@ -3462,7 +3462,6 @@ fn plan_with(
         }
         // (def, unit) -> (prefix, var) -> eligible in every instance running the unit
         let mut elig: BTreeMap<(usize, usize), BTreeMap<(String, usize), bool>> = BTreeMap::new();
-        let mut why_nd = [[0usize; 5]; 2];
         for u in &statics {
             let i = &insts[&u.inst];
             let key = (u.inst.index(), u.unit.index());
@@ -3492,22 +3491,6 @@ fn plan_with(
                                             .is_some_and(|(rl, wf)| rl < wf))
                             })
                         }));
-                if std::env::var_os("CARC_NATIVE_LOG").is_some() {
-                    let q = quad_w(d, *o, carc_ir::VarId::new(*v)).is_some();
-                    let ix = q as usize;
-                    let r = if ok {
-                        0
-                    } else if clocked_count.get(&key) != Some(&1) {
-                        1
-                    } else if writers[&f].len() != 1 {
-                        2
-                    } else if !writers[&f][0].1 {
-                        3
-                    } else {
-                        4
-                    };
-                    why_nd[ix][r] += 1;
-                }
                 let e = elig
                     .entry((i.def.index(), u.unit.index()))
                     .or_default()
@@ -3515,9 +3498,6 @@ fn plan_with(
                     .or_insert(true);
                 *e &= ok;
             }
-        }
-        if std::env::var_os("CARC_NATIVE_LOG").is_some() {
-            eprintln!("carc-native: nba targets [two-state, two-plane] x [ok, clocked_count, writers>1, !all_nba, reader-order]: {why_nd:?}");
         }
         for ((di, ui), vars) in elig {
             if split_units.contains_key(&(di, ui)) {

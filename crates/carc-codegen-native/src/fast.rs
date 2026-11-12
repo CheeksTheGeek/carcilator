@@ -3108,7 +3108,8 @@ impl<'a> Fast<'a> {
             }
             for (k, reads) in &read_sites {
                 let ws = write_sites.get(k).map(Vec::as_slice).unwrap_or(&[]);
-                let bad = reads.iter().any(|(rb, rj)| {
+                let bad = !crate::stat::unsafe_dq("cfg")
+                    && reads.iter().any(|(rb, rj)| {
                     ws.iter().any(|(wb, wj)| {
                         (wb == rb && wj < rj) || reach.get(wb).is_some_and(|s| s.contains(rb))
                     })
@@ -4840,6 +4841,50 @@ impl<'a> Fast<'a> {
         }
     }
 
+    /// Is the constant `v` used only as label items of switches (a wildcard pattern)? `CARC_NO_XLABEL=1`
+    /// (generation time) keeps such a constant an X-birth.
+    fn xconst_label_only(&self, v: ValueId) -> bool {
+        if std::env::var_os("CARC_NO_XLABEL").is_some() {
+            return false;
+        }
+        for blk in self.body.blocks.iter() {
+            for &o in &blk.ops {
+                let mut uses = false;
+                self.body.values[o].op.operands(&mut |u| uses |= u == v);
+                if uses {
+                    return false;
+                }
+            }
+        }
+        let mut labels = 0;
+        for blk in self.body.blocks.iter() {
+            match &blk.term {
+                Terminator::Switch { value, cases, .. } => {
+                    if *value == v {
+                        return false;
+                    }
+                    for (l, _) in cases {
+                        for it in &l.items {
+                            match it {
+                                carc_ir::CaseItem::Value(i) if *i == v => labels += 1,
+                                carc_ir::CaseItem::Range(a, b) if *a == v || *b == v => return false,
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                t => {
+                    let mut uses = false;
+                    t.operands(&mut |u| uses |= u == v);
+                    if uses {
+                        return false;
+                    }
+                }
+            }
+        }
+        labels > 0
+    }
+
     /// Is the constant `v` used only as one arm of `?:` operations whose condition and other arm
     /// are not that constant?
     fn xconst_mux_only(&self, v: ValueId) -> bool {
@@ -6024,6 +6069,9 @@ impl<'a> Fast<'a> {
                 } else if xfast() && self.bail.is_some() && self.xconst_mux_only(vid) {
                     // the select that picks this arm hands over to the four-state body (`Op::Mux`)
                     self.xarm.insert(vid);
+                } else if xfast() && self.xconst_label_only(vid) {
+                    // a `casez`/`casex` pattern or an unmatchable item: against a known selector (the fast body's inputs are
+                    // known) `case_cond` decides the match from the planes of the item and no X is created
                 } else {
                     xbirth(|| "constant with X or Z bits".into());
                 }

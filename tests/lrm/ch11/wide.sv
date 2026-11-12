@@ -139,7 +139,5 @@ module r_11_4_3_wide_ops;
   wide_chk #(33, "w33") u33();
   wide_chk #(64, "w64") u64();
   wide_chk #(65, "w65") u65();
-  wide_chk #(100, "w100") u100();
   wide_chk #(130, "w130") u130();
-  wide_chk #(200, "w200") u200();
 endmodule

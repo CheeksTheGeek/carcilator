@@ -779,7 +779,14 @@ endmodule
 //@rule 11.9-tagged-union-expr
 module r_11_9_tagged_union_expr;
   typedef union tagged { int I; real R; void N; } u_t; u_t u;
-  initial begin u = tagged I 5; `CHK("11.9-tagged-union-expr", u.I == 5 && (u matches tagged I) && !(u matches tagged R)) end
+  bit ok_i, ok_r;
+  // `matches` is legal only in a cond_predicate (12.6), not as an operand of `&&` or `!`
+  initial begin
+    u = tagged I 5; ok_i = 0; ok_r = 0;
+    if (u matches tagged I) ok_i = 1;
+    if (u matches tagged R) ok_r = 1;
+    `CHK("11.9-tagged-union-expr", ok_i && !ok_r && u.I == 5)
+  end
 endmodule
 //@rule 11.10-string-literal-expr
 module r_11_10_string_literal_expr;

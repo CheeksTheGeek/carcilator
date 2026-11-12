@@ -1279,10 +1279,12 @@ fn cold_names() -> bool {
 /// Lane v8-xlayout: a cluster function `dc<N>` has one call site, the dirty walk `dw<w>` (`if s.dm[w] & bit != 0 { .. dc<N>(s, k); }`),
 /// and is `#[inline(always)]` into it. EL2 at the LRM default runs 27 M cluster runs of about 100 instructions; with the call out of line each
 /// run costs a taken `call`, a taken `ret`, the callee-saved pushes and pops and a fetch restart at a line the L1i does not hold (the model
-/// streams its 1 MB of executed code from the L2: 372 M L1i fills). Inlined, EL2's taken branches fall 202 M -> 168 M, decoder redirects 6.5 M
-/// -> 2.6 M, instructions -3.7 %. `CARC_NO_DC_INLINE=1` (generation time) keeps the call. A cluster function whose text is over
-/// [`DC_INLINE_MAX`] bytes stays a call, and so does every cluster that would take its dirty-walk word's inlined text over
-/// [`DW_INLINE_BUDGET`] (rustc time grows with the size of one function).
+/// streams its 1 MB of executed code from the L2: 372 M L1i fills). Inlined (clusters of up to 6 000 source bytes), EL2's taken branches fall
+/// 202 M -> 184 M, decoder redirects 6.5 M -> 3.9 M, instructions -2.9 %, cycles -3 to -4 %; E902 instructions -2.7 %. All of them inlined
+/// (24 000 bytes) is 168 M taken branches and -4 % cycles on EL2 at the LRM default, but the two-state EL2 (32-step clusters, 7 KB median)
+/// then runs 5 % slower: the bit tests of the walk are spread over the inlined bodies. `CARC_NO_DC_INLINE=1` (generation time) keeps the
+/// call. A cluster function whose text is over [`DC_INLINE_MAX`] bytes (`CARC_DC_INLINE_MAX=<n>` overrides it) stays a call, and so does
+/// every cluster that would take its dirty-walk word's inlined text over [`DW_INLINE_BUDGET`] (rustc time grows with the size of one function).
 fn dc_inline_on() -> bool {
     std::env::var_os("CARC_NO_DC_INLINE").is_none()
 }
@@ -9268,16 +9270,7 @@ fn plan_with(
                     }
                     if fixed.is_empty() && groups.len() > 1 {
                         let tail = a.split_off(marks_at);
-                        let hint = match std::env::var("CARC_ANY_HINT").as_deref() {
-                            Ok("likely") => "carcilator_rt::native::quad::xh",
-                            Ok("unlikely") => "carcilator_rt::native::quad::xl",
-                            _ => "",
-                        };
-                        if hint.is_empty() {
-                            let _ = write!(a, "if {} {{ {tail} }} ", conds.join(" || "));
-                        } else {
-                            let _ = write!(a, "if {hint}({}) {{ {tail} }} ", conds.join(" || "));
-                        }
+                        let _ = write!(a, "if {} {{ {tail} }} ", conds.join(" || "));
                     }
                 }
             } else {
@@ -9822,14 +9815,9 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                             );
                             continue;
                         }
-                        let cp = if std::env::var_os("CARC_DW_COLD").is_some() {
-                            "core::hint::cold_path(); "
-                        } else {
-                            ""
-                        };
                         let _ = writeln!(
                             body,
-                            "        {ind}if s.dm[{w}] & {bit:#x}u64 != 0 {{ {cp}s.dm[{w}] &= !{bit:#x}u64; dc{}(s, k); }}",
+                            "        {ind}if s.dm[{w}] & {bit:#x}u64 != 0 {{ s.dm[{w}] &= !{bit:#x}u64; dc{}(s, k); }}",
                             w * 64 + b,
                             bit = 1u64 << b
                         );

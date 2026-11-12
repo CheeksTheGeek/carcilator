@@ -10,6 +10,15 @@
 use crate::src_text::mask_comments;
 use sv_lang::Diagnostic;
 
+/// Is `d` an error that only Verilator accepts, where the LRM rejects the code? Such rules are
+/// kept only under `--verilator-compat` (`docs/divergences.md`).
+pub fn verilator_only(d: &Diagnostic) -> bool {
+    matches!(
+        d.code.name(),
+        "BadBinaryExpression" | "BadAssignment" | "NoImplicitConversion" | "BadSystemSubroutineArg"
+    ) && (d.message.contains("'chandle'") || d.message.contains("(aka 'chandle')"))
+}
+
 /// Why Verilator accepts the construct slang rejected with `d`, if it does.
 pub fn accepted(d: &Diagnostic) -> Option<&'static str> {
     // A diagnostic inside a macro expansion carries no buffer text; the rules that read the

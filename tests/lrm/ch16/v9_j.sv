@@ -33,3 +33,22 @@ module t;
     chk("16.12.2.cover-sequence-property-counts-matches", p == 2);
     $finish; end
 endmodule
+//// PROBE seq_matched
+// 16.13.5-16.13.6: e1 is clocked by clk (posedge at 10, 20, ...), the destination by clk1 (posedge at 15, 25, ...).
+// e1 matches at the clk ticks 30 (a@20, b@30) and 60 (a@50, b@60). matched stores each match until the first clk1 tick
+// after it: true at the clk1 ticks 35 and 65 only, not at 45 or 75.
+module t;
+  bit clk = 0, clk1 = 0;
+  initial begin #5; forever #5 clk = ~clk; end
+  initial begin #10; forever #5 clk1 = ~clk1; end
+  bit a = 0, b = 0;
+  initial begin #12 a = 1; #10 a = 0; #1 b = 1; #10 b = 0; #9 a = 1; #10 a = 0; #1 b = 1; #10 b = 0; end   // a [12,22) [42,52); b [23,33) [53,63)
+  sequence e1; @(posedge clk) a ##1 b; endsequence
+  int hits = 0, tr = 0;
+  cover property (@(posedge clk1) e1.matched) hits++;
+  cover property (@(posedge clk) e1.triggered) tr++;
+  initial begin #90;
+    chk("16.13.6.matched-held-until-next-destination-tick", hits == 2);
+    chk("16.13.6.triggered-at-source-end-points", tr == 2);
+    $finish; end
+endmodule

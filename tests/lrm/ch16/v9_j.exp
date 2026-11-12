@@ -4,3 +4,6 @@ PASS 16.12.2.weak-not-failed-at-end
 PASS 16.12.2.default-in-assert-is-weak
 # probe strong_cover
 PASS 16.12.2.cover-sequence-property-counts-matches
+# probe seq_matched
+PASS 16.13.6.matched-held-until-next-destination-tick
+PASS 16.13.6.triggered-at-source-end-points

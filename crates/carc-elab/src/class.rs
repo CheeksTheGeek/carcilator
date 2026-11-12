@@ -940,6 +940,7 @@ pub(crate) fn build_class<'d>(
         cyc_applied: Default::default(),
         cyc_seq: None,
         seq_events: Vec::new(),
+        seq_flags: Vec::new(),
         allow_clones: false,
         clone_reqs: Vec::new(),
         ext_disables: None,

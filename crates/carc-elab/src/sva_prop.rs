@@ -43,6 +43,26 @@ pub(crate) struct Outcome {
     pub extra: Extra,
 }
 
+/// Does the property change the clock anywhere inside?
+fn has_stage(p: &Prop<'_>) -> bool {
+    match p {
+        Prop::Seq(_) | Prop::Strength(_) | Prop::Strong(_) => false,
+        Prop::Clocked(..) | Prop::McSeq { .. } => true,
+        Prop::Not(a) => has_stage(a),
+        Prop::And(a, b) | Prop::Or(a, b) | Prop::Iff(a, b) | Prop::Implies(a, b) => {
+            has_stage(a) || has_stage(b)
+        }
+        Prop::Impl { cons, .. } => has_stage(cons),
+        Prop::If { then, els, .. } => has_stage(then) || els.as_ref().is_some_and(|e| has_stage(e)),
+        Prop::Case { items, default, .. } => {
+            items.iter().any(|(_, b)| has_stage(b))
+                || default.as_ref().is_some_and(|d| has_stage(d))
+        }
+        Prop::Temporal { p, .. } | Prop::Abort { p, .. } => has_stage(p),
+        Prop::Until { l, r, .. } => has_stage(l) || has_stage(r),
+    }
+}
+
 /// Does the sequence contain a delay or repetition range (a variable-length element)?
 fn has_range(s: &Seq<'_>) -> bool {
     match s {
@@ -326,6 +346,26 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     }
 
     pub(crate) fn prop_out(&mut self, p: &Prop<'d>, start: ValueId) -> Option<Outcome> {
+        // The operators below combine the outcomes of their operands at one tick; operands on
+        // different clocks complete at different ticks (16.13.2), which needs per-attempt
+        // synchronisation that is not built: reported, never silently wrong.
+        if !self.ticks.is_empty()
+            && !matches!(
+                p,
+                Prop::Seq(_)
+                    | Prop::Strength(_)
+                    | Prop::Strong(_)
+                    | Prop::Clocked(..)
+                    | Prop::McSeq { .. }
+                    | Prop::Impl { .. }
+                    | Prop::If { .. }
+                    | Prop::Case { .. }
+            )
+            && has_stage(p)
+        {
+            self.fail("a property operator over operands on different clocks (IEEE 1800-2023 16.13.2)");
+            return None;
+        }
         match p {
             Prop::Seq(s) | Prop::Strength(s) => self.seq_out(s, start),
             Prop::Strong(s) => {

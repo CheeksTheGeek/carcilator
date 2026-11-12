@@ -472,9 +472,14 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
         };
         if let Some(m) = matched {
+            let flag = self.cx.seq_flags.iter().find(|(e, _)| *e == ev).map(|x| x.1);
             self.when(m, |lw| {
                 let vt = lw.b.types().void();
                 lw.b.emit(vt, carc_ir::Op::Trigger(Place::Var(ev)));
+                if let Some(f) = flag {
+                    let one = lw.b.uint(1, 1);
+                    lw.b.write(Place::Var(f), one, WriteKind::Blocking);
+                }
             });
         }
         self.b.ret(None);
@@ -908,6 +913,24 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
             if o.is_some() && !eng.failed {
                 eng.flush();
+                // `seq.matched` flags read by this assertion are consumed at the tick of the
+                // clock they were read at (16.13.6).
+                let reads = std::mem::take(&mut eng.lw.matched_reads);
+                for (flag, clk) in reads {
+                    let tick = match (&clk, mc) {
+                        (Some(c), true) => root.clocks.iter().position(|x| x == c).map(|i| ticks[i]),
+                        _ => None,
+                    };
+                    let z = eng.lw.b.uint(1, 0);
+                    match tick {
+                        Some(t) => eng.lw.when(t, |lw| {
+                            lw.b.write(Place::Var(flag), z, WriteKind::Blocking);
+                        }),
+                        None => {
+                            eng.lw.b.write(Place::Var(flag), z, WriteKind::Blocking);
+                        }
+                    }
+                }
             }
             (if eng.failed { None } else { o }, eng.state.clone())
         };

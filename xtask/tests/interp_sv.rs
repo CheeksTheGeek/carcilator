@@ -23,6 +23,9 @@ fn run_mode(bin: &Path, sv: &Path, work: &Path, sched: bool) -> Result<String, S
         "--binary",
         // the goldens are Verilator's two-state output (the default of Carcilator is four-state)
         "--two-state",
+        // and some fixtures are code Verilator accepts but the LRM makes illegal (concat_lvalue_forms: an output
+        // port and procedural writes drive the same variables, 6.5)
+        "--no-lrm-strict",
         timing,
         "-Wno-STMTDLY",
         "-Wno-ASSIGNDLY",

@@ -1870,6 +1870,7 @@ impl CovDb {
             op::SETNAME => {
                 if let Some(i) = self.inst(arg(0)) {
                     i.inst_name = field(text, 0).to_string();
+                    i.strs.insert(OPT_NAME, i.inst_name.clone());
                 }
                 Ret::Void
             }

@@ -395,6 +395,22 @@ fn cov_real_const(mut e: Expression<'_>) -> Option<f64> {
     }
 }
 
+/// A constant string expression: a string literal, possibly converted, or a string constant.
+fn cov_const_str(mut e: Expression<'_>) -> Option<String> {
+    loop {
+        if e.kind() == EK::StringLiteral {
+            return e.string_literal_value();
+        }
+        if let Some(s) = e.constant_value().and_then(|c| c.as_str().map(str::to_string)) {
+            return Some(s);
+        }
+        if e.kind() != EK::Conversion {
+            return None;
+        }
+        e = e.operands().first().copied()?;
+    }
+}
+
 /// `e` without the implicit conversions to the coverpoint type around it.
 fn cov_unconverted(mut e: Expression<'_>) -> Expression<'_> {
     // `'1` takes its width and signing from the context: keep the conversion.
@@ -875,6 +891,27 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             "at_least" => cov::OPT_AT_LEAST,
             "auto_bin_max" => cov::OPT_AUTO_BIN_MAX,
             "per_instance" => cov::OPT_PER_INSTANCE,
+            "name" | "comment" => {
+                // A string option of the covergroup (a coverpoint's or cross's own comment is
+                // not kept).
+                if scope != cov::SCOPE_GROUP {
+                    return;
+                }
+                let Some(e) = opt_rhs(o) else { return };
+                let Some(text) = cov_const_str(e) else {
+                    self.unsup(e.source_range(), "non-constant covergroup string option");
+                    return;
+                };
+                let s = self.cov_konst(scope);
+                let k = self.cov_konst(if o.name() == "name" {
+                    cov::OPT_NAME
+                } else {
+                    cov::OPT_COMMENT
+                });
+                let void = self.b.types().void();
+                self.cov_call_op(op::OPT_STR, &text, &[hv, s, k], void);
+                return;
+            }
             _ => return,
         };
         let Some(e) = opt_rhs(o) else { return };
@@ -1538,10 +1575,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let s = self.cov_konst(cov::SCOPE_GROUP);
                 let k = self.cov_konst(key);
                 if is_str {
-                    let text = rhs
-                        .constant_value()
-                        .and_then(|c| c.as_str().map(str::to_string))
-                        .unwrap_or_default();
+                    let Some(text) = cov_const_str(rhs) else {
+                        self.unsup(rhs.source_range(), "non-constant covergroup string option");
+                        return Some(self.poison(ty));
+                    };
                     self.cov_call_op(op::OPT_STR, &text, &[hv, s, k], void);
                 } else {
                     let v = self.cov_arg_expr(rhs);
@@ -1637,12 +1674,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 self.cov_call_op(opc, "", &[hv], void)
             }
             "set_inst_name" => {
-                let nm = e
-                    .operands()
-                    .last()
-                    .and_then(|a| a.constant_value())
-                    .and_then(|c| c.as_str().map(str::to_string))
-                    .unwrap_or_default();
+                let Some(nm) = e.operands().last().copied().and_then(cov_const_str) else {
+                    self.unsup(sp, "set_inst_name with a non-constant name");
+                    return Some(self.poison(ty));
+                };
                 self.cov_call_op(op::SETNAME, &nm, &[hv], void)
             }
             _ => {

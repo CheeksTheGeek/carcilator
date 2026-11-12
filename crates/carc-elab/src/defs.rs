@@ -2608,8 +2608,15 @@ fn build_def<'d>(
         cx.proc_item = matches!(it, Item::Proc(_));
         let saw_before = std::mem::replace(&mut cx.saw_z, false);
         cx.drv_redirect = info.user_drv.get(&idx).cloned();
-        let (kind, sens, body) = lower_item(&mut cx, &mut types, it);
+        let (kind, mut sens, mut body) = lower_item(&mut cx, &mut types, it);
         cx.drv_redirect = None;
+        if kind == ProcKind::Always
+            && matches!(sens, Sensitivity::Implicit)
+            && cx.mode.lrm_strict
+            && star_without_callee_reads(&def, &mut body)
+        {
+            sens = Sensitivity::None;
+        }
         if cx.saw_z
             && matches!(
                 it,
@@ -3439,6 +3446,87 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         );
         self.b.write(target, r, WriteKind::Blocking);
     }
+}
+
+/// LRM 9.4.2.2: `always @*` is sensitive to what its own statements read, not to what a function
+/// it calls reads (only the call's arguments count). Where a called function reads state outside
+/// itself, the process becomes a loop that runs the body and then waits for a change of the
+/// variables the body itself reads; time zero still runs it once, as for every `@*` here. `true`:
+/// the body was rewritten (the caller drops the implicit sensitivity). Bodies without such a call
+/// stay as they are.
+fn star_without_callee_reads(def: &Definition, body: &mut Body) -> bool {
+    use carc_ir::{Callee, Edge, EventExpr, EventTerm, Terminator};
+    if body.may_suspend() {
+        return false;
+    }
+    // does a function read module state (transitively)?
+    fn reads_state(def: &Definition, f: FuncId, seen: &mut Vec<FuncId>) -> bool {
+        if seen.contains(&f) {
+            return false;
+        }
+        seen.push(f);
+        let b = &def.bodies[def.funcs[f].body];
+        b.values.iter().any(|v| match &v.op {
+            Op::Read(p) | Op::Triggered(p) => !matches!(p.root(), Some(Place::Local(_)) | None),
+            Op::Call {
+                callee: Callee::Func(g),
+                ..
+            } => reads_state(def, *g, seen),
+            _ => false,
+        })
+    }
+    let mut impure = false;
+    for v in body.values.iter() {
+        if let Op::Call { callee, .. } = &v.op {
+            match callee {
+                Callee::Func(f) => impure |= reads_state(def, *f, &mut Vec::new()),
+                // a call this rewrite cannot see into: leave the process alone
+                _ => return false,
+            }
+        }
+    }
+    if !impure {
+        return false;
+    }
+    let skip = body.written_first_vars();
+    let mut vars: Vec<VarId> = Vec::new();
+    for v in body.values.iter() {
+        if let Op::Read(p) | Op::Triggered(p) = &v.op {
+            match p.root() {
+                Some(Place::Var(x)) => {
+                    if !skip.contains(x) && !vars.contains(x) {
+                        vars.push(*x);
+                    }
+                }
+                Some(Place::Local(_)) => {}
+                _ => return false,
+            }
+        }
+    }
+    if vars.is_empty() {
+        return false;
+    }
+    vars.sort_by_key(|v| v.index());
+    let event = EventExpr {
+        terms: vars
+            .into_iter()
+            .map(|v| EventTerm {
+                edge: Edge::Change,
+                place: Place::Var(v),
+                iff: None,
+            })
+            .collect(),
+    };
+    let entry = body.entry;
+    for blk in body.blocks.iter_mut() {
+        if matches!(blk.term, Terminator::Return(None)) {
+            blk.term = Terminator::Wait {
+                event: event.clone(),
+                resume: entry,
+            };
+        }
+    }
+    true
 }
 
 fn lower_proc<'d>(

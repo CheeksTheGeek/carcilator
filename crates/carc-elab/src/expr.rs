@@ -1513,14 +1513,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     .is_some_and(|s| s.kind() == YK::ClockingBlock) =>
             {
                 // `@(cb)`: the block's event variable.
-                let id = e.referenced_symbol()?.id();
-                let v = self
+                let csym = e.referenced_symbol()?;
+                let id = csym.id();
+                let Some(v) = self
                     .cx
                     .info()
                     .clocking
                     .iter()
-                    .find(|c| c.sym.id() == id)?
-                    .event;
+                    .find(|c| c.sym.id() == id)
+                    .map(|c| c.event)
+                else {
+                    // `@(inst.cb)`: the block belongs to another instance (14.9).
+                    return self.hier_place(csym, e.source_range());
+                };
                 let ty = self.cx.info().var_ty[v.index()];
                 Some((Place::Var(v), ty))
             }
@@ -1784,6 +1789,31 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let h = self.expr(base);
         Some(VifMulti { handle: h, places })
+    }
+
+    /// For a clockvar `sym` named through a virtual interface handle (`vif.cb.x`): the handle value
+    /// (`None` when the handle's one possible instance is known) and the instances (in handle
+    /// order) the clockvar may belong to; `None` when `lhs` is not such a reference.
+    pub(crate) fn vif_clockvar_owners(
+        &mut self,
+        lhs: Expression<'d>,
+        sym: Symbol<'d>,
+    ) -> Option<(Option<ValueId>, Vec<usize>)> {
+        if lhs.kind() != EK::MemberAccess {
+            return None;
+        }
+        let base = lhs.operands().first().copied().or_else(|| lhs.operand())?;
+        if !base.expr_type()?.canonical().is_virtual_interface() {
+            return None;
+        }
+        let cands = self.vif_targets(lhs, base, sym).ok()?;
+        if let Some(o) = self.vif_target(base)
+            && let Some(t) = self.vif_narrow(lhs, base, sym, o)
+        {
+            return Some((None, vec![t]));
+        }
+        let h = self.expr(base);
+        Some((Some(h), cands))
     }
 
     /// `vif.sub` for an interface instance `sub` inside the interface `vif` designates: the

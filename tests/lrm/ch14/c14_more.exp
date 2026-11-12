@@ -1,0 +1,17 @@
+# probe shared_event
+PASS 14.6.same-clock-shared-event
+PASS 14.6.same-clock-one-wakeup-per-edge
+# probe per_instance
+PASS 14.7.clocking-lifetime-per-instance
+# probe multi_example
+PASS 14.8.cd1-input-data
+PASS 14.8.cd1-hier-state
+PASS 14.8.cd2-enable
+PASS 14.8.cd2-skew2-input
+PASS 14.8.cd1-output-drive
+# probe default_nested
+PASS 14.12.default-clocking-same-scope
+# probe assert_items
+PASS 14.3.assertion-items-in-clocking
+# probe default_nested_module
+PASS 14.12.default-clocking-nested-module

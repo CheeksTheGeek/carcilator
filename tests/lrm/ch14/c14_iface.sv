@@ -48,3 +48,33 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE vif_clocking_drive
+interface bus_C (input clk);
+  bit w = 0; bit [7:0] r = 5;
+  clocking cb @(posedge clk); output w; input r; endclocking
+  modport tb (clocking cb);
+endinterface
+class Driver;
+  virtual bus_C vif;
+  virtual bus_C.tb mvif;
+  task pulse();
+    @(vif.cb);
+    vif.cb.w <= 1;                                               // drive through a virtual interface handle
+    @(mvif.cb);
+    mvif.cb.w <= 0;
+  endtask
+endclass
+module t;
+  bit clk = 0; always #5 clk = ~clk;                             // posedges 5, 15, 25, ...
+  bus_C c1(clk), c2(clk);
+  Driver d1 = new, d2 = new;
+  initial begin
+    d1.vif = c1; d1.mvif = c1; d2.vif = c2; d2.mvif = c2;
+    fork d1.pulse(); join_none
+    #6 chk("14.9.vif-clocking-drive", c1.w == 1 && c2.w == 0);
+    #10 chk("14.9.vif-modport-clocking-drive", c1.w == 0);
+    fork d2.pulse(); join_none                                   // drives c2 at 25, not c1
+    #10 chk("14.9.vif-clocking-drive-selects-instance", c2.w == 1 && c1.w == 0);
+    $finish;
+  end
+endmodule

@@ -4,3 +4,7 @@ PASS 14.9.iface-output-drive
 PASS 14.9.iface-input-sample2
 # probe iface_clocking_inside
 PASS 14.9.clocking-in-interface
+# probe vif_clocking_drive
+PASS 14.9.vif-clocking-drive
+PASS 14.9.vif-modport-clocking-drive
+PASS 14.9.vif-clocking-drive-selects-instance

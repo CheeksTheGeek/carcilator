@@ -1,17 +1,17 @@
 14.2	overview-informative	overview: informative text, no normative rule	sim	n/a	n/a		informative
 14.1	general-informative	clause scope list	sim	n/a	n/a		informative
 14.3	clocking-signal-not-procedural-var	a clocking signal shall not be a variable restricted to a procedural block (6.21)	diag	untested	untested		
-14.3	clocking-skew-delay-nonnegative	a clocking skew delay_control shall be a time literal or non-negative constant	diag	untested	untested		negative skew not probed
+14.3	clocking-skew-delay-nonnegative	a clocking skew delay_control shall be a time literal or non-negative constant	diag	untested	untested		probed: d14_neg_skew
 14.3	clocking-signal-name-matches-clockvar	without a hierarchical expression the clockvar and the signal share one name	sim	untested	untested		
-14.3	assertion-items-in-clocking	a clocking block may contain sequence/property declarations (assertion_item_declaration)	parse	untested	untested		
+14.3	assertion-items-in-clocking	a clocking block may contain sequence/property declarations (assertion_item_declaration)	parse	untested	untested		probed: c14_more__assert_items (14.3.assertion-items-in-clocking)
 14.3	clocking-event-edge-forms	@(clk) with no edge: either edge of the signal change	sim	untested	untested		covered by 14.3.no-edge-clocking-event
-14.4	skew-uses-current-timescale	a numeric skew is interpreted in the timescale of the current scope	sim	untested	untested		probe c14_sample__skew_time_unit covers the time-literal form
+14.4	skew-uses-current-timescale	a numeric skew is interpreted in the timescale of the current scope	sim	untested	untested		probed: c14_sample__skew_time_unit
 14.5	hier-expr-port-legality	a clocking input/output expression shall be legal as a module input/output port connection	diag	untested	untested		
-14.6	same-clock-shared-event	clocking blocks with the same clock share one synchronization event	sim	untested	untested		
-14.7	clocking-lifetime-per-instance	one clocking-block copy exists per instance of the enclosing module (like an always procedure)	sim	untested	untested		
-14.8	multiple-clocking-example	two clocking blocks in one program (LRM example, both with skews)	sim	untested	untested		skew > 0 unsupported blocks the verbatim example
+14.6	same-clock-shared-event	clocking blocks with the same clock share one synchronization event	sim	untested	untested		probed: c14_more__shared_event (14.6.*)
+14.7	clocking-lifetime-per-instance	one clocking-block copy exists per instance of the enclosing module (like an always procedure)	sim	untested	untested		probed: c14_more__per_instance
+14.8	multiple-clocking-example	two clocking blocks in one program (LRM example, both with skews)	sim	untested	untested		probed: c14_more__multi_example (14.8.*)
 14.10	clocking-event-in-observed	the clocking block event is triggered in the Observed region	sim	untested	untested		covered by 14.10.block-event-observed
-14.12	default-clocking-nested-module	a default clocking is valid in nested modules, interfaces, checkers of the declaring scope	sim	untested	untested		
+14.12	default-clocking-nested-module	a default clocking is valid in nested modules, interfaces, checkers of the declaring scope	sim	untested	untested		probed: c14_more__default_nested(_module) (14.12.*)
 14.14	global-clocking-lookup-rules	$global_clock resolves to the nearest enclosing global clocking (a, b lookup)	sim	untested	untested		see 14.14.global-clock-nearest-enclosing
 14.14	global-clocking-in-property-after-rewrite	$global_clock in a property resolves from the instantiation point (F.4 rewrite)	sim	untested	untested		
 14.16	inout-clockvar-two-halves	an inout clockvar behaves as an input and an output clockvar with one name	sim	untested	untested		covered by 14.16.1.inout-*

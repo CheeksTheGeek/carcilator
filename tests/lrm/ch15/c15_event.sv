@@ -278,3 +278,77 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE wait_order_default_error
+module t;
+  event x, y;
+  initial begin
+    fork
+      wait_order(x, y);
+      begin #1 -> y; #1 -> x; end
+    join
+    $finish;
+  end
+endmodule
+// LOG 15.5.4.wait_order-default-error (Error|ERROR|error)
+//// PROBE wait_order_first_persistent
+module t;
+  event x, y; bit s1 = 0, s2 = 0;
+  initial begin
+    -> x;                                                        // x stays triggered for this time step
+    wait_order(x, y) s1 = 1; else s1 = 0;                        // only the first event may use the persistent state
+    chk("15.5.4.wait_order-first-persistent", s1 == 1);
+    $finish;
+  end
+  initial begin #1 -> y; end
+endmodule
+//// PROBE wait_order_second_not_persistent
+module t;
+  event x, y; bit s = 0;
+  initial begin
+    -> y;                                                        // y triggered earlier in this time step
+    wait_order(x, y) s = 1; else s = 0;                          // does not count: only the first event can be persistent
+    chk("15.5.4.wait_order-second-not-persistent", s == 1);
+    $finish;
+  end
+  initial begin #1 -> x; #1 -> y; end
+endmodule
+//// PROBE triggered_class_event
+class Cls;
+  event e;
+  task trig_b(); -> e; endtask
+  task trig_nb(); ->> e; endtask
+endclass
+module t;
+  Cls c;
+  int w1 = 0, w2 = 0, w3 = 0;
+  initial begin
+    c = new;
+    fork
+      begin wait (c.e.triggered); w1 = 1; end                    // woken by a blocking trigger
+      begin #5 c.trig_b(); end
+    join
+    #1;
+    fork
+      begin wait (c.e.triggered); w2 = 1; end                    // woken by a nonblocking trigger (NBA region)
+      begin #5 c.trig_nb(); end
+    join
+    chk("15.5.3.wait-triggered-class-event-blocking", w1 == 1);
+    chk("15.5.3.wait-triggered-class-event-nonblocking", w2 == 1);
+    $finish;
+  end
+endmodule
+//// PROBE triggered_local_handle
+class Cls;
+  event e;
+  task trig_nb(); ->> e; endtask
+endclass
+module t;
+  initial begin
+    Cls c;
+    c = new;
+    c.trig_nb();
+    wait (c.e.triggered);                                        // the nonblocking trigger happens in this time step
+    chk("15.5.3.wait-triggered-local-handle", $time == 0);
+    $finish;
+  end
+endmodule

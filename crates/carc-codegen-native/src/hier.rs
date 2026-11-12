@@ -171,6 +171,9 @@ struct Rw {
     /// Only `writes` is used (the self-trigger check of an explicitly sensitive block): a read
     /// of a native array nothing waits on is not an error then, no subscription is made.
     writes_only: bool,
+    /// The body reads a class field (or an event of an object): the thread also watches the heap
+    /// cell, so any store into the heap re-evaluates it (`carc-interp` `collect_rw_ex`).
+    heap: bool,
 }
 
 impl Rw {
@@ -185,6 +188,7 @@ impl Rw {
             narr: BTreeMap::new(),
             seen: BTreeSet::new(),
             writes_only: false,
+            heap: false,
         }
     }
 }
@@ -331,6 +335,9 @@ fn nat_wait(cx: &Cx, body: &Body, pl: &Place, v: usize) -> Option<(u32, u32, Opt
 /// generate loop of 256 such readers of one array no longer wakes all of them per store).
 fn rw_terms(rw: &Rw) -> String {
     let mut terms = String::new();
+    if rw.heap {
+        terms.push_str("terms.push(carcilator_rt::native::kernel::term_heap(k.heap_cell()));\n");
+    }
     for (c, (f, bits)) in &rw.reads {
         if *bits {
             let _ = writeln!(terms, "terms.push(term_cell({c}, KEdge::Change, &{f}));");
@@ -480,6 +487,8 @@ fn collect_rw(cx: &Cx, inst: usize, own: Own, body: &Body, rw: &mut Rw) -> Res<(
                 }
                 if let Some((c, f, bits)) = place_cell(cx, inst, own, pl) {
                     rw.reads.insert(c, (f, bits));
+                } else if matches!(pl.root(), Some(Place::ClassField(..))) {
+                    rw.heap = true;
                 }
             }
             Op::Write { place, .. } | Op::Trigger(place) | Op::NbTrigger(place) => {

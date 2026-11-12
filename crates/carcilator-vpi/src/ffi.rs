@@ -179,6 +179,10 @@ pub const vpiForceFlag: i32 = 5;
 pub const vpiReleaseFlag: i32 = 6;
 pub const vpi0: i32 = 0;
 pub const vpi1: i32 = 1;
+pub const vpiZ: i32 = 2;
+pub const vpiX: i32 = 3;
+pub const vpiH: i32 = 4;
+pub const vpiL: i32 = 5;
 // Time types.
 pub const vpiScaledRealTime: i32 = 1;
 pub const vpiSimTime: i32 = 2;

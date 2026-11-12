@@ -590,7 +590,7 @@ fn store_value(v: Value, valuep: &mut SVpiValue) {
         Value::Str(s) => valuep.value.str_ = set_out_str(&s),
         Value::Int(i) => valuep.value.integer = i,
         Value::Real(r) => valuep.value.real = r,
-        Value::Scalar(b) => valuep.value.scalar = if b { vpi1 } else { vpi0 },
+        Value::Scalar(b) => valuep.value.scalar = b,
     }
 }
 
@@ -794,7 +794,7 @@ fn load_value(vh: &VarH, vp: &SVpiValue) -> Option<Value> {
                 std::ffi::CStr::from_ptr(vp.value.str_).to_bytes().to_vec()
             }),
             Format::Int => Value::Int(vp.value.integer),
-            Format::Scalar => Value::Scalar(vp.value.scalar == vpi1),
+            Format::Scalar => Value::Scalar(vp.value.scalar),
             Format::Real => Value::Real(vp.value.real),
         })
     }

@@ -142,8 +142,36 @@ pub fn sync_pull() {
     }
 }
 
+static LEGACY_TIME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static TIME_EXPLICIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The test's legacy `double sc_time_stamp()` (`VerilatedContext::time()` documents the order:
+/// the context's time once `time(v)`/`timeInc(v)` was called with a non-zero value, else the
+/// legacy function). cocotb's `verilator.cpp` runs on it.
+#[unsafe(no_mangle)]
+pub extern "C" fn carc_shim_set_legacy_time(f: extern "C" fn() -> u64) {
+    LEGACY_TIME.store(f as usize, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn sync_legacy_time() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let f = LEGACY_TIME.load(Relaxed);
+    if f == 0 || TIME_EXPLICIT.load(Relaxed) {
+        return;
+    }
+    // SAFETY: stored from an `extern "C" fn() -> u64` above.
+    let f: extern "C" fn() -> u64 = unsafe { std::mem::transmute(f) };
+    if let Some(c) = ctx_ref() {
+        let t = f();
+        if c.time() != t {
+            c.set_time(t);
+        }
+    }
+}
+
 /// Run `f` between a push and a pull.
 fn synced<R>(f: impl FnOnce() -> R) -> R {
+    sync_legacy_time();
     sync_push();
     let r = f();
     sync_pull();
@@ -269,12 +297,16 @@ pub extern "C" fn carc_shim_port_set(name: *const c_char, v: *const u64, n: usiz
 /// `VerilatedContext::time()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_time() -> u64 {
+    sync_legacy_time();
     ctx_ref().map_or(0, |c| c.time())
 }
 
 /// `VerilatedContext::time(t)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_set_time(t: u64) {
+    if t != 0 {
+        TIME_EXPLICIT.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if let Some(c) = ctx_ref() {
         c.set_time(t);
     }
@@ -283,6 +315,9 @@ pub extern "C" fn carc_shim_set_time(t: u64) {
 /// `VerilatedContext::timeInc(add)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn carc_shim_time_inc(add: u64) {
+    if add != 0 {
+        TIME_EXPLICIT.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if let Some(c) = ctx_ref() {
         c.time_inc(add);
     }

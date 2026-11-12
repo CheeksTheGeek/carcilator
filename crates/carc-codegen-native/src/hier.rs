@@ -1650,6 +1650,23 @@ pub(crate) fn emit_planned(
             emit_init(&mut cx, &mut out, &mut init_calls, e)?;
         }
     }
+    // Class statics before the instances' variable initialisers: `C a = new;` may read them.
+    for (cid, c) in design.classes.iter_enumerated() {
+        for (i, b) in &c.static_inits {
+            let e = InitJob {
+                body: &c.bodies[*b],
+                own: Own::Class(cid.index()),
+                inst: t0,
+                name: format!("initcs{}_{i}", cid.index()),
+                field: format!("cs{}_{i}", cid.index()),
+                ty: c.statics[*i as usize].1,
+                native: None,
+                rng_key: None,
+            };
+            emit_init(&mut cx, &mut out, &mut init_calls, e)?;
+        }
+    }
+
     for (iid, inst) in design.insts.iter_enumerated() {
         let i = iid.index();
         let def = &design.defs[inst.def];
@@ -1677,22 +1694,6 @@ pub(crate) fn emit_planned(
             emit_init(&mut cx, &mut out, &mut init_calls, e)?;
         }
     }
-    for (cid, c) in design.classes.iter_enumerated() {
-        for (i, b) in &c.static_inits {
-            let e = InitJob {
-                body: &c.bodies[*b],
-                own: Own::Class(cid.index()),
-                inst: t0,
-                name: format!("initcs{}_{i}", cid.index()),
-                field: format!("cs{}_{i}", cid.index()),
-                ty: c.statics[*i as usize].1,
-                native: None,
-                rng_key: None,
-            };
-            emit_init(&mut cx, &mut out, &mut init_calls, e)?;
-        }
-    }
-
     // ---- functions (worklist: calls request their callees) --------------------------------------
     let mut fn_structs = String::new();
     let mut st_fields = String::new();

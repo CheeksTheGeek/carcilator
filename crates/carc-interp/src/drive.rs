@@ -52,8 +52,9 @@ impl Interp<'_> {
             return Ok(());
         }
         self.drive.started = true;
-        self.init_vars()?;
+        self.init_pkg_vars()?;
         self.init_class_statics()?;
+        self.init_vars()?;
         self.init_user_nets()?;
         self.collect_preponed();
         self.run_preponed()?;

@@ -8662,6 +8662,23 @@ fn plan_with(
                     *gb.entry((group_of[&j], k)).or_default() |= bits;
                 }
             }
+            if late && std::env::var_os("CARC_CHGST_LOG").is_some() {
+                // census line (measurement): cluster, steps, outputs, how they are tracked
+                let n_reg = outs.iter().filter(|v| in_region(**v)).count();
+                let n_arr = outs.iter().filter(|v| is_arr(**v)).count();
+                let n_wide = outs
+                    .iter()
+                    .filter(|v| nat_top.get(v).is_some_and(|w| *w > 128))
+                    .count();
+                let bbytes: u32 = cl_blocks[c].iter().map(|k| blocks[*k].size()).sum();
+                eprintln!(
+                    "CHGST c {c} steps {} outs {} in_block {n_reg} arr {n_arr} wide {n_wide} blocks {} block_bytes {bbytes} groups {}",
+                    hi - lo,
+                    outs.len(),
+                    cl_blocks[c].len(),
+                    groups.len()
+                );
+            }
             for &k in &cl_blocks[c] {
                 if late {
                     let b = &blocks[k];

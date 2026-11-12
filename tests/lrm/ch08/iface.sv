@@ -26,3 +26,10 @@ module n; interface class I; constraint c { 1 == 1; } endclass endmodule
 module n; interface class I; rand int x; endclass endmodule
 //@neg 8.26.9-covergroup
 module n; interface class I; covergroup cg; endgroup endclass endmodule
+//@rule 8.26.9-randomize
+module r_8_26_9_randomize;
+  interface class I; pure virtual function int f(); endclass
+  class C implements I; rand int x; virtual function int f(); return x; endfunction constraint c { x == 7; } endclass
+  C c = new; I i; int ok;
+  initial begin i = c; ok = i.randomize(); `CHK("8.26.9-randomize", ok == 1 && i.f() == 7) end
+endmodule

@@ -4,8 +4,8 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.3	6.3-four-state	uninitialized logic is X, wire is Z, integer is X, while bit and int default to 0	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.3.1	6.3.1-logic-values	Four-state values 0, 1, x and z are kept distinct in vectors, undriven nets are z, and == on x or z bits is x	sim	pass	pass	tests/lrm/ch06/extra.sv	
 6.3.2	6.3.2-xz-to-2state	X and Z bits become 0 when a four-state value is assigned to a two-state variable	sim	pass	pass	tests/lrm/ch06/nets.sv	
-6.3.2.1	6.3.2.1-general	Charge strength	sim	untested	untested		no probe yet
-6.3.2.2	6.3.2.2-general	Drive strength	sim	untested	untested		no probe yet
+6.3.2.1	6.3.2.1-general	trireg nets of each charge strength (small, medium, large) hold their last driven value	sim	pass	pass	tests/lrm/ch06/strength.sv	
+6.3.2.2	6.3.2.2-general	drive strengths resolve: stronger driver wins, equal strengths with different values give x, a highz side contributes nothing	sim	fail	fail	tests/lrm/ch06/strength.sv	the front end rejects `highz0`/`highz1` as `Unsupported: highz strength` (carc-front strength_unsup.rs, Verilator parity; `-bbox-unsup` lifts it); past it the interpreter and the event-kernel resolve a highz side as no contribution, but the static native path 
 6.4	6.4-singular-aggregate	Assignment patterns build singular structs and unpacked arrays, assignment copies them, and aggregates of equivalent type compare with ==	sim	pass	pass	tests/lrm/ch06/cast.sv	
 6.5	6.5-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 4 (interp 2/4, native 2/4): ch6/6.5--variable_assignment.sv, ch6/6.5--variable_mixed_assignments.sv, ch6/6.5--variable_multiple_assignments.sv, ch6/6.5--variable_redeclare.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 6.5	6.5-var-cont-and-always	a variable cannot be driven by both a continuous assign and an always block	diag	pass	pass	tests/lrm/ch06/nets.sv	
@@ -20,20 +20,20 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.6.2	6.6.2-uwire-two-drivers	uwire net may not have more than one driver	diag	pass	pass	tests/lrm/ch06/nets.sv	
 6.6.3	6.6.3-wand-wor	wand and wor nets resolve drivers by AND and OR; triand and trior ignore Z drivers	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.6.4	6.6.4-trireg	trireg net holds its last driven value as charge when all drivers go to Z	sim	pass	pass	tests/lrm/ch06/nets.sv	
-6.6.4	6.6.4-trireg-init	trireg net starts as X before any driver assigns it	sim	fail	fail	tests/lrm/ch06/nets.sv	trireg with no driver reads z, LRM 6.6.4 says x: the initial value of a Resolution::Trireg net is all-z in carc-interp (interp.rs VarKind::Net init), carc-codegen-native hier.rs net init and the quad static path (fast.rs qv_init); fix = start those at all-x
-6.6.4.1	6.6.4.1-general	Capacitive networks	sim	untested	untested		no probe yet
-6.6.4.2	6.6.4.2-general	Ideal capacitive state and charge decay	sim	untested	untested		no probe yet
+6.6.4	6.6.4-trireg-init	trireg net starts as X before any driver assigns it	sim	pass	pass	tests/lrm/ch06/nets.sv	
+6.6.4.1	6.6.4.1-general	connected trireg nets share charge: the larger charge strength decides the value	sim	fail	fail	tests/lrm/ch06/strength.sv	bidirectional pass gates (`tran`, `tranif0/1`, `rtran*`) are rejected at elaboration (carc-elab prim.rs, 'bidirectional pass gate'): charge sharing between connected trireg nets needs a switch-level net solver the runtime does not have
+6.6.4.2	6.6.4.2-general	a trireg's stored charge decays to x after its decay time	sim	fail	fail	tests/lrm/ch06/strength.sv	charge decay is not modelled: a trireg holds its last value for ever (carc-interp sched.rs resolve_net Trireg keeps prev; the third delay of `trireg #(r,f,decay)` is dropped); needs a decay timer per trireg net in the interpreter and the native net kernel
 6.6.5	6.6.5-tri0-tri1	undriven tri0 nets pull to 0 and undriven tri1 nets pull to 1	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.6.6	6.6.6-supply	supply0 and supply1 nets are constant 0 and 1 and drive connected nets	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.6.7	6.6.7-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch6/6.6.7--nettype.sv, ch6/6.6.7--nettype_resolution_fn.sv	Verilator-parity verdicts, sv-tests@b4b52ab
-6.6.7	6.6.7-nettype	user nettype with a resolution function combines all of its drivers through that function	sim	fail	fail	tests/lrm/ch06/nets.sv	user nettype with a resolution function: carc-elab defs.rs never lowers a user nettype net (net_keyword() reads only built-in keywords; slang has no Net->NetType accessor) so no Resolution::User(FuncId) is emitted, although carc-interp sched.rs and native hier
-6.6.7	6.6.7-nettype-simple	nettype of real without a resolution function carries the driven real value	sim	fail	fail	tests/lrm/ch06/nets.sv	nettype without a resolution function (single driver, any data type): same missing elaboration as 6.6.7-nettype (defs.rs reports module item NetType)
+6.6.7	6.6.7-nettype	user nettype with a resolution function combines all of its drivers through that function	sim	pass	pass	tests/lrm/ch06/nets.sv	
+6.6.7	6.6.7-nettype-simple	nettype of real without a resolution function carries the driven real value	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.6.8	6.6.8-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch6/6.6.8--interconnect.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 6.7	6.7-net-delay-propagate	a delayed net change becomes visible only after its propagation delay has elapsed	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.7	6.7-net-init-delay	net declaration assignment with a delay shows the driven value only after the delay elapses	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.7.1	6.7.1-decl-assign	net declaration assignments take effect at time zero and may read other declared nets	sim	pass	pass	tests/lrm/ch06/nets.sv	
-6.7.2	6.7.2-general	Net declarations with user-defined nettypes	sim	untested	untested		no probe yet
-6.7.3	6.7.3-general	Initialization of nets with user-defined nettypes	sim	untested	untested		no probe yet
+6.7.2	6.7.2-general	nets and net arrays of unresolved and resolved user-defined nettypes (struct, array data types) take their driver values	sim	pass	pass	tests/lrm/ch06/nets.sv	
+6.7.3	6.7.3-general	a user-nettype net starts as its data type's default (struct member initialisers, x for logic) and the resolution function runs at time zero with no drivers	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.8	6.8-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	Verilator t_* 81 (interp 44, native 44 pass): t_var_assign_landr, t_var_assign_landr_noexpand, t_var_bad_hide, t_var_bad_hide2...	Verilator-parity verdicts, sv-tests@b4b52ab
 6.8	6.8-var-init	variable declaration initializers set the starting value of int, logic, real, string and byte	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.8	6.8-var-init-time0	variable initializer at time zero does not trigger always blocks sensitive to that variable	sim	pass	pass	tests/lrm/ch06/nets.sv	
@@ -107,7 +107,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.16.9	6.16.9-atobin	atobin parses binary digits and stops at the first non-binary character	api	pass	pass	tests/lrm/ch06/strings.sv	
 6.16.9	6.16.9-atohex	atohex parses hexadecimal digits, skipping underscores, and returns zero when there are none	api	pass	pass	tests/lrm/ch06/strings.sv	
 6.16.9	6.16.9-atoi	atoi parses leading decimal digits, skipping underscores, and returns zero when there are none	api	pass	pass	tests/lrm/ch06/strings.sv	
-6.16.9	6.16.9-atoi-no-sign-ws	atoi returns zero for a leading minus sign or leading whitespace	api	fail	fail	tests/lrm/ch06/strings.sv	deliberately open: LRM 6.16.9 says atoi does not parse a sign or leading whitespace, but Verilator and every commercial simulator return -45 for "-45"; changing it needs a --verilator-compat switch plumbed to the pure string ops (carc-interp pure.rs, carcilato
+6.16.9	6.16.9-atoi-no-sign-ws	atoi returns zero for a leading minus sign or leading whitespace	api	pass	pass	tests/lrm/ch06/strings.sv	
 6.16.9	6.16.9-atooct	atooct parses octal digits and stops at the first non-octal character	api	pass	pass	tests/lrm/ch06/strings.sv	
 6.16.9	6.16.9-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 4 (interp 4/4, native 4/4): ch6/6.16.9--string_atobin.sv, ch6/6.16.9--string_atohex.sv, ch6/6.16.9--string_atoi.sv, ch6/6.16.9--string_atooct.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 6.16.10	6.16.10-atoreal	atoreal parses a decimal real with optional sign and exponent, returning zero when not numeric	api	pass	pass	tests/lrm/ch06/strings.sv	
@@ -181,7 +181,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.19.5.6	6.19.5.6-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch6/6.19.5.6--enum_name.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 6.19.5.6	6.19.5.6-name	name() and .name return the identifier of the member holding the value	api	pass	pass	tests/lrm/ch06/enum.sv	
 6.19.5.6	6.19.5.6-name-invalid	name() on a value that names no member returns the empty string	api	pass	pass	tests/lrm/ch06/enum.sv	
-6.19.5.7	6.19.5.7-general	Using enumerated type methods	sim	untested	untested		no probe yet
+6.19.5.7	6.19.5.7-general	enum methods first, last, next, prev, num and name walk and describe an enumeration	sim	pass	pass	tests/lrm/ch06/strength.sv	
 6.20	6.20-const-func-param	a parameter initialized from a constant function call, and $bits of that parameter, are constant	elab	pass	pass	tests/lrm/ch06/consts.sv	
 6.20	6.20-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	Verilator t_* 209 (interp 181, native 180 pass): t_lparam_assign_iface_array_typedef, t_lparam_assign_iface_array_typedef2, t_lparam_assign_iface_const, t_lparam_assign_iface_typedef...	Verilator-parity verdicts, sv-tests@b4b52ab
 6.20	6.20-param-array	parameters may be unpacked arrays set by assignment patterns, including nested arrays	elab	pass	pass	tests/lrm/ch06/consts.sv	

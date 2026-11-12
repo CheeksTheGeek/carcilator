@@ -117,11 +117,14 @@ work, which is why the word budget exists.
 
 Final commit bb4526bf.
 
-* `tests/xspec.rs` with `CARC_XB_CHECK=1`: see the table at the end (filled by the final gate run); the new reducer is red with `CARC_NO_DC_INLINE=1`.
+* `tests/xspec.rs` with `CARC_XB_CHECK=1` (inside `cargo test --release --no-fail-fast -p carc-codegen-native`: 690 passed, 0 failed, 4 ignored; xspec itself 120 passed,
+  0 failed, 2 ignored); the new reducer is green, and red with `CARC_NO_DC_INLINE=1` ("no cluster function is inlined").
 * Scheduling-filter regress (401 tests), native and interpreter, with and without `CARC_REGRESS_LRM=1`, base a2468aff run once: pass counts 256 / 288 (native
-  LRM / compat) and 246 / 272 (interpreter LRM / compat); the new tree: the same, **0 pass->fail, 0 fail->pass** (checked on the 6 000-byte commit, 4 configs;
-  repeated on the final commit, see below).
+  LRM / compat) and 246 / 272 (interpreter LRM / compat); the final tree (bb4526bf): the same, **0 pass->fail, 0 fail->pass** in all four configs (also
+  checked on the two intermediate commits).
 * Two-state generated code of EL2 and BlackParrot 1x1, and x0 of EL2 (gen-only, `Cargo.toml`/`Cargo.lock`/`Vsim__ver.d` excluded): byte-identical to the base.
+* `cargo fmt --all --check` and clippy `-D warnings` (workspace excluding carc-passes carc-ast carc-emit carc-sched, all targets, release): clean. Not run: carcilator-rt
+  and carc-schedule tests (those crates are untouched).
 * Builds: EL2 harness builds 2 (default, x0) + E902 1 + BlackParrot 1x1 two-state 1 of the 6 000-byte / 600 000-byte commit (instr 4.52381 G for the default = the
   free crate of the same generator output to 6 digits; x0 4.32963 G; E902 3.56986e11 = free crate; stdout md5 equal); every other number is a free rebuild
   of a generated crate (gen-only: 8 EL2 default outputs, 4 E902, 2 BlackParrot, 6 two-state / x0).

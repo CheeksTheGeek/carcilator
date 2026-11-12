@@ -983,3 +983,14 @@ readers of unchanged outputs at every run; the entry test of a dual unit merges 
 `CARC_XWAKE=<clusters|all>` (generation time) is the instrument of the run counts: per cluster and input, runs with no input changed, with an input
 changed and no output, with an output changed. EL2 dhry +iterations=100 instructions:u: LRM default 5.823 G -> 4.738 G (cycles 1.371x -> 1.235x of Verilator
 two-state), x0 4.353 G -> 4.336 G (0.94x), E902 cmark +iterations=20 4.446e11 -> 3.602e11.
+
+## The front end, X-live clusters, wide accumulators (lane v8-xbody)
+
+Full account: `docs/spikes/v8-xbody.md`. EL2 at the LRM default is front-end bound, not instruction bound: against the two-state build it has 3.3x the hot code (dc functions 1.18 MB against 0.45 MB),
+14 000 times the iTLB misses, 16 times the decoder redirects and an IPC of 2.34 against 3.27, so 1.2 G of extra instructions (the persistent-X slow path) cost 0.9 G cycles and the dc functions cost 283 M
+cycles more at the same instruction count. One default-on change: the four-state body of a unit that fills a wide variable piece by piece keeps it in a local and stores the planes and the X-present bit
+once (`qacc.rs`, `CARC_NO_QACC=1`; EL2 default 4.721 G -> 4.659 G instructions, -2.4 % cycles; two-state generated code byte-identical, x0 and E902 no worse). Two opt-in modes, both
+deterministic (same file, same generated code, same binary): `CARC_XLIVE=<profile>` (profile from `tools/xlive_profile.py` over a `CARC_XSPEC_STATS=1` run of the same build) puts the units that run
+their four-state body often into clusters of 4 and the others into clusters of 16 with the guard of the live ones hinted as taken (EL2 default cycles -5.5 %; E902 does not benefit), and
+`CARC_RUSTC_PGO_GEN`/`CARC_RUSTC_PGO_USE` (`tools/bench/pgo_rustc.sh`) build the generated crates with rustc's profile-guided optimisation (EL2 default cycles -14 % with a profile of another program,
+-18 % with a profile of the measured run). The default stays at 1.24x of the Verilator two-state cycles; with both opt-ins 1.059x.

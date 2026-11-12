@@ -236,3 +236,9 @@ of a two-state clock read by four-state clock variables (genuine events, avoidab
 every cycle (genuine). The cost of the persistent-X clusters was mostly the 32-unit slow sequence: clusters of 12 steps for X-initial four-state designs take the
 LRM default from 5.82 G to 4.74 G instructions (2.16 G -> 1.95 G cycles).
 
+
+## 8. Continued in v8-xbody (the front end, wide accumulators, profile-guided modes)
+
+The remaining gap of EL2 at the LRM default is the front end (3.3x the hot code, iTLB and decoder redirects), not the instruction count; account and the opt-in profile modes in `docs/spikes/v8-xbody.md`.
+One default-on change: wide variables filled in parts are accumulated in a local of the four-state body (4.721 G -> 4.659 G instructions). The default is 1.24x of the Verilator two-state cycles; with a
+`CARC_XLIVE` profile and a rustc PGO build (both opt-in) 1.059x.

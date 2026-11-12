@@ -1445,14 +1445,19 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     .is_some_and(|s| s.kind() == YK::ClockingBlock) =>
             {
                 // `@(cb)`: the block's event variable.
-                let id = e.referenced_symbol()?.id();
-                let v = self
+                let csym = e.referenced_symbol()?;
+                let id = csym.id();
+                let Some(v) = self
                     .cx
                     .info()
                     .clocking
                     .iter()
-                    .find(|c| c.sym.id() == id)?
-                    .event;
+                    .find(|c| c.sym.id() == id)
+                    .map(|c| c.event)
+                else {
+                    // `@(inst.cb)`: the block belongs to another instance (14.9).
+                    return self.hier_place(csym, e.source_range());
+                };
                 let ty = self.cx.info().var_ty[v.index()];
                 Some((Place::Var(v), ty))
             }

@@ -124,3 +124,14 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE redefine_in_scope
+module t;
+  class semaphore; int mine = 7; endclass                        // a class of the same name in a scope other than std
+  semaphore u; std::semaphore s;
+  initial begin
+    u = new; s = new(2);
+    chk("15.3.user-class-shadows-std-semaphore", u.mine == 7);
+    s.get(2); chk("15.3.std-semaphore-still-reachable", s.try_get(1) == 0);
+    $finish;
+  end
+endmodule

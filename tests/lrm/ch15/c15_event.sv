@@ -278,3 +278,37 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE wait_order_default_error
+module t;
+  event x, y;
+  initial begin
+    fork
+      wait_order(x, y);
+      begin #1 -> y; #1 -> x; end
+    join
+    $finish;
+  end
+endmodule
+// LOG 15.5.4.wait_order-default-error (Error|ERROR|error)
+//// PROBE wait_order_first_persistent
+module t;
+  event x, y; bit s1 = 0, s2 = 0;
+  initial begin
+    -> x;                                                        // x stays triggered for this time step
+    wait_order(x, y) s1 = 1; else s1 = 0;                        // only the first event may use the persistent state
+    chk("15.5.4.wait_order-first-persistent", s1 == 1);
+    $finish;
+  end
+  initial begin #1 -> y; end
+endmodule
+//// PROBE wait_order_second_not_persistent
+module t;
+  event x, y; bit s = 0;
+  initial begin
+    -> y;                                                        // y triggered earlier in this time step
+    wait_order(x, y) s = 1; else s = 0;                          // does not count: only the first event can be persistent
+    chk("15.5.4.wait_order-second-not-persistent", s == 1);
+    $finish;
+  end
+  initial begin #1 -> x; #1 -> y; end
+endmodule

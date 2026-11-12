@@ -38,3 +38,7 @@ PASS 15.4.object-handle-message
 PASS 15.4.struct-message
 # probe exchange_processes
 PASS 15.4.producer-consumer-bounded
+# probe new_bounds
+PASS 15.4.1.new-default-unbounded
+PASS 15.4.1.new-zero-unbounded
+PASS 15.4.1.new-bound-n

@@ -532,8 +532,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// `wait_order (e0, e1, ...) [then] [else fail]` (LRM 15.5.4): wait for the events to trigger
     /// in the order written. Each wake-up looks at which events are `.triggered` and not yet
     /// counted: the expected one advances the position (the last one succeeds), a later one fails
-    /// at once, an earlier one (a repeat) is ignored. Events already triggered in the time step
-    /// the statement starts in do not count.
+    /// at once, an earlier one (a repeat) is ignored. Only the first event can rely on the
+    /// persistent `triggered` state: one already triggered in the time step the statement
+    /// starts in counts as occurred, the others do not.
     fn wait_order(&mut self, s: Statement<'d>) {
         use carc_ir::{BinOp, Edge, EventExpr, EventTerm, Op, Place, SysFn, UnOp};
         let sp = s.source_range();
@@ -576,6 +577,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.b.new_block(),
             self.b.new_block(),
         );
+        // Only the first event may use the persistent `triggered` state (15.5.4): triggered
+        // earlier in this time step, it counts as the first occurrence.
+        let first = self.b.read(Place::Local(seen[0]), bit);
+        let (adv0, rest) = (self.b.new_block(), self.b.new_block());
+        self.b.branch(first, adv0, rest);
+        self.b.switch_to(adv0);
+        let one = self.b.sint(32, 1);
+        self.b.assign(Place::Local(exp), one);
+        self.b.jump(if n == 1 { success } else { lp });
+        self.b.switch_to(rest);
         self.b.jump(lp);
         self.b.switch_to(lp);
         let terms = places

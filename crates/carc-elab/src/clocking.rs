@@ -552,16 +552,41 @@ pub(crate) fn lower_clock_event<'d>(
     let b = BodyBuilder::new(types);
     let mut lw = Lower::new(cx, b);
     let ev = lw.clocking_event(ci);
-    let event = lw.cx.info().clocking[ci].event;
-    // Count the event before it fires, so processes it wakes see the new number.
-    let evno = lw.cx.info().clocking[ci].evno;
-    let u32t = lw.b.types().bits(32, false, false);
-    let n = lw.b.read(Place::Var(evno), u32t);
-    let one = lw.b.uint(32, 1);
-    let n1 = lw.b.bin(carc_ir::BinOp::Add, n, one);
-    lw.b.assign(Place::Var(evno), n1);
-    let vt = lw.b.types().void();
-    lw.b.emit(vt, Op::Trigger(Place::Var(event)));
+    // Blocks with the same clocking event share one synchronization event (14.6): the first
+    // block of a group fires the events of all of them in one step, the others have no process.
+    let mut group = vec![ci];
+    if let Some(e) = ev
+        .as_ref()
+        .filter(|e| e.terms.iter().all(|t| t.iff.is_none()))
+    {
+        let n = lw.cx.info().clocking.len();
+        let mut leader = true;
+        for j in (0..n).filter(|&j| j != ci) {
+            if lw.clocking_event(j).as_ref() == Some(e) {
+                if j < ci {
+                    leader = false;
+                    break;
+                }
+                group.push(j);
+            }
+        }
+        if !leader {
+            lw.b.ret(None);
+            return (ProcKind::Observed, Sensitivity::None, lw.b.finish());
+        }
+    }
+    for &g in &group {
+        let event = lw.cx.info().clocking[g].event;
+        // Count the event before it fires, so processes it wakes see the new number.
+        let evno = lw.cx.info().clocking[g].evno;
+        let u32t = lw.b.types().bits(32, false, false);
+        let n = lw.b.read(Place::Var(evno), u32t);
+        let one = lw.b.uint(32, 1);
+        let n1 = lw.b.bin(carc_ir::BinOp::Add, n, one);
+        lw.b.assign(Place::Var(evno), n1);
+        let vt = lw.b.types().void();
+        lw.b.emit(vt, Op::Trigger(Place::Var(event)));
+    }
     lw.b.ret(None);
     let sens = ev.map_or(Sensitivity::None, Sensitivity::Explicit);
     (ProcKind::Observed, sens, lw.b.finish())

@@ -141,3 +141,17 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE new_bounds
+module t;
+  mailbox m0, m1, m3; int ok0 = 0, ok1 = 0, ok3 = 0;
+  initial begin
+    m0 = new(); m1 = new(0); m3 = new(3);
+    for (int i = 0; i < 10; i++) begin
+      ok0 += m0.try_put(i); ok1 += m1.try_put(i); ok3 += m3.try_put(i);
+    end
+    chk("15.4.1.new-default-unbounded", ok0 == 10 && m0.num() == 10);
+    chk("15.4.1.new-zero-unbounded", ok1 == 10 && m1.num() == 10);
+    chk("15.4.1.new-bound-n", ok3 == 3 && m3.num() == 3);
+    $finish;
+  end
+endmodule

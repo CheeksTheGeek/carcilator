@@ -948,7 +948,28 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.queue_stack.push(bp.clone());
         let (lo, hi) = (self.expr(lv), self.expr(rv));
         self.queue_stack.pop();
-        let (lo, hi) = (self.convert(lo, int), self.convert(hi, int));
+        // An x/z bit in either bound gives the empty queue (LRM 7.10.1): bounds 1 > 0.
+        let mut unk: Option<ValueId> = None;
+        for v in [lo, hi] {
+            if self.b.info(v).four_state {
+                let r = self.b.un(UnOp::RedXor, v);
+                let (z, o) = (self.b.uint(1, 0), self.b.uint(1, 1));
+                let k0 = self.b.bin(BinOp::CaseEq, r, z);
+                let k1 = self.b.bin(BinOp::CaseEq, r, o);
+                let known = self.b.bin(BinOp::LogOr, k0, k1);
+                let u = self.b.un(UnOp::LogNot, known);
+                unk = Some(match unk {
+                    None => u,
+                    Some(a) => self.b.bin(BinOp::LogOr, a, u),
+                });
+            }
+        }
+        let (mut lo, mut hi) = (self.convert(lo, int), self.convert(hi, int));
+        if let Some(u) = unk {
+            let (one, zero) = (self.b.sint(32, 1), self.b.sint(32, 0));
+            lo = self.b.mux(u, one, lo);
+            hi = self.b.mux(u, zero, hi);
+        }
         self.set_loc(e.source_range());
         Some(self.b.emit(
             ty,

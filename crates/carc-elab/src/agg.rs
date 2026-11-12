@@ -31,7 +31,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return None;
         }
         let void = self.b.types().void();
-        let (target, bty) = self.place(recv)?;
+        let (target, bty) = if matches!(
+            recv.kind(),
+            sv_lang_kinds::ExpressionKind::RangeSelect | sv_lang_kinds::ExpressionKind::Call
+        ) {
+            // A value receiver (`q[2:$].size()`): spill it into a temporary.
+            let v = self.expr(recv);
+            let vt = self.b.ty(v);
+            let l = self.b.local("recv", vt);
+            self.b
+                .write(carc_ir::Place::Local(l), v, WriteKind::Blocking);
+            (carc_ir::Place::Local(l), vt)
+        } else {
+            self.place(recv)?
+        };
         let cty = self.b.types().get(bty).clone();
         let elem = match &cty {
             Type::Unpacked { elem, .. }

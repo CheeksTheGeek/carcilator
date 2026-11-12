@@ -232,10 +232,10 @@ module r_7_10_1_queue_concat_update;
 endmodule
 //@rule 7.10.1-queue-slice
 module r_7_10_1_queue_slice;
-  int q [$] = '{0, 1, 2, 3, 4, 5}; int r [$];
+  int q [$] = '{0, 1, 2, 3, 4, 5}; int r [$], s [$];
   initial begin
-    r = q[1:3]; 
-    `CHK("7.10.1-queue-slice", r.size() == 3 && r[0] == 1 && r[2] == 3 && q[2:$].size() == 4 && q[$:$][0] == 5)
+    r = q[1:3]; s = q[$:$];
+    `CHK("7.10.1-queue-slice", r.size() == 3 && r[0] == 1 && r[2] == 3 && q[2:$].size() == 4 && s.size() == 1 && s[0] == 5)
   end
 endmodule
 //@rule 7.10.1-queue-slice-oob

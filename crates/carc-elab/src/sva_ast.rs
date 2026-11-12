@@ -586,13 +586,22 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
     }
 
     fn instance_frame(&mut self, e: Expression<'d>) {
+        let args = e.assertion_arguments();
         for v in e.assertion_local_vars() {
             if let Some(init) = v.initializer() {
                 self.local_inits.push((v, init));
+            } else if let Some(x) = args
+                .iter()
+                .find(|a| a.port.name() == v.name())
+                .and_then(|a| a.actual.as_expression())
+            {
+                // A `local input` formal: bound to its actual, sampled when the attempt starts
+                // (16.8.2). Only an instance at the start of the attempt is exact.
+                self.local_inits.push((v, x));
             }
         }
         let mut f = HashMap::new();
-        for arg in e.assertion_arguments() {
+        for arg in args {
             if let Some(x) = arg.actual.as_expression() {
                 f.insert(arg.port.name().to_string(), x);
             }

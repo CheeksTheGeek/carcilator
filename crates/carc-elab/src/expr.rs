@@ -2449,7 +2449,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.set_loc(sp);
                 self.b.emit(ty, Op::New { ty, args })
             }
-            EK::Inside => self.inside(e, ty),
+            // `x dist {...}` outside a constraint is `x inside {...}`; the weights are ignored (16.14.2).
+            EK::Inside | EK::Dist => self.inside(e, ty),
             EK::Assignment => self.assign_expr(e, ty),
             EK::Concatenation => {
                 if t.canonical().is_string() {
@@ -3961,7 +3962,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let lv = to_real(self, lv);
         let mut acc = self.b.uint(1, 0);
-        for it in e.inside_range_list() {
+        for it in inside_items(e) {
             if it.kind() != EK::ValueRange
                 && it.expr_type().is_some_and(|t| {
                     let t = t.canonical();
@@ -4033,7 +4034,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let sp = e.source_range();
         let bit = self.b.types().bits(1, false, false);
         let mut acc = self.b.uint(1, 0);
-        for it in e.inside_range_list() {
+        for it in inside_items(e) {
             if it.kind() == EK::ValueRange {
                 let ops = it.operands();
                 if ops.len() != 2 || self.value_range_kind(it, &ops) != 0 {
@@ -4069,7 +4070,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     fn inside(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
-        let Some(l) = e.inside_left() else {
+        let Some(l) = inside_left_of(e) else {
             return self.poison(ty);
         };
         let lv = self.expr(l);
@@ -4078,7 +4079,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         // `==` / `<=` / `>=` apply when any operand is real or shortreal (11.4.13): the
         // integral operands convert to real.
         if is_float(l)
-            || e.inside_range_list().iter().any(|it| {
+            || inside_items(e).iter().any(|it| {
                 if it.kind() == EK::ValueRange {
                     it.operands().iter().any(|o| is_float(*o))
                 } else {
@@ -4109,7 +4110,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let mut raw = Vec::new();
         let mut arrays: Vec<ValueId> = Vec::new();
-        for it in e.inside_range_list() {
+        for it in inside_items(e) {
             // An unpacked array (queue, dynamic, associative) in the set stands for its
             // elements (LRM 11.4.13).
             if it.kind() != EK::ValueRange
@@ -5695,5 +5696,24 @@ fn names_dynamic_element(e: Expression<'_>) -> bool {
             },
             _ => return false,
         }
+    }
+}
+
+/// The left operand of an `inside` or (outside a constraint) `dist` expression.
+fn inside_left_of<'d>(e: Expression<'d>) -> Option<Expression<'d>> {
+    if e.kind() == EK::Dist {
+        e.dist_left()
+    } else {
+        e.inside_left()
+    }
+}
+
+/// The set of an `inside` expression, or the values of a `dist` list with their weights dropped
+/// (IEEE 1800-2023 16.14.2: `dist` in an assertion is equivalent to `inside`).
+fn inside_items<'d>(e: Expression<'d>) -> Vec<Expression<'d>> {
+    if e.kind() == EK::Dist {
+        e.dist_items().iter().map(|i| i.value()).collect()
+    } else {
+        e.inside_range_list()
     }
 }

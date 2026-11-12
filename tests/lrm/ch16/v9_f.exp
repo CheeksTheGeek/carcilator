@@ -1,0 +1,32 @@
+# probe dist_inside
+PASS 16.14.2.dist-in-assert-is-inside-weights-ignored
+# probe cover_nonvacuous
+PASS 16.14.3.cover-property-counts-nonvacuous-successes-only
+PASS 16.14.8.if-without-else-vacuous-when-false
+PASS 16.14.8.nexttime-nonvacuous-iff-operand-nonvacuous
+PASS 16.14.8.not-nonvacuous-iff-operand-nonvacuous
+PASS 16.14.3.cover-property-nonoverlap-successes
+# probe gclk
+PASS 16.9.4.rose_gclk
+PASS 16.9.4.fell_gclk
+PASS 16.9.4.changing_gclk
+PASS 16.9.4.stable_gclk
+PASS 16.9.4.past_gclk
+# probe weak_default
+PASS 16.12.15.sequence-property-weak-by-default
+PASS 16.12.15.weak-operator-open-attempt-holds-at-end
+# probe lv_formals
+PASS 16.8.2.sequence-local-input-formal-bound-at-start
+PASS 16.12.19.property-local-input-formal-holds
+PASS 16.12.19.property-local-input-formal-fails-per-attempt
+# probe match_call
+PASS 16.11.subroutine-call-once-per-match
+# probe lv_flow
+PASS 16.10.local-var-flows-through-concatenation
+PASS 16.10.local-var-or-threads-keep-own-copy
+# probe inferred_disable
+PASS 16.14.7.inferred-disable-default-actual
+# probe default_clocking_resolve
+PASS 16.16.default-clocking-resolves-clock
+# probe sampled_automatic
+PASS 16.5.1.automatic-variable-current-value

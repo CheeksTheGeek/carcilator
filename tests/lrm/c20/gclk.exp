@@ -1,0 +1,5 @@
+PASS 20.12.rose_gclk
+PASS 20.12.fell_gclk
+PASS 20.12.past_gclk
+PASS 20.12.steady_gclk-fails-when-toggling
+PASS 20.12.changing_gclk-passes-when-toggling

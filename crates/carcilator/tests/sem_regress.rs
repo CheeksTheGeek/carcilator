@@ -223,3 +223,8 @@ fn randomization_of_dynamic_arrays_and_queues() {
 fn class_constructs_uvm_needs() {
     check("class_uvm_fixes.sv");
 }
+
+#[test]
+fn covergroup_handle_and_wide_arguments_are_read_at_sample_time() {
+    check("covergroup_handle_arg.sv");
+}

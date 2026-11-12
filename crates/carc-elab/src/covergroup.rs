@@ -736,20 +736,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         // Keep the constructor arguments the coverpoint expressions read when sampling (`ref`
         // formals are read through their actual, see `cov_bind_ctor_args`).
         for (f, a) in formals.iter().zip(actuals.iter()) {
-            if f.formal_argument_direction() == sv_lang::ArgumentDirection::Ref {
+            let stored = f
+                .declared_type()
+                .or_else(|| f.value_type())
+                .is_some_and(|t| t.is_integral() && t.bit_width() <= 64);
+            if f.formal_argument_direction() == sv_lang::ArgumentDirection::Ref || !stored {
                 self.cx.cov_refs.insert((cg.id(), f.name().to_string()), *a);
                 continue;
             }
             let Some(&(l, lty)) = self.locals.get(&f.id()) else {
                 continue;
             };
-            if !f
-                .declared_type()
-                .or_else(|| f.value_type())
-                .is_some_and(|t| t.is_integral() && t.bit_width() <= 64)
-            {
-                continue;
-            }
             let u128t = self.cov_u128();
             let v = self.b.read(carc_ir::Place::Local(l), lty);
             let v = self.fit(v, u128t);
@@ -2178,6 +2175,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 continue;
             };
             let Ok(lty) = self.lty(&ft) else { continue };
+            // `cov_new` stores (ARGSET) only an integral of at most 64 bits. A handle (class,
+            // virtual interface) or a wider value is not a 64-bit number, so it is read through the
+            // actual the constructor was given, evaluated here (see `cov_refs`).
+            if !(ft.is_integral() && ft.bit_width() <= 64) {
+                let Some(actual) = self.cx.cov_refs.get(&(cg.id(), name.clone())).copied() else {
+                    self.unsup(
+                        sv_lang::SourceSpan::default(),
+                        &format!("covergroup argument '{name}' sampled before its constructor"),
+                    );
+                    continue;
+                };
+                let v = self.expr(actual);
+                let v = self.fit(v, lty);
+                let l = self.b.local(&name, lty);
+                self.b
+                    .write(carc_ir::Place::Local(l), v, carc_ir::WriteKind::Blocking);
+                for id in ids {
+                    self.locals.insert(id.clone(), (l, lty));
+                    bound.push(id);
+                }
+                continue;
+            }
             let u64t = self.b.types().bits(64, false, false);
             let r = self.cov_call_op(op::ARGGET, &name, &[hv], u64t);
             let v = self.fit(r, lty);

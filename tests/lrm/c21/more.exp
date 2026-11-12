@@ -1,0 +1,20 @@
+default:
+  5
+05ab
+010
+2
+PASS 21.3.3.swrite
+PASS 21.3.3.swriteh-default-hex
+PASS 21.3.3.swriteb-default-binary
+PASS 21.3.3.swriteo-default-octal
+PASS 21.3.3.swrite-to-vector
+PASS 21.3.1.mcd-distinct-channels
+PASS 21.3.1.mcd-or-writes-all-channels
+PASS 21.3.1.fclose-stops-writes
+PASS 21.3.2.fmonitor-first
+PASS 21.3.2.fmonitor-on-change
+PASS 21.3.2.fmonitor-no-print-without-change
+mon u.x=3
+mon u.x=4
+PASS 21.3.1.fopen-fail-zero
+PASS 21.3.7.ferror-after-failure

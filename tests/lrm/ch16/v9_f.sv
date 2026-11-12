@@ -108,10 +108,15 @@ module t;
   always @(negedge clk) begin a <= A[tick]; b <= B[tick]; end
   int mc = 0;
   function void inc(); mc++; endfunction
+  int sum = 0;
+  function void acc(int v); sum += v; endfunction
+  sequence sx; int x; (a ##1 b, x = tick, acc(x)); endsequence
+  cover sequence (@(posedge clk) sx);
   // a##1b matches at 2-3, 3-4, 8-9, 9-10
   cover sequence (@(posedge clk) (a ##1 b, inc()));
   initial begin #200;
     chk("16.11.subroutine-call-once-per-match", mc == 4);
+    chk("16.11.subroutine-call-argument-local-variable", sum == 26);
     $finish; end
 endmodule
 //// PROBE lv_flow

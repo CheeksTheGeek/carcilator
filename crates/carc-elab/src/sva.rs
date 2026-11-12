@@ -146,6 +146,8 @@ struct Graph<'q, 'd> {
     vticks: Vec<(u32, u32, ValueId)>,
     /// Nodes where an attempt enters a variable-length element (a delay or repetition range).
     entries: Vec<u32>,
+    /// Subroutine calls of match items, run when a thread reaches the node: `(node, call, age)`.
+    calls: Vec<(u32, sv_lang::Expression<'d>, Option<u32>)>,
     /// Frozen at `n` = 0 until used.
     _p: std::marker::PhantomData<&'d ()>,
 }
@@ -1000,7 +1002,11 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     self.abs_age(ex)
                 };
                 for MatchItem { var, rhs, left } in items {
-                    self.bind_local(*var, Some(*left), *rhs, at);
+                    match var {
+                        Some(var) => self.bind_local(*var, *left, *rhs, at),
+                        // 16.11: a subroutine call runs at each match, after the end point.
+                        None => g.calls.push((f.exit, *rhs, at)),
+                    }
                 }
                 Some(f)
             }
@@ -1243,6 +1249,30 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         for &e in &g.entries {
             if let Some(a) = act[e as usize] {
                 self.range_entries.push(a);
+            }
+        }
+        for &(node, call, at) in &g.calls {
+            if let Some(a) = act[node as usize] {
+                let hit = self.any(a);
+                // The call's arguments may read assertion local variables.
+                let mut refs = Vec::new();
+                Self::local_refs(call, &mut refs);
+                let mut bound = Vec::new();
+                for r in refs {
+                    match self.local_value(r.id(), at, call.source_range()) {
+                        Some(v) => {
+                            self.lw.assert_locals.insert(r.id(), v);
+                            bound.push(r.id());
+                        }
+                        None => self.failed = true,
+                    }
+                }
+                self.lw.when(hit, |lw| {
+                    lw.expr(call);
+                });
+                for id in bound {
+                    self.lw.assert_locals.remove(&id);
+                }
             }
         }
         let accept = act[f.exit as usize];

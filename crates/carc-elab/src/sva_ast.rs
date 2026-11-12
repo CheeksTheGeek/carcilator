@@ -132,11 +132,12 @@ pub(crate) enum Seq<'d> {
     Match(Box<Seq<'d>>, Vec<MatchItem<'d>>),
 }
 
-/// An assertion local variable assigned by a match item: `var = rhs`.
+/// A sequence match item: an assertion local variable assignment `var = rhs`, or (`var` is `None`)
+/// a subroutine call `rhs` that runs at each match (IEEE 1800-2023 16.11).
 pub(crate) struct MatchItem<'d> {
-    pub var: sv_lang::Symbol<'d>,
+    pub var: Option<sv_lang::Symbol<'d>>,
     pub rhs: Expression<'d>,
-    pub left: Expression<'d>,
+    pub left: Option<Expression<'d>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -558,6 +559,13 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
 
     /// A match item `local = expression` (IEEE 1800-2023 16.10); `None` for anything else.
     fn match_item(&mut self, x: Expression<'d>) -> Option<MatchItem<'d>> {
+        if x.kind() == sv_lang_kinds::ExpressionKind::Call {
+            return Some(MatchItem {
+                var: None,
+                rhs: x,
+                left: None,
+            });
+        }
         if x.kind() != sv_lang_kinds::ExpressionKind::Assignment
             || x.is_compound_assignment() == Some(true)
         {
@@ -566,9 +574,9 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
         let (left, rhs) = (x.left()?, x.right()?);
         let var = left.referenced_symbol()?;
         (var.kind() == sv_lang_kinds::SymbolKind::LocalAssertionVar).then_some(MatchItem {
-            var,
+            var: Some(var),
             rhs,
-            left,
+            left: Some(left),
         })
     }
 

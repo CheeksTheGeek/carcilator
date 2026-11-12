@@ -394,6 +394,7 @@ mod tests {
             kind: ScopeKind::Module,
         };
         register_table(Table {
+            lrm: true,
             scopes: vec![scope("top.sub"), scope("top"), scope("TOP")],
             vars: vec![var(1, "port_o"), var(1, "PARAM"), var(0, "x"), var(2, "p")],
         });

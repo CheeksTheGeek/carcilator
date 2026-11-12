@@ -2,15 +2,15 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.1	6.1-general	General	sim	n/a	n/a		introductory text, no normative rules
 6.2	6.2-general	Data types and data objects	sim	n/a	n/a		descriptive overview of data kinds; rules are in 6.3-6.24
 6.3	6.3-four-state	uninitialized logic is X, wire is Z, integer is X, while bit and int default to 0	sim	pass	pass	tests/lrm/ch06/nets.sv	
-6.3.1	6.3.1-logic-values	Four-state values 0, 1, x and z are kept distinct in vectors, undriven nets are z, and == on x or z bits is x	sim	pass	fail	tests/lrm/ch06/extra.sv	
+6.3.1	6.3.1-logic-values	Four-state values 0, 1, x and z are kept distinct in vectors, undriven nets are z, and == on x or z bits is x	sim	pass	pass	tests/lrm/ch06/extra.sv	
 6.3.2	6.3.2-xz-to-2state	X and Z bits become 0 when a four-state value is assigned to a two-state variable	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.3.2.1	6.3.2.1-general	Charge strength	sim	untested	untested		no probe yet
 6.3.2.2	6.3.2.2-general	Drive strength	sim	untested	untested		no probe yet
-6.4	6.4-singular-aggregate	Assignment patterns build singular structs and unpacked arrays, assignment copies them, and aggregates of equivalent type compare with ==	sim	fail	fail	tests/lrm/ch06/cast.sv	compile/run error: %Error-UNSUPPORTED: w_g1/cast/interp_6_4_singular_aggregate/p.sv:6:0: Unsupported in carcilator: binary operator Equality on non-integral operands (strings, aggregates): r_6_4_singular_aggregate.st_t and r_6_4_singular_aggregate.st_t |      
+6.4	6.4-singular-aggregate	Assignment patterns build singular structs and unpacked arrays, assignment copies them, and aggregates of equivalent type compare with ==	sim	pass	pass	tests/lrm/ch06/cast.sv	
 6.5	6.5-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 4 (interp 2/4, native 2/4): ch6/6.5--variable_assignment.sv, ch6/6.5--variable_mixed_assignments.sv, ch6/6.5--variable_multiple_assignments.sv, ch6/6.5--variable_redeclare.sv	Verilator-parity verdicts, sv-tests@b4b52ab
-6.5	6.5-var-cont-and-always	a variable cannot be driven by both a continuous assign and an always block	diag	fail	fail	tests/lrm/ch06/nets.sv	accepted illegal code
-6.5	6.5-var-cont-and-proc	a variable cannot be driven by both a continuous assign and an initial block	diag	fail	fail	tests/lrm/ch06/nets.sv	accepted illegal code
-6.5	6.5-var-multi-cont	a variable may not be driven by more than one continuous assignment	diag	fail	fail	tests/lrm/ch06/nets.sv	accepted illegal code
+6.5	6.5-var-cont-and-always	a variable cannot be driven by both a continuous assign and an always block	diag	pass	pass	tests/lrm/ch06/nets.sv	
+6.5	6.5-var-cont-and-proc	a variable cannot be driven by both a continuous assign and an initial block	diag	pass	pass	tests/lrm/ch06/nets.sv	
+6.5	6.5-var-multi-cont	a variable may not be driven by more than one continuous assignment	diag	pass	pass	tests/lrm/ch06/nets.sv	
 6.5	6.5-var-multi-proc	a variable can be written from several initial blocks and holds the last value written	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.5	6.5-var-vs-net	a continuous assign drives a net while a variable keeps its last procedural assignment	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.6	6.6-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	Verilator t_* 76 (interp 67, native 68 pass): t_net_delay, t_net_delay_timing, t_net_delay_timing_sc, t_net_dtype_bad...	Verilator-parity verdicts, sv-tests@b4b52ab
@@ -20,14 +20,14 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.6.2	6.6.2-uwire-two-drivers	uwire net may not have more than one driver	diag	pass	pass	tests/lrm/ch06/nets.sv	
 6.6.3	6.6.3-wand-wor	wand and wor nets resolve drivers by AND and OR; triand and trior ignore Z drivers	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.6.4	6.6.4-trireg	trireg net holds its last driven value as charge when all drivers go to Z	sim	pass	pass	tests/lrm/ch06/nets.sv	
-6.6.4	6.6.4-trireg-init	trireg net starts as X before any driver assigns it	sim	fail	fail	tests/lrm/ch06/nets.sv	
+6.6.4	6.6.4-trireg-init	trireg net starts as X before any driver assigns it	sim	fail	fail	tests/lrm/ch06/nets.sv	trireg with no driver reads z, LRM 6.6.4 says x: the initial value of a Resolution::Trireg net is all-z in carc-interp (interp.rs VarKind::Net init), carc-codegen-native hier.rs net init and the quad static path (fast.rs qv_init); fix = start those at all-x
 6.6.4.1	6.6.4.1-general	Capacitive networks	sim	untested	untested		no probe yet
 6.6.4.2	6.6.4.2-general	Ideal capacitive state and charge decay	sim	untested	untested		no probe yet
 6.6.5	6.6.5-tri0-tri1	undriven tri0 nets pull to 0 and undriven tri1 nets pull to 1	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.6.6	6.6.6-supply	supply0 and supply1 nets are constant 0 and 1 and drive connected nets	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.6.7	6.6.7-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch6/6.6.7--nettype.sv, ch6/6.6.7--nettype_resolution_fn.sv	Verilator-parity verdicts, sv-tests@b4b52ab
-6.6.7	6.6.7-nettype	user nettype with a resolution function combines all of its drivers through that function	sim	fail	fail	tests/lrm/ch06/nets.sv	compile/run error: %Error-UNSUPPORTED: Unsupported in carcilator: module item NetType 'rnet' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053
-6.6.7	6.6.7-nettype-simple	nettype of real without a resolution function carries the driven real value	sim	fail	fail	tests/lrm/ch06/nets.sv	compile/run error: %Error-UNSUPPORTED: Unsupported in carcilator: module item NetType 'rnet2' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053
+6.6.7	6.6.7-nettype	user nettype with a resolution function combines all of its drivers through that function	sim	fail	fail	tests/lrm/ch06/nets.sv	user nettype with a resolution function: carc-elab defs.rs never lowers a user nettype net (net_keyword() reads only built-in keywords; slang has no Net->NetType accessor) so no Resolution::User(FuncId) is emitted, although carc-interp sched.rs and native hier
+6.6.7	6.6.7-nettype-simple	nettype of real without a resolution function carries the driven real value	sim	fail	fail	tests/lrm/ch06/nets.sv	nettype without a resolution function (single driver, any data type): same missing elaboration as 6.6.7-nettype (defs.rs reports module item NetType)
 6.6.8	6.6.8-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch6/6.6.8--interconnect.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 6.7	6.7-net-delay-propagate	a delayed net change becomes visible only after its propagation delay has elapsed	sim	pass	pass	tests/lrm/ch06/nets.sv	
 6.7	6.7-net-init-delay	net declaration assignment with a delay shows the driven value only after the delay elapses	sim	pass	pass	tests/lrm/ch06/nets.sv	
@@ -56,7 +56,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.11.2	6.11.2-2state-init	two-state variables start at zero	sim	pass	pass	tests/lrm/ch06/types.sv	
 6.11.3	6.11.3-signed-unsigned-types	byte, shortint, int and integer are signed, time is unsigned, and the unsigned qualifier overrides the default	sim	pass	pass	tests/lrm/ch06/extra.sv	
 6.12	6.12-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 6 (interp 6/6, native 6/6): ch6/6.12--real.sv, ch6/6.12--real_bit_select.sv, ch6/6.12--real_bit_select_idx.sv, ch6/6.12--real_edge.sv, ch6/6.12--realtime.sv...; Verilator t_* 3 (interp 3, native 3 pass): t_real_cast, t_real_out_of_bounds, t_real_param	Verilator-parity verdicts, sv-tests@b4b52ab
-6.12	6.12-real	real is 64 bits and shortreal 32 bits; shortreal cast of a real rounds to single precision	sim	fail	fail	tests/lrm/ch06/types.sv	
+6.12	6.12-real	real is 64 bits and shortreal 32 bits; shortreal cast of a real rounds to single precision	sim	pass	pass	tests/lrm/ch06/types.sv	
 6.12	6.12-real-bitselect	bit-select of a real variable is rejected	diag	pass	pass	tests/lrm/ch06/types.sv	
 6.12	6.12-real-bitwise	bitwise AND on real operands is rejected	diag	pass	pass	tests/lrm/ch06/types.sv	
 6.12	6.12-real-default	real and shortreal variables default to 0.0	sim	pass	pass	tests/lrm/ch06/types.sv	
@@ -69,8 +69,8 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.13	6.13-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch6/6.13--void.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 6.13	6.13-void	void functions run as statements and void cast discards a function's return value	sim	pass	pass	tests/lrm/ch06/types.sv	
 6.14	6.14-chandle	chandle variables default to null and compare equal by identity	sim	pass	pass	tests/lrm/ch06/types.sv	
-6.14	6.14-chandle-arith	arithmetic on a chandle operand is rejected	diag	fail	fail	tests/lrm/ch06/types.sv	accepted illegal code
-6.14	6.14-chandle-int-assign	an integer cannot be assigned to a chandle variable	diag	fail	fail	tests/lrm/ch06/types.sv	accepted illegal code
+6.14	6.14-chandle-arith	arithmetic on a chandle operand is rejected	diag	pass	pass	tests/lrm/ch06/types.sv	
+6.14	6.14-chandle-int-assign	an integer cannot be assigned to a chandle variable	diag	pass	pass	tests/lrm/ch06/types.sv	
 6.14	6.14-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch6/6.14--chandle.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 6.15	6.15-class-handle	assigning a class handle copies the reference so both names alias the same object	sim	pass	pass	tests/lrm/ch06/types.sv	
 6.15	6.15-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 41 (interp 41/41, native 41/41): generic/class/class_test_0.sv, generic/class/class_test_1.sv, generic/class/class_test_11.sv, generic/class/class_test_12.sv, generic/class/class_test_13.sv...	Verilator-parity verdicts, sv-tests@b4b52ab
@@ -107,7 +107,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.16.9	6.16.9-atobin	atobin parses binary digits and stops at the first non-binary character	api	pass	pass	tests/lrm/ch06/strings.sv	
 6.16.9	6.16.9-atohex	atohex parses hexadecimal digits, skipping underscores, and returns zero when there are none	api	pass	pass	tests/lrm/ch06/strings.sv	
 6.16.9	6.16.9-atoi	atoi parses leading decimal digits, skipping underscores, and returns zero when there are none	api	pass	pass	tests/lrm/ch06/strings.sv	
-6.16.9	6.16.9-atoi-no-sign-ws	atoi returns zero for a leading minus sign or leading whitespace	api	fail	fail	tests/lrm/ch06/strings.sv	
+6.16.9	6.16.9-atoi-no-sign-ws	atoi returns zero for a leading minus sign or leading whitespace	api	fail	fail	tests/lrm/ch06/strings.sv	deliberately open: LRM 6.16.9 says atoi does not parse a sign or leading whitespace, but Verilator and every commercial simulator return -45 for "-45"; changing it needs a --verilator-compat switch plumbed to the pure string ops (carc-interp pure.rs, carcilato
 6.16.9	6.16.9-atooct	atooct parses octal digits and stops at the first non-octal character	api	pass	pass	tests/lrm/ch06/strings.sv	
 6.16.9	6.16.9-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 4 (interp 4/4, native 4/4): ch6/6.16.9--string_atobin.sv, ch6/6.16.9--string_atohex.sv, ch6/6.16.9--string_atoi.sv, ch6/6.16.9--string_atooct.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 6.16.10	6.16.10-atoreal	atoreal parses a decimal real with optional sign and exponent, returning zero when not numeric	api	pass	pass	tests/lrm/ch06/strings.sv	
@@ -124,11 +124,11 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.16.15	6.16.15-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch6/6.16.15--string_realtoa.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 6.16.15	6.16.15-realtoa	realtoa stores text for a real value that parses back to the same number	api	pass	pass	tests/lrm/ch06/strings.sv	
 6.17	6.17-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch6/6.17--event.sv	Verilator-parity verdicts, sv-tests@b4b52ab
-6.17	6.17-event-alias	assigning one event variable to another makes both names refer to the same event	sim	fail	fail	tests/lrm/ch06/strings.sv	
+6.17	6.17-event-alias	assigning one event variable to another makes both names refer to the same event	sim	pass	pass	tests/lrm/ch06/strings.sv	
 6.17	6.17-event-basic	triggering an event with the arrow operator wakes a process waiting on it each time it fires	sim	pass	pass	tests/lrm/ch06/strings.sv	
-6.17	6.17-event-compare	event handles compare equal when aliased and unequal otherwise	sim	fail	fail	tests/lrm/ch06/strings.sv	compile/run error: %Error-UNSUPPORTED: w_g1/strings/interp_6_17_event_compare/p.sv:4:0: Unsupported in carcilator: binary operator Equality on non-integral operands (strings, aggregates): event and event |                     ... For error description see http
+6.17	6.17-event-compare	event handles compare equal when aliased and unequal otherwise	sim	pass	pass	tests/lrm/ch06/strings.sv	
 6.17	6.17-event-nonblocking-trigger	nonblocking event trigger still wakes a process waiting on the event	sim	pass	pass	tests/lrm/ch06/strings.sv	
-6.17	6.17-event-null	an event variable can be set to null, and it then compares unequal to a fresh event	sim	fail	fail	tests/lrm/ch06/strings.sv	compile/run error: %Error-UNSUPPORTED: w_g1/strings/interp_6_17_event_null/p.sv:4:21: Unsupported in carcilator: conversion from 'null' to 'event' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: comp
+6.17	6.17-event-null	an event variable can be set to null, and it then compares unequal to a fresh event	sim	pass	pass	tests/lrm/ch06/strings.sv	
 6.17	6.17-event-triggered	triggered is one in the time step of the trigger and zero otherwise	sim	pass	pass	tests/lrm/ch06/strings.sv	
 6.17	6.17-event-triggered-same-step	a process waiting on triggered sees an event fired earlier in the same time step	sim	pass	pass	tests/lrm/ch06/strings.sv	
 6.18	6.18-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	partial	partial	sv-tests 30 (interp 30/30, native 30/30): ch6/6.18--typedef.sv, generic/typedef/typedef_test_0.sv, generic/typedef/typedef_test_1.sv, generic/typedef/typedef_test_10.sv, generic/typedef/typedef_test_11.sv...; Verilator t_* 23 (interp 20, native 20 pass): t_typedef, t_typedef_array, t_typedef_circ_bad, t_typedef_consistency_0...	Verilator-parity verdicts, sv-tests@b4b52ab
@@ -208,7 +208,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.20.4	6.20.4-localparam-in-body-type	a localparam declared with a type in a module body takes that type's width	elab	pass	pass	tests/lrm/ch06/consts.sv	
 6.20.4	6.20.4-localparam-override	a localparam cannot be overridden by parameter value assignment	diag	pass	pass	tests/lrm/ch06/consts.sv	
 6.20.5	6.20.5-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 2 (interp 2/2, native 2/2): ch6/6.20.5--specparam.sv, ch6/6.20.5--specparam_inv.sv	Verilator-parity verdicts, sv-tests@b4b52ab
-6.20.5	6.20.5-specparam	specparam declares a constant usable in ordinary expressions	elab	fail	fail	tests/lrm/ch06/consts.sv	compile/run error: %Error-UNSUPPORTED: Unsupported in carcilator: module item Specparam 'SP' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053
+6.20.5	6.20.5-specparam	specparam declares a constant usable in ordinary expressions	elab	pass	pass	tests/lrm/ch06/consts.sv	
 6.20.6	6.20.6-const	const variables are read-only after declaration and usable in expressions	sim	pass	pass	tests/lrm/ch06/consts.sv	
 6.20.6	6.20.6-const-assign	a const variable may not be assigned after declaration	diag	pass	pass	tests/lrm/ch06/consts.sv	
 6.20.6	6.20.6-const-no-init	a const variable declaration must have an initializer	diag	n/a	n/a	tests/lrm/ch06/consts.sv	LRM 6.20.6 text does not require an initializer for a module-level const; not an enforceable rule
@@ -223,12 +223,12 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.21	6.21-automatic-recursion	an automatic function may call itself recursively	sim	pass	pass	tests/lrm/ch06/scope.sv	
 6.21	6.21-for-loop-static-init-block	a local with an initializer inside a loop body is reinitialized on each iteration	sim	pass	pass	tests/lrm/ch06/scope.sv	
 6.21	6.21-fork-loop-var-capture	a for-loop variable used in a join_none fork is captured per iteration, so each branch sees its own value	sim	pass	pass	tests/lrm/ch06/scope.sv	
-6.21	6.21-hier-ref-static	a static function variable is reachable by hierarchical name and keeps its value	sim	fail	fail	tests/lrm/ch06/scope.sv	compile/run error: %Error-UNSUPPORTED: w_g1/scope/interp_6_21_hier_ref_static/p.sv:4:0: Unsupported in carcilator: hierarchical reference to 'hits' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 | native: com
+6.21	6.21-hier-ref-static	a static function variable is reachable by hierarchical name and keeps its value	sim	pass	pass	tests/lrm/ch06/scope.sv	
 6.21	6.21-loop-automatic-block	an automatic variable declared in a loop body is fresh on each iteration	sim	pass	pass	tests/lrm/ch06/scope.sv	
 6.21	6.21-module-automatic-lifetime	a module declared automatic makes its functions automatic	sim	pass	pass	tests/lrm/ch06/scope.sv	
 6.21	6.21-static-default	variables in a non-automatic function are static and keep their values across calls	sim	pass	pass	tests/lrm/ch06/scope.sv	
 6.21	6.21-static-in-automatic	a static local in an automatic function retains its value across calls	sim	pass	pass	tests/lrm/ch06/scope.sv	
-6.21	6.21-static-init-block-retains	a static local in a named loop block keeps its value across iterations	sim	fail	fail	tests/lrm/ch06/scope.sv	
+6.21	6.21-static-init-block-retains	a static local in a named loop block keeps its value across iterations	sim	pass	pass	tests/lrm/ch06/scope.sv	
 6.21	6.21-static-init-once	the initializer of a static local runs once, on the first call only	sim	pass	pass	tests/lrm/ch06/scope.sv	
 6.21	6.21-task-automatic	automatic task locals are reinitialized on each call	sim	pass	pass	tests/lrm/ch06/scope.sv	
 6.22	6.22-general	Type compatibility	sim	n/a	n/a		heading clause: its rules are the rows of its subclauses (6.22.1 ...)
@@ -252,7 +252,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.24.1	6.24.1-cast-4to2state	casting a four-state value to a two-state type maps its unknown bits to zero	sim	pass	pass	tests/lrm/ch06/cast.sv	
 6.24.1	6.24.1-cast-const	the const cast treats a variable as a constant inside an expression	sim	pass	pass	tests/lrm/ch06/cast.sv	
 6.24.1	6.24.1-cast-in-expr-ctx	casts widen operands before arithmetic so carries and shifted bits are kept	sim	pass	pass	tests/lrm/ch06/cast.sv	
-6.24.1	6.24.1-cast-real-shortreal	a shortreal cast of a real rounds to single precision	sim	fail	fail	tests/lrm/ch06/cast.sv	
+6.24.1	6.24.1-cast-real-shortreal	a shortreal cast of a real rounds to single precision	sim	pass	pass	tests/lrm/ch06/cast.sv	
 6.24.1	6.24.1-cast-real-to-bits	realtobits, bitstoreal and shortrealtobits convert between real values and raw bit patterns	api	pass	pass	tests/lrm/ch06/cast.sv	
 6.24.1	6.24.1-cast-sign	signed and unsigned casts reinterpret bits without changing width	sim	pass	pass	tests/lrm/ch06/cast.sv	
 6.24.1	6.24.1-cast-sign-ext	a signed cast of an 8-bit value sign-extends when assigned to a wider vector	sim	pass	pass	tests/lrm/ch06/cast.sv	
@@ -267,8 +267,8 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 6.24.2	6.24.2-dyn-cast-enum-from-enum	dynamic $cast between enum types succeeds only when the value names a member of the target	api	pass	pass	tests/lrm/ch06/cast.sv	
 6.24.2	6.24.2-dyn-cast-null	dynamic $cast of a null source succeeds and yields null	api	pass	pass	tests/lrm/ch06/cast.sv	
 6.24.2	6.24.2-dyn-cast-task-form	task form of $cast assigns a valid value to the target without returning a status	api	pass	pass	tests/lrm/ch06/cast.sv	
-6.24.3	6.24.3-bitstream-cast	bit-stream cast to an unpacked struct maps bytes to members in declaration order	sim	fail	fail	tests/lrm/ch06/cast.sv	compile/run error: %Error-UNSUPPORTED: w_g1/cast/interp_6_24_3_bitstream_cast/p.sv:7:9: Unsupported in carcilator: conversion from 'bit[15:0]' to 'struct{byte x;byte y;}r_6_24_3_bitstream_cast.s$2' |                     ... For error description see https://ve
-6.24.3	6.24.3-bitstream-cast-array	bit-stream cast to an unpacked fixed array of bytes unpacks bytes in element order	sim	fail	fail	tests/lrm/ch06/cast.sv	compile/run error: %Error-UNSUPPORTED: w_g1/cast/interp_6_24_3_bitstream_cast_array/p.sv:4:21: Unsupported in carcilator: conversion from 'int' to 'byte$[0:3]' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 |
-6.24.3	6.24.3-bitstream-cast-dynarray	bit-stream cast to a dynamic array sizes it to the source width in bytes	sim	fail	fail	tests/lrm/ch06/cast.sv	compile/run error: %Error-UNSUPPORTED: w_g1/cast/interp_6_24_3_bitstream_cast_dynarray/p.sv:5:21: Unsupported in carcilator: conversion from 'int' to 'byte$[]' |                     ... For error description see https://verilator.org/warn/UNSUPPORTED?v=5.053 |
+6.24.3	6.24.3-bitstream-cast	bit-stream cast to an unpacked struct maps bytes to members in declaration order	sim	pass	pass	tests/lrm/ch06/cast.sv	
+6.24.3	6.24.3-bitstream-cast-array	bit-stream cast to an unpacked fixed array of bytes unpacks bytes in element order	sim	pass	pass	tests/lrm/ch06/cast.sv	
+6.24.3	6.24.3-bitstream-cast-dynarray	bit-stream cast to a dynamic array sizes it to the source width in bytes	sim	pass	pass	tests/lrm/ch06/cast.sv	
 6.24.3	6.24.3-corpus	existing corpus coverage of this subclause (sv-tests, Verilator t_*; not an LRM-exhaustive probe)	sim	pass	pass	sv-tests 1 (interp 1/1, native 1/1): ch6/6.24.3--bitstream_cast.sv	Verilator-parity verdicts, sv-tests@b4b52ab
 6.25	6.25-param-type-class	a parameterized class with a type parameter specializes its member type per instance	sim	pass	pass	tests/lrm/ch06/cast.sv	

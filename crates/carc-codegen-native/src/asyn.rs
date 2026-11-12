@@ -153,6 +153,14 @@ impl<'a> Cx<'a> {
         }) {
             return true;
         }
+        // An event control on a local variable (`wait (obj.ev.triggered)`, `@(local_handle.ev)`)
+        // watches the local through the shared locals of a machine.
+        if body.blocks.iter().any(|b| {
+            matches!(&b.term, Terminator::Wait { event, .. }
+                if event.terms.iter().any(|t| matches!(t.place.root(), Some(Place::Local(..)))))
+        }) {
+            return true;
+        }
         for vd in body.values.iter() {
             match &vd.op {
                 Op::Disable(Target::ForkChildren | Target::Scope(_) | Target::Func(_)) => {
@@ -242,11 +250,29 @@ pub(crate) fn machine_src<'a>(
 /// Does any event control of the design watch a class field? Then every store to a class field
 /// (or other heap location) must notify the heap cell (`carc-interp` `store`).
 pub(crate) fn watches_heap(d: &carc_ir::Design) -> bool {
+    let has_classes = !d.classes.is_empty();
+    // `wait (cond)` over a class field, or (in a design with classes) a call that may read one.
+    let cond_reads_heap = |bodies: &carc_ir::IndexVec<carc_ir::BodyId, Body>,
+                           c: carc_ir::BodyId| {
+        bodies[c].values.iter().any(|vd| match &vd.op {
+            carc_ir::Op::Read(p) | carc_ir::Op::Triggered(p) => {
+                matches!(p.root(), Some(Place::ClassField(..)))
+            }
+            carc_ir::Op::Call { .. } => has_classes,
+            _ => false,
+        })
+    };
     let scan = |bodies: &carc_ir::IndexVec<carc_ir::BodyId, Body>| {
         bodies.iter().any(|b| {
-            b.blocks.iter().any(|bl| {
-                matches!(&bl.term, Terminator::Wait { event, .. }
-                    if event.terms.iter().any(|t| matches!(t.place.root(), Some(Place::ClassField(..) | Place::Local(..)))))
+            b.blocks.iter().any(|bl| match &bl.term {
+                Terminator::Wait { event, .. } => event.terms.iter().any(|t| {
+                    matches!(
+                        t.place.root(),
+                        Some(Place::ClassField(..) | Place::Local(..))
+                    )
+                }),
+                Terminator::WaitCond { cond_body, .. } => cond_reads_heap(bodies, *cond_body),
+                _ => false,
             })
         })
     };

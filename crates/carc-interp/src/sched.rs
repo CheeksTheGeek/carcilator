@@ -535,6 +535,23 @@ impl<'d> Interp<'d> {
         writes: &mut HashSet<usize>,
         seen: &mut HashSet<usize>,
     ) {
+        self.collect_rw_ex(owner, inst, body, reads, writes, seen, false);
+    }
+
+    /// [`Self::collect_rw`]; with `heap`, a read through an object handle (a class property, an
+    /// event of an object) adds the heap cell, which every store into the heap notifies, so a
+    /// condition over an object is re-evaluated when any object changes.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn collect_rw_ex(
+        &self,
+        owner: Owner,
+        inst: InstId,
+        body: &'d Body,
+        reads: &mut HashSet<usize>,
+        writes: &mut HashSet<usize>,
+        seen: &mut HashSet<usize>,
+        heap: bool,
+    ) {
         if !seen.insert(body as *const Body as usize) {
             return;
         }
@@ -550,6 +567,8 @@ impl<'d> Interp<'d> {
                     for r in roots {
                         if let Some(c) = self.root_cell_of(inst, pkg, r) {
                             reads.insert(c);
+                        } else if heap {
+                            reads.insert(self.heap_cell);
                         }
                     }
                 }
@@ -577,7 +596,7 @@ impl<'d> Interp<'d> {
                     if let Some((o, i, f)) = target {
                         let func = self.func_of(o, f);
                         let b = self.body_of(o, func.body);
-                        self.collect_rw(o, i, b, reads, writes, seen);
+                        self.collect_rw_ex(o, i, b, reads, writes, seen, heap);
                     }
                 }
                 _ => {}
@@ -1172,7 +1191,7 @@ impl<'d> Interp<'d> {
                     } else {
                         let (mut r, mut w, mut s) =
                             (HashSet::new(), HashSet::new(), HashSet::new());
-                        self.collect_rw(owner, inst, b, &mut r, &mut w, &mut s);
+                        self.collect_rw_ex(owner, inst, b, &mut r, &mut w, &mut s, true);
                         let mut cells: Vec<usize> = r.into_iter().collect();
                         cells.sort_unstable();
                         // Stay on this terminator: the thread re-evaluates the condition on wake.

@@ -62,3 +62,8 @@ PASS 15.5.4.wait_order-default-error
 PASS 15.5.4.wait_order-first-persistent
 # probe wait_order_second_not_persistent
 PASS 15.5.4.wait_order-second-not-persistent
+# probe triggered_class_event
+PASS 15.5.3.wait-triggered-class-event-blocking
+PASS 15.5.3.wait-triggered-class-event-nonblocking
+# probe triggered_local_handle
+PASS 15.5.3.wait-triggered-local-handle

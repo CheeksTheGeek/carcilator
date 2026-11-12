@@ -237,6 +237,21 @@ pub fn term_bits(cell: u32, edge: Edge, now: &BitVec, lsb: i64, width: u32) -> T
     }
 }
 
+/// A term on the heap cell that fires on every heap store (a condition over objects, which is
+/// re-evaluated at each one): its getter returns a fresh value each time.
+pub fn term_heap(heap: u32) -> Term {
+    let n = std::rc::Rc::new(std::cell::Cell::new(0u64));
+    term_loc(
+        heap,
+        Edge::Change,
+        Value::Void,
+        Getter::new(move |_| {
+            n.set(n.get() + 1);
+            Value::Bits(BitVec::from_u64(64, n.get()))
+        }),
+    )
+}
+
 /// A watched location inside a composite variable (`get` reads it from the cell's value) or in
 /// the heap (cell [`Kernel::heap_cell`]), currently `now`; `carc-interp`'s `event_terms` with a
 /// `Loc` that has steps.

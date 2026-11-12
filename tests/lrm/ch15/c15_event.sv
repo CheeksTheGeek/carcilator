@@ -312,3 +312,43 @@ module t;
   end
   initial begin #1 -> x; #1 -> y; end
 endmodule
+//// PROBE triggered_class_event
+class Cls;
+  event e;
+  task trig_b(); -> e; endtask
+  task trig_nb(); ->> e; endtask
+endclass
+module t;
+  Cls c;
+  int w1 = 0, w2 = 0, w3 = 0;
+  initial begin
+    c = new;
+    fork
+      begin wait (c.e.triggered); w1 = 1; end                    // woken by a blocking trigger
+      begin #5 c.trig_b(); end
+    join
+    #1;
+    fork
+      begin wait (c.e.triggered); w2 = 1; end                    // woken by a nonblocking trigger (NBA region)
+      begin #5 c.trig_nb(); end
+    join
+    chk("15.5.3.wait-triggered-class-event-blocking", w1 == 1);
+    chk("15.5.3.wait-triggered-class-event-nonblocking", w2 == 1);
+    $finish;
+  end
+endmodule
+//// PROBE triggered_local_handle
+class Cls;
+  event e;
+  task trig_nb(); ->> e; endtask
+endclass
+module t;
+  initial begin
+    Cls c;
+    c = new;
+    c.trig_nb();
+    wait (c.e.triggered);                                        // the nonblocking trigger happens in this time step
+    chk("15.5.3.wait-triggered-local-handle", $time == 0);
+    $finish;
+  end
+endmodule

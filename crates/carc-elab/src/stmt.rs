@@ -1753,7 +1753,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let v = self.expr(cond);
         let c = self.cond_bit(v);
         let mut places: Vec<Place> = Vec::new();
+        // `ev.triggered` (15.5.3): the condition changes when the event is triggered.
+        let mut events: Vec<Place> = Vec::new();
         for vd in self.b.body().values.iter().skip(first) {
+            if let carc_ir::Op::Triggered(p) = &vd.op {
+                if !events.contains(p) {
+                    events.push(p.clone());
+                }
+                continue;
+            }
             // `q.size()` reads the container through a method, not a plain read.
             let (carc_ir::Op::Read(p) | carc_ir::Op::Agg { target: p, .. }) = &vd.op else {
                 continue;
@@ -1781,6 +1789,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             w
         };
+        let ev_terms = events.into_iter().map(|place| carc_ir::EventTerm {
+            edge: carc_ir::Edge::Event,
+            place,
+            iff: None,
+        });
         let terms: Vec<carc_ir::EventTerm> = places
             .into_iter()
             .filter(|p| match p.root() {
@@ -1796,6 +1809,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 place,
                 iff: None,
             })
+            .chain(ev_terms)
             .collect();
         self.b.switch_to(wait_blk);
         self.b.wait(carc_ir::EventExpr { terms }, head);

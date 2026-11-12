@@ -490,8 +490,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         Some(v)
     }
 
-    /// `inst.cb.x <= v`: the synchronous drive of a clockvar of another instance (14.16): write
-    /// its drive variable and flag through the hierarchical path.
+    /// `inst.cb.x <= v` or `vif.cb.x <= v`: the synchronous drive of a clockvar of another
+    /// instance (14.16): write its drive variable and flag through the hierarchical path. A
+    /// virtual interface handle that can designate several instances selects the instance at
+    /// run time.
     fn hier_clockvar_drive(
         &mut self,
         lhs: sv_lang::Expression<'d>,
@@ -500,45 +502,78 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         val: impl FnOnce(&mut Self, carc_ir::TypeId) -> ValueId,
     ) -> Option<ValueId> {
         let sp = lhs.source_range();
-        let (t, tdef, name) = self.hier_target(sym, sp, None)?;
+        // The instances the clockvar can belong to; `handle` selects among them (entry `k` for
+        // handle `k + 1`).
+        let mut handle = None;
+        let owners: Vec<Option<usize>> = match self.vif_clockvar_owners(lhs, sym) {
+            Some((h, o)) => {
+                handle = h;
+                o.into_iter().map(Some).collect()
+            }
+            None => vec![None],
+        };
+        let mut targets = Vec::new();
+        for o in owners {
+            targets.push(self.hier_target(sym, sp, o)?);
+        }
         let all = self.cx.all;
-        let info = &all[tdef];
-        let var = *info.var_by_name.get(&name)?;
-        let it = info
+        let (_, tdef0, name0) = targets[0].clone();
+        let var0 = *all[tdef0].var_by_name.get(&name0)?;
+        let it0 = all[tdef0]
             .clocking
             .iter()
             .flat_map(|c| c.items.iter())
-            .find(|it| it.var == var)?;
-        let (dvar, driven, dir) = (it.out_var.unwrap_or(it.var), it.driven, it.dir);
-        let Some(driven) = driven else {
+            .find(|it| it.var == var0)?;
+        let (dvar0, dir) = (it0.out_var.unwrap_or(it0.var), it0.dir);
+        if it0.driven.is_none() {
             self.unsup(
                 sp,
                 &format!("drive of the {dir:?} clockvar '{}'", sym.name()),
             );
             return Some(self.b.uint(1, 0));
-        };
+        }
         if timed {
             self.unsup(sp, "intra-assignment delay in a clocking drive");
         }
-        let from = self.cx.info().rep_inst;
-        let path = |lw: &Self| {
-            if t == from {
-                Some(carc_ir::HierPath::here())
-            } else {
-                lw.cx.tree.rel_path(from, t)
-            }
-        };
-        let Some(p1) = path(self) else {
-            self.unsup(sp, "hierarchical clockvar drive");
-            return Some(self.b.uint(1, 0));
-        };
-        let p2 = p1.clone();
-        let ty = info.var_ty[dvar.index()];
+        let ty = all[tdef0].var_ty[dvar0.index()];
         let v = val(self, ty);
         self.set_loc(sp);
-        self.b.assign(Place::Hier(p1, dvar), v);
+        let from = self.cx.info().rep_inst;
         let one = self.b.uint(1, 1);
-        self.b.assign(Place::Hier(p2, driven), one);
+        let dispatch = handle.filter(|_| targets.len() > 1);
+        for (k, (t, tdef, name)) in targets.iter().enumerate() {
+            let info = &all[*tdef];
+            let var = *info.var_by_name.get(name)?;
+            let it = info
+                .clocking
+                .iter()
+                .flat_map(|c| c.items.iter())
+                .find(|it| it.var == var)?;
+            let (dvar, driven) = (it.out_var.unwrap_or(it.var), it.driven?);
+            let path = if *t == from {
+                Some(carc_ir::HierPath::here())
+            } else {
+                self.cx.tree.rel_path(from, *t)
+            };
+            let Some(p1) = path else {
+                self.unsup(sp, "hierarchical clockvar drive");
+                return Some(self.b.uint(1, 0));
+            };
+            let skip = dispatch.map(|h| {
+                let (go, next) = (self.b.new_block(), self.b.new_block());
+                let id = self.b.uint(32, k as u64 + 1);
+                let eq = self.b.bin(carc_ir::BinOp::Eq, h, id);
+                self.b.branch(eq, go, next);
+                self.b.switch_to(go);
+                next
+            });
+            self.b.assign(Place::Hier(p1.clone(), dvar), v);
+            self.b.assign(Place::Hier(p1, driven), one);
+            if let Some(next) = skip {
+                self.b.jump(next);
+                self.b.switch_to(next);
+            }
+        }
         Some(v)
     }
 }

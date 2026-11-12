@@ -8,10 +8,10 @@
 
 use crate::core::*;
 use crate::ffi::*;
-use carcilator_rt::native::bitvec::BitVec;
 use crate::names::{cb_name, const_type_name, method_name, obj_type_name, prop_name, val_name};
 use crate::value::{self, Delay, Format, Value, Vecval, VpiError};
 use carcilator_rt::FileLine;
+use carcilator_rt::native::bitvec::BitVec;
 use carcilator_rt::native::vpi::{self, Dir, VarKind};
 use std::cell::RefCell;
 use std::ffi::{CString, c_char, c_void};
@@ -279,8 +279,9 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
                 .map_or(std::ptr::null_mut(), |&i| new_handle(Kind::Const(i))),
             _ => std::ptr::null_mut(),
         },
-        vpiSysTfCall if object.is_null() && lrm() => crate::systf::current()
-            .map_or(std::ptr::null_mut(), |s| new_handle(Kind::SysTf(s))),
+        vpiSysTfCall if object.is_null() && lrm() => {
+            crate::systf::current().map_or(std::ptr::null_mut(), |s| new_handle(Kind::SysTf(s)))
+        }
         vpiUserSystf if matches!(kind, Some(Kind::SysTf(_))) && lrm() => match kind {
             Some(Kind::SysTf(s)) => crate::systf::reg_of_site(*s)
                 .map_or(std::ptr::null_mut(), |r| new_handle(Kind::UserSystf(r))),
@@ -384,7 +385,10 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             if crate::systf::nargs(*site) == 0 {
                 return std::ptr::null_mut();
             }
-            new_handle(Kind::ArgIter { site: *site, pos: 0 })
+            new_handle(Kind::ArgIter {
+                site: *site,
+                pos: 0,
+            })
         }
         vpiElement if lrm() => {
             // One packed dimension at a time (37.18 detail 3).
@@ -779,7 +783,9 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                 Some(Kind::UserSystf(r)) => Some(*r),
                 _ => None,
             };
-            return r.and_then(crate::systf::reg).map_or(vpiUndefined, |r| r.ftype);
+            return r
+                .and_then(crate::systf::reg)
+                .map_or(vpiUndefined, |r| r.ftype);
         }
         vpiDirection | vpiScalar | vpiVector | vpiSize | vpiSigned => {
             let v = match &kind {
@@ -1256,7 +1262,12 @@ pub extern "C" fn vpi_put_value(
         Kind::SysTf(site) => {
             // The value of a user system function (clause 38.34): 32 bits, `integer`.
             let bits = load_value_w(32, vp).and_then(|v| {
-                value::value_to_bits_w(32, VarKind::Bits, &|| "the system function value".into(), &v)
+                value::value_to_bits_w(
+                    32,
+                    VarKind::Bits,
+                    &|| "the system function value".into(),
+                    &v,
+                )
             });
             match bits {
                 Some(b) => crate::systf::put_ret(*site, b),

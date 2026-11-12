@@ -1061,7 +1061,11 @@ pub(crate) fn var_type(vh: &VarH) -> i32 {
     }
     if matches!(v.vkind, 12 | 13) && lrm() && vh.n_idx >= v.unpacked.len() + v.packed.len() {
         // The leaf element of a packed array of structs or unions (37.18 detail 3).
-        return if v.vkind == 12 { vpiStructVar } else { vpiUnionVar };
+        return if v.vkind == 12 {
+            vpiStructVar
+        } else {
+            vpiUnionVar
+        };
     }
     if vh.n_idx > v.unpacked.len() && vh.bit_w == 1 && !matches!(v.vkind, 12 | 13) {
         return vpiBitSelect;

@@ -1153,7 +1153,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             let var = (o.kind() == EK::NamedValue)
                 .then(|| {
                     let sym = o.referenced_symbol()?;
-                    self.cx.info().var_of.contains_key(&sym.id()).then(|| sym.name().to_string())
+                    self.cx
+                        .info()
+                        .var_of
+                        .contains_key(&sym.id())
+                        .then(|| sym.name().to_string())
                 })
                 .flatten();
             let konst = o.constant_value().is_some();
@@ -1166,7 +1170,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             } else if let Some(w) = self.b.types().bits_info(vt).map(|i| i.width) {
                 (v, w)
             } else {
-                self.unsup(sp, &format!("an argument of {name} that is neither a bit vector nor real"));
+                self.unsup(
+                    sp,
+                    &format!("an argument of {name} that is neither a bit vector nor real"),
+                );
                 return self.poison(ty);
             };
             desc.push(format!(
@@ -1207,7 +1214,10 @@ pub(crate) fn resolve_systf(d: &mut carc_ir::Design) {
                 let Op::SysCall(SysFn::Ignored(text), _) = &b.values[vid].op else {
                     continue;
                 };
-                let Some(rest) = text.strip_prefix(SYSTF).and_then(|r| r.strip_prefix('\u{1}')) else {
+                let Some(rest) = text
+                    .strip_prefix(SYSTF)
+                    .and_then(|r| r.strip_prefix('\u{1}'))
+                else {
                     continue;
                 };
                 let mut it = rest.splitn(2, '\u{1}');

@@ -5676,7 +5676,10 @@ for (ma{n}, mv{n}) in fa{n} {{",
                 // A user system task/function (`--vpi`): the VPI layer runs its `calltf` with
                 // the argument values; the function value is its `vpi_put_value` on the call.
                 let site = n.rsplit('\u{1}').next().unwrap_or("0");
-                let a: Vec<String> = vals.iter().map(|v| format!("{}.clone()", self.vn(*v))).collect();
+                let a: Vec<String> = vals
+                    .iter()
+                    .map(|v| format!("{}.clone()", self.vn(*v)))
+                    .collect();
                 let e = format!(
                     "ops::fit(carcilator_rt::native::vpi::systf_call({site}, {scope}, &[{}]), {w}, {four})",
                     a.join(", "),

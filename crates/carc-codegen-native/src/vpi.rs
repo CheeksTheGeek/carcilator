@@ -466,7 +466,9 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
                 );
                 continue;
             }
-            let Some(mut sh) = shape(d, var.ty) else { continue };
+            let Some(mut sh) = shape(d, var.ty) else {
+                continue;
+            };
             if lrm && !var.attrs.vpi_packed.is_empty() {
                 sh.packed = var.attrs.vpi_packed.clone();
             }

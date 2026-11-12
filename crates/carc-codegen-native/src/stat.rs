@@ -540,6 +540,8 @@ fn dual_unit(
     // body is rare and stays out of line (`CARC_NO_XINLINE=1` keeps the old attributes).
     let inline_fast = std::env::var_os("CARC_NO_XINLINE").is_none();
     let slow = slow.replacen(&head, &format!("fn {name}_s("), 1);
+    // wide variables filled piece by piece are held in a local and stored once (`CARC_NO_QACC=1` off)
+    let slow = crate::qacc::accumulate(&slow, name);
     let slow = if ticks.is_empty() {
         slow
     } else {

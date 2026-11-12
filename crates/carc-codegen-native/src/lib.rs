@@ -40,6 +40,7 @@ pub mod inline_rust;
 mod loopr;
 mod nbalatch;
 mod parity;
+mod qacc;
 mod qsplit;
 mod sparse;
 mod traceunroll;

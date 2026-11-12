@@ -1840,3 +1840,26 @@ fn a_profile_isolates_the_x_live_units_into_their_own_clusters() {
         sizes[1]
     );
 }
+
+/// lane v8-xbody: a wide four-state variable filled piece by piece in one body (the I-cache read mux of EL2: 8 part stores into a 284-bit
+/// `wb_dout_way_pre`) is held in a local `qa<N>` of the four-state body and stored (planes and X-present bit) once, where the stores each
+/// went to the planes in place with a `plane_nz` scan and a bit update. Native equals the interpreter with X and Z in the pieces;
+/// `CARC_NO_QACC=1` (generation time) keeps the stores in place, and the check that the local exists must fail then.
+#[test]
+fn a_wide_variable_filled_in_parts_is_accumulated_in_a_local() {
+    let _env = env_lock();
+    let name = "xbody_qacc";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(got.1.contains('x') && got.1.contains("n=9"), "{}", got.1);
+    let src = last_source();
+    assert!(
+        src.contains("let mut qa") && src.contains(".set_slice("),
+        "no accumulator local in the generated four-state body"
+    );
+}

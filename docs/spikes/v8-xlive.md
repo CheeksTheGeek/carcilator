@@ -101,7 +101,7 @@ which the slow sequence forbids (a slow cluster runs every unit of it). The brie
 
 | # | rule | result |
 |---|---|---|
-| (a) | backward liveness of unknown planes | not built: the four-state bodies are `Qn` plane arithmetic that LLVM already prunes where a plane is unused inside a body (`AND` with a constant 0, a select of a constant). What is left in the 304 M of `_s` is plane copies and AND-OR muxes of 284-bit values whose select is known only at run time (`rep(sel == k, 71) & data`): a run-time fact, not a static one. A dynamic "select known" variant would cut a fraction of `_s` (6.7 % of the run in all). |
+| (a) | backward liveness of unknown planes | not built: the four-state bodies are `Qn` plane arithmetic that LLVM already prunes where a plane is unused inside a body (`AND` with a constant 0, a select of a constant). What is left in the 334 M of `_s` is plane copies and AND-OR muxes of 284-bit values whose select is known only at run time (`rep(sel == k, 71) & data`): a run-time fact, not a static one. A dynamic "select known" variant would cut a fraction of `_s` (7.4 % of the run in all; an upper bound for any rule on them). |
 | (b) | once-per-change recompute | **per-unit input memo of the four-state body** (the static form of the brief: a unit whose every input plane equals that of its last four-state run, and which did no fast run since, stores what is already stored): implemented (`s.xmv[k]` valid flags cleared by every fast body of the unit, a static tuple of the input planes, units of the top definition that are combinational, effect-free and read only split two-plane scalars) and **measured, no gain**: all 13 385 units with a body of 300+ bytes 4.741 G (+5.0 %); 600+ bytes 4.618 G; 1 200+ 4.545 G; 2 500+ (80 units) 4.546 G, against 4.514 G; cycles 1.848 G (2 500+) / 1.892 G (1 200+) against 1.854 G. At 24-step clusters (where per-unit skipping should matter most) 5.273 G without, 5.456 G (300+) and 5.301 G (1 200+) with. The memo saves 84 M in `_s`/`_f` and pays 99 M: the tuple compare of a 284-bit variable is `bcmp` + `memcpy` (libc +44 M) and the wrapper adds to `dc_x` (+55 M). Removed from the tree (commit b82a81cb has it). |
 | (c1) | static X-live cone: the combinational fan-out of the variables that are X by construction (X literals, array-element reads: the RAM macros) isolated in clusters of 4 as `CARC_XLIVE` does from a profile | **the cone is the wrong set**: 47 seed variables give 8 193 of 14 688 steps (56 %) live; of the 649 units with 200+ four-state runs the cone holds 346 (recall 0.53, precision 0.04), **1.0 M of the 3.6 M slow unit runs are outside it** (X born by never-reset registers and X-derived nets that no literal seeds), the ones inside sit 10-20 combinational steps from a seed (a depth cut keeps 0.07 of the slow runs at depth 6, 0.35 at 12). The profile finds 605 units; no static closure does. Removed (commit b82a81cb). |
 | (c2) | cluster size at the default with the new text mapping (12 steps was chosen by v8-xpers) | 8: 2.050 G, 10: 1.843 G, **12: 1.785 G**, 14: 1.852 G, 16: 1.934 G (instr 4.512 / 4.429 / 4.514 / 4.768 / 4.994 G). 12 stays. |
@@ -148,4 +148,26 @@ it needs link arguments the harness does not pass).
 
 ## 6. Verification
 
-@@VERIFY@@
+Final tree: see `git log lane/v8-xlive` (code commits b82a81cb, 349e00c9, ab2b89ed; the numbers are of the generator binary built from 349e00c9 plus rustfmt).
+
+* `tests/xspec.rs` with `CARC_XB_CHECK=1`: **122 passed, 0 failed, 2 ignored** (the two new reducers included). Red with the rule's switch: `the_generated_main_remaps_its_text_onto_huge_pages`
+  with `CARC_NO_HUGE_TEXT=1` ("the generated main does not remap its text"). `the_x_census_and_unit_instruments_do_not_change_the_result` guards the instruments (native equals the
+  interpreter with them on; they appear in the source only when asked for). `crates/carcilator-rt/tests/hugetext.rs`: 3 tests (replacement of a range code runs from, the process
+  after remapping its own text, the run-time switch).
+* Scheduling-filter regress (401 tests), native and interpreter, with and without `CARC_REGRESS_LRM=1`, base a8de2158 run once: pass counts 256 / 288 (native LRM / compat) and 246 / 272
+  (interpreter LRM / compat) in both, **0 pass->fail, 0 fail->pass** in all four configs.
+* Generated code against the base (gen-only, `Cargo.toml`/`Cargo.lock`/`Vsim__ver.d` excluded): EL2 default, EL2 x0, EL2 `--two-state`, E902 default and BlackParrot 1x1 `--two-state` differ by
+  exactly one line, `carcilator_rt::hugetext::remap();` as the first statement of `main` (`diff`), nothing else.
+* stdout: every EL2 run (base, final, harness, x0) has md5 f07dfcb0 (finish line excluded); E902 cmark +iterations=20: b0ac9859 in both; BlackParrot dhry: equal.
+* `cargo fmt --all --check` and clippy `-D warnings` (workspace excluding carc-passes carc-ast carc-emit carc-sched, all targets, release): clean. `cargo test --release --no-fail-fast`: carc-codegen-native
+  692 passed, 0 failed, 4 ignored; carcilator-rt 122 passed, 0 failed, 1 ignored; carc-schedule 70 passed, 0 failed, 2 ignored.
+* Builds: EL2 harness builds 2 (default 4.51443 G, x0 4.32995 G; the free crates of the same generator output give 4.51433 G and 4.32985 G), E902 harness 1 (3.55392e11; free crate 3.55392e11);
+  BlackParrot 1x1 two-state: free crates only (base and final; the harness build was not run: the generated code differs from the base by the one line above and the free-crate run of both is in section
+  "Result"). Every other number is a free rebuild of a generated crate (gen-only: about 25 EL2 default outputs, 6 x0/two-state, 3 E902, 2 BlackParrot).
+* **Generated-crate build cost** (clean build of the crate with the harness flags, `perf stat -e instructions:u` over the whole `cargo build`: robust against the shared load; wall is not,
+  host load 17-22 during these): EL2 default 968.12 G -> 968.50 G compiler instructions (+0.04 %), wall 110.7 -> 97.6 s; E902 default 844.08 G -> 844.63 G (+0.07 %), wall 111.2 -> 105.3 s. The
+  rule changes the generated source by one line, so the build cost is the base's (v8-xlayout raised E902's by 15 %; nothing here moves it). Harness builds (4 CPUs, load 25): EL2 default 95.5 s,
+  EL2 x0 75.1 s.
+* Tooling kept out of the repository (scratch under /mnt/ssd/carc-lanes/v8-xlive, deleted at hand-back): `xcen.py`, `xcen2.py`, `xtab.py` (census and cluster join), `genb.sh`, `cycn.sh`/`cycg.sh`/`mc.py`
+  (interleaved cycles), `btime.sh`, `regcmp.sh`. The regress labels `base_icompat` and `fin_icompat` hit a Python `AF_UNIX path too long` in the driver (0 passes: not a result); the runs
+  quoted are the same configs under the shorter labels `b_icompat` and `f_icompat`.

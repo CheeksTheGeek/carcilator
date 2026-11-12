@@ -1284,7 +1284,9 @@ fn cold_names() -> bool {
 /// (24 000 bytes) is 168 M taken branches and -4 % cycles on EL2 at the LRM default, but the two-state EL2 (32-step clusters, 7 KB median)
 /// then runs 5 % slower: the bit tests of the walk are spread over the inlined bodies. `CARC_NO_DC_INLINE=1` (generation time) keeps the
 /// call. A cluster function whose text is over [`DC_INLINE_MAX`] bytes (`CARC_DC_INLINE_MAX=<n>` overrides it) stays a call, and so does
-/// every cluster that would take its dirty-walk word's inlined text over [`DW_INLINE_BUDGET`] (rustc time grows with the size of one function).
+/// every cluster that would take its dirty-walk word's inlined text over [`DW_INLINE_BUDGET`] (`CARC_DW_INLINE_BUDGET=<n>` overrides it): one
+/// walk function is one unit of LLVM work, so a word with 64 clusters of 6 KB is the long pole of the build (E902 at 600 000 bytes: build wall 57 s ->
+/// 112 s, +21 % compiler instructions; at 256 000: 95 s, +15 %, the same -2.7 % run instructions; at 128 000: 79 s, +5 %, -1.6 %; EL2: +6 %).
 fn dc_inline_on() -> bool {
     std::env::var_os("CARC_NO_DC_INLINE").is_none()
 }
@@ -1303,8 +1305,15 @@ fn dc_inline_max() -> usize {
         .unwrap_or(DC_INLINE_MAX)
 }
 
+fn dw_inline_budget() -> usize {
+    std::env::var("CARC_DW_INLINE_BUDGET")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(DW_INLINE_BUDGET)
+}
+
 /// The most generated source one dirty-walk word (64 clusters) takes by inlining.
-const DW_INLINE_BUDGET: usize = 600_000;
+const DW_INLINE_BUDGET: usize = 256_000;
 
 fn chunked(
     name: &str,
@@ -9549,7 +9558,7 @@ fn plan_with(
                 && dc_inline_on()
                 && cluster_steps() <= DC_INLINE_STEPS
                 && a.len() <= dc_inline_max()
-                && *dw_inl.entry(c / 64).or_default() + a.len() <= DW_INLINE_BUDGET
+                && *dw_inl.entry(c / 64).or_default() + a.len() <= dw_inline_budget()
             {
                 *dw_inl.entry(c / 64).or_default() += a.len();
                 "always"

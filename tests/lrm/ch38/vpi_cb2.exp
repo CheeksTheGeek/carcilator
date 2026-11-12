@@ -1,0 +1,5 @@
+PASS 38.36.end-of-compile-before-start-of-simulation
+PASS 38.36.at-start-of-sim-time-before-activity
+PASS 38.36.nba-synch-after-nonblocking-update
+PASS 38.36.error-callback-fires-on-vpi-error
+PASS 38.36.value-change-on-string-variable

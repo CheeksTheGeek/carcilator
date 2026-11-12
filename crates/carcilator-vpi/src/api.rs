@@ -297,7 +297,7 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
             _ => std::ptr::null_mut(),
         },
         vpiScope => match kind {
-            Some(Kind::Port(vi)) => {
+            Some(Kind::Port(vi) | Kind::IoDecl(vi)) => {
                 vpi::table().map_or(std::ptr::null_mut(), |t| scope_handle(t.vars[*vi].scope))
             }
             Some(Kind::Var(v)) => {
@@ -556,6 +556,16 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
                 _ => std::ptr::null_mut(),
             }
         }
+        vpiIODecl if lrm() => {
+            let Some(Kind::Scope(s)) = kind else {
+                return std::ptr::null_mut();
+            };
+            let items = scope_ports(*s);
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::IoIter { items, pos: 0 })
+        }
         vpiPort if lrm() => {
             let Some(Kind::Scope(s)) = kind else {
                 return std::ptr::null_mut();
@@ -619,6 +629,10 @@ pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
             *pos += 1;
             new_handle(Kind::Port(v))
         }),
+        Kind::IoIter { items, pos } => items.get(*pos).map(|&v| {
+            *pos += 1;
+            new_handle(Kind::IoDecl(v))
+        }),
         Kind::ArgIter { site, pos } => (*pos < crate::systf::nargs(*site)).then(|| {
             *pos += 1;
             new_handle(Kind::Arg {
@@ -675,6 +689,7 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                 Some(Kind::Var(v)) => var_type(v),
                 Some(Kind::GenArr { .. }) => vpiGenScopeArray,
                 Some(Kind::Port(_)) => vpiPort,
+                Some(Kind::IoDecl(_)) => vpiIODecl,
                 Some(Kind::Const(_)) => vpiConstant,
                 Some(Kind::SysTf(s)) => {
                     if crate::systf::is_func(*s) {
@@ -736,10 +751,15 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                     .map_or(0, |p| p as i32);
             }
         }
+        vpiPortType if matches!(kind, Some(Kind::Port(_))) && lrm() => return vpiPort,
+        vpiConnByName | vpiExplicitName if matches!(kind, Some(Kind::Port(_))) && lrm() => {
+            // Ports are not kept with their connection syntax: positional and implicit names.
+            return 0;
+        }
         vpiDirection | vpiScalar | vpiVector | vpiSize | vpiSigned
-            if matches!(kind, Some(Kind::Port(_))) =>
+            if matches!(kind, Some(Kind::Port(_) | Kind::IoDecl(_))) =>
         {
-            let Some(Kind::Port(vi)) = &kind else {
+            let Some(Kind::Port(vi) | Kind::IoDecl(vi)) = &kind else {
                 return vpiUndefined;
             };
             let Some(vh) = var_h(*vi) else {
@@ -842,8 +862,8 @@ pub extern "C" fn vpi_get_str(property: i32, object: vpiHandle) -> *mut c_char {
         (vpiFullName, Kind::GenArr { parent, base }) => {
             t.map(|t| format!("{}.{}", scope_fullname(&t.scopes[*parent].name), base))
         }
-        (vpiName, Kind::Port(vi)) => t.map(|t| t.vars[*vi].name.clone()),
-        (vpiFullName, Kind::Port(vi)) => t.map(|t| {
+        (vpiName, Kind::Port(vi) | Kind::IoDecl(vi)) => t.map(|t| t.vars[*vi].name.clone()),
+        (vpiFullName, Kind::Port(vi) | Kind::IoDecl(vi)) => t.map(|t| {
             let v = &t.vars[*vi];
             format!("{}.{}", scope_fullname(&t.scopes[v.scope].name), v.name)
         }),

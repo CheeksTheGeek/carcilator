@@ -83,6 +83,13 @@ pub enum Kind {
         parent: usize,
         base: String,
     },
+    /// An `io decl` (`vpiIODecl`, clause 37.13): the port variable `var` seen as its declaration.
+    IoDecl(usize),
+    /// The io decls of a module.
+    IoIter {
+        items: Vec<usize>,
+        pos: usize,
+    },
     /// Ports of a scope.
     PortIter {
         items: Vec<usize>,
@@ -365,6 +372,9 @@ pub fn set_error(level: i32, file: &str, line: i32, msg: String) {
         fatal(file, line, &message.to_string_lossy());
     }
     call_cbs(cbPLIError);
+    if lrm() {
+        call_cbs(cbError);
+    }
 }
 
 /// `Verilated::fatalOnVpiError(flag)`.
@@ -666,7 +676,18 @@ pub fn register_cb(
     mut var: Option<VarH>,
 ) -> Option<Registered> {
     let reason = data.reason;
+    // Reasons Verilator does not have (clause 38.36): `cbEndOfCompile`, `cbError`, `cbNBASynch`.
+    if lrm() && matches!(reason, cbEndOfCompile | cbError) {
+        let id = next_id();
+        cb_current_add(id, data, rust, None);
+        return Some(Registered { id, time: 0 });
+    }
     match reason {
+        cbNBASynch if lrm() => {
+            let id = next_id();
+            cb_current_add(id, data, rust, None);
+            Some(Registered { id, time: 0 })
+        }
         cbAfterDelay | cbAtEndOfSimTime | cbAtStartOfSimTime | cbReadOnlySynch
         | cbReadWriteSynch => {
             let abs = reason == cbAtStartOfSimTime || reason == cbAtEndOfSimTime;
@@ -947,6 +968,7 @@ pub fn call_value_cbs() -> bool {
 fn hook_start() {
     run_startup_routines();
     crate::systf::compile_all();
+    call_cbs(cbEndOfCompile);
     call_cbs(cbStartOfSimulation);
 }
 
@@ -962,6 +984,8 @@ fn hook_before_eval() {
 fn hook_after_eval() {
     call_value_cbs();
     call_cbs(cbAtEndOfSimTime);
+    // The model's non-blocking assignments of the step are done once `eval` returns.
+    call_cbs(cbNBASynch);
     call_cbs(cbReadWriteSynch);
 }
 

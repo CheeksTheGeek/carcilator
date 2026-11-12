@@ -121,6 +121,10 @@ pub struct SVpiSystfData {
 
 // Object types.
 pub const vpiOperation: i32 = 39;
+pub const vpiIODecl: i32 = 28;
+pub const vpiPortType: i32 = 611;
+pub const vpiConnByName: i32 = 21;
+pub const vpiExplicitName: i32 = 19;
 pub const vpiUnionVar: i32 = 619;
 pub const vpiElement: i32 = 743;
 pub const vpiSysFuncCall: i32 = 56;
@@ -228,8 +232,11 @@ pub const cbReadWriteSynch: i32 = 6;
 pub const cbReadOnlySynch: i32 = 7;
 pub const cbNextSimTime: i32 = 8;
 pub const cbAfterDelay: i32 = 9;
+pub const cbEndOfCompile: i32 = 10;
 pub const cbStartOfSimulation: i32 = 11;
 pub const cbEndOfSimulation: i32 = 12;
+pub const cbError: i32 = 13;
+pub const cbNBASynch: i32 = 30;
 pub const cbEnterInteractive: i32 = 21;
 pub const cbExitInteractive: i32 = 22;
 pub const cbInteractiveScopeChange: i32 = 23;

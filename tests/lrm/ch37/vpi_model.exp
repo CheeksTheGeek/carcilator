@@ -48,3 +48,6 @@ PASS 37.19.part-select
 PASS 37.80.callback-handle
 PASS 37.80.remove-callback
 PASS 37.2.free-object
+PASS 37.13.iodecl-iteration
+PASS 37.13.iodecl-properties
+PASS 37.14.port-type

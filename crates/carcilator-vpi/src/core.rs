@@ -698,8 +698,8 @@ pub fn cb_reason_remove(id: u64, reason: i32, time: u64) {
             e.valid = false;
             return;
         }
-        if let Some(e) = s.future.get_mut(&(time, id)) {
-            e.valid = false;
+        // A removed future callback no longer holds the simulation at its time.
+        if s.future.remove(&(time, id)).is_some() {
             return;
         }
         if let Some(e) = s.next.get_mut(&(time, id)) {

@@ -3110,10 +3110,10 @@ impl<'a> Fast<'a> {
                 let ws = write_sites.get(k).map(Vec::as_slice).unwrap_or(&[]);
                 let bad = !crate::stat::unsafe_dq("cfg")
                     && reads.iter().any(|(rb, rj)| {
-                    ws.iter().any(|(wb, wj)| {
-                        (wb == rb && wj < rj) || reach.get(wb).is_some_and(|s| s.contains(rb))
-                    })
-                });
+                        ws.iter().any(|(wb, wj)| {
+                            (wb == rb && wj < rj) || reach.get(wb).is_some_and(|s| s.contains(rb))
+                        })
+                    });
                 if bad {
                     ok.remove(k);
                 }
@@ -4867,7 +4867,9 @@ impl<'a> Fast<'a> {
                         for it in &l.items {
                             match it {
                                 carc_ir::CaseItem::Value(i) if *i == v => labels += 1,
-                                carc_ir::CaseItem::Range(a, b) if *a == v || *b == v => return false,
+                                carc_ir::CaseItem::Range(a, b) if *a == v || *b == v => {
+                                    return false;
+                                }
                                 _ => {}
                             }
                         }

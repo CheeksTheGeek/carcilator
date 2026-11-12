@@ -1051,7 +1051,10 @@ fn case_wildcard_items_do_not_cost_the_unit_its_fast_body() {
     let _ = reducer_locked("xe902_cfg", true);
     unsafe { std::env::remove_var("CARC_NO_XLABEL") };
     let old = last_source().matches("_f(s: &mut D0)").count();
-    assert!(fast > old, "{fast} fast bodies with the rule, {old} without it");
+    assert!(
+        fast > old,
+        "{fast} fast bodies with the rule, {old} without it"
+    );
 }
 
 #[test]

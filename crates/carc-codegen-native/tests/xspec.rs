@@ -2044,7 +2044,11 @@ fn unit_marks_skip_the_steps_of_a_ram_read_cone_whose_inputs_did_not_change() {
     );
     assert!(!off.contains("s.um["), "CARC_NO_UMARK=1 still marks units");
     // every cluster (no depth limit), the smallest steps included, and a cluster size that holds the whole chain
-    let all = run_with_switches("umark_cone", "um_all", &[("CARC_UMARK", "1"), ("CARC_UMARK_DEPTH", "1000")]);
+    let all = run_with_switches(
+        "umark_cone",
+        "um_all",
+        &[("CARC_UMARK", "1"), ("CARC_UMARK_DEPTH", "1000")],
+    );
     assert!(all.contains("s.um["));
     let big = run_with_switches(
         "umark_cone",

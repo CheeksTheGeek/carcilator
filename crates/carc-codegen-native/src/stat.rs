@@ -7567,7 +7567,8 @@ fn plan_with(
                 .unwrap_or(0);
             let ulog = std::env::var_os("CARC_UMARK_LOG").is_some();
             // the bit ranges every static unit may write of each top variable
-            let mut wranges: HashMap<usize, Vec<((usize, usize), Vec<(u64, u64)>)>> = HashMap::new();
+            type WRanges = HashMap<usize, Vec<((usize, usize), Vec<(u64, u64)>)>>;
+            let mut wranges: WRanges = HashMap::new();
             for u in &statics {
                 if insts[&u.inst].def != top_def || insts[&u.inst].path != "s" {
                     continue;
@@ -7614,18 +7615,27 @@ fn plan_with(
                     }
                     let key = (top_def.index(), u.unit.index());
                     if let Some((rd, wr)) = fn_io.get(&key)
-                        && rd.iter().any(|(pre, v, o)| pre == "s" && *o == top_def && is_arr(*v))
+                        && rd
+                            .iter()
+                            .any(|(pre, v, o)| pre == "s" && *o == top_def && is_arr(*v))
                     {
                         seeds.extend(
                             wr.iter()
-                                .filter(|(pre, v, o, _, _)| pre == "s" && *o == top_def && !is_arr(*v))
+                                .filter(|(pre, v, o, _, _)| {
+                                    pre == "s" && *o == top_def && !is_arr(*v)
+                                })
                                 .map(|(_, v, ..)| *v),
                         );
                     }
                 }
                 let mut frontier: Vec<usize> = Vec::new();
                 for v in &seeds {
-                    for &r in dirty_readers.as_ref().and_then(|m| m.get(v)).into_iter().flatten() {
+                    for &r in dirty_readers
+                        .as_ref()
+                        .and_then(|m| m.get(v))
+                        .into_iter()
+                        .flatten()
+                    {
                         if depth.insert(r, 1).is_none() {
                             frontier.push(r);
                         }
@@ -7637,8 +7647,14 @@ fn plan_with(
                     let mut next = Vec::new();
                     for i in frontier {
                         for v in ios[i].1.iter().filter_map(|x| var_of(x)) {
-                            for &r in dirty_readers.as_ref().and_then(|m| m.get(&v)).into_iter().flatten() {
-                                if let std::collections::hash_map::Entry::Vacant(e) = depth.entry(r) {
+                            for &r in dirty_readers
+                                .as_ref()
+                                .and_then(|m| m.get(&v))
+                                .into_iter()
+                                .flatten()
+                            {
+                                if let std::collections::hash_map::Entry::Vacant(e) = depth.entry(r)
+                                {
                                     e.insert(dd);
                                     next.push(r);
                                 }
@@ -7648,7 +7664,11 @@ fn plan_with(
                     frontier = next;
                 }
                 if ulog {
-                    eprintln!("UMSEEDS {} variables, {} steps reached", seeds.len(), depth.len());
+                    eprintln!(
+                        "UMSEEDS {} variables, {} steps reached",
+                        seeds.len(),
+                        depth.len()
+                    );
                 }
             }
             let mut plan = UmPlan::default();
@@ -7673,12 +7693,17 @@ fn plan_with(
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
                 let touches_wide = (cl_start[c]..cl_start[c + 1]).any(|i| {
-                    ios[i].0.iter().chain(ios[i].1.iter()).filter_map(|x| var_of(x)).any(|v| {
-                        crate::fast::qsplit_w(v)
-                            .or_else(|| nat_top.get(&v).copied())
-                            .unwrap_or(0)
-                            > 128
-                    })
+                    ios[i]
+                        .0
+                        .iter()
+                        .chain(ios[i].1.iter())
+                        .filter_map(|x| var_of(x))
+                        .any(|v| {
+                            crate::fast::qsplit_w(v)
+                                .or_else(|| nat_top.get(&v).copied())
+                                .unwrap_or(0)
+                                > 128
+                        })
                 });
                 let by_depth = dmin.is_some_and(|d| d <= max_depth);
                 let take = match wide_mode {
@@ -7701,9 +7726,11 @@ fn plan_with(
                     // number of guard tests and of wide (more than 128 bit) inputs
                     let mut slen = 0usize;
                     let mut slen_max = 0usize;
+                    #[allow(clippy::needless_range_loop)]
                     for i in lo..hi {
                         if let CombStep::Unit(u) = dsteps[i]
-                            && let Some(r) = dual_info.get(&(insts[&u.inst].def.index(), u.unit.index()))
+                            && let Some(r) =
+                                dual_info.get(&(insts[&u.inst].def.index(), u.unit.index()))
                         {
                             slen += r.slen;
                             slen_max = slen_max.max(r.slen);
@@ -7714,7 +7741,11 @@ fn plan_with(
                         .collect();
                     let wmax = ins
                         .iter()
-                        .map(|v| crate::fast::qsplit_w(*v).or_else(|| nat_top.get(v).copied()).unwrap_or(0))
+                        .map(|v| {
+                            crate::fast::qsplit_w(*v)
+                                .or_else(|| nat_top.get(v).copied())
+                                .unwrap_or(0)
+                        })
                         .max()
                         .unwrap_or(0);
                     let nwide = ins
@@ -7726,7 +7757,10 @@ fn plan_with(
                                 > 128
                         })
                         .count();
-                    let dmin = (lo..hi).filter_map(|i| depth.get(&i).copied()).min().unwrap_or(0);
+                    let dmin = (lo..hi)
+                        .filter_map(|i| depth.get(&i).copied())
+                        .min()
+                        .unwrap_or(0);
                     eprintln!(
                         "UMFEAT cluster {c} slen {slen} slen_max {slen_max} wmax {wmax} nwide {nwide} tests {} depth {dmin}",
                         fp.tests.len()
@@ -7748,7 +7782,9 @@ fn plan_with(
                             .and_then(|r| r.get(v))
                             .is_some_and(|rs| {
                                 let lw = (lo..hi).rev().find(|i| wvars[i - lo].contains(v));
-                                lw.is_some_and(|lw| rs.iter().any(|r| (lo..hi).contains(r) && *r < lw))
+                                lw.is_some_and(|lw| {
+                                    rs.iter().any(|r| (lo..hi).contains(r) && *r < lw)
+                                })
                             })
                 });
                 if back {
@@ -7758,6 +7794,7 @@ fn plan_with(
                     continue;
                 }
                 let mut ok = vec![false; hi - lo];
+                #[allow(clippy::needless_range_loop)]
                 for i in lo..hi {
                     let why = (|| -> Result<(), String> {
                         let CombStep::Unit(u) = dsteps[i] else {
@@ -7797,7 +7834,8 @@ fn plan_with(
                         }
                         if let Some(v) = rvars[i - lo].iter().find(|v| {
                             is_arr(**v)
-                                || crate::fast::quad_arr(d, top_def, carc_ir::VarId::new(**v)).is_some()
+                                || crate::fast::quad_arr(d, top_def, carc_ir::VarId::new(**v))
+                                    .is_some()
                                 || lazy.contains_key(*v)
                         }) {
                             return Err(format!("reads an array or lazy variable v{v}"));
@@ -7811,9 +7849,12 @@ fn plan_with(
                             }
                         }
                         for j in lo..i {
-                            if !ok[j - lo] && wvars[j - lo].intersection(&rvars[i - lo]).next().is_some()
+                            if !ok[j - lo]
+                                && wvars[j - lo].intersection(&rvars[i - lo]).next().is_some()
                             {
-                                return Err(format!("reads what the always-running step {j} writes"));
+                                return Err(format!(
+                                    "reads what the always-running step {j} writes"
+                                ));
                             }
                         }
                         Ok(())
@@ -7861,7 +7902,10 @@ fn plan_with(
             }
             plan.words = next_bit.div_ceil(64);
             if ulog || std::env::var_os("CARC_NATIVE_LOG").is_some() {
-                eprintln!("carc-native: unit marks: {n_steps} steps of {n_clusters} clusters, {} words", plan.words);
+                eprintln!(
+                    "carc-native: unit marks: {n_steps} steps of {n_clusters} clusters, {} words",
+                    plan.words
+                );
             }
             *um_plan.borrow_mut() = plan;
         }

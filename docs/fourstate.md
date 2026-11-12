@@ -1004,3 +1004,13 @@ a per-unit input memo of the four-state body (+5 % instructions, 13 385 units; n
 runs outside it) were measured and removed. One change lands: the generated `main` first replaces its own text mapping by a copy on transparent huge pages (`carcilator_rt::hugetext`,
 `mremap(MREMAP_FIXED)` at the same address, no privilege, `CARC_NO_HUGE_TEXT=1` leaves it out): iTLB second-level misses 4.8 M -> 0.56 M, EL2 default cycles -3.3 %
 (1.186x -> 1.146x of Verilator two-state), BlackParrot 1x1 two-state -4.0 %, E902 -1 %, x0 and two-state equal; instructions unchanged. The target (default below 1.0x) is not met.
+
+## Persistent X, writer-set unit marks (lane v9-xram)
+
+Full account: `docs/spikes/v9-xram.md`. The 27 RAM read-cone clusters of EL2 at the LRM default (0.56 G of 4.51 G instructions) are slow in every run because of X inputs that never change (RAM macro
+outputs, 0 of the X sources move) while a known input (the fetch address and enable pipeline) changes; 72.6 % of their 3.0 M unit runs have every input plane equal to the unit's previous run, and in 66 % of
+their runs an output really changes. One mechanism lands, **opt-in** (`CARC_UMARK=1`, `CARC_NO_UMARK=1` wins): a bit of `s.um` per dual-unit step of a cluster with a guarded slow sequence, set by the writers
+together with the reader cluster's dirty bit (`marks_parts` kind `"um"`) and by an earlier step of the same cluster that ran; the slow sequence runs a step only when its bit is up. It is exact (reducer
+`umark_cone.sv`, native equals the interpreter; two unsound switches show the reducer sees the defects) and with the 25 census clusters chosen it removes 81 M instructions (-1.8 %) and 4-5 % of the
+cycles; every choice a generator can make without a profile (body size, cone depth from the array-reading clocked units, wide variables) pays as much as it costs or less (+0.06 % to +9.4 % instructions).
+The generated code of every default configuration is byte-identical to the base; the target (EL2 default below 1.0x of Verilator two-state) is not met (1.148x).

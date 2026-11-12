@@ -1530,6 +1530,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if pb.locals.contains_key(&vec![s.id()]) {
                     return Some(vec![s.id()]);
                 }
+                // `local::name` of an inline constraint is the caller's, never a random member
+                if self.rand_recv.is_some() && self.span_is_local_qualified(e.source_range()) {
+                    return None;
+                }
                 let mut k = pb.prefix.clone();
                 k.push(s.id());
                 pb.tab.props.contains_key(&k).then_some(k)

@@ -173,3 +173,19 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE local_shared_base
+module t;
+  class Base; int sh = 4; endclass
+  class A extends Base; rand int x; endclass
+  class B extends Base; function int go(A a); return a.randomize() with { x == local::sh; }; endfunction
+    function int go2(A a); return a.randomize() with { x == sh; }; endfunction endclass
+  A a = new; B b = new; int ok = 1, ok2 = 1;
+  initial begin
+    b.sh = 11; a.sh = 7;
+    if (!b.go(a) || a.x != 11) ok = 0;
+    chk("18.7.1.local-names-caller-member-of-shared-base", ok);
+    if (!b.go2(a) || a.x != 7) ok2 = 0;
+    chk("18.7.names-resolve-into-object-first", ok2);
+    $finish;
+  end
+endmodule

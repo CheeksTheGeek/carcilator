@@ -1,0 +1,22 @@
+# probe obj_array_foreach
+PASS objarr.foreach-adjacent
+# probe inline_foreach
+PASS inline.foreach
+# probe unique_dyn
+PASS unique.dyn-array
+# probe impl_foreach_arrays
+PASS impl.foreach-parallel-arrays
+# probe dist_in_foreach
+PASS dist.foreach-range
+PASS dist.foreach-weights
+# probe param_class
+PASS param-class.constraints
+# probe func_clog2_bits
+PASS func.clog2-countones
+# probe solve_arrays
+PASS solve.size-before-array
+PASS solve.size-uniform
+# probe iface_virtual_class
+PASS virtual-class.randomize-through-base
+# probe nested_with_arrays
+PASS nested.with-array-sum

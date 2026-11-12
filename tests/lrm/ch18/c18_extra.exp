@@ -34,3 +34,6 @@ PASS ps.members-wide
 PASS seed.same-seed-same-seq
 PASS seed.reseed-replays
 PASS seed.urandom-replay
+# probe local_shared_base
+PASS 18.7.1.local-names-caller-member-of-shared-base
+PASS 18.7.names-resolve-into-object-first

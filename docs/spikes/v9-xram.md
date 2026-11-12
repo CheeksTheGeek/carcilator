@@ -153,6 +153,20 @@ selections are +1 % and +6.7 % in the sets measured, with the instruction counts
 
 ## 6. Verification
 
-Final tree: see `git log lane/v9-xram` (code commits acb9d3ff, c32bcd9c).
+Final tree: see `git log lane/v9-xram` (code commits acb9d3ff, c32bcd9c, 8f31e4c1).
 
-@@VERIFY@@
+* `tests/xspec.rs` with `CARC_XB_CHECK=1` (inside `cargo test --release --no-fail-fast -p carc-codegen-native`): xspec **124 passed, 0 failed, 2 ignored** (the two new reducers included); the whole crate 694 passed,
+  0 failed, 4 ignored. Red with the rule's switch: `unit_marks_skip_the_steps_of_a_ram_read_cone_whose_inputs_did_not_change` with `CARC_NO_UMARK=1` ("the cone's slow sequence has no unit marks");
+  `without_the_writers_or_consumers_the_unit_mark_reducer_fails` shows the reducer sees both unsound variants. `carcilator-rt` tests (the instrument counter of `quad.rs`): 122 passed, 0 failed, 1 ignored.
+  Not run: `carc-schedule` tests (the crate is untouched).
+* Scheduling-filter regress (401 tests), native and interpreter, with and without `CARC_REGRESS_LRM=1`, base d30448dc run once (`xtask regress`, `-j 4`): pass counts 258 / 290 (native LRM / compat)
+  and 248 / 274 (interpreter LRM / compat) in both, **0 pass->fail, 0 fail->pass** in all four configs.
+* Generated code against the base (gen-only, `Cargo.toml`/`Cargo.lock`/`Vsim__ver.d` excluded): EL2 LRM default, EL2 x0, EL2 `--two-state`, E902 default and BlackParrot 1x1 `--two-state` are **byte-identical**
+  (marks are opt-in). So x0, `--two-state`, E902 cmark and BlackParrot 1x1 are unchanged by construction, and so is the generated-crate build cost (compiler instructions: same source); no separate cycle
+  measurement was taken for them. With `CARC_UMARK=1` the other designs were not run (**NOT RUN**: E902 and BlackParrot with marks, the build cost of a marked crate).
+* stdout: every EL2 run above (base, the eight marked variants, the instrumented builds at +iterations=20 and 100) has the base's md5 (finish line excluded).
+* `cargo fmt --all --check` and clippy `-D warnings` (workspace excluding carc-passes carc-ast carc-emit carc-sched, all targets, release): clean.
+* Builds: EL2 4 harness-equivalent builds were not used; every number is a free rebuild of a generated crate of one generator output (gen-only: 24 EL2 outputs, 10 for the identity checks, 2 identity E902/BlackParrot
+  pairs). No harness build was run: the default generated code is the base's, so the harness figures of v8-xlive (EL2 default 4.51443 G, x0 4.32995 G, E902 3.55392e11) stand.
+* Tooling kept out of the repository (scratch under /mnt/ssd/carc-lanes/v9-xram, deleted at hand-back): `genb.sh`, `bgen.sh`, `runb.sh`, `cycn.sh` (interleaved cycles), `acct.py` / `xtab2.py` / `tab27.py` /
+  `writers.py` (census join and the cluster table), `ident.sh`, `regress.sh` / `regchain.sh` / `regcmp.sh`, `fin.sh`, `gates.sh`.

@@ -228,6 +228,9 @@ pub enum StrOp {
     Atohex,
     Atooct,
     Atobin,
+    /// `(s) -> int`, `atoi`/`atohex`/`atooct`/`atobin` as LRM 6.16.9 words it: the leading run of
+    /// digits and underscores, with no sign and no leading white space (radix 2, 8, 10 or 16).
+    AtoLrm(u8),
     /// `(s) -> real`
     Atoreal,
     /// `(s, i) -> byte`

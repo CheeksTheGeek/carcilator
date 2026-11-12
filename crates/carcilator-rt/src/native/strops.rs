@@ -61,6 +61,22 @@ pub fn atoi(x: &[u8], radix: u32) -> i64 {
     if neg { -v } else { v }
 }
 
+/// `atoi`/`atohex`/`atooct`/`atobin` as IEEE 1800-2023 6.16.9 words them: the leading run of digits
+/// and underscores; no sign, no leading white space.
+pub fn atoi_lrm(x: &[u8], radix: u32) -> i64 {
+    let mut v: i64 = 0;
+    for &b in x {
+        if b == b'_' {
+            continue;
+        }
+        match (b as char).to_digit(radix) {
+            Some(d) => v = v.wrapping_mul(i64::from(radix)).wrapping_add(i64::from(d)),
+            None => break,
+        }
+    }
+    v
+}
+
 /// `atoreal`.
 pub fn atoreal(x: &[u8]) -> f64 {
     String::from_utf8_lossy(x)

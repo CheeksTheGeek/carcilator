@@ -40,6 +40,8 @@ pub(crate) struct Mode {
     pub dump_lrm: bool,
     /// Clause 20/21 LRM text rules (see `ElabOptions::lrm_sysio`).
     pub lrm_sysio: bool,
+    /// LRM-strict rules where Verilator departs (see `ElabOptions::lrm_strict`).
+    pub lrm_strict: bool,
     /// IEEE 1800-2023 16.14.1 assertion semantics (see `ElabOptions::lrm_assertions`).
     pub lrm_assertions: bool,
     /// `--coverage`: covergroups write the coverage database at the end of the run.

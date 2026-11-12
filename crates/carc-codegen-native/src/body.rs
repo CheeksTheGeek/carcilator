@@ -3226,6 +3226,7 @@ impl<'a, 'b> Em<'a, 'b> {
             S::Atohex => num(format!("{H}::atoi(&{}, 16)", sarg(0)?)),
             S::Atooct => num(format!("{H}::atoi(&{}, 8)", sarg(0)?)),
             S::Atobin => num(format!("{H}::atoi(&{}, 2)", sarg(0)?)),
+            S::AtoLrm(r) => num(format!("{H}::atoi_lrm(&{}, {r})", sarg(0)?)),
             S::Atoreal => format!("{H}::atoreal(&{})", sarg(0)?),
             S::Getc => num(format!("{H}::getc(&{}, {})", sarg(0)?, iarg(1)?)),
             S::Putc => format!("{H}::putc({}, {}, {})", sarg(0)?, iarg(1)?, iarg(2)?),

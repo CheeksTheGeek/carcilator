@@ -5111,9 +5111,16 @@ for (ma{n}, mv{n}) in fa{n} {{",
                 } else {
                     ""
                 };
+                // the plain `$display`/`$write` keeps its direct form (descriptor-free designs generate what
+                // they always did); a descriptor goes through `Kernel::emit` (21.3.1)
+                let sink = if fdx == "None" {
+                    "match None { None | Some(1) => k.ctx.print(&s), Some(2) => { let _ = std::io::Write::write_all(&mut std::io::stderr(), &s); } Some(n) => k.files.write(n as u32, &s) }".to_string()
+                } else {
+                    format!("k.emit({fdx}, &s);")
+                };
                 let _ = writeln!(
                     self.out,
-                    "{{ let mut s = render(&k.ctx, {}, &{a}, {unit}, \"\", {scope}); {nl} k.emit({fdx}, &s); }}",
+                    "{{ let mut s = render(&k.ctx, {}, &{a}, {unit}, \"\", {scope}); {nl} {sink} }}",
                     rust_str(fmt)
                 );
             }

@@ -1665,7 +1665,7 @@ impl<W> Kernel<W> {
             self.ctx.print(s);
             return;
         };
-        let (out, err) = self.files.write(fd as u32, s);
+        let (out, err) = self.files.route(fd as u32, s);
         if out {
             self.ctx.print(s);
         }

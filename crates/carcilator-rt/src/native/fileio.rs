@@ -191,7 +191,7 @@ impl Files {
     /// Write to the files a descriptor names; returns whether it also names stdout and stderr
     /// (`32'h8000_0001`/`..._0002`, or bit 0 of a multichannel descriptor), which the caller
     /// prints.
-    pub fn write(&mut self, fd: u32, bytes: &[u8]) -> (bool, bool) {
+    pub fn route(&mut self, fd: u32, bytes: &[u8]) -> (bool, bool) {
         if fd & 0x8000_0000 != 0 {
             match fd & 0x7fff_ffff {
                 1 => return (true, false),
@@ -212,6 +212,11 @@ impl Files {
             }
         }
         (fd & 1 != 0, false)
+    }
+
+    /// Write to the files a descriptor names (the stdout and stderr streams are the caller's).
+    pub fn write(&mut self, fd: u32, bytes: &[u8]) {
+        let _ = self.route(fd, bytes);
     }
 
     /// `$fgets`: one line including its newline; marks the end of the file when it is hit.

@@ -163,16 +163,17 @@ build-error text per probe and the first compiler error of each `d*` design).
 
 | clause | topic | rules | pass / partial / fail / untested / n-a (interp = native) |
 |---|---|---|---|
-| 14 | Clocking blocks | 105 | 73 / 0 / 18 / 12 / 2 |
-| 15 | Interprocess synchronization (semaphore, mailbox, event) | 92 | 38 / 0 / 44 / 7 / 3 |
+| 14 | Clocking blocks | 113 | 105 / 0 / 1 / 5 / 2 |
+| 15 | Interprocess synchronization (semaphore, mailbox, event) | 121 | 115 / 0 / 0 / 3 / 3 |
 | 16 | Assertions | 213 | 146 / 0 / 3 / 61 / 3 |
 | 17 | Checkers | 70 | 59 / 2 / 3 / 4 / 2 |
 | 18 | Constrained random | 198 | 148 / 0 / 17 / 31 / 2 |
 | 19 | Functional coverage | 122 | 77 / 0 / 13 / 30 / 2 |
-| **all** | | **800** | **541 / 2 / 98 / 145 / 14** |
+| **all** | | **837** | **650 / 2 / 37 / 134 / 14** |
 
 `untested` rows are rules with no probe yet (listed, not hidden): deep multiclock/local-variable-flow rules in 16, the
 assume-based checker randomization in 17.
+Rows for chapters 14 and 15 were re-measured by lane v8-lrm1415 (see gaps 6 and 7); the other chapters keep their v8-lrmB numbers.
 Many `pass` rows are also carried by sv-tests (all 5 chapter-14 and 5 chapter-15 tests pass; chapter 16 25/52 and chapter 18
 57/134 native, per `docs/svtests.md`), and the Verilator `t_clocking*` family passes only 14 of 43 (native), which agrees with
 the gaps below.
@@ -216,21 +217,25 @@ the gaps below.
 5. **Checkers are not supported at all** (`module item Checker`): every checker rule fails except the declaration-time errors
    slang reports; `d17_free_*`, `d17_assign_input`, `d17_always_ff_blocking`, `d17_hier_ref_checker_var`, `d17_automatic_ref`
    are accepted (no diagnostics) [`ch17/c17_checker.sv::static_basic`].
-6. **Typeless `mailbox` methods and event semantics** (older testbenches): `mailbox mb; mb.num()/put()/get()/peek()/try_*` are
-   unsupported (`#(T)` mailboxes work) [`ch15/c15_mbx.sv::basic`]; `wait_order` unsupported [`ch15/c15_event.sv::wait_order_ok`];
-   `event == null`, `if (ev)`, `ev == ev2`, `ev.triggered` of a null event unsupported [`::event_eq`, `::null_event`];
-   event merge/reassign semantics wrong [`::merge`, `::reassign`]; an event passed to a task as argument or aliased by
-   `event e2 = e1;` never wakes the waiter (the run just ends) [`::alias_arg`]; `->> #5 e` unsupported [`::nb_trigger_delay`];
-   `class my_sem extends semaphore` hits an internal CIR verification failure [`ch15/c15_sem.sv::derive`]; a negative
-   `put()` raises no error [`::negative_put`].
-7. **Clocking blocks**: input skew greater than zero is unsupported (`input #2 d`, `default input #3`, `#500ps`) so every
-   probe using it fails to build [`ch14/c14_sample.sv::explicit_skew`]; `output negedge x` drives at the clock edge instead
-   of the negedge [`ch14/c14_drive.sv::skew_edge`]; `cb.bits[3:0] <= 5; cb.bits[7] <= 1` drives 8'h01 (the select is ignored)
-   [`::bit_slice`]; a clocking output to a net starts at 0 instead of `z` in the default two-state mode (correct with `--four-state`) [`::net_driver`]; `##(n+1)` / `##n` unsupported
-   [`c14_cycle.sv::expr`]; `cb.v <= ##2 x` unsupported [`::drive_cycle`, `c14_multi.sv::cycle_delays`]; `##0` right after
-   the clocking event suspends instead of continuing [`::zero_after_event`]; `default clocking name;` as a separate item,
-   `$global_clock` in a sub-hierarchy and a clocking block named through an interface (`b.cb.cmd <= ..`) are unsupported
-   [`::default_other_block`, `c14_misc.sv::global_hier`, `c14_iface.sv::iface_clocking_inside`].
+6. **Interprocess synchronization (15)**: refreshed by lane v8-lrm1415 on f9786e9a plus its fixes: every probe row passes in both
+   engines. The v8-lrmB rows for mailbox methods, `wait_order`, event null/compare/merge, `->> #5 e`, semaphore subclasses
+   and event arguments were stale (the features had landed since; the map was not rebuilt). Fixed in this lane: `wait_order`
+   let a first event that had already triggered in the time step fail the statement (15.5.4: only the first event may rely on the
+   persistent `triggered` state); `wait (obj.ev.triggered)` and `wait (obj.field == v)` over a class object never woke
+   (interpreter: no subscription on the heap cell; native: silently no subscription, and the generator refused a local handle).
+   Still untested: blocking `get/peek` with a non-equivalent variable type (run-time error text is tool-defined), a non-positive
+   mailbox bound, re-evaluation of `.triggered` controls (15.5.3). Still failing (Verilator `t_semaphore_killed_proc`): a
+   `kill`ed process blocked in `semaphore.get` keeps its ticket in the queue, so later waiters never run (`stdclass.rs`
+   queues tickets, not process handles; the fix needs a "process is dead" test in the ticket check).
+7. **Clocking blocks (14)**: refreshed likewise; all probe rows pass in both engines except `14.12.default-clocking-nested-module`
+   (sv-lang rejects `##1` in a module nested in the one that declares the default clocking; the front end is not ours).
+   Fixed in this lane: `@(inst.cb)` / `@(ifc.cb)` on a clocking block of another instance built a wait with no terms and fell
+   through at once (silently); blocks with the same clocking event now share one synchronization event (14.6); a synchronous drive
+   through a virtual interface handle (`vif.cb.x <= v`, also `virtual ifc.modport`, with one or several instances) was
+   unsupported. The Verilator `t_clocking*` rows that still fail are (a) LRM-conforming rejections where Verilator accepts or
+   expects other text (a concatenation as a drive target, a real-valued or non-cycle intra-assignment delay, `#1step;` as a statement), (b) tests whose golden is Verilator's own ordering of a race or its `--no-timing` mode
+   (`t_clocking_sched*`, `t_clocking_timing_off`), and `t_clocking_output_iface` (not examined), (c) assertions in classes (`t_clocking_class_cycle`), and (d) not examined: `output #1step` and fractional-skew rounding
+   (`t_clocking_skew_round`), whose rules the LRM leaves to the tool.
 8. **Deferred assertions** (`assert #0` / `assert final`): pending reports are not flushed when the process resumes in the same
    time step (the glitch case reports 1 failure, 0 expected), `ref` actuals are read at assertion time instead of in the
    Reactive/Postponed region [`ch16/c16_imm.sv::deferred_flush`, `::deferred_args`, `::deferred_final`].

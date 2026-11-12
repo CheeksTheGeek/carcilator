@@ -40,6 +40,9 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 14.9	14.9.iface-input-sample	iface input sample	sim	pass	pass	tests/lrm/ch14/c14_iface.sv::iface_program	
 14.9	14.9.iface-input-sample2	iface input sample2	sim	pass	pass	tests/lrm/ch14/c14_iface.sv::iface_program	
 14.9	14.9.iface-output-drive	iface output drive	sim	pass	pass	tests/lrm/ch14/c14_iface.sv::iface_program	
+14.9	14.9.vif-clocking-drive	vif clocking drive	sim	pass	pass	tests/lrm/ch14/c14_iface.sv::vif_clocking_drive	
+14.9	14.9.vif-clocking-drive-selects-instance	vif clocking drive selects instance	sim	pass	pass	tests/lrm/ch14/c14_iface.sv::vif_clocking_drive	
+14.9	14.9.vif-modport-clocking-drive	vif modport clocking drive	sim	pass	pass	tests/lrm/ch14/c14_iface.sv::vif_clocking_drive	
 14.10	14.10.block-event-after-sample	block event after sample	sim	pass	pass	tests/lrm/ch14/c14_misc.sv::block_event_order	
 14.10	14.10.block-event-observed	block event observed	sim	pass	pass	tests/lrm/ch14/c14_misc.sv::trigger_region	
 14.11	14.11.cycle-delay-1	cycle delay 1	sim	pass	pass	tests/lrm/ch14/c14_cycle.sv::literal	
@@ -52,7 +55,7 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 14.11	d14_cyc_intra_assign	cycle delay not legal as intra-assignment delay	diag	pass	pass	tests/lrm/ch14/d14_cyc_intra_assign.sv	first error: %Error: /root/carcilator/.claude/worktrees/v8-lrm1415/tests/lrm/ch14/d14_cyc_intra_assign.sv:4:14: intra-assig (front end shared by both engines)
 14.11	d14_no_default_cd	## with no default clocking	diag	pass	pass	tests/lrm/ch14/d14_no_default_cd.sv	first error: %Error: /root/carcilator/.claude/worktrees/v8-lrm1415/tests/lrm/ch14/d14_no_default_cd.sv:3:16: cycle delay ca (front end shared by both engines)
 14.12	14.12.default-clocking-by-name	default clocking by name	sim	pass	pass	tests/lrm/ch14/c14_cycle.sv::default_other_block	
-14.12	14.12.default-clocking-nested-module	default clocking nested module	sim	fail	fail	tests/lrm/ch14/c14_more.sv::default_nested_module	interp: build failed: %Error: /mnt/ssd/carc-lanes/v8-lrm1415/work/c14_more__default_nested_module.sv:9:19: cycle; native: build failed: %Error: /mnt/ssd/carc-lanes/v8-lrm1415/work/c14_more__default_nested_module.sv:9:19: cycle
+14.12	14.12.default-clocking-nested-module	default clocking nested module	sim	fail	fail	tests/lrm/ch14/c14_more.sv::default_nested_module	sv-lang (slang) rejects '##1' in the nested module: 'cycle delay cannot be used without a default clocking'; its lookup does not reach the enclosing module's default clocking (14.12). Front end is shared by both engines; fix belongs in the slang fork (not touched by this lane)
 14.12	14.12.default-clocking-same-scope	default clocking same scope	sim	pass	pass	tests/lrm/ch14/c14_more.sv::default_nested	
 14.12	d14_default_not_clocking	default clocking must name a clocking block	diag	pass	pass	tests/lrm/ch14/d14_default_not_clocking.sv	first error: %Error: /root/carcilator/.claude/worktrees/v8-lrm1415/tests/lrm/ch14/d14_default_not_clocking.sv:3:19: 'x' is  (front end shared by both engines)
 14.12	d14_default_not_inherited	a default clocking does not extend into instantiated modules	diag	pass	pass	tests/lrm/ch14/d14_default_not_inherited.sv	first error: %Error: /root/carcilator/.claude/worktrees/v8-lrm1415/tests/lrm/ch14/d14_default_not_inherited.sv:2:21: cycle  (front end shared by both engines)

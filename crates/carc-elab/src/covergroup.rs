@@ -141,6 +141,36 @@ fn opt_rhs<'d>(o: sv_lang::CoverageOption<'d>) -> Option<Expression<'d>> {
 
 /// A coverpoint whose expression has a type (an implicit coverpoint of a cross item that names
 /// no variable has none: Verilator drops it).
+/// A constant integer expression as a mathematical integer (sign-extended by its own type).
+fn cov_const_int(e: Expression<'_>) -> Option<i128> {
+    let e = cov_unconverted(e);
+    let (v, unk, w) = const_planes(e)?;
+    if unk != 0 {
+        return None;
+    }
+    let signed = e.expr_type().is_some_and(|t| t.is_signed());
+    Some(if signed && (1..128).contains(&w) && v >> (w - 1) & 1 == 1 {
+        (v as i128) - (1i128 << w)
+    } else {
+        v as i128
+    })
+}
+
+/// The `item` iterator of a bin `with` expression.
+fn cov_find_item<'d>(e: Expression<'d>) -> Option<Symbol<'d>> {
+    if e.kind() == EK::NamedValue
+        && let Some(s) = e.referenced_symbol()
+        && s.kind() == YK::Iterator
+    {
+        return Some(s);
+    }
+    e.as_sem_node()
+        .children()
+        .into_iter()
+        .filter_map(|c| c.as_expression())
+        .find_map(cov_find_item)
+}
+
 fn cov_cp_ok(cp: Symbol<'_>) -> bool {
     let Some(e) = cp.coverpoint_coverage_expr() else {
         return false;
@@ -1007,8 +1037,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             void,
         );
         let wild = flags & cov::BIN_WILDCARD != 0;
-        for v in b.coverage_bin_values() {
-            self.cov_bin_value(hv, cpi, v, w, signed, wild);
+        if let Some(we) = b.coverage_bin_with_expr() {
+            self.cov_with_values(hv, cpi, b, we, w, signed);
+        } else {
+            for v in b.coverage_bin_values() {
+                self.cov_bin_value(hv, cpi, v, w, signed, wild);
+            }
         }
         for set in b.coverage_bin_trans_sets() {
             self.cov_call_op(op::TSEQ, "", &[hv, cpi], void);
@@ -1035,6 +1069,85 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     self.cov_bin_value(hv, cpi, it, w, signed, false);
                 }
             }
+        }
+    }
+
+    /// The values of a bin with a `with (expr)` clause: every candidate value of the bin's
+    /// set (constant bounds) for which `expr` holds, with `item` bound to the candidate
+    /// (IEEE 1800-2023 19.5.1.1). The filter is lowered once per candidate, so it may read
+    /// covergroup arguments; each candidate is a `WRANGE` taken only when its filter is true.
+    fn cov_with_values(
+        &mut self,
+        hv: ValueId,
+        cpi: ValueId,
+        b: Symbol<'d>,
+        we: Expression<'d>,
+        w: u32,
+        signed: bool,
+    ) {
+        const MAX_CANDIDATES: i128 = 1 << 16;
+        let void = self.b.types().void();
+        let u128t = self.cov_u128();
+        let span = we.source_range();
+        let Some(item) = cov_find_item(we) else {
+            self.unsup(span, "covergroup bin with clause without an item reference");
+            return;
+        };
+        let Some((place, ity)) = self.sym_place(item, span) else {
+            return;
+        };
+        let mut cands: Vec<i128> = vec![];
+        let mut vals: Vec<Expression<'d>> = b.coverage_bin_values().collect();
+        if vals.is_empty() && b.coverage_bin_is_array() {
+            // `bins b[N] with (...)`: the values of the coverpoint itself.
+            if w >= 17 {
+                self.unsup(span, "covergroup bin with clause over a wide coverpoint");
+                return;
+            }
+            let (lo, hi) = if signed {
+                (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
+            } else {
+                (0, (1i128 << w) - 1)
+            };
+            cands.extend(lo..=hi);
+            vals.clear();
+        }
+        for v in vals {
+            let (lo, hi) = if v.kind() == EK::ValueRange {
+                let ops = v.operands();
+                let [l, r] = ops[..] else { continue };
+                (cov_const_int(l), cov_const_int(r))
+            } else {
+                let c = cov_const_int(v);
+                (c, c)
+            };
+            let (Some(lo), Some(hi)) = (lo, hi) else {
+                self.unsup(
+                    v.source_range(),
+                    "covergroup bin with clause over non-constant values",
+                );
+                return;
+            };
+            if hi < lo {
+                continue;
+            }
+            if hi - lo >= MAX_CANDIDATES || cands.len() as i128 + (hi - lo) >= MAX_CANDIDATES {
+                self.unsup(
+                    v.source_range(),
+                    "covergroup bin with clause over more than 65536 candidate values",
+                );
+                return;
+            }
+            cands.extend(lo..=hi);
+        }
+        for c in cands {
+            let k = self.cov_konst(c as u128);
+            let kv = self.fit(k, ity);
+            self.b
+                .write(place.clone(), kv, carc_ir::WriteKind::Blocking);
+            let cond = self.expr(we);
+            let cond = self.fit(cond, u128t);
+            self.cov_call_op(op::WRANGE, "", &[hv, cpi, k, k, cond], void);
         }
     }
 

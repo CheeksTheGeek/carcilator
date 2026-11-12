@@ -100,6 +100,9 @@ pub mod op {
     pub const WILDX: u16 = 35;
     /// args `[h]` -> the source line of the first pending illegal hit (0: none).
     pub const ILLLINE: u16 = 36;
+    /// args `[h, cp, lo, hi, cond]`: `RANGE`, taken only when `cond` is nonzero (one candidate
+    /// value of a bin's `with` clause, IEEE 1800-2023 19.5.1.1).
+    pub const WRANGE: u16 = 37;
 }
 
 /// `OPT` scope of the covergroup itself.
@@ -1545,7 +1548,10 @@ impl CovDb {
                 }
                 Ret::Void
             }
-            op::RANGE | op::WILD | op::WILDX | op::TSEQ | op::TITEM => {
+            op::RANGE | op::WRANGE | op::WILD | op::WILDX | op::TSEQ | op::TITEM => {
+                if opc == op::WRANGE && arg(4) == 0 {
+                    return Ret::Void;
+                }
                 if let Some(cp) = self
                     .inst(arg(0))
                     .and_then(|i| i.cps.get_mut(arg(1) as usize))
@@ -1561,7 +1567,7 @@ impl CovDb {
                     let _ = signed;
                     if let Some(d) = cp.decls.last_mut() {
                         match opc {
-                            op::RANGE => {
+                            op::RANGE | op::WRANGE => {
                                 if let Some(it) = d.seqs.last_mut().and_then(|s| s.last_mut()) {
                                     it.ranges.push((klo, khi));
                                 } else {

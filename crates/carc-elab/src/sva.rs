@@ -721,10 +721,24 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                             main_age = ra;
                         }
                         self.exit_age = ra;
-                        // IEEE 1800-2023 16.9.2: `empty ##n s` is `##(n-1) s`, `s ##n empty` is
-                        // `s ##(n-1) 1`, and `empty ##0 s` is `s`.
+                        // IEEE 1800-2023 16.9.2.1: `empty ##n s` is `##(n-1) s`, `s ##n empty` is
+                        // `s ##(n-1) 1`, and `empty ##0 s` and `s ##0 empty` do not match (the
+                        // `--verilator-compat` switch keeps the older `empty ##0 s` is `s`).
+                        let zero_empty_matches = !self.lw.cx.lrm_assertions();
                         if can_empty(l) {
                             for d in *min..=max.unwrap_or(*min) {
+                                if d == 0 && !zero_empty_matches {
+                                    // `empty ##[0:$] s` is `##[0:$] s` without the length-0 case.
+                                    if max.is_none()
+                                        && let Some(r) = self.build(g, rhs)
+                                    {
+                                        parts.push(self.leading(g, 0, None, r, None));
+                                    }
+                                    if max.is_none() {
+                                        break;
+                                    }
+                                    continue;
+                                }
                                 if let Some(r) = self.build(g, rhs) {
                                     parts.push(if d == 0 {
                                         r
@@ -740,6 +754,22 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                         }
                         if can_empty(rhs) {
                             for d in *min..=max.unwrap_or(*min) {
+                                if d == 0 && !zero_empty_matches {
+                                    if max.is_none()
+                                        && let Some(lf) = self.build(g, l)
+                                    {
+                                        let t = self.truth(g);
+                                        self.chain(g, lf.exit, 0, None, t.entry, None);
+                                        parts.push(Frag {
+                                            entry: lf.entry,
+                                            exit: t.exit,
+                                        });
+                                    }
+                                    if max.is_none() {
+                                        break;
+                                    }
+                                    continue;
+                                }
                                 if let Some(lf) = self.build(g, l) {
                                     if d == 0 {
                                         parts.push(lf);

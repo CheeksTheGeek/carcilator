@@ -1,0 +1,22 @@
+# probe empty_match
+PASS 16.9.2.1.empty-fused-with-b-never-matches
+PASS 16.9.2.1.optional-element-expands-to-or
+PASS 16.9.2.1.expansion-is-equivalent
+# probe lv_init
+PASS 16.10.declaration-assignment-initialises-each-attempt
+# probe prop_typed_formal
+PASS 16.12.18.typed-property-formal-cast-to-formal-type
+# probe prop_before_decl
+PASS 16.12.1.property-instantiated-before-declaration
+# probe places
+PASS 16.14.assertion-in-module
+PASS 16.14.assertion-in-generate-loop
+PASS 16.14.assertion-in-interface-like-instance
+PASS 16.14.assertion-in-always-with-inferred-clock
+PASS 16.14.6.procedural-under-if-inferred-clock
+# probe clocking_assert
+PASS 16.18.clocking-input-sampled-like-signal
+# probe proc_with_siblings
+PASS 16.14.6.procedural-assertion-with-sibling-statements
+# probe proc_initial_block
+PASS 16.14.6.procedural-in-initial-block-one-attempt

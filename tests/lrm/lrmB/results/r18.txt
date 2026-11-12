@@ -32,42 +32,42 @@ RULE c18_constraints__extern_constraint interp PASS 18.5.1.explicit-external-con
 c18_constraints__extern_constraint interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__extern_constraint native PASS 18.5.1.explicit-external-constraint
 c18_constraints__extern_constraint native PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_constraints__foreach interp FAIL 18.5.8.1.foreach-constraint
-c18_constraints__foreach interp PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_constraints__foreach native FAIL 18.5.8.1.foreach-constraint
-c18_constraints__foreach native PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_constraints__foreach_2d interp FAIL 18.5.8.1.foreach-multidimensional
-c18_constraints__foreach_2d interp PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_constraints__foreach_2d native FAIL 18.5.8.1.foreach-multidimensional
-c18_constraints__foreach_2d native PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_constraints__foreach_adjacent interp FAIL 18.5.8.1.foreach-index-arithmetic
-c18_constraints__foreach_adjacent interp PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_constraints__foreach_adjacent native FAIL 18.5.8.1.foreach-index-arithmetic
-c18_constraints__foreach_adjacent native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c18_constraints__foreach interp PASS 18.5.8.1.foreach-constraint
+c18_constraints__foreach interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__foreach native PASS 18.5.8.1.foreach-constraint
+c18_constraints__foreach native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__foreach_2d interp PASS 18.5.8.1.foreach-multidimensional
+c18_constraints__foreach_2d interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__foreach_2d native PASS 18.5.8.1.foreach-multidimensional
+c18_constraints__foreach_2d native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__foreach_adjacent interp PASS 18.5.8.1.foreach-index-arithmetic
+c18_constraints__foreach_adjacent interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__foreach_adjacent native PASS 18.5.8.1.foreach-index-arithmetic
+c18_constraints__foreach_adjacent native PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__foreach_dynamic interp PASS 18.5.8.1.foreach-dynamic-array
 c18_constraints__foreach_dynamic interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__foreach_dynamic native PASS 18.5.8.1.foreach-dynamic-array
 c18_constraints__foreach_dynamic native PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_constraints__function_in_constraint interp FAIL 18.5.12.function-call-in-constraint
-c18_constraints__function_in_constraint interp PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_constraints__function_in_constraint native FAIL 18.5.12.function-call-in-constraint
-c18_constraints__function_in_constraint native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c18_constraints__function_in_constraint interp PASS 18.5.12.function-call-in-constraint
+c18_constraints__function_in_constraint interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__function_in_constraint native PASS 18.5.12.function-call-in-constraint
+c18_constraints__function_in_constraint native PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__function_state_var interp PASS 18.5.12.function-no-args-in-constraint
 c18_constraints__function_state_var interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__function_state_var native PASS 18.5.12.function-no-args-in-constraint
 c18_constraints__function_state_var native PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_constraints__global_constraint interp FAIL 18.5.9.global-constraint-across-objects
-c18_constraints__global_constraint interp PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_constraints__global_constraint native FAIL 18.5.9.global-constraint-across-objects
-c18_constraints__global_constraint native PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_constraints__guard_value interp FAIL 18.5.13.guard-true-applies-constraint
-c18_constraints__guard_value interp PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_constraints__guard_value native FAIL 18.5.13.guard-true-applies-constraint
-c18_constraints__guard_value native PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_constraints__guards interp MISSING 18.5.13.guard-prevents-null-dereference
-c18_constraints__guards interp PASS=0 FAIL=0 MISSING=1 rc=1
-RULE c18_constraints__guards native MISSING 18.5.13.guard-prevents-null-dereference
-c18_constraints__guards native PASS=0 FAIL=0 MISSING=1 rc=1
+RULE c18_constraints__global_constraint interp PASS 18.5.9.global-constraint-across-objects
+c18_constraints__global_constraint interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__global_constraint native PASS 18.5.9.global-constraint-across-objects
+c18_constraints__global_constraint native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__guard_value interp PASS 18.5.13.guard-true-applies-constraint
+c18_constraints__guard_value interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__guard_value native PASS 18.5.13.guard-true-applies-constraint
+c18_constraints__guard_value native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__guards interp PASS 18.5.13.guard-prevents-null-dereference
+c18_constraints__guards interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__guards native PASS 18.5.13.guard-prevents-null-dereference
+c18_constraints__guards native PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__if_else interp PASS 18.5.7.if-else-both-branches-taken
 RULE c18_constraints__if_else interp PASS 18.5.7.if-else-constraint
 c18_constraints__if_else interp PASS=2 FAIL=0 MISSING=0 rc=0
@@ -78,8 +78,6 @@ RULE c18_constraints__if_else_chain interp PASS 18.5.7.if-else-if-chain
 c18_constraints__if_else_chain interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__if_else_chain native PASS 18.5.7.if-else-if-chain
 c18_constraints__if_else_chain native PASS=1 FAIL=0 MISSING=0 rc=0
-c18_constraints__iff interp BUILDFAIL(rc=1) %Error: /mnt/ssd/carc-lanes/v8-lrmB/w2/c18_constraints__iff.sv:4:43: expected ';'
-c18_constraints__iff native BUILDFAIL(rc=1) %Error: /mnt/ssd/carc-lanes/v8-lrmB/w2/c18_constraints__iff.sv:4:43: expected ';'
 RULE c18_constraints__implication interp PASS 18.5.6.implication-antecedent-false-free
 RULE c18_constraints__implication interp PASS 18.5.6.implication-holds
 c18_constraints__implication interp PASS=2 FAIL=0 MISSING=0 rc=0
@@ -98,6 +96,20 @@ RULE c18_constraints__inheritance interp PASS 18.5.2.constraint-inheritance-both
 c18_constraints__inheritance interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__inheritance native PASS 18.5.2.constraint-inheritance-both-apply
 c18_constraints__inheritance native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__inside_dollar interp PASS 18.5.3.inside-dollar-open-range
+c18_constraints__inside_dollar interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__inside_dollar native PASS 18.5.3.inside-dollar-open-range
+c18_constraints__inside_dollar native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__inside_set interp PASS 18.5.3.inside-all-items-reachable
+RULE c18_constraints__inside_set interp PASS 18.5.3.inside-set-and-ranges
+RULE c18_constraints__inside_set interp PASS 18.5.3.inside-with-state-variable-bounds
+RULE c18_constraints__inside_set interp PASS 18.5.3.not-inside
+c18_constraints__inside_set interp PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__inside_set native PASS 18.5.3.inside-all-items-reachable
+RULE c18_constraints__inside_set native PASS 18.5.3.inside-set-and-ranges
+RULE c18_constraints__inside_set native PASS 18.5.3.inside-with-state-variable-bounds
+RULE c18_constraints__inside_set native PASS 18.5.3.not-inside
+c18_constraints__inside_set native PASS=4 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__modulo_div interp PASS 18.5.arithmetic-div-mod
 c18_constraints__modulo_div interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__modulo_div native PASS 18.5.arithmetic-div-mod
@@ -106,10 +118,10 @@ RULE c18_constraints__mult_and_shifts interp PASS 18.5.arithmetic-multiplication
 c18_constraints__mult_and_shifts interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__mult_and_shifts native PASS 18.5.arithmetic-multiplication
 c18_constraints__mult_and_shifts native PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_constraints__no_solve_before interp FAIL 18.5.10.no-solve-before-joint-uniform
-c18_constraints__no_solve_before interp PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_constraints__no_solve_before native FAIL 18.5.10.no-solve-before-joint-uniform
-c18_constraints__no_solve_before native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c18_constraints__no_solve_before interp PASS 18.5.10.no-solve-before-joint-uniform
+c18_constraints__no_solve_before interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__no_solve_before native PASS 18.5.10.no-solve-before-joint-uniform
+c18_constraints__no_solve_before native PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__override interp PASS 18.5.2.same-name-constraint-overrides
 c18_constraints__override interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__override native PASS 18.5.2.same-name-constraint-overrides
@@ -118,10 +130,10 @@ RULE c18_constraints__pure_constraint interp PASS 18.5.2.pure-constraint-impleme
 c18_constraints__pure_constraint interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__pure_constraint native PASS 18.5.2.pure-constraint-implemented
 c18_constraints__pure_constraint native PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_constraints__reduction interp FAIL 18.5.8.2.array-reduction-sum
-c18_constraints__reduction interp PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_constraints__reduction native FAIL 18.5.8.2.array-reduction-sum
-c18_constraints__reduction native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c18_constraints__reduction interp PASS 18.5.8.2.array-reduction-sum
+c18_constraints__reduction interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__reduction native PASS 18.5.8.2.array-reduction-sum
+c18_constraints__reduction native PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__soft_basic interp PASS 18.5.14.soft-satisfied-when-feasible
 c18_constraints__soft_basic interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__soft_basic native PASS 18.5.14.soft-satisfied-when-feasible
@@ -150,18 +162,74 @@ RULE c18_constraints__solve_before interp PASS 18.5.10.solve-before-distribution
 c18_constraints__solve_before interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__solve_before native PASS 18.5.10.solve-before-distribution
 c18_constraints__solve_before native PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_constraints__static_constraint interp FAIL 18.5.11.static-constraint-mode-shared
-c18_constraints__static_constraint interp PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_constraints__static_constraint native FAIL 18.5.11.static-constraint-mode-shared
-c18_constraints__static_constraint native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c18_constraints__static_constraint interp PASS 18.5.11.static-constraint-mode-shared
+c18_constraints__static_constraint interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__static_constraint native PASS 18.5.11.static-constraint-mode-shared
+c18_constraints__static_constraint native PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__unique_list interp PASS 18.5.5.unique-scalar-list
 c18_constraints__unique_list interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_constraints__unique_list native PASS 18.5.5.unique-scalar-list
 c18_constraints__unique_list native PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_constraints__uniqueness interp PASS 18.5.5.unique-array
-c18_constraints__uniqueness interp PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_constraints__uniqueness native PASS 18.5.5.unique-array
-c18_constraints__uniqueness native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__enum_rand interp PASS 18.4.rand-enum-all-values-reached
+RULE c18_vars__enum_rand interp PASS 18.4.rand-enum-only-valid-values
+c18_vars__enum_rand interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__enum_rand native PASS 18.4.rand-enum-all-values-reached
+RULE c18_vars__enum_rand native PASS 18.4.rand-enum-only-valid-values
+c18_vars__enum_rand native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__null_handle interp PASS 18.4.null-rand-handle-ignored
+c18_vars__null_handle interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__null_handle native PASS 18.4.null-rand-handle-ignored
+c18_vars__null_handle native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__rand_array interp PASS 18.4.rand-dynamic-array-size-constraint
+RULE c18_vars__rand_array interp PASS 18.4.rand-fixed-array-elements-vary
+RULE c18_vars__rand_array interp PASS 18.4.rand-queue-size-constraint
+c18_vars__rand_array interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__rand_array native PASS 18.4.rand-dynamic-array-size-constraint
+RULE c18_vars__rand_array native PASS 18.4.rand-fixed-array-elements-vary
+RULE c18_vars__rand_array native PASS 18.4.rand-queue-size-constraint
+c18_vars__rand_array native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__rand_basic interp PASS 18.4.1.non-rand-var-untouched
+RULE c18_vars__rand_basic interp PASS 18.4.1.rand-var-varies
+RULE c18_vars__rand_basic interp PASS 18.4.1.randomize-succeeds
+c18_vars__rand_basic interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__rand_basic native PASS 18.4.1.non-rand-var-untouched
+RULE c18_vars__rand_basic native PASS 18.4.1.rand-var-varies
+RULE c18_vars__rand_basic native PASS 18.4.1.randomize-succeeds
+c18_vars__rand_basic native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__rand_object interp PASS 18.4.nonrand-object-handle-not-randomized
+RULE c18_vars__rand_object interp PASS 18.4.rand-object-member-randomized
+c18_vars__rand_object interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__rand_object native PASS 18.4.nonrand-object-handle-not-randomized
+RULE c18_vars__rand_object native PASS 18.4.rand-object-member-randomized
+c18_vars__rand_object native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__rand_real interp PASS 18.3.rand-real-range
+RULE c18_vars__rand_real interp PASS 18.3.rand-real-uniform
+c18_vars__rand_real interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__rand_real native PASS 18.3.rand-real-range
+RULE c18_vars__rand_real native PASS 18.3.rand-real-uniform
+c18_vars__rand_real native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__rand_struct interp PASS 18.4.rand-packed-struct-members
+c18_vars__rand_struct interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__rand_struct native PASS 18.4.rand-packed-struct-members
+c18_vars__rand_struct native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__randc_constrained interp PASS 18.4.2.randc-with-constraint-cycles
+c18_vars__randc_constrained interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__randc_constrained native PASS 18.4.2.randc-with-constraint-cycles
+c18_vars__randc_constrained native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__randc_cycle interp PASS 18.4.2.randc-permutation-per-cycle
+c18_vars__randc_cycle interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__randc_cycle native PASS 18.4.2.randc-permutation-per-cycle
+c18_vars__randc_cycle native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__signed_ranges interp PASS 18.4.signed-constraints
+c18_vars__signed_ranges interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__signed_ranges native PASS 18.4.signed-constraints
+c18_vars__signed_ranges native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__wide interp PASS 18.4.wide-variable-constraints
+RULE c18_vars__wide interp PASS 18.4.wide-variable-varies
+c18_vars__wide interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_vars__wide native PASS 18.4.wide-variable-constraints
+RULE c18_vars__wide native PASS 18.4.wide-variable-varies
+c18_vars__wide native PASS=2 FAIL=0 MISSING=0 rc=0
 RULE c18_methods__check_mode interp PASS 18.6.3.randomize-null-checks-satisfied
 RULE c18_methods__check_mode interp PASS 18.6.3.randomize-null-detects-violation
 RULE c18_methods__check_mode interp PASS 18.6.3.randomize-null-leaves-values
@@ -220,10 +288,14 @@ RULE c18_methods__inline_var_list interp PASS 18.11.randomize-arg-list-only-list
 c18_methods__inline_var_list interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_methods__inline_var_list native PASS 18.11.randomize-arg-list-only-listed-random
 c18_methods__inline_var_list native PASS=1 FAIL=0 MISSING=0 rc=0
-c18_methods__inline_var_nonrand interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c18_methods__inline_var_nonrand.sv:7:68: Unsupported in car
-c18_methods__inline_var_nonrand native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c18_methods__inline_var_nonrand.sv:7:68: Unsupported in car
-c18_methods__inline_var_with interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c18_methods__inline_var_with.sv:8:58: Unsupported in carcil
-c18_methods__inline_var_with native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c18_methods__inline_var_with.sv:8:58: Unsupported in carcil
+RULE c18_methods__inline_var_nonrand interp PASS 18.11.randomize-arg-makes-nonrand-var-random
+c18_methods__inline_var_nonrand interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_methods__inline_var_nonrand native PASS 18.11.randomize-arg-makes-nonrand-var-random
+c18_methods__inline_var_nonrand native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_methods__inline_var_with interp PASS 18.11.randomize-arg-with-constraint
+c18_methods__inline_var_with interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_methods__inline_var_with native PASS 18.11.randomize-arg-with-constraint
+c18_methods__inline_var_with native PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_methods__inline_with interp PASS 18.7.inline-with-adds-to-class-constraints
 c18_methods__inline_with interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_methods__inline_with native PASS 18.7.inline-with-adds-to-class-constraints
@@ -244,8 +316,10 @@ c18_methods__pre_post interp PASS=2 FAIL=0 MISSING=0 rc=0
 RULE c18_methods__pre_post native PASS 18.6.2.post-sees-new-value
 RULE c18_methods__pre_post native PASS 18.6.2.pre-then-post-order
 c18_methods__pre_post native PASS=2 FAIL=0 MISSING=0 rc=0
-c18_methods__rand_mode_array_elem interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c18_methods__rand_mode_array_elem.sv:8:5: Unsupported in ca
-c18_methods__rand_mode_array_elem native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c18_methods__rand_mode_array_elem.sv:8:5: Unsupported in ca
+RULE c18_methods__rand_mode_array_elem interp PASS 18.8.rand_mode-array-element
+c18_methods__rand_mode_array_elem interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_methods__rand_mode_array_elem native PASS 18.8.rand_mode-array-element
+c18_methods__rand_mode_array_elem native PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_methods__rand_mode_constraint_inactive interp PASS 18.8.inactive-var-acts-as-state-in-constraint
 c18_methods__rand_mode_constraint_inactive interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_methods__rand_mode_constraint_inactive native PASS 18.8.inactive-var-acts-as-state-in-constraint
@@ -270,6 +344,14 @@ RULE c18_methods__rand_mode_read interp PASS 18.8.rand_mode-getter
 c18_methods__rand_mode_read interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_methods__rand_mode_read native PASS 18.8.rand_mode-getter
 c18_methods__rand_mode_read native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_methods__return_value interp PASS 18.6.1.failure-leaves-values-unchanged
+RULE c18_methods__return_value interp PASS 18.6.1.randomize-returns-0-on-failure
+RULE c18_methods__return_value interp PASS 18.6.1.randomize-returns-1-on-success
+c18_methods__return_value interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_methods__return_value native PASS 18.6.1.failure-leaves-values-unchanged
+RULE c18_methods__return_value native PASS 18.6.1.randomize-returns-0-on-failure
+RULE c18_methods__return_value native PASS 18.6.1.randomize-returns-1-on-success
+c18_methods__return_value native PASS=3 FAIL=0 MISSING=0 rc=0
 RULE c18_methods__std_randomize interp PASS 18.12.std-randomize-succeeds
 RULE c18_methods__std_randomize interp PASS 18.12.std-randomize-with
 c18_methods__std_randomize interp PASS=2 FAIL=0 MISSING=0 rc=0
@@ -322,6 +404,12 @@ RULE c18_rng__randsequence_basic interp PASS 18.17.randsequence-productions-in-o
 c18_rng__randsequence_basic interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_rng__randsequence_basic native PASS 18.17.randsequence-productions-in-order
 c18_rng__randsequence_basic native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_rng__randsequence_break_return interp PASS 18.17.6.break-aborts-sequence
+RULE c18_rng__randsequence_break_return interp PASS 18.17.6.return-skips-rest-of-production
+c18_rng__randsequence_break_return interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_rng__randsequence_break_return native PASS 18.17.6.break-aborts-sequence
+RULE c18_rng__randsequence_break_return native PASS 18.17.6.return-skips-rest-of-production
+c18_rng__randsequence_break_return native PASS=2 FAIL=0 MISSING=0 rc=0
 RULE c18_rng__randsequence_case interp PASS 18.17.3.case-production
 RULE c18_rng__randsequence_case interp PASS 18.17.3.case-production-default
 c18_rng__randsequence_case interp PASS=2 FAIL=0 MISSING=0 rc=0
@@ -350,10 +438,14 @@ RULE c18_rng__randsequence_repeat interp PASS 18.17.4.repeat-production
 c18_rng__randsequence_repeat interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_rng__randsequence_repeat native PASS 18.17.4.repeat-production
 c18_rng__randsequence_repeat native PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_rng__randsequence_return_value interp FAIL 18.17.7.production-return-value
-c18_rng__randsequence_return_value interp PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_rng__randsequence_return_value native FAIL 18.17.7.production-return-value
-c18_rng__randsequence_return_value native PASS=0 FAIL=1 MISSING=0 rc=0
+RULE c18_rng__randsequence_return_value interp PASS 18.17.7.production-return-value
+c18_rng__randsequence_return_value interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_rng__randsequence_return_value native PASS 18.17.7.production-return-value
+c18_rng__randsequence_return_value native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_rng__randsequence_value_passing interp PASS 18.17.7.production-argument-passing
+c18_rng__randsequence_value_passing interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_rng__randsequence_value_passing native PASS 18.17.7.production-argument-passing
+c18_rng__randsequence_value_passing native PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_rng__randsequence_weights interp PASS 18.17.1.production-weights
 c18_rng__randsequence_weights interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_rng__randsequence_weights native PASS 18.17.1.production-weights
@@ -404,72 +496,242 @@ RULE c18_rng__urandom_range_single interp PASS 18.13.2.urandom_range-zero-max
 c18_rng__urandom_range_single interp PASS=1 FAIL=0 MISSING=0 rc=0
 RULE c18_rng__urandom_range_single native PASS 18.13.2.urandom_range-zero-max
 c18_rng__urandom_range_single native PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_rng__urandom_seed interp FAIL 18.13.1.urandom-seed-deterministic
+RULE c18_rng__urandom_seed interp PASS 18.13.1.urandom-seed-deterministic
 RULE c18_rng__urandom_seed interp PASS 18.13.1.urandom-seed-differs
-c18_rng__urandom_seed interp PASS=1 FAIL=1 MISSING=0 rc=0
-RULE c18_rng__urandom_seed native FAIL 18.13.1.urandom-seed-deterministic
+c18_rng__urandom_seed interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_rng__urandom_seed native PASS 18.13.1.urandom-seed-deterministic
 RULE c18_rng__urandom_seed native PASS 18.13.1.urandom-seed-differs
-c18_rng__urandom_seed native PASS=1 FAIL=1 MISSING=0 rc=0
-RULE c18_vars__enum_rand interp PASS 18.4.rand-enum-all-values-reached
-RULE c18_vars__enum_rand interp PASS 18.4.rand-enum-only-valid-values
-c18_vars__enum_rand interp PASS=2 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__enum_rand native PASS 18.4.rand-enum-all-values-reached
-RULE c18_vars__enum_rand native PASS 18.4.rand-enum-only-valid-values
-c18_vars__enum_rand native PASS=2 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__null_handle interp PASS 18.4.null-rand-handle-ignored
-c18_vars__null_handle interp PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__null_handle native PASS 18.4.null-rand-handle-ignored
-c18_vars__null_handle native PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__rand_array interp PASS 18.4.rand-dynamic-array-size-constraint
-RULE c18_vars__rand_array interp PASS 18.4.rand-fixed-array-elements-vary
-RULE c18_vars__rand_array interp PASS 18.4.rand-queue-size-constraint
-c18_vars__rand_array interp PASS=3 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__rand_array native PASS 18.4.rand-dynamic-array-size-constraint
-RULE c18_vars__rand_array native PASS 18.4.rand-fixed-array-elements-vary
-RULE c18_vars__rand_array native PASS 18.4.rand-queue-size-constraint
-c18_vars__rand_array native PASS=3 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__rand_basic interp PASS 18.4.1.non-rand-var-untouched
-RULE c18_vars__rand_basic interp PASS 18.4.1.rand-var-varies
-RULE c18_vars__rand_basic interp PASS 18.4.1.randomize-succeeds
-c18_vars__rand_basic interp PASS=3 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__rand_basic native PASS 18.4.1.non-rand-var-untouched
-RULE c18_vars__rand_basic native PASS 18.4.1.rand-var-varies
-RULE c18_vars__rand_basic native PASS 18.4.1.randomize-succeeds
-c18_vars__rand_basic native PASS=3 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__rand_object interp PASS 18.4.nonrand-object-handle-not-randomized
-RULE c18_vars__rand_object interp PASS 18.4.rand-object-member-randomized
-c18_vars__rand_object interp PASS=2 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__rand_object native PASS 18.4.nonrand-object-handle-not-randomized
-RULE c18_vars__rand_object native PASS 18.4.rand-object-member-randomized
-c18_vars__rand_object native PASS=2 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__rand_real interp PASS 18.3.rand-real-range
-RULE c18_vars__rand_real interp FAIL 18.3.rand-real-uniform
-c18_vars__rand_real interp PASS=1 FAIL=1 MISSING=0 rc=0
-RULE c18_vars__rand_real native PASS 18.3.rand-real-range
-RULE c18_vars__rand_real native FAIL 18.3.rand-real-uniform
-c18_vars__rand_real native PASS=1 FAIL=1 MISSING=0 rc=0
-RULE c18_vars__rand_struct interp FAIL 18.4.rand-packed-struct-members
-c18_vars__rand_struct interp PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_vars__rand_struct native FAIL 18.4.rand-packed-struct-members
-c18_vars__rand_struct native PASS=0 FAIL=1 MISSING=0 rc=0
-RULE c18_vars__randc_constrained interp PASS 18.4.2.randc-with-constraint-cycles
-c18_vars__randc_constrained interp PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__randc_constrained native PASS 18.4.2.randc-with-constraint-cycles
-c18_vars__randc_constrained native PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__randc_cycle interp PASS 18.4.2.randc-permutation-per-cycle
-c18_vars__randc_cycle interp PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__randc_cycle native PASS 18.4.2.randc-permutation-per-cycle
-c18_vars__randc_cycle native PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__signed_ranges interp PASS 18.4.signed-constraints
-c18_vars__signed_ranges interp PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__signed_ranges native PASS 18.4.signed-constraints
-c18_vars__signed_ranges native PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_vars__wide interp FAIL 18.4.wide-variable-constraints
-RULE c18_vars__wide interp PASS 18.4.wide-variable-varies
-c18_vars__wide interp PASS=1 FAIL=1 MISSING=0 rc=0
-RULE c18_vars__wide native FAIL 18.4.wide-variable-constraints
-RULE c18_vars__wide native PASS 18.4.wide-variable-varies
-c18_vars__wide native PASS=1 FAIL=1 MISSING=0 rc=0
+c18_rng__urandom_seed native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__assoc_rand interp PASS 18.4.associative-array-existing-elements-randomized
+c18_more__assoc_rand interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__assoc_rand native PASS 18.4.associative-array-existing-elements-randomized
+c18_more__assoc_rand native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__countbits_constraint interp PASS 18.5.12.countbits-in-constraint
+c18_more__countbits_constraint interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__countbits_constraint native PASS 18.5.12.countbits-in-constraint
+c18_more__countbits_constraint native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__foreach_dist interp PASS 18.5.8.1.foreach-dist
+c18_more__foreach_dist interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__foreach_dist native PASS 18.5.8.1.foreach-dist
+c18_more__foreach_dist native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__foreach_forms interp PASS 18.5.8.1.foreach-dynamic-array-size-and-index
+RULE c18_more__foreach_forms interp PASS 18.5.8.1.foreach-index-arithmetic-ordering
+RULE c18_more__foreach_forms interp PASS 18.5.8.1.foreach-queue-size-and-sum
+RULE c18_more__foreach_forms interp PASS 18.5.8.1.foreach-two-dimensions
+c18_more__foreach_forms interp PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c18_more__foreach_forms native PASS 18.5.8.1.foreach-dynamic-array-size-and-index
+RULE c18_more__foreach_forms native PASS 18.5.8.1.foreach-index-arithmetic-ordering
+RULE c18_more__foreach_forms native PASS 18.5.8.1.foreach-queue-size-and-sum
+RULE c18_more__foreach_forms native PASS 18.5.8.1.foreach-two-dimensions
+c18_more__foreach_forms native PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c18_more__foreach_nested_sub_array interp PASS 18.5.8.1.foreach-over-selected-sub-array-three-dimensions
+RULE c18_more__foreach_nested_sub_array interp PASS 18.5.8.1.foreach-over-selected-sub-array-two-dimensions
+c18_more__foreach_nested_sub_array interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__foreach_nested_sub_array native PASS 18.5.8.1.foreach-over-selected-sub-array-three-dimensions
+RULE c18_more__foreach_nested_sub_array native PASS 18.5.8.1.foreach-over-selected-sub-array-two-dimensions
+c18_more__foreach_nested_sub_array native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__foreach_objects interp PASS 18.5.9.foreach-over-object-array-global-constraint
+c18_more__foreach_objects interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__foreach_objects native PASS 18.5.9.foreach-over-object-array-global-constraint
+c18_more__foreach_objects native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__foreach_skip_dim interp PASS 18.5.8.1.foreach-omitted-loop-variables
+c18_more__foreach_skip_dim interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__foreach_skip_dim native PASS 18.5.8.1.foreach-omitted-loop-variables
+c18_more__foreach_skip_dim native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__foreach_state_array interp PASS 18.5.8.1.foreach-over-state-queue-and-dynamic-array
+RULE c18_more__foreach_state_array interp PASS 18.5.8.1.state-array-indexed-by-the-loop-variable-of-a-rand-array
+RULE c18_more__foreach_state_array interp PASS 18.5.8.1.state-arrays-unchanged-by-randomize
+c18_more__foreach_state_array interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_more__foreach_state_array native PASS 18.5.8.1.foreach-over-state-queue-and-dynamic-array
+RULE c18_more__foreach_state_array native PASS 18.5.8.1.state-array-indexed-by-the-loop-variable-of-a-rand-array
+RULE c18_more__foreach_state_array native PASS 18.5.8.1.state-arrays-unchanged-by-randomize
+c18_more__foreach_state_array native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_more__func_implicit_order interp PASS 18.5.12.function-argument-uniform
+RULE c18_more__func_implicit_order interp PASS 18.5.12.function-result-constrained
+c18_more__func_implicit_order interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__func_implicit_order native PASS 18.5.12.function-argument-uniform
+RULE c18_more__func_implicit_order native PASS 18.5.12.function-result-constrained
+c18_more__func_implicit_order native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__func_over_rand interp PASS 18.5.12.function-over-rand-argument
+c18_more__func_over_rand interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__func_over_rand native PASS 18.5.12.function-over-rand-argument
+c18_more__func_over_rand native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__func_this_nested interp PASS 18.5.12.function-in-sub-object-constraint-runs-on-sub-object
+c18_more__func_this_nested interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__func_this_nested native PASS 18.5.12.function-in-sub-object-constraint-runs-on-sub-object
+c18_more__func_this_nested native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__global_joint interp PASS 18.5.9.global-constraint-restricts-sub-object-variable
+c18_more__global_joint interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__global_joint native PASS 18.5.9.global-constraint-restricts-sub-object-variable
+c18_more__global_joint native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__global_three_levels interp PASS 18.5.9.global-constraint-three-levels
+c18_more__global_three_levels interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__global_three_levels native PASS 18.5.9.global-constraint-three-levels
+c18_more__global_three_levels native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__inline_names interp PASS 18.7.inline-names-resolve-into-object-first
+c18_more__inline_names interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__inline_names native PASS 18.7.inline-names-resolve-into-object-first
+c18_more__inline_names native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__inside_array interp PASS 18.5.3.inside-array-all-elements-reachable
+RULE c18_more__inside_array interp PASS 18.5.3.inside-array-and-open-range-set
+RULE c18_more__inside_array interp PASS 18.5.3.inside-dynamic-array-set
+RULE c18_more__inside_array interp PASS 18.5.3.inside-fixed-array-and-queue-in-set
+c18_more__inside_array interp PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c18_more__inside_array native PASS 18.5.3.inside-array-all-elements-reachable
+RULE c18_more__inside_array native PASS 18.5.3.inside-array-and-open-range-set
+RULE c18_more__inside_array native PASS 18.5.3.inside-dynamic-array-set
+RULE c18_more__inside_array native PASS 18.5.3.inside-fixed-array-and-queue-in-set
+c18_more__inside_array native PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c18_more__inside_open_ranges interp PASS 18.5.3.inside-dollar-low-and-high
+RULE c18_more__inside_open_ranges interp PASS 18.5.3.inside-dollar-upper-is-type-max-signed
+RULE c18_more__inside_open_ranges interp PASS 18.5.3.inside-dollar-with-state-bound
+c18_more__inside_open_ranges interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_more__inside_open_ranges native PASS 18.5.3.inside-dollar-low-and-high
+RULE c18_more__inside_open_ranges native PASS 18.5.3.inside-dollar-upper-is-type-max-signed
+RULE c18_more__inside_open_ranges native PASS 18.5.3.inside-dollar-with-state-bound
+c18_more__inside_open_ranges native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_more__null_check_arrays interp PASS 18.6.3.null-checker-array-element-violation
+RULE c18_more__null_check_arrays interp PASS 18.6.3.null-checker-holds
+RULE c18_more__null_check_arrays interp PASS 18.6.3.null-checker-scalar-violation-values-unchanged
+c18_more__null_check_arrays interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_more__null_check_arrays native PASS 18.6.3.null-checker-array-element-violation
+RULE c18_more__null_check_arrays native PASS 18.6.3.null-checker-holds
+RULE c18_more__null_check_arrays native PASS 18.6.3.null-checker-scalar-violation-values-unchanged
+c18_more__null_check_arrays native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_more__rand_packed_struct interp PASS 18.4.rand-packed-struct-array-element
+RULE c18_more__rand_packed_struct interp PASS 18.4.rand-packed-struct-member-constraints
+RULE c18_more__rand_packed_struct interp PASS 18.4.rand-packed-union-member-constraint
+c18_more__rand_packed_struct interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_more__rand_packed_struct native PASS 18.4.rand-packed-struct-array-element
+RULE c18_more__rand_packed_struct native PASS 18.4.rand-packed-struct-member-constraints
+RULE c18_more__rand_packed_struct native PASS 18.4.rand-packed-union-member-constraint
+c18_more__rand_packed_struct native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_more__rand_unpacked_struct interp PASS 18.4.unpacked-struct-nonrand-member-untouched
+RULE c18_more__rand_unpacked_struct interp PASS 18.4.unpacked-struct-rand-member-constraint
+c18_more__rand_unpacked_struct interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__rand_unpacked_struct native PASS 18.4.unpacked-struct-nonrand-member-untouched
+RULE c18_more__rand_unpacked_struct native PASS 18.4.unpacked-struct-rand-member-constraint
+c18_more__rand_unpacked_struct native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__randc_multi interp PASS 18.4.2.randc-three-bit-full-cycles-two-vars
+RULE c18_more__randc_multi interp PASS 18.4.2.randc-two-bit-full-cycles-two-vars
+c18_more__randc_multi interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__randc_multi native PASS 18.4.2.randc-three-bit-full-cycles-two-vars
+RULE c18_more__randc_multi native PASS 18.4.2.randc-two-bit-full-cycles-two-vars
+c18_more__randc_multi native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__randcase_big interp PASS 18.16.randcase-weights-above-32-bits
+c18_more__randcase_big interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__randcase_big native PASS 18.16.randcase-weights-above-32-bits
+c18_more__randcase_big native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__randomize_args interp PASS 18.11.randomize-args-only-listed-vars-random
+RULE c18_more__randomize_args interp PASS 18.11.randomize-args-with-inline-constraints
+c18_more__randomize_args interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__randomize_args native PASS 18.11.randomize-args-only-listed-vars-random
+RULE c18_more__randomize_args native PASS 18.11.randomize-args-with-inline-constraints
+c18_more__randomize_args native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__randsequence_more interp PASS 18.17.2.weights
+RULE c18_more__randsequence_more interp PASS 18.17.4.repeat
+RULE c18_more__randsequence_more interp PASS 18.17.5.rand-join-all-productions-once
+RULE c18_more__randsequence_more interp PASS 18.17.7.production-return-value-assigned
+RULE c18_more__randsequence_more interp PASS 18.17.basic-sequence-order
+c18_more__randsequence_more interp PASS=5 FAIL=0 MISSING=0 rc=0
+RULE c18_more__randsequence_more native PASS 18.17.2.weights
+RULE c18_more__randsequence_more native PASS 18.17.4.repeat
+RULE c18_more__randsequence_more native PASS 18.17.5.rand-join-all-productions-once
+RULE c18_more__randsequence_more native PASS 18.17.7.production-return-value-assigned
+RULE c18_more__randsequence_more native PASS 18.17.basic-sequence-order
+c18_more__randsequence_more native PASS=5 FAIL=0 MISSING=0 rc=0
+RULE c18_more__reduce_ops interp PASS 18.5.8.2.and-reduction
+RULE c18_more__reduce_ops interp PASS 18.5.8.2.or-reduction
+RULE c18_more__reduce_ops interp PASS 18.5.8.2.product-with
+RULE c18_more__reduce_ops interp PASS 18.5.8.2.xor-reduction
+c18_more__reduce_ops interp PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c18_more__reduce_ops native PASS 18.5.8.2.and-reduction
+RULE c18_more__reduce_ops native PASS 18.5.8.2.or-reduction
+RULE c18_more__reduce_ops native PASS 18.5.8.2.product-with
+RULE c18_more__reduce_ops native PASS 18.5.8.2.xor-reduction
+c18_more__reduce_ops native PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c18_more__reduce_sum interp PASS 18.5.8.2.sum-of-int-array
+RULE c18_more__reduce_sum interp PASS 18.5.8.2.sum-with-item-widened
+c18_more__reduce_sum interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__reduce_sum native PASS 18.5.8.2.sum-of-int-array
+RULE c18_more__reduce_sum native PASS 18.5.8.2.sum-with-item-widened
+c18_more__reduce_sum native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__reduce_sum_width interp PASS 18.5.8.2.sum-is-element-width-wraps
+c18_more__reduce_sum_width interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__reduce_sum_width native PASS 18.5.8.2.sum-is-element-width-wraps
+c18_more__reduce_sum_width native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__seed_replay interp PASS 18.13.3.different-seeds-different-sequences
+RULE c18_more__seed_replay interp PASS 18.13.3.same-srandom-same-randomize-sequence
+RULE c18_more__seed_replay interp PASS 18.13.3.srandom-reseeds-to-the-same-sequence
+RULE c18_more__seed_replay interp PASS 18.13.4.set-randstate-replays
+c18_more__seed_replay interp PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c18_more__seed_replay native PASS 18.13.3.different-seeds-different-sequences
+RULE c18_more__seed_replay native PASS 18.13.3.same-srandom-same-randomize-sequence
+RULE c18_more__seed_replay native PASS 18.13.3.srandom-reseeds-to-the-same-sequence
+RULE c18_more__seed_replay native PASS 18.13.4.set-randstate-replays
+c18_more__seed_replay native PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c18_more__seed_urandom interp PASS 18.13.1.urandom-seed-restarts-the-thread-sequence
+RULE c18_more__seed_urandom interp PASS 18.13.2.urandom-range-swaps-reversed-bounds
+RULE c18_more__seed_urandom interp PASS 18.13.5.process-srandom-reproduces
+c18_more__seed_urandom interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_more__seed_urandom native PASS 18.13.1.urandom-seed-restarts-the-thread-sequence
+RULE c18_more__seed_urandom native PASS 18.13.2.urandom-range-swaps-reversed-bounds
+RULE c18_more__seed_urandom native PASS 18.13.5.process-srandom-reproduces
+c18_more__seed_urandom native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_more__soft_chain interp PASS 18.5.13.1.later-soft-higher-priority-when-conflicting
+RULE c18_more__soft_chain interp PASS 18.5.13.1.soft-derived-overrides-base
+RULE c18_more__soft_chain interp PASS 18.5.13.1.soft-inline-overrides-class
+RULE c18_more__soft_chain interp PASS 18.5.13.hard-overrides-all-soft
+RULE c18_more__soft_chain interp PASS 18.5.13.soft-base
+c18_more__soft_chain interp PASS=5 FAIL=0 MISSING=0 rc=0
+RULE c18_more__soft_chain native PASS 18.5.13.1.later-soft-higher-priority-when-conflicting
+RULE c18_more__soft_chain native PASS 18.5.13.1.soft-derived-overrides-base
+RULE c18_more__soft_chain native PASS 18.5.13.1.soft-inline-overrides-class
+RULE c18_more__soft_chain native PASS 18.5.13.hard-overrides-all-soft
+RULE c18_more__soft_chain native PASS 18.5.13.soft-base
+c18_more__soft_chain native PASS=5 FAIL=0 MISSING=0 rc=0
+RULE c18_more__soft_contained_objects interp PASS 18.5.13.1.container-soft-beats-contained-soft
+RULE c18_more__soft_contained_objects interp PASS 18.5.13.1.container-soft-beats-two-level-contained-soft
+RULE c18_more__soft_contained_objects interp PASS 18.5.13.1.later-contained-handle-wins
+c18_more__soft_contained_objects interp PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_more__soft_contained_objects native PASS 18.5.13.1.container-soft-beats-contained-soft
+RULE c18_more__soft_contained_objects native PASS 18.5.13.1.container-soft-beats-two-level-contained-soft
+RULE c18_more__soft_contained_objects native PASS 18.5.13.1.later-contained-handle-wins
+c18_more__soft_contained_objects native PASS=3 FAIL=0 MISSING=0 rc=0
+RULE c18_more__soft_disable_forms interp PASS 18.5.13.2.disable-soft-removes-lower-priority-only
+c18_more__soft_disable_forms interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__soft_disable_forms native PASS 18.5.13.2.disable-soft-removes-lower-priority-only
+c18_more__soft_disable_forms native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__solve_before_dist interp PASS 18.5.10.solve-s-before-x-uniform-s
+RULE c18_more__solve_before_dist interp PASS 18.5.10.solve-x-before-s-x-uniform
+c18_more__solve_before_dist interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__solve_before_dist native PASS 18.5.10.solve-s-before-x-uniform-s
+RULE c18_more__solve_before_dist native PASS 18.5.10.solve-x-before-s-x-uniform
+c18_more__solve_before_dist native PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__solve_before_list interp PASS 18.5.10.solve-lists-order-and-constraint
+c18_more__solve_before_list interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__solve_before_list native PASS 18.5.10.solve-lists-order-and-constraint
+c18_more__solve_before_list native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__std_randomize_aggr interp PASS 18.12.std-randomize-dynamic-array
+RULE c18_more__std_randomize_aggr interp PASS 18.12.std-randomize-fixed-array-with-foreach
+RULE c18_more__std_randomize_aggr interp PASS 18.12.std-randomize-packed-struct
+RULE c18_more__std_randomize_aggr interp PASS 18.12.std-randomize-queue-sum
+c18_more__std_randomize_aggr interp PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c18_more__std_randomize_aggr native PASS 18.12.std-randomize-dynamic-array
+RULE c18_more__std_randomize_aggr native PASS 18.12.std-randomize-fixed-array-with-foreach
+RULE c18_more__std_randomize_aggr native PASS 18.12.std-randomize-packed-struct
+RULE c18_more__std_randomize_aggr native PASS 18.12.std-randomize-queue-sum
+c18_more__std_randomize_aggr native PASS=4 FAIL=0 MISSING=0 rc=0
+RULE c18_more__wide_arith interp PASS 18.4.wide-arithmetic-constraint
+c18_more__wide_arith interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__wide_arith native PASS 18.4.wide-arithmetic-constraint
+c18_more__wide_arith native PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_more__wide_vars interp PASS 18.4.wide-variable-compare-constraint
+RULE c18_more__wide_vars interp PASS 18.4.wide-variable-part-select-constraints
+c18_more__wide_vars interp PASS=2 FAIL=0 MISSING=0 rc=0
+RULE c18_more__wide_vars native PASS 18.4.wide-variable-compare-constraint
+RULE c18_more__wide_vars native PASS 18.4.wide-variable-part-select-constraints
+c18_more__wide_vars native PASS=2 FAIL=0 MISSING=0 rc=0
 d18_dup_constraint interp ERR-OK
 d18_dup_constraint native ERR-OK
 d18_extern_missing interp ERR-OK
@@ -490,75 +752,8 @@ d18_soft_in_rand_inline interp ERR-OK
 d18_soft_in_rand_inline native ERR-OK
 d18_solve_randc interp ERR-OK
 d18_solve_randc native ERR-OK
-RULE c18_methods__return_value interp PASS 18.6.1.failure-leaves-values-unchanged
-RULE c18_methods__return_value interp PASS 18.6.1.randomize-returns-0-on-failure
-RULE c18_methods__return_value interp PASS 18.6.1.randomize-returns-1-on-success
-c18_methods__return_value interp PASS=3 FAIL=0 MISSING=0 rc=0
-RULE c18_methods__return_value native PASS 18.6.1.failure-leaves-values-unchanged
-RULE c18_methods__return_value native PASS 18.6.1.randomize-returns-0-on-failure
-RULE c18_methods__return_value native PASS 18.6.1.randomize-returns-1-on-success
-c18_methods__return_value native PASS=3 FAIL=0 MISSING=0 rc=0
-RULE c18_rng__randsequence_value_passing interp PASS 18.17.7.production-argument-passing
-c18_rng__randsequence_value_passing interp PASS=1 FAIL=0 MISSING=0 rc=0
-RULE c18_rng__randsequence_value_passing native PASS 18.17.7.production-argument-passing
-c18_rng__randsequence_value_passing native PASS=1 FAIL=0 MISSING=0 rc=0
-c18_constraints__inside_dollar interp BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c18_constraints__inside_dollar.sv:4:63: Unsupported in carc
-c18_constraints__inside_dollar native BUILDFAIL(rc=1) %Error-UNSUPPORTED: /mnt/ssd/carc-lanes/v8-lrmB/w2/c18_constraints__inside_dollar.sv:4:63: Unsupported in carc
-RULE c18_constraints__inside_set interp PASS 18.5.3.inside-all-items-reachable
-RULE c18_constraints__inside_set interp PASS 18.5.3.inside-set-and-ranges
-RULE c18_constraints__inside_set interp PASS 18.5.3.inside-with-state-variable-bounds
-RULE c18_constraints__inside_set interp PASS 18.5.3.not-inside
-c18_constraints__inside_set interp PASS=4 FAIL=0 MISSING=0 rc=0
-RULE c18_constraints__inside_set native PASS 18.5.3.inside-all-items-reachable
-RULE c18_constraints__inside_set native PASS 18.5.3.inside-set-and-ranges
-RULE c18_constraints__inside_set native PASS 18.5.3.inside-with-state-variable-bounds
-RULE c18_constraints__inside_set native PASS 18.5.3.not-inside
-c18_constraints__inside_set native PASS=4 FAIL=0 MISSING=0 rc=0
-RULE c14_drive__net_driver interp PASS 14.16.net-driven
-RULE c14_drive__net_driver interp PASS 14.16.net-driver-initial-z
-c14_drive__net_driver interp PASS=2 FAIL=0 MISSING=0 rc=0
-RULE c14_drive__net_driver native PASS 14.16.net-driven
-RULE c14_drive__net_driver native PASS 14.16.net-driver-initial-z
-c14_drive__net_driver native PASS=2 FAIL=0 MISSING=0 rc=0
-RULE c14_drive__net_resolution interp PASS 14.16.net-clocking-driver-strong
-RULE c14_drive__net_resolution interp PASS 14.16.net-weak-vs-z
-c14_drive__net_resolution interp PASS=2 FAIL=0 MISSING=0 rc=0
-RULE c14_drive__net_resolution native PASS 14.16.net-clocking-driver-strong
-RULE c14_drive__net_resolution native PASS 14.16.net-weak-vs-z
-c14_drive__net_resolution native PASS=2 FAIL=0 MISSING=0 rc=0
-RULE c16_imm__simple interp PASS 16.3.action-runs-immediately
-RULE c16_imm__simple interp PASS 16.3.assume-pass-action
-RULE c16_imm__simple interp PASS 16.3.assume-runs-fail-action
-RULE c16_imm__simple interp PASS 16.3.cover-fail-no-action
-RULE c16_imm__simple interp PASS 16.3.cover-pass
-RULE c16_imm__simple interp PASS 16.3.fail-action
-RULE c16_imm__simple interp PASS 16.3.nonzero-is-true
-RULE c16_imm__simple interp PASS 16.3.pass-action
-RULE c16_imm__simple interp PASS 16.3.pass-omitted-else-only
-RULE c16_imm__simple interp PASS 16.3.x-is-false
-RULE c16_imm__simple interp PASS 16.3.z-is-false
-c16_imm__simple interp PASS=11 FAIL=0 MISSING=0 rc=0
-RULE c16_imm__simple native PASS 16.3.action-runs-immediately
-RULE c16_imm__simple native PASS 16.3.assume-pass-action
-RULE c16_imm__simple native PASS 16.3.assume-runs-fail-action
-RULE c16_imm__simple native PASS 16.3.cover-fail-no-action
-RULE c16_imm__simple native PASS 16.3.cover-pass
-RULE c16_imm__simple native PASS 16.3.fail-action
-RULE c16_imm__simple native PASS 16.3.nonzero-is-true
-RULE c16_imm__simple native PASS 16.3.pass-action
-RULE c16_imm__simple native PASS 16.3.pass-omitted-else-only
-RULE c16_imm__simple native PASS 16.3.x-is-false
-RULE c16_imm__simple native PASS 16.3.z-is-false
-c16_imm__simple native PASS=11 FAIL=0 MISSING=0 rc=0
-RULE c16_conc__default_sampled interp PASS 16.5.1.default-sampled-bit-0
-RULE c16_conc__default_sampled interp FAIL 16.5.1.default-sampled-logic-x
-c16_conc__default_sampled interp PASS=1 FAIL=1 MISSING=0 rc=0
-RULE c16_conc__default_sampled native PASS 16.5.1.default-sampled-bit-0
-RULE c16_conc__default_sampled native FAIL 16.5.1.default-sampled-logic-x
-c16_conc__default_sampled native PASS=1 FAIL=1 MISSING=0 rc=0
-RULE c18_rng__randsequence_break_return interp PASS 18.17.6.break-aborts-sequence
-RULE c18_rng__randsequence_break_return interp PASS 18.17.6.return-skips-rest-of-production
-c18_rng__randsequence_break_return interp PASS=2 FAIL=0 MISSING=0 rc=0
-RULE c18_rng__randsequence_break_return native PASS 18.17.6.break-aborts-sequence
-RULE c18_rng__randsequence_break_return native PASS 18.17.6.return-skips-rest-of-production
-c18_rng__randsequence_break_return native PASS=2 FAIL=0 MISSING=0 rc=0
+
+RULE c18_constraints__uniqueness interp PASS 18.5.5.unique-array
+c18_constraints__uniqueness interp PASS=1 FAIL=0 MISSING=0 rc=0
+RULE c18_constraints__uniqueness native PASS 18.5.5.unique-array
+c18_constraints__uniqueness native PASS=1 FAIL=0 MISSING=0 rc=0

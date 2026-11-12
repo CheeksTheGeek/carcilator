@@ -1,4 +1,4 @@
-%Error-PROTOTYPEMIS: /root/carcilator/.claude/worktrees/v8-lrmB/tests/lrm/ch18/d18_extern_missing.sv:2:40: Definition not found for extern prototype 'c'
+%Error-PROTOTYPEMIS: /root/carcilator/.claude/worktrees/v9-lrm18/tests/lrm/ch18/d18_extern_missing.sv:2:40: Definition not found for extern prototype 'c'
     2 | class C; rand int x; extern constraint c; endclass
       |                                        ^
                      ... For error description see https://verilator.org/warn/PROTOTYPEMIS?v=5.053

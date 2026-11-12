@@ -847,6 +847,42 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let (a, b) = (self.expr(args[0]), self.expr(args[1]));
                 self.b.emit(ty, Op::RealBin(op, a, b))
             }
+            // `$printtimescale(hier_ref)` (20.4.2): the unit and precision of the named instance's
+            // definition, printed at the call.
+            "$printtimescale" if args.len() == 1 && self.cx.mode.lrm_sysio => {
+                let sym = args[0]
+                    .arbitrary_symbol()
+                    .or_else(|| args[0].referenced_symbol());
+                let ts = sym
+                    .as_ref()
+                    .and_then(|s| s.instance_definition())
+                    .and_then(|d| d.definition_time_scale());
+                match (sym, ts) {
+                    (Some(s), Some(ts)) => {
+                        let fmt = format!(
+                            "Time scale of ({}) is {}{} / {}{}",
+                            s.hierarchical_path(),
+                            ts.base.magnitude,
+                            ts.base.unit,
+                            ts.precision.magnitude,
+                            ts.precision.unit
+                        );
+                        self.sys_emit(
+                            void,
+                            SysFn::Display {
+                                kind: DisplayKind::Display,
+                                fmt,
+                                fd: false,
+                            },
+                            vec![],
+                        )
+                    }
+                    _ => {
+                        self.unsup(sp, "$printtimescale of an instance without a timescale");
+                        self.poison(ty)
+                    }
+                }
+            }
             "$printtimescale" if args.is_empty() => {
                 let paren = self.cx.mode.lrm_sysio;
                 self.sys_emit(void, SysFn::PrintTimescale(paren), vec![])

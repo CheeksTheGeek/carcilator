@@ -940,7 +940,11 @@ impl<'d> Interp<'d> {
                     // the module's own name (V3LinkParse.cpp:1049: `nodep->name(m_modp->name())`)
                     name,
                     scale_str(unit),
-                    scale_str(i32::from(self.d.timescale.precision.0)),
+                    scale_str(i32::from(if *paren {
+                        self.d.defs[self.d.insts[fr.inst].def].time_precision.0
+                    } else {
+                        self.d.timescale.precision.0
+                    })),
                 );
                 self.ctx.print(s.as_bytes());
                 Value::Void

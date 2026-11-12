@@ -83,9 +83,31 @@ module sub; task pts; $write(\"sub: \"); $printtimescale; endtask endmodule
 ";
     let out = run("pts", &["--timescale", "1ms/1us", "-Wno-TIMESCALEMOD"], sv);
     assert!(
-        out.starts_with(
-            "t: Time scale of (t) is 1ms / 1us\nsub: Time scale of (sub) is 1s / 1us\n"
-        ),
+        out.starts_with("t: Time scale of (t) is 1ms / 1us\nsub: Time scale of (sub) is 1s / 1s\n"),
+        "{out}"
+    );
+}
+
+/// `--verilator-compat` (`--no-lrm-sysio`) keeps Verilator's `$printtimescale` layout: no
+/// parentheses, and the design's finest precision (`V3LinkParse.cpp:1049`).
+#[test]
+fn printtimescale_verilator_layout_under_compat() {
+    let sv = "module t; sub s(); initial begin $write(\"t: \"); $printtimescale; s.pts(); $finish; end endmodule
+`timescale 1s / 1s
+module sub; task pts; $write(\"sub: \"); $printtimescale; endtask endmodule
+";
+    let out = run(
+        "ptsc",
+        &[
+            "--verilator-compat",
+            "--timescale",
+            "1ms/1us",
+            "-Wno-TIMESCALEMOD",
+        ],
+        sv,
+    );
+    assert!(
+        out.starts_with("t: Time scale of t is 1ms / 1us\nsub: Time scale of sub is 1s / 1us\n"),
         "{out}"
     );
 }

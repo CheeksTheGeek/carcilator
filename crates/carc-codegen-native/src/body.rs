@@ -4776,13 +4776,7 @@ impl<'a, 'b> Em<'a, 'b> {
 
     /// `$fread(mem, fd[, start[, count]])` into an unpacked array of vectors (21.3.4.4): the runtime
     /// reads the elements (`Files::fread_mem`), each is stored through the array place.
-    fn emit_fread_mem(
-        &mut self,
-        vid: ValueId,
-        p: &Place,
-        fd: &ValueId,
-        args: &[Arg],
-    ) -> Res<()> {
+    fn emit_fread_mem(&mut self, vid: ValueId, p: &Place, fd: &ValueId, args: &[Arg]) -> Res<()> {
         let opt = |i: usize| match args.get(i) {
             Some(Arg::Val(v)) => format!("{}.to_i64(true)", self.vn(*v)),
             _ => "None".to_string(),
@@ -5645,7 +5639,11 @@ for (ma{n}, mv{n}) in fa{n} {{",
                     // the module's own name (V3LinkParse.cpp:1049: `nodep->name(m_modp->name())`)
                     name,
                     scale_str(unit),
-                    scale_str(i32::from(self.cx.d.timescale.precision.0)),
+                    scale_str(i32::from(if *paren {
+                        self.cx.def().time_precision.0
+                    } else {
+                        self.cx.d.timescale.precision.0
+                    })),
                 );
                 let _ = writeln!(self.out, "k.ctx.print({}.as_bytes());", rust_str(&text));
             }

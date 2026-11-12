@@ -704,7 +704,11 @@ impl<'a> Flattener<'a> {
                                     "Time scale of {} is {} / {}",
                                     name,
                                     scale_str(i32::from(self.def(at).time_unit.0)),
-                                    scale_str(i32::from(self.d.timescale.precision.0)),
+                                    scale_str(i32::from(if *paren {
+                                        self.def(at).time_precision.0
+                                    } else {
+                                        self.d.timescale.precision.0
+                                    })),
                                 ),
                                 fd: false,
                             };

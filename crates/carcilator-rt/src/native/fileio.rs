@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
 //! File descriptors of generated models (`$fopen` and friends): a port of the file table of
-//! `carc-interp` (`sys.rs`: `files`, `next_fd`, `eof`). Descriptors 1 and 2 are the standard
-//! streams and never reach the table; the first opened file is 3.
+//! `carc-interp` (`sys.rs`: `files`, `next_fd`, `eof`). Descriptors follow IEEE 1800-2023 21.3.1: a
+//! file descriptor has bit 31 set (`32'h8000_0001` stdout, `32'h8000_0002` stderr; the first opened
+//! file is `32'h8000_0003`); a multichannel descriptor has one bit per open channel 1..=30, and bit 0
+//! is stdout.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, Write};
@@ -14,6 +16,8 @@ pub struct Files {
     eof: HashSet<u32>,
     /// Characters pushed back by `$ungetc`, last in first out (C `ungetc`).
     unget: HashMap<u32, Vec<u8>>,
+    /// Files of the multichannel descriptors: channel `i` (1..=30) is bit `i`.
+    mcd: Vec<Option<std::fs::File>>,
     /// `errno` of the most recent failed open (`$ferror`; IEEE: "most recent error").
     pub last_errno: i32,
 }
@@ -26,7 +30,36 @@ impl Files {
             next_fd: 3,
             eof: HashSet::new(),
             unget: HashMap::new(),
+            mcd: (0..31).map(|_| None).collect(),
             last_errno: 0,
+        }
+    }
+
+    /// The table key of a read-side descriptor: bit 31 marks a file descriptor; anything else (a
+    /// multichannel descriptor) names no readable file.
+    fn key(fd: u32) -> u32 {
+        if fd & 0x8000_0000 != 0 {
+            fd & 0x7fff_ffff
+        } else {
+            u32::MAX
+        }
+    }
+
+    /// `$fopen(name)` (21.3.1): a multichannel descriptor with one channel bit set, 0 on failure.
+    pub fn open_mcd(&mut self, name: &str) -> u32 {
+        match std::fs::File::create(name) {
+            Ok(fh) => match (1..31).find(|&i| self.mcd[i].is_none()) {
+                Some(i) => {
+                    self.last_errno = 0;
+                    self.mcd[i] = Some(fh);
+                    1 << i
+                }
+                None => 0,
+            },
+            Err(e) => {
+                self.last_errno = e.raw_os_error().unwrap_or(0);
+                0
+            }
         }
     }
 
@@ -44,10 +77,11 @@ impl Files {
         };
         match file {
             Ok(fh) => {
+                self.last_errno = 0;
                 let n = self.next_fd;
                 self.next_fd += 1;
                 self.files.insert(n, fh);
-                n
+                n | 0x8000_0000
             }
             Err(e) => {
                 self.last_errno = e.raw_os_error().unwrap_or(0);
@@ -58,6 +92,15 @@ impl Files {
 
     /// `$fclose`.
     pub fn close(&mut self, fd: u32) {
+        if fd & 0x8000_0000 == 0 {
+            for i in 1..31 {
+                if fd & (1 << i) != 0 {
+                    self.mcd[i] = None;
+                }
+            }
+            return;
+        }
+        let fd = Self::key(fd);
         self.files.remove(&fd);
         self.eof.remove(&fd);
         self.unget.remove(&fd);
@@ -65,11 +108,13 @@ impl Files {
 
     /// `$feof`.
     pub fn feof(&self, fd: u32) -> bool {
+        let fd = Self::key(fd);
         self.eof.contains(&fd)
     }
 
     /// `$fgetc`: the byte, -1 at the end of the file.
     pub fn fgetc(&mut self, fd: u32) -> i64 {
+        let fd = Self::key(fd);
         if let Some(c) = self.unget.get_mut(&fd).and_then(Vec::pop) {
             return i64::from(c);
         }
@@ -89,6 +134,7 @@ impl Files {
     /// `$ungetc(c, fd)`: pushes the character back for the next read (as C `ungetc`, even on a
     /// stream opened for writing). 0 on success, -1 for a descriptor that is not open.
     pub fn ungetc(&mut self, fd: u32, c: u32) -> i64 {
+        let fd = Self::key(fd);
         if !self.files.contains_key(&fd) {
             return -1;
         }
@@ -99,6 +145,7 @@ impl Files {
 
     /// `$ftell`.
     pub fn ftell(&mut self, fd: u32) -> i64 {
+        let fd = Self::key(fd);
         self.files
             .get_mut(&fd)
             .and_then(|fh| fh.stream_position().ok())
@@ -107,6 +154,7 @@ impl Files {
 
     /// `$fseek(fd, off, origin)` and `$rewind` (`origin` 0, `off` 0): 0 on success, -1 otherwise.
     pub fn fseek(&mut self, fd: u32, off: i64, origin: Option<u64>) -> i64 {
+        let fd = Self::key(fd);
         let to = match origin {
             Some(0) => Some(std::io::SeekFrom::Start(off as u64)),
             Some(1) => Some(std::io::SeekFrom::Current(off)),
@@ -124,20 +172,50 @@ impl Files {
 
     /// `$fflush(fd)`.
     pub fn fflush(&mut self, fd: u32) {
-        if let Some(f) = self.files.get_mut(&fd) {
+        if fd & 0x8000_0000 == 0 {
+            for i in 1..31 {
+                if fd & (1 << i) != 0
+                    && let Some(f) = self.mcd[i].as_mut()
+                {
+                    let _ = f.flush();
+                }
+            }
+            return;
+        }
+        if let Some(f) = self.files.get_mut(&Self::key(fd)) {
             let _ = f.flush();
         }
     }
 
-    /// Write to a descriptor of the table (nothing for an unknown one).
-    pub fn write(&mut self, fd: u32, bytes: &[u8]) {
-        if let Some(f) = self.files.get_mut(&fd) {
-            let _ = f.write_all(bytes);
+    /// Write to the files a descriptor names; returns whether it also names stdout and stderr
+    /// (`32'h8000_0001`/`..._0002`, or bit 0 of a multichannel descriptor), which the caller
+    /// prints.
+    pub fn write(&mut self, fd: u32, bytes: &[u8]) -> (bool, bool) {
+        if fd & 0x8000_0000 != 0 {
+            match fd & 0x7fff_ffff {
+                1 => return (true, false),
+                2 => return (false, true),
+                n => {
+                    if let Some(f) = self.files.get_mut(&n) {
+                        let _ = f.write_all(bytes);
+                    }
+                }
+            }
+            return (false, false);
         }
+        for i in 1..31 {
+            if fd & (1 << i) != 0
+                && let Some(f) = self.mcd[i].as_mut()
+            {
+                let _ = f.write_all(bytes);
+            }
+        }
+        (fd & 1 != 0, false)
     }
 
     /// `$fgets`: one line including its newline; marks the end of the file when it is hit.
     pub fn fgets(&mut self, fd: u32) -> Vec<u8> {
+        let fd = Self::key(fd);
         let mut line = Vec::new();
         if let Some(fh) = self.files.get_mut(&fd) {
             let mut byte = [0u8];
@@ -164,7 +242,7 @@ impl Files {
 
     /// `$fread` into a scalar: up to `n` bytes; a short result marks the end of the file.
     pub fn read_bytes(&mut self, fd: u32, n: usize) -> Vec<u8> {
-        let mut out = Vec::with_capacity(n);
+                let mut out = Vec::with_capacity(n);
         for _ in 0..n {
             let c = self.fgetc(fd);
             if c < 0 {
@@ -177,6 +255,7 @@ impl Files {
 
     /// The rest of the file and the offset it starts at (for `$fscanf`).
     pub fn rest(&mut self, fd: u32) -> (Vec<u8>, u64) {
+        let fd = Self::key(fd);
         let mut rest = Vec::new();
         let mut at = 0;
         if let Some(fh) = self.files.get_mut(&fd) {
@@ -188,6 +267,7 @@ impl Files {
 
     /// After a scan: continue at `to`, mark the end of the file if `at_end`.
     pub fn resume(&mut self, fd: u32, to: u64, at_end: bool) {
+        let fd = Self::key(fd);
         if let Some(fh) = self.files.get_mut(&fd) {
             let _ = fh.seek(std::io::SeekFrom::Start(to));
             if at_end {

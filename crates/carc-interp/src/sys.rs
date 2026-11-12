@@ -95,15 +95,33 @@ impl<'d> Interp<'d> {
     }
 
     fn emit(&mut self, fd: Option<u32>, bytes: &[u8]) {
-        match fd {
-            // LRM 21.3.1: bit 31 set names one stream (`32'h8000_0001` stdout, `..._0002` stderr);
-            // otherwise a multichannel descriptor, of which the interpreter keeps only 1 and 2.
-            None | Some(1 | 0x8000_0001) => self.ctx.print(bytes),
-            Some(2 | 0x8000_0002) => {
-                let _ = std::io::stderr().write_all(bytes);
+        let Some(fd) = fd else {
+            self.ctx.print(bytes);
+            return;
+        };
+        if fd & 0x8000_0000 != 0 {
+            // LRM 21.3.1: bit 31 set is a file descriptor; `32'h8000_0001` stdout, `..._0002` stderr.
+            match fd & 0x7fff_ffff {
+                1 => self.ctx.print(bytes),
+                2 => {
+                    self.ctx.flush();
+                    let _ = std::io::stderr().write_all(bytes);
+                }
+                n => {
+                    if let Some(f) = self.files.get_mut(&n) {
+                        let _ = f.write_all(bytes);
+                    }
+                }
             }
-            Some(n) => {
-                if let Some(f) = self.files.get_mut(&n) {
+        } else {
+            // a multichannel descriptor: channel 0 is stdout, bit `i` writes the file of channel `i`
+            if fd & 1 != 0 {
+                self.ctx.print(bytes);
+            }
+            for i in 1..31 {
+                if fd & (1 << i) != 0
+                    && let Some(f) = self.mcd[i].as_mut()
+                {
                     let _ = f.write_all(bytes);
                 }
             }
@@ -533,28 +551,36 @@ impl<'d> Interp<'d> {
             SysFn::Fopen => {
                 let name =
                     String::from_utf8_lossy(&fr.vals[ids[0].index()].string_bytes()).into_owned();
-                let mode = ids
-                    .get(1)
-                    .map(|v| {
-                        String::from_utf8_lossy(&fr.vals[v.index()].string_bytes()).into_owned()
-                    })
-                    .unwrap_or_else(|| "w".into());
-                let file = if mode.starts_with('r') {
-                    std::fs::File::open(&name)
-                } else if mode.starts_with('a') {
-                    std::fs::OpenOptions::new()
+                let mode = ids.get(1).map(|v| {
+                    String::from_utf8_lossy(&fr.vals[v.index()].string_bytes()).into_owned()
+                });
+                let file = match mode.as_deref() {
+                    Some(m) if m.starts_with('r') => std::fs::File::open(&name),
+                    Some(m) if m.starts_with('a') => std::fs::OpenOptions::new()
                         .append(true)
                         .create(true)
-                        .open(&name)
-                } else {
-                    std::fs::File::create(&name)
+                        .open(&name),
+                    _ => std::fs::File::create(&name),
                 };
                 match file {
+                    Ok(fh) if mode.is_none() => {
+                        self.last_errno = 0;
+                        // `$fopen(name)`: a multichannel descriptor with one channel bit (1..=30) set
+                        match (1..31).find(|&i| self.mcd[i].is_none()) {
+                            Some(i) => {
+                                self.mcd[i] = Some(fh);
+                                Value::u(out_w, 1u64 << i)
+                            }
+                            None => Value::u(out_w, 0),
+                        }
+                    }
                     Ok(fh) => {
+                        // `$fopen(name, type)`: a file descriptor, bit 31 set
+                        self.last_errno = 0;
                         let n = self.next_fd;
                         self.next_fd += 1;
                         self.files.insert(n, fh);
-                        Value::u(out_w, u64::from(n))
+                        Value::u(out_w, u64::from(n | 0x8000_0000))
                     }
                     Err(e) => {
                         self.last_errno = e.raw_os_error().unwrap_or(0);
@@ -566,25 +592,40 @@ impl<'d> Interp<'d> {
                 Value::Bits(BitVec::from_i64(out_w.max(1), i64::from(self.last_errno)))
             }
             SysFn::FerrorMsg => {
-                Value::Str(carcilator_rt::native::fileio::strerror(self.last_errno).into_bytes())
+                // 21.3.7: no error clears `str`
+                Value::Str(if self.last_errno == 0 {
+                    Vec::new()
+                } else {
+                    carcilator_rt::native::fileio::strerror(self.last_errno).into_bytes()
+                })
             }
             SysFn::Fclose => {
-                if let Some(n) = int_arg(0) {
-                    self.files.remove(&(n as u32));
-                    self.eof.remove(&(n as u32));
-                    self.unget.remove(&(n as u32));
+                if let Some(x) = int_arg(0) {
+                    let x = x as u32;
+                    if x & 0x8000_0000 != 0 {
+                        let n = x & 0x7fff_ffff;
+                        self.files.remove(&n);
+                        self.eof.remove(&n);
+                        self.unget.remove(&n);
+                    } else {
+                        for i in 1..31 {
+                            if x & (1 << i) != 0 {
+                                self.mcd[i] = None;
+                            }
+                        }
+                    }
                 }
                 Value::Void
             }
             SysFn::Feof => {
-                let fd = int_arg(0).unwrap_or(0) as u32;
+                let fd = fdk(int_arg(0).unwrap_or(0));
                 Value::Bits(BitVec::from_i64(
                     out_w.max(1),
                     i64::from(self.eof.contains(&fd)),
                 ))
             }
             SysFn::Fgetc => {
-                let fd = int_arg(0).unwrap_or(0) as u32;
+                let fd = fdk(int_arg(0).unwrap_or(0));
                 if let Some(c) = self.unget.get_mut(&fd).and_then(Vec::pop) {
                     return Ok(Value::Bits(BitVec::from_i64(out_w.max(1), i64::from(c))));
                 }
@@ -602,7 +643,7 @@ impl<'d> Interp<'d> {
             }
             SysFn::Ungetc => {
                 // `$ungetc(c, fd)`: pushed back for the next read, as C `ungetc` does.
-                let fd = int_arg(1).unwrap_or(0) as u32;
+                let fd = fdk(int_arg(1).unwrap_or(0));
                 let c = int_arg(0).unwrap_or(0) as u8;
                 let ok = self.files.contains_key(&fd);
                 if ok {
@@ -612,7 +653,7 @@ impl<'d> Interp<'d> {
                 Value::Bits(BitVec::from_i64(out_w.max(1), if ok { 0 } else { -1 }))
             }
             SysFn::Ftell => {
-                let fd = int_arg(0).unwrap_or(0) as u32;
+                let fd = fdk(int_arg(0).unwrap_or(0));
                 let pos = self
                     .files
                     .get_mut(&fd)
@@ -621,7 +662,7 @@ impl<'d> Interp<'d> {
                 Value::Bits(BitVec::from_i64(out_w.max(1), pos))
             }
             SysFn::Fseek | SysFn::Rewind => {
-                let fd = int_arg(0).unwrap_or(0) as u32;
+                let fd = fdk(int_arg(0).unwrap_or(0));
                 let to = if matches!(f, SysFn::Rewind) {
                     Some(std::io::SeekFrom::Start(0))
                 } else {
@@ -646,10 +687,29 @@ impl<'d> Interp<'d> {
                 Value::Bits(BitVec::from_i64(out_w.max(1), if ok { 0 } else { -1 }))
             }
             SysFn::Fflush => {
-                if let Some(n) = int_arg(0)
-                    && let Some(f) = self.files.get_mut(&(n as u32))
-                {
-                    let _ = f.flush();
+                match int_arg(0).map(|x| x as u32) {
+                    Some(x) if x & 0x8000_0000 != 0 => {
+                        if let Some(f) = self.files.get_mut(&(x & 0x7fff_ffff)) {
+                            let _ = f.flush();
+                        }
+                    }
+                    Some(x) => {
+                        for i in 1..31 {
+                            if x & (1 << i) != 0
+                                && let Some(f) = self.mcd[i].as_mut()
+                            {
+                                let _ = f.flush();
+                            }
+                        }
+                    }
+                    None => {
+                        for f in self.files.values_mut() {
+                            let _ = f.flush();
+                        }
+                        for f in self.mcd.iter_mut().flatten() {
+                            let _ = f.flush();
+                        }
+                    }
                 }
                 Value::Void
             }
@@ -693,7 +753,7 @@ impl<'d> Interp<'d> {
                 let Some(Arg::Place(p)) = args.first() else {
                     return Err("$fgets needs a destination".into());
                 };
-                let fd = int_arg(0).unwrap_or(0) as u32;
+                let fd = fdk(int_arg(0).unwrap_or(0));
                 let mut line = Vec::new();
                 if let Some(fh) = self.files.get_mut(&fd) {
                     let mut byte = [0u8];
@@ -725,7 +785,7 @@ impl<'d> Interp<'d> {
                 let Some(Arg::Place(p)) = args.first() else {
                     return Err("$fread needs a destination".into());
                 };
-                let fd = int_arg(0).unwrap_or(0) as u32;
+                let fd = fdk(int_arg(0).unwrap_or(0));
                 let n = self.fread(fr, p, fd, int_arg(1).map(|v| v as i64), int_arg(2))?;
                 Value::u(out_w, n)
             }
@@ -733,7 +793,7 @@ impl<'d> Interp<'d> {
                 let from_file = matches!(f, SysFn::Fscanf { .. });
                 let src = fr.vals[ids[0].index()].string_bytes();
                 let fd = if from_file {
-                    int_arg(0).unwrap_or(0) as u32
+                    fdk(int_arg(0).unwrap_or(0))
                 } else {
                     0
                 };
@@ -1412,6 +1472,21 @@ impl<'d> Interp<'d> {
         let blk = &fr.body.blocks[fr.block];
         for &vid in blk.ops.iter().take(fr.pc.saturating_sub(1)) {
             let vd = &fr.body.values[vid];
+            // `$time` & co. read the time of the report (21.2.3: "$time ... not monitored")
+            match &vd.op {
+                Op::SysCall(SysFn::Time | SysFn::STime, _) => {
+                    let w = self.d.types.bits_info(vd.ty).map_or(64, |i| i.width);
+                    let f = self.tfactor(fr.inst).max(1);
+                    fr.vals[vid.index()] = Value::u(w, (self.ctx.time + f / 2) / f);
+                    continue;
+                }
+                Op::SysCall(SysFn::RealTime, _) => {
+                    let f = self.tfactor(fr.inst).max(1);
+                    fr.vals[vid.index()] = Value::Real(self.ctx.time as f64 / f as f64);
+                    continue;
+                }
+                _ => {}
+            }
             if matches!(
                 vd.op,
                 Op::Write { .. }
@@ -1453,9 +1528,16 @@ impl<'d> Interp<'d> {
         }
         if let Some(mut m) = self.monitor.take() {
             self.refresh(&mut m);
+            // the time functions are evaluated for the line but never trigger it (21.2.3)
             let vals: Vec<Value> = m
                 .args
                 .iter()
+                .filter(|v| {
+                    !matches!(
+                        m.frame.body.values[**v].op,
+                        Op::SysCall(SysFn::Time | SysFn::STime | SysFn::RealTime, _)
+                    )
+                })
                 .map(|v| m.frame.vals[v.index()].clone())
                 .collect();
             if m.last.as_ref() != Some(&vals) {
@@ -1479,6 +1561,17 @@ impl<'d> Interp<'d> {
 
 fn bit_of(b: bool) -> Bit {
     if b { Bit::One } else { Bit::Zero }
+}
+
+/// The file-table key of a read-side descriptor (21.3.1): bit 31 marks a file descriptor, anything
+/// else (a multichannel descriptor) names no readable file.
+fn fdk(x: u64) -> u32 {
+    let x = x as u32;
+    if x & 0x8000_0000 != 0 {
+        x & 0x7fff_ffff
+    } else {
+        u32::MAX
+    }
 }
 
 fn scale_str(e: i32) -> String {

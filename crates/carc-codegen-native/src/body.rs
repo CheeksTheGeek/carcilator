@@ -2369,6 +2369,7 @@ impl<'a, 'b> Em<'a, 'b> {
         let prefix = &blk.ops[..pos];
         let recomputable = |vd: &ValueDef| match &vd.op {
             Op::Read(p) => !matches!(p.root(), Some(Place::Local(_)) | None),
+            Op::SysCall(SysFn::Time | SysFn::STime | SysFn::RealTime, _) => true,
             Op::Write { .. }
             | Op::Call { .. }
             | Op::SysCall(..)
@@ -2398,6 +2399,13 @@ impl<'a, 'b> Em<'a, 'b> {
                 caps.insert(v.index());
             }
         }
+        // `$time` & co. among the arguments are re-read for each line but never trigger it (21.2.3)
+        let uses_time = rest.iter().any(|v| {
+            matches!(
+                body.values[*v].op,
+                Op::SysCall(SysFn::Time | SysFn::STime | SysFn::RealTime, _)
+            )
+        });
         let slots = self.slots()?;
         let slot_of = |i: usize| {
             let n = format!("v{i}");
@@ -2455,7 +2463,7 @@ impl<'a, 'b> Em<'a, 'b> {
         } else {
             let _ = writeln!(
                 self.out,
-                "k.monitor(Box::new(move |w, k| -> Vec<u8> {{ {decls}'run: loop {{ {ops} return {render}; }} return Vec::new(); }}), fdv); }}"
+                "k.monitor(Box::new(move |w, k| -> Vec<u8> {{ {decls}'run: loop {{ {ops} return {render}; }} return Vec::new(); }}), fdv, {uses_time}); }}"
             );
         }
         Ok(())
@@ -5049,7 +5057,7 @@ impl<'a, 'b> Em<'a, 'b> {
                 };
                 let _ = writeln!(
                     self.out,
-                    "{{ let mut s = render(&k.ctx, {}, &{a}, {unit}, \"\", {scope}); {nl} match {fdx} {{ None | Some(1) => k.ctx.print(&s), Some(2) => {{ let _ = std::io::Write::write_all(&mut std::io::stderr(), &s); }} Some(n) => k.files.write(n as u32, &s) }} }}",
+                    "{{ let mut s = render(&k.ctx, {}, &{a}, {unit}, \"\", {scope}); {nl} k.emit({fdx}, &s); }}",
                     rust_str(fmt)
                 );
             }
@@ -5462,10 +5470,15 @@ impl<'a, 'b> Em<'a, 'b> {
                         "String::from_utf8_lossy(&{}).into_owned()",
                         self.str_bytes(*m)?
                     ),
-                    None => "String::from(\"w\")".to_string(),
+                    None => String::new(),
+                };
+                let open = if mode.is_empty() {
+                    format!("k.files.open_mcd(&String::from_utf8_lossy(&{name}))")
+                } else {
+                    format!("k.files.open(&String::from_utf8_lossy(&{name}), &{mode})")
                 };
                 let e = format!(
-                    "ops::fit(BitVec::from_u64({w}, u64::from(k.files.open(&String::from_utf8_lossy(&{name}), &{mode}))), {w}, {four})",
+                    "ops::fit(BitVec::from_u64({w}, u64::from({open})), {w}, {four})",
                     w = out_w.max(1),
                     four = self
                         .rtv(vd.ty)
@@ -5484,7 +5497,7 @@ impl<'a, 'b> Em<'a, 'b> {
             SysFn::FerrorMsg => {
                 self.assign(
                     vid,
-                    "carcilator_rt::native::fileio::strerror(k.files.last_errno).into_bytes()",
+                    "if k.files.last_errno == 0 { Vec::new() } else { carcilator_rt::native::fileio::strerror(k.files.last_errno).into_bytes() }",
                 );
             }
             SysFn::Fclose | SysFn::Fflush => {

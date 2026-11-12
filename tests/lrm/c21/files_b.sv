@@ -18,7 +18,7 @@ module t;
     `CHK("21.3.sscanf-multi", rc == 3 && a == 12 && b == 8'hab && fr == 3.5)
     rc = $sscanf("hello world", "%s", str8);
     `CHK("21.3.sscanf-s", rc == 1 && str8 == "hello")
-    rc = $sscanf("xyz", "%d", a);
+    rc = $sscanf("abc", "%d", a);
     `CHK("21.3.sscanf-nomatch", rc == 0)
     rc = $sscanf("0101", "%b", a);
     `CHK("21.3.sscanf-b", rc == 1 && a == 5)

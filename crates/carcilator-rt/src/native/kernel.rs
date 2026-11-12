@@ -564,6 +564,9 @@ struct Monitor<W> {
     render: MonitorFn<W>,
     fd: Option<u64>,
     last: Option<Vec<u8>>,
+    /// An argument is `$time`, `$stime` or `$realtime`: they appear in the line but a change of
+    /// the time alone does not print one (21.2.3).
+    uses_time: bool,
 }
 
 /// Renders a `$monitor` line (without the newline) from the current state.
@@ -1633,11 +1636,12 @@ impl<W> Kernel<W> {
 
     /// `$monitor`: replaces the previous one; prints at the end of every time step in which the
     /// rendered line changed.
-    pub fn monitor(&mut self, render: MonitorFn<W>, fd: Option<u64>) {
+    pub fn monitor(&mut self, render: MonitorFn<W>, fd: Option<u64>, uses_time: bool) {
         self.monitor = Some(Monitor {
             render,
             fd,
             last: None,
+            uses_time,
         });
     }
 
@@ -1654,14 +1658,20 @@ impl<W> Kernel<W> {
         self.monitor_off = true;
     }
 
-    /// Print a line to a `$fdisplay` descriptor (`None` or 1: stdout, 2: stderr).
+    /// Print to a `$fdisplay` descriptor (`None`: stdout; otherwise a file or multichannel
+    /// descriptor, 21.3.1).
     pub fn emit(&mut self, fd: Option<u64>, s: &[u8]) {
-        match fd {
-            None | Some(1) => self.ctx.print(s),
-            Some(2) => {
-                let _ = std::io::Write::write_all(&mut std::io::stderr(), s);
-            }
-            Some(n) => self.files.write(n as u32, s),
+        let Some(fd) = fd else {
+            self.ctx.print(s);
+            return;
+        };
+        let (out, err) = self.files.write(fd as u32, s);
+        if out {
+            self.ctx.print(s);
+        }
+        if err {
+            self.ctx.flush();
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), s);
         }
     }
 
@@ -1713,9 +1723,19 @@ impl<W> Kernel<W> {
         if !self.monitor_off
             && let Some(mut m) = self.monitor.take()
         {
+            // the change key is the line rendered at time 0, so time alone never triggers
+            let key = if m.uses_time {
+                let t = std::mem::replace(&mut self.ctx.time, 0);
+                let k = (m.render)(w, self);
+                self.ctx.time = t;
+                k
+            } else {
+                Vec::new()
+            };
             let mut line = (m.render)(w, self);
-            if m.last.as_ref() != Some(&line) {
-                m.last = Some(line.clone());
+            let key = if m.uses_time { key } else { line.clone() };
+            if m.last.as_ref() != Some(&key) {
+                m.last = Some(key);
                 line.push(b'\n');
                 self.emit(m.fd, &line);
             }

@@ -5,7 +5,7 @@ function automatic void chk(string id, bit ok); if (!ok) $display("FAIL %s", id)
 // 17.2, 17.3: default inputs, initial value of an output, output formal as a Reactive assignment.
 module m_out;
   bit clk = 0; always #5 clk = ~clk;
-  bit inp = 1; int ctr_out; bit res = 0, scan = 0; logic [3:0] bus = 4'b0011;
+  bit inp = 1; int ctr_out; bit res, scan = 0;  /* res: driven by the checker output, no initializer (LRM 6.5) */ logic [3:0] bus = 4'b0011;
   checker my_check4 (input logic in, en = 1'b1, event clock, output int ctr = 0);
     default clocking @clock; endclocking
     always_ff @clock if (en && in) ctr <= ctr + 1;
@@ -125,7 +125,7 @@ endmodule
 
 // 17.2, 17.3: nested checkers pass outputs up, actuals may be expressions, instances may be arrays.
 module m_nest;
-  bit clk = 0; always #5 clk = ~clk; bit [3:0] x = 3; bit y = 0, a = 0; int f = 0;
+  bit clk = 0; always #5 clk = ~clk; bit [3:0] x = 3; bit y, a = 0;  /* y: driven by the checker output, no initializer (LRM 6.5) */ int f = 0;
   checker inner(logic [3:0] v, event ck, output bit hit);
     assert property (@ck v == 4'd4) hit = 1; else hit = 0;
   endchecker

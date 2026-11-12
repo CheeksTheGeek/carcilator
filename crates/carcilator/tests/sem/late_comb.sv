@@ -3,7 +3,7 @@
 module t;
   reg [31:0] in = 0;
   wire [3:0] out;
-  int bad = 0;
+  int bad;  // driven by the output port; no declaration initializer (LRM 6.5, 10.5)
   Test test (.in(in), .out(out), .bad(bad));
   initial begin
     #1 in = 9;

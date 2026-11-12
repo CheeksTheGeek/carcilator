@@ -21,7 +21,7 @@ module top;
   bit clk = 0;
   always #5 clk = ~clk;
   logic v_r = 0, seen_r;
-  logic [3:0] cnt_r = 0;
+  logic [3:0] cnt_r;  // driven by the output port: a declaration initializer would mix procedural and continuous drivers (LRM 6.5, 10.5)
   integer n = 0;
   always_ff @(posedge clk) begin
     n <= n + 1;

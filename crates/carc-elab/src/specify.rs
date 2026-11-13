@@ -44,6 +44,9 @@ pub(crate) struct SpecPath<'d> {
     pub cond_key: Option<String>,
     /// The twelve transition delays of Table 30-2 (`Tr` order), a real array.
     pub arr: VarId,
+    /// Pulse limits per transition: 12 reject limits then 12 error limits (30.7); a negative
+    /// value means the limit equals the delay (the default).
+    pub lim: VarId,
     pub cond: Option<Expression<'d>>,
     pub ifnone: bool,
 }
@@ -56,6 +59,9 @@ pub(crate) struct Leg {
 
 /// A module path destination.
 pub(crate) struct SpecDest<'d> {
+    /// `pulsestyle_ondetect` and `showcancelled` of the destination (30.7.4).
+    pub ondetect: bool,
+    pub showcancelled: bool,
     /// A module input port delay (SDF interconnect, 32.4.4): `int` is the port, `port` the
     /// delayed copy the module's logic reads; the one path has the port itself as its source.
     pub mipd: bool,
@@ -270,8 +276,11 @@ pub(crate) fn debug_dump(body: SSym<'_>) {
         }
         for p in m.members() {
             eprintln!(
-                "spec member {:?} sd={} cond={} dl={:?}",
+                "spec member {:?} {} cv={:?} init={:?} sd={} cond={} dl={:?}",
                 p.kind(),
+                p.name(),
+                p.constant_value().map(|c| format!("{c:?}")),
+                p.initializer().map(|i| (i.kind(), i.operands().len())),
                 p.timing_path_is_state_dependent(),
                 p.timing_path_condition_expr().is_some(),
                 p.timing_path_delays().map(const_delay).collect::<Vec<_>>()
@@ -321,9 +330,11 @@ fn trans_delay(
     old: ValueId,
     new: ValueId,
     w: u32,
-) -> ValueId {
+) -> (ValueId, ValueId) {
     let real = lw.b.types().real();
+    let i32t = lw.b.types().bits(32, false, false);
     let res = lw.b.local("$pdly", real);
+    let kres = lw.b.local("$ptr", i32t);
     let join = lw.b.new_block();
     let val = |lw: &mut Lw<'_, '_, '_, '_>, t: Tr| -> ValueId {
         let k = ALL_TR.iter().position(|x| *x == t).unwrap_or(0) as i64;
@@ -337,6 +348,9 @@ fn trans_delay(
         lw.b.switch_to(then);
         let v = val(lw, d);
         lw.b.assign(Place::Local(res), v);
+        let ki = ALL_TR.iter().position(|x| *x == d).unwrap_or(0) as u64;
+        let kc = lw.b.uint(32, ki);
+        lw.b.assign(Place::Local(kres), kc);
         lw.b.jump(join);
         lw.b.switch_to(next);
     };
@@ -386,6 +400,8 @@ fn trans_delay(
         }
         let v = val(lw, Tr::T01);
         lw.b.assign(Place::Local(res), v);
+        let kc = lw.b.uint(32, 0);
+        lw.b.assign(Place::Local(kres), kc);
         lw.b.jump(join);
     } else {
         // a vector: falls when it becomes all zero, turns off when it becomes all z, else rises
@@ -398,10 +414,14 @@ fn trans_delay(
         arm(lw, nzz, Tr::T0z);
         let v = val(lw, Tr::T01);
         lw.b.assign(Place::Local(res), v);
+        let kc = lw.b.uint(32, 0);
+        lw.b.assign(Place::Local(kres), kc);
         lw.b.jump(join);
     }
     lw.b.switch_to(join);
-    lw.b.read(Place::Local(res), real)
+    let d = lw.b.read(Place::Local(res), real);
+    let k = lw.b.read(Place::Local(kres), i32t);
+    (d, k)
 }
 
 /// The edge `src.edge` between `prev` and `cur` (the least significant bits), LRM 9.4.2.
@@ -527,8 +547,13 @@ pub(crate) fn lower_path_sched<'d>(
         }
         let tm = lw.b.read(Place::Local(tmax), real);
         let dsel = lw.b.local("$dsel", real);
+        let rejs = lw.b.local("$rejs", real);
+        let errs = lw.b.local("$errs", real);
         let big = rconst(lw, 1.0e300);
         lw.b.assign(Place::Local(dsel), big);
+        let neg1 = rconst(lw, -1.0);
+        lw.b.assign(Place::Local(rejs), neg1);
+        lw.b.assign(Place::Local(errs), neg1);
         for (li, leg) in d.legs.iter().enumerate() {
             let p = &d.paths[leg.path];
             let ts = if d.mipd {
@@ -539,11 +564,19 @@ pub(crate) fn lower_path_sched<'d>(
             let same = rbin(lw, RealBinOp::Eq, ts, tm);
             let c = lw.b.bin(BinOp::LogAnd, condv[li], same);
             if_then(lw, c, |lw| {
-                let dl = trans_delay(lw, p.arr, ypv, yn, d.width);
+                let (dl, kix) = trans_delay(lw, p.arr, ypv, yn, d.width);
                 let cur = lw.b.read(Place::Local(dsel), real);
                 let lt = rbin(lw, RealBinOp::Lt, dl, cur);
                 if_then(lw, lt, |lw| {
                     lw.b.assign(Place::Local(dsel), dl);
+                    let pr = Place::Index(Box::new(Place::Var(p.lim)), kix);
+                    let r = lw.b.read(pr, real);
+                    lw.b.assign(Place::Local(rejs), r);
+                    let twelve = lw.b.uint(32, 12);
+                    let ke = lw.b.bin(BinOp::Add, kix, twelve);
+                    let pe = Place::Index(Box::new(Place::Var(p.lim)), ke);
+                    let e = lw.b.read(pe, real);
+                    lw.b.assign(Place::Local(errs), e);
                 });
             });
         }
@@ -584,20 +617,109 @@ pub(crate) fn lower_path_sched<'d>(
         lw.b.assign(Place::Var(d.pend), m1);
         lw.b.jump(join);
         lw.b.switch_to(del);
-        // a transition still pending when this one is scheduled forms a pulse narrower than
-        // the delay: the earlier one is cancelled (30.7, default pulse limits)
+        // A transition still pending when this one is scheduled forms a pulse with it (30.7):
+        // its width is the time between the two output edges. Narrower than the reject limit:
+        // both vanish; between the limits: the pulse becomes x; at least the error limit: it
+        // passes. By default both limits are the delay, so every such pulse is rejected.
+        let tokn = lw.b.local("$tokn", u32t);
+        lw.b.assign(Place::Local(tokn), tok);
+        // when the new value lands: at its own time, but not before the x it follows
+        let yndel = lw.b.local("$yndel", real);
+        lw.b.assign(Place::Local(yndel), remv);
         let pend = rd(lw, d.pend, real);
         let unmatured = rbin(lw, RealBinOp::Gt, pend, now);
+        let at = rbin(lw, RealBinOp::Add, now, remv);
         if_then(lw, unmatured, |lw| {
-            lw.b.assign(Place::Var(d.live), tok);
+            let width = rbin(lw, RealBinOp::Sub, at, pend);
+            let ds = lw.b.read(Place::Local(dsel), real);
+            let zr = rconst(lw, 0.0);
+            let rr = lw.b.read(Place::Local(rejs), real);
+            let ee = lw.b.read(Place::Local(errs), real);
+            // a negative limit is the delay itself
+            let rneg = rbin(lw, RealBinOp::Lt, rr, zr);
+            let rej = lw.b.local("$rej", real);
+            lw.b.assign(Place::Local(rej), rr);
+            if_then(lw, rneg, |lw| {
+                lw.b.assign(Place::Local(rej), ds);
+            });
+            let eneg = rbin(lw, RealBinOp::Lt, ee, zr);
+            let err = lw.b.local("$err", real);
+            lw.b.assign(Place::Local(err), ee);
+            if_then(lw, eneg, |lw| {
+                lw.b.assign(Place::Local(err), ds);
+            });
+            // the error limit is at least the reject limit
+            let rejv = lw.b.read(Place::Local(rej), real);
+            let errv0 = lw.b.read(Place::Local(err), real);
+            let lt = rbin(lw, RealBinOp::Lt, errv0, rejv);
+            if_then(lw, lt, |lw| {
+                lw.b.assign(Place::Local(err), rejv);
+            });
+            let errv = lw.b.read(Place::Local(err), real);
+            let below_rej = rbin(lw, RealBinOp::Lt, width, rejv);
+            let below_err = rbin(lw, RealBinOp::Lt, width, errv);
+            let pass = lw.b.un(carc_ir::UnOp::LogNot, below_err);
+            let negw = rbin(lw, RealBinOp::Le, width, zr);
+            let to_x = lw.b.local("$tox", bit);
+            // between the limits ...
+            let nrej = lw.b.un(carc_ir::UnOp::LogNot, below_rej);
+            let mid = lw.b.bin(BinOp::LogAnd, nrej, below_err);
+            lw.b.assign(Place::Local(to_x), mid);
+            // ... or a negative pulse under `showcancelled`
+            let mut kill_pass = pass;
+            if d.showcancelled {
+                let sc = lw.b.bin(BinOp::LogOr, mid, negw);
+                lw.b.assign(Place::Local(to_x), sc);
+                let nn = lw.b.un(carc_ir::UnOp::LogNot, negw);
+                kill_pass = lw.b.bin(BinOp::LogAnd, pass, nn);
+            }
+            let kill = lw.b.un(carc_ir::UnOp::LogNot, kill_pass);
+            if_then(lw, kill, |lw| {
+                lw.b.assign(Place::Var(d.live), tok);
+                let tx = lw.b.read(Place::Local(to_x), bit);
+                if_then(lw, tx, |lw| {
+                    // the pulse is x: from the leading edge (on-event) or from now (on-detect)
+                    // until the trailing edge
+                    let tok2 = lw.b.bin(BinOp::Add, tok, one);
+                    lw.b.assign(Place::Var(d.ctr), tok2);
+                    lw.b.assign(Place::Local(tokn), tok2);
+                    let xs = lw.b.lit(&format!("{}'b{}", d.width, "x".repeat(d.width as usize)));
+                    let xp = lw.b.concat(&[tok, xs]);
+                    let xp = lw.fit(xp, qty);
+                    // a negative pulse (the trailing edge is due first): x from the trailing
+                    // edge to the leading one, then the new value
+                    let lead = rbin(lw, RealBinOp::Sub, pend, now);
+                    let neg = rbin(lw, RealBinOp::Le, width, zr);
+                    let xdel = lw.b.local("$xdel", real);
+                    lw.b.assign(Place::Local(xdel), lead);
+                    if_then(lw, neg, |lw| {
+                        lw.b.assign(Place::Local(xdel), remv);
+                        lw.b.assign(Place::Local(yndel), lead);
+                    });
+                    if d.ondetect {
+                        lw.b.assign(Place::Var(d.yq), xp);
+                    } else {
+                        let xd = lw.b.read(Place::Local(xdel), real);
+                        lw.b.write(
+                            Place::Var(d.yq),
+                            xp,
+                            WriteKind::NonBlocking { delay: Some(xd) },
+                        );
+                    }
+                });
+            });
         });
+        let tn = lw.b.read(Place::Local(tokn), u32t);
+        let packed = lw.b.concat(&[tn, yn]);
+        let packed = lw.fit(packed, qty);
+        let yd = lw.b.read(Place::Local(yndel), real);
         lw.b.write(
             Place::Var(d.yq),
             packed,
-            WriteKind::NonBlocking { delay: Some(remv) },
+            WriteKind::NonBlocking { delay: Some(yd) },
         );
-        let at = rbin(lw, RealBinOp::Add, now, remv);
-        lw.b.assign(Place::Var(d.pend), at);
+        let land = rbin(lw, RealBinOp::Add, now, yd);
+        lw.b.assign(Place::Var(d.pend), land);
         lw.b.jump(join);
         lw.b.switch_to(join);
     });

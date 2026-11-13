@@ -123,11 +123,25 @@ fn rvalue(n: &N) -> Option<Triple> {
     Some(t)
 }
 
-/// A delay value: `(rvalue)` or `((rvalue) (reject) (error))`; the pulse limits are ignored.
+/// A delay value: `(rvalue)` or `((rvalue) (reject) (error))`; the delay part.
 fn deval(n: &N) -> Option<Triple> {
     match n.items().first() {
         Some(N::L(_)) => rvalue(&n.items()[0]),
         _ => rvalue(n),
+    }
+}
+
+/// The pulse limits of a delay value of the form `((rvalue) (reject) (error))`; `None` for the
+/// plain form, which resets the limits to the percentages of the delay (32.7).
+type PulseLimits = Option<(Option<Triple>, Option<Triple>)>;
+
+fn deval_pulses(n: &N) -> PulseLimits {
+    match n.items().first() {
+        Some(N::L(_)) => Some((
+            n.items().get(1).and_then(rvalue),
+            n.items().get(2).and_then(rvalue),
+        )),
+        _ => None,
     }
 }
 
@@ -214,6 +228,16 @@ enum Entry {
         cond: Option<String>,
         condelse: bool,
         vals: Vec<Option<Triple>>,
+        pulses: Vec<PulseLimits>,
+    },
+    /// A construct that is not annotated (reported).
+    Skipped(String),
+    /// `PATHPULSE`: only the pulse limits of the paths.
+    PathPulse {
+        src: SPort,
+        dst: String,
+        rej: Option<Triple>,
+        err: Option<Triple>,
     },
     Device {
         port: Option<String>,
@@ -300,19 +324,26 @@ fn entry_of(e: &N, div: char, cond: Option<String>, condelse: bool, out: &mut Ve
             let src = sport(&items[1]);
             let dst = items[2].atom().map(base_name).unwrap_or_default();
             // a `(RETAIN ...)` between the ports and the values is skipped
-            let vals = items[3..]
+            let ds: Vec<&N> = items[3..]
                 .iter()
                 .filter(|x| x.head().as_deref() != Some("RETAIN"))
-                .map(deval)
                 .collect();
             out.push(Entry::IoPath {
                 src,
                 dst,
                 cond,
                 condelse,
-                vals,
+                vals: ds.iter().map(|x| deval(x)).collect(),
+                pulses: ds.iter().map(|x| deval_pulses(x)).collect(),
             });
         }
+        Some("PATHPULSE") if items.len() >= 4 => out.push(Entry::PathPulse {
+            src: sport(&items[1]),
+            dst: items[2].atom().map(base_name).unwrap_or_default(),
+            rej: rvalue(&items[3]),
+            err: items.get(4).and_then(rvalue),
+        }),
+        Some(k @ ("PATHPULSEPERCENT" | "LABEL")) => out.push(Entry::Skipped(k.to_string())),
         Some("DEVICE") => {
             let (port, rest) = match items.get(1) {
                 Some(N::A(a)) => (Some(base_name(a)), &items[2..]),
@@ -704,17 +735,68 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
     for (inc, entries) in &cell.blocks {
         for en in entries {
             match en {
+                Entry::Skipped(k) => {
+                    ctx.warned.push(format!(
+                        "{k} in instance {} is not annotated (not supported)",
+                        lw.cx.tree.name[t]
+                    ));
+                }
+                Entry::PathPulse {
+                    src,
+                    dst,
+                    rej,
+                    err,
+                } => {
+                    let r = rej.as_ref().and_then(|t| ctx.mtm.pick(t)).map(|x| x * tf);
+                    let e = err
+                        .as_ref()
+                        .and_then(|t| ctx.mtm.pick(t))
+                        .map(|x| x * tf)
+                        .or(r);
+                    let pl = Pulses {
+                        rej: vec![r],
+                        err: vec![e],
+                        plain: false,
+                        only: true,
+                    };
+                    let mut hit = false;
+                    for d in info.pdests.iter().filter(|d| !d.mipd && d.name == *dst) {
+                        apply_paths(lw, ctx, t, d, Some(src), None, false, &[], &pl, *inc, &mut hit);
+                    }
+                    if !hit {
+                        ctx.warned.push(format!(
+                            "no specify path matches PATHPULSE {} {} in instance {}",
+                            src.name, dst, lw.cx.tree.name[t]
+                        ));
+                    }
+                }
                 Entry::IoPath {
                     src,
                     dst,
                     cond,
                     condelse,
                     vals,
+                    pulses,
                 } => {
                     let vs: Vec<Option<f64>> = vals
                         .iter()
                         .map(|v| v.as_ref().and_then(|t| ctx.mtm.pick(t)).map(|x| x * tf))
                         .collect();
+                    let pick = |t: &Option<Triple>| {
+                        t.as_ref().and_then(|t| ctx.mtm.pick(t)).map(|x| x * tf)
+                    };
+                    let pl = Pulses {
+                        rej: pulses
+                            .iter()
+                            .map(|p| p.as_ref().and_then(|(r, _)| pick(r)))
+                            .collect(),
+                        err: pulses
+                            .iter()
+                            .map(|p| p.as_ref().and_then(|(_, e)| pick(e)))
+                            .collect(),
+                        plain: pulses.iter().all(|p| p.is_none()),
+                        only: false,
+                    };
                     let mut hit = false;
                     for d in info.pdests.iter().filter(|d| !d.mipd && d.name == *dst) {
                         apply_paths(
@@ -726,6 +808,7 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                             cond.as_deref(),
                             *condelse,
                             &vs,
+                            &pl,
                             *inc,
                             &mut hit,
                         );
@@ -748,7 +831,13 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                         .iter()
                         .filter(|d| !d.mipd && port.as_ref().is_none_or(|p| d.name == *p))
                     {
-                        apply_paths(lw, ctx, t, d, None, None, false, &vs, *inc, &mut hit);
+                        let pl = Pulses {
+                            rej: Vec::new(),
+                            err: Vec::new(),
+                            plain: true,
+                            only: false,
+                        };
+                        apply_paths(lw, ctx, t, d, None, None, false, &vs, &pl, *inc, &mut hit);
                     }
                     if !hit {
                         ctx.warned.push(format!(
@@ -795,10 +884,13 @@ fn apply_paths(
     cond: Option<&str>,
     condelse: bool,
     vs: &[Option<f64>],
+    pl: &Pulses,
     inc: bool,
     hit: &mut bool,
 ) {
     let tr = sdf_transitions(vs);
+    let rtr = sdf_transitions(&pl.rej);
+    let etr = sdf_transitions(&pl.err);
     let mut done: Vec<VarId> = Vec::new();
     for leg in &d.legs {
         let p = &d.paths[leg.path];
@@ -835,13 +927,47 @@ fn apply_paths(
             continue;
         };
         for (k, v) in tr.iter().enumerate() {
-            if let Some(v) = v {
+            if let Some(v) = v
+                && !pl.only
+            {
                 let i = lw.b.sint(32, k as i64);
-                let pl = Place::Index(Box::new(base.clone()), i);
-                set_real(lw, pl, *v, inc, true);
+                let pp = Place::Index(Box::new(base.clone()), i);
+                set_real(lw, pp, *v, inc, true);
+            }
+        }
+        // pulse limits (32.7): an annotated delay without limits puts them back to the default
+        // (the whole delay); `()` keeps them; PATHPULSE sets them alone
+        let Some(lbase) = place_of(lw, ctx, t, p.lim) else {
+            continue;
+        };
+        let lim_set = |lw: &mut Lower<'_, '_, '_, '_>, idx: usize, v: f64| {
+            let i = lw.b.sint(32, idx as i64);
+            let pp = Place::Index(Box::new(lbase.clone()), i);
+            set_real(lw, pp, v, false, false);
+        };
+        for k in 0..12 {
+            if pl.plain && tr[k].is_some() && !pl.only {
+                lim_set(lw, k, -1.0);
+                lim_set(lw, 12 + k, -1.0);
+            }
+            if let Some(r) = rtr[k] {
+                lim_set(lw, k, r.max(0.0));
+            }
+            if let Some(e) = etr[k] {
+                lim_set(lw, 12 + k, e.max(0.0));
             }
         }
     }
+}
+
+/// The pulse limits of an SDF delay value list.
+struct Pulses {
+    rej: Vec<Option<f64>>,
+    err: Vec<Option<f64>>,
+    /// Every value is the plain form: the limits return to the percentages of the delay.
+    plain: bool,
+    /// `PATHPULSE`: no delay is annotated.
+    only: bool,
 }
 
 fn port_matches(sp: &SPort, ev: &TcEv<'_>) -> bool {

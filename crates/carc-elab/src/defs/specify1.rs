@@ -144,6 +144,34 @@ impl<'d> P1<'d> {
         let real = self.out.types.real();
         let u32t = self.out.types.bits(32, false, false);
         let four = self.mode.keep4(true);
+        // pulse control declarations (30.7)
+        let mut styles: HashMap<SymbolId, (bool, bool)> = HashMap::new();
+        let mut pathpulse: Vec<(String, f64, f64)> = Vec::new();
+        for blk in body.members().filter(|m| m.kind() == YK::SpecifyBlock) {
+            for m in blk.members() {
+                match m.kind() {
+                    YK::PulseStyle => {
+                        for t in m.pulse_style_terminals() {
+                            if let Some(s) = t.referenced_symbol() {
+                                let e = styles.entry(s.id()).or_default();
+                                match m.pulse_style_kind() {
+                                    sv_lang::PulseStyleKind::OnDetect => e.0 = true,
+                                    sv_lang::PulseStyleKind::OnEvent => e.0 = false,
+                                    sv_lang::PulseStyleKind::ShowCancelled => e.1 = true,
+                                    sv_lang::PulseStyleKind::NoShowCancelled => e.1 = false,
+                                }
+                            }
+                        }
+                    }
+                    YK::Specparam if m.name().starts_with("PATHPULSE$") => {
+                        if let Some((r, e)) = self.pathpulse_values(m) {
+                            pathpulse.push((m.name().to_string(), r, e));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         let mut dests: Vec<SpecDest<'d>> = Vec::new();
         let mut by_sym: HashMap<SymbolId, usize> = HashMap::new();
         let mut npath = 0usize;
@@ -152,23 +180,6 @@ impl<'d> P1<'d> {
                 continue;
             }
             for p in blk.members() {
-                // Pulse control (30.7.1, 30.7.4) is not modelled: every path is fully inertial
-                // with on-event, noshowcancelled filtering.
-                let pulse = match p.kind() {
-                    YK::PulseStyle => Some("pulsestyle/showcancelled declaration"),
-                    YK::Specparam if p.name().starts_with("PATHPULSE$") => {
-                        Some("PATHPULSE$ pulse limit")
-                    }
-                    _ => None,
-                };
-                if let Some(what) = pulse
-                    && self.infos[di].spec_unsupported.insert(p.id())
-                {
-                    eprintln!(
-                        "%Warning-SPECPULSE: {what} in '{}' ignored: module path pulses are rejected at the delay (default inertial model)",
-                        body.name()
-                    );
-                }
                 if p.kind() != YK::TimingPath {
                     continue;
                 }
@@ -238,6 +249,16 @@ impl<'d> P1<'d> {
                         twelve.iter().map(|x| Const::Real(*x)).collect(),
                     )),
                 );
+                let lim = self.spec_lim_var(
+                    di,
+                    did,
+                    &format!("__Vspec{npath}.lim"),
+                    pulse_limits(
+                        &pathpulse,
+                        ins.first().and_then(|e| e.referenced_symbol()).map(|s| s.name().to_string()),
+                        outs.first().and_then(|e| e.referenced_symbol()).map(|s| s.name().to_string()),
+                    ),
+                );
                 npath += 1;
                 let cond = p.timing_path_condition_expr();
                 let ifnone = p.timing_path_is_state_dependent() && cond.is_none();
@@ -283,7 +304,11 @@ impl<'d> P1<'d> {
                                 real,
                                 Some(Const::Real(-1.0)),
                             );
+                            let (ondetect, showcancelled) =
+                                styles.get(&osym.id()).copied().unwrap_or((false, false));
                             dests.push(SpecDest {
+                                ondetect,
+                                showcancelled,
                                 mipd: false,
                                 name: osym.name().to_string(),
                                 port,
@@ -306,6 +331,7 @@ impl<'d> P1<'d> {
                     let pi = dests[k].paths.len();
                     dests[k].paths.push(SpecPath {
                         cond_key: cond.map(cond_key),
+                        lim,
                         arr,
                         cond,
                         ifnone,
@@ -388,6 +414,8 @@ impl<'d> P1<'d> {
             );
             let pend = self.spec_var(di, did, format!("{nm}.pend"), real, Some(Const::Real(-1.0)));
             dests.push(SpecDest {
+                ondetect: false,
+                showcancelled: false,
                 mipd: true,
                 name,
                 port: hidden,
@@ -397,6 +425,7 @@ impl<'d> P1<'d> {
                 srcs: Vec::new(),
                 paths: vec![SpecPath {
                     cond_key: None,
+                    lim: self.spec_lim_var(di, did, &format!("{nm}.lim"), None),
                     arr,
                     cond: None,
                     ifnone: false,
@@ -607,6 +636,91 @@ impl<'d> P1<'d> {
                 }
                 n += 1;
             }
+        }
+    }
+}
+
+/// The reject and error limits of the path whose first terminals are `i` and `o`: the
+/// path-specific `PATHPULSE$i$o`, else the global `PATHPULSE$` (30.7.1).
+fn pulse_limits(
+    pp: &[(String, f64, f64)],
+    i: Option<String>,
+    o: Option<String>,
+) -> Option<(f64, f64)> {
+    let specific = match (i, o) {
+        (Some(i), Some(o)) => {
+            let n = format!("PATHPULSE${i}${o}");
+            pp.iter().find(|(x, _, _)| *x == n)
+        }
+        _ => None,
+    };
+    specific
+        .or_else(|| pp.iter().find(|(x, _, _)| x == "PATHPULSE$"))
+        .map(|(_, r, e)| (*r, *e))
+}
+
+impl<'d> P1<'d> {
+    /// The real array of pulse limits of a path: 12 reject limits then 12 error limits, a
+    /// negative value meaning "the delay" (30.7).
+    pub(super) fn spec_lim_var(
+        &mut self,
+        di: usize,
+        did: DefId,
+        name: &str,
+        lim: Option<(f64, f64)>,
+    ) -> VarId {
+        let rt = self.out.types.real();
+        let ty = self.out.types.unpacked(
+            rt,
+            carc_ir::Range {
+                left: 0,
+                right: 23,
+            },
+        );
+        let (r, e) = lim.unwrap_or((-1.0, -1.0));
+        let mut v = vec![Const::Real(r); 12];
+        v.extend(vec![Const::Real(e); 12]);
+        self.spec_var(di, did, name.to_string(), ty, Some(Const::Aggregate(v)))
+    }
+
+    /// `PATHPULSE$... = (reject [, error])`: slang keeps only the first value of the pair as the
+    /// constant, so the declaration's own text gives the error limit.
+    fn pathpulse_values(&mut self, m: SSym<'d>) -> Option<(f64, f64)> {
+        let init = m.initializer()?;
+        let first = crate::specify::const_delay(init)?.max(0.0);
+        let text = self
+            .trees
+            .iter()
+            .find_map(|t| m.syntax(t))
+            .map(|n| n.text())
+            .and_then(|d| d.split_once('=').map(|(_, r)| r.trim().to_string()));
+        if std::env::var_os("CARC_SPEC_DEBUG").is_some() {
+            eprintln!("pathpulse {} first={first} text={text:?}", m.name());
+        }
+        let err = text.and_then(|t| {
+            let t = t.trim();
+            let t = t.strip_prefix('(').and_then(|x| x.strip_suffix(')'))?;
+            let mut depth = 0;
+            let mut at = None;
+            for (k, c) in t.char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    ',' if depth == 0 => {
+                        at = Some(k);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let second = t[at? + 1..].trim();
+            // `min:typ:max` takes the typical value
+            let v = second.split(':').nth(if second.contains(':') { 1 } else { 0 })?;
+            v.trim().parse::<f64>().ok()
+        });
+        match err {
+            Some(e) => Some((first, e.max(first))),
+            None => Some((first, first)),
         }
     }
 }

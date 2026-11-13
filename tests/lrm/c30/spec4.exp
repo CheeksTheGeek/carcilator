@@ -1,0 +1,16 @@
+PASS 30.7.1.pulse-below-limit-rejected
+PASS 30.7.1.pulse-above-limit-rise
+PASS 30.7.1.pulse-above-limit-falls
+PASS 30.7.1.below-reject-limit
+PASS 30.7.1.between-limits-leading-edge-not-yet
+PASS 30.7.1.between-limits-x
+PASS 30.7.1.between-limits-x-ends
+PASS 30.7.1.above-error-limit-passes
+PASS 30.7.1.above-error-limit-falls
+PASS 30.7.4.1.on-detect-x-immediately
+PASS 30.7.4.1.on-detect-ends-at-trailing-edge
+PASS 30.7.4.2.default-negative-pulse-cancelled
+PASS 30.7.4.2.showcancelled-on-event-x-pulse-start
+PASS 30.7.4.2.showcancelled-on-event-x
+PASS 30.7.4.2.showcancelled-ends
+PASS 30.7.4.2.showcancelled-on-detect-x-now

@@ -11,6 +11,6 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 32.4	32.4.4.interconnect	INTERCONNECT / PORT / NETDELAY delays between module ports (32.4.4)	sim	partial	partial	tests/lrm/c32/sdf4.sv	a module input port delay of cells that have a specify block, created only when a source calls $sdf_annotate; the delay is to the load port from all sources (INTERCONNECT sources are not distinguished); inout ports and nets are not annotated
 32.5	32.5.multiple-annotations	annotation is ordered: ABSOLUTE overwrites, INCREMENT adds	sim	pass	pass	tests/lrm/c32/sdf2.sv	
 32.6	32.6.multiple-sdf-files	several $sdf_annotate calls, scope argument	sim	pass	pass	tests/lrm/c32/sdf2.sv	
-32.7	32.7.pulse-limit-annotation	pulse limit annotation (PATHPULSE, PATHPULSEPERCENT, pulse limits in values)	sim	fail	fail		not modelled (see 30.7); the pulse limits of a delay value are skipped
+32.7	32.7.pulse-limit-annotation	pulse limit annotation: PATHPULSE, limits inside a delay value, the plain form resets them	sim	pass	pass	tests/lrm/c32/sdf5.sv	PATHPULSEPERCENT and INCREMENT of limits are reported as not annotated
 32.8	32.8.delay-value-mapping	SDF to SystemVerilog delay value mapping (Table 32-4)	sim	pass	pass	tests/lrm/c32/sdf2.sv (six values, min/max/x rules)	empty values keep the current delay
 32.9	32.9.sdf-annotate-system-task	$sdf_annotate arguments: file, scope, mtm_spec, scale_factors, scale_type	sim	partial	partial	tests/lrm/c32/sdf2.sv (MINIMUM/MAXIMUM, scale factors)	config_file and log_file are ignored; the file name must be a string literal

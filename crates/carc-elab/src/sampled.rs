@@ -28,6 +28,8 @@ pub(crate) struct PastReq<'d> {
     /// The chain belongs to a static concurrent assertion (`Lower::live_sampled`): it reads `expr`
     /// itself and advances in the clocked group of its clock, with the pre-edge values.
     pub live: bool,
+    /// The module item that requested the chain (the static assertion it belongs to).
+    pub owner: usize,
 }
 
 /// Per-definition state of the sampled-value lowering.
@@ -214,6 +216,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             ty,
             gate,
             live: self.live_sampled,
+            owner: self.cx.item_idx,
         });
         Some(self.b.read(Place::Var(last), ty))
     }
@@ -436,7 +439,7 @@ pub(crate) fn finish_samples<'d>(
     let mut done = 0;
     // Lowering a chain can ask for more helpers (a nested `$past`), so loop until stable.
     while done < cx.samp.pasts.len() {
-        let (expr, clock, vars, ty, gate, live) = {
+        let (expr, clock, vars, ty, gate, live, owner) = {
             let r = &cx.samp.pasts[done];
             (
                 r.expr,
@@ -445,6 +448,7 @@ pub(crate) fn finish_samples<'d>(
                 r.ty,
                 r.gate,
                 r.live,
+                r.owner,
             )
         };
         done += 1;
@@ -479,6 +483,9 @@ pub(crate) fn finish_samples<'d>(
         } else {
             ProcKind::Always
         };
+        if live {
+            cx.sva_chains.push((owner, carc_ir::id(out.procs.len())));
+        }
         push_proc(out, kind, Sensitivity::Explicit(clock), body);
     }
     // Clocked covergroups: one process per type samples the instances this module instance built.

@@ -31,6 +31,11 @@ fn interp_x(d: &carc_ir::Design) -> (i32, String) {
 }
 
 fn elaborate_src(name: &str, src: &str, off: bool) -> carc_ir::Design {
+    elaborate_env(name, src, if off { &["CARC_NO_SVA_STATIC"] } else { &[] })
+}
+
+/// Elaborate with the given environment switches set while the assertions are lowered.
+fn elaborate_env(name: &str, src: &str, switches: &[&str]) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -49,12 +54,10 @@ fn elaborate_src(name: &str, src: &str, off: bool) -> carc_ir::Design {
     let mut diag = carc_util::Diag::new_buffered();
     let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
-    // The switch is read while the assertions are lowered.
+    // The switches are read while the assertions are lowered.
     unsafe {
-        if off {
-            std::env::set_var("CARC_NO_SVA_STATIC", "1");
-        } else {
-            std::env::remove_var("CARC_NO_SVA_STATIC");
+        for k in switches {
+            std::env::set_var(k, "1");
         }
     }
     // The LRM default: four-state, initial X, assertions of 16.14.1 (the library default is Verilator's).
@@ -65,7 +68,11 @@ fn elaborate_src(name: &str, src: &str, off: bool) -> carc_ir::Design {
     };
     let mut d = carc_elab::elaborate_with(&sd, &mut diag, eo);
     d.x_initial = true;
-    unsafe { std::env::remove_var("CARC_NO_SVA_STATIC") };
+    unsafe {
+        for k in switches {
+            std::env::remove_var(k);
+        }
+    }
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
     carc_opt::optimize(&mut d, &carc_opt::Options::default());
     carc_ir::verify(&d).expect("verifies");
@@ -224,5 +231,173 @@ endmodule
     assert!(
         *dyn_off >= 2 * 16,
         "{dyn_off} dynamic units with CARC_NO_SVA_STATIC"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Soundness over the whole design (lane v9-svast2, docs/spikes/v9-svast2.md).
+//
+// A static assertion reads the variables of the property at the clock edge, which is the Preponed
+// value (IEEE 1800-2023 16.5.1: the value at the start of the time step) only if no writer changes
+// them earlier in the time step. The writer may be in another definition and reach the assertion
+// through a port, so the check runs over the whole design after elaboration (`carc_analyze::
+// svastatic`). Each reducer has a golden worked out from the LRM; the event-kernel lowering (the
+// Preponed shadows, `CARC_NO_SVA_STATIC`) is the oracle; and the variant that skips the
+// whole-design check (`CARC_SVA_UNSAFE_NO_CHECK`) must differ from the golden, which is what makes
+// the reducer a test of the check and not of the lowering.
+// ---------------------------------------------------------------------------------------------
+
+/// The report lines of an output (the simulator's own `- ...` banner lines dropped).
+fn reports(o: &(i32, String)) -> Vec<String> {
+    o.1.lines()
+        .filter(|l| !l.starts_with("- ") && !l.trim().is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Run `src` three ways and compare with the LRM golden: the default (both engines), the
+/// event-kernel lowering, and the unsafe variant (must be wrong).
+fn soundness_case(name: &str, src: &str, golden: &[&str]) {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let golden: Vec<String> = golden.iter().map(|s| s.to_string()).collect();
+    let d = elaborate_env(name, src, &[]);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(reports(&want), golden, "{name}: default lowering vs the LRM golden");
+    let off = elaborate_env(name, src, &["CARC_NO_SVA_STATIC"]);
+    assert_eq!(
+        reports(&interp_x(&off)),
+        golden,
+        "{name}: the Preponed-shadow lowering is not the golden (the golden is wrong)"
+    );
+    let unsafe_d = elaborate_env(name, src, &["CARC_SVA_UNSAFE_NO_CHECK"]);
+    let (ui, un) = (interp_x(&unsafe_d), run_generated(&unsafe_d, name));
+    assert!(
+        reports(&ui) != golden || reports(&un) != golden,
+        "{name}: skipping the whole-design check still gives the golden, the reducer proves nothing\n{}",
+        ui.1
+    );
+}
+
+/// A blocking write of another definition reaches the assertion through a port. `q` is 0 at the
+/// first edge (time 5), k at the edge after edge k; the Preponed `d` at edge k is k - 1, so `d != 5`
+/// fails at edge 6 (time 55). The action block reports the Reactive-region value, 6.
+#[test]
+fn cross_module_blocking_write_keeps_the_preponed_value() {
+    soundness_case(
+        "svsound_xmod",
+        r#"
+module drv(input logic clk, output logic [7:0] q);
+  initial q = 0;
+  always @(posedge clk) q = q + 8'd1;
+endmodule
+module chk(input logic clk, input logic [7:0] d);
+  A: assert property (@(posedge clk) d != 8'd5) else $display("%0t A d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [7:0] w;
+  drv u (.clk(clk), .q(w));
+  chk c (.clk(clk), .d(w));
+  initial #100 $finish;
+endmodule
+"#,
+        &["55 A d=6"],
+    );
+}
+
+/// Combinational logic of a third definition between the blocking write (in `t`) and the
+/// assertion: `y = cnt + 1`, the Preponed `y` at edge k is k, `y != 6` fails at edge 6.
+#[test]
+fn comb_logic_through_a_port_keeps_the_preponed_value() {
+    soundness_case(
+        "svsound_comb",
+        r#"
+module inc(input logic [7:0] a, output logic [7:0] y);
+  assign y = a + 8'd1;
+endmodule
+module chk(input logic clk, input logic [7:0] d);
+  B: assert property (@(posedge clk) d != 8'd6) else $display("%0t B d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [7:0] cnt = 0; logic [7:0] y;
+  always @(posedge clk) cnt = cnt + 8'd1;
+  inc u (.a(cnt), .y(y));
+  chk c (.clk(clk), .d(y));
+  initial #100 $finish;
+endmodule
+"#,
+        &["55 B d=7"],
+    );
+}
+
+/// A `force` executed at the edge (time 35) makes `dd` 99 at once; the Preponed `dd` at that edge
+/// is still 2, so the failure is at the next edge (45), where `release` and the non-blocking
+/// assignment of `cnt` give the Reactive-region value 4.
+#[test]
+fn force_at_the_edge_keeps_the_preponed_value() {
+    soundness_case(
+        "svsound_force",
+        r#"
+module chk(input logic clk, input logic [7:0] d);
+  C: assert property (@(posedge clk) d != 8'd99) else $display("%0t C d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [7:0] cnt = 0; logic [7:0] dd = 0;
+  always @(posedge clk) begin cnt <= cnt + 8'd1; dd <= cnt; end
+  always @(posedge clk) if (cnt == 8'd3) force dd = 8'd99; else if (cnt == 8'd4) release dd;
+  chk c (.clk(clk), .d(dd));
+  initial #100 $finish;
+endmodule
+"#,
+        &["45 C d=4"],
+    );
+}
+
+/// The race the LRM defines itself: the clock and the data change by blocking assignments of one
+/// `initial` at one time (both orders). The sampled value at the edge of time 5 is the Preponed
+/// 0 whichever statement comes first, so the first edge passes; the edge at 15 samples 1.
+#[test]
+fn clock_and_data_written_in_one_initial_sample_the_old_data() {
+    for (name, order) in [
+        ("svsound_race_dc", "d = 1; clk = 1;"),
+        ("svsound_race_cd", "clk = 1; d = 1;"),
+    ] {
+        let src = format!(
+            r#"
+module chk(input logic clk, input logic d);
+  D: assert property (@(posedge clk) d == 1'b0) else $display("%0t D d=%0b", $time, d);
+endmodule
+module t;
+  logic clk = 0; logic d = 0;
+  chk c (.clk(clk), .d(d));
+  initial begin #5 {order} #5 clk = 0; #5 clk = 1; #5 clk = 0; end
+  initial #50 $finish;
+endmodule
+"#
+        );
+        soundness_case_race(name, &src, &["15 D d=1"]);
+    }
+}
+
+/// As `soundness_case` without the event-kernel run: with the clock and the data in one definition
+/// each (`chk` reads `d` through a port), the shadow lowering is not the oracle for the race.
+fn soundness_case_race(name: &str, src: &str, golden: &[&str]) {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let golden: Vec<String> = golden.iter().map(|s| s.to_string()).collect();
+    let d = elaborate_env(name, src, &[]);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(reports(&want), golden, "{name}: default lowering vs the LRM golden");
+    let unsafe_d = elaborate_env(name, src, &["CARC_SVA_UNSAFE_NO_CHECK"]);
+    let ui = interp_x(&unsafe_d);
+    assert!(
+        reports(&ui) != golden,
+        "{name}: the unsafe variant gives the golden\n{}",
+        ui.1
     );
 }

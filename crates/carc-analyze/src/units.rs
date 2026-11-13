@@ -98,6 +98,11 @@ pub struct Unit {
     pub writes: AccessSet,
     /// The non-blocking subset.
     pub writes_nba: AccessSet,
+    /// The blocking subset (`writes` minus `writes_nba` cannot tell bits written both ways apart).
+    pub writes_blk: AccessSet,
+    /// What the unit reads as data: `reads` without the cells it only waits on (the event
+    /// controls and wait conditions of its body).
+    pub reads_data: AccessSet,
     /// The bits a combinational process assigns (blocking) on every path of its body; empty for
     /// other units. A unit that writes more than this may keep state (a latch).
     pub must_writes: AccessSet,
@@ -147,6 +152,8 @@ impl Unit {
             trigger: self.trigger.map_slots(f),
             writes: self.writes.map_slots(f),
             writes_nba: self.writes_nba.map_slots(f),
+            writes_blk: self.writes_blk.map_slots(f),
+            reads_data: self.reads_data.map_slots(f),
             must_writes: self.must_writes.map_slots(f),
             temps: self.temps.map_slots(f),
             covered: self.covered.map_slots(f),
@@ -410,6 +417,8 @@ fn finish_unit(
         trigger,
         writes,
         writes_nba: fp.writes_n.clone(),
+        writes_blk: fp.writes_b.clone(),
+        reads_data: fp.reads_trig.union(&fp.reads_fn).union(&fp.reads_task),
         must_writes: AccessSet::new(),
         temps: AccessSet::new(),
         covered: AccessSet::new(),

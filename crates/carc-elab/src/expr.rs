@@ -88,6 +88,13 @@ pub(crate) struct Cx<'a, 'd> {
     /// Symbols that some procedural block of this definition assigns with a blocking assignment
     /// (computed on first use): an assertion reading one of them keeps the Preponed shadow.
     pub blk_written: Option<HashSet<SymbolId>>,
+    /// The module item being lowered (the elaborator's key of a static assertion, with `me`).
+    pub item_idx: usize,
+    /// The item just lowered became a static clocked unit (`lower_proc`).
+    pub sva_cur_static: bool,
+    /// Processes of static assertion families that are not the item's own process: the live
+    /// sampled-value chains, by the item that requested them.
+    pub sva_chains: Vec<(usize, carc_ir::ProcId)>,
     /// Deferred assertions (`assert #0`, `assert final`) lowered so far: `defs` builds the process
     /// that runs their reports in the Reactive (or Postponed) region.
     pub deferred: Vec<DeferredSite<'d>>,

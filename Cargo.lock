@@ -94,6 +94,7 @@ dependencies = [
 name = "carc-elab"
 version = "0.1.0"
 dependencies = [
+ "carc-analyze",
  "carc-front",
  "carc-interp",
  "carc-ir",

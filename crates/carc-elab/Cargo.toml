@@ -12,6 +12,7 @@ authors.workspace = true
 sv-lang.workspace = true
 sv-lang-kinds.workspace = true
 carc-ir.workspace = true
+carc-analyze.workspace = true
 carc-util.workspace = true
 # Only `display_name`: the spelling Verilator prints for a source file.
 carc-front.workspace = true

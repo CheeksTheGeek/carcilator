@@ -772,6 +772,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             return false;
         }
         let _ = s;
+        if self.cx.mode.sva_off
+            || self
+                .cx
+                .mode
+                .sva_deny
+                .is_some_and(|d| d.contains(&(self.cx.me, self.cx.item_idx)))
+        {
+            return false;
+        }
         if self.cx.blk_written.is_none() {
             let set = blocking_written(self.cx.info());
             self.cx.blk_written = Some(set);
@@ -1142,6 +1151,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             && self.static_sva_ok(s, top);
         if use_static {
             self.live_sampled = true;
+            self.cx.sva_cur_static = true;
         }
         let ticks = if mc {
             match self.clock_ticks(&root.clocks, n, sp) {

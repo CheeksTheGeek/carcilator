@@ -3213,7 +3213,9 @@ fn dirty_words_test_their_bits_at_every_design_size() {
     let want = interp_x(&d);
     let got = run_generated(&d, "dwbig_default");
     let src = last_source();
-    let nclusters = (0..).take_while(|c| src.contains(&format!("fn dc{c}("))).count();
+    let nclusters = (0..)
+        .take_while(|c| src.contains(&format!("fn dc{c}(")))
+        .count();
     let last_word = (nclusters - 1) / 64;
     unsafe { std::env::set_var("CARC_DW_UNSAFE", "skipword") };
     let got_skip = run_generated(&d, "dwbig_skip");

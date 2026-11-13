@@ -17,6 +17,11 @@ fn null() -> vpiHandle {
     std::ptr::null_mut()
 }
 
+/// Is `ty` a typespec class (clause 37.25)?
+fn is_typespec(ty: i32) -> bool {
+    matches!(ty, 625..=644 | 692 | 696..=698 | 906)
+}
+
 /// The object behind a `Kind::Obj`.
 pub fn info<'t>(t: &'t vpi::Table, k: &Kind) -> Option<&'t ObjInfo> {
     match k {
@@ -46,8 +51,35 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
     let t = vpi::table()?;
     match kind? {
         Kind::Var(v) if ty == vpiTypespec => Some(var_typespec(&t, v)),
+        // 37.28 detail 5: a value parameter without an explicit range has no vpiLeftRange/vpiRightRange.
+        Kind::Var(v)
+            if matches!(ty, vpiLeftRange | vpiRightRange) && v.n_idx == 0 && t.vars[v.var].param =>
+        {
+            let ts = t.var_ts.iter().find(|(vi, _)| *vi == v.var).map(|x| x.1)?;
+            Some(match t.objs[ts as usize].ranges.first() {
+                Some(&(l, r)) if l != EMPTY => {
+                    new_handle(Kind::Const(if ty == vpiLeftRange { l } else { r }))
+                }
+                _ => null(),
+            })
+        }
+        // 37.13 detail 4: an io decl's typespec and ranges are those of its type.
+        Kind::Port(vi) | Kind::IoDecl(vi) if matches!(ty, vpiTypespec | vpiLeftRange | vpiRightRange) => {
+            let vh = crate::core::var_h(*vi)?;
+            let ts = var_typespec(&t, &vh);
+            if ty == vpiTypespec || ts.is_null() {
+                return Some(ts);
+            }
+            // SAFETY: `ts` is a handle just made by `var_typespec`.
+            let r = unsafe { cast(ts) }.and_then(|h| handle(ty, Some(&h.kind)));
+            crate::api::vpi_release_handle(ts);
+            r
+        }
         k @ Kind::Obj { scope, .. } => {
             let o = info(&t, k)?;
+            if matches!(ty, vpiScope | vpiParent | vpiModule) && !is_typespec(o.ty) {
+                return Some(new_handle(Kind::Scope(*scope)));
+            }
             if ty == vpiLeftRange || ty == vpiRightRange {
                 return Some(match o.ranges.first() {
                     Some(&(l, r)) if l != EMPTY => {
@@ -133,6 +165,11 @@ pub fn get_str(prop: i32, kind: &Kind) -> Option<Option<String>> {
     let o = info(&t, kind)?;
     match prop {
         vpiName => Some(o.name.clone()),
+        vpiFullName if !is_typespec(o.ty) && o.name.is_some() => {
+            let Kind::Obj { scope, .. } = kind else { return None };
+            let sc = t.scopes.get(*scope)?;
+            Some(Some(format!("{}.{}", crate::core::scope_fullname(&sc.name), o.name.as_deref()?)))
+        }
         _ => o.strs.iter().find(|s| s.0 == prop).map(|s| Some(s.1.clone())),
     }
 }

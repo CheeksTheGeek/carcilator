@@ -8,6 +8,27 @@ use sv_lang::Type as SType;
 
 // sv_vpi_user.h object types, properties and constants (Annex M).
 pub(super) const VPI_TYPEDEF: i32 = 725;
+pub(super) const VPI_NAMED_BEGIN: i32 = 33;
+pub(super) const VPI_NAMED_FORK: i32 = 35;
+pub(super) const VPI_NAMED_EVENT: i32 = 34;
+pub(super) const VPI_NAMED_EVENT_ARRAY: i32 = 129;
+pub(super) const VPI_CLOCKING_BLOCK: i32 = 650;
+pub(super) const VPI_TASK: i32 = 59;
+pub(super) const VPI_FUNCTION: i32 = 20;
+pub(super) const VPI_IODECL: i32 = 28;
+pub(super) const VPI_DIRECTION: i32 = 20;
+pub(super) const VPI_MODPORT: i32 = 606;
+pub(super) const VPI_PROPERTY_DECL: i32 = 655;
+pub(super) const VPI_SEQUENCE_DECL: i32 = 661;
+pub(super) const VPI_LET_DECL: i32 = 903;
+pub(super) const VPI_NETTYPE_DECL: i32 = 523;
+pub(super) const VPI_CLASS_DEFN: i32 = 652;
+pub(super) const VPI_CONT_ASSIGN: i32 = 8;
+pub(super) const VPI_GATE: i32 = 21;
+pub(super) const VPI_INTERFACE_TF_DECL: i32 = 607;
+pub(super) const VPI_ACCESS_TYPE: i32 = 604;
+pub(super) const VPI_FORK_JOIN_ACC: i32 = 1;
+pub(super) const VPI_PRIMITIVE: i32 = 103;
 pub(super) const VPI_LONGINT_TS: i32 = 625;
 pub(super) const VPI_SHORTREAL_TS: i32 = 626;
 pub(super) const VPI_BYTE_TS: i32 = 627;
@@ -279,19 +300,167 @@ impl<'d> P1<'d> {
         }
     }
 
-    /// The typedefs (37.25, `vpiTypedef` iteration) and the other scope items of definition `di`.
-    pub(super) fn vpi_collect(&mut self, di: usize, members: &[(SSym<'d>, String)]) {
+    fn vpi_item(&mut self, di: usize, scope: &str, iter: i32, obj: u32) {
+        self.out.vpi.items.push(VpiItem {
+            def: di as u32,
+            scope: scope.to_string(),
+            iter,
+            obj,
+        });
+    }
+
+    /// The typedefs (37.25, `vpiTypedef` iteration) and the other scope items of definition `di`:
+    /// scope markers (named blocks, tasks, functions, clocking blocks: 37.12), named events (37.27),
+    /// modports (37.7), property, sequence and let declarations, nettypes and class definitions.
+    pub(super) fn vpi_collect(&mut self, di: usize, body: SSym<'d>, members: &[(SSym<'d>, String)]) {
+        use sv_lang::ArgumentDirection as D;
+        let dir_of = |d: D| match d {
+            D::In => 1,
+            D::Out => 2,
+            D::InOut => 3,
+            D::Ref => 6,
+        };
         for (m, prefix) in members {
-            if m.kind() == YK::TypeAlias
-                && let Some(t) = m.as_type()
-            {
-                let o = self.vpi_ts(t);
-                self.out.vpi.items.push(VpiItem {
-                    def: di as u32,
-                    scope: prefix.clone(),
-                    iter: VPI_TYPEDEF,
-                    obj: o,
-                });
+            let name = m.name().to_string();
+            match m.kind() {
+                YK::TypeAlias => {
+                    if let Some(t) = m.as_type() {
+                        let o = self.vpi_ts(t);
+                        self.vpi_item(di, prefix, VPI_TYPEDEF, o);
+                    }
+                }
+                YK::StatementBlock if !name.is_empty() => {
+                    if let Some(key) = super::scope_key(*m, body) {
+                        let ty = match m.statement_block_kind() {
+                            Some(sv_lang::StatementBlockKind::Sequential) | None => VPI_NAMED_BEGIN,
+                            _ => VPI_NAMED_FORK,
+                        };
+                        self.vpi_item(di, &key, -1, ty as u32);
+                    }
+                }
+                YK::ClockingBlock if !name.is_empty() => {
+                    if let Some(key) = super::scope_key(*m, body) {
+                        self.vpi_item(di, &key, -1, VPI_CLOCKING_BLOCK as u32);
+                    }
+                }
+                YK::Subroutine if !name.is_empty() => {
+                    let Some(key) = super::scope_key(*m, body) else {
+                        continue;
+                    };
+                    let task = m.subroutine_kind() == Some(sv_lang::SubroutineKind::Task);
+                    self.vpi_item(di, &key, -1, if task { VPI_TASK } else { VPI_FUNCTION } as u32);
+                    // The formal arguments are the `io decl`s of the task or function (37.13).
+                    let mut decls = Vec::new();
+                    for a in m.subroutine_arguments() {
+                        let mut o = VpiObj {
+                            ty: VPI_IODECL,
+                            name: Some(a.name().to_string()),
+                            ints: vec![(VPI_DIRECTION, dir_of(a.formal_argument_direction()))],
+                            ..VpiObj::default()
+                        };
+                        if let Some(t) = a.declared_type() {
+                            o.ints.push((VPI_SIZE, t.bit_width() as i32));
+                            let ts = self.vpi_ts(t);
+                            o.rels.push((VPI_TYPESPEC, ts));
+                        }
+                        decls.push(self.vpi_push(o));
+                    }
+                    for d in decls {
+                        self.vpi_item(di, &key, VPI_IODECL, d);
+                    }
+                    // A task or function of an interface is also an `interface tf decl` (37.8).
+                    if self.out.defs[carc_ir::id::<carc_ir::DefId>(di)].kind == carc_ir::DefKind::Interface {
+                        let o = self.vpi_push(VpiObj {
+                            ty: VPI_INTERFACE_TF_DECL,
+                            name: Some(name),
+                            ints: vec![(VPI_ACCESS_TYPE, VPI_FORK_JOIN_ACC)],
+                            ..VpiObj::default()
+                        });
+                        self.vpi_item(di, prefix, VPI_INTERFACE_TF_DECL, o);
+                    }
+                }
+                YK::Variable => {
+                    let Some(t) = m.declared_type() else { continue };
+                    let mut leaf = t;
+                    let mut dims = Vec::new();
+                    while leaf.is_unpacked_array() {
+                        let r = leaf.fixed_unpacked_array_range();
+                        dims.push((r.left, r.right));
+                        match leaf.element_type() {
+                            Some(e) => leaf = e,
+                            None => break,
+                        }
+                    }
+                    if leaf.canonical().is_event() {
+                        let ts = self.vpi_ts(t);
+                        let o = self.vpi_push(VpiObj {
+                            ty: if dims.is_empty() { VPI_NAMED_EVENT } else { VPI_NAMED_EVENT_ARRAY },
+                            name: Some(name),
+                            rels: vec![(VPI_TYPESPEC, ts)],
+                            ranges: dims.clone(),
+                            ..VpiObj::default()
+                        });
+                        self.vpi_item(
+                            di,
+                            prefix,
+                            if dims.is_empty() { VPI_NAMED_EVENT } else { VPI_NAMED_EVENT_ARRAY },
+                            o,
+                        );
+                    }
+                }
+                YK::Modport => {
+                    let mut ports = Vec::new();
+                    for p in m.members() {
+                        if p.kind() == YK::ModportPort {
+                            ports.push(self.vpi_push(VpiObj {
+                                ty: VPI_IODECL,
+                                name: Some(p.name().to_string()),
+                                ints: vec![(VPI_DIRECTION, dir_of(p.modport_port_direction()))],
+                                ..VpiObj::default()
+                            }));
+                        }
+                    }
+                    let o = self.vpi_push(VpiObj {
+                        ty: VPI_MODPORT,
+                        name: Some(name),
+                        iters: vec![(VPI_IODECL, ports)],
+                        ..VpiObj::default()
+                    });
+                    self.vpi_item(di, prefix, VPI_MODPORT, o);
+                }
+                YK::Property | YK::Sequence | YK::LetDecl | YK::NetType | YK::ClassType
+                    if !name.is_empty() =>
+                {
+                    let ty = match m.kind() {
+                        YK::Property => VPI_PROPERTY_DECL,
+                        YK::Sequence => VPI_SEQUENCE_DECL,
+                        YK::LetDecl => VPI_LET_DECL,
+                        YK::NetType => VPI_NETTYPE_DECL,
+                        _ => VPI_CLASS_DEFN,
+                    };
+                    let o = self.vpi_push(VpiObj {
+                        ty,
+                        name: Some(name),
+                        ..VpiObj::default()
+                    });
+                    self.vpi_item(di, prefix, ty, o);
+                }
+                YK::ContinuousAssign => {
+                    let o = self.vpi_push(VpiObj {
+                        ty: VPI_CONT_ASSIGN,
+                        ..VpiObj::default()
+                    });
+                    self.vpi_item(di, prefix, VPI_CONT_ASSIGN, o);
+                }
+                YK::PrimitiveInstance => {
+                    let o = self.vpi_push(VpiObj {
+                        ty: VPI_GATE,
+                        name: (!name.is_empty()).then_some(name),
+                        ..VpiObj::default()
+                    });
+                    self.vpi_item(di, prefix, VPI_PRIMITIVE, o);
+                }
+                _ => {}
             }
         }
     }

@@ -264,6 +264,10 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
             let r = match kind {
                 Some(Kind::Var(v)) => var_range(v),
                 Some(Kind::Range { left, right }) => Some((*left, *right)),
+                Some(Kind::GenArr { parent, base }) if lrm() => {
+                    let ix = gen_array_indices(*parent, base);
+                    ix.first().zip(ix.last()).map(|(&l, &r)| (l as i32, r as i32))
+                }
                 _ => {
                     return warn(if ty == vpiLeftRange {
                         "vpiLeftRange"
@@ -473,6 +477,52 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             }
             new_handle(Kind::ScopeIter { items, pos: 0 })
         }
+        vpiTaskFunc | vpiTask | vpiFunction | vpiClockingBlock | vpiNamedBegin | vpiNamedFork
+            if lrm() && matches!(kind, Some(Kind::Scope(_))) =>
+        {
+            let Some(Kind::Scope(s)) = kind else {
+                return std::ptr::null_mut();
+            };
+            let items: Vec<usize> = scope_children(Some(*s))
+                .into_iter()
+                .filter(|&c| {
+                    t.scopes[c].kind == vpi::ScopeKind::Block && {
+                        let ct = scope_type(&t, c);
+                        ct == ty || (ty == vpiTaskFunc && (ct == vpiTask || ct == vpiFunction))
+                    }
+                })
+                .collect();
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::ScopeIter { items, pos: 0 })
+        }
+        vpiModuleArray | vpiInterfaceArray | vpiInstanceArray if lrm() => {
+            let Some(Kind::Scope(s)) = kind else {
+                return std::ptr::null_mut();
+            };
+            let items: Vec<MixItem> = inst_arrays(*s)
+                .into_iter()
+                .filter(|m| match m {
+                    MixItem::Arr(p, b) => ty == vpiInstanceArray || arr_type(*p, b) == ty,
+                    MixItem::Scope(_) => false,
+                })
+                .collect();
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::MixIter { items, pos: 0 })
+        }
+        vpiModule | vpiInterface | vpiInstance if lrm() && matches!(kind, Some(Kind::GenArr { .. })) => {
+            let Some(Kind::GenArr { parent, base }) = kind else {
+                return std::ptr::null_mut();
+            };
+            let items = gen_array_scopes(*parent, base);
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::ScopeIter { items, pos: 0 })
+        }
         vpiGenScopeArray if lrm() => {
             let Some(Kind::Scope(s)) = kind else {
                 return std::ptr::null_mut();
@@ -504,6 +554,7 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             let mut items: Vec<MixItem> =
                 plain_children(*s).into_iter().map(MixItem::Scope).collect();
             items.extend(gen_arrays(*s));
+            items.extend(inst_arrays(*s));
             // Not in the LRM diagram (37.85 lists the array only): the elements of each generate
             // scope array follow it as `gen[i]` scopes. cocotb's VpiImpl finds the elements of a
             // generate array (`for g in dut.gen`) by scanning the parent's internal scopes for
@@ -704,10 +755,10 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
             return match &kind {
                 None => vpiUndefined,
                 Some(Kind::Scope(s)) => {
-                    vpi::table().map_or(vpiUndefined, |t| scope_vpi_type(t.scopes[*s].kind))
+                    vpi::table().map_or(vpiUndefined, |t| scope_type(&t, *s))
                 }
                 Some(Kind::Var(v)) => var_type(v),
-                Some(Kind::GenArr { .. }) => vpiGenScopeArray,
+                Some(Kind::GenArr { parent, base }) => arr_type(*parent, base),
                 Some(Kind::Port(_)) => vpiPort,
                 Some(Kind::IoDecl(_)) => vpiIODecl,
                 Some(Kind::Const(_)) => vpiConstant,
@@ -766,6 +817,18 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                     .position(|x| x == vi)
                     .map_or(0, |p| p as i32);
             }
+        }
+        vpiLocalParam if lrm() => {
+            return match &kind {
+                Some(Kind::Var(v)) => vpi::table().map_or(vpiUndefined, |t| {
+                    if t.vars[v.var].param {
+                        i32::from(t.local_params.contains(&v.var))
+                    } else {
+                        vpiUndefined
+                    }
+                }),
+                _ => vpiUndefined,
+            };
         }
         vpiPortType if matches!(kind, Some(Kind::Port(_))) && lrm() => return vpiPort,
         vpiConnByName | vpiExplicitName if matches!(kind, Some(Kind::Port(_))) && lrm() => {

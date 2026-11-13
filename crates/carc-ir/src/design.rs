@@ -133,7 +133,8 @@ pub struct VpiItem {
     pub scope: String,
     /// The `vpi_iterate` type it is returned for.
     pub iter: i32,
-    /// Index into [`VpiMeta::objs`].
+    /// Index into [`VpiMeta::objs`]; for `iter == -1` (a scope marker) the `vpiType` of the scope
+    /// named by `scope` (a named block, task, function or clocking block, clause 37.12).
     pub obj: u32,
 }
 
@@ -1124,6 +1125,9 @@ pub struct VarAttrs {
     /// unions (`vpi_kind` 12/13): the IR type keeps only the width.
     #[serde(default)]
     pub vpi_packed: Vec<(i32, i32)>,
+    /// A `localparam` (`vpiLocalParam`, clause 37.28; `--vpi` only).
+    #[serde(default)]
+    pub vpi_local: bool,
     /// The variable's typespec (`--vpi`): index into [`VpiMeta::objs`].
     #[serde(default)]
     pub vpi_ts: Option<u32>,

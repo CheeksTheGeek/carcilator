@@ -354,7 +354,11 @@ fn meta_code(d: &Design, scope_names: &[(usize, String)], s: &mut String) {
                 "" => name.clone(),
                 p => format!("{name}.{p}"),
             };
-            let _ = writeln!(s, "    t.items.push(({full:?}.to_string(), {}, {}));", it.iter, it.obj);
+            if it.iter == -1 {
+                let _ = writeln!(s, "    t.scope_ty.push(({full:?}.to_string(), {}));", it.obj);
+            } else {
+                let _ = writeln!(s, "    t.items.push(({full:?}.to_string(), {}, {}));", it.iter, it.obj);
+            }
         }
     }
 }
@@ -760,6 +764,9 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
             );
             if let Some(ts) = var.attrs.vpi_ts {
                 let _ = writeln!(s, "    t.var_ts.push((t.vars.len() - 1, {ts}));");
+            }
+            if var.attrs.vpi_local {
+                let _ = writeln!(s, "    t.local_params.push(t.vars.len() - 1);");
             }
         }
     }

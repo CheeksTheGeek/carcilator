@@ -169,6 +169,37 @@ pub fn gen_arrays(parent: usize) -> Vec<MixItem> {
     out
 }
 
+/// The instance arrays (`vpiModuleArray`/`vpiInterfaceArray`, clause 37.11) directly under `parent`.
+pub fn inst_arrays(parent: usize) -> Vec<MixItem> {
+    let mut out: Vec<MixItem> = Vec::new();
+    let Some(t) = vpi::table() else { return out };
+    for c in scope_children(Some(parent)) {
+        if !matches!(t.scopes[c].kind, ScopeKind::Module | ScopeKind::Interface) {
+            continue;
+        }
+        if let Some((b, _)) = gen_index(last_component(&t.scopes[c].name))
+            && !out
+                .iter()
+                .any(|m| matches!(m, MixItem::Arr(_, x) if x == b))
+        {
+            out.push(MixItem::Arr(parent, b.to_owned()));
+        }
+    }
+    out
+}
+
+/// `vpiType` of the array `parent.base`: an instance array or a generate scope array.
+pub fn arr_type(parent: usize, base: &str) -> i32 {
+    let Some(t) = vpi::table() else {
+        return vpiGenScopeArray;
+    };
+    match gen_array_scopes(parent, base).first().map(|&c| t.scopes[c].kind) {
+        Some(ScopeKind::Module) => vpiModuleArray,
+        Some(ScopeKind::Interface) => vpiInterfaceArray,
+        _ => vpiGenScopeArray,
+    }
+}
+
 /// The scopes of the generate scope array `parent.base`, by ascending index.
 pub fn gen_array_scopes(parent: usize, base: &str) -> Vec<usize> {
     let Some(t) = vpi::table() else {
@@ -178,7 +209,7 @@ pub fn gen_array_scopes(parent: usize, base: &str) -> Vec<usize> {
         .into_iter()
         .filter_map(|c| {
             let (b, i) = gen_index(last_component(&t.scopes[c].name))?;
-            (b == base && t.scopes[c].kind == ScopeKind::Other).then_some((i, c))
+            (b == base).then_some((i, c))
         })
         .collect();
     v.sort();
@@ -472,6 +503,20 @@ pub fn scope_vpi_type(k: ScopeKind) -> i32 {
         ScopeKind::Interface => vpiInterface,
         _ => vpiGenScope,
     }
+}
+
+/// The `vpiType` of table scope `s`: a module, an interface, a named block, task, function or
+/// clocking block (37.12, from the scope markers), or a generate scope.
+pub fn scope_type(t: &vpi::Table, s: usize) -> i32 {
+    let sc = &t.scopes[s];
+    if sc.kind == ScopeKind::Block {
+        return t
+            .scope_ty
+            .iter()
+            .find(|(n, _)| *n == sc.name)
+            .map_or(vpiGenScope, |(_, ty)| *ty);
+    }
+    scope_vpi_type(sc.kind)
 }
 
 /// `VerilatedImp::scopeFind`.

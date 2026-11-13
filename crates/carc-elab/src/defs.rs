@@ -990,7 +990,7 @@ impl<'d> P1<'d> {
 
     fn collect_def(&mut self, di: usize, body: SSym<'d>, members: &[(SSym<'d>, String)]) {
         if self.mode.vpi {
-            self.vpi_collect(di, members);
+            self.vpi_collect(di, body, members);
         }
         let mut dirs: HashMap<String, PortDir> = HashMap::new();
         let mut port_order: Vec<String> = Vec::new();
@@ -1298,6 +1298,7 @@ impl<'d> P1<'d> {
                         init: None,
                         attrs: VarAttrs {
                             vpi_ts: pts,
+                            vpi_local: self.mode.vpi && m.parameter_is_local_param(),
                             ..VarAttrs::default()
                         },
                         loc: SrcLoc::NONE,

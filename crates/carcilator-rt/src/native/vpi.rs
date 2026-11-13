@@ -31,6 +31,9 @@ pub enum ScopeKind {
     Package,
     /// `SCOPE_OTHER` (generate block, named block).
     Other,
+    /// A scope that is not a generate block: a named block, task, function or clocking block
+    /// (clause 37.12). Its `vpiType` is in [`Table::scope_ty`].
+    Block,
 }
 
 /// One scope (`VerilatedScope`).
@@ -135,6 +138,11 @@ pub struct Table {
     pub items: Vec<(String, i32, u32)>,
     /// `(variable index, typespec object)`: the `vpiTypespec` of a variable or parameter.
     pub var_ts: Vec<(usize, u32)>,
+    /// `(full scope name, vpiType)` of the scopes that are named blocks, tasks, functions and
+    /// clocking blocks (clause 37.12); [`register_table`] makes them [`ScopeKind::Block`] scopes.
+    pub scope_ty: Vec<(String, i32)>,
+    /// Parameters that are `localparam` (`vpiLocalParam`), by variable index.
+    pub local_params: Vec<usize>,
 }
 
 /// One static object of clause 37 (see `carc_ir::VpiObj`).
@@ -235,6 +243,7 @@ thread_local! {
 /// Register the model's scopes and variables (generated `make`).
 pub fn register_table(mut t: Table) {
     split_generate_scopes(&mut t);
+    apply_scope_markers(&mut t);
     TABLE.with(|c| *c.borrow_mut() = Some(Rc::new(t)));
 }
 
@@ -280,6 +289,32 @@ fn split_generate_scopes(t: &mut Table) {
             t.vars[vi].scope = cur;
             t.vars[vi].name = name[p + 1..].to_string();
         }
+    }
+}
+
+/// Named blocks, tasks, functions and clocking blocks are scopes (clause 37.12) even when they
+/// hold no public variable: make the marked scopes exist and keep them out of the generate scopes.
+fn apply_scope_markers(t: &mut Table) {
+    let mut marks = t.scope_ty.clone();
+    marks.sort_by_key(|(n, _)| n.matches('.').count());
+    for (full, _) in marks {
+        if let Some(i) = t.scopes.iter().position(|s| s.name == full) {
+            t.scopes[i].kind = ScopeKind::Block;
+            continue;
+        }
+        let Some((pre, _)) = full.rsplit_once('.') else {
+            continue;
+        };
+        let Some(p) = t.scopes.iter().position(|s| s.name == pre) else {
+            continue;
+        };
+        let timeunit = t.scopes[p].timeunit;
+        t.scopes.push(ScopeInfo {
+            name: full,
+            defname: String::new(),
+            timeunit,
+            kind: ScopeKind::Block,
+        });
     }
 }
 

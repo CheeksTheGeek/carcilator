@@ -2137,10 +2137,10 @@ enum Root {
     /// `let mut l<n>: [T; N]` (`T` the two-plane element of [`qf_phys`]), the linear position of the element
     /// (`Off::Dyn`/`Never` as for [`Root::Arr`]: a position outside the array reads X and drops a write, LRM 7.4.6)
     /// and the logical element width. `root_w` is that width, `off`/`w` select bits of the element.
-    QLA(String, Off, u32),
+    QLElem(String, Off, u32),
     /// A four-state local wider than [`quad::QMAX`] bits of the four-state body, held as a `BitVec` (lane v9-xarrf:
     /// `let mut l<n>: BitVec`): the name, `root_w` its width, `off`/`w` the bits selected.
-    WQL(String),
+    WLocal(String),
     /// A `Q` expression of a kernel cell (four-state body, read only).
     Cell(String),
     /// A four-state local of a function or unit of the four-state body, held as a `Q` (`let mut l<n>: Q`).
@@ -4250,7 +4250,7 @@ impl<'a> Fast<'a> {
                 if self.wqloc(t) {
                     let w = self.d.types.bits_info(t).map_or(1, |i| i.width);
                     return Ok(Loc {
-                        root: Root::WQL(format!("l{}", l.index())),
+                        root: Root::WLocal(format!("l{}", l.index())),
                         root_w: w,
                         off: Off::Const(0),
                         w,
@@ -4318,7 +4318,7 @@ impl<'a> Fast<'a> {
                                                 );
                                             }
                                             let ew = types.bits_info(*elem).map_or(1, |i| i.width);
-                                            l.root = Root::QLA(name, lin, ew);
+                                            l.root = Root::QLElem(name, lin, ew);
                                             l.root_w = ew;
                                             l.w = ew;
                                             l.pty = Pty::T(*elem);
@@ -4467,7 +4467,7 @@ impl<'a> Fast<'a> {
             && let Some((decl, _)) = param_array_q(self.d, def, v)
         {
             // a parameter array of four-state elements: a `static` table of the two-plane elements, read as a
-            // local array is (`Root::QLA` elements)
+            // local array is (`Root::QLElem` elements)
             return Ok(Loc {
                 root: Root::LArr(format!("(*{{ {decl} &A }})"), Off::Const(0)),
                 root_w: 0,
@@ -4697,8 +4697,8 @@ impl<'a> Fast<'a> {
             Root::Local(n) => n.clone(),
             Root::Cell(_) => "CELL_MISUSE".to_string(),
             Root::QL(_) => "QLOCAL_MISUSE".to_string(),
-            Root::QLA(..) => "QLARR_MISUSE".to_string(),
-            Root::WQL(_) => "WQLOCAL_MISUSE".to_string(),
+            Root::QLElem(..) => "QLARR_MISUSE".to_string(),
+            Root::WLocal(_) => "WQLOCAL_MISUSE".to_string(),
             Root::Assoc(..) => "ASSOC_MISUSE".to_string(),
             Root::QF(p, v, _) => {
                 if shadow {
@@ -5515,7 +5515,7 @@ impl<'a> Fast<'a> {
                 ..
             }) => quad_arr(self.d, o, VarId::new(v)).is_some_and(|qw| qw > MAX_QUAD),
             Ok(Loc {
-                root: Root::QLA(_, _, qw),
+                root: Root::QLElem(_, _, qw),
                 ..
             }) => qw > MAX_QUAD,
             _ => false,
@@ -5550,7 +5550,7 @@ impl<'a> Fast<'a> {
                 ..
             }) => root_w > 128 && root_w <= quad::QMAX,
             Ok(Loc {
-                root: Root::QLA(..) | Root::WQL(..),
+                root: Root::QLElem(..) | Root::WLocal(..),
                 ..
             }) => true,
             _ => false,
@@ -5573,7 +5573,7 @@ impl<'a> Fast<'a> {
             }) => quad_arr(self.d, o, VarId::new(v)).is_some(),
             // ... and so is an element of a four-state local array
             Ok(Loc {
-                root: Root::QLA(..),
+                root: Root::QLElem(..),
                 ..
             }) => true,
             _ => false,
@@ -5659,7 +5659,7 @@ impl<'a> Fast<'a> {
             && quad_arr(self.d, *o, VarId::new(*v)).is_some()
         {
             self.store_qa_src(&bl, &quad::QSrc::Q(qbit), nba)?
-        } else if !xfast() && matches!(bl.root, Root::QLA(..)) {
+        } else if !xfast() && matches!(bl.root, Root::QLElem(..)) {
             if nba {
                 return unsup("non-blocking write to a local");
             }
@@ -5720,7 +5720,7 @@ impl<'a> Fast<'a> {
                 self.out.push_str(&s);
                 return Ok(());
             }
-            if matches!(l.root, Root::QLA(..)) {
+            if matches!(l.root, Root::QLElem(..)) {
                 if nba {
                     return unsup("non-blocking write to a local");
                 }
@@ -5728,7 +5728,7 @@ impl<'a> Fast<'a> {
                 self.out.push_str(&s);
                 return Ok(());
             }
-            if matches!(l.root, Root::WQL(..)) {
+            if matches!(l.root, Root::WLocal(..)) {
                 if nba {
                     return unsup("non-blocking write to a local");
                 }

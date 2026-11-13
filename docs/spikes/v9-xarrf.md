@@ -24,14 +24,14 @@ wide locals and wide function values. Round 2 disappears once round 1 does.
 
 ## 2. Changes (all default-on, each with an off switch, in `fast.rs`, `fast/quad.rs`, `fast/wide.rs`)
 
-* `Root::QLA` (element of a four-state local array; `CARC_NO_QLARR_ELEM=1`): read (`place_q`, `elem_q`), write (`store_qla_src`), part selects, wide
+* `Root::QLElem` (element of a four-state local array; `CARC_NO_QLARR_ELEM=1`): read (`place_q`, `elem_q`), write (`store_qla_src`), part selects, wide
   elements (`[u64; 2K]` limbs, BitVec above the typed limit), out-of-range positions read X and drop writes (LRM 7.4.6, 11.5.1). Four-state body only; the fast body keeps
   refusing (the unit then has only its four-state body).
 * Array function arguments of four-state elements (`CARC_NO_QLARR_ARG=1`): the callee takes `&[T; N]` of the two-plane elements; actuals are a local array, a native
   two-plane array (the storage type is `qf_phys`) or a constant aggregate (`aggq`).
 * Parameter arrays of four-state elements (`param_array_q`, `CARC_NO_QPARAM_ARR=1`): a `const` table in the two-plane layout (X and Z bits included), read like a local array.
 * Wide four-state locals (`CARC_NO_WIDE_QL=1`): 129..1024 bits are `Qn` locals whose reads and writes now take the four-state path (`wide_ql_place`); above 1024 bits
-  `Root::WQL`, a `BitVec` local (`CARC_NO_WQ_ARG=1`), and the same for function parameters and results (by value `BitVec`, outputs `&mut BitVec`).
+  `Root::WLocal`, a `BitVec` local (`CARC_NO_WQ_ARG=1`), and the same for function parameters and results (by value `BitVec`, outputs `&mut BitVec`).
 * Elements of arrays wider than the typed limit selected by a narrow window (`CARC_NO_WIDE_ARR_SEL=1`).
 * Instruments: `CARC_NATIVE_LOG_BODY=<unit>` (Debug of a failing unit's body), "four-state array .. stays out of the native fields" lines.
 

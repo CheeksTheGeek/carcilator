@@ -810,10 +810,10 @@ impl Fast<'_> {
         if let Root::Arr(pre, v, o, lin) = &l.root {
             return self.place_wbv_arr(l, (pre, *v, *o, lin), w, four);
         }
-        if let Root::WQL(n) = &l.root {
+        if let Root::WLocal(n) = &l.root {
             return Ok(self.wql_bv(l, n, w, four));
         }
-        if let Root::QLA(name, lin, qw) = &l.root {
+        if let Root::QLElem(name, lin, qw) = &l.root {
             if *qw <= MAX_QUAD {
                 return unsup("four-state element of a local array read as a wide value");
             }
@@ -943,7 +943,7 @@ impl Fast<'_> {
             Root::Arr(_, v, o, _) => {
                 quad_arr(self.d, *o, VarId::new(*v)).is_some_and(|qw| qw <= QMAX)
             }
-            Root::QLA(_, _, qw) => *qw <= QMAX,
+            Root::QLElem(_, _, qw) => *qw <= QMAX,
             _ => false,
         };
         if typed_root && w <= QMAX && l.w <= QMAX {
@@ -1208,12 +1208,12 @@ impl Fast<'_> {
                     Ok(ext(e))
                 }
             }
-            Root::WQL(n) => Ok(format!(
+            Root::WLocal(n) => Ok(format!(
                 "{}::from_bv(&{})",
                 qpath(w),
                 self.wql_bv(l, n, w, four)
             )),
-            Root::QLA(name, lin, qw) => {
+            Root::QLElem(name, lin, qw) => {
                 // an element of a four-state local array: the same planes, read in place
                 let e = self.elem_q(name, *qw, lin, l, w)?;
                 if *qw <= MAX_QUAD {
@@ -1255,10 +1255,10 @@ impl Fast<'_> {
             QSrc::Q(t.to_string())
         };
         match &l.root {
-            Root::WQL(_) => self.store_wql_src(&l, &src),
+            Root::WLocal(_) => self.store_wql_src(&l, &src),
             Root::QL(_) => self.store_ql_src(&l, &src),
             Root::QF(..) => self.store_qf_src(&l, &src, false),
-            Root::QLA(..) => self.store_qla_src(&l, &src),
+            Root::QLElem(..) => self.store_qla_src(&l, &src),
             _ => unsup(
                 "four-state output argument stored to a place that is not a variable or a local",
             ),
@@ -1319,10 +1319,11 @@ impl Fast<'_> {
             sh -= l.w;
             let quad_arr_part = matches!(&l.root, Root::Arr(_, v, o, _)
                 if quad_arr(self.d, *o, VarId::new(*v)).is_some());
-            if !(matches!(l.root, Root::QF(..) | Root::QL(..) | Root::QLA(..)) || quad_arr_part) {
+            if !(matches!(l.root, Root::QF(..) | Root::QL(..) | Root::QLElem(..)) || quad_arr_part)
+            {
                 return unsup("lvalue concatenation of a two-plane variable and another place");
             }
-            if matches!(l.root, Root::QL(..) | Root::QLA(..)) && nba {
+            if matches!(l.root, Root::QL(..) | Root::QLElem(..)) && nba {
                 return unsup("non-blocking write to a local");
             }
             let piece = match &vq {
@@ -1335,7 +1336,7 @@ impl Fast<'_> {
             };
             out.push_str(&if matches!(l.root, Root::QL(..)) {
                 self.store_ql_src(l, &piece)?
-            } else if matches!(l.root, Root::QLA(..)) {
+            } else if matches!(l.root, Root::QLElem(..)) {
                 self.store_qla_src(l, &piece)?
             } else if quad_arr_part {
                 self.store_qa_src(l, &piece, nba)?
@@ -1840,7 +1841,7 @@ impl Fast<'_> {
     /// Statement storing `value` into the four-state wide local `l` (a `BitVec`), whole or by part (a select outside the
     /// local drops the write, LRM 11.5.1; blocking only).
     pub(super) fn store_wql_src(&mut self, l: &Loc, value: &QSrc) -> Res<String> {
-        let Root::WQL(n) = &l.root else {
+        let Root::WLocal(n) = &l.root else {
             return unsup("not a wide four-state local");
         };
         let bv = format!("ops::fit({}.clone(), {}, true)", self.sbv(value)?, l.w);
@@ -1858,7 +1859,7 @@ impl Fast<'_> {
     /// drops the write (LRM 7.4.6, 11.5.1).
     pub(super) fn store_qla_src(&mut self, l: &Loc, value: &QSrc) -> Res<String> {
         const RT: &str = "carcilator_rt::native::quad";
-        let Root::QLA(name, lin, qw) = &l.root else {
+        let Root::QLElem(name, lin, qw) = &l.root else {
             return unsup("not a four-state local array element");
         };
         let (name, qw, w) = (name.clone(), *qw, l.w);

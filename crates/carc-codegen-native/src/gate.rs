@@ -429,14 +429,16 @@ pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> O
             match mode() {
                 Mode::Full => 200,
                 Mode::Big if std::env::var_os("CARC_GATE_BIGSINGLE").is_some() => usize::MAX,
-                Mode::Big => 0,
+                Mode::Big => 1,
                 _ => 0,
             },
         ),
         whole_only: mode() == Mode::Copy,
         sel_arith: false,
-        // v9-eh1c: a wire with one read site no longer takes an arithmetic expression in big mode (the reader would wake on
-        // every input of the expression instead of on the wire); `CARC_GATE_BIGSINGLE=1` restores the old behaviour
+        // v9-eh1c: a wire with one read site takes an arithmetic expression of at most one operation in big mode (the reader would
+        // wake on every input of a larger expression instead of on the wire); `CARC_GATE_BIGSINGLE=1` restores the old behaviour.
+        // Cap 0 is 7.4 % fewer EH1 asic instructions but hiperf then grows past a code-size cliff (text 18.7 -> 24.9 MB, cycles +31 %);
+        // caps 1 and 4 keep the footprint (CARC_GATE_SINGLE=n overrides the cap)
         cap_single: mode() == Mode::Big && std::env::var_os("CARC_GATE_BIGSINGLE").is_none(),
         census_only: false,
     };

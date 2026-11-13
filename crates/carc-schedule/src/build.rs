@@ -2077,6 +2077,40 @@ impl<'a> Sched<'a> {
             }
         }
 
+        // ---- non-idempotent combinational processes ---------------------------------------
+        // A static unit runs when a mark of something it reads is set, and the marks are only
+        // as exact as the writers' compares: an array store cannot tell which element changed,
+        // the members of a cluster run together, a re-evaluation after a glitch settles. For a
+        // body that is a function of what it reads that is harmless (the same stores again); a
+        // body that reads what it writes (`n = n + 1`, an accumulator, a static variable of a
+        // called function) counts the extra runs. LRM 9.4.2: an event control resumes on a
+        // *value change* of an event expression, so a store of the held value must not run the
+        // process, and only the event kernel (which compares the old and the new value at each
+        // store) is exact for it. A side effect in a combinational process goes the same way
+        // (`SideEffectsInComb`). `CARC_NO_NONIDEM=1` keeps such a unit static (A/B, reducers).
+        if std::env::var_os("CARC_NO_NONIDEM").is_none() {
+            for (uid, u) in units.iter_enumerated() {
+                let i = uid.index();
+                if matches!(u.class, UnitClass::Comb | UnitClass::Latch)
+                    && matches!(
+                        u.kind,
+                        Some(
+                            ProcKind::Always
+                                | ProcKind::AlwaysComb
+                                | ProcKind::AlwaysLatch
+                                | ProcKind::AlwaysFF
+                        )
+                    )
+                    && !self.idempotent(i)
+                {
+                    if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                        eprintln!("SCHED-NONIDEM unit {i} {:?} reads what it writes", u.kind);
+                    }
+                    self.add(i, DynReason::NonIdempotent);
+                }
+            }
+        }
+
         // ---- latch glitches ---------------------------------------
         let mut comb_written = vec![false; g.ncells()];
         for u in units.iter() {

@@ -195,6 +195,9 @@ pub enum DynReason {
     Program,
     /// A non-blocking write in code that is meant to be combinational.
     NbaInComb,
+    /// A combinational process that reads what it writes (a counter, an accumulator, static state): a
+    /// run the value-change rule (LRM 9.4.2) does not call for changes its result.
+    NonIdempotent,
     /// Reads what an event-driven (dynamic) reactive unit writes: the order between them is the
     /// event order.
     ReadsDynamic,

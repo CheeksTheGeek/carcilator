@@ -2414,7 +2414,8 @@ fn level_events_on_array_elements_run_once_per_change() {
 /// wakes on any element change (native == interpreter: 102), a store of the held value is no event (27), and a constant
 /// element is watched alone natively (16; the interpreter watches the whole variable and counts 102, both within the LRM
 /// text). v9-arrwk had reported 1002 native runs against 501: not reproducible on this base (the notify skip and the
-/// element report landed since). Static comb units still run on a held-value store (only a non-idempotent body can see it).
+/// element report landed since). Static comb units whose body counts its runs ran on a held-value store (102 against 27,
+/// 101 against 102 for an initial store of the held value): fixed by v9-heldwk (`non_idempotent_comb_units_...`).
 #[test]
 fn implicit_events_on_whole_arrays_wake_on_the_element_read() {
     let _env = env_lock();
@@ -2436,6 +2437,52 @@ fn implicit_events_on_whole_arrays_wake_on_the_element_read() {
         assert_eq!(dn, format!("dyn {a} {a} {c} {a} {e}"), "four {four}");
         let dw = line(&want.1, "dyn");
         assert_eq!(dw, format!("dyn {a} {a} {a} {a} {e}"), "four {four}");
+        // the static section (v9-heldwk: a unit that counts its runs is event-driven now, so a store of the held value
+        // no longer runs it): native equals the interpreter except the constant index (one element against the variable)
+        let (n32, nsame) = if four { (101, 27) } else { (101, 26) };
+        assert_eq!(
+            line(&got.1, "runs"),
+            format!("runs {a} {a} {n32} {c} {a} {nsame} {a}"),
+            "four {four}"
+        );
+        assert_eq!(
+            line(&want.1, "runs"),
+            format!("runs {a} {a} {n32} {a} {a} {nsame} {a}"),
+            "four {four}"
+        );
+    }
+}
+
+/// Lane v9-heldwk: a combinational process whose body is not idempotent (`n = n + 1`, an accumulator, the static variable
+/// of a called function) runs once per *value change* of its event expressions (LRM 9.4.2, 9.4.2.2), never on a store of
+/// the held value. The static schedule used to run it whenever a mark of something it reads was set (an array store marks
+/// its readers without comparing the element; the members of a cluster run together): 102 runs against the interpreter's
+/// 1 and 27. Such a unit is now event-driven (`DynReason::NonIdempotent`); `CARC_NO_NONIDEM=1` is the off switch and must go red.
+#[test]
+fn non_idempotent_comb_units_do_not_see_held_value_stores() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xheldwk.sv");
+    for four in [true, false] {
+        let d = elaborate_with(&path, four, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, if four { "xheldwk4" } else { "xheldwk2" });
+        assert_eq!(got, want, "four {four}");
+        let runs = if four {
+            "runs 1 1 1 27 26 26 1 1 1\nmore 2 6 acc 0 seen 100\n"
+        } else {
+            "runs 1 1 1 26 26 26 1 1 1\nmore 1 6 acc 0 seen 100\n"
+        };
+        assert!(got.1.contains(runs), "four {four}: {}", got.1);
+        // the old rule: the counters run once per clock
+        unsafe { std::env::set_var("CARC_NO_NONIDEM", "1") };
+        let old = run_generated(&d, if four { "xheldwk4_old" } else { "xheldwk2_old" });
+        unsafe { std::env::remove_var("CARC_NO_NONIDEM") };
+        assert!(
+            old.1.contains("runs 102 102 10") && old.1.contains("seen 0"),
+            "the switch no longer restores the old rule (four {four}): {}",
+            old.1
+        );
     }
 }
 

@@ -613,6 +613,10 @@ pub enum SysFn {
     },
     /// `$clog2`
     Clog2,
+    /// The strength of every bit of the net named by the place argument, from its drivers (LRM
+    /// 28.12; `carcilator_rt::native::strength`): one byte per bit, bit `i` at bits `8i+7:8i`.
+    /// Only `%v` of a net with several or unknown drivers emits it.
+    NetStrength,
     /// `$countones`, `$onehot`, `$onehot0`, `$isunknown`.
     CountOnes,
     OneHot,

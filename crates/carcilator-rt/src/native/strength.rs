@@ -227,6 +227,51 @@ pub fn resolve_bit<I: IntoIterator<Item = (u8, u8, u8)>>(
     r
 }
 
+/// The strength of every bit of a net (28.12). `res` is a `net::` resolution kind, `drivers` the
+/// per-driver bit codes (`B0`..`BZ`, a missing bit is `z`) by driver id, `strengths` the drivers
+/// with a non-default drive `(id, strength0, strength1)` (the others drive strong), `prev` the
+/// net's current bit codes (the charge a `trireg` holds, kept at `charge` level).
+pub fn net_strengths(
+    res: u8,
+    w: usize,
+    drivers: &[(usize, Vec<u8>)],
+    strengths: &[(usize, u8, u8)],
+    prev: &[u8],
+    charge: u8,
+) -> Vec<Sig> {
+    use super::net::{TRI0, TRI1, TRIREG, TWO_STATE, WAND, WOR};
+    let res = res & !TWO_STATE;
+    let wired = match res {
+        WAND => Wired::And,
+        WOR => Wired::Or,
+        _ => Wired::None,
+    };
+    let pull = match res {
+        TRI0 => Some(-5),
+        TRI1 => Some(5),
+        _ => None,
+    };
+    (0..w)
+        .map(|i| {
+            let drv = drivers.iter().map(|(id, v)| {
+                let (s0, s1) = strengths
+                    .iter()
+                    .find(|s| s.0 == *id)
+                    .map_or((6, 6), |s| (s.1, s.2));
+                (v.get(i).copied().unwrap_or(BZ), s0, s1)
+            });
+            let ch = (res == TRIREG).then(|| (prev.get(i).copied().unwrap_or(BX), charge));
+            resolve_bit(drv, wired, pull, ch)
+        })
+        .collect()
+}
+
+/// The text of `%v` for the bytes of a strength vector (bit `i` at byte `i`), most significant
+/// bit first, separated by spaces.
+pub fn format_vector(bytes: &[u8]) -> String {
+    bytes.iter().rev().map(|b| format_v(*b)).collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

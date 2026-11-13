@@ -164,6 +164,13 @@ fn strength_text(b: &BitVec) -> String {
 /// `%v` of a net with the known strength levels `s0` and `s1` (LRM 28.12 numbering: supply 7,
 /// strong 6, pull 5, large 4, weak 3, medium 2, small 1, highz 0): `Su0`, `Pu1`, `WeX`, `HiZ`.
 fn strength_text_levels(b: &BitVec, s0: u8, s1: u8) -> String {
+    // level 9: the argument is a strength vector (`SysFn::NetStrength`), one byte per bit
+    if s0 == 9 {
+        let sv: Vec<u8> = (0..b.width() / 8)
+            .map(|i| (0..8).fold(0u8, |a, k| a | (u8::from(b.bit(i * 8 + k) == Bit::One) << k)))
+            .collect();
+        return carcilator_rt::native::strength::format_vector(&sv);
+    }
     let name = |l: u8| match l {
         7 => "Su",
         6 => "St",
@@ -179,7 +186,11 @@ fn strength_text_levels(b: &BitVec, s0: u8, s1: u8) -> String {
         .map(|i| match b.bit(i) {
             Bit::Zero => format!("{}0", name(s0)),
             Bit::One => format!("{}1", name(s1)),
-            Bit::X => format!("{}X", name(s0.max(s1))),
+            // 21.2.1.4: a mnemonic when the strengths of 0 and 1 agree, else their two digits
+            Bit::X if s0 == 0 => format!("{}H", name(s1)),
+            Bit::X if s1 == 0 => format!("{}L", name(s0)),
+            Bit::X if s0 == s1 => format!("{}X", name(s0)),
+            Bit::X => format!("{s0}{s1}X"),
             Bit::Z => "HiZ".to_string(),
         })
         .collect::<Vec<_>>()

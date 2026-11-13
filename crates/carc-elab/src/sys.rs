@@ -210,6 +210,20 @@ fn split_radix(name: &str) -> (&str, char) {
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// Is `e` (through implicit conversions) a reference to a net?
+    fn net_symbol(&self, e: Expression<'d>) -> bool {
+        let mut n = e;
+        while n.kind() == EK::Conversion {
+            match n.conversion_operand() {
+                Some(x) => n = x,
+                None => break,
+            }
+        }
+        n.kind() == EK::NamedValue
+            && n.referenced_symbol()
+                .is_some_and(|s| s.kind() == sv_lang_kinds::SymbolKind::Net)
+    }
+
     /// `(format, arguments)` of a display-like call whose format starts at `args[first]`.
     ///
     /// Arguments beyond what the format consumes print in the default radix and string literals
@@ -240,25 +254,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             } else {
                 None
             };
-            if st.is_none() && k < needed && spec_of(&fmt, k) == Some('v') && self.cx.mode.lrm_sysio
-            {
-                let mut n = *a;
-                while n.kind() == EK::Conversion {
-                    match n.conversion_operand() {
-                        Some(x) => n = x,
-                        None => break,
-                    }
-                }
-                if n.kind() == EK::NamedValue
-                    && let Some(sym) = n.referenced_symbol()
-                    && sym.kind() == sv_lang_kinds::SymbolKind::Net
-                {
-                    eprintln!(
-                        "%Warning-STRENGTHFMT: %v of net '{}' prints only St0/St1/StX/HiZ: the net has several or unknown drivers, so its resolved strength is not tracked",
-                        sym.name()
-                    );
-                }
-            }
+            let dyn_net = st.is_none()
+                && k < needed
+                && spec_of(&fmt, k) == Some('v')
+                && self.cx.mode.lrm_sysio
+                && self.net_symbol(*a);
             strengths.push(st);
             if k >= needed {
                 if let Some(text) = literal_text(*a) {
@@ -289,6 +289,20 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 && op.expr_type().is_some_and(|t| t.canonical().is_enum())
             {
                 a = op;
+            }
+            // `%v` of a net with several or unknown drivers: the runtime computes the strength of
+            // every bit from the net's drivers (28.12) and the renderer prints that vector.
+            if st.is_none()
+                && dyn_net
+                && let Some((p, ty)) = self.place(a)
+                && let Some(w) = self.b.types().bits_info(ty).map(|i| i.width)
+            {
+                let sty = self.b.types().bits(w * 8, false, false);
+                let sv = self.sys_emit(sty, SysFn::NetStrength, vec![Arg::Place(p)]);
+                strengths.pop();
+                strengths.push(Some((9, 9)));
+                vals.push(Arg::Val(sv));
+                continue;
             }
             let v = self.expr(a);
             let v = match (k < needed, a.expr_type()) {

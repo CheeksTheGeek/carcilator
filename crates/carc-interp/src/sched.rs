@@ -2652,6 +2652,20 @@ pub(crate) struct StepStats {
 
 pub(crate) const PROC_DRIVER: usize = 1 << 41;
 
+/// The resolution kind as `carcilator_rt::native::net` numbers it (with the two-state flag).
+pub(crate) fn res_code(r: Resolution, two_state: bool) -> u8 {
+    use carcilator_rt::native::net as n;
+    let k = match r {
+        Resolution::Wand => n::WAND,
+        Resolution::Wor => n::WOR,
+        Resolution::Tri0 => n::TRI0,
+        Resolution::Tri1 => n::TRI1,
+        Resolution::Trireg => n::TRIREG,
+        _ => n::WIRE,
+    };
+    if two_state { k | n::TWO_STATE } else { k }
+}
+
 /// Resolve the drivers of a net bit by bit (IEEE 1800-2023 section 28.12 for the strength-free
 /// subset: `wire`/`tri`, `wand`, `wor`, `tri0`, `tri1`, `trireg`).
 pub(crate) fn resolve_net(

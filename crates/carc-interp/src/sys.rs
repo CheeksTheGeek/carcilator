@@ -7,6 +7,7 @@ use crate::interp::*;
 use crate::value::*;
 use carc_ir::*;
 use carcilator_rt::context::FileLine;
+use carcilator_rt::native::strength;
 use std::io::{Read, Seek, Write};
 use std::rc::Rc;
 
@@ -148,6 +149,69 @@ impl<'d> Interp<'d> {
         let (file, line) = self.fileline(vd.loc);
         let out_w = types.bits_info(vd.ty).map_or(32, |i| i.width);
         Ok(match f {
+            SysFn::NetStrength => {
+                let level = |s: Strength| match s {
+                    Strength::HighZ => 0u8,
+                    Strength::Weak => 3,
+                    Strength::Pull => 5,
+                    Strength::Strong => 6,
+                    Strength::Supply => 7,
+                };
+                // `%v` of a net with several or unknown drivers: the strength of every bit from the
+                // driver table (28.12; `carcilator_rt::native::strength`).
+                let Some(Arg::Place(p)) = args.first() else {
+                    return Ok(Value::Bits(BitVec::zero(out_w)));
+                };
+                let w = out_w / 8;
+                let mut out = BitVec::zero(out_w);
+                if let Some((Loc { root: Root::Cell(c), .. }, _)) = self.resolve(&fr.env(), p)? {
+                    let code = |b: Bit| match b {
+                        Bit::Zero => strength::B0,
+                        Bit::One => strength::B1,
+                        Bit::X => strength::BX,
+                        Bit::Z => strength::BZ,
+                    };
+                    let cell = &self.cells[c];
+                    let cur: Vec<u8> = match &cell.value {
+                        Value::Bits(b) => (0..w).map(|i| code(b.bit(i))).collect(),
+                        _ => vec![strength::BZ; w as usize],
+                    };
+                    let sigs: Vec<u8> = match &cell.net {
+                        Some(n) if !n.drivers.is_empty() => {
+                            let drv: Vec<(usize, Vec<u8>)> = n
+                                .drivers
+                                .iter()
+                                .map(|(id, v)| (*id, (0..w).map(|i| code(v.bit(i))).collect()))
+                                .collect();
+                            let st: Vec<(usize, u8, u8)> = self
+                                .strengths
+                                .iter()
+                                .map(|(k, d)| (*k, level(d.zero), level(d.one)))
+                                .collect();
+                            strength::net_strengths(
+                                crate::sched::res_code(n.resolution, n.two_state),
+                                w as usize,
+                                &drv,
+                                &st,
+                                &cur,
+                                2,
+                            )
+                        }
+                        _ => cur
+                            .iter()
+                            .map(|c| strength::driver_sig(*c, 6, 6))
+                            .collect(),
+                    };
+                    for (i, sg) in sigs.iter().enumerate() {
+                        for k in 0..8u32 {
+                            if sg >> k & 1 == 1 {
+                                out.set_bit(i as u32 * 8 + k, Bit::One);
+                            }
+                        }
+                    }
+                }
+                Value::Bits(out)
+            }
             SysFn::Display { kind, fmt, fd } => {
                 let (fdv, rest) = if *fd {
                     (int_arg(0).map(|x| x as u32), &ids[1.min(ids.len())..])

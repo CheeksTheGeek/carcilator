@@ -4656,6 +4656,26 @@ impl<'a, 'b> Em<'a, 'b> {
         Ok(())
     }
 
+    /// `SysFn::NetStrength`: the strength of every bit of a net from its driver table.
+    fn emit_net_strength(&mut self, vid: ValueId, args: &[Arg]) -> Res<()> {
+        let Some(Arg::Place(p)) = args.first() else {
+            return unsup("net strength without a place");
+        };
+        let pr = self.resolve(p)?;
+        if pr.lsb.is_some() || pr.val {
+            return unsup("net strength of a select or a composite");
+        }
+        let base = pr.base();
+        let e = match &pr.net {
+            Some((df, res, _, _)) => {
+                format!("net::net_strength_bits({res}, &w.{df}, &w.strn, &{base})")
+            }
+            None => format!("net::net_strength_bits(0, &[], &w.strn, &{base})"),
+        };
+        self.assign(vid, &e);
+        Ok(())
+    }
+
     /// `$value$plusargs(fmt, place)`: the matching argument's text is scanned into the place
     /// (`carc-interp`: `scan_value`); the result is whether one matched.
     fn emit_value_plusargs(&mut self, vid: ValueId, fmt: &str, args: &[Arg]) -> Res<()> {
@@ -5096,6 +5116,9 @@ for (ma{n}, mv{n}) in fa{n} {{",
         }
         if let SysFn::ValuePlusargs { fmt } = f {
             return self.emit_value_plusargs(vid, fmt, args);
+        }
+        if let SysFn::NetStrength = f {
+            return self.emit_net_strength(vid, args);
         }
         match f {
             SysFn::Fgets => return self.emit_fgets(vid, args),

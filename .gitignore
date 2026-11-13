@@ -4,3 +4,5 @@
 __pycache__/
 crates/carcilator/coverage.dat
 out[0-9]*/
+*.pyc
+crates/carc-codegen-native/*.tmp

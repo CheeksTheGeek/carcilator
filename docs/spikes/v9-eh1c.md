@@ -55,3 +55,9 @@ Caps 1 and 4 keep the footprint (hiperf -6.5 % instructions, -4 % min / -6.5 % m
 EH1 asic cycles are unchanged by the rule within noise (19.55-19.77 over runs); the gap to Verilator on EH1 asic is not closed by this lane (cycle ratio 1.68,
 IPC-bound front end, see v9-cyc). Hiperf improves 4-6.5 % in cycles. The one-site cap-0 fold is the better asic instruction rule (-7.4 %) but cannot be made
 default without the hiperf footprint cliff; a rule that sizes the footprint (code-size budget of the gate pass) is the follow-up.
+
+## 5. Gates
+fmt, clippy -D warnings (workspace minus carc-passes/ast/emit/sched, all targets, release) clean; `carc-opt` tests pass; `CARC_XB_CHECK=1 cargo test -p carc-codegen-native --no-fail-fast`: 174 pass, 2 fail
+(`an_empty_compare_range_fails_the_wide_split_reducer`, `readers_of_four_state_copies_read_the_source_and_the_copies_leave_the_schedule`). Both fail identically with
+`CARC_GATE_BIGSINGLE=1` and neither runs a big-mode design (the rule is inert there); not checked on a build of 6f125f0e. `lazyread::assertion_selects...` failed once in
+a concurrent first run and passed in four reruns (flake).

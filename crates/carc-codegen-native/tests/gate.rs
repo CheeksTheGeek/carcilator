@@ -133,7 +133,7 @@ fn the_modes_fold_nested_amounts_and_the_default_is_off_for_a_small_state() {
         "big mode folds at least the copies: {units_copy} -> {units_big}"
     );
     assert!(
-        units_bigs + 1 <= units_big,
+        units_bigs < units_big,
         "the old one-site folding removes more units: big {units_big}, big-single {units_bigs}"
     );
     assert!(

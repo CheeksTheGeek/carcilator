@@ -3142,8 +3142,14 @@ fn big_mode_wire_folding_keeps_one_site_arithmetic_wires() {
         std::env::remove_var("CARC_GATE");
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    assert_eq!(want, got_old, "{name}: native (old folding) differs from the interpreter");
-    assert!(kept > old, "{name}: the rule keeps the one-site wires: {kept} units against {old} with the old folding");
+    assert_eq!(
+        want, got_old,
+        "{name}: native (old folding) differs from the interpreter"
+    );
+    assert!(
+        kept > old,
+        "{name}: the rule keeps the one-site wires: {kept} units against {old} with the old folding"
+    );
 }
 
 /// lane v9-eh1c: in a two-state design big mode keeps every one-site arithmetic wire (cap 0; EH1 hiperf two-state 36.3 -> 27.2 G
@@ -3161,7 +3167,10 @@ fn big_mode_two_state_keeps_every_one_site_arithmetic_wire() {
     let name = "gate_wires";
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
     let d = elaborate_with(&path, false, false);
-    assert!(d.defs.iter().all(|x| !x.four_state), "{name}: not a two-state design");
+    assert!(
+        d.defs.iter().all(|x| !x.four_state),
+        "{name}: not a two-state design"
+    );
     let want = interp_x(&d);
     let got = run_generated(&d, "xgate_ts_cap0");
     let kept = last_static_units();
@@ -3173,8 +3182,14 @@ fn big_mode_two_state_keeps_every_one_site_arithmetic_wire() {
         std::env::remove_var("CARC_GATE");
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    assert_eq!(want, got_cap1, "{name}: native (cap 1) differs from the interpreter");
-    assert!(kept > cap1, "{name}: two-state cap 0 keeps the one-operation wire: {kept} units against {cap1} with cap 1");
+    assert_eq!(
+        want, got_cap1,
+        "{name}: native (cap 1) differs from the interpreter"
+    );
+    assert!(
+        kept > cap1,
+        "{name}: two-state cap 0 keeps the one-operation wire: {kept} units against {cap1} with cap 1"
+    );
 }
 
 /// lane v9-xsched2: wire folding (`gate.rs`) on a design whose four-state clock network the planner shares keeps the variables of

@@ -756,8 +756,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// themselves instead of Preponed shadows (`docs/spikes/v9-svast.md`)? The unit sees the values
     /// the static schedule has at the edge, which are the Preponed values unless a process writes a
     /// variable of the property with a blocking assignment in the same time step: those assertions,
-    /// the sampled-value functions (their chains advance in the Reactive region) and `.triggered` /
-    /// `.matched` keep the event-kernel lowering.
+    /// `.triggered` / `.matched`, the global clock and clocked sampled-value functions on another clock
+    /// keep the event-kernel lowering.
     fn static_sva_ok(&mut self, s: Statement<'d>, top: sv_lang::SemNode<'d>) -> bool {
         use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
         if std::env::var_os("CARC_NO_SVA_STATIC").is_some()
@@ -783,18 +783,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 match e.kind() {
                     EK::Call => {
                         let name = e.call_subroutine_name().unwrap_or_default();
-                        if name.starts_with("$")
-                            && (matches!(
-                                name.as_str(),
-                                "$sampled"
-                                    | "$past"
-                                    | "$rose"
-                                    | "$fell"
-                                    | "$stable"
-                                    | "$changed"
-                                    | "$global_clock"
-                                    | "$inferred_clock"
-                            ) || name.ends_with("_gclk"))
+                        // The sampled-value functions keep a chain that advances on the clock of
+                        // the assertion (`PastReq::live`): another clocking event, the global
+                        // clock and the future functions keep the event-kernel lowering.
+                        let sampled = matches!(
+                            name.as_str(),
+                            "$sampled" | "$past" | "$rose" | "$fell" | "$stable" | "$changed"
+                        );
+                        if sampled
+                            && e.operands().iter().any(|a| {
+                                a.kind() == EK::ClockingEvent
+                                    || (a.kind() == EK::Call
+                                        && a.call_subroutine_name().as_deref()
+                                            == Some("$global_clock"))
+                            })
+                        {
+                            return false;
+                        }
+                        if (name.starts_with('$')
+                            && !sampled
+                            && (matches!(name.as_str(), "$global_clock" | "$inferred_clock")
+                                || name.ends_with("_gclk")
+                                || name.starts_with("$future")))
                             || matches!(name.as_str(), "triggered" | "matched")
                         {
                             return false;

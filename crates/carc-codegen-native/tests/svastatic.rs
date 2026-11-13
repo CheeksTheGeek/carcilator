@@ -76,8 +76,12 @@ module top;
   generate for (genvar g = 0; g < 6; g++) begin : u
     chk #(.W(8), .K(16 + 2 * g)) c (.d(a), .clk(clk));
   end endgenerate
+  // sampled-value functions: their chains are static units too
+  S1: assert property (@(posedge clk) $fell(a[3]) |-> a[1:0] == 2'd1) else $display("%0t S1 a=%0d", $time, a);
+  S2: assert property (@(posedge clk) $past(a, 2) != 8'd20) else $display("%0t S2 a=%0d", $time, a);
+  S3: assert property (@(posedge clk) $stable(a[7:5]) || a[4:0] == 5'd0) else $display("%0t S3 a=%0d", $time, a);
   // keeps the event-kernel lowering
-  K1: assert property (@(posedge clk) $rose(a[3]) |-> a[2:0] == 3'd0) else $display("%0t K1", $time);
+  K1: assert property (@(posedge clk) $rose(a[3], @(negedge clk)) |-> a[2:0] == 3'd0) else $display("%0t K1", $time);
   K2: assert property (@(posedge clk) disable iff (cnt < 8'd3) a != 8'd30) else $display("%0t K2", $time);
   K3: assert property (@(posedge clk) a != 8'd40) $display("%0t K3 pass", $time); else $display("%0t K3 fail", $time);
   K4: assert property (@(posedge clk) blk != 8'd50) else $display("%0t K4 blk=%0d", $time, blk);
@@ -119,6 +123,8 @@ fn static_assertions_report_like_the_event_kernel_lowering() {
         "A3",
         "A4 a=13",
         "A6 a=9 e=9",
+        "S1 a=17",
+        "S2 a=23",
         "chk K=16 d=17",
         "chk K=26 d=27",
         "K2",

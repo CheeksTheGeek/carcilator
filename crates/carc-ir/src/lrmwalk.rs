@@ -249,17 +249,15 @@ pub fn lrm_walk(d: &Design) -> Vec<LrmWalk> {
 pub fn design_dumps_lrm(d: &Design) -> bool {
     use crate::{Op, SysFn};
     let any = |b: &crate::Body| {
-        b.values
-            .iter()
-            .any(|v| {
-                matches!(
-                    &v.op,
-                    Op::SysCall(
-                        SysFn::DumpVars { lrm: true, .. } | SysFn::DumpPorts { .. },
-                        _
-                    )
+        b.values.iter().any(|v| {
+            matches!(
+                &v.op,
+                Op::SysCall(
+                    SysFn::DumpVars { lrm: true, .. } | SysFn::DumpPorts { .. },
+                    _
                 )
-            })
+            )
+        })
     };
     d.defs.iter().any(|def| def.bodies.iter().any(any))
         || d.packages.iter().any(|p| p.bodies.iter().any(any))

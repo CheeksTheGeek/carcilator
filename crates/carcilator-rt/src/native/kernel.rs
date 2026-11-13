@@ -1805,7 +1805,8 @@ impl<W> Kernel<W> {
         } else {
             targets.iter().map(|s| (*s).to_string()).collect()
         };
-        self.ports.ports(&mut self.ctx, &table.items, &targets, file);
+        self.ports
+            .ports(&mut self.ctx, &table.items, &targets, file);
     }
 
     /// `$dumpportsoff`, `$dumpportson`, `$dumpportsall`, `$dumpportslimit`, `$dumpportsflush`.

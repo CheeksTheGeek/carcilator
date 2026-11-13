@@ -116,6 +116,32 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let q = self.b.local("$prod_save", qty);
                 formals.push((place, ty, q));
             }
+            // 18.17.7: the variables that hold the values of the productions a rule names belong
+            // to the activation too: a call saves them with the formals, the return restores them
+            for i in 0..p.randseq_rule_count() {
+                let Some(b) = p.randseq_rule_block(i) else {
+                    continue;
+                };
+                let mut counts: Vec<(Symbol<'d>, u32)> = Vec::new();
+                for item in p.randseq_rule_prods(i) {
+                    count_named(item, &mut counts);
+                }
+                for (prod, _) in counts {
+                    if prod.randseq_return_type().is_none_or(|t| t.is_void()) {
+                        continue;
+                    }
+                    let var = b.members().find(|m| {
+                        m.kind() == sv_lang_kinds::SymbolKind::Variable && m.name() == prod.name()
+                    });
+                    if let Some(v) = var
+                        && let Some((place, ty)) = self.sym_place(v, sp)
+                    {
+                        let qty = self.queue_of(ty);
+                        let q = self.b.local("$prod_save", qty);
+                        formals.push((place, ty, q));
+                    }
+                }
+            }
             let ret_ty = p
                 .randseq_return_type()
                 .filter(|t| !t.is_void())

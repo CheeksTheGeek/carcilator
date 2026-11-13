@@ -74,3 +74,20 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE rseq_recurse_values
+module t;
+  int n = 0;
+  int seen[$];
+  initial begin
+    // 18.17.7: the variable that holds a production value (`item`) is per activation of a recursive rule:
+    // after the inner activations return, `item` is still this activation value
+    randsequence (main)
+      main : lst;
+      lst : item more { seen.push_back(item); };
+      more : if (n < 4) lst;
+      int item : { n++; return n; };
+    endsequence
+    chk("18.17.7.recursive-production-values-per-activation", seen.size() == 4 && seen[0] == 4 && seen[1] == 3 && seen[2] == 2 && seen[3] == 1);
+    $finish;
+  end
+endmodule

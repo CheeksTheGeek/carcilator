@@ -1210,10 +1210,12 @@ impl<'d> Interp<'d> {
                     DumpOp::On => PortsOp::On,
                     DumpOp::All => PortsOp::All,
                     DumpOp::Flush => PortsOp::Flush,
-                    DumpOp::Limit => PortsOp::Limit(match ids.first().map(|a| &fr.vals[a.index()]) {
-                        Some(Value::Bits(b)) => b.to_u64().unwrap_or(0),
-                        _ => 0,
-                    }),
+                    DumpOp::Limit => {
+                        PortsOp::Limit(match ids.first().map(|a| &fr.vals[a.index()]) {
+                            Some(Value::Bits(b)) => b.to_u64().unwrap_or(0),
+                            _ => 0,
+                        })
+                    }
                 };
                 self.ports.ctl(o, file.as_deref());
                 Value::Void

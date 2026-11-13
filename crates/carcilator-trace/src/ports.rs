@@ -154,7 +154,10 @@ impl PortsVcd {
             }
         }
         for p in &mut ports {
-            p.scope = ordered.iter().position(|s| *s == targets[p.scope]).unwrap_or(0);
+            p.scope = ordered
+                .iter()
+                .position(|s| *s == targets[p.scope])
+                .unwrap_or(0);
         }
         // declaration order within a scope, scopes in list order
         ports.sort_by_key(|p| p.scope);
@@ -312,9 +315,9 @@ impl PortsVcd {
                     let w = self.ports[i].width.max(1);
                     let differs = match &self.old[i] {
                         None => true,
-                        Some((ov, ou)) => (0..w).any(|b| {
-                            bit_of(ov, ou, b) != bit_of(&new.0, &new.1, b)
-                        }),
+                        Some((ov, ou)) => {
+                            (0..w).any(|b| bit_of(ov, ou, b) != bit_of(&new.0, &new.1, b))
+                        }
                     };
                     if differs {
                         changes.push_str(&self.line(i, Some(&buf)));

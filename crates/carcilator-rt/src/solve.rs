@@ -1936,7 +1936,13 @@ fn bwd(n: &Node, tlo: Val, thi: Val, rv: &mut Rev) -> Result<(), ()> {
             d.sort_unstable();
             rv.restrict(v, &Dom(d))
         }
-        K::Cat(_) | K::Rep(..) | K::Fun(..) | K::Elem(..) | K::Elem2(..) | K::Loop(_) | K::Red(..) => Ok(()),
+        K::Cat(_)
+        | K::Rep(..)
+        | K::Fun(..)
+        | K::Elem(..)
+        | K::Elem2(..)
+        | K::Loop(_)
+        | K::Red(..) => Ok(()),
     }
 }
 
@@ -2617,8 +2623,20 @@ fn expand(n: &Node, ex: &Exp, loops: &mut Vec<Option<Val>>) -> Node {
             let mut acc = Node::konst(n.w, n.s, 0);
             for r in (0..rl.len()).rev() {
                 for c in (0..rl[r]).rev() {
-                    let ci = Node::bin(Bin::Eq, 1, false, i.clone(), Node::konst(i.w, i.s, r as Val));
-                    let cj = Node::bin(Bin::Eq, 1, false, j.clone(), Node::konst(j.w, j.s, c as Val));
+                    let ci = Node::bin(
+                        Bin::Eq,
+                        1,
+                        false,
+                        i.clone(),
+                        Node::konst(i.w, i.s, r as Val),
+                    );
+                    let cj = Node::bin(
+                        Bin::Eq,
+                        1,
+                        false,
+                        j.clone(),
+                        Node::konst(j.w, j.s, c as Val),
+                    );
                     let cond = Node::bin(Bin::LAnd, 1, false, ci, cj);
                     acc = Node::new(
                         n.w,
@@ -3070,7 +3088,11 @@ impl Prob {
                 let rows_stage = jag.is_some_and(|j| j.rows_stage);
                 // (the stage that decides the row lengths gives the other arrays no elements)
                 let dead = rows_stage && !a.is_rows;
-                let len = if dead { 0 } else { sz.get(k).copied().unwrap_or(0) };
+                let len = if dead {
+                    0
+                } else {
+                    sz.get(k).copied().unwrap_or(0)
+                };
                 let fixed_rows = jag
                     .filter(|j| !j.rows_stage && a.is_rows)
                     .and_then(|j| j.rows.get(k))
@@ -3783,7 +3805,11 @@ const FLAT_CAP: usize = 1 << 18;
 /// solved together), else the current ones. Sets the sizes of the element arrays. The flag says
 /// whether a row length was drawn.
 fn solve_rows(inp: &Input<'_>, rng: &mut dyn Rng64, sizes: &mut [usize]) -> Option<(Jag, bool)> {
-    let decls: Vec<ArrDecl> = inp.progs.iter().flat_map(|p| p.arrays.iter().cloned()).collect();
+    let decls: Vec<ArrDecl> = inp
+        .progs
+        .iter()
+        .flat_map(|p| p.arrays.iter().cloned())
+        .collect();
     let mut named: Vec<u32> = Vec::new();
     for p in inp.progs.iter() {
         for b in &p.blocks {
@@ -3856,7 +3882,13 @@ fn solve_rows(inp: &Input<'_>, rng: &mut dyn Rng64, sizes: &mut [usize]) -> Opti
             sizes[k] = total;
         }
     }
-    Some((Jag { rows_stage: false, rows }, random))
+    Some((
+        Jag {
+            rows_stage: false,
+            rows,
+        },
+        random,
+    ))
 }
 
 /// One solve of the programs (for the array sizes `sizes`, when there are arrays).

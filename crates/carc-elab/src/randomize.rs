@@ -660,7 +660,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     continue;
                 }
                 let tc = t.canonical();
-                if tc.is_unpacked_array() && self.add_jagged(&mut tab, m, pidx, &tc, randc, vec![m.id()], Vec::new(), m.id()) {
+                if tc.is_unpacked_array()
+                    && self.add_jagged(
+                        &mut tab,
+                        m,
+                        pidx,
+                        &tc,
+                        randc,
+                        vec![m.id()],
+                        Vec::new(),
+                        m.id(),
+                    )
+                {
                     continue;
                 }
                 if tc.is_unpacked_array() && self.add_elem_array(&mut tab, m, pidx, &t, stack) {
@@ -709,9 +720,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         group: usize::MAX,
                         inner: nested.map(|n| n.1),
                         via: Vec::new(),
-                                            jag: None,
-                                            fpath: Vec::new(),
-});
+                        jag: None,
+                        fpath: Vec::new(),
+                    });
                     tab.props.insert(
                         vec![m.id()],
                         RProp {
@@ -876,6 +887,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// A two-dimensional array with a dynamic or queue dimension (`int a[][]`, `int a[$][$]`,
     /// `int a[$][3]`, `int a[3][$]`) of integral elements: two solver arrays, the row lengths
     /// and the elements of all the rows in order. Returns false for any other type.
+    #[allow(clippy::too_many_arguments)]
     fn add_jagged(
         &mut self,
         tab: &mut VarTab<'d>,
@@ -1131,9 +1143,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 group: gidx,
                 inner: None,
                 via: Vec::new(),
-                            jag: None,
-                            fpath: Vec::new(),
-});
+                jag: None,
+                fpath: Vec::new(),
+            });
             tab.props.insert(
                 leaf.key.clone(),
                 RProp {
@@ -3011,7 +3023,6 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         });
     }
 
-
     /// The solver array holding the keys of the associative array `k` in key order, as constants
     /// (an inactive array): made when a constraint uses a key as a value. Only the program of the
     /// class declares arrays, so this is only possible while it is being built.
@@ -3100,9 +3111,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             group: usize::MAX,
             inner: None,
             via: Vec::new(),
-                    jag: None,
-                    fpath: Vec::new(),
-});
+            jag: None,
+            fpath: Vec::new(),
+        });
         pb.key_arrs.insert(k, kk);
         Some(kk)
     }
@@ -3890,7 +3901,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         // the loop over the rows (when the row is not selected) and over the row's elements
         let (row_var, col_var, has_col) = match row {
-            None => (sym_of(names.first()), sym_of(names.get(1)), names.len() >= 2),
+            None => (
+                sym_of(names.first()),
+                sym_of(names.get(1)),
+                names.len() >= 2,
+            ),
             Some(_) => (None, sym_of(names.first()), !names.is_empty()),
         };
         let row_slot = pb.next_slot;
@@ -5699,9 +5714,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     group: usize::MAX,
                     inner: None,
                     via: Vec::new(),
-                                    jag: None,
-                                    fpath: Vec::new(),
-});
+                    jag: None,
+                    fpath: Vec::new(),
+                });
                 pb.tab.props.insert(
                     vec![sym.id()],
                     RProp {

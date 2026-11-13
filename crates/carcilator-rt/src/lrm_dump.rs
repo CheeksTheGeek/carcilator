@@ -150,14 +150,12 @@ impl PortsCtl {
 
     /// `$dumpports(targets, file)` (`file` empty: `dumpports.vcd`). A file name that an earlier
     /// call opened is not opened twice (21.7.3.1).
-    pub fn ports(
-        &mut self,
-        ctx: &mut Context,
-        items: &[LrmItem],
-        targets: &[String],
-        file: &str,
-    ) {
-        let name = if file.is_empty() { "dumpports.vcd" } else { file };
+    pub fn ports(&mut self, ctx: &mut Context, items: &[LrmItem], targets: &[String], file: &str) {
+        let name = if file.is_empty() {
+            "dumpports.vcd"
+        } else {
+            file
+        };
         if self.files.iter().any(|f| f.name == name) {
             return;
         }

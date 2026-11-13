@@ -112,10 +112,10 @@ pub fn prune_dead(sch: &mut Schedule, d: &Design, a: &Analysis, observe_all: boo
             op,
             Op::SysCall(
                 SysFn::DumpVars { .. }
-                | SysFn::DumpFile
-                | SysFn::DumpCtl(_)
-                | SysFn::DumpPorts { .. }
-                | SysFn::DumpPortsCtl { .. },
+                    | SysFn::DumpFile
+                    | SysFn::DumpCtl(_)
+                    | SysFn::DumpPorts { .. }
+                    | SysFn::DumpPortsCtl { .. },
                 _
             )
         )

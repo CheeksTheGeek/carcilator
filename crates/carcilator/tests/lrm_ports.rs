@@ -73,8 +73,14 @@ fn check(name: &str, e: Engine, file: &str) {
     let dir = run(name, e);
     let text = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|x| panic!("{file}: {x}"));
     // 21.7.4.1: the version section records the $dumpports call
-    assert!(text.contains("$dumpports("), "{name} {e:?}: no call in $version\n{text}");
-    assert!(text.starts_with("$date\n"), "{name} {e:?}: no $date\n{text}");
+    assert!(
+        text.contains("$dumpports("),
+        "{name} {e:?}: no call in $version\n{text}"
+    );
+    assert!(
+        text.starts_with("$date\n"),
+        "{name} {e:?}: no $date\n{text}"
+    );
     let golden = std::fs::read_to_string(probe_dir().join(format!("{name}.golden"))).unwrap();
     assert_eq!(normalized(&text), golden, "{name} {e:?}\n{text}");
     let _ = std::fs::remove_dir_all(dir);
@@ -112,8 +118,15 @@ fn limit(e: Engine) {
     let dir = run("q_limit", e);
     let text = std::fs::read_to_string(dir.join("q_limit.vcd")).unwrap();
     let last = text.rfind("$comment").expect("limit comment");
-    assert!(text[last..].to_lowercase().contains("limit"), "{e:?}\n{text}");
-    assert!(text.len() <= 400 + 60, "{e:?}: {} bytes\n{text}", text.len());
+    assert!(
+        text[last..].to_lowercase().contains("limit"),
+        "{e:?}\n{text}"
+    );
+    assert!(
+        text.len() <= 400 + 60,
+        "{e:?}: {} bytes\n{text}",
+        text.len()
+    );
     // the 20 toggles did not all get in
     assert!(!text.contains("\n#20\n"), "{e:?}\n{text}");
     let _ = std::fs::remove_dir_all(dir);
@@ -132,9 +145,15 @@ fn portslimit_stops_the_dump_native() {
 fn both(e: Engine) {
     let dir = run("q_both", e);
     let ports = std::fs::read_to_string(dir.join("q_both_ports.vcd")).unwrap();
-    assert!(ports.contains("$var port 1 <0 a $end") && ports.contains("$vcdclose #4 $end"), "{ports}");
+    assert!(
+        ports.contains("$var port 1 <0 a $end") && ports.contains("$vcdclose #4 $end"),
+        "{ports}"
+    );
     let vars = std::fs::read_to_string(dir.join("q_both_vars.vcd")).unwrap();
-    assert!(vars.contains("$var wire 1") || vars.contains("$var reg 1"), "{vars}");
+    assert!(
+        vars.contains("$var wire 1") || vars.contains("$var reg 1"),
+        "{vars}"
+    );
     assert!(!vars.contains("$var port"), "{vars}");
     let _ = std::fs::remove_dir_all(dir);
 }

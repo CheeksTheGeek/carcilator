@@ -7557,17 +7557,18 @@ fn plan_with(
         // a result is X only when an operand bit it depends on is X or Z, so a reader of known bits of a variable whose
         // other bits are X has a known result. The test reads the plane itself, so it cannot say "known" when a read bit holds X
         // or Z, whatever the bitmap says; it says "maybe X" for the bits of every read range, never fewer.
-        // The bits the units of steps `lo..hi` read of variable `v`; `None` when a unit reads it whole or through a callee-free
-        // path the narrowed sets do not cover, or any unit of the cluster writes it.
-        let xf_ranges = |lo: usize, hi: usize, v: usize| -> Option<Vec<(u64, u64)>> {
+        // The bits the units of steps `lo..hi` read or write of variable `v` (the narrowed read sets of the analysis, the
+        // write intervals; a dynamic select gives the interval of its static prefix, a superset); `Err(why)` when a unit
+        // reads it whole or the sets do not say, or a step is not a unit of the top instance.
+        let xf_ranges = |lo: usize, hi: usize, v: usize| -> Result<Vec<(u64, u64)>, &'static str> {
             let mut ivs: Vec<(u64, u64)> = Vec::new();
             for st in dsteps.iter().take(hi).skip(lo) {
                 let CombStep::Unit(u) = st else {
-                    return None;
+                    return Err("step is not a unit");
                 };
                 let inst = &insts[&u.inst];
                 if inst.def != top_def {
-                    return None;
+                    return Err("child instance");
                 }
                 let da = &an.defs[inst.def];
                 let un = &da.units[u.unit];
@@ -7580,19 +7581,21 @@ fn plan_with(
                         .map(|a| (a.lo, a.hi))
                         .collect()
                 };
-                if !of_var(&un.writes).is_empty() {
-                    return None;
-                }
+                ivs.extend(of_var(&un.writes));
                 if of_var(&un.reads).is_empty() {
                     continue;
                 }
                 let narrow = un.reads_narrow.as_ref().map(of_var).unwrap_or_default();
                 if narrow.is_empty() {
-                    return None;
+                    return Err("reads the whole variable");
                 }
                 ivs.extend(narrow);
             }
-            (!ivs.is_empty()).then_some(ivs)
+            if ivs.is_empty() {
+                Err("no access")
+            } else {
+                Ok(ivs)
+            }
         };
         // The `u64` test of the unknown plane of `v` over `ivs`; `None` when the ranges cover the whole variable.
         let xf_test = |v: usize, ivs: &[(u64, u64)]| -> Option<String> {
@@ -7979,30 +7982,74 @@ fn plan_with(
                     }
                 }
             }
-            // field-grain guard (see `xf_ranges`): an input the cluster only reads, none of whose bits any step of it writes
+            // field-grain guard (see `xf_ranges`): an input of the cluster, or a clean output it stores in part: the plane is
+            // tested over the bits the steps read or write. A store of known bits into a plane that is zero over the stored bits
+            // leaves the whole plane as it was, so a clean output needs no more than that (the bits it does not touch may stay X).
+            // The narrowed tests run only when a bitmap bit of one of those variables is set (`if bits != 0 { planes }`): while
+            // none is (the common case) the guard costs the masked bitmap load, as before, and not a plane load per variable.
             if std::env::var_os("CARC_NO_XFIELD").is_none() {
-                let (mut n_ref, mut n_all) = (0usize, 0usize);
-                for t in tests.iter_mut() {
-                    let (Some(v), true) = (t.0, t.2) else {
+                let mut refined: Vec<usize> = Vec::new();
+                let mut gate: BTreeMap<usize, u8> = BTreeMap::new();
+                let mut planes: Vec<String> = Vec::new();
+                for (n, t) in tests.iter().enumerate() {
+                    let xlog = std::env::var("CARC_XFIELD_LOG").is_ok_and(|x| x == "2");
+                    let (Some(v), isb) = (t.0, t.2) else {
                         continue;
                     };
-                    n_all += 1;
-                    if clean.contains(&v)
-                        || marks.contains(&v)
+                    if !isb {
+                        if xlog {
+                            eprintln!("XFWHY {c} {v} not a bit test: {}", t.1.chars().take(60).collect::<String>());
+                        }
+                        continue;
+                    }
+                    if (marks.contains(&v) && !clean.contains(&v))
                         || dset_all.contains(&v)
                         || locals.contains(&v)
                         || crate::fast::xb_test("s", v).as_ref() != Some(&t.1)
                     {
+                        if xlog {
+                            eprintln!(
+                                "XFWHY {c} {v} excluded clean={} marks={} dset={} locals={} nobit={}",
+                                clean.contains(&v),
+                                marks.contains(&v),
+                                dset_all.contains(&v),
+                                locals.contains(&v),
+                                crate::fast::xb_test("s", v).as_ref() != Some(&t.1)
+                            );
+                        }
                         continue;
                     }
-                    if let Some(new) = xf_ranges(lo, hi, v).and_then(|ivs| xf_test(v, &ivs)) {
-                        t.1 = new;
-                        t.2 = false;
-                        n_ref += 1;
+                    let Some((byte, mask)) = crate::fast::xb_byte_mask(v) else {
+                        continue;
+                    };
+                    let rg = xf_ranges(lo, hi, v);
+                    if xlog && let Err(why) = &rg {
+                        eprintln!("XFWHY {c} {v} ranges: {why}");
+                    }
+                    if let Some(new) = rg.ok().and_then(|ivs| xf_test(v, &ivs)) {
+                        *gate.entry(byte).or_default() |= mask;
+                        planes.push(new);
+                        refined.push(n);
                     }
                 }
-                if n_ref > 0 && std::env::var_os("CARC_XFIELD_LOG").is_some() {
-                    eprintln!("XFIELD cluster {c}: {n_ref} of {n_all} bit tests narrowed");
+                if let Some(&first) = refined.first() {
+                    let combined = format!(
+                        "(if {} != 0 {{ {} }} else {{ 0u64 }})",
+                        crate::fast::xb_any("s", &gate),
+                        planes.join(" | ")
+                    );
+                    for &n in &refined {
+                        tests[n].1 = "0u64".to_string();
+                        tests[n].2 = false;
+                    }
+                    tests[first].1 = combined;
+                    if std::env::var_os("CARC_XFIELD_LOG").is_some() {
+                        eprintln!(
+                            "XFIELD cluster {c}: {} of {} bit tests narrowed",
+                            refined.len(),
+                            tests.iter().filter(|t| t.2).count() + refined.len()
+                        );
+                    }
                 }
             }
             let mut strip_set = dset.clone();

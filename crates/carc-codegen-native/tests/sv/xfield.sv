@@ -12,12 +12,14 @@ module tb;
   always #5 clk = ~clk;
   integer n = 0;
   s_t st;                 // tag never written
+  s_t ost;                // a comb output whose tag is never written (a partly stored output)
   logic [31:0] m;         // 31:16 never written
   logic [95:0] wv;        // 95:40 never written
   logic [15:0] ra, rb, rc, rd;
   logic [31:0] rm;
   logic [31:0] rw1;
   logic [19:0] rw2;
+  always_comb ost.data = st.data ^ 8'h3c;  // stores known bits into a variable whose other bits are X
   always_comb ra = st.data + 16'd1;        // known: reads data only
   always_comb rb = {8'h00, st.tag};        // X: reads the X field
   always_comb rc = {st.tag, st.data};      // X: reads both fields
@@ -33,7 +35,7 @@ module tb;
   end
   integer k = 0;
   always @(negedge clk) begin
-    $display("%0d ra=%h rb=%h rc=%h rd=%h rm=%h rw1=%h rw2=%h ", n, ra, rb, rc, rd, rm, rw1, rw2);
+    $display("%0d ra=%h rb=%h rc=%h rd=%h rm=%h rw1=%h rw2=%h od=%h", n, ra, rb, rc, rd, rm, rw1, rw2, ost.data);
     k = k + 1;
     if (k == 40) $finish;
   end

@@ -358,6 +358,17 @@ fn xarr_rules_are_red_with_their_off_switches() {
     }
 }
 
+/// An asynchronous reset that falls from X at time 0 (a net of a known 0, an initial block) is a `negedge` (LRM 9.4.2: X -> 0), one
+/// that rises from X never was one (lane v9-xarrf, the OpenTitan boot stall: the end state equals iverilog's).
+#[test]
+fn asynchronous_reset_from_x_at_time_zero() {
+    let out = reducer("xspec_async_reset_t0", true);
+    assert!(
+        out.contains("t=15 a=0111 b=0111 c=0111 d=xxxx"),
+        "unexpected reset states:\n{out}"
+    );
+}
+
 #[test]
 fn four_state_locals_of_static_bodies() {
     reducer("xspec_locals", true);

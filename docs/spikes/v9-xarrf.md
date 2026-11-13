@@ -94,9 +94,10 @@ What the census of that stall shows (b4: `CARC_XCENSUS=1`, 389 644 evaluations, 
 
 Hypotheses, in the order to test them (none verified; each needs a probe build, which this lane did not repeat: it had already spent its four OpenTitan builds):
 
-1. an asynchronous reset that is asserted **at time 0** (X -> 0 on a net derived from `cnt`/`vcc_supp`, which now starts at 0) is not seen as `negedge` by the flops whose process "starts" later in the
-   same time step (LRM 9.4.2: an edge before the process waits is missed; the engine's first-evaluation memo of an edge may be the post-evaluation value) and no later 1 -> 0 reaches them, so
-   `if (!rst_ni)` never runs; this would be an engine question (LRM 9.4.2 and 4.4), testable with a four-state reducer of `always_ff @(posedge clk or negedge rst_n)` with `rst_n` X -> 0 at time 0;
+1. an asynchronous reset asserted **at time 0** (X -> 0 on a net derived from `cnt`/`vcc_supp`) not seen as `negedge` by the flops. **Tested and not an engine defect in the plain forms**: reducer
+   `xspec_async_reset_t0` (reset from a net of a known 0, from an initial block, a 1 -> 0 -> 1 pulse, and X -> 1 that is never a reset): native equals the interpreter and the end state
+   equals iverilog's (`t=15 a=0111 b=0111 c=0111 d=xxxx`; only the instant at which the time-0 reset is applied differs: ours by t=1, iverilog's by t=15). A flop whose reset rises from X
+   without ever falling stays X, in iverilog too (LRM 9.4.2);
 2. `clk_aon` (the Verilator top's divider) toggles in the model but the slow domain's `negedge rst_slow_ni` falls before any `clk_slow` edge, same class as 1;
 3. further testbench defects of the `cnt` kind (no reset, no initial value) in the AST simulation model (`ast.sv`); a text search of `always_ff` without reset in the Verilator top finds only `cnt`.
 

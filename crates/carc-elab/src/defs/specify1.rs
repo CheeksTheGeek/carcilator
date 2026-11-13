@@ -32,9 +32,15 @@ impl<'d> P1<'d> {
         port: VarId,
         net: Option<(NetKind, Resolution)>,
     ) {
+        // A plain wire is a variable here: it starts at x like the port variable it stands for
+        // (a net would start at z in native code until its drivers ran).
         let kind = match net {
-            Some((kind, resolution)) => VarKind::Net { kind, resolution },
-            None => VarKind::Variable {
+            Some((kind, resolution))
+                if !(kind == NetKind::Wire && resolution == Resolution::Wire) =>
+            {
+                VarKind::Net { kind, resolution }
+            }
+            _ => VarKind::Variable {
                 lifetime: Lifetime::Static,
             },
         };
@@ -81,9 +87,15 @@ impl<'d> P1<'d> {
         port: VarId,
         net: Option<(NetKind, Resolution)>,
     ) {
+        // A plain wire is a variable here: it starts at x like the port variable it stands for
+        // (a net would start at z in native code until its drivers ran).
         let kind = match net {
-            Some((kind, resolution)) => VarKind::Net { kind, resolution },
-            None => VarKind::Variable {
+            Some((kind, resolution))
+                if !(kind == NetKind::Wire && resolution == Resolution::Wire) =>
+            {
+                VarKind::Net { kind, resolution }
+            }
+            _ => VarKind::Variable {
                 lifetime: Lifetime::Static,
             },
         };
@@ -205,15 +217,14 @@ impl<'d> P1<'d> {
                         }
                         Some(s) if o.kind() == EK::NamedValue => {
                             if self.infos[di].spec_unsupported.insert(s.id()) {
-                                self.note(format!(
-                                    "Unsupported in carcilator: module path to '{}' (only an output port of plain bit type without an initializer takes a path delay)",
+                                eprintln!(
+                                    "%Warning-SPECPATH: module path to '{}' ignored (only an output port of plain bit type without an initializer takes a path delay)",
                                     s.name()
-                                ));
+                                );
                             }
                         }
-                        _ => self.note(
-                            "Unsupported in carcilator: module path to a bit-select or part-select of a port"
-                                .to_string(),
+                        _ => eprintln!(
+                            "%Warning-SPECPATH: module path to a bit-select or part-select of a port ignored"
                         ),
                     }
                 }
@@ -286,7 +297,13 @@ impl<'d> P1<'d> {
                             let nm = format!("{}.__Vpd", osym.name());
                             let yprev = self.spec_var(di, did, format!("{nm}.prev"), ty, None);
                             let yqt = self.out.types.bits(32 + width, false, dfour);
-                            let yq = self.spec_var(di, did, format!("{nm}.q"), yqt, None);
+                            let yq = self.spec_var(
+                                di,
+                                did,
+                                format!("{nm}.q"),
+                                yqt,
+                                yq_init(width, dfour),
+                            );
                             let ctr = self.spec_var(
                                 di,
                                 did,
@@ -407,7 +424,7 @@ impl<'d> P1<'d> {
             );
             let yprev = self.spec_var(di, did, format!("{nm}.prev"), ty, None);
             let yqt = self.out.types.bits(32 + width, false, dfour);
-            let yq = self.spec_var(di, did, format!("{nm}.q"), yqt, None);
+            let yq = self.spec_var(di, did, format!("{nm}.q"), yqt, yq_init(width, dfour));
             let ctr = self.spec_var(di, did, format!("{nm}.ctr"), u32t, Some(Const::uint(32, 0)));
             let live = self.spec_var(
                 di,
@@ -726,4 +743,17 @@ impl<'d> P1<'d> {
             None => Some((first, first)),
         }
     }
+}
+
+/// The initial `{token, value}` of a destination's update variable: token 0 and an unknown value,
+/// which the lander applies at time 0 so the port starts at x like any output port variable.
+fn yq_init(width: u32, four: bool) -> Option<Const> {
+    let v = if four { "x" } else { "0" };
+    let lit = format!(
+        "{}'b{}{}",
+        32 + width,
+        "0".repeat(32),
+        v.repeat(width as usize)
+    );
+    carc_ir::ConstBits::parse(&lit).ok().map(Const::Bits)
 }

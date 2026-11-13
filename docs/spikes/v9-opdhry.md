@@ -112,3 +112,10 @@ Full tests, native user+sys CPU seconds on CPU 3 beside the reference Verilator'
 * The X slow path is 13 M per iteration of persistent, masked X: no static rule separates "X behind a known valid" from X that matters; the dynamic ones are the barred ones (unit marks, per-unit memo, smaller clusters).
   A finer guard (X bits per field of a struct variable, not per variable) would let the `data_req` readers of the D$ port arrays stay fast while `address_tag` is X: that needs a per-field X-present bitmap, a change of the state layout shared with v9-dlayout.
 * `static_eval` 10.1 M, kernel 4.9 M, `crun` 4.4 M, libc 2.8 M (`VecDeque::pop_front` of kernel items is half of the libc leaf samples) are within 2 M each of the two-state build and were left to their lanes.
+
+## 5. Gates
+
+`cargo fmt --all` clean; `cargo clippy --workspace --exclude carc-passes --exclude carc-ast --exclude carc-emit --exclude carc-sched --all-targets --release -- -D warnings` clean after the last edit; `CARC_XB_CHECK=1 cargo test --release --no-fail-fast -p carc-codegen-native`:
+every binary ok except three tests that fail identically with `CARC_NO_POW_DEFINED=1 CARC_NO_POW2=1` (so not caused by this lane; the base generator output is otherwise unchanged): `lazyread.rs assertion_selects_of_a_wide_native_field_read_the_words`
+(two simultaneous `%Warning` lines in the other order than the interpreter's), `xspec.rs an_empty_compare_range_fails_the_wide_split_reducer` (the mutation changes nothing) and `xspec.rs readers_of_four_state_copies_read_the_source_and_the_copies_leave_the_schedule`.
+`xspec.rs`: 174 passed, those 2 failed, 2 ignored; the new `powers_of_known_operands_have_fast_bodies` is among the passing.

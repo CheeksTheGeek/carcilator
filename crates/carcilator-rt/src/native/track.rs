@@ -14,6 +14,26 @@ pub fn snap<T, const N: usize>(first: &T) -> [u8; N] {
     unsafe { std::ptr::read_unaligned(std::ptr::from_ref(first).cast::<[u8; N]>()) }
 }
 
+/// The `N` bytes at byte offset `off` of `p` (a wide value the cluster writes in one small range: only
+/// that range is saved at the entry, not the whole `[u64; K]`, whose by-value copy is a libc `memcpy`
+/// above 128 bytes). `N` is at most 128 (the caller decides), so the copy is inline loads and stores.
+/// v9-widet.
+#[inline(always)]
+pub fn snap_at<T, const N: usize>(p: &T, off: usize) -> [u8; N] {
+    debug_assert!(off + N <= std::mem::size_of::<T>());
+    // SAFETY: the generator emits `off + N <= size_of::<T>()` (a range of the value's own bytes), read
+    // unaligned as plain bytes.
+    unsafe { std::ptr::read_unaligned(std::ptr::from_ref(p).cast::<u8>().add(off).cast::<[u8; N]>()) }
+}
+
+/// Do the `N` bytes at byte offset `off` of `p` differ from the saved `o` ([`snap_at`])?
+#[inline(always)]
+pub fn ne_at<T, const N: usize>(p: &T, off: usize, o: &[u8; N]) -> bool {
+    debug_assert!(off + N <= std::mem::size_of::<T>());
+    // SAFETY: as for `snap_at`; `o` is `N` bytes.
+    unsafe { ne_bytes(std::ptr::from_ref(p).cast::<u8>().add(off), o.as_ptr(), N) }
+}
+
 /// Do the bytes `lo..hi` of `a` and `b` (two values of one type) differ? (The pieces of a wide
 /// output whose readers are woken by byte range.) Branch-free for a constant range: 16-byte vector
 /// loads xor-ed and or-ed (the last one overlapping the previous when the length is not a multiple of

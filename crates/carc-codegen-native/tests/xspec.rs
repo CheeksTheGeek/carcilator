@@ -2469,3 +2469,63 @@ fn dense_round_splits_the_general_sample_and_fuses_the_dispatch_words() {
         "fused words: {fuse} with the rule, {ofuse} without"
     );
 }
+
+/// lane v9-widet (EH1 hiperf spent 31 % of its instructions in libc `memcpy`/`bcmp` of 256/512-byte planes): a cluster that writes
+/// pieces of a wide split two-plane net saves and compares only the bytes it can write (`snap_at`/`ne_at`), not the whole value plane.
+/// Native equals the interpreter with X and Z in the pieces (value-plane and unknown-plane changes, comb readers behind the net);
+/// `CARC_NO_WIDET_SPLIT=1` and `CARC_NO_WIDET_SNAP=1` (generation time) restore the whole copy and compare.
+#[test]
+fn wide_split_nets_written_in_pieces_save_and_compare_only_the_written_bytes() {
+    let _env = env_lock();
+    let name = "xwidet_split";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let src = last_source();
+    let (snaps, cmps) = (src.matches("track::snap_at").count(), src.matches("track::ne_at").count());
+    unsafe {
+        std::env::set_var("CARC_NO_WIDET_SPLIT", "1");
+        std::env::set_var("CARC_NO_WIDET_SNAP", "1");
+    }
+    let got_off = run_generated(&d, "xwidet_split_off");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_WIDET_SPLIT");
+        std::env::remove_var("CARC_NO_WIDET_SNAP");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got_off, "{name}: native (switches off) differs from the interpreter");
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: the output has no X and Z:\n{}",
+        got.1
+    );
+    assert!(snaps > 0 && cmps > 0, "no ranged snapshot/compare in the source: {snaps} {cmps}");
+    assert!(
+        !off.contains("track::snap_at") && !off.contains("track::ne_at"),
+        "the switches did not restore the whole copy"
+    );
+}
+
+/// With the compare narrowed to an empty range (`CARC_WIDET_UNSAFE=ranges`, unsound) a cluster that rewrites a piece does not wake
+/// the comb readers of the net: the reducer must see it.
+#[test]
+fn an_empty_compare_range_fails_the_wide_split_reducer() {
+    let _env = env_lock();
+    let name = "xwidet_split";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_WIDET_UNSAFE", "ranges");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xwidet_split_unsafe");
+    unsafe { std::env::remove_var("CARC_WIDET_UNSAFE") };
+    assert_ne!(want, got, "{name}: the empty range changed nothing");
+}

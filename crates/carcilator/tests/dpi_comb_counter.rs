@@ -62,7 +62,15 @@ fn run(native: bool, off: bool, four: bool) -> (String, String) {
         cmd.env("CARC_NO_DPI_SIDEFX", "1");
     }
     let mut args = vec![
-        "--binary", "--build", "--prefix", "Vt", "-Mdir", "obj", "t.sv", "d.c", "--top-module",
+        "--binary",
+        "--build",
+        "--prefix",
+        "Vt",
+        "-Mdir",
+        "obj",
+        "t.sv",
+        "d.c",
+        "--top-module",
         "top",
     ];
     if !four {

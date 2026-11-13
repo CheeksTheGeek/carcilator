@@ -1065,3 +1065,13 @@ footprint (1 378 KB of 64-byte lines against two-state's 645 KB, over the 1 MB L
 `BitVec` reads, merges and conversions; `CARC_NO_DYNQ_ELEMBITS=1`), and a large four-state array starts as X through a zeroed allocation and a vectorised fill (`filled_vec`; `vec![0xff00u16; N]` is `Vec::extend_with`,
 33.5 M elements at 24 instructions; `CARC_NO_FILLED_VEC=1`). C906 boot 5.47 G -> 1.72 G, memcpy 700 iterations 41.8 G -> 38.1 G (-9.0 %, cycles -12.7 %), cmark +1 -9.1 %, E902 cmark boot -2.6 %, EL2 and EH1 asic neutral,
 stdout identical. Measured and dropped: wire folding (`CARC_GATE=big`) on C906's 477 KB state (units -20 %, instructions +5 %). The steady-state target (default below Verilator) is not met.
+
+## The X-free branch of a clocked unit's arm (lane v9-crun)
+
+Full account: `docs/spikes/v9-crun.md`. At the LRM default every output of every clocked unit paid the four-state wrapper even when nothing the unit touches holds an X (the `crun`/`ccm` arms: per output a snapshot, an
+X-present test and an unknown-plane load before the call, the test again and a plane compare after it, a store check in the fast body, a shadow with `nb`/`xb` tests for a target read after a store). Three default-on rules
+(`CARC_NO_XARM=1`, `CARC_NO_XARM_S=1`, `CARC_NO_XARM_BIT=1`): one test of the X-present bits of the unit's inputs, its stored variables and its NBA shadows; when clear the arm is the two-state arm (fast body inlined with no
+store check, value planes snapshotted and compared, no unknown plane read) and the commit of an arm whose targets are all clean copies the value planes alone; a dispatch bit whose units all have such a branch gets one guard
+over all of them. Probe `v9b_crun_x.sv` 9.76 G -> 6.73 G (two-state 3.86 G). C906 memcpy slope 52.1 -> 48.4 M per iteration (-7.0 %, 1.27x -> 1.18x Verilator at 700 iterations), cmark slope 31.5 -> 29.3 G (**1.01x** Verilator),
+branch misses -27 %, executed footprint 1 346 -> 1 288 KB (arms 562 -> 479 KB); EH1 asic -3.0 % instructions (cycles -6.5 %, noisy), E902 cmark -3.4 %, EL2 -2.1 %; stdout identical. Reducer `xarm` (native == interpreter
+with `CARC_XB_CHECK=1`, off switches, `CARC_XARM_UNSAFE=noguard`). Left: the NBA shadow + `ccm` of units that read a target after storing it (two-state stores through a local).

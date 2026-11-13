@@ -672,8 +672,8 @@ impl<'d> Interp<'d> {
                     carcilator_rt::probdist::dist_packed(kind.code(), seed, a, b),
                 )
             }
-            SysFn::FinishQuiet => {
-                self.ctx.finish_quiet = true;
+            SysFn::FinishLevel(l) => {
+                self.ctx.set_finish_level(*l);
                 Value::Void
             }
             SysFn::Finish { level } => {

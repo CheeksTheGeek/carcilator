@@ -1056,7 +1056,7 @@ fn unit_fx(body: &carc_ir::Body) -> UnitFx {
                 }
                 | SysFn::Severity { .. }
                 | SysFn::Finish { .. }
-                | SysFn::FinishQuiet
+                | SysFn::FinishLevel(_)
                 | SysFn::Stop { .. }
                 | SysFn::StopIgnored
                 | SysFn::AssertCtlGet { .. }
@@ -1085,7 +1085,7 @@ fn silent_ok(body: &carc_ir::Body) -> bool {
                 SysFn::Display { .. }
                     | SysFn::Severity { .. }
                     | SysFn::Finish { .. }
-                    | SysFn::FinishQuiet
+                    | SysFn::FinishLevel(_)
                     | SysFn::Stop { .. },
                 _
             )

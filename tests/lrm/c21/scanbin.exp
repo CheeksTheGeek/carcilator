@@ -1,3 +1,6 @@
 PASS 21.3.4.fscanf-u-two-items
 PASS 21.3.4.fscanf-z-a-and-b-planes
 PASS 21.3.4.fscanf-u-at-eof-returns-eof
+PASS 21.2.1.7.fwrite-z-writes-a-and-b-planes
+PASS 21.2.1.7.fwrite-u-x-and-z-write-as-0
+PASS 21.2.1.7.z-round-trip-keeps-x-and-z

@@ -3553,6 +3553,7 @@ pub(crate) fn lower_func_ex<'d>(
     let b = BodyBuilder::new(types);
     let mut lw = Lower::new(cx, b);
     lw.func_sym = Some(sym.id());
+    lw.func_symbol = Some(sym);
     // `%m` in a subroutine names it: `top.u.f` in a module, the declaration path for a package
     // function or class method (`p.f`, `$unit.C.m`), which no instance prefixes.
     match sym.parent().map(|p| p.kind()) {

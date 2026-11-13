@@ -109,6 +109,10 @@ pub struct Context {
     pub quiet: bool,
     /// `$finish(0)` ran: nothing is printed for the finish (LRM 20.2).
     pub finish_quiet: bool,
+    /// The 20.2 diagnostic level of the last `$finish`/`$fatal` (0 nothing, 1 location and time, 2 adds the
+    /// statistics); a design that sets none runs at the LRM default 1, `--verilator-compat` sets 2
+    /// (Verilator's full report).
+    pub finish_level: u8,
     /// `--converge-limit` the model was built with (default 100).
     pub converge_limit: u32,
     /// `$timeformat` state.
@@ -189,6 +193,7 @@ impl Context {
             rand_reset: 0,
             quiet: false,
             finish_quiet: false,
+            finish_level: 1,
             converge_limit: 100,
             time_format: TimeFormat::default(),
             command_args: Vec::new(),
@@ -312,6 +317,12 @@ impl Context {
         };
         let wall = self.start.elapsed().as_secs_f64();
         let simtime = self.time_with_unit_string();
+        if self.finish_level == 1 && self.got_finish {
+            // 20.2 level 1: the simulation time and no statistics
+            let l = format!("- Verilator: {endwhy} at {simtime}\n");
+            self.print(l.as_bytes());
+            return;
+        }
         let perf = timescaled_double(
             if wall != 0.0 {
                 self.sim_time_in_units() / wall
@@ -471,6 +482,12 @@ impl Context {
             let msg = format!("%Error: Can't write '{name}'\n");
             self.print(msg.as_bytes());
         }
+    }
+
+    /// The diagnostic level of a `$finish`/`$fatal` (IEEE 1800-2023 20.2).
+    pub fn set_finish_level(&mut self, level: u8) {
+        self.finish_level = level;
+        self.finish_quiet = level == 0;
     }
 
     /// `vl_finish`: prints `- file:line: Verilog $finish` and sets `got_finish`.

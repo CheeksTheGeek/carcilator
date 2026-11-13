@@ -604,9 +604,10 @@ pub enum SysFn {
     Finish {
         level: u8,
     },
-    /// Before a `$finish(0)` (IEEE 1800-2023 20.2, diagnostic level 0 prints nothing): the finish
-    /// line and the simulation report are left out.
-    FinishQuiet,
+    /// Before a `$finish(n)` / `$fatal(n, ..)` in LRM mode (IEEE 1800-2023 20.2, the diagnostic level
+    /// `n`): 0 prints nothing for the termination, 1 the location line and the simulation time, 2 adds
+    /// the statistics (wall time, speed, cpu time, memory) of the simulation report.
+    FinishLevel(u8),
     /// `$stop(level)`.
     Stop {
         level: u8,

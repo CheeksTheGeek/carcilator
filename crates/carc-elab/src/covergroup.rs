@@ -455,6 +455,20 @@ fn cov_unconverted(mut e: Expression<'_>) -> Expression<'_> {
     e
 }
 
+/// The members of a covergroup body, with the ones an extending covergroup inherits
+/// (`TransparentMember` wrappers, 19.4.1) replaced by the base group's own symbols.
+fn body_members<'d>(body: Symbol<'d>) -> Vec<Symbol<'d>> {
+    body.members()
+        .filter_map(|m| {
+            if m.kind() == YK::TransparentMember {
+                body.find(m.name())
+            } else {
+                Some(m)
+            }
+        })
+        .collect()
+}
+
 /// The coverage body scope of a covergroup type.
 fn body_of<'d>(cg: Symbol<'d>) -> Option<Symbol<'d>> {
     cg.members().find(|m| m.kind() == YK::CovergroupBody)
@@ -713,13 +727,48 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             return self.poison(ty);
         };
         let cg = t.canonical().as_symbol();
+        let actuals = e.new_covergroup_arguments();
+        // A covergroup that a derived class extends (19.4.1): the object's own class constructs it.
+        if !actuals.is_empty() && self.cx.classes.cov_ext.contains(&cg.id()) {
+            self.unsup(
+                sp,
+                "construction of a covergroup with arguments that a derived class extends (19.4.1)",
+            );
+            return self.poison(ty);
+        }
+        if actuals.is_empty()
+            && self.cx.classes.cov_ext.contains(&cg.id())
+            && let Some(&(_, ns)) = self.cx.classes.cov_slots.get(&cg.id())
+            && let Some(this) = self.this_value(sp)
+        {
+            let i32t = self.b.types().bits(32, false, false);
+            self.set_loc(sp);
+            return self.b.emit(
+                i32t,
+                Op::Call {
+                    callee: carc_ir::Callee::Virtual(this, ns),
+                    args: vec![],
+                },
+            );
+        }
+        self.cov_new_core(cg, &t, sp, &actuals, ty)
+    }
+
+    /// Declare an instance of covergroup `cg` (type `t`) in the runtime database; its handle.
+    pub(crate) fn cov_new_core(
+        &mut self,
+        cg: Symbol<'d>,
+        t: &Type<'d>,
+        sp: sv_lang::SourceSpan,
+        actuals: &[Expression<'d>],
+        ty: TypeId,
+    ) -> ValueId {
         let Some(body) = body_of(cg) else {
             self.unsup(sp, "covergroup without a body");
             return self.poison(ty);
         };
         // Constructor arguments are locals of this body, visible to the bins' expressions.
         let formals: Vec<Symbol<'d>> = t.canonical().covergroup_arguments().collect();
-        let actuals = e.new_covergroup_arguments();
         for (f, a) in formals.iter().zip(actuals.iter()) {
             let Some(ft) = f.declared_type().or_else(|| f.value_type()) else {
                 continue;
@@ -739,7 +788,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let c_merge = self.cov_konst(merge);
         let c_tw = self.cov_konst(tweight);
         let c_wr = self.cov_konst(u128::from(self.cx.mode.coverage));
-        let owner = self.cov_owner_token(cg, &tyname, &t);
+        let owner = self.cov_owner_token(cg, &tyname, t);
         let c_max = self.cov_konst(u128::from(self.cx.mode.cov_max_bins));
         let void_ty = self.b.types().void();
         let h = self.cov_call_op(
@@ -777,7 +826,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let mut cross_idx = 0u128;
         let mut cp_index_of: std::collections::HashMap<sv_lang::SymbolId, u128> =
             Default::default();
-        for m in body.members() {
+        for m in body_members(body) {
             match m.kind() {
                 YK::Coverpoint if cov_cp_ok(m) => {
                     cp_index_of.insert(m.id(), cp_idx);
@@ -2071,6 +2120,14 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         Some(match name {
             "sample" => {
                 if let (Some(recv), Some(&(cid, fid))) = (recv, self.cx.classes.cov.get(&cg.id())) {
+                    // a covergroup a derived class extends samples through the vtable (19.4.1)
+                    let slot = self
+                        .cx
+                        .classes
+                        .cov_ext
+                        .contains(&cg.id())
+                        .then(|| self.cx.classes.cov_slots.get(&cg.id()).map(|s| s.0))
+                        .flatten();
                     // An embedded covergroup: call the class's synthesised sample method on the
                     // object that owns the handle.
                     let obj = match recv.kind() {
@@ -2094,13 +2151,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                         args.push(Arg::Val(v));
                     }
                     self.set_loc(sp);
-                    self.b.emit(
-                        void,
-                        Op::Call {
-                            callee: carc_ir::Callee::Method(obj, cid, fid),
-                            args,
-                        },
-                    )
+                    let callee = match slot {
+                        Some(s) => carc_ir::Callee::Virtual(obj, s),
+                        None => carc_ir::Callee::Method(obj, cid, fid),
+                    };
+                    self.b.emit(void, Op::Call { callee, args })
                 } else if let Some(callee) = self.cov_sampler_callee(cg) {
                     // A covergroup of another instance: its own sampling function evaluates
                     // the coverpoints there.
@@ -2203,7 +2258,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     fn cov_item_scope(&self, body: Symbol<'d>, item: Symbol<'d>) -> Option<u128> {
         let (mut cps, mut crosses) = (0u128, 0u128);
         let mut idx: std::collections::HashSet<sv_lang::SymbolId> = Default::default();
-        for m in body.members() {
+        for m in body_members(body) {
             match m.kind() {
                 YK::Coverpoint if cov_cp_ok(m) => {
                     if m.id() == item.id() {
@@ -2320,7 +2375,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     ) -> Vec<sv_lang::SymbolId> {
         let mut bound = Vec::new();
         let mut sampled: Vec<Expression<'d>> = vec![];
-        for m in body.members() {
+        for m in body_members(body) {
             match m.kind() {
                 YK::Coverpoint => {
                     sampled.extend(m.coverpoint_coverage_expr());
@@ -2454,7 +2509,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let mut pairs = vec![];
         let mut guards = vec![];
         let mut declared = std::collections::HashSet::new();
-        for m in body.members() {
+        for m in body_members(body) {
             match m.kind() {
                 YK::Coverpoint if cov_cp_ok(m) => {
                     declared.insert(m.id());
@@ -2535,7 +2590,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let pos = Pos::new(self.cx.design);
         let mut spans: Vec<(u32, sv_lang::SourceSpan)> = Vec::new();
         if let Some(bd) = body_of(cg) {
-            for m in bd.members() {
+            for m in body_members(bd) {
                 if m.kind() != YK::Coverpoint {
                     continue;
                 }
@@ -2698,6 +2753,41 @@ pub(crate) fn lower_class_sample<'d>(
             name: carc_ir::Symbol::new("sample"),
             kind: carc_ir::FuncKind::Function,
             ret: void,
+            lifetime: carc_ir::Lifetime::Automatic,
+            body: carc_ir::id(0),
+            loc: carc_ir::SrcLoc::NONE,
+        },
+        body,
+    )
+}
+
+/// The hidden method that constructs the embedded covergroup `cg` of a class: `(this) -> handle`.
+/// `cg = new` of a base class calls it through the vtable, so an object of a derived class that
+/// extends the covergroup (19.4.1) builds the extending one.
+pub(crate) fn lower_class_cov_new<'d>(
+    cx: &mut crate::expr::Cx<'_, 'd>,
+    types: &mut carc_ir::TypeTable,
+    ci: &crate::class::ClassInfo<'d>,
+    cg: Symbol<'d>,
+) -> (carc_ir::Func, carc_ir::Body) {
+    let b = carc_ir::BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    let this = lw.b.param("this", ci.ty, carc_ir::ArgDir::Input);
+    lw.this = Some((this, ci.ty));
+    lw.cur_class = Some(ci.id);
+    lw.cur_class_sym = Some(ci.sym);
+    let i32t = lw.b.types().bits(32, false, false);
+    let h = match cg.as_type() {
+        Some(t) => lw.cov_new_core(cg, &t, sv_lang::SourceSpan::default(), &[], i32t),
+        None => lw.poison(i32t),
+    };
+    lw.b.ret(Some(h));
+    let body = lw.b.finish();
+    (
+        carc_ir::Func {
+            name: carc_ir::Symbol::new(&format!("__Vcovnew_{}", cg.name())),
+            kind: carc_ir::FuncKind::Function,
+            ret: i32t,
             lifetime: carc_ir::Lifetime::Automatic,
             body: carc_ir::id(0),
             loc: carc_ir::SrcLoc::NONE,

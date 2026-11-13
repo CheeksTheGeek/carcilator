@@ -540,7 +540,8 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
                         for w in &u.watches {
                             mh = mh.max(maxof(&w.acc)).max(maxof(&w.iff_reads));
                             ml = ml.min(minof(&w.acc)).min(minof(&w.iff_reads));
-                            dd = tab.borrow_mut().join(dd, domof(&w.acc));
+                            let wd = domof(&w.acc);
+                            dd = tab.borrow_mut().join(dd, wd);
                         }
                         (mh, ml, dd)
                     }

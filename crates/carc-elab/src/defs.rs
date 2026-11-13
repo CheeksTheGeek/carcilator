@@ -2284,16 +2284,14 @@ fn elaborate_in(
         ptv_raw: Vec::new(),
     };
     for (di, o) in outs.into_iter().enumerate() {
-        sva.extend(
-            o.sva_sites
-                .iter()
-                .map(|(item, procs, dis)| carc_analyze::svastatic::StaticSite {
-                    def: carc_ir::id(di),
-                    item: *item,
-                    procs: procs.clone(),
-                    dis: *dis,
-                }),
-        );
+        sva.extend(o.sva_sites.iter().map(|(item, procs, dis)| {
+            carc_analyze::svastatic::StaticSite {
+                def: carc_ir::id(di),
+                item: *item,
+                procs: procs.clone(),
+                dis: *dis,
+            }
+        }));
         zseeds.procs.extend(o.z_lit.iter().map(|i| (di, *i)));
         zseeds
             .ptv_raw

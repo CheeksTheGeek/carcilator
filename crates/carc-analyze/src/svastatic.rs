@@ -264,7 +264,11 @@ fn pre_wait_writes(body: &Body) -> Option<Vec<(VarId, Option<Av>, bool)>> {
                                 c.value.first().copied().unwrap_or(0),
                                 c.unknown.first().copied().unwrap_or(0),
                             );
-                            let m = if c.width >= 64 { u64::MAX } else { (1u64 << c.width) - 1 };
+                            let m = if c.width >= 64 {
+                                u64::MAX
+                            } else {
+                                (1u64 << c.width) - 1
+                            };
                             Some(Av {
                                 w: c.width,
                                 v: x & !u & m,
@@ -548,7 +552,11 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
                 let mh = maxof(&rd);
                 (hb, hn, lb, ln, dm) = (mh, (mh + 1).min(CAP), 0, 1, DOM_MIXED);
             }
-            let (do_blk, do_nba) = if time0[gi] { (false, true) } else { (true, true) };
+            let (do_blk, do_nba) = if time0[gi] {
+                (false, true)
+            } else {
+                (true, true)
+            };
             let mut changed: Vec<usize> = Vec::new();
             let mut upd = |c: CellId, h: u16, l: u16| {
                 let i = c.index();
@@ -598,7 +606,9 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
                 continue;
             }
             let u = &g.units[UnitId::new(gi)];
-            let Some(ctl) = latch_control(u) else { continue };
+            let Some(ctl) = latch_control(u) else {
+                continue;
+            };
             match prove_latch(d, g, gi, u, ctl, &comb_like, &readers, &read_count) {
                 Ok(()) => {
                     latch_safe[gi] = true;
@@ -607,7 +617,10 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
                 Err(e) => {
                     if std::env::var_os("CARC_SVA_DEBUG_LATCH").is_some() {
                         let r = g.unit_ref(UnitId::new(gi));
-                        eprintln!("sva-latch: unit {gi} of {} unsafe: {e}", d.insts[r.inst].name.as_str());
+                        eprintln!(
+                            "sva-latch: unit {gi} of {} unsafe: {e}",
+                            d.insts[r.inst].name.as_str()
+                        );
                     }
                 }
             }
@@ -637,7 +650,16 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
     let (eq0, rise0, fall0) = if old_t0 {
         (vec![true; nc], vec![false; nc], vec![false; nc])
     } else {
-        time0_facts(d, g, &comb_like, &edge_unit, &time0, &fixed, &readers, &read_count)
+        time0_facts(
+            d,
+            g,
+            &comb_like,
+            &edge_unit,
+            &time0,
+            &fixed,
+            &readers,
+            &read_count,
+        )
     };
 
     // --- The sites ---
@@ -819,7 +841,10 @@ fn copy_classes(d: &Design, g: &GlobalView, comb_like: &[bool]) -> Vec<u32> {
                 .count()
                 == 1;
         if shape {
-            let (a, b) = (find(&mut parent, w.index() as u32), find(&mut parent, r.index() as u32));
+            let (a, b) = (
+                find(&mut parent, w.index() as u32),
+                find(&mut parent, r.index() as u32),
+            );
             if a != b {
                 parent[a as usize] = b;
             }
@@ -832,9 +857,7 @@ fn copy_classes(d: &Design, g: &GlobalView, comb_like: &[bool]) -> Vec<u32> {
 /// aliased port may belong to the instance that created it first).
 fn var_of_cell(g: &GlobalView, inst: InstId, c: CellId, d: &Design) -> Option<VarId> {
     let nv = d.defs[d.insts[inst].def].vars.len();
-    (0..nv)
-        .map(VarId::new)
-        .find(|v| g.var_cell(inst, *v) == c)
+    (0..nv).map(VarId::new).find(|v| g.var_cell(inst, *v) == c)
 }
 
 fn var_width(d: &Design, def: &Definition, v: VarId) -> Option<u32> {
@@ -972,11 +995,25 @@ fn directions(i: &Av, s: &Av) -> (bool, bool) {
     let (i, s) = (bit0(i), bit0(s));
     let rise = matches!(
         (i, s),
-        (Zero, One) | (Zero, X) | (X, One) | (Any, One) | (Any, X) | (Any, Any) | (Zero, Any) | (X, Any)
+        (Zero, One)
+            | (Zero, X)
+            | (X, One)
+            | (Any, One)
+            | (Any, X)
+            | (Any, Any)
+            | (Zero, Any)
+            | (X, Any)
     );
     let fall = matches!(
         (i, s),
-        (One, Zero) | (One, X) | (X, Zero) | (Any, Zero) | (Any, X) | (Any, Any) | (One, Any) | (X, Any)
+        (One, Zero)
+            | (One, X)
+            | (X, Zero)
+            | (Any, Zero)
+            | (Any, X)
+            | (Any, Any)
+            | (One, Any)
+            | (X, Any)
     );
     (rise, fall)
 }
@@ -1077,57 +1114,58 @@ fn time0_facts(
         }
     }
     // the settled value a comb unit computes, per written cell (`None`: unknown)
-    let eval_unit = |gi: usize, vals: &[Option<Av>], init0: &[Option<Av>]| -> Option<Vec<(CellId, Av)>> {
-        let u = &g.units[UnitId::new(gi)];
-        if u.incomplete {
-            return None;
-        }
-        let r = g.unit_ref(UnitId::new(gi));
-        let def = &d.defs[d.insts[r.inst].def];
-        match u.origin {
-            UnitOrigin::Proc(p) => {
-                let body = &def.bodies[def.procs[p].body];
-                let read = |v: VarId| -> Option<Av> {
-                    let c = g.var_cell(r.inst, v);
-                    let w = var_width(d, def, v)?;
-                    vals[c.index()].filter(|a| a.w == w)
-                };
-                let run = svaeval::run(d, body, &read)?;
-                let mut last: HashMap<usize, Av> = HashMap::new();
-                for (v, a) in &run.writes {
-                    last.insert(g.var_cell(r.inst, *v).index(), *a);
-                }
-                cells(&u.writes)
-                    .map(|c| {
-                        // a path that does not write the cell keeps its initial value
-                        let v = last.get(&c.index()).copied().or(init0[c.index()])?;
-                        Some((c, v))
-                    })
-                    .collect()
+    let eval_unit =
+        |gi: usize, vals: &[Option<Av>], init0: &[Option<Av>]| -> Option<Vec<(CellId, Av)>> {
+            let u = &g.units[UnitId::new(gi)];
+            if u.incomplete {
+                return None;
             }
-            UnitOrigin::Conn { body, .. } => {
-                let b = &def.bodies[body];
-                let reads: Vec<CellId> = cells(&u.reads).collect();
-                let writes: Vec<CellId> = cells(&u.writes).collect();
-                let shape = b
-                    .values
-                    .iter()
-                    .all(|v| matches!(v.op, Op::Read(_) | Op::Write { .. } | Op::Cast(_)))
-                    && b.values
-                        .iter()
-                        .filter(|v| matches!(v.op, Op::Write { .. }))
-                        .count()
-                        == 1;
-                match (reads.as_slice(), writes.as_slice()) {
-                    ([rc], [wc]) if shape => {
-                        let (a, w) = (vals[rc.index()]?, init0[wc.index()]?);
-                        (a.w == w.w).then(|| vec![(*wc, a)])
+            let r = g.unit_ref(UnitId::new(gi));
+            let def = &d.defs[d.insts[r.inst].def];
+            match u.origin {
+                UnitOrigin::Proc(p) => {
+                    let body = &def.bodies[def.procs[p].body];
+                    let read = |v: VarId| -> Option<Av> {
+                        let c = g.var_cell(r.inst, v);
+                        let w = var_width(d, def, v)?;
+                        vals[c.index()].filter(|a| a.w == w)
+                    };
+                    let run = svaeval::run(d, body, &read)?;
+                    let mut last: HashMap<usize, Av> = HashMap::new();
+                    for (v, a) in &run.writes {
+                        last.insert(g.var_cell(r.inst, *v).index(), *a);
                     }
-                    _ => None,
+                    cells(&u.writes)
+                        .map(|c| {
+                            // a path that does not write the cell keeps its initial value
+                            let v = last.get(&c.index()).copied().or(init0[c.index()])?;
+                            Some((c, v))
+                        })
+                        .collect()
+                }
+                UnitOrigin::Conn { body, .. } => {
+                    let b = &def.bodies[body];
+                    let reads: Vec<CellId> = cells(&u.reads).collect();
+                    let writes: Vec<CellId> = cells(&u.writes).collect();
+                    let shape = b
+                        .values
+                        .iter()
+                        .all(|v| matches!(v.op, Op::Read(_) | Op::Write { .. } | Op::Cast(_)))
+                        && b.values
+                            .iter()
+                            .filter(|v| matches!(v.op, Op::Write { .. }))
+                            .count()
+                            == 1;
+                    match (reads.as_slice(), writes.as_slice()) {
+                        ([rc], [wc]) if shape => {
+                            let (a, w) = (vals[rc.index()]?, init0[wc.index()]?);
+                            (a.w == w.w).then(|| vec![(*wc, a)])
+                        }
+                        _ => None,
+                    }
                 }
             }
-        }
-    };
+        };
     // settle the combinational logic from `vals`: cells in `frozen` keep their value
     let settle = |mut vals: Vec<Option<Av>>, frozen: &[bool]| -> Vec<Option<Av>> {
         let mut queue: Vec<usize> = (0..nu).filter(|gi| comb_like[*gi]).collect();
@@ -1144,7 +1182,9 @@ fn time0_facts(
                 break;
             }
             budget -= 1;
-            let Some(out) = eval_unit(gi, &vals, &init0) else { continue };
+            let Some(out) = eval_unit(gi, &vals, &init0) else {
+                continue;
+            };
             for (c, a) in out {
                 let i = c.index();
                 // a cell with several writers stays unknown

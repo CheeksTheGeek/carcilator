@@ -1861,7 +1861,11 @@ pub(crate) fn emit_planned(
     // The first static settle comes after the Preponed region of time 0 (below): the sampled value
     // of a variable at time 0 is its initial value (16.5.1; `carc-interp` `start` runs
     // `run_preponed` before it spawns anything or settles). Lane v9-svast3.
-    let static_settle0 = if plan.is_some() { "    static_settle(w, k);\n" } else { "" };
+    let static_settle0 = if plan.is_some() {
+        "    static_settle(w, k);\n"
+    } else {
+        ""
+    };
     // The static units settle before the pass-1 threads run, as `Kernel::run` does before its
     // `initial` blocks: `settle` takes the active threads first, so a continuous assignment the
     // event kernel runs would read the pre-evaluation value of a static output, and the first

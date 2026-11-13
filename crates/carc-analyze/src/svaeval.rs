@@ -99,7 +99,11 @@ impl Av {
     /// Is a 1-bit true / false for certain.
     pub fn truth(&self) -> Option<bool> {
         let r = self.redor();
-        if r.is_known() { Some(r.v & 1 == 1) } else { None }
+        if r.is_known() {
+            Some(r.v & 1 == 1)
+        } else {
+            None
+        }
     }
     fn redor(&self) -> Av {
         if self.ones() != 0 {
@@ -219,7 +223,12 @@ impl Av {
             None => {
                 let same = !(t.unk() | e.unk() | (t.v ^ e.v)) & t.m();
                 let unk = !same & t.m();
-                Av::with_unknown(t.w, t.v & same, unk, t.a | e.a | if c.a != 0 { !0 } else { 0 })
+                Av::with_unknown(
+                    t.w,
+                    t.v & same,
+                    unk,
+                    t.a | e.a | if c.a != 0 { !0 } else { 0 },
+                )
             }
         }
     }
@@ -321,7 +330,11 @@ pub fn run(d: &Design, body: &Body, read: &dyn Fn(VarId) -> Option<Av>) -> Optio
                     let w = w?;
                     // sign-changing casts keep the bits; widths only grow by zero extension here
                     // (a `Cast` keeps its width, `Trunc` keeps the low bits)
-                    Some(if matches!(vd.op, Op::Trunc(_)) { a.trunc(w) } else { a.zext(w) })
+                    Some(if matches!(vd.op, Op::Trunc(_)) {
+                        a.trunc(w)
+                    } else {
+                        a.zext(w)
+                    })
                 }
                 Op::Concat(parts) => {
                     let mut acc = Av::known(0, 0);
@@ -347,7 +360,9 @@ pub fn run(d: &Design, body: &Body, read: &dyn Fn(VarId) -> Option<Av>) -> Optio
         }
         match &b.term {
             Terminator::Jump(t) => blk = *t,
-            Terminator::Branch { cond, then_, else_, .. } => {
+            Terminator::Branch {
+                cond, then_, else_, ..
+            } => {
                 let c = vals[cond.index()]?;
                 blk = if c.truth()? { *then_ } else { *else_ };
             }

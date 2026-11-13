@@ -1254,7 +1254,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let use_static = !mc && self.static_sva_ok(s, top);
         // CARC_SVA_UNSAFE_DIS_PRE: the clocked unit reads the condition itself (its pre-edge value),
         // the design the reducers of `tests/svastatic.rs` prove wrong.
-        let static_dis = use_static && has_dis && std::env::var_os("CARC_SVA_UNSAFE_DIS_PRE").is_none();
+        let static_dis =
+            use_static && has_dis && std::env::var_os("CARC_SVA_UNSAFE_DIS_PRE").is_none();
         if std::env::var_os("CARC_SVA_DEBUG").is_some() {
             eprintln!(
                 "sva-dbg: assertion at {sp:?}: static={use_static} mc={mc} disable={} default_disable={}",

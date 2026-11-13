@@ -320,7 +320,10 @@ fn stays_static_case(name: &str, src: &str, golden: &[&str]) {
         let d = elaborate_src(name, src, off);
         let want = interp_x(&d);
         let got = run_generated(&d, name);
-        assert_eq!(want, got, "{name}: native differs from the interpreter (off={off})");
+        assert_eq!(
+            want, got,
+            "{name}: native differs from the interpreter (off={off})"
+        );
         assert_eq!(reports(&want), golden, "{name}: golden (off={off})");
         counts.push((last_static_units(), last_dynamic_units()));
     }
@@ -632,7 +635,11 @@ endmodule
     let d = elaborate_src("svlatch_old", SRC, true);
     let want = interp_x(&d);
     let got = run_generated(&d, "svlatch_old");
-    assert!(reports(&want).iter().any(|l| l.contains("G d=")), "{}", want.1);
+    assert!(
+        reports(&want).iter().any(|l| l.contains("G d=")),
+        "{}",
+        want.1
+    );
     assert_eq!(want, got, "native differs from the interpreter");
 }
 
@@ -902,7 +909,11 @@ endmodule
 "#;
     let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let mut res = Vec::new();
-    for sw in [&[][..], &["CARC_NO_SVA_STATIC"][..], &["CARC_SVA_UNSAFE_DIS_ROUNDS"][..]] {
+    for sw in [
+        &[][..],
+        &["CARC_NO_SVA_STATIC"][..],
+        &["CARC_SVA_UNSAFE_DIS_ROUNDS"][..],
+    ] {
         let d = elaborate_env("svdis_pulse", SRC, sw);
         let want = interp_x(&d);
         let got = run_generated(&d, "svdis_pulse");
@@ -911,7 +922,10 @@ endmodule
     }
     // default == reference, both without the failure the aborted attempt would report; the same
     // number of static units as the event-kernel lowering (the assertion was refused)
-    assert_eq!(res[0].0, res[1].0, "default differs from the event-kernel lowering");
+    assert_eq!(
+        res[0].0, res[1].0,
+        "default differs from the event-kernel lowering"
+    );
     assert!(res[0].0.is_empty(), "{:?}", res[0].0);
     assert_eq!(res[0].1, res[1].1, "the assertion stayed static");
     assert_ne!(

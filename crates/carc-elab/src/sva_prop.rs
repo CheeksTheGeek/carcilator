@@ -586,6 +586,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let inner = self.stage(*c, q, any_a, hn, carry, !*overlap)?;
                 let vacuous = (wa == 1).then(|| {
                     let nv = self.lw.b.un(UnOp::LogNot, any_a);
+                    // no attempt started at this tick (an armed procedural assertion between
+                    // its attempts, a disabled assertion): nothing passes vacuously (16.14.6)
+                    let nv = self.lw.b.bin(BinOp::LogAnd, nv, start);
                     match self.cur_tick {
                         Some(t) => self.lw.b.bin(BinOp::LogAnd, nv, t),
                         None => nv,
@@ -632,7 +635,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let inner = self.prop_out(cons, cstart);
                 self.age_base = saved_base;
                 let inner = inner?;
-                let vacuous = (wa == 1).then(|| self.lw.b.un(UnOp::LogNot, any_a));
+                let vacuous = (wa == 1).then(|| {
+                    let nv = self.lw.b.un(UnOp::LogNot, any_a);
+                    self.lw.b.bin(BinOp::LogAnd, nv, start)
+                });
                 Some(Outcome {
                     matched: inner.matched,
                     bads: inner.bads,

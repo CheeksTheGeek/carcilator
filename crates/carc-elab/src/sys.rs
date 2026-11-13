@@ -11,11 +11,14 @@ use sv_lang::{Expression, SourceSpan};
 use sv_lang_kinds::ExpressionKind as EK;
 
 /// Put the LRM marker (byte 1) before every `%v` of `fmt`: the renderers print the strength format of
-/// 21.2.1.4 (three characters per scalar) for a marked `%v` and Verilator's for a plain one.
-fn mark_strength(fmt: &str) -> String {
+/// 21.2.1.4 (three characters per scalar) for a marked `%v` and Verilator's for a plain one. A `%v`
+/// whose argument has a statically known strength pair gets the longer marker `\u{2}` `s0` `s1`
+/// (the levels as the characters `'0' + level`) instead: the renderers then print that strength.
+fn mark_strength(fmt: &str, st: &[Option<(u8, u8)>]) -> String {
     let b = fmt.as_bytes();
     let mut out = String::with_capacity(fmt.len());
     let mut i = 0;
+    let mut k = 0;
     while i < b.len() {
         if b[i] != b'%' {
             let n = fmt[i..].chars().next().map_or(1, char::len_utf8);
@@ -33,7 +36,17 @@ fn mark_strength(fmt: &str) -> String {
             j += 1;
         }
         if j < b.len() && matches!(b[j], b'v' | b'V') {
-            out.push('\u{1}');
+            match st.get(k).copied().flatten() {
+                Some((s0, s1)) => {
+                    out.push('\u{2}');
+                    out.push(char::from(b'0' + s0));
+                    out.push(char::from(b'0' + s1));
+                }
+                None => out.push('\u{1}'),
+            }
+        }
+        if j < b.len() && !matches!(b[j], b'm' | b'M' | b'l' | b'L') {
+            k += 1;
         }
         out.push_str(&fmt[i..j.min(b.len())]);
         i = j;
@@ -219,7 +232,33 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             fmt = s;
             rest += 1;
         }
+        let mut strengths: Vec<Option<(u8, u8)>> = Vec::new();
         for (k, a) in args.iter().skip(rest).enumerate() {
+            // `%v`: the strength of a net with one static driver (21.2.1.5)
+            let st = if k < needed && spec_of(&fmt, k) == Some('v') && self.cx.mode.lrm_sysio {
+                self.net_static_strength(*a)
+            } else {
+                None
+            };
+            if st.is_none() && k < needed && spec_of(&fmt, k) == Some('v') && self.cx.mode.lrm_sysio {
+                let mut n = *a;
+                while n.kind() == EK::Conversion {
+                    match n.conversion_operand() {
+                        Some(x) => n = x,
+                        None => break,
+                    }
+                }
+                if n.kind() == EK::NamedValue
+                    && let Some(sym) = n.referenced_symbol()
+                    && sym.kind() == sv_lang_kinds::SymbolKind::Net
+                {
+                    eprintln!(
+                        "%Warning-STRENGTHFMT: %v of net '{}' prints only St0/St1/StX/HiZ: the net has several or unknown drivers, so its resolved strength is not tracked",
+                        sym.name()
+                    );
+                }
+            }
+            strengths.push(st);
             if k >= needed {
                 if let Some(text) = literal_text(*a) {
                     fmt.push_str(&text.replace('%', "%%"));
@@ -268,7 +307,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             vals.push(Arg::Val(v));
         }
         if self.cx.mode.lrm_sysio {
-            fmt = mark_strength(&fmt);
+            fmt = mark_strength(&fmt, &strengths);
         }
         (fmt, vals)
     }

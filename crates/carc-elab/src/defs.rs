@@ -1977,48 +1977,53 @@ impl<'d> P1<'d> {
     /// The net-type keyword of a net declaration (`wire` when it is implicit or not found).
     /// slang's `Net::netType` has no safe accessor yet, so read the declaration's keyword.
     fn net_keyword(&self, m: &SSym<'_>) -> sv_lang::NetKind {
-        use sv_lang::NetKind as N;
-        for t in &self.trees {
-            let Some(n) = m.syntax(t) else { continue };
-            let Some(decl) = n.parent() else {
-                continue;
-            };
-            let Some(first) = decl.first_token() else {
-                continue;
-            };
-            // A port declaration starts with its direction; the net type follows it.
-            let mut word = first.text().to_string();
-            if matches!(word.as_str(), "input" | "output" | "inout") {
-                let mut seen = 0;
-                word.clear();
-                decl.visit_with_tokens(|c| {
-                    if let sv_lang::Child::Token(t) = c {
-                        seen += 1;
-                        if seen == 2 {
-                            word = t.text().to_string();
-                            return sv_lang::Walk::Break;
-                        }
-                    }
-                    sv_lang::Walk::Continue
-                });
-            }
-            return match word.as_str() {
-                "tri" => N::Tri,
-                "tri0" => N::Tri0,
-                "tri1" => N::Tri1,
-                "trireg" => N::TriReg,
-                "wand" => N::WAnd,
-                "triand" => N::TriAnd,
-                "wor" => N::WOr,
-                "trior" => N::TriOr,
-                "supply0" => N::Supply0,
-                "supply1" => N::Supply1,
-                "uwire" => N::UWire,
-                _ => N::Wire,
-            };
-        }
-        N::Wire
+        net_keyword_of(&self.trees, m)
     }
+}
+
+/// The net type keyword of the declaration of `m` (slang reports `Unknown` for a net symbol).
+pub(crate) fn net_keyword_of(trees: &[sv_lang::SyntaxTree], m: &SSym<'_>) -> sv_lang::NetKind {
+    use sv_lang::NetKind as N;
+    for t in trees {
+        let Some(n) = m.syntax(t) else { continue };
+        let Some(decl) = n.parent() else {
+            continue;
+        };
+        let Some(first) = decl.first_token() else {
+            continue;
+        };
+        // A port declaration starts with its direction; the net type follows it.
+        let mut word = first.text().to_string();
+        if matches!(word.as_str(), "input" | "output" | "inout") {
+            let mut seen = 0;
+            word.clear();
+            decl.visit_with_tokens(|c| {
+                if let sv_lang::Child::Token(t) = c {
+                    seen += 1;
+                    if seen == 2 {
+                        word = t.text().to_string();
+                        return sv_lang::Walk::Break;
+                    }
+                }
+                sv_lang::Walk::Continue
+            });
+        }
+        return match word.as_str() {
+            "tri" => N::Tri,
+            "tri0" => N::Tri0,
+            "tri1" => N::Tri1,
+            "trireg" => N::TriReg,
+            "wand" => N::WAnd,
+            "triand" => N::TriAnd,
+            "wor" => N::WOr,
+            "trior" => N::TriOr,
+            "supply0" => N::Supply0,
+            "supply1" => N::Supply1,
+            "uwire" => N::UWire,
+            _ => N::Wire,
+        };
+    }
+    N::Wire
 }
 
 /// Elaborate the whole design.

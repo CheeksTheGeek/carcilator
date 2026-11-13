@@ -161,6 +161,31 @@ fn strength_text(b: &BitVec) -> String {
         .join(" ")
 }
 
+/// `%v` of a net with the known strength levels `s0` and `s1` (LRM 28.12 numbering: supply 7,
+/// strong 6, pull 5, large 4, weak 3, medium 2, small 1, highz 0): `Su0`, `Pu1`, `WeX`, `HiZ`.
+fn strength_text_levels(b: &BitVec, s0: u8, s1: u8) -> String {
+    let name = |l: u8| match l {
+        7 => "Su",
+        6 => "St",
+        5 => "Pu",
+        4 => "La",
+        3 => "We",
+        2 => "Me",
+        1 => "Sm",
+        _ => "Hi",
+    };
+    (0..b.width())
+        .rev()
+        .map(|i| match b.bit(i) {
+            Bit::Zero => format!("{}0", name(s0)),
+            Bit::One => format!("{}1", name(s1)),
+            Bit::X => format!("{}X", name(s0.max(s1))),
+            Bit::Z => "HiZ".to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Format `fmt` with `args`; `unit` is the module's time unit exponent for `%t`.
 pub fn render(
     ctx: &Context,
@@ -235,6 +260,29 @@ pub fn render(
                 }
             }
             // `%v` after the LRM marker (`carc_elab`, 21.2.1.4): three characters per scalar
+            // `%v` after the long marker (`\u{2}`, level of 0, level of 1): that strength
+            b'v' if start > 2 && bytes[start - 3] == 2 => {
+                for _ in 0..3 {
+                    new_fmt.pop();
+                }
+                let (s0, s1) = (bytes[start - 2].wrapping_sub(b'0'), bytes[start - 1].wrapping_sub(b'0'));
+                let idx = subst.len();
+                match args.get(idx).and_then(|a| a.value.bits().ok()) {
+                    Some(b) => {
+                        new_fmt.push(b'%');
+                        if left {
+                            new_fmt.push(b'-');
+                        }
+                        new_fmt.extend_from_slice(width_digits.as_bytes());
+                        new_fmt.push(b's');
+                        subst.push(Some(strength_text_levels(b, s0, s1)));
+                    }
+                    None => {
+                        new_fmt.extend_from_slice(&bytes[start..i]);
+                        subst.push(None);
+                    }
+                }
+            }
             b'v' if start > 0 && bytes[start - 1] == 1 => {
                 if new_fmt.last() == Some(&1) {
                     new_fmt.pop();

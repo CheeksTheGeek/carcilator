@@ -90,6 +90,160 @@ fn strength(s: Option<sv_lang::DriveStrength>) -> Strength {
     }
 }
 
+/// The level of a drive strength in the LRM 28.12 numbering used by `%v`: highz 0, weak 3, pull 5,
+/// strong 6, supply 7.
+fn strength_level(s: Strength) -> u8 {
+    match s {
+        Strength::HighZ => 0,
+        Strength::Weak => 3,
+        Strength::Pull => 5,
+        Strength::Strong => 6,
+        Strength::Supply => 7,
+    }
+}
+
+fn mentions(e: Expression<'_>, id: &sv_lang::SymbolId) -> bool {
+    if e.referenced_symbol().is_some_and(|s| s.id() == *id) {
+        return true;
+    }
+    if e.kind() == sv_lang_kinds::ExpressionKind::Conversion
+        && let Some(o) = e.conversion_operand()
+        && mentions(o, id)
+    {
+        return true;
+    }
+    e.operands().into_iter().any(|o| mentions(o, id))
+}
+
+impl<'d> Lower<'_, '_, 'd, '_> {
+    /// The strengths `(strength0, strength1)` a `%v` of the net `a` shows (21.2.1.5), when the
+    /// net has exactly one driver in its module that is a continuous assignment, a gate or a net
+    /// declaration assignment: a `supply` net, or an undriven `tri0`/`tri1`/wire. A net with
+    /// several or unknown drivers (ports, instances, generate blocks) gives `None`.
+    pub(crate) fn net_static_strength(&mut self, a: Expression<'d>) -> Option<(u8, u8)> {
+        use sv_lang::NetKind as NK;
+        use sv_lang_kinds::ExpressionKind as EK;
+        let mut a = a;
+        while a.kind() == EK::Conversion {
+            a = a.conversion_operand()?;
+        }
+        if a.kind() != EK::NamedValue {
+            return None;
+        }
+        let sym = a.referenced_symbol()?;
+        if sym.kind() != YK::Net {
+            return None;
+        }
+        let info = self.cx.info();
+        let v = *info.var_of.get(&sym.id())?;
+        if info.ports.contains(&v) {
+            return None;
+        }
+        let id = sym.id();
+        let trees = self.cx.design.syntax_trees();
+        let nkind = crate::defs::net_keyword_of(&trees, &sym);
+        match nkind {
+            NK::Supply0 | NK::Supply1 => return Some((7, 7)),
+            NK::Wire | NK::Tri | NK::Tri0 | NK::Tri1 | NK::WAnd | NK::WOr | NK::TriAnd
+            | NK::TriOr | NK::TriReg | NK::UWire => {}
+            _ => return None,
+        }
+        let mut drivers: Vec<DriveStrength> = Vec::new();
+        if sym.initializer().is_some() {
+            let ds = sym.net_drive_strength();
+            drivers.push(if pair_is_default(&ds) {
+                DriveStrength::STRONG
+            } else {
+                drive_of(&ds)
+            });
+        }
+        for m in info.body.members() {
+            match m.kind() {
+                YK::ContinuousAssign => {
+                    let Some(asg) = m.continuous_assign_assignment() else {
+                        continue;
+                    };
+                    let Some(lhs) = asg.operands().first().copied() else {
+                        continue;
+                    };
+                    if !mentions(lhs, &id) {
+                        continue;
+                    }
+                    let mut l = lhs;
+                    while l.kind() == EK::Conversion {
+                        l = l.conversion_operand()?;
+                    }
+                    if l.kind() != EK::NamedValue {
+                        return None;
+                    }
+                    let ds = m.continuous_assign_drive_strength();
+                    drivers.push(if pair_is_default(&ds) {
+                        DriveStrength::STRONG
+                    } else {
+                        drive_of(&ds)
+                    });
+                }
+                YK::PrimitiveInstance => {
+                    let conns: Vec<Expression<'d>> = m.primitive_instance_port_connections().collect();
+                    if !conns.iter().any(|c| mentions(*c, &id)) {
+                        continue;
+                    }
+                    let kw = keyword(&trees, m)?;
+                    let gate = gate_of(&kw)?;
+                    let outs: &[Expression<'d>] = match gate {
+                        "buf" | "not" => &conns[..conns.len().saturating_sub(1)],
+                        "tran" | "rtran" | "tranif0" | "tranif1" | "rtranif0" | "rtranif1" => {
+                            return None;
+                        }
+                        _ => &conns[..conns.len().min(1)],
+                    };
+                    if !outs.iter().any(|c| mentions(*c, &id)) {
+                        continue;
+                    }
+                    if !outs
+                        .iter()
+                        .all(|c| !mentions(*c, &id) || c.referenced_symbol().is_some())
+                    {
+                        return None;
+                    }
+                    let ds = m.primitive_instance_drive_strength();
+                    let d = match gate {
+                        "pullup" | "pulldown" => {
+                            let s = if pair_is_default(&ds) {
+                                Strength::Pull
+                            } else if gate == "pullup" {
+                                strength(ds.strength1)
+                            } else {
+                                strength(ds.strength0)
+                            };
+                            DriveStrength { zero: s, one: s }
+                        }
+                        _ if pair_is_default(&ds) => DriveStrength::STRONG,
+                        _ => drive_of(&ds),
+                    };
+                    drivers.push(d);
+                }
+                // anything else that could connect or drive the net: unknown
+                YK::Instance
+                | YK::InstanceArray
+                | YK::GenerateBlock
+                | YK::GenerateBlockArray
+                | YK::CheckerInstance => return None,
+                _ => {}
+            }
+        }
+        match drivers.as_slice() {
+            [d] => Some((strength_level(d.zero), strength_level(d.one))),
+            [] => match nkind {
+                NK::Tri0 | NK::Tri1 => Some((5, 5)),
+                NK::TriReg => None,
+                _ => Some((6, 6)),
+            },
+            _ => None,
+        }
+    }
+}
+
 /// The `(strength0, strength1)` of a parsed pair (absent sides are `strong`).
 pub(crate) fn drive_of(p: &DriveStrengthPair) -> DriveStrength {
     DriveStrength {

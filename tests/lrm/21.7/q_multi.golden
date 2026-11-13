@@ -1,0 +1,21 @@
+$timescale 1 ns $end
+$scope module top.m2 $end
+$var port 1 <0 a $end
+$var port 1 <1 b $end
+$upscope $end
+$scope module top.m1 $end
+$var port 1 <2 a $end
+$var port 1 <3 b $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpports
+pU 0 6 <0
+pL 6 0 <1
+pD 6 0 <2
+pH 0 6 <3
+$end
+#4
+pU 0 6 <2
+pL 6 0 <3
+$vcdclose #8 $end

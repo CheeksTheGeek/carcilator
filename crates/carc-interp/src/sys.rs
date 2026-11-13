@@ -1178,6 +1178,48 @@ impl<'d> Interp<'d> {
                 self.lrm_vars(levels, targets.clone());
                 Value::Void
             }
+            SysFn::DumpPorts {
+                targets,
+                file: has_file,
+            } => {
+                let text = |k: usize| {
+                    ids.get(k).map_or(String::new(), |a| {
+                        String::from_utf8_lossy(&fr.vals[a.index()].string_bytes()).into_owned()
+                    })
+                };
+                let scope = text(0);
+                let file = if *has_file { text(1) } else { String::new() };
+                let targets = if targets.is_empty() {
+                    vec![scope]
+                } else {
+                    targets.clone()
+                };
+                self.lrm_ports(&targets, &file);
+                Value::Void
+            }
+            SysFn::DumpPortsCtl { op, file: has_file } => {
+                use carcilator_rt::lrm_dump::PortsOp;
+                let first = usize::from(*op == DumpOp::Limit);
+                let file = has_file.then(|| {
+                    ids.get(first).map_or(String::new(), |a| {
+                        String::from_utf8_lossy(&fr.vals[a.index()].string_bytes()).into_owned()
+                    })
+                });
+                let o = match op {
+                    DumpOp::Off => PortsOp::Off,
+                    DumpOp::On => PortsOp::On,
+                    DumpOp::All => PortsOp::All,
+                    DumpOp::Flush => PortsOp::Flush,
+                    DumpOp::Limit => {
+                        PortsOp::Limit(match ids.first().map(|a| &fr.vals[a.index()]) {
+                            Some(Value::Bits(b)) => b.to_u64().unwrap_or(0),
+                            _ => 0,
+                        })
+                    }
+                };
+                self.ports.ctl(o, file.as_deref());
+                Value::Void
+            }
             SysFn::DumpCtl(op) => {
                 use carcilator_rt::lrm_dump::lrm::Req;
                 let r = match op {

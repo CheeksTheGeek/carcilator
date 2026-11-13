@@ -2055,6 +2055,7 @@ impl<'d> Interp<'d> {
         let r = self.run_inner();
         // The dump file is complete when the run is (a `$finish` may end the process next).
         self.lrm.close();
+        self.ports.close(self.ctx.time);
         match r {
             Err(e) => ExitStatus::Error(e),
             Ok(()) => self.finish.clone().unwrap_or(ExitStatus::Quiescent),

@@ -365,6 +365,8 @@ pub struct Interp<'d> {
     /// The clause 21.7.1 dump (`$dumpvars` in LRM mode) and its variables.
     pub(crate) lrm: carcilator_rt::lrm_dump::LrmCtl,
     pub(crate) lrm_vars: Vec<carc_ir::LrmWalkVar>,
+    /// The clause 21.7.3 extended VCD files (`$dumpports`).
+    pub(crate) ports: carcilator_rt::lrm_dump::PortsCtl,
 }
 
 impl<'d> Interp<'d> {
@@ -400,6 +402,7 @@ impl<'d> Interp<'d> {
             last_errno: 0,
             lrm: Default::default(),
             lrm_vars: Vec::new(),
+            ports: Default::default(),
             eof: Default::default(),
             statics: HashMap::new(),
             class_statics: Vec::new(),

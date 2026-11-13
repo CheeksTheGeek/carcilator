@@ -214,6 +214,9 @@ pub enum K {
     /// Element `idx` of the dynamic array or queue `arr` (a global array number); out of
     /// range it reads 0.
     Elem(u32, Box<Node>),
+    /// Element `col` of row `row` of the jagged array whose flat elements are the array `arr`
+    /// (see [`ArrDecl::rows`]); out of range it reads 0.
+    Elem2(u32, Box<Node>, Box<Node>),
     /// The loop variable of an enclosing `Con::Foreach` (its slot) or reduction `with`.
     Loop(u32),
     /// `arr.sum()`, `arr.sum() with (expr)`, ...: the reduction of the elements (the `with`
@@ -302,6 +305,14 @@ pub enum Con {
     DisableSoft(u32, Option<Node>),
     /// `foreach (arr[i]) body` over a dynamic array or queue (`slot` holds `i`).
     Foreach { arr: u32, slot: u32, body: Vec<Con> },
+    /// `foreach (a[row][j]) body`: `j` (`slot`) runs over the elements of row `row` of the
+    /// jagged array whose flat elements are the array `arr`.
+    ForeachRow {
+        arr: u32,
+        row: Node,
+        slot: u32,
+        body: Vec<Con>,
+    },
     /// `unique {arr}`: the elements are pairwise different.
     UniqueArr(u32),
 }
@@ -342,6 +353,14 @@ pub struct ArrDecl {
     pub cur: u32,
     /// The argument holding `rand_mode`.
     pub mode: Option<u32>,
+    /// A multi-dimensional array (`int a[][]`) is two arrays: the row lengths (`is_rows`, the
+    /// size variable is the number of rows) and the elements of all rows in order (`rows` is
+    /// the number of the row-length array; the elements' own size variable is never random).
+    /// The row lengths are random only when a constraint names one.
+    pub rows: Option<u32>,
+    pub is_rows: bool,
+    /// A row-length array of rows with a fixed size (`int a[$][3]`): every row has this length.
+    pub fixed_row: Option<u32>,
 }
 
 /// Flag in an argument's width: the argument is an array (`[len: u32][elements]`).
@@ -474,6 +493,13 @@ impl Wr {
                 self.n(*arr as i128);
                 self.node(idx);
             }
+            K::Elem2(arr, i, j) => {
+                self.t("j");
+                self.ty(n);
+                self.n(*arr as i128);
+                self.node(i);
+                self.node(j);
+            }
             K::Loop(slot) => {
                 self.t("p");
                 self.ty(n);
@@ -550,6 +576,21 @@ impl Wr {
                 self.n(*v as i128);
                 self.opt(g);
             }
+            Con::ForeachRow {
+                arr,
+                row,
+                slot,
+                body,
+            } => {
+                self.t("J");
+                self.n(*arr as i128);
+                self.node(row);
+                self.n(*slot as i128);
+                self.n(body.len() as i128);
+                for c in body {
+                    self.con(c);
+                }
+            }
             Con::Foreach { arr, slot, body } => {
                 self.t("F");
                 self.n(*arr as i128);
@@ -601,7 +642,17 @@ impl Prog {
             w.n(i128::from(a.s));
             w.n(a.size_var as i128);
             w.n(a.cur as i128);
-            w.n(a.mode.map_or(-1, |m| m as i128));
+            if a.rows.is_some() || a.is_rows {
+                // (the text of a program without such arrays is unchanged)
+                let code: i128 = if a.is_rows {
+                    1 | ((a.fixed_row.map_or(0, |f| i128::from(f) + 1)) << 24)
+                } else {
+                    2 + a.rows.unwrap_or(0) as i128
+                };
+                w.n((a.mode.map_or(0, |m| m as i128 + 1)) | (code << 40));
+            } else {
+                w.n(a.mode.map_or(-1, |m| m as i128));
+            }
         }
         match &self.only {
             Some(o) => {
@@ -669,12 +720,28 @@ impl Prog {
             let size_var = r.num()? as u32;
             let cur = r.num()? as u32;
             let m = r.num()?;
+            let (mode, rows, is_rows, fixed_row) = if m >= 1 << 40 {
+                let code = m >> 40;
+                let low = m & ((1 << 40) - 1);
+                let is_rows = code & 0xff_ffff == 1;
+                (
+                    (low > 0).then(|| (low - 1) as u32),
+                    (!is_rows).then(|| (code - 2) as u32),
+                    is_rows,
+                    (is_rows && code >> 24 > 0).then(|| ((code >> 24) - 1) as u32),
+                )
+            } else {
+                ((m >= 0).then_some(m as u32), None, false, None)
+            };
             p.arrays.push(ArrDecl {
                 w,
                 s,
                 size_var,
                 cur,
-                mode: (m >= 0).then_some(m as u32),
+                mode,
+                rows,
+                is_rows,
+                fixed_row,
             });
         }
         if r.word()? == "1" {
@@ -755,6 +822,22 @@ impl Rd<'_> {
                     body.push(r.con()?);
                 }
                 Con::Foreach { arr, slot, body }
+            }
+            "J" => {
+                let arr = r.num()? as u32;
+                let row = r.node()?;
+                let slot = r.num()? as u32;
+                let n = r.num()? as usize;
+                let mut body = Vec::new();
+                for _ in 0..n {
+                    body.push(r.con()?);
+                }
+                Con::ForeachRow {
+                    arr,
+                    row,
+                    slot,
+                    body,
+                }
             }
             "U" => Con::UniqueArr(r.num()? as u32),
             t => return Err(format!("bad constraint tag {t}")),
@@ -852,6 +935,12 @@ impl Rd<'_> {
             "e" => {
                 let arr = self.num()? as u32;
                 K::Elem(arr, Box::new(self.node()?))
+            }
+            "j" => {
+                let arr = self.num()? as u32;
+                let i = self.node()?;
+                let j = self.node()?;
+                K::Elem2(arr, Box::new(i), Box::new(j))
             }
             "p" => K::Loop(self.num()? as u32),
             "d" => {
@@ -1065,7 +1154,7 @@ pub fn eval(n: &Node, vals: &[Val]) -> Val {
         }
         K::Fun(f, a) => apply_fun(*f, eval(a, vals), a.w),
         // expanded before the search
-        K::Elem(..) | K::Loop(_) | K::Red(..) => 0,
+        K::Elem(..) | K::Elem2(..) | K::Loop(_) | K::Red(..) => 0,
     }
 }
 
@@ -1442,7 +1531,7 @@ fn fwd(n: &Node, doms: &[Dom]) -> Iv {
             }
             (0, 1)
         }
-        K::Elem(..) | K::Loop(_) | K::Red(..) => full_iv(n),
+        K::Elem(..) | K::Elem2(..) | K::Loop(_) | K::Red(..) => full_iv(n),
         K::Fun(f, a) => {
             let ai = fwd(a, doms);
             if ai.0 > ai.1 {
@@ -1847,7 +1936,13 @@ fn bwd(n: &Node, tlo: Val, thi: Val, rv: &mut Rev) -> Result<(), ()> {
             d.sort_unstable();
             rv.restrict(v, &Dom(d))
         }
-        K::Cat(_) | K::Rep(..) | K::Fun(..) | K::Elem(..) | K::Loop(_) | K::Red(..) => Ok(()),
+        K::Cat(_)
+        | K::Rep(..)
+        | K::Fun(..)
+        | K::Elem(..)
+        | K::Elem2(..)
+        | K::Loop(_)
+        | K::Red(..) => Ok(()),
     }
 }
 
@@ -2180,6 +2275,10 @@ fn collect_vars(n: &Node, out: &mut Vec<u32>) {
         K::Un(_, a) | K::Cast(a) | K::Rep(_, a) | K::Fun(_, a) | K::Elem(_, a) => {
             collect_vars(a, out)
         }
+        K::Elem2(_, a, b) => {
+            collect_vars(a, out);
+            collect_vars(b, out);
+        }
         K::Loop(_) => {}
         K::Red(_, _, w) => {
             if let Some((_, e)) = w {
@@ -2262,6 +2361,7 @@ fn resolve(n: &Node, args: &[Val]) -> Node {
         ),
         K::Fun(f, a) => K::Fun(*f, b(a)),
         K::Elem(arr, i) => K::Elem(*arr, b(i)),
+        K::Elem2(arr, i, j) => K::Elem2(*arr, b(i), b(j)),
         K::Loop(sl) => K::Loop(*sl),
         K::Red(op, arr, w) => K::Red(
             *op,
@@ -2282,7 +2382,7 @@ fn resolve(n: &Node, args: &[Val]) -> Node {
 /// Does the tree hold an array element, a loop variable or a reduction (to be expanded)?
 fn mentions_arr(n: &Node) -> bool {
     match &n.k {
-        K::Elem(..) | K::Loop(_) | K::Red(..) => true,
+        K::Elem(..) | K::Elem2(..) | K::Loop(_) | K::Red(..) => true,
         K::Const(_) | K::WConst(_) | K::Var(_) | K::Arg(_) => false,
         K::Un(_, a) | K::Cast(a) | K::Rep(_, a) | K::Fun(_, a) => mentions_arr(a),
         K::Bin(_, a, b) | K::Sel(a, b) => mentions_arr(a) || mentions_arr(b),
@@ -2313,7 +2413,7 @@ fn con_mentions_arr(c: &Con) -> bool {
         }
         Con::DisableSoft(_, g) => g.as_ref().is_some_and(mentions_arr),
         Con::Order(..) => false,
-        Con::Foreach { .. } | Con::UniqueArr(_) => true,
+        Con::Foreach { .. } | Con::ForeachRow { .. } | Con::UniqueArr(_) => true,
     }
 }
 
@@ -2336,6 +2436,10 @@ fn con_vars(c: &Con, out: &mut Vec<u32>) {
         }
         Con::DisableSoft(v, _) => out.push(*v),
         Con::Foreach { body, .. } => body.iter().for_each(|b| con_vars(b, out)),
+        Con::ForeachRow { row, body, .. } => {
+            collect_vars(row, out);
+            body.iter().for_each(|b| con_vars(b, out));
+        }
         Con::UniqueArr(_) => {}
     }
 }
@@ -2347,6 +2451,112 @@ struct Exp {
     lens: Vec<usize>,
     /// `(width, signed)` of the elements.
     ty: Vec<(u32, bool)>,
+    /// The length of each row, for the elements array of a jagged array.
+    rowlens: Vec<Option<Vec<usize>>>,
+    /// Arrays whose elements are not variables yet (the stage that decides the row lengths):
+    /// a constraint that names one is left out.
+    dead: Vec<bool>,
+}
+
+/// The shape of the jagged arrays for a [`Prob::build`].
+struct Jag {
+    /// The stage that decides the row lengths: only the row-length arrays have elements.
+    rows_stage: bool,
+    /// The row lengths chosen for each row-length array (by array number; `None` for the rest).
+    rows: Vec<Option<Vec<usize>>>,
+}
+
+/// The arrays whose elements a tree names.
+fn node_arrs(n: &Node, out: &mut Vec<u32>) {
+    match &n.k {
+        K::Elem(k, i) => {
+            out.push(*k);
+            node_arrs(i, out);
+        }
+        K::Elem2(k, i, j) => {
+            out.push(*k);
+            node_arrs(i, out);
+            node_arrs(j, out);
+        }
+        K::Red(_, k, w) => {
+            out.push(*k);
+            if let Some((_, e)) = w {
+                node_arrs(e, out);
+            }
+        }
+        K::Const(_) | K::WConst(_) | K::Var(_) | K::Arg(_) | K::Loop(_) => {}
+        K::Un(_, a) | K::Cast(a) | K::Rep(_, a) | K::Fun(_, a) => node_arrs(a, out),
+        K::Bin(_, a, b) | K::Sel(a, b) => {
+            node_arrs(a, out);
+            node_arrs(b, out);
+        }
+        K::Cond(a, b, c) => {
+            node_arrs(a, out);
+            node_arrs(b, out);
+            node_arrs(c, out);
+        }
+        K::Cat(v) => v.iter().for_each(|x| node_arrs(x, out)),
+        K::Inside(a, items) => {
+            node_arrs(a, out);
+            for it in items {
+                match it {
+                    Item::Val(v) => node_arrs(v, out),
+                    Item::Range(l, h) => {
+                        node_arrs(l, out);
+                        node_arrs(h, out);
+                    }
+                    Item::Arr(_) => {}
+                }
+            }
+        }
+    }
+}
+
+/// The arrays whose elements a constraint names (through nested `foreach` bodies too).
+fn con_arrs(c: &Con, out: &mut Vec<u32>) {
+    match c {
+        Con::Hard(n) | Con::Soft(n) => node_arrs(n, out),
+        Con::Dist { guard, x, items } => {
+            if let Some(g) = guard {
+                node_arrs(g, out);
+            }
+            node_arrs(x, out);
+            for i in items {
+                node_arrs(&i.lo, out);
+                if let Some(h) = &i.hi {
+                    node_arrs(h, out);
+                }
+                node_arrs(&i.weight, out);
+            }
+        }
+        Con::DisableSoft(_, g) => {
+            if let Some(g) = g {
+                node_arrs(g, out);
+            }
+        }
+        Con::Order(..) => {}
+        Con::Foreach { body, .. } => body.iter().for_each(|b| con_arrs(b, out)),
+        Con::ForeachRow { row, body, .. } => {
+            node_arrs(row, out);
+            body.iter().for_each(|b| con_arrs(b, out));
+        }
+        Con::UniqueArr(_) => {}
+    }
+}
+
+/// Does the constraint (not its `foreach` bodies, which are added one by one) name an array whose
+/// elements are not variables?
+fn con_names_dead(c: &Con, ex: &Exp) -> bool {
+    let dead = |k: &u32| ex.dead.get(*k as usize).copied().unwrap_or(false);
+    let mut v = Vec::new();
+    match c {
+        Con::Foreach { arr, .. } | Con::ForeachRow { arr, .. } | Con::UniqueArr(arr) => {
+            return dead(arr);
+        }
+        Con::Order(..) => {}
+        _ => con_arrs(c, &mut v),
+    }
+    v.iter().any(dead)
 }
 
 /// Replace array elements, loop variables and reductions by variables and constants.
@@ -2386,6 +2596,58 @@ fn expand(n: &Node, ex: &Exp, loops: &mut Vec<Option<Val>>) -> Node {
                         Box::new(acc),
                     ),
                 );
+            }
+            return acc;
+        }
+        K::Elem2(arr, i, j) => {
+            let k = *arr as usize;
+            let base = ex.base[k];
+            let Some(rl) = ex.rowlens.get(k).and_then(|r| r.as_ref()) else {
+                return Node::konst(n.w, n.s, 0);
+            };
+            let (i, j) = (expand(i, ex, loops), expand(j, ex, loops));
+            let mut off = Vec::with_capacity(rl.len());
+            let mut at = base;
+            for &l in rl {
+                off.push(at);
+                at += l;
+            }
+            if let (K::Const(ci), K::Const(cj)) = (&i.k, &j.k) {
+                return match (usize::try_from(*ci), usize::try_from(*cj)) {
+                    (Ok(r), Ok(c)) if r < rl.len() && c < rl[r] => {
+                        Node::new(n.w, n.s, K::Var((off[r] + c) as u32))
+                    }
+                    _ => Node::konst(n.w, n.s, 0),
+                };
+            }
+            let mut acc = Node::konst(n.w, n.s, 0);
+            for r in (0..rl.len()).rev() {
+                for c in (0..rl[r]).rev() {
+                    let ci = Node::bin(
+                        Bin::Eq,
+                        1,
+                        false,
+                        i.clone(),
+                        Node::konst(i.w, i.s, r as Val),
+                    );
+                    let cj = Node::bin(
+                        Bin::Eq,
+                        1,
+                        false,
+                        j.clone(),
+                        Node::konst(j.w, j.s, c as Val),
+                    );
+                    let cond = Node::bin(Bin::LAnd, 1, false, ci, cj);
+                    acc = Node::new(
+                        n.w,
+                        n.s,
+                        K::Cond(
+                            Box::new(cond),
+                            Box::new(Node::new(n.w, n.s, K::Var((off[r] + c) as u32))),
+                            Box::new(acc),
+                        ),
+                    );
+                }
             }
             return acc;
         }
@@ -2467,6 +2729,7 @@ fn tree_wide(n: &Node) -> bool {
     match &n.k {
         K::Const(_) | K::WConst(_) | K::Var(_) | K::Arg(_) | K::Loop(_) => false,
         K::Un(_, a) | K::Cast(a) | K::Rep(_, a) | K::Fun(_, a) | K::Elem(_, a) => tree_wide(a),
+        K::Elem2(_, a, b) => tree_wide(a) || tree_wide(b),
         K::Bin(_, a, b) | K::Sel(a, b) => tree_wide(a) || tree_wide(b),
         K::Cond(a, b, c) => tree_wide(a) || tree_wide(b) || tree_wide(c),
         K::Cat(v) => v.iter().any(tree_wide),
@@ -2557,6 +2820,12 @@ impl Cons {
     ) -> Result<(), Unsat> {
         // the first phase leaves out what names array elements
         if ex.is_none() && con_mentions_arr(c) {
+            return Ok(());
+        }
+        if let Some(e) = ex
+            && e.dead.iter().any(|d| *d)
+            && con_names_dead(c, e)
+        {
             return Ok(());
         }
         match c {
@@ -2689,6 +2958,35 @@ impl Cons {
                 loops[*slot as usize] = None;
                 Ok(())
             }
+            Con::ForeachRow {
+                arr,
+                row,
+                slot,
+                body,
+            } => {
+                let Some(ex) = ex else { return Ok(()) };
+                let K::Const(ri) = self.node(row, args, Some(ex), loops).k else {
+                    return Ok(());
+                };
+                let len = ex
+                    .rowlens
+                    .get(*arr as usize)
+                    .and_then(|r| r.as_ref())
+                    .and_then(|rl| usize::try_from(ri).ok().and_then(|r| rl.get(r)))
+                    .copied()
+                    .unwrap_or(0);
+                if loops.len() <= *slot as usize {
+                    loops.resize(*slot as usize + 1, None);
+                }
+                for i in 0..len {
+                    loops[*slot as usize] = Some(i as Val);
+                    for b in body {
+                        self.add(b, args, Some(ex), loops)?;
+                    }
+                }
+                loops[*slot as usize] = None;
+                Ok(())
+            }
             Con::UniqueArr(arr) => {
                 let Some(ex) = ex else { return Ok(()) };
                 let (base, len) = (ex.base[*arr as usize], ex.lens[*arr as usize]);
@@ -2710,16 +3008,21 @@ impl Prob {
     /// The problem of the programs. `sizes` is `None` for the first phase (the constraints
     /// that name no array element: it only decides the sizes of the arrays) and the chosen
     /// sizes for the second, where the elements are variables and every constraint is in.
-    fn build(inp: &Input<'_>, sizes: Option<&[usize]>) -> Result<Prob, Unsat> {
+    fn build(inp: &Input<'_>, sizes: Option<&[usize]>, jag: Option<&Jag>) -> Result<Prob, Unsat> {
         // Variables of all programs in order, and the arrays.
         let mut vars: Vec<VarInfo> = Vec::new();
         let mut only: Option<Vec<u32>> = None;
         let mut arrays: Vec<(ArrDecl, usize)> = Vec::new();
         let mut size_mentioned: Vec<u32> = Vec::new();
+        // the arrays whose elements a constraint names (a row length is random only then)
+        let mut arr_mentioned: Vec<u32> = Vec::new();
         for p in inp.progs.iter() {
             for b in &p.blocks {
                 for c in &b.cons {
                     con_vars(c, &mut size_mentioned);
+                    if jag.is_some() {
+                        con_arrs(c, &mut arr_mentioned);
+                    }
                 }
             }
         }
@@ -2778,9 +3081,23 @@ impl Prob {
                 base: Vec::new(),
                 lens: Vec::new(),
                 ty: Vec::new(),
+                rowlens: Vec::new(),
+                dead: Vec::new(),
             };
             for (k, (a, pi)) in arrays.iter().enumerate() {
-                let len = sz.get(k).copied().unwrap_or(0);
+                let rows_stage = jag.is_some_and(|j| j.rows_stage);
+                // (the stage that decides the row lengths gives the other arrays no elements)
+                let dead = rows_stage && !a.is_rows;
+                let len = if dead {
+                    0
+                } else {
+                    sz.get(k).copied().unwrap_or(0)
+                };
+                let fixed_rows = jag
+                    .filter(|j| !j.rows_stage && a.is_rows)
+                    .and_then(|j| j.rows.get(k))
+                    .and_then(|r| r.as_ref());
+                let row_random = a.is_rows && rows_stage && arr_mentioned.contains(&(k as u32));
                 let args = &inp.args[*pi];
                 let on = a
                     .mode
@@ -2798,16 +3115,34 @@ impl Prob {
                 ex.base.push(vars.len());
                 ex.lens.push(len);
                 ex.ty.push((a.w, a.s));
+                ex.dead.push(dead);
+                ex.rowlens.push(match (a.rows, jag) {
+                    (Some(r), Some(j)) if !rows_stage => {
+                        j.rows.get(r as usize).and_then(|x| x.clone())
+                    }
+                    _ => None,
+                });
                 for j in 0..len {
+                    let curv = match fixed_rows {
+                        Some(rl) => rl.get(j).copied().unwrap_or(0) as Val,
+                        None => match a.fixed_row {
+                            Some(m) => Val::from(m),
+                            None => cur.get(j).copied().unwrap_or(0),
+                        },
+                    };
                     vars.push(VarInfo {
                         w: a.w,
                         s: a.s,
-                        active: on && only.is_none(),
+                        active: if a.is_rows {
+                            row_random && on && only.is_none()
+                        } else {
+                            on && only.is_none()
+                        },
                         randc: false,
-                        cur: wrap(cur.get(j).copied().unwrap_or(0), a.w, a.s),
+                        cur: wrap(curv, a.w, a.s),
                         curw: Vec::new(),
                         wide: a.w > MAXW,
-                        size: false,
+                        size: a.is_rows,
                     });
                 }
             }
@@ -3403,13 +3738,13 @@ fn array_cur<'a>(inp: &'a Input<'_>, k: usize) -> &'a [Val] {
 pub fn randomize(inp: &Input<'_>, rng: &mut dyn Rng64) -> Outcome {
     let narr: usize = inp.progs.iter().map(|p| p.arrays.len()).sum();
     if narr == 0 {
-        return attempt(inp, rng, None).unwrap_or_else(|| failed(inp));
+        return attempt(inp, rng, None, None).unwrap_or_else(|| failed(inp));
     }
     // Phase one chooses the sizes of the arrays (from the constraints that name no element);
     // phase two solves everything for those sizes. A size that leaves the elements without
     // a solution is drawn again.
     for _ in 0..8 {
-        let Ok(p1) = Prob::build(inp, None) else {
+        let Ok(p1) = Prob::build(inp, None, None) else {
             break;
         };
         let used = HashMap::new();
@@ -3435,21 +3770,137 @@ pub fn randomize(inp: &Input<'_>, rng: &mut dyn Rng64) -> Outcome {
             vbase += p.vars.len();
         }
         let _ = vbase;
-        if let Some(o) = attempt(inp, rng, Some(&sizes)) {
+        // multi-dimensional arrays: the row lengths come between the sizes and the elements
+        let mut jag = None;
+        let mut random_rows = false;
+        if inp.progs.iter().any(|p| p.arrays.iter().any(|a| a.is_rows)) {
+            match solve_rows(inp, rng, &mut sizes) {
+                Some((j, r)) => {
+                    jag = Some(j);
+                    random_rows = r;
+                }
+                None => {
+                    if !random_sizes {
+                        break;
+                    }
+                    continue;
+                }
+            }
+        }
+        if let Some(o) = attempt(inp, rng, Some(&sizes), jag.as_ref()) {
             return o;
         }
-        if !random_sizes {
+        if !random_sizes && !random_rows {
             break;
         }
     }
     failed(inp)
 }
 
+/// The total number of elements the solver gives a multi-dimensional array.
+const FLAT_CAP: usize = 1 << 18;
+
+/// The row lengths of the multi-dimensional arrays, for the outer sizes `sizes`: random for the
+/// arrays whose row lengths a constraint names (those that name no element of another array are
+/// solved together), else the current ones. Sets the sizes of the element arrays. The flag says
+/// whether a row length was drawn.
+fn solve_rows(inp: &Input<'_>, rng: &mut dyn Rng64, sizes: &mut [usize]) -> Option<(Jag, bool)> {
+    let decls: Vec<ArrDecl> = inp
+        .progs
+        .iter()
+        .flat_map(|p| p.arrays.iter().cloned())
+        .collect();
+    let mut named: Vec<u32> = Vec::new();
+    for p in inp.progs.iter() {
+        for b in &p.blocks {
+            for c in &b.cons {
+                con_arrs(c, &mut named);
+            }
+        }
+    }
+    let any_named = decls
+        .iter()
+        .enumerate()
+        .any(|(k, a)| a.is_rows && named.contains(&(k as u32)));
+    let mut rows: Vec<Option<Vec<usize>>> = vec![None; decls.len()];
+    let mut random = false;
+    let mut sol: Option<(Prob, Vec<Val>)> = None;
+    if any_named {
+        let stage = Jag {
+            rows_stage: true,
+            rows: Vec::new(),
+        };
+        let prob = Prob::build(inp, Some(sizes), Some(&stage)).ok()?;
+        let active = decls.iter().enumerate().any(|(k, a)| {
+            a.is_rows
+                && prob.vars[prob.elem_base[k]..prob.elem_base[k] + prob.lens[k]]
+                    .iter()
+                    .any(|v| v.active)
+        });
+        if active {
+            random = true;
+            let used = HashMap::new();
+            let all: Vec<usize> = (0..prob.softs.len()).collect();
+            let s = solve_prob(&prob, &all, &used, rng)
+                .or_else(|| solve_prob(&prob, &[], &used, rng))?;
+            sol = Some((prob, s));
+        } else {
+            let s: Vec<Val> = prob.vars.iter().map(|v| v.cur).collect();
+            sol = Some((prob, s));
+        }
+    }
+    for (k, a) in decls.iter().enumerate() {
+        if !a.is_rows {
+            continue;
+        }
+        let n = sizes[k];
+        let lens: Vec<usize> = match &sol {
+            Some((prob, s)) => (0..n)
+                .map(|i| s[prob.elem_base[k] + i].clamp(0, SIZE_CAP as Val) as usize)
+                .collect(),
+            None => {
+                let cur = array_cur(inp, k);
+                (0..n)
+                    .map(|i| match a.fixed_row {
+                        Some(m) => m as usize,
+                        None => cur.get(i).copied().unwrap_or(0).clamp(0, SIZE_CAP as Val) as usize,
+                    })
+                    .collect()
+            }
+        };
+        rows[k] = Some(lens);
+    }
+    for (k, a) in decls.iter().enumerate() {
+        if let Some(r) = a.rows {
+            let total: usize = rows
+                .get(r as usize)
+                .and_then(|x| x.as_ref())
+                .map_or(0, |l| l.iter().sum());
+            if total > FLAT_CAP {
+                return None;
+            }
+            sizes[k] = total;
+        }
+    }
+    Some((
+        Jag {
+            rows_stage: false,
+            rows,
+        },
+        random,
+    ))
+}
+
 /// One solve of the programs (for the array sizes `sizes`, when there are arrays).
-fn attempt(inp: &Input<'_>, rng: &mut dyn Rng64, sizes: Option<&[usize]>) -> Option<Outcome> {
+fn attempt(
+    inp: &Input<'_>,
+    rng: &mut dyn Rng64,
+    sizes: Option<&[usize]>,
+    jag: Option<&Jag>,
+) -> Option<Outcome> {
     let nvars_total: usize = inp.progs.iter().map(|p| p.vars.len()).sum();
     let mut vals: Vec<Val> = vec![0; nvars_total];
-    let prob = Prob::build(inp, sizes).ok()?;
+    let prob = Prob::build(inp, sizes, jag).ok()?;
     for (i, v) in prob.vars.iter().take(nvars_total).enumerate() {
         vals[i] = v.cur;
     }
@@ -3590,7 +4041,7 @@ fn unsat_core(inp: &Input<'_>) -> Vec<usize> {
             arr_args: inp.arr_args,
             wide_args: inp.wide_args,
         };
-        match Prob::build(&sub, None) {
+        match Prob::build(&sub, None, None) {
             Err(Unsat) => false,
             Ok(p) => solve_prob(&p, &[], &HashMap::new(), &mut Fixed(0x9e3779b97f4a7c15)).is_some(),
         }
@@ -3619,6 +4070,7 @@ fn map_items(n: &Node, arrs: &[Vec<Val>], p: &Prog) -> Node {
         K::Rep(c, a) => K::Rep(*c, b(a)),
         K::Fun(f, a) => K::Fun(*f, b(a)),
         K::Elem(arr, i) => K::Elem(*arr, b(i)),
+        K::Elem2(arr, i, j) => K::Elem2(*arr, b(i), b(j)),
         K::Red(op, arr, w) => K::Red(*op, *arr, w.as_ref().map(|(sl, e)| (*sl, b(e)))),
         K::Inside(a, items) => {
             let mut out = Vec::new();
@@ -3667,6 +4119,17 @@ fn map_con(c: &Con, arrs: &[Vec<Val>], p: &Prog) -> Con {
             slot: *slot,
             body: body.iter().map(|c| map_con(c, arrs, p)).collect(),
         },
+        Con::ForeachRow {
+            arr,
+            row,
+            slot,
+            body,
+        } => Con::ForeachRow {
+            arr: *arr,
+            row: m(row),
+            slot: *slot,
+            body: body.iter().map(|c| map_con(c, arrs, p)).collect(),
+        },
         other => other.clone(),
     }
 }
@@ -3682,6 +4145,7 @@ fn has_arr_item(n: &Node) -> bool {
                 })
         }
         K::Un(_, a) | K::Cast(a) | K::Rep(_, a) | K::Fun(_, a) | K::Elem(_, a) => has_arr_item(a),
+        K::Elem2(_, a, b) => has_arr_item(a) || has_arr_item(b),
         K::Bin(_, a, b) | K::Sel(a, b) => has_arr_item(a) || has_arr_item(b),
         K::Cond(a, b, c) => has_arr_item(a) || has_arr_item(b) || has_arr_item(c),
         K::Cat(v) => v.iter().any(has_arr_item),
@@ -3699,7 +4163,9 @@ fn con_has_arr_item(c: &Con) -> bool {
                 || items.iter().any(|d| has_arr_item(&d.lo))
         }
         Con::DisableSoft(_, g) => g.as_ref().is_some_and(has_arr_item),
-        Con::Foreach { body, .. } => body.iter().any(con_has_arr_item),
+        Con::Foreach { body, .. } | Con::ForeachRow { body, .. } => {
+            body.iter().any(con_has_arr_item)
+        }
         _ => false,
     }
 }

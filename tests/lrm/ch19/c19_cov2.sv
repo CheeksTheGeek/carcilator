@@ -514,6 +514,27 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE cg_class_extends_args
+module t;
+  class B; bit [3:0] v;
+    covergroup cg (int lim); cp: coverpoint v { bins lo = {[0:lim]}; } endgroup
+    function new(int l); cg = new(l); endfunction
+    function void s(); cg.sample(); endfunction endclass
+  class D extends B;
+    covergroup extends cg; cp2: coverpoint v { bins b = {7}; } endgroup
+    function new(int l); super.new(l); endfunction endclass
+  B ob = new(1); D od = new(3);
+  initial begin
+    // the base covergroup keeps its own bins; the extended one takes the constructor argument of the base
+    ob.v = 3; ob.s();
+    chk("19.4.1.base-object-argument-bound", near(ob.cg.get_inst_coverage(), 0.0));
+    od.v = 3; od.s();
+    chk("19.4.1.extended-covergroup-takes-constructor-argument", near(od.cg.get_inst_coverage(), 50.0));
+    od.v = 7; od.s();
+    chk("19.4.1.extended-covergroup-new-with-arguments", near(od.cg.get_inst_coverage(), 100.0));
+    $finish;
+  end
+endmodule
 //// PROBE cg_class_extends_levels
 module t;
   class B; bit [3:0] v;

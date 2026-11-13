@@ -7,6 +7,7 @@
 pub mod cfmt;
 pub mod fst;
 pub mod lrm;
+pub mod ports;
 pub mod prefix;
 pub mod saif;
 pub mod tracer;

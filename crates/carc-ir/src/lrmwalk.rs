@@ -33,6 +33,8 @@ pub struct LrmWalkVar {
     pub width: u32,
     /// `[msb:lsb]` of a vector; `None` for a scalar.
     pub range: Option<(i32, i32)>,
+    /// The direction of a port (21.7.3): 0 input, 1 output, 2 inout; `None` for the rest.
+    pub port: Option<u8>,
 }
 
 fn net_type(k: &NetKind) -> &'static str {
@@ -77,6 +79,7 @@ fn describe(d: &Design, inst: InstId, v: VarId) -> Option<LrmWalkVar> {
             real: false,
             width: 1,
             range: None,
+            port: None,
         });
     }
     let realtime = var.attrs.vcd_kw == 2;
@@ -132,6 +135,15 @@ fn describe(d: &Design, inst: InstId, v: VarId) -> Option<LrmWalkVar> {
         real,
         width,
         range: if real { None } else { range },
+        port: match &var.kind {
+            VarKind::Port { dir } => match dir {
+                PortDir::Input => Some(0),
+                PortDir::Output => Some(1),
+                PortDir::Inout => Some(2),
+                PortDir::Ref => None,
+            },
+            _ => None,
+        },
     })
 }
 
@@ -237,9 +249,15 @@ pub fn lrm_walk(d: &Design) -> Vec<LrmWalk> {
 pub fn design_dumps_lrm(d: &Design) -> bool {
     use crate::{Op, SysFn};
     let any = |b: &crate::Body| {
-        b.values
-            .iter()
-            .any(|v| matches!(&v.op, Op::SysCall(SysFn::DumpVars { lrm: true, .. }, _)))
+        b.values.iter().any(|v| {
+            matches!(
+                &v.op,
+                Op::SysCall(
+                    SysFn::DumpVars { lrm: true, .. } | SysFn::DumpPorts { .. },
+                    _
+                )
+            )
+        })
     };
     d.defs.iter().any(|def| def.bodies.iter().any(any))
         || d.packages.iter().any(|p| p.bodies.iter().any(any))

@@ -108,6 +108,10 @@ PASS 19.4.1.embedded-covergroup-inherited
 # probe cg_class_extends
 PASS 19.4.1.derived-covergroup-adds-coverpoint
 PASS 19.4.1.base-method-samples-derived-covergroup
+# probe cg_class_extends_args
+PASS 19.4.1.base-object-argument-bound
+PASS 19.4.1.extended-covergroup-takes-constructor-argument
+PASS 19.4.1.extended-covergroup-new-with-arguments
 # probe cg_class_extends_levels
 PASS 19.4.1.base-object-keeps-base-covergroup
 PASS 19.4.1.derived-object-has-extended-covergroup

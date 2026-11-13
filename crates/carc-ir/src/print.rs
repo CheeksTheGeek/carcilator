@@ -510,6 +510,8 @@ impl Printer<'_> {
                 format!("dumpvars(trace={trace}, lrm={lrm}, {targets:?})")
             }
             SysFn::DumpCtl(op) => format!("dumpctl({op:?})"),
+            SysFn::DumpPorts { targets, file, .. } => format!("dumpports({targets:?}, {file})"),
+            SysFn::DumpPortsCtl { op, file } => format!("dumpportsctl({op:?}, {file})"),
             SysFn::Ignored(n) => format!("ignored({n})"),
             other => format!("{other:?}").to_lowercase(),
         }

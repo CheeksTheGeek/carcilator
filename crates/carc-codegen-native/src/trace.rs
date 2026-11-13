@@ -508,6 +508,9 @@ pub(crate) fn lrm_table_code(d: &Design, field: &dyn Fn(usize, usize) -> Option<
                     "    t.var({:?}, {:?}, {}, {}, {:?}, {get});",
                     v.name, v.ty, v.real, v.width, v.range
                 );
+                if let Some(dir) = v.port {
+                    let _ = writeln!(s, "    t.port({dir});");
+                }
             }
         }
     }

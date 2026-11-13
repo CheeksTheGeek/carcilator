@@ -354,7 +354,7 @@ impl B {
                 let (b, s) = &vars[*i as usize];
                 self.ext(b, *s, w)
             }
-            K::Arg(_) | K::Elem(..) | K::Loop(_) | K::Red(..) => vec![F; w],
+            K::Arg(_) | K::Elem(..) | K::Elem2(..) | K::Loop(_) | K::Red(..) => vec![F; w],
             K::Un(op, a) => {
                 let ab = self.node(a, vars);
                 match op {

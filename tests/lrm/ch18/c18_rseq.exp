@@ -9,3 +9,5 @@ PASS 18.17.1.recursive-weighted-list-terminates
 # probe rseq_recurse_args
 PASS 18.17.6.recursive-production-arguments-pre
 PASS 18.17.6.recursive-production-arguments-restored
+# probe rseq_recurse_values
+PASS 18.17.7.recursive-production-values-per-activation

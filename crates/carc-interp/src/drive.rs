@@ -118,6 +118,7 @@ impl Interp<'_> {
     pub fn finish_run(&mut self) -> Result<(), String> {
         let r = self.run_finals();
         self.lrm.close();
+        self.ports.close(self.ctx.time);
         r
     }
 

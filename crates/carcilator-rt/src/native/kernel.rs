@@ -741,6 +741,7 @@ pub struct Kernel<W> {
     dumper: Option<Box<dyn Dump<W>>>,
     /// The clause 21.7 dump (`$dumpvars` without `--trace*`) and the model's variables.
     lrm: crate::lrm_dump::LrmCtl,
+    ports: crate::lrm_dump::PortsCtl,
     lrm_get: Vec<fn(&W, &mut carcilator_trace::lrm::Sampled)>,
     /// Threads.
     pub th: Vec<Thread<W>>,
@@ -1207,6 +1208,7 @@ impl<W> Kernel<W> {
             files: super::fileio::Files::new(),
             dumper: None,
             lrm: Default::default(),
+            ports: Default::default(),
             lrm_get: Vec::new(),
             ticks: Vec::new(),
             th: Vec::new(),
@@ -1786,6 +1788,32 @@ impl<W> Kernel<W> {
             .vars(&mut self.ctx, || table.items.clone(), levels, targets);
     }
 
+    /// `$dumpports(targets, file)` of IEEE 1800-2023 21.7.3.1 (`targets` empty: the instance of
+    /// the call, `scope`): opens the extended VCD `file` (empty: `dumpports.vcd`).
+    pub fn ports_open(
+        &mut self,
+        table: &super::trace::LrmTable<W>,
+        targets: &[&str],
+        scope: &str,
+        file: &str,
+    ) {
+        if self.lrm_get.is_empty() {
+            self.lrm_get = table.get.clone();
+        }
+        let targets: Vec<String> = if targets.is_empty() {
+            vec![scope.to_string()]
+        } else {
+            targets.iter().map(|s| (*s).to_string()).collect()
+        };
+        self.ports
+            .ports(&mut self.ctx, &table.items, &targets, file);
+    }
+
+    /// `$dumpportsoff`, `$dumpportson`, `$dumpportsall`, `$dumpportslimit`, `$dumpportsflush`.
+    pub fn ports_ctl(&mut self, op: crate::lrm_dump::PortsOp, file: Option<&str>) {
+        self.ports.ctl(op, file);
+    }
+
     /// `$dumpoff`, `$dumpon`, `$dumpall`, `$dumplimit`, `$dumpflush` (21.7.1.3 to 21.7.1.6).
     pub fn lrm_ctl(&mut self, r: carcilator_trace::lrm::Req) {
         self.lrm.ctl(r);
@@ -1802,12 +1830,17 @@ impl<W> Kernel<W> {
             let get = &self.lrm_get;
             self.lrm.step(self.ctx.time, &mut |i, s| (get[i])(w, s));
         }
+        if self.ports.active() {
+            let get = &self.lrm_get;
+            self.ports.step(self.ctx.time, &mut |i, s| (get[i])(w, s));
+        }
     }
 
     /// Close the dumper (`_traceDumpClose`, when the model is destroyed).
     pub fn dump_close(&mut self) {
         self.dumper = None;
         self.lrm.close();
+        self.ports.close(self.ctx.time);
     }
 
     /// Register a `final` block.

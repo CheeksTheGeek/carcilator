@@ -27,7 +27,7 @@ use crate::ty::{Res, unsup};
 use carc_analyze::units::UnitOrigin;
 use carc_ir::{Design, Edge, HierRoot, Idx, InstId, Op, Place, PortBinding};
 use carc_schedule::{CombStep, DynReason, Placement, Schedule, UnitRef};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 /// What the static partition contributes to the generated crate.
@@ -805,6 +805,54 @@ fn xcommit_guard(t: &str, fast: &HashMap<String, (String, usize)>) -> String {
     format!("    if {g} {{\n{t}    }} else {{\n{ft}    }}\n")
 }
 
+/// Source bytes of X-free arm copies a design may carry (lane v9-c906c). Every dispatch bit whose units all have an X-free branch repeats those
+/// branches behind one guard (`arm_bit_guard`); the repetition is straight-line code that runs only while its inputs hold no unknown bit.
+/// On a design whose executed code already exceeds the L2 (XuanTie-C906: 1.2 MB of executed lines against 1 MB, 77 L1i fills from beyond
+/// the L2 per 1 000 instructions against 11 for Verilator) the copies are what pushes it over: without them the beyond-L2 fills fall by a
+/// tenth for 1 % more instructions. `CARC_XARM_BIT_BUDGET=<bytes>` sets it (0 = no limit, the rule of v9-crun as it was).
+fn arm_bit_budget() -> usize {
+    std::env::var("CARC_XARM_BIT_BUDGET")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .map_or(ARM_BIT_BUDGET, |v| if v == 0 { usize::MAX } else { v })
+}
+
+/// Default of [`arm_bit_budget`].
+const ARM_BIT_BUDGET: usize = 1 << 20;
+
+/// The dispatch bits whose X-free arm copy is left out so that the copies kept total at most [`arm_bit_budget`] bytes: least benefit
+/// first, the benefit of a copy being the guards it saves (one per unit) per byte it costs. Deterministic (ties by bit).
+#[allow(clippy::type_complexity)]
+fn arm_bit_drops(
+    fast: &HashMap<usize, (bool, usize, Vec<(Option<usize>, String, bool)>, String)>,
+    on: bool,
+) -> HashSet<usize> {
+    let mut out = HashSet::new();
+    if !on {
+        return out;
+    }
+    let mut cand: Vec<(usize, usize, usize)> = fast
+        .iter()
+        .filter(|(_, e)| e.0 && e.1 >= 2)
+        .map(|(b, e)| (*b, e.1, e.3.len().max(1)))
+        .collect();
+    let mut total: usize = cand.iter().map(|c| c.2).sum();
+    let budget = arm_bit_budget();
+    if total <= budget {
+        return out;
+    }
+    // ascending n/len: compare n1*len2 < n2*len1
+    cand.sort_by(|a, b| (a.1 * b.2).cmp(&(b.1 * a.2)).then(a.0.cmp(&b.0)));
+    for (b, _, len) in cand {
+        if total <= budget {
+            break;
+        }
+        total -= len;
+        out.insert(b);
+    }
+    out
+}
+
 /// The arm of dispatch bit `gb` behind one guard over everything its units test, when every one of its (two or more) units has an
 /// X-free branch: the X-free branches run in order when it passes, else the per-unit arms (each with its own guard).
 #[allow(clippy::type_complexity)]
@@ -813,10 +861,18 @@ fn arm_bit_guard(
     on: bool,
     gb: usize,
     t: String,
+    dropped: bool,
 ) -> String {
     match fast.get(&gb) {
         Some((true, n, tests, ft)) if on && *n >= 2 => {
             format!("if {} {{ {t} }} else {{ {ft} }}", merged_guard(tests))
+        }
+        // `CARC_XARM_BIT_UNSAFE=1` (generation time, UNSOUND, for the reducer that proves the guard load-bearing): an arm left out of
+        // the budget runs its X-free copy with no test at all
+        Some((true, n, _, ft))
+            if *n >= 2 && std::env::var_os("CARC_XARM_BIT_UNSAFE").is_some() && dropped =>
+        {
+            ft.clone()
         }
         _ => t,
     }
@@ -12349,6 +12405,21 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             any.push(format!("(({}) != 0)", e.join(" | ")));
         }
     }
+    // lane v9-c906c: the X-free copies of the arms (`arm_bit_guard`) share a code budget; the ones of least benefit per byte go first
+    let xarm_bit_drop = arm_bit_drops(&arm_fast, xarm_bit);
+    if std::env::var_os("CARC_NATIVE_LOG").is_some() && xarm_bit {
+        let all: usize = arm_fast
+            .values()
+            .filter(|e| e.0 && e.1 >= 2)
+            .map(|e| e.3.len())
+            .sum();
+        eprintln!(
+            "carc-native: X-free arm copies {all} bytes of source, {} of {} arms dropped (budget {})",
+            xarm_bit_drop.len(),
+            arm_fast.values().filter(|e| e.0 && e.1 >= 2).count(),
+            arm_bit_budget()
+        );
+    }
     let outline_arms = std::env::var_os("CARC_NO_CRUN_OUTLINE").is_none();
     let outline_bytes: usize = std::env::var("CARC_CRUN_OUTLINE_BYTES")
         .ok()
@@ -12372,7 +12443,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             // the instructions, at -O0). `CARC_NO_CRUN_OUTLINE=1` keeps the arms in the dispatch.
             let mut arms = String::new();
             for (b, t) in merge_arms(&arm_run[w]) {
-                let t = arm_bit_guard(&arm_fast, xarm_bit, w * 64 + b, t);
+                let t = arm_bit_guard(
+                    &arm_fast,
+                    xarm_bit && !xarm_bit_drop.contains(&(w * 64 + b)),
+                    w * 64 + b,
+                    t,
+                    xarm_bit_drop.contains(&(w * 64 + b)),
+                );
                 if outline_arms && t.len() > outline_bytes {
                     let _ = write!(
                         code,
@@ -12405,7 +12482,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 let mut merged = merge_arms(&arm_run[w]);
                 merged.sort_by_key(|(b, _)| *b);
                 for (b, t) in merged {
-                    let t = arm_bit_guard(&arm_fast, xarm_bit, w * 64 + b, t);
+                    let t = arm_bit_guard(
+                        &arm_fast,
+                        xarm_bit && !xarm_bit_drop.contains(&(w * 64 + b)),
+                        w * 64 + b,
+                        t,
+                        xarm_bit_drop.contains(&(w * 64 + b)),
+                    );
                     let bit = 1u64 << b;
                     armed |= bit;
                     let rn = if rn_mask & bit != 0 {

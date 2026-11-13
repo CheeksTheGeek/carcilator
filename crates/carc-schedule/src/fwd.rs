@@ -283,7 +283,9 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
                 if wv != op
                     || !crate::zfree::enabled()
                     || !identity_of(d, body, op, rid)
-                    || !zf.get_or_insert_with(|| crate::zfree::z_free(d, a)).cell(ac)
+                    || !zf
+                        .get_or_insert_with(|| crate::zfree::z_free(d, a))
+                        .cell(ac)
                 {
                     continue;
                 }
@@ -313,7 +315,11 @@ pub fn copy_forwards(sch: &Schedule, d: &Design, a: &Analysis) -> CopyFwd {
             }
             if ru.writes.iter().any(|w| w.slot.index() == *ac) {
                 if log {
-                    eprintln!("fwd: reject reader-writes {} <- {} (unit {r})", cell_name(*bc), cell_name(*ac));
+                    eprintln!(
+                        "fwd: reject reader-writes {} <- {} (unit {r})",
+                        cell_name(*bc),
+                        cell_name(*ac)
+                    );
                 }
                 continue 'cand;
             }

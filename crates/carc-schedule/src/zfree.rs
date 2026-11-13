@@ -154,8 +154,24 @@ pub fn z_free(d: &Design, a: &Analysis) -> ZFree {
                 _ => None,
             });
             match ret {
-                Some(r) if body.blocks.len() == 1 && body.values.iter().all(|v| plain_op(&v.op) && !matches!(v.op, Op::Write { .. })) => {
-                    inits.push((c.index(), UnitInfo { inst, def, body, writes: Vec::new(), plain: true }, r));
+                Some(r)
+                    if body.blocks.len() == 1
+                        && body
+                            .values
+                            .iter()
+                            .all(|v| plain_op(&v.op) && !matches!(v.op, Op::Write { .. })) =>
+                {
+                    inits.push((
+                        c.index(),
+                        UnitInfo {
+                            inst,
+                            def,
+                            body,
+                            writes: Vec::new(),
+                            plain: true,
+                        },
+                        r,
+                    ));
                 }
                 _ => ok_init = false,
             }
@@ -228,7 +244,9 @@ pub fn z_free(d: &Design, a: &Analysis) -> ZFree {
     }
     // nets need a driver that stores all of them
     for (c, ci) in g.cells.iter_enumerated() {
-        if matches!(ci.var_kind, Some(VarKind::Net { .. })) && !full.get(&c.index()).unwrap_or(&false) {
+        if matches!(ci.var_kind, Some(VarKind::Net { .. }))
+            && !full.get(&c.index()).unwrap_or(&false)
+        {
             ok[c.index()] = false;
         }
     }
@@ -315,7 +333,8 @@ fn value_zfree(
         return false;
     }
     let body = ui.body;
-    let rec = |x: ValueId, memo: &mut Vec<Option<bool>>| value_zfree(d, g, ui, x, ok, memo, depth + 1);
+    let rec =
+        |x: ValueId, memo: &mut Vec<Option<bool>>| value_zfree(d, g, ui, x, ok, memo, depth + 1);
     let r = match &body.values[v].op {
         Op::Const(c) => const_zfree(c),
         Op::Read(p) => match p.root() {

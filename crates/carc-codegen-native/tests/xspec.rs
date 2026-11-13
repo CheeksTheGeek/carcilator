@@ -2656,6 +2656,56 @@ fn wide_constant_arguments_are_bound_into_a_copy_of_the_function() {
     );
 }
 
+/// Lane v9-opdhry: a power of known operands has a fast body (LRM 11.4.3, Table 11-4: x only for a zero base with a negative
+/// exponent; cva6's TLB `2 ** lvl` in `plru_replacement` kept the whole unit four-state-only and its cluster without a guarded
+/// fast branch). Native equals the interpreter (`CARC_XB_CHECK=1`); the units with a nonzero constant base or an unsigned exponent have fast
+/// bodies, the unit whose base may be zero and whose exponent may be negative still gives x; `CARC_NO_POW_DEFINED=1` gives the
+/// same output with fewer fast bodies, and `CARC_POW_DEFINED_UNSAFE=all` (every power is defined) loses the x of `0 ** -1`.
+#[test]
+fn powers_of_known_operands_have_fast_bodies() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_NO_POW_DEFINED");
+        std::env::remove_var("CARC_POW_DEFINED_UNSAFE");
+    }
+    let out = reducer_locked("xpowdef", true);
+    // 0 ** -1 is x: cycle 1 has e = -1, zb = 3 (not zero) so look at the cycle where zb = 0 and e < 0 (n = 0 has e = -2)
+    assert!(
+        out.lines()
+            .any(|l| l.contains("zb=0") && l.contains("rb=x")),
+        "0 ** negative is not x:\n{out}"
+    );
+    assert!(out.contains("ra=0") && out.contains("rc=1"), "{out}");
+    // a power of two is a shift (`powu`): 4 ** 16 wraps to 0, 2 ** 31 is the most negative integer
+    assert!(
+        out.contains("rf=0") && out.contains("rg=-2147483648"),
+        "{out}"
+    );
+    let fast = last_source().matches("_f(s: &mut D0)").count();
+    unsafe { std::env::set_var("CARC_NO_POW_DEFINED", "1") };
+    let out_off = reducer_locked("xpowdef", true);
+    let fast_off = last_source().matches("_f(s: &mut D0)").count();
+    unsafe { std::env::remove_var("CARC_NO_POW_DEFINED") };
+    assert_eq!(out, out_off, "the rule changes the output");
+    assert!(
+        fast > fast_off,
+        "{fast} fast bodies with the rule, {fast_off} without it"
+    );
+    // the unsound variant: the x of 0 ** -1 is lost, so the program output differs from the interpreter's (or the checked run stops)
+    unsafe { std::env::set_var("CARC_POW_DEFINED_UNSAFE", "all") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xpowdef.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_generated(&d, "xpowdef_unsafe")
+    }));
+    unsafe { std::env::remove_var("CARC_POW_DEFINED_UNSAFE") };
+    if let Ok(got) = got {
+        assert_ne!(want, got, "the unsound power rule changed nothing");
+    }
+}
+
 /// Lane v9-opx: the element-wise report of a waited-on array (`arr_sync<v>`) compares eight elements at a time
 /// (`CARC_NO_ARRSYNC_CHUNK=1` visits them one by one): the waiters of an element in a chunk and in the tail past the last
 /// full chunk are woken exactly as often, with the same values, as by the interpreter and by the element-wise scan.

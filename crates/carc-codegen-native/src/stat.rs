@@ -2411,6 +2411,12 @@ fn plan_with(
                 let birth = crate::fast::take_xbirth();
                 let xreads = crate::fast::take_xreads();
                 if std::env::var("CARC_XSPEC_STATS").is_ok_and(|v| v == "2") {
+                    // why the unit has no fast body (lane v9-opdhry): the X-creating operation, or the refusal of the fast emitter
+                    match (&fast, &birth) {
+                        (_, Some(b)) => eprintln!("XBIRTH {name} {b}"),
+                        (Err(e), None) => eprintln!("XFASTERR {name} {e:?}"),
+                        _ => {}
+                    }
                     eprintln!(
                         "XSU {name} def={} kind={:?} class={:?} writes={:?}",
                         d.defs[def].name,

@@ -3129,6 +3129,7 @@ fn plan_with(
     // point, so the same edges, and the clocked groups they start merge with the source's.
     let mut bit_alias_n = 0usize;
     let mut xalias_n = 0usize;
+    let mut xclock_vars: std::collections::BTreeSet<usize> = Default::default();
     let mut bit_units: HashMap<UnitRef, usize> = HashMap::new();
     if insts.len() == 1
         && carc_schedule::bitfwd::enabled()
@@ -3224,6 +3225,7 @@ fn plan_with(
                 if new != trig_cur[ti] {
                     if nq > 0 {
                         xalias_n += 1;
+                        xclock_vars.extend(r.vars.iter().copied());
                     }
                     if log && bit_alias_n < 8 {
                         eprintln!("BITALIAS t{ti} {} -> {new}", trig_cur[ti]);
@@ -3237,7 +3239,7 @@ fn plan_with(
             eprintln!("BITCOPY triggers aliased {bit_alias_n}");
         }
     }
-    crate::gate::note_xclock_aliased(xalias_n);
+    crate::gate::note_xclock_aliased(xalias_n, xclock_vars);
     if std::env::var_os("CARC_TRIG_LOG").is_some() {
         for (ti, t) in sch.triggers.iter().enumerate() {
             let inst = &insts[&t.unit.inst];

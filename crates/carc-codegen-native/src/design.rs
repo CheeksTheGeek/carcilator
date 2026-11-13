@@ -614,9 +614,10 @@ fn emit_planned_in(design: &Design, testbench: Option<&str>, lay: &Layout) -> Re
     crate::memlog("emit_planned_in2 (base) end");
     let Ok(em) = &base else { return base };
     crate::gate::decide(crate::gate::state_bytes(&em.main_rs));
-    if em.static_units == 0 || !crate::gate::enabled() || crate::gate::off_for_shared_xclock() {
+    if em.static_units == 0 || !crate::gate::enabled() || crate::gate::off_for_shared_xclock(design.x_initial) {
         return base;
     }
+    crate::gate::keep_xclock_vars(design.x_initial);
     let d0: std::collections::HashSet<usize> = crate::gate::last_dynamic().into_iter().collect();
     // units event-driven already (by the schedule or by a failed emission) are never touched
     let mut frozen = d0.clone();

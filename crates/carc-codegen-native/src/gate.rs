@@ -47,21 +47,65 @@ thread_local! {
     /// (`carc_schedule::bitfwd`, the planner's `bit_alias_n`): its clock network is shared, which folding the wires of
     /// the network into their readers takes apart.
     static XCLOCK_ALIASED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The variables of those chains (the copies and their sources) of the last plan.
+    static XCLOCK_VARS: std::cell::RefCell<std::collections::BTreeSet<usize>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    /// The chain variables of the plan the pass starts from: the pass keeps them (`apply`).
+    static XCLOCK_KEEP: std::cell::RefCell<std::collections::BTreeSet<usize>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
 }
 
-/// Called by the planner: the number of triggers of the plan that follow a four-state bit-copy chain.
-pub(crate) fn note_xclock_aliased(n: usize) {
+/// Called by the planner: the number of triggers of the plan that follow a four-state bit-copy chain, and the
+/// variables of the chains.
+pub(crate) fn note_xclock_aliased(n: usize, vars: std::collections::BTreeSet<usize>) {
     XCLOCK_ALIASED.with(|c| c.set(n));
+    XCLOCK_VARS.with(|c| *c.borrow_mut() = vars);
 }
 
-/// Does the default wire folding stay off for this design? A four-state design whose clock network the planner shares
-/// (EH1: 484 of its 879 clock triggers are copies of another) loses it when the pass folds the gate outputs into the bank
-/// copies: the plan after the pass samples 879 triggers again, instructions +12 % and cycles +5 % against the plan
-/// without the pass (v9-xsched). `CARC_GATE` set (any value) decides by itself, `CARC_GATE_XCLOCK=1` keeps the pass.
-pub(crate) fn off_for_shared_xclock() -> bool {
+/// What `CARC_GATE_XCLOCK` says about a design whose clock network the planner shared.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum XClock {
+    /// Default: fold the wires, keep the variables of the shared network.
+    Keep,
+    /// `off`: no wire folding at all (v9-xsched).
+    Off,
+    /// `1`/`all`: fold the network too (the pass as it was before v9-xsched).
+    All,
+}
+
+fn xclock_mode(x_initial: bool) -> XClock {
+    match std::env::var("CARC_GATE_XCLOCK").ok().as_deref() {
+        // measured on EH1 asic dhry (v9-xsched2): with X initial values the pass and the exemption
+        // are -3.4 % instructions, -9 % cycles, -19 % branch misses against the pass off; with
+        // `--x-initial 0` (the sequential constant pass has already removed the constant wires) they
+        // are +4 % instructions and cycles flat, so the pass stays off there
+        None if x_initial => XClock::Keep,
+        None => XClock::Off,
+        Some("off") => XClock::Off,
+        Some(_) => XClock::All,
+    }
+}
+
+/// Does the default wire folding stay off for this design? Folding the gate outputs into the bank copies of a four-state
+/// clock network the planner shared (EH1: 484 of its 879 clock triggers are copies of another) takes the sharing apart:
+/// the plan after the pass samples 879 triggers again, instructions +12 % and cycles +5 % against the plan
+/// without the pass (v9-xsched). The default keeps the pass and exempts the variables of the shared network
+/// (`CARC_GATE_XCLOCK=off`: pass off, `=1`: the whole network folded, as before v9-xsched; with `--x-initial 0` the default is the pass off). `CARC_GATE` set decides by itself.
+pub(crate) fn off_for_shared_xclock(x_initial: bool) -> bool {
     requested().is_none()
-        && std::env::var_os("CARC_GATE_XCLOCK").is_none()
         && XCLOCK_ALIASED.with(|c| c.get()) > 0
+        && xclock_mode(x_initial) == XClock::Off
+}
+
+/// Remember the chain variables of the plan the pass starts from (called once, before the rounds).
+pub(crate) fn keep_xclock_vars(x_initial: bool) {
+    let keep = if requested().is_none()
+        && XCLOCK_ALIASED.with(|c| c.get()) > 0
+        && xclock_mode(x_initial) == XClock::Keep
+    {
+        XCLOCK_VARS.with(|c| c.borrow().clone())
+    } else {
+        Default::default()
+    };
+    XCLOCK_KEEP.with(|c| *c.borrow_mut() = keep);
 }
 
 static CONFL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -329,6 +373,14 @@ pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> O
                 || design.types.bits_info(v.ty).is_none()
         })
         .collect();
+    let mut observed = observed;
+    XCLOCK_KEEP.with(|k| {
+        for v in k.borrow().iter() {
+            if let Some(o) = observed.get_mut(*v) {
+                *o = true;
+            }
+        }
+    });
     let inp = carc_opt::gate::GateInput {
         def: DefId::new(0),
         reader_ok: &f.reader_ok,

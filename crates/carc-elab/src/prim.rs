@@ -13,7 +13,8 @@
 //!
 //! Departures from Verilator, recorded in `docs/divergences.md`: strengths other than
 //! `strong` / `pull` / `weak` / `supply` / `highz` are not modelled, `rnmos`/`rpmos`/`rcmos` only
-//! lower the drive strength by one level, and the bidirectional `tran` family is unsupported.
+//! lower the drive strength by one level, and the bidirectional `tran` family joins nets (`defs::net_alias_groups`) only
+//! when always conducting (`tran`, `tranif*` with a constant control).
 
 use crate::expr::Lower;
 use crate::types::resolve_unknown;
@@ -402,8 +403,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.pout(out, v, delay);
             }
             _ => {
-                self.cx
-                    .unsup(span, &format!("bidirectional pass gate '{gate}'"));
+                self.cx.unsup(
+                    span,
+                    &format!(
+                        "bidirectional pass gate '{gate}' (supported: tran, and tranif0/tranif1 with a constant control, between whole nets of one module; not the resistive rtran* nor a run-time control)"
+                    ),
+                );
                 return;
             }
         }

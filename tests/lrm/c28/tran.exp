@@ -1,0 +1,6 @@
+PASS 28.8.tran-passes-a-to-b
+PASS 28.8.tran-passes-b-to-a
+PASS 28.8.tran-conflict-x
+PASS 28.8.tranif1-const-on
+PASS 28.8.tranif0-const-off-isolates
+PASS 28.8.tran-vector

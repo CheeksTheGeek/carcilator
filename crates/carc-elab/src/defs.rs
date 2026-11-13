@@ -558,8 +558,14 @@ fn block_statics<'d>(scope: SSym<'d>, ret: &Option<SymbolId>, out: &mut Vec<SSym
 /// The nets that `alias` declarations of a body join into one: net symbol -> group (the first
 /// net named), and the alias declarations that were fully understood. Only whole nets of this
 /// body qualify (no selects, no hierarchical names); the others stay unsupported.
+///
+/// A `tran` switch (28.8) between two whole nets, and a `tranif0`/`tranif1` whose control is a
+/// constant that turns it on, join their nets the same way (an always-conducting bidirectional
+/// connection is exactly an alias); one that a constant turns off joins nothing. A switch with a
+/// run-time control, and the resistive `rtran*`, stay unsupported.
 fn net_alias_groups<'d>(
     members: &[(SSym<'d>, String)],
+    trees: &[sv_lang::SyntaxTree],
 ) -> (HashMap<SymbolId, SymbolId>, HashSet<SymbolId>) {
     let mut parent: HashMap<SymbolId, SymbolId> = HashMap::new();
     let mut ok = HashSet::new();
@@ -574,11 +580,51 @@ fn net_alias_groups<'d>(
         r
     }
     for (m, _) in members {
-        if m.kind() != YK::NetAlias {
+        let tran_conns: Option<Vec<sv_lang::Expression<'d>>> = if m.kind() == YK::PrimitiveInstance
+        {
+            let kw = crate::prim::keyword(trees, *m).unwrap_or_default();
+            // an inout terminal arrives as an assignment between the net and its port expression
+            let conns: Vec<_> = m
+                .primitive_instance_port_connections()
+                .map(|c| {
+                    if c.kind() == sv_lang_kinds::ExpressionKind::Assignment {
+                        c.operands().first().copied().unwrap_or(c)
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            let on = |c: Option<&sv_lang::Expression<'d>>, want: u64| {
+                c.and_then(|c| c.constant_value())
+                    .and_then(|v| v.as_integer().cloned())
+                    .filter(|v| !v.has_unknown())
+                    .map(|v| (v.count_ones() != 0) == (want == 1))
+            };
+            match kw.as_str() {
+                "tran" if conns.len() == 2 => Some(conns),
+                "tranif1" | "tranif0" if conns.len() == 3 => {
+                    match on(conns.get(2), u64::from(kw == "tranif1")) {
+                        Some(true) => Some(conns[..2].to_vec()),
+                        Some(false) => {
+                            ok.insert(m.id());
+                            continue;
+                        }
+                        None => continue,
+                    }
+                }
+                _ => continue,
+            }
+        } else if m.kind() == YK::NetAlias {
+            None
+        } else {
             continue;
-        }
-        let nets: Vec<Option<SSym<'d>>> = m
-            .net_alias_net_references()
+        };
+        let refs: Vec<sv_lang::Expression<'d>> = match tran_conns {
+            Some(c) => c,
+            None => m.net_alias_net_references().collect(),
+        };
+        let nets: Vec<Option<SSym<'d>>> = refs
+            .into_iter()
             .map(|e| {
                 (e.kind() == sv_lang_kinds::ExpressionKind::NamedValue)
                     .then(|| e.referenced_symbol())
@@ -1025,7 +1071,7 @@ impl<'d> P1<'d> {
             self.out.defs[carc_ir::id::<DefId>(di)].time_precision = TimeUnit(pr);
         }
         let did: DefId = carc_ir::id(di);
-        let (alias_group, alias_ok) = net_alias_groups(members);
+        let (alias_group, alias_ok) = net_alias_groups(members, &self.trees);
         let mut alias_var: HashMap<SymbolId, carc_ir::VarId> = HashMap::new();
         self.infos[di].ev_dyn = crate::events::dynamic_events(members);
         let has_checkers = members.iter().any(|(m, _)| m.kind() == YK::CheckerInstance);
@@ -1337,6 +1383,7 @@ impl<'d> P1<'d> {
                     }
                     self.infos[di].items.push(Item::Cont(*m));
                 }
+                YK::PrimitiveInstance if alias_ok.contains(&m.id()) => {}
                 YK::PrimitiveInstance => self.add_primitive(di, *m),
                 YK::NetAlias if alias_ok.contains(&m.id()) => {}
                 YK::ProceduralBlock => {

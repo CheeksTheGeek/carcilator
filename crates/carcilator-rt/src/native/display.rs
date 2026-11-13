@@ -229,6 +229,37 @@ fn render_unknown(conv: u8, arg: &FmtArg, minimal: bool) -> Option<String> {
 
 /// `%v` (LRM 21.2.1.4, Table 21-3): the strength and value of each bit in three characters
 /// (`St0`, `St1`, `StX`, `HiZ`), blank separated for a vector.
+/// The bytes `%u` / `%z` write (21.2.1.7): little-endian 32-bit words of the value; `%u` is two-state
+/// (x and z are 0), `%z` follows each word with the b plane (a=1,b=0 is 1; a=0,b=1 is z; a=1,b=1 is x),
+/// the layout `$fscanf("%z")` reads back.
+fn binary_bytes(b: &BitVec, four: bool) -> Vec<u8> {
+    let words = b.width().div_ceil(32) as usize;
+    let (mut a, mut u) = (vec![0u32; words], vec![0u32; words]);
+    for i in 0..b.width() {
+        let (w, k) = ((i / 32) as usize, i % 32);
+        let (abit, bbit) = match b.bit(i) {
+            Bit::Zero => (0, 0),
+            Bit::One => (1, 0),
+            Bit::Z => (0, 1),
+            Bit::X => (1, 1),
+        };
+        if four {
+            a[w] |= abit << k;
+            u[w] |= bbit << k;
+        } else {
+            a[w] |= u32::from(abit == 1 && bbit == 0) << k;
+        }
+    }
+    let mut out = Vec::new();
+    for w in 0..words {
+        out.extend_from_slice(&a[w].to_le_bytes());
+        if four {
+            out.extend_from_slice(&u[w].to_le_bytes());
+        }
+    }
+    out
+}
+
 fn strength_text(b: &BitVec) -> String {
     (0..b.width())
         .rev()
@@ -260,6 +291,8 @@ pub fn render(
     // later conversion of the same format (a Verilator quirk that the LRM does not have; the
     // reference constant-folds such displays, so it does not show there either).
     let mut cuts: Vec<(usize, bool)> = Vec::new();
+    // `%u` / `%z` (21.2.1.7): the raw bytes of the argument, keyed by the index in `cuts`.
+    let mut raws: Vec<(usize, Vec<u8>)> = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] != b'%' {
@@ -375,12 +408,31 @@ pub fn render(
                     }
                 }
             }
+            // `%u` (two-state, x and z write as 0) and `%z` (four-state a and b planes): the argument's
+            // own bits as raw bytes, not through the text formatter
+            b'u' | b'z' => {
+                let idx = subst.len();
+                match args.get(idx).and_then(|a| match &a.value {
+                    FmtVal::Bits(b) | FmtVal::PBits(b, _) => Some(binary_bytes(b, conv == b'z')),
+                    _ => None,
+                }) {
+                    Some(raw) => {
+                        raws.push((cuts.len(), raw));
+                        subst.push(Some(String::new()));
+                    }
+                    None => {
+                        new_fmt.extend_from_slice(&bytes[start..i]);
+                        subst.push(None);
+                    }
+                }
+            }
             _ => {
                 new_fmt.extend_from_slice(&bytes[start..i]);
                 subst.push(None);
             }
         }
-        cuts.push((new_fmt.len(), subst.len() > before));
+        let raw_here = raws.last().is_some_and(|(c, _)| *c == cuts.len());
+        cuts.push((new_fmt.len(), subst.len() > before && !raw_here));
     }
     let pats: Vec<Option<String>> = args
         .iter()
@@ -409,7 +461,11 @@ pub fn render(
     };
     let mut out = Vec::new();
     let (mut prev, mut next_arg) = (0, 0);
-    for (end, consumes) in cuts {
+    for (ci, (end, consumes)) in cuts.into_iter().enumerate() {
+        let raw = raws.iter().find(|(c, _)| *c == ci).map(|(_, r)| r);
+        if raw.is_some() {
+            next_arg += 1;
+        }
         let mut rt: Vec<Arg<'_>> = vec![Arg::TimeUnit(unit), Arg::Scope { module, scope }];
         if consumes && next_arg < args.len() {
             rt.push(arg_of(next_arg));
@@ -418,6 +474,9 @@ pub fn render(
             next_arg += 1;
         }
         out.extend(format(ctx, &FmtSpec::new(&new_fmt[prev..end]), &rt));
+        if let Some(r) = raw {
+            out.extend_from_slice(r);
+        }
         prev = end;
     }
     let rt: Vec<Arg<'_>> = vec![Arg::TimeUnit(unit), Arg::Scope { module, scope }];

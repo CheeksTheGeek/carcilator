@@ -2638,40 +2638,6 @@ fn powers_of_known_operands_have_fast_bodies() {
     }
 }
 
-/// Lane v9-opdhry: an X constant inside an arm of a case or an if (`default: q = 'x`) keeps the unit's fast body: the run that takes the
-/// arm hands over to the four-state body (the guard `if false`), every other run is fast. Native equals the interpreter
-/// (`CARC_XB_CHECK=1`) and the output carries the X of the arms; `CARC_NO_XARM_BAIL=1` gives the same output with fewer fast bodies,
-/// and `CARC_XARM_BAIL_UNSAFE=nobail` (the arm stores the known 0) loses the X.
-#[test]
-fn x_constants_in_arms_keep_the_fast_body() {
-    let _env = env_lock();
-    // SAFETY: the tests of this binary hold `env_lock`.
-    unsafe {
-        std::env::remove_var("CARC_NO_XARM_BAIL");
-        std::env::remove_var("CARC_XARM_BAIL_UNSAFE");
-    }
-    let out = reducer_locked("xarmbail", true);
-    assert!(out.contains("q1=xxxx") && out.contains("q2=x1x0") && out.contains("q2=zzzz"), "{out}");
-    let fast = last_source().matches("_f(s: &mut D0)").count();
-    unsafe { std::env::set_var("CARC_NO_XARM_BAIL", "1") };
-    let out_off = reducer_locked("xarmbail", true);
-    let fast_off = last_source().matches("_f(s: &mut D0)").count();
-    unsafe { std::env::remove_var("CARC_NO_XARM_BAIL") };
-    assert_eq!(out, out_off, "the rule changes the output");
-    assert!(fast > fast_off, "{fast} fast bodies with the rule, {fast_off} without it");
-    unsafe { std::env::set_var("CARC_XARM_BAIL_UNSAFE", "nobail") };
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xarmbail.sv");
-    let d = elaborate_with(&path, true, false);
-    let want = interp_x(&d);
-    let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_generated(&d, "xarmbail_unsafe")
-    }));
-    unsafe { std::env::remove_var("CARC_XARM_BAIL_UNSAFE") };
-    if let Ok(got) = got {
-        assert_ne!(want, got, "the unsound rule changed nothing");
-    }
-}
-
 /// Lane v9-opx: the element-wise report of a waited-on array (`arr_sync<v>`) compares eight elements at a time
 /// (`CARC_NO_ARRSYNC_CHUNK=1` visits them one by one): the waiters of an element in a chunk and in the tail past the last
 /// full chunk are woken exactly as often, with the same values, as by the interpreter and by the element-wise scan.

@@ -11923,7 +11923,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         // code): the waiters are told what changed against the copy they were last told
         // (an element above 128 bits is a `[u64; K]`: the waiters get it as a `BitVec`)
         let notify = if let Some(qw) = a.qw {
-            format!("k.notify_elem_big({v}, e as u32, &bvq({qw}, x as u128));")
+            format!(
+                "k.notify_elem_big({v}, e as u32, &{});",
+                crate::fast::qf_bv(qw, "x")
+            )
         } else if a.ew > 128 {
             format!("k.notify_elem_big({v}, e as u32, &bvw({}, &x));", a.ew)
         } else {

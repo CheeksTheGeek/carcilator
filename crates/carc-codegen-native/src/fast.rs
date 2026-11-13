@@ -5779,7 +5779,7 @@ impl<'a> Fast<'a> {
     /// The fast body stores the known value `val` (`vw` bits) into an element, or bits of one, of an array of wide
     /// two-plane elements (`[u64; 2K]`: `K` value limbs, then `K` unknown limbs): the bits written take the value and a
     /// zero unknown plane, the rest of the element is kept; a non-blocking store is queued with a mask over both planes.
-    /// A select outside the element, or a position outside the array, drops the write (as `store_qa_wide`). The value is
+    /// A select with no bit inside the element, or a position outside the array, drops the write; one partly outside writes the bits inside (LRM 11.5.1). The value is
     /// known (the entry of the unit proved its inputs known), so the array's bit of the X-present bitmap is not touched.
     fn store_kw(&mut self, l: &Loc, val: &str, vw: u32, nba: bool, qw: u32) -> Res<String> {
         let Root::Arr(pre, v, o, lin) = &l.root else {
@@ -5819,7 +5819,11 @@ impl<'a> Fast<'a> {
                     "let nvl = {arr}; let ex = &mut {pre}.v{v}[{p}]; w_ins(&mut ex[..{k}], {qw}, lb, {w}, &nvl); w_ins(&mut ex[{k}..], {qw}, lb, {w}, &[0u64; {kv}]);"
                 )
             };
-            format!("{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {body} }} }}\n")
+            // `w_ins` keeps the bits of the select that lie inside the element and drops the rest (LRM 11.5.1); a select
+            // with no bit inside writes nothing
+            format!(
+                "{{ let lb: i64 = {lb}; if lb < {qw}i64 && lb.saturating_add({w}i64) > 0 {{ {body} }} }}\n"
+            )
         };
         let at = |lb: &str| match lin {
             Off::Never => String::new(),

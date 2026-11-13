@@ -368,8 +368,8 @@ fn rw_terms(rw: &Rw) -> String {
             if let Some(qw) = n.qw {
                 let _ = writeln!(
                     terms,
-                    "terms.push(term_nelem_big({c}, KEdge::Change, {p}, bvq({qw}, w.sd.v{}[{p}] as u128)));",
-                    n.var
+                    "terms.push(term_nelem_big({c}, KEdge::Change, {p}, {}));",
+                    crate::fast::qf_bv(qw, &format!("w.sd.v{}[{p}]", n.var))
                 );
                 continue;
             }

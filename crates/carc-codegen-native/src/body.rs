@@ -1603,7 +1603,7 @@ impl<'a, 'b> Em<'a, 'b> {
         if let Some((v, ew, _, _)) = self.whole_native(p) {
             // a whole native array as a value
             let el = match self.nq(v) {
-                Some(qw) => format!("bvq({qw}, *x as u128)"),
+                Some(qw) => crate::fast::qf_bv(qw, "*x"),
                 None if ew > 128 => format!("bvw({ew}, x)"),
                 None => format!("bv({ew}, *x as u128)"),
             };
@@ -2105,7 +2105,8 @@ impl<'a, 'b> Em<'a, 'b> {
                 let lines = pr.resolve_lines(&l);
                 let term = if let Some(qw) = self.nq(i) {
                     format!(
-                        "term_nelem_big({c}, {edge}, e0 as u32, bvq({qw}, w.sd.v{i}[e0] as u128))"
+                        "term_nelem_big({c}, {edge}, e0 as u32, {})",
+                        crate::fast::qf_bv(qw, &format!("w.sd.v{i}[e0]"))
                     )
                 } else if ew > 128 {
                     format!("term_nelem_big({c}, {edge}, e0 as u32, bvw({ew}, &w.sd.v{i}[e0]))")

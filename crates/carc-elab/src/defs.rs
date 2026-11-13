@@ -16,8 +16,8 @@ use carc_ir::{
 };
 mod dpi_import;
 mod specify1;
-mod vpimeta;
 mod switch;
+mod vpimeta;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use sv_lang::{Expression, Symbol as SSym, SymbolId};

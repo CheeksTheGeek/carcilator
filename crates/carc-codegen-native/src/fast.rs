@@ -892,6 +892,13 @@ pub(crate) fn plane_pair(v: usize) -> String {
     }
 }
 
+/// For a split two-plane variable `v`: the size in bytes of one plane (the value plane `s.qv<v>` and the unknown
+/// plane have the same type).
+pub(crate) fn plane_bytes(v: usize) -> Option<usize> {
+    let qw = QSPLIT.with(|c| c.borrow().get(&v).copied())?;
+    Some(tbits(qw) as usize / 8)
+}
+
 /// For a split two-plane variable `v`: its unknown plane `s.qx<v>`, the plane's type and its zero.
 pub(crate) fn plane_x(v: usize) -> Option<(String, String, String)> {
     let qw = QSPLIT.with(|c| c.borrow().get(&v).copied())?;

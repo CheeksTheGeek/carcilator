@@ -1084,6 +1084,7 @@ without comparing the element (102 runs against the interpreter's 1 / 27; LRM 9.
 Part 2: the premise was wrong, every benchmark design is flattened before `seqconst` runs, so the fold is already per instance (OpenPiton 1x1: 1 130 constants). Finding: that fold costs OpenPiton dhry +2.5 % instructions (5.973 G -> 6.122 G, `CARC_NO_XCONST=1` is the old rule).
 
 
+
 ## XuanTie-C906 at the LRM default: boot, footprint (lane v9-c906)
 
 Full account: `docs/spikes/v9-c906.md`. At this base C906 memcpy is 1.26x Verilator's instructions per iteration (52.5 M against 41.5 M; cmark 1.09x), no longer the 1.75x of v9-bench; the persistent X (8 284 variables
@@ -1123,3 +1124,4 @@ unknown bits are not merged): 16 952 units, BlackParrot cmark 1 it. 98.380 -> 86
 other four-state designs fold no lanes (unit counts unchanged) and `--two-state` output is byte-identical. `CARC_NO_BITLANE_X=1` returns to two-state values only. On clusters paired by what they write (118 M of 210 M runs) the four-state cluster
 function costs 128 instructions per run against 136 in the two-state one: **the fast branch has no excess left; the rest is the persistent-X slow sequences (+27 G) and composition.** `CARC_CLUSTER=24/32` on the merged schedule: +5.7 % / +12 %.
 Account, decomposition tables and the trap (a lane word typed two-state passes BlackParrot's stdout and loses the unknown plane): `docs/spikes/v9-dcfast.md`.
+

@@ -111,6 +111,13 @@ lowering (its comb process ran between), and the Reactive region of a static ass
 
 ## 4. Not done / limits
 
+* Report order: a static assertion with `disable iff` reports from its own Reactive process, so the order against other assertions of
+  one tick is the LRM-open one (4.4.2.5) and can differ from the batch order of the event-kernel lowering. `assertbatch.rs` and
+  `lazyread.rs` test that lowering and now set `CARC_NO_SVA_STATIC`; an assertion with `disable iff` whose action contains
+  `$finish/$stop/$fatal` keeps the event-kernel lowering. The assertion regress filter (211 tests) has no pass->fail vs the baseline
+  TSVs in either engine (interp 122, native 123 pass); `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native` passes except these
+  two order tests, fixed as above.
+
 * A blocking write of an edge unit is round 0 for `lo`: more cells are refused when a clocked unit writes a clock path blockingly.
 * The time-0 evaluator models up to 64-bit values, whole-variable reads/writes and straight bodies/branches on known conditions; a
   unit outside it is "unproven" (refuse when the clock can edge at time 0).

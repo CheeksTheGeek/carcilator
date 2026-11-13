@@ -3043,3 +3043,29 @@ fn an_empty_compare_range_fails_the_wide_split_reducer() {
     unsafe { std::env::remove_var("CARC_WIDET_UNSAFE") };
     assert_ne!(want, got, "{name}: the empty range changed nothing");
 }
+
+/// `carc_schedule::xfree` proves a four-state variable X-free only with a known declaration initialiser and stores of X-free values:
+/// a flop with a reset instead of an initialiser, an X source, a division or a select that can leave its operand, a part store and a
+/// reader of an unproven cell are not (`CARC_XFREE_UNSAFE=1` declares every candidate free: red).
+#[test]
+fn structural_x_freedom_needs_a_known_first_value_and_x_free_stores() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xfree_cells.sv");
+    let d = elaborate_with(&path, true, false);
+    let an = carc_analyze::analyze_design(&d, carc_analyze::AnalysisOptions::lean());
+    let free = carc_schedule::xfree::x_free(&d, &an);
+    let def = d.insts[d.tops[0]].def;
+    let mut ok = Vec::new();
+    for (vi, var) in d.defs[def].vars.iter_enumerated() {
+        let c = carc_ir::Idx::index(an.global.var_cell(d.tops[0], vi));
+        if free.cell(c) {
+            ok.push(var.name.as_str().to_string());
+        }
+    }
+    ok.sort();
+    let want: Vec<String> = ["clk", "ok_a", "ok_cnt", "ok_eq", "ok_mux", "ok_sum", "w"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    assert_eq!(ok, want, "proven X-free cells");
+}

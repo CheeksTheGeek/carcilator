@@ -1069,3 +1069,9 @@ against Verilator hello 1.4x -> 1.2x, dhry 2.5x -> 2.43x, token 1.54x -> 1.43x, 
 Full account: `docs/spikes/v9-xconst.md`. `carc_opt::seqconst` now proves **F facts with an X/z initial value** (a variable that starts at X, LRM 6.8, and is only ever written X; undriven nets are the constant z, LRM 6.6; arrays of
 four-state elements only written X), with the four-state edge table of LRM 9.4.2 for the settle; K facts of X/z-initial variables exist behind `CARC_XCONST_K=1` (they cost +1.1 % on E902, +2.1 % on EL2). Default result: probe 3.64 G -> 2.58 G,
 EL2 dhry -1.9 % (0.986x Verilator), E902 and C906 unchanged in instructions with 5-9 % fewer branch misses; `CARC_NO_XCONST=1` is the old rule. Part 1: v9-arrwk's 1002-vs-501 `@*` over-wake does not reproduce on this base; 9.4.2.2 adds identifiers, so waking on any element of a run-time-indexed array is the specified behaviour.
+
+## Structural X-freedom census, trigger sampling (lane v9-xfree)
+
+Full account: `docs/spikes/v9-xfree.md`. `carc_schedule::xfree` proves a four-state variable X-free by structure (known declaration initialiser, X-free stores to the whole variable; `CARC_XFREE_CENSUS=1` prints the
+tiers). On E902, C906, EH1, EL2 and BlackParrot it proves 4, 4, 0, 0 and 137 cells of 7 744-30 723 and no clocked unit, so the per-unit two-state wrapper has nothing to apply to; the item stops. Plane-direct trigger
+sampling is closed too: after v9-xsched `static_eval` is 11.7 % of EH1 asic (1.52 G of 13.03 G; two-state 1.09 G) and 2.84 % of C906 (24 % before), the probe's remaining gap is `crun`. No generator change.

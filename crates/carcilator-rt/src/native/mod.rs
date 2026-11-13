@@ -17,6 +17,7 @@ pub mod ops;
 pub mod qp;
 pub mod quad;
 pub mod scanio;
+pub mod strength;
 pub mod strops;
 pub mod trace;
 pub mod track;

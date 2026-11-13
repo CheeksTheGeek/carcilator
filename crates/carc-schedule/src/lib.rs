@@ -151,6 +151,7 @@ pub mod dead;
 pub mod flatten;
 pub mod fwd;
 mod model;
+pub mod zfree;
 pub use model::*;
 
 use carc_analyze::Analysis;

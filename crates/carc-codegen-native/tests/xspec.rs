@@ -2336,3 +2336,59 @@ fn dense_round_splits_the_general_sample_and_fuses_the_dispatch_words() {
         "fused words: {fuse} with the rule, {ofuse} without"
     );
 }
+
+/// lane v9-xsched2: an identity copy of a variable that can never be z (`a | 0`, `a ^ 0`, `a & 1..1`) is a copy that readers can
+/// bypass in four-state too (`carc_schedule::zfree` proves the source z-free; the copies of a source that can hold z keep their
+/// z -> x conversion). Native equals the interpreter with the rule and with `CARC_NO_ZFREE=1`; the rule leaves fewer static units.
+#[test]
+fn identity_copies_of_z_free_sources_are_forwarded() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::remove_var("CARC_NO_ZFREE");
+    }
+    let name = "xzfree";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, true);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = unit_calls(&last_source());
+    unsafe { std::env::set_var("CARC_NO_ZFREE", "1") };
+    let got_off = run_generated(&d, "xoff_zfree");
+    let off = unit_calls(&last_source());
+    unsafe { std::env::remove_var("CARC_NO_ZFREE") };
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: the output has no X and Z:\n{}",
+        got.1
+    );
+    assert!(
+        on + 3 <= off,
+        "identity copies not forwarded: {on} unit calls with the rule, {off} without"
+    );
+}
+
+/// Declaring every variable z-free (`CARC_ZFREE_UNSAFE=1`, unsound) forwards the identity copies of the sources that hold z: the
+/// readers see z where the copy would give x, and the reducer must see it.
+#[test]
+fn declaring_a_z_source_free_fails_the_z_free_reducer() {
+    let _env = env_lock();
+    let name = "xzfree";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_ZFREE_UNSAFE", "1");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, true);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xdrop_zfree");
+    unsafe { std::env::remove_var("CARC_ZFREE_UNSAFE") };
+    assert_ne!(want, got, "{name}: the unsafe proof changed nothing");
+}

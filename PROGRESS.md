@@ -1,3 +1,4 @@
-# v9-arrwk progress
-- Part 1 done: level units keep their change guard in dual clusters (9169cf06); two-plane array element level terms typed by packed width.
-- Part 2: skip same-value notifications of dynamic quad stores (OpenPiton dhry per iteration 73.5 -> 73.0 M, boot -1.1 %).
+# v9-heldwk progress
+- Part 1 done: non-idempotent comb units are event-driven (`DynReason::NonIdempotent`); `Unit::covered` follows chains of constant extracts; reducers xheldwk.sv, xidem2d.sv.
+- Part 2: premise wrong (every benchmark design flattens before seqconst: already per instance); reducer xinstconst.sv; OpenPiton finding: v9-xconst fold is +2.5 % instructions there.
+- Left: final gates (fmt/clippy done; full CARC_XB_CHECK=1 test of carc-codegen-native + carc-opt running), hand-back.

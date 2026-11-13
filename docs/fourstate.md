@@ -1056,3 +1056,11 @@ against Verilator hello 1.4x -> 1.2x, dhry 2.5x -> 2.43x, token 1.54x -> 1.43x, 
 Full account: `docs/spikes/v9-xconst.md`. `carc_opt::seqconst` now proves **F facts with an X/z initial value** (a variable that starts at X, LRM 6.8, and is only ever written X; undriven nets are the constant z, LRM 6.6; arrays of
 four-state elements only written X), with the four-state edge table of LRM 9.4.2 for the settle; K facts of X/z-initial variables exist behind `CARC_XCONST_K=1` (they cost +1.1 % on E902, +2.1 % on EL2). Default result: probe 3.64 G -> 2.58 G,
 EL2 dhry -1.9 % (0.986x Verilator), E902 and C906 unchanged in instructions with 5-9 % fewer branch misses; `CARC_NO_XCONST=1` is the old rule. Part 1: v9-arrwk's 1002-vs-501 `@*` over-wake does not reproduce on this base; 9.4.2.2 adds identifiers, so waking on any element of a run-time-indexed array is the specified behaviour.
+
+## Non-idempotent comb units and the per-instance fold (lane v9-heldwk)
+
+Full account: `docs/spikes/v9-heldwk.md`. A static combinational process whose body keeps state (`n = n + 1`, an accumulator, a `static` variable of a called function) re-ran whenever a mark of something it read was set: its cluster ran (members run together), or an array store marked it
+without comparing the element (102 runs against the interpreter's 1 / 27; LRM 9.4.2: only a value change resumes an event control). Such a unit (`reads - covered` overlaps `writes`, `__V*` bookkeeping excepted) is now event-driven (`DynReason::NonIdempotent`, off switch
+`CARC_NO_NONIDEM=1`); `Unit::covered` follows chains of constant extracts so a 2-D packed `f[i][j]` read after its write is not mistaken for one (`CARC_NO_DEEP_NEEDED=1`). No benchmark design changes (generated crates byte-identical on E902, C906, EL2, EH1, BlackParrot, OpenPiton).
+Part 2: the premise was wrong, every benchmark design is flattened before `seqconst` runs, so the fold is already per instance (OpenPiton 1x1: 1 130 constants). Finding: that fold costs OpenPiton dhry +2.5 % instructions (5.973 G -> 6.122 G, `CARC_NO_XCONST=1` is the old rule).
+

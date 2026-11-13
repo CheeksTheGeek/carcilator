@@ -80,3 +80,22 @@ elaborator drives with a constant z through a Connect unit, is such a case: X ->
 
 What the per-Definition path (the only one that keeps `insts.len() > 1`) lacks is a fold; no benchmark design takes it (small hierarchies of the regress suite do). Making it fold would mean flattening a design the planner takes per Definition (which duplicates the shared code of repeated
 modules and moves it to the flat route that is the fallback) for no measured benchmark gain, so it was **not** done.
+
+### OpenPiton 1x1: the constant-X fold from v9-xconst costs instructions here (finding, not fixed)
+
+v9-xconst did not measure OpenPiton ("not applicable", wrongly). Two harness builds of the same binary (`NATIVE_ONLY=1 RTLMETER_COMPAT=0`), dhry `+iterations=60`, `perf stat` on CPU 5, stdout md5 identical (`60b8b49b...`):
+
+| build | instructions:u | branch-misses:u | constants |
+|---|---:|---:|---:|
+| `CARC_NO_XCONST=1` (the pre-v9-xconst rule) | **5.9731 G** | 28.04 M | 43 |
+| default (v9-xconst F facts with X/z initial values) | 6.1223 G (**+2.5 %**) | 25.76 M (-8 %) | 1 130 (720 of them 1-bit X variables) |
+| v9-arrwk final (its doc) | 5.9729 G | 23.2 M | |
+
+`perf record` of both: `static_eval` 18.9 % in both; the growth is the dirty-walk words `dw30` (2.60 % -> 4.23 % of the run: +104 M) and `dw27` (1.81 % -> 2.60 %: +48 M), i.e. clusters that run more often once their X inputs became literals and 47 processes disappeared
+(the explanation v9-xconst gave for its K experiment: "removing the K processes changes the cluster partition and the four-state units that remain run more"). The same fold gains -1.9 % on EL2 and is neutral on E902, C906; it is a per-design trade. Not chased here: a third OpenPiton build
+would break the no-repeated-big-builds rule and the v9-xconst data (KEEP_READS: E902 +1.0 %) argue the literal is not the cause. Candidate for the integrator: `CARC_NO_XCONST=1` is the switch; a per-design rule would need the cluster-level fix v9-xconst names.
+
+### Not done, and why
+
+* A fold for hierarchies the planner keeps per Definition (no benchmark design takes that path; see above).
+* K facts that start at X (four-state tie-offs through port connections): measured slower by v9-xconst on E902/EL2 and, with the OpenPiton number above, no reason to retry them.

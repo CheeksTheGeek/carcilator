@@ -15,6 +15,7 @@ use carc_ir::{
     VarAttrs, VarId, VarKind, WriteKind,
 };
 mod dpi_import;
+mod specify1;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use sv_lang::{Expression, Symbol as SSym, SymbolId};
@@ -49,6 +50,10 @@ pub(crate) enum Item<'d> {
     UdpState(SSym<'d>, SSym<'d>, VarId, VarId),
     /// Output driver of a sequential UDP from its state variable.
     UdpOut(SSym<'d>, VarId),
+    /// Scheduler of module path destination `.0` (`specify.rs`).
+    PathSched(usize),
+    /// The process that lands the scheduled updates of module path destination `.0`.
+    PathLand(usize),
 }
 
 /// A clocking block of a definition (`clocking.rs`).
@@ -203,6 +208,12 @@ pub(crate) struct DefInfo<'d> {
     pub checker_clock: HashMap<SymbolId, sv_lang::TimingControl<'d>>,
     /// Checker free variables (`rand`, 17.7).
     pub free_vars: HashMap<VarId, crate::checker::FreeVar<'d>>,
+    /// Module path destination symbol to `(port variable, hidden variable, type)` (`specify.rs`).
+    pub spec_split: HashMap<SymbolId, (VarId, VarId, TypeId)>,
+    /// Destinations a path names that cannot take a delay (reported once).
+    pub spec_unsupported: HashSet<SymbolId>,
+    /// Module path destinations with their scheduler state.
+    pub pdests: Vec<crate::specify::SpecDest<'d>>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -943,6 +954,9 @@ impl<'d> P1<'d> {
                     checker_reach: HashMap::new(),
                     checker_clock: HashMap::new(),
                     free_vars: HashMap::new(),
+                    spec_split: HashMap::new(),
+                    spec_unsupported: HashSet::new(),
+                    pdests: Vec::new(),
                 });
                 (i, true)
             }
@@ -1071,6 +1085,10 @@ impl<'d> P1<'d> {
             self.out.defs[carc_ir::id::<DefId>(di)].time_precision = TimeUnit(pr);
         }
         let did: DefId = carc_ir::id(di);
+        if std::env::var_os("CARC_SPEC_DEBUG").is_some() {
+            crate::specify::debug_dump(body);
+        }
+        let spec_dests = Self::spec_dest_set(body);
         let (alias_group, alias_ok) = net_alias_groups(members, &self.trees);
         let mut alias_var: HashMap<SymbolId, carc_ir::VarId> = HashMap::new();
         self.infos[di].ev_dyn = crate::events::dynamic_events(members);
@@ -1305,6 +1323,18 @@ impl<'d> P1<'d> {
                             self.z_decl.push((di, name.clone()));
                         }
                     }
+                    // A module path destination: the module's logic works on a hidden variable
+                    // and the path processes drive the port variable (`specify.rs`).
+                    if port == Some(PortDir::Output)
+                        && spec_dests.contains(&m.id())
+                        && m.initializer().is_none()
+                        && !port_inits.contains_key(m.name())
+                        && self.out.types.bits_info(ty).is_some()
+                        && ev_objs.is_none()
+                    {
+                        let net = is_net.then(|| net_kinds(nk));
+                        self.spec_hide(di, did, *m, &name, ty, v, net);
+                    }
                 }
                 YK::Parameter => {
                     // A parameter of `$` (IEEE 1800-2023 6.20.7) has no storage: it only bounds
@@ -1438,6 +1468,7 @@ impl<'d> P1<'d> {
                 | YK::TypeParameter
                 // A specparam is a constant slang folds into every use (LRM 6.20.5).
                 | YK::Specparam
+                | YK::SpecifyBlock
                 | YK::EnumValue
                 | YK::ExplicitImport
                 | YK::WildcardImport
@@ -1460,6 +1491,7 @@ impl<'d> P1<'d> {
                 )),
             }
         }
+        self.spec_build(di, did, body);
         // The pool of event objects the dynamic events of this definition refer to.
         if self.infos[di].ev_next > 1 {
             let n = self.infos[di].ev_next;
@@ -3283,6 +3315,8 @@ fn lower_item<'d>(
             lw.b.ret(None);
             (ProcKind::AlwaysComb, Sensitivity::Implicit, lw.b.finish())
         }
+        Item::PathSched(k) => crate::specify::lower_path_sched(cx, types, k),
+        Item::PathLand(k) => crate::specify::lower_path_land(cx, types, k),
         Item::UdpOut(i, q) => {
             let mut lw = Lower::new(cx, BodyBuilder::new(types));
             lw.lower_udp_out(i, q);

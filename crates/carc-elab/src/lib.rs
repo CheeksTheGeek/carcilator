@@ -48,6 +48,7 @@ pub mod randinit;
 mod randomize;
 mod randseq;
 mod sampled;
+mod specify;
 mod stdclass;
 mod stmt;
 mod strops;

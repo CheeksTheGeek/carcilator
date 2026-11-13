@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+//! Phase 1 of specify blocks (`specify.rs`): the path destinations' hidden variables and the state
+//! variables of the path processes.
+
+use super::*;
+use crate::specify::{Leg, SpecDest, SpecPath, Src, const_delay};
+use carc_ir::Const;
+use sv_lang::EdgeKind;
+use sv_lang_kinds::ExpressionKind as EK;
+
+impl<'d> P1<'d> {
+    /// The symbols named as module path destinations in the specify blocks of `body`.
+    pub(super) fn spec_dest_set(body: SSym<'d>) -> HashSet<SymbolId> {
+        crate::specify::path_outputs(body)
+            .into_iter()
+            .map(|(_, s)| s.id())
+            .collect()
+    }
+
+    /// The destination `m` (whose port variable is `port`) keeps the port variable for the world
+    /// outside, and its own logic works on a hidden variable instead.
+    pub(super) fn spec_hide(
+        &mut self,
+        di: usize,
+        did: DefId,
+        m: SSym<'d>,
+        name: &str,
+        ty: TypeId,
+        port: VarId,
+        net: Option<(NetKind, Resolution)>,
+    ) {
+        let kind = match net {
+            Some((kind, resolution)) => VarKind::Net { kind, resolution },
+            None => VarKind::Variable {
+                lifetime: Lifetime::Static,
+            },
+        };
+        let hn = format!("{name}.__Vpd");
+        let vi = self.out.defs[did].vars.push(Var {
+            name: Symbol::new(&hn),
+            ty,
+            kind,
+            init: None,
+            attrs: VarAttrs::default(),
+            loc: SrcLoc::NONE,
+        });
+        let info = &mut self.infos[di];
+        info.var_ty.push(ty);
+        info.var_syms.push(None);
+        info.var_by_name.insert(hn, vi);
+        info.var_of.insert(m.id(), vi);
+        info.spec_split.insert(m.id(), (port, vi, ty));
+    }
+
+    fn spec_var(
+        &mut self,
+        di: usize,
+        did: DefId,
+        name: String,
+        ty: TypeId,
+        init: Option<carc_ir::Const>,
+    ) -> VarId {
+        let init = init.map(|c| {
+            let mut b = BodyBuilder::new(&mut self.out.types);
+            let v = b.konst(ty, c);
+            b.ret(Some(v));
+            self.out.defs[did].bodies.push(b.finish())
+        });
+        let v = self.out.defs[did].vars.push(Var {
+            name: Symbol::new(&name),
+            ty,
+            kind: VarKind::Variable {
+                lifetime: Lifetime::Static,
+            },
+            init,
+            attrs: VarAttrs::default(),
+            loc: SrcLoc::NONE,
+        });
+        let info = &mut self.infos[di];
+        info.var_ty.push(ty);
+        info.var_syms.push(None);
+        info.var_by_name.insert(name, v);
+        v
+    }
+
+    /// Build the path destinations of `body` once all its variables exist.
+    pub(super) fn spec_build(&mut self, di: usize, did: DefId, body: SSym<'d>) {
+        let real = self.out.types.real();
+        let u32t = self.out.types.bits(32, false, false);
+        let four = self.mode.keep4(true);
+        let mut dests: Vec<SpecDest<'d>> = Vec::new();
+        let mut by_sym: HashMap<SymbolId, usize> = HashMap::new();
+        let mut npath = 0usize;
+        for blk in body.members() {
+            if blk.kind() != YK::SpecifyBlock {
+                continue;
+            }
+            for p in blk.members() {
+                if p.kind() != YK::TimingPath {
+                    continue;
+                }
+                let delays: Vec<Expression<'d>> = p.timing_path_delays().collect();
+                let n = delays.len();
+                if ![1usize, 2, 3, 6, 12].contains(&n) {
+                    self.note(format!(
+                        "Unsupported in carcilator: module path delay with {n} values"
+                    ));
+                    continue;
+                }
+                let outs: Vec<Expression<'d>> = p.timing_path_outputs().collect();
+                let ins: Vec<Expression<'d>> = p.timing_path_inputs().collect();
+                // the destinations this module hides; others are left without a delay
+                let mut targets: Vec<(Expression<'d>, SSym<'d>)> = Vec::new();
+                for o in &outs {
+                    match o.referenced_symbol() {
+                        Some(s)
+                            if o.kind() == EK::NamedValue
+                                && self.infos[di].spec_split.contains_key(&s.id()) =>
+                        {
+                            targets.push((*o, s));
+                        }
+                        Some(s) if o.kind() == EK::NamedValue => {
+                            if self.infos[di].spec_unsupported.insert(s.id()) {
+                                self.note(format!(
+                                    "Unsupported in carcilator: module path to '{}' (only an output port of plain bit type without an initializer takes a path delay)",
+                                    s.name()
+                                ));
+                            }
+                        }
+                        _ => self.note(
+                            "Unsupported in carcilator: module path to a bit-select or part-select of a port"
+                                .to_string(),
+                        ),
+                    }
+                }
+                if targets.is_empty() {
+                    continue;
+                }
+                let mut slots = Vec::new();
+                for (j, e) in delays.iter().enumerate() {
+                    let v = const_delay(*e).unwrap_or_else(|| {
+                        self.note(format!(
+                            "Unsupported in carcilator: module path delay that is not a constant (value {j})"
+                        ));
+                        0.0
+                    });
+                    let nm = format!("__Vspec{npath}.d{j}");
+                    slots.push(self.spec_var(di, did, nm, real, Some(Const::Real(v.max(0.0)))));
+                }
+                npath += 1;
+                let cond = p.timing_path_condition_expr();
+                let ifnone = p.timing_path_is_state_dependent() && cond.is_none();
+                let edge = p.timing_path_edge_identifier();
+                let parallel = p.timing_path_connection_kind()
+                    == sv_lang::TimingPathConnectionKind::Parallel
+                    && ins.len() == outs.len();
+                for (oi, (_, osym)) in targets.iter().enumerate() {
+                    // the position of this output among the declared ones
+                    let opos = outs
+                        .iter()
+                        .position(|o| o.referenced_symbol().is_some_and(|s| s.id() == osym.id()))
+                        .unwrap_or(oi);
+                    let (port, int, ty) = self.infos[di].spec_split[&osym.id()];
+                    let k = match by_sym.get(&osym.id()) {
+                        Some(&k) => k,
+                        None => {
+                            let bi = self.out.types.bits_info(ty);
+                            let width = bi.map_or(1, |b| b.width);
+                            let dfour = bi.is_some_and(|b| b.four_state);
+                            let nm = format!("{}.__Vpd", osym.name());
+                            let yprev = self.spec_var(di, did, format!("{nm}.prev"), ty, None);
+                            let yqt = self.out.types.bits(32 + width, false, dfour);
+                            let yq = self.spec_var(di, did, format!("{nm}.q"), yqt, None);
+                            let ctr = self.spec_var(
+                                di,
+                                did,
+                                format!("{nm}.ctr"),
+                                u32t,
+                                Some(Const::uint(32, 0)),
+                            );
+                            let live = self.spec_var(
+                                di,
+                                did,
+                                format!("{nm}.live"),
+                                u32t,
+                                Some(Const::uint(32, 0)),
+                            );
+                            let pend = self.spec_var(
+                                di,
+                                did,
+                                format!("{nm}.pend"),
+                                real,
+                                Some(Const::Real(-1.0)),
+                            );
+                            dests.push(SpecDest {
+                                port,
+                                int,
+                                ty,
+                                width,
+                                srcs: Vec::new(),
+                                paths: Vec::new(),
+                                legs: Vec::new(),
+                                yprev,
+                                yq,
+                                ctr,
+                                live,
+                                pend,
+                            });
+                            by_sym.insert(osym.id(), dests.len() - 1);
+                            dests.len() - 1
+                        }
+                    };
+                    let pi = dests[k].paths.len();
+                    dests[k].paths.push(SpecPath {
+                        slots: slots.clone(),
+                        cond,
+                        ifnone,
+                    });
+                    for (ii, inp) in ins.iter().enumerate() {
+                        if parallel && ii != opos {
+                            continue;
+                        }
+                        let sym = (inp.kind() == EK::NamedValue)
+                            .then(|| inp.referenced_symbol().map(|s| s.id()))
+                            .flatten();
+                        let found = sym.as_ref().and_then(|s| {
+                            dests[k]
+                                .srcs
+                                .iter()
+                                .position(|x| x.sym.as_ref() == Some(s) && x.edge == edge)
+                        });
+                        let si = match found {
+                            Some(si) => si,
+                            None => {
+                                let w = inp.expr_type().map_or(1, |t| t.bit_width().max(1)) as u32;
+                                let pty = self.out.types.bits(w, false, four);
+                                let tag = format!("{}.__Vpd.s{}", osym.name(), dests[k].srcs.len());
+                                let prev = self.spec_var(di, did, format!("{tag}.prev"), pty, None);
+                                let ts = self.spec_var(
+                                    di,
+                                    did,
+                                    format!("{tag}.ts"),
+                                    real,
+                                    Some(Const::Real(-1.0)),
+                                );
+                                dests[k].srcs.push(Src {
+                                    expr: *inp,
+                                    sym,
+                                    edge,
+                                    prev,
+                                    pty,
+                                    ts,
+                                });
+                                dests[k].srcs.len() - 1
+                            }
+                        };
+                        dests[k].legs.push(Leg { path: pi, src: si });
+                    }
+                }
+            }
+        }
+        let _ = EdgeKind::None;
+        for d in dests {
+            let k = self.infos[di].pdests.len();
+            self.infos[di].pdests.push(d);
+            self.infos[di].items.push(Item::PathSched(k));
+            self.infos[di].items.push(Item::PathLand(k));
+        }
+    }
+}

@@ -2,3 +2,4 @@
 **/*.rs.bk
 .claude/
 __pycache__/
+crates/carcilator/coverage.dat

@@ -81,7 +81,7 @@ Benches (harness builds, LRM default four-state, no flag; `perf stat -e instruct
 | HummingbirdV2-E203 nodelay `cmark` | did not finish (killed by the 30x bound at 2.28e12; two-state 8.02e12) | **7.864e11**, stdout identical to Verilator | 5.101e11 | **1.54x** |
 | VeeR-EL2 default `dhry` (TRST-fixed testbench `v8-xlive/work2`) | 4.97796e11 | 4.97795e11 (identical: EL2's census is 4 dynamic units before and after, nothing static to gain, nothing lost) | 4.98057e11 | 1.00x, stdout identical |
 | HammerBlade 2x1 `amoadd` | 7.4746e11 (v9-bench build) | 7.3741e11 (the design has no concurrent assertion; census `Timed: 25` unchanged, the 1.3% is the other commits of the base) | 4.098e11 (v9-bench) | 1.80x |
-| Caliptra default `hmac` | did not finish (killed by the bound) | CALIPTRA_PLACEHOLDER | CALIPTRA_VER | CALIPTRA_RATIO |
+| Caliptra default `hmac` | did not finish (killed by the bound) | 4.324e12 (finishes in 942 s cpu against 96 s; stdout differs from Verilator at the known `$urandom` line, as in both modes before) | 2.769e11 | 15.6x (not assertion bound, see below) |
 
 E203 census after: `483 of 25372 dynamic` (before: 481 `Timed` assertion units plus the clock generators and the two `Suspends`): the 481 X checkers are
 481 static clocked units each with one dormant Reactive reporting process; the profile has no `Kernel::run`/`check_waiter` left among the top

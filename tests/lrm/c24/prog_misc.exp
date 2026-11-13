@@ -1,0 +1,5 @@
+PASS 24.3.extern-program
+PASS 24.3.program-dotstar-ports
+PASS 24.3.program-interface-port
+PASS 24.7.exit-skips-rest
+PASS 24.7.exit-in-module-ignored

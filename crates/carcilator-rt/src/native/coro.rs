@@ -393,16 +393,18 @@ impl<W: 'static> Kernel<W> {
     }
 
     /// `$exit` by `tid`: end every thread of its program (a thread outside programs: ignored).
-    pub fn prog_exit(&mut self, tid: u32) {
+    /// Returns whether `tid` was in a program (and so is now dead).
+    pub fn prog_exit(&mut self, tid: u32) -> bool {
         let p = self.th[tid as usize].prog;
         if p == u32::MAX {
-            return;
+            return false;
         }
         for t in 0..self.th.len() as u32 {
             if self.th[t as usize].prog == p && self.th[t as usize].alive {
                 self.kill(t);
             }
         }
+        true
     }
 
     /// `disable fork`: kill every thread `tid` forked.

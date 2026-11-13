@@ -11,3 +11,15 @@ PASS dd.row-size-ranges
 PASS dd.row-sizes-vary
 # probe dd_unsat
 PASS dd.unsat-returns-0
+# probe qq_foreach
+PASS qq.foreach-values
+PASS qq.shape-kept
+# probe qq_sizes
+PASS qq.sizes-and-elements
+# probe mixed_shapes
+PASS mixed.foreach-values
+PASS mixed.shape-kept
+# probe fixed_inner_size_fixed
+PASS dq.fixed-rows-dynamic-outer
+# probe row_foreach_form
+PASS dd.nested-foreach-form

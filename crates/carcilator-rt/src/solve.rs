@@ -359,6 +359,8 @@ pub struct ArrDecl {
     /// The row lengths are random only when a constraint names one.
     pub rows: Option<u32>,
     pub is_rows: bool,
+    /// A row-length array of rows with a fixed size (`int a[$][3]`): every row has this length.
+    pub fixed_row: Option<u32>,
 }
 
 /// Flag in an argument's width: the argument is an array (`[len: u32][elements]`).
@@ -642,7 +644,11 @@ impl Prog {
             w.n(a.cur as i128);
             if a.rows.is_some() || a.is_rows {
                 // (the text of a program without such arrays is unchanged)
-                let code: i128 = if a.is_rows { 1 } else { 2 + a.rows.unwrap_or(0) as i128 };
+                let code: i128 = if a.is_rows {
+                    1 | ((a.fixed_row.map_or(0, |f| i128::from(f) + 1)) << 24)
+                } else {
+                    2 + a.rows.unwrap_or(0) as i128
+                };
                 w.n((a.mode.map_or(0, |m| m as i128 + 1)) | (code << 40));
             } else {
                 w.n(a.mode.map_or(-1, |m| m as i128));
@@ -714,16 +720,18 @@ impl Prog {
             let size_var = r.num()? as u32;
             let cur = r.num()? as u32;
             let m = r.num()?;
-            let (mode, rows, is_rows) = if m >= 1 << 40 {
+            let (mode, rows, is_rows, fixed_row) = if m >= 1 << 40 {
                 let code = m >> 40;
                 let low = m & ((1 << 40) - 1);
+                let is_rows = code & 0xff_ffff == 1;
                 (
                     (low > 0).then(|| (low - 1) as u32),
-                    (code >= 2).then(|| (code - 2) as u32),
-                    code == 1,
+                    (!is_rows).then(|| (code - 2) as u32),
+                    is_rows,
+                    (is_rows && code >> 24 > 0).then(|| ((code >> 24) - 1) as u32),
                 )
             } else {
-                ((m >= 0).then_some(m as u32), None, false)
+                ((m >= 0).then_some(m as u32), None, false, None)
             };
             p.arrays.push(ArrDecl {
                 w,
@@ -733,6 +741,7 @@ impl Prog {
                 mode,
                 rows,
                 is_rows,
+                fixed_row,
             });
         }
         if r.word()? == "1" {
@@ -3094,7 +3103,10 @@ impl Prob {
                 for j in 0..len {
                     let curv = match fixed_rows {
                         Some(rl) => rl.get(j).copied().unwrap_or(0) as Val,
-                        None => cur.get(j).copied().unwrap_or(0),
+                        None => match a.fixed_row {
+                            Some(m) => Val::from(m),
+                            None => cur.get(j).copied().unwrap_or(0),
+                        },
                     };
                     vars.push(VarInfo {
                         w: a.w,
@@ -3823,7 +3835,10 @@ fn solve_rows(inp: &Input<'_>, rng: &mut dyn Rng64, sizes: &mut [usize]) -> Opti
             None => {
                 let cur = array_cur(inp, k);
                 (0..n)
-                    .map(|i| cur.get(i).copied().unwrap_or(0).clamp(0, SIZE_CAP as Val) as usize)
+                    .map(|i| match a.fixed_row {
+                        Some(m) => m as usize,
+                        None => cur.get(i).copied().unwrap_or(0).clamp(0, SIZE_CAP as Val) as usize,
+                    })
                     .collect()
             }
         };

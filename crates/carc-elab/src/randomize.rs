@@ -140,6 +140,9 @@ pub(crate) struct RArr<'d> {
     pub via: Vec<SSym<'d>>,
     /// A multi-dimensional dynamic array or queue (`int a[][]`) is two solver arrays.
     pub jag: Option<JagRole>,
+    /// The members of an unpacked struct property that lead to the array (empty: the property
+    /// itself is the array).
+    pub fpath: Vec<u32>,
 }
 
 /// The role of a solver array that stands for (part of) a multi-dimensional array.
@@ -147,7 +150,7 @@ pub(crate) struct RArr<'d> {
 pub(crate) enum JagRole {
     /// The length of each row: its size variable is the number of rows. `inner_fixed`: the rows
     /// have a fixed size (`int a[$][3]`), so the lengths are never random.
-    Rows { inner_fixed: bool },
+    Rows { inner_fixed: Option<u32> },
     /// The elements of all the rows in order; `rows` is the number of the row-length array.
     Elems { rows: u32 },
 }
@@ -271,6 +274,7 @@ fn merge_nested<'d>(tab: &mut VarTab<'d>, m: SSym<'d>, h: SSym<'d>, inner: VarTa
                 && !a.assoc
                 && a.inner.is_none()
                 && a.jag.is_none()
+                && a.fpath.is_empty()
         })
         .collect();
     let k0 = tab.arrays.len() as u32;
@@ -656,7 +660,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     continue;
                 }
                 let tc = t.canonical();
-                if tc.is_unpacked_array() && self.add_jagged(&mut tab, m, pidx, &tc, randc) {
+                if tc.is_unpacked_array() && self.add_jagged(&mut tab, m, pidx, &tc, randc, vec![m.id()], Vec::new(), m.id()) {
                     continue;
                 }
                 if tc.is_unpacked_array() && self.add_elem_array(&mut tab, m, pidx, &t, stack) {
@@ -706,6 +710,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         inner: nested.map(|n| n.1),
                         via: Vec::new(),
                                             jag: None,
+                                            fpath: Vec::new(),
 });
                     tab.props.insert(
                         vec![m.id()],
@@ -878,6 +883,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         pidx: usize,
         tc: &sv_lang::Type<'d>,
         randc: bool,
+        key: Vec<SymbolId>,
+        fpath: Vec<u32>,
+        ekey: SymbolId,
     ) -> bool {
         if tc.is_associative_array() || randc {
             return false;
@@ -894,6 +902,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return false;
         }
         // a fixed dimension must be zero based and ascending (`[n]`): its positions are indices
+        let el_range = |t: &sv_lang::Type<'d>| {
+            let r = t.fixed_unpacked_array_range();
+            (r.left, r.right)
+        };
         let zero_based = |t: &sv_lang::Type<'d>| {
             let r = t.fixed_unpacked_array_range();
             r.left == 0 && r.right >= 0 && (r.right as u32) < 4096
@@ -912,7 +924,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         tab.prop_syms.push(m);
         if leaf.canonical().is_enum() {
-            tab.enums.insert(m.id(), enum_values(&leaf));
+            tab.enums.insert(ekey.clone(), enum_values(&leaf));
         }
         let k_rows = tab.arrays.len() as u32;
         let size_var = tab.vars.len() as u32;
@@ -927,8 +939,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 randc: false,
                 size_of: Some(k),
                 via: Vec::new(),
-                fpath: Vec::new(),
-                ekey: m.id(),
+                fpath: fpath.clone(),
+                ekey: ekey.clone(),
             });
         }
         tab.arrays.push(RArr {
@@ -940,13 +952,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             assoc: false,
             steps: Vec::new(),
             fixed: !outer_dyn,
-            ekey: m.id(),
+            ekey: ekey.clone(),
             group: usize::MAX,
             inner: None,
             via: Vec::new(),
             jag: Some(JagRole::Rows {
-                inner_fixed: !inner_dyn,
+                inner_fixed: (!inner_dyn).then(|| dim_len(el_range(&el))),
             }),
+            fpath: fpath.clone(),
         });
         tab.arrays.push(RArr {
             prop: m,
@@ -957,14 +970,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             assoc: false,
             steps: Vec::new(),
             fixed: true,
-            ekey: m.id(),
+            ekey: ekey.clone(),
             group: usize::MAX,
             inner: None,
             via: Vec::new(),
             jag: Some(JagRole::Elems { rows: k_rows }),
+            fpath: fpath.clone(),
         });
         tab.props.insert(
-            vec![m.id()],
+            key,
             RProp {
                 col: false,
                 first: size_var,
@@ -1118,6 +1132,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 inner: None,
                 via: Vec::new(),
                             jag: None,
+                            fpath: Vec::new(),
 });
             tab.props.insert(
                 leaf.key.clone(),
@@ -1150,6 +1165,83 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             queue,
             cls,
         });
+        true
+    }
+
+    /// A member `f` of an unpacked struct property that is a dynamic array, queue or associative
+    /// array of integral values (or a two-dimensional one, see [`Self::add_jagged`]): solver
+    /// arrays like those of a property, reached through the members `fpath`.
+    #[allow(clippy::too_many_arguments)]
+    fn add_member_array(
+        &mut self,
+        tab: &mut VarTab<'d>,
+        m: SSym<'d>,
+        pidx: usize,
+        f: SSym<'d>,
+        fc: &sv_lang::Type<'d>,
+        randc: bool,
+        key: Vec<SymbolId>,
+        fpath: Vec<u32>,
+    ) -> bool {
+        if self.add_jagged(tab, m, pidx, fc, randc, key.clone(), fpath.clone(), f.id()) {
+            return true;
+        }
+        let Some(el) = fc.element_type() else {
+            return false;
+        };
+        let Some((w, signed)) = geom(&el) else {
+            return false;
+        };
+        if w > MAXW || randc || el.canonical().is_unpacked_array() {
+            return false;
+        }
+        if !(fc.is_queue() || fc.is_dynamically_sized_array() || fc.is_associative_array()) {
+            return false;
+        }
+        if el.canonical().is_enum() {
+            tab.enums.insert(f.id(), enum_values(&el));
+        }
+        let k = tab.arrays.len() as u32;
+        let size_var = tab.vars.len() as u32;
+        tab.vars.push(RVar {
+            prop: m,
+            pidx,
+            path: Vec::new(),
+            w: 32,
+            signed: false,
+            randc: false,
+            size_of: Some(k),
+            via: Vec::new(),
+            fpath: fpath.clone(),
+            ekey: f.id(),
+        });
+        tab.arrays.push(RArr {
+            prop: m,
+            pidx,
+            w,
+            signed,
+            size_var,
+            assoc: fc.is_associative_array(),
+            steps: Vec::new(),
+            fixed: false,
+            ekey: f.id(),
+            group: usize::MAX,
+            inner: None,
+            via: Vec::new(),
+            jag: None,
+            fpath,
+        });
+        tab.props.insert(
+            key,
+            RProp {
+                col: false,
+                first: size_var,
+                dyn_arr: Some(k),
+                dims: Vec::new(),
+                w,
+                signed,
+            },
+        );
         true
     }
 
@@ -1192,6 +1284,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 continue;
             }
             let Some((dims, el)) = fixed_dims(&ft) else {
+                // a dynamic array, queue or associative array member
+                if fc.is_unpacked_array()
+                    && self.add_member_array(tab, m, pidx, f, &fc, randc, k.clone(), fp.clone())
+                {
+                    continue;
+                }
                 tab.unsupported
                     .push(format!("{}.{} ({})", m.name(), f.name(), ft.to_sv_string()));
                 continue;
@@ -2987,6 +3085,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             mode: Some(off),
             rows: None,
             is_rows: false,
+            fixed_row: None,
         });
         pb.tab.arrays.push(RArr {
             prop,
@@ -3002,6 +3101,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             inner: None,
             via: Vec::new(),
                     jag: None,
+                    fpath: Vec::new(),
 });
         pb.key_arrs.insert(k, kk);
         Some(kk)
@@ -4517,6 +4617,13 @@ pub(crate) fn rand_method<'d>(
         let Some((_, fid, fty)) = field_of(&lw, prop) else {
             continue;
         };
+        let fp = pb.tab.arrays[k].fpath.clone();
+        let (aplace, fty) = if fp.is_empty() {
+            (Place::ClassField(this, fid), fty)
+        } else {
+            let pl = lw.elem_place(this, Fld::Inst(fid), &fp, &[]);
+            (pl, leaf_type(&mut lw, fty, &fp))
+        };
         let ani = {
             let ids: Vec<SymbolId> = pb.tab.arrays[k].via.iter().map(|h| h.id()).collect();
             nested_ids
@@ -4541,16 +4648,18 @@ pub(crate) fn rand_method<'d>(
             lw.b.read(Place::Local(tmp), fty)
         } else if let Some(role) = pb.tab.arrays[k].jag {
             match role {
-                JagRole::Rows { .. } => lw.jag_rows_gather(&Place::ClassField(this, fid), fty),
-                JagRole::Elems { .. } => lw.jag_elems_gather(&Place::ClassField(this, fid), fty),
+                JagRole::Rows { .. } => lw.jag_rows_gather(&aplace, fty),
+                JagRole::Elems { .. } => lw.jag_elems_gather(&aplace, fty),
             }
         } else if pb.tab.arrays[k].inner.is_some() {
-            lw.assoc2_gather(&Place::ClassField(this, fid), fty)
+            lw.assoc2_gather(&aplace, fty)
         } else if pb.tab.arrays[k].assoc {
-            lw.assoc_gather(&Place::ClassField(this, fid), fty)
+            lw.assoc_gather(&aplace, fty)
         } else if !pb.tab.arrays[k].steps.is_empty() {
             let steps = pb.tab.arrays[k].steps.clone();
-            lw.col_gather(&Place::ClassField(this, fid), fty, &steps, w)
+            lw.col_gather(&aplace, fty, &steps, w)
+        } else if !fp.is_empty() {
+            lw.b.read(aplace.clone(), fty)
         } else {
             lw.this_read(this, fid, fty)
         };
@@ -4563,19 +4672,19 @@ pub(crate) fn rand_method<'d>(
         pb.args.push(arr_v);
         let cur = (pb.args.len() - 1) as u32;
         let mut mode = prop_mode.get(&(ani.unwrap_or(usize::MAX), pidx)).copied();
-        let (rows, is_rows) = match pb.tab.arrays[k].jag {
+        let (rows, is_rows, fixed_row) = match pb.tab.arrays[k].jag {
             Some(JagRole::Rows { inner_fixed }) => {
-                if inner_fixed {
+                if inner_fixed.is_some() {
                     // fixed-size rows: the lengths never change
                     let z = lw.b.uint(1, 0);
                     if let K::Arg(i) = lw.state_arg(&mut pb, z, 1, false).k {
                         mode = Some(i);
                     }
                 }
-                (None, true)
+                (None, true, inner_fixed)
             }
-            Some(JagRole::Elems { rows }) => (Some(rows), false),
-            None => (None, false),
+            Some(JagRole::Elems { rows }) => (Some(rows), false, None),
+            None => (None, false, None),
         };
         pb.prog.arrays.push(carcilator_rt::solve::ArrDecl {
             w,
@@ -4585,6 +4694,7 @@ pub(crate) fn rand_method<'d>(
             mode,
             rows,
             is_rows,
+            fixed_row,
         });
     }
     // a random enum takes only its members
@@ -5063,6 +5173,13 @@ pub(crate) fn rand_method<'d>(
             let Some((_, fid, fty)) = field_of(&lw, prop) else {
                 continue;
             };
+            let fp = pb.tab.arrays[k].fpath.clone();
+            let (aplace, fty) = if fp.is_empty() {
+                (Place::ClassField(this, fid), fty)
+            } else {
+                let pl = lw.elem_place(this, Fld::Inst(fid), &fp, &[]);
+                (pl, leaf_type(&mut lw, fty, &fp))
+            };
             if group != usize::MAX {
                 // the columns of an array of structs or handles are stored together
                 if !scattered.contains(&group) {
@@ -5074,18 +5191,18 @@ pub(crate) fn rand_method<'d>(
             match pb.tab.arrays[k].jag {
                 Some(JagRole::Rows { .. }) => {
                     let wl = pb.tab.arrays[k + 1].w;
-                    lw.jag_scatter(&Place::ClassField(this, fid), fty, k as u32, wl, res);
+                    lw.jag_scatter(&aplace, fty, k as u32, wl, res);
                     continue;
                 }
                 Some(JagRole::Elems { .. }) => continue,
                 None => {}
             }
             if pb.tab.arrays[k].inner.is_some() {
-                lw.assoc2_scatter(&Place::ClassField(this, fid), fty, k as u32, w, res);
+                lw.assoc2_scatter(&aplace, fty, k as u32, w, res);
                 continue;
             }
             if pb.tab.arrays[k].assoc {
-                lw.assoc_scatter(&Place::ClassField(this, fid), fty, k as u32, w, res);
+                lw.assoc_scatter(&aplace, fty, k as u32, w, res);
                 continue;
             }
             let v = lw.sys_emit(
@@ -5106,7 +5223,7 @@ pub(crate) fn rand_method<'d>(
                     });
                 }
                 None => {
-                    lw.b.write(Place::ClassField(this, fid), v, WriteKind::Blocking);
+                    lw.b.write(aplace.clone(), v, WriteKind::Blocking);
                 }
             }
         }
@@ -5567,6 +5684,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     mode: None,
                     rows: None,
                     is_rows: false,
+                    fixed_row: None,
                 });
                 pb.tab.arrays.push(RArr {
                     prop: sym,
@@ -5582,6 +5700,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     inner: None,
                     via: Vec::new(),
                                     jag: None,
+                                    fpath: Vec::new(),
 });
                 pb.tab.props.insert(
                     vec![sym.id()],

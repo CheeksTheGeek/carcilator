@@ -1,0 +1,10 @@
+# probe struct_dyn
+PASS struct.dyn-and-queue-members
+PASS struct.shape-kept
+# probe struct_dyn_size
+PASS struct.dyn-member-size
+# probe struct_assoc
+PASS struct.assoc-member
+# probe struct_mixed
+PASS struct.fixed-outer-dynamic-rows
+PASS struct.rows-shape-kept

@@ -30,6 +30,10 @@ static PLI_INT32 probe(p_cb_data d) {
   CHK("37.14.high-conn-constant", cen && ty(vpi_handle(vpiHighConn, cen)) == vpiConstant);
   CHK("37.14.high-conn-bit-select", pen && ty(vpi_handle(vpiHighConn, pen)) == vpiBitSelect);
   CHK("37.14.conn-by-name", pa && vpi_get(vpiConnByName, pa) == 1);
+  vpiHandle up = V("t.up"), ui = V("t.ui"), uw = V("t.uw");
+  CHK("37.14.conn-positional-is-not-by-name", port(up, 0) && vpi_get(vpiConnByName, port(up, 0)) == 0 && vpi_get(vpiConnByName, port(up, 2)) == 0);
+  CHK("37.14.conn-implicit-by-name", port(ui, 0) && vpi_get(vpiConnByName, port(ui, 0)) == 1 && vpi_get(vpiConnByName, port(ui, 3)) == 1);
+  CHK("37.14.conn-wildcard-by-name", port(uw, 0) && vpi_get(vpiConnByName, port(uw, 0)) == 1 && vpi_get(vpiConnByName, port(uw, 1)) == 1);
   vpi_control(vpiFinish, 0);
   return 0;
 }

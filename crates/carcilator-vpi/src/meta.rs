@@ -124,6 +124,14 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
     }
 }
 
+/// `vpiConnByName` / `vpiExplicitName` of port `name` of instance `scope` (the elaborator records
+/// a `#name` / `!name` entry of the connection table for each port with the property).
+pub fn port_flag(t: &vpi::Table, prop: i32, scope: usize, name: &str) -> i32 {
+    let key = format!("{}{name}", if prop == vpiConnByName { '#' } else { '!' });
+    let sc = &t.scopes[scope].name;
+    i32::from(t.conns.iter().any(|(n, p, _)| n == sc && *p == key))
+}
+
 /// What instance scope `scope` connected to its port `port`: an interface instance, a variable of
 /// the parent, or a constant.
 fn port_actual(t: &vpi::Table, scope: usize, port: &str) -> vpiHandle {
@@ -247,6 +255,12 @@ pub fn get(prop: i32, kind: &Kind) -> Option<i32> {
     let o = info(&t, kind)?;
     if prop == vpiType {
         return Some(o.ty);
+    }
+    if matches!(prop, vpiConnByName | vpiExplicitName)
+        && o.ty == vpiPort
+        && let Kind::Obj { scope, .. } = kind
+    {
+        return Some(port_flag(&t, prop, *scope, o.name.as_deref()?));
     }
     o.ints.iter().find(|i| i.0 == prop).map(|i| i.1)
 }

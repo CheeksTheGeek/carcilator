@@ -10,5 +10,9 @@ module t;
   logic [3:0] n;
   child u (.a(w), .y(q), .en(w[0]), .io());
   mid m (.mi(w), .mo(n));
+  logic [3:0] a; wire [3:0] y; logic en;
+  child up (w, q, w[0], );
+  child ui (.a, .y, .en, .io());
+  child uw (.*, .io());
   initial #10 $finish;
 endmodule

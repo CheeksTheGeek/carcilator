@@ -12,3 +12,6 @@ PASS 37.14.high-conn-unconnected-null
 PASS 37.14.high-conn-constant
 PASS 37.14.high-conn-bit-select
 PASS 37.14.conn-by-name
+PASS 37.14.conn-positional-is-not-by-name
+PASS 37.14.conn-implicit-by-name
+PASS 37.14.conn-wildcard-by-name

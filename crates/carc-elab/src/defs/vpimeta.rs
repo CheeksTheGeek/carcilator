@@ -424,7 +424,46 @@ impl<'d> P1<'d> {
     /// `vpiHighConn` (37.14 detail 3) reaches it.
     pub(super) fn vpi_conns(&mut self, inst: SSym<'d>, child: carc_ir::InstId, body: SSym<'d>) {
         use carc_ir::Idx;
-        for pc in inst.instance_port_connections() {
+        // How the connection list is written (37.14 `vpiConnByName`): positional entries first.
+        let (mut ordered, mut wild, mut named) = (0usize, false, Vec::<String>::new());
+        if let Some(n) = self.trees.iter().find_map(|t| inst.syntax(t)) {
+            for d in n.descendants() {
+                match format!("{:?}", d.kind()).as_str() {
+                    "OrderedPortConnection" => ordered += 1,
+                    "WildcardPortConnection" => wild = true,
+                    "NamedPortConnection" => {
+                        let txt = d.text();
+                        if let Some((_, r)) = txt.split_once('.') {
+                            named.push(
+                                r.trim_start()
+                                    .chars()
+                                    .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
+                                    .collect(),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (pi, pc) in inst.instance_port_connections().enumerate() {
+            let pname = pc.port().name().to_string();
+            let by_name = pi >= ordered && (named.contains(&pname) || wild);
+            for (flag, on) in [
+                ("#", by_name),
+                (
+                    "!",
+                    pc.port().kind() == YK::Port && pc.port().port_internal_expr().is_some(),
+                ),
+            ] {
+                if on {
+                    self.out.vpi.conns.push(carc_ir::VpiConn {
+                        inst: child.index() as u32,
+                        port: format!("{flag}{pname}"),
+                        var: String::new(),
+                    });
+                }
+            }
             // An interface port is connected to an interface instance (resolved to the
             // instance's scope once every instance exists: `vpi_resolve_ifc`).
             if pc.port().kind() == YK::InterfacePort {

@@ -879,8 +879,12 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
         }
         vpiPortType if matches!(kind, Some(Kind::Port(_))) && lrm() => return vpiPort,
         vpiConnByName | vpiExplicitName if matches!(kind, Some(Kind::Port(_))) && lrm() => {
-            // Ports are not kept with their connection syntax: positional and implicit names.
-            return 0;
+            let Some(Kind::Port(vi)) = &kind else {
+                return 0;
+            };
+            return vpi::table().map_or(0, |t| {
+                crate::meta::port_flag(&t, property, t.vars[*vi].scope, &t.vars[*vi].name)
+            });
         }
         vpiDirection | vpiScalar | vpiVector | vpiSize | vpiSigned
             if matches!(kind, Some(Kind::Port(_) | Kind::IoDecl(_))) =>

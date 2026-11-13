@@ -4859,7 +4859,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let mut ms = Vec::new();
         crate::defs::flatten(body, "", &mut ms);
-        let nsubs = ms.iter().filter(|(m, _)| m.kind() == YK::Subroutine).count();
+        let nsubs = ms
+            .iter()
+            .filter(|(m, _)| m.kind() == YK::Subroutine)
+            .count();
         let k = ms
             .iter()
             .filter(|(m, _)| crate::covergroup::inst_sampler(*m))

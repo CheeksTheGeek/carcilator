@@ -4953,7 +4953,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let zero = self.b.sint(32, 0);
         self.b.write(Place::Local(res_l), zero, WriteKind::Blocking);
         let join = self.b.new_block();
-        let impls = self.cx.classes.implementors.get(&cid).cloned().unwrap_or_default();
+        let impls = self
+            .cx
+            .classes
+            .implementors
+            .get(&cid)
+            .cloned()
+            .unwrap_or_default();
         for c in impls {
             let Some(slot) = self.cx.classes.rand_slot.get(&c).copied() else {
                 continue;

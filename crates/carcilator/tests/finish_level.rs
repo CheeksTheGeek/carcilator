@@ -20,7 +20,9 @@ fn run_sv(native: bool, flags: &[&str], sv: &str) -> String {
         ));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
-    let sv = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sv").join(sv);
+    let sv = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/sv")
+        .join(sv);
     let mut c = Command::new(env!("CARGO_BIN_EXE_carcilator"));
     c.current_dir(&tmp).env("LC_ALL", "C");
     if native {
@@ -80,7 +82,10 @@ fn fatal_level_zero_prints_only_the_message() {
         assert!(out.contains("%Fatal"), "native={native}: {out}");
         assert!(out.contains("level zero"), "native={native}: {out}");
         assert!(!out.contains("Verilog $stop"), "native={native}: {out}");
-        assert!(!out.contains("S i m u l a t i o n"), "native={native}: {out}");
+        assert!(
+            !out.contains("S i m u l a t i o n"),
+            "native={native}: {out}"
+        );
         let one = run_sv(native, &[], "fatal_level1.sv");
         assert!(one.contains("Verilog $stop"), "native={native}: {one}");
     }

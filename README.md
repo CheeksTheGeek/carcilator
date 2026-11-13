@@ -1,9 +1,88 @@
 # Carcilator
 
-A Verilator-style transpile-then-compile SystemVerilog simulator written in Rust. It uses [slang](https://sv-lang.com)
-(through the `sv-lang` Rust bindings) as its front end, ports Verilator's elaboration, optimisation and scheduling
-passes, and emits Rust instead of C++.
+A SystemVerilog simulator written in Rust. Like Verilator, it compiles the design ahead of time into a native
+program; unlike Verilator, it emits Rust, and its default model is the full **IEEE 1800-2023 four-state** semantics
+(X and Z are kept, not turned into 0) with the standard's stratified event scheduler.
 
-Design: [`docs/design.md`](docs/design.md). Plan: [`docs/superpowers/plans/`](docs/superpowers/plans/).
+```
+SystemVerilog ──slang (sv-lang)──► CIR ──optimise / schedule──► generated Rust crates ──rustc──► native model
+                                    │
+                                    └──► reference interpreter (the oracle the native code is checked against)
+```
 
-Licensed under LGPL-3.0-only OR Artistic-2.0, like Verilator, from which its passes are ported.
+## Goals
+
+1. **Compliance:** IEEE 1800-2023, with the standard (not another simulator) as the oracle, in the native generated
+   code. Per-clause status lives in [`docs/lrm/`](docs/lrm/).
+2. **Speed:** the default single build (four-state, LRM-exact, no profile-guided build, no per-design tuning) faster
+   than Verilator's two-state model on the [RTLMeter](https://github.com/verilator/rtlmeter) designs.
+
+## Status (2026-11)
+
+**Compliance.** The clause map has about 3 500 rule rows. Native verdicts: about 3 050 pass, 130 partial,
+60 fail, 70 untested, 150 not applicable. Chapters 16-21 (assertions, coverage, randomization, system tasks,
+I/O), 24, 28, 30-32 (gate level, specify, SDF, timing checks) and the VPI chapters are largely covered.
+
+**Speed** against Verilator's two-state model; ours is the default four-state build, the same binary configuration
+for every design:
+
+| design | instructions vs Verilator | time (cycles) vs Verilator |
+|---|---|---|
+| VeeR EH2 asic | 0.52x | 0.86-0.88x |
+| VeeR EL2 | ~0.97x | ~0.96x |
+| XuanTie E902 | ~1.0x | ~1.05x |
+| XuanTie C906 | ~1.0x | 1.7-2.5x |
+| VeeR EH1 asic / hiperf | 1.27x / 1.38x | 1.72x / 1.61x |
+| Vortex mini | 1.61-1.70x | |
+| OpenPiton 1x1 | 1.29x per dhry iteration | 1.3-2.1x |
+| BlackParrot 1x1 | ~2.1x | |
+
+Our `--two-state` build is already below Verilator on most configurations; the remaining gap is the cost of
+four-state values (genuine X that the standard requires to persist) and of executed code size. Measurement notes and
+the per-change history are in [`docs/spikes/`](docs/spikes/) and [`docs/bench/`](docs/bench/).
+
+## Building
+
+Requires the Rust toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml) and the `sv-lang` crate (slang
+bindings).
+
+```sh
+cargo build --release -p carcilator
+```
+
+## Usage
+
+The command line follows Verilator's:
+
+```sh
+carcilator --binary --timing --Mdir obj_dir top.sv   # native model: obj_dir/Vtop
+./obj_dir/Vtop
+
+carcilator --interp --binary --Mdir obj_dir top.sv   # reference interpreter instead of native code
+carcilator --two-state ...                           # Verilator's two-state value model
+```
+
+Models can be driven from Rust (see [`docs/rust-api.md`](docs/rust-api.md) and [`docs/model-api.md`](docs/model-api.md));
+DPI-C and VPI are available through C ABIs ([`docs/dpi.md`](docs/dpi.md), [`docs/vpi.md`](docs/vpi.md)).
+
+## Repository layout
+
+| path | contents |
+|---|---|
+| `crates/carcilator` | the command-line driver |
+| `crates/carc-front`, `carc-elab` | slang front end and elaboration to CIR |
+| `crates/carc-ir`, `carc-analyze`, `carc-opt`, `carc-schedule` | CIR, analyses, optimiser, static scheduling |
+| `crates/carc-codegen-native` | CIR to standalone Rust models |
+| `crates/carc-interp` | reference interpreter (four-state values, stratified scheduler) |
+| `crates/carcilator-rt`, `carcilator-trace`, `carcilator-dpi`, `carcilator-vpi` | runtime, waveform writers (VCD/FST/SAIF), DPI-C and VPI ABIs |
+| `crates/carc-ast`, `carc-passes`, `carc-sched`, `carc-emit`, ... | first-generation port of Verilator's passes, kept as reference |
+| `tests/` | LRM probes (`tests/lrm`), interpreter fixtures, Verilator regression data |
+| `test_regress_rs/` | Rust harness for Verilator's regression tests |
+| `tools/bench/` | RTLMeter harness and profiling scripts |
+| `xtask/` | `cargo xtask regress` and other developer commands |
+| `docs/` | design, semantics and measurement notes ([index](docs/README.md)) |
+
+## License
+
+LGPL-3.0-only OR Artistic-2.0, like Verilator, from which parts are ported. See
+[`LGPL-3.0-only.txt`](LGPL-3.0-only.txt) and [`Artistic-2.0.txt`](Artistic-2.0.txt).

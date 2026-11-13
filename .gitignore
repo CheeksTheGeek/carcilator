@@ -3,3 +3,4 @@
 .claude/
 __pycache__/
 crates/carcilator/coverage.dat
+out[0-9]*/

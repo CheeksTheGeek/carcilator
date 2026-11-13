@@ -65,6 +65,17 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// `CARC_NO_XCONST=1` (generation time): constants with an X/Z bit are not used (the pre-v9-xconst rule).
+fn xconst_off() -> bool {
+    std::env::var_os("CARC_NO_XCONST").is_some()
+}
+
+/// `CARC_XCONST_UNSAFE=1`: keep an X-valued variable constant although a write stores something else. Exists only so the
+/// reducer can show it detects the unsound rule (it must go red); never set it otherwise.
+fn xconst_unsafe() -> bool {
+    std::env::var_os("CARC_XCONST_UNSAFE").is_some()
+}
+
 /// Options.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
@@ -201,6 +212,8 @@ struct Scan {
     /// Read by an `always @*`, directly or through the functions it calls. If a call cannot be
     /// followed every variable is.
     implicit_read: Vec<bool>,
+    /// Written through `v[i]` somewhere (a place of one element of an unpacked array).
+    elem_written: Vec<bool>,
 }
 
 fn is_comb_proc(p: &Process) -> bool {
@@ -251,6 +264,7 @@ fn scan(def: &Definition) -> Scan {
         body_reads: vec![Vec::new(); nb],
         body_implicit: vec![false; nb],
         implicit_read: vec![false; nv],
+        elem_written: vec![false; nv],
     };
     // users of each body
     let mut users = vec![0u32; nb];
@@ -313,6 +327,23 @@ fn scan(def: &Definition) -> Scan {
                             };
                             s.nwrites[v.index()] += 1;
                             s.partial[v.index()] = true;
+                            if s.writers[v.index()].last() != Some(&bi.index()) {
+                                s.writers[v.index()].push(bi.index());
+                            }
+                        }
+                        // one element of an unpacked array (constant-X folding of arrays, lane v9-xconst)
+                        Place::Index(base, _)
+                            if matches!(**base, Place::Var(_))
+                                && matches!(
+                                    kind,
+                                    WriteKind::Blocking | WriteKind::NonBlocking { .. }
+                                ) =>
+                        {
+                            let Place::Var(v) = **base else {
+                                unreachable!()
+                            };
+                            s.nwrites[v.index()] += 1;
+                            s.elem_written[v.index()] = true;
                             if s.writers[v.index()].last() != Some(&bi.index()) {
                                 s.writers[v.index()].push(bi.index());
                             }
@@ -399,6 +430,16 @@ fn subst_reads(body: &mut Body, types: &TypeTable, def: &Definition, val: &[Opti
     for blk in blocks.iter() {
         for &v in &blk.ops {
             let vd = &mut values[v];
+            if let Op::Read(Place::Index(base, _)) = &vd.op
+                && let Place::Var(x) = &**base
+                && let Some(c) = &val[x.index()]
+                && elem_bits(types, def.vars[*x].ty).is_some_and(|i| i.width == c.width)
+                && types.bits_info(vd.ty).is_some_and(|i| i.width == c.width)
+            {
+                vd.op = Op::Const(Const::Bits(c.clone()));
+                n += 1;
+                continue;
+            }
             if let Op::Read(Place::Var(x)) = &vd.op
                 && let Some(c) = &val[x.index()]
                 && types.bits_info(vd.ty).is_some_and(|i| i.width == c.width)
@@ -412,6 +453,14 @@ fn subst_reads(body: &mut Body, types: &TypeTable, def: &Definition, val: &[Opti
         }
     }
     n
+}
+
+/// The element type of a one-dimensional unpacked array of bit vectors.
+fn elem_bits(types: &TypeTable, ty: TypeId) -> Option<BitsInfo> {
+    match types.get(ty) {
+        Type::Unpacked { elem, .. } => types.bits_info(*elem),
+        _ => None,
+    }
 }
 
 fn eval_body(
@@ -440,6 +489,10 @@ fn eval_body(
                 Op::Write { place, value, kind } => {
                     let (v, part, known) = match place {
                         Place::Var(v) => (*v, None, true),
+                        Place::Index(base, _) => match **base {
+                            Place::Var(v) if cand[v.index()] => (v, None, true),
+                            _ => continue,
+                        },
                         Place::Slice(base, lsb, w, _) => match **base {
                             Place::Var(v) => match body.const_value(*lsb) {
                                 Some(o) if o <= u32::MAX as u64 => (v, Some((o as u32, *w)), true),
@@ -453,7 +506,10 @@ fn eval_body(
                     if !cand[v.index()] {
                         continue;
                     }
-                    let vw = types.bits_info(def.vars[v].ty).map_or(0, |i| i.width);
+                    let vw = types
+                        .bits_info(def.vars[v].ty)
+                        .or_else(|| elem_bits(types, def.vars[v].ty))
+                        .map_or(0, |i| i.width);
                     let w = part.map_or(vw, |(_, w)| w);
                     let c = match &body.values[*value].op {
                         Op::Const(Const::Bits(cb)) if known => (cb.width == w).then(|| norm(cb)),
@@ -493,6 +549,21 @@ fn edge_fires(edge: Edge, from: &Cv, to: &Cv) -> bool {
         Edge::Neg => b0(from) == 1 && b0(to) == 0,
         Edge::Event => true,
     }
+}
+
+/// A four-state `wire` with no initialiser and no write at all.
+fn undriven_net(d: &Design, v: &Var, nwrites: u32, nwriters: usize) -> bool {
+    nwrites == 0
+        && nwriters == 0
+        && v.init.is_none()
+        && matches!(
+            &v.kind,
+            VarKind::Net {
+                resolution: Resolution::Wire,
+                ..
+            }
+        )
+        && d.types.bits_info(v.ty).is_some_and(|i| i.four_state)
 }
 
 fn default_init(d: &Design, ty: TypeId, w: u32) -> Cv {
@@ -645,20 +716,64 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
     let pinned = sens_pinned(def);
     let mut init: Vec<Option<Cv>> = vec![None; nv];
     let mut cand = vec![false; nv];
+    let mut arr = vec![false; nv];
+    let mut kind_hist: std::collections::BTreeMap<(String, usize), usize> = Default::default();
     for (vid, v) in def.vars.iter_enumerated() {
         let i = vid.index();
         let Some(bi) = types.bits_info(v.ty) else {
+            // A one-dimensional unpacked array of four-state elements that starts at X (LRM 6.8) and is only ever
+            // written X is constant X. Only all-X: an out-of-range read of a four-state array is X (LRM 7.4.6),
+            // which equals the constant only then.
+            if !xconst_off()
+                && d.x_initial
+                && let Some(eb) = elem_bits(types, v.ty)
+                && eb.four_state
+                && matches!(v.kind, VarKind::Variable { .. })
+                && v.init.is_none()
+                && !sc.bad[i]
+                && !(v.attrs.public || v.attrs.public_rd || v.attrs.forceable || v.attrs.proc_tri)
+            {
+                let mut c = Cv::zero(eb.width);
+                c.unknown.iter_mut().for_each(|x| *x = u64::MAX);
+                c.normalize();
+                init[i] = Some(c);
+                cand[i] = true;
+                arr[i] = true;
+                rep.eligible += 1;
+            }
             continue;
         };
+        if sc.elem_written[i] {
+            // a bit or element select write of a packed vector: not handled
+            rep.skipped_bad += 1;
+            continue;
+        }
         let kind_ok = match &v.kind {
             VarKind::Param { .. } => false,
-            VarKind::Port { dir } => *dir == PortDir::Output && sc.nwrites[i] == 1,
+            VarKind::Port { dir } => {
+                // An input of a child (flattened) is driven by exactly one connection; a top input is written
+                // from outside the IR (no write here), so it never reaches `nwrites == 1`.
+                (*dir == PortDir::Output || (*dir == PortDir::Input && !xconst_off()))
+                    && sc.nwrites[i] == 1
+            }
             VarKind::Net { resolution, .. } => {
-                *resolution == Resolution::Wire && sc.nwrites[i] == 1 && sc.writers[i].len() == 1
+                *resolution == Resolution::Wire
+                    && ((sc.nwrites[i] == 1 && sc.writers[i].len() == 1)
+                        // a net nothing drives is z for the whole run (LRM 6.6)
+                        || (undriven_net(d, v, sc.nwrites[i], sc.writers[i].len()) && !xconst_off()))
             }
             VarKind::Variable { .. } => true,
         };
         if !kind_ok {
+            if opts.log {
+                let k = match &v.kind {
+                    VarKind::Port { dir } => format!("port {dir:?}"),
+                    VarKind::Net { resolution, .. } => format!("net {resolution:?}"),
+                    VarKind::Param { .. } => "param".into(),
+                    VarKind::Variable { .. } => "var".into(),
+                };
+                *kind_hist.entry((k, sc.nwrites[i].min(3) as usize)).or_insert(0usize) += 1;
+            }
             rep.skipped_kind += 1;
             continue;
         }
@@ -670,6 +785,13 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
             continue;
         }
         let c = match v.init {
+            None if undriven_net(d, v, sc.nwrites[i], sc.writers[i].len()) => {
+                let mut z = Cv::zero(bi.width);
+                z.value.iter_mut().for_each(|x| *x = u64::MAX);
+                z.unknown.iter_mut().for_each(|x| *x = u64::MAX);
+                z.normalize();
+                Some(z)
+            }
             None => Some(default_init(d, v.ty, bi.width)),
             Some(b) => {
                 let mut body = def.bodies[b].clone();
@@ -694,18 +816,27 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
         if let Some(c) = c {
             if c.has_unknown() {
                 rep.skipped_unknown += 1;
-                continue;
+                // Constant-X folding (lane v9-xconst): a variable that starts at X (LRM 6.8, Table 6-7)
+                // and is only ever written X is the constant X; F facts only (the settle of a K fact
+                // to an X/Z value could fire an edge or change event, see `edge_fires`).
+                if xconst_off() {
+                    continue;
+                }
             }
             init[i] = Some(c);
             cand[i] = true;
             rep.eligible += 1;
         }
     }
+    if opts.log {
+        eprintln!("carc-seqconst: kind-skipped (kind, writes capped at 3): {kind_hist:?}");
+    }
     rep.f_assumed = rep.eligible;
     // K eligibility: every writer is the body of a comb process; no cycles among them
     let mut k_elig: Vec<bool> = (0..nv)
         .map(|i| {
             cand[i]
+                && !arr[i]
                 && !sc.writers[i].is_empty()
                 && sc.writers[i].iter().all(|&b| sc.body_comb[b])
                 && !sc.partial[i]
@@ -826,7 +957,7 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
                     }
                 }
             }
-            if !all_init {
+            if !all_init && !(ini.has_unknown() && xconst_unsafe()) {
                 f_alive[v] = false;
             }
             let mut newv: Option<Cv> = None;
@@ -866,6 +997,65 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
         queue = next;
     }
 
+    if let Some(pat) = std::env::var_os("CARC_SEQCONST_WHY") {
+        let pat = pat.to_string_lossy().to_string();
+        let mut shown = 0;
+        for v in 0..nv {
+            let name = def.vars[VarId::new(v)].name.as_str();
+            if !cand[v] || val[v].is_some() || !name.contains(&pat) || shown >= 40 {
+                continue;
+            }
+            shown += 1;
+            let mut why = Vec::new();
+            for &b in &sc.writers[v] {
+                for w in contrib[b].as_ref().into_iter().flat_map(|e| e.writes.iter()) {
+                    if w.var == v {
+                        why.push(format!(
+                            "body{b}:{}{}",
+                            match &w.val {
+                                Some(c) => hex(c),
+                                None => "non-const".to_string(),
+                            },
+                            if w.hold { " hold" } else { "" }
+                        ));
+                    }
+                }
+            }
+            if shown <= 2 && std::env::var_os("CARC_SEQCONST_WHY_BODY").is_some() {
+                for &b in &sc.writers[v] {
+                    let mut body = def.bodies[BodyId::new(b)].clone();
+                    subst_reads(&mut body, types, def, &val);
+                    let o = OptOptions {
+                        parallel: false,
+                        dead_storage: false,
+                        ..OptOptions::default()
+                    };
+                    optimize_body(&mut body, types, &infos[b], &o, &passes);
+                    for (bi, blk) in body.blocks.iter_enumerated() {
+                        for &vid in &blk.ops {
+                            let op = &body.values[vid].op;
+                            let txt = match op {
+                                Op::Read(Place::Var(x)) => format!(
+                                    "Read {} (const {})",
+                                    def.vars[*x].name.as_str(),
+                                    val[x.index()].is_some()
+                                ),
+                                o => format!("{o:?}"),
+                            };
+                            eprintln!("carc-seqconst-body b{b} blk{} v{}: {}", bi.index(), vid.index(), &txt[..txt.len().min(200)]);
+                        }
+                        eprintln!("carc-seqconst-body b{b} blk{} term {:?}", bi.index(), blk.term);
+                    }
+                }
+            }
+            eprintln!(
+                "carc-seqconst-why: {name} init {} writers {}: {}",
+                init[v].as_ref().map_or(String::new(), hex),
+                sc.writers[v].len(),
+                why.join(", ")
+            );
+        }
+    }
     // -- result ---------------------------------------------------------------------------------
     let mut consts: Vec<(usize, char)> = Vec::new();
     for i in 0..nv {
@@ -966,6 +1156,9 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
                     blk.ops.retain(|&v| {
                         !matches!(&values[v].op,
                             Op::Write { place: Place::Var(x), .. } if is_const[x.index()])
+                            && !matches!(&values[v].op,
+                            Op::Write { place: Place::Index(base, _), .. }
+                                if matches!(**base, Place::Var(x) if is_const[x.index()]))
                             && !matches!(&values[v].op,
                             Op::Write { place: Place::Slice(base, ..), .. }
                                 if matches!(**base, Place::Var(x) if is_const[x.index()]))

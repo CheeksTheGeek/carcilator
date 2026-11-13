@@ -2431,6 +2431,44 @@ fn implicit_events_on_whole_arrays_wake_on_the_element_read() {
     }
 }
 
+/// Lane v9-xconst: constant-X folding (`carc_opt::seqconst`: a variable that starts at X and is only ever written X, an
+/// undriven net (z), an array whose elements are only ever written X) keeps the interpreter's result. The reducer checks
+/// which variables fold (and that the written ones do not), that native equals the interpreter with the fold on, with it
+/// off (`CARC_NO_XCONST=1`), and that the unsound variant (`CARC_XCONST_UNSAFE=1`, folds a variable that is written) is red.
+#[test]
+fn constant_x_cones_fold_exactly() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xconstfold.sv");
+    let d = elaborate_with(&path, true, false);
+    let got = |d: &carc_ir::Design| -> Vec<String> {
+        carc_opt::seqconst::run(d, &carc_opt::seqconst::Options::default())
+            .map(|o| o.report.names.into_iter().map(|n| n.0).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    let on = got(&d);
+    for v in ["w", "one_bit", "a", "m", "d", "xs"] {
+        assert!(on.iter().any(|n| n == v), "`{v}` must fold: {on:?}");
+    }
+    for v in ["b", "c", "cnt"] {
+        assert!(!on.iter().any(|n| n == v), "`{v}` is written, must not fold: {on:?}");
+    }
+    let want = interp_x(&d);
+    assert!(want.1.contains("a is x"), "{}", want.1);
+    let native = run_generated(&d, "xconstfold_on");
+    assert_eq!(want, native, "fold on: native differs from the interpreter");
+    unsafe { std::env::set_var("CARC_NO_XCONST", "1") };
+    assert!(got(&d).is_empty(), "the switch must restore the old rule: {:?}", got(&d));
+    let off = run_generated(&d, "xconstfold_off");
+    unsafe { std::env::remove_var("CARC_NO_XCONST") };
+    assert_eq!(want, off, "fold off: native differs from the interpreter");
+    // unsound rule: folds `b` and `c` although they are written
+    unsafe { std::env::set_var("CARC_XCONST_UNSAFE", "1") };
+    let bad = run_generated(&d, "xconstfold_unsafe");
+    unsafe { std::env::remove_var("CARC_XCONST_UNSAFE") };
+    assert_ne!(want, bad, "the unsafe fold of written variables went unnoticed");
+}
+
 /// Lane v9-arrwk: `always @(mem[k])` over unpacked arrays of 8, 32, 64, 100 and 200-bit elements, two- and four-state,
 /// with constant and run-time indexes, and over an element of a packed array. A four-state element is stored as two
 /// planes in one packed word (`qf_phys` bits wide): the level term's sample used to be typed with the logical width, so

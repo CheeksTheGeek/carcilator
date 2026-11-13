@@ -211,6 +211,9 @@ pub(crate) struct DefInfo<'d> {
     pub user_res: Vec<(VarId, SSym<'d>, Vec<VarId>)>,
     /// Item index of a driver of such a net to the net's symbol and its hidden driver variable.
     pub user_drv: HashMap<usize, (SymbolId, VarId)>,
+    /// Items whose concurrent assertion keeps the Preponed shadows: the whole-design check refused
+    /// the static lowering in the instances of this definition (`svastatic`).
+    pub sva_deny: Vec<usize>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -850,7 +853,18 @@ impl<'d> P1<'d> {
             .instance_definition()
             .map(|d| d.name().to_string())
             .unwrap_or_else(|| sym.name().to_string());
-        let sig = hier_sig(sym, body);
+        let mut sig = hier_sig(sym, body);
+        // An instance whose static assertions the whole-design check refused gets a definition of
+        // its own (the same body, lowered with the Preponed shadows for those assertions).
+        let denied: Vec<usize> = self
+            .mode
+            .sva_deny
+            .and_then(|m| m.get(&self.out.insts.len()))
+            .cloned()
+            .unwrap_or_default();
+        if !denied.is_empty() {
+            sig.push(format!("\u{1}svadeny{denied:?}"));
+        }
         let found = self
             .buckets
             .get(&defname)
@@ -909,6 +923,7 @@ impl<'d> P1<'d> {
                     free_vars: HashMap::new(),
                     user_res: Vec::new(),
                     user_drv: HashMap::new(),
+                    sva_deny: denied.clone(),
                 });
                 (i, true)
             }
@@ -2084,13 +2099,27 @@ fn sva_whole_design_check(
     if bad.is_empty() {
         return (d, msgs);
     }
-    let deny: std::collections::HashSet<(usize, usize)> =
-        bad.into_iter().map(|(df, it)| (df.index(), it)).collect();
-    let deny: &'static std::collections::HashSet<(usize, usize)> = Box::leak(Box::new(deny));
     drop(d);
-    let m = Mode {
-        sva_deny: Some(deny),
-        ..mode
+    let m = if mode.z.is_some() {
+        // The Z sets are keyed by the definition numbers of the pass that computed them, which a
+        // split of definitions would change: no static assertion at all.
+        Mode {
+            sva_off: true,
+            ..mode
+        }
+    } else {
+        let mut deny: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (inst, item) in bad {
+            deny.entry(inst.index()).or_default().push(item);
+        }
+        for v in deny.values_mut() {
+            v.sort_unstable();
+            v.dedup();
+        }
+        Mode {
+            sva_deny: Some(Box::leak(Box::new(deny))),
+            ..mode
+        }
     };
     let (d2, mut m2, ..) = elaborate_in(design, opts, m);
     m2.extend(tri_msgs.iter().cloned());

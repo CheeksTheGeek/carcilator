@@ -401,3 +401,75 @@ fn soundness_case_race(name: &str, src: &str, golden: &[&str]) {
         ui.1
     );
 }
+
+/// A divided clock: `div` toggles by non-blocking assignment at every `clk` edge, so its edge is in
+/// the second round of the time step, after the commit of `q`. The assertion on `div` samples the
+/// Preponed `q`: at the `div` edges of times 5, 25, 45, 65 the start-of-step `q` is 0, 2, 4, 6, so
+/// `q != 4` fails at 45 (the action block reports the Reactive-region value, 5). A live read at the
+/// second round would see 1, 3, 5, 7 and never fail.
+#[test]
+fn derived_clock_samples_the_start_of_step_values() {
+    soundness_case(
+        "svsound_div",
+        r#"
+module chk(input logic clk, input logic [7:0] d);
+  E: assert property (@(posedge clk) d != 8'd4) else $display("%0t E d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [7:0] q = 0; logic div = 0;
+  always @(posedge clk) begin q <= q + 8'd1; div <= ~div; end
+  chk c (.clk(div), .d(q));
+  initial #100 $finish;
+endmodule
+"#,
+        &["45 E d=5"],
+    );
+}
+
+/// A clock gate (`if (!clk) en = x; gclk = clk & en`, the shape of the E203 clock gates) keeps its
+/// edges with the edge of `clk`: an assertion on the gated clock reading flops of the ungated domain
+/// stays a static unit, and reports as the Preponed-shadow lowering does.
+#[test]
+fn latch_clock_gate_keeps_the_assertion_static() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    const SRC: &str = r#"
+module icg(input logic clk_in, input logic clock_en, output logic clk_out);
+  logic enb;
+  always @(*) if (!clk_in) enb = clock_en;
+  assign clk_out = enb & clk_in;
+endmodule
+module chk(input logic clk, input logic [7:0] d);
+  G: assert property (@(posedge clk) d != 8'd7) else $display("%0t G d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [7:0] q = 0; logic en = 0;
+  always @(posedge clk) begin q <= q + 8'd1; en <= (q != 8'd30); end
+  logic gclk;
+  icg u (.clk_in(clk), .clock_en(en), .clk_out(gclk));
+  chk c (.clk(gclk), .d(q));
+  initial #200 $finish;
+endmodule
+"#;
+    let mut res = Vec::new();
+    for off in [false, true] {
+        let d = elaborate_src("svsound_icg", SRC, off);
+        let want = interp_x(&d);
+        let got = run_generated(&d, "svsound_icg");
+        // (the event-kernel lowering is checked in the interpreter only: its native run of a gated
+        // clock differs from the interpreter, independently of this lane)
+        if !off {
+            assert_eq!(want, got, "native differs from the interpreter");
+        }
+        res.push((want, last_static_units(), last_dynamic_units()));
+    }
+    let (on, off) = (&res[0], &res[1]);
+    assert_eq!(reports(&on.0), reports(&off.0));
+    assert!(
+        reports(&on.0).iter().any(|l| l.contains("G d=")),
+        "{}",
+        on.0.1
+    );
+    assert!(on.1 > off.1, "the gated assertion did not stay static ({} vs {})", on.1, off.1);
+}

@@ -8,6 +8,11 @@ mod common;
 use common::*;
 use std::path::PathBuf;
 
+fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
@@ -60,6 +65,7 @@ fn design(n: usize) -> String {
 
 #[test]
 fn dispatching_groups_are_split_into_functions() {
+    let _env = env_lock();
     unsafe { std::env::set_var("CARC_EVALSPLIT_MIN", "1") };
     let d = elaborate_src("es_disp", &design(70));
     let want = interp(&d);
@@ -85,6 +91,7 @@ fn dispatching_groups_are_split_into_functions() {
 /// 500 statements once a design has thousands of triggers (NVDLA: one 1.4 MB function, 8 GB).
 #[test]
 fn trigger_priming_is_chunked() {
+    let _env = env_lock();
     let d = elaborate_src("es_trig", &design(600));
     let want = interp(&d);
     let got = run_generated(&d, "es_trig");

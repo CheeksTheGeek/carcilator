@@ -8,6 +8,11 @@ mod common;
 use common::*;
 use std::path::PathBuf;
 
+fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
@@ -66,6 +71,7 @@ const TB: &str = r#"
 /// The NVDLA shape: one level-sensitive process per data bit.
 #[test]
 fn per_bit_writers_of_a_ram_stay_static() {
+    let _env = env_lock();
     let src = format!(
         r#"
 module ram #(parameter W=8, N=4, A=2)(input w0_clk, input [A-1:0] w0_addr, input [W-1:0] w0_din,
@@ -91,6 +97,7 @@ endmodule
 /// The same lanes in one module, clocked writers (blocking and non-blocking), bit and part selects.
 #[test]
 fn lane_writers_in_one_module() {
+    let _env = env_lock();
     let src = format!(
         r#"
 module top;
@@ -110,6 +117,7 @@ endmodule
 /// Two writers of the SAME lane are still a conflict (still correct: both run, in unit order).
 #[test]
 fn same_lane_writers_keep_their_order() {
+    let _env = env_lock();
     let src = format!(
         r#"
 module top;
@@ -134,6 +142,7 @@ endmodule
 /// them (and everything reading the struct) was dynamic (`Conflict(SingleWriterViolation)`).
 #[test]
 fn counted_loops_write_their_own_fields_of_a_struct() {
+    let _env = env_lock();
     // opt-in (`CARC_LOOP_WRITES=1`): see docs/spikes/v8-cal3.md section 4 (the tests of this binary
     // run one at a time, `--test-threads 1`)
     unsafe { std::env::set_var("CARC_LOOP_WRITES", "1") };
@@ -175,6 +184,7 @@ endmodule
 /// feeds values back into the struct the loops write (the soc_ifc_reg / soc_ifc_top shape).
 #[test]
 fn loops_over_ranges_with_a_register_block_feedback() {
+    let _env = env_lock();
     let src = format!(
         r#"
 typedef struct packed {{ logic swwel; logic we; logic [3:0] next; }} f_in_t;
@@ -232,6 +242,7 @@ endmodule
 /// on the single 1.4 MB expression).
 #[test]
 fn many_derived_clocks_are_chunked() {
+    let _env = env_lock();
     let n = 130;
     let mut s = String::from(
         "module top;\n  logic clk = 0; always #5 clk = ~clk;\n  logic [7:0] cnt = 0;\n",

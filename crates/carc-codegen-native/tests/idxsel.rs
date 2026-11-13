@@ -5,6 +5,11 @@ mod common;
 use common::*;
 use std::path::PathBuf;
 
+fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     let dir = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
@@ -91,6 +96,7 @@ endmodule
 
 #[test]
 fn register_file_read_loop_runs_only_the_matching_iteration() {
+    let _env = env_lock();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/idx_select_loop.sv");
     let mut d = elaborate_src("idxsel_file", &std::fs::read_to_string(&path).unwrap());
     let want = interp(&d);
@@ -115,6 +121,7 @@ fn register_file_read_loop_runs_only_the_matching_iteration() {
 
 #[test]
 fn guard_shapes_that_qualify() {
+    let _env = env_lock();
     // operands swapped, a start above zero, `<=`, three guards, a nested if in a region, two guards
     // writing one variable (the iteration order decides which write is last)
     let body = r#"
@@ -136,6 +143,7 @@ fn guard_shapes_that_qualify() {
 
 #[test]
 fn unsigned_bound_compare_qualifies() {
+    let _env = env_lock();
     // `j < D` with an unsigned parameter compares a cast of the induction variable (EL2)
     let body = r#"
     r0 = '0; r1 = '0; r2 = '0; cnt = 0;
@@ -152,6 +160,7 @@ fn unsigned_bound_compare_qualifies() {
 
 #[test]
 fn loops_that_must_stay_loops() {
+    let _env = env_lock();
     // (name, body): the loop is not an index select, so nothing is rewritten and the result is
     // still the interpreter's
     let cases = [

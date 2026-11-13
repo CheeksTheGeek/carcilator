@@ -86,7 +86,10 @@ fn change_copy(core: &str, name: &str) -> Option<(String, usize)> {
             let call = core.find("qput_pl(")?;
             let end = core[call..].find(");")? + call;
             let qx = core[call..end].find(".qx")? + call + 3;
-            let digits: String = core[qx..].chars().take_while(char::is_ascii_digit).collect();
+            let digits: String = core[qx..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
             let v: usize = digits.parse().ok()?;
             let let_at = core[..call].rfind("let unk = ")?;
             if core[let_at..call].contains(';') {
@@ -484,11 +487,19 @@ mod tests {
     fn a_part_store_of_a_wide_plane_gets_a_change_flag_copy_and_a_whole_store_does_not() {
         let sel = "pub fn u0_1(s: &mut D0) {\nuse carcilator_rt::native::qp::{L, Qn};\nlet v0: Qn<u32, 32> = Qn::<u32, 32>::raw(s.g7.qv18580, s.g20.qx18580);\nlet v3: Qn<u8, 2> = v0.sel::<u8, 2>(2i64);\n{ let q = v3; s.g7.qv18588 = q.v; s.g20.qx18588 = q.u; { let nz = s.g20.qx18588 != 0; xbp(s, 4262, nz); } }\nreturn;\n}\n";
         let text = inline_copy(sel, "u0_1").expect("inline copy");
-        assert!(text.starts_with("//XQ tail=4262\n") && !text.contains("_qc("), "{text}");
+        assert!(
+            text.starts_with("//XQ tail=4262\n") && !text.contains("_qc("),
+            "{text}"
+        );
         let put = "pub fn u0_2(s: &mut D0) {\nlet v9 = 1;\n{ let qq = v9; let unk = carcilator_rt::native::qp::qput_pl(&mut s.g11.qv1, &mut s.g21.qx1, 1024, 544i64, qq); if unk { xbp(s, 6575, true); } else if ((s.xb[821] & 0x80) as u64) != 0 { let nz = plane_nz(&s.g21.qx1); xbp(s, 6575, nz); } }\nreturn;\n}\n";
         let text = inline_copy(put, "u0_2").expect("inline copy");
         assert!(text.starts_with("//XQ tail=6575 qc=1"), "{text}");
-        assert!(text.contains("let (unk, ch) = carcilator_rt::native::qp::qput_plc(") && text.contains("chg |= ch;") && text.contains("return chg;"), "{text}");
+        assert!(
+            text.contains("let (unk, ch) = carcilator_rt::native::qp::qput_plc(")
+                && text.contains("chg |= ch;")
+                && text.contains("return chg;"),
+            "{text}"
+        );
         let info = info_of(&text, "u0_2").expect("info");
         assert_eq!((info.tail, info.qc), (Some(6575), Some(1)));
     }
@@ -542,6 +553,9 @@ mod tests {
             "a(s); if T3 { u0_5_qn(s); u0_6_qn(s); u0_7_qn(s); u0_6_qx(s); u0_7_qx(s); } else { u0_5_f(s); u0_6_f(s); u0_7_f(s); }  u0_8(s); u0_9(s);"
         );
         // a boundary: `xu0_5(s);` is not a call of unit 5
-        assert_eq!(rewrite_seq("xu0_5(s);", 0, &info, &g, &|_| false), "xu0_5(s);");
+        assert_eq!(
+            rewrite_seq("xu0_5(s);", 0, &info, &g, &|_| false),
+            "xu0_5(s);"
+        );
     }
 }

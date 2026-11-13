@@ -2360,7 +2360,6 @@ fn four_state_edge_samples_read_one_plane_while_the_unknown_bit_is_clear() {
     );
 }
 
-
 /// lane v9-xsched: a trigger on a bit that is a copy of a four-state bit (a gate output copied through a bus, a port) samples the
 /// source, so the clocked groups of the copies merge with the source's and the copy units leave the schedule when nothing else reads
 /// them (`carc_schedule::bitfwd` followed two-state chains only). A two-state copy of the clock (X and Z become 0) is not a copy: it keeps
@@ -3001,7 +3000,6 @@ fn wide_four_state_arrays_touched_by_an_initial_loop_stay_native() {
         "with the rule {stat} static / {dynamic} dynamic units, without it {stat_off} / {dyn_off}"
     );
 }
-
 
 /// lane v9-xsched2: an identity copy of a variable that can never be z (`a | 0`, `a ^ 0`, `a & 1..1`) is a copy that readers can
 /// bypass in four-state too (`carc_schedule::zfree` proves the source z-free; the copies of a source that can hold z keep their

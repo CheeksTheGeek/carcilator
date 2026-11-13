@@ -153,7 +153,11 @@ impl<'d> Interp<'d> {
                 let n = usize::from(*n);
                 let bytes = |v: &BitVec| -> Vec<u8> {
                     (0..v.width() / 8)
-                        .map(|i| (0..8).fold(0u8, |a, k| a | (u8::from(v.bit(i * 8 + k) == Bit::One) << k)))
+                        .map(|i| {
+                            (0..8).fold(0u8, |a, k| {
+                                a | (u8::from(v.bit(i * 8 + k) == Bit::One) << k)
+                            })
+                        })
                         .collect()
                 };
                 let val = |k: usize| -> BitVec {
@@ -172,7 +176,14 @@ impl<'d> Interp<'d> {
                     .collect();
                 let es: Vec<strength::SwEdge> = edges
                     .iter()
-                    .map(|&(a, b, sense, resistive, c, directed)| strength::SwEdge { a, b, sense, resistive, ctl: c, directed })
+                    .map(|&(a, b, sense, resistive, c, directed)| strength::SwEdge {
+                        a,
+                        b,
+                        sense,
+                        resistive,
+                        ctl: c,
+                        directed,
+                    })
                     .collect();
                 let sigs = strength::switch_solve(&ext, &es, &ctl, usize::from(*member));
                 let mut out = BitVec::zero(out_w);
@@ -189,7 +200,9 @@ impl<'d> Interp<'d> {
                 let mut out = BitVec::zero(out_w);
                 if let Some(v) = ids.first().and_then(|v| fr.vals[v.index()].bits().ok()) {
                     for i in 0..out_w.min(v.width() / 8) {
-                        let sg = (0..8).fold(0u8, |a, k| a | (u8::from(v.bit(i * 8 + k) == Bit::One) << k));
+                        let sg = (0..8).fold(0u8, |a, k| {
+                            a | (u8::from(v.bit(i * 8 + k) == Bit::One) << k)
+                        });
                         out.set_bit(
                             i,
                             match strength::value(sg) {
@@ -218,7 +231,14 @@ impl<'d> Interp<'d> {
                 };
                 let w = out_w / 8;
                 let mut out = BitVec::zero(out_w);
-                if let Some((Loc { root: Root::Cell(c), .. }, _)) = self.resolve(&fr.env(), p)? {
+                if let Some((
+                    Loc {
+                        root: Root::Cell(c),
+                        ..
+                    },
+                    _,
+                )) = self.resolve(&fr.env(), p)?
+                {
                     let code = |b: Bit| match b {
                         Bit::Zero => strength::B0,
                         Bit::One => strength::B1,
@@ -255,10 +275,7 @@ impl<'d> Interp<'d> {
                                 *charge,
                             )
                         }
-                        _ => cur
-                            .iter()
-                            .map(|c| strength::driver_sig(*c, 6, 6))
-                            .collect(),
+                        _ => cur.iter().map(|c| strength::driver_sig(*c, 6, 6)).collect(),
                     };
                     for (i, sg) in sigs.iter().enumerate() {
                         for k in 0..8u32 {

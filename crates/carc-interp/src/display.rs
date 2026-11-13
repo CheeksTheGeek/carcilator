@@ -167,7 +167,11 @@ fn strength_text_levels(b: &BitVec, s0: u8, s1: u8) -> String {
     // level 9: the argument is a strength vector (`SysFn::NetStrength`), one byte per bit
     if s0 == 9 {
         let sv: Vec<u8> = (0..b.width() / 8)
-            .map(|i| (0..8).fold(0u8, |a, k| a | (u8::from(b.bit(i * 8 + k) == Bit::One) << k)))
+            .map(|i| {
+                (0..8).fold(0u8, |a, k| {
+                    a | (u8::from(b.bit(i * 8 + k) == Bit::One) << k)
+                })
+            })
             .collect();
         return carcilator_rt::native::strength::format_vector(&sv);
     }

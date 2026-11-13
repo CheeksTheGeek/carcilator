@@ -4665,7 +4665,7 @@ impl<'a, 'b> Em<'a, 'b> {
         if pr.lsb.is_some() || pr.val {
             return unsup("net strength of a select or a composite");
         }
-        let mut base = format!("{}", pr.base());
+        let mut base = pr.base().to_string();
         // a third argument is the value a `trireg` holds (a switch network's)
         let base_owned;
         if let Some(Arg::Val(h)) = args.get(2) {
@@ -5128,7 +5128,12 @@ for (ma{n}, mv{n}) in fa{n} {{",
             let list: Vec<String> = vals.iter().map(|v| format!("&{}", self.vn(*v))).collect();
             let es: Vec<String> = edges
                 .iter()
-                .map(|e| format!("({}u8, {}u8, {}u8, {}, {}u8, {})", e.0, e.1, e.2, e.3, e.4, e.5))
+                .map(|e| {
+                    format!(
+                        "({}u8, {}u8, {}u8, {}, {}u8, {})",
+                        e.0, e.1, e.2, e.3, e.4, e.5
+                    )
+                })
                 .collect();
             let e = format!(
                 "net::switch_solve_bits({n}, {member}, &[{}], &[{}])",

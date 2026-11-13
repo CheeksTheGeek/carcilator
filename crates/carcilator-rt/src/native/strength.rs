@@ -269,7 +269,12 @@ pub fn net_strengths(
 /// The text of `%v` for the bytes of a strength vector (bit `i` at byte `i`), most significant
 /// bit first, separated by spaces.
 pub fn format_vector(bytes: &[u8]) -> String {
-    bytes.iter().rev().map(|b| format_v(*b)).collect::<Vec<_>>().join(" ")
+    bytes
+        .iter()
+        .rev()
+        .map(|b| format_v(*b))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// One bidirectional switch of a network: `a` and `b` are member indices, `sense` is 0 for a switch
@@ -354,12 +359,40 @@ mod tests {
     #[test]
     fn lrm_28_12_examples() {
         // 28.12.1: pull1 against strong0 gives strong0; Su1 beats St0
-        assert_eq!(f(combine(driver_sig(B1, 5, 5), driver_sig(B0, 6, 6), Wired::None)), "St0");
-        assert_eq!(f(combine(driver_sig(B1, 7, 7), driver_sig(B0, 6, 6), Wired::None)), "Su1");
+        assert_eq!(
+            f(combine(
+                driver_sig(B1, 5, 5),
+                driver_sig(B0, 6, 6),
+                Wired::None
+            )),
+            "St0"
+        );
+        assert_eq!(
+            f(combine(
+                driver_sig(B1, 7, 7),
+                driver_sig(B0, 6, 6),
+                Wired::None
+            )),
+            "Su1"
+        );
         // like values: the greater strength
-        assert_eq!(f(combine(driver_sig(B1, 3, 3), driver_sig(B1, 5, 5), Wired::None)), "Pu1");
+        assert_eq!(
+            f(combine(
+                driver_sig(B1, 3, 3),
+                driver_sig(B1, 5, 5),
+                Wired::None
+            )),
+            "Pu1"
+        );
         // Figure 28-4: weak1 against weak0 is WeX
-        assert_eq!(f(combine(driver_sig(B1, 3, 3), driver_sig(B0, 3, 3), Wired::None)), "WeX");
+        assert_eq!(
+            f(combine(
+                driver_sig(B1, 3, 3),
+                driver_sig(B0, 3, 3),
+                Wired::None
+            )),
+            "WeX"
+        );
         // Figure 28-9: PuH against WeL is 35X
         let puh = mk(0, 5);
         let wel = mk(-3, 0);
@@ -371,17 +404,29 @@ mod tests {
         assert_eq!(f(mk(-5, -3)), "530");
         assert_eq!(f(combine(mk(5, 6), mk(-5, -3), Wired::None)), "56X");
         // Figure 28-16: StH against We0 is 36X
-        assert_eq!(f(combine(mk(0, 6), driver_sig(B0, 3, 3), Wired::None)), "36X");
+        assert_eq!(
+            f(combine(mk(0, 6), driver_sig(B0, 3, 3), Wired::None)),
+            "36X"
+        );
         // 28.12.3: Pu1 against a 6/3 unknown keeps the greater 0 extreme: 65X
-        assert_eq!(f(combine(driver_sig(B1, 5, 5), mk(-6, 3), Wired::None)), "65X");
+        assert_eq!(
+            f(combine(driver_sig(B1, 5, 5), mk(-6, 3), Wired::None)),
+            "65X"
+        );
         // 28.12.3: weaker levels of an ambiguous signal disappear
-        assert_eq!(f(combine(driver_sig(B1, 5, 5), mk(-3, 3), Wired::None)), "Pu1");
+        assert_eq!(
+            f(combine(driver_sig(B1, 5, 5), mk(-3, 3), Wired::None)),
+            "Pu1"
+        );
     }
 
     #[test]
     fn z_and_value_reads() {
         assert_eq!(f(Z), "HiZ");
-        assert_eq!(combine(Z, driver_sig(B0, 5, 5), Wired::None), driver_sig(B0, 5, 5));
+        assert_eq!(
+            combine(Z, driver_sig(B0, 5, 5), Wired::None),
+            driver_sig(B0, 5, 5)
+        );
         assert_eq!(value(mk(0, 5)), BX);
         assert_eq!(value(mk(-3, -3)), B0);
         assert_eq!(value(Z), BZ);
@@ -393,8 +438,22 @@ mod tests {
         let a = mk(-6, -5);
         let b = driver_sig(B1, 5, 5);
         assert_eq!(f(combine(a, b, Wired::And)), "650");
-        assert_eq!(value(combine(driver_sig(B0, 3, 3), driver_sig(B1, 3, 3), Wired::Or)), B1);
-        assert_eq!(value(combine(driver_sig(B0, 3, 3), driver_sig(B1, 3, 3), Wired::And)), B0);
+        assert_eq!(
+            value(combine(
+                driver_sig(B0, 3, 3),
+                driver_sig(B1, 3, 3),
+                Wired::Or
+            )),
+            B1
+        );
+        assert_eq!(
+            value(combine(
+                driver_sig(B0, 3, 3),
+                driver_sig(B1, 3, 3),
+                Wired::And
+            )),
+            B0
+        );
     }
 
     #[test]
@@ -414,7 +473,14 @@ mod tests {
 
     #[test]
     fn switch_networks() {
-        let e = |a, b, sense, resistive, ctl| SwEdge { a, b, sense, resistive, ctl, directed: false };
+        let e = |a, b, sense, resistive, ctl| SwEdge {
+            a,
+            b,
+            sense,
+            resistive,
+            ctl,
+            directed: false,
+        };
         // tranif1 on: a strong 1 reaches the floating side; off: it does not
         let ext = [driver_sig(B1, 6, 6), Z];
         let on = switch_solve_bit(&ext, &[e(0, 1, 1, false, 0)], &[B1]);
@@ -423,13 +489,25 @@ mod tests {
         assert_eq!(f(off[1]), "HiZ");
         // supply passes as strong; a resistive device gives pull
         let sup = [driver_sig(B0, 7, 7), Z];
-        assert_eq!(f(switch_solve_bit(&sup, &[e(0, 1, 0, false, 0)], &[])[1]), "St0");
-        assert_eq!(f(switch_solve_bit(&sup, &[e(0, 1, 0, true, 0)], &[])[1]), "Pu0");
+        assert_eq!(
+            f(switch_solve_bit(&sup, &[e(0, 1, 0, false, 0)], &[])[1]),
+            "St0"
+        );
+        assert_eq!(
+            f(switch_solve_bit(&sup, &[e(0, 1, 0, true, 0)], &[])[1]),
+            "Pu0"
+        );
         // contention across a conducting tran: both sides unknown; the strong side wins over a weak one
         let c = [driver_sig(B1, 6, 6), driver_sig(B0, 6, 6)];
-        assert_eq!(f(switch_solve_bit(&c, &[e(0, 1, 0, false, 0)], &[])[0]), "StX");
+        assert_eq!(
+            f(switch_solve_bit(&c, &[e(0, 1, 0, false, 0)], &[])[0]),
+            "StX"
+        );
         let w = [driver_sig(B1, 6, 6), driver_sig(B0, 3, 3)];
-        assert_eq!(f(switch_solve_bit(&w, &[e(0, 1, 0, false, 0)], &[])[1]), "St1");
+        assert_eq!(
+            f(switch_solve_bit(&w, &[e(0, 1, 0, false, 0)], &[])[1]),
+            "St1"
+        );
         // an unknown control passes the signal or high impedance: strong 1 becomes StH
         let u = switch_solve_bit(&ext, &[e(0, 1, 1, false, 0)], &[BX]);
         assert_eq!(f(u[1]), "StH");
@@ -443,8 +521,14 @@ mod tests {
     #[test]
     fn net_kinds() {
         // an undriven tri1 bit pulls to Pu1; a charged trireg keeps its value at the charge level
-        assert_eq!(f(resolve_bit([(BZ, 6, 6)], Wired::None, Some(5), None)), "Pu1");
-        assert_eq!(f(resolve_bit([(BZ, 6, 6)], Wired::None, None, Some((B1, 2)))), "Me1");
+        assert_eq!(
+            f(resolve_bit([(BZ, 6, 6)], Wired::None, Some(5), None)),
+            "Pu1"
+        );
+        assert_eq!(
+            f(resolve_bit([(BZ, 6, 6)], Wired::None, None, Some((B1, 2)))),
+            "Me1"
+        );
         assert_eq!(f(resolve_bit([(B0, 0, 6)], Wired::None, None, None)), "HiZ");
         assert_eq!(f(resolve_bit([(BX, 0, 6)], Wired::None, None, None)), "StH");
         assert_eq!(f(resolve_bit([(B0, 6, 0)], Wired::None, None, None)), "St0");

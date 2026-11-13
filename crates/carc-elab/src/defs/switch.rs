@@ -45,7 +45,10 @@ impl<'d> P1<'d> {
                 self.infos[di].var_of.get(&p.b.id()).copied(),
             );
             let (Some(va), Some(vb)) = (va, vb) else {
-                self.note("Unsupported in carcilator: bidirectional pass gate terminal without storage".into());
+                self.note(
+                    "Unsupported in carcilator: bidirectional pass gate terminal without storage"
+                        .into(),
+                );
                 continue;
             };
             if va == vb {

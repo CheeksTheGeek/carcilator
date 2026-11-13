@@ -181,7 +181,10 @@ pub fn net_strength_bits(
             .collect();
         // the table numbers strengths as `ST_*`; the signal model uses the LRM levels (28.11)
         let lvl = |s: u8| [0u8, 3, 5, 6, 7][usize::from(s).min(4)];
-        let lrm: Vec<(usize, u8, u8)> = strengths.iter().map(|d| (d.0, lvl(d.1), lvl(d.2))).collect();
+        let lrm: Vec<(usize, u8, u8)> = strengths
+            .iter()
+            .map(|d| (d.0, lvl(d.1), lvl(d.2)))
+            .collect();
         st::net_strengths(res, w as usize, &drv, &lrm, &curc, charge)
     };
     let mut out = BitVec::zero(w * 8);
@@ -198,7 +201,11 @@ pub fn net_strength_bits(
 /// The bytes of a strength vector (byte `i` is the signal of bit `i`).
 fn sig_bytes(v: &BitVec) -> Vec<u8> {
     (0..v.width() / 8)
-        .map(|i| (0..8).fold(0u8, |a, k| a | (u8::from(v.bit(i * 8 + k) == Bit::One) << k)))
+        .map(|i| {
+            (0..8).fold(0u8, |a, k| {
+                a | (u8::from(v.bit(i * 8 + k) == Bit::One) << k)
+            })
+        })
         .collect()
 }
 
@@ -223,7 +230,14 @@ pub fn switch_solve_bits(
         .collect();
     let es: Vec<st::SwEdge> = edges
         .iter()
-        .map(|&(a, b, sense, resistive, c, directed)| st::SwEdge { a, b, sense, resistive, ctl: c, directed })
+        .map(|&(a, b, sense, resistive, c, directed)| st::SwEdge {
+            a,
+            b,
+            sense,
+            resistive,
+            ctl: c,
+            directed,
+        })
         .collect();
     let sigs = st::switch_solve(&ext, &es, &ctl, member);
     let mut out = BitVec::zero(sigs.len() as u32 * 8);

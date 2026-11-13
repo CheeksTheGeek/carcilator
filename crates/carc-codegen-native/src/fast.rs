@@ -1923,6 +1923,82 @@ pub(crate) fn param_array(d: &Design, def: DefId, v: VarId) -> Option<String> {
     Some(format!("const A: [{et}; {len}] = [{}];", el.join(", ")))
 }
 
+/// The `const` item (named `A`) of an unpacked array parameter of four-state elements (lane v9-xarrf), the elements in
+/// storage order and in the two-plane layout of the elements of a two-plane array ([`qf_phys`]: a packed integer for
+/// elements of at most [`MAX_QUAD`] bits, else `[u64; 2K]` limbs, the value limbs then the unknown limbs), unknown
+/// and high-impedance bits included. Read only: the four-state body reads it like a local array (`CARC_NO_QPARAM_ARR=1`,
+/// generation time, keeps such a parameter out of the static path as before). Returns the item and the logical
+/// element width.
+pub(crate) fn param_array_q(d: &Design, def: DefId, v: VarId) -> Option<(String, u32)> {
+    let var = &d.defs[def].vars[v];
+    let VarKind::Param { value } = &var.kind else {
+        return None;
+    };
+    let mut t = var.ty;
+    let mut len = 1usize;
+    let mut any = false;
+    while let Type::Unpacked { elem, range } = d.types.get(t) {
+        len = len.checked_mul(range.len() as usize)?;
+        t = *elem;
+        any = true;
+    }
+    let i = d.types.bits_info(t)?;
+    if !any
+        || !i.four_state
+        || !(1..=quad_max_arr()).contains(&i.width)
+        || len > 1 << 12
+        || std::env::var_os("CARC_NO_QPARAM_ARR").is_some()
+    {
+        return None;
+    }
+    let w = i.width;
+    fn flat<'c>(c: &'c Const, out: &mut Vec<&'c carc_ir::ConstBits>) -> Option<()> {
+        match c {
+            Const::Aggregate(items) => items.iter().try_for_each(|x| flat(x, out)),
+            Const::Bits(b) => {
+                out.push(b);
+                Some(())
+            }
+            _ => None,
+        }
+    }
+    let mut bits = Vec::with_capacity(len);
+    flat(value, &mut bits)?;
+    if bits.len() != len || bits.iter().any(|b| b.width != w) {
+        return None;
+    }
+    let k = kw(w) as usize;
+    let top = |x: u64, j: usize| {
+        if j + 1 == k && !w.is_multiple_of(64) {
+            x & ((1u64 << (w % 64)) - 1)
+        } else {
+            x
+        }
+    };
+    let el: Vec<String> = bits
+        .iter()
+        .map(|b| {
+            let limb = |p: &[u64], j: usize| top(p.get(j).copied().unwrap_or(0), j);
+            if w <= MAX_QUAD {
+                let (v, u) = (limb(&b.value, 0) as u128, limb(&b.unknown, 0) as u128);
+                lit(v | (u << w), 2 * w)
+            } else {
+                let l: Vec<String> = (0..k)
+                    .map(|j| format!("{:#x}u64", limb(&b.value, j)))
+                    .chain((0..k).map(|j| format!("{:#x}u64", limb(&b.unknown, j))))
+                    .collect();
+                format!("[{}]", l.join(", "))
+            }
+        })
+        .collect();
+    let et = if w <= MAX_QUAD {
+        ty(2 * w).to_string()
+    } else {
+        format!("[u64; {}]", 2 * k)
+    };
+    Some((format!("const A: [{et}; {len}] = [{}];", el.join(", ")), w))
+}
+
 /// Value of a bit-typed parameter.
 pub(crate) fn param_value(d: &Design, def: DefId, v: VarId) -> Option<u128> {
     let var = &d.defs[def].vars[v];
@@ -4368,6 +4444,20 @@ impl<'a> Fast<'a> {
                 root_w: w,
                 off: Off::Const(0),
                 w,
+                pty: Pty::T(var.ty),
+            });
+        }
+        if self.quad
+            && !xfast()
+            && let Some((decl, _)) = param_array_q(self.d, def, v)
+        {
+            // a parameter array of four-state elements: a `static` table of the two-plane elements, read as a
+            // local array is (`Root::QLA` elements)
+            return Ok(Loc {
+                root: Root::LArr(format!("(*{{ {decl} &A }})"), Off::Const(0)),
+                root_w: 0,
+                off: Off::Const(0),
+                w: 0,
                 pty: Pty::T(var.ty),
             });
         }

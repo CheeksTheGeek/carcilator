@@ -13565,7 +13565,8 @@ fn quad_native_set(
             _ => {
                 if sch.is_some()
                     && std::env::var_os("CARC_NATIVE_LOG").is_some()
-                    && var_is_four_state(d, var)
+                    && (var_is_four_state(d, var)
+                        || crate::fast::quad_arr_candidate(d, top_def, vid).is_some())
                 {
                     eprintln!(
                         "carc-native: two-plane rejected `{}`: {} kind, {} writer units",
@@ -13590,6 +13591,16 @@ fn quad_native_set(
             && crate::fast::quad_arr_candidate(d, top_def, vid).is_some()
         {
             arr_cand.insert(vid.index());
+        } else if sch.is_some()
+            && std::env::var_os("CARC_NATIVE_LOG").is_some()
+            && crate::fast::quad_arr_candidate(d, top_def, vid).is_some()
+            && !matches!(var.kind, VarKind::Net { .. })
+        {
+            eprintln!(
+                "carc-native: four-state array `{}` is not a two-plane candidate: {} kind",
+                var.name.as_str(),
+                if matches!(var.kind, VarKind::Port { .. }) { "port" } else { "other" }
+            );
         }
         // an array of nets whose elements are driven one by one (`wire [3:0] a [8]; assign a[i] = ..`)
         // and that no event-driven code touches: the same two-plane array, starting as Z
@@ -13721,6 +13732,16 @@ fn quad_native_set(
             && (!net || (!touched.contains(&v) && !zdriven.contains(&v)))
         {
             out.insert((top_def.index(), v));
+        } else if log {
+            eprintln!(
+                "carc-native: four-state array `{}` stays out of the native fields (touched by event-driven code {}, net {}, z-driven {}, initialiser {}, wide elements {})",
+                dd.vars[carc_ir::VarId::new(v)].name.as_str(),
+                touched.contains(&v),
+                net,
+                zdriven.contains(&v),
+                dd.vars[carc_ir::VarId::new(v)].init.is_some(),
+                wide_el
+            );
         }
     }
     for v in cand {

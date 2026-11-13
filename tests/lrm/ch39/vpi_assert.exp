@@ -1,0 +1,12 @@
+PASS 39.3.iterate-null-all-assertions
+PASS 39.3.iterate-instance
+PASS 39.3.by-name
+PASS 39.3.filter-by-type
+PASS 39.3.static-name-and-instance
+PASS 39.3.static-module-definition
+PASS 39.3.static-source-line
+PASS 39.3.unnamed-not-by-name
+PASS 39.4.assertion-callbacks-registered
+PASS 39.5.control-enable-disable
+PASS 39.4.failure-callback-fired
+PASS 39.4.start-callback-fired

@@ -278,6 +278,8 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
                 }
             };
             match r {
+                // An empty range (a dynamic dimension) has no bounds (37.22 detail 2).
+                Some((l, _)) if l == i32::MIN => std::ptr::null_mut(),
                 Some((l, rr)) => new_handle(Kind::Const(if ty == vpiLeftRange { l } else { rr })),
                 None => std::ptr::null_mut(),
             }
@@ -902,6 +904,10 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                 Some(Kind::Var(v)) => &**v,
                 Some(Kind::GenArr { parent, base }) if property == vpiSize => {
                     return gen_array_scopes(*parent, base).len() as i32;
+                }
+                // 37.22 detail 2: an empty range has size 0.
+                Some(Kind::Range { left, .. }) if property == vpiSize && *left == i32::MIN => {
+                    return 0;
                 }
                 Some(Kind::Range { left, right }) if property == vpiSize => {
                     return (left - right).abs() + 1;

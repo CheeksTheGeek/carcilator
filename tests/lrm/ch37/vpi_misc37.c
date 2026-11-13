@@ -43,6 +43,10 @@ static PLI_INT32 probe(p_cb_data d) {
   CHK("37.49.assume-type", hastype(vpi_iterate(vpiAssertion, t), vpiAssume) == 1);
   CHK("37.49.assertion-not-a-scope", V("t.as1") == NULL || ty(V("t.as1")) != vpiNamedBegin);
   CHK("37.12.named-block-around-immediate-assert", ty(V("t.ac")) == vpiNamedBegin);
+  // 37.32 class typespec, 37.30 interface typespec of a virtual interface
+  vpiHandle cts = V("t.c1") ? vpi_handle(vpiTypespec, V("t.c1")) : NULL, its = V("t.vif") ? vpi_handle(vpiTypespec, V("t.vif")) : NULL;
+  CHK("37.32.class-typespec", ty(cts) == vpiClassTypespec && nameis(cts, "cls"));
+  CHK("37.30.interface-typespec", ty(its) == vpiInterfaceTypespec);
   // 37.46 net drivers: the continuous assignment of w_and; 37.47 vpiLhs and vpiParent
   vpiHandle wand = V("t.w_and"), dr = wand ? vpi_iterate(vpiDriver, wand) : NULL, ca = nth0(dr);
   CHK("37.46.net-driver-cont-assign", ty(ca) == vpiContAssign);

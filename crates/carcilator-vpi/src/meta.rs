@@ -12,6 +12,7 @@ use carcilator_rt::native::vpi::{self, ObjInfo, VarKind};
 /// Private string property of an enum constant: its decimal value (see `carc-elab` `K_VALUE`).
 const K_VALUE: i32 = 0x1_0000;
 const K_LHS: i32 = 0x1_0001;
+const K_EXT_VAR: i32 = 0x7001;
 const EMPTY: i32 = i32::MIN;
 
 fn null() -> vpiHandle {
@@ -78,7 +79,7 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
         }
         k @ Kind::Obj { scope, .. } => {
             let o = info(&t, k)?;
-            if matches!(ty, vpiScope | vpiParent | vpiModule) && !is_typespec(o.ty) {
+            if matches!(ty, vpiScope | vpiParent | vpiModule | vpiInstance) && !is_typespec(o.ty) {
                 return Some(new_handle(Kind::Scope(*scope)));
             }
             if ty == vpiLhs
@@ -109,9 +110,30 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
     }
 }
 
+/// `vpi_iterate(vpiAssertion, NULL)`: every assertion of the design (39.3.1 a).
+pub fn all_assertions() -> vpiHandle {
+    let Some(t) = vpi::table() else {
+        return null();
+    };
+    let items: Vec<(u32, usize)> = t
+        .items
+        .iter()
+        .filter(|(_, i, _)| *i == vpiAssertion)
+        .filter_map(|(n, _, o)| t.scopes.iter().position(|s| s.name == *n).map(|s| (*o, s)))
+        .collect();
+    if items.is_empty() {
+        null()
+    } else {
+        new_handle(Kind::ObjIter { items, pos: 0 })
+    }
+}
+
 /// `vpi_iterate(ty, object)` for the objects of this module; `None`: not one of ours.
 pub fn iterate(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
     let t = vpi::table()?;
+    if kind.is_none() && ty == vpiAssertion {
+        return Some(all_assertions());
+    }
     match kind? {
         k @ Kind::Obj { scope, .. } => {
             let o = info(&t, k)?;
@@ -215,7 +237,13 @@ pub fn by_name(t: &vpi::Table, scope: usize, name: &str) -> Option<u32> {
     let sname = &t.scopes.get(scope)?.name;
     t.items
         .iter()
-        .filter(|(n, i, _)| n == sname && matches!(*i, vpiClassVar | vpiVirtualInterfaceVar | vpiNamedEvent | vpiNamedEventArray))
+        .filter(|(n, i, _)| {
+            n == sname
+                && matches!(
+                    *i,
+                    K_EXT_VAR | vpiClassVar | vpiVirtualInterfaceVar | vpiNamedEvent | vpiNamedEventArray | vpiAssertion
+                )
+        })
         .map(|(_, _, o)| *o)
         .find(|&o| t.objs[o as usize].name.as_deref() == Some(name))
 }

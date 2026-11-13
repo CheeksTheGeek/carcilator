@@ -63,6 +63,14 @@ static PLI_INT32 probe(p_cb_data d) {
   vpiHandle t = V("t"), ti = vpi_iterate(vpiTypedef, t), td; int found = 0, total = 0;
   while (ti && (td = vpi_scan(ti))) { total++; const char *n = vpi_get_str(vpiName, td); if (n && !strcmp(n, "primary_colors")) found |= 1; if (n && !strcmp(n, "us_t")) found |= 2; if (n && !strcmp(n, "unparrtype")) found |= 4; }
   CHK("37.12.typedef-iteration", found == 7 && total == 9);
+  // 37.22 detail 1/2 and 37.25 details 2 and 10: dynamic dimensions give empty ranges and array types
+  vpiHandle dts = TS(V("t.da")), ats = TS(V("t.aa")), qts = TS(V("t.qq"));
+  CHK("37.25.dynamic-array-type", ty(dts) == vpiArrayTypespec && vpi_get(vpiArrayType, dts) == vpiDynamicArray && vpi_get(vpiArrayType, ats) == vpiAssocArray && vpi_get(vpiArrayType, qts) == vpiQueueArray);
+  vpiHandle dr = dts ? vpi_iterate(vpiRange, dts) : NULL, drh = dr ? vpi_scan(dr) : NULL;
+  CHK("37.22.empty-range-size-zero", drh && vpi_get(vpiSize, drh) == 0 && vpi_handle(vpiLeftRange, drh) == NULL && vpi_handle(vpiRightRange, drh) == NULL);
+  CHK("37.25.dynamic-left-range-null", lr(dts, vpiLeftRange) == -999);
+  vpiHandle ix = ats ? vpi_handle(vpiIndexTypespec, ats) : NULL;
+  CHK("37.25.assoc-index-typespec", ty(ix) == vpiStringTypespec);
   vpi_control(vpiFinish, 0);
   return 0;
 }

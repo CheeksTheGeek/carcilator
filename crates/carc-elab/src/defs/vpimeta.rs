@@ -25,6 +25,11 @@ pub(super) const VPI_NETTYPE_DECL: i32 = 523;
 pub(super) const VPI_CLASS_DEFN: i32 = 652;
 pub(super) const VPI_CONT_ASSIGN: i32 = 8;
 pub(super) const VPI_GATE: i32 = 21;
+pub(super) const VPI_ARRAY_VAR: i32 = 116;
+pub(super) const VPI_FILE: i32 = 5;
+pub(super) const VPI_LINE_NO: i32 = 6;
+pub(super) const VPI_START_LINE: i32 = 661;
+pub(super) const VPI_COLUMN: i32 = 662;
 pub(super) const VPI_PRIM_TERM: i32 = 46;
 pub(super) const VPI_TERM_INDEX: i32 = 30;
 pub(super) const VPI_UDP: i32 = 65;
@@ -68,6 +73,7 @@ pub(super) const VPI_VOID_TS: i32 = 643;
 pub(super) const VPI_TS_MEMBER: i32 = 644;
 pub(super) const VPI_PACKED_ARRAY_TS: i32 = 692;
 pub(super) const VPI_EVENT_TS: i32 = 698;
+pub(super) const VPI_INTERFACE_TS: i32 = 906;
 pub(super) const VPI_TYPESPEC: i32 = 605;
 pub(super) const VPI_TYPEDEF_ALIAS: i32 = 701;
 pub(super) const VPI_INDEX_TS: i32 = 702;
@@ -82,6 +88,8 @@ pub(super) const VPI_SIGNED: i32 = 65;
 pub(super) const VPI_SIZE: i32 = 4;
 /// Private string property: the decimal value of an enum constant.
 pub(super) const K_VALUE: i32 = 0x1_0000;
+/// Item class of variables that only exist as objects (`vpi_handle_by_name`, no iteration).
+pub(super) const K_EXT_VAR: i32 = 0x7001;
 /// Private string property of a continuous assignment: the variable it assigns (a whole variable).
 pub(super) const K_LHS: i32 = 0x1_0001;
 /// The empty range of a dynamic dimension.
@@ -120,8 +128,13 @@ impl<'d> P1<'d> {
         {
             return o;
         }
-        let name = t.is_alias().then(|| t.as_symbol().name().to_string());
         let c = t.canonical();
+        // A class typespec is named by its class (37.32); other built-in types have no name.
+        let name = if t.is_alias() || c.is_class() {
+            Some(if t.is_alias() { t.as_symbol() } else { c.as_symbol() }.name().to_string())
+        } else {
+            None
+        };
         let mut o = VpiObj {
             name,
             ..VpiObj::default()
@@ -312,6 +325,8 @@ impl<'d> P1<'d> {
             o.ty = VPI_EVENT_TS;
         } else if c.is_void() {
             o.ty = VPI_VOID_TS;
+        } else if c.is_virtual_interface() {
+            o.ty = VPI_INTERFACE_TS;
         } else if c.is_class() {
             o.ty = VPI_CLASS_TS;
         } else {
@@ -342,6 +357,13 @@ impl<'d> P1<'d> {
         };
         if kind == A::CoverSequence {
             o.ints.push((VPI_IS_COVER_SEQUENCE, 1));
+        }
+        // The static source location (39.3.2): file, line and column of the statement.
+        if let Some(l) = self.design.session().resolve_location(st.source_range().start) {
+            o.strs.push((VPI_FILE, carc_front::compile::display_name(&l.file)));
+            o.ints.push((VPI_LINE_NO, l.line as i32));
+            o.ints.push((VPI_START_LINE, l.line as i32));
+            o.ints.push((VPI_COLUMN, l.column as i32));
         }
         let o = self.vpi_push(o);
         self.vpi_item(di, prefix, VPI_ASSERTION, o);
@@ -554,6 +576,21 @@ impl<'d> P1<'d> {
                             ..VpiObj::default()
                         });
                         self.vpi_item(di, prefix, ty, o);
+                    } else if t.canonical().is_unpacked_array()
+                        && (t.canonical().is_dynamically_sized_array()
+                            || t.canonical().is_associative_array()
+                            || t.canonical().is_queue())
+                    {
+                        // A dynamic array, queue or associative array has no storage in the table:
+                        // an `array var` object carries its type (37.17 detail 4).
+                        let ts = self.vpi_ts(t);
+                        let o = self.vpi_push(VpiObj {
+                            ty: VPI_ARRAY_VAR,
+                            name: Some(name),
+                            rels: vec![(VPI_TYPESPEC, ts)],
+                            ..VpiObj::default()
+                        });
+                        self.vpi_item(di, prefix, K_EXT_VAR, o);
                     } else if canon.is_event() {
                         let ts = self.vpi_ts(t);
                         let o = self.vpi_push(VpiObj {

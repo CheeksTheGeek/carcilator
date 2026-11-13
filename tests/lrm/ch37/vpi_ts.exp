@@ -29,3 +29,7 @@ PASS 37.25.logic-no-range-has-no-range
 PASS 37.25.builtin-names-null
 PASS 37.25.builtin-types
 PASS 37.12.typedef-iteration
+PASS 37.25.dynamic-array-type
+PASS 37.22.empty-range-size-zero
+PASS 37.25.dynamic-left-range-null
+PASS 37.25.assoc-index-typespec

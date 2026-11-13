@@ -20,7 +20,11 @@ module t;
   int i32 = 3;
   real rl = 1.5;
   string str = "s";
+  int da [];
+  int aa [string];
+  int qq [$];
   initial begin
+    da = new[2]; aa["k"] = 1; qq.push_back(1);
     arr[0][4][2][1] = 1; us.ia = 4; ps.a = 1; un.w = 8'h3; pa[1] = 8'h7; v8 = 1;
     #10 $finish;
   end

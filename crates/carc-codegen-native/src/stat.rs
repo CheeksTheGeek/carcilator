@@ -1309,7 +1309,8 @@ const CRUN_ARM_OUTLINE: usize = 4096;
 /// was 7 % slower than with the table (the branches of thousands of static tests are too many for
 /// the predictor to learn). `CARC_DISPATCH_TABLE=1` (or `=dw`) keeps the table for an A/B run.
 fn dispatch_seq_dw(clusters: usize) -> bool {
-    clusters <= dw_seq_max() && !std::env::var("CARC_DISPATCH_TABLE").is_ok_and(|v| v == "1" || v == "dw")
+    clusters <= dw_seq_max()
+        && !std::env::var("CARC_DISPATCH_TABLE").is_ok_and(|v| v == "1" || v == "dw")
 }
 
 /// The same for the clocked arms (`crun`) and their commits (`ccm`), opt in with

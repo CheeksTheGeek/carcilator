@@ -461,10 +461,15 @@ pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> O
         // v9-gatebud: a probe run at cap 1 says how many comb units the design has after the cheap folding; the wires cap 0 keeps
         // on top of that must fit the unit budget
         let mut probe = design.clone();
-        let mut pi = carc_opt::gate::GateInput { max_single: 1, ..inp_clone(&inp) };
+        let mut pi = carc_opt::gate::GateInput {
+            max_single: 1,
+            ..inp_clone(&inp)
+        };
         pi.keep_budget = usize::MAX;
         let r1 = carc_opt::gate::run(&mut probe, &pi);
-        let units1 = f.comb_units.saturating_sub(r1.stats.removed_procs + r1.stats.dead_units);
+        let units1 = f
+            .comb_units
+            .saturating_sub(r1.stats.removed_procs + r1.stats.dead_units);
         inp.keep_budget = keep_budget(units1, unit_limit());
         if census {
             eprintln!(
@@ -516,7 +521,10 @@ pub(crate) fn apply(design: &Design, lay: &Layout, frozen: &HashSet<usize>) -> O
 /// `stat::dw_seq_max()` clusters and a table of function pointers (one indirect call per run, mispredicted) above it; a cluster holds
 /// about three quarters of `cluster_steps()` units after the cut.
 pub(crate) fn unit_limit() -> usize {
-    if let Some(n) = std::env::var("CARC_GATE_UNIT_LIMIT").ok().and_then(|v| v.parse().ok()) {
+    if let Some(n) = std::env::var("CARC_GATE_UNIT_LIMIT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
         return n;
     }
     crate::stat::dw_seq_max() * crate::stat::cluster_steps() * 3 / 4

@@ -59,3 +59,34 @@ The v9-bench census counted 1 908 (E902) / 7 199 (C906) persistent-X variables; 
 written) fold. `x_cr_had_top.jtag2_pin_tms_o` (an alias of the TAP's `tdo`) is the typical survivor of the census: its cone contains a reset.
 
 ### Measurements
+
+All `instructions:u` / `branch-misses:u`, one pinned CPU, same binary, A/B by `CARC_NO_XCONST=1` (the old rule) at generation time, stdout identical (md5 of the lines not starting with `- `) in every pair. Harness flags, LRM default
+(no `--two-state`), Verilator is the reference `Vsim` of RTLMeter's `work/` run in the same way.
+
+| run | old rule | **final (F facts)** | change | Verilator | final / Verilator |
+|---|---:|---:|---:|---:|---:|
+| probe `v9b_xconst_cone.sv` | 3.636 G | **2.583 G** | -29 % | (two-state 1.497 G) | |
+| E902 cmark `+iterations=20` | 1 899.80 G (1.206 G br-miss) | **1 899.13 G** (1.097 G) | -0.04 % (br-miss -9 %) | 1 713.26 G | 1.109x |
+| C906 memcpy | 454.511 G (6.661 G) | **454.511 G** (6.282 G) | 0.00 % (br-miss -5.7 %) | 280.64 G | 1.62x |
+| EL2 dhry (TRST-fixed testbench, `+iterations=60`) | 500.81 G (520 M) | **491.09 G** (554 M) | **-1.9 %** | 498.06 G | **0.986x** |
+| OpenPiton 1x1 dhry | not applicable (the pass needs a single-instance design; OpenPiton keeps its instances) | | | | |
+
+### Negative experiments (kept as switches, default off)
+
+1. **K (settled) facts for variables that start at X/z** (`CARC_XCONST_K=1`): 732 constants on E902 (725 K), 1 480 on C906, but E902 cmark **+1.1 %** (1 920.76 G), C906 memcpy -0.7 % (451.35 G), EL2 dhry **+2.1 %**
+   (511.35 G). Removing the K processes changes the cluster partition and the four-state units that remain run more. Not default.
+2. **Keep the reads as reads** (`CARC_XCONST_KEEP_READS=1`: only delete the writes and the processes, no X literals in the readers): E902 +1.0 % (1 919.12 G), so the regression is not the X literal.
+3. Probe `sh` array: `sh[0] <= tdi` stores z, the loop stores X: the array holds two constants (z and x), so no single-constant fold exists; a z-or-x abstraction would differ from the interpreter on a direct read
+   (`q = sh[63]` prints z or x). Only `tdi`, `tms` and `st` fold; the 64x32-bit shift register still runs the four-state slow path (2.58 G against 1.50 G two-state).
+
+### What is not done
+* K facts and X-literal readers (above) need a cluster-level fix before they pay.
+* Multi-instance designs (OpenPiton 1x1, `system.sw`): `seqconst` runs on the flattened single instance only. A per-instance fold would have to unify the instances of a definition (a variable is constant only if it is
+  constant in every instance) or uniquify them; not attempted.
+* Per-element array facts (constant-index writes next to a loop store), z-or-x sets.
+* The v9-bench estimate (~400 G, 40 % of the xslow excess) assumed the 1 900 persistent-X variables are constants: they are not (reset), so the available constant-X population is 7 / 46 / 922 / 587 F variables on E902 /
+  C906 / EH1 / BlackParrot.
+
+### Switches
+`CARC_NO_XCONST=1` (the previous rule), `CARC_XCONST_K=1`, `CARC_XCONST_KEEP_READS=1`, `CARC_XCONST_UNSAFE=1` (reducer only: folds a variable that is written; must go red), `CARC_SEQCONST_LOG=1`,
+`CARC_SEQCONST_WHY=<name substring>` (+ `CARC_SEQCONST_WHY_BODY=1`: why a candidate was refuted, with its writer body).

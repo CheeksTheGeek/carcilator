@@ -8003,7 +8003,10 @@ fn plan_with(
                     };
                     if !isb {
                         if xlog {
-                            eprintln!("XFWHY {c} {v} not a bit test: {}", t.1.chars().take(60).collect::<String>());
+                            eprintln!(
+                                "XFWHY {c} {v} not a bit test: {}",
+                                t.1.chars().take(60).collect::<String>()
+                            );
                         }
                         continue;
                     }
@@ -10105,15 +10108,16 @@ fn plan_with(
                                     }
                                     let da = &an.defs[inst.def];
                                     let un = &da.units[u.unit];
-                                    let of_var = |set: &carc_analyze::AccessSet| -> Vec<(u64, u64)> {
-                                        set.iter()
+                                    let of_var =
+                                        |set: &carc_analyze::AccessSet| -> Vec<(u64, u64)> {
+                                            set.iter()
                                             .filter(|a| {
                                                 matches!(&da.slots.slots[a.slot].kind,
                                                     carc_analyze::slots::SlotKind::Var(vv) if vv.index() == *v)
                                             })
                                             .map(|a| (a.lo, a.hi))
                                             .collect()
-                                    };
+                                        };
                                     if of_var(&un.reads).is_empty() {
                                         continue;
                                     }

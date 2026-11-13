@@ -1536,7 +1536,12 @@ static XCW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub fn xc_want() -> bool {
     static CFG: std::sync::OnceLock<(u64, u64)> = std::sync::OnceLock::new();
     let (from, every) = *CFG.get_or_init(|| {
-        let g = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let g = |k: &str, d: u64| {
+            std::env::var(k)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(d)
+        };
         (g("CARC_XC_FROM", 0), g("CARC_XC_EVERY", 1).max(1))
     });
     let n = XCW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

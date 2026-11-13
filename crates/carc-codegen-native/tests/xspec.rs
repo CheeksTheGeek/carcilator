@@ -287,6 +287,26 @@ fn arrays_of_wide_four_state_elements_are_flat_two_plane_fields() {
 }
 
 #[test]
+fn xarr_port_array_of_structs_driven_per_element() {
+    reducer("xarr_sock", true);
+}
+
+#[test]
+fn xarr_four_state_local_array_elements() {
+    reducer("xarr_local", true);
+}
+
+#[test]
+fn xarr_function_array_arguments_of_four_state_elements() {
+    reducer("xarr_funcarg", true);
+}
+
+#[test]
+fn xarr_wide_element_arrays_in_static_units() {
+    reducer("xarr_wide", true);
+}
+
+#[test]
 fn four_state_locals_of_static_bodies() {
     reducer("xspec_locals", true);
 }

@@ -2057,6 +2057,11 @@ enum Root {
     /// A local unpacked array of the body (`let mut l<n>: [T; N]`, the elements in storage order)
     /// and the linear position selected so far, as for [`Root::Arr`]. Blocking writes only.
     LArr(String, Off),
+    /// An element of a local unpacked array of four-state elements (lane v9-xarrf), four-state body only: the array
+    /// `let mut l<n>: [T; N]` (`T` the two-plane element of [`qf_phys`]), the linear position of the element
+    /// (`Off::Dyn`/`Never` as for [`Root::Arr`]: a position outside the array reads X and drops a write, LRM 7.4.6)
+    /// and the logical element width. `root_w` is that width, `off`/`w` select bits of the element.
+    QLA(String, Off, u32),
     /// A `Q` expression of a kernel cell (four-state body, read only).
     Cell(String),
     /// A four-state local of a function or unit of the four-state body, held as a `Q` (`let mut l<n>: Q`).
@@ -4211,10 +4216,22 @@ impl<'a> Fast<'a> {
                                 match types.get(*elem) {
                                     Type::Unpacked { .. } => l.w = 0,
                                     _ => {
-                                        // (a four-state local array is only copied whole: its elements are
-                                        // two-plane fields no emitted access reads or writes)
+                                        // a four-state local array: its elements are two-plane fields, which the
+                                        // four-state body reads and writes (`CARC_NO_QLARR_ELEM=1` keeps the
+                                        // whole-array copies only); the fast body has no such access
                                         if types.bits_info(*elem).is_some_and(|i| i.four_state) {
-                                            return unsup("element of a four-state local array");
+                                            if !self.quad
+                                                || xfast()
+                                                || std::env::var_os("CARC_NO_QLARR_ELEM").is_some()
+                                            {
+                                                return unsup("element of a four-state local array");
+                                            }
+                                            let ew = types.bits_info(*elem).map_or(1, |i| i.width);
+                                            l.root = Root::QLA(name, lin, ew);
+                                            l.root_w = ew;
+                                            l.w = ew;
+                                            l.pty = Pty::T(*elem);
+                                            return Ok(l);
                                         }
                                         let ew = types.bits_info(*elem).map_or(1, |i| i.width);
                                         l.root_w = ew;
@@ -4575,6 +4592,7 @@ impl<'a> Fast<'a> {
             Root::Local(n) => n.clone(),
             Root::Cell(_) => "CELL_MISUSE".to_string(),
             Root::QL(_) => "QLOCAL_MISUSE".to_string(),
+            Root::QLA(..) => "QLARR_MISUSE".to_string(),
             Root::Assoc(..) => "ASSOC_MISUSE".to_string(),
             Root::QF(p, v, _) => {
                 if shadow {
@@ -5390,6 +5408,10 @@ impl<'a> Fast<'a> {
                 root: Root::Arr(_, v, o, _),
                 ..
             }) => quad_arr(self.d, o, VarId::new(v)).is_some_and(|qw| qw > MAX_QUAD),
+            Ok(Loc {
+                root: Root::QLA(_, _, qw),
+                ..
+            }) => qw > MAX_QUAD,
             _ => false,
         }
     }
@@ -5422,6 +5444,11 @@ impl<'a> Fast<'a> {
                 root: Root::Arr(_, v, o, _),
                 ..
             }) => quad_arr(self.d, o, VarId::new(v)).is_some(),
+            // ... and so is an element of a four-state local array
+            Ok(Loc {
+                root: Root::QLA(..),
+                ..
+            }) => true,
             _ => false,
         }
     }
@@ -5505,6 +5532,11 @@ impl<'a> Fast<'a> {
             && quad_arr(self.d, *o, VarId::new(*v)).is_some()
         {
             self.store_qa_src(&bl, &quad::QSrc::Q(qbit), nba)?
+        } else if !xfast() && matches!(bl.root, Root::QLA(..)) {
+            if nba {
+                return unsup("non-blocking write to a local");
+            }
+            self.store_qla_src(&bl, &quad::QSrc::Q(qbit))?
         } else {
             self.store_loc(bl, &bit, 1, nba)?
         };
@@ -5558,6 +5590,14 @@ impl<'a> Fast<'a> {
                 && quad_arr(self.d, *o, VarId::new(*v)).is_some()
             {
                 let s = self.store_qa(&l, value, nba)?;
+                self.out.push_str(&s);
+                return Ok(());
+            }
+            if matches!(l.root, Root::QLA(..)) {
+                if nba {
+                    return unsup("non-blocking write to a local");
+                }
+                let s = self.store_qla_src(&l, &quad::QSrc::Val(value))?;
                 self.out.push_str(&s);
                 return Ok(());
             }
@@ -6342,7 +6382,13 @@ impl<'a> Fast<'a> {
                 if dir != ArgDir::Input {
                     return unsup("unpacked array output argument in the static path");
                 }
-                local_array(d, l.ty)?;
+                // (four-state elements: the four-state variant of the function takes the two-plane elements,
+                // `CARC_NO_QLARR_ARG=1` refuses them)
+                if qm && std::env::var_os("CARC_NO_QLARR_ARG").is_none() {
+                    local_array_elem(d, l.ty)?;
+                } else {
+                    local_array(d, l.ty)?;
+                }
                 params.push((p.index(), dir, 0));
                 pq.push(false);
                 continue;
@@ -6495,7 +6541,28 @@ impl<'a> Fast<'a> {
                     // an array argument: the array in place (`emit_agg`), copied by the callee
                     if let Some(lits) = self.aggc.get(v) {
                         // a constant array (a parameter folded to its value)
-                        let (ew, n) = local_array(self.d, self.body.values[*v].ty)?;
+                        let vt = self.body.values[*v].ty;
+                        let (ew, n, four) = local_array_elem(self.d, vt)?;
+                        if four {
+                            // four-state elements: the two-plane literals (a known value, zero unknown plane)
+                            let q = self.aggq.get(v).cloned().unwrap_or_default();
+                            if q.len() != n || !self.quad || xfast() {
+                                return unsup("constant array argument of another shape");
+                            }
+                            let pt = ty(qf_phys(ew));
+                            let q: Vec<String> = q
+                                .into_iter()
+                                .map(|x| {
+                                    if x.starts_with('[') {
+                                        x
+                                    } else {
+                                        format!("({x} as {pt})")
+                                    }
+                                })
+                                .collect();
+                            call_args.push(format!("&[{}]", q.join(", ")));
+                            continue;
+                        }
                         if lits.len() != n
                             || (ew <= 128 && lits.iter().any(|x| !x.ends_with(ty(ew))))
                         {
@@ -6513,10 +6580,19 @@ impl<'a> Fast<'a> {
                     // a copy: the array may be a field of the state the callee takes `&mut`
                     let base = a.base();
                     let t = format!("ca{}_{k}", vid.index());
+                    // (the storage of a four-state element is the two-plane field)
+                    let four = a.four
+                        || (a.local.is_none()
+                            && nat_array(self.d, a.owner, VarId::new(a.v))
+                                .is_some_and(|i| i.qw.is_some()));
+                    let sw = if four { qf_phys(a.ew) } else { a.ew };
+                    if four && (!self.quad || xfast()) {
+                        return unsup("four-state array argument outside the four-state body");
+                    }
                     let _ = writeln!(
                         self.out,
                         "let {t}: [{}; {}] = ({base}[{s0}..{s0} + {}]).try_into().unwrap();",
-                        tyd(a.ew),
+                        tyd(sw),
                         a.n,
                         a.n
                     );
@@ -7897,8 +7973,9 @@ impl<'a> Fast<'a> {
                     tyd(*w)
                 };
                 if *w == 0 {
-                    let (ew, n) = local_array(self.d, lt)?;
-                    let _ = write!(extra, ", a{l}: &[{}; {n}]", tyd(ew));
+                    let (ew, n, four) = local_array_elem(self.d, lt)?;
+                    let sw = if four { qf_phys(ew) } else { ew };
+                    let _ = write!(extra, ", a{l}: &[{}; {n}]", tyd(sw));
                 } else if *dir == ArgDir::Input {
                     let _ = write!(extra, ", a{l}: {pt}");
                 } else {

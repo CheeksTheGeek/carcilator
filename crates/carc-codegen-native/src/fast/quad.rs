@@ -798,6 +798,12 @@ impl Fast<'_> {
         if let Root::Arr(pre, v, o, lin) = &l.root {
             return self.place_wbv_arr(l, (pre, *v, *o, lin), w, four);
         }
+        if let Root::QLA(name, lin, qw) = &l.root {
+            if *qw <= MAX_QUAD {
+                return unsup("four-state element of a local array read as a wide value");
+            }
+            return Ok(self.wbv_elem(l, name, *qw, lin, w, four));
+        }
         let Root::QF(pre, v, o) = &l.root else {
             return unsup("not a wide two-plane variable");
         };
@@ -856,6 +862,12 @@ impl Fast<'_> {
             return unsup("not an array of wide two-plane elements");
         };
         self.rd.push((pre.to_string(), v, o));
+        Ok(self.wbv_elem(l, &format!("{pre}.v{v}"), qw, lin, w, four))
+    }
+
+    /// The `BitVec` of the bits `l.off`, `l.w` of the element at `lin` of the array of wide two-plane elements `arr`
+    /// (`[u64; 2K]` each), fitted to `w`/`four`; a position outside the array reads X (LRM 7.4.6).
+    fn wbv_elem(&self, l: &Loc, arr: &str, qw: u32, lin: &Off, w: u32, four: bool) -> String {
         let unk = if four {
             format!("BitVec::all_x({})", l.w)
         } else {
@@ -887,10 +899,10 @@ impl Fast<'_> {
                     unk.clone()
                 }
             }
-            Off::Const(p) => at(&format!("{pre}.v{v}[{p}usize]")),
+            Off::Const(p) => at(&format!("{arr}[{p}usize]")),
             Off::Dyn(pe) => format!(
                 "(match {pe} {{ Some(p) => {}, None => {} }})",
-                at(&format!("{pre}.v{v}[p as usize]")),
+                at(&format!("{arr}[p as usize]")),
                 // an element position outside the array: the select of X
                 if matches!(l.off, Off::Const(0)) && l.w == qw {
                     elem_unk
@@ -899,11 +911,11 @@ impl Fast<'_> {
                 }
             ),
         };
-        Ok(if l.w == w {
+        if l.w == w {
             e
         } else {
             format!("ops::fit({e}, {w}, {four})")
-        })
+        }
     }
 
     /// A read of a value held as a `BitVec`, a `Qn` taken from a two-plane variable, or a two-state value
@@ -916,6 +928,7 @@ impl Fast<'_> {
             Root::Arr(_, v, o, _) => {
                 quad_arr(self.d, *o, VarId::new(*v)).is_some_and(|qw| qw <= QMAX)
             }
+            Root::QLA(_, _, qw) => *qw <= QMAX,
             _ => false,
         };
         if typed_root && w <= QMAX && l.w <= QMAX {
@@ -1092,6 +1105,35 @@ impl Fast<'_> {
         qfield::read_limbs(f, rw, off, lw)
     }
 
+    /// The element of the two-plane array `arr` (a place expression of `[T; N]`: `s.v5`, `l3`) of logical element width
+    /// `qw` at the linear position `lin`: for `qw <= MAX_QUAD` the `Qn` of the whole packed element (the caller selects
+    /// the bits `l.off`, `l.w` with `cell_q`), else the `Qn` of just the selected bits read from the limbs in place.
+    /// A position that is unknown or outside the array reads X (LRM 7.4.6).
+    fn elem_q(&self, arr: &str, qw: u32, lin: &Off, l: &Loc, _w: u32) -> Res<String> {
+        if qw <= MAX_QUAD {
+            let elem = |p: &str| qfield::read_packed(&format!("{arr}[{p}]"), qw);
+            return Ok(match lin {
+                Off::Never => format!("{}::all_x()", qpath(qw)),
+                Off::Const(p) => elem(&format!("{p}usize")),
+                Off::Dyn(e) => format!(
+                    "(match {e} {{ Some(p) => {}, None => {}::all_x() }})",
+                    elem("p as usize"),
+                    qpath(qw)
+                ),
+            });
+        }
+        // wide elements `[u64; 2K]`: the select reads the limbs of the element in place
+        Ok(match lin {
+            Off::Never => format!("{}::all_x()", qpath(l.w)),
+            Off::Const(p) => self.field_sel(&format!("{arr}[{p}usize]"), qw, &l.off, l.w),
+            Off::Dyn(pe) => format!(
+                "(match {pe} {{ Some(p) => {}, None => {}::all_x() }})",
+                self.field_sel(&format!("{arr}[p as usize]"), qw, &l.off, l.w),
+                qpath(l.w)
+            ),
+        })
+    }
+
     /// `Qn` expression of the bits a place of a kernel cell, a four-state local or a native two-plane variable
     /// selects, of `w` bits (see [`Fast::cell_q`]; a variable read is recorded).
     pub(super) fn place_q(&mut self, l: &Loc, w: u32, four: bool) -> Res<String> {
@@ -1139,34 +1181,20 @@ impl Fast<'_> {
                 // the array) reads X (LRM 7.4.6)
                 self.rd.push((pre.clone(), *v, *o));
                 let qw = quad_arr(self.d, *o, VarId::new(*v)).unwrap_or(1);
-                if qw > QMAX {
-                    return unsup("element of an array wider than the typed limit");
-                }
+                let arr = format!("{pre}.v{v}");
+                let e = self.elem_q(&arr, qw, lin, l, w)?;
                 if qw <= MAX_QUAD {
-                    let elem = |p: &str| qfield::read_packed(&format!("{pre}.v{v}[{p}]"), qw);
-                    let base = match lin {
-                        Off::Never => format!("{}::all_x()", qpath(qw)),
-                        Off::Const(p) => elem(&format!("{p}usize")),
-                        Off::Dyn(e) => format!(
-                            "(match {e} {{ Some(p) => {}, None => {}::all_x() }})",
-                            elem("p as usize"),
-                            qpath(qw)
-                        ),
-                    };
-                    rooted(self, base, qw)
+                    rooted(self, e, qw)
                 } else {
-                    // wide elements `[u64; 2K]`: the select reads the limbs of the element in place
-                    let e = match lin {
-                        Off::Never => format!("{}::all_x()", qpath(l.w)),
-                        Off::Const(p) => {
-                            self.field_sel(&format!("{pre}.v{v}[{p}usize]"), qw, &l.off, l.w)
-                        }
-                        Off::Dyn(pe) => format!(
-                            "(match {pe} {{ Some(p) => {}, None => {}::all_x() }})",
-                            self.field_sel(&format!("{pre}.v{v}[p as usize]"), qw, &l.off, l.w),
-                            qpath(l.w)
-                        ),
-                    };
+                    Ok(ext(e))
+                }
+            }
+            Root::QLA(name, lin, qw) => {
+                // an element of a four-state local array: the same planes, read in place
+                let e = self.elem_q(name, *qw, lin, l, w)?;
+                if *qw <= MAX_QUAD {
+                    rooted(self, e, *qw)
+                } else {
                     Ok(ext(e))
                 }
             }
@@ -1201,6 +1229,7 @@ impl Fast<'_> {
         match &l.root {
             Root::QL(_) => self.store_ql_src(&l, &src),
             Root::QF(..) => self.store_qf_src(&l, &src, false),
+            Root::QLA(..) => self.store_qla_src(&l, &src),
             _ => unsup(
                 "four-state output argument stored to a place that is not a variable or a local",
             ),
@@ -1261,10 +1290,10 @@ impl Fast<'_> {
             sh -= l.w;
             let quad_arr_part = matches!(&l.root, Root::Arr(_, v, o, _)
                 if quad_arr(self.d, *o, VarId::new(*v)).is_some());
-            if !(matches!(l.root, Root::QF(..) | Root::QL(..)) || quad_arr_part) {
+            if !(matches!(l.root, Root::QF(..) | Root::QL(..) | Root::QLA(..)) || quad_arr_part) {
                 return unsup("lvalue concatenation of a two-plane variable and another place");
             }
-            if matches!(l.root, Root::QL(..)) && nba {
+            if matches!(l.root, Root::QL(..) | Root::QLA(..)) && nba {
                 return unsup("non-blocking write to a local");
             }
             let piece = match &vq {
@@ -1277,6 +1306,8 @@ impl Fast<'_> {
             };
             out.push_str(&if matches!(l.root, Root::QL(..)) {
                 self.store_ql_src(l, &piece)?
+            } else if matches!(l.root, Root::QLA(..)) {
+                self.store_qla_src(l, &piece)?
             } else if quad_arr_part {
                 self.store_qa_src(l, &piece, nba)?
             } else {
@@ -1753,6 +1784,58 @@ impl Fast<'_> {
             Off::Never => String::new(),
             Off::Const(p) => one(&format!("{p}usize"), lb),
             Off::Dyn(le) => format!("if let Some(p) = {le} {{ {} }}\n", one("p as usize", lb)),
+        };
+        Ok(match &l.off {
+            Off::Never => String::new(),
+            Off::Const(c) => at(&format!("{c}i64")),
+            Off::Dyn(e) => format!("if let Some(lbo) = {e} {{ {} }}\n", at("lbo")),
+        })
+    }
+
+    /// Statement storing `value` into an element, or bits of one, of a local array of four-state elements (blocking,
+    /// in place; the elements are packed integers up to [`MAX_QUAD`] bits, else `[u64; 2K]` limbs, as the elements
+    /// of a two-plane array). A select outside the element, or a position that is unknown or outside the array,
+    /// drops the write (LRM 7.4.6, 11.5.1).
+    pub(super) fn store_qla_src(&mut self, l: &Loc, value: &QSrc) -> Res<String> {
+        const RT: &str = "carcilator_rt::native::quad";
+        let Root::QLA(name, lin, qw) = &l.root else {
+            return unsup("not a four-state local array element");
+        };
+        let (name, qw, w) = (name.clone(), *qw, l.w);
+        let whole = matches!(l.off, Off::Const(0)) && w == qw;
+        let typed = qw <= QMAX && w <= QMAX;
+        // the value: a `Qn` of `w` bits, or (an element wider than the typed limit) a `BitVec`
+        let val = if typed {
+            self.sq(value, w)?
+        } else {
+            format!("ops::fit({}.clone(), {w}, true)", self.sbv(value)?)
+        };
+        let one = |x: &str, lb: &str| -> String {
+            if qw <= MAX_QUAD {
+                if whole {
+                    qfield::write_packed(x, qw, &val)
+                } else {
+                    qfield::write_packed_bits(x, qw, lb, &val)
+                }
+            } else if typed && whole {
+                qfield::write_limbs(x, &val)
+            } else if typed {
+                qfield::write_limbs_bits(x, qw, lb, &val)
+            } else if whole {
+                format!("{RT}::stq_wide(&mut {x}, &{val}, {qw});\n")
+            } else {
+                format!(
+                    "{{ let lb: i64 = {lb}; let mut o = {RT}::bvq_wide({qw}, &{x}); o.set_slice(lb, &{val}); {RT}::stq_wide(&mut {x}, &o, {qw}); }}\n"
+                )
+            }
+        };
+        let at = |lb: &str| match lin {
+            Off::Never => String::new(),
+            Off::Const(p) => one(&format!("{name}[{p}usize]"), lb),
+            Off::Dyn(le) => format!(
+                "if let Some(p) = {le} {{ {} }}\n",
+                one(&format!("{name}[p as usize]"), lb)
+            ),
         };
         Ok(match &l.off {
             Off::Never => String::new(),

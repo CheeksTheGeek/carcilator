@@ -2362,6 +2362,12 @@ fn plan_with(
                             .map(|a| an.defs[def].slots.name(d, def, a.slot))
                             .collect::<Vec<_>>()
                     );
+                    // `CARC_NATIVE_LOG_BODY=<unit name>`: the body of one failing unit (Debug of its values)
+                    if std::env::var("CARC_NATIVE_LOG_BODY").is_ok_and(|v| v == name) {
+                        for (i, vd) in body.values.iter_enumerated() {
+                            eprintln!("carc-native: body {name} %{}: {:?} : {:?}", i.index(), vd.op, vd.ty);
+                        }
+                    }
                 }
                 UNIT_FAILED.with(|c| c.borrow_mut().push((di, ui)));
                 failed_units = true;

@@ -298,7 +298,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         } else {
             drive_of(&ds)
         };
-        self.gate_highz = Some(cur).filter(|d| d.zero == Strength::HighZ || d.one == Strength::HighZ);
+        self.gate_highz =
+            Some(cur).filter(|d| d.zero == Strength::HighZ || d.one == Strength::HighZ);
         match gate {
             "pullup" | "pulldown" => {
                 let Some(&out) = conns.first() else { return };

@@ -861,8 +861,10 @@ pub(crate) fn check(design: &Design, lrm_strength: bool) -> Vec<Msg> {
     }
     if lrm_strength {
         // LRM 28.12 resolves every unequal-strength pair per bit; only Verilator rejects them
-        c.msgs
-            .retain(|m| !m.text.contains("Unable to resolve unequal strength specifier"));
+        c.msgs.retain(|m| {
+            !m.text
+                .contains("Unable to resolve unequal strength specifier")
+        });
     }
     c.msgs
 }

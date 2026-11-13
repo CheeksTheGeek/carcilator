@@ -3941,5 +3941,4 @@ fn mincut_segmentation_changes_the_partition_and_keeps_the_result() {
         srcs[0], srcs[1],
         "the segmentation left the partition of bhtmask as the fixed one: the reducer does not see it"
     );
-
 }

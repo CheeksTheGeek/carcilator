@@ -137,6 +137,10 @@ impl<'d> P1<'d> {
 
     /// Build the path destinations of `body` once all its variables exist.
     pub(super) fn spec_build(&mut self, di: usize, did: DefId, body: SSym<'d>) {
+        // A design without specify blocks must not change at all (not even its type table).
+        if !body.members().any(|m| m.kind() == YK::SpecifyBlock) {
+            return;
+        }
         let real = self.out.types.real();
         let u32t = self.out.types.bits(32, false, false);
         let four = self.mode.keep4(true);

@@ -749,6 +749,23 @@ fn xcommit_guard(t: &str, fast: &HashMap<String, (String, usize)>) -> String {
     format!("    if {g} {{\n{t}    }} else {{\n{ft}    }}\n")
 }
 
+/// The arm of dispatch bit `gb` behind one guard over everything its units test, when every one of its (two or more) units has an
+/// X-free branch: the X-free branches run in order when it passes, else the per-unit arms (each with its own guard).
+#[allow(clippy::type_complexity)]
+fn arm_bit_guard(
+    fast: &HashMap<usize, (bool, usize, Vec<(Option<usize>, String, bool)>, String)>,
+    on: bool,
+    gb: usize,
+    t: String,
+) -> String {
+    match fast.get(&gb) {
+        Some((true, n, tests, ft)) if on && *n >= 2 => {
+            format!("if {} {{ {t} }} else {{ {ft} }}", merged_guard(tests))
+        }
+        _ => t,
+    }
+}
+
 /// [`guard_text`] with the bitmap-bit tests of top variables merged by 8-byte word of the bitmap: one masked `u64` load per word.
 fn merged_guard(tests: &[(Option<usize>, String, bool)]) -> String {
     let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
@@ -11250,6 +11267,12 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let clk_words_n = clk_words;
     let mut arm_run: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     let mut arm_commit: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
+    // lane v9-crun: per dispatch bit, whether every unit of the arm has an X-free branch, how many, the union of their guard tests and
+    // the X-free branches in order (`CARC_NO_XARM_BIT=1` leaves the per-unit guards alone)
+    #[allow(clippy::type_complexity)]
+    let mut arm_fast: HashMap<usize, (bool, usize, Vec<(Option<usize>, String, bool)>, String)> =
+        HashMap::new();
+    let xarm_bit = std::env::var_os("CARC_NO_XARM_BIT").is_none();
     // lane v9-crun: the commit line of a split two-plane target (trimmed) -> its value-plane-only line and the variable
     let mut commit_fast: HashMap<String, (String, usize)> = HashMap::new();
     // Array targets committed by the end of their writer's own dispatch arm instead of the second
@@ -11912,13 +11935,31 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     } else {
                         inner.clone()
                     };
-                    Some(format!(
-                        "if {guard} {{ {ucopy}{slow}{uinline} }} else {{ {ucopy_f}{fast_inner}{uinline} }}"
+                    Some((
+                        format!(
+                            "if {guard} {{ {ucopy}{slow}{uinline} }} else {{ {ucopy_f}{fast_inner}{uinline} }}"
+                        ),
+                        tests,
+                        format!("{ucopy_f}{fast_inner}{uinline}"),
                     ))
                 });
+                // (the arm of the whole bit has its own guard when every unit of the bit has an X-free branch: `arm_bit_guard`)
+                let ent = arm_fast.entry(b).or_insert((true, 0, Vec::new(), String::new()));
                 match xtext {
-                    Some(t) => arm_run[b / 64].push((b % 64, format!("{{ {pre}{t} }}"))),
-                    None => arm_run[b / 64].push((b % 64, format!("{{ {pre}{ucopy}{inner}{uinline} }}"))),
+                    Some((t, tests, fast_only)) => {
+                        arm_run[b / 64].push((b % 64, format!("{{ {pre}{t} }}")));
+                        ent.1 += 1;
+                        for x in tests {
+                            if !ent.2.iter().any(|y| y.1 == x.1) {
+                                ent.2.push(x);
+                            }
+                        }
+                        let _ = write!(ent.3, "{{ {pre}{fast_only} }}");
+                    }
+                    None => {
+                        ent.0 = false;
+                        arm_run[b / 64].push((b % 64, format!("{{ {pre}{ucopy}{inner}{uinline} }}")));
+                    }
                 }
             }
             if gd && !ucommit.is_empty() {
@@ -12057,6 +12098,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             // the instructions, at -O0). `CARC_NO_CRUN_OUTLINE=1` keeps the arms in the dispatch.
             let mut arms = String::new();
             for (b, t) in merge_arms(&arm_run[w]) {
+                let t = arm_bit_guard(&arm_fast, xarm_bit, w * 64 + b, t);
                 if outline_arms && t.len() > outline_bytes {
                     let _ = write!(
                         code,
@@ -12089,6 +12131,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 let mut merged = merge_arms(&arm_run[w]);
                 merged.sort_by_key(|(b, _)| *b);
                 for (b, t) in merged {
+                    let t = arm_bit_guard(&arm_fast, xarm_bit, w * 64 + b, t);
                     let bit = 1u64 << b;
                     armed |= bit;
                     let rn = if rn_mask & bit != 0 {

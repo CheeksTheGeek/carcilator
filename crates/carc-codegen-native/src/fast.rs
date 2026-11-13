@@ -1780,6 +1780,15 @@ pub(crate) fn excluded_arrays() -> std::collections::HashSet<(usize, usize)> {
     NO_NATIVE_ARR.with(|c| c.borrow().clone())
 }
 
+/// The elements of the unpacked array variable `v` are four-state.
+fn quad_elem_four_state(d: &Design, def: DefId, v: VarId) -> Option<bool> {
+    let mut t = d.defs[def].vars[v].ty;
+    while let Type::Unpacked { elem, .. } = d.types.get(t) {
+        t = *elem;
+    }
+    Some(d.types.bits_info(t)?.four_state)
+}
+
 pub(crate) fn nat_array(d: &Design, def: DefId, v: VarId) -> Option<ArrInfo> {
     if NO_NATIVE_ARR.with(|c| c.borrow().contains(&(def.index(), v.index()))) {
         return None;
@@ -3699,6 +3708,13 @@ impl<'a> Fast<'a> {
                         "}\n".to_string(),
                     ),
                 };
+                // a local array is typed by its own element type, which can be wider than the literal's
+                // (`[u128; 2]` filled with `0x0u64`): the numeric cast infers it
+                if local.is_some() {
+                    for x in lits.iter_mut().filter(|x| !x.starts_with('[')) {
+                        *x = format!("({x} as _)");
+                    }
+                }
                 if !nba && lits.windows(2).all(|w| w[0] == w[1]) {
                     let _ = writeln!(code, "{dbase}[{s0}..{s0} + {n}].fill({});", lits[0]);
                 } else {
@@ -8729,6 +8745,21 @@ impl<'a> Fast<'a> {
             }
             r => self.root_expr(r, false),
         };
+        // an element of a two-plane array (`v[i]` of a four-state unpacked array of at most `MAX_QUAD`
+        // bits): the element is stored packed (value plane low, unknown plane above), so the sample is
+        // the packed element, `qf_phys` bits wide, as for a whole `QF` variable
+        if let Root::Arr(_, v, owner, _) = &l.root
+            && !self.whole_array(&l)
+            && l.root_w <= MAX_QUAD
+            && nat_array(self.d, *owner, VarId::new(*v)).is_some()
+            && let Some(vi) = quad_elem_four_state(self.d, *owner, VarId::new(*v))
+            && vi
+        {
+            if matches!(l.off, Off::Const(0)) && l.w == l.root_w {
+                return Ok((base, qf_phys(l.root_w)));
+            }
+            return unsup("trigger on a part of an element of a four-state array");
+        }
         if l.root_w > 128 {
             // a wide vector or a bit or part of one (`always @(posedge bus[3])`, `@(wide_bus)`):
             // selected from the words; a wide sample is a `[u64; N]` (edges look at its bit 0)

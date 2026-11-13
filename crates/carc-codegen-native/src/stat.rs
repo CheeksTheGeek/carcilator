@@ -2969,6 +2969,25 @@ fn plan_with(
             }
         }
     }
+    // the waited-on arrays no static unit writes: an event-driven element store reports that element alone
+    // (`CARC_NO_ELEM_SYNC=1`, generation time, scans the whole array on every store)
+    let mut elem_set: std::collections::HashSet<(usize, usize)> = Default::default();
+    if std::env::var_os("CARC_NO_ELEM_SYNC").is_none() {
+        let mut stat_written: BTreeSet<usize> = BTreeSet::new();
+        for (_, wr) in fn_io.values() {
+            for x in wr {
+                if x.2 == top_def {
+                    stat_written.insert(x.1);
+                }
+            }
+        }
+        for v in sync_arrs.keys() {
+            if !stat_written.contains(v) {
+                elem_set.insert((top_def.index(), *v));
+            }
+        }
+    }
+    crate::fast::set_elem_sync_arrays(elem_set.clone());
     crate::fast::set_sync_arrays(sync_set);
     if NATIVE_CHANGED.with(|c| c.get()) {
         return unsup("arrays reached by the general emitter leave the native fields (replanned)");
@@ -11926,6 +11945,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             );
         }
         functions += 1;
+        if elem_set.contains(&(top_def.index(), *v)) {
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn arr_sync_e{v}(s: &mut D{tdi}, k: &mut Kernel<World>, e: usize) {{\n    let x = s.v{v}[e];\n    if x != s.np{v}[e] {{\n        s.np{v}[e] = x;\n        if k.watched({v}) {{ {notify} }}\n    }}\n}}\n\n"
+            );
+            functions += 1;
+        }
         let _ = writeln!(np_init, "        s.np{v}.copy_from_slice(&s.v{v});");
     }
     if dirty_ok {

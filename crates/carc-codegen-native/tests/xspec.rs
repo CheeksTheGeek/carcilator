@@ -2462,3 +2462,33 @@ fn stores_of_the_held_value_do_not_notify() {
     assert!(!src.contains("ob != nb"), "the switch left the check in");
     assert_eq!(off, got, "the check changes the output");
 }
+
+/// Lane v9-arrwk: a store of event-driven code to an element of a waited-on array that no static unit writes reports that
+/// element alone (`arr_sync_e<v>`): no other element can differ from the copy the waiters were told, so the scan of all of them
+/// (`arr_sync<v>`, 300 elements here) finds nothing else. `CARC_NO_ELEM_SYNC=1` (generation time) scans the array on every
+/// store. Wake counts of waiters on elements, a `wait`, blocking and non-blocking stores, two- and four-state arrays, X stores.
+#[test]
+fn event_driven_element_stores_report_their_element() {
+    let _env = env_lock();
+    unsafe { std::env::remove_var("CARC_NO_ELEM_SYNC") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xarrelem.sv");
+    for four in [true, false] {
+        let d = elaborate_with(&path, four, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, "xarrelem");
+        assert_eq!(want, got, "four_state {four}: native differs from the interpreter");
+        // an X store is a change in the four-state model and a store of 0 in the two-state one
+        let head = if four { "c 3 1 d 2 wh " } else { "c 2 0 d 2 wh " };
+        assert!(got.1.contains(head), "{}", got.1);
+        assert!(
+            last_source().contains("fn arr_sync_e"),
+            "four_state {four}: no per-element report"
+        );
+        unsafe { std::env::set_var("CARC_NO_ELEM_SYNC", "1") };
+        let off = run_generated(&d, "xarrelem_off");
+        let src = last_source();
+        unsafe { std::env::remove_var("CARC_NO_ELEM_SYNC") };
+        assert!(!src.contains("fn arr_sync_e"), "the switch left it in");
+        assert_eq!(off, got, "the per-element report changes the output");
+    }
+}

@@ -1745,6 +1745,29 @@ pub(crate) fn np_synced(def: usize, v: usize) -> bool {
 }
 
 /// Replace the set of waited-on native arrays; returns the previous set.
+thread_local! {
+    /// The waited-on native arrays no static unit writes (`stat.rs`): an element store of event-driven code is the only
+    /// way an element differs from the copy the waiters were told, so the store reports that element (`arr_sync_e<var>`)
+    /// instead of scanning the whole array.
+    static ELEM_SYNC_ARR: std::cell::RefCell<std::collections::HashSet<(usize, usize)>> =
+        std::cell::RefCell::new(Default::default());
+}
+
+pub(crate) fn set_elem_sync_arrays(s: std::collections::HashSet<(usize, usize)>) {
+    ELEM_SYNC_ARR.with(|c| *c.borrow_mut() = s);
+}
+
+/// The call that tells the waiters of the waited-on array `(def, v)` of the state `st` about a store: of the element
+/// `elem` (a `usize` expression) when it is the only change possible, else the whole-array scan.
+pub(crate) fn arr_sync_call(def: usize, v: usize, st: &str, elem: Option<&str>) -> String {
+    match elem {
+        Some(e) if ELEM_SYNC_ARR.with(|c| c.borrow().contains(&(def, v))) => {
+            format!("arr_sync_e{v}(&mut {st}, k, {e});")
+        }
+        _ => format!("arr_sync{v}(&mut {st}, k);"),
+    }
+}
+
 pub(crate) fn set_sync_arrays(
     s: std::collections::HashSet<(usize, usize)>,
 ) -> std::collections::HashSet<(usize, usize)> {

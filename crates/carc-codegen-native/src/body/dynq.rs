@@ -478,7 +478,7 @@ impl<'a, 'b> Em<'a, 'b> {
             String::new()
         };
         let sync = if pr.narr && crate::fast::arr_synced(def, i) {
-            format!(" arr_sync{i}(&mut w.sd, k);")
+            format!(" {}", crate::fast::arr_sync_call(def, i, "w.sd", Some("e0 as usize")))
         } else {
             String::new()
         };

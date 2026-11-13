@@ -1993,7 +1993,14 @@ impl<'a, 'b> Em<'a, 'b> {
                         i,
                     )
                 {
-                    let _ = writeln!(s, "arr_sync{i}(&mut w.sd, k);");
+                    let def = self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                        .def
+                        .index();
+                    let _ = writeln!(
+                        s,
+                        "{}",
+                        crate::fast::arr_sync_call(def, i, "w.sd", Some("e0 as usize"))
+                    );
                 }
             } else if pr.nonbit && pr.elems.len() == 1 && !pr.val && pr.dsteps.is_empty() {
                 // one element of a dynamically held array: the waiters are told that element
@@ -3755,17 +3762,17 @@ impl<'a, 'b> Em<'a, 'b> {
             format!("w.sd.v{i}")
         };
         // the waiters of a waited-on array are told which element changed (`arr_sync`)
-        let sync = if pr.narr
-            && crate::fast::arr_synced(
-                self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
-                    .def
-                    .index(),
-                i,
-            ) {
-            format!(" arr_sync{i}(&mut w.sd, k);")
-        } else {
-            String::new()
+        let sync_for = |el: &str| {
+            let def = self.cx.d.insts[carc_ir::InstId::new(self.cx.cur)]
+                .def
+                .index();
+            if pr.narr && crate::fast::arr_synced(def, i) {
+                format!(" {}", crate::fast::arr_sync_call(def, i, "w.sd", Some(el)))
+            } else {
+                String::new()
+            }
         };
+        let sync = sync_for("e0 as usize");
         let tail = if pr.narr {
             format!("{cellx} = cur;{dirty}{sync}")
         } else {
@@ -3774,6 +3781,7 @@ impl<'a, 'b> Em<'a, 'b> {
             )
         };
         if nba && pr.narr {
+            let sync = sync_for("ix as usize");
             let tail = format!("w.sd.v{i}[ix as usize] = cur;{dirty}{sync}");
             let _ = writeln!(
                 self.out,

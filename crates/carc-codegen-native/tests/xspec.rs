@@ -2466,11 +2466,22 @@ fn wide_constant_arguments_are_bound_into_a_copy_of_the_function() {
     let out = reducer_locked("xconstarg", true);
     assert!(out.contains("addr=0000000000001000"), "{out}");
     let (stat, dynamic) = (last_static_units(), last_dynamic_units());
+    // Lane v9-xarrf: a four-state parameter of any width the typed `BitVec` forms can hold is a `BitVec` parameter of the
+    // four-state function, so without the copies alone the unit stays static; the old failure needs both switches
     unsafe { std::env::set_var("CARC_NO_CONSTARG", "1") };
+    let out_wq = reducer_locked("xconstarg", true);
+    assert_eq!(out, out_wq, "the BitVec parameters change the output");
+    let (stat_wq, dyn_wq) = (last_static_units(), last_dynamic_units());
+    assert!(
+        stat_wq >= stat && dyn_wq <= dynamic,
+        "wide parameters as BitVec: {stat_wq} static / {dyn_wq} dynamic units, with the copies {stat} / {dynamic}"
+    );
+    unsafe { std::env::set_var("CARC_NO_WQ_ARG", "1") };
     let out_off = reducer_locked("xconstarg", true);
     assert_eq!(out, out_off, "the copies change the output");
     let (stat_off, dyn_off) = (last_static_units(), last_dynamic_units());
     unsafe { std::env::remove_var("CARC_NO_CONSTARG") };
+    unsafe { std::env::remove_var("CARC_NO_WQ_ARG") };
     assert!(
         dynamic < dyn_off && stat > stat_off,
         "with the pass {stat} static / {dynamic} dynamic units, without it {stat_off} / {dyn_off}"

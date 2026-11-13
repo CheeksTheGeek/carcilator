@@ -240,6 +240,9 @@ def do_config(cfg, fp):
                 return l.endswith((".cpp", ".c", ".cc")) and HAS_MAIN.search(
                     open(f"{comp}/{l}", errors="replace").read()) is not None
             keep = [f"{comp}/{l}" for l in lines if not harness(l)]
+            # FILE_SUBST=base=path,...: build a patched copy of a source file (a testbench fix) instead
+            sub = dict(x.split("=", 1) for x in os.environ.get("FILE_SUBST", "").split(",") if x)
+            keep = [sub.get(os.path.basename(k), k) for k in keep]
             skipped_cpp = [os.path.basename(l) for l in lines if harness(l)]
             with open(f"{od}/filelist.abs", "w") as f:
                 f.write("\n".join(keep) + "\n")

@@ -1066,3 +1066,12 @@ off, `CARC_NO_XQ_RUNS=1` without the bitmap split): a run of consecutive plane-c
 branch misses about halved, x0 -2.0 %, `--two-state` source byte-identical, E902 cmark -0.20 %, EL2 dhry -0.99 %; the target (below 1.0x) is not met: `dc<N>` is 44.8 G against 29.3 G in the two-state build.
 Two traps: unconditional bodies (no test) regress E902 (+0.34 %) and EL2 (+0.71 %), and a test per unit breaks the run and costs +8.5 %; `qsel_pl`'s closures were left out of line once the slow sequence held two copies of its
 units (+38 %), now closure-free.
+
+## Four-state bit lanes: the four-state schedule was 3.3x the two-state one (lane v9-dcfast)
+
+BlackParrot at the LRM default ran 55 371 static units against 16 867 in the two-state build: `bitlane.rs` (one-bit continuous assignments of a generate loop into word operations; a wire driven by constant slices folded into its
+single reader) was restricted to two-state values. It now admits four-state values (both planes per bit: LRM 11.4.8 / 11.4.11 / 11.4.9 / 11.5.1; wires of kind `wire`/`tri`/`uwire` with one driver and variables only; constants with
+unknown bits are not merged): 16 952 units, BlackParrot cmark 1 it. 98.380 -> 86.768 G (-11.8 %, 2.42x -> 2.14x of Verilator), dhry 200 it. 38.983 -> 34.431 G (-11.7 %), `--x-initial 0` -9.5 %, Vortex mini -12.5 % of its units; the
+other four-state designs fold no lanes (unit counts unchanged) and `--two-state` output is byte-identical. `CARC_NO_BITLANE_X=1` returns to two-state values only. On clusters paired by what they write (118 M of 210 M runs) the four-state cluster
+function costs 128 instructions per run against 136 in the two-state one: **the fast branch has no excess left; the rest is the persistent-X slow sequences (+27 G) and composition.** `CARC_CLUSTER=24/32` on the merged schedule: +5.7 % / +12 %.
+Account, decomposition tables and the trap (a lane word typed two-state passes BlackParrot's stdout and loses the unknown plane): `docs/spikes/v9-dcfast.md`.

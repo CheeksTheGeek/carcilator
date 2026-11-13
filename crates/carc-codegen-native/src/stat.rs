@@ -4097,6 +4097,16 @@ fn plan_with(
         && std::env::var_os("CARC_OLD_STATEVAL").is_none()
         && sch.triggers.len() + mgroups.len() >= crate::sparse::min_groups();
     let tg_dense = std::env::var_os("CARC_TG").is_some() && !sparse_on;
+    // Dense round only (not the sparse or marked-source samplers, not the split `static_eval` of a
+    // design with thousands of groups): `trigsplit` samples a round with neither a deferred time-0
+    // evaluation (`dfr`) nor an initial edge (`xie`) by the bare edge terms and keeps the general
+    // text for the rounds that have one (`CARC_NO_TRIGSPLIT=1` at generation time keeps the one
+    // text). `fwfuse` ORs a trigger's flag into the dispatch words of every group it fires, instead of
+    // building one flag per group and one mask statement per group (`CARC_NO_FWFUSE=1`).
+    let dense_plain = !sparse_on
+        && !tg_dense
+        && sch.triggers.len() + mgroups.len() < crate::evalsplit::min_groups();
+    let trigsplit = dense_plain && std::env::var_os("CARC_NO_TRIGSPLIT").is_none();
     let mut tg_bit: BTreeMap<usize, usize> = BTreeMap::new();
     if dirty_ok
         && (sparse_on || tg_dense)
@@ -10684,6 +10694,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let mut sp_arms: BTreeMap<usize, String> = BTreeMap::new();
     let mut sp_resid: Vec<String> = Vec::new();
     let mut sp_resid_moved: Vec<String> = Vec::new();
+    let mut fast_s = String::new();
+    let mut slow_s = String::new();
+    let mut alias_s = String::new();
+    // trigger -> the leader whose flag it copies (`let tN = tLead;`)
+    let mut alias_of: HashMap<usize, usize> = HashMap::new();
     let mut sp_check: Vec<(usize, String)> = Vec::new();
     let fire_of: Vec<String> = {
         let mut gl: Vec<Vec<usize>> = vec![Vec::new(); sch.triggers.len()];
@@ -10708,7 +10723,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         let key = (t.edge, cur.clone());
         if let Some(&lead) = leader.get(&key) {
             if !tg_trig.contains(&lead) {
-                let _ = writeln!(sample, "        let t{ti} = t{lead};");
+                alias_of.insert(ti, alias_of.get(&lead).copied().unwrap_or(lead));
+                let _ = writeln!(
+                    if trigsplit { &mut alias_s } else { &mut sample },
+                    "        let t{ti} = t{lead};"
+                );
             }
             continue;
         }
@@ -10858,6 +10877,18 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             continue;
         }
         match t.edge {
+            Edge::Pos | Edge::Neg if trigsplit => {
+                let e = if t.edge == Edge::Pos { &pos_e } else { &neg_e };
+                let _ = writeln!(sample, "        let t{ti};");
+                let _ = writeln!(
+                    slow_s,
+                    "            {{ {c_init} t{ti} = ({e} && !dfr) || xie; if !dfr {{ s.tp{ti} = c; }} }}"
+                );
+                let _ = writeln!(
+                    fast_s,
+                    "            {{ {c_init} t{ti} = {e}; s.tp{ti} = c; }}"
+                );
+            }
             Edge::Pos => {
                 let _ = writeln!(
                     sample,
@@ -10947,6 +10978,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             round_checks.push("trig_moved(s)".to_string());
         }
     }
+    if !fast_s.is_empty() {
+        let _ = write!(
+            sample,
+            "        if carcilator_rt::native::quad::xl(dfr || xie) {{\n{slow_s}        }} else {{\n{fast_s}        }}\n"
+        );
+    }
+    sample.push_str(&alias_s);
     sample.push_str("        xie = false;\n");
     // A split unit re-armed by its continuation compares the first sample after that with the value
     // the continuation recorded (`rv`: the flag as of the start of this round).
@@ -11006,6 +11044,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let mut run = String::new();
     let mut commit = String::new();
     let mut fw_set = String::new();
+    // `fwfuse`: per flag token (`tN`, `cl`) the dispatch words it raises; the groups' own flags no
+    // longer feed them
+    let fwfuse = dense_plain && use_disp && std::env::var_os("CARC_NO_FWFUSE").is_none();
+    let mut tok_fw: BTreeMap<String, BTreeMap<usize, u64>> = BTreeMap::new();
+    let mut fwfuse_s = String::new();
     let mut open_seg: Option<usize> = None;
     let clk_words_n = clk_words;
     let mut arm_run: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
@@ -11542,12 +11585,32 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 *masks.entry(b / 64).or_default() |= 1u64 << (b % 64);
             }
             gp.seg[gi] = Some(gseg[gi]);
+            let fuse_here = fwfuse
+                && !masks.is_empty()
+                && cond.iter().all(|c| {
+                    c == "cl"
+                        || c.strip_prefix('t')
+                            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                });
+            if fuse_here && any.last().is_some_and(|l| *l == format!("g{gi}")) {
+                any.pop();
+            }
             for (w, m) in masks {
                 gp.fw[gi].push((w, m));
-                let _ = writeln!(
-                    fw_set,
-                    "        fw[{w}] |= (g{gi} as u64).wrapping_neg() & {m:#x}u64;"
-                );
+                if fuse_here {
+                    for c in &cond {
+                        let key = match c.strip_prefix('t').and_then(|n| n.parse::<usize>().ok()) {
+                            Some(n) => format!("t{}", alias_of.get(&n).copied().unwrap_or(n)),
+                            None => c.clone(),
+                        };
+                        *tok_fw.entry(key).or_default().entry(w).or_default() |= m;
+                    }
+                } else {
+                    let _ = writeln!(
+                        fw_set,
+                        "        fw[{w}] |= (g{gi} as u64).wrapping_neg() & {m:#x}u64;"
+                    );
+                }
             }
         } else {
             let body = chunked_c(
@@ -11599,6 +11662,23 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             );
             gp.commit[gi] = format!("{b}\n");
             let _ = writeln!(commit, "        if g{gi} {{\n{b}\n        }}");
+        }
+    }
+    if fwfuse {
+        let mut words: BTreeSet<usize> = BTreeSet::new();
+        let _ = writeln!(fwfuse_s, "        let mut fw = [0u64; {clk_words}];");
+        for (tok, ws) in &tok_fw {
+            for (w, m) in ws {
+                words.insert(*w);
+                let _ = writeln!(
+                    fwfuse_s,
+                    "        fw[{w}] |= ({tok} as u64).wrapping_neg() & {m:#x}u64;"
+                );
+            }
+        }
+        if !words.is_empty() {
+            let e: Vec<String> = words.iter().map(|w| format!("fw[{w}]")).collect();
+            any.push(format!("(({}) != 0)", e.join(" | ")));
         }
     }
     let outline_arms = std::env::var_os("CARC_NO_CRUN_OUTLINE").is_none();
@@ -11734,7 +11814,11 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 "        if k.ctx.assert_changed() {\n            silent_wake(s);\n        }\n",
             );
         }
-        run = format!("        let mut fw = [0u64; {clk_words}];\n{ctl}{run}");
+        run = if fwfuse {
+            format!("{ctl}{run}")
+        } else {
+            format!("        let mut fw = [0u64; {clk_words}];\n{ctl}{run}")
+        };
     }
     let any_expr = if any.is_empty() {
         "false".to_string()
@@ -12349,7 +12433,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         "        if !s.dq.is_empty() {\n            k.nba_dly(&mut s.dq, dly_dispatch);\n        }\n"
     };
     let dense_round = format!(
-        "{p7}{sample}{gflags}        if !({any_expr}) {{ break; }}\n        k.static_nba = true;\n{c3}{p8}{copyin}{run}{p9}{commit}{fin}"
+        "{p7}{sample}{gflags}{fwfuse_s}        if !({any_expr}) {{ break; }}\n        k.static_nba = true;\n{c3}{p8}{copyin}{run}{p9}{commit}{fin}"
     );
     let round = match sparse_round {
         Some(sp) => {

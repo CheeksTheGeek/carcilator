@@ -3471,7 +3471,8 @@ fn the_unsound_variants_fail_the_change_flag_reducer() {
     let _env = env_lock();
     let name = "xspec_xchg";
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
-    for (tag, what) in [("nochg", "the flag of the planes-only bodies")] {
+    let (tag, what) = ("nochg", "the flag of the planes-only bodies");
+    {
         // SAFETY: the tests of this binary hold `env_lock`.
         unsafe {
             std::env::set_var("CARC_XB_CHECK", "1");

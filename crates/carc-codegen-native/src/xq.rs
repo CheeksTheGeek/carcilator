@@ -57,10 +57,11 @@ fn plane_stores(body: &str) -> Vec<(usize, usize, usize)> {
         while d1 < b.len() && b[d1].is_ascii_digit() {
             d1 += 1;
         }
-        if d1 > d0 && body[d1..].starts_with(" = ") {
-            if let Ok(v) = body[d0..d1].parse::<usize>() {
-                out.push((at, v, d1 + 3));
-            }
+        if d1 > d0
+            && body[d1..].starts_with(" = ")
+            && let Ok(v) = body[d0..d1].parse::<usize>()
+        {
+            out.push((at, v, d1 + 3));
         }
         from = d0;
     }

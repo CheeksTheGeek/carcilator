@@ -1,0 +1,13 @@
+# probe dd_elems
+PASS dd.element-constraints
+PASS dd.shape-kept
+# probe dd_foreach2
+PASS dd.foreach-two-vars
+# probe dd_sizes
+PASS dd.size-both-levels
+PASS dd.outer-size-varies
+# probe dd_rowsize_only
+PASS dd.row-size-ranges
+PASS dd.row-sizes-vary
+# probe dd_unsat
+PASS dd.unsat-returns-0

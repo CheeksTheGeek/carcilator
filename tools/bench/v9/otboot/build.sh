@@ -1,0 +1,2 @@
+. ${ENV_SH:-/mnt/ssd/carc-lanes/v9-otboot/env.sh}; export LC_ALL=C
+$CARGO_TARGET_DIR/release/carcilator $MODE --Mdir ${OUT:-out} --top-module tb +incdir+/mnt/bulk/carc-bench/rtlmeter/work/OpenTitan/default/compile-0/verilogIncludeFiles +define+AST_BYPASS_CLK=1 +define+DISABLE_PRIM_CDC_RAND_DELAY=1 +define+PRIM_DEFAULT_IMPL=prim_pkg::ImplGeneric +define+RVFI=1 +define+VERILATOR_TEST_STATUS_ADDR=1092550784 +define+__RTLMETER_MAIN_CLOCK=tb.clk -Wno-fatal --no-legacy-change-init --no-comb-nba-blocking -f files.f

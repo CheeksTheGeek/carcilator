@@ -1735,7 +1735,11 @@ fn four_state_nets_read_by_static_units_are_native_two_plane_fields() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/quad_static.sv");
     let d = elaborate_file(&path);
     let want = interp(&d);
+    // the constant-X fold (lane v9-xconst) removes the units over undriven (constant z) pads; this test counts
+    // the units that read such nets, so it runs with the old rule
+    unsafe { std::env::set_var("CARC_NO_XCONST", "1") };
     let got = run_generated(&d, "quad_static");
+    unsafe { std::env::remove_var("CARC_NO_XCONST") };
     assert_eq!(want, got, "native differs from the interpreter");
     assert!(got.1.contains("t=89"), "{}", got.1);
     let n = last_static_units();

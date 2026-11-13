@@ -2600,3 +2600,92 @@ fn the_unsound_variants_fail_the_plane_closed_reducer() {
         }
     }
 }
+
+/// Elaborate `name` four-state, run the bit-lane passes under the switches `set` (the native flow of the `carcilator` binary does it
+/// before emission; the test harness does not), and return the counters and the generated source; native must equal the interpreter,
+/// which runs the design as written.
+fn run_bit_lanes(
+    name: &str,
+    tag: &str,
+    set: &[(&str, &str)],
+) -> (carc_codegen_native::BitLaneStats, String) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        for (k, v) in set {
+            std::env::set_var(k, v);
+        }
+    }
+    let mut d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let st = carc_codegen_native::fold_bit_lanes_with(
+        &mut d,
+        false,
+        carc_codegen_native::BitLaneWires::On,
+    );
+    let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        carc_ir::verify(&d).expect("rewritten design verifies");
+        run_generated(&d, &format!("{name}_{tag}"))
+    }));
+    let src = last_source();
+    unsafe {
+        for (k, _) in set {
+            std::env::remove_var(k);
+        }
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    match got {
+        Ok(got) => assert_eq!(
+            want, got,
+            "{name} ({tag}): native differs from the interpreter"
+        ),
+        Err(e) => std::panic::resume_unwind(e),
+    }
+    (st, src)
+}
+
+/// Lane v9-dcfast: the continuous assignments of a generate loop that copy, combine and reduce single bits (BlackParrot's
+/// `bsg_mux_one_hot`) are merged into word operations in a four-state design as in a two-state one (`bitlane.rs`), and native equals
+/// the interpreter with X and Z in the data, an X condition and a `tri0` net. `CARC_NO_BITLANE_X=1` returns to two-state values
+/// only (the check on the counters is then red).
+#[test]
+fn four_state_bit_lanes_are_merged_and_keep_x_and_z() {
+    let _env = env_lock();
+    let (on, _) = run_bit_lanes("xspec_bitlane", "bl_on", &[]);
+    assert!(
+        on.groups >= 4 && on.wires >= 30,
+        "four-state lanes not merged: {on:?}"
+    );
+    let (off, _) = run_bit_lanes("xspec_bitlane", "bl_off", &[("CARC_NO_BITLANE_X", "1")]);
+    assert_eq!(
+        off.groups + off.wires,
+        0,
+        "the switch left lanes merged: {off:?}"
+    );
+}
+
+/// The guard against a reducer that cannot fail: with the merged lane words typed two-state (`CARC_BITLANE_UNSAFE=twostate`: the
+/// unknown plane is lost) or with lanes merged whose constants have unknown bits (`CARC_BITLANE_UNSAFE=xconst`: the merged constant
+/// keeps the value plane only), the run differs from the interpreter (or the rewritten design no longer verifies).
+#[test]
+fn the_unsound_variants_fail_the_bit_lane_reducer() {
+    let _env = env_lock();
+    for (tag, what) in [
+        ("twostate", "two-state lane words"),
+        ("xconst", "constants with unknown bits"),
+    ] {
+        let r = std::panic::catch_unwind(|| {
+            run_bit_lanes(
+                "xspec_bitlane",
+                &format!("bl_unsafe_{tag}"),
+                &[("CARC_BITLANE_UNSAFE", tag)],
+            )
+        });
+        unsafe {
+            std::env::remove_var("CARC_BITLANE_UNSAFE");
+            std::env::remove_var("CARC_XB_CHECK");
+        }
+        assert!(r.is_err(), "{what}: the reducer did not notice");
+    }
+}

@@ -517,6 +517,12 @@ fn four_state_ok() -> bool {
     std::env::var_os("CARC_NO_BITLANE_X").is_none()
 }
 
+/// `CARC_BITLANE_UNSAFE` (generation time, for the reducer that must fail): `xconst` merges lanes whose constants have unknown bits
+/// (the merged constant keeps the value plane only), `twostate` types the merged lane words as two-state (the unknown plane is lost).
+fn unsafe_mode() -> Option<String> {
+    std::env::var("CARC_BITLANE_UNSAFE").ok()
+}
+
 /// A net whose value is its only driver's value (`wire`, `tri`, `uwire` with a single continuous
 /// driver) or a variable: the kinds pass A may substitute in four-state designs. `wand`, `wor`,
 /// `tri0`, `tri1`, `trireg` and the supplies change what a reader sees (LRM 6.6).
@@ -946,7 +952,9 @@ fn ser(
         return None;
     }
     match &body.values[v].op {
-        Op::Const(Const::Bits(c)) if !c.has_unknown() => {
+        Op::Const(Const::Bits(c))
+            if !c.has_unknown() || unsafe_mode().as_deref() == Some("xconst") =>
+        {
             let _ = write!(l.0, "C{}:{:?}", c.width, c.value);
             Some(())
         }
@@ -1439,7 +1447,7 @@ fn merge(types: &mut TypeTable, def: &mut carc_ir::Definition, lanes: &[Lane], d
             src: &src,
             n,
             w: first.w,
-            four: first.sig.starts_with('F'),
+            four: first.sig.starts_with('F') && unsafe_mode().as_deref() != Some("twostate"),
             delta,
             offs0: &first.offs,
             k: 0,

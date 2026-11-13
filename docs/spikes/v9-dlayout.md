@@ -93,6 +93,5 @@ the cycles did not follow.**
 
 ## 6. Verification
 
-`cargo fmt --all --check`; clippy `-D warnings` (workspace excluding carc-passes carc-ast carc-emit carc-sched, all targets, release); `fieldorder` unit tests (5); the two reducers; `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native` in full once
-(see the lane hand-back); stdout md5 of every run equal to the base's and Verilator's (EL2 526586cb, E902 2a2c198b, EH2 e1948134); `--two-state` generated code of EL2 byte-identical. Harness builds: EL2 1, E902 1 (base); every
+`cargo fmt --all --check`; clippy `-D warnings` (workspace excluding carc-passes carc-ast carc-emit carc-sched, all targets, release); `fieldorder` unit tests (5); the two reducers; `CARC_XB_CHECK=1 cargo test --release --no-fail-fast -p carc-codegen-native` in full once (0 failed; xspec 175 passed, 2 ignored; lib 102 passed); stdout md5 of every run equal to the base's and Verilator's (EL2 526586cb, E902 2a2c198b, EH2 e1948134); `--two-state` generated code of EL2 byte-identical. Harness builds: EL2 1, E902 1 (base); every
 other number is a free rebuild of a generated crate (gen-only, `gb.sh`).

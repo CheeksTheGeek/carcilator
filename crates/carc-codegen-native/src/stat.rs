@@ -13658,6 +13658,10 @@ fn quad_native_set(
     // plain store (no driver resolution): `CARC_NO_QNET_DYN=1` keeps such nets in the kernel
     let no_dyn_nets = std::env::var_os("CARC_NO_QNET_DYN").is_some();
     let xspec_arr = xspec && std::env::var_os("CARC_NO_QARR_EVENTS").is_none();
+    // arrays of wide four-state elements that event-driven code touches (the cache RAMs of OpenPiton: an `initial` loop zeroes
+    // them): the elements are reached as limb fields; a shape the thread emitters cannot express replans the array out
+    // (`CARC_NO_WIDE_ARR_EVENTS=1` keeps them out of the native fields)
+    let wide_arr_events = xspec_arr && std::env::var_os("CARC_NO_WIDE_ARR_EVENTS").is_none();
     // arrays: a variable initialiser keeps it a kernel value (`CARC_NO_QARR_EVENTS=1`: event-driven
     // code cannot reach one either)
     for v in arr_cand {
@@ -13669,7 +13673,7 @@ fn quad_native_set(
         let wide_el = crate::fast::quad_arr_candidate(d, top_def, carc_ir::VarId::new(v))
             .is_some_and(|(w, _)| w > crate::fast::MAX_QUAD);
         if (xspec_arr || !touched.contains(&v))
-            && (!wide_el || !touched.contains(&v))
+            && (!wide_el || !touched.contains(&v) || wide_arr_events)
             && dd.vars[carc_ir::VarId::new(v)].init.is_none()
             && (!net || (!touched.contains(&v) && !zdriven.contains(&v)))
         {

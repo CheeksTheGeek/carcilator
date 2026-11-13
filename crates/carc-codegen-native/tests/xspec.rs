@@ -2507,3 +2507,29 @@ fn event_driven_element_stores_report_their_element() {
         assert_eq!(off, got, "the per-element report changes the output");
     }
 }
+
+/// Lane v9-arrwk: arrays of wide (65 to 300 bit) four-state elements that an `initial` loop zeroes stay native fields, and the
+/// clocked units that read and write them with a run-time index are static units (OpenPiton's cache RAMs were event-kernel
+/// threads: 4 of its 27 dynamic units, woken on every clock edge). `CARC_NO_WIDE_ARR_EVENTS=1` (generation time) keeps them out.
+#[test]
+fn wide_four_state_arrays_touched_by_an_initial_loop_stay_native() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    unsafe { std::env::remove_var("CARC_NO_WIDE_ARR_EVENTS") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xwidearr.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xwidearr");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("final d3="), "{}", got.1);
+    let (stat, dynamic) = (last_static_units(), last_dynamic_units());
+    unsafe { std::env::set_var("CARC_NO_WIDE_ARR_EVENTS", "1") };
+    let off = run_generated(&d, "xwidearr_off");
+    let (stat_off, dyn_off) = (last_static_units(), last_dynamic_units());
+    unsafe { std::env::remove_var("CARC_NO_WIDE_ARR_EVENTS") };
+    assert_eq!(off, got, "the rule changes the output");
+    assert!(
+        stat >= stat_off + 3 && dynamic < dyn_off,
+        "with the rule {stat} static / {dynamic} dynamic units, without it {stat_off} / {dyn_off}"
+    );
+}

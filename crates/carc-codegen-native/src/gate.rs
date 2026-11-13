@@ -88,7 +88,7 @@ fn xclock_mode(x_initial: bool) -> XClock {
 /// clock network the planner shared (EH1: 484 of its 879 clock triggers are copies of another) takes the sharing apart:
 /// the plan after the pass samples 879 triggers again, instructions +12 % and cycles +5 % against the plan
 /// without the pass (v9-xsched). The default keeps the pass and exempts the variables of the shared network
-/// (`CARC_GATE_XCLOCK=off`: pass off, `=1`: the whole network folded, as before v9-xsched; with `--x-initial 0` the default is the pass off). `CARC_GATE` set decides by itself.
+/// (`CARC_GATE_XCLOCK=off`: pass off, `=1`: the whole network folded, as before v9-xsched; with `--x-initial 0` the default is the pass off). `CARC_GATE` set decides the mode by itself (the exemption stays).
 pub(crate) fn off_for_shared_xclock(x_initial: bool) -> bool {
     requested().is_none()
         && XCLOCK_ALIASED.with(|c| c.get()) > 0
@@ -97,7 +97,7 @@ pub(crate) fn off_for_shared_xclock(x_initial: bool) -> bool {
 
 /// Remember the chain variables of the plan the pass starts from (called once, before the rounds).
 pub(crate) fn keep_xclock_vars(x_initial: bool) {
-    let keep = if requested().is_none()
+    let keep = if requested() != Some(Mode::Off)
         && XCLOCK_ALIASED.with(|c| c.get()) > 0
         && xclock_mode(x_initial) == XClock::Keep
     {

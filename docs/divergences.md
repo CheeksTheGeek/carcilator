@@ -299,8 +299,9 @@ step, and the harness-wide rules of the front end (slang leniencies).
 ## Gate and UDP primitives (lane v2-elab6, `crates/carc-elab/src/prim.rs`)
 - Gates lower to continuous drivers of their output connections; Verilator's V3Tristate/V3Gate
   rewrite them to `assign`s the same way. `rnmos`/`rpmos`/`rcmos` only reduce the drive strength by
-  one level, the `tran` family (`tran`, `tranif0/1`, `rtran*`) is Unsupported (bidirectional net
-  merging has no CIR form), and a gate delay uses the first (rise) value only.
+  one level, and a gate delay uses the first (rise) value only. The `tran` family (28.8): an always
+  conducting `tran` or a `tranif` with a constant control joins its nets (`defs::net_alias_groups`);
+  any other (run-time control, `rtran*`) is solved at run time, see "Bidirectional switch networks".
 - Combinational UDP: one priority mux over the table, the last matching row winning, unmatched
   inputs giving `x` (resolved by `--x-assign` in two-state mode); `V3Udp.cpp:1-265` emits one `if`
   per row in file order and drops rows containing `x` inputs, which the four-state `===` match
@@ -1165,3 +1166,30 @@ These are choices where the LRM leaves the behaviour to the simulator, or where 
 * `--no-timing` ignores specify blocks and `$sdf_annotate`, like every other delay.
 * **`%v` (21.2.1.4, 28.12)**: a net with exactly one driver in its module (a continuous assignment, a gate or `pullup`/`pulldown`, a declaration assignment) prints that driver's strength for the value it drives at elaboration time (`Pu1`, `We0`, `36X`, `StH`, `HiZ`); a `supply` net prints `Su0`/`Su1`. Any other whole net (several drivers, ports, an undriven or driven `tri0`/`tri1`) is computed at run time from its driver table (`SysFn::NetStrength`, `carcilator_rt::native::strength`): every bit is a range on the strength scale of Figure 28-2, drivers combine per 28.12.1-28.12.3 (stronger wins, equal strength and opposite value is an unknown with both strengths, ambiguous ranges keep the extremes and fill the gap between opposite values), wired nets per 28.12.4, an undriven `tri0`/`tri1` bit is `Pu0`/`Pu1`. Limits: a driver's strength is its static `(strength0, strength1)` pair, so a port connection or a child net drives strong whatever strength the child net has, and `%v` of a select (not a whole net) keeps the Verilator format.
 
+## Bidirectional switch networks, strength resolution, charge (lane v9-strength; 28.8, 28.12-28.14, 6.6.4, 30.4)
+* **Signal model** (`carcilator_rt::native::strength`): a net bit is an interval on the scale of Figure 28-2 (`[-7, 7]`,
+  0 is `HiZ`). Drivers combine as every level of one meets every level of the other as two unambiguous signals do
+  (28.12.1: stronger wins, like values keep the greater strength, equal strength and opposite value is an unknown spanning both
+  strengths) and the result spans the outcomes, which fills the gap two opposite values leave (28.12.3 rule c);
+  `wand`/`wor` resolve an equal-strength conflict to 0/1 (28.12.4). Unit tests quote Figures 28-4, 28-9, 28-11, 28-16 and Table 28-8.
+* **Where it is used**: only where a design asks for it. `%v` of a net the elaborator cannot give a static strength
+  (`SysFn::NetStrength`, from the driver table), and the nets of a `tran`-family switch network that has a run-time control or
+  is resistive (`SysFn::SwitchSolve`). Every other net keeps the previous resolution, so designs without those constructs generate
+  the same code (EL2 gen-only identity is checked).
+* **Switch networks** (`defs/switch.rs`): the member nets of one module that `tranif0/1`, `rtran*` or a `tran` next to them join. Each
+  member's own drivers (continuous assignments, gate outputs, declaration assignments) write a hidden variable `<net>.__Vext`; one
+  process per member drives the visible net from the strength of every member's own signal and the controls, by relaxation over the
+  conducting switches (each hop reduces the strength, supply to strong, Table 28-8 for a resistive device; an unknown control
+  passes the signal or `z`). `%v` of a member prints the exact (possibly ambiguous) strength. Limits, each a precise Unsupported
+  error: a terminal that is a port, is driven by a procedural block or by an instance connection, terminals of different widths,
+  a select as a terminal. The process is woken by value changes of the members' own signals and the controls, so a change of only the
+  strength of a member's own drive (same value) is not seen until something else changes.
+* **Drive strength of a driver is static** (`(strength0, strength1)` of its assignment or gate): the strength of a signal that
+  passes a port connection, `nmos`/`pmos`/`cmos` (28.13: data input strength passes through) or `rnmos`... (28.14) is the gate's drive
+  strength, not the reduced strength of its input. A `bufif`/`notif` with an unknown control drives `x`, not the `H`/`L` of 28.12.2.
+* **trireg** (6.6.4, 28.15.2): the stored value has the declared charge strength (small 1, medium 2 default, large 4) in `%v`, and
+  trireg members of a switch network share charge: the larger strength wins (6.6.4.1). The third delay (charge decay, 6.6.4.2,
+  28.16.2) is not modelled: a trireg holds its charge indefinitely (decay needs a timer on the net's driver table).
+* **Inout path destinations** (30.4): the module's own drivers of the inout port write a hidden net that the path processes copy to
+  the port with the path delay; a value driven onto the port from outside is not delayed. An inout port that an instance output
+  inside the module drives keeps `%Warning-SPECPATH` and no delay.

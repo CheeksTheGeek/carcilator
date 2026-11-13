@@ -245,6 +245,8 @@ enum Entry {
     },
     /// `PORT`, `NETDELAY`, `INTERCONNECT`: the delay to a load port.
     Interconnect {
+        /// The source of an `INTERCONNECT` (empty for `PORT` and `NETDELAY`).
+        src: Vec<String>,
         dst: Vec<String>,
         vals: Vec<Option<Triple>>,
     },
@@ -359,10 +361,12 @@ fn entry_of(e: &N, div: char, cond: Option<String>, condelse: bool, out: &mut Ve
             });
         }
         Some("PORT") | Some("NETDELAY") if items.len() >= 3 => out.push(Entry::Interconnect {
+            src: Vec::new(),
             dst: split_path(items[1].atom().unwrap_or(""), div),
             vals: items[2..].iter().map(deval).collect(),
         }),
         Some("INTERCONNECT") if items.len() >= 4 => out.push(Entry::Interconnect {
+            src: split_path(items[1].atom().unwrap_or(""), div),
             dst: split_path(items[2].atom().unwrap_or(""), div),
             vals: items[3..].iter().map(deval).collect(),
         }),
@@ -648,6 +652,7 @@ pub(crate) fn sdf_annotate<'d>(
         exp: sdf.exp,
         warned: Vec::new(),
         labels: std::collections::HashMap::new(),
+        ic_src: std::collections::HashMap::new(),
     };
     for cell in &sdf.cells {
         for t in resolve_instances(lw, scope, cell) {
@@ -668,6 +673,8 @@ struct Ctx {
     warned: Vec<String>,
     /// Current value of an annotated specparam, by instance and name.
     labels: std::collections::HashMap<(usize, String), f64>,
+    /// The source of the last `INTERCONNECT` to a load port, by instance and load.
+    ic_src: std::collections::HashMap<(usize, String), String>,
 }
 
 /// The instances an SDF cell applies to.
@@ -891,7 +898,21 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                         ));
                     }
                 }
-                Entry::Interconnect { dst, vals, .. } => {
+                Entry::Interconnect { src, dst, vals } => {
+                    // One delay slot per load port: two sources of one load cannot have unique delays
+                    // (32.4.4), the later annotation replaces the earlier one for every source.
+                    if !src.is_empty() {
+                        let key = (t, dst.join("."));
+                        let from = src.join(".");
+                        match ctx.ic_src.get(&key) {
+                            Some(prev) if *prev != from => ctx.warned.push(format!(
+                                "INTERCONNECT {from} {} follows one from {prev}: a load port has one interconnect delay for all its sources (unique per-source delays are not supported)",
+                                dst.join(".")
+                            )),
+                            _ => {}
+                        }
+                        ctx.ic_src.insert(key, from);
+                    }
                     let vs: Vec<Option<f64>> = vals
                         .iter()
                         .map(|v| v.as_ref().and_then(|t| ctx.mtm.pick(t)).map(|x| x * tf))

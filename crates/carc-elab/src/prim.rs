@@ -254,13 +254,27 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
     }
 
-    /// `on ? data : (off ? z : x)`
-    fn pswitch(&mut self, data: ValueId, on: ValueId, off: ValueId) -> ValueId {
+    /// `on ? data : (off ? z : x)`. A tri-state gate (Table 28-5) drives x for a `z` data input
+    /// when it conducts; a MOS switch (Table 28-6) passes `z` and, with an unknown control, drives
+    /// `z` for a `z` input (`mos`) and the L/H/x value otherwise.
+    fn pswitch(&mut self, data: ValueId, on: ValueId, off: ValueId, mos: bool) -> ValueId {
         let z = self.pconst('z', true);
         let x = self.pconst('x', true);
         let d = self.four(data);
-        let inner = self.b.mux(off, z, x);
-        self.b.mux(on, d, inner)
+        let unknown = if mos {
+            let dz = self.ceq(d, 'z');
+            self.b.mux(dz, z, x)
+        } else {
+            x
+        };
+        let inner = self.b.mux(off, z, unknown);
+        let passed = if mos {
+            d
+        } else {
+            let zero = self.pconst('0', true);
+            self.b.bin(BinOp::Or, d, zero)
+        };
+        self.b.mux(on, passed, inner)
     }
 
     fn ceq(&mut self, v: ValueId, c: char) -> ValueId {
@@ -361,7 +375,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     ('0', '1')
                 };
                 let (on, off) = (self.ceq(c, a), self.ceq(c, b));
-                let v = self.pswitch(d, on, off);
+                let v = self.pswitch(d, on, off, false);
                 self.pout(out, v, delay);
             }
             "nmos" | "pmos" | "rnmos" | "rpmos" => {
@@ -374,7 +388,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     ('0', '1')
                 };
                 let (on, off) = (self.ceq(c, a), self.ceq(c, b));
-                let v = self.pswitch(d, on, off);
+                let v = self.pswitch(d, on, off, true);
                 if gate.starts_with('r') {
                     cur = DriveStrength {
                         zero: reduce(cur.zero),
@@ -393,7 +407,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let on = self.b.bin(BinOp::Or, n1, p0);
                 let (n0, p1) = (self.ceq(n, '0'), self.ceq(p, '1'));
                 let off = self.b.bin(BinOp::And, n0, p1);
-                let v = self.pswitch(d, on, off);
+                let v = self.pswitch(d, on, off, true);
                 if gate == "rcmos" {
                     cur = DriveStrength {
                         zero: reduce(cur.zero),

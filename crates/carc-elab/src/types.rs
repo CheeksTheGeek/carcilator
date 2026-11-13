@@ -58,6 +58,8 @@ pub(crate) struct Mode {
     pub coverage_user: bool,
     /// LRM 16.14.3 cover pass actions run (see `ElabOptions::cover_actions`).
     pub cover_actions: bool,
+    /// See `ElabOptions::no_static_sva`.
+    pub no_static_sva: bool,
     /// Verilator #4925: drop the connection of a packed-struct `inout` port.
     pub legacy_packed_inout: bool,
     /// `--coverage-max-bins` (see `ElabOptions::coverage_max_bins`).

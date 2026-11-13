@@ -47,6 +47,10 @@ fn elaborate_env(name: &str, src: &str, switches: &[&str]) -> carc_ir::Design {
         .unwrap_or_else(std::env::temp_dir)
         .join("carc-cn-svastatic");
     let _ = name;
+    // Every test writes the same `top.sv` and toggles process-wide switches: one elaboration at a
+    // time (a distinct lock from `ENV`, which tests hold across their whole body).
+    static ELAB: Mutex<()> = Mutex::new(());
+    let _elab = ELAB.lock().unwrap_or_else(|e| e.into_inner());
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("top.sv");
     std::fs::write(&path, src).unwrap();

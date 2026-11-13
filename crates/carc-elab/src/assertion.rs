@@ -259,8 +259,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
         };
         match vec {
-            _ if count.is_some() && per_match => {
-                // An unbounded sequence counts the matches of all its attempts at this tick.
+            _ if count.is_some() => {
+                // An unbounded sequence counts the matches of all its attempts at this tick; a
+                // clock hand-off that carried several attempts passes once for each (16.14).
                 let n = count.unwrap_or(matched);
                 let m = self.b.replicate(pass_on, CNT_W);
                 let n = self.b.bin(BinOp::And, n, m);
@@ -1087,7 +1088,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             && !paired
             && let Some(p) = pass
         {
-            self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None);
+            self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, extra.pass_n);
         }
         let fail_action = |lw: &mut Self| match (pass, fail) {
             (_, Some(f)) => {
@@ -1102,7 +1103,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             _ => {}
         };
         // Each failing attempt is reported (16.14.1), also when several fail at one tick.
-        let per_attempt = (extra.attempt_bads || extra.bad_n.is_some()) && self.cx.lrm_assertions();
+        let per_attempt = (extra.attempt_bads || extra.bad_n.is_some() || extra.bad_mult.is_some())
+            && self.cx.lrm_assertions();
         if (implication || fail.is_none()) && !per_attempt {
             self.when(fail_on, |lw| fail_action(lw));
         } else {
@@ -1112,13 +1114,23 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let fv = self.b.bin(BinOp::And, fv, m);
                 self.per_set_bit(fv, fw, &mut |lw| fail_action(lw));
             }
-            for &bad in bads
+            for (bi, &bad) in bads
                 .iter()
                 .take(if fail_vec.is_some() { 0 } else { bads.len() })
+                .enumerate()
             {
                 let b = self.b.bin(BinOp::LogAnd, bad, fail_on);
+                let mult = extra
+                    .bad_mult
+                    .as_ref()
+                    .filter(|v| v.len() == bads.len())
+                    .map(|v| v[bi]);
                 if let (Some(n), 1) = (extra.bad_n, bads.len()) {
                     let m = self.b.replicate(fail_on, CNT_W);
+                    let n = self.b.bin(BinOp::And, n, m);
+                    self.repeat_n(n, &mut |lw| fail_action(lw));
+                } else if let Some(n) = mult {
+                    let m = self.b.replicate(b, CNT_W);
                     let n = self.b.bin(BinOp::And, n, m);
                     self.repeat_n(n, &mut |lw| fail_action(lw));
                 } else {
@@ -1149,11 +1161,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 (true, Some(v)) => {
                     let v = self.b.bin(BinOp::LogAnd, v, vac_on);
                     self.when(v, |lw| lw.stmt(p));
-                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None);
+                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, extra.pass_n);
                 }
                 (true, None) => self.when(pass_on, |lw| lw.stmt(p)),
                 (false, _) => {
-                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None)
+                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, extra.pass_n)
                 }
             }
         }

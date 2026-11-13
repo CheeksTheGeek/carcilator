@@ -230,6 +230,9 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     pub(crate) gated_idx: std::collections::HashSet<usize>,
     /// The tick bit of the clock of the stage being built (a multiclocked assertion).
     pub cur_tick: Option<ValueId>,
+    /// The number of attempts the `start` of the stage being built stands for (a hand-off count,
+    /// `CNT_W` bits, already masked by the stage's tick); `None` outside a stage.
+    pub(crate) cur_mult: Option<ValueId>,
     /// Stages (clock changes) built so far.
     pub(crate) nstages: u32,
     /// The next sequence built is the operand of `strong(...)`.
@@ -282,6 +285,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             ticks: Vec::new(),
             gated_idx: Default::default(),
             cur_tick: None,
+            cur_mult: None,
             nstages: 0,
             strong_open: false,
         }

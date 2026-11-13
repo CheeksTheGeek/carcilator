@@ -1,0 +1,13 @@
+# probe mult_fail
+PASS 16.14.hand-off-overlap-three-failing-attempts
+PASS 16.14.hand-off-overlap-pass-count-only-vacuous
+PASS 16.14.hand-off-nonoverlap-three-failing-attempts
+PASS 16.14.hand-off-seq-failing-attempts
+# probe mult_pass
+PASS 16.14.hand-off-three-passing-attempts
+PASS 16.14.hand-off-cover-three-matches
+# probe mult_lane
+PASS 16.14.hand-off-delayed-stage-three-failing-attempts
+# probe mult_two_windows
+PASS 16.14.hand-off-windows-fail-count
+PASS 16.14.hand-off-windows-pass-count

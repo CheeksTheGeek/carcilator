@@ -12,7 +12,7 @@ use carc_ir::{BinOp, UnOp, ValueId};
 
 /// Per-attempt reporting detail (IEEE 1800-2023 16.14: every attempt is evaluated and reported
 /// separately, also when several complete at the same tick).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Extra {
     /// Every entry of `bads` is one distinct attempt (a bit per attempt age), so each one runs the
     /// fail action even for an implication.
@@ -22,6 +22,12 @@ pub(crate) struct Extra {
     pub bad_n: Option<ValueId>,
     /// The number of attempt matches at this tick (a count), for an unbounded sequence.
     pub matched_n: Option<ValueId>,
+    /// One count (`CNT_W` bits) per entry of `bads`: the number of attempts that entry stands for. A
+    /// clock hand-off that carries several attempts (16.13) starts them at the same tick of the next
+    /// clock; each is evaluated and reported on its own (16.14).
+    pub bad_mult: Option<Vec<ValueId>>,
+    /// The number of attempt passes at this tick (`CNT_W` bits), when hand-offs carry several attempts.
+    pub pass_n: Option<ValueId>,
 }
 
 pub(crate) struct Outcome {
@@ -115,34 +121,45 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         c: usize,
         q: &Prop<'d>,
         h: ValueId,
+        hn: Option<ValueId>,
         strict: bool,
     ) -> Option<Outcome> {
         let (Some(&t), Some(clk)) = (self.ticks.get(c), self.clocks.get(c).cloned()) else {
             self.fail("clock change outside a plain module-level concurrent assertion");
             return None;
         };
-        // The hand-off is a match of the upstream stage at its own tick.
-        let h = match self.cur_tick {
-            Some(u) => self.lw.b.bin(BinOp::LogAnd, h, u),
-            None => h,
+        // The hand-off is a match of the upstream stage at its own tick; `hn` counts the attempts
+        // it carries (each is evaluated on its own, 16.14).
+        let (h, hn) = match self.cur_tick {
+            Some(u) => {
+                let m = self.lw.b.replicate(u, CNT_W);
+                let hn = hn.map(|n| self.lw.b.bin(BinOp::And, n, m));
+                (self.lw.b.bin(BinOp::LogAnd, h, u), hn)
+            }
+            None => (h, hn),
         };
+        let hn = hn.unwrap_or_else(|| self.lw.b.zext(h, CNT_W));
         self.nstages += 1;
-        let (pv, pr) = self.state_var("hand", 1);
-        let held = self.lw.b.bin(BinOp::LogOr, pr, h);
-        let zero = self.lw.b.uint(1, 0);
+        let (pv, pr) = self.state_var("hand", CNT_W);
+        let held = self.lw.b.bin(BinOp::Add, pr, hn);
+        let zero = self.lw.b.uint(CNT_W, 0);
         let (avail, next) = if strict {
-            (pr, self.lw.b.mux(t, h, held))
+            (pr, self.lw.b.mux(t, hn, held))
         } else {
             (held, self.lw.b.mux(t, zero, held))
         };
         // The synchroniser advances at every activation: it is not gated by the upstream tick.
         self.gated_idx.insert(self.writes.len());
         self.writes.push((pv, next));
-        let start = self.lw.b.bin(BinOp::LogAnd, avail, t);
+        let any_avail = self.lw.b.un(UnOp::RedOr, avail);
+        let start = self.lw.b.bin(BinOp::LogAnd, any_avail, t);
+        let n_now = self.lw.b.mux(t, avail, zero);
         let saved_clock = self.lw.clock.replace(clk);
         let saved_base = self.age_base.take();
         let saved_tick = self.cur_tick.replace(t);
+        let saved_mult = self.cur_mult.replace(n_now);
         let o = self.gated(t, |e| e.prop_out(q, start));
+        self.cur_mult = saved_mult;
         self.cur_tick = saved_tick;
         self.age_base = saved_base;
         self.lw.clock = saved_clock;
@@ -204,7 +221,11 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     .collect(),
             );
         }
-        for n in [&mut o.extra.bad_n, &mut o.extra.matched_n] {
+        for n in [
+            &mut o.extra.bad_n,
+            &mut o.extra.matched_n,
+            &mut o.extra.pass_n,
+        ] {
             if let Some(v) = *n {
                 let m = self.lw.b.replicate(g, CNT_W);
                 *n = Some(self.lw.b.bin(BinOp::And, v, m));
@@ -215,12 +236,81 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     /// A sequence used as a property: its matches, and the attempts that fail.
     pub(crate) fn seq_out(&mut self, s: &Seq<'d>, start: ValueId) -> Option<Outcome> {
         let mut o = self.seq_out_raw(s, start)?;
+        if let Some(n) = self.cur_mult
+            && self.lw.cx.lrm_assertions()
+        {
+            self.scale_mult(s, &mut o, n);
+        }
         // In a multiclocked assertion the matches of the threads in flight count only at ticks
         // of the clock of the stage the sequence belongs to.
         if let Some(t) = self.cur_tick {
             self.gate_outcome(&mut o, t);
         }
         Some(o)
+    }
+
+    /// The attempts of a bounded sequence that start at one tick of a stage all carry the hand-off
+    /// count `n`: a shift register of counts follows the age vectors, so every failing or passing
+    /// age reports once per attempt it stands for (16.14). Merged (unbounded) sequences keep one
+    /// report per tick.
+    fn scale_mult(&mut self, s: &Seq<'d>, o: &mut Outcome, n: ValueId) {
+        let s = crate::sva_ast::unwrap_first(s);
+        let Some(w) = width_of(latency(s)) else { return };
+        if latency(s).is_none() || w > 16 || o.bads.len() != w as usize {
+            return;
+        }
+        let lanes: Vec<ValueId> = if w == 1 {
+            vec![n]
+        } else {
+            let tw = w * CNT_W;
+            let (cv, cr) = self.state_var("mult", tw);
+            let sh = self.lw.b.uint(32, u64::from(CNT_W));
+            let shifted = self.lw.b.bin(BinOp::Shl, cr, sh);
+            let nz = self.lw.b.zext(n, tw);
+            let cur = self.lw.b.bin(BinOp::Or, shifted, nz);
+            self.writes.push((cv, cur));
+            (0..w)
+                .map(|k| {
+                    let lsb = self.lw.b.uint(32, u64::from(k * CNT_W));
+                    self.lw.b.extract(cur, lsb, CNT_W)
+                })
+                .collect()
+        };
+        let zero = self.lw.b.uint(CNT_W, 0);
+        let mut total = zero;
+        match o.matched_vec {
+            Some((v, vw)) if vw == w => {
+                for (k, &lane) in lanes.iter().enumerate() {
+                    let lsb = self.lw.b.uint(32, k as u64);
+                    let bit = self.lw.b.extract(v, lsb, 1);
+                    let c = self.lw.b.mux(bit, lane, zero);
+                    total = self.lw.b.bin(BinOp::Add, total, c);
+                }
+            }
+            None if w == 1 => total = self.lw.b.mux(o.matched, lanes[0], zero),
+            _ => return,
+        }
+        o.extra.bad_mult = Some(lanes);
+        o.extra.pass_n = Some(total);
+    }
+
+    /// The number of attempt matches in the age vector `v` of width `w`.
+    fn popcount(&mut self, v: ValueId, w: u32) -> ValueId {
+        if w == 1 {
+            return self.lw.b.zext(v, CNT_W);
+        }
+        if w > 32 {
+            let a = self.any(v);
+            return self.lw.b.zext(a, CNT_W);
+        }
+        let mut total = self.lw.b.uint(CNT_W, 0);
+        for k in 0..w {
+            let lsb = self.lw.b.uint(32, u64::from(k));
+            let bit = self.lw.b.extract(v, lsb, 1);
+            let bz = self.lw.b.zext(bit, CNT_W);
+            total = self.lw.b.bin(BinOp::Add, total, bz);
+        }
+        total
     }
 
     fn seq_out_raw(&mut self, s: &Seq<'d>, start: ValueId) -> Option<Outcome> {
@@ -340,6 +430,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 attempt_bads: true,
                 bad_n: None,
                 matched_n: cnt.then_some(o.m),
+                bad_mult: None,
+                pass_n: None,
             },
             replay: None,
         })
@@ -374,7 +466,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 self.strong_open = true;
                 self.seq_out(s, start)
             }
-            Prop::Clocked(c, q) => self.stage(*c, q, start, false),
+            Prop::Clocked(c, q) => {
+                let n = self.cur_mult;
+                self.stage(*c, q, start, n, false)
+            }
             Prop::McSeq {
                 head,
                 overlap,
@@ -384,7 +479,33 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 // Multiclocked sequence as a property (16.13.1): the head runs on the current
                 // clock; each match of it is handed to the next stage.
                 let oh = self.seq_out(head, start)?;
-                let ot = self.stage(*clock, tail, oh.matched, !*overlap)?;
+                let hn = if self.lw.cx.lrm_assertions() {
+                    match (oh.extra.pass_n, oh.matched_vec) {
+                        (Some(n), _) => Some(n),
+                        (None, Some((v, w))) => Some(self.popcount(v, w)),
+                        (None, None) => None,
+                    }
+                } else {
+                    None
+                };
+                let ot = self.stage(*clock, tail, oh.matched, hn, !*overlap)?;
+                let bad_mult = if oh.extra.bad_mult.is_some() || ot.extra.bad_mult.is_some() {
+                    let one = self.lw.b.uint(CNT_W, 1);
+                    let mut v = oh
+                        .extra
+                        .bad_mult
+                        .clone()
+                        .unwrap_or_else(|| vec![one; oh.bads.len()]);
+                    v.extend(
+                        ot.extra
+                            .bad_mult
+                            .clone()
+                            .unwrap_or_else(|| vec![one; ot.bads.len()]),
+                    );
+                    Some(v)
+                } else {
+                    None
+                };
                 let mut bads = oh.bads;
                 bads.extend(ot.bads);
                 Some(Outcome {
@@ -398,7 +519,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     extra: Extra {
                         attempt_bads: true,
                         bad_n: None,
-                        matched_n: ot.extra.matched_n,
+                        matched_n: ot.extra.pass_n.or(ot.extra.matched_n),
+                        bad_mult,
+                        pass_n: ot.extra.pass_n,
                     },
                 })
             }
@@ -420,7 +543,12 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let seed = self.lift(start, wa);
                 let oa = self.matcher_top(ante, wa, seed, false)?;
                 let any_a = self.any(oa.m);
-                let inner = self.stage(*c, q, any_a, !*overlap)?;
+                let hn = self
+                    .lw
+                    .cx
+                    .lrm_assertions()
+                    .then(|| self.popcount(oa.m, wa));
+                let inner = self.stage(*c, q, any_a, hn, !*overlap)?;
                 let vacuous = (wa == 1).then(|| {
                     let nv = self.lw.b.un(UnOp::LogNot, any_a);
                     match self.cur_tick {

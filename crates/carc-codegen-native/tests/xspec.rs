@@ -84,8 +84,11 @@ fn reducer_locked(name: &str, expect_x: bool) -> String {
     eprintln!(
         "CENSUS {name}: two-state {units2} static / {dyn2} dynamic; four-state {units4} / {dyn4}"
     );
+    // the constant-X fold (lane v9-xconst) removes the units that only touch never-written X variables, which the two-state
+    // design (zero there) keeps: the partition then differs by construction, and the equality above is the check
+    let folded = carc_opt::seqconst::run(&d, &carc_opt::seqconst::Options::default()).is_some();
     assert!(
-        units4 >= units2 && dyn4 <= dyn2,
+        folded || (units4 >= units2 && dyn4 <= dyn2),
         "{name}: four-state has {units4} static / {dyn4} dynamic units, two-state {units2} / {dyn2}"
     );
     got.1

@@ -362,7 +362,11 @@ fn meta_code(d: &Design, scope_names: &[(usize, String)], s: &mut String) {
     for c in &d.vpi.conns {
         if let Some((_, name)) = scope_names.iter().find(|(ii, _)| *ii == c.inst as usize) {
             // `@<instance>`: an interface port's interface, as that instance's scope name.
-            let var = match c.var.strip_prefix('@').and_then(|n| n.parse::<usize>().ok()) {
+            let var = match c
+                .var
+                .strip_prefix('@')
+                .and_then(|n| n.parse::<usize>().ok())
+            {
                 Some(n) => match scope_names.iter().find(|(ii, _)| *ii == n) {
                     Some((_, t)) => format!("@{t}"),
                     None => continue,

@@ -75,7 +75,8 @@ struct Sys {
     ended: bool,
 }
 
-type AssertCbFn = unsafe extern "C" fn(i32, *mut SVpiTime, vpiHandle, *mut SAttemptInfo, *mut c_char) -> i32;
+type AssertCbFn =
+    unsafe extern "C" fn(i32, *mut SVpiTime, vpiHandle, *mut SAttemptInfo, *mut c_char) -> i32;
 
 /// `s_vpi_attempt_info`.
 #[repr(C)]
@@ -123,7 +124,10 @@ fn instance_of(mut s: usize) -> usize {
     let Some(t) = carcilator_rt::native::vpi::table() else {
         return s;
     };
-    while matches!(t.scopes[s].kind, carcilator_rt::native::vpi::ScopeKind::Other) {
+    while matches!(
+        t.scopes[s].kind,
+        carcilator_rt::native::vpi::ScopeKind::Other
+    ) {
         match scope_parent(s) {
             Some(p) => s = p,
             None => break,
@@ -175,7 +179,12 @@ pub fn register_sys(d: &SCbData) -> Option<u64> {
 }
 
 /// `vpi_register_assertion_cb(assertion, reason, cb_rtn, user_data)` (39.4.2).
-pub fn register_assertion(h: vpiHandle, reason: i32, cb: Option<AssertCbFn>, user: *mut c_char) -> Option<u64> {
+pub fn register_assertion(
+    h: vpiHandle,
+    reason: i32,
+    cb: Option<AssertCbFn>,
+    user: *mut c_char,
+) -> Option<u64> {
     // SAFETY: user handle.
     let Some(Kind::Obj { obj, scope }) = (unsafe { cast(h) }).map(|x| &x.kind) else {
         vpi_warning("vpi_register_assertion_cb: object is not an assertion".into());
@@ -183,7 +192,10 @@ pub fn register_assertion(h: vpiHandle, reason: i32, cb: Option<AssertCbFn>, use
     };
     let (obj, scope) = (*obj, *scope);
     let t = carcilator_rt::native::vpi::table()?;
-    if !matches!(t.objs[obj as usize].ty, vpiAssert | vpiAssume | vpiCover | vpiRestrict | 665 | 694 | 695) {
+    if !matches!(
+        t.objs[obj as usize].ty,
+        vpiAssert | vpiAssume | vpiCover | vpiRestrict | 665 | 694 | 695
+    ) {
         vpi_warning("vpi_register_assertion_cb: object is not an assertion".into());
         return None;
     }
@@ -210,7 +222,9 @@ pub fn register_assertion(h: vpiHandle, reason: i32, cb: Option<AssertCbFn>, use
             | cbAssertionDisableVacuousAction
     );
     if !valid_reason || cb.is_none() {
-        vpi_warning(format!("vpi_register_assertion_cb: unsupported reason {reason}"));
+        vpi_warning(format!(
+            "vpi_register_assertion_cb: unsupported reason {reason}"
+        ));
         return None;
     }
     Some(a(|s| {
@@ -234,7 +248,11 @@ pub fn register_assertion(h: vpiHandle, reason: i32, cb: Option<AssertCbFn>, use
 /// `vpi_remove_cb` of an assertion callback.
 pub fn remove(id: u64) -> bool {
     a(|s| {
-        s.cbs.iter_mut().find(|c| c.id == id && c.valid).map(|c| c.valid = false).is_some()
+        s.cbs
+            .iter_mut()
+            .find(|c| c.id == id && c.valid)
+            .map(|c| c.valid = false)
+            .is_some()
     })
 }
 
@@ -254,7 +272,14 @@ fn fire(key: Option<(usize, u32)>, reason: i32, info: bool) {
         s.cbs
             .iter()
             .filter(|c| c.valid && c.reason == reason && c.key == key && c.cb.is_some())
-            .map(|c| (c.cb.unwrap_or_else(|| unreachable!()), c.scope, c.obj, c.user))
+            .map(|c| {
+                (
+                    c.cb.unwrap_or_else(|| unreachable!()),
+                    c.scope,
+                    c.obj,
+                    c.user,
+                )
+            })
             .collect()
     });
     for (cb, scope, obj, user) in list {
@@ -264,7 +289,11 @@ fn fire(key: Option<(usize, u32)>, reason: i32, info: bool) {
             detail: std::ptr::null_mut(),
             attempt_start: time_now(),
         };
-        let ip = if info { &mut inf as *mut SAttemptInfo } else { std::ptr::null_mut() };
+        let ip = if info {
+            &mut inf as *mut SAttemptInfo
+        } else {
+            std::ptr::null_mut()
+        };
         // SAFETY: the user's callback with the documented arguments.
         unsafe { cb(reason, &mut time, h, ip, user) };
         crate::api::vpi_release_handle(h);
@@ -316,7 +345,9 @@ fn key_of(scope: &str, obj: u32) -> Option<(usize, u32)> {
 
 /// A generated-code event of assertion `obj` of instance `scope`.
 pub fn event(scope: &str, obj: u32, ev: u32) {
-    let Some(key) = key_of(scope, obj) else { return };
+    let Some(key) = key_of(scope, obj) else {
+        return;
+    };
     if a(|s| s.sys.ended) {
         return;
     }
@@ -353,15 +384,30 @@ pub fn query(scope: &str, obj: u32, q: u32) -> u32 {
 pub fn control(op: i32, h: vpiHandle, _time: *mut std::ffi::c_void, _step: i32) -> Option<i32> {
     let sys_cb = |reason: i32| fire_sys(reason);
     match op {
-        vpiAssertionSysOn | vpiAssertionSysOff | vpiAssertionSysKill | vpiAssertionSysReset
-        | vpiAssertionSysEnd | vpiAssertionSysLock | vpiAssertionSysUnlock
-        | vpiAssertionSysEnablePassAction | vpiAssertionSysDisablePassAction
-        | vpiAssertionSysEnableFailAction | vpiAssertionSysDisableFailAction
-        | vpiAssertionSysEnableNonvacuousAction | vpiAssertionSysDisableVacuousAction => {}
-        vpiAssertionDisable | vpiAssertionEnable | vpiAssertionReset | vpiAssertionKill
-        | vpiAssertionLock | vpiAssertionUnlock | vpiAssertionDisablePassAction
-        | vpiAssertionEnablePassAction | vpiAssertionDisableFailAction
-        | vpiAssertionEnableFailAction | vpiAssertionDisableVacuousAction
+        vpiAssertionSysOn
+        | vpiAssertionSysOff
+        | vpiAssertionSysKill
+        | vpiAssertionSysReset
+        | vpiAssertionSysEnd
+        | vpiAssertionSysLock
+        | vpiAssertionSysUnlock
+        | vpiAssertionSysEnablePassAction
+        | vpiAssertionSysDisablePassAction
+        | vpiAssertionSysEnableFailAction
+        | vpiAssertionSysDisableFailAction
+        | vpiAssertionSysEnableNonvacuousAction
+        | vpiAssertionSysDisableVacuousAction => {}
+        vpiAssertionDisable
+        | vpiAssertionEnable
+        | vpiAssertionReset
+        | vpiAssertionKill
+        | vpiAssertionLock
+        | vpiAssertionUnlock
+        | vpiAssertionDisablePassAction
+        | vpiAssertionEnablePassAction
+        | vpiAssertionDisableFailAction
+        | vpiAssertionEnableFailAction
+        | vpiAssertionDisableVacuousAction
         | vpiAssertionEnableNonvacuousAction => {
             return Some(control_one(op, h));
         }
@@ -466,7 +512,10 @@ fn control_one(op: i32, h: vpiHandle) -> i32 {
     let Some(t) = carcilator_rt::native::vpi::table() else {
         return 0;
     };
-    if !matches!(t.objs[obj as usize].ty, vpiAssert | vpiAssume | vpiCover | vpiRestrict) {
+    if !matches!(
+        t.objs[obj as usize].ty,
+        vpiAssert | vpiAssume | vpiCover | vpiRestrict
+    ) {
         vpi_warning("vpi_control: the object is not an assertion statement".into());
         return 0;
     }

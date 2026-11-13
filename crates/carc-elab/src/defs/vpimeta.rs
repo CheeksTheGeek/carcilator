@@ -584,7 +584,9 @@ impl<'d> P1<'d> {
                 YK::InterfacePort => {
                     let modport = p.interface_port_modport();
                     let generic = p.interface_port_is_generic();
-                    let def = p.interface_port_interface_def().map(|d| d.name().to_string());
+                    let def = p
+                        .interface_port_interface_def()
+                        .map(|d| d.name().to_string());
                     let mut ints = vec![(VPI_GENERIC, i32::from(generic))];
                     if p.interface_port_declared_range().next().is_some() {
                         ints.push((VPI_VECTOR, 1));

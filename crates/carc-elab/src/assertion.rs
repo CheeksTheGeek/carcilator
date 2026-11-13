@@ -805,10 +805,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let matched = matched_ok;
         if is_cover {
             // Cover directives run the pass statement per match; failures are not reported.
-            if self.cx.mode.cover_actions
-                && (pass.is_some() || user.is_some())
-                || vobj.is_some()
-            {
+            if self.cx.mode.cover_actions && (pass.is_some() || user.is_some()) || vobj.is_some() {
                 if kind == Some(sv_lang::AssertionKind::CoverProperty)
                     && (matched_vec.is_none() || !self.cx.lrm_assertions())
                 {

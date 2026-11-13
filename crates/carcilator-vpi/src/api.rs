@@ -754,10 +754,7 @@ pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
             *pos += 1;
             match v {
                 PortRef::Var(v) => new_handle(Kind::Port(v)),
-                PortRef::Obj(obj) => new_handle(Kind::Obj {
-                    obj,
-                    scope: *scope,
-                }),
+                PortRef::Obj(obj) => new_handle(Kind::Obj { obj, scope: *scope }),
             }
         }),
         Kind::IoIter { items, pos } => items.get(*pos).map(|&v| {
@@ -1984,12 +1981,7 @@ pub extern "C" fn carc_vpi_mcd_print(mcd: u32, text: *const c_char) -> i32 {
 
 /// `vpi_control` (`verilated_vpi.cpp:4908-4927`).
 #[unsafe(no_mangle)]
-pub extern "C" fn carc_vpi_control_impl(
-    op: i32,
-    a1: vpiHandle,
-    a2: *mut c_void,
-    a3: i32,
-) -> i32 {
+pub extern "C" fn carc_vpi_control_impl(op: i32, a1: vpiHandle, a2: *mut c_void, a3: i32) -> i32 {
     reset_error();
     if lrm()
         && let Some(r) = crate::assertion::control(op, a1, a2, a3)

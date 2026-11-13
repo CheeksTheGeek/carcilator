@@ -472,7 +472,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     self.stop_maybe(sp);
                     return self.b.uint(1, 0);
                 }
-                if self.cx.mode.lrm_sysio {
+                // LRM mode: a bare `$finish` is level 1, the runtime default; compat: Verilator's full report
+                if !self.cx.mode.lrm_sysio {
+                    self.sys_emit(void, SysFn::FinishLevel(2), vec![]);
+                } else if !args.is_empty() || level != 1 {
                     self.sys_emit(void, SysFn::FinishLevel(level.min(2)), vec![]);
                 }
                 self.sys_emit(void, SysFn::Finish { level }, vec![])
@@ -487,14 +490,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let first = usize::from(name == "$fatal");
                 // 20.10: the first argument of `$fatal` is the `$finish` diagnostic level (20.2; default 1):
                 // 0 prints nothing for the termination, 1 the location, 2 also the statistics.
-                if name == "$fatal" && self.cx.mode.lrm_sysio {
+                if name == "$fatal" {
                     let level = args
                         .first()
                         .and_then(|a| a.constant_value())
                         .and_then(|c| c.as_integer().and_then(|i| i.as_i64()))
                         .unwrap_or(1)
                         .clamp(0, 2) as u8;
-                    self.sys_emit(void, SysFn::FinishLevel(level), vec![]);
+                    if !self.cx.mode.lrm_sysio {
+                        self.sys_emit(void, SysFn::FinishLevel(2), vec![]);
+                    } else if !args.is_empty() || level != 1 {
+                        self.sys_emit(void, SysFn::FinishLevel(level), vec![]);
+                    }
                 }
                 let (fmt, a) = self.fmt_and_args(&args, first, 'd');
                 self.fire_message(sp, sev, &fmt, a)

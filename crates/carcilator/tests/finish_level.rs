@@ -105,6 +105,12 @@ fn finish_levels_one_and_two_differ_in_statistics() {
         assert!(two.contains("Verilog $finish"), "native={native}: {two}");
         assert!(two.contains("walltime"), "native={native}: {two}");
         assert!(two.contains("allocated"), "native={native}: {two}");
+        // a bare `$finish` is level 1 (20.2); `--verilator-compat` keeps Verilator's full report
+        let bare = run_sv(native, &[], "finish_bare.sv");
+        assert!(bare.contains("$finish at"), "native={native}: {bare}");
+        assert!(!bare.contains("walltime"), "native={native}: {bare}");
+        let compat = run_sv(native, &["--verilator-compat"], "finish_bare.sv");
+        assert!(compat.contains("walltime"), "native={native}: {compat}");
         let f1 = run_sv(native, &[], "fatal_level1.sv");
         assert!(f1.contains("Verilog $stop"), "native={native}: {f1}");
         assert!(!f1.contains("walltime"), "native={native}: {f1}");

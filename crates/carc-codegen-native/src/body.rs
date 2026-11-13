@@ -5454,7 +5454,9 @@ for (ma{n}, mv{n}) in fa{n} {{",
                 );
                 self.assign(vid, &e);
             }
-            SysFn::FinishLevel(l) => self.out.push_str(&format!("k.ctx.set_finish_level({l});\n")),
+            SysFn::FinishLevel(l) => self
+                .out
+                .push_str(&format!("k.ctx.set_finish_level({l});\n")),
             SysFn::Finish { .. } | SysFn::Stop { .. } => {
                 let stop = matches!(f, SysFn::Stop { .. });
                 // In a loop Verilator leaves the loop (it tests `gotFinish`), so the process

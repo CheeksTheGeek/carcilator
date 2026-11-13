@@ -110,7 +110,8 @@ pub struct Context {
     /// `$finish(0)` ran: nothing is printed for the finish (LRM 20.2).
     pub finish_quiet: bool,
     /// The 20.2 diagnostic level of the last `$finish`/`$fatal` (0 nothing, 1 location and time, 2 adds the
-    /// statistics); 2 is Verilator's full report.
+    /// statistics); a design that sets none runs at the LRM default 1, `--verilator-compat` sets 2
+    /// (Verilator's full report).
     pub finish_level: u8,
     /// `--converge-limit` the model was built with (default 100).
     pub converge_limit: u32,
@@ -192,7 +193,7 @@ impl Context {
             rand_reset: 0,
             quiet: false,
             finish_quiet: false,
-            finish_level: 2,
+            finish_level: 1,
             converge_limit: 100,
             time_format: TimeFormat::default(),
             command_args: Vec::new(),
@@ -316,7 +317,7 @@ impl Context {
         };
         let wall = self.start.elapsed().as_secs_f64();
         let simtime = self.time_with_unit_string();
-        if self.finish_level == 1 {
+        if self.finish_level == 1 && self.got_finish {
             // 20.2 level 1: the simulation time and no statistics
             let l = format!("- Verilator: {endwhy} at {simtime}\n");
             self.print(l.as_bytes());

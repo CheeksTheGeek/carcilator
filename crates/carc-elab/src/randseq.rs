@@ -75,7 +75,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         false
     }
 
-    fn rec_agg(&mut self, op: AggOp, q: LocalId, ty: carc_ir::TypeId, args: Vec<ValueId>) -> ValueId {
+    fn rec_agg(
+        &mut self,
+        op: AggOp,
+        q: LocalId,
+        ty: carc_ir::TypeId,
+        args: Vec<ValueId>,
+    ) -> ValueId {
         self.b.emit(
             ty,
             Op::Agg {
@@ -157,11 +163,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let idv = self.b.uint(32, rid);
         self.rec_agg(AggOp::PushBack, stack, void, vec![idv]);
         let after = self.b.new_block();
-        self.randseq_rec
-            .prods
-            .get_mut(&id)?
-            .rets
-            .push((rid, after));
+        self.randseq_rec.prods.get_mut(&id)?.rets.push((rid, after));
         self.b.jump(entry);
         self.b.switch_to(after);
         ret.map(|(l, t)| self.b.read(Place::Local(l), t))

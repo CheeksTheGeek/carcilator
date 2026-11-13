@@ -1,0 +1,9 @@
+PASS 28.14.rnmos-off-is-z
+PASS 28.14.rpmos-control-0-is-on
+PASS 28.14.rcmos-n0-p1-off
+PASS 28.14.rnmos-supply-to-pull
+PASS 28.14.rpmos-off
+PASS 28.14.rcmos-strong-to-pull
+PASS 28.14.input-keeps-its-strength
+PASS 28.14.unidirectional-output-does-not-drive-input
+PASS 28.8.unknown-control-supply-gives-PuH

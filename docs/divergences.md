@@ -1185,7 +1185,7 @@ These are choices where the LRM leaves the behaviour to the simulator, or where 
   a select as a terminal. The process is woken by value changes of the members' own signals and the controls, so a change of only the
   strength of a member's own drive (same value) is not seen until something else changes.
 * **Drive strength of a driver is static** (`(strength0, strength1)` of its assignment or gate): the strength of a signal that
-  passes a port connection, `nmos`/`pmos`/`cmos` (28.13: data input strength passes through) or `rnmos`... (28.14) is the gate's drive
+  passes a port connection, `nmos`/`pmos`/`cmos` (28.13: data input strength passes through) or `rnmos` on non-net terminals (28.14) is the gate's drive
   strength, not the reduced strength of its input. A `bufif`/`notif` with an unknown control drives `x`, not the `H`/`L` of 28.12.2.
 * **trireg** (6.6.4, 28.15.2): the stored value has the declared charge strength (small 1, medium 2 default, large 4) in `%v`, and
   trireg members of a switch network share charge: the larger strength wins (6.6.4.1). The third delay (charge decay, 6.6.4.2,

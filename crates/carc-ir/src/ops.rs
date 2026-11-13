@@ -624,11 +624,12 @@ pub enum SysFn {
     /// 28.13, 28.14; `carcilator_rt::native::strength::switch_solve`). The arguments are the
     /// strength vectors (`NetStrength` of the hidden variable holding the member's own drivers)
     /// of the `n` members, then one control value per distinct control. `edges` are the switches:
-    /// `(a, b, sense, resistive, control index)`, sense 0 always on, 1 on at control 1, 2 on at 0.
+    /// `(a, b, sense, resistive, control index, directed)`, sense 0 always on, 1 on at control 1, 2 on at 0;
+    /// a directed edge (`rnmos` and kin) passes the signal of `a` to `b` only.
     SwitchSolve {
         n: u8,
         member: u8,
-        edges: Vec<(u8, u8, u8, bool, u8)>,
+        edges: Vec<(u8, u8, u8, bool, u8, bool)>,
     },
     /// The four-state value of a strength vector (a `NetStrength` or `SwitchSolve` result); an
     /// ambiguous bit reads as `x`.

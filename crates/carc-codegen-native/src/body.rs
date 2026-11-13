@@ -5128,7 +5128,7 @@ for (ma{n}, mv{n}) in fa{n} {{",
             let list: Vec<String> = vals.iter().map(|v| format!("&{}", self.vn(*v))).collect();
             let es: Vec<String> = edges
                 .iter()
-                .map(|e| format!("({}u8, {}u8, {}u8, {}, {}u8)", e.0, e.1, e.2, e.3, e.4))
+                .map(|e| format!("({}u8, {}u8, {}u8, {}, {}u8, {})", e.0, e.1, e.2, e.3, e.4, e.5))
                 .collect();
             let e = format!(
                 "net::switch_solve_bits({n}, {member}, &[{}], &[{}])",

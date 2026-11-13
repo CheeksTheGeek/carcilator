@@ -609,6 +609,8 @@ pub(crate) struct SwPrim<'d> {
     pub sense: u8,
     pub resistive: bool,
     pub ctl: Option<sv_lang::Expression<'d>>,
+    /// A unidirectional device (`rnmos`...): terminal `a` is its input and `b` its output.
+    pub directed: bool,
 }
 
 /// A bidirectional switch network: nets joined by `tran`-family switches (28.8). Each member keeps
@@ -619,7 +621,7 @@ pub(crate) struct SwGroup<'d> {
     /// level is that of a `trireg` (small 1, medium 2, large 4) and 0 for any other net.
     pub members: Vec<(VarId, VarId, TypeId, u32, u8)>,
     /// `(a, b, sense, resistive, control index)` over member indices.
-    pub edges: Vec<(u8, u8, u8, bool, u8)>,
+    pub edges: Vec<(u8, u8, u8, bool, u8, bool)>,
     /// The distinct control expressions.
     pub ctls: Vec<sv_lang::Expression<'d>>,
 }
@@ -638,6 +640,49 @@ fn switch_prims<'d>(
         }
         let kw = crate::prim::keyword(trees, *m).unwrap_or_default();
         let (sense, resistive, n) = match kw.as_str() {
+            // a unidirectional resistive MOS device: input to output (28.14)
+            "rnmos" | "rpmos" | "rcmos" => {
+                let conns: Vec<_> = m
+                    .primitive_instance_port_connections()
+                    .map(|c| {
+                        if c.kind() == sv_lang_kinds::ExpressionKind::Assignment {
+                            c.operands().first().copied().unwrap_or(c)
+                        } else {
+                            c
+                        }
+                    })
+                    .collect();
+                let net = |e: &sv_lang::Expression<'d>| {
+                    (e.kind() == sv_lang_kinds::ExpressionKind::NamedValue)
+                        .then(|| e.referenced_symbol())
+                        .flatten()
+                        .filter(|s| s.kind() == YK::Net)
+                };
+                let want = if kw == "rcmos" { 4 } else { 3 };
+                if conns.len() != want {
+                    continue;
+                }
+                let (Some(o), Some(i)) = (net(&conns[0]), net(&conns[1])) else {
+                    continue;
+                };
+                let ctls: Vec<(u8, sv_lang::Expression<'d>)> = match kw.as_str() {
+                    "rnmos" => vec![(1, conns[2])],
+                    "rpmos" => vec![(2, conns[2])],
+                    _ => vec![(1, conns[2]), (2, conns[3])],
+                };
+                for (sense, c) in ctls {
+                    out.push(SwPrim {
+                        id: m.id(),
+                        a: i,
+                        b: o,
+                        sense,
+                        resistive: true,
+                        ctl: Some(c),
+                        directed: true,
+                    });
+                }
+                continue;
+            }
             "tran" => (0, false, 2),
             "rtran" => (0, true, 2),
             "tranif1" => (1, false, 3),
@@ -675,6 +720,7 @@ fn switch_prims<'d>(
             sense,
             resistive,
             ctl: conns.get(2).copied(),
+            directed: false,
         });
     }
     out

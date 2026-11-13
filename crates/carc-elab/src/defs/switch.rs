@@ -191,7 +191,7 @@ impl<'d> P1<'d> {
                     }
                     _ => 0,
                 };
-                edges.push((a as u8, b as u8, p.sense, p.resistive, c as u8));
+                edges.push((a as u8, b as u8, p.sense, p.resistive, c as u8, p.directed));
             }
             let n = mem.len();
             self.infos[di].sw_groups.push(SwGroup {

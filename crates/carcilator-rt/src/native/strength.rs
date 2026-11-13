@@ -287,6 +287,8 @@ pub struct SwEdge {
     pub resistive: bool,
     /// Index of the control value; ignored for sense 0.
     pub ctl: u8,
+    /// Passes the signal of `a` to `b` only (a unidirectional resistive MOS device).
+    pub directed: bool,
 }
 
 /// The signals of one bit of every member of a switch network (28.8, 28.13, 28.14): `ext` are the
@@ -312,7 +314,8 @@ pub fn switch_solve_bit(ext: &[Sig], edges: &[SwEdge], ctl: &[u8]) -> Vec<Sig> {
             if state == 0 {
                 continue;
             }
-            for (from, to) in [(e.a as usize, e.b as usize), (e.b as usize, e.a as usize)] {
+            let both = [(e.a as usize, e.b as usize), (e.b as usize, e.a as usize)];
+            for &(from, to) in &both[..if e.directed { 1 } else { 2 }] {
                 let mut c = reduce(v[from], e.resistive);
                 if state == 2 {
                     c = mk(lo(c).min(0), hi(c).max(0));
@@ -411,7 +414,7 @@ mod tests {
 
     #[test]
     fn switch_networks() {
-        let e = |a, b, sense, resistive, ctl| SwEdge { a, b, sense, resistive, ctl };
+        let e = |a, b, sense, resistive, ctl| SwEdge { a, b, sense, resistive, ctl, directed: false };
         // tranif1 on: a strong 1 reaches the floating side; off: it does not
         let ext = [driver_sig(B1, 6, 6), Z];
         let on = switch_solve_bit(&ext, &[e(0, 1, 1, false, 0)], &[B1]);

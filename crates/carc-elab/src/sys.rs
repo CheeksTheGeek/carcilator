@@ -268,7 +268,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let mut strengths: Vec<Option<(u8, u8)>> = Vec::new();
         for (k, a) in args.iter().skip(rest).enumerate() {
             // `%v`: the strength of a net with one static driver (21.2.1.5)
-            let st = if k < needed && spec_of(&fmt, k) == Some('v') && self.cx.mode.lrm_sysio {
+            let st = if k < needed
+                && spec_of(&fmt, k) == Some('v')
+                && self.cx.mode.lrm_sysio
+                && self.sw_member_of(*a).is_none()
+            {
                 self.net_static_strength(*a)
             } else {
                 None

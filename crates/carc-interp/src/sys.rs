@@ -172,7 +172,7 @@ impl<'d> Interp<'d> {
                     .collect();
                 let es: Vec<strength::SwEdge> = edges
                     .iter()
-                    .map(|&(a, b, sense, resistive, c)| strength::SwEdge { a, b, sense, resistive, ctl: c })
+                    .map(|&(a, b, sense, resistive, c, directed)| strength::SwEdge { a, b, sense, resistive, ctl: c, directed })
                     .collect();
                 let sigs = strength::switch_solve(&ext, &es, &ctl, usize::from(*member));
                 let mut out = BitVec::zero(out_w);

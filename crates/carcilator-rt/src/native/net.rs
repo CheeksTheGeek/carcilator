@@ -206,7 +206,7 @@ fn sig_bytes(v: &BitVec) -> Vec<u8> {
 pub fn switch_solve_bits(
     n: usize,
     member: usize,
-    edges: &[(u8, u8, u8, bool, u8)],
+    edges: &[(u8, u8, u8, bool, u8, bool)],
     args: &[&BitVec],
 ) -> BitVec {
     use super::strength as st;
@@ -223,7 +223,7 @@ pub fn switch_solve_bits(
         .collect();
     let es: Vec<st::SwEdge> = edges
         .iter()
-        .map(|&(a, b, sense, resistive, c)| st::SwEdge { a, b, sense, resistive, ctl: c })
+        .map(|&(a, b, sense, resistive, c, directed)| st::SwEdge { a, b, sense, resistive, ctl: c, directed })
         .collect();
     let sigs = st::switch_solve(&ext, &es, &ctl, member);
     let mut out = BitVec::zero(sigs.len() as u32 * 8);

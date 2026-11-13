@@ -800,9 +800,11 @@ Definition with several instances is run by the event kernel instead. Test: `cra
 
 ## Process, synchronisation and program semantics (lane v8-fproc)
 
-* **Programs (24.3, 24.7).** Program `initial` procedures and their forked descendants run in the Reactive region and
-  the run ends (an implicit `$finish`, silent: no `- file:line: Verilog $finish` line) once every one of them has
-  ended; `$exit` ends the initial procedures of its own program. Verilator treats a program as a module. In native
+* **Programs (24.3, 24.7).** Program `initial` procedures and their forked descendants run in the Reactive region.
+  When every `initial` procedure of a program has reached its end (checked at the end of the time step) the program
+  terminates the descendant threads of those procedures (24.3: a `fork ... join_none` monitor does not keep the run
+  alive; lane v9-lrm2428), and the run ends (an implicit `$finish`, silent: no `- file:line: Verilog $finish` line)
+  once every program thread has ended; `$exit` ends the initial procedures and descendants of its own program. Verilator treats a program as a module. In native
   code a program thread's `<=` and `#0` use the ordinary NBA and Inactive regions (the interpreter has Re-NBA and
   Re-Inactive); the order can differ from the interpreter when a reactive thread writes with `<=`.
 * **Typeless `mailbox` (15.4.9).** One mailbox keeps tag, bit vector (at most 512 bits), real, string and class-handle

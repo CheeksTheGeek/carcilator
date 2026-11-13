@@ -852,6 +852,31 @@ impl<'d> Interp<'d> {
         );
     }
 
+    /// LRM 24.3: when every `initial` procedure of a program instance has reached its end, the
+    /// program terminates all descendant threads of those procedures (a root thread has no
+    /// parent; a fork branch has one).
+    fn prog_reap(&mut self) {
+        let mut done: Vec<usize> = Vec::new();
+        for m in self.meta.iter().filter(|m| m.alive) {
+            if let Some(pi) = m.prog_inst
+                && !done.contains(&pi)
+                && !self
+                    .meta
+                    .iter()
+                    .any(|r| r.alive && r.prog_inst == Some(pi) && r.parent.is_none())
+            {
+                done.push(pi);
+            }
+        }
+        for pi in done {
+            for t in 1..self.meta.len() {
+                if self.meta[t].prog_inst == Some(pi) && self.meta[t].alive {
+                    self.kill(t);
+                }
+            }
+        }
+    }
+
     fn thread_done(&mut self, tid: usize) -> Res<()> {
         self.prog_dirty |= self.meta[tid].prog_inst.is_some();
         if self.meta[tid].group.is_some() {
@@ -2061,6 +2086,8 @@ impl<'d> Interp<'d> {
             if self.prog_dirty {
                 // LRM 24.3: the simulation ends once every thread that originates in a program
                 // `initial` procedure has ended (an implicit `$finish`).
+                self.prog_dirty = false;
+                self.prog_reap();
                 self.prog_dirty = false;
                 if self.finish.is_none()
                     && !self.meta.iter().any(|m| m.prog_inst.is_some() && m.alive)

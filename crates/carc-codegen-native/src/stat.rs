@@ -8549,7 +8549,8 @@ fn plan_with(
                             lo: usize,
                             hi: usize,
                             unit: u64,
-                            size: usize|
+                            size: usize,
+                            mirror: bool|
          -> Option<Vec<(usize, usize)>> {
             let key = format!("s.v{v}");
             let mut wr: Vec<(usize, usize)> = Vec::new();
@@ -8583,7 +8584,11 @@ fn plan_with(
             // a write to bits `lo..hi` changes those bits of both planes (X -> 0 changes only the
             // unknown plane, which the value-plane range alone would never see: LRM 10.3.2, a
             // continuous assignment follows every change of its source).
-            if unit == 8 && crate::fast::quad_w(d, top_def, carc_ir::VarId::new(v)).is_some() {
+            // (a split variable has two separate planes: `mirror` is false, `size` is the value plane's)
+            if mirror
+                && unit == 8
+                && crate::fast::quad_w(d, top_def, carc_ir::VarId::new(v)).is_some()
+            {
                 let half = size / 2;
                 let mirrored: Vec<(usize, usize)> = wr
                     .iter()
@@ -8795,7 +8800,7 @@ fn plan_with(
                         } else {
                             8
                         };
-                        let wr = write_ranges(*v, lo, hi, unit, size);
+                        let wr = write_ranges(*v, lo, hi, unit, size, true);
                         sliced_wr.insert(j, (unit, wr.clone()));
                         #[allow(clippy::type_complexity)]
                         let mut items: Vec<(
@@ -9105,7 +9110,13 @@ fn plan_with(
                 let narrowed: Option<Vec<(usize, usize)>> =
                     if narrow_cmp && nat_top[v] > 128 && (!split || split_narrow) {
                         let size = crate::fast::tbits(nat_top[v]) as usize / 8;
-                        write_ranges(*v, lo, hi, 8, size)
+                        // a split variable: the value plane alone is `size / 2` bytes and holds no mirror of the
+                        // unknown plane (v9-cyc: the mirrored ranges read past a 16-byte plane, EH2 asic did not converge)
+                        let (size, mirror) = match crate::fast::plane_bytes(*v) {
+                            Some(pb) if split => (pb, false),
+                            _ => (size, true),
+                        };
+                        write_ranges(*v, lo, hi, 8, size, mirror)
                             .filter(|w| w.iter().map(|(a, b)| b - a).sum::<usize>() * 2 <= size)
                             .map(|w| {
                                 if widet_unsafe("ranges") {

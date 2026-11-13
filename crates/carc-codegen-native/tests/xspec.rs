@@ -2671,6 +2671,38 @@ fn wide_split_nets_written_in_pieces_save_and_compare_only_the_written_bytes() {
     );
 }
 
+/// A split value plane of 16 bytes: no ranged compare or snapshot may read past it (v9-cyc: the ranges of the unknown plane were mirrored
+/// into the value plane's upper half, an out-of-bounds read, EH2 asic did not converge).
+#[test]
+fn a_narrow_split_plane_is_compared_inside_its_own_bytes() {
+    let _env = env_lock();
+    let name = "xwidet_small";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let src = last_source();
+    unsafe { std::env::remove_var("CARC_XB_CHECK") };
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    let mut n = 0;
+    for pat in ["track::ne_at(&s.", "track::snap_at(&s."] {
+        for part in src.split(pat).skip(1) {
+            let Some(rest) = part.split_once(", ").map(|x| x.1) else { continue };
+            let off: usize = rest
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+                .parse()
+                .unwrap_or(0);
+            assert!(off < 16, "{name}: a ranged access at byte {off} of a 16-byte plane");
+            n += 1;
+        }
+    }
+    assert!(n > 0, "{name}: no ranged compare in the source");
+}
+
 /// With the compare narrowed to an empty range (`CARC_WIDET_UNSAFE=ranges`, unsound) a cluster that rewrites a piece does not wake
 /// the comb readers of the net: the reducer must see it.
 #[test]

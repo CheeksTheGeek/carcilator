@@ -3695,6 +3695,67 @@ fn clocked_unit_arms_have_an_x_free_branch_behind_one_guard() {
     );
 }
 
+/// lane v9-c906c: the X-free copies of the arms of whole dispatch bits (`arm_bit_guard`) share a code budget (`CARC_XARM_BIT_BUDGET`
+/// source bytes, 0 = no limit): a design that carries more of them than the budget drops the arms of least benefit per byte back to
+/// the per-unit guards, so that the executed code of a large design stays under the L2. Native equals the interpreter with the X-present
+/// bitmap verified after every evaluation (`CARC_XB_CHECK`) whether every copy is kept (`0`), none is (`1`) or the default decides (the
+/// reducer is far under it); the source has fewer X-free branches (`'ux` blocks) with the tiny budget than without any limit.
+#[test]
+fn the_x_free_arm_copies_share_a_code_budget() {
+    let _env = env_lock();
+    let name = "xarm";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::remove_var("CARC_XARM_BIT_UNSAFE");
+        std::env::remove_var("CARC_NO_XARM_BIT");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    unsafe { std::env::set_var("CARC_XARM_BIT_BUDGET", "0") };
+    let got_all = run_generated(&d, "xbud_all");
+    let all = last_source().matches("'ux").count();
+    unsafe { std::env::set_var("CARC_XARM_BIT_BUDGET", "1") };
+    let got_none = run_generated(&d, "xbud_none");
+    let none = last_source().matches("'ux").count();
+    unsafe { std::env::remove_var("CARC_XARM_BIT_BUDGET") };
+    let got_def = run_generated(&d, "xbud_def");
+    let def = last_source().matches("'ux").count();
+    unsafe { std::env::remove_var("CARC_XB_CHECK") };
+    assert_eq!(want, got_all, "{name}: native (no limit) differs");
+    assert_eq!(want, got_none, "{name}: native (budget 1) differs");
+    assert_eq!(want, got_def, "{name}: native (default budget) differs");
+    assert!(
+        none < all,
+        "the budget left every copy in: {none} X-free branches with it, {all} without"
+    );
+    assert_eq!(def, all, "a reducer is far under the default budget");
+}
+
+/// An arm that falls out of the budget but runs its X-free copy with no test (`CARC_XARM_BIT_UNSAFE=1`, unsound) computes with the
+/// value planes alone while its inputs are X: the reducer must see it.
+#[test]
+fn an_arm_out_of_the_budget_that_skips_its_guard_fails_the_arm_reducer() {
+    let _env = env_lock();
+    let name = "xarm";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_XARM_BIT_BUDGET", "1");
+        std::env::set_var("CARC_XARM_BIT_UNSAFE", "1");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xbud_unsafe");
+    unsafe {
+        std::env::remove_var("CARC_XARM_BIT_BUDGET");
+        std::env::remove_var("CARC_XARM_BIT_UNSAFE");
+    }
+    assert_ne!(want, got, "{name}: the unguarded copy changed nothing");
+}
+
 /// Cutting the store checks of the X-free branch without putting the stored variables in its guard (`CARC_XARM_UNSAFE=noguard`,
 /// unsound) leaves the unknown plane of `q` set when its unit stores the known value: the reducer must see it.
 #[test]

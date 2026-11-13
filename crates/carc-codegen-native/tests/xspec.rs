@@ -2231,6 +2231,11 @@ fn the_cold_functions_of_a_big_design_get_a_section_of_their_own() {
 /// census comparison of [`reducer`] (a unit count is not what these reducers prove).
 fn equal_to_interp(name: &str) -> String {
     let _env = env_lock();
+    equal_to_interp_locked(name)
+}
+
+/// [`equal_to_interp`] for a test that holds `env_lock` itself.
+fn equal_to_interp_locked(name: &str) -> String {
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
@@ -2317,4 +2322,32 @@ fn wide_constant_arguments_are_bound_into_a_copy_of_the_function() {
         dynamic < dyn_off && stat > stat_off,
         "with the pass {stat} static / {dynamic} dynamic units, without it {stat_off} / {dyn_off}"
     );
+}
+
+/// Lane v9-opx: the element-wise report of a waited-on array (`arr_sync<v>`) compares eight elements at a time
+/// (`CARC_NO_ARRSYNC_CHUNK=1` visits them one by one): the waiters of an element in a chunk and in the tail past the last
+/// full chunk are woken exactly as often, with the same values, as by the interpreter and by the element-wise scan.
+#[test]
+fn array_reports_compare_eight_elements_at_a_time() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::remove_var("CARC_NO_ARRSYNC_CHUNK") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xarrsync.sv");
+    let d = elaborate_with(&path, true, false);
+    let chunked = run_generated(&d, "xarrsync").1;
+    let src = last_source();
+    assert!(src.contains("fn arr_sync"), "no arr_sync function in the generated code");
+    assert!(src.contains("let b = c * 8;"), "no chunked scan with the rule on");
+    unsafe { std::env::set_var("CARC_NO_ARRSYNC_CHUNK", "1") };
+    let plain = run_generated(&d, "xarrsync_plain").1;
+    let old = last_source();
+    unsafe { std::env::remove_var("CARC_NO_ARRSYNC_CHUNK") };
+    assert!(!old.contains("let b = c * 8;"), "the switch left the chunked scan in");
+    // every store to the array (100 clock edges, elements in every chunk and in the tail) is reported: a store the scan
+    // missed would lower a count; the element-wise scan is the reference
+    assert_eq!(chunked, plain);
+    assert!(chunked.contains("wakes "), "{chunked}");
+    for line in ["mem[32] >= 2", "mem[36] >= 37", "mem[31] >= 33", "mem[7]  >= 9"] {
+        assert!(chunked.contains(line), "no resume of `{line}`: {chunked}");
+    }
 }

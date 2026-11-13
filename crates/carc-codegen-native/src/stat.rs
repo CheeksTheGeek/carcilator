@@ -11885,11 +11885,37 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         } else {
             format!("k.notify_elem({v}, e as u32, {}, x as u128);", a.ew)
         };
-        let _ = write!(
-            code,
-            "#[inline(never)]\nfn arr_sync{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for e in 0..{len}usize {{\n        let x = s.v{v}[e];\n        if x != s.np{v}[e] {{\n            s.np{v}[e] = x;\n            if k.watched({v}) {{ {notify} }}\n        }}\n    }}\n}}\n\n",
-            len = a.len
-        );
+        // eight elements at a time are compared as one slice (a vector compare): a store marks the array, the
+        // scan then finds the one element of 256 that changed without visiting the others one by one
+        // (`CARC_NO_ARRSYNC_CHUNK=1` scans element by element)
+        let chunk = std::env::var_os("CARC_NO_ARRSYNC_CHUNK").is_none() && a.len >= 16;
+        if chunk {
+            let full = a.len / 8 * 8;
+            // integer elements: the OR of the eight differences (it vectorises); wide elements are arrays: a slice compare
+            let cmp = if a.ew <= 128 || a.qw.is_some() {
+                format!(
+                    "({}) != 0",
+                    (0..8)
+                        .map(|j| format!("(s.v{v}[b + {j}] ^ s.np{v}[b + {j}])"))
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                )
+            } else {
+                format!("s.v{v}[b..b + 8] != s.np{v}[b..b + 8]")
+            };
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn arr_sync{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for c in 0..{nc}usize {{\n        let b = c * 8;\n        if {cmp} {{\n            for e in b..b + 8 {{\n                let x = s.v{v}[e];\n                if x != s.np{v}[e] {{\n                    s.np{v}[e] = x;\n                    if k.watched({v}) {{ {notify} }}\n                }}\n            }}\n        }}\n    }}\n    for e in {full}usize..{len}usize {{\n        let x = s.v{v}[e];\n        if x != s.np{v}[e] {{\n            s.np{v}[e] = x;\n            if k.watched({v}) {{ {notify} }}\n        }}\n    }}\n}}\n\n",
+                nc = a.len / 8,
+                len = a.len
+            );
+        } else {
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn arr_sync{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for e in 0..{len}usize {{\n        let x = s.v{v}[e];\n        if x != s.np{v}[e] {{\n            s.np{v}[e] = x;\n            if k.watched({v}) {{ {notify} }}\n        }}\n    }}\n}}\n\n",
+                len = a.len
+            );
+        }
         functions += 1;
         let _ = writeln!(np_init, "        s.np{v}.copy_from_slice(&s.v{v});");
     }

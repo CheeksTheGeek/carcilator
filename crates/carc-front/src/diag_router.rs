@@ -103,6 +103,7 @@ impl DiagRouter {
         // LRM 6.5 / 10.3.2: a variable has one continuous driver and no procedural one. Verilator
         // does not check this; the default follows the LRM (`--verilator-compat` drops it).
         if policy.lrm_strict
+            && !crate::slang_accepts::checker_output_connection(d)
             && (d.code == diag::MultipleContAssigns
                 || d.code == diag::MixedVarAssigns
                 // LRM 7.4.6, 11.5.1: a part-select runs in the declared direction

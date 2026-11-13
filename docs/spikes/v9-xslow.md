@@ -42,3 +42,56 @@ bit slice into it. There the snapshot/compare of the output is 16 volatile loads
 scans the 16 limbs again for the bitmap bit.
 
 Largest overhead item: **output unknown-plane change detection** (`xld` + `xne` + flags + the frame share of the `ox` zero-init) = 65-75 instructions of 279 (25 %); next the bitmap maintenance (14 %).
+
+## 2. The change: unknown-plane change flags in the planes-only bodies (`xq.rs` `_qc`, `qp::qput_plc`)
+
+Candidates by the numbers: output change detection (xld + xne + flags, 65-75 of 279 instructions per slow run) is the largest overhead item, so (a)/(b) of the brief were weighed against it.
+(b) steady-X compares are not cheaper than the compare that exists (one load, one compare, per word); (c) slow-arm sharing: the frame is 11 % and clusters do not share inputs; (d) word-sparse: the
+real shape of the hot clusters is a 1 024-bit plane that twelve units each write 3-4 bits of, so **detecting the change where the plane is stored** removes the whole snapshot and compare.
+
+**Rule (default on, `CARC_NO_XCHG=1` at generation time off).** A plane-closed unit whose body stores a part of a wide plane through one `qput_pl` gets a copy `<unit>_qc` that returns whether the store
+changed the unknown plane (`qput_plc`: a limb of the unknown plane differs before and after). In the guarded slow sequence of a cluster, an output whose every writing step is one such unit
+(`stat.rs`, `xchg`: epilogue/clean outputs, all writing steps single-unit dual units with a `_qc`) is not snapshotted at the entry and not compared at the exit: the run adds `cu<var> |= u_qc(s)`
+and the exit sets the group flag from `cu<var>`; the fast arm of a run (inputs known) flags the variable when its X-present bit is set (it clears the plane). LRM: this is only change detection of
+stored bits; the planes written are the same. The flags over a run are a superset of the change (a later unit may restore what an earlier one changed: a flag only wakes readers that recompute),
+never a subset: every store of the sequence is flagged and a variable with any other writer keeps the snapshot.
+
+Reducers (`tests/xspec.rs`, `tests/sv/xspec_xchg.sv`: eight stages of eight `always @*` bit stores into a 256-bit variable whose other bits stay X, driven by a pattern that moves X in and out
+leaving every value plane 0): `units_of_a_slow_run_flag_the_change_of_the_unknown_plane_they_store` (native equals the interpreter with `CARC_XB_CHECK=1`; the source holds `_qc`; none with
+`CARC_NO_XCHG=1`), `the_unsound_variants_fail_the_change_flag_reducer` (**red** with `CARC_XCHG_UNSAFE=nochg`: the readers are not woken). The fast-arm flag (`CARC_XCHG_UNSAFE=nof`) is reached only
+when a cluster is slow for another reason while no input of one run holds X and the run's output still does; no reducer this small reached that shape (three tries), so its text is checked in
+`xq::tests::the_fast_arm_of_a_run_flags_a_variable_whose_bit_is_set` and the claim "red with `nof`" is **not** made.
+
+## 3. Measurements (instructions:u, one run each, deterministic to 5 digits; BlackParrot stdout identical to the base)
+
+| design / test | base 5cca1986 | this lane | change | Verilator | ratio base -> lane |
+|---|---:|---:|---:|---:|---|
+| BlackParrot cmark 1 it. | 85.946 G | **85.159 G** | -0.92 % | 40.586 G | 2.118x -> **2.098x** |
+| BlackParrot cmark, branch misses | 684 M | 555 M | -19 % | 19.5 M | |
+| BlackParrot dhry 200 it. | 34.112 G | **33.973 G** | -0.41 % | 17.268 G | 1.975x -> 1.967x |
+| BlackParrot dhry, branch misses | 311 M | 269 M | -14 % | 10.2 M | |
+| XuanTie-E902 cmark 2 it. | 31.606 G | 31.648 G | +0.13 % | | |
+| VeeR-EH1 asic dhry | 5.4291 G | 5.4367 G | +0.14 % | | |
+| VeeR-EL2 dhry 30 it. (TRST testbench) | 2.3871 G | 2.3889 G | +0.07 % | | |
+
+**The three small designs are 0.07-0.14 % worse, and the E902 figure is not the rule's doing**: a control that emits the `_qc` copies but converts no cluster (`CARC_XCHG_NOCONV`, since removed;
+and a build with the unused copies dropped from the text) is +0.11-0.13 % too, and the run with the rule (276 converted sites) is only 3 M instructions above it; the cause is the shifted module and
+crate partition of the generated text (the sources differ by 387 bytes and the module boundaries). Stdout of E902, EH1 and EL2 equals the base's (md5). Cycles of E902: equal within noise.
+
+## 4. Experiments (BlackParrot cmark 1 it., instructions)
+
+| variant | instructions | verdict |
+|---|---:|---|
+| base | 85.946 G | |
+| **`qput_pl` stores only (this lane)** | **85.159 G** | lands |
+| flags for every store, whole and `set_slice` too (x3) | 86.529 G (+0.7 %) | **negative**: the compare at a narrow store costs more than the snapshot and the compare |
+| the same for variables with one writer only (x4) | 86.439 G (+0.6 %) | negative |
+| only planes of 16 limbs, 8 writers, plus an arm for runs with X-free outputs that sets the flag from the bit (x6) | 85.973 G (+0.03 %) | negative: loses the gain |
+| all `qput_pl` stores plus that arm (x7) | 86.222 G (+0.3 %) | negative: the duplicated run costs more than the flags |
+| upper bound: no unknown-plane snapshot or compare at all (unsound, text edit) | not obtained: the run did not finish | |
+
+## 5. What is left
+
+Per slow run (279 instructions) the planes bodies are 104, the bitmap maintenance 38, the frame 32 and the rest of the change detection of the narrow outputs about 50; the narrow outputs are the part
+this rule does not touch, because the compare at the store is dearer than the snapshot there (x3). The next candidates are the frame (the spill of 17 `ox` locals of a cluster with many outputs) and
+the `plane_nz` scans of the maintenance of wide planes (skipped when the change flag is clear: exact, not done).

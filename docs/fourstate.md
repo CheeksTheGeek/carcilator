@@ -1123,3 +1123,10 @@ unknown bits are not merged): 16 952 units, BlackParrot cmark 1 it. 98.380 -> 86
 other four-state designs fold no lanes (unit counts unchanged) and `--two-state` output is byte-identical. `CARC_NO_BITLANE_X=1` returns to two-state values only. On clusters paired by what they write (118 M of 210 M runs) the four-state cluster
 function costs 128 instructions per run against 136 in the two-state one: **the fast branch has no excess left; the rest is the persistent-X slow sequences (+27 G) and composition.** `CARC_CLUSTER=24/32` on the merged schedule: +5.7 % / +12 %.
 Account, decomposition tables and the trap (a lane word typed two-state passes BlackParrot's stdout and loses the unknown plane): `docs/spikes/v9-dcfast.md`.
+
+## One slow run on persistent X (lane v9-xslow)
+
+Full account: `docs/spikes/v9-xslow.md`. Anatomy of a guarded slow run on BlackParrot cmark (279 instructions: plane bodies 104, bitmap maintenance 38, frame 32, unknown-plane snapshot + compare + flags 70).
+One change lands, default on (`CARC_NO_XCHG=1` off): the `qput_pl` part stores of a wide plane in the planes-only bodies of a slow run return whether they changed the unknown plane
+(`xq.rs` `_qc`, `qp::qput_plc`), replacing the snapshot and the compare of that output. BlackParrot cmark 85.946 G -> 85.159 G (2.12x -> 2.10x of Verilator), branch misses -19 %, dhry -0.41 %;
+E902, EH1, EL2 +0.07-0.14 % (a layout effect of the added text: a control with no converted cluster has it too). Compare-at-store for narrow or whole stores and an X-free arm were measured and are worse.

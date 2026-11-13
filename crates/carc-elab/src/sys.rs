@@ -485,6 +485,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     _ => Severity::Info,
                 };
                 let first = usize::from(name == "$fatal");
+                // 20.10: the first argument of `$fatal` is the `$finish` diagnostic level (20.2);
+                // level 0 prints nothing for the termination.
+                if name == "$fatal"
+                    && self.cx.mode.lrm_sysio
+                    && args
+                        .first()
+                        .and_then(|a| a.constant_value())
+                        .and_then(|c| c.as_integer().and_then(|i| i.as_i64()))
+                        == Some(0)
+                {
+                    self.sys_emit(void, SysFn::FinishQuiet, vec![]);
+                }
                 let (fmt, a) = self.fmt_and_args(&args, first, 'd');
                 self.fire_message(sp, sev, &fmt, a)
             }

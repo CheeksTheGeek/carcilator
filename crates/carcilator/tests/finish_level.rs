@@ -4,18 +4,23 @@
 use std::process::Command;
 
 fn run(native: bool, flags: &[&str]) -> String {
+    run_sv(native, flags, "finish_level0.sv")
+}
+
+fn run_sv(native: bool, flags: &[&str], sv: &str) -> String {
     let tmp = std::env::var_os("TMPDIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join(format!(
-            "carc-finlvl-{}-{}-{}",
+            "carc-finlvl-{}-{}-{}-{}",
             native,
             std::process::id(),
-            flags.len()
+            flags.len(),
+            sv
         ));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
-    let sv = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sv/finish_level0.sv");
+    let sv = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sv").join(sv);
     let mut c = Command::new(env!("CARGO_BIN_EXE_carcilator"));
     c.current_dir(&tmp).env("LC_ALL", "C");
     if native {
@@ -63,5 +68,20 @@ fn finish_level_zero_prints_nothing() {
             compat.contains("S i m u l a t i o n"),
             "native={native}: {compat}"
         );
+    }
+}
+
+/// 20.10: `$fatal(0, ...)` prints its message and then terminates without the `$finish`
+/// diagnostics (no "Verilog $stop" line, no report); level 1 keeps the location line.
+#[test]
+fn fatal_level_zero_prints_only_the_message() {
+    for native in [false, true] {
+        let out = run_sv(native, &[], "fatal_level0.sv");
+        assert!(out.contains("%Fatal"), "native={native}: {out}");
+        assert!(out.contains("level zero"), "native={native}: {out}");
+        assert!(!out.contains("Verilog $stop"), "native={native}: {out}");
+        assert!(!out.contains("S i m u l a t i o n"), "native={native}: {out}");
+        let one = run_sv(native, &[], "fatal_level1.sv");
+        assert!(one.contains("Verilog $stop"), "native={native}: {one}");
     }
 }

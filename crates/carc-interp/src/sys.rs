@@ -38,9 +38,12 @@ impl<'d> Interp<'d> {
 
     /// `$stop` / `$fatal`: report and end the run. (`Context::stop` would exit or panic.)
     fn stop_run(&mut self, f: &str, l: i32, msg: &str) {
-        self.ctx
-            .print_warn_error("%Error", FileLine::new(f, l), msg);
-        self.ctx.print(b"Aborting...\n");
+        // `$fatal(0)` (IEEE 1800-2023 20.10, 20.2): the termination prints nothing
+        if !self.ctx.finish_quiet {
+            self.ctx
+                .print_warn_error("%Error", FileLine::new(f, l), msg);
+            self.ctx.print(b"Aborting...\n");
+        }
         self.ctx.got_error = true;
         self.ctx.got_finish = true;
         self.finish = Some(ExitStatus::Stop);

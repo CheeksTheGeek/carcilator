@@ -489,6 +489,10 @@ impl Context {
         }
         self.got_error = true;
         self.got_finish = true;
+        if self.finish_quiet {
+            // `$fatal(0)` (20.10, 20.2): the termination prints nothing
+            return;
+        }
         if self.fatal_on_error {
             self.fatal(fl, "Verilog $stop");
         } else {

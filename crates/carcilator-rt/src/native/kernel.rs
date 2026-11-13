@@ -2821,9 +2821,11 @@ impl<W> Kernel<W> {
         use crate::context::FileLine;
         let first = self.status.is_none() && !self.fin_entry;
         if stop {
-            self.ctx
-                .print_warn_error("%Error", FileLine::new(file, line), "Verilog $stop");
-            self.ctx.print(b"Aborting...\n");
+            if !self.ctx.finish_quiet {
+                self.ctx
+                    .print_warn_error("%Error", FileLine::new(file, line), "Verilog $stop");
+                self.ctx.print(b"Aborting...\n");
+            }
             self.ctx.got_error = true;
             self.ctx.got_finish = true;
             self.status = Some(Exit::Stop);

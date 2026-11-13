@@ -195,8 +195,10 @@ struct Norm {
     text: String,
     /// The state fields, by path, in order of first use; their types.
     places: Vec<(String, String)>,
-    /// The table values (literals as written, offsets are added by the caller).
-    consts: Vec<String>,
+    /// The `u32` table entries before the offsets of the fields: bits of the bitmap, bitmap word indices and masks.
+    idx: Vec<String>,
+    /// The typed literals (the `u64` table).
+    lits: Vec<String>,
     /// The callees `xaa<N>` / `xat<N>`.
     calls: Vec<String>,
 }
@@ -299,7 +301,8 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>) -> Opti
     let mut repl: Vec<Option<String>> = vec![None; toks.len()];
     let mut places: Vec<(String, String)> = Vec::new();
     let mut place_ix: HashMap<String, usize> = HashMap::new();
-    let mut consts: Vec<String> = Vec::new();
+    let mut idx: Vec<String> = Vec::new();
+    let mut lits: Vec<String> = Vec::new();
     let mut calls: Vec<String> = Vec::new();
     let mut generics = 0usize;
     let mut k = 0;
@@ -340,10 +343,10 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>) -> Opti
                         && plain_int(txt(k + 7))
                         && fields.get("xb").is_some_and(|t| t.starts_with("[u8;"))
                     {
-                        let i1 = consts.len();
-                        consts.push(txt(k + 4).to_string());
-                        let i2 = consts.len();
-                        consts.push(txt(k + 7).to_string());
+                        let i1 = idx.len();
+                        idx.push(txt(k + 4).to_string());
+                        let i2 = idx.len();
+                        idx.push(txt(k + 7).to_string());
                         repl[sig[k + 4]] = Some(format!("(sh_t[{i1}] as usize)"));
                         repl[sig[k + 7]] = Some(format!("(sh_t[{i2}] as u8)"));
                         k += 8;
@@ -372,8 +375,8 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>) -> Opti
                     && kind(k + 4) == Some(Kind::Num)
                     && plain_int(txt(k + 4))
                 {
-                    let i1 = consts.len();
-                    consts.push(txt(k + 4).to_string());
+                    let i1 = idx.len();
+                    idx.push(txt(k + 4).to_string());
                     repl[sig[k + 4]] = Some(format!("(sh_t[{i1}] as usize)"));
                     k += 5;
                     continue;
@@ -426,9 +429,9 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>) -> Opti
                     && txt(k + 1) != "]"
                     && let Some((d, sfx)) = suffixed(t)
                 {
-                    let i1 = consts.len();
-                    consts.push(d.to_string());
-                    repl[ti] = Some(format!("(sh_t[{i1}] as {sfx})"));
+                    let i1 = lits.len();
+                    lits.push(d.to_string());
+                    repl[ti] = Some(format!("(sh_k[{i1}] as {sfx})"));
                 }
             }
             _ => {}
@@ -454,13 +457,14 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>) -> Opti
         let _ = writeln!(
             pro,
             "let sh_p{i} = unsafe {{ sh_b.add(sh_t[{}] as usize) }} as *mut {ty};",
-            i + consts.len()
+            i + idx.len()
         );
     }
     Some(Norm {
         text: format!("{pro}unsafe {{\n{text}\n}}"),
         places,
-        consts,
+        idx,
+        lits,
         calls,
     })
 }
@@ -578,7 +582,7 @@ pub(crate) fn share(src: &str) -> (String, Stats) {
             continue;
         }
         if let Some(n) = normalise(&body, &u.ty, f) {
-            let key = format!("{}|{}|{}|{}|{}", u.fast, u.ty, n.consts.len(), n.calls.len(), n.text);
+            let key = format!("{}|{}|{}|{}|{}|{}", u.fast, u.ty, n.idx.len(), n.lits.len(), n.calls.len(), n.text);
             classes.entry(key).or_default().push((ui, n));
         }
     }
@@ -596,7 +600,8 @@ pub(crate) fn share(src: &str) -> (String, Stats) {
     for (ci, (_, _key, members)) in shared.iter().enumerate() {
         let ty = &units[members[0].0].ty;
         let n0 = &members[0].1;
-        let nt = n0.consts.len() + n0.places.len();
+        let nt = n0.idx.len() + n0.places.len();
+        let nk = n0.lits.len();
         let nc = n0.calls.len();
         let sh = format!("{}{ci}", if units[members[0].0].fast { "shf" } else { "shs" });
         // the shared function, with the attributes of the first unit's body
@@ -612,7 +617,10 @@ pub(crate) fn share(src: &str) -> (String, Stats) {
         f.push_str("#[inline(never)]\n");
         let mut params = format!("s: &mut {ty}");
         if nt > 0 {
-            let _ = write!(params, ", sh_t: &[u64; {nt}]");
+            let _ = write!(params, ", sh_t: &[u32; {nt}]");
+        }
+        if nk > 0 {
+            let _ = write!(params, ", sh_k: &[u64; {nk}]");
         }
         if nc > 0 {
             let _ = write!(params, ", sh_c: &[fn(&mut {ty}); {nc}]");
@@ -620,7 +628,7 @@ pub(crate) fn share(src: &str) -> (String, Stats) {
         let text = &n0.text;
         let _ = write!(f, "pub fn {sh}({params}) {{\n{text}\n}}\n");
         // unsafe-wrapped body when there is no place: `unsafe` is unused then; the lint is allowed on the function
-        f = f.replacen("pub fn ", "#[allow(unused_unsafe, unused_variables)]\npub fn ", 1);
+        f = f.replacen("pub fn ", "#[allow(unused_unsafe, unused_variables, dangerous_implicit_autorefs)]\npub fn ", 1);
         st.bytes_before += members
             .iter()
             .map(|(ui, _)| lines[units[*ui].first..=units[*ui].last].iter().map(|l| l.len() + 1).sum::<usize>())
@@ -633,16 +641,17 @@ pub(crate) fn share(src: &str) -> (String, Stats) {
             let _ = writeln!(w, "{}fn {}(s: &mut {}) {{", u.vis, u.name, u.ty);
             let mut args = String::from("s");
             if nt > 0 {
-                let mut vals: Vec<String> = src_n
-                    .consts
-                    .iter()
-                    .map(|c| format!("{}", c.replace('_', "")))
-                    .collect();
+                let mut vals: Vec<String> = src_n.idx.iter().map(|c| c.replace('_', "")).collect();
                 for (p, _) in &src_n.places {
-                    vals.push(format!("core::mem::offset_of!({}, {p}) as u64", u.ty));
+                    vals.push(format!("core::mem::offset_of!({}, {p}) as u32", u.ty));
                 }
-                let _ = writeln!(w, "static T: [u64; {nt}] = [{}];", vals.join(", "));
+                let _ = writeln!(w, "static T: [u32; {nt}] = [{}];", vals.join(", "));
                 args.push_str(", &T");
+            }
+            if nk > 0 {
+                let vals: Vec<String> = src_n.lits.iter().map(|c| c.replace('_', "")).collect();
+                let _ = writeln!(w, "static K: [u64; {nk}] = [{}];", vals.join(", "));
+                args.push_str(", &K");
             }
             if nc > 0 {
                 let _ = writeln!(
@@ -716,8 +725,10 @@ mod tests {
         let na = normalise(a, "D0", &f).expect("a");
         let nb = normalise(b, "D0", &f).expect("b");
         assert_eq!(na.text, nb.text);
-        assert_eq!(na.consts, ["3", "41"]);
-        assert_eq!(nb.consts, ["5", "52"]);
+        assert_eq!(na.lits, ["3"]);
+        assert_eq!(na.idx, ["41"]);
+        assert_eq!(nb.lits, ["5"]);
+        assert_eq!(nb.idx, ["52"]);
         assert_eq!(na.places[0].0, "g1.qv5");
         assert_eq!(nb.places[0].0, "qv9");
         assert_eq!(na.calls, ["xaa7"]);
@@ -741,10 +752,10 @@ mod tests {
         );
         // a literal pattern keeps its literals
         let m = "match x { 1u8 => {}, _ => {} }";
-        assert!(normalise(m, "D0", &f).unwrap().consts.is_empty());
+        assert!(normalise(m, "D0", &f).unwrap().lits.is_empty());
         // a negative literal and a generic argument keep theirs
         let g = "let a = -5i64; let b = Qn::<u8, 6>::raw(1u8, 2u8);";
-        assert_eq!(normalise(g, "D0", &f).unwrap().consts, ["1", "2"]);
+        assert_eq!(normalise(g, "D0", &f).unwrap().lits, ["1", "2"]);
         // a string is not handled
         assert!(normalise("let a = \"x\";", "D0", &f).is_none());
     }

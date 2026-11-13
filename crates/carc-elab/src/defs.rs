@@ -3308,6 +3308,9 @@ pub(crate) fn lower_func_ex<'d>(
     }
     // Locals declared in the subroutine's own scope take their initialisers on each call.
     lw.block_inits(sym);
+    if mcx.is_none() && clone.is_none() {
+        lw.cov_block_events(sym, true);
+    }
     if let Some(st) = sym.body() {
         if mcx.is_none()
             && let Some(g) = lw.cx.cov.as_mut()
@@ -3325,6 +3328,9 @@ pub(crate) fn lower_func_ex<'d>(
         lw.b.jump(exit);
     }
     lw.b.switch_to(exit);
+    if mcx.is_none() && clone.is_none() {
+        lw.cov_block_events(sym, false);
+    }
     if let Some((l, t)) = lw.ret {
         let v = lw.b.read(Place::Local(l), t);
         lw.b.ret(Some(v));

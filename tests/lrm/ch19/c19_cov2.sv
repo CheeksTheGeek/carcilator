@@ -670,3 +670,21 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE block_event_list
+module t;
+  bit [3:0] v;
+  int n, z = 0;
+  task automatic ta(int x); v = x; endtask
+  function automatic int fb(int x); if (x == 0) return 0; v = x; return x; endfunction
+  covergroup cg @@(begin ta or end fb); coverpoint v { bins a = {1}; bins b = {2}; bins c = {3}; } endgroup
+  cg c = new;
+  initial begin
+    v = 1; ta(2);               // begin ta: sampled v == 1
+    chk("19.8.begin-event-in-list", near(c.get_coverage(), 100.0 / 3));
+    n = fb(z);                  // end fb (early return): sampled v == 2
+    chk("19.8.end-event-after-early-return", near(c.get_coverage(), 200.0 / 3));
+    n = fb(3);                  // end fb: v == 3
+    chk("19.8.end-event-after-body-and-return-value", near(c.get_coverage(), 100.0) && n == 3);
+    $finish;
+  end
+endmodule

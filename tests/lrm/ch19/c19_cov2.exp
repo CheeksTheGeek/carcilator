@@ -140,3 +140,7 @@ PASS 19.3.module-covergroup-sample-args-from-outside
 PASS 19.3.module-covergroup-sample-args-and-own-variable
 # probe cg_module_from_class
 PASS 19.3.module-covergroup-sampled-from-class-method
+# probe block_event_list
+PASS 19.8.begin-event-in-list
+PASS 19.8.end-event-after-early-return
+PASS 19.8.end-event-after-body-and-return-value

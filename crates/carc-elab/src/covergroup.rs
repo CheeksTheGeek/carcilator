@@ -809,16 +809,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             else {
                 return zero;
             };
-            let var = match self.cx.samp.cov_owner {
-                Some(v) => v,
-                None => {
-                    let ty = self.b.types().bits(32, false, false);
-                    let v = self.cx.samp.alloc("__Vcovowner".to_string(), ty, None);
-                    self.cx.samp.cov_owner = Some(v);
-                    v
-                }
-            };
-            if !self.cx.samp.cov_clocks.iter().any(|c| c.0.id() == cg.id()) {
+            let var = self.cov_owner_var();
+            // A block event (`@@(begin f)`, 19.8) has no clocking process: the subroutine's
+            // own lowering samples the instances (`cov_block_events`).
+            if tc.kind() != sv_lang_kinds::TimingControlKind::BlockEventList
+                && !self.cx.samp.cov_clocks.iter().any(|c| c.0.id() == cg.id())
+            {
                 self.cx.samp.cov_clocks.push((cg, tyname.to_string(), tc));
             }
             let i32t = self.b.types().bits(32, false, false);
@@ -830,6 +826,90 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             return self.cov_u128_of(tok);
         }
         zero
+    }
+
+    /// The variable holding the token of the covergroup instances this module instance built.
+    fn cov_owner_var(&mut self) -> carc_ir::VarId {
+        match self.cx.samp.cov_owner {
+            Some(v) => v,
+            None => {
+                let ty = self.b.types().bits(32, false, false);
+                let v = self.cx.samp.alloc("__Vcovowner".to_string(), ty, None);
+                self.cx.samp.cov_owner = Some(v);
+                v
+            }
+        }
+    }
+
+    /// Sample every instance of covergroup type `cg` this module instance built, here.
+    fn cov_sample_instances(&mut self, cg: Symbol<'d>, tyname: &str) {
+        let var = self.cov_owner_var();
+        let i32t = self.b.types().bits(32, false, false);
+        let tok = self.b.read(carc_ir::Place::Var(var), i32t);
+        let tok = self.cov_u128_of(tok);
+        let hl = self.b.local("__Vcovh", i32t);
+        let zero = self.cov_konst(0);
+        let h0 = self.cov_call_op(op::NEXT, tyname, &[tok, zero], i32t);
+        self.b
+            .write(carc_ir::Place::Local(hl), h0, carc_ir::WriteKind::Blocking);
+        let (head, body, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+        self.b.jump(head);
+        self.b.switch_to(head);
+        let h = self.b.read(carc_ir::Place::Local(hl), i32t);
+        let z32 = self.b.uint(32, 0);
+        let none = self.b.bin(carc_ir::BinOp::Eq, h, z32);
+        self.b.branch(none, done, body);
+        self.b.switch_to(body);
+        let hv = self.cov_u128_of(h);
+        self.cov_sample_emit(cg, hv);
+        let tok = self.b.read(carc_ir::Place::Var(var), i32t);
+        let tok = self.cov_u128_of(tok);
+        let hn = self.cov_u128_of(h);
+        let nx = self.cov_call_op(op::NEXT, tyname, &[tok, hn], i32t);
+        self.b
+            .write(carc_ir::Place::Local(hl), nx, carc_ir::WriteKind::Blocking);
+        self.b.jump(head);
+        self.b.switch_to(done);
+    }
+
+    /// The samples a covergroup block event asks for (IEEE 1800-2023 19.8: `@@(begin f)` samples
+    /// before the body of `f`, `@@(end f)` after it): called at the entry (`begin`) and at the
+    /// exit of the lowering of subroutine `sub`.
+    pub(crate) fn cov_block_events(&mut self, sub: Symbol<'d>, begin: bool) {
+        if !self.cx.samp.enabled {
+            return;
+        }
+        let cgs: Vec<Symbol<'d>> = self
+            .cx
+            .info()
+            .func_syms
+            .iter()
+            .copied()
+            .filter(|f| f.kind() == YK::CovergroupType)
+            .collect();
+        for cg in cgs {
+            let Some(tc) = cg
+                .as_type()
+                .and_then(|t| t.covergroup_coverage_event())
+                .and_then(|n| n.as_timing_control())
+            else {
+                continue;
+            };
+            if tc.kind() != sv_lang_kinds::TimingControlKind::BlockEventList {
+                continue;
+            }
+            let hit = tc.block_events().iter().any(|be| {
+                be.is_begin == begin
+                    && be
+                        .target
+                        .referenced_symbol()
+                        .is_some_and(|s| s.id() == sub.id())
+            });
+            if hit {
+                let tyname = self.cov_type_name(cg);
+                self.cov_sample_instances(cg, &tyname);
+            }
+        }
     }
 
     /// The process of a clocked covergroup type built in a module: on the clocking event, sample
@@ -862,33 +942,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         if nested {
             return None;
         }
-        let var = self.cx.samp.cov_owner?;
-        let i32t = self.b.types().bits(32, false, false);
-        let tok = self.b.read(carc_ir::Place::Var(var), i32t);
-        let tok = self.cov_u128_of(tok);
-        let hl = self.b.local("__Vcovh", i32t);
-        let zero = self.cov_konst(0);
-        let h0 = self.cov_call_op(op::NEXT, tyname, &[tok, zero], i32t);
-        self.b
-            .write(carc_ir::Place::Local(hl), h0, carc_ir::WriteKind::Blocking);
-        let (head, body, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
-        self.b.jump(head);
-        self.b.switch_to(head);
-        let h = self.b.read(carc_ir::Place::Local(hl), i32t);
-        let z32 = self.b.uint(32, 0);
-        let none = self.b.bin(carc_ir::BinOp::Eq, h, z32);
-        self.b.branch(none, done, body);
-        self.b.switch_to(body);
-        let hv = self.cov_u128_of(h);
-        self.cov_sample_emit(cg, hv);
-        let tok = self.b.read(carc_ir::Place::Var(var), i32t);
-        let tok = self.cov_u128_of(tok);
-        let hn = self.cov_u128_of(h);
-        let nx = self.cov_call_op(op::NEXT, tyname, &[tok, hn], i32t);
-        self.b
-            .write(carc_ir::Place::Local(hl), nx, carc_ir::WriteKind::Blocking);
-        self.b.jump(head);
-        self.b.switch_to(done);
+        self.cx.samp.cov_owner?;
+        self.cov_sample_instances(cg, tyname);
         self.b.ret(None);
         Some(ev)
     }

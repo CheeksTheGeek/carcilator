@@ -135,5 +135,19 @@ reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
   `vpi_handle(vpiSysTfCall, NULL)` the site; `vpiArgument` iteration; an argument that is a plain public variable is that variable
   (`vpi_get_value`/`vpi_put_value`), anything else a snapshot; `vpi_put_value` on the call sets the (32-bit) result;
   `vpi_get_systf_info`, `vpi_get_userdata`/`vpi_put_userdata` on call handles. The interpreter has none of it.
+* **Static objects (lane v9-lrm37b, clause 37).** `--vpi` makes the elaborator keep what the IR drops (`carc_ir::VpiMeta`,
+  `carc-elab/src/defs/vpimeta.rs`, filled only under `--vpi`, so designs that never call VPI elaborate and generate exactly as before):
+  typespec objects (37.25: enum/struct/union/packed/unpacked/built-in, `vpiElemTypespec`, `vpiTypedefAlias`, ranges) and the typedefs of
+  each definition, named events and arrays, modports with io decls, interface tf decls, property/sequence/let/class declarations, gates and
+  UDPs, continuous assignments, member-level assertions (type, label, source line), class and virtual interface variables, dynamic/assoc/queue
+  variables (objects only), the task/function io decls, whole-variable port connections (`vpiHighConn`) and driver links. The code generator
+  emits them into `Table::objs`/`items`/`var_ts`/`scope_ty`/`conns`/`drivers`/`local_params` (`meta_code` in `carc-codegen-native/src/vpi.rs`);
+  `carcilator-vpi/src/meta.rs` serves them through `Kind::Obj`/`Kind::ObjIter` (`vpi_handle`, `vpi_iterate`, `vpi_get`, `vpi_get_str`,
+  `vpi_get_value` of an enum constant, `vpi_handle_by_name` of objects that have no table variable). Named blocks, tasks, functions and clocking
+  blocks are scopes (`ScopeKind::Block`, type from `Table::scope_ty`); programs stay module scopes typed `vpiProgram`; instance arrays are
+  `vpiModuleArray`/`vpiInterfaceArray` (`arr_type`). Under `--lrm-vpi` an inapplicable property returns `vpiUndefined` instead of a
+  fatal error, and compiler-generated `__V*` variables are not listed. `CARC_VPI_DUMP=1` prints the members the collector sees.
+  Gaps are listed per row in `docs/lrm/ch37.tsv`: interface/ref ports and `vpiRefObj`, loads, expression trees, assertion callbacks and control
+  (clause 39.4/39.5), `nettype` and `interconnect` (rejected by the front end), the time queue and attributes.
 * **Not done:** `vpi_handle_multi`, specify objects/delays, `vpiHighConn`, `vpiStrengthVal`,
   struct/union variable classes for packed aggregates, `vpiPackedArrayVar`.

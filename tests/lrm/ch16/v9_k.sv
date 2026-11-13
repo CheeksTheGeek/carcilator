@@ -134,3 +134,31 @@ module t;
     chk("16.12.17.always-recursion-attempts-fail-together", f4 == 5);   // the attempts from the edges 5, 15, 25, 35, 45 are all alive at 45
     $finish; end
 endmodule
+//// PROBE mc_local_carry
+// 16.13.7: a local variable assigned in one clock stage keeps that value in the later stages of the same attempt, however the
+// signal it was copied from changes afterwards. clk edges at 10, 20, ...; clk1 edges at 15, 25, 35, ...
+module t;
+  bit clk = 0, clk1 = 0;
+  initial begin #5; forever #5 clk = ~clk; end
+  initial begin #10; forever #5 clk1 = ~clk1; end
+  bit a = 0, d = 0, b = 0, c = 0;
+  initial begin #12 a = 1; d = 1; #10 a = 0; d = 0; end     // a, d sampled 1 at the clk edge 20; d is 0 again at the clk1 edge 25
+  initial begin #24 b = 1; #4 b = 0; end                    // b sampled 1 at the clk1 edge 25
+  initial begin #30 c = 1; #8 c = 0; end                    // c sampled 1 at the clk1 edge 35
+  int m1 = 0, m2 = 0, m3 = 0, m4 = 0, m5 = 0;
+  sequence s1; int x; @(posedge clk) (a, x = d) ##1 @(posedge clk1) (x && !d); endsequence   // x is 1, d is 0 at 25
+  sequence s2; int x; @(posedge clk) (a, x = d) ##1 @(posedge clk1) (d == x); endsequence    // d is 0 at 25, x is 1
+  sequence s3; int x; @(posedge clk) (a, x = d) ##1 @(posedge clk1) b ##1 (c == x); endsequence   // read two clk1 ticks later
+  sequence s4; int x; @(posedge clk) (a, x = d) ##1 @(posedge clk1) b ##1 (c != x); endsequence
+  sequence s5; int x; @(posedge clk) (a, x = d + 1) ##0 @(posedge clk1) (x == 2); endsequence    // ##0: the same tick
+  cover sequence (s1) m1++;
+  cover sequence (s2) m2++;
+  cover sequence (s3) m3++;
+  cover sequence (s4) m4++;
+  cover sequence (s5) m5++;
+  initial begin #80;
+    chk("16.13.7.carried-value-not-the-current-signal", m1 == 1 && m2 == 0);
+    chk("16.13.7.carried-value-read-at-a-later-age-of-the-stage", m3 == 1 && m4 == 0);
+    chk("16.13.7.overlap-hand-off-carries-the-value", m5 == 1);
+    $finish; end
+endmodule

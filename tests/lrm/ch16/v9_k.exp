@@ -24,3 +24,7 @@ PASS 16.12.17.weak-until-recursion-fails-when-p-fails
 PASS 16.12.17.weak-until-recursion-q-ends-it
 PASS 16.12.17.weak-until-recursion-two-attempts
 PASS 16.12.17.always-recursion-attempts-fail-together
+# probe mc_local_carry
+PASS 16.13.7.carried-value-not-the-current-signal
+PASS 16.13.7.carried-value-read-at-a-later-age-of-the-stage
+PASS 16.13.7.overlap-hand-off-carries-the-value

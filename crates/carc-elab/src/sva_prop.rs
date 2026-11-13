@@ -9,6 +9,7 @@
 use crate::sva::{CNT_W, Eng, MAX_LATENCY, latency};
 use crate::sva_ast::{Bound, Prop, RepKind, Seq, UntilKind};
 use carc_ir::{BinOp, UnOp, ValueId};
+use sv_lang::SymbolId;
 
 /// Per-attempt reporting detail (IEEE 1800-2023 16.14: every attempt is evaluated and reported
 /// separately, also when several complete at the same tick).
@@ -122,6 +123,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         q: &Prop<'d>,
         h: ValueId,
         hn: Option<ValueId>,
+        carry: Vec<(SymbolId, ValueId, carc_ir::TypeId)>,
         strict: bool,
     ) -> Option<Outcome> {
         let (Some(&t), Some(clk)) = (self.ticks.get(c), self.clocks.get(c).cloned()) else {
@@ -154,12 +156,44 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         let any_avail = self.lw.b.un(UnOp::RedOr, avail);
         let start = self.lw.b.bin(BinOp::LogAnd, any_avail, t);
         let n_now = self.lw.b.mux(t, avail, zero);
+        // Local variables assigned upstream travel with the hand-off (16.13.7): a register holds the
+        // value the latest hand-off carried, and the stage starts from it. Attempts that hand off
+        // within one window of this clock share it, so differing values are reported at run time.
+        let pending = self.lw.b.un(UnOp::RedOr, pr);
+        let mut bound = Vec::new();
+        for (id, val, ty) in carry {
+            let Some((cv, cr)) = self.state_var_ty("lcap", ty) else {
+                self.fail("sequence local variable of this type across a clock change");
+                return None;
+            };
+            let nxt = self.lw.b.mux(h, val, cr);
+            self.gated_idx.insert(self.writes.len());
+            self.writes.push((cv, nxt));
+            let start_val = if strict { cr } else { nxt };
+            let differs = {
+                let e = self.lw.b.bin(BinOp::Eq, val, cr);
+                self.lw.b.un(UnOp::LogNot, e)
+            };
+            let merged = self.lw.b.bin(BinOp::LogAnd, pending, h);
+            let mut warn = self.lw.b.bin(BinOp::LogAnd, merged, differs);
+            if strict {
+                let nt = self.lw.b.un(UnOp::LogNot, t);
+                warn = self.lw.b.bin(BinOp::LogAnd, warn, nt);
+            }
+            self.mc_warn.push(warn);
+            bound.push((id, start_val, ty));
+        }
         let saved_clock = self.lw.clock.replace(clk);
-        let saved_base = self.age_base.take();
+        let saved_base = self.age_base.replace(0);
+        let saved_locals = std::mem::take(&mut self.locals);
+        for (id, now, ty) in bound {
+            self.bind_carried(id, now, ty);
+        }
         let saved_tick = self.cur_tick.replace(t);
         let saved_mult = self.cur_mult.replace(n_now);
         let o = self.gated(t, |e| e.prop_out(q, start));
         self.cur_mult = saved_mult;
+        self.locals = saved_locals;
         self.cur_tick = saved_tick;
         self.age_base = saved_base;
         self.lw.clock = saved_clock;
@@ -470,7 +504,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             }
             Prop::Clocked(c, q) => {
                 let n = self.cur_mult;
-                self.stage(*c, q, start, n, false)
+                let carry = self.carry_locals();
+                self.stage(*c, q, start, n, carry, false)
             }
             Prop::McSeq {
                 head,
@@ -490,7 +525,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 } else {
                     None
                 };
-                let ot = self.stage(*clock, tail, oh.matched, hn, !*overlap)?;
+                let carry = self.carry_locals();
+                let ot = self.stage(*clock, tail, oh.matched, hn, carry, !*overlap)?;
                 let bad_mult = if oh.extra.bad_mult.is_some() || ot.extra.bad_mult.is_some() {
                     let one = self.lw.b.uint(CNT_W, 1);
                     let mut v = oh
@@ -546,7 +582,8 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let oa = self.matcher_top(ante, wa, seed, false)?;
                 let any_a = self.any(oa.m);
                 let hn = self.lw.cx.lrm_assertions().then(|| self.popcount(oa.m, wa));
-                let inner = self.stage(*c, q, any_a, hn, !*overlap)?;
+                let carry = self.carry_locals();
+                let inner = self.stage(*c, q, any_a, hn, carry, !*overlap)?;
                 let vacuous = (wa == 1).then(|| {
                     let nv = self.lw.b.un(UnOp::LogNot, any_a);
                     match self.cur_tick {

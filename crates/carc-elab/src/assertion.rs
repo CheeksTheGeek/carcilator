@@ -501,6 +501,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             let o = eng.prop_out(&root.prop, one);
             if o.is_some() && !eng.failed {
                 eng.flush();
+                for c in std::mem::take(&mut eng.mc_warn) {
+                    eng.lw.when(c, |lw| {
+                        lw.fire_message_stop(
+                            sp,
+                            carc_ir::Severity::Warning,
+                            "attempts with different local-variable values reached one clock hand-off; they are evaluated with the latest (IEEE 1800-2023 16.13.7 is carried per hand-off, not per attempt)",
+                            Vec::new(),
+                            false,
+                        );
+                    });
+                }
             }
             if eng.failed {
                 None

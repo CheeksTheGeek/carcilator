@@ -216,7 +216,7 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     /// Ages of the attempts whose threads a `throughout` guard killed at this tick.
     pub guard_kills: Vec<ValueId>,
     /// Assertion local variables bound so far (IEEE 1800-2023 16.10).
-    locals: HashMap<SymbolId, LocalBinding>,
+    pub(crate) locals: HashMap<SymbolId, LocalBinding>,
     /// Age, counted from the start of the attempt, at which the sequence being built starts (the
     /// consequent of an implication starts after its antecedent).
     pub age_base: Option<u32>,
@@ -233,6 +233,9 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     /// The number of attempts the `start` of the stage being built stands for (a hand-off count,
     /// `CNT_W` bits, already masked by the stage's tick); `None` outside a stage.
     pub(crate) cur_mult: Option<ValueId>,
+    /// Conditions under which attempts with different local-variable values were merged at a clock
+    /// hand-off (16.13.7 is carried per hand-off, not per attempt): a run-time warning each.
+    pub(crate) mc_warn: Vec<ValueId>,
     /// Stages (clock changes) built so far.
     pub(crate) nstages: u32,
     /// The next sequence built is the operand of `strong(...)`.
@@ -244,7 +247,7 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
 /// Verilator's `$past(rhs, K)` substitution (V3AssertNfa.cpp `substituteMatchItemRef`). The
 /// per-tick chain of past values is kept in the assertion's state, so the right-hand side is
 /// evaluated once per tick however often the variable is read.
-struct LocalBinding {
+pub(crate) struct LocalBinding {
     /// The right-hand side sampled at this tick, in the variable's type.
     now: ValueId,
     ty: TypeId,
@@ -286,6 +289,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             gated_idx: Default::default(),
             cur_tick: None,
             cur_mult: None,
+            mc_warn: Vec::new(),
             nstages: 0,
             strong_open: false,
         }
@@ -427,7 +431,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     }
 
     /// A new state variable of type `ty` (a `bits` type), zero at start.
-    fn state_var_ty(&mut self, tag: &str, ty: TypeId) -> Option<(VarId, ValueId)> {
+    pub(crate) fn state_var_ty(&mut self, tag: &str, ty: TypeId) -> Option<(VarId, ValueId)> {
         let w = self.lw.b.types().bits_info(ty)?.width;
         self.ctr += 1;
         let v = self
@@ -572,6 +576,46 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         for (sym, init) in inits {
             self.bind_local(*sym, None, *init, Some(0));
         }
+    }
+
+    /// The local variables assigned so far, with their value at the end of the sequence that just
+    /// matched (a clock hand-off carries them to the next stage, 16.13.7): `(variable, value, type)`.
+    pub(crate) fn carry_locals(&mut self) -> Vec<(SymbolId, ValueId, TypeId)> {
+        let at = if self.merged {
+            None
+        } else if self.cur_w == 1 {
+            Some(0)
+        } else {
+            self.top_exit_age
+        }
+        .zip(self.age_base)
+        .map(|(a, b)| a + b);
+        let ids: Vec<SymbolId> = self.locals.keys().cloned().collect();
+        let mut out = Vec::new();
+        for id in ids {
+            let ty = self.locals[&id].ty;
+            if self.locals[&id].age.is_none() {
+                continue;
+            }
+            if let Some(v) = self.local_value(id.clone(), at, self.span) {
+                out.push((id, v, ty));
+            }
+        }
+        out
+    }
+
+    /// A local variable a clock hand-off carried into this stage: bound at the start of the stage.
+    pub(crate) fn bind_carried(&mut self, id: SymbolId, now: ValueId, ty: TypeId) {
+        self.locals.insert(
+            id,
+            LocalBinding {
+                now,
+                ty,
+                age: Some(0),
+                chain: Vec::new(),
+                vars: Vec::new(),
+            },
+        );
     }
 
     pub(crate) fn flush(&mut self) {

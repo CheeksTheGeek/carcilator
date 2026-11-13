@@ -1173,7 +1173,16 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         // failing attempts runs the pass action n times (`t_property_nfa_counts`).
         let paired = !implication && pass.is_some() && fail.is_some();
         if !implication && !paired && (pass.is_some() || vobj.is_some()) {
-            self.pass_each(matched_vec, matched, pass_on, pass, None, false, extra.pass_n, vobj);
+            self.pass_each(
+                matched_vec,
+                matched,
+                pass_on,
+                pass,
+                None,
+                false,
+                extra.pass_n,
+                vobj,
+            );
         }
         let fail_action = |lw: &mut Self| {
             let gate = vobj.map(|o| {
@@ -1260,12 +1269,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                         v = self.b.bin(BinOp::LogAnd, v, start_on);
                     }
                     self.when(v, |lw| lw.pass_run(vobj, pass, true));
-                    self.pass_each(matched_vec, matched, pass_on, pass, None, false, extra.pass_n, vobj);
+                    self.pass_each(
+                        matched_vec,
+                        matched,
+                        pass_on,
+                        pass,
+                        None,
+                        false,
+                        extra.pass_n,
+                        vobj,
+                    );
                 }
                 (true, None) => self.when(pass_on, |lw| lw.pass_run(vobj, pass, false)),
-                (false, _) => {
-                    self.pass_each(matched_vec, matched, pass_on, pass, None, false, extra.pass_n, vobj)
-                }
+                (false, _) => self.pass_each(
+                    matched_vec,
+                    matched,
+                    pass_on,
+                    pass,
+                    None,
+                    false,
+                    extra.pass_n,
+                    vobj,
+                ),
             }
         }
         self.b.jump(done);

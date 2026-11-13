@@ -15,8 +15,8 @@ use carc_ir::{
     VarAttrs, VarId, VarKind, WriteKind,
 };
 mod dpi_import;
-mod vpimeta;
 mod specify1;
+mod vpimeta;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use sv_lang::{Expression, Symbol as SSym, SymbolId};

@@ -76,8 +76,7 @@ op-cache share stays at a half of Verilator's (our hot code is too big for the 4
 ## 4. The dirty walk: taken branches have no headroom, so no emission change was made
 
 The brief's item "fewer taken branches on the common path" is answered by the table: EL2 retires **38 taken branches per 1 000 instructions against Verilator's 79** (E902 78 vs 80, EH1 29 vs 35). The
-walk (`dw<k>`: a `while dm[k] != 0` loop of 8-bit group tests, each `if bit { clear; dcN() }` calling the cluster, `crates/carc-codegen-native/src/` dirty-walk emission) already lays the not-taken
-skip tests out as fall-through; what is left is not the count of taken branches but their distinct sites: `bp_l2_btb_correct` and the 94 % decoder share say the executed code does not fit the
+walk (`dw<k>`: a `while dm[k] != 0` loop of 8-bit group tests, each `if bit { clear; dcN() }` calling the cluster, generated text above) is a chain of not-taken skip tests with one call per dirty cluster; what is left is not the count of taken branches but their distinct sites: `bp_l2_btb_correct` and the 94 % decoder share say the executed code does not fit the
 first-level BTB / op cache. That is a footprint problem (code size of the executed clusters, cold placement of slow functions, which v9-c906c owns), not a layout of the dirty walk; no variant of the
 walk emission was built. Dead ends from the brief (profile-guided placement, symbol order, branch hints, find-first-set walk, unconditional marks, `CARC_UMARK`) were not repeated; the alignment
 flags were the only experiments: nofallthru-block alignment (negative on 2 of 3 designs) and `znver4` (instructions -1.6..-2.4 %, cycles flat, Zen4-only binary).

@@ -1052,9 +1052,16 @@ mod unroll_tests {
         assert!(!rustflags_for(&dir, "").contains("unroll"));
         assert!(!rustflags_for(&dir, "").contains("align-all-functions"));
         // a split design within the size limit marks itself for the alignment only (no unroll threshold)
-        std::fs::write(dir.join("Cargo.toml"), format!("{ALIGN_MARK}{}", workspace_base())).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            format!("{ALIGN_MARK}{}", workspace_base()),
+        )
+        .unwrap();
         let split = rustflags_for(&dir, "");
-        assert!(split.contains("-C llvm-args=-align-all-functions=7"), "{split}");
+        assert!(
+            split.contains("-C llvm-args=-align-all-functions=7"),
+            "{split}"
+        );
         assert!(!split.contains("unroll"), "{split}");
         let _ = std::fs::remove_dir_all(&dir);
     }

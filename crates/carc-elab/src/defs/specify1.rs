@@ -185,7 +185,7 @@ impl<'d> P1<'d> {
             }
         }
         let mut dests: Vec<SpecDest<'d>> = Vec::new();
-        let mut by_sym: HashMap<SymbolId, usize> = HashMap::new();
+        let mut by_sym: HashMap<(SymbolId, Option<(u32, u32)>), usize> = HashMap::new();
         let mut npath = 0usize;
         for blk in body.members() {
             if blk.kind() != YK::SpecifyBlock {
@@ -206,14 +206,15 @@ impl<'d> P1<'d> {
                 let outs: Vec<Expression<'d>> = p.timing_path_outputs().collect();
                 let ins: Vec<Expression<'d>> = p.timing_path_inputs().collect();
                 // the destinations this module hides; others are left without a delay
-                let mut targets: Vec<(Expression<'d>, SSym<'d>)> = Vec::new();
-                for o in &outs {
+                let mut targets: Vec<(usize, SSym<'d>, Option<(u32, u32)>)> = Vec::new();
+                for (oidx, o) in outs.iter().enumerate() {
+                    let sel = crate::specify::select_target(*o);
                     match o.referenced_symbol() {
                         Some(s)
                             if o.kind() == EK::NamedValue
                                 && self.infos[di].spec_split.contains_key(&s.id()) =>
                         {
-                            targets.push((*o, s));
+                            targets.push((oidx, s, None));
                         }
                         Some(s) if o.kind() == EK::NamedValue => {
                             if self.infos[di].spec_unsupported.insert(s.id()) {
@@ -223,9 +224,16 @@ impl<'d> P1<'d> {
                                 );
                             }
                         }
-                        _ => eprintln!(
-                            "%Warning-SPECPATH: module path to a bit-select or part-select of a port ignored"
-                        ),
+                        _ => match sel {
+                            Some((s, lo, w))
+                                if self.infos[di].spec_split.contains_key(&s.id()) =>
+                            {
+                                targets.push((oidx, s, Some((lo, w))));
+                            }
+                            _ => eprintln!(
+                                "%Warning-SPECPATH: module path to a select of a port that cannot take a delay (or a non-constant select) ignored"
+                            ),
+                        },
                     }
                 }
                 if targets.is_empty() {
@@ -281,20 +289,33 @@ impl<'d> P1<'d> {
                 let parallel = p.timing_path_connection_kind()
                     == sv_lang::TimingPathConnectionKind::Parallel
                     && ins.len() == outs.len();
-                for (oi, (_, osym)) in targets.iter().enumerate() {
-                    // the position of this output among the declared ones
-                    let opos = outs
-                        .iter()
-                        .position(|o| o.referenced_symbol().is_some_and(|s| s.id() == osym.id()))
-                        .unwrap_or(oi);
-                    let (port, int, ty) = self.infos[di].spec_split[&osym.id()];
-                    let k = match by_sym.get(&osym.id()) {
+                for (opos, osym, sel) in targets.iter() {
+                    let opos = *opos;
+                    let (port, int, full_ty) = self.infos[di].spec_split[&osym.id()];
+                    let whole_w = self.out.types.bits_info(full_ty).map_or(1, |b| b.width);
+                    // a select of all the bits is the whole port
+                    let sel = sel.filter(|&(lo, w)| !(lo == 0 && w == whole_w));
+                    let key = (osym.id(), sel);
+                    let k = match by_sym.get(&key) {
                         Some(&k) => k,
                         None => {
-                            let bi = self.out.types.bits_info(ty);
-                            let width = bi.map_or(1, |b| b.width);
-                            let dfour = bi.is_some_and(|b| b.four_state);
-                            let nm = format!("{}.__Vpd", osym.name());
+                            let dfour = self
+                                .out
+                                .types
+                                .bits_info(full_ty)
+                                .is_some_and(|b| b.four_state);
+                            let (width, ty, slice) = match sel {
+                                Some((lo, w)) => (
+                                    w,
+                                    self.out.types.bits(w, false, dfour),
+                                    Some((lo, full_ty)),
+                                ),
+                                None => (whole_w, full_ty, None),
+                            };
+                            let nm = match sel {
+                                Some((lo, w)) => format!("{}[{lo}+:{w}].__Vpd", osym.name()),
+                                None => format!("{}.__Vpd", osym.name()),
+                            };
                             let yprev = self.spec_var(di, did, format!("{nm}.prev"), ty, None);
                             let yqt = self.out.types.bits(32 + width, false, dfour);
                             let yq = self.spec_var(
@@ -336,6 +357,7 @@ impl<'d> P1<'d> {
                                 int,
                                 ty,
                                 width,
+                                slice,
                                 srcs: Vec::new(),
                                 paths: Vec::new(),
                                 legs: Vec::new(),
@@ -345,7 +367,7 @@ impl<'d> P1<'d> {
                                 live,
                                 pend,
                             });
-                            by_sym.insert(osym.id(), dests.len() - 1);
+                            by_sym.insert(key, dests.len() - 1);
                             dests.len() - 1
                         }
                     };
@@ -443,6 +465,7 @@ impl<'d> P1<'d> {
                 int: port,
                 ty,
                 width,
+                slice: None,
                 srcs: Vec::new(),
                 paths: vec![SpecPath {
                     cond_key: None,
@@ -460,6 +483,49 @@ impl<'d> P1<'d> {
             });
         }
         self.spec_checks(di, did, body);
+        // the bits of a port that no select destination covers follow the module's value at once
+        let mut seen: Vec<VarId> = Vec::new();
+        for d in dests.iter().filter(|d| d.slice.is_some()) {
+            if seen.contains(&d.int) {
+                continue;
+            }
+            seen.push(d.int);
+            let (_, full) = d.slice.expect("slice");
+            let whole = self.out.types.bits_info(full).map_or(1, |b| b.width);
+            let mut covered = vec![false; whole as usize];
+            let mut whole_covered = false;
+            for o in dests.iter().filter(|o| o.int == d.int && !o.mipd) {
+                match o.slice {
+                    Some((lo, _)) => {
+                        for b in lo..lo + o.width {
+                            covered[b as usize] = true;
+                        }
+                    }
+                    None => whole_covered = true,
+                }
+            }
+            if whole_covered {
+                continue;
+            }
+            let mut runs = Vec::new();
+            let mut b = 0usize;
+            while b < covered.len() {
+                if covered[b] {
+                    b += 1;
+                    continue;
+                }
+                let st = b;
+                while b < covered.len() && !covered[b] {
+                    b += 1;
+                }
+                runs.push((st as u32, (b - st) as u32));
+            }
+            if !runs.is_empty() {
+                let i = self.infos[di].ppass.len();
+                self.infos[di].ppass.push((d.port, d.int, full, runs));
+                self.infos[di].items.push(Item::PathPass(i));
+            }
+        }
         for d in dests {
             let k = self.infos[di].pdests.len();
             self.infos[di].pdests.push(d);

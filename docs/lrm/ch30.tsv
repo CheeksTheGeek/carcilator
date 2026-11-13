@@ -16,7 +16,8 @@ clause	rule_id	rule	kind	interp	native	evidence	note
 30.4	30.4.multiple-paths-one-statement	several sources and destinations in one statement (30.4.6)	sim	pass	pass	tests/lrm/c30/spec3.sv	
 30.4	30.4.polarity	path polarity (+=>, -=>) does not change the delay (30.4.7)	sim	pass	pass	tests/lrm/c30/spec2.sv	
 30.4	30.4.reg-destination	a path destination that is a reg	sim	pass	pass	tests/lrm/c30/spec3.sv	
-30.4	30.4.inout-or-select-destination	a path to an inout port or to a bit/part select of a port	sim	fail	fail		%Warning-SPECPATH on stderr at elaboration: only an output port variable of plain bit type without an initializer takes a path delay; the path is ignored
+30.4	30.4.select-destination	a path to a constant bit/part select of an output port	sim	pass	pass	tests/lrm/c30/spec5.sv	the select is its own destination (own pulse state); the bits no path names follow the module logic at once; indexed part selects accepted; a non-constant select is ignored with %Warning-SPECPATH
+30.4	30.4.inout-destination	a path to an inout port	sim	fail	fail		%Warning-SPECPATH on stderr and the path is ignored: the module reads an inout port as the resolved net, so a hidden driver variable would need a driver-only redirect of every write site (assign, gates, port connections); not done
 30.5	30.5.rise-delay-not-yet	rise/fall pair on a path (tRise, tFall)	sim	pass	pass	tests/lrm/c30/spec.sv	
 30.5	30.5.rise-delay-3	rise delay applied	sim	pass	pass	tests/lrm/c30/spec.sv	
 30.5	30.5.fall-delay-not-yet	fall delay before it elapses	sim	pass	pass	tests/lrm/c30/spec.sv	

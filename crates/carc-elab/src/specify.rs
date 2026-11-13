@@ -20,7 +20,7 @@ use crate::expr::Cx;
 use crate::expr::Lower;
 use carc_ir::{
     BinOp, Body, BodyBuilder, Const, Edge, EventExpr, EventTerm, Idx, LocalId, Op, Place, ProcKind,
-    RealBinOp, Sensitivity, SysFn, TypeId, TypeTable, ValueId, VarId, WriteKind,
+    RealBinOp, Sensitivity, SliceDir, SysFn, TypeId, TypeTable, ValueId, VarId, WriteKind,
 };
 use sv_lang::Symbol as SSym;
 use sv_lang::{EdgeKind, Expression, SymbolId};
@@ -68,8 +68,12 @@ pub(crate) struct SpecDest<'d> {
     pub name: String,
     pub port: VarId,
     pub int: VarId,
+    /// The type of the destination (`width` bits): of the whole port unless `slice`.
     pub ty: TypeId,
     pub width: u32,
+    /// A bit- or part-select destination (30.4): the least significant bit within the port
+    /// and the type of the whole port.
+    pub slice: Option<(u32, TypeId)>,
     pub srcs: Vec<Src<'d>>,
     pub paths: Vec<SpecPath<'d>>,
     pub legs: Vec<Leg>,
@@ -269,6 +273,56 @@ pub(crate) fn const_delay(e: Expression<'_>) -> Option<f64> {
     one(&c)
 }
 
+/// A constant bit-select, part-select or indexed part-select of a named packed value:
+/// `(the value's symbol, lsb, width)` in bits (30.4: a path destination may be one).
+pub(crate) fn select_target<'d>(e: Expression<'d>) -> Option<(SSym<'d>, u32, u32)> {
+    use sv_lang_kinds::ExpressionKind as EK;
+    if !matches!(e.kind(), EK::ElementSelect | EK::RangeSelect) {
+        return None;
+    }
+    let base = e.select_value()?;
+    if base.kind() != EK::NamedValue {
+        return None;
+    }
+    let sym = base.referenced_symbol()?;
+    let bt = base.expr_type()?;
+    if !bt.canonical().is_integral() || bt.canonical().is_unpacked_array() {
+        return None;
+    }
+    let (l, r, ew) = Lower::packed_dim(&bt);
+    let desc = l >= r;
+    let pos = |i: i64| -> i64 {
+        (if desc {
+            i - i64::from(r)
+        } else {
+            i64::from(r) - i
+        }) * i64::from(ew)
+    };
+    let (lsb, w) = match e.kind() {
+        EK::ElementSelect => (pos(Lower::const_i64(e.selector()?)?), ew),
+        _ => {
+            let kind = e.range_selection_kind().unwrap_or(0);
+            let (a, b) = (Lower::const_i64(e.range_left()?)?, Lower::const_i64(e.range_right()?)?);
+            if kind == 0 {
+                (pos(a).min(pos(b)), e.expr_type()?.bit_width() as u32)
+            } else {
+                // `[base +: width]` / `[base -: width]`
+                let lo = match (kind, desc) {
+                    (1, true) | (2, false) => a,
+                    (1, false) => a + b - 1,
+                    _ => a - b + 1,
+                };
+                (pos(lo), (b as u32) * ew)
+            }
+        }
+    };
+    let whole = bt.bit_width() as i64;
+    if lsb < 0 || i64::from(w) == 0 || lsb + i64::from(w) > whole {
+        return None;
+    }
+    Some((sym, lsb as u32, w))
+}
+
 /// The terminals of every path declaration naming an output: `(path, destination symbol)`.
 pub(crate) fn path_outputs<'d>(body: SSym<'d>) -> Vec<(SSym<'d>, SSym<'d>)> {
     let mut out = Vec::new();
@@ -284,6 +338,8 @@ pub(crate) fn path_outputs<'d>(body: SSym<'d>) -> Vec<(SSym<'d>, SSym<'d>)> {
                 if o.kind() == sv_lang_kinds::ExpressionKind::NamedValue
                     && let Some(s) = o.referenced_symbol()
                 {
+                    out.push((p, s));
+                } else if let Some((s, _, _)) = select_target(o) {
                     out.push((p, s));
                 }
             }
@@ -518,7 +574,14 @@ pub(crate) fn lower_path_sched<'d>(
         iff: None,
     });
     // 2. did the module's own logic change the output?
-    let yn = rd(&mut lw, d.int, d.ty);
+    let yn = match d.slice {
+        Some((lo, full)) => {
+            let whole = rd(&mut lw, d.int, full);
+            let at = lw.b.uint(32, u64::from(lo));
+            lw.b.extract(whole, at, d.width)
+        }
+        None => rd(&mut lw, d.int, d.ty),
+    };
     let ypv = rd(&mut lw, d.yprev, d.ty);
     let neq = lw.b.bin(BinOp::CaseNe, yn, ypv);
     if_then(&mut lw, neq, |lw| {
@@ -775,9 +838,38 @@ pub(crate) fn lower_path_land<'d>(
     let live = rd(&mut lw, d.live, u32t);
     let ok = lw.b.bin(BinOp::Ge, tok, live);
     let val = lw.fit(val, d.ty);
-    if_then(&mut lw, ok, |lw| {
-        lw.b.assign(Place::Var(d.port), val);
+    if_then(&mut lw, ok, |lw| match d.slice {
+        Some((lo, _)) => {
+            let at = lw.b.uint(32, u64::from(lo));
+            let p = Place::Slice(Box::new(Place::Var(d.port)), at, d.width, SliceDir::Fixed);
+            lw.b.assign(p, val);
+        }
+        None => {
+            lw.b.assign(Place::Var(d.port), val);
+        }
     });
+    lw.b.ret(None);
+    (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
+}
+
+/// The bits of a port that no bit- or part-select path covers follow the module's own value
+/// at once (`Item::PathPass`).
+pub(crate) fn lower_path_pass<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    k: usize,
+) -> (ProcKind, Sensitivity, Body) {
+    let info = cx.info();
+    let (port, int, full, runs) = &info.ppass[k];
+    let b = BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    let whole = rd(&mut lw, *int, *full);
+    for &(lo, w) in runs {
+        let at = lw.b.uint(32, u64::from(lo));
+        let v = lw.b.extract(whole, at, w);
+        let p = Place::Slice(Box::new(Place::Var(*port)), at, w, SliceDir::Fixed);
+        lw.b.assign(p, v);
+    }
     lw.b.ret(None);
     (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
 }

@@ -58,6 +58,8 @@ pub(crate) enum Item<'d> {
     TimingCheck(usize),
     /// Delayed signal `.1` of timing check `.0`, driven as a copy of the original.
     TcCopy(usize, usize),
+    /// The bits of a port left out of the select path destinations follow at once (`specify.rs`).
+    PathPass(usize),
     /// Delayed signal `.0` of the negative-limit option (31.9): the delayed copy process.
     TcDelay(usize),
 }
@@ -220,6 +222,8 @@ pub(crate) struct DefInfo<'d> {
     pub spec_unsupported: HashSet<SymbolId>,
     /// Module path destinations with their scheduler state.
     pub pdests: Vec<crate::specify::SpecDest<'d>>,
+    /// Ports with select path destinations: `(port, hidden variable, type, uncovered (lsb, width) runs)`.
+    pub ppass: Vec<(VarId, VarId, TypeId, Vec<(u32, u32)>)>,
     /// System timing checks (`specify.rs`).
     pub tchecks: Vec<crate::specify::TcCheck<'d>>,
     /// Delayed reference/data signals of the negative-limit option (31.9), per signal.
@@ -975,6 +979,7 @@ impl<'d> P1<'d> {
                     spec_split: HashMap::new(),
                     spec_unsupported: HashSet::new(),
                     pdests: Vec::new(),
+                    ppass: Vec::new(),
                     tchecks: Vec::new(),
                     dlys: Vec::new(),
                     negc: Vec::new(),
@@ -3412,6 +3417,7 @@ fn lower_item<'d>(
         Item::PathLand(k) => crate::specify::lower_path_land(cx, types, k),
         Item::TimingCheck(k) => crate::specify::lower_timing_check(cx, types, k),
         Item::TcCopy(k, j) => crate::specify::lower_tc_copy(cx, types, k, j),
+        Item::PathPass(i) => crate::specify::lower_path_pass(cx, types, i),
         Item::TcDelay(i) => crate::specify::lower_tc_delay(cx, types, i),
         Item::UdpOut(i, q) => {
             let mut lw = Lower::new(cx, BodyBuilder::new(types));

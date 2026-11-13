@@ -154,10 +154,17 @@ fn split_tail(slow: &str) -> Option<(String, String, usize)> {
     Some((core, tail, id))
 }
 
+/// What the rewrite of a slow sequence needs to know of a unit with an inline body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Info {
+    /// The bitmap bit its tail maintains (`None`: the body has no separate tail).
+    pub tail: Option<usize>,
+}
+
 /// The inline copies of the four-state body of `name`: `<name>_q` (the whole body) and, when its bitmap maintenance can be split off,
 /// `<name>_qn` (the planes only) and `<name>_qx` (the bitmap maintenance), so that a run of units of a slow sequence keeps the planes in
-/// registers and maintains each bitmap bit once at the end of the run. Returns the text and the bitmap bit of the tail.
-pub(crate) fn inline_copy(slow: &str, name: &str) -> Option<(String, Option<usize>)> {
+/// registers and maintains each bitmap bit once at the end of the run. The first line is a comment that [`info_of`] reads back.
+pub(crate) fn inline_copy(slow: &str, name: &str) -> Option<String> {
     let head = format!("pub fn {name}(");
     let i = slow.find(&head)?;
     let body = &slow[i..];
@@ -170,27 +177,15 @@ pub(crate) fn inline_copy(slow: &str, name: &str) -> Option<(String, Option<usiz
     match split {
         Some((core, tail, id)) => {
             let qn = core.replacen(&head, &format!("pub fn {name}_qn("), 1);
-            let mut text = format!("{attrs}{qn}\n");
-            let _ = std::fmt::Write::write_fmt(
-                &mut text,
-                format_args!(
-                    "{attrs}pub fn {name}_qx(s: &mut D0) {{\n{tail}\n}}\n{attrs}pub fn {name}_q(s: &mut D0) {{\n{name}_qn(s);\n{name}_qx(s);\n}}\n"
-                ),
-            );
-            Some((text, Some(id)))
+            Some(format!(
+                "//XQ tail={id}\n{attrs}{qn}\n{attrs}pub fn {name}_qx(s: &mut D0) {{\n{tail}\n}}\n{attrs}pub fn {name}_q(s: &mut D0) {{\n{name}_qn(s);\n{name}_qx(s);\n}}\n"
+            ))
         }
-        None => Some((
-            format!("{attrs}{}", body.replacen(&head, &format!("pub fn {name}_q("), 1)),
-            None,
+        None => Some(format!(
+            "//XQ tail=-\n{attrs}{}",
+            body.replacen(&head, &format!("pub fn {name}_q("), 1)
         )),
     }
-}
-
-/// What the rewrite of a slow sequence needs to know of a unit with an inline body: the bitmap bit its tail maintains (`None`:
-/// the body has no separate tail).
-#[derive(Clone, Copy)]
-pub(crate) struct Info {
-    pub tail: Option<usize>,
 }
 
 /// The [`Info`] of unit `name` from the text its entry was emitted with (`None`: no inline body).
@@ -198,20 +193,27 @@ pub(crate) fn info_of(text: &str, name: &str) -> Option<Info> {
     if !text.contains(&format!("pub fn {name}_q(")) {
         return None;
     }
-    let head = format!("pub fn {name}_qx(s: &mut D0) {{\n");
-    let tail = text.find(&head).and_then(|i| {
-        let t = &text[i + head.len()..];
-        let at = t.find("xbp(s, ")? + 7;
-        t[at..t[at..].find(',')? + at].trim().parse::<usize>().ok()
-    });
+    // the comment line of the copy that holds `_q(`: the last `//XQ` before it
+    let at = text.find(&format!("pub fn {name}_q("))?;
+    let c = text[..at].rfind("//XQ ")?;
+    let line = text[c..].lines().next()?;
+    let tail = line.split("tail=").nth(1).and_then(|t| t.trim().parse::<usize>().ok());
     Some(Info { tail })
 }
 
-/// The slow sequence `seq` with the calls `u<tdef>_<n>(s);` of the units that `info` knows replaced by their inline bodies: a run of
-/// consecutive such calls becomes the planes-only bodies of the units that have a separate tail, then one bitmap maintenance per
-/// bitmap bit the run touched (the last unit's tail of each; the units of a run read planes, not bits, and the maintenance comes
-/// before the next statement that could read a bit: the end of the run).
-pub(crate) fn rewrite_seq(seq: &str, tdef: usize, info: &dyn Fn(usize) -> Option<Info>) -> String {
+/// The slow sequence `seq` with the calls `u<tdef>_<n>(s);` of the units that `info` knows replaced by their inline bodies. A run of
+/// consecutive such calls (blanks between) becomes one test of the unknown planes of everything the run's units read (`guard`, the
+/// union of their entry tests) and two arms: with an unknown bit among the inputs, the planes-only bodies of the units back to back
+/// (the planes stay in registers) and then one bitmap maintenance per bitmap bit the run touched (the last unit's tail of each; the
+/// units read planes, not bits, and the maintenance comes before the next statement that could read a bit: the end of the run);
+/// otherwise the fast bodies, as the unit entries would have run them one by one (the contract of a dual unit: on known inputs the
+/// fast body and the four-state body give the same result).
+pub(crate) fn rewrite_seq(
+    seq: &str,
+    tdef: usize,
+    info: &dyn Fn(usize) -> Option<Info>,
+    guard: &dyn Fn(&[usize]) -> String,
+) -> String {
     let b = seq.as_bytes();
     let prefix = format!("u{tdef}_");
     let mut out = String::with_capacity(seq.len() + seq.len() / 8);
@@ -231,33 +233,43 @@ pub(crate) fn rewrite_seq(seq: &str, tdef: usize, info: &dyn Fn(usize) -> Option
     };
     let mut copied = 0usize;
     while i < b.len() {
-        if b[i] == b'u'
-            && let Some((n, mut end)) = call_at(i)
-            && info(n).is_some()
-        {
-            // the run: this call and the following ones that `info` knows, separated by blanks only
-            let mut run: Vec<(usize, Info)> = vec![(n, info(n).unwrap_or(Info { tail: None }))];
-            loop {
-                let mut q = end;
-                while q < b.len() && (b[q] == b' ' || b[q] == b'\n') {
-                    q += 1;
-                }
-                match call_at(q) {
-                    Some((m, e2)) if info(m).is_some() => {
-                        run.push((m, info(m).unwrap_or(Info { tail: None })));
-                        end = e2;
-                    }
-                    _ => break,
-                }
+        if b[i] != b'u' {
+            i += 1;
+            continue;
+        }
+        let Some((n, mut end)) = call_at(i) else {
+            i += 1;
+            continue;
+        };
+        let Some(first) = info(n) else {
+            i += 1;
+            continue;
+        };
+        let mut run: Vec<(usize, Info)> = vec![(n, first)];
+        loop {
+            let mut q = end;
+            while q < b.len() && (b[q] == b' ' || b[q] == b'\n') {
+                q += 1;
             }
-            out.push_str(&seq[copied..i]);
-            let to = if unsafe_variant() { "f" } else { "" };
+            match call_at(q) {
+                Some((m, e2)) if info(m).is_some() => {
+                    run.push((m, info(m).unwrap_or(first)));
+                    end = e2;
+                }
+                _ => break,
+            }
+        }
+        out.push_str(&seq[copied..i]);
+        let units: Vec<usize> = run.iter().map(|r| r.0).collect();
+        let fast: String = units.iter().map(|m| format!("{prefix}{m}_f(s); ")).collect();
+        if unsafe_variant() {
+            out.push_str(&fast);
+        } else {
+            let mut q = String::new();
             let mut tails: Vec<(usize, usize)> = Vec::new(); // (bitmap bit, unit) in order of first appearance, last unit wins
             for (m, inf) in &run {
-                if to == "f" {
-                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{prefix}{m}_f(s); "));
-                } else if let Some(id) = inf.tail {
-                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{prefix}{m}_qn(s); "));
+                if let Some(id) = inf.tail {
+                    let _ = std::fmt::Write::write_fmt(&mut q, format_args!("{prefix}{m}_qn(s); "));
                     match tails.iter_mut().find(|t| t.0 == id) {
                         Some(t) => t.1 = *m,
                         None => tails.push((id, *m)),
@@ -266,21 +278,25 @@ pub(crate) fn rewrite_seq(seq: &str, tdef: usize, info: &dyn Fn(usize) -> Option
                     // no separate tail: the whole body, which maintains its bit itself (any earlier deferred bit of the run is
                     // maintained first: the body may read it)
                     for (_, u) in tails.drain(..) {
-                        let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{prefix}{u}_qx(s); "));
+                        let _ = std::fmt::Write::write_fmt(&mut q, format_args!("{prefix}{u}_qx(s); "));
                     }
-                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{prefix}{m}_q(s); "));
+                    let _ = std::fmt::Write::write_fmt(&mut q, format_args!("{prefix}{m}_q(s); "));
                 }
             }
             for (_, u) in tails {
                 if !no_tail() {
-                    let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{prefix}{u}_qx(s); "));
+                    let _ = std::fmt::Write::write_fmt(&mut q, format_args!("{prefix}{u}_qx(s); "));
                 }
             }
-            i = end;
-            copied = end;
-        } else {
-            i += 1;
+            let g = guard(&units);
+            if g.is_empty() {
+                out.push_str(&q);
+            } else {
+                let _ = std::fmt::Write::write_fmt(&mut out, format_args!("if {g} {{ {q}}} else {{ {fast}}} "));
+            }
         }
+        i = end;
+        copied = end;
     }
     out.push_str(&seq[copied..]);
     out
@@ -314,12 +330,13 @@ mod tests {
         assert!(tail.contains("plane_nz(&s.g21.qx1)"));
         // two units of one variable: one maintenance
         let info = |n: usize| (n == 5 || n == 6 || n == 7).then_some(Info { tail: Some(if n == 7 { 9 } else { 4 }) });
-        let out = rewrite_seq("a(s); u0_5(s); u0_6(s);  u0_7(s); u0_8(s); u0_9(s);", 0, &info);
+        let g = |u: &[usize]| format!("T{}", u.len());
+        let out = rewrite_seq("a(s); u0_5(s); u0_6(s);  u0_7(s); u0_8(s); u0_9(s);", 0, &info, &g);
         assert_eq!(
             out,
-            "a(s); u0_5_qn(s); u0_6_qn(s); u0_7_qn(s); u0_6_qx(s); u0_7_qx(s);  u0_8(s); u0_9(s);"
+            "a(s); if T3 { u0_5_qn(s); u0_6_qn(s); u0_7_qn(s); u0_6_qx(s); u0_7_qx(s); } else { u0_5_f(s); u0_6_f(s); u0_7_f(s); }  u0_8(s); u0_9(s);"
         );
         // a boundary: `xu0_5(s);` is not a call of unit 5
-        assert_eq!(rewrite_seq("xu0_5(s);", 0, &info), "xu0_5(s);");
+        assert_eq!(rewrite_seq("xu0_5(s);", 0, &info, &g), "xu0_5(s);");
     }
 }

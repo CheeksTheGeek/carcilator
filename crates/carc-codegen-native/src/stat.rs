@@ -708,9 +708,54 @@ fn dual_unit(
     let qcopy = if tests.is_empty() {
         String::new()
     } else {
-        q_text.map(|(t, _)| t).unwrap_or_default()
+        q_text.unwrap_or_default()
     };
     format!("{slow}\n{qcopy}\n{ftext}\n{wrap_attr}\npub fn {name}({params}) {{\n{sel}\n}}\n")
+}
+
+/// The test that sends a run of plane-closed units (`xq.rs`) of a slow sequence to their inline four-state bodies: the unknown-plane tests of
+/// everything the units read, as the entry of the unit would make them (the bitmap bits merged by byte and word), or-ed. Empty when
+/// no unit has a test.
+fn xq_guard(
+    dual_info: &BTreeMap<(usize, usize), DualRec>,
+    tdef: usize,
+    units: &[usize],
+) -> String {
+    let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
+    let mut other: Vec<String> = Vec::new();
+    for n in units {
+        let Some(r) = dual_info.get(&(tdef, *n)) else {
+            continue;
+        };
+        for (v, t, isbit) in &r.tests {
+            match (v, isbit) {
+                (Some(v), true) if crate::fast::xb_test("s", *v).as_ref() == Some(t) => {
+                    if let Some((byte, mask)) = crate::fast::xb_byte_mask(*v) {
+                        *bits.entry(byte).or_default() |= mask;
+                        continue;
+                    }
+                    if !other.contains(t) {
+                        other.push(t.clone());
+                    }
+                }
+                _ => {
+                    if !other.contains(t) {
+                        other.push(t.clone());
+                    }
+                }
+            }
+        }
+    }
+    let mut g: Vec<String> = Vec::new();
+    if !bits.is_empty() {
+        g.push(crate::fast::xb_any("s", &bits));
+    }
+    g.extend(other);
+    if g.is_empty() {
+        String::new()
+    } else {
+        format!("carcilator_rt::native::quad::xl(({}) != 0)", g.join(" | "))
+    }
 }
 
 /// The condition that sends a unit or a cluster to its four-state body: the tests that read the X-present bitmap
@@ -9273,9 +9318,12 @@ fn plan_with(
                 let tdef = top_def.index();
                 // plane-closed units (`xq.rs`) run their four-state body inline, without the entry test, in the slow sequence
                 let seq = if crate::xq::enabled() {
-                    crate::xq::rewrite_seq(&seq, tdef, &|n| {
-                        dual_info.get(&(tdef, n)).and_then(|r| r.xq)
-                    })
+                    crate::xq::rewrite_seq(
+                        &seq,
+                        tdef,
+                        &|n| dual_info.get(&(tdef, n)).and_then(|r| r.xq),
+                        &|us| xq_guard(&dual_info, tdef, us),
+                    )
                 } else {
                     seq
                 };
@@ -9653,9 +9701,12 @@ fn plan_with(
                     let mut fast = seq.clone();
                     let seq = if crate::xq::enabled() {
                         let tdef = top_def.index();
-                        crate::xq::rewrite_seq(&seq, tdef, &|n| {
-                            dual_info.get(&(tdef, n)).and_then(|r| r.xq)
-                        })
+                        crate::xq::rewrite_seq(
+                            &seq,
+                            tdef,
+                            &|n| dual_info.get(&(tdef, n)).and_then(|r| r.xq),
+                            &|us| xq_guard(&dual_info, tdef, us),
+                        )
                     } else {
                         seq
                     };

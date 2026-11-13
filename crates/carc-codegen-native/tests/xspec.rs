@@ -2360,7 +2360,6 @@ fn four_state_edge_samples_read_one_plane_while_the_unknown_bit_is_clear() {
     );
 }
 
-
 /// lane v9-xsched: a trigger on a bit that is a copy of a four-state bit (a gate output copied through a bus, a port) samples the
 /// source, so the clocked groups of the copies merge with the source's and the copy units leave the schedule when nothing else reads
 /// them (`carc_schedule::bitfwd` followed two-state chains only). A two-state copy of the clock (X and Z become 0) is not a copy: it keeps
@@ -2722,10 +2721,17 @@ fn non_idempotent_comb_units_do_not_see_held_value_stores() {
             "runs 1 1 1 26 26 26 1 1 1\nmore 1 6 acc 0 seen 100\n"
         };
         assert!(got.1.contains(runs), "four {four}: {}", got.1);
-        // the old rule: the counters run once per clock
-        unsafe { std::env::set_var("CARC_NO_NONIDEM", "1") };
+        // the old rule: the counters run once per clock (the constant-X fold of v9-xconst proves `m = a & 0` constant,
+        // which leaves the `nm` counter nothing to wake on; keep it off so that counter shows the old rule too)
+        unsafe {
+            std::env::set_var("CARC_NO_NONIDEM", "1");
+            std::env::set_var("CARC_NO_XCONST", "1");
+        }
         let old = run_generated(&d, if four { "xheldwk4_old" } else { "xheldwk2_old" });
-        unsafe { std::env::remove_var("CARC_NO_NONIDEM") };
+        unsafe {
+            std::env::remove_var("CARC_NO_NONIDEM");
+            std::env::remove_var("CARC_NO_XCONST");
+        }
         assert!(
             old.1.contains("runs 102 102 10") && old.1.contains("seen 0"),
             "the switch no longer restores the old rule (four {four}): {}",
@@ -3002,7 +3008,6 @@ fn wide_four_state_arrays_touched_by_an_initial_loop_stay_native() {
     );
 }
 
-
 /// lane v9-xsched2: an identity copy of a variable that can never be z (`a | 0`, `a ^ 0`, `a & 1..1`) is a copy that readers can
 /// bypass in four-state too (`carc_schedule::zfree` proves the source z-free; the copies of a source that can hold z keep their
 /// z -> x conversion). Opt-in (`CARC_ZFREE=1`). Native equals the interpreter with and without it; the rule leaves fewer unit calls.
@@ -3013,6 +3018,8 @@ fn identity_copies_of_z_free_sources_are_forwarded() {
     unsafe {
         std::env::set_var("CARC_XB_CHECK", "1");
         std::env::set_var("CARC_ZFREE", "1");
+        // The plane-closed runs of v9-bp4s inline the unit bodies of slow sequences, which leaves no calls to count.
+        std::env::set_var("CARC_NO_XQ", "1");
     }
     let name = "xzfree";
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
@@ -3023,6 +3030,7 @@ fn identity_copies_of_z_free_sources_are_forwarded() {
     unsafe { std::env::remove_var("CARC_ZFREE") };
     let got_off = run_generated(&d, "xoff_zfree");
     let off = unit_calls(&last_source());
+    unsafe { std::env::remove_var("CARC_NO_XQ") };
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert_eq!(
         want, got_off,

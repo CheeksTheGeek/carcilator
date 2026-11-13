@@ -914,6 +914,7 @@ fn unit_fx(body: &carc_ir::Body) -> UnitFx {
                 }
                 | SysFn::Severity { .. }
                 | SysFn::Finish { .. }
+                | SysFn::FinishQuiet
                 | SysFn::Stop { .. }
                 | SysFn::StopIgnored
                 | SysFn::AssertCtlGet { .. }
@@ -942,6 +943,7 @@ fn silent_ok(body: &carc_ir::Body) -> bool {
                 SysFn::Display { .. }
                     | SysFn::Severity { .. }
                     | SysFn::Finish { .. }
+                    | SysFn::FinishQuiet
                     | SysFn::Stop { .. },
                 _
             )
@@ -1962,7 +1964,7 @@ fn plan_with(
                     }
                     _ => String::new(),
                 };
-                let dn = format!("{:?} {}{at}", un.kind, w0);
+                let dn = format!("{:?} {}{at} (u{})", un.kind, w0, u.unit.index());
                 *by_def.entry((r, dn)).or_default() += 1;
             }
             for ((r, dn), n) in &by_def {
@@ -4407,12 +4409,21 @@ fn plan_with(
                 // A two-plane variable starts as X (`--x-initial` default of a four-state variable,
                 // LRM 6.8) or 0, as the `BitVec` cell would (`ty::storage`): the unknown plane
                 // sits above the value plane.
+                // A `trireg` net starts as X, not Z (LRM 6.6.4).
+                let is_trireg = matches!(
+                    var.kind,
+                    carc_ir::VarKind::Net {
+                        resolution: carc_ir::Resolution::Trireg,
+                        ..
+                    }
+                );
                 let qinit = qwi.map(|qw| {
                     crate::fast::qf_init(
                         qw,
                         matches!(var.kind, carc_ir::VarKind::Net { .. })
-                            && !crate::fast::is_proc_net(def.index(), i),
-                        crate::ty::x_init(),
+                            && !crate::fast::is_proc_net(def.index(), i)
+                            && !is_trireg,
+                        crate::ty::x_init() || is_trireg,
                     )
                 });
                 // An undriven `tri1`/`supply1` net reads all ones (a `tri0` zero, the default).
@@ -4430,16 +4441,17 @@ fn plan_with(
                 };
                 if let Some(qw) = qwi {
                     let z = matches!(var.kind, carc_ir::VarKind::Net { .. })
-                        && !crate::fast::is_proc_net(def.index(), i);
+                        && !crate::fast::is_proc_net(def.index(), i)
+                        && !is_trireg;
                     let _ = writeln!(
                         inits,
                         "            qv{i}: {},",
-                        crate::fast::qv_init(qw, z, crate::ty::x_init())
+                        crate::fast::qv_init(qw, z, crate::ty::x_init() || is_trireg)
                     );
                     let _ = writeln!(
                         qx_inits,
                         "            qx{i}: {},",
-                        crate::fast::qx_init(qw, crate::ty::x_init())
+                        crate::fast::qx_init(qw, crate::ty::x_init() || is_trireg)
                     );
                 } else {
                     let _ = writeln!(inits, "            v{i}: {init},");
@@ -8906,15 +8918,60 @@ fn plan_with(
                 // a wide output that the cluster writes in small parts: only those bytes are compared
                 // a split two-plane variable is compared on its planes (`plane_pair`)
                 let split = crate::fast::plane_pair(*v) != format!("s.v{v}");
+                // v9-widet R1: the value plane of a wide split variable is narrowed like a plain wide value (the fast
+                // branch leaves the unknown plane alone and the slow compare of `xouts` takes it whole), `CARC_NO_WIDET_SPLIT=1` off
+                let split_narrow = split && widet_on("split");
                 let narrowed: Option<Vec<(usize, usize)>> =
-                    if narrow_cmp && nat_top[v] > 128 && !split {
+                    if narrow_cmp && nat_top[v] > 128 && (!split || split_narrow) {
                         let size = crate::fast::tbits(nat_top[v]) as usize / 8;
                         write_ranges(*v, lo, hi, 8, size)
                             .filter(|w| w.iter().map(|(a, b)| b - a).sum::<usize>() * 2 <= size)
+                            .map(|w| {
+                                if widet_unsafe("ranges") {
+                                    w.into_iter().map(|(a, _)| (a, a)).collect()
+                                } else {
+                                    w
+                                }
+                            })
                     } else {
                         None
                     };
+                // v9-widet R2: a narrowed output saves only the bytes it compares (a whole `[u64; K]` entry copy above
+                // 128 bytes is a libc `memcpy`), `CARC_NO_WIDET_SNAP=1` off. Needs the pre/post form (or `late`): the
+                // unfused paths below compare the whole entry copy `o{j}`.
+                let snap_rs: Option<&Vec<(usize, usize)>> = narrowed
+                    .as_ref()
+                    .filter(|w| widet_on("snap") && w.iter().all(|(a, b)| b - a <= 128))
+                    .filter(|_| late);
+                let snap_decl = |cur: &str| -> String {
+                    let mut t = String::new();
+                    for (r, (a, b)) in snap_rs.into_iter().flatten().enumerate() {
+                        let _ = write!(
+                            t,
+                            "let o{j}_{r}: [u8; {n}] = carcilator_rt::native::track::snap_at(&{cur}, {a}); ",
+                            n = b - a
+                        );
+                    }
+                    t
+                };
                 let (cmp_kind, cmp_extra, cmp_e) = match &narrowed {
+                    Some(w) if snap_rs.is_some() => (
+                        "narrow",
+                        w.iter()
+                            .map(|(a, b)| format!("{a}-{b}"))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                        w.iter()
+                            .enumerate()
+                            .map(|(r, (a, _))| {
+                                format!(
+                                    "carcilator_rt::native::track::ne_at(&{}, {a}, &o{j}_{r})",
+                                    crate::fast::plane_pair(*v)
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" | "),
+                    ),
                     Some(w) => (
                         "narrow",
                         w.iter()
@@ -8924,7 +8981,8 @@ fn plan_with(
                         w.iter()
                             .map(|(a, b)| {
                                 format!(
-                                    "carcilator_rt::native::track::ne_range(&s.v{v}, &o{j}, {a}, {b})"
+                                    "carcilator_rt::native::track::ne_range(&{}, &o{j}, {a}, {b})",
+                                    crate::fast::plane_pair(*v)
                                 )
                             })
                             .collect::<Vec<_>>()
@@ -8970,12 +9028,20 @@ fn plan_with(
                             rd,
                             cmp_e,
                         );
-                        let _ = write!(pre.entry(f).or_default(), "let o{j} = {cur}; ");
+                        if snap_rs.is_some() {
+                            let _ = write!(pre.entry(f).or_default(), "{}", snap_decl(&cur));
+                        } else {
+                            let _ = write!(pre.entry(f).or_default(), "let o{j} = {cur}; ");
+                        }
                         let _ = write!(post.entry(l).or_default(), "f{gi} |= {e}; ");
                     }
                     _ => {
                         let cur = crate::fast::plane_pair(*v);
-                        let _ = write!(a, "let o{j} = {cur}; ");
+                        if snap_rs.is_some() {
+                            a.push_str(&snap_decl(&cur));
+                        } else {
+                            let _ = write!(a, "let o{j} = {cur}; ");
+                        }
                         if late {
                             let gi = group_of[&j];
                             let rd = rdinfo(&groups[gi].0, c);
@@ -9097,8 +9163,15 @@ fn plan_with(
                 .map(|v| (*v, format!("fv{v}")))
                 .collect();
             for v in &fuse_locals[c] {
-                let w = nat_top[v];
-                let _ = write!(a, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
+                // a split two-plane variable keeps its unknown plane in the struct: its local is the value plane, typed
+                // like the plane (not like the packed field `nat_top` sizes: u16 against u8 for 8 bits)
+                match crate::fast::qplane_local(*v) {
+                    Some(t) => a.push_str(&t),
+                    None => {
+                        let w = nat_top[v];
+                        let _ = write!(a, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
+                    }
+                }
             }
             let seq_start = a.len();
             // the text of each step's body as the slow sequence holds it (the guarded fast branch reuses the calls)
@@ -9432,8 +9505,14 @@ fn plan_with(
                             .map(|f| format!("let mut {f} = false; "))
                             .collect();
                         for n in free.iter().filter_map(|n| fvar(n)) {
-                            let w = nat_top[&n];
-                            let _ = write!(decl, "let mut fv{n}: {} = {}; ", tyd(w), zero(w));
+                            match crate::fast::qplane_local(n) {
+                                Some(t) => decl.push_str(&t),
+                                None => {
+                                    let w = nat_top[&n];
+                                    let _ =
+                                        write!(decl, "let mut fv{n}: {} = {}; ", tyd(w), zero(w));
+                                }
+                            }
                         }
                         // (`CARC_XFLAGS_U32=1`, generation time: the old `u32` of the flags, for the test that proves the reducer
                         // needs the wide one)
@@ -11991,11 +12070,26 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         } else {
             format!("k.notify_elem({v}, e as u32, {}, x as u128);", a.ew)
         };
-        let _ = write!(
-            code,
-            "#[inline(never)]\nfn arr_sync{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for e in 0..{len}usize {{\n        let x = s.v{v}[e];\n        if x != s.np{v}[e] {{\n            s.np{v}[e] = x;\n            if k.watched({v}) {{ {notify} }}\n        }}\n    }}\n}}\n\n",
-            len = a.len
-        );
+        // eight elements at a time are compared as one slice (a vector compare): a store marks the array, the
+        // scan then finds the one element of 256 that changed without visiting the others one by one
+        // (`CARC_NO_ARRSYNC_CHUNK=1` scans element by element)
+        let chunk = std::env::var_os("CARC_NO_ARRSYNC_CHUNK").is_none() && a.len >= 16;
+        if chunk {
+            let full = a.len / 8 * 8;
+            let cmp = format!("s.v{v}[b..b + 8] != s.np{v}[b..b + 8]");
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn arr_sync{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for c in 0..{nc}usize {{\n        let b = c * 8;\n        if {cmp} {{\n            for e in b..b + 8 {{\n                let x = s.v{v}[e];\n                if x != s.np{v}[e] {{\n                    s.np{v}[e] = x;\n                    if k.watched({v}) {{ {notify} }}\n                }}\n            }}\n        }}\n    }}\n    for e in {full}usize..{len}usize {{\n        let x = s.v{v}[e];\n        if x != s.np{v}[e] {{\n            s.np{v}[e] = x;\n            if k.watched({v}) {{ {notify} }}\n        }}\n    }}\n}}\n\n",
+                nc = a.len / 8,
+                len = a.len
+            );
+        } else {
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn arr_sync{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for e in 0..{len}usize {{\n        let x = s.v{v}[e];\n        if x != s.np{v}[e] {{\n            s.np{v}[e] = x;\n            if k.watched({v}) {{ {notify} }}\n        }}\n    }}\n}}\n\n",
+                len = a.len
+            );
+        }
         functions += 1;
         let _ = writeln!(np_init, "        s.np{v}.copy_from_slice(&s.v{v});");
     }
@@ -12846,6 +12940,19 @@ fn xf_on() -> bool {
 /// cluster whose only change is an unknown plane (X to known with equal value planes) does not mark its readers.
 fn xf_unsafe() -> bool {
     std::env::var_os("CARC_XF_UNSAFE").is_some()
+}
+
+/// v9-widet rules, default on; `CARC_NO_WIDET_<RULE>=1` (generation time) turns one off. Rules: `split` (narrowed change
+/// detection of the value plane of a wide split variable), `snap` (the entry copy of a narrowed output keeps only the compared
+/// ranges).
+pub(crate) fn widet_on(rule: &str) -> bool {
+    std::env::var_os(format!("CARC_NO_WIDET_{}", rule.to_uppercase())).is_none()
+}
+
+/// `CARC_WIDET_UNSAFE=<rule>` (generation time, UNSOUND, for the proof tests): `ranges` compares an empty range instead of
+/// the written ones of a narrowed output, so a cluster that changes it does not mark its readers.
+pub(crate) fn widet_unsafe(rule: &str) -> bool {
+    std::env::var("CARC_WIDET_UNSAFE").is_ok_and(|v| v.split(',').any(|r| r == rule))
 }
 
 fn trigger_expr(

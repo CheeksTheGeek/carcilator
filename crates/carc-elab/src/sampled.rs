@@ -295,6 +295,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 },
             };
             return match self.past_value_init(x, ticks, clk, true, gate) {
+                // `$past_gclk(x)` has the type of `x` (16.9.3), but slang types every `*_gclk`
+                // function as one bit; the value keeps its own type and the conversion slang
+                // wraps around the call (bit to the context type) is applied to it.
+                Some(v) if name == "$past_gclk" => v,
                 Some(v) => self.fit(v, ty),
                 None => self.poison(ty),
             };

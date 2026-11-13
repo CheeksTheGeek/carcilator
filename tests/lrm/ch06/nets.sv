@@ -192,3 +192,37 @@ module r_6_10_implicit_width1;
   assign imp3 = a;
   initial begin a = 8'hFE; #1 `CHK("6.10-implicit-width1", imp3 === 1'b0) end
 endmodule
+//@rule 6.7.2-general
+module r_6_7_2_general;
+  typedef struct { real v; } T;
+  function automatic T Tsum(input T driver[]);
+    Tsum.v = 0; foreach (driver[i]) Tsum.v += driver[i].v;
+  endfunction
+  nettype T wT;
+  nettype T wTsum with Tsum;
+  typedef real TR[3];
+  nettype TR wTR;
+  wT w1; wT w2[4]; wTsum w3; wTsum w4[2]; wTR w5;
+  assign w1 = '{v: 1.0};
+  assign w2 = '{'{v: 0.0}, '{v: 1.0}, '{v: 2.5}, '{v: 0.0}};
+  assign w3 = '{v: 1.5}; assign w3 = '{v: 2.0};
+  assign w4 = '{'{v: 0.0}, '{v: 4.5}};
+  assign w5 = '{1.0, 2.0, 3.0};
+  initial begin
+    #1 `CHK("6.7.2-general", w1.v == 1.0 && w2[2].v == 2.5 && w3.v == 3.5 && w4[1].v == 4.5 && w5[1] == 2.0)
+  end
+endmodule
+//@rule 6.7.3-general
+module r_6_7_3_general;
+  typedef struct { real v = 7.0; int n; } S;
+  function automatic S sum(input S d[]);
+    sum.v = 100.0 + d.size(); sum.n = d.size();
+  endfunction
+  nettype S wS;
+  nettype S wSsum with sum;
+  nettype logic [3:0] wL;
+  wS a; wSsum b; wL l;
+  initial begin
+    `CHK("6.7.3-general", a.v == 7.0 && a.n == 0 && b.v == 100.0 && b.n == 0 && l === 4'bxxxx)
+  end
+endmodule

@@ -1,0 +1,12 @@
+PASS 20.11.scope-all-on
+PASS 20.11.scope-instance-off
+PASS 20.11.scope-levels0-reaches-children
+PASS 20.11.scope-levels1-only-own-assertions
+PASS 20.11.scope-levels2-one-level-below
+PASS 20.11.scope-list-of-instances
+PASS 20.11.scope-one-assertion-by-label
+PASS 20.11.assertcontrol-scoped
+PASS 20.11.global-control-after-scoped-reaches-all
+PASS 20.11.scoped-on-after-global-off
+PASS 20.11.assertkill-scoped
+PASS 20.11.on-after-kill

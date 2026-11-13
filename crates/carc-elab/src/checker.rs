@@ -169,7 +169,13 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     pub(crate) fn inferred_disable(&mut self) -> ValueId {
         let trees = self.cx.design.syntax_trees();
         let inst = self.cx.checker_inst;
-        let text = crate::defdis::text_for(&trees, &mut self.cx.defdis_cache, |_| None, inst);
+        let anchor = self.cur_assert;
+        let text = crate::defdis::text_for(
+            &trees,
+            &mut self.cx.defdis_cache,
+            |t| anchor.and_then(|s| s.syntax(t)),
+            inst,
+        );
         let names = crate::defdis::name_lookup(self);
         let d = text.and_then(|t| crate::defdis::parse(&t, &names));
         match d {

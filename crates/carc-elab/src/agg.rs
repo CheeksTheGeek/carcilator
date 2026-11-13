@@ -974,6 +974,25 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if name == "$bits" && args.len() != 1 {
             return None;
         }
+        // 20.6.2: a string counts 8 bits per character it holds now.
+        if name == "$bits" && recv.expr_type()?.canonical().is_string() {
+            self.set_loc(e.source_range());
+            let int = self.b.types().bits(32, true, false);
+            let s = self.expr(recv);
+            let len = self.b.emit(int, Op::Str(StrOp::Len, vec![s]));
+            let eight = self.b.sint(32, 8);
+            let v = self.b.bin(BinOp::Mul, len, eight);
+            return Some(self.fit(v, ty));
+        }
+        if recv.expr_type()?.canonical().is_associative_array()
+            && matches!(
+                name,
+                "$size" | "$left" | "$right" | "$increment" | "$low" | "$high"
+            )
+            && args.get(1).is_none_or(|d| Self::const_i64(*d) == Some(1))
+        {
+            return self.assoc_query(name, e, ty);
+        }
         if !recv.expr_type()?.canonical().is_unpacked_array() {
             return None;
         }
@@ -1015,6 +1034,92 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let le = self.b.bin(BinOp::Le, size, one);
                 let (p, m) = (self.b.sint(32, 1), self.b.sint(32, -1));
                 self.b.mux(le, p, m)
+            }
+        };
+        Some(self.fit(v, ty))
+    }
+    /// `$size/$left/$right/$increment` of an associative array with an integral index (20.7): the
+    /// number of entries, 0, the highest possible index value, and -1. (`$low`/`$high` read the
+    /// allocated keys.)
+    fn assoc_query(&mut self, name: &str, e: Expression<'d>, ty: TypeId) -> Option<ValueId> {
+        let recv = *e.operands().first()?;
+        let (target, bty) = self.place(recv)?;
+        let Type::Assoc { key, .. } = self.b.types().get(bty).clone() else {
+            return None;
+        };
+        self.set_loc(e.source_range());
+        let int = self.b.types().bits(32, true, false);
+        let v = match name {
+            "$size" => self.b.emit(
+                int,
+                Op::Agg {
+                    op: AggOp::Size,
+                    target,
+                    args: Vec::new(),
+                    with: None,
+                },
+            ),
+            "$left" => self.b.sint(32, 0),
+            "$increment" => self.b.sint(32, -1),
+            "$low" | "$high" => {
+                // the smallest / largest allocated key, 'x when there is none
+                let kt = key?;
+                let kinfo = self.b.types().bits_info(kt)?;
+                let k0 = self.b.konst(
+                    kt,
+                    carc_ir::Const::Bits(carc_ir::ConstBits::zero(kinfo.width)),
+                );
+                let op = if name == "$low" {
+                    AggOp::FirstKey
+                } else {
+                    AggOp::LastKey
+                };
+                let end = self.b.emit(
+                    kt,
+                    Op::Agg {
+                        op,
+                        target: target.clone(),
+                        args: vec![k0],
+                        with: None,
+                    },
+                );
+                let n = self.b.emit(
+                    int,
+                    Op::Agg {
+                        op: AggOp::Size,
+                        target,
+                        args: Vec::new(),
+                        with: None,
+                    },
+                );
+                let zero = self.b.sint(32, 0);
+                let some = self.b.bin(BinOp::Ne, n, zero);
+                // `integer`: the 'x of an empty array survives in a four-state run (slang types the
+                // call `int`; `expr` keeps the value's own type for it)
+                let four = self.cx.mode.four_state;
+                let it = self.b.types().bits(32, true, four);
+                let end = self.fit(end, it);
+                let x = self.b.lit("32'sbx");
+                let x = self.fit(x, it);
+                let v = self.b.mux(some, end, x);
+                return Some(if four { v } else { self.fit(v, ty) });
+            }
+            _ => {
+                // the highest value of the (integral) index type, saturated to `integer`
+                let info = self.b.types().bits_info(key?)?;
+                let bits = if info.signed {
+                    info.width - 1
+                } else {
+                    info.width
+                };
+                self.b.sint(
+                    32,
+                    if bits >= 31 {
+                        i64::from(i32::MAX)
+                    } else {
+                        (1i64 << bits) - 1
+                    },
+                )
             }
         };
         Some(self.fit(v, ty))

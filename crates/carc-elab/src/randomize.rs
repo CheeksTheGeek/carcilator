@@ -135,6 +135,9 @@ pub(crate) struct RArr<'d> {
     /// An associative array whose elements are arrays (`a[k1][k2]`): the solver array is the
     /// leaves in key order, outer key first.
     pub inner: Option<InnerKind>,
+    /// The `rand` handles leading from the randomized object to the object that owns the array
+    /// (empty: the object itself); a dynamic array or queue of a nested object (18.5.8).
+    pub via: Vec<SSym<'d>>,
 }
 
 /// The arrays inside an associative array of arrays.
@@ -205,6 +208,9 @@ pub(crate) struct VarTab<'d> {
     /// Properties (by position in `prop_syms`) that are not declared `rand`, listed because an
     /// argument list of `randomize` names them (18.11): never random on their own.
     pub optional: std::collections::HashSet<usize>,
+    /// The same for the properties of nested objects: the handle chain and the position of the
+    /// property in the table of the class that owns it.
+    pub optional_via: std::collections::HashSet<(Vec<SymbolId>, usize)>,
     /// The arrays of structs or class handles (their columns share a size).
     pub groups: Vec<RGroup<'d>>,
     /// The variables that are `real` (fixed-point, see `geom_or_real`).
@@ -242,11 +248,38 @@ fn merge_nested<'d>(tab: &mut VarTab<'d>, m: SSym<'d>, h: SSym<'d>, inner: VarTa
         full.extend(key);
         tab.handles.insert(full, k);
     }
-    // variables: the size variables of dynamic arrays are not merged
+    // the plain dynamic arrays and queues of the nested object join the solver with it; the
+    // arrays of structs or handles and the associative arrays stay out
+    let plain: Vec<bool> = inner
+        .arrays
+        .iter()
+        .map(|a| a.steps.is_empty() && a.group == usize::MAX && !a.assoc && a.inner.is_none())
+        .collect();
+    let k0 = tab.arrays.len() as u32;
+    let mut karr: Vec<Option<u32>> = Vec::new();
+    let mut nk = k0;
+    for &ok in &plain {
+        karr.push(ok.then(|| {
+            nk += 1;
+            nk - 1
+        }));
+    }
+    // variables
     let mut remap: Vec<Option<u32>> = Vec::new();
     for v in inner.vars {
-        if v.size_of.is_some() {
-            remap.push(None);
+        if let Some(k) = v.size_of {
+            let Some(nk) = karr[k as usize] else {
+                remap.push(None);
+                continue;
+            };
+            remap.push(Some(tab.vars.len() as u32));
+            let mut via = vec![m];
+            via.extend(v.via.iter().copied());
+            tab.vars.push(RVar {
+                via,
+                size_of: Some(nk),
+                ..v
+            });
             continue;
         }
         remap.push(Some(tab.vars.len() as u32));
@@ -254,21 +287,51 @@ fn merge_nested<'d>(tab: &mut VarTab<'d>, m: SSym<'d>, h: SSym<'d>, inner: VarTa
         via.extend(v.via.iter().copied());
         tab.vars.push(RVar { via, ..v });
     }
+    for (k, a) in inner.arrays.into_iter().enumerate() {
+        if karr[k].is_none() {
+            continue;
+        }
+        let Some(Some(size_var)) = remap.get(a.size_var as usize).copied() else {
+            continue;
+        };
+        let mut via = vec![m];
+        via.extend(a.via.iter().copied());
+        tab.arrays.push(RArr { size_var, via, ..a });
+    }
     for r in &inner.reals {
         if let Some(Some(n)) = remap.get(*r) {
             tab.reals.insert(*n as usize);
         }
     }
     for (k, p) in inner.props {
-        if p.dyn_arr.is_some() {
-            continue;
-        }
         let Some(Some(first)) = remap.get(p.first as usize).copied() else {
             continue;
         };
+        let dyn_arr = match p.dyn_arr {
+            Some(d) => match karr[d as usize] {
+                Some(nd) => Some(nd),
+                None => continue,
+            },
+            None => None,
+        };
         let mut full = vec![m.id()];
         full.extend(k);
-        tab.props.insert(full, RProp { first, ..p });
+        tab.props.insert(
+            full,
+            RProp {
+                first,
+                dyn_arr,
+                ..p
+            },
+        );
+    }
+    for pidx in &inner.optional {
+        tab.optional_via.insert((vec![m.id()], *pidx));
+    }
+    for (via, pidx) in inner.optional_via {
+        let mut full = vec![m.id()];
+        full.extend(via);
+        tab.optional_via.insert((full, pidx));
     }
     tab.enums.extend(inner.enums);
     tab.unsupported.extend(
@@ -393,7 +456,7 @@ pub(crate) struct BlockRef<'d> {
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     /// The random variables of the class `sym` and its bases.
     pub(crate) fn var_table(&mut self, sym: SSym<'d>) -> VarTab<'d> {
-        self.var_table_in(sym, &mut vec![sym.id()])
+        self.var_table_in(sym, &mut vec![sym.id()], None)
     }
 
     /// May the object a `rand` handle of class `h` names be solved together with its owner? Only
@@ -419,8 +482,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 && c.kind() == CK::Foreach
             {
                 if let Some(a) = c.children().first().and_then(|k| k.as_expression())
-                    && a.kind() == EK::NamedValue
-                    && let Some(s) = a.referenced_symbol()
+                    && let Some(s) = match a.kind() {
+                        EK::NamedValue => a.referenced_symbol(),
+                        // `foreach (sub.arr[i])`: the array of a contained object
+                        EK::MemberAccess => a.member_symbol(),
+                        _ => None,
+                    }
                     && s.kind() == YK::ClassProperty
                 {
                     out.insert(s.id());
@@ -431,8 +498,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 && let Some(e) = n.as_expression()
                 && e.kind() == EK::ElementSelect
                 && let Some(b) = e.select_value()
-                && b.kind() == EK::NamedValue
-                && let Some(s) = b.referenced_symbol()
+                && let Some(s) = match b.kind() {
+                    EK::NamedValue => b.referenced_symbol(),
+                    EK::MemberAccess => b.member_symbol(),
+                    _ => None,
+                }
                 && s.kind() == YK::ClassProperty
             {
                 out.insert(s.id());
@@ -454,14 +524,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         out
     }
 
-    fn var_table_in(&mut self, sym: SSym<'d>, stack: &mut Vec<SymbolId>) -> VarTab<'d> {
+    /// `inherited`: the state arrays the constraints above this class iterate (a class solved
+    /// with its owner, 18.5.8); `None` for the class being randomized and for the element class
+    /// of an array of handles (whose arrays stay out of the solver unless it is the top).
+    fn var_table_in(
+        &mut self,
+        sym: SSym<'d>,
+        stack: &mut Vec<SymbolId>,
+        inherited: Option<&HashSet<SymbolId>>,
+    ) -> VarTab<'d> {
         let mut tab = VarTab::default();
-        // (only for the class being randomized: a nested object's table is merged without the
-        // inactive state, so its arrays would be randomized)
-        let state_arrays = if stack.len() <= 1 {
-            self.state_foreach_arrays(sym)
-        } else {
-            HashSet::new()
+        let state_arrays = match inherited {
+            Some(inh) => {
+                let mut own = self.state_foreach_arrays(sym);
+                own.extend(inh.iter().cloned());
+                own
+            }
+            None if stack.len() <= 1 => self.state_foreach_arrays(sym),
+            None => HashSet::new(),
         };
         for c in chain(sym) {
             for m in c.members() {
@@ -549,7 +629,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     let h = t.canonical().as_symbol();
                     if self.can_flatten(h, stack) {
                         stack.push(h.id());
-                        let inner = self.var_table_in(h, stack);
+                        let inner = self.var_table_in(h, stack, Some(&state_arrays));
                         stack.pop();
                         merge_nested(&mut tab, m, h, inner);
                     } else {
@@ -603,6 +683,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                         ekey: m.id(),
                         group: usize::MAX,
                         inner: nested.map(|n| n.1),
+                        via: Vec::new(),
                     });
                     tab.props.insert(
                         vec![m.id()],
@@ -814,7 +895,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 return true;
             }
             stack.push(h.id());
-            let inner = self.var_table_in(h, stack);
+            let inner = self.var_table_in(h, stack, None);
             stack.pop();
             cls = Some(h);
             for (i, v) in inner.vars.iter().enumerate() {
@@ -904,6 +985,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 ekey: leaf.ekey.clone(),
                 group: gidx,
                 inner: None,
+                via: Vec::new(),
             });
             tab.props.insert(
                 leaf.key.clone(),
@@ -1443,6 +1525,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let s = e.referenced_symbol()?;
                 if pb.locals.contains_key(&vec![s.id()]) {
                     return Some(vec![s.id()]);
+                }
+                // `local::name` of an inline constraint is the caller's, never a random member
+                if self.rand_recv.is_some() && self.span_is_local_qualified(e.source_range()) {
+                    return None;
                 }
                 let mut k = pb.prefix.clone();
                 k.push(s.id());
@@ -2591,6 +2677,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             ekey: prop.id(),
             group: usize::MAX,
             inner: None,
+            via: Vec::new(),
         });
         pb.key_arrs.insert(k, kk);
         Some(kk)
@@ -3874,6 +3961,18 @@ pub(crate) fn rand_method<'d>(
         let cur = if let Some(ni) = ni {
             lw.when_present(&nhs[ni], w, s, |lw, h| {
                 let place = lw.elem_place(h, fid, &fpath, &path);
+                if size_of.is_some() {
+                    // the size variable of a dynamic array of the nested object
+                    return lw.b.emit(
+                        int_t,
+                        Op::Agg {
+                            op: carc_ir::AggOp::Size,
+                            target: place,
+                            args: Vec::new(),
+                            with: None,
+                        },
+                    );
+                }
                 lw.b.read(place, ety)
             })
         } else if size_of.is_some() {
@@ -3916,11 +4015,14 @@ pub(crate) fn rand_method<'d>(
                     }
                     None => lw.mode_bit_of(this, ci.id, true, pstat, (pidx * 2) as u64),
                 };
-                let bit = if pb.tab.optional.contains(&pidx) && ni.is_none() {
-                    lw.b.uint(1, 0)
-                } else {
-                    bit
+                let inactive = match ni {
+                    None => pb.tab.optional.contains(&pidx),
+                    Some(_) => pb
+                        .tab
+                        .optional_via
+                        .contains(&(pb.tab.vars[i].via.iter().map(|h| h.id()).collect(), pidx)),
                 };
+                let bit = if inactive { lw.b.uint(1, 0) } else { bit };
                 let n = lw.state_arg(&mut pb, bit, 1, false);
                 match n.k {
                     K::Arg(i) => i,
@@ -3974,7 +4076,29 @@ pub(crate) fn rand_method<'d>(
         let Some((_, fid, fty)) = field_of(&lw, prop) else {
             continue;
         };
-        let arr_v = if pb.tab.arrays[k].inner.is_some() {
+        let ani = {
+            let ids: Vec<SymbolId> = pb.tab.arrays[k].via.iter().map(|h| h.id()).collect();
+            nested_ids
+                .iter()
+                .position(|n| *n == ids)
+                .filter(|_| !ids.is_empty())
+        };
+        let arr_v = if let Some(ni) = ani {
+            // a dynamic array of a nested object: empty while the object is absent
+            let nh = nhs[ni];
+            let tmp = lw.b.local("$na", fty);
+            let (thenb, joinb) = (lw.b.new_block(), lw.b.new_block());
+            let bt1 = lw.b.types().bits(1, false, false);
+            let p = lw.b.read(Place::Local(nh.pres), bt1);
+            lw.b.branch(p, thenb, joinb);
+            lw.b.switch_to(thenb);
+            let h = lw.b.read(Place::Local(nh.hl), nh.hty);
+            let v = lw.this_read(h, fid, fty);
+            lw.b.write(Place::Local(tmp), v, WriteKind::Blocking);
+            lw.b.jump(joinb);
+            lw.b.switch_to(joinb);
+            lw.b.read(Place::Local(tmp), fty)
+        } else if pb.tab.arrays[k].inner.is_some() {
             lw.assoc2_gather(&Place::ClassField(this, fid), fty)
         } else if pb.tab.arrays[k].assoc {
             lw.assoc_gather(&Place::ClassField(this, fid), fty)
@@ -3992,7 +4116,7 @@ pub(crate) fn rand_method<'d>(
             s: sg,
             size_var,
             cur,
-            mode: prop_mode.get(&(usize::MAX, pidx)).copied(),
+            mode: prop_mode.get(&(ani.unwrap_or(usize::MAX), pidx)).copied(),
         });
     }
     // a random enum takes only its members
@@ -4033,7 +4157,12 @@ pub(crate) fn rand_method<'d>(
             let Some(vals) = pb.tab.enums.get(&pid).cloned() else {
                 continue;
             };
-            let Some(mode) = prop_mode.get(&(usize::MAX, pidx)).copied() else {
+            let ids: Vec<SymbolId> = pb.tab.arrays[k].via.iter().map(|h| h.id()).collect();
+            let ani = nested_ids
+                .iter()
+                .position(|n| *n == ids)
+                .filter(|_| !ids.is_empty());
+            let Some(mode) = prop_mode.get(&(ani.unwrap_or(usize::MAX), pidx)).copied() else {
                 continue;
             };
             let slot = pb.next_slot;
@@ -4484,7 +4613,22 @@ pub(crate) fn rand_method<'d>(
                 SysFn::RandOut(RandOut::Arr { idx: k as u32, w }),
                 vec![Arg::Val(res)],
             );
-            lw.b.write(Place::ClassField(this, fid), v, WriteKind::Blocking);
+            let ids: Vec<SymbolId> = pb.tab.arrays[k].via.iter().map(|h| h.id()).collect();
+            match nested_ids
+                .iter()
+                .position(|n| *n == ids)
+                .filter(|_| !ids.is_empty())
+            {
+                Some(ni) => {
+                    lw.when_present(&nhs[ni], 1, false, |lw, h| {
+                        lw.b.write(Place::ClassField(h, fid), v, WriteKind::Blocking);
+                        lw.b.uint(1, 0)
+                    });
+                }
+                None => {
+                    lw.b.write(Place::ClassField(this, fid), v, WriteKind::Blocking);
+                }
+            }
         }
     }
     // the `rand` objects below this one are randomized with it
@@ -4875,6 +5019,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     ekey: sym.id(),
                     group: usize::MAX,
                     inner: None,
+                    via: Vec::new(),
                 });
                 pb.tab.props.insert(
                     vec![sym.id()],

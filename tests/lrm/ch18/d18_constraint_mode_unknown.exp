@@ -1,0 +1,1 @@
+REJECT (--lint-only exits nonzero): 18.9 constraint_mode() on a name that is no constraint block of the class is an error

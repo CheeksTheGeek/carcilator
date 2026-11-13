@@ -1,0 +1,11 @@
+# probe thread_stability
+PASS 18.14.1.thread-stream-unaffected-by-sibling-draws
+PASS 18.14.1.thread-stream-shifted-by-own-draws
+# probe object_stability
+PASS 18.14.2.object-stream-independent-of-other-objects-randomize
+PASS 18.14.2.extra-new-shifts-later-objects
+# probe urandom_vs_random
+PASS 18.13.6.urandom-with-seed-deterministic
+PASS 18.13.6.random-same-seed-same-value
+# probe randomize_run_to_run
+PASS 18.15.srandom-reproduces

@@ -12,7 +12,7 @@
 use crate::expr::Lower;
 use crate::sva::{CNT_W, Eng};
 use crate::sva_ast::Parser;
-use carc_ir::{BinOp, EventExpr, Place, TypeId, UnOp, ValueId, WriteKind};
+use carc_ir::{BinOp, EventExpr, Idx, Place, TypeId, UnOp, ValueId, WriteKind};
 use sv_lang::{Expression, Statement};
 use sv_lang_kinds::AssertionExprKind as AK;
 
@@ -41,6 +41,184 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 _ => return None,
             }
         }
+    }
+
+    /// The sensitivity of a multiclocked assertion (`docs/sva-multiclock.md`): every change of every
+    /// clock signal. `None` when the assertion has one clock.
+    pub(crate) fn assertion_union_clock(
+        &mut self,
+        s: Statement<'d>,
+        lead: &EventExpr,
+        lead_in_tree: bool,
+    ) -> Option<EventExpr> {
+        let mut clocks = vec![lead.clone()];
+        let root = s.as_sem_node().children().first().copied()?;
+        // A singly clocked assertion (the common case) has one clocking event, the leading one:
+        // nothing else to read.
+        if Self::count_clockings(root, 0) <= usize::from(lead_in_tree) {
+            return None;
+        }
+        // Reading the nested clocking events must leave the leading event's `iff` guard alone.
+        let (guard, sigs) = (self.event_guard, self.signal_events);
+        self.collect_clocks(root, s.source_range(), &mut clocks, 0);
+        self.event_guard = guard;
+        self.signal_events = sigs;
+        if clocks.len() < 2 {
+            return None;
+        }
+        let mut terms: Vec<carc_ir::EventTerm> = Vec::new();
+        for c in &clocks {
+            for t in &c.terms {
+                let ct = carc_ir::EventTerm {
+                    edge: carc_ir::Edge::Change,
+                    place: t.place.clone(),
+                    iff: None,
+                };
+                if !terms.contains(&ct) {
+                    terms.push(ct);
+                }
+            }
+        }
+        Some(EventExpr { terms })
+    }
+
+    fn count_clockings(n: sv_lang::SemNode<'d>, depth: u32) -> usize {
+        if depth > 48 {
+            return 0;
+        }
+        if let Some(a) = n.as_assertion_expr() {
+            let own = usize::from(a.kind() == AK::Clocking);
+            return own
+                + a.children()
+                    .into_iter()
+                    .map(|k| Self::count_clockings(k, depth + 1))
+                    .sum::<usize>();
+        }
+        match n.as_expression() {
+            Some(e)
+                if e.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance
+                    && e.is_recursive_property() != Some(true) =>
+            {
+                e.children()
+                    .into_iter()
+                    .map(|k| Self::count_clockings(k, depth + 1))
+                    .sum()
+            }
+            _ => 0,
+        }
+    }
+
+    fn collect_clocks(
+        &mut self,
+        n: sv_lang::SemNode<'d>,
+        sp: sv_lang::SourceSpan,
+        out: &mut Vec<EventExpr>,
+        depth: u32,
+    ) {
+        if depth > 48 {
+            return;
+        }
+        if let Some(a) = n.as_assertion_expr() {
+            let kids = a.children();
+            if a.kind() == AK::Clocking
+                && let Some(tc) = kids.first().and_then(|k| k.as_timing_control())
+                && let Some(ev) = self.event_expr(tc, sp)
+                && !out.contains(&ev)
+            {
+                out.push(ev);
+            }
+            for k in kids {
+                self.collect_clocks(k, sp, out, depth + 1);
+            }
+        } else if let Some(e) = n.as_expression()
+            && e.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance
+            && e.is_recursive_property() != Some(true)
+        {
+            for k in e.children() {
+                self.collect_clocks(k, sp, out, depth + 1);
+            }
+        }
+    }
+
+    /// The tick bit of each clock of a multiclocked assertion at this activation: the clock
+    /// signal changed in the way its event expression names, comparing the value now with the
+    /// value at the previous activation (the preponed shadow at the first one).
+    fn clock_ticks(
+        &mut self,
+        clocks: &[EventExpr],
+        n: usize,
+        sp: sv_lang::SourceSpan,
+    ) -> Option<Vec<ValueId>> {
+        use carc_ir::Edge;
+        let bt: TypeId = self.b.types().bits(1, false, false);
+        let primed = self.cx.samp.alloc(format!("__Vmc{n}_primed"), bt, None);
+        let pr = self.b.read(Place::Var(primed), bt);
+        let mut out = Vec::new();
+        let mut stores: Vec<(carc_ir::VarId, ValueId)> = Vec::new();
+        for (k, ev) in clocks.iter().enumerate() {
+            let mut fired: Option<ValueId> = None;
+            for (ti, term) in ev.terms.iter().enumerate() {
+                let Place::Var(v) = term.place else {
+                    self.unsup(
+                        sp,
+                        "multiclocked assertion over a clock that is not a plain variable",
+                    );
+                    return None;
+                };
+                if term.iff.is_some() || !matches!(term.edge, Edge::Pos | Edge::Neg | Edge::Change)
+                {
+                    self.unsup(
+                        sp,
+                        "multiclocked assertion over a clock with `iff` or a named event",
+                    );
+                    return None;
+                }
+                let vty = self.cx.info().var_ty[v.index()];
+                let cur = self.b.read(Place::Var(v), vty);
+                let sh = self.cx.shadow_of(v);
+                let shv = self.b.read(Place::Var(sh), vty);
+                let pv = self
+                    .cx
+                    .samp
+                    .alloc(format!("__Vmc{n}_prev{k}_{ti}"), vty, None);
+                let pvv = self.b.read(Place::Var(pv), vty);
+                let prev = self.b.mux(pr, pvv, shv);
+                stores.push((pv, cur));
+                let f = if term.edge == Edge::Change {
+                    self.b.bin(BinOp::CaseNe, prev, cur)
+                } else {
+                    let zero = self.b.uint(32, 0);
+                    let (c, p) = (self.b.extract(cur, zero, 1), self.b.extract(prev, zero, 1));
+                    let (c0, c1) = (self.b.uint(1, 0), self.b.uint(1, 1));
+                    let is = |lw: &mut Self, x: ValueId, k: ValueId| lw.b.bin(BinOp::CaseEq, x, k);
+                    let (cz, co) = (is(self, c, c0), is(self, c, c1));
+                    let (pz, po) = (is(self, p, c0), is(self, p, c1));
+                    let (ncz, nco) = (self.b.un(UnOp::LogNot, cz), self.b.un(UnOp::LogNot, co));
+                    let (npz, npo) = (self.b.un(UnOp::LogNot, pz), self.b.un(UnOp::LogNot, po));
+                    // posedge: 0 -> {1,x,z} or {x,z} -> 1; negedge: 1 -> {0,x,z} or {x,z} -> 0.
+                    let (from, to_other, mid, to) = if term.edge == Edge::Pos {
+                        (pz, ncz, npz, (npo, co))
+                    } else {
+                        (po, nco, npo, (npz, cz))
+                    };
+                    let a = self.b.bin(BinOp::LogAnd, from, to_other);
+                    let b = self.b.bin(BinOp::LogAnd, mid, to.0);
+                    let b = self.b.bin(BinOp::LogAnd, b, to.1);
+                    self.b.bin(BinOp::LogOr, a, b)
+                };
+                fired = Some(match fired {
+                    Some(x) => self.b.bin(BinOp::LogOr, x, f),
+                    None => f,
+                });
+            }
+            out.push(fired?);
+        }
+        for (v, cur) in stores {
+            self.b.write(Place::Var(v), cur, WriteKind::Blocking);
+        }
+        let one = self.b.uint(1, 1);
+        self.b.write(Place::Var(primed), one, WriteKind::Blocking);
+        Some(out)
     }
 
     pub(crate) fn sampled_bit(&mut self, e: Expression<'d>) -> ValueId {
@@ -81,8 +259,9 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
         };
         match vec {
-            _ if count.is_some() && per_match => {
-                // An unbounded sequence counts the matches of all its attempts at this tick.
+            _ if count.is_some() => {
+                // An unbounded sequence counts the matches of all its attempts at this tick; a
+                // clock hand-off that carried several attempts passes once for each (16.14).
                 let n = count.unwrap_or(matched);
                 let m = self.b.replicate(pass_on, CNT_W);
                 let n = self.b.bin(BinOp::And, n, m);
@@ -240,6 +419,39 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.ret(None);
     }
 
+    /// The body of the process behind an asynchronous `accept_on` / `reject_on`: when the
+    /// condition holds (current value, in any time step) the live attempts are dropped, and for a
+    /// reject they are reported failed at the next tick.
+    pub(crate) fn lower_async_abort(&mut self, ab: crate::expr::AsyncAbort<'d>) {
+        let v = self.expr(ab.cond);
+        let c = self.cond_bit(v);
+        self.when(c, |lw| {
+            let mut live: Option<ValueId> = None;
+            if let Some(fail) = ab.fail {
+                for &(p, w) in &ab.state {
+                    let ty = lw.b.types().bits(w, false, false);
+                    let r = lw.b.read(Place::Var(p), ty);
+                    let nz = lw.b.un(UnOp::RedOr, r);
+                    live = Some(match live {
+                        Some(l) => lw.b.bin(BinOp::LogOr, l, nz),
+                        None => nz,
+                    });
+                }
+                let one = lw.b.uint(1, 1);
+                let bt = lw.b.types().bits(1, false, false);
+                let cur = lw.b.read(Place::Var(fail), bt);
+                let any = live.unwrap_or(one);
+                let nf = lw.b.bin(BinOp::LogOr, cur, any);
+                lw.b.write(Place::Var(fail), nf, WriteKind::Blocking);
+            }
+            for &(p, w) in &ab.state {
+                let z = lw.b.uint(w, 0);
+                lw.b.write(Place::Var(p), z, WriteKind::Blocking);
+            }
+        });
+        self.b.ret(None);
+    }
+
     /// The body of the process that triggers the hidden event `ev` of the sequence event `@seq`
     /// whenever the sequence `e` has a match at its clock. Returns the clocking event.
     pub(crate) fn lower_seq_event(
@@ -275,6 +487,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             self.b.ret(None);
             return Some(clock);
         };
+        if root.clocks.len() > 1 {
+            self.unsup(sp, "sequence event over a multiclocked sequence");
+            self.b.ret(None);
+            return Some(clock);
+        }
         let one = self.b.uint(1, 1);
         let matched = {
             let mut eng = Eng::new(self, sp, n);
@@ -284,6 +501,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             let o = eng.prop_out(&root.prop, one);
             if o.is_some() && !eng.failed {
                 eng.flush();
+                for c in std::mem::take(&mut eng.mc_warn) {
+                    eng.lw.when(c, |lw| {
+                        lw.fire_message_stop(
+                            sp,
+                            carc_ir::Severity::Warning,
+                            "attempts with different local-variable values reached one clock hand-off; they are evaluated with the latest (IEEE 1800-2023 16.13.7 is carried per hand-off, not per attempt)",
+                            Vec::new(),
+                            false,
+                        );
+                    });
+                }
             }
             if eng.failed {
                 None
@@ -292,9 +520,19 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
         };
         if let Some(m) = matched {
+            let flag = self
+                .cx
+                .seq_flags
+                .iter()
+                .find(|(e, _)| *e == ev)
+                .map(|x| x.1);
             self.when(m, |lw| {
                 let vt = lw.b.types().void();
                 lw.b.emit(vt, carc_ir::Op::Trigger(Place::Var(ev)));
+                if let Some(f) = flag {
+                    let one = lw.b.uint(1, 1);
+                    lw.b.write(Place::Var(f), one, WriteKind::Blocking);
+                }
             });
         }
         self.b.ret(None);
@@ -388,6 +626,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             self.unsup(sp, "expect property");
             return;
         };
+        if root.clocks.len() > 1 {
+            self.unsup(sp, "expect over a multiclocked property");
+            return;
+        }
         if !root.disable.is_empty() {
             self.unsup(sp, "disable iff in an expect property");
             return;
@@ -511,6 +753,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
 
     /// Lower one concurrent assertion at a clock tick (the enclosing process is `always @(clock)`).
     pub(crate) fn concurrent_assert(&mut self, s: Statement<'d>) {
+        self.cur_assert = Some(s);
         let sp = s.source_range();
         let kind = s.assertion_kind();
         if kind == Some(sv_lang::AssertionKind::Expect) {
@@ -539,6 +782,31 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         {
             self.unsup(sp, &format!("concurrent {kind:?}"));
             return;
+        }
+        if self.cx.samp.enabled
+            && self.clock.is_none()
+            && self.cx.arm.is_none()
+            && self.cx.lrm_assertions()
+            && self.cx.proc_item
+        {
+            // 16.14.6: reached in clockless procedural code, the statement starts one attempt at
+            // the next tick of its own clock (or the default clocking).
+            let ev = self.assertion_clock(s).or_else(|| {
+                let ci = self.default_clocking()?;
+                self.clocking_event(ci)
+            });
+            if let Some(ev) = ev {
+                let bit = self.b.types().bits(1, false, false);
+                let arm = self.cx.samp.alloc("__Vassert_arm".to_string(), bit, None);
+                let one = self.b.uint(1, 1);
+                self.b.write(Place::Var(arm), one, WriteKind::Blocking);
+                self.cx.hoisted.push(crate::expr::Hoisted {
+                    stmt: s,
+                    arm,
+                    clock: ev,
+                });
+                return;
+            }
         }
         if !self.cx.samp.enabled || self.clock.is_none() {
             self.unsup(
@@ -590,6 +858,16 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let bt: TypeId = self.b.types().bits(1, false, false);
         let n = self.cx.samp.pasts.len() + self.cx.samp.vars.len();
         let zero = self.b.uint(1, 0);
+        // A multiclocked assertion: one tick bit per clock (docs/sva-multiclock.md).
+        let mc = root.clocks.len() > 1;
+        let ticks = if mc {
+            match self.clock_ticks(&root.clocks, n, sp) {
+                Some(t) => t,
+                None => return,
+            }
+        } else {
+            Vec::new()
+        };
         // Assertion control (V3AssertNfa): `$assertkill` drops every live attempt at the next
         // tick (the kill counter moved since this assertion last acknowledged it), new attempts
         // start only while the assertion is on, and the actions run only while it is on.
@@ -635,6 +913,14 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             let reached = self.checker_reached(r);
             start_on = self.b.bin(BinOp::LogAnd, start_on, reached);
         }
+        // A hoisted procedural assertion starts its attempt at the first tick after the statement
+        // was reached.
+        if let Some(a) = self.cx.arm {
+            let armed = self.b.read(Place::Var(a), bt);
+            start_on = self.b.bin(BinOp::LogAnd, start_on, armed);
+            let z = self.b.uint(1, 0);
+            self.b.write(Place::Var(a), z, WriteKind::Blocking);
+        }
 
         let (off, on, join) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         match dis {
@@ -647,7 +933,16 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             let mut eng = Eng::new(self, sp, n);
             eng.all_matches = kind == Some(sv_lang::AssertionKind::CoverSequence);
             eng.bind_inits(&root.local_inits);
-            let o = eng.prop_out(&root.prop, start_on);
+            let o = if mc {
+                eng.clocks = root.clocks.clone();
+                eng.ticks = ticks.clone();
+                eng.cur_tick = Some(ticks[0]);
+                let t0 = ticks[0];
+                let s0 = eng.lw.b.bin(BinOp::LogAnd, start_on, t0);
+                eng.gated(t0, |e| e.prop_out(&root.prop, s0))
+            } else {
+                eng.prop_out(&root.prop, start_on)
+            };
             // Strong obligations still open are reported by a `final` process.
             let terms: Vec<ValueId> = eng
                 .eos
@@ -671,6 +966,26 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
             if o.is_some() && !eng.failed {
                 eng.flush();
+                // `seq.matched` flags read by this assertion are consumed at the tick of the
+                // clock they were read at (16.13.6).
+                let reads = std::mem::take(&mut eng.lw.matched_reads);
+                for (flag, clk) in reads {
+                    let tick = match (&clk, mc) {
+                        (Some(c), true) => {
+                            root.clocks.iter().position(|x| x == c).map(|i| ticks[i])
+                        }
+                        _ => None,
+                    };
+                    let z = eng.lw.b.uint(1, 0);
+                    match tick {
+                        Some(t) => eng.lw.when(t, |lw| {
+                            lw.b.write(Place::Var(flag), z, WriteKind::Blocking);
+                        }),
+                        None => {
+                            eng.lw.b.write(Place::Var(flag), z, WriteKind::Blocking);
+                        }
+                    }
+                }
             }
             (if eng.failed { None } else { o }, eng.state.clone())
         };
@@ -784,7 +1099,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             && !paired
             && let Some(p) = pass
         {
-            self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None);
+            self.pass_each(
+                matched_vec,
+                matched,
+                pass_on,
+                Some(p),
+                None,
+                false,
+                extra.pass_n,
+            );
         }
         let fail_action = |lw: &mut Self| match (pass, fail) {
             (_, Some(f)) => {
@@ -799,7 +1122,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             _ => {}
         };
         // Each failing attempt is reported (16.14.1), also when several fail at one tick.
-        let per_attempt = (extra.attempt_bads || extra.bad_n.is_some()) && self.cx.lrm_assertions();
+        let per_attempt = (extra.attempt_bads || extra.bad_n.is_some() || extra.bad_mult.is_some())
+            && self.cx.lrm_assertions();
         if (implication || fail.is_none()) && !per_attempt {
             self.when(fail_on, |lw| fail_action(lw));
         } else {
@@ -809,13 +1133,23 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 let fv = self.b.bin(BinOp::And, fv, m);
                 self.per_set_bit(fv, fw, &mut |lw| fail_action(lw));
             }
-            for &bad in bads
+            for (bi, &bad) in bads
                 .iter()
                 .take(if fail_vec.is_some() { 0 } else { bads.len() })
+                .enumerate()
             {
                 let b = self.b.bin(BinOp::LogAnd, bad, fail_on);
+                let mult = extra
+                    .bad_mult
+                    .as_ref()
+                    .filter(|v| v.len() == bads.len())
+                    .map(|v| v[bi]);
                 if let (Some(n), 1) = (extra.bad_n, bads.len()) {
                     let m = self.b.replicate(fail_on, CNT_W);
+                    let n = self.b.bin(BinOp::And, n, m);
+                    self.repeat_n(n, &mut |lw| fail_action(lw));
+                } else if let Some(n) = mult {
+                    let m = self.b.replicate(b, CNT_W);
                     let n = self.b.bin(BinOp::And, n, m);
                     self.repeat_n(n, &mut |lw| fail_action(lw));
                 } else {
@@ -846,12 +1180,26 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 (true, Some(v)) => {
                     let v = self.b.bin(BinOp::LogAnd, v, vac_on);
                     self.when(v, |lw| lw.stmt(p));
-                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None);
+                    self.pass_each(
+                        matched_vec,
+                        matched,
+                        pass_on,
+                        Some(p),
+                        None,
+                        false,
+                        extra.pass_n,
+                    );
                 }
                 (true, None) => self.when(pass_on, |lw| lw.stmt(p)),
-                (false, _) => {
-                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None)
-                }
+                (false, _) => self.pass_each(
+                    matched_vec,
+                    matched,
+                    pass_on,
+                    Some(p),
+                    None,
+                    false,
+                    extra.pass_n,
+                ),
             }
         }
         self.b.jump(done);

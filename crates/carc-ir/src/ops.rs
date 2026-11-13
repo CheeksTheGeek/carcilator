@@ -228,6 +228,9 @@ pub enum StrOp {
     Atohex,
     Atooct,
     Atobin,
+    /// `(s) -> int`, `atoi`/`atohex`/`atooct`/`atobin` as LRM 6.16.9 words it: the leading run of
+    /// digits and underscores, with no sign and no leading white space (radix 2, 8, 10 or 16).
+    AtoLrm(u8),
     /// `(s) -> real`
     Atoreal,
     /// `(s, i) -> byte`
@@ -558,6 +561,9 @@ pub enum SysFn {
     /// `ObjCopy(h) -> handle`: a new object of the run-time class of `h` with a copy of its
     /// property values, no constructor run (`new h`, LRM 8.12). A null `h` is a fatal error.
     ObjCopy,
+    /// `ObjId(h) -> longint`: a nonzero number identifying the object `h` points to (stable for
+    /// the object's life), 0 for `null` (`weak_reference::get_id`, LRM 8.30.5).
+    ObjId,
     /// `StreamStr(stream) -> string`: the whole bytes of the stream as a string (a stream
     /// assigned to a `string`).
     StreamStr,
@@ -598,6 +604,9 @@ pub enum SysFn {
     Finish {
         level: u8,
     },
+    /// Before a `$finish(0)` (IEEE 1800-2023 20.2, diagnostic level 0 prints nothing): the finish
+    /// line and the simulation report are left out.
+    FinishQuiet,
     /// `$stop(level)`.
     Stop {
         level: u8,
@@ -640,6 +649,10 @@ pub enum SysFn {
     /// optional start and finish address values).
     ReadMem {
         hex: bool,
+        /// IEEE 1800-2023 21.4 range rules (`Mode::lrm_sysio`): words past the end of the range are
+        /// dropped, an `@address` outside it is a (non-fatal) error that ends the load. False keeps
+        /// Verilator's fatal "address beyond bounds".
+        lrm: bool,
     },
     /// `$writememh`/`$writememb(file, mem[, start[, finish]])`, same operands as `ReadMem`.
     WriteMem {
@@ -681,6 +694,8 @@ pub enum SysFn {
         query: AssertQuery,
         types: u8,
         directives: u8,
+        /// The assertion's label ("" when it has none), for a scoped control (`Design::assert_scoped`).
+        label: String,
     },
     /// `$system(cmd)` -> int: runs `cmd` with the shell and returns its exit status
     /// (`verilated.cpp` `VL_SYSTEM_IN`, `std::system(..) >> 8`); no argument runs nothing.

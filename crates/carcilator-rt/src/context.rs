@@ -107,6 +107,8 @@ pub struct Context {
     pub rand_reset: i32,
     /// `+verilator+quiet`.
     pub quiet: bool,
+    /// `$finish(0)` ran: nothing is printed for the finish (LRM 20.2).
+    pub finish_quiet: bool,
     /// `--converge-limit` the model was built with (default 100).
     pub converge_limit: u32,
     /// `$timeformat` state.
@@ -132,6 +134,10 @@ pub struct Context {
     pub fx: u32,
     /// The assertion-control state when [`Context::assert_changed`] last looked.
     assert_seen: crate::assertctl::AssertState,
+    /// Per-assertion states once a scoped assertion control ran, and the rule count they were made for.
+    pub(crate) assert_cache:
+        std::collections::HashMap<(String, String), crate::assertctl::AssertState>,
+    pub(crate) assert_cache_n: usize,
     pub(crate) files: crate::fileio::FileTable,
     /// Functional coverage (covergroups).
     pub cov: crate::cov::CovDb,
@@ -182,6 +188,7 @@ impl Context {
             error_limit: 1,
             rand_reset: 0,
             quiet: false,
+            finish_quiet: false,
             converge_limit: 100,
             time_format: TimeFormat::default(),
             command_args: Vec::new(),
@@ -194,6 +201,8 @@ impl Context {
             assert: crate::assertctl::AssertState::default(),
             fx: 0,
             assert_seen: crate::assertctl::AssertState::default(),
+            assert_cache: std::collections::HashMap::new(),
+            assert_cache_n: 0,
             files: crate::fileio::FileTable::new(),
             cov: crate::cov::CovDb::new(),
             args_loaded: false,
@@ -286,7 +295,7 @@ impl Context {
     /// `VerilatedContext::statsPrintSummary` (`verilated.cpp:3795`). The memory and cpu
     /// figures are approximations (wall-clock for cpu, zero MB).
     pub fn stats_print_summary(&mut self) {
-        if self.quiet {
+        if self.quiet || self.finish_quiet {
             return;
         }
         let name = format!(
@@ -466,8 +475,10 @@ impl Context {
 
     /// `vl_finish`: prints `- file:line: Verilog $finish` and sets `got_finish`.
     pub fn finish(&mut self, fl: FileLine<'_>) {
-        let line = format!("- {}:{}: Verilog $finish\n", fl.file, fl.line);
-        self.print(line.as_bytes());
+        if !self.finish_quiet {
+            let line = format!("- {}:{}: Verilog $finish\n", fl.file, fl.line);
+            self.print(line.as_bytes());
+        }
         self.got_finish = true;
     }
 

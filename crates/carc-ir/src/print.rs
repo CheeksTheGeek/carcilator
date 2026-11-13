@@ -482,6 +482,7 @@ impl Printer<'_> {
             SysFn::StreamStr => "stream_str".into(),
             SysFn::ArrEq => "arr_eq".into(),
             SysFn::ObjCopy => "obj_copy".into(),
+            SysFn::ObjId => "obj_id".into(),
             SysFn::StreamPack { slice } => format!("stream_pack({slice})"),
             SysFn::StreamReorder { slice } => format!("stream_reorder({slice})"),
             SysFn::StreamTake { off, w } => format!("stream_take({off}, {w})"),
@@ -498,7 +499,7 @@ impl Printer<'_> {
             SysFn::Fread => "fread".into(),
             SysFn::Fscanf { fmt } => format!("fscanf {fmt:?}"),
             SysFn::Sscanf { fmt } => format!("sscanf {fmt:?}"),
-            SysFn::ReadMem { hex } => format!("readmem{}", if *hex { "h" } else { "b" }),
+            SysFn::ReadMem { hex, .. } => format!("readmem{}", if *hex { "h" } else { "b" }),
             SysFn::ValuePlusargs { fmt } => format!("value_plusargs({fmt:?})"),
             SysFn::DumpFile => "dumpfile".to_string(),
             SysFn::DumpVars {

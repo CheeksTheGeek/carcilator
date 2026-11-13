@@ -286,7 +286,10 @@ module t;
   assert property (@(posedge clk) (a |-> ((!c ##1 1) until (b ##1 d)))) else n0++;
   initial begin
     #(10*58 + 7);
-    chk("16.12.12.until-sequence-operands", n0 == 15);
+    // svagen's model gives 15 because its trace ends at tick 55 (the `1 of `!c ##1 1` does not exist at tick 56), so
+    // the attempt from tick 41 fails there. The run has three more quiet ticks (56..58): `!c ##1 1` keeps matching,
+    // `b ##1 d` never does, and a weak until still undecided at $finish does not fail (16.12.12): 14.
+    chk("16.12.12.until-sequence-operands", n0 == 14);
     $finish;
   end
 endmodule

@@ -73,6 +73,10 @@ pub(crate) struct Cx<'a, 'd> {
     /// `disable iff` conditions of concurrent assertions, which abort the live attempts at once,
     /// also between two clock ticks (16.12.14): a process per assertion clears its state.
     pub dis_clears: Vec<DisClear<'d>>,
+    /// Asynchronous `accept_on` / `reject_on` conditions (`lower_async_abort`).
+    pub async_aborts: Vec<AsyncAbort<'d>>,
+    /// Procedural concurrent assertions to lower as processes of their own (`concurrent_assert`).
+    pub hoisted: Vec<Hoisted<'d>>,
     /// Deferred assertions (`assert #0`, `assert final`) lowered so far: `defs` builds the process
     /// that runs their reports in the Reactive (or Postponed) region.
     pub deferred: Vec<DeferredSite<'d>>,
@@ -87,6 +91,12 @@ pub(crate) struct Cx<'a, 'd> {
     /// Sequence events (`@seq`) lowered so far: the hidden event variable and the sequence
     /// instance. `defs` builds one matching process for each.
     pub seq_events: Vec<(carc_ir::VarId, Expression<'d>)>,
+    /// While lowering a driver of a user-nettype net with a resolution function: the net's symbol
+    /// and the hidden variable the driver writes instead.
+    pub drv_redirect: Option<(SymbolId, carc_ir::VarId)>,
+    /// `seq.matched` (16.13.6): the flag the matching process of sequence event `.0` sets at each
+    /// match; the assertion that reads it clears it at its next tick.
+    pub seq_flags: Vec<(carc_ir::VarId, carc_ir::VarId)>,
     /// Scope numbers of the named blocks of this definition (`Target::Scope`).
     pub scope_ids: HashMap<SymbolId, u32>,
     /// Named blocks of this definition that some `disable` outside the block names (another
@@ -128,6 +138,9 @@ pub(crate) struct Cx<'a, 'd> {
     /// The process being lowered is a static assertion of a procedurally instantiated checker
     /// (17.3): the variable holding the time (plus one) its instantiation was last reached.
     pub checker_reach: Option<carc_ir::VarId>,
+    /// The process being lowered is the hoisted form of a procedural concurrent assertion that
+    /// has no clock of its own to run in: the flag the statement sets when it is reached.
+    pub arm: Option<carc_ir::VarId>,
     /// The checker instance holding the process being lowered (innermost), for `$inferred_clock`,
     /// `$inferred_disable` and the default disable of the instantiation scope (17.4).
     pub checker_inst: Option<sv_lang::Symbol<'d>>,
@@ -222,6 +235,22 @@ pub(crate) struct ForceSite<'d> {
     pub rhs: Expression<'d>,
     /// `assign`/`deassign` (10.6.1) instead of `force`/`release` (10.6.2).
     pub assign: bool,
+}
+
+/// A procedural concurrent assertion run by a clocked process of its own.
+pub(crate) struct Hoisted<'d> {
+    pub stmt: sv_lang::Statement<'d>,
+    pub arm: carc_ir::VarId,
+    pub clock: carc_ir::EventExpr,
+}
+
+/// An asynchronous `accept_on` / `reject_on` (IEEE 1800-2023 16.12.14): whenever `cond` holds, the
+/// attempts in `state` are dropped; for a reject they also leave `fail` set, to be reported at the
+/// next clock tick.
+pub(crate) struct AsyncAbort<'d> {
+    pub cond: sv_lang::Expression<'d>,
+    pub state: Vec<(carc_ir::VarId, u32)>,
+    pub fail: Option<carc_ir::VarId>,
 }
 
 /// The asynchronous abort of a concurrent assertion's attempts (`lower_disable_clear`).
@@ -339,6 +368,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub captured: HashMap<sv_lang::SourceSpan, (carc_ir::VarId, TypeId)>,
     /// The label of the `cover` directive about to be lowered (a named block holding only it).
     pub cover_label: Option<String>,
+    /// The label of the assertion being lowered (`a1: assert ...`), for a scoped assertion control.
+    pub assert_label: Option<String>,
     /// Names of the enclosing named blocks, outermost first: `%m` ends with them (`top.u.B.C`).
     pub m_path: Vec<String>,
     /// `%m` of a scope no instance prefixes (package function, class method), without `m_path`.
@@ -402,6 +433,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// Values of the assertion local variables a sequence boolean reads (`sva.rs` binds them for
     /// the tick distance since their assignment).
     pub assert_locals: HashMap<SymbolId, ValueId>,
+    /// The concurrent assertion statement being lowered: where `$inferred_disable` looks for the
+    /// `default disable iff` of its scope.
+    pub cur_assert: Option<sv_lang::Statement<'d>>,
     /// Lowering an expression with a future value function (`$future_gclk`): variables outside
     /// it read the previous tick of this (global) clock.
     pub defuture: Option<carc_ir::EventExpr>,
@@ -411,6 +445,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub default_mode: bool,
     /// The clocking event of the enclosing `always @(...)`, for inferred clocks.
     pub clock: Option<carc_ir::EventExpr>,
+    /// `seq.matched` flags read so far, with the clock they were read at.
+    pub matched_reads: Vec<(carc_ir::VarId, Option<carc_ir::EventExpr>)>,
     /// `iff` guard of the event control being read (`allow_event_guard`), applied by the caller.
     pub event_guard: Option<Expression<'d>>,
     /// The caller of `event_expr` applies a guard left in `event_guard`.
@@ -462,6 +498,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             proc_epoch: None,
             captured: HashMap::new(),
             cover_label: None,
+            assert_label: None,
             m_path: Vec::new(),
             m_base: None,
             last_span: None,
@@ -487,10 +524,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             vif_dispatch: None,
             sampled: false,
             assert_locals: HashMap::new(),
+            cur_assert: None,
             defuture: None,
             in_future: false,
             default_mode: false,
             clock: None,
+            matched_reads: Vec::new(),
             event_guard: None,
             allow_event_guard: false,
             signal_events: 0,
@@ -1427,6 +1466,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 .rand_recv
                 .as_ref()
                 .filter(|(_, chain)| sym.parent().is_some_and(|p| chain.contains(&p.id())))
+                // 18.7.1: `local::name` names the caller's member even when the randomized
+                // object has one of that name
+                .filter(|_| !self.span_is_local_qualified(span))
                 .map(|(h, _)| *h);
             let this = if self.cx.classes.stat.contains_key(&id) {
                 None
@@ -2234,6 +2276,24 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return self.b.konst(ty, c);
         }
         let v = self.expr_inner(e, &t, ty);
+        // `$past_gclk(x)` has the type of `x` (16.9.3) though slang types it as one bit: keep the
+        // value's own width (`sampled_call`).
+        if e.kind() == EK::Call
+            && match e.call_subroutine_name().as_deref() {
+                Some("$past_gclk") => true,
+                // 20.7: `$low`/`$high` of an empty associative array is 'x (an `integer`)
+                Some("$low" | "$high") => {
+                    self.cx.mode.four_state
+                        && e.operands()
+                            .first()
+                            .and_then(|a| a.expr_type())
+                            .is_some_and(|t| t.canonical().is_associative_array())
+                }
+                _ => false,
+            }
+        {
+            return v;
+        }
         self.fit(v, ty)
     }
 
@@ -2449,7 +2509,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.set_loc(sp);
                 self.b.emit(ty, Op::New { ty, args })
             }
-            EK::Inside => self.inside(e, ty),
+            // `x dist {...}` outside a constraint is `x inside {...}`; the weights are ignored (16.14.2).
+            EK::Inside | EK::Dist => self.inside(e, ty),
             EK::Assignment => self.assign_expr(e, ty),
             EK::Concatenation => {
                 if t.canonical().is_string() {
@@ -3961,7 +4022,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         };
         let lv = to_real(self, lv);
         let mut acc = self.b.uint(1, 0);
-        for it in e.inside_range_list() {
+        for it in inside_items(e) {
             if it.kind() != EK::ValueRange
                 && it.expr_type().is_some_and(|t| {
                     let t = t.canonical();
@@ -4033,7 +4094,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let sp = e.source_range();
         let bit = self.b.types().bits(1, false, false);
         let mut acc = self.b.uint(1, 0);
-        for it in e.inside_range_list() {
+        for it in inside_items(e) {
             if it.kind() == EK::ValueRange {
                 let ops = it.operands();
                 if ops.len() != 2 || self.value_range_kind(it, &ops) != 0 {
@@ -4069,7 +4130,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     fn inside(&mut self, e: Expression<'d>, ty: TypeId) -> ValueId {
         let sp = e.source_range();
-        let Some(l) = e.inside_left() else {
+        let Some(l) = inside_left_of(e) else {
             return self.poison(ty);
         };
         let lv = self.expr(l);
@@ -4078,7 +4139,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         // `==` / `<=` / `>=` apply when any operand is real or shortreal (11.4.13): the
         // integral operands convert to real.
         if is_float(l)
-            || e.inside_range_list().iter().any(|it| {
+            || inside_items(e).iter().any(|it| {
                 if it.kind() == EK::ValueRange {
                     it.operands().iter().any(|o| is_float(*o))
                 } else {
@@ -4109,7 +4170,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let mut raw = Vec::new();
         let mut arrays: Vec<ValueId> = Vec::new();
-        for it in e.inside_range_list() {
+        for it in inside_items(e) {
             // An unpacked array (queue, dynamic, associative) in the set stands for its
             // elements (LRM 11.4.13).
             if it.kind() != EK::ValueRange
@@ -5695,5 +5756,44 @@ fn names_dynamic_element(e: Expression<'_>) -> bool {
             },
             _ => return false,
         }
+    }
+}
+
+/// The left operand of an `inside` or (outside a constraint) `dist` expression.
+fn inside_left_of<'d>(e: Expression<'d>) -> Option<Expression<'d>> {
+    if e.kind() == EK::Dist {
+        e.dist_left()
+    } else {
+        e.inside_left()
+    }
+}
+
+/// The set of an `inside` expression, or the values of a `dist` list with their weights dropped
+/// (IEEE 1800-2023 16.14.2: `dist` in an assertion is equivalent to `inside`).
+fn inside_items<'d>(e: Expression<'d>) -> Vec<Expression<'d>> {
+    if e.kind() == EK::Dist {
+        e.dist_items().iter().map(|i| i.value()).collect()
+    } else {
+        e.inside_range_list()
+    }
+}
+
+impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// Does the source text at `span` begin with the qualifier `local::` (18.7.1)?
+    pub(crate) fn span_is_local_qualified(&self, span: SourceSpan) -> bool {
+        let Some(l) = self.cx.design.session().resolve_location(span.start) else {
+            return false;
+        };
+        let Ok(src) = std::fs::read_to_string(&l.file) else {
+            return false;
+        };
+        let Some(line) = src.lines().nth(l.line.saturating_sub(1)) else {
+            return false;
+        };
+        let Some(rest) = line.get(l.column.saturating_sub(1)..) else {
+            return false;
+        };
+        rest.strip_prefix("local")
+            .is_some_and(|r| r.trim_start().starts_with("::"))
     }
 }

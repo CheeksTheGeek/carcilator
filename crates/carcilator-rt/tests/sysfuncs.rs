@@ -451,18 +451,19 @@ fn matches_reference_verilator_run() {
     // readmem / writemem
     let mut mem24 = [0u64; 4];
     r.ctx
-        .readmem(true, 24, 4, 0, &f("mem.hex"), &mut mem24, 0, !0);
+        .readmem(true, 24, 4, 0, &f("mem.hex"), &mut mem24, 0, !0, false);
     for (i, v) in mem24.iter().enumerate() {
         r.disp(format!("mem24[{i}]={v:06x}"));
     }
     let mut m8 = [0u64; 6];
-    r.ctx.readmem(false, 8, 6, 0, &f("mem.bin"), &mut m8, 1, 4);
+    r.ctx
+        .readmem(false, 8, 6, 0, &f("mem.bin"), &mut m8, 1, 4, false);
     for (i, v) in m8.iter().enumerate() {
         r.disp(format!("m8[{i}]={v:08b}"));
     }
     let mut mw = [0u64; 6];
     r.ctx
-        .readmem(true, 70, 3, 0, &f("memw.hex"), &mut mw, 0, !0);
+        .readmem(true, 70, 3, 0, &f("memw.hex"), &mut mw, 0, !0, false);
     for i in 0..3 {
         r.disp(format!("mw[{i}]={:02x}{:016x}", mw[2 * i + 1], mw[2 * i]));
     }
@@ -470,7 +471,7 @@ fn matches_reference_verilator_run() {
     r.ctx.writemem(false, 8, 6, 0, &p("w2.bin"), &m8, 4, 1);
     r.ctx.writemem(true, 70, 3, 0, &p("w3.hex"), &mw, 1, !0);
     r.ctx
-        .readmem(true, 24, 4, 0, "nonexist.hex", &mut mem24, 0, !0);
+        .readmem(true, 24, 4, 0, "nonexist.hex", &mut mem24, 0, !0, false);
     r.disp("done".to_owned());
 
     let want = std::fs::read_to_string(fx.join("sys.out")).unwrap();
@@ -595,7 +596,17 @@ fn readmem_errors() {
         let path = tmp.join(format!("c{i}"));
         std::fs::write(&path, text).unwrap();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            ctx.readmem(*hex, 8, 2, 0, path.to_str().unwrap(), &mut mem, 0, !0);
+            ctx.readmem(
+                *hex,
+                8,
+                2,
+                0,
+                path.to_str().unwrap(),
+                &mut mem,
+                0,
+                !0,
+                false,
+            );
         }));
         match (r, want.is_empty()) {
             (Ok(()), true) => {}

@@ -177,6 +177,22 @@ fn cov_find_item<'d>(e: Expression<'d>) -> Option<Symbol<'d>> {
         .find_map(cov_find_item)
 }
 
+/// Every `Iterator` symbol the expression names (the cross items of a `with` filter).
+fn cov_find_iters<'d>(e: Expression<'d>, out: &mut Vec<Symbol<'d>>) {
+    if e.kind() == EK::NamedValue
+        && let Some(s) = e.referenced_symbol()
+        && s.kind() == YK::Iterator
+        && !out.iter().any(|o| o.id() == s.id())
+    {
+        out.push(s);
+    }
+    for c in e.as_sem_node().children() {
+        if let Some(x) = c.as_expression() {
+            cov_find_iters(x, out);
+        }
+    }
+}
+
 fn cov_cp_ok(cp: Symbol<'_>) -> bool {
     let Some(e) = cp.coverpoint_coverage_expr() else {
         return false;
@@ -1653,6 +1669,28 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
             BinsSelectExpressionSyntax::BinSelectWithFilterExpr(w) => {
                 self.cov_emit_sel(hv, hx, w.expr(), kids.first().copied(), dims, xn);
+                let filter = kids.get(1).and_then(|k| k.as_expression());
+                let matches = if let Some(m) = w.matches_clause() {
+                    let text: String = m.syntax().text().split_whitespace().collect();
+                    if text.ends_with('$') {
+                        Some(u128::MAX)
+                    } else {
+                        kids.get(2)
+                            .and_then(|k| k.as_expression())
+                            .and_then(cov_const_int)
+                            .map(|v| v.max(1) as u128)
+                    }
+                } else {
+                    Some(0)
+                };
+                let (Some(filter), Some(matches)) = (filter, matches) else {
+                    self.unsup(
+                        sv_lang::SourceSpan::default(),
+                        "cross bin select `with` expression of this form",
+                    );
+                    return;
+                };
+                self.cov_emit_with(hv, hx, filter, matches, dims);
             }
             BinsSelectExpressionSyntax::SimpleBinsSelectExpr(sm)
                 if {
@@ -1668,6 +1706,108 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 // A set expression: selects nothing here.
                 let dv = self.cov_konst(u128::MAX);
                 self.cov_call_op(op::XLEAF, "\u{1}", &[hv, hx, dv], void);
+            }
+        }
+    }
+
+    /// The `with (expr)` filter of a cross select expression (19.6.1.2): the cross items the
+    /// filter names are iterators; the filter is lowered once per value tuple of those items, and
+    /// each tuple that satisfies it is handed to the run time (`XWTUP`).
+    fn cov_emit_with(
+        &mut self,
+        hv: ValueId,
+        hx: ValueId,
+        filter: Expression<'d>,
+        matches: u128,
+        dims: &[(String, u32, bool)],
+    ) {
+        const MAX_TUPLES: i128 = 1 << 12;
+        let void = self.b.types().void();
+        let span = filter.source_range();
+        let mut iters: Vec<Symbol<'d>> = Vec::new();
+        cov_find_iters(filter, &mut iters);
+        // the cross items the filter names, in cross order
+        let mut used: Vec<(usize, Symbol<'d>)> = Vec::new();
+        for it in iters {
+            if let Some(d) = dims.iter().position(|x| x.0 == it.name())
+                && !used.iter().any(|(k, _)| *k == d)
+            {
+                used.push((d, it));
+            }
+        }
+        used.sort_by_key(|(d, _)| *d);
+        let mut domains: Vec<Vec<i128>> = Vec::new();
+        let mut total: i128 = 1;
+        for (d, _) in &used {
+            let (_, w, sg) = &dims[*d];
+            if *w > 12 {
+                self.unsup(
+                    span,
+                    "cross bin select `with` over a coverpoint of more than 12 bits",
+                );
+                return;
+            }
+            let (lo, hi) = if *sg {
+                (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
+            } else {
+                (0, (1i128 << w) - 1)
+            };
+            total *= hi - lo + 1;
+            if total > MAX_TUPLES {
+                self.unsup(
+                    span,
+                    "cross bin select `with` over more than 4096 value tuples",
+                );
+                return;
+            }
+            domains.push((lo..=hi).collect());
+        }
+        let mut args = vec![
+            hv,
+            hx,
+            self.cov_konst(matches),
+            self.cov_konst(used.len() as u128),
+        ];
+        for (d, _) in &used {
+            args.push(self.cov_konst(*d as u128));
+        }
+        self.cov_call_op(op::XWBEGIN, "", &args, void);
+        let u128t = self.cov_u128();
+        let mut places = Vec::new();
+        for (_, it) in &used {
+            match self.sym_place(*it, span) {
+                Some(p) => places.push(p),
+                None => return,
+            }
+        }
+        let mut pos = vec![0usize; used.len()];
+        loop {
+            let mut targs = vec![hv, hx];
+            let mut vals = Vec::new();
+            for (k, (place, ity)) in places.iter().enumerate() {
+                let v = domains[k][pos[k]];
+                let kv = self.cov_konst(v as u128);
+                let kv = self.fit(kv, *ity);
+                self.b
+                    .write(place.clone(), kv, carc_ir::WriteKind::Blocking);
+                vals.push(self.cov_konst(v as u128));
+            }
+            let cond = self.expr(filter);
+            let cond = self.fit(cond, u128t);
+            targs.push(cond);
+            targs.extend(vals);
+            self.cov_call_op(op::XWTUP, "", &targs, void);
+            let mut k = pos.len();
+            loop {
+                if k == 0 {
+                    return;
+                }
+                k -= 1;
+                pos[k] += 1;
+                if pos[k] < domains[k].len() {
+                    break;
+                }
+                pos[k] = 0;
             }
         }
     }

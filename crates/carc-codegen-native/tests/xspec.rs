@@ -2227,6 +2227,34 @@ fn the_cold_functions_of_a_big_design_get_a_section_of_their_own() {
     assert!(!small.contains(attr), "a small design is marked");
 }
 
+/// Lane v9-xbfix: native equals the interpreter (with the X-present bitmap check) on a design that holds X/Z, without the
+/// census comparison of [`reducer`] (a unit count is not what these reducers prove).
+fn equal_to_interp(name: &str) -> String {
+    let _env = env_lock();
+    equal_to_interp_locked(name)
+}
+
+/// [`equal_to_interp`] for a test that holds `env_lock` itself.
+fn equal_to_interp_locked(name: &str) -> String {
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    got.1
+}
+
+/// Lane v9-xbfix: the variable of an unconnected input port (OpenPiton 1x1 `system.sw`, driven with 'z by a unit of its
+/// own) is a local of its cluster function; the local has the type of the value plane, not of the packed two-plane
+/// field (`u16` against the `u8` plane: E0308 at the LRM default).
+#[test]
+fn an_unconnected_port_local_has_the_type_of_its_value_plane() {
+    let out = equal_to_interp("xbfix_local_qplane");
+    assert!(out.contains("sw "), "{out}");
+}
+
 /// Lane v9-chgst: a four-state edge sample whose unknown bit is clear reads one plane (`let xg` in the generated trigger
 /// code; `CARC_NO_TRIGFAST=1` keeps the table 9-2 terms for every sample). Native equals the interpreter through every
 /// transition between 0, 1, X and Z.
@@ -2301,6 +2329,168 @@ fn dropping_four_state_bit_copies_that_are_read_fails_the_bit_copy_reducer() {
     let got = run_generated(&d, "xdrop_bitfwd");
     unsafe { std::env::remove_var("CARC_BITFWD_X_UNSAFE") };
     assert_ne!(want, got, "{name}: dropping the copies changed nothing");
+}
+
+/// Number of `f<k> |= ..` statements of the generated source: the change flags the comb clusters test at their boundaries.
+fn change_flag_tests(src: &str) -> usize {
+    let toks: Vec<&str> = src.split_whitespace().collect();
+    toks.windows(2)
+        .filter(|w| {
+            w[0].len() > 1
+                && w[0].starts_with('f')
+                && w[0][1..].chars().all(|c| c.is_ascii_digit())
+                && w[1] == "|="
+        })
+        .count()
+}
+
+/// lane v9-bp2s: the clusters are filled with the ready steps that read most from the cluster being filled
+/// (`fuse::activity_order`), so more of the values the steps pass to each other stay inside one cluster: fewer change
+/// flags at the cluster boundaries. Native equals the interpreter in the four-state default and with `--two-state`
+/// values, the X-present bitmap checked (`CARC_XB_CHECK`), at a cluster size of 3 steps; `CARC_NO_CL_AFF=1` (generation time)
+/// keeps the schedule's own order of the ready steps: the design's source then has more change flags and this fails.
+#[test]
+fn cluster_affinity_leaves_fewer_values_at_cluster_boundaries() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/bhtmask.sv");
+    let mut flags = Vec::new();
+    for off in [false, true] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::set_var("CARC_XB_CHECK", "1");
+            std::env::set_var("CARC_CLUSTER", "3");
+            if off {
+                std::env::set_var("CARC_NO_CL_AFF", "1");
+            } else {
+                std::env::remove_var("CARC_NO_CL_AFF");
+            }
+        }
+        for four in [true, false] {
+            let d = elaborate_with(&path, four, false);
+            let want = interp_x(&d);
+            let got = run_generated(
+                &d,
+                &format!("cl_aff_{}_{}", if off { "off" } else { "on" }, four),
+            );
+            assert_eq!(
+                want, got,
+                "bhtmask (affinity off: {off}, four-state: {four}): native differs from the interpreter"
+            );
+            if four {
+                flags.push(change_flag_tests(&last_source()));
+            }
+        }
+        unsafe {
+            std::env::remove_var("CARC_CLUSTER");
+            std::env::remove_var("CARC_NO_CL_AFF");
+        }
+    }
+    assert!(
+        flags[0] < flags[1],
+        "the cluster affinity left {} change flags, the schedule's order {}: the reducer does not see it",
+        flags[0],
+        flags[1]
+    );
+}
+
+/// Lane v9-opx: powers and case ranges over run-time-known operands are computed in machine words by the typed
+/// four-state bodies (`qp::Qn::bin_bv`, `case_range`: no `BitVec`; OpenPiton 1x1 spent 37 % of its instructions in the
+/// `BitVec` forms), and an X or Z operand is still never a range match and a power of it is X. Native equals the
+/// interpreter; `CARC_NO_QKNOWN=1` emits the `_general` forms (the `BitVec` path), which must give the same output.
+#[test]
+fn powers_and_case_ranges_of_known_operands_skip_the_bitvec_path() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::remove_var("CARC_NO_QKNOWN") };
+    let fast = reducer_locked("xqknown", true);
+    let src = last_source();
+    let (pow, rng) = (
+        src.matches("::bin_bv::<").count(),
+        src.matches(".case_range::<").count(),
+    );
+    unsafe { std::env::set_var("CARC_NO_QKNOWN", "1") };
+    let slow = reducer_locked("xqknown", true);
+    let old = last_source();
+    unsafe { std::env::remove_var("CARC_NO_QKNOWN") };
+    assert_eq!(
+        fast, slow,
+        "the BitVec forms and the machine-word forms differ"
+    );
+    assert!(
+        pow + rng > 0
+            && old.matches("::bin_bv::<").count() + old.matches(".case_range::<").count() == 0,
+        "{pow} bin_bv and {rng} case_range with the rule, none expected without it: {}",
+        old.matches("_general").count()
+    );
+    assert!(
+        old.matches("_general").count() > 0,
+        "the switch emitted no general form"
+    );
+}
+
+/// Lane v9-opx: a call that passes a wide elaboration constant (CVA6's `ariane_cfg_t`, 6434 bits) binds it into a copy of the
+/// function (`carc_opt::cargs`), so the unit is static at the LRM default as it is in two-state; without the pass (`CARC_NO_CONSTARG=1`)
+/// the four-state body cannot hold the parameter and the unit and everything that feeds from it run on the event kernel.
+/// Native equals the interpreter; the output carries the X of the address.
+#[test]
+fn wide_constant_arguments_are_bound_into_a_copy_of_the_function() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::remove_var("CARC_NO_CONSTARG") };
+    let out = reducer_locked("xconstarg", true);
+    assert!(out.contains("addr=0000000000001000"), "{out}");
+    let (stat, dynamic) = (last_static_units(), last_dynamic_units());
+    unsafe { std::env::set_var("CARC_NO_CONSTARG", "1") };
+    let out_off = reducer_locked("xconstarg", true);
+    assert_eq!(out, out_off, "the copies change the output");
+    let (stat_off, dyn_off) = (last_static_units(), last_dynamic_units());
+    unsafe { std::env::remove_var("CARC_NO_CONSTARG") };
+    assert!(
+        dynamic < dyn_off && stat > stat_off,
+        "with the pass {stat} static / {dynamic} dynamic units, without it {stat_off} / {dyn_off}"
+    );
+}
+
+/// Lane v9-opx: the element-wise report of a waited-on array (`arr_sync<v>`) compares eight elements at a time
+/// (`CARC_NO_ARRSYNC_CHUNK=1` visits them one by one): the waiters of an element in a chunk and in the tail past the last
+/// full chunk are woken exactly as often, with the same values, as by the interpreter and by the element-wise scan.
+#[test]
+fn array_reports_compare_eight_elements_at_a_time() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::remove_var("CARC_NO_ARRSYNC_CHUNK") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xarrsync.sv");
+    let d = elaborate_with(&path, true, false);
+    let chunked = run_generated(&d, "xarrsync").1;
+    let src = last_source();
+    assert!(
+        src.contains("fn arr_sync"),
+        "no arr_sync function in the generated code"
+    );
+    assert!(
+        src.contains("let b = c * 8;"),
+        "no chunked scan with the rule on"
+    );
+    unsafe { std::env::set_var("CARC_NO_ARRSYNC_CHUNK", "1") };
+    let plain = run_generated(&d, "xarrsync_plain").1;
+    let old = last_source();
+    unsafe { std::env::remove_var("CARC_NO_ARRSYNC_CHUNK") };
+    assert!(
+        !old.contains("let b = c * 8;"),
+        "the switch left the chunked scan in"
+    );
+    // every store to the array (100 clock edges, elements in every chunk and in the tail) is reported: a store the scan
+    // missed would lower a count; the element-wise scan is the reference
+    assert_eq!(chunked, plain);
+    assert!(chunked.contains("wakes "), "{chunked}");
+    for line in [
+        "mem[32] >= 2",
+        "mem[36] >= 37",
+        "mem[31] >= 33",
+        "mem[7]  >= 9",
+    ] {
+        assert!(chunked.contains(line), "no resume of `{line}`: {chunked}");
+    }
 }
 
 /// A dense round samples the triggers by the bare edge terms (`s.tpN = c` with no `dfr`/`xie` terms) and keeps the
@@ -2429,4 +2619,73 @@ fn wire_folding_keeps_the_shared_four_state_clock_network() {
         keep > 0 && keep + 2 <= all,
         "the network is not kept: {keep} samples with the exemption, {all} with the network folded"
     );
+}
+
+/// lane v9-widet (EH1 hiperf spent 31 % of its instructions in libc `memcpy`/`bcmp` of 256/512-byte planes): a cluster that writes
+/// pieces of a wide split two-plane net saves and compares only the bytes it can write (`snap_at`/`ne_at`), not the whole value plane.
+/// Native equals the interpreter with X and Z driven into the pieces (value-plane and unknown-plane changes, comb readers behind the net);
+/// `CARC_NO_WIDET_SPLIT=1` and `CARC_NO_WIDET_SNAP=1` (generation time) restore the whole copy and compare.
+#[test]
+fn wide_split_nets_written_in_pieces_save_and_compare_only_the_written_bytes() {
+    let _env = env_lock();
+    let name = "xwidet_split";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let src = last_source();
+    let (snaps, cmps) = (
+        src.matches("track::snap_at").count(),
+        src.matches("track::ne_at").count(),
+    );
+    unsafe {
+        std::env::set_var("CARC_NO_WIDET_SPLIT", "1");
+        std::env::set_var("CARC_NO_WIDET_SNAP", "1");
+    }
+    let got_off = run_generated(&d, "xwidet_split_off");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_WIDET_SPLIT");
+        std::env::remove_var("CARC_NO_WIDET_SNAP");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switches off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x'),
+        "{name}: the output has no X:\n{}",
+        got.1
+    );
+    assert!(
+        snaps > 0 && cmps > 0,
+        "no ranged snapshot/compare in the source: {snaps} {cmps}"
+    );
+    assert!(
+        !off.contains("track::snap_at") && !off.contains("track::ne_at"),
+        "the switches did not restore the whole copy"
+    );
+}
+
+/// With the compare narrowed to an empty range (`CARC_WIDET_UNSAFE=ranges`, unsound) a cluster that rewrites a piece does not wake
+/// the comb readers of the net: the reducer must see it.
+#[test]
+fn an_empty_compare_range_fails_the_wide_split_reducer() {
+    let _env = env_lock();
+    let name = "xwidet_split";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_WIDET_UNSAFE", "ranges");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xwidet_split_unsafe");
+    unsafe { std::env::remove_var("CARC_WIDET_UNSAFE") };
+    assert_ne!(want, got, "{name}: the empty range changed nothing");
 }

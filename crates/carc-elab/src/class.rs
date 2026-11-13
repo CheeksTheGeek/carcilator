@@ -187,6 +187,37 @@ pub(crate) struct ClassSet<'d> {
     pub msgs: Vec<Msg>,
 }
 
+/// The formal arguments of a method or a method prototype.
+fn formals_of<'d>(m: SSym<'d>) -> Vec<SSym<'d>> {
+    if m.kind() == YK::MethodPrototype {
+        (0..m.method_prototype_argument_count())
+            .filter_map(|i| m.method_prototype_argument(i))
+            .collect()
+    } else {
+        m.subroutine_arguments().collect()
+    }
+}
+
+/// A comparable form of a constant default argument value: its folded value, or a literal's.
+fn default_key(e: Expression<'_>) -> Option<String> {
+    if let Some(c) = e.constant() {
+        return Some(c);
+    }
+    let mut x = e;
+    while x.kind() == EK::Conversion {
+        x = x.operands().first().copied().or_else(|| x.operand())?;
+    }
+    match x.kind() {
+        EK::IntegerLiteral => x
+            .integer_literal_value()
+            .and_then(|c| c.as_i64())
+            .map(|v| v.to_string()),
+        EK::RealLiteral => x.real_literal_value().map(|v| v.to_string()),
+        EK::StringLiteral => x.string_literal_value().map(|v| v.to_string()),
+        _ => None,
+    }
+}
+
 fn msg(text: String) -> Msg {
     Msg {
         file: String::new(),
@@ -480,6 +511,58 @@ impl<'d> ClassSet<'d> {
             seen.sort_by_key(|i| i.index());
             closure.insert(c, seen);
         }
+        // LRM 8.26.8: the default argument values of an interface class method shall be the same
+        // for every class that implements it.
+        for &(c, csym) in all {
+            if is_iface(c) {
+                continue;
+            }
+            for &i in closure.get(&c).into_iter().flatten() {
+                let Some(isym) = sym_of.get(&i) else { continue };
+                for im in isym
+                    .members()
+                    .filter(|m| matches!(m.kind(), YK::Subroutine | YK::MethodPrototype))
+                {
+                    let idefs: Vec<Option<String>> = formals_of(im)
+                        .iter()
+                        .map(|a| a.formal_argument_default_value().and_then(default_key))
+                        .collect();
+                    if idefs.iter().all(|d| d.is_none()) {
+                        continue;
+                    }
+                    // the implementation: the nearest definition in the class or its bases
+                    let mut k = Some(c);
+                    let mut imp = None;
+                    while let Some(x) = k {
+                        if let Some(xs) = sym_of.get(&x)
+                            && let Some(m) = xs.members().find(|m| {
+                                matches!(m.kind(), YK::Subroutine | YK::MethodPrototype)
+                                    && m.name() == im.name()
+                            })
+                        {
+                            imp = Some(m);
+                            break;
+                        }
+                        k = self.table.base[x.index()];
+                    }
+                    let Some(imp) = imp else { continue };
+                    for (d, a) in idefs.iter().zip(formals_of(imp)) {
+                        let ad = a.formal_argument_default_value().and_then(default_key);
+                        if let (Some(d), Some(ad)) = (d, ad)
+                            && *d != ad
+                        {
+                            self.msgs.push(msg(format!(
+                                "The default value of argument '{}' of method '{}' differs between interface class '{}' and implementing class '{}' (IEEE 1800-2023 8.26.8)",
+                                a.name(),
+                                im.name(),
+                                isym.name(),
+                                csym.name()
+                            )));
+                        }
+                    }
+                }
+            }
+        }
         // One slot per instance method of an interface class.
         let n = all
             .iter()
@@ -595,10 +678,17 @@ impl<'d> ClassSet<'d> {
             "mailbox" => StdKind::Mailbox,
             "semaphore" => StdKind::Semaphore,
             "process" => StdKind::Process,
+            "weak_reference" => StdKind::Weak,
             _ => return None,
         };
         let mut typeless = false;
-        let elem = if kind == StdKind::Mailbox {
+        let elem = if kind == StdKind::Weak {
+            // `weak_reference#(T)`: the referent type is the return type of `get`.
+            let get = sym.members().find(|m| m.name() == "get")?;
+            let t = get.value_type().or_else(|| get.declared_type())?;
+            self.declare_type(out, &t);
+            lower_type(&mut out.types, &t, four, &self.table).ok()
+        } else if kind == StdKind::Mailbox {
             let put = sym.members().find(|m| m.name() == "put")?;
             let a = put.subroutine_arguments().next()?;
             let t = a.declared_type().or_else(|| a.value_type())?;
@@ -933,11 +1023,15 @@ pub(crate) fn build_class<'d>(
         eos: Vec::new(),
         cyc_drives: Vec::new(),
         dis_clears: Vec::new(),
+        async_aborts: Vec::new(),
+        hoisted: Vec::new(),
         deferred: Vec::new(),
         deferred_labels: Default::default(),
         cyc_applied: Default::default(),
         cyc_seq: None,
         seq_events: Vec::new(),
+        drv_redirect: None,
+        seq_flags: Vec::new(),
         allow_clones: false,
         clone_reqs: Vec::new(),
         ext_disables: None,
@@ -948,6 +1042,7 @@ pub(crate) fn build_class<'d>(
         item_z: false,
         proc_item: false,
         checker_reach: None,
+        arm: None,
         checker_inst: None,
         defdis_cache: Default::default(),
         ptv: Vec::new(),

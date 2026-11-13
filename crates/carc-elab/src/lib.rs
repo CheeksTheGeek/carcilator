@@ -108,6 +108,9 @@ pub struct ElabOptions {
     /// IEEE 1800-2023 clause 20/21 text and value rules where Verilator differs (the `$printtimescale`
     /// layout, ...): false (`--no-lrm-sysio`, implied by `--verilator-compat`) keeps Verilator's.
     pub lrm_sysio: bool,
+    /// `--lrm-strict` (default; off with `--verilator-compat`): string conversions such as `atoi`
+    /// follow IEEE 1800-2023 6.16.9 (no sign, no leading white space).
+    pub lrm_strict: bool,
     /// IEEE 1800-2023 16.14.1 assertion semantics (every attempt evaluated and reported separately, actions
     /// in the Reactive region); false (`--legacy-assertions`, implied by `--verilator-compat`) merges the
     /// attempts that end at one tick and runs in the Active region, as Verilator does. The library
@@ -157,6 +160,7 @@ impl Default for ElabOptions {
             trace: false,
             dump_lrm: false,
             lrm_sysio: true,
+            lrm_strict: true,
             lrm_assertions: true,
             coverage: false,
             coverage_user: false,

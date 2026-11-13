@@ -57,6 +57,7 @@ pub fn elaborate(
             || opts.trace_enabled_saif,
         dump_lrm: opts.flag("dump-lrm"),
         lrm_sysio: opts.flag("lrm-sysio"),
+        lrm_strict: opts.flag("lrm-strict"),
         lrm_assertions: !opts.flag("legacy-assertions"),
         coverage: opts.flag("coverage") || opts.flag("coverage-user"),
         coverage_user: opts.flag("coverage-user"),

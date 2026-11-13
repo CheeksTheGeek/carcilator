@@ -144,7 +144,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             "atoi" | "atohex" | "atooct" | "atobin" => {
                 let s = rd(self);
                 self.set_loc(sp);
+                let lrm = self.cx.mode.lrm_strict;
                 let op = match name {
+                    "atoi" if lrm => StrOp::AtoLrm(10),
+                    "atohex" if lrm => StrOp::AtoLrm(16),
+                    "atooct" if lrm => StrOp::AtoLrm(8),
+                    "atobin" if lrm => StrOp::AtoLrm(2),
                     "atoi" => StrOp::Atoi,
                     "atohex" => StrOp::Atohex,
                     "atooct" => StrOp::Atooct,

@@ -69,8 +69,28 @@ impl<'d> Interp<'d> {
         ids.iter()
             .map(|v| FmtArg {
                 text: match &fr.vals[v.index()] {
-                    val @ (Value::Array(_) | Value::Map(_)) => {
-                        pattern_text(&self.ctx, &self.d.types, val, fr.body.values[*v].ty)
+                    val @ (Value::Array(_) | Value::Map(_)) => pattern_text(
+                        &self.ctx,
+                        &self.d.types,
+                        val,
+                        fr.body.values[*v].ty,
+                        self.d.lrm_pattern,
+                    )
+                    .map(String::into_bytes),
+                    _ => None,
+                },
+                ptext: match &fr.vals[v.index()] {
+                    val @ Value::Bits(_)
+                        if self.d.lrm_pattern
+                            && matches!(
+                                self.d.types.get(fr.body.values[*v].ty),
+                                carc_ir::Type::Bits {
+                                    view: Some(carc_ir::types::PackedView::Struct(_)),
+                                    ..
+                                }
+                            ) =>
+                    {
+                        pattern_text(&self.ctx, &self.d.types, val, fr.body.values[*v].ty, true)
                             .map(String::into_bytes)
                     }
                     _ => None,
@@ -370,6 +390,10 @@ impl<'d> Interp<'d> {
                 }
                 _ => return Err("null object dereference".into()),
             },
+            SysFn::ObjId => match ids.first().map(|v| &fr.vals[v.index()]) {
+                Some(Value::Handle(Some(o))) => Value::u(out_w, Rc::as_ptr(o) as usize as u64),
+                _ => Value::u(out_w, 0),
+            },
             SysFn::ArrEq => {
                 let eq = match (ids.first(), ids.get(1)) {
                     (Some(a), Some(b)) => fr.vals[a.index()] == fr.vals[b.index()],
@@ -505,6 +529,10 @@ impl<'d> Interp<'d> {
                     out_w,
                     carcilator_rt::probdist::dist_packed(kind.code(), seed, a, b),
                 )
+            }
+            SysFn::FinishQuiet => {
+                self.ctx.finish_quiet = true;
+                Value::Void
             }
             SysFn::Finish { level } => {
                 self.do_finish(vd.loc, *level, false);
@@ -713,7 +741,7 @@ impl<'d> Interp<'d> {
                 }
                 Value::Void
             }
-            SysFn::ReadMem { hex } | SysFn::WriteMem { hex } => {
+            SysFn::ReadMem { hex, .. } | SysFn::WriteMem { hex } => {
                 let name =
                     String::from_utf8_lossy(&fr.vals[ids[0].index()].string_bytes()).into_owned();
                 let Some(Arg::Place(p)) = args.get(1) else {
@@ -727,7 +755,8 @@ impl<'d> Interp<'d> {
                 let (start, finish) = (addr(1), addr(2));
                 if matches!(f, SysFn::ReadMem { .. }) {
                     let had_finish = self.finish.is_some();
-                    self.read_mem(fr, &name, p, *hex, start, finish)?;
+                    let lrm = matches!(f, SysFn::ReadMem { lrm: true, .. });
+                    self.read_mem(fr, &name, p, *hex, start, finish, lrm)?;
                     // VL_READMEM_N: the error is `VL_FATAL_MT` (print, `Aborting...`, exit): nothing
                     // after the call runs, so the thread ends here (`$stop` lets its time step go on).
                     if !had_finish && self.finish.is_some() {
@@ -843,13 +872,26 @@ impl<'d> Interp<'d> {
                         .unwrap_or(0) as u32
                 };
                 let (ctl, types) = (arg(0), arg(1));
-                self.ctx.assert_ctl(ctl, types, u32::from(*directives));
+                if ids.len() > 2 {
+                    // a scope list (20.11): the levels, then the targets' hierarchical paths
+                    let targets = ids[3..]
+                        .iter()
+                        .map(|v| {
+                            String::from_utf8_lossy(&fr.vals[v.index()].string_bytes()).into_owned()
+                        })
+                        .collect();
+                    self.ctx
+                        .assert_ctl_scoped(ctl, types, u32::from(*directives), arg(2), targets);
+                } else {
+                    self.ctx.assert_ctl(ctl, types, u32::from(*directives));
+                }
                 Value::u(out_w.max(1), 0)
             }
             SysFn::AssertCtlGet {
                 query,
                 types,
                 directives,
+                label,
             } => {
                 use carcilator_rt::assertctl::AssertQuery as Q;
                 let q = match query {
@@ -860,9 +902,18 @@ impl<'d> Interp<'d> {
                     carc_ir::AssertQuery::FailOn => Q::FailOn,
                     carc_ir::AssertQuery::AnyOn => Q::AnyOn,
                 };
-                let v = self
-                    .ctx
-                    .assert_ctl_get(q, u32::from(*types), u32::from(*directives));
+                let v = if self.d.assert_scoped {
+                    self.ctx.assert_ctl_get_at(
+                        q,
+                        u32::from(*types),
+                        u32::from(*directives),
+                        &scope,
+                        label,
+                    )
+                } else {
+                    self.ctx
+                        .assert_ctl_get(q, u32::from(*types), u32::from(*directives))
+                };
                 Value::u(out_w.max(1), u64::from(v))
             }
             SysFn::System => {
@@ -1099,6 +1150,7 @@ impl<'d> Interp<'d> {
         (start, step)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn read_mem(
         &mut self,
         fr: &Frame<'d>,
@@ -1107,6 +1159,7 @@ impl<'d> Interp<'d> {
         hex: bool,
         start: Option<i64>,
         finish: Option<i64>,
+        lrm: bool,
     ) -> Res<()> {
         let Ok(bytes) = std::fs::read(name) else {
             // VlReadMem::VlReadMem
@@ -1140,6 +1193,17 @@ impl<'d> Interp<'d> {
         let start_u = start.map_or(lsb, |v| v.max(lsb)) as u64;
         let end_u = finish.map_or(u64::MAX, |v| v as u64);
         let mut scan = MemScan::new(&text, hex, start_u, end_u);
+        let arr_hi = match &leaves {
+            Some(ls) => lsb + ls.len() as i64 - 1,
+            None => lsb + i64::from((range.left - range.right).abs()),
+        };
+        let (lo, hi) = match finish {
+            None => (start_u as i64, arr_hi),
+            Some(f) => (
+                (start_u as i64).min(f).max(lsb),
+                (start_u as i64).max(f).min(arr_hi),
+            ),
+        };
         let mut fatal = None;
         while let Some((addr_u, tok, line)) = match scan.get() {
             Ok(v) => v,
@@ -1149,6 +1213,24 @@ impl<'d> Interp<'d> {
             }
         } {
             let addr = addr_u as i64;
+            if lrm && assoc.is_none() && (addr < lo || addr > hi) {
+                // IEEE 1800-2023 21.4: words past the range are dropped and end the load; an `@address`
+                // outside it is an error that ends the load.
+                if scan.last_fresh {
+                    self.ctx.print_warn_error(
+                        "%Error",
+                        FileLine::new(name, line as i32),
+                        "$readmem file address outside the specified range (IEEE 1800-2023 21.4)",
+                    );
+                } else if !scan.any_addr {
+                    self.ctx.print_warn_error(
+                        "%Warning",
+                        FileLine::new(name, line as i32),
+                        "$readmem file has more data than the specified range (IEEE 1800-2023 21.4)",
+                    );
+                }
+                break;
+            }
             let (pos, w) = match &assoc {
                 Some((_, _, _, ew)) => (0, *ew),
                 None => {
@@ -1650,6 +1732,10 @@ struct MemScan<'t> {
     descending: bool,
     addr: u64,
     any_addr: bool,
+    /// An `@address` was read since the last value returned / the address of the value last
+    /// returned came from one.
+    fresh: bool,
+    last_fresh: bool,
     line: u32,
     /// The "file ended before specified final address" warning, once seen.
     warning: Option<(u32, &'static str)>,
@@ -1665,6 +1751,8 @@ impl<'t> MemScan<'t> {
             descending: start > end,
             addr: start,
             any_addr: false,
+            fresh: false,
+            last_fresh: false,
             line: 0, // m_linenum starts at 0 (verilated_types.h)
             warning: None,
         }
@@ -1688,6 +1776,7 @@ impl<'t> MemScan<'t> {
             if in_data && !is_hex4 {
                 self.pos -= 1; // ungetc
                 let a = self.addr;
+                self.last_fresh = std::mem::take(&mut self.fresh);
                 self.addr = if self.descending {
                     a.wrapping_sub(1)
                 } else {
@@ -1715,6 +1804,7 @@ impl<'t> MemScan<'t> {
                 } else if c == b'@' {
                     reading_addr = true;
                     self.any_addr = true;
+                    self.fresh = true;
                     self.addr = 0;
                 } else if reading_addr && is_hex2 {
                     let d = u64::from((c.to_ascii_lowercase() as char).to_digit(16).unwrap_or(0));
@@ -1744,6 +1834,7 @@ impl<'t> MemScan<'t> {
                 "$readmem file ended before specified final address (IEEE 1800-2023 21.4)",
             ));
         }
+        self.last_fresh = in_data && std::mem::take(&mut self.fresh);
         Ok(if in_data {
             Some((self.addr, value, self.line))
         } else {

@@ -31,10 +31,10 @@ The corpus rows (existing sv-tests / Verilator t_* coverage) are not counted her
 | 3 Design and units | 46 / 0 / 4 / 0 / 2 | 46 / 0 / 4 / 0 / 2 |
 | 4 Scheduling semantics | 39 / 0 / 6 / 3 / 17 | 39 / 0 / 6 / 3 / 17 |
 | 5 Lexical conventions | 66 / 0 / 2 / 0 / 5 | 66 / 0 / 2 / 0 / 5 |
-| 6 Data types | 203 / 1 / 4 / 7 / 7 | 203 / 1 / 4 / 7 / 7 |
+| 6 Data types | 254 / 9 / 3 / 0 / 7 | 254 / 9 / 3 / 0 / 7 |
 | 7 Aggregate data types | 196 / 0 / 2 / 0 / 0 | 196 / 0 / 2 / 0 / 0 |
-| 8 Classes | 65 / 0 / 13 / 3 / 4 | 65 / 0 / 13 / 3 / 4 |
-| 9 Processes | 64 / 1 / 10 / 2 / 6 | 64 / 1 / 10 / 2 / 6 |
+| 8 Classes | 115 / 3 / 1 / 0 / 4 | 115 / 3 / 1 / 0 / 4 |
+| 9 Processes | 122 / 6 / 1 / 0 / 6 | 122 / 6 / 1 / 0 / 6 |
 | 10 Assignments | 56 / 0 / 10 / 0 / 5 | 56 / 0 / 10 / 0 / 5 |
 | 11 Operators and expressions | 190 / 1 / 4 / 0 / 6 | 190 / 1 / 4 / 0 / 6 |
 | 12 Procedural statements | 73 / 0 / 1 / 0 / 3 | 73 / 0 / 1 / 0 / 3 |

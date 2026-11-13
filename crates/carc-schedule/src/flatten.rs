@@ -685,6 +685,11 @@ impl<'a> Flattener<'a> {
                         {
                             *fmt = rewrite_m(fmt, &suffix);
                         }
+                        // A scoped assertion control (20.11) names the instance below the top: the
+                        // label carries the path, `<path>\u{1}<label>` (`assert_ctl_get_at`).
+                        SysFn::AssertCtlGet { label, .. } if !suffix.is_empty() => {
+                            *label = format!("{}\u{1}{label}", suffix.trim_start_matches('.'));
+                        }
                         // The per-instance FSM coverage report (`covpts::op::PT_FSM` = 68) names its
                         // instance by the path below the top, which the runtime appends to the top.
                         SysFn::Cov { op: 68, text } if !suffix.is_empty() => {

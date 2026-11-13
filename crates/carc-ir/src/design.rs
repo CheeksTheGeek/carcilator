@@ -106,6 +106,67 @@ pub struct Design {
     /// ([`Design::scan_assert_scoped`]); without it every check reads the one global state.
     #[serde(default)]
     pub assert_scoped: bool,
+    /// Static VPI objects the IR does not keep (`--vpi`, IEEE 1800-2023 clause 37): typespecs,
+    /// typedefs, named events, tasks and functions, clocking blocks, ... See [`VpiMeta`].
+    #[serde(default)]
+    pub vpi: VpiMeta,
+}
+
+/// One static VPI object (clause 37): its class, name, integer and string properties, single
+/// relations and iterations. Relations name other objects of [`VpiMeta::objs`] by index.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default, PartialEq, Eq, Debug)]
+pub struct VpiObj {
+    /// `vpiType`.
+    pub ty: i32,
+    /// `vpiName`; `None` is NULL (clause 37.25 detail 1: built-in types have no name).
+    pub name: Option<String>,
+    /// Integer properties `(property, value)`.
+    pub ints: Vec<(i32, i32)>,
+    /// String properties other than the name `(property, value)`.
+    pub strs: Vec<(i32, String)>,
+    /// One-to-one relations `(vpi_handle type, target)`.
+    pub rels: Vec<(i32, u32)>,
+    /// One-to-many relations `(vpi_iterate type, targets)`.
+    pub iters: Vec<(i32, Vec<u32>)>,
+    /// Declared ranges `(left, right)`, leftmost first (`vpiRange` iteration); `(i32::MIN,
+    /// i32::MIN)` is an empty range (a dynamic dimension, clause 37.22).
+    pub ranges: Vec<(i32, i32)>,
+}
+
+/// An object listed in a scope: `vpi_iterate(iter, scope)` returns it.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default, PartialEq, Eq, Debug)]
+pub struct VpiItem {
+    /// The definition that declares it.
+    pub def: u32,
+    /// Generate prefix of the declaring scope relative to the body (`""`, `"g[0]."`).
+    pub scope: String,
+    /// The `vpi_iterate` type it is returned for.
+    pub iter: i32,
+    /// Index into [`VpiMeta::objs`]; for `iter == -1` (a scope marker) the `vpiType` of the scope
+    /// named by `scope` (a named block, task, function or clocking block, clause 37.12).
+    pub obj: u32,
+}
+
+/// Static VPI objects of the design (`--vpi` only; empty otherwise).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default, PartialEq, Eq, Debug)]
+pub struct VpiMeta {
+    /// The objects.
+    pub objs: Vec<VpiObj>,
+    /// Which scope lists which object.
+    pub items: Vec<VpiItem>,
+    /// Port connections that are a whole variable or net of the parent (`vpiHighConn`).
+    pub conns: Vec<VpiConn>,
+}
+
+/// An instance port connected to a plain variable or net of the parent scope.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default, PartialEq, Eq, Debug)]
+pub struct VpiConn {
+    /// The child instance.
+    pub inst: u32,
+    /// The port of the child.
+    pub port: String,
+    /// The variable, as the parent's table names it (`g[0].v` inside a generate block).
+    pub var: String,
 }
 
 /// Seeds of the static processes and initializer objects of a design whose hierarchy was merged
@@ -226,6 +287,7 @@ impl Design {
             static_rng: None,
             lrm_pattern: false,
             assert_scoped: false,
+            vpi: VpiMeta::default(),
         }
     }
 
@@ -1100,6 +1162,12 @@ pub struct VarAttrs {
     /// unions (`vpi_kind` 12/13): the IR type keeps only the width.
     #[serde(default)]
     pub vpi_packed: Vec<(i32, i32)>,
+    /// A `localparam` (`vpiLocalParam`, clause 37.28; `--vpi` only).
+    #[serde(default)]
+    pub vpi_local: bool,
+    /// The variable's typespec (`--vpi`): index into [`VpiMeta::objs`].
+    #[serde(default)]
+    pub vpi_ts: Option<u32>,
     /// Declared `time` (1) or `realtime` (2): the VCD `var_type` keyword of clause 21.7.2.1 (the
     /// IR types of `time` and `realtime` are the same as `logic [63:0]` and `real`).
     pub vcd_kw: u8,

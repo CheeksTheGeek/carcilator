@@ -51,6 +51,15 @@ pub enum Kind {
         time: u64,
         reason: i32,
     },
+    /// An assertion callback (`vpi_register_assertion_cb`, or an assertion system reason).
+    ACb(u64),
+    /// A time queue object (`vpiTimeQueue`, 37.81): a time with queued events.
+    TimeQ(u64),
+    /// The iterator over the time queue.
+    TimeIter {
+        items: Vec<u64>,
+        pos: usize,
+    },
     Range {
         left: i32,
         right: i32,
@@ -92,12 +101,23 @@ pub enum Kind {
     },
     /// Ports of a scope.
     PortIter {
-        items: Vec<usize>,
+        scope: usize,
+        items: Vec<PortRef>,
         pos: usize,
     },
     /// Scopes and generate scope arrays (`vpiInternalScope`).
     MixIter {
         items: Vec<MixItem>,
+        pos: usize,
+    },
+    /// A static clause-37 object (`Table::objs`); `scope` is the table scope it was reached from.
+    Obj {
+        obj: u32,
+        scope: usize,
+    },
+    /// An iteration over static objects.
+    ObjIter {
+        items: Vec<(u32, usize)>,
         pos: usize,
     },
     /// A call of a user system task or function (`vpiSysFuncCall`/`vpiSysTaskCall`): the call
@@ -115,6 +135,14 @@ pub enum Kind {
     },
     /// A registered user system task/function (`vpiUserSystf`): index of the registration.
     UserSystf(usize),
+}
+
+/// A port of a scope: a table variable, or a static port object (`ref`, interface and modport
+/// ports, which have no variable of their own).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortRef {
+    Var(usize),
+    Obj(u32),
 }
 
 /// One result of a `vpiInternalScope` iteration.
@@ -159,6 +187,59 @@ pub fn gen_arrays(parent: usize) -> Vec<MixItem> {
     out
 }
 
+/// The instance arrays (`vpiModuleArray`/`vpiInterfaceArray`, clause 37.11) directly under `parent`.
+pub fn inst_arrays(parent: usize) -> Vec<MixItem> {
+    let mut out: Vec<MixItem> = Vec::new();
+    let Some(t) = vpi::table() else { return out };
+    for c in scope_children(Some(parent)) {
+        if !matches!(t.scopes[c].kind, ScopeKind::Module | ScopeKind::Interface) {
+            continue;
+        }
+        if let Some((b, _)) = gen_index(last_component(&t.scopes[c].name))
+            && !out
+                .iter()
+                .any(|m| matches!(m, MixItem::Arr(_, x) if x == b))
+        {
+            out.push(MixItem::Arr(parent, b.to_owned()));
+        }
+    }
+    out
+}
+
+/// The declared range of the instance array `parent.base`, left bound first (37.11); the indices
+/// of its elements when the design did not record it.
+pub fn array_range(parent: usize, base: &str) -> Option<(i32, i32)> {
+    let t = vpi::table()?;
+    if arr_type(parent, base) != vpiGenScopeArray {
+        let full = format!("{}.{base}", t.scopes[parent].name);
+        if let Some(&(l, r)) = t
+            .items
+            .iter()
+            .find(|(n, i, _)| *i == -6 && *n == full)
+            .and_then(|(_, _, o)| t.objs[*o as usize].ranges.first())
+        {
+            return Some((l, r));
+        }
+    }
+    let ix = gen_array_indices(parent, base);
+    Some((*ix.first()? as i32, *ix.last()? as i32))
+}
+
+/// `vpiType` of the array `parent.base`: an instance array or a generate scope array.
+pub fn arr_type(parent: usize, base: &str) -> i32 {
+    let Some(t) = vpi::table() else {
+        return vpiGenScopeArray;
+    };
+    match gen_array_scopes(parent, base)
+        .first()
+        .map(|&c| t.scopes[c].kind)
+    {
+        Some(ScopeKind::Module) => vpiModuleArray,
+        Some(ScopeKind::Interface) => vpiInterfaceArray,
+        _ => vpiGenScopeArray,
+    }
+}
+
 /// The scopes of the generate scope array `parent.base`, by ascending index.
 pub fn gen_array_scopes(parent: usize, base: &str) -> Vec<usize> {
     let Some(t) = vpi::table() else {
@@ -168,7 +249,7 @@ pub fn gen_array_scopes(parent: usize, base: &str) -> Vec<usize> {
         .into_iter()
         .filter_map(|c| {
             let (b, i) = gen_index(last_component(&t.scopes[c].name))?;
-            (b == base && t.scopes[c].kind == ScopeKind::Other).then_some((i, c))
+            (b == base).then_some((i, c))
         })
         .collect();
     v.sort();
@@ -186,6 +267,55 @@ pub fn scope_ports(s: usize) -> Vec<usize> {
             v.scope == s && v.dir != vpi::Dir::None && !v.param && !v.name.contains('.')
         })
         .collect()
+}
+
+/// Every port of scope `s` in port order (`vpiPortIndex`): the port variables and the static
+/// ports (`ref`, interface, modport) at the positions the declaration gave them.
+pub fn scope_port_list(s: usize) -> Vec<PortRef> {
+    let Some(t) = vpi::table() else {
+        return Vec::new();
+    };
+    let sname = &t.scopes[s].name;
+    let mut extra: Vec<(i32, u32)> = t
+        .items
+        .iter()
+        .filter(|(n, i, _)| *i == vpiPort && n == sname)
+        .map(|(_, _, o)| {
+            let idx = t.objs[*o as usize]
+                .ints
+                .iter()
+                .find(|p| p.0 == vpiPortIndex)
+                .map_or(0, |p| p.1);
+            (idx, *o)
+        })
+        .collect();
+    extra.sort_unstable();
+    let mut vars = scope_ports(s)
+        .into_iter()
+        .filter(|&v| {
+            !extra
+                .iter()
+                .any(|&(_, o)| t.objs[o as usize].name.as_deref() == Some(t.vars[v].name.as_str()))
+        })
+        .collect::<Vec<_>>()
+        .into_iter();
+    let mut out = Vec::new();
+    let mut ex = extra.into_iter().peekable();
+    loop {
+        if let Some(&(idx, o)) = ex.peek()
+            && (idx as usize) <= out.len()
+        {
+            out.push(PortRef::Obj(o));
+            ex.next();
+        } else if let Some(v) = vars.next() {
+            out.push(PortRef::Var(v));
+        } else if let Some((_, o)) = ex.next() {
+            out.push(PortRef::Obj(o));
+        } else {
+            break;
+        }
+    }
+    out
 }
 
 /// The indices of the generate scope array `parent.base`, ascending.
@@ -462,6 +592,27 @@ pub fn scope_vpi_type(k: ScopeKind) -> i32 {
         ScopeKind::Interface => vpiInterface,
         _ => vpiGenScope,
     }
+}
+
+/// The `vpiType` of table scope `s`: a module, an interface, a named block, task, function or
+/// clocking block (37.12, from the scope markers), or a generate scope.
+pub fn scope_type(t: &vpi::Table, s: usize) -> i32 {
+    let sc = &t.scopes[s];
+    if sc.kind == ScopeKind::Module
+        && t.scope_ty
+            .iter()
+            .any(|(n, ty)| *n == sc.name && *ty == vpiProgram)
+    {
+        return vpiProgram;
+    }
+    if sc.kind == ScopeKind::Block {
+        return t
+            .scope_ty
+            .iter()
+            .find(|(n, _)| *n == sc.name)
+            .map_or(vpiGenScope, |(_, ty)| *ty);
+    }
+    scope_vpi_type(sc.kind)
 }
 
 /// `VerilatedImp::scopeFind`.
@@ -969,6 +1120,7 @@ fn hook_start() {
     run_startup_routines();
     crate::systf::compile_all();
     call_cbs(cbEndOfCompile);
+    crate::assertion::start();
     call_cbs(cbStartOfSimulation);
 }
 
@@ -1002,6 +1154,7 @@ fn hook_read_only() {
 
 fn hook_end() {
     call_cbs(cbEndOfSimulation);
+    crate::assertion::end();
 }
 
 /// The executable's own `vlog_startup_routines` (`extern "C" void (*vlog_startup_routines[])()`
@@ -1034,6 +1187,8 @@ pub fn install() {
         deadline: cb_next_deadline,
         end: hook_end,
         systf: crate::systf::call,
+        assert_event: crate::assertion::event,
+        assert_query: crate::assertion::query,
     });
 }
 
@@ -1283,6 +1438,7 @@ pub enum Found {
     Scope(usize),
     /// A generate scope array `(parent scope, base name)`.
     GenArr(usize, String),
+    Obj(u32, usize),
     /// A variable, possibly indexed or part-selected.
     Var(VarH),
 }
@@ -1347,10 +1503,14 @@ pub fn lookup(name: &str, within: Within<'_>) -> Option<Found> {
     }
     let (si, mut basename) = found?;
     let parsed = parse_indices(&mut basename);
-    let vi = t
+    let Some(vi) = t
         .vars
         .iter()
-        .position(|v| v.scope == si && v.name == basename)?;
+        .position(|v| v.scope == si && v.name == basename)
+    else {
+        // A class or virtual interface variable, a named event, ...: a static object.
+        return crate::meta::by_name(&t, si, &basename).map(|o| Found::Obj(o, si));
+    };
     let mut h = var_h(vi)?;
     if let Some((idx, range)) = parsed {
         if !idx.is_empty() {
@@ -1371,10 +1531,15 @@ pub fn scope_vars(s: usize) -> Vec<usize> {
         return Vec::new();
     };
     let mut items: Vec<usize> = (0..t.vars.len())
-        .filter(|&i| t.vars[i].scope == s && !t.vars[i].name.contains('.'))
+        .filter(|&i| t.vars[i].scope == s && !t.vars[i].name.contains('.') && !internal(&t, i))
         .collect();
     items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));
     items
+}
+
+/// Compiler-generated variables (`__Vassert1_kill`, `__Vsampled3`) are not objects of the design (`--lrm-vpi`).
+fn internal(t: &vpi::Table, i: usize) -> bool {
+    t.lrm && t.vars[i].name.starts_with("__V")
 }
 
 /// Indices of the variables of scope `s` that `vpi_iterate(ty, scope)` lists, by name.
@@ -1384,7 +1549,10 @@ pub fn scope_vars_of(s: usize, ty: i32) -> Vec<usize> {
     };
     let mut items: Vec<usize> = (0..t.vars.len())
         .filter(|&i| {
-            t.vars[i].scope == s && !t.vars[i].name.contains('.') && iterates_as(ty, &t.vars[i])
+            t.vars[i].scope == s
+                && !t.vars[i].name.contains('.')
+                && !internal(&t, i)
+                && iterates_as(ty, &t.vars[i])
         })
         .collect();
     items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));

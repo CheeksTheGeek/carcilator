@@ -6,7 +6,7 @@
 
 extern int carc_vpi_print(const char *text);
 extern int carc_vpi_mcd_print(unsigned mcd, const char *text);
-extern int carc_vpi_control_impl(int operation);
+extern int carc_vpi_control_impl(int operation, void *a1, void *a2, int a3);
 
 static char *carc_vformat(const char *fmt, va_list ap) {
     va_list ap2;
@@ -56,8 +56,25 @@ int vpi_mcd_printf(unsigned mcd, char *fmt, ...) {
     return n;
 }
 
-/* `vpi_control(operation, ...)`: Verilator reads no extra arguments. */
-int vpi_control(int operation, ...) { return carc_vpi_control_impl(operation); }
+/* `vpi_control(operation, ...)`: only the assertion controls (39.5, operations 620-648 except the
+ * step constant 626) take arguments: an assertion or scope handle, and for vpiAssertionKill and the
+ * step controls an attempt start time and a step mode. */
+int vpi_control(int operation, ...) {
+    va_list ap;
+    void *a1 = 0, *a2 = 0;
+    int a3 = 0;
+    va_start(ap, operation);
+    if (operation >= 620 && operation <= 648 && operation != 626) {
+        a1 = va_arg(ap, void *);
+        if (operation == 623 || operation == 624 || operation == 625) {
+            a2 = va_arg(ap, void *);
+            if (operation == 624)
+                a3 = va_arg(ap, int);
+        }
+    }
+    va_end(ap);
+    return carc_vpi_control_impl(operation, a1, a2, a3);
+}
 
 extern void carc_vpi_unimp(const char *name);
 

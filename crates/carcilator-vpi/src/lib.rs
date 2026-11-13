@@ -24,8 +24,10 @@
 
 pub mod api;
 pub mod array;
+mod assertion;
 mod core;
 pub mod ffi;
+mod meta;
 mod names;
 pub mod shim;
 pub mod sim;

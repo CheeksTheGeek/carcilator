@@ -307,6 +307,112 @@ const MEMBER_HELPERS: &str = "unsafe fn vpi_get_none(_w: *const (), _e: usize) -
 
 /// The `vpi_register` function: scopes of every instance and the public variables of the top
 /// instance that the emitted `World` can reach.
+/// Full name of every instance, by instance index (the names `walk` gives the table scopes).
+fn scope_full_names(d: &Design, top_scope: &str) -> Vec<(usize, String)> {
+    fn go(
+        d: &Design,
+        i: carc_ir::InstId,
+        prefix: Option<&str>,
+        top: &str,
+        out: &mut Vec<(usize, String)>,
+    ) {
+        let inst = &d.insts[i];
+        let name = match prefix {
+            None => top.to_string(),
+            Some(p) => format!("{p}.{}", inst.name.as_str()),
+        };
+        out.push((i.index(), name.clone()));
+        for &c in &inst.children {
+            go(d, c, Some(&name), top, out);
+        }
+    }
+    let mut out = Vec::new();
+    go(d, d.tops[0], None, top_scope, &mut out);
+    out
+}
+
+/// The static objects (`Design::vpi`): the pool, and which scope lists which object.
+fn meta_code(d: &Design, scope_names: &[(usize, String)], s: &mut String) {
+    for o in &d.vpi.objs {
+        let name = match &o.name {
+            Some(n) => format!("Some({n:?}.to_string())"),
+            None => "None".to_string(),
+        };
+        let strs: Vec<String> = o
+            .strs
+            .iter()
+            .map(|(k, v)| format!("({k}, {v:?}.to_string())"))
+            .collect();
+        let iters: Vec<String> = o
+            .iters
+            .iter()
+            .map(|(k, v)| format!("({k}, vec!{v:?})"))
+            .collect();
+        let _ = writeln!(
+            s,
+            "    t.objs.push(carcilator_rt::native::vpi::ObjInfo {{ ty: {}, name: {name}, ints: vec!{:?}, strs: vec![{}], rels: vec!{:?}, iters: vec![{}], ranges: vec!{:?} }});",
+            o.ty,
+            o.ints,
+            strs.join(", "),
+            o.rels,
+            iters.join(", "),
+            o.ranges
+        );
+    }
+    for c in &d.vpi.conns {
+        if let Some((_, name)) = scope_names.iter().find(|(ii, _)| *ii == c.inst as usize) {
+            // `@<instance>`: an interface port's interface, as that instance's scope name.
+            let var = match c
+                .var
+                .strip_prefix('@')
+                .and_then(|n| n.parse::<usize>().ok())
+            {
+                Some(n) => match scope_names.iter().find(|(ii, _)| *ii == n) {
+                    Some((_, t)) => format!("@{t}"),
+                    None => continue,
+                },
+                None => c.var.clone(),
+            };
+            let _ = writeln!(
+                s,
+                "    t.conns.push(({name:?}.to_string(), {:?}.to_string(), {var:?}.to_string()));",
+                c.port
+            );
+        }
+    }
+    for it in &d.vpi.items {
+        for (ii, name) in scope_names {
+            if d.insts[carc_ir::InstId::new(*ii)].def.index() != it.def as usize {
+                continue;
+            }
+            let full = match it.scope.trim_end_matches('.') {
+                "" => name.clone(),
+                p => format!("{name}.{p}"),
+            };
+            if it.iter == -5 {
+                let _ = writeln!(
+                    s,
+                    "    t.drivers.push(({:?}.to_string(), {}));",
+                    format!("{name}.{}", it.scope),
+                    it.obj
+                );
+            } else if it.iter == -1 || it.iter == -4 {
+                let _ = writeln!(
+                    s,
+                    "    t.scope_ty.push(({full:?}.to_string(), {}));",
+                    it.obj
+                );
+            } else {
+                let _ = writeln!(
+                    s,
+                    "    t.items.push(({full:?}.to_string(), {}, {}));",
+                    it.iter, it.obj
+                );
+            }
+        }
+    }
+}
+
 fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
     let mut s = String::from(
         "fn vpi_register() {\n    use carcilator_rt::native::vpi::{Dir, ScopeInfo, ScopeKind, SystfArg, Table, VarInfo, VarKind as VK};\n    let mut t = Table::default();\n",
@@ -347,6 +453,7 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
     let mut n = 0usize;
     let mut scope_of = Vec::new();
     walk(d, d.tops[0], None, top_scope, &mut s, &mut n, &mut scope_of);
+    let scope_names = scope_full_names(d, top_scope);
     let mut fns = String::new();
     // First kernel cell of each instance (`hier.rs`: cells are numbered instance by instance).
     let mut cellbase = Vec::new();
@@ -447,7 +554,22 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
             };
             let (key, fld, cell, sc) = (&slot.key, &slot.field, slot.cell, slot.scope);
             if let Type::Struct { .. } = d.types.get(var.ty) {
+                let first = s.len();
                 struct_var(d, &slot, var.name.as_str(), var.ty, dir, &mut s, &mut fns);
+                // The struct variable is the first table entry `struct_var` makes (its members follow).
+                if let Some(ts) = var.attrs.vpi_ts
+                    && let Some(at) = s[first..].find("t.vars.push(")
+                {
+                    let end = first
+                        + at
+                        + s[first + at..]
+                            .find('\n')
+                            .map_or(s.len() - first - at, |e| e + 1);
+                    s.insert_str(
+                        end,
+                        &format!("    t.var_ts.push((t.vars.len() - 1, {ts}));\n"),
+                    );
+                }
                 continue;
             }
             if matches!(d.types.get(var.ty), Type::String)
@@ -465,6 +587,9 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
                     var.name.as_str(),
                     var.attrs.public_rd
                 );
+                if let Some(ts) = var.attrs.vpi_ts {
+                    let _ = writeln!(s, "    t.var_ts.push((t.vars.len() - 1, {ts}));");
+                }
                 continue;
             }
             let Some(mut sh) = shape(d, var.ty) else {
@@ -584,6 +709,9 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
                 dims(&sh.packed),
                 dims(&sh.unpacked)
             );
+            if let Some(ts) = var.attrs.vpi_ts {
+                let _ = writeln!(s, "    t.var_ts.push((t.vars.len() - 1, {ts}));");
+            }
             if lrm && sh.unpacked.is_empty() && !sh.real && matches!(vpi_kind(var), 10 | 11) {
                 let mut n = 0usize;
                 packed_members(
@@ -691,8 +819,15 @@ fn table_code(d: &Design, main_rs: &str, top_scope: &str, lrm: bool) -> String {
                 dims(&packed),
                 dims(&unpacked)
             );
+            if let Some(ts) = var.attrs.vpi_ts {
+                let _ = writeln!(s, "    t.var_ts.push((t.vars.len() - 1, {ts}));");
+            }
+            if var.attrs.vpi_local {
+                let _ = writeln!(s, "    t.local_params.push(t.vars.len() - 1);");
+            }
         }
     }
+    meta_code(d, &scope_names, &mut s);
     for site in &d.systf {
         let args: Vec<String> = site
             .args

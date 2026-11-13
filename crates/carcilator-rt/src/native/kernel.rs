@@ -3459,11 +3459,23 @@ impl<W> Kernel<W> {
 
     /// The raw pointers VPI code reaches the running model through.
     fn vpi_access(&mut self, w: &mut W) -> super::vpi::Access {
+        super::vpi::set_times(Self::vpi_times);
         super::vpi::Access {
             w: (w as *mut W).cast(),
             k: (self as *mut Self).cast(),
             ctx: &mut self.ctx as *mut Context,
         }
+    }
+
+    /// Times of the queued delayed events, ascending (the VPI time queue, 37.81).
+    fn vpi_times(k: *const ()) -> Vec<u64> {
+        // SAFETY: `k` is the kernel `vpi_access` published.
+        let k = unsafe { &*(k as *const Self) };
+        let mut v: Vec<u64> = k.timeq.iter().map(|e| e.t).collect();
+        v.extend(k.ticks.iter().filter(|t| t.at != u64::MAX).map(|t| t.at));
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 
     fn eval_timed_inner(&mut self, w: &mut W) {
@@ -3555,6 +3567,7 @@ impl<W> Kernel<W> {
     pub fn run_vpi(&mut self, w: &mut W, hooks: super::vpi::Hooks) -> Exit {
         self.flush_guards(w);
         use super::vpi::{Access, with_access};
+        super::vpi::set_times(Self::vpi_times);
         let acc = Access {
             w: (w as *mut W).cast(),
             k: (self as *mut Self).cast(),

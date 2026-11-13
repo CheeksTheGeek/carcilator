@@ -31,6 +31,9 @@ pub enum ScopeKind {
     Package,
     /// `SCOPE_OTHER` (generate block, named block).
     Other,
+    /// A scope that is not a generate block: a named block, task, function or clocking block
+    /// (clause 37.12). Its `vpiType` is in [`Table::scope_ty`].
+    Block,
 }
 
 /// One scope (`VerilatedScope`).
@@ -129,6 +132,40 @@ pub struct Table {
     pub vars: Vec<VarInfo>,
     /// Call sites of user system tasks and functions (IEEE 1800-2023 36.5).
     pub systf: Vec<SystfSite>,
+    /// Static objects of clause 37 the variables and scopes do not cover (typespecs, typedefs, ...).
+    pub objs: Vec<ObjInfo>,
+    /// `(scope name, vpi_iterate type, object)`: which scope returns which object.
+    pub items: Vec<(String, i32, u32)>,
+    /// `(variable index, typespec object)`: the `vpiTypespec` of a variable or parameter.
+    pub var_ts: Vec<(usize, u32)>,
+    /// `(full scope name, vpiType)` of the scopes that are named blocks, tasks, functions and
+    /// clocking blocks (clause 37.12); [`register_table`] makes them [`ScopeKind::Block`] scopes.
+    pub scope_ty: Vec<(String, i32)>,
+    /// `(full variable name, continuous assignment object)`: what drives a variable (`vpiDriver`).
+    pub drivers: Vec<(String, u32)>,
+    /// `(child scope name, port, parent variable)`: ports connected to a whole variable (`vpiHighConn`).
+    pub conns: Vec<(String, String, String)>,
+    /// Parameters that are `localparam` (`vpiLocalParam`), by variable index.
+    pub local_params: Vec<usize>,
+}
+
+/// One static object of clause 37 (see `carc_ir::VpiObj`).
+#[derive(Clone, Default, Debug)]
+pub struct ObjInfo {
+    /// `vpiType`.
+    pub ty: i32,
+    /// `vpiName` (`None`: NULL).
+    pub name: Option<String>,
+    /// Integer properties.
+    pub ints: Vec<(i32, i32)>,
+    /// String properties.
+    pub strs: Vec<(i32, String)>,
+    /// One-to-one relations.
+    pub rels: Vec<(i32, u32)>,
+    /// One-to-many relations.
+    pub iters: Vec<(i32, Vec<u32>)>,
+    /// Declared ranges; `(i32::MIN, i32::MIN)` is an empty range.
+    pub ranges: Vec<(i32, i32)>,
 }
 
 /// One call of a user system task or function in the source.
@@ -179,6 +216,30 @@ pub struct Hooks {
     /// A call of a user system task or function: `(site, calling scope, argument values)`; the
     /// result is the function value (32 bits).
     pub systf: fn(usize, &str, &[BitVec]) -> BitVec,
+    /// An assertion event of the generated code: `(instance scope, assertion object, event)`
+    /// (start, success, vacuous success, failure; 39.4.2).
+    pub assert_event: fn(&str, u32, u32),
+    /// A control query of an assertion: `(instance scope, assertion object, query)`; start allowed,
+    /// pass / vacuous / fail action enabled (1 or 0), or the kill counter (39.5).
+    pub assert_query: fn(&str, u32, u32) -> u32,
+}
+
+/// Tell the VPI layer assertion `obj` of `scope` had `ev`.
+#[inline(never)]
+pub fn assert_event(scope: &str, obj: u32, ev: u32) {
+    if let Some(h) = hooks() {
+        (h.assert_event)(scope, obj, ev);
+    }
+}
+
+/// Ask the VPI layer a control question of assertion `obj` of `scope` (1 when there is no layer;
+/// the kill counter, query 4, is 0).
+#[inline(never)]
+pub fn assert_query(scope: &str, obj: u32, q: u32) -> u32 {
+    match hooks() {
+        Some(h) => (h.assert_query)(scope, obj, q),
+        None => u32::from(q != 4),
+    }
 }
 
 /// Run the user system task or function of call site `site` (`calltf`); zero without a VPI layer.
@@ -201,15 +262,34 @@ pub struct Access {
     pub ctx: *mut Context,
 }
 
+/// Lists the times of a kernel's delayed events.
+pub type TimesFn = fn(*const ()) -> Vec<u64>;
+
+/// Tell the VPI layer how to list the times of the delayed events of the kernel in
+/// [`Access::k`] (ascending, without repeats): the VPI time queue (37.81).
+pub fn set_times(f: TimesFn) {
+    TIMES.with(|c| c.set(Some(f)));
+}
+
+/// The times of the delayed events still queued, ascending (empty without a running kernel).
+pub fn queued_times() -> Vec<u64> {
+    match (access(), TIMES.with(Cell::get)) {
+        (Some(a), Some(f)) => f(a.k),
+        _ => Vec::new(),
+    }
+}
+
 thread_local! {
     static TABLE: RefCell<Option<Rc<Table>>> = const { RefCell::new(None) };
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
     static ACCESS: Cell<Option<Access>> = const { Cell::new(None) };
+    static TIMES: Cell<Option<TimesFn>> = const { Cell::new(None) };
 }
 
 /// Register the model's scopes and variables (generated `make`).
 pub fn register_table(mut t: Table) {
     split_generate_scopes(&mut t);
+    apply_scope_markers(&mut t);
     TABLE.with(|c| *c.borrow_mut() = Some(Rc::new(t)));
 }
 
@@ -255,6 +335,36 @@ fn split_generate_scopes(t: &mut Table) {
             t.vars[vi].scope = cur;
             t.vars[vi].name = name[p + 1..].to_string();
         }
+    }
+}
+
+/// Named blocks, tasks, functions and clocking blocks are scopes (clause 37.12) even when they
+/// hold no public variable: make the marked scopes exist and keep them out of the generate scopes.
+fn apply_scope_markers(t: &mut Table) {
+    let mut marks = t.scope_ty.clone();
+    marks.sort_by_key(|(n, _)| n.matches('.').count());
+    for (full, ty) in marks {
+        // A program stays an instance scope (`vpiProgram` is only its class).
+        if ty == 602 {
+            continue;
+        }
+        if let Some(i) = t.scopes.iter().position(|s| s.name == full) {
+            t.scopes[i].kind = ScopeKind::Block;
+            continue;
+        }
+        let Some((pre, _)) = full.rsplit_once('.') else {
+            continue;
+        };
+        let Some(p) = t.scopes.iter().position(|s| s.name == pre) else {
+            continue;
+        };
+        let timeunit = t.scopes[p].timeunit;
+        t.scopes.push(ScopeInfo {
+            name: full,
+            defname: String::new(),
+            timeunit,
+            kind: ScopeKind::Block,
+        });
     }
 }
 
@@ -440,6 +550,7 @@ mod tests {
             scopes: vec![scope("top.sub"), scope("top"), scope("TOP")],
             vars: vec![var(1, "port_o"), var(1, "PARAM"), var(0, "x"), var(2, "p")],
             systf: Vec::new(),
+            ..Table::default()
         });
         let text = scopes_dump_text();
         let norm: String = text

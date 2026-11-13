@@ -1,0 +1,10 @@
+PASS 37.11.instance-array-declared-descending
+PASS 37.18.packed-ascending-range
+PASS 37.18.unpacked-array-range
+PASS 37.18.array-var-lr
+PASS 37.18.two-dims
+PASS 37.17.net-ascending
+PASS 37.17.net-array-range
+PASS 37.27.event-array-range
+PASS 37.25.typedef-ascending
+PASS 37.25.unpacked-typedef-range

@@ -15,6 +15,7 @@ use carc_ir::{
     VarAttrs, VarId, VarKind, WriteKind,
 };
 mod dpi_import;
+mod vpimeta;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use sv_lang::{Expression, Symbol as SSym, SymbolId};
@@ -211,6 +212,9 @@ pub(crate) struct DefInfo<'d> {
     pub user_res: Vec<(VarId, SSym<'d>, Vec<VarId>)>,
     /// Item index of a driver of such a net to the net's symbol and its hidden driver variable.
     pub user_drv: HashMap<usize, (SymbolId, VarId)>,
+    /// `--vpi`: the assertion object (`VpiMeta::objs` index) of the statement at `(line, column)`,
+    /// so the lowering of a concurrent assertion can report to the VPI layer (39.4).
+    pub vpi_assert: HashMap<(u32, u32), u32>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -801,6 +805,10 @@ struct P1<'d> {
     classes: ClassSet<'d>,
     /// Block-local statics named by a hierarchical reference somewhere ([`hier_block_vars`]).
     hier_block_vars: HashSet<(String, String)>,
+    /// Typespec objects already built, by typedef symbol (`--vpi`).
+    vpi_memo: HashMap<String, u32>,
+    /// Interface port connections `(instance, port, interface instance symbol)` still to resolve.
+    vpi_ifc_pending: Vec<(carc_ir::InstId, String, sv_lang::SymbolId)>,
 }
 
 impl<'d> P1<'d> {
@@ -907,6 +915,7 @@ impl<'d> P1<'d> {
                     free_vars: HashMap::new(),
                     user_res: Vec::new(),
                     user_drv: HashMap::new(),
+                    vpi_assert: HashMap::new(),
                 });
                 (i, true)
             }
@@ -932,6 +941,9 @@ impl<'d> P1<'d> {
             let nm = inst_name(m, &prefix);
             let child = self.visit(m, nm, Some(iid));
             if let Some(c) = child {
+                if self.mode.vpi {
+                    self.vpi_conns(m, c, body);
+                }
                 let ci = self.out.insts[c].def.index();
                 self.out.insts[iid].children.push(c);
                 if is_new {
@@ -996,6 +1008,9 @@ impl<'d> P1<'d> {
     }
 
     fn collect_def(&mut self, di: usize, body: SSym<'d>, members: &[(SSym<'d>, String)]) {
+        if self.mode.vpi {
+            self.vpi_collect(di, body, members);
+        }
         let mut dirs: HashMap<String, PortDir> = HashMap::new();
         let mut port_order: Vec<String> = Vec::new();
         let mut port_inits: HashMap<String, Expression<'d>> = HashMap::new();
@@ -1186,7 +1201,15 @@ impl<'d> P1<'d> {
                             lifetime: Lifetime::Static,
                         },
                     };
+                    let vpi_ts = if self.mode.vpi {
+                        m.declared_type()
+                            .or_else(|| m.value_type())
+                            .map(|t| self.vpi_ts(t))
+                    } else {
+                        None
+                    };
                     let attrs = VarAttrs {
+                        vpi_ts,
                         vcd_range: m
                             .declared_type()
                             .or_else(|| m.value_type())
@@ -1206,7 +1229,7 @@ impl<'d> P1<'d> {
                         vpi_packed: m
                             .declared_type()
                             .or_else(|| m.value_type())
-                            .map(|t| declared_packed_dims(&t))
+                            .map(|t| declared_packed_dims(&t, self.mode.vpi))
                             .unwrap_or_default(),
                         ..VarAttrs::default()
                     };
@@ -1304,13 +1327,18 @@ impl<'d> P1<'d> {
                     let Some(value) = m.constant_value().and_then(|c| const_of(&c, &t)) else {
                         continue;
                     };
+                    let pts = if self.mode.vpi { Some(self.vpi_ts(t)) } else { None };
                     let def = &mut self.out.defs[did];
                     let v = def.vars.push(Var {
                         name: Symbol::new(&name),
                         ty,
                         kind: VarKind::Param { value },
                         init: None,
-                        attrs: VarAttrs::default(),
+                        attrs: VarAttrs {
+                            vpi_ts: pts,
+                            vpi_local: self.mode.vpi && m.parameter_is_local_param(),
+                            ..VarAttrs::default()
+                        },
                         loc: SrcLoc::NONE,
                     });
                     let info = &mut self.infos[di];
@@ -2060,6 +2088,8 @@ fn elaborate_in(
         pkg_infos: Vec::new(),
         classes: ClassSet::default(),
         hier_block_vars: hier_block_vars(design),
+        vpi_memo: HashMap::new(),
+        vpi_ifc_pending: Vec::new(),
         design,
         out: Design {
             lrm_pattern: opts.lrm_sysio,
@@ -2082,6 +2112,7 @@ fn elaborate_in(
         }
     }
     p.collect_dpi_exports();
+    p.vpi_resolve_ifc();
     // Global precision: the finest of the definitions (default 1ps).
     let prec = p
         .out
@@ -4069,8 +4100,11 @@ fn declared_vpi_kind(t: &sv_lang::Type) -> u8 {
 
 /// The packed array dimensions of `t` when its element is a packed struct or union
 /// (`VarAttrs::vpi_packed`), outermost first; empty otherwise.
-fn declared_packed_dims(t: &sv_lang::Type) -> Vec<(i32, i32)> {
-    if !matches!(declared_vpi_kind(t), 12 | 13) {
+fn declared_packed_dims(t: &sv_lang::Type, vpi: bool) -> Vec<(i32, i32)> {
+    // Under `--vpi` a one-dimensional vector keeps its declared bounds too: `logic [0:3]` has
+    // `vpiLeftRange` 0 (37.18), which the IR's plain bit-vector type does not remember.
+    let plain = vpi && t.is_packed_array() && t.element_type().is_some_and(|e| e.is_scalar());
+    if !plain && !matches!(declared_vpi_kind(t), 12 | 13) {
         return Vec::new();
     }
     let mut dims = Vec::new();

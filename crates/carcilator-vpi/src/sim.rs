@@ -346,7 +346,7 @@ impl<'a> Vpi<'a> {
     pub fn scope(&self, name: &str) -> Option<Scope> {
         match core::lookup(name, core::Within::Root)? {
             core::Found::Scope(i) => Scope::from_index(i),
-            core::Found::Var(_) | core::Found::GenArr(..) => None,
+            core::Found::Var(_) | core::Found::GenArr(..) | core::Found::Obj(..) => None,
         }
     }
 
@@ -354,7 +354,7 @@ impl<'a> Vpi<'a> {
     pub fn var(&self, name: &str) -> Option<Var> {
         match core::lookup(name, core::Within::Root)? {
             core::Found::Var(v) => Some(Var(v)),
-            core::Found::Scope(_) | core::Found::GenArr(..) => None,
+            core::Found::Scope(_) | core::Found::GenArr(..) | core::Found::Obj(..) => None,
         }
     }
 
@@ -362,7 +362,7 @@ impl<'a> Vpi<'a> {
     pub fn var_in(&self, scope: &Scope, name: &str) -> Option<Var> {
         match core::lookup(name, core::Within::Scope(scope.idx))? {
             core::Found::Var(v) => Some(Var(v)),
-            core::Found::Scope(_) | core::Found::GenArr(..) => None,
+            core::Found::Scope(_) | core::Found::GenArr(..) | core::Found::Obj(..) => None,
         }
     }
 
@@ -370,7 +370,7 @@ impl<'a> Vpi<'a> {
     pub fn member(&self, st: &Var, name: &str) -> Option<Var> {
         match core::lookup(name, core::Within::Struct(&st.0))? {
             core::Found::Var(v) => Some(Var(v)),
-            core::Found::Scope(_) | core::Found::GenArr(..) => None,
+            core::Found::Scope(_) | core::Found::GenArr(..) | core::Found::Obj(..) => None,
         }
     }
 

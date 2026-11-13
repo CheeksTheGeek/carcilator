@@ -135,5 +135,36 @@ reachable. `$printtimescale` prints `Time scale of <scope> is <unit> / <prec>`
   `vpi_handle(vpiSysTfCall, NULL)` the site; `vpiArgument` iteration; an argument that is a plain public variable is that variable
   (`vpi_get_value`/`vpi_put_value`), anything else a snapshot; `vpi_put_value` on the call sets the (32-bit) result;
   `vpi_get_systf_info`, `vpi_get_userdata`/`vpi_put_userdata` on call handles. The interpreter has none of it.
+* **Static objects (lane v9-lrm37b, clause 37).** `--vpi` makes the elaborator keep what the IR drops (`carc_ir::VpiMeta`,
+  `carc-elab/src/defs/vpimeta.rs`, filled only under `--vpi`, so designs that never call VPI elaborate and generate exactly as before):
+  typespec objects (37.25: enum/struct/union/packed/unpacked/built-in, `vpiElemTypespec`, `vpiTypedefAlias`, ranges) and the typedefs of
+  each definition, named events and arrays, modports with io decls, interface tf decls, property/sequence/let/class declarations, gates and
+  UDPs, continuous assignments, member-level assertions (type, label, source line), class and virtual interface variables, dynamic/assoc/queue
+  variables (objects only), the task/function io decls, whole-variable port connections (`vpiHighConn`) and driver links. The code generator
+  emits them into `Table::objs`/`items`/`var_ts`/`scope_ty`/`conns`/`drivers`/`local_params` (`meta_code` in `carc-codegen-native/src/vpi.rs`);
+  `carcilator-vpi/src/meta.rs` serves them through `Kind::Obj`/`Kind::ObjIter` (`vpi_handle`, `vpi_iterate`, `vpi_get`, `vpi_get_str`,
+  `vpi_get_value` of an enum constant, `vpi_handle_by_name` of objects that have no table variable). Named blocks, tasks, functions and clocking
+  blocks are scopes (`ScopeKind::Block`, type from `Table::scope_ty`); programs stay module scopes typed `vpiProgram`; instance arrays are
+  `vpiModuleArray`/`vpiInterfaceArray` (`arr_type`). Under `--lrm-vpi` an inapplicable property returns `vpiUndefined` instead of a
+  fatal error, and compiler-generated `__V*` variables are not listed. `CARC_VPI_DUMP=1` prints the members the collector sees.
+  Gaps are listed per row in `docs/lrm/ch37.tsv`: loads, expression trees, class members, primitive terminals, `nettype` and `interconnect`
+  (rejected by the front end).
+* **Ports, ranges, attributes, time queue (lane v9-lrm37c).** `ref`, interface and modport ports have no table variable: `vpi_extra_ports`
+  (`carc-elab/src/defs/vpimeta.rs`) makes a `vpiPort` object per definition (index, direction `vpiRef`, `vpiPortType`
+  `vpiInterfacePort`/`vpiModportPort`) with a `vpiRefObj` as `vpiLowConn`; `VpiMeta::conns` ties each instance's port to its actual
+  (`@<scope>` for an interface instance, resolved after all instances exist, `=<n>` a constant, else a variable of the parent), which
+  `vpiActual`/`vpiHighConn` follow (`carcilator-vpi/src/meta.rs` `port_actual`). `scope_port_list` merges them with the variable ports at their
+  declared positions. `vpiConnByName`/`vpiExplicitName` are `#port`/`!port` entries of `conns`, from the connection syntax. Declared bounds:
+  instance arrays keep their range (item marker `-6`), and under `--vpi` a one-dimensional vector keeps its declared packed bounds
+  (`VarAttrs::vpi_packed`), so `[0:3]` and `[1:0]` report their declared left bound. Attributes are item marker `-7` under the object's full
+  name; `vpiParamAssign` objects come from the parameters; the time queue is `Kernel::vpi_times` (published through `vpi::set_times`, so the
+  generated `Access` initialisers are unchanged).
+* **Assertion callbacks and control (39.4, 39.5).** Under `--vpi` the lowering of a concurrent assertion (`carc-elab/src/assertion.rs`, `vobj`)
+  emits `SysFn::Ignored("vpiassert\u{1}<obj>\u{1}e<event>|q<query>")` ops: events (attempt start each tick while on, success, vacuous success,
+  failure) and queries (new attempts allowed, pass/vacuous/fail action enabled, kill counter). `carc-codegen-native` turns them into
+  `vpi::assert_event`/`assert_query` calls (the static fast path refuses them, so such units run in the kernel);
+  `carcilator-vpi/src/assertion.rs` keeps the per-assertion and system state, `vpi_register_assertion_cb`, the `cbAssertionSys*` callbacks and
+  `vpi_control` (whose C shim now reads the handle arguments of operations 620-648). Designs not built with `--vpi` generate the same code.
+  Not done: step callbacks, `cbAssertionDisabledEvaluation`, `failExpr`, immediate and procedural assertions, per-attempt kill.
 * **Not done:** `vpi_handle_multi`, specify objects/delays, `vpiHighConn`, `vpiStrengthVal`,
   struct/union variable classes for packed aggregates, `vpiPackedArrayVar`.

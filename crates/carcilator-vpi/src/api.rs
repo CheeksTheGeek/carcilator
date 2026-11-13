@@ -202,6 +202,7 @@ pub extern "C" fn vpi_handle_by_name(namep: *mut c_char, scope: vpiHandle) -> vp
     match lookup(&name, within) {
         Some(Found::Scope(si)) => scope_handle(si),
         Some(Found::GenArr(parent, base)) => new_handle(Kind::GenArr { parent, base }),
+        Some(Found::Obj(obj, scope)) => new_handle(Kind::Obj { obj, scope }),
         Some(Found::Var(vh)) => new_handle(Kind::Var(Box::new(vh))),
         None => std::ptr::null_mut(),
     }
@@ -248,6 +249,11 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
     trace("vpi_handle", i64::from(ty), object);
     // SAFETY: user handle.
     let kind = unsafe { cast(object) }.map(|h| &mut h.kind);
+    if lrm()
+        && let Some(r) = crate::meta::handle(ty, kind.as_deref())
+    {
+        return r;
+    }
     let warn = |m: &str| {
         vpi_warning(format!(
             "vpi_handle: Unsupported vpiHandle '{object:p}' for type '{m}', nothing will be returned"
@@ -259,6 +265,7 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
             let r = match kind {
                 Some(Kind::Var(v)) => var_range(v),
                 Some(Kind::Range { left, right }) => Some((*left, *right)),
+                Some(Kind::GenArr { parent, base }) if lrm() => array_range(*parent, base),
                 _ => {
                     return warn(if ty == vpiLeftRange {
                         "vpiLeftRange"
@@ -268,6 +275,8 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
                 }
             };
             match r {
+                // An empty range (a dynamic dimension) has no bounds (37.22 detail 2).
+                Some((l, _)) if l == i32::MIN => std::ptr::null_mut(),
                 Some((l, rr)) => new_handle(Kind::Const(if ty == vpiLeftRange { l } else { rr })),
                 None => std::ptr::null_mut(),
             }
@@ -293,6 +302,28 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
             };
             crate::systf::scope(*site).map_or(std::ptr::null_mut(), scope_handle)
         }
+        vpiHighConn if lrm() => match kind {
+            Some(Kind::Port(vi)) => vpi::table()
+                .and_then(|t| {
+                    let v = &t.vars[*vi];
+                    let child = &t.scopes[v.scope].name;
+                    let key = &t
+                        .conns
+                        .iter()
+                        .find(|(n, p, _)| n == child && *p == v.name)?
+                        .2;
+                    if let Some(c) = key.strip_prefix('=') {
+                        return Some(new_handle(Kind::Const(c.parse().ok()?)));
+                    }
+                    let parent = scope_parent(v.scope)?;
+                    match lookup(key, Within::Scope(parent))? {
+                        Found::Var(vh) => Some(new_handle(Kind::Var(Box::new(vh)))),
+                        _ => None,
+                    }
+                })
+                .unwrap_or(std::ptr::null_mut()),
+            _ => std::ptr::null_mut(),
+        },
         vpiLowConn => match kind {
             Some(Kind::Port(vi)) => var_handle(*vi).unwrap_or(std::ptr::null_mut()),
             _ => std::ptr::null_mut(),
@@ -319,6 +350,9 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
                 .map_or(std::ptr::null_mut(), scope_handle)
         }
         vpiParent => match kind {
+            Some(Kind::Port(vi)) if lrm() => {
+                vpi::table().map_or(std::ptr::null_mut(), |t| scope_handle(t.vars[*vi].scope))
+            }
             Some(Kind::Var(v)) => var_handle(v.var).unwrap_or(std::ptr::null_mut()),
             Some(Kind::Scope(s)) => {
                 let t = vpi::table();
@@ -355,17 +389,34 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
     };
     // SAFETY: user handle.
     let kind = unsafe { cast(object) }.map(|h| &mut h.kind);
+    if lrm()
+        && let Some(r) = crate::meta::iterate(ty, kind.as_deref())
+    {
+        return r;
+    }
+    if ty == vpiTimeQueue && object.is_null() && lrm() {
+        // 37.81: the future times with queued events, increasing; NULL when none is left.
+        let now = time_q();
+        let items: Vec<u64> = vpi::queued_times()
+            .into_iter()
+            .filter(|&t| t > now)
+            .collect();
+        return if items.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            new_handle(Kind::TimeIter { items, pos: 0 })
+        };
+    }
     match ty {
         vpiRange if matches!(kind, Some(Kind::GenArr { .. })) => {
             let Some(Kind::GenArr { parent, base }) = kind else {
                 return std::ptr::null_mut();
             };
-            let ix = gen_array_indices(*parent, base);
-            let (Some(&lo), Some(&hi)) = (ix.first(), ix.last()) else {
+            let Some(r) = array_range(*parent, base) else {
                 return std::ptr::null_mut();
             };
             new_handle(Kind::RangeIter {
-                dims: vec![(lo as i32, hi as i32)],
+                dims: vec![r],
                 pos: 0,
             })
         }
@@ -463,6 +514,67 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             }
             new_handle(Kind::ScopeIter { items, pos: 0 })
         }
+        vpiTaskFunc | vpiTask | vpiFunction | vpiClockingBlock | vpiNamedBegin | vpiNamedFork
+            if lrm() && matches!(kind, Some(Kind::Scope(_))) =>
+        {
+            let Some(Kind::Scope(s)) = kind else {
+                return std::ptr::null_mut();
+            };
+            let items: Vec<usize> = scope_children(Some(*s))
+                .into_iter()
+                .filter(|&c| {
+                    t.scopes[c].kind == vpi::ScopeKind::Block && {
+                        let ct = scope_type(&t, c);
+                        ct == ty || (ty == vpiTaskFunc && (ct == vpiTask || ct == vpiFunction))
+                    }
+                })
+                .collect();
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::ScopeIter { items, pos: 0 })
+        }
+        vpiProgram if lrm() && matches!(kind, Some(Kind::Scope(_))) => {
+            let Some(Kind::Scope(s)) = kind else {
+                return std::ptr::null_mut();
+            };
+            let items: Vec<usize> = scope_children(Some(*s))
+                .into_iter()
+                .filter(|&c| scope_type(&t, c) == vpiProgram)
+                .collect();
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::ScopeIter { items, pos: 0 })
+        }
+        vpiModuleArray | vpiInterfaceArray | vpiInstanceArray if lrm() => {
+            let Some(Kind::Scope(s)) = kind else {
+                return std::ptr::null_mut();
+            };
+            let items: Vec<MixItem> = inst_arrays(*s)
+                .into_iter()
+                .filter(|m| match m {
+                    MixItem::Arr(p, b) => ty == vpiInstanceArray || arr_type(*p, b) == ty,
+                    MixItem::Scope(_) => false,
+                })
+                .collect();
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::MixIter { items, pos: 0 })
+        }
+        vpiModule | vpiInterface | vpiInstance
+            if lrm() && matches!(kind, Some(Kind::GenArr { .. })) =>
+        {
+            let Some(Kind::GenArr { parent, base }) = kind else {
+                return std::ptr::null_mut();
+            };
+            let items = gen_array_scopes(*parent, base);
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::ScopeIter { items, pos: 0 })
+        }
         vpiGenScopeArray if lrm() => {
             let Some(Kind::Scope(s)) = kind else {
                 return std::ptr::null_mut();
@@ -494,6 +606,7 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             let mut items: Vec<MixItem> =
                 plain_children(*s).into_iter().map(MixItem::Scope).collect();
             items.extend(gen_arrays(*s));
+            items.extend(inst_arrays(*s));
             // Not in the LRM diagram (37.85 lists the array only): the elements of each generate
             // scope array follow it as `gen[i]` scopes. cocotb's VpiImpl finds the elements of a
             // generate array (`for g in dut.gen`) by scanning the parent's internal scopes for
@@ -524,7 +637,7 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
                     matches!(
                         (ty, t.scopes[i].kind),
                         (vpiModule, Module) | (vpiInterface, Interface) | (vpiInternalScope, _)
-                    )
+                    ) && !(lrm() && ty == vpiModule && scope_type(&t, i) == vpiProgram)
                 })
                 .collect();
             if items.is_empty() && ty != vpiInternalScope {
@@ -574,11 +687,15 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             let Some(Kind::Scope(s)) = kind else {
                 return std::ptr::null_mut();
             };
-            let items = scope_ports(*s);
+            let items = scope_port_list(*s);
             if items.is_empty() {
                 return std::ptr::null_mut();
             }
-            new_handle(Kind::PortIter { items, pos: 0 })
+            new_handle(Kind::PortIter {
+                scope: *s,
+                items,
+                pos: 0,
+            })
         }
         vpiParameter => {
             if let Some(Kind::Scope(s)) = kind {
@@ -629,9 +746,16 @@ pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
             *pos += 1;
             scope_handle(s)
         }),
-        Kind::PortIter { items, pos } => items.get(*pos).map(|&v| {
+        Kind::TimeIter { items, pos } => items.get(*pos).map(|&t| {
             *pos += 1;
-            new_handle(Kind::Port(v))
+            new_handle(Kind::TimeQ(t))
+        }),
+        Kind::PortIter { scope, items, pos } => items.get(*pos).map(|&v| {
+            *pos += 1;
+            match v {
+                PortRef::Var(v) => new_handle(Kind::Port(v)),
+                PortRef::Obj(obj) => new_handle(Kind::Obj { obj, scope: *scope }),
+            }
         }),
         Kind::IoIter { items, pos } => items.get(*pos).map(|&v| {
             *pos += 1;
@@ -644,6 +768,7 @@ pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
                 idx: *pos - 1,
             })
         }),
+        Kind::ObjIter { items, pos } => crate::meta::scan(items, pos),
         Kind::MixIter { items, pos } => items.get(*pos).cloned().map(|m| {
             *pos += 1;
             match m {
@@ -676,6 +801,11 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
     }
     // SAFETY: user handle.
     let kind = unsafe { cast(object) }.map(|h| &mut h.kind);
+    if let Some(k) = kind.as_deref()
+        && matches!(k, Kind::Obj { .. })
+    {
+        return crate::meta::get(property, k).unwrap_or_else(|| unsupported_prop(property));
+    }
     match property {
         vpiTimePrecision => return with_ctx(|c| c.time_precision).unwrap_or(0),
         vpiTimeUnit => {
@@ -687,11 +817,9 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
         vpiType => {
             return match &kind {
                 None => vpiUndefined,
-                Some(Kind::Scope(s)) => {
-                    vpi::table().map_or(vpiUndefined, |t| scope_vpi_type(t.scopes[*s].kind))
-                }
+                Some(Kind::Scope(s)) => vpi::table().map_or(vpiUndefined, |t| scope_type(&t, *s)),
                 Some(Kind::Var(v)) => var_type(v),
-                Some(Kind::GenArr { .. }) => vpiGenScopeArray,
+                Some(Kind::GenArr { parent, base }) => arr_type(*parent, base),
                 Some(Kind::Port(_)) => vpiPort,
                 Some(Kind::IoDecl(_)) => vpiIODecl,
                 Some(Kind::Const(_)) => vpiConstant,
@@ -710,7 +838,8 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                     }
                 }
                 Some(Kind::UserSystf(_)) => vpiUserSystf,
-                Some(Kind::Cb { .. }) => vpiCallback,
+                Some(Kind::Cb { .. } | Kind::ACb(_)) => vpiCallback,
+                Some(Kind::TimeQ(_)) => vpiTimeQueue,
                 Some(Kind::Range { .. }) => vpiRange,
                 Some(_) => vpiIterator,
             };
@@ -738,27 +867,39 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
             {
                 return 1;
             }
-            vpi_error(format!(
-                "vpi_get: Unsupported property '{}', nothing will be returned",
-                prop_name(property)
-            ));
-            return vpiUndefined;
+            return unsupported_prop(property);
         }
         vpiPortIndex => {
             if let Some(Kind::Port(vi)) = &kind
                 && let Some(t) = vpi::table()
             {
                 let sc = t.vars[*vi].scope;
-                return scope_ports(sc)
+                return scope_port_list(sc)
                     .iter()
-                    .position(|x| x == vi)
+                    .position(|x| *x == PortRef::Var(*vi))
                     .map_or(0, |p| p as i32);
             }
         }
+        vpiLocalParam if lrm() => {
+            return match &kind {
+                Some(Kind::Var(v)) => vpi::table().map_or(vpiUndefined, |t| {
+                    if t.vars[v.var].param {
+                        i32::from(t.local_params.contains(&v.var))
+                    } else {
+                        vpiUndefined
+                    }
+                }),
+                _ => vpiUndefined,
+            };
+        }
         vpiPortType if matches!(kind, Some(Kind::Port(_))) && lrm() => return vpiPort,
         vpiConnByName | vpiExplicitName if matches!(kind, Some(Kind::Port(_))) && lrm() => {
-            // Ports are not kept with their connection syntax: positional and implicit names.
-            return 0;
+            let Some(Kind::Port(vi)) = &kind else {
+                return 0;
+            };
+            return vpi::table().map_or(0, |t| {
+                crate::meta::port_flag(&t, property, t.vars[*vi].scope, &t.vars[*vi].name)
+            });
         }
         vpiDirection | vpiScalar | vpiVector | vpiSize | vpiSigned
             if matches!(kind, Some(Kind::Port(_) | Kind::IoDecl(_))) =>
@@ -793,6 +934,10 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                 Some(Kind::GenArr { parent, base }) if property == vpiSize => {
                     return gen_array_scopes(*parent, base).len() as i32;
                 }
+                // 37.22 detail 2: an empty range has size 0.
+                Some(Kind::Range { left, .. }) if property == vpiSize && *left == i32::MIN => {
+                    return 0;
+                }
                 Some(Kind::Range { left, right }) if property == vpiSize => {
                     return (left - right).abs() + 1;
                 }
@@ -804,10 +949,18 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
         }
         _ => {}
     }
-    vpi_error(format!(
-        "vpi_get: Unsupported property '{}', nothing will be returned",
-        prop_name(property)
-    ));
+    unsupported_prop(property)
+}
+
+/// A property the object does not have: clause 38.6 (`vpi_get`) returns `vpiUndefined`; Verilator
+/// (`--verilator-compat`) reports a `vpiError`, which aborts unless `fatalOnVpiError(false)`.
+fn unsupported_prop(property: i32) -> i32 {
+    if !lrm() {
+        vpi_error(format!(
+            "vpi_get: Unsupported property '{}', nothing will be returned",
+            prop_name(property)
+        ));
+    }
     vpiUndefined
 }
 
@@ -856,6 +1009,12 @@ pub extern "C" fn vpi_get_str(property: i32, object: vpiHandle) -> *mut c_char {
     let Some(h) = (unsafe { cast(object) }) else {
         return std::ptr::null_mut();
     };
+    if matches!(h.kind, Kind::Obj { .. }) {
+        return match crate::meta::get_str(property, &h.kind) {
+            Some(Some(s)) => intern(&s).cast_mut(),
+            _ => std::ptr::null_mut(),
+        };
+    }
     let t = vpi::table();
     let s: Option<String> = match (property, &h.kind) {
         (vpiName | vpiFullName, Kind::SysTf(s)) => Some(crate::systf::name(*s)),
@@ -910,14 +1069,20 @@ pub extern "C" fn vpi_get_time(object: vpiHandle, time_p: *mut SVpiTime) {
     }
     // SAFETY: caller-supplied struct.
     let tp = unsafe { &mut *time_p };
+    // A time queue object (37.81) is the time of its events.
+    // SAFETY: user handle.
+    let at = match unsafe { cast(object) }.map(|h| &h.kind) {
+        Some(Kind::TimeQ(t)) => Some(*t),
+        _ => None,
+    };
     if tp.type_ == vpiSimTime {
-        let q = time_q();
+        let q = at.unwrap_or_else(time_q);
         tp.low = q as u32;
         tp.high = (q >> 32) as u32;
         return;
     }
     if tp.type_ == vpiScaledRealTime {
-        let mut d = time_q() as f64;
+        let mut d = at.unwrap_or_else(time_q) as f64;
         if let Some(si) = scope_of(object) {
             let prec = with_ctx(|c| c.time_precision).unwrap_or(0);
             let unit = vpi::table().map_or(0, |t| i32::from(t.scopes[si].timeunit));
@@ -1050,6 +1215,22 @@ pub extern "C" fn vpi_get_value(object: vpiHandle, valuep: *mut SVpiValue) {
             match value::get(v, fmt) {
                 Ok(val) => store_value(val, vp),
                 Err(e) => e.emit(),
+            }
+        }
+        Kind::Obj { .. } => {
+            let fmt = if vp.format == vpiObjTypeVal {
+                Some(Format::Int)
+            } else {
+                Format::from_vpi(vp.format)
+            };
+            match fmt.and_then(|f| crate::meta::value(&h.kind, f)) {
+                Some(val) => {
+                    if vp.format == vpiObjTypeVal {
+                        vp.format = vpiIntVal;
+                    }
+                    store_value(val, vp);
+                }
+                None => vpi_error(format!("vpi_get_value: Unsupported vpiHandle ({object:p})")),
             }
         }
         Kind::Const(n) => {
@@ -1360,6 +1541,12 @@ pub extern "C" fn vpi_register_cb(cb_data_p: *mut SCbData) -> vpiHandle {
     } else {
         data.obj = std::ptr::null_mut();
     }
+    if lrm() && crate::assertion::is_sys_reason(reason) {
+        return match crate::assertion::register_sys(&data) {
+            Some(id) => new_handle(Kind::ACb(id)),
+            None => std::ptr::null_mut(),
+        };
+    }
     let delay = if data.time.is_null() {
         None
     } else {
@@ -1395,7 +1582,35 @@ pub extern "C" fn vpi_remove_cb(cb_obj: vpiHandle) -> i32 {
         release(cb_obj);
         return 1;
     }
+    if let Kind::ACb(id) = h.kind {
+        let r = crate::assertion::remove(id);
+        release(cb_obj);
+        return i32::from(r);
+    }
     0
+}
+
+/// `vpi_register_assertion_cb` (IEEE 1800-2023 39.4.2).
+#[unsafe(no_mangle)]
+pub extern "C" fn vpi_register_assertion_cb(
+    assertion: vpiHandle,
+    reason: i32,
+    cb_rtn: Option<
+        unsafe extern "C" fn(
+            i32,
+            *mut SVpiTime,
+            vpiHandle,
+            *mut crate::assertion::SAttemptInfo,
+            *mut c_char,
+        ) -> i32,
+    >,
+    user_data: *mut c_char,
+) -> vpiHandle {
+    reset_error();
+    match crate::assertion::register_assertion(assertion, reason, cb_rtn, user_data) {
+        Some(id) => new_handle(Kind::ACb(id)),
+        None => std::ptr::null_mut(),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1513,6 +1728,8 @@ pub extern "C" fn vpi_compare_objects(a: vpiHandle, b: vpiHandle) -> i32 {
             p == q && b == c
         }
         (Kind::Cb { id: i, .. }, Kind::Cb { id: j, .. }) => i == j,
+        (Kind::ACb(i), Kind::ACb(j)) => i == j,
+        (Kind::Obj { obj: i, scope: p }, Kind::Obj { obj: j, scope: q }) => i == j && p == q,
         (Kind::Const(i), Kind::Const(j)) => i == j,
         _ => false,
     })
@@ -1764,8 +1981,13 @@ pub extern "C" fn carc_vpi_mcd_print(mcd: u32, text: *const c_char) -> i32 {
 
 /// `vpi_control` (`verilated_vpi.cpp:4908-4927`).
 #[unsafe(no_mangle)]
-pub extern "C" fn carc_vpi_control_impl(op: i32) -> i32 {
+pub extern "C" fn carc_vpi_control_impl(op: i32, a1: vpiHandle, a2: *mut c_void, a3: i32) -> i32 {
     reset_error();
+    if lrm()
+        && let Some(r) = crate::assertion::control(op, a1, a2, a3)
+    {
+        return r;
+    }
     match op {
         vpiFinish => {
             with_ctx(|c| c.finish(FileLine::new("", 0)));

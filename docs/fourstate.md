@@ -1133,3 +1133,10 @@ Spike: `docs/spikes/v9-dlayout.md`. Two static rules, default on: the X-present 
 the unknown planes `qx<i>`/`nx<i>` are ordered like the value planes (`CARC_NO_QX_ORDER=1` keeps variable order at the end of the struct). L1d fills from L2 at the LRM default: EL2 dhry -14 to -27 %,
 E902 cmark -35 %, EH2 asic dhry -30 %; instructions unchanged, cycles within noise (EH2 -3 %). No static order of the value planes beats another by more than 5 % (the hot fields are interleaved with cold
 ones at the grain of a cluster); a hot-aware layout needs a profile. `CARC_LAYOUT_STATS=1` / `CARC_LAYOUT_DUMP=<file>` are generation-time measurement aids.
+
+## One slow run on persistent X (lane v9-xslow)
+
+Full account: `docs/spikes/v9-xslow.md`. Anatomy of a guarded slow run on BlackParrot cmark (279 instructions: plane bodies 104, bitmap maintenance 38, frame 32, unknown-plane snapshot + compare + flags 70).
+One change lands, default on (`CARC_NO_XCHG=1` off): the `qput_pl` part stores of a wide plane in the planes-only bodies of a slow run return whether they changed the unknown plane
+(`xq.rs` `_qc`, `qp::qput_plc`), replacing the snapshot and the compare of that output. BlackParrot cmark 85.946 G -> 85.159 G (2.12x -> 2.10x of Verilator), branch misses -19 %, dhry -0.41 %;
+E902, EH1, EL2 +0.07-0.14 % (a layout effect of the added text: a control with no converted cluster has it too). Compare-at-store for narrow or whole stores and an X-free arm were measured and are worse.

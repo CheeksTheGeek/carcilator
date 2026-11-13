@@ -9508,7 +9508,43 @@ fn plan_with(
                 .filter(|_| !prof_step)
                 .map(|p| p.clean.clone())
                 .unwrap_or_default();
+            // The outputs of the slow sequence whose unknown plane every writer stores through a planes-only body with a change
+            // flag (`xq.rs` `_qc`): the flag replaces the snapshot at the entry and the compare at the exit (lane v9-xslow,
+            // `CARC_NO_XCHG=1` off). Every step that writes the variable is one dual unit with such a body, so every store of
+            // the sequence is flagged; the fast arm of a run flags a variable whose bitmap bit is set (it clears the plane).
+            let tdef_x = top_def.index();
+            let xchg: BTreeSet<usize> = if crate::xq::xchg_enabled()
+                && !crate::xq::unsafe_variant()
+                && fast_plans[c].is_some()
+                && !prof_step
+            {
+                xouts
+                    .iter()
+                    .map(|(_, _, v)| *v)
+                    .filter(|v| epi_vars.contains(v) || clean_vars.contains(v))
+                    .filter(|v| {
+                        let key = format!("s.v{v}");
+                        let mut writers = 0usize;
+                        let ok = (lo..hi).filter(|i| ios[*i].1.contains(&key)).all(|i| {
+                            writers += 1;
+                            let us = dsteps[i].units();
+                            us.len() == 1
+                                && insts[&us[0].inst].def.index() == tdef_x
+                                && dual_info
+                                    .get(&(tdef_x, us[0].unit.index()))
+                                    .and_then(|r| r.xq)
+                                    .is_some_and(|q| q.qc == Some(*v) && q.tail.is_some())
+                        });
+                        ok && writers > 0
+                    })
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
             for (j, gi, v) in &xouts {
+                if xchg.contains(v) {
+                    continue;
+                }
                 if crate::fast::plane_x(*v).is_some() {
                     // (a clean output keeps a zero unknown plane through the fast branch: only the slow sequence compares it)
                     x_sets[usize::from(epi_vars.contains(v) || clean_vars.contains(v))]
@@ -9565,6 +9601,9 @@ fn plan_with(
                     post_s,
                     "if carcilator_rt::native::quad::xl(xo{si} | ({any})) {{ {cmps}}} "
                 );
+            }
+            for (_, gi, v) in xouts.iter().filter(|x| xchg.contains(&x.2)) {
+                let _ = write!(slow_x_post, "f{gi} |= cu{v}; ");
             }
             // variables that live in this function only
             let locals: HashMap<usize, String> = fuse_locals[c]
@@ -9701,11 +9740,19 @@ fn plan_with(
                 let tdef = top_def.index();
                 // plane-closed units (`xq.rs`) run their four-state body inline, without the entry test, in the slow sequence
                 let seq = if crate::xq::enabled() {
-                    crate::xq::rewrite_seq(
-                        &seq,
-                        tdef,
-                        &|n| dual_info.get(&(tdef, n)).and_then(|r| r.xq),
-                        &|us| xq_guard(&dual_info, tdef, us),
+                    let decl: String = xchg
+                        .iter()
+                        .map(|v| format!("let mut cu{v} = false; "))
+                        .collect();
+                    format!(
+                        "{decl}{}",
+                        crate::xq::rewrite_seq(
+                            &seq,
+                            tdef,
+                            &|n| dual_info.get(&(tdef, n)).and_then(|r| r.xq),
+                            &|us| xq_guard(&dual_info, tdef, us),
+                            &|v| xchg.contains(&v),
+                        )
                     )
                 } else {
                     seq
@@ -10095,6 +10142,7 @@ fn plan_with(
                             tdef,
                             &|n| dual_info.get(&(tdef, n)).and_then(|r| r.xq),
                             &|us| xq_guard(&dual_info, tdef, us),
+                            &|_| false,
                         )
                     } else {
                         seq

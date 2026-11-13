@@ -785,7 +785,7 @@ pub fn unroll_flag(workspace: &Path, existing: &str) -> Option<String> {
 /// from 9.65 to 9.44 G cycles (-2.2 %, min of 11 interleaved runs) at the same instruction count: branch misses
 /// 26 M -> 20 M (32 bytes -0.8 %, 64 bytes -0.8 %, 256 bytes -1.9 %). The text grows by 2.5 % (5.42 -> 5.56 MB);
 /// VeeR-EL2 two-state and XuanTie-E902 are 0.8 % and 1.1 % faster. A design that stays one crate (the marker of
-/// the unroll threshold) takes it, and so does a split design of at most [`SPLIT_ALIGN_MAX_BYTES`] of source
+/// the unroll threshold) takes it, and so does a split design of at most [`SPLIT_ALIGN_MAX_BYTES`] (64 MB) of source
 /// ([`ALIGN_MARK`]): VeeR-EL2 dhry (four-state, LRM default) -1.0 % cycles at 128 bytes, E902 cmark -3.3 %, EH1 asic
 /// dhry -1.1 % (min of 15 interleaved runs, instructions identical; text +9 %), `docs/spikes/v9-front.md`. A larger
 /// split design has tens of thousands of small unit functions that nothing measured.
@@ -794,8 +794,10 @@ const ALIGN_FN_LOG2: u32 = 7;
 /// Marker line of a split manifest whose crates get [`ALIGN_FN_LOG2`] (read back by [`rustflags_for`]).
 const ALIGN_MARK: &str = "# carc: align\n";
 
-/// Largest total source of a split design that is built with the function alignment.
-const SPLIT_ALIGN_MAX_BYTES: usize = 128 << 20;
+/// Largest total source of a split design that is built with the function alignment: VeeR-EL2 (47 MB of source, 11 MB
+/// of text), E902 and EH1 (31 MB) gain; VeeR-EH2 asic (98 MB, 21 MB of text, an executed footprint over the 1 MB L2)
+/// loses 4.8 % (min) / 2.7 % (median) cycles at 128 bytes, its text growing 8 %.
+const SPLIT_ALIGN_MAX_BYTES: usize = 64 << 20;
 
 /// The `-C llvm-args=-align-all-functions=<log2>` flag of the generated workspace at `workspace` (see [`ALIGN_FN_LOG2`]):
 /// `Some` when its manifest carries the marker, it is not switched off and `existing` does not set one itself.

@@ -2608,12 +2608,16 @@ fn powers_of_known_operands_have_fast_bodies() {
     let out = reducer_locked("xpowdef", true);
     // 0 ** -1 is x: cycle 1 has e = -1, zb = 3 (not zero) so look at the cycle where zb = 0 and e < 0 (n = 0 has e = -2)
     assert!(
-        out.lines().any(|l| l.contains("zb=0") && l.contains("rb=x")),
+        out.lines()
+            .any(|l| l.contains("zb=0") && l.contains("rb=x")),
         "0 ** negative is not x:\n{out}"
     );
     assert!(out.contains("ra=0") && out.contains("rc=1"), "{out}");
     // a power of two is a shift (`powu`): 4 ** 16 wraps to 0, 2 ** 31 is the most negative integer
-    assert!(out.contains("rf=0") && out.contains("rg=-2147483648"), "{out}");
+    assert!(
+        out.contains("rf=0") && out.contains("rg=-2147483648"),
+        "{out}"
+    );
     let fast = last_source().matches("_f(s: &mut D0)").count();
     unsafe { std::env::set_var("CARC_NO_POW_DEFINED", "1") };
     let out_off = reducer_locked("xpowdef", true);

@@ -3193,6 +3193,47 @@ fn big_mode_wire_folding_keeps_wires_only_under_the_unit_budget() {
     assert_eq!(zero, off, "{name}: a limit of 0 is the cap-1 plan");
 }
 
+/// lane v9-bigdw: the dirty-walk words test their bits at every design size. Before, a design with more than 3 072 comb clusters called
+/// through a table indexed by the first set bit (EH1 hiperf: 189 M indirect mispredicts, +39 % cycles). `dw_big.sv` (`CARC_CLUSTER=1`) has more clusters
+/// than that old limit: native equals the interpreter (`CARC_XB_CHECK=1`) and the source has bit tests in its last word and no table (red against the old
+/// source: a table; `CARC_DW_SEQ_MAX=3072` gives it back, see `dirty_bit_dispatchers_test_each_bit_in_turn`). With
+/// `CARC_DW_UNSAFE=skipword` (generation time, unsound: the last word is never walked) the output differs from the interpreter's, so the
+/// reducer sees a design whose last word is not dispatched.
+#[test]
+fn dirty_words_test_their_bits_at_every_design_size() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_CLUSTER", "1");
+    }
+    let name = "dw_big";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "dwbig_default");
+    let src = last_source();
+    let nclusters = (0..).take_while(|c| src.contains(&format!("fn dc{c}("))).count();
+    let last_word = (nclusters - 1) / 64;
+    unsafe { std::env::set_var("CARC_DW_UNSAFE", "skipword") };
+    let got_skip = run_generated(&d, "dwbig_skip");
+    unsafe {
+        std::env::remove_var("CARC_DW_UNSAFE");
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::remove_var("CARC_CLUSTER");
+    }
+    assert!(
+        nclusters > 3072,
+        "{name}: {nclusters} clusters, not more than the old limit"
+    );
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(
+        src.contains(&format!("fn dw{last_word}(")) && !src.contains("static DT"),
+        "{name}: the default has a table"
+    );
+    assert_ne!(want, got_skip, "{name}: a skipped word is not seen");
+}
+
 /// lane v9-eh1c: in a two-state design big mode keeps every one-site arithmetic wire (cap 0; EH1 hiperf two-state 36.3 -> 27.2 G
 /// instructions); `CARC_GATE_TS_CAP1=1` gives it the four-state cap (a one-operation wire folds). Native equals the interpreter in both;
 /// the default leaves more static units (red with the switch: equal). Keeping a wire is always sound, so there is no unsafe variant.

@@ -3755,6 +3755,30 @@ fn units_of_a_slow_run_flag_the_change_of_the_unknown_plane_they_store() {
     );
 }
 
+/// Lane v9-conv: the fast arm of a run of the slow sequence flagged a variable whose X-present bit was set as changed, but a part store of a wide
+/// variable leaves the bit set while other bits stay X for good (this design: the bits outside `[135:128]`), so the arm flagged a change in every
+/// pass. A cluster that reads what it flags (a loop through the variable) never settled: VeeR-EL2 and EH2 asic stopped at time 0 with
+/// `DIDNOTCONVERGE` after v9-xslow. The arm compares the plane it read at its start instead. The bitmap check cannot see the defect (every bit is
+/// right, the flag is only a spurious superset) and the interpreter comparison only when a loop closes through the flagged variable (no design
+/// this small gets the cluster shape: the guard is on the text, native equals the interpreter in this run, and EL2 dhry is the end-to-end proof).
+#[test]
+fn the_fast_arm_of_a_run_compares_the_plane_it_flags_instead_of_the_set_bit() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_xchg", "xchg_arm", &[]);
+    let bare = on
+        .match_indices("|= (s.xb[")
+        .filter(|(i, _)| on[..*i].trim_end().ends_with(|c: char| c.is_ascii_digit()))
+        .count();
+    assert_eq!(
+        bare, 0,
+        "a fast arm flags a variable by its set X-present bit"
+    );
+    assert!(
+        on.contains("xne(") && on.contains("oc") && on.contains("cu"),
+        "the fast arm does not compare the plane"
+    );
+}
+
 /// The guard against a reducer that cannot fail: without the flag of the planes-only bodies (`CARC_XCHG_UNSAFE=nochg`) a change of an
 /// unknown plane that leaves every value plane alone wakes nobody, and the run differs from the interpreter. (The flag of the fast arm
 /// of a run, `nof`, is reached only when the cluster is slow for another reason, no input of the run holds X and the variable the run

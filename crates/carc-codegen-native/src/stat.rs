@@ -716,11 +716,7 @@ fn dual_unit(
 /// The test that sends a run of plane-closed units (`xq.rs`) of a slow sequence to their inline four-state bodies: the unknown-plane tests of
 /// everything the units read, as the entry of the unit would make them (the bitmap bits merged by byte and word), or-ed. Empty when
 /// no unit has a test.
-fn xq_guard(
-    dual_info: &BTreeMap<(usize, usize), DualRec>,
-    tdef: usize,
-    units: &[usize],
-) -> String {
+fn xq_guard(dual_info: &BTreeMap<(usize, usize), DualRec>, tdef: usize, units: &[usize]) -> String {
     let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
     let mut other: Vec<String> = Vec::new();
     for n in units {

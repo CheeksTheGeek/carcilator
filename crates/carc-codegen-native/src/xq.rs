@@ -39,7 +39,19 @@ const MAX_BODY: usize = 1200;
 
 /// Methods of `Qn` that compute both planes of the result from the planes of the operands bit by bit (or select, place, replicate).
 const METHODS: &[&str] = &[
-    "sel", "set_slice", "put", "and", "or", "not", "xor", "xnor", "rep", "red_or", "red_and", "red_xor", "ext",
+    "sel",
+    "set_slice",
+    "put",
+    "and",
+    "or",
+    "not",
+    "xor",
+    "xnor",
+    "rep",
+    "red_or",
+    "red_and",
+    "red_xor",
+    "ext",
 ];
 
 /// Paths (`Qn::<..>::raw`, `qp::qsel_pl`) and plain calls that read or write a plane of a variable.
@@ -52,9 +64,11 @@ pub(crate) fn eligible(slow: &str, name: &str) -> bool {
     }
     // one function, no loop, no branch but the unknown-plane tail of a store
     if slow.matches("fn ").count() != 1
-        || ["for ", "while ", "loop ", "match ", "return ", "break", "unsafe"]
-            .iter()
-            .any(|k| slow.replace("return;\n}", "").contains(k))
+        || [
+            "for ", "while ", "loop ", "match ", "return ", "break", "unsafe",
+        ]
+        .iter()
+        .any(|k| slow.replace("return;\n}", "").contains(k))
         || slow.matches("if ").count() > 3
         || slow.matches("else").count() > 1
     {
@@ -147,7 +161,10 @@ fn split_tail(slow: &str) -> Option<(String, String, usize)> {
     };
     // the removed text must be exactly the statement (no code of the body after it but the closing braces and the return)
     let rest = slow[to..].trim_start();
-    if !rest.starts_with("}") || slow[from..to].matches("let unk").count() != 0 || !rest.contains("return;") {
+    if !rest.starts_with("}")
+        || slow[from..to].matches("let unk").count() != 0
+        || !rest.contains("return;")
+    {
         return None;
     }
     let core = format!("{}{}", &slow[..from], &slow[to..]);
@@ -197,7 +214,10 @@ pub(crate) fn info_of(text: &str, name: &str) -> Option<Info> {
     let at = text.find(&format!("pub fn {name}_q("))?;
     let c = text[..at].rfind("//XQ ")?;
     let line = text[c..].lines().next()?;
-    let tail = line.split("tail=").nth(1).and_then(|t| t.trim().parse::<usize>().ok());
+    let tail = line
+        .split("tail=")
+        .nth(1)
+        .and_then(|t| t.trim().parse::<usize>().ok());
     Some(Info { tail })
 }
 
@@ -261,7 +281,10 @@ pub(crate) fn rewrite_seq(
         }
         out.push_str(&seq[copied..i]);
         let units: Vec<usize> = run.iter().map(|r| r.0).collect();
-        let fast: String = units.iter().map(|m| format!("{prefix}{m}_f(s); ")).collect();
+        let fast: String = units
+            .iter()
+            .map(|m| format!("{prefix}{m}_f(s); "))
+            .collect();
         if unsafe_variant() {
             out.push_str(&fast);
         } else {
@@ -278,7 +301,8 @@ pub(crate) fn rewrite_seq(
                     // no separate tail: the whole body, which maintains its bit itself (any earlier deferred bit of the run is
                     // maintained first: the body may read it)
                     for (_, u) in tails.drain(..) {
-                        let _ = std::fmt::Write::write_fmt(&mut q, format_args!("{prefix}{u}_qx(s); "));
+                        let _ =
+                            std::fmt::Write::write_fmt(&mut q, format_args!("{prefix}{u}_qx(s); "));
                     }
                     let _ = std::fmt::Write::write_fmt(&mut q, format_args!("{prefix}{m}_q(s); "));
                 }
@@ -292,7 +316,10 @@ pub(crate) fn rewrite_seq(
             if g.is_empty() {
                 out.push_str(&q);
             } else {
-                let _ = std::fmt::Write::write_fmt(&mut out, format_args!("if {g} {{ {q}}} else {{ {fast}}} "));
+                let _ = std::fmt::Write::write_fmt(
+                    &mut out,
+                    format_args!("if {g} {{ {q}}} else {{ {fast}}} "),
+                );
             }
         }
         i = end;
@@ -329,9 +356,18 @@ mod tests {
         assert!(!core.contains("xbp(") && core.contains("let unk"), "{core}");
         assert!(tail.contains("plane_nz(&s.g21.qx1)"));
         // two units of one variable: one maintenance
-        let info = |n: usize| (n == 5 || n == 6 || n == 7).then_some(Info { tail: Some(if n == 7 { 9 } else { 4 }) });
+        let info = |n: usize| {
+            (n == 5 || n == 6 || n == 7).then_some(Info {
+                tail: Some(if n == 7 { 9 } else { 4 }),
+            })
+        };
         let g = |u: &[usize]| format!("T{}", u.len());
-        let out = rewrite_seq("a(s); u0_5(s); u0_6(s);  u0_7(s); u0_8(s); u0_9(s);", 0, &info, &g);
+        let out = rewrite_seq(
+            "a(s); u0_5(s); u0_6(s);  u0_7(s); u0_8(s); u0_9(s);",
+            0,
+            &info,
+            &g,
+        );
         assert_eq!(
             out,
             "a(s); if T3 { u0_5_qn(s); u0_6_qn(s); u0_7_qn(s); u0_6_qx(s); u0_7_qx(s); } else { u0_5_f(s); u0_6_f(s); u0_7_f(s); }  u0_8(s); u0_9(s);"

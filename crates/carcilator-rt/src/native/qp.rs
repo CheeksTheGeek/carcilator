@@ -35,7 +35,15 @@ pub trait Pl: Copy + PartialEq + Eq + core::fmt::Debug {
     /// caller that has both limbs at hand, without a closure (a closure that the optimiser leaves out of line costs a call per limb).
     #[inline(always)]
     fn from_two(a: u64, b: u64) -> Self {
-        Self::from_limbs(move |i| if i == 0 { a } else if i == 1 { b } else { 0 })
+        Self::from_limbs(move |i| {
+            if i == 0 {
+                a
+            } else if i == 1 {
+                b
+            } else {
+                0
+            }
+        })
     }
     fn and(self, o: Self) -> Self;
     fn or(self, o: Self) -> Self;
@@ -1323,8 +1331,14 @@ pub fn qsel_pl<U: Pl, const W2: u32>(v: &[u64], u: &[u64], qw: u32, lsb: i64) ->
             // held two copies of its units)
             let b = if U::LIMBS > 1 { 1 } else { 0 };
             return Qn::<U, W2>::new(
-                U::from_two(qsel_limb(v, l, sh, k, 0), if b == 1 { qsel_limb(v, l, sh, k, 1) } else { 0 }),
-                U::from_two(qsel_limb(u, l, sh, k, 0), if b == 1 { qsel_limb(u, l, sh, k, 1) } else { 0 }),
+                U::from_two(
+                    qsel_limb(v, l, sh, k, 0),
+                    if b == 1 { qsel_limb(v, l, sh, k, 1) } else { 0 },
+                ),
+                U::from_two(
+                    qsel_limb(u, l, sh, k, 0),
+                    if b == 1 { qsel_limb(u, l, sh, k, 1) } else { 0 },
+                ),
             );
         }
         Qn::<U, W2>::new(

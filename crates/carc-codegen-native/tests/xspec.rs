@@ -2558,7 +2558,11 @@ fn plane_closed_units_run_inline_in_the_slow_sequence() {
         "CARC_NO_XQ=1 still emits the inline bodies"
     );
     // without the runs every unit maintains its own bit (`_q`)
-    let single = run_with_switches("xspec_plane_units", "xq_single", &[("CARC_NO_XQ_RUNS", "1")]);
+    let single = run_with_switches(
+        "xspec_plane_units",
+        "xq_single",
+        &[("CARC_NO_XQ_RUNS", "1")],
+    );
     assert!(
         single.contains("_q(s);") && !single.contains("_qn(s);"),
         "CARC_NO_XQ_RUNS=1 still splits the bitmap maintenance"

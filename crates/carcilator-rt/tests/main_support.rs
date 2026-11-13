@@ -114,9 +114,21 @@ fn timed_main_jumps_to_next_slot_and_stops_when_idle() {
     assert_eq!(String::from_utf8(ctx.take_captured()).unwrap(), "final\n");
 }
 
+/// IEEE 1800-2023 20.2: the default diagnostic level 1 of a `$finish` prints the time but no statistics.
+#[test]
+fn summary_at_the_default_finish_level_has_no_statistics() {
+    let (ctx, _) = fresh();
+    run_main_in::<Mock<false>, _>(&ctx, &opts(), &mut NoHooks);
+    let out = String::from_utf8(ctx.take_captured()).unwrap();
+    assert!(out.contains("- Verilator: $finish at 4ps\n"), "{out}");
+    assert!(!out.contains("walltime"), "{out}");
+}
+
 #[test]
 fn summary_and_options() {
     let (ctx, _) = fresh();
+    // level 2 (`--verilator-compat`): Verilator's full report
+    ctx.with(|c| c.set_finish_level(2));
     let o = MainOptions {
         args: Some(vec!["+verilator+seed+7".into(), "+x=1".into()]),
         threads: 2,

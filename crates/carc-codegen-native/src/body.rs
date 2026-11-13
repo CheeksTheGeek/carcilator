@@ -805,7 +805,7 @@ impl<'a, 'b> Em<'a, 'b> {
                             SysFn::Display { .. }
                                 | SysFn::Severity { .. }
                                 | SysFn::Finish { .. }
-                                | SysFn::FinishQuiet
+                                | SysFn::FinishLevel(_)
                                 | SysFn::Stop { .. }
                                 | SysFn::StopIgnored
                                 | SysFn::AssertCtlGet { .. }
@@ -5521,7 +5521,9 @@ for (ma{n}, mv{n}) in fa{n} {{",
                 );
                 self.assign(vid, &e);
             }
-            SysFn::FinishQuiet => self.out.push_str("k.ctx.finish_quiet = true;\n"),
+            SysFn::FinishLevel(l) => self
+                .out
+                .push_str(&format!("k.ctx.set_finish_level({l});\n")),
             SysFn::Finish { .. } | SysFn::Stop { .. } => {
                 let stop = matches!(f, SysFn::Stop { .. });
                 // In a loop Verilator leaves the loop (it tests `gotFinish`), so the process

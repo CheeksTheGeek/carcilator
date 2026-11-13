@@ -108,6 +108,12 @@ PASS 19.4.1.embedded-covergroup-inherited
 # probe cg_class_extends
 PASS 19.4.1.derived-covergroup-adds-coverpoint
 PASS 19.4.1.base-method-samples-derived-covergroup
+# probe cg_class_extends_levels
+PASS 19.4.1.base-object-keeps-base-covergroup
+PASS 19.4.1.derived-object-has-extended-covergroup
+PASS 19.4.1.second-level-extension
+PASS 19.4.1.sample-through-base-handle-uses-extension
+PASS 19.4.1.extension-adds-bins-to-inherited
 # probe real_coverpoint
 PASS 19.5.real-coverpoint-user-bins
 # probe get_coverage_system

@@ -87,6 +87,14 @@ pub(crate) struct ClassTable {
     /// Embedded covergroup type to the synthesised `sample` method that evaluates its
     /// coverpoints with `this` (see `covergroup.rs`).
     pub cov: HashMap<SymbolId, (ClassId, FuncId)>,
+    /// Embedded covergroup type to the synthesised hidden method that constructs it (`cg = new`
+    /// of a base class dispatches to it virtually, 19.4.1).
+    pub cov_new: HashMap<SymbolId, (ClassId, FuncId)>,
+    /// Embedded covergroup type to the vtable slots of its `sample` and construct methods.
+    pub cov_slots: HashMap<SymbolId, (u32, u32)>,
+    /// Covergroup types that a derived class extends (`covergroup extends`, 19.4.1): their
+    /// construction and sampling go through the vtable.
+    pub cov_ext: std::collections::HashSet<SymbolId>,
     /// A class type was lowered for non-class code (class diagnostics count only then).
     pub used: AtomicBool,
     /// Automatic locals that are passed to a `ref` formal (LRM 13.5.2): each lives in a one-field
@@ -729,6 +737,23 @@ impl<'d> ClassSet<'d> {
         })
     }
 
+    /// The field of the covergroup handle `name` that a base class of `sym` declares.
+    fn base_cov_field(&self, sym: SSym<'d>, name: &str) -> Option<(ClassId, FieldId, TypeId)> {
+        let mut cur = sym.as_type().and_then(|t| t.class_base());
+        while let Some(bt) = cur {
+            let bs = bt.canonical().as_symbol();
+            if let Some(p) = bs
+                .members()
+                .find(|x| x.kind() == YK::ClassProperty && x.name() == name)
+                && let Some(e) = self.table.field.get(&p.id())
+            {
+                return Some(*e);
+            }
+            cur = bs.as_type().and_then(|t| t.class_base());
+        }
+        None
+    }
+
     fn define_one(&mut self, out: &mut Design, four: bool, cid: ClassId, sym: SSym<'d>) {
         let base = self.table.base[cid.index()];
         let first_field = base.map_or(0, |b| self.nfields[b.index()]);
@@ -770,6 +795,13 @@ impl<'d> ClassSet<'d> {
                     let Some(pt) = m.declared_type().or_else(|| m.value_type()) else {
                         continue;
                     };
+                    // `covergroup extends cg` (19.4.1): the property is the base class's field
+                    if pt.canonical().covergroup_base_group().is_some()
+                        && let Some(e) = self.base_cov_field(sym, m.name())
+                    {
+                        self.table.field.insert(m.id(), e);
+                        continue;
+                    }
                     self.declare_type(out, &pt);
                     let ty = match lower_type(&mut out.types, &pt, four, &self.table) {
                         Ok(t) => t,
@@ -936,7 +968,30 @@ impl<'d> ClassSet<'d> {
             .collect();
         for (k, cg) in covergroups.iter().enumerate() {
             let func: FuncId = carc_ir::id(methods.len() + k);
+            let nfunc: FuncId = carc_ir::id(methods.len() + covergroups.len() + k);
             self.table.cov.insert(cg.id(), (cid, func));
+            self.table.cov_new.insert(cg.id(), (cid, nfunc));
+            // Both are virtual: `covergroup extends` (19.4.1) of a derived class overrides them.
+            let base_group = cg
+                .as_type()
+                .and_then(|t| t.covergroup_base_group())
+                .map(|b| b.canonical().as_symbol().id());
+            let inherited = base_group
+                .as_ref()
+                .and_then(|b| self.table.cov_slots.get(b).copied());
+            let slots = if let Some((ss, ns)) = inherited {
+                vtable[ss as usize] = (cid, func);
+                vtable[ns as usize] = (cid, nfunc);
+                if let Some(b) = base_group {
+                    self.table.cov_ext.insert(b);
+                }
+                (ss, ns)
+            } else {
+                vtable.push((cid, func));
+                vtable.push((cid, nfunc));
+                ((vtable.len() - 2) as u32, (vtable.len() - 1) as u32)
+            };
+            self.table.cov_slots.insert(cg.id(), slots);
         }
         // The hidden virtual `randomize` of a class that randomizes something of its own (and of
         // every base-most class: the slot a derived class overrides).
@@ -947,7 +1002,7 @@ impl<'d> ClassSet<'d> {
                 self.table.own_rand.insert(cid);
             }
             if base.is_none() || own {
-                let func: FuncId = carc_ir::id(methods.len() + covergroups.len());
+                let func: FuncId = carc_ir::id(methods.len() + 2 * covergroups.len());
                 let slot = match base.and_then(|b| self.table.rand_slot.get(&b).copied()) {
                     Some(s) => {
                         vtable[s as usize] = (cid, func);
@@ -1099,6 +1154,11 @@ pub(crate) fn build_class<'d>(
     }
     for cg in &ci.covergroups {
         let (mut func, body) = crate::covergroup::lower_class_sample(&mut cx, &mut types, ci, *cg);
+        func.body = class.bodies.push(body);
+        class.funcs.push(func);
+    }
+    for cg in &ci.covergroups {
+        let (mut func, body) = crate::covergroup::lower_class_cov_new(&mut cx, &mut types, ci, *cg);
         func.body = class.bodies.push(body);
         class.funcs.push(func);
     }

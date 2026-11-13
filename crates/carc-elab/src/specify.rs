@@ -323,6 +323,12 @@ pub(crate) fn select_target<'d>(e: Expression<'d>) -> Option<(SSym<'d>, u32, u32
     Some((sym, lsb as u32, w))
 }
 
+/// The stored form of a pulse limit that is a percentage of the delay (30.7.2): `-1` is 100%,
+/// `-(2 + p)` is `p` percent, a non-negative value is an absolute limit.
+pub(crate) fn pct_marker(p: i64) -> f64 {
+    if p >= 100 { -1.0 } else { -(2.0 + p.max(0) as f64) }
+}
+
 /// The terminals of every path declaration naming an output: `(path, destination symbol)`.
 pub(crate) fn path_outputs<'d>(body: SSym<'d>) -> Vec<(SSym<'d>, SSym<'d>)> {
     let mut out = Vec::new();
@@ -721,19 +727,27 @@ pub(crate) fn lower_path_sched<'d>(
             let zr = rconst(lw, 0.0);
             let rr = lw.b.read(Place::Local(rejs), real);
             let ee = lw.b.read(Place::Local(errs), real);
-            // a negative limit is the delay itself
-            let rneg = rbin(lw, RealBinOp::Lt, rr, zr);
+            // a negative limit is the delay itself, or a percentage of it (`pct_marker`)
             let rej = lw.b.local("$rej", real);
-            lw.b.assign(Place::Local(rej), rr);
-            if_then(lw, rneg, |lw| {
-                lw.b.assign(Place::Local(rej), ds);
-            });
-            let eneg = rbin(lw, RealBinOp::Lt, ee, zr);
             let err = lw.b.local("$err", real);
-            lw.b.assign(Place::Local(err), ee);
-            if_then(lw, eneg, |lw| {
-                lw.b.assign(Place::Local(err), ds);
-            });
+            for (x, out) in [(rr, rej), (ee, err)] {
+                lw.b.assign(Place::Local(out), x);
+                let neg = rbin(lw, RealBinOp::Lt, x, zr);
+                if_then(lw, neg, |lw| {
+                    lw.b.assign(Place::Local(out), ds);
+                    let m15 = rconst(lw, -1.5);
+                    let pct = rbin(lw, RealBinOp::Le, x, m15);
+                    if_then(lw, pct, |lw| {
+                        let two = rconst(lw, 2.0);
+                        let hundred = rconst(lw, 100.0);
+                        let nx = rbin(lw, RealBinOp::Sub, zr, x);
+                        let p = rbin(lw, RealBinOp::Sub, nx, two);
+                        let f = rbin(lw, RealBinOp::Mul, p, ds);
+                        let v = rbin(lw, RealBinOp::Div, f, hundred);
+                        lw.b.assign(Place::Local(out), v);
+                    });
+                });
+            }
             // the error limit is at least the reject limit
             let rejv = lw.b.read(Place::Local(rej), real);
             let errv0 = lw.b.read(Place::Local(err), real);

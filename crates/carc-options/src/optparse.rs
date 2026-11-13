@@ -80,6 +80,12 @@ const TABLE: &[(&str, Kind, bool)] = &[
     ("-lrm-sysio", Kind::OnOff, false),  // carcilator-only: IEEE 1800-2023 clause 20/21 text/value rules where Verilator differs (`$printtimescale` as `Time scale of (m) is ...`); default on, off with --verilator-compat
     ("-dump-lrm", Kind::OnOff, false),  // carcilator-only: `$dumpvars` & co. write a clause 21.7 four-state VCD without --trace (default on; `--no-dump-lrm` is Verilator's "ignored, as Verilated without --trace")
     ("-lrm-strength", Kind::OnOff, false),  // carcilator-only: drive strengths per 6.3.2.2/28.11-28.12: `highz0`/`highz1` accepted, unequal-strength continuous assigns resolved per bit; default on, off with --verilator-compat (Verilator: "Unsupported: highz strength" / "Unable to resolve unequal strength specifier")
+    ("-pulse-reject-percent", Kind::Val, false),  // carcilator-only: IEEE 1800-2023 30.7.2 reject limit invocation option (percent of each module path delay, 0..100, default 100)
+    ("-pulse-error-percent", Kind::Val, false),  // carcilator-only: 30.7.2 error limit invocation option (default 100; raised to the reject percentage when smaller)
+    ("-pulse-on-detect", Kind::Call, false),  // carcilator-only: 30.7.4.1 global on-detect pulse style (overrides pulsestyle declarations)
+    ("-pulse-on-event", Kind::Call, false),  // carcilator-only: 30.7.4.1 global on-event pulse style (overrides pulsestyle declarations)
+    ("-showcancelled", Kind::Call, false),  // carcilator-only: 30.7.4.2 global showcancelled (overrides declarations)
+    ("-noshowcancelled", Kind::Call, false),  // carcilator-only: 30.7.4.2 global noshowcancelled (overrides declarations)
     ("-neg-tchk", Kind::OnOff, false),  // carcilator-only: negative-limit option of IEEE 1800-2023 31.9.4: `$setuphold`/`$recrem` delayed reference/data signals are really delayed and the limits adjusted; default off (the delayed signals are copies of the originals)
     ("-lrm-vpi", Kind::OnOff, false),  // carcilator-only: VPI follows clauses 37-38 (variable classes, class iteration, the routines Verilator leaves unimplemented); default on, off with --verilator-compat
     ("-lrm-strict", Kind::OnOff, false),  // carcilator-only: errors for code the LRM makes illegal and Verilator accepts (6.5 mixed/multiple variable drivers, 7.4.6 reversed part-select, 6.14 chandle as integer); default on, off with --verilator-compat

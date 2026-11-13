@@ -348,6 +348,10 @@ impl<'d> P1<'d> {
                             );
                             let (ondetect, showcancelled) =
                                 styles.get(&osym.id()).copied().unwrap_or((false, false));
+                            // the invocation options take precedence over the declarations (30.7.4)
+                            let ondetect = self.mode.pulse_ondetect.unwrap_or(ondetect);
+                            let showcancelled =
+                                self.mode.pulse_showcancelled.unwrap_or(showcancelled);
                             dests.push(SpecDest {
                                 ondetect,
                                 showcancelled,
@@ -863,7 +867,10 @@ impl<'d> P1<'d> {
             .out
             .types
             .unpacked(rt, carc_ir::Range { left: 0, right: 23 });
-        let (r, e) = lim.unwrap_or((-1.0, -1.0));
+        let (r, e) = lim.unwrap_or((
+            crate::specify::pct_marker(self.mode.pulse_r),
+            crate::specify::pct_marker(self.mode.pulse_e),
+        ));
         let mut v = vec![Const::Real(r); 12];
         v.extend(vec![Const::Real(e); 12]);
         self.spec_var(di, did, name.to_string(), ty, Some(Const::Aggregate(v)))

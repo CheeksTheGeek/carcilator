@@ -40,6 +40,11 @@ pub(crate) struct Mode {
     pub dump_lrm: bool,
     /// Negative-limit option of 31.9.4 (see `ElabOptions::neg_tchk`).
     pub neg_tchk: bool,
+    /// Global pulse control options (see `ElabOptions::pulse_r`).
+    pub pulse_r: i64,
+    pub pulse_e: i64,
+    pub pulse_ondetect: Option<bool>,
+    pub pulse_showcancelled: Option<bool>,
     /// Clause 20/21 LRM text rules (see `ElabOptions::lrm_sysio`).
     pub lrm_sysio: bool,
     /// IEEE 1800-2023 16.14.1 assertion semantics (see `ElabOptions::lrm_assertions`).

@@ -101,6 +101,12 @@ pub struct ElabOptions {
     pub lrm_strength: bool,
     /// `--neg-tchk`: the negative-limit option of 31.9.4 (delayed reference/data signals really delayed).
     pub neg_tchk: bool,
+    /// 30.7.2 global pulse limits (percent of each module path delay) and the global pulse style
+    /// and showcancelled options of 30.7.4.
+    pub pulse_r: i64,
+    pub pulse_e: i64,
+    pub pulse_ondetect: Option<bool>,
+    pub pulse_showcancelled: Option<bool>,
     /// The model's instance name and a dot (`top.`) when the run gives the model a name: `%m` of
     /// a subroutine that no instance prefixes (package function, class method) starts with it.
     pub model_prefix: &'static str,
@@ -170,6 +176,10 @@ impl Default for ElabOptions {
             legacy_packed_inout: true,
             lrm_strength: false,
             neg_tchk: false,
+            pulse_r: 100,
+            pulse_e: 100,
+            pulse_ondetect: None,
+            pulse_showcancelled: None,
             coverage_max_bins: 1024,
             coverage_merge_instances: false,
             code_cov: CodeCov::default(),

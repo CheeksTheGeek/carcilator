@@ -59,11 +59,15 @@ fn check(
         d = carc_schedule::flatten::flatten(&d).expect("flatten").design;
     }
     let before = procs(&d);
-    let st = carc_codegen_native::fold_bit_lanes_with(
-        &mut d,
-        false,
-        carc_codegen_native::BitLaneWires::On,
-    );
+    let st = {
+        // `CARC_NO_BITLANE_X` is read by the pass: tests that set it hold the lock for their whole check
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        carc_codegen_native::fold_bit_lanes_with(
+            &mut d,
+            false,
+            carc_codegen_native::BitLaneWires::On,
+        )
+    };
     carc_ir::verify(&d).expect("rewritten design verifies");
     let got = run_generated(&d, name);
     assert_eq!(want, got, "{name}: native differs from the interpreter");
@@ -192,9 +196,36 @@ fn lane_shapes_keep_the_result() {
     );
 }
 
+/// Four-state values (lane v9-dcfast): the one-hot multiplexer folds as in two-state, and native equals
+/// the interpreter with X and Z in the data and in the select.
 #[test]
-fn four_state_designs_are_left_alone() {
+fn four_state_designs_fold_their_lanes() {
     let (st, before, after) = check("mux4", MUX, true);
+    assert!(st.wires >= 78, "four-state gather wires folded: {st:?}");
+    assert!(st.groups >= 2, "four-state lane groups merged: {st:?}");
+    assert!(
+        after + 100 <= before,
+        "processes before {before}, after {after}"
+    );
+}
+
+#[test]
+fn the_four_state_switch_returns_to_two_state_values_only() {
+    // generation-time knob: read when the pass runs; this test owns the process environment for its duration
+    let mut d = elaborate_src("mux4off", MUX, true);
+    let before = procs(&d);
+    let st = {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe { std::env::set_var("CARC_NO_BITLANE_X", "1") };
+        let st = carc_codegen_native::fold_bit_lanes_with(
+            &mut d,
+            false,
+            carc_codegen_native::BitLaneWires::On,
+        );
+        unsafe { std::env::remove_var("CARC_NO_BITLANE_X") };
+        st
+    };
+    let after = procs(&d);
     assert_eq!(
         st.groups + st.wires,
         0,
@@ -202,6 +233,8 @@ fn four_state_designs_are_left_alone() {
     );
     assert_eq!(before, after);
 }
+
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A reduction tree kept in one vector (Vortex's `find_first`): the leaf level is a lane group
 /// writing bits of `t`, the upper levels read other bits of `t`. Merging the leaf level would

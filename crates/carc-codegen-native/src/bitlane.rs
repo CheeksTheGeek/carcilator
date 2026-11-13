@@ -44,8 +44,14 @@
 //! and writes exactly the union of the bits the lanes did, so every dependence is the same; the
 //! lanes' sources never include `D`.
 //!
-//! Exactness: two-state values only (a four-state design keeps what it has), every merged lane
-//! is a plain bitwise function, so lane `i` of the word equals the original lane. The pass runs on
+//! Exactness: every merged lane is a plain bitwise function (`& | ^ ~ ?:` of constant selects; LRM
+//! 11.4.8 and 11.4.11 define them per bit, on both planes, and a one-bit condition acts alike on
+//! every lane), so lane `i` of the word equals the original lane, for two-state and four-state
+//! values (lane `v9-dcfast`: a four-state design kept all 55 000 one-bit processes of BlackParrot,
+//! the two-state build 17 000; `CARC_NO_BITLANE_X=1` returns to two-state values only). A
+//! four-state wire is substituted only when it is a variable or a `wire`/`tri`/`uwire` net with a
+//! single driver (6.6: no resolution function applies), and the whole expression of a lane has
+//! one kind of values. The pass runs on
 //! the native flow only: the interpreter, the oracle, still sees the lanes as written.
 //!
 //! `CARC_NO_BITLANE=1` (at generation time) turns both passes off, `CARC_NO_BITLANE_A=1` pass A.
@@ -493,15 +499,37 @@ fn index_uses(
     u
 }
 
-fn plain_two_state(types: &TypeTable, ty: carc_ir::TypeId) -> Option<u32> {
+/// Width and four-stateness of a plain bit vector type (no view).
+fn plain_bits(types: &TypeTable, ty: carc_ir::TypeId) -> Option<(u32, bool)> {
     match types.get(ty) {
         carc_ir::Type::Bits {
             width,
-            four_state: false,
+            four_state,
             view: None,
             ..
-        } => Some(*width),
+        } => Some((*width, *four_state)),
         _ => None,
+    }
+}
+
+/// `CARC_NO_BITLANE_X=1` (at generation time) keeps the passes to two-state values, as before lane `v9-dcfast`.
+fn four_state_ok() -> bool {
+    std::env::var_os("CARC_NO_BITLANE_X").is_none()
+}
+
+/// A net whose value is its only driver's value (`wire`, `tri`, `uwire` with a single continuous
+/// driver) or a variable: the kinds pass A may substitute in four-state designs. `wand`, `wor`,
+/// `tri0`, `tri1`, `trireg` and the supplies change what a reader sees (LRM 6.6).
+fn plain_kind(k: &VarKind) -> bool {
+    match k {
+        VarKind::Variable { .. } => true,
+        VarKind::Net { kind, resolution } => {
+            matches!(
+                kind,
+                carc_ir::NetKind::Wire | carc_ir::NetKind::Tri | carc_ir::NetKind::Uwire
+            ) && matches!(resolution, carc_ir::Resolution::Wire)
+        }
+        _ => false,
     }
 }
 
@@ -592,9 +620,12 @@ fn fold_wires(
         {
             no!("kind/attrs")
         }
-        let Some(gw) = plain_two_state(types, var.ty) else {
+        let Some((gw, gfour)) = plain_bits(types, var.ty) else {
             no!("type")
         };
+        if gfour && (!four_state_ok() || !plain_kind(&var.kind)) {
+            no!("four-state kind")
+        }
         let (reader, read) = u.reads[i][0];
         if reader == usize::MAX || removed[reader] {
             no!("reader shared/removed")
@@ -629,11 +660,11 @@ fn fold_wires(
                 ok = false;
                 break;
             }
-            // the value must have the slice's width and be plain two-state
+            // the value must have the slice's width and the wire's four-stateness
             if types
                 .bits_info(body.values[val].ty)
                 .map(|b| (b.width, b.four_state))
-                != Some((w_, false))
+                != Some((w_, gfour))
             {
                 ok = false;
                 break;
@@ -770,9 +801,15 @@ fn fold_wires(
                 }
             });
         }
+        // the chain mixes the parts' values with the reduction's own type: they must agree in four-stateness
+        let gfour = plain_bits(types, def.vars[c.g].ty).is_some_and(|(_, f)| f);
         let reduce = match users.as_slice() {
             [one] => match rbody.values[*one].op {
-                Op::Un(op @ (UnOp::RedOr | UnOp::RedAnd | UnOp::RedXor), a) if a == c.read => {
+                Op::Un(op @ (UnOp::RedOr | UnOp::RedAnd | UnOp::RedXor), a)
+                    if a == c.read
+                        && plain_bits(types, rbody.values[*one].ty)
+                            .is_some_and(|(_, f)| f == gfour) =>
+                {
                     Some((*one, op))
                 }
                 _ => None,
@@ -882,9 +919,10 @@ struct Lane {
     leaves: Vec<VarId>,
 }
 
-fn two_state_w(types: &TypeTable, body: &Body, v: ValueId) -> Option<u32> {
+/// Width of a plain bit-vector value and whether it is four-state (two-state only with `CARC_NO_BITLANE_X=1`).
+fn lane_w(types: &TypeTable, body: &Body, v: ValueId) -> Option<(u32, bool)> {
     let i = types.bits_info(body.values[v].ty)?;
-    (!i.four_state).then_some(i.width)
+    (!i.four_state || four_state_ok()).then_some((i.width, i.four_state))
 }
 
 fn ser(
@@ -893,6 +931,7 @@ fn ser(
     v: ValueId,
     w: u32,
     cond: bool,
+    four: bool,
     l: &mut (String, Vec<u64>, Vec<bool>, Vec<VarId>),
     depth: u32,
 ) -> Option<()> {
@@ -901,7 +940,8 @@ fn ser(
         return None;
     }
     let want = if cond { 1 } else { w };
-    if two_state_w(types, body, v)? != want {
+    // the whole expression is of one kind: all two-state or all four-state
+    if lane_w(types, body, v)? != (want, four) {
         // a whole-variable read of the lane width is checked below, everything else must match
         return None;
     }
@@ -931,25 +971,25 @@ fn ser(
         }
         Op::Un(UnOp::Not, a) if !cond => {
             l.0.push_str("N(");
-            ser(types, body, *a, w, false, l, depth + 1)?;
+            ser(types, body, *a, w, false, four, l, depth + 1)?;
             l.0.push(')');
             Some(())
         }
         Op::Bin(op @ (BinOp::And | BinOp::Or | BinOp::Xor | BinOp::Xnor), a, b) if !cond => {
             let _ = write!(l.0, "B{}(", op.name());
-            ser(types, body, *a, w, false, l, depth + 1)?;
+            ser(types, body, *a, w, false, four, l, depth + 1)?;
             l.0.push(',');
-            ser(types, body, *b, w, false, l, depth + 1)?;
+            ser(types, body, *b, w, false, four, l, depth + 1)?;
             l.0.push(')');
             Some(())
         }
         Op::Mux(c, a, b) if !cond => {
             l.0.push_str("M(");
-            ser(types, body, *c, w, true, l, depth + 1)?;
+            ser(types, body, *c, w, true, four, l, depth + 1)?;
             l.0.push(',');
-            ser(types, body, *a, w, false, l, depth + 1)?;
+            ser(types, body, *a, w, false, four, l, depth + 1)?;
             l.0.push(',');
-            ser(types, body, *b, w, false, l, depth + 1)?;
+            ser(types, body, *b, w, false, four, l, depth + 1)?;
             l.0.push(')');
             Some(())
         }
@@ -976,7 +1016,9 @@ fn lane_of(
     let dlsb = const_of(body, *lsb)?;
     let w = *w;
     let mut l = (String::new(), Vec::new(), Vec::new(), Vec::new());
-    ser(types, body, *value, w, false, &mut l, 0)?;
+    let (_, four) = lane_w(types, body, *value)?;
+    l.0.push(if four { 'F' } else { 'T' });
+    ser(types, body, *value, w, false, four, &mut l, 0)?;
     if l.3.contains(dst) || l.1.is_empty() {
         return None;
     }
@@ -998,6 +1040,8 @@ struct Emit<'a> {
     src: &'a Body,
     n: u32,
     w: u32,
+    /// The merged expression is four-state.
+    four: bool,
     delta: &'a [i64],
     offs0: &'a [u64],
     k: usize,
@@ -1021,7 +1065,7 @@ impl Emit<'_> {
         let src = self.src;
         let vd = &src.values[v];
         let loc = vd.loc;
-        let big = self.types.bits(self.n * self.w, false, false);
+        let big = self.types.bits(self.n * self.w, false, self.four);
         match &vd.op {
             Op::Const(Const::Bits(c)) => {
                 if cond {
@@ -1395,6 +1439,7 @@ fn merge(types: &mut TypeTable, def: &mut carc_ir::Definition, lanes: &[Lane], d
             src: &src,
             n,
             w: first.w,
+            four: first.sig.starts_with('F'),
             delta,
             offs0: &first.offs,
             k: 0,
@@ -1402,7 +1447,7 @@ fn merge(types: &mut TypeTable, def: &mut carc_ir::Definition, lanes: &[Lane], d
             reads: HashMap::new(),
         };
         let r = e.expr(value, false);
-        big = e.types.bits(n * first.w, false, false);
+        big = e.types.bits(n * first.w, false, e.four);
         let _ = big;
         let lty = src.values[lsbv].ty;
         let loc = src.values[store].loc;

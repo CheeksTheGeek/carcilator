@@ -33,6 +33,26 @@ pub(crate) fn plane_ty(w: u32) -> String {
     }
 }
 
+/// Power and case ranges of the typed bodies: operands that are known at run time (the common case: a loop counter,
+/// a decoder field) are computed in machine words, never through `BitVec` (`qp::Qn::bin_bv`, `case_range`).
+/// `CARC_NO_QKNOWN=1` (generation time) emits the `BitVec` forms (`bin_bv_general`, `case_range_general`).
+pub(crate) fn bin_bv_fn() -> &'static str {
+    if std::env::var_os("CARC_NO_QKNOWN").is_some() {
+        "bin_bv_general"
+    } else {
+        "bin_bv"
+    }
+}
+
+/// See [`bin_bv_fn`].
+pub(crate) fn case_range_fn() -> &'static str {
+    if std::env::var_os("CARC_NO_QKNOWN").is_some() {
+        "case_range_general"
+    } else {
+        "case_range"
+    }
+}
+
 /// The type of a `w`-bit four-state value, `Qn<u8, 3>`.
 pub(crate) fn qty(w: u32) -> String {
     format!("Qn<{}, {w}>", plane_ty(w))
@@ -444,8 +464,9 @@ impl Fast<'_> {
                     }
                     // power: no plane formula, `ops::bin` on the vectors
                     _ => format!(
-                        "{}::bin_bv::<{}, {wb}, {}, {w}>(Bop::{op:?}, {}, {sa}, {}, {sb}, {four})",
+                        "{}::{}::<{}, {wb}, {}, {w}>(Bop::{op:?}, {}, {sa}, {}, {sb}, {four})",
                         qpath(wa),
+                        bin_bv_fn(),
                         plane_ty(wb),
                         plane_ty(w),
                         self.qx(*a)?,
@@ -1782,8 +1803,9 @@ impl Fast<'_> {
             CaseItem::Range(lo, hi) => {
                 let (wl, wh) = (self.qinfo(*lo)?.0, self.qinfo(*hi)?.0);
                 format!(
-                    "{}.case_range::<{}, {wl}, {}, {wh}>({}, {}, {signed})",
+                    "{}.{}::<{}, {wl}, {}, {wh}>({}, {}, {signed})",
                     self.qx(value)?,
+                    case_range_fn(),
                     plane_ty(wl),
                     plane_ty(wh),
                     self.qx(*lo)?,

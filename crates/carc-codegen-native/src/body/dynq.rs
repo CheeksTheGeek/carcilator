@@ -230,8 +230,9 @@ impl<'a, 'b> Em<'a, 'b> {
                             return Ok(false);
                         };
                         format!(
-                            "{}::bin_bv::<{}, {wb}, {}, {w}>(Bop::{op:?}, {x}, {sa}, {y}, {sb}, {four})",
+                            "{}::{}::<{}, {wb}, {}, {w}>(Bop::{op:?}, {x}, {sa}, {y}, {sb}, {four})",
                             qpath(wa),
+                            crate::fast::quad::bin_bv_fn(),
                             plane_ty(wb),
                             plane_ty(w),
                         )

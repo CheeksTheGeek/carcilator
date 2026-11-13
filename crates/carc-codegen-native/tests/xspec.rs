@@ -2268,3 +2268,31 @@ fn four_state_edge_samples_read_one_plane_while_the_unknown_bit_is_clear() {
         "{fast} fast samples with the rule, {old} without it"
     );
 }
+
+/// Lane v9-opx: powers and case ranges over run-time-known operands are computed in machine words by the typed
+/// four-state bodies (`qp::Qn::bin_bv`, `case_range`: no `BitVec`; OpenPiton 1x1 spent 37 % of its instructions in the
+/// `BitVec` forms), and an X or Z operand is still never a range match and a power of it is X. Native equals the
+/// interpreter; `CARC_NO_QKNOWN=1` emits the `_general` forms (the `BitVec` path), which must give the same output.
+#[test]
+fn powers_and_case_ranges_of_known_operands_skip_the_bitvec_path() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::remove_var("CARC_NO_QKNOWN") };
+    let fast = reducer_locked("xqknown", true);
+    let src = last_source();
+    let (pow, rng) = (
+        src.matches("::bin_bv::<").count(),
+        src.matches(".case_range::<").count(),
+    );
+    unsafe { std::env::set_var("CARC_NO_QKNOWN", "1") };
+    let slow = reducer_locked("xqknown", true);
+    let old = last_source();
+    unsafe { std::env::remove_var("CARC_NO_QKNOWN") };
+    assert_eq!(fast, slow, "the BitVec forms and the machine-word forms differ");
+    assert!(
+        pow + rng > 0 && old.matches("::bin_bv::<").count() + old.matches(".case_range::<").count() == 0,
+        "{pow} bin_bv and {rng} case_range with the rule, none expected without it: {}",
+        old.matches("_general").count()
+    );
+    assert!(old.matches("_general").count() > 0, "the switch emitted no general form");
+}

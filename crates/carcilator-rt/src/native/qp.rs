@@ -1050,8 +1050,49 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     pub fn ones(self) -> u32 {
         self.v.andn(self.u).count_ones()
     }
-    /// Operators without a plane formula (division, modulus, power, case ranges): `ops::bin` on the vectors.
+    /// The value of a fully known operand of at most 128 bits (`None` when a bit is X or Z or the value is wider).
+    #[inline(always)]
+    fn known_u128(self) -> Option<u128> {
+        if W == 0 || W > 128 || !self.u.is_zero() {
+            return None;
+        }
+        Some(u128::from(self.v.limb(0)) | (u128::from(self.v.limb(1)) << 64))
+    }
+    /// A known value of at most 128 bits as a `WR`-bit result.
+    #[inline(always)]
+    fn from_u128<R: Pl, const WR: u32>(r: u128) -> Qn<R, WR> {
+        Qn::<R, WR>::new(
+            R::from_limbs(|i| match i {
+                0 => r as u64,
+                1 => (r >> 64) as u64,
+                _ => 0,
+            }),
+            R::zero(),
+        )
+    }
+    /// Operators without a plane formula (power): known operands of at most 128 bits take `ops::bin_known_fit` in machine words
+    /// (what `ops::bin` does on the vectors, without building them); everything else is `ops::bin` on the vectors.
+    /// `CARC_NO_QKNOWN=1` (generation time) emits [`Qn::bin_bv_general`] instead.
+    #[inline]
     pub fn bin_bv<U: Pl, const W2: u32, R: Pl, const WR: u32>(
+        op: Bop,
+        a: Self,
+        sa: bool,
+        b: Qn<U, W2>,
+        sb: bool,
+        four: bool,
+    ) -> Qn<R, WR> {
+        if WR != 0
+            && let (Some(x), Some(y)) = (a.known_u128(), b.known_u128())
+            && let Some(r) = ops::bin_known_fit(op, x, W, sa, y, W2, sb, WR)
+        {
+            return Self::from_u128::<R, WR>(r);
+        }
+        Self::bin_bv_general::<U, W2, R, WR>(op, a, sa, b, sb, four)
+    }
+    /// [`Qn::bin_bv`] without the machine-word path.
+    #[inline(never)]
+    pub fn bin_bv_general<U: Pl, const W2: u32, R: Pl, const WR: u32>(
         op: Bop,
         a: Self,
         sa: bool,
@@ -1061,12 +1102,46 @@ impl<T: Pl, const W: u32> Qn<T, W> {
     ) -> Qn<R, WR> {
         Qn::<R, WR>::from_bv(&ops::bin(op, &a.to_bv(), sa, &b.to_bv(), sb, WR, four))
     }
-    /// `ops::un` on the vector.
+    /// `ops::un` on the vector (a known operand of at most 128 bits in machine words).
+    #[inline]
     pub fn un_bv<R: Pl, const WR: u32>(op: Uop, a: Self, four: bool) -> Qn<R, WR> {
+        if WR != 0
+            && let Some(x) = a.known_u128()
+        {
+            return Self::from_u128::<R, WR>(ops::un_known_fit(op, x, W, WR));
+        }
         Qn::<R, WR>::from_bv(&ops::un(op, &a.to_bv(), WR, four))
     }
-    /// `ops::case_range` on the vectors.
+    /// A case range item `lo <= self <= hi` (LRM 12.5.4 `inside` ranges): true only when the three operands are known
+    /// and the value lies in the range (a comparison with an X or Z bit is X, never a match). Known operands of at most
+    /// 128 bits are compared in machine words. `CARC_NO_QKNOWN=1` (generation time) emits [`Qn::case_range_general`].
+    #[inline]
     pub fn case_range<U: Pl, const W2: u32, X: Pl, const W3: u32>(
+        self,
+        lo: Qn<U, W2>,
+        hi: Qn<X, W3>,
+        signed: bool,
+    ) -> bool {
+        if W != 0 && W <= 128 && W2 <= 128 && W3 <= 128 {
+            if !(self.u.is_zero() && lo.u.is_zero() && hi.u.is_zero()) {
+                return false;
+            }
+            let g = |v: T| u128::from(v.limb(0)) | (u128::from(v.limb(1)) << 64);
+            return ops::range_known(
+                g(self.v),
+                W,
+                u128::from(lo.v.limb(0)) | (u128::from(lo.v.limb(1)) << 64),
+                W2,
+                u128::from(hi.v.limb(0)) | (u128::from(hi.v.limb(1)) << 64),
+                W3,
+                signed,
+            );
+        }
+        self.case_range_general(lo, hi, signed)
+    }
+    /// [`Qn::case_range`] on the vectors.
+    #[inline(never)]
+    pub fn case_range_general<U: Pl, const W2: u32, X: Pl, const W3: u32>(
         self,
         lo: Qn<U, W2>,
         hi: Qn<X, W3>,

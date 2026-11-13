@@ -23,3 +23,17 @@ pub mod track;
 pub mod vpi;
 
 pub use bitvec::{Bit, BitVec};
+
+/// A vector of `n` copies of `x` for the initial value of a large array field (a four-state memory starts as X: every
+/// element is the same non-zero planes pattern). The vector is allocated zeroed (the allocator hands out untouched pages
+/// for a large request, no instructions) and filled with a slice fill, which vectorises; `vec![x; n]` of a non-zero
+/// integer is `Vec::extend_with`, one element at a time (XuanTie-C906: 33.5 M elements, 0.8 G instructions at start-up).
+/// `CARC_NO_FILLED_VEC=1` (generation time) emits `vec![x; n]` again.
+pub fn filled_vec<T: Copy + Default + PartialEq>(x: T, n: usize) -> Vec<T> {
+    let mut v = vec![T::default(); n];
+    if x != T::default() {
+        v.fill(x);
+    }
+    v
+}
+

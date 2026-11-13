@@ -2746,3 +2746,53 @@ fn a_part_select_store_that_ignores_the_offset_fails_the_element_reducer() {
     unsafe { std::env::remove_var("CARC_DYNQ_ELEMBITS_UNSAFE") };
     assert_ne!(want, got, "{name}: ignoring the offset changed nothing");
 }
+
+/// Lane v9-c906: a large four-state array starts as X through `carcilator_rt::native::filled_vec` (a zeroed allocation and a slice
+/// fill), not `vec![0xff00u16; N]` (`Vec::extend_with` one element at a time: 0.8 G instructions of XuanTie-C906's start-up).
+/// Native equals the interpreter, the elements never written read X, and `CARC_NO_FILLED_VEC=1` emits the old form.
+#[test]
+fn large_four_state_arrays_start_as_x_through_a_zeroed_allocation_and_a_fill() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_NO_FILLED_VEC");
+        std::env::remove_var("CARC_FILLED_VEC_UNSAFE");
+        std::env::set_var("CARC_XB_CHECK", "1");
+    }
+    let name = "xfillvec";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xfillvec_on");
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(got.1.contains('x'), "{name}: no X in the output:\n{}", got.1);
+    let fast = last_source().matches("filled_vec(").count();
+    unsafe { std::env::set_var("CARC_NO_FILLED_VEC", "1") };
+    let d = elaborate_with(&path, true, false);
+    let off = run_generated(&d, "xfillvec_off");
+    let old = last_source().matches("filled_vec(").count();
+    unsafe { std::env::remove_var("CARC_NO_FILLED_VEC") };
+    assert_eq!(got, off, "the two initialisations give different output");
+    assert!(
+        fast > 0 && old == 0,
+        "{fast} filled_vec with the rule, {old} without it"
+    );
+}
+
+/// With the fill dropped (`CARC_FILLED_VEC_UNSAFE=1`, unsound) the elements start as 0 instead of X: the reducer must see it.
+#[test]
+fn an_array_that_starts_as_zero_fails_the_x_initialisation_reducer() {
+    let _env = env_lock();
+    let name = "xfillvec";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_FILLED_VEC_UNSAFE", "1");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xfillvec_unsafe");
+    unsafe { std::env::remove_var("CARC_FILLED_VEC_UNSAFE") };
+    assert_ne!(want, got, "{name}: zero-initialised elements changed nothing");
+}

@@ -4367,7 +4367,28 @@ fn plan_with(
                     let _ = writeln!(inits, "            v{i}: [{einit}; {}],", a.len);
                 } else {
                     let _ = writeln!(fields, "    pub v{i}: Vec<{}>,", tyd(a.ew));
-                    let _ = writeln!(inits, "            v{i}: vec![{einit}; {}],", a.len);
+                    // a non-zero integer fill (a four-state array starts as X): zeroed allocation and a vectorised fill
+                    // (`carcilator_rt::native::filled_vec`), not `Vec::extend_with` element by element
+                    let int_fill = einit.starts_with("0x")
+                        && !einit.starts_with("0x0u")
+                        && ["u8", "u16", "u32", "u64", "u128"]
+                            .iter()
+                            .any(|t| einit.ends_with(t));
+                    if int_fill && std::env::var_os("CARC_NO_FILLED_VEC").is_none() {
+                        // reducer instrument (`tests/xspec.rs`): the fill is dropped, the elements start as zero
+                        let fill = if std::env::var_os("CARC_FILLED_VEC_UNSAFE").is_some() {
+                            "Default::default()".to_string()
+                        } else {
+                            einit.clone()
+                        };
+                        let _ = writeln!(
+                            inits,
+                            "            v{i}: carcilator_rt::native::filled_vec({fill}, {}),",
+                            a.len
+                        );
+                    } else {
+                        let _ = writeln!(inits, "            v{i}: vec![{einit}; {}],", a.len);
+                    }
                 }
                 if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
                     // wide elements queue (position, value, mask) as limb arrays

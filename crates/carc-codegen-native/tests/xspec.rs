@@ -2825,6 +2825,11 @@ fn clocked_unit_arms_have_an_x_free_branch_behind_one_guard() {
     let want = interp_x(&d);
     let got = run_generated(&d, name);
     let on = last_source().matches("'ux").count();
+    // the guard of a whole dispatch bit repeats the X-free branches of its units in front of the per-unit arms
+    unsafe { std::env::set_var("CARC_NO_XARM_BIT", "1") };
+    let got_nobit = run_generated(&d, "xnobit_arm");
+    let nobit = last_source().matches("'ux").count();
+    unsafe { std::env::remove_var("CARC_NO_XARM_BIT") };
     unsafe { std::env::set_var("CARC_NO_XARM", "1") };
     let got_off = run_generated(&d, "xoff_arm");
     let off = last_source().matches("'ux").count();
@@ -2832,6 +2837,11 @@ fn clocked_unit_arms_have_an_x_free_branch_behind_one_guard() {
         std::env::remove_var("CARC_NO_XARM");
         std::env::remove_var("CARC_XB_CHECK");
     }
+    assert_eq!(
+        want, got_nobit,
+        "{name}: native (per-unit guards only) differs from the interpreter"
+    );
+    assert!(on > nobit, "no guard over a whole bit: {on} branches with it, {nobit} without");
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert_eq!(
         want, got_off,

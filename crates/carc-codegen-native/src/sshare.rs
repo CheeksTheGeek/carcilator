@@ -21,7 +21,8 @@
 //! no caller changes. Nothing else in the text moves. Bodies with a string, a char, a literal pattern or a `const`/`static`
 //! item keep their literals; a body alone in its class is left as it was. `CARC_NO_SSHARE=1` (generation time) turns the pass
 //! off; `CARC_SSHARE_MIN=<bytes>` is the size of generated source from which it applies (default [`MIN_BYTES`]);
-//! `CARC_SSHARE_UNSAFE=1` (test only) makes every unit of a class pass the table of the first one, which breaks the result.
+//! `CARC_SSHARE_ARGS=1` passes the values as arguments of a tail call instead of tables (measured not better);
+//! `CARC_SSHARE_S_MIN=<bytes>` leaves the bodies shorter than this alone; `CARC_SSHARE_UNSAFE=1` (test only) makes every unit of a class pass the table of the first one, which breaks the result.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -259,7 +260,7 @@ fn is_digit_end(s: &str) -> bool {
 }
 
 /// Normalise the body of a `_s` function over the state struct whose field types are `fields`.
-fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>) -> Option<Norm> {
+fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>, table: bool) -> Option<Norm> {
     let toks = lex(body)?;
     let sig: Vec<usize> = toks
         .iter()
@@ -347,8 +348,8 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>) -> Opti
                         idx.push(txt(k + 4).to_string());
                         let i2 = idx.len();
                         idx.push(txt(k + 7).to_string());
-                        repl[sig[k + 4]] = Some(format!("(sh_t[{i1}] as usize)"));
-                        repl[sig[k + 7]] = Some(format!("(sh_t[{i2}] as u8)"));
+                        repl[sig[k + 4]] = Some(if table { format!("(sh_t[{i1}] as usize)") } else { format!("sh_i{i1}") });
+                        repl[sig[k + 7]] = Some(if table { format!("(sh_t[{i2}] as u8)") } else { format!("(sh_i{i2} as u8)") });
                         k += 8;
                         continue;
                     }
@@ -377,7 +378,7 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>) -> Opti
                 {
                     let i1 = idx.len();
                     idx.push(txt(k + 4).to_string());
-                    repl[sig[k + 4]] = Some(format!("(sh_t[{i1}] as usize)"));
+                    repl[sig[k + 4]] = Some(if table { format!("(sh_t[{i1}] as usize)") } else { format!("sh_i{i1}") });
                     k += 5;
                     continue;
                 }
@@ -392,7 +393,7 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>) -> Opti
                 {
                     let i1 = calls.len();
                     calls.push(t.to_string());
-                    repl[ti] = Some(format!("(sh_c[{i1}])"));
+                    repl[ti] = Some(if table { format!("(sh_c[{i1}])") } else { format!("sh_c{i1}") });
                     k += 1;
                     continue;
                 }
@@ -431,7 +432,7 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>) -> Opti
                 {
                     let i1 = lits.len();
                     lits.push(d.to_string());
-                    repl[ti] = Some(format!("(sh_k[{i1}] as {sfx})"));
+                    repl[ti] = Some(if table { format!("(sh_k[{i1}] as {sfx})") } else { format!("(sh_k{i1} as {sfx})") });
                 }
             }
             _ => {}
@@ -448,12 +449,12 @@ fn normalise(body: &str, tyname: &str, fields: &HashMap<String, String>) -> Opti
     }
     // the prologue: the pointers of the fields (`tyname` is the state struct the body works on)
     let mut pro = String::new();
-    if !places.is_empty() {
+    if table && !places.is_empty() {
         pro.push_str("let sh_b = s as *mut ");
         pro.push_str(tyname);
         pro.push_str(" as *mut u8;\n");
     }
-    for (i, (_, ty)) in places.iter().enumerate() {
+    for (i, (_, ty)) in places.iter().enumerate().filter(|_| table) {
         let _ = writeln!(
             pro,
             "let sh_p{i} = unsafe {{ sh_b.add(sh_t[{}] as usize) }} as *mut {ty};",
@@ -535,6 +536,8 @@ fn brace_delta_plain(s: &str) -> i64 {
 /// Share the four-state unit bodies of `src`; returns the new text and what was done.
 pub(crate) fn share(src: &str) -> (String, Stats) {
     let f_min = fast_min();
+    let table = std::env::var_os("CARC_SSHARE_ARGS").is_none();
+    let s_min: usize = std::env::var("CARC_SSHARE_S_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut st = Stats::default();
     let lines: Vec<&str> = src.lines().collect();
     let types = field_types(src);
@@ -578,11 +581,13 @@ pub(crate) fn share(src: &str) -> (String, Stats) {
     for (ui, u) in units.iter().enumerate() {
         let Some(f) = types.get(&u.ty) else { continue };
         let body = lines[u.head + 1..u.last].join("\n");
-        if u.fast && body.len() < f_min.unwrap_or(usize::MAX) {
+        if u.fast && body.len() < f_min.unwrap_or(usize::MAX) || !u.fast && body.len() < s_min {
             continue;
         }
-        if let Some(n) = normalise(&body, &u.ty, f) {
-            let key = format!("{}|{}|{}|{}|{}|{}", u.fast, u.ty, n.idx.len(), n.lits.len(), n.calls.len(), n.text);
+        if let Some(n) = normalise(&body, &u.ty, f, table) {
+            // the types of the fields are part of the class: the shared function takes typed pointers
+            let tys = n.places.iter().map(|p| p.1.as_str()).collect::<Vec<_>>().join(",");
+            let key = format!("{}|{}|{}|{}|{}|{tys}|{}", u.fast, u.ty, n.idx.len(), n.lits.len(), n.calls.len(), n.text);
             classes.entry(key).or_default().push((ui, n));
         }
     }
@@ -616,14 +621,32 @@ pub(crate) fn share(src: &str) -> (String, Stats) {
         }
         f.push_str("#[inline(never)]\n");
         let mut params = format!("s: &mut {ty}");
-        if nt > 0 {
-            let _ = write!(params, ", sh_t: &[u32; {nt}]");
-        }
-        if nk > 0 {
-            let _ = write!(params, ", sh_k: &[u64; {nk}]");
-        }
-        if nc > 0 {
-            let _ = write!(params, ", sh_c: &[fn(&mut {ty}); {nc}]");
+        let mut vparams = String::new();
+        if table {
+            if nt > 0 {
+                let _ = write!(params, ", sh_t: &[u32; {nt}]");
+            }
+            if nk > 0 {
+                let _ = write!(params, ", sh_k: &[u64; {nk}]");
+            }
+            if nc > 0 {
+                let _ = write!(params, ", sh_c: &[fn(&mut {ty}); {nc}]");
+            }
+        } else {
+            // the values first and the state last: the call evaluates `addr_of_mut!(s.f)` before `s` is reborrowed
+            for (i, (_, pty)) in n0.places.iter().enumerate() {
+                let _ = write!(vparams, "sh_p{i}: *mut {pty}, ");
+            }
+            for i in 0..n0.idx.len() {
+                let _ = write!(vparams, "sh_i{i}: usize, ");
+            }
+            for i in 0..nk {
+                let _ = write!(vparams, "sh_k{i}: u64, ");
+            }
+            for i in 0..nc {
+                let _ = write!(vparams, "sh_c{i}: fn(&mut {ty}), ");
+            }
+            params = format!("{vparams}s: &mut {ty}");
         }
         let text = &n0.text;
         let _ = write!(f, "pub fn {sh}({params}) {{\n{text}\n}}\n");
@@ -637,30 +660,50 @@ pub(crate) fn share(src: &str) -> (String, Stats) {
             let u = &units[*ui];
             let src_n = if unsafe_mode { &members[0].1 } else { n };
             let mut w = String::new();
-            w.push_str("#[allow(unused_variables)]\n#[inline(always)]\n");
+            if table {
+                w.push_str("#[allow(unused_variables)]\n#[inline(always)]\n");
+            } else {
+                // the unit keeps its own attributes (cold section, `inline(never)`): a tail call with the instance's values as arguments
+                for l in &lines[u.first..u.head] {
+                    w.push_str(l);
+                    w.push('\n');
+                }
+            }
             let _ = writeln!(w, "{}fn {}(s: &mut {}) {{", u.vis, u.name, u.ty);
             let mut args = String::from("s");
-            if nt > 0 {
-                let mut vals: Vec<String> = src_n.idx.iter().map(|c| c.replace('_', "")).collect();
-                for (p, _) in &src_n.places {
-                    vals.push(format!("core::mem::offset_of!({}, {p}) as u32", u.ty));
+            let mut vargs = String::new();
+            if table {
+                if nt > 0 {
+                    let mut vals: Vec<String> = src_n.idx.iter().map(|c| c.replace('_', "")).collect();
+                    for (p, _) in &src_n.places {
+                        vals.push(format!("core::mem::offset_of!({}, {p}) as u32", u.ty));
+                    }
+                    let _ = writeln!(w, "static T: [u32; {nt}] = [{}];", vals.join(", "));
+                    args.push_str(", &T");
                 }
-                let _ = writeln!(w, "static T: [u32; {nt}] = [{}];", vals.join(", "));
-                args.push_str(", &T");
-            }
-            if nk > 0 {
-                let vals: Vec<String> = src_n.lits.iter().map(|c| c.replace('_', "")).collect();
-                let _ = writeln!(w, "static K: [u64; {nk}] = [{}];", vals.join(", "));
-                args.push_str(", &K");
-            }
-            if nc > 0 {
-                let _ = writeln!(
-                    w,
-                    "static C: [fn(&mut {}); {nc}] = [{}];",
-                    u.ty,
-                    src_n.calls.join(", ")
-                );
-                args.push_str(", &C");
+                if nk > 0 {
+                    let vals: Vec<String> = src_n.lits.iter().map(|c| c.replace('_', "")).collect();
+                    let _ = writeln!(w, "static K: [u64; {nk}] = [{}];", vals.join(", "));
+                    args.push_str(", &K");
+                }
+                if nc > 0 {
+                    let _ = writeln!(w, "static C: [fn(&mut {}); {nc}] = [{}];", u.ty, src_n.calls.join(", "));
+                    args.push_str(", &C");
+                }
+            } else {
+                for (p, _) in &src_n.places {
+                    let _ = write!(vargs, "core::ptr::addr_of_mut!(s.{p}), ");
+                }
+                for c in &src_n.idx {
+                    let _ = write!(vargs, "{}usize, ", c.replace('_', ""));
+                }
+                for c in &src_n.lits {
+                    let _ = write!(vargs, "{}u64, ", c.replace('_', ""));
+                }
+                for c in &src_n.calls {
+                    let _ = write!(vargs, "{c}, ");
+                }
+                args = format!("{vargs}s");
             }
             let _ = writeln!(w, "{sh}({args});\n}}");
             if mi == 0 {
@@ -721,9 +764,9 @@ mod tests {
         let f = fields();
         // `v3 != 0` is a comparison, not a macro call
         let c = "let mut v3: u8 = 0;\nv3 = s.qv9 as u8;\nif v3 != 0 { return; }";
-        assert!(normalise(c, "D0", &f).unwrap().text.contains("if zz0 != 0"));
-        let na = normalise(a, "D0", &f).expect("a");
-        let nb = normalise(b, "D0", &f).expect("b");
+        assert!(normalise(c, "D0", &f, true).unwrap().text.contains("if zz0 != 0"));
+        let na = normalise(a, "D0", &f, true).expect("a");
+        let nb = normalise(b, "D0", &f, true).expect("b");
         assert_eq!(na.text, nb.text);
         assert_eq!(na.lits, ["3"]);
         assert_eq!(na.idx, ["41"]);
@@ -740,24 +783,30 @@ mod tests {
         let a = "s.g2.qv6 = s.g1.qv5 as u16;";
         let b = "s.g2.qv6 = s.g2.qv6 as u16;";
         assert_ne!(
-            normalise(a, "D0", &f).unwrap().text,
-            normalise(b, "D0", &f).unwrap().text
+            normalise(a, "D0", &f, true).unwrap().text,
+            normalise(b, "D0", &f, true).unwrap().text
         );
-        // the field type is part of the text
+        // the field type is part of the class (the key), whichever way the values are passed
         let c = "let v0 = s.g1.qv5;";
         let d = "let v0 = s.g2.qv6;";
         assert_ne!(
-            normalise(c, "D0", &f).unwrap().text,
-            normalise(d, "D0", &f).unwrap().text
+            normalise(c, "D0", &f, false).unwrap().places,
+            normalise(d, "D0", &f, false).unwrap().places
         );
+        // two units of the same text over fields of other types are two classes
+        let src = "pub struct D0 {\n    pub qv1: u8,\n    pub qv2: u16,\n    pub qv3: u8,\n    pub qv4: u16,\n}\n\
+pub(crate) fn u0_1_s(s: &mut D0) {\nlet v0 = s.qv1;\nreturn;\n}\n\
+pub(crate) fn u0_2_s(s: &mut D0) {\nlet v0 = s.qv2;\nreturn;\n}\n";
+        let (_, st) = share(src);
+        assert_eq!(st.classes, 0);
         // a literal pattern keeps its literals
         let m = "match x { 1u8 => {}, _ => {} }";
-        assert!(normalise(m, "D0", &f).unwrap().lits.is_empty());
+        assert!(normalise(m, "D0", &f, true).unwrap().lits.is_empty());
         // a negative literal and a generic argument keep theirs
         let g = "let a = -5i64; let b = Qn::<u8, 6>::raw(1u8, 2u8);";
-        assert_eq!(normalise(g, "D0", &f).unwrap().lits, ["1", "2"]);
+        assert_eq!(normalise(g, "D0", &f, true).unwrap().lits, ["1", "2"]);
         // a string is not handled
-        assert!(normalise("let a = \"x\";", "D0", &f).is_none());
+        assert!(normalise("let a = \"x\";", "D0", &f, true).is_none());
     }
 
     #[test]
@@ -783,5 +832,11 @@ pub(crate) fn u0_2_s(s: &mut D0) {\n'l1: {\ns.qv1 = 3u8;\n}\ns.qv2 = 4u8;\nretur
         assert_eq!(out.matches("pub fn shs0(").count(), 1, "{out}");
         assert_eq!(out.matches("shs0(s, &T);").count(), 2, "{out}");
         assert!(out.contains("offset_of!(D0, g0.qv1)") && out.contains("offset_of!(D0, g0.qv3)"));
+        // the same text with the values passed as arguments
+        unsafe { std::env::set_var("CARC_SSHARE_ARGS", "1") };
+        let (args, _) = share(src);
+        unsafe { std::env::remove_var("CARC_SSHARE_ARGS") };
+        assert_eq!(args.matches("shs0(core::ptr::addr_of_mut!(s.g0.q").count(), 2, "{args}");
+        assert!(args.contains("addr_of_mut!(s.g0.qv1)") && args.contains("addr_of_mut!(s.g0.qv3)"));
     }
 }

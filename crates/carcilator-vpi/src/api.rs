@@ -824,7 +824,7 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                     }
                 }
                 Some(Kind::UserSystf(_)) => vpiUserSystf,
-                Some(Kind::Cb { .. }) => vpiCallback,
+                Some(Kind::Cb { .. } | Kind::ACb(_)) => vpiCallback,
                 Some(Kind::Range { .. }) => vpiRange,
                 Some(_) => vpiIterator,
             };
@@ -1520,6 +1520,12 @@ pub extern "C" fn vpi_register_cb(cb_data_p: *mut SCbData) -> vpiHandle {
     } else {
         data.obj = std::ptr::null_mut();
     }
+    if lrm() && crate::assertion::is_sys_reason(reason) {
+        return match crate::assertion::register_sys(&data) {
+            Some(id) => new_handle(Kind::ACb(id)),
+            None => std::ptr::null_mut(),
+        };
+    }
     let delay = if data.time.is_null() {
         None
     } else {
@@ -1555,7 +1561,35 @@ pub extern "C" fn vpi_remove_cb(cb_obj: vpiHandle) -> i32 {
         release(cb_obj);
         return 1;
     }
+    if let Kind::ACb(id) = h.kind {
+        let r = crate::assertion::remove(id);
+        release(cb_obj);
+        return i32::from(r);
+    }
     0
+}
+
+/// `vpi_register_assertion_cb` (IEEE 1800-2023 39.4.2).
+#[unsafe(no_mangle)]
+pub extern "C" fn vpi_register_assertion_cb(
+    assertion: vpiHandle,
+    reason: i32,
+    cb_rtn: Option<
+        unsafe extern "C" fn(
+            i32,
+            *mut SVpiTime,
+            vpiHandle,
+            *mut crate::assertion::SAttemptInfo,
+            *mut c_char,
+        ) -> i32,
+    >,
+    user_data: *mut c_char,
+) -> vpiHandle {
+    reset_error();
+    match crate::assertion::register_assertion(assertion, reason, cb_rtn, user_data) {
+        Some(id) => new_handle(Kind::ACb(id)),
+        None => std::ptr::null_mut(),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1673,6 +1707,8 @@ pub extern "C" fn vpi_compare_objects(a: vpiHandle, b: vpiHandle) -> i32 {
             p == q && b == c
         }
         (Kind::Cb { id: i, .. }, Kind::Cb { id: j, .. }) => i == j,
+        (Kind::ACb(i), Kind::ACb(j)) => i == j,
+        (Kind::Obj { obj: i, scope: p }, Kind::Obj { obj: j, scope: q }) => i == j && p == q,
         (Kind::Const(i), Kind::Const(j)) => i == j,
         _ => false,
     })
@@ -1924,8 +1960,18 @@ pub extern "C" fn carc_vpi_mcd_print(mcd: u32, text: *const c_char) -> i32 {
 
 /// `vpi_control` (`verilated_vpi.cpp:4908-4927`).
 #[unsafe(no_mangle)]
-pub extern "C" fn carc_vpi_control_impl(op: i32) -> i32 {
+pub extern "C" fn carc_vpi_control_impl(
+    op: i32,
+    a1: vpiHandle,
+    a2: *mut c_void,
+    a3: i32,
+) -> i32 {
     reset_error();
+    if lrm()
+        && let Some(r) = crate::assertion::control(op, a1, a2, a3)
+    {
+        return r;
+    }
     match op {
         vpiFinish => {
             with_ctx(|c| c.finish(FileLine::new("", 0)));

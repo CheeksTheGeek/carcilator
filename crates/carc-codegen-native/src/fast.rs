@@ -7031,6 +7031,9 @@ impl<'a> Fast<'a> {
             SysFn::Ignored(n) if n.starts_with("systf\u{1}") => {
                 return unsup("a user system task or function (VPI) in static code");
             }
+            SysFn::Ignored(n) if n.starts_with("vpiassert\u{1}") => {
+                return unsup("a VPI assertion hook in static code");
+            }
             SysFn::Ignored(_) => {}
             SysFn::Fopen if in_unit => {
                 // The static evaluation keeps its descriptors in the `Context` table (`Context::fopen`,

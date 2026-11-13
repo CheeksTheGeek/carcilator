@@ -51,6 +51,8 @@ pub enum Kind {
         time: u64,
         reason: i32,
     },
+    /// An assertion callback (`vpi_register_assertion_cb`, or an assertion system reason).
+    ACb(u64),
     Range {
         left: i32,
         right: i32,
@@ -1111,6 +1113,7 @@ fn hook_start() {
     run_startup_routines();
     crate::systf::compile_all();
     call_cbs(cbEndOfCompile);
+    crate::assertion::start();
     call_cbs(cbStartOfSimulation);
 }
 
@@ -1144,6 +1147,7 @@ fn hook_read_only() {
 
 fn hook_end() {
     call_cbs(cbEndOfSimulation);
+    crate::assertion::end();
 }
 
 /// The executable's own `vlog_startup_routines` (`extern "C" void (*vlog_startup_routines[])()`
@@ -1176,6 +1180,8 @@ pub fn install() {
         deadline: cb_next_deadline,
         end: hook_end,
         systf: crate::systf::call,
+        assert_event: crate::assertion::event,
+        assert_query: crate::assertion::query,
     });
 }
 

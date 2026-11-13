@@ -395,7 +395,15 @@ impl<'d> P1<'d> {
             o.ints.push((VPI_START_LINE, l.line as i32));
             o.ints.push((VPI_COLUMN, l.column as i32));
         }
+        let at = self
+            .design
+            .session()
+            .resolve_location(st.source_range().start)
+            .map(|l| (l.line as u32, l.column as u32));
         let o = self.vpi_push(o);
+        if let Some(at) = at {
+            self.infos[di].vpi_assert.insert(at, o);
+        }
         self.vpi_item(di, prefix, VPI_ASSERTION, o);
     }
 

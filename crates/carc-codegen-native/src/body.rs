@@ -5690,6 +5690,28 @@ for (ma{n}, mv{n}) in fa{n} {{",
                 );
                 self.assign(vid, &e);
             }
+            SysFn::Ignored(n) if n.starts_with("vpiassert\u{1}") => {
+                // An assertion event or control query of the VPI layer (`--vpi`, 39.4/39.5).
+                let mut it = n.split('\u{1}').skip(1);
+                let obj = it.next().unwrap_or("0");
+                let what = it.next().unwrap_or("e0");
+                let code = &what[1..];
+                if what.starts_with('e') {
+                    let _ = writeln!(
+                        self.out,
+                        "carcilator_rt::native::vpi::assert_event({scope}, {obj}, {code});"
+                    );
+                } else {
+                    let call = format!(
+                        "u64::from(carcilator_rt::native::vpi::assert_query({scope}, {obj}, {code}))"
+                    );
+                    if let Some((w, _)) = self.tv(vid) {
+                        self.assign_t(vid, &format!("({call} as {})", crate::fast::ty(w)));
+                    } else {
+                        self.assign(vid, &format!("BitVec::from_u64({out_w}, {call})"));
+                    }
+                }
+            }
             SysFn::Ignored(_) => {}
             SysFn::DumpFile => {
                 let name = match vals.first() {

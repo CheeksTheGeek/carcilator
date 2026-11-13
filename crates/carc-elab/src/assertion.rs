@@ -16,6 +16,17 @@ use carc_ir::{BinOp, EventExpr, Place, TypeId, UnOp, ValueId, WriteKind};
 use sv_lang::{Expression, Statement};
 use sv_lang_kinds::AssertionExprKind as AK;
 
+/// Events and queries of the VPI assertion layer (`carcilator-vpi/src/assertion.rs`).
+const VEV_START: u32 = 0;
+const VEV_SUCCESS: u32 = 1;
+const VEV_VACUOUS: u32 = 2;
+const VEV_FAIL: u32 = 3;
+const VQ_START_ON: u32 = 0;
+const VQ_PASS_ACT: u32 = 1;
+const VQ_VAC_ACT: u32 = 2;
+const VQ_FAIL_ACT: u32 = 3;
+const VQ_KILL: u32 = 4;
+
 impl<'d> Lower<'_, '_, 'd, '_> {
     /// The leading clocking event of the concurrent assertion `s`, if it has one.
     pub(crate) fn assertion_clock(&mut self, s: Statement<'d>) -> Option<EventExpr> {
@@ -58,6 +69,59 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.switch_to(j);
     }
 
+    /// The VPI assertion object of the statement at `sp` (`--vpi` only, 39.4).
+    fn vpi_assert_obj(&self, sp: sv_lang::SourceSpan) -> Option<u32> {
+        if !self.cx.mode.vpi {
+            return None;
+        }
+        let l = self.cx.design.session().resolve_location(sp.start)?;
+        self.cx
+            .info()
+            .vpi_assert
+            .get(&(l.line as u32, l.column as u32))
+            .copied()
+    }
+
+    /// An event of assertion `obj` for the VPI layer (`cbAssertionStart` ... `cbAssertionFailure`).
+    fn vpi_event(&mut self, obj: u32, ev: u32) {
+        let void = self.b.types().void();
+        self.b.emit(
+            void,
+            carc_ir::Op::SysCall(
+                carc_ir::SysFn::Ignored(format!("vpiassert\u{1}{obj}\u{1}e{ev}")),
+                Vec::new(),
+            ),
+        );
+    }
+
+    /// A control query of the VPI layer for assertion `obj` (`w` bits).
+    fn vpi_query(&mut self, obj: u32, q: u32, w: u32) -> ValueId {
+        let t = self.b.types().bits(w, false, false);
+        self.b.emit(
+            t,
+            carc_ir::Op::SysCall(
+                carc_ir::SysFn::Ignored(format!("vpiassert\u{1}{obj}\u{1}q{q}")),
+                Vec::new(),
+            ),
+        )
+    }
+
+    /// The pass action of an attempt: the VPI success event, then the user statement, which
+    /// `vpi_control(vpiAssertionDisablePassAction ...)` can switch off.
+    fn pass_run(&mut self, vobj: Option<u32>, p: Option<Statement<'d>>, vacuous: bool) {
+        if let Some(o) = vobj {
+            self.vpi_event(o, if vacuous { VEV_VACUOUS } else { VEV_SUCCESS });
+        }
+        let Some(p) = p else { return };
+        match vobj {
+            Some(o) => {
+                let en = self.vpi_query(o, if vacuous { VQ_VAC_ACT } else { VQ_PASS_ACT }, 1);
+                self.when(en, |lw| lw.stmt(p));
+            }
+            None => self.stmt(p),
+        }
+    }
+
     /// The pass action: once per tick in which an attempt passes (V3AssertNfa gates the action
     /// on one match expression), or, for `cover sequence`, once per match (`per_match`).
     #[allow(clippy::too_many_arguments)]
@@ -70,15 +134,14 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         user: Option<u64>,
         per_match: bool,
         count: Option<ValueId>,
+        vobj: Option<u32>,
     ) {
         // The user coverage point counts with each run of the pass action.
         let run = |lw: &mut Self| {
             if let Some(id) = user {
                 lw.cov_hit_id(id);
             }
-            if let Some(p) = p {
-                lw.stmt(p);
-            }
+            lw.pass_run(vobj, p, false);
         };
         match vec {
             _ if count.is_some() && per_match => {
@@ -553,6 +616,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         } else {
             None
         };
+        let vobj = self.vpi_assert_obj(sp);
         let Some(top) = s.as_sem_node().children().first().copied() else {
             return;
         };
@@ -597,7 +661,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         use carc_ir::AssertQuery;
         let u32t: TypeId = self.b.types().bits(32, false, false);
         let kill_ack = self.cx.samp.alloc(format!("__Vassert{n}_kill"), u32t, None);
-        let kill_now = self.assert_ctl_get(AssertQuery::Kill, CONCURRENT, dir);
+        let mut kill_now = self.assert_ctl_get(AssertQuery::Kill, CONCURRENT, dir);
+        if let Some(o) = vobj {
+            // `vpi_control(vpiAssertionReset/Kill)` moves a per-assertion counter the same way.
+            let k = self.vpi_query(o, VQ_KILL, 32);
+            kill_now = self.b.bin(BinOp::Add, kill_now, k);
+        }
         let kill_seen = self.b.read(Place::Var(kill_ack), u32t);
         let killed = self.b.bin(BinOp::Ne, kill_now, kill_seen);
         self.b
@@ -629,6 +698,11 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             None => killed,
         });
         let mut start_on = self.assert_ctl_get(AssertQuery::On, CONCURRENT, dir);
+        if let Some(o) = vobj {
+            // An assertion disabled through VPI starts no new attempts (39.5.2).
+            let en = self.vpi_query(o, VQ_START_ON, 1);
+            start_on = self.b.bin(BinOp::LogAnd, start_on, en);
+        }
         // A static assertion of a procedural checker instance starts attempts only in the time
         // steps that reach the instantiation (17.3).
         if let Some(r) = self.cx.checker_reach {
@@ -643,6 +717,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
         // The engine emits into the `on` block; its state variables are cleared in `off`.
         self.b.switch_to(on);
+        if let Some(o) = vobj {
+            // One attempt starts at every clock tick while the assertion is on (39.4.2).
+            self.when(start_on, |lw| lw.vpi_event(o, VEV_START));
+        }
         let (outcome, state) = {
             let mut eng = Eng::new(self, sp, n);
             eng.all_matches = kind == Some(sv_lang::AssertionKind::CoverSequence);
@@ -727,7 +805,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let matched = matched_ok;
         if is_cover {
             // Cover directives run the pass statement per match; failures are not reported.
-            if self.cx.mode.cover_actions && (pass.is_some() || user.is_some()) {
+            if self.cx.mode.cover_actions
+                && (pass.is_some() || user.is_some())
+                || vobj.is_some()
+            {
                 if kind == Some(sv_lang::AssertionKind::CoverProperty)
                     && (matched_vec.is_none() || !self.cx.lrm_assertions())
                 {
@@ -737,9 +818,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                         if let Some(id) = user {
                             lw.cov_hit_id(id);
                         }
-                        if let Some(p) = pass {
-                            lw.stmt(p);
-                        }
+                        lw.pass_run(vobj, pass, false);
                     });
                 } else {
                     self.pass_each(
@@ -750,6 +829,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                         user,
                         true,
                         extra.matched_n,
+                        vobj,
                     );
                 }
             }
@@ -780,23 +860,30 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         // once per failing thread (attachActionHandlers), so a match that coincides with n
         // failing attempts runs the pass action n times (`t_property_nfa_counts`).
         let paired = !implication && pass.is_some() && fail.is_some();
-        if !implication
-            && !paired
-            && let Some(p) = pass
-        {
-            self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None);
+        if !implication && !paired && (pass.is_some() || vobj.is_some()) {
+            self.pass_each(matched_vec, matched, pass_on, pass, None, false, None, vobj);
         }
-        let fail_action = |lw: &mut Self| match (pass, fail) {
-            (_, Some(f)) => {
-                if paired && let Some(p) = pass {
-                    lw.when(matched, |lw| lw.stmt(p));
+        let fail_action = |lw: &mut Self| {
+            let gate = vobj.map(|o| {
+                lw.vpi_event(o, VEV_FAIL);
+                lw.vpi_query(o, VQ_FAIL_ACT, 1)
+            });
+            let act = |lw: &mut Self| match (pass, fail) {
+                (_, Some(f)) => {
+                    if paired && let Some(p) = pass {
+                        lw.when(matched, |lw| lw.pass_run(vobj, Some(p), false));
+                    }
+                    lw.stmt(f)
                 }
-                lw.stmt(f)
+                (None, None) => {
+                    lw.fire_assert_message(sp, "'assert' failed.");
+                }
+                _ => {}
+            };
+            match gate {
+                Some(g) => lw.when(g, act),
+                None => act(lw),
             }
-            (None, None) => {
-                lw.fire_assert_message(sp, "'assert' failed.");
-            }
-            _ => {}
         };
         // Each failing attempt is reported (16.14.1), also when several fail at one tick.
         let per_attempt = (extra.attempt_bads || extra.bad_n.is_some()) && self.cx.lrm_assertions();
@@ -841,16 +928,20 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
         self.b.jump(done);
         self.b.switch_to(ok);
-        if let Some(p) = pass {
+        if pass.is_some() || vobj.is_some() {
             match (implication, vacuous) {
                 (true, Some(v)) => {
-                    let v = self.b.bin(BinOp::LogAnd, v, vac_on);
-                    self.when(v, |lw| lw.stmt(p));
-                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None);
+                    let mut v = self.b.bin(BinOp::LogAnd, v, vac_on);
+                    if vobj.is_some() {
+                        // No attempt started (disabled through VPI): nothing succeeded vacuously.
+                        v = self.b.bin(BinOp::LogAnd, v, start_on);
+                    }
+                    self.when(v, |lw| lw.pass_run(vobj, pass, true));
+                    self.pass_each(matched_vec, matched, pass_on, pass, None, false, None, vobj);
                 }
-                (true, None) => self.when(pass_on, |lw| lw.stmt(p)),
+                (true, None) => self.when(pass_on, |lw| lw.pass_run(vobj, pass, false)),
                 (false, _) => {
-                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, None)
+                    self.pass_each(matched_vec, matched, pass_on, pass, None, false, None, vobj)
                 }
             }
         }

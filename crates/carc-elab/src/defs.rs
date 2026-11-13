@@ -204,6 +204,9 @@ pub(crate) struct DefInfo<'d> {
     pub checker_clock: HashMap<SymbolId, sv_lang::TimingControl<'d>>,
     /// Checker free variables (`rand`, 17.7).
     pub free_vars: HashMap<VarId, crate::checker::FreeVar<'d>>,
+    /// `--vpi`: the assertion object (`VpiMeta::objs` index) of the statement at `(line, column)`,
+    /// so the lowering of a concurrent assertion can report to the VPI layer (39.4).
+    pub vpi_assert: HashMap<(u32, u32), u32>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -902,6 +905,7 @@ impl<'d> P1<'d> {
                     checker_reach: HashMap::new(),
                     checker_clock: HashMap::new(),
                     free_vars: HashMap::new(),
+                    vpi_assert: HashMap::new(),
                 });
                 (i, true)
             }

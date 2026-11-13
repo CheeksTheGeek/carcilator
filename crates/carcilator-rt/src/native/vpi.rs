@@ -216,6 +216,30 @@ pub struct Hooks {
     /// A call of a user system task or function: `(site, calling scope, argument values)`; the
     /// result is the function value (32 bits).
     pub systf: fn(usize, &str, &[BitVec]) -> BitVec,
+    /// An assertion event of the generated code: `(instance scope, assertion object, event)`
+    /// (start, success, vacuous success, failure; 39.4.2).
+    pub assert_event: fn(&str, u32, u32),
+    /// A control query of an assertion: `(instance scope, assertion object, query)`; start allowed,
+    /// pass / vacuous / fail action enabled (1 or 0), or the kill counter (39.5).
+    pub assert_query: fn(&str, u32, u32) -> u32,
+}
+
+/// Tell the VPI layer assertion `obj` of `scope` had `ev`.
+#[inline(never)]
+pub fn assert_event(scope: &str, obj: u32, ev: u32) {
+    if let Some(h) = hooks() {
+        (h.assert_event)(scope, obj, ev);
+    }
+}
+
+/// Ask the VPI layer a control question of assertion `obj` of `scope` (1 when there is no layer;
+/// the kill counter, query 4, is 0).
+#[inline(never)]
+pub fn assert_query(scope: &str, obj: u32, q: u32) -> u32 {
+    match hooks() {
+        Some(h) => (h.assert_query)(scope, obj, q),
+        None => u32::from(q != 4),
+    }
 }
 
 /// Run the user system task or function of call site `site` (`calltf`); zero without a VPI layer.

@@ -2339,14 +2339,14 @@ fn dense_round_splits_the_general_sample_and_fuses_the_dispatch_words() {
 
 /// lane v9-xsched2: an identity copy of a variable that can never be z (`a | 0`, `a ^ 0`, `a & 1..1`) is a copy that readers can
 /// bypass in four-state too (`carc_schedule::zfree` proves the source z-free; the copies of a source that can hold z keep their
-/// z -> x conversion). Native equals the interpreter with the rule and with `CARC_NO_ZFREE=1`; the rule leaves fewer static units.
+/// z -> x conversion). Opt-in (`CARC_ZFREE=1`). Native equals the interpreter with and without it; the rule leaves fewer unit calls.
 #[test]
 fn identity_copies_of_z_free_sources_are_forwarded() {
     let _env = env_lock();
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe {
         std::env::set_var("CARC_XB_CHECK", "1");
-        std::env::remove_var("CARC_NO_ZFREE");
+        std::env::set_var("CARC_ZFREE", "1");
     }
     let name = "xzfree";
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
@@ -2354,10 +2354,9 @@ fn identity_copies_of_z_free_sources_are_forwarded() {
     let want = interp_x(&d);
     let got = run_generated(&d, name);
     let on = unit_calls(&last_source());
-    unsafe { std::env::set_var("CARC_NO_ZFREE", "1") };
+    unsafe { std::env::remove_var("CARC_ZFREE") };
     let got_off = run_generated(&d, "xoff_zfree");
     let off = unit_calls(&last_source());
-    unsafe { std::env::remove_var("CARC_NO_ZFREE") };
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert_eq!(
         want, got_off,
@@ -2383,6 +2382,7 @@ fn declaring_a_z_source_free_fails_the_z_free_reducer() {
     // SAFETY: the tests of this binary hold `env_lock`.
     unsafe {
         std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_ZFREE", "1");
         std::env::set_var("CARC_ZFREE_UNSAFE", "1");
     }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
@@ -2390,5 +2390,6 @@ fn declaring_a_z_source_free_fails_the_z_free_reducer() {
     let want = interp_x(&d);
     let got = run_generated(&d, "xdrop_zfree");
     unsafe { std::env::remove_var("CARC_ZFREE_UNSAFE") };
+    unsafe { std::env::remove_var("CARC_ZFREE") };
     assert_ne!(want, got, "{name}: the unsafe proof changed nothing");
 }

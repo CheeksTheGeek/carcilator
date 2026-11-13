@@ -105,6 +105,13 @@ pub(crate) fn keep_xclock_vars(x_initial: bool) {
     } else {
         Default::default()
     };
+    if std::env::var_os("CARC_GATE_CENSUS").is_some() {
+        eprintln!(
+            "carc-gate: shared four-state clock network: {} chain variables kept ({} aliased triggers)",
+            keep.len(),
+            XCLOCK_ALIASED.with(|c| c.get())
+        );
+    }
     XCLOCK_KEEP.with(|c| *c.borrow_mut() = keep);
 }
 

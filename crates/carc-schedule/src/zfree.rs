@@ -34,7 +34,7 @@
 //! `force`, an unseen callee) makes every cell the unit writes not Z-free. A design with a DPI
 //! export has no Z-free cell (C can call an export that writes a variable behind the units' backs).
 //!
-//! Off: `CARC_NO_ZFREE=1` (read when the pass runs). Unsafe variant for the reducer that must fail:
+//! On with `CARC_ZFREE=1` (read when the pass runs). Unsafe variant for the reducer that must fail:
 //! `CARC_ZFREE_UNSAFE=1` declares every cell Z-free.
 
 use carc_analyze::Analysis;
@@ -61,9 +61,13 @@ impl ZFree {
     }
 }
 
-/// `CARC_NO_ZFREE=1` (read when the pass runs) turns the proof off, for an A/B run.
+/// Opt in: `CARC_ZFREE=1` (read when the pass runs) turns the proof, and the forwarding of identity copies that rests on
+/// it, on. Measured on EH1 asic dhry with `--x-initial 0`, where 394 clock-gate `enable` copies are forwarded: 51.49 G
+/// instructions without, 51.82 G with (17.49 / 17.53 G cycles, min of 5), the generated code 0.5 % smaller; E902 and EL2
+/// unchanged. The copies are comb units inside clusters that skip while their input is unchanged, so removing them saves
+/// little (v9-xsched2).
 pub fn enabled() -> bool {
-    std::env::var_os("CARC_NO_ZFREE").is_none()
+    std::env::var_os("CARC_ZFREE").is_some_and(|v| v != "0")
 }
 
 fn const_zfree(c: &Const) -> bool {

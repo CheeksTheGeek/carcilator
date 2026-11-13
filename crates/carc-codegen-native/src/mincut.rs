@@ -239,13 +239,8 @@ fn read_span(rw: &[(Vec<usize>, Vec<usize>)], nvars: usize) -> (Vec<usize>, Vec<
     (lo, hi, any)
 }
 
-/// The model's view of one cluster `lo..hi` of the sequence: `(P(run), crossing outputs, crossing cost)`.
-pub(crate) fn cluster_terms(g: &Graph, lo: usize, hi: usize) -> (f64, usize, f64) {
-    let nv = g.d.len();
-    let (first, last, any) = read_span(g.rw, nv);
-    cluster_terms_with(g, &first, &last, &any, lo, hi)
-}
-
+/// The model's view of one cluster `lo..hi` of the sequence: `(P(run), crossing outputs, crossing cost)`; `first`,
+/// `last` and `any` are the [`read_span`] of the sequence.
 fn cluster_terms_with(
     g: &Graph,
     first: &[usize],

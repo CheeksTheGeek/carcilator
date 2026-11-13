@@ -69,6 +69,11 @@ pub struct GateInput<'a> {
     /// Count a select of a variable as arithmetic: only whole-variable copies and constants are folded
     /// when `max_dup` and `max_single` are 0.
     pub whole_only: bool,
+    /// Count a select of a variable as arithmetic (a wire that is a select is folded only where the arithmetic
+    /// limits allow it), without the other limits of `whole_only`.
+    pub sel_arith: bool,
+    /// A wire with one read site also pays `max_single` (without it a single site takes any expression).
+    pub cap_single: bool,
     /// Only count, change nothing.
     pub census_only: bool,
 }
@@ -428,7 +433,7 @@ pub fn run(d: &mut Design, inp: &GateInput) -> GateResult {
             &d.defs[inp.def].procs[p],
             wv,
             w,
-            inp.whole_only,
+            inp.whole_only || inp.sel_arith,
         ) {
             Ok(e) => e,
             Err(why) => {
@@ -452,7 +457,7 @@ pub fn run(d: &mut Design, inp: &GateInput) -> GateResult {
             let over = if inp.whole_only {
                 true
             } else {
-                dup > inp.max_dup
+                dup > inp.max_dup || (nsites == 1 && inp.cap_single)
             };
             if expr.arith > 0 && over && !(nsites == 1 && expr.arith <= inp.max_single) {
                 why = Some("cost: expression too large to duplicate");

@@ -3115,6 +3115,37 @@ fn declaring_a_z_source_free_fails_the_z_free_reducer() {
     assert_ne!(want, got, "{name}: the unsafe proof changed nothing");
 }
 
+/// lane v9-eh1c: wire folding in big mode (`gate.rs`) keeps a wire with one read site and arithmetic (the reader would wake on every
+/// input of the expression instead of on the wire; EH1 asic -7.4 % and hiperf -5.8 % instructions). Four-state, `CARC_XB_CHECK=1`: native
+/// equals the interpreter with the rule and with `CARC_GATE_BIGSINGLE=1` (the old folding); the rule leaves more static units than the
+/// old folding (red with the switch: equal). Keeping a wire is always sound, so there is no unsafe variant.
+#[test]
+fn big_mode_wire_folding_keeps_one_site_arithmetic_wires() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::set_var("CARC_GATE", "big");
+        std::env::remove_var("CARC_GATE_BIGSINGLE");
+    }
+    let name = "gate_wires";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xgate_one_site");
+    let kept = last_static_units();
+    unsafe { std::env::set_var("CARC_GATE_BIGSINGLE", "1") };
+    let got_old = run_generated(&d, "xgate_one_site_old");
+    let old = last_static_units();
+    unsafe {
+        std::env::remove_var("CARC_GATE_BIGSINGLE");
+        std::env::remove_var("CARC_GATE");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(want, got_old, "{name}: native (old folding) differs from the interpreter");
+    assert!(kept > old, "{name}: the rule keeps the one-site wires: {kept} units against {old} with the old folding");
+}
+
 /// lane v9-xsched2: wire folding (`gate.rs`) on a design whose four-state clock network the planner shares keeps the variables of
 /// the network (the gate output and its bus and port copies), so the triggers still sample the source: with the exemption the plan
 /// has fewer `let xg =` samples than with the network folded too (`CARC_GATE_XCLOCK=1`). Native equals the interpreter in both.
@@ -3126,6 +3157,8 @@ fn wire_folding_keeps_the_shared_four_state_clock_network() {
     unsafe {
         std::env::set_var("CARC_XB_CHECK", "1");
         std::env::set_var("CARC_GATE", "big");
+        // the one-site folding of before v9-eh1c is what takes the network apart in this small design
+        std::env::set_var("CARC_GATE_BIGSINGLE", "1");
         std::env::remove_var("CARC_GATE_XCLOCK");
     }
     let name = "xclknet";
@@ -3140,6 +3173,7 @@ fn wire_folding_keeps_the_shared_four_state_clock_network() {
     unsafe {
         std::env::remove_var("CARC_GATE_XCLOCK");
         std::env::remove_var("CARC_GATE");
+        std::env::remove_var("CARC_GATE_BIGSINGLE");
     }
     assert_eq!(want, got, "{name}: native differs from the interpreter");
     assert_eq!(

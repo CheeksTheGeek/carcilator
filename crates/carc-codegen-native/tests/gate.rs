@@ -33,6 +33,8 @@ enum Gate {
     Off,
     Copy,
     Big,
+    /// `CARC_GATE=big` with `CARC_GATE_BIGSINGLE=1`: a wire with one read site takes any expression (before v9-eh1c).
+    BigSingle,
     Full,
 }
 
@@ -42,11 +44,16 @@ fn run_with(d: &carc_ir::Design, name: &str, gate: Gate) -> ((i32, String), usiz
     unsafe {
         std::env::remove_var("CARC_NO_GATE");
         std::env::remove_var("CARC_GATE");
+        std::env::remove_var("CARC_GATE_BIGSINGLE");
         match gate {
             Gate::Default => {}
             Gate::Off => std::env::set_var("CARC_NO_GATE", "1"),
             Gate::Copy => std::env::set_var("CARC_GATE", "copy"),
             Gate::Big => std::env::set_var("CARC_GATE", "big"),
+            Gate::BigSingle => {
+                std::env::set_var("CARC_GATE", "big");
+                std::env::set_var("CARC_GATE_BIGSINGLE", "1");
+            }
             Gate::Full => std::env::set_var("CARC_GATE", "1"),
         }
     }
@@ -55,6 +62,7 @@ fn run_with(d: &carc_ir::Design, name: &str, gate: Gate) -> ((i32, String), usiz
     unsafe {
         std::env::remove_var("CARC_NO_GATE");
         std::env::remove_var("CARC_GATE");
+        std::env::remove_var("CARC_GATE_BIGSINGLE");
     }
     (r, n)
 }
@@ -95,12 +103,14 @@ fn the_modes_fold_nested_amounts_and_the_default_is_off_for_a_small_state() {
     let (def, units_def) = run_with(&d, "gate_c_def", Gate::Default);
     let (copy, units_copy) = run_with(&d, "gate_c_copy", Gate::Copy);
     let (big, units_big) = run_with(&d, "gate_c_big", Gate::Big);
+    let (bigs, units_bigs) = run_with(&d, "gate_c_bigs", Gate::BigSingle);
     let (_, units_full) = run_with(&d, "gate_c_full", Gate::Full);
     for (n, r) in [
         ("off", &off),
         ("default", &def),
         ("copy", &copy),
         ("big", &big),
+        ("big-single", &bigs),
     ] {
         assert_eq!(
             &want, r,
@@ -116,12 +126,18 @@ fn the_modes_fold_nested_amounts_and_the_default_is_off_for_a_small_state() {
         units_copy + 2 <= units_off,
         "copy mode: {units_off} -> {units_copy}"
     );
+    // v9-eh1c: big mode keeps a wire with one read site and arithmetic (`big`, `t`): the reader would wake on every
+    // input of the expression; `CARC_GATE_BIGSINGLE=1` folds it as before
     assert!(
-        units_big + 2 <= units_copy,
-        "big mode takes one-site expressions too: {units_copy} -> {units_big}"
+        units_big <= units_copy,
+        "big mode folds at least the copies: {units_copy} -> {units_big}"
     );
     assert!(
-        units_full <= units_big,
-        "full {units_full} vs big {units_big}"
+        units_bigs + 1 <= units_big,
+        "the old one-site folding removes more units: big {units_big}, big-single {units_bigs}"
+    );
+    assert!(
+        units_full <= units_bigs,
+        "full {units_full} vs big-single {units_bigs}"
     );
 }

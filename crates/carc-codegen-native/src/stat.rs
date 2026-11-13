@@ -389,6 +389,10 @@ struct FastCl {
     /// Some inlined body can leave for its four-state body (`Fast::bail`): the branch is abandoned there (`bail`)
     /// and the cluster's guarded slow sequence runs from its start (every output marked changed).
     bail: bool,
+    /// Field-grain tests (lane v9-xfield): the bitmap bits of the variables whose bit tests became plane tests, and the `u64`
+    /// plane tests or-ed. The guard tests the bitmap bits of every variable it names first (one counter load), and only when one is
+    /// set the plane tests and the remaining tests.
+    xf: Option<(BTreeMap<usize, u8>, String)>,
 }
 
 /// The unit `name` as two functions behind one entry: `slow` (the four-state emitter's code, now
@@ -7982,11 +7986,12 @@ fn plan_with(
                     }
                 }
             }
+            let mut xf: Option<(BTreeMap<usize, u8>, String)> = None;
             // field-grain guard (see `xf_ranges`): an input of the cluster, or a clean output it stores in part: the plane is
             // tested over the bits the steps read or write. A store of known bits into a plane that is zero over the stored bits
             // leaves the whole plane as it was, so a clean output needs no more than that (the bits it does not touch may stay X).
-            // The narrowed tests run only when a bitmap bit of one of those variables is set (`if bits != 0 { planes }`): while
-            // none is (the common case) the guard costs the masked bitmap load, as before, and not a plane load per variable.
+            // The narrowed tests run only when a bitmap bit of a variable the guard names is set (`FastCl::xf`): while none is
+            // (the common case) the guard costs the one counter load, as before, and not a plane load per variable.
             if std::env::var_os("CARC_NO_XFIELD").is_none() {
                 let mut refined: Vec<usize> = Vec::new();
                 let mut gate: BTreeMap<usize, u8> = BTreeMap::new();
@@ -8032,17 +8037,11 @@ fn plan_with(
                         refined.push(n);
                     }
                 }
-                if let Some(&first) = refined.first() {
-                    let combined = format!(
-                        "(if {} != 0 {{ {} }} else {{ 0u64 }})",
-                        crate::fast::xb_any("s", &gate),
-                        planes.join(" | ")
-                    );
+                if !refined.is_empty() {
                     for &n in &refined {
                         tests[n].1 = "0u64".to_string();
                         tests[n].2 = false;
                     }
-                    tests[first].1 = combined;
                     if std::env::var_os("CARC_XFIELD_LOG").is_some() {
                         eprintln!(
                             "XFIELD cluster {c}: {} of {} bit tests narrowed",
@@ -8050,6 +8049,7 @@ fn plan_with(
                             tests.iter().filter(|t| t.2).count() + refined.len()
                         );
                     }
+                    xf = Some((gate, planes.join(" | ")));
                 }
             }
             let mut strip_set = dset.clone();
@@ -8106,6 +8106,7 @@ fn plan_with(
                     clean
                 },
                 bail: any_bail,
+                xf,
             });
         }
         // ---- writer-set unit marks (`UmPlan`): OFF unless `CARC_UMARK=1` (measured: no profile-free choice of the clusters
@@ -10055,10 +10056,30 @@ fn plan_with(
                         _ => other.push(t.clone()),
                     }
                 }
-                if !bits.is_empty() {
-                    guard.push(xs.any(&bits));
+                if let Some((gate, planes)) = &plan.xf {
+                    // field-grain tests (`xf_ranges`): one counter load of the bitmap bits of every variable the guard names; when
+                    // it is zero the cluster is fast, as before; when not, the plane tests over the read bits decide
+                    let mut all = bits.clone();
+                    for (b, m) in gate {
+                        *all.entry(*b).or_default() |= *m;
+                    }
+                    let mut inner: Vec<String> = Vec::new();
+                    if !bits.is_empty() {
+                        inner.push(crate::fast::xb_any("s", &bits));
+                    }
+                    inner.extend(other);
+                    inner.push(planes.clone());
+                    guard.push(format!(
+                        "(if {} != 0 {{ {} }} else {{ 0u64 }})",
+                        xs.any(&all),
+                        inner.join(" | ")
+                    ));
+                } else {
+                    if !bits.is_empty() {
+                        guard.push(xs.any(&bits));
+                    }
+                    guard.extend(other);
                 }
-                guard.extend(other);
                 if probe_floor("noguard") {
                     guard.clear();
                 }

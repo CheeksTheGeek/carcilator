@@ -272,6 +272,12 @@ fn reports(o: &(i32, String)) -> Vec<String> {
 /// Run `src` three ways and compare with the LRM golden: the default (both engines), the
 /// event-kernel lowering, and the unsafe variant (must be wrong).
 fn soundness_case(name: &str, src: &str, golden: &[&str]) {
+    soundness_case_with(name, src, golden, "CARC_SVA_UNSAFE_NO_CHECK");
+}
+
+/// As `soundness_case`; `unsafe_switch` restores the approximation (or the whole-design check
+/// altogether) the reducer is about, and the run with it must differ from the golden.
+fn soundness_case_with(name: &str, src: &str, golden: &[&str], unsafe_switch: &str) {
     let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let golden: Vec<String> = golden.iter().map(|s| s.to_string()).collect();
     let d = elaborate_env(name, src, &[]);
@@ -289,12 +295,40 @@ fn soundness_case(name: &str, src: &str, golden: &[&str]) {
         golden,
         "{name}: the Preponed-shadow lowering is not the golden (the golden is wrong)"
     );
-    let unsafe_d = elaborate_env(name, src, &["CARC_SVA_UNSAFE_NO_CHECK"]);
+    let offn = run_generated(&off, name);
+    assert_eq!(
+        reports(&offn),
+        golden,
+        "{name}: the native Preponed-shadow lowering is not the golden"
+    );
+    let unsafe_d = elaborate_env(name, src, &[unsafe_switch]);
     let (ui, un) = (interp_x(&unsafe_d), run_generated(&unsafe_d, name));
     assert!(
         reports(&ui) != golden || reports(&un) != golden,
-        "{name}: skipping the whole-design check still gives the golden, the reducer proves nothing\n{}",
+        "{name}: {unsafe_switch} still gives the golden, the reducer proves nothing\n{}",
         ui.1
+    );
+}
+
+/// The assertion stays a static unit (more static units than with `CARC_NO_SVA_STATIC`), and
+/// every engine reports the golden.
+fn stays_static_case(name: &str, src: &str, golden: &[&str]) {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let golden: Vec<String> = golden.iter().map(|s| s.to_string()).collect();
+    let mut counts = Vec::new();
+    for off in [false, true] {
+        let d = elaborate_src(name, src, off);
+        let want = interp_x(&d);
+        let got = run_generated(&d, name);
+        assert_eq!(want, got, "{name}: native differs from the interpreter (off={off})");
+        assert_eq!(reports(&want), golden, "{name}: golden (off={off})");
+        counts.push((last_static_units(), last_dynamic_units()));
+    }
+    assert!(
+        counts[0].0 > counts[1].0 && counts[0].1 < counts[1].1,
+        "{name}: the assertion did not stay static: static/dynamic {:?} vs {:?} with the event-kernel lowering",
+        counts[0],
+        counts[1]
     );
 }
 
@@ -600,4 +634,183 @@ endmodule
     let got = run_generated(&d, "svlatch_old");
     assert!(reports(&want).iter().any(|l| l.contains("G d=")), "{}", want.1);
     assert_eq!(want, got, "native differs from the interpreter");
+}
+
+// ---------------------------------------------------------------------------------------------
+// v9-svast3: the three stated approximations of the rule of v9-svast2 made exact.
+// ---------------------------------------------------------------------------------------------
+
+/// Approximation 1 (rank = longest derivation path): `d = xq ^ yq` is combinational logic of a flop
+/// of the `clk` domain (`xq`, changes after round 1) and of a flop three rounds deep (`yq`, clocked
+/// by `div2 = div / 2`, `div = clk / 2`); the longest path puts `d` after round 3, but `d` changes
+/// as soon as `xq` does. The checker is clocked by `div` (round 2).
+///
+/// `div` rises at 5, 25, 45, 65, 85 (every second `clk` edge); the Preponed `xq` at those steps is
+/// 0, 2, 4, 6, 8 and `yq` (incremented at the `div2` edges of 5, 45, 85, round 3) is 0, 1, 1, 2, 2:
+/// `d` is 0, 3, 5, 4, 10, so `d != 3` fails at 25. The action block reports the Reactive-region
+/// value, `xq = 3`, `yq = 1`: 2. A live read at round 2 sees `xq` already incremented (1, 3, 5, 7, 9
+/// against 0, 2, 4, 6, 8) and `d` is 1, 2, 4, 5, 11: it never fails.
+#[test]
+fn the_earliest_change_not_the_longest_path_decides_the_data() {
+    soundness_case_with(
+        "svsound_lo",
+        r#"
+module chk(input logic clk, input logic [7:0] d);
+  A: assert property (@(posedge clk) d != 8'd3) else $display("%0t A d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [7:0] xq = 0; logic [7:0] yq = 0; logic div = 0; logic div2 = 0;
+  always @(posedge clk) begin xq <= xq + 8'd1; div <= ~div; end
+  always @(posedge div) div2 <= ~div2;
+  always @(posedge div2) yq <= yq + 8'd1;
+  wire [7:0] d = xq ^ yq;
+  chk c (.clk(div), .d(d));
+  initial #100 $finish;
+endmodule
+"#,
+        &["25 A d=2"],
+        "CARC_SVA_UNSAFE_OLD_RANK",
+    );
+}
+
+/// Approximation 1 (two clocks of the same estimate fire in the same round): `x = clk ^ div ^ div2`
+/// changes in three rounds of one time step, so its edge can fire twice in a step, the second time
+/// after the commit of the flop `z` that the first edge wrote. At 5: `x` rises (round 1), falls
+/// (round 2: `div` rose), rises again (round 3: `div2` rose); `z` is 0 for the Preponed value at
+/// both ticks, and `z != 1` holds at every tick of the run (z goes 0, 2, 3, 4, ...). A live read at
+/// the second tick of 5 sees 1 and fails.
+#[test]
+fn a_clock_that_changes_three_times_in_a_step_samples_the_start_of_step_value_at_every_edge() {
+    soundness_case_with(
+        "svsound_twice",
+        r#"
+module chk(input logic clk, input logic [7:0] d);
+  B: assert property (@(posedge clk) d != 8'd1) else $display("%0t B d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic div = 0; logic div2 = 0;
+  always @(posedge clk) div <= ~div;
+  always @(posedge div) div2 <= ~div2;
+  wire x = clk ^ div ^ div2;
+  logic [7:0] z = 0;
+  always @(posedge x) z <= z + 8'd1;
+  chk c (.clk(x), .d(z));
+  initial #100 $finish;
+endmodule
+"#,
+        &[],
+        "CARC_SVA_UNSAFE_OLD_RANK",
+    );
+}
+
+/// The exact proof that keeps real RTL static: a muxed clock (the E203 `hclk`) changes in rounds 0
+/// and 1, its flops and a checker on it fire from one event, so the checker reads its own domain's
+/// flop before the commit whichever round the event comes in.
+#[test]
+fn a_muxed_clock_checker_reading_its_own_domain_stays_static() {
+    stays_static_case(
+        "svsound_mux",
+        r#"
+module chk(input logic clk, input logic [7:0] d);
+  M: assert property (@(posedge clk) d != 8'd4) else $display("%0t M d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic div = 0; logic sel = 0;
+  always @(posedge clk) div <= ~div;
+  wire hclk = sel ? clk : div;
+  logic [7:0] hq = 0;
+  always @(posedge hclk) hq <= hq + 8'd1;
+  chk c (.clk(hclk), .d(hq));
+  initial #100 $finish;
+endmodule
+"#,
+        &["85 M d=5"],
+    );
+}
+
+/// Approximation 3 (a latch open while the clock is high is not modelled): the latch is open while
+/// `clk` is high, so the enable (a flop of `clk`) passes through right after the clock edge and the
+/// gate `enb & clk` rises late, in round 2, after `q` committed. `en` toggles every cycle: the gated
+/// clock rises early (at 25, 65: `en` was 1) and late (at 5, 45, 85). The Preponed `q` at 5, 25, 45,
+/// 65, 85 is 0, 2, 4, 6, 8, so `q != 4` fails at 45 (Reactive value 5); the late edge at 45 would
+/// read 5 live.
+#[test]
+fn a_latch_open_while_the_clock_is_high_makes_a_glitching_gate() {
+    soundness_case_with(
+        "svsound_glitch",
+        r#"
+module icg(input logic clk_in, input logic clock_en, output logic clk_out);
+  logic enb;
+  always @(*) if (clk_in) enb = clock_en;
+  assign clk_out = enb & clk_in;
+endmodule
+module chk(input logic clk, input logic [7:0] d);
+  H: assert property (@(posedge clk) d != 8'd4) else $display("%0t H d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [7:0] q = 0; logic en = 0;
+  always @(posedge clk) begin q <= q + 8'd1; en <= ~en; end
+  logic gclk;
+  icg u (.clk_in(clk), .clock_en(en), .clk_out(gclk));
+  chk c (.clk(gclk), .d(q));
+  initial #100 $finish;
+endmodule
+"#,
+        &["45 H d=5"],
+        "CARC_SVA_UNSAFE_OLD_LATCH",
+    );
+}
+
+/// Approximation 2 (a clock edge at time 0 may sample settled values): `clk` is x until the
+/// `initial` block sets it, so it rises (x to 1) at time 0 and again at 10. The Preponed value of
+/// the net `y = q + 1` at time 0 is its initial value, x (16.5.1; the Preponed region precedes the
+/// first evaluation of the continuous assignment), so `y !== 6` holds at 0; at 10 `y` is 6 and the
+/// assertion fails. A live read at time 0 sees the settled 6 and reports at 0 too.
+#[test]
+fn a_clock_edge_at_time_zero_samples_the_initial_values() {
+    soundness_case_with(
+        "svsound_t0",
+        r#"
+module chk(input logic clk, input logic [7:0] d);
+  T: assert property (@(posedge clk) d !== 8'd6) else $display("%0t T d=%0d", $time, d);
+endmodule
+module t;
+  logic clk;
+  logic [7:0] q = 8'd5;
+  wire [7:0] y = q + 8'd1;
+  chk c (.clk(clk), .d(y));
+  initial begin clk = 1; #5 clk = 0; #5 clk = 1; #5 clk = 0; #5 $finish; end
+endmodule
+"#,
+        &["10 T d=6"],
+        "CARC_SVA_UNSAFE_OLD_T0",
+    );
+}
+
+/// The exact proof for the same shape when the value cannot differ: `q` has no declared initial
+/// value (x) and is written by a flop, so `y = q + 1` computes x from x, which is its initial value:
+/// the first evaluation reads the Preponed value and the assertion stays static.
+#[test]
+fn a_clock_edge_at_time_zero_over_x_data_stays_static() {
+    stays_static_case(
+        "svsound_t0x",
+        r#"
+module chk(input logic clk, input logic [7:0] d);
+  T: assert property (@(posedge clk) d !== 8'd6) else $display("%0t T d=%0d", $time, d);
+endmodule
+module t;
+  logic clk;
+  logic [7:0] q;
+  always @(posedge clk) q <= 8'd5;
+  wire [7:0] y = q + 8'd1;
+  chk c (.clk(clk), .d(y));
+  initial begin clk = 1; #5 clk = 0; #5 clk = 1; #5 clk = 0; #5 $finish; end
+endmodule
+"#,
+        &["10 T d=6"],
+    );
 }

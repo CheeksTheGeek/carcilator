@@ -22,6 +22,12 @@ static PLI_INT32 probe(p_cb_data d) {
   CHK("37.15.ref-port-lowconn-refobj", ty(rl) == vpiRefObj);
   CHK("37.15.refobj-actual-variable", rl && ty(vpi_handle(vpiActual, rl)) == vpiReg);
   CHK("37.15.refobj-typespec", rl && ty(vpi_handle(vpiTypespec, rl)) == vpiLogicTypespec);
+  vpiHandle sub = V("t.pt.sub"), qp = sub ? port(sub, 0) : NULL, ql = qp ? vpi_handle(vpiLowConn, qp) : NULL, qa = ql ? vpi_handle(vpiActual, ql) : NULL;
+  const char *qn = qa ? vpi_get_str(vpiFullName, qa) : NULL;
+  CHK("37.15.interface-passed-through-port", ty(qa) == vpiInterface && qn && !strcmp(qn, "t.bi"));
+  CHK("37.15.refobj-defname-interface", pi && vpi_handle(vpiLowConn, pi) && !strcmp(vpi_get_str(vpiDefName, vpi_handle(vpiLowConn, pi)), "ifc"));
+  CHK("37.15.refobj-defname-modport", pm && vpi_handle(vpiLowConn, pm) && !strcmp(vpi_get_str(vpiDefName, vpi_handle(vpiLowConn, pm)), "mp"));
+  CHK("37.15.refobj-generic-false", pi && vpi_get(vpiGeneric, vpi_handle(vpiLowConn, pi)) == 0);
   CHK("37.83.attribute-iteration", V("t.attr_v") && cnt(vpi_iterate(vpiAttribute, V("t.attr_v"))) == 1);
   CHK("37.81.time-queue", vpi_iterate(vpiTimeQueue, NULL) != NULL);
   CHK("37.82.active-time-format", vpi_handle(vpiActiveTimeFormat, NULL) != NULL);

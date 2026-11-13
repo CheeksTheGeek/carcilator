@@ -796,6 +796,8 @@ struct P1<'d> {
     hier_block_vars: HashSet<(String, String)>,
     /// Typespec objects already built, by typedef symbol (`--vpi`).
     vpi_memo: HashMap<String, u32>,
+    /// Interface port connections `(instance, port, interface instance symbol)` still to resolve.
+    vpi_ifc_pending: Vec<(carc_ir::InstId, String, sv_lang::SymbolId)>,
 }
 
 impl<'d> P1<'d> {
@@ -1984,6 +1986,7 @@ fn elaborate_in(
         classes: ClassSet::default(),
         hier_block_vars: hier_block_vars(design),
         vpi_memo: HashMap::new(),
+        vpi_ifc_pending: Vec::new(),
         design,
         out: Design::new(),
         infos: Vec::new(),
@@ -2003,6 +2006,7 @@ fn elaborate_in(
         }
     }
     p.collect_dpi_exports();
+    p.vpi_resolve_ifc();
     // Global precision: the finest of the definitions (default 1ps).
     let prec = p
         .out

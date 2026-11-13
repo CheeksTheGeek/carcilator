@@ -92,7 +92,8 @@ pub enum Kind {
     },
     /// Ports of a scope.
     PortIter {
-        items: Vec<usize>,
+        scope: usize,
+        items: Vec<PortRef>,
         pos: usize,
     },
     /// Scopes and generate scope arrays (`vpiInternalScope`).
@@ -125,6 +126,14 @@ pub enum Kind {
     },
     /// A registered user system task/function (`vpiUserSystf`): index of the registration.
     UserSystf(usize),
+}
+
+/// A port of a scope: a table variable, or a static port object (`ref`, interface and modport
+/// ports, which have no variable of their own).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortRef {
+    Var(usize),
+    Obj(u32),
 }
 
 /// One result of a `vpiInternalScope` iteration.
@@ -249,6 +258,55 @@ pub fn scope_ports(s: usize) -> Vec<usize> {
             v.scope == s && v.dir != vpi::Dir::None && !v.param && !v.name.contains('.')
         })
         .collect()
+}
+
+/// Every port of scope `s` in port order (`vpiPortIndex`): the port variables and the static
+/// ports (`ref`, interface, modport) at the positions the declaration gave them.
+pub fn scope_port_list(s: usize) -> Vec<PortRef> {
+    let Some(t) = vpi::table() else {
+        return Vec::new();
+    };
+    let sname = &t.scopes[s].name;
+    let mut extra: Vec<(i32, u32)> = t
+        .items
+        .iter()
+        .filter(|(n, i, _)| *i == vpiPort && n == sname)
+        .map(|(_, _, o)| {
+            let idx = t.objs[*o as usize]
+                .ints
+                .iter()
+                .find(|p| p.0 == vpiPortIndex)
+                .map_or(0, |p| p.1);
+            (idx, *o)
+        })
+        .collect();
+    extra.sort_unstable();
+    let mut vars = scope_ports(s)
+        .into_iter()
+        .filter(|&v| {
+            !extra
+                .iter()
+                .any(|&(_, o)| t.objs[o as usize].name.as_deref() == Some(t.vars[v].name.as_str()))
+        })
+        .collect::<Vec<_>>()
+        .into_iter();
+    let mut out = Vec::new();
+    let mut ex = extra.into_iter().peekable();
+    loop {
+        if let Some(&(idx, o)) = ex.peek()
+            && (idx as usize) <= out.len()
+        {
+            out.push(PortRef::Obj(o));
+            ex.next();
+        } else if let Some(v) = vars.next() {
+            out.push(PortRef::Var(v));
+        } else if let Some((_, o)) = ex.next() {
+            out.push(PortRef::Obj(o));
+        } else {
+            break;
+        }
+    }
+    out
 }
 
 /// The indices of the generate scope array `parent.base`, ascending.

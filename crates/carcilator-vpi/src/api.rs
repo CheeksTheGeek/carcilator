@@ -674,11 +674,15 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             let Some(Kind::Scope(s)) = kind else {
                 return std::ptr::null_mut();
             };
-            let items = scope_ports(*s);
+            let items = scope_port_list(*s);
             if items.is_empty() {
                 return std::ptr::null_mut();
             }
-            new_handle(Kind::PortIter { items, pos: 0 })
+            new_handle(Kind::PortIter {
+                scope: *s,
+                items,
+                pos: 0,
+            })
         }
         vpiParameter => {
             if let Some(Kind::Scope(s)) = kind {
@@ -729,9 +733,15 @@ pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
             *pos += 1;
             scope_handle(s)
         }),
-        Kind::PortIter { items, pos } => items.get(*pos).map(|&v| {
+        Kind::PortIter { scope, items, pos } => items.get(*pos).map(|&v| {
             *pos += 1;
-            new_handle(Kind::Port(v))
+            match v {
+                PortRef::Var(v) => new_handle(Kind::Port(v)),
+                PortRef::Obj(obj) => new_handle(Kind::Obj {
+                    obj,
+                    scope: *scope,
+                }),
+            }
         }),
         Kind::IoIter { items, pos } => items.get(*pos).map(|&v| {
             *pos += 1;
@@ -849,9 +859,9 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
                 && let Some(t) = vpi::table()
             {
                 let sc = t.vars[*vi].scope;
-                return scope_ports(sc)
+                return scope_port_list(sc)
                     .iter()
-                    .position(|x| x == vi)
+                    .position(|x| *x == PortRef::Var(*vi))
                     .map_or(0, |p| p as i32);
             }
         }

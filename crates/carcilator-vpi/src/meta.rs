@@ -87,6 +87,10 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
         }
         k @ Kind::Obj { scope, .. } => {
             let o = info(&t, k)?;
+            // 37.15: a ref object's actual is what the instance connected to the port.
+            if matches!(ty, vpiActual | vpiHighConn) && matches!(o.ty, vpiRefObj | vpiPort) {
+                return Some(port_actual(&t, *scope, o.name.as_deref()?));
+            }
             if matches!(ty, vpiScope | vpiParent | vpiModule | vpiInstance) && !is_typespec(o.ty) {
                 return Some(new_handle(Kind::Scope(*scope)));
             }
@@ -117,6 +121,35 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
             }))
         }
         _ => None,
+    }
+}
+
+/// What instance scope `scope` connected to its port `port`: an interface instance, a variable of
+/// the parent, or a constant.
+fn port_actual(t: &vpi::Table, scope: usize, port: &str) -> vpiHandle {
+    let child = &t.scopes[scope].name;
+    let Some(key) = t
+        .conns
+        .iter()
+        .find(|(n, p, _)| n == child && p == port)
+        .map(|c| &c.2)
+    else {
+        return null();
+    };
+    if let Some(sc) = key.strip_prefix('@') {
+        return crate::core::scope_find(sc).map_or_else(null, |s| new_handle(Kind::Scope(s)));
+    }
+    if let Some(c) = key.strip_prefix('=') {
+        return c
+            .parse()
+            .map_or_else(|_| null(), |c| new_handle(Kind::Const(c)));
+    }
+    let Some(parent) = crate::core::scope_parent(scope) else {
+        return null();
+    };
+    match crate::core::lookup(key, crate::core::Within::Scope(parent)) {
+        Some(Found::Var(vh)) => new_handle(Kind::Var(Box::new(vh))),
+        _ => null(),
     }
 }
 

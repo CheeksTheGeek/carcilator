@@ -84,6 +84,15 @@ pub(super) const VPI_PACKED: i32 = 630;
 pub(super) const VPI_TAGGED: i32 = 632;
 pub(super) const VPI_SOFT: i32 = 639;
 pub(super) const VPI_VECTOR: i32 = 18;
+pub(super) const VPI_SCALAR: i32 = 17;
+pub(super) const VPI_PORT: i32 = 44;
+pub(super) const VPI_PORT_INDEX: i32 = 29;
+pub(super) const VPI_PORT_TYPE: i32 = 611;
+pub(super) const VPI_INTERFACE_PORT: i32 = 1;
+pub(super) const VPI_MODPORT_PORT: i32 = 2;
+pub(super) const VPI_REF_OBJ: i32 = 608;
+pub(super) const VPI_GENERIC: i32 = 653;
+pub(super) const VPI_LOW_CONN: i32 = 80;
 pub(super) const VPI_SIGNED: i32 = 65;
 pub(super) const VPI_SIZE: i32 = 4;
 /// Private string property: the decimal value of an enum constant.
@@ -416,6 +425,17 @@ impl<'d> P1<'d> {
     pub(super) fn vpi_conns(&mut self, inst: SSym<'d>, child: carc_ir::InstId, body: SSym<'d>) {
         use carc_ir::Idx;
         for pc in inst.instance_port_connections() {
+            // An interface port is connected to an interface instance (resolved to the
+            // instance's scope once every instance exists: `vpi_resolve_ifc`).
+            if pc.port().kind() == YK::InterfacePort {
+                if let (Some(i), _) = pc.iface_conn()
+                    && i.kind() == YK::Instance
+                {
+                    self.vpi_ifc_pending
+                        .push((child, pc.port().name().to_string(), i.id()));
+                }
+                continue;
+            }
             let Some(mut e) = pc.expression() else {
                 continue;
             };
@@ -502,6 +522,92 @@ impl<'d> P1<'d> {
         }
     }
 
+    /// The ports a variable table cannot hold: `ref` ports and interface/modport ports (37.14,
+    /// 37.15). Each is a `vpiPort` object (index, direction, type, size) whose `vpiLowConn` is a
+    /// `vpiRefObj` object; what the ref object stands for comes from [`VpiMeta::conns`].
+    fn vpi_extra_ports(&mut self, di: usize, body: SSym<'d>) {
+        use sv_lang::ArgumentDirection as D;
+        for (k, p) in body.instance_body_ports().enumerate() {
+            let (ref_obj, port_obj) = match p.kind() {
+                YK::InterfacePort => {
+                    let modport = p.interface_port_modport();
+                    let generic = p.interface_port_is_generic();
+                    let def = p.interface_port_interface_def().map(|d| d.name().to_string());
+                    let mut ints = vec![(VPI_GENERIC, i32::from(generic))];
+                    if p.interface_port_declared_range().next().is_some() {
+                        ints.push((VPI_VECTOR, 1));
+                    }
+                    let r = VpiObj {
+                        ty: VPI_REF_OBJ,
+                        name: Some(p.name().to_string()),
+                        ints,
+                        strs: if modport.is_empty() {
+                            def.into_iter().map(|d| (VPI_DEF_NAME, d)).collect()
+                        } else {
+                            vec![(VPI_DEF_NAME, modport.to_string())]
+                        },
+                        ..VpiObj::default()
+                    };
+                    let pt = if modport.is_empty() {
+                        VPI_INTERFACE_PORT
+                    } else {
+                        VPI_MODPORT_PORT
+                    };
+                    (r, (pt, vec![]))
+                }
+                YK::Port if p.port_direction() == D::Ref => {
+                    let ts = p.port_type().map(|t| self.vpi_ts(t));
+                    let w = p.port_type().map_or(1, |t| t.bit_width() as i32);
+                    let r = VpiObj {
+                        ty: VPI_REF_OBJ,
+                        name: Some(p.name().to_string()),
+                        ints: vec![(VPI_GENERIC, -1)],
+                        rels: ts.map(|t| (VPI_TYPESPEC, t)).into_iter().collect(),
+                        ..VpiObj::default()
+                    };
+                    (
+                        r,
+                        (
+                            VPI_PORT,
+                            vec![
+                                (VPI_DIRECTION, 6),
+                                (VPI_SIZE, w),
+                                (VPI_SCALAR, i32::from(w == 1)),
+                                (VPI_VECTOR, i32::from(w > 1)),
+                            ],
+                        ),
+                    )
+                }
+                _ => continue,
+            };
+            let ro = self.vpi_push(ref_obj);
+            let mut ints = vec![(VPI_PORT_INDEX, k as i32), (VPI_PORT_TYPE, port_obj.0)];
+            ints.extend(port_obj.1);
+            let po = self.vpi_push(VpiObj {
+                ty: VPI_PORT,
+                name: Some(p.name().to_string()),
+                ints,
+                rels: vec![(VPI_LOW_CONN, ro)],
+                ..VpiObj::default()
+            });
+            self.vpi_item(di, "", VPI_PORT, po);
+        }
+    }
+
+    /// Interface port connections as `@<instance index>` entries of [`VpiMeta::conns`].
+    pub(super) fn vpi_resolve_ifc(&mut self) {
+        use carc_ir::Idx;
+        for (inst, port, id) in std::mem::take(&mut self.vpi_ifc_pending) {
+            if let Some(t) = self.inst_syms.iter().position(|s| s.id() == id) {
+                self.out.vpi.conns.push(carc_ir::VpiConn {
+                    inst: inst.index() as u32,
+                    port,
+                    var: format!("@{t}"),
+                });
+            }
+        }
+    }
+
     fn vpi_item(&mut self, di: usize, scope: &str, iter: i32, obj: u32) {
         self.out.vpi.items.push(VpiItem {
             def: di as u32,
@@ -528,6 +634,7 @@ impl<'d> P1<'d> {
             D::Ref => 6,
         };
         self.vpi_inst_arrays(di, body, "");
+        self.vpi_extra_ports(di, body);
         // A program is an instance of a different class (37.9): marker `-4` on its definition.
         if body
             .instance_body_definition()

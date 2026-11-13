@@ -63,9 +63,9 @@ L1i fills = `ic_cache_fill_sys` (fills from beyond L2) of the counter test, ours
 | XuanTie-E906:default | memcpy | def | 2/3 of 3 | 1.508 | 0.802 | 1.881 | 3.06 | 0.48 | 0.77/2.61/1.56 | 0.83/0.84 | None/None |
 
 
-**E203 row.** The ts figure (8.74x) is a lower bound: the cmark run was killed at 8x Verilator's elapsed having executed 4.46e12 instructions (Verilator: 5.1e11 for the whole test); the 30x rerun had not finished when the lane closed. The completed `hello` test gives 5.6x (3.04e8 vs 5.4e7). Same for the def columns of E203, BlackParrot dhry, OpenTitan, Caliptra: a test killed by the bound has truncated counts and is marked `DIFF` + `timeout: Killed` in the tsv and is not used in a def ratio (the E203 ts figure above is the one deliberate exception, as a lower bound).
+**E203 row.** The ts figure is complete: cmark finished with stdout identical to Verilator after 8.02e12 instructions against Verilator's 5.10e11 = **15.7x** (a first run at 8x the Verilator elapsed had been killed at 4.46e12; the `hello` test gives 5.6x). The def (LRM-default) E203 runs were killed by the 30x bound at 2.28e12 (cmark) and 1.55e12 (dhry): truncated, unusable as ratios. Same for the def columns of BlackParrot dhry, OpenTitan, Caliptra: a test killed by the bound has truncated counts and is marked `DIFF` + `timeout: Killed` in the tsv and is not used in a def ratio.
 
-**Reading the table.** The two-state column is the codegen gap: below 1.0 on 19 of 27 configs; above it on E203 (>= 8.74, assertions, section 4.4), Example (1.29, startup/kernel timers), EH1 default (1.26), EH2 default (1.08),
+**Reading the table.** The two-state column is the codegen gap: below 1.0 on 19 of 27 configs; above it on E203 (15.7, assertions, section 4.4), Example (1.29, startup/kernel timers), EH1 default (1.26), EH2 default (1.08),
 OpenPiton 2x2 (1.16), XiangShan mini-chisel3 (1.13), BlackParrot (1.09) and Caliptra (1.05). The four-state tax is the whole story elsewhere: 1.24-2.6x on instructions (counter tests), and where the front end
 collapses (C906, BlackParrot, Vortex, EH1) the cycle loss is 2-4x worse than the instruction loss.
 
@@ -74,7 +74,7 @@ collapses (C906, BlackParrot, Vortex, EH1) the cycle loss is 2-4x worse than the
 | class | configs (instr def/Ver, ts/Ver, tax) |
 |---|---|
 | **X-dominated** (two-state already wins, tax is the loss) | E902 (1.12 / 0.80 / 1.40), E906 (1.51 / 0.80 / 1.88), C906 (1.75 / 0.66 / 2.65), Vortex mini (1.69 / 0.70 / 2.42), HammerBlade 2x1 (1.82 / 0.84 / 2.18), Servant serv (1.60 / 0.93 / 1.72), Servant qerv (1.86 / 1.00 / 1.87), EH1 asic (1.76 / 0.96 / 1.84), EH1 hiperf (1.93 / 0.82 / 2.34), EH2 hiperf (1.57 / 0.85 / 1.85), BlackParrot (2.83 / 1.09 / 2.59, also codegen), XiangShan mini-chisel6 x0 (1.30 / 0.73 / 1.77, cycles 1.84x) |
-| **codegen-dominated** (two-state already loses) | E203 nodelay (ts >= 8.7x: 481 `Timed` assertion units in the event kernel, section 4.4), EH1 default (1.26 ts, then 1.55 tax: mixed), EH2 default (1.66 / 1.08 / 1.54: mixed), OpenPiton 2x2 (ts 1.16, def not buildable), XiangShan mini-chisel3 (ts 1.13), Caliptra (ts 1.05, def unfinished), Example kind (1.29 both: startup + kernel timer queue) |
+| **codegen-dominated** (two-state already loses) | E203 nodelay (ts 15.7x: 481 `Timed` assertion units in the event kernel, section 4.4), EH1 default (1.26 ts, then 1.55 tax: mixed), EH2 default (1.66 / 1.08 / 1.54: mixed), OpenPiton 2x2 (ts 1.16, def not buildable), XiangShan mini-chisel3 (ts 1.13), Caliptra (ts 1.05, def unfinished), Example kind (1.29 both: startup + kernel timer queue) |
 | **front-end-dominated** (instructions <= Verilator, cycles lose) | EL2 default/asic/hiperf (def 0.87/0.80/0.89 instr, cycles ~1.04-1.14, work2 1.143x), EH2 asic (0.54 instr, cycles 1.09). Also the cycle excess of every X-dominated config with IPC < 1.7 |
 | unmeasurable at the LRM default | OpenTitan (hello: no output in 1651 s), Vortex sane, OpenPiton 1x1/2x2, NVDLA (builds fail or are killed, section 3) |
 
@@ -233,7 +233,7 @@ sub-tree whose roots are undriven or never-written inputs (JTAG pins, debug regi
    against 16 dynamic in the two-state build, because **383 units have no four-state body** (`cannot leave its fast body`: `writes a place that is not a variable or a local`,
    `op Call { callee: Pkg(..) }`, `may read ... prim_onehot_check.or_tree/err_tree before it stores it`, `prim_max_tree`).
    The two-state build finishes hello in 3.3 s wall, 14.8 G instructions (0.19x Verilator).
-6. **E203 nodelay at two-state is 8.7x Verilator's instructions** (>= 4.4e12 against 5.1e11): caused by the LRM concurrent-assertion lowering (4.4), not by the generator: the same two-state model built with `--legacy-assertions` runs cmark in **5.75e11 instructions = 1.13x Verilator** (measured). The 11-07 table value (1.07-1.14x) was a `--verilator-compat` build, which implies legacy assertions.
+6. **E203 nodelay at two-state is 15.7x Verilator's instructions** (8.02e12 against 5.10e11, stdout identical): caused by the LRM concurrent-assertion lowering (4.4), not by the generator: the same two-state model built with `--legacy-assertions` runs cmark in **5.75e11 instructions = 1.13x Verilator** (measured). The 11-07 table value (1.07-1.14x) was a `--verilator-compat` build, which implies legacy assertions.
    Other dynamic-unit censuses (`dynamic by first reason`): Caliptra def 549 Timed + 2 425 Forces + 744 LatchGlitch; BlackParrot 9 Timed; EH/EL 1 Timed.
 7. **Pathological workloads at the LRM default** (the test finishes under two-state, not at the LRM default within the bound): E906 `cmark` was killed at 30x Verilator's elapsed with 6.3e12 instructions executed
    (Verilator needs 9.3e11 for the whole test; the sibling test `memcpy` of the same model finishes at 1.51x instructions), EH1 default `cmark_iccm` likewise (rows in the tsv).
@@ -323,7 +323,7 @@ if the estimate is hit (cycles also need the front-end item 7). Each trick keeps
 | # | trick | est. gain | configs | beats Verilator (instr) if estimate hit |
 |---|---|---|---|---|
 | 1 | Four-state bodies for the 383 OpenTitan units that cannot leave the fast body (package-function calls, non-variable write places, `or_tree/err_tree` read-before-store) | OpenTitan hello: >= 8 100 G (8.2 T measured, unfinished); whole OT set unmeasurable today | OpenTitan, probably Caliptra (239 Incomplete) | OpenTitan: two-state is 0.19x, so yes with any tax below 5x |
-| 2 | Concurrent assertions as static clocked checkers (not Timed units) | >= 3 900 G on E203 (ts >= 4.46e12 -> 5.75e11 with `--legacy-assertions`, measured: 8.74x -> 1.13x); Caliptra (def: 549 Timed units), HammerBlade (25) | E203, Caliptra, HammerBlade, anything with `assert property` | E203: 8.74x -> 1.13x, not below 1.0 (the remaining 0.13x is codegen, not assertions) |
+| 2 | Concurrent assertions as static clocked checkers (not Timed units) | >= 7 400 G on E203 (ts 8.02e12 -> 5.75e11 with `--legacy-assertions`, both measured: 15.7x -> 1.13x); Caliptra (def: 549 Timed units), HammerBlade (25) | E203, Caliptra, HammerBlade, anything with `assert property` | E203: 15.7x -> 1.13x, not below 1.0 (the remaining 0.13x is codegen, not assertions) |
 | 3 | Per-unit/per-variable X-free proof: X-free cones use the two-state wrapper, storage and body | 700-900 G (70% of the 890 G crun excess, half of the 595 G body excess) | E902, C906, Servant serv/qerv, EH1 default/hiperf/asic, EH2 hiperf, Vortex, BP, HammerBlade, E906 | none alone (E902 1.12 -> ~1.05); E902 reaches ~1.0 with 3+4+5 (est. 209 G = 0.12x) |
 | 4 | Constant-X cone folding (undriven/never-written roots are constants; fold with the four-state operator tables) | ~400 G (40% of the 986 G xslow excess) | E902 (debug unit), C906, EH1/EH2 debug, BlackParrot, Vortex | with 3+5: C906 1.75 -> ~1.4 (est.; 88 G of its excess is unattributed `other`/kernel), E902 ~1.0 |
 | 5 | Plane-direct trigger sampling (no pack, sample on change of either plane, value plane only while `xb` is clear) | ~250 G (half of the 492 G static_eval excess) | C906 (-60 G), EH1 asic (-110 G), E902, Servant, Vortex | EH1 asic 1.76 -> ~1.5 |
@@ -341,7 +341,7 @@ if the estimate is hit (cycles also need the front-end item 7). Each trick keeps
   reactive-reporting path (the silent-skip rule of v8-bp3 already treats such units).
 * Generated construct changed: the `Timed` dynamic unit (event-kernel waiter per assertion attempt, about 390 instructions per attempt four-state, 770 two-state in the probe)
   becomes a static unit of the clock group (3-5 instructions per attempt).
-* Probe: `crates/carc-codegen-native/tests/sv/v9b_sva_xcheck.sv`. Instruction goal: probe 31.45 G -> < 1 G; E203 ts 4.46e12+ -> 5.75e11 (measured with `--legacy-assertions`, the lower bound available today).
+* Probe: `crates/carc-codegen-native/tests/sv/v9b_sva_xcheck.sv`. Instruction goal: probe 31.45 G -> < 1 G; E203 ts 8.02e12 -> 5.75e11 (measured with `--legacy-assertions`, the lower bound available today).
   Measure with `--two-state` and with `--legacy-assertions` as the lower bound already available.
 
 ### 5.2 Trick 3 (X-free proof) in detail

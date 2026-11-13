@@ -259,7 +259,11 @@ module chip_earlgrey_verilator (
   ///////////////////////////////////////
 
   // platform specific supply manipulation to create POR
-  logic [3:0] cnt;
+  // v9-xarrf testbench fix (RTLMeter source untouched): `cnt` has no reset and no initial value, so it starts at X
+  // (LRM 6.8); `cnt < 4'hf` is then X, the `if` takes its else branch and `cnt` never leaves X. `vcc_supp` and with
+  // it the AST's `vcc_pok` / `vcaon_pok` stay X, and rstmgr's POR is never released. Verilator's two-state zero start
+  // gives the counter the value 0, which is what the declaration initialiser says.
+  logic [3:0] cnt = 4'h0;
   logic vcc_supp;
 
   // keep incrementing until saturation

@@ -290,6 +290,89 @@ fn arrays_of_wide_four_state_elements_are_flat_two_plane_fields() {
 }
 
 #[test]
+fn xarr_four_state_local_array_elements() {
+    reducer("xarr_local", true);
+}
+
+#[test]
+fn xarr_function_array_arguments_of_four_state_elements() {
+    reducer("xarr_funcarg", true);
+}
+
+#[test]
+fn xarr_parameter_arrays_of_four_state_elements() {
+    reducer("xarr_param", true);
+}
+
+#[test]
+fn xarr_wide_four_state_locals_and_function_values() {
+    reducer("xarr_widelocal", true);
+}
+
+#[test]
+fn xarr_wide_element_arrays_in_static_units() {
+    reducer("xarr_wide", true);
+}
+
+/// The four-state build of an `xarr_*` reducer with the generation-time switch `off` set: (static, dynamic) units of the
+/// two-state and the four-state build. A reducer is red without its rule when the four-state build keeps fewer units
+/// static, or more dynamic, than the two-state one.
+fn xarr_census_with(name: &str, off: &str) -> ((usize, usize), (usize, usize)) {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let two = elaborate_with(&path, false, false);
+    let _ = run_generated(&two, &format!("{name}_2s_off"));
+    let c2 = (last_static_units(), last_dynamic_units());
+    // SAFETY: as above.
+    unsafe { std::env::set_var(off, "1") };
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, &format!("{name}_off"));
+    // SAFETY: as above.
+    unsafe { std::env::remove_var(off) };
+    // (the units that moved to the event kernel still compute the same values)
+    assert_eq!(
+        want, got,
+        "{name} with {off}: native differs from the interpreter"
+    );
+    (c2, (last_static_units(), last_dynamic_units()))
+}
+
+#[test]
+fn xarr_rules_are_red_with_their_off_switches() {
+    for (name, off) in [
+        ("xarr_local", "CARC_NO_QLARR_ELEM"),
+        ("xarr_funcarg", "CARC_NO_QLARR_ARG"),
+        ("xarr_param", "CARC_NO_QPARAM_ARR"),
+        ("xarr_widelocal", "CARC_NO_WQ_ARG"),
+        ("xarr_widelocal", "CARC_NO_WIDE_ARR_SEL"),
+        ("xarr_widelocal", "CARC_NO_WIDE_QL"),
+    ] {
+        let ((u2, d2), (u4, d4)) = xarr_census_with(name, off);
+        eprintln!(
+            "CENSUS {name} with {off}: two-state {u2} static / {d2} dynamic; four-state {u4} / {d4}"
+        );
+        assert!(
+            u4 < u2 || d4 > d2,
+            "{name}: the reducer does not need {off} (four-state {u4} static / {d4} dynamic, two-state {u2} / {d2})"
+        );
+    }
+}
+
+/// An asynchronous reset that falls from X at time 0 (a net of a known 0, an initial block) is a `negedge` (LRM 9.4.2: X -> 0), one
+/// that rises from X never was one (lane v9-xarrf, the OpenTitan boot stall: the end state equals iverilog's).
+#[test]
+fn asynchronous_reset_from_x_at_time_zero() {
+    let out = reducer("xspec_async_reset_t0", true);
+    assert!(
+        out.contains("t=15 a=0111 b=0111 c=0111 d=xxxx"),
+        "unexpected reset states:\n{out}"
+    );
+}
+
+#[test]
 fn four_state_locals_of_static_bodies() {
     reducer("xspec_locals", true);
 }
@@ -2386,11 +2469,22 @@ fn wide_constant_arguments_are_bound_into_a_copy_of_the_function() {
     let out = reducer_locked("xconstarg", true);
     assert!(out.contains("addr=0000000000001000"), "{out}");
     let (stat, dynamic) = (last_static_units(), last_dynamic_units());
+    // Lane v9-xarrf: a four-state parameter of any width the typed `BitVec` forms can hold is a `BitVec` parameter of the
+    // four-state function, so without the copies alone the unit stays static; the old failure needs both switches
     unsafe { std::env::set_var("CARC_NO_CONSTARG", "1") };
+    let out_wq = reducer_locked("xconstarg", true);
+    assert_eq!(out, out_wq, "the BitVec parameters change the output");
+    let (stat_wq, dyn_wq) = (last_static_units(), last_dynamic_units());
+    assert!(
+        stat_wq >= stat && dyn_wq <= dynamic,
+        "wide parameters as BitVec: {stat_wq} static / {dyn_wq} dynamic units, with the copies {stat} / {dynamic}"
+    );
+    unsafe { std::env::set_var("CARC_NO_WQ_ARG", "1") };
     let out_off = reducer_locked("xconstarg", true);
     assert_eq!(out, out_off, "the copies change the output");
     let (stat_off, dyn_off) = (last_static_units(), last_dynamic_units());
     unsafe { std::env::remove_var("CARC_NO_CONSTARG") };
+    unsafe { std::env::remove_var("CARC_NO_WQ_ARG") };
     assert!(
         dynamic < dyn_off && stat > stat_off,
         "with the pass {stat} static / {dynamic} dynamic units, without it {stat_off} / {dyn_off}"

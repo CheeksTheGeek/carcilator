@@ -1946,6 +1946,82 @@ pub(crate) fn param_array(d: &Design, def: DefId, v: VarId) -> Option<String> {
     Some(format!("const A: [{et}; {len}] = [{}];", el.join(", ")))
 }
 
+/// The `const` item (named `A`) of an unpacked array parameter of four-state elements (lane v9-xarrf), the elements in
+/// storage order and in the two-plane layout of the elements of a two-plane array ([`qf_phys`]: a packed integer for
+/// elements of at most [`MAX_QUAD`] bits, else `[u64; 2K]` limbs, the value limbs then the unknown limbs), unknown
+/// and high-impedance bits included. Read only: the four-state body reads it like a local array (`CARC_NO_QPARAM_ARR=1`,
+/// generation time, keeps such a parameter out of the static path as before). Returns the item and the logical
+/// element width.
+pub(crate) fn param_array_q(d: &Design, def: DefId, v: VarId) -> Option<(String, u32)> {
+    let var = &d.defs[def].vars[v];
+    let VarKind::Param { value } = &var.kind else {
+        return None;
+    };
+    let mut t = var.ty;
+    let mut len = 1usize;
+    let mut any = false;
+    while let Type::Unpacked { elem, range } = d.types.get(t) {
+        len = len.checked_mul(range.len() as usize)?;
+        t = *elem;
+        any = true;
+    }
+    let i = d.types.bits_info(t)?;
+    if !any
+        || !i.four_state
+        || !(1..=quad_max_arr()).contains(&i.width)
+        || len > 1 << 12
+        || std::env::var_os("CARC_NO_QPARAM_ARR").is_some()
+    {
+        return None;
+    }
+    let w = i.width;
+    fn flat<'c>(c: &'c Const, out: &mut Vec<&'c carc_ir::ConstBits>) -> Option<()> {
+        match c {
+            Const::Aggregate(items) => items.iter().try_for_each(|x| flat(x, out)),
+            Const::Bits(b) => {
+                out.push(b);
+                Some(())
+            }
+            _ => None,
+        }
+    }
+    let mut bits = Vec::with_capacity(len);
+    flat(value, &mut bits)?;
+    if bits.len() != len || bits.iter().any(|b| b.width != w) {
+        return None;
+    }
+    let k = kw(w) as usize;
+    let top = |x: u64, j: usize| {
+        if j + 1 == k && !w.is_multiple_of(64) {
+            x & ((1u64 << (w % 64)) - 1)
+        } else {
+            x
+        }
+    };
+    let el: Vec<String> = bits
+        .iter()
+        .map(|b| {
+            let limb = |p: &[u64], j: usize| top(p.get(j).copied().unwrap_or(0), j);
+            if w <= MAX_QUAD {
+                let (v, u) = (limb(&b.value, 0) as u128, limb(&b.unknown, 0) as u128);
+                lit(v | (u << w), 2 * w)
+            } else {
+                let l: Vec<String> = (0..k)
+                    .map(|j| format!("{:#x}u64", limb(&b.value, j)))
+                    .chain((0..k).map(|j| format!("{:#x}u64", limb(&b.unknown, j))))
+                    .collect();
+                format!("[{}]", l.join(", "))
+            }
+        })
+        .collect();
+    let et = if w <= MAX_QUAD {
+        ty(2 * w).to_string()
+    } else {
+        format!("[u64; {}]", 2 * k)
+    };
+    Some((format!("const A: [{et}; {len}] = [{}];", el.join(", ")), w))
+}
+
 /// Value of a bit-typed parameter.
 pub(crate) fn param_value(d: &Design, def: DefId, v: VarId) -> Option<u128> {
     let var = &d.defs[def].vars[v];
@@ -2080,6 +2156,14 @@ enum Root {
     /// A local unpacked array of the body (`let mut l<n>: [T; N]`, the elements in storage order)
     /// and the linear position selected so far, as for [`Root::Arr`]. Blocking writes only.
     LArr(String, Off),
+    /// An element of a local unpacked array of four-state elements (lane v9-xarrf), four-state body only: the array
+    /// `let mut l<n>: [T; N]` (`T` the two-plane element of [`qf_phys`]), the linear position of the element
+    /// (`Off::Dyn`/`Never` as for [`Root::Arr`]: a position outside the array reads X and drops a write, LRM 7.4.6)
+    /// and the logical element width. `root_w` is that width, `off`/`w` select bits of the element.
+    QLElem(String, Off, u32),
+    /// A four-state local wider than [`quad::QMAX`] bits of the four-state body, held as a `BitVec` (lane v9-xarrf:
+    /// `let mut l<n>: BitVec`): the name, `root_w` its width, `off`/`w` the bits selected.
+    WLocal(String),
     /// A `Q` expression of a kernel cell (four-state body, read only).
     Cell(String),
     /// A four-state local of a function or unit of the four-state body, held as a `Q` (`let mut l<n>: Q`).
@@ -4186,6 +4270,16 @@ impl<'a> Fast<'a> {
                         pty: Pty::T(t),
                     });
                 }
+                if self.wqloc(t) {
+                    let w = self.d.types.bits_info(t).map_or(1, |i| i.width);
+                    return Ok(Loc {
+                        root: Root::WLocal(format!("l{}", l.index())),
+                        root_w: w,
+                        off: Off::Const(0),
+                        w,
+                        pty: Pty::T(t),
+                    });
+                }
                 if matches!(self.d.types.get(t), Type::Unpacked { .. }) {
                     local_array_elem(self.d, t)?;
                     return Ok(Loc {
@@ -4234,10 +4328,24 @@ impl<'a> Fast<'a> {
                                 match types.get(*elem) {
                                     Type::Unpacked { .. } => l.w = 0,
                                     _ => {
-                                        // (a four-state local array is only copied whole: its elements are
-                                        // two-plane fields no emitted access reads or writes)
+                                        // a four-state local array: its elements are two-plane fields, which the
+                                        // four-state body reads and writes (`CARC_NO_QLARR_ELEM=1` keeps the
+                                        // whole-array copies only); the fast body has no such access
                                         if types.bits_info(*elem).is_some_and(|i| i.four_state) {
-                                            return unsup("element of a four-state local array");
+                                            if !self.quad
+                                                || xfast()
+                                                || std::env::var_os("CARC_NO_QLARR_ELEM").is_some()
+                                            {
+                                                return unsup(
+                                                    "element of a four-state local array",
+                                                );
+                                            }
+                                            let ew = types.bits_info(*elem).map_or(1, |i| i.width);
+                                            l.root = Root::QLElem(name, lin, ew);
+                                            l.root_w = ew;
+                                            l.w = ew;
+                                            l.pty = Pty::T(*elem);
+                                            return Ok(l);
                                         }
                                         let ew = types.bits_info(*elem).map_or(1, |i| i.width);
                                         l.root_w = ew;
@@ -4374,6 +4482,20 @@ impl<'a> Fast<'a> {
                 root_w: w,
                 off: Off::Const(0),
                 w,
+                pty: Pty::T(var.ty),
+            });
+        }
+        if self.quad
+            && !xfast()
+            && let Some((decl, _)) = param_array_q(self.d, def, v)
+        {
+            // a parameter array of four-state elements: a `static` table of the two-plane elements, read as a
+            // local array is (`Root::QLElem` elements)
+            return Ok(Loc {
+                root: Root::LArr(format!("(*{{ {decl} &A }})"), Off::Const(0)),
+                root_w: 0,
+                off: Off::Const(0),
+                w: 0,
                 pty: Pty::T(var.ty),
             });
         }
@@ -4598,6 +4720,8 @@ impl<'a> Fast<'a> {
             Root::Local(n) => n.clone(),
             Root::Cell(_) => "CELL_MISUSE".to_string(),
             Root::QL(_) => "QLOCAL_MISUSE".to_string(),
+            Root::QLElem(..) => "QLARR_MISUSE".to_string(),
+            Root::WLocal(_) => "WQLOCAL_MISUSE".to_string(),
             Root::Assoc(..) => "ASSOC_MISUSE".to_string(),
             Root::QF(p, v, _) => {
                 if shadow {
@@ -5413,6 +5537,10 @@ impl<'a> Fast<'a> {
                 root: Root::Arr(_, v, o, _),
                 ..
             }) => quad_arr(self.d, o, VarId::new(v)).is_some_and(|qw| qw > MAX_QUAD),
+            Ok(Loc {
+                root: Root::QLElem(_, _, qw),
+                ..
+            }) => qw > MAX_QUAD,
             _ => false,
         }
     }
@@ -5431,6 +5559,27 @@ impl<'a> Fast<'a> {
         )
     }
 
+    /// Does the place resolve to a four-state local or local-array element of more than 128 bits, held as a `Qn`
+    /// of at most [`quad::QMAX`] bits (lane v9-xarrf: such a place used to take the two-state wide path, which
+    /// refuses a four-state value; `CARC_NO_WIDE_QL=1` restores it)?
+    pub(super) fn wide_ql_place(&mut self, p: &Place) -> bool {
+        if std::env::var_os("CARC_NO_WIDE_QL").is_some() {
+            return false;
+        }
+        match self.resolve(p) {
+            Ok(Loc {
+                root: Root::QL(..),
+                root_w,
+                ..
+            }) => root_w > 128 && root_w <= quad::QMAX,
+            Ok(Loc {
+                root: Root::QLElem(..) | Root::WLocal(..),
+                ..
+            }) => true,
+            _ => false,
+        }
+    }
+
     /// Is the place (or a part of an lvalue concatenation) a four-state local held as a `Qn`?
     pub(super) fn ql_place(&mut self, p: &Place) -> bool {
         if let Place::Concat(ps) = p {
@@ -5445,6 +5594,11 @@ impl<'a> Fast<'a> {
                 root: Root::Arr(_, v, o, _),
                 ..
             }) => quad_arr(self.d, o, VarId::new(v)).is_some(),
+            // ... and so is an element of a four-state local array
+            Ok(Loc {
+                root: Root::QLElem(..),
+                ..
+            }) => true,
             _ => false,
         }
     }
@@ -5528,6 +5682,11 @@ impl<'a> Fast<'a> {
             && quad_arr(self.d, *o, VarId::new(*v)).is_some()
         {
             self.store_qa_src(&bl, &quad::QSrc::Q(qbit), nba)?
+        } else if !xfast() && matches!(bl.root, Root::QLElem(..)) {
+            if nba {
+                return unsup("non-blocking write to a local");
+            }
+            self.store_qla_src(&bl, &quad::QSrc::Q(qbit))?
         } else {
             self.store_loc(bl, &bit, 1, nba)?
         };
@@ -5581,6 +5740,22 @@ impl<'a> Fast<'a> {
                 && quad_arr(self.d, *o, VarId::new(*v)).is_some()
             {
                 let s = self.store_qa(&l, value, nba)?;
+                self.out.push_str(&s);
+                return Ok(());
+            }
+            if matches!(l.root, Root::QLElem(..)) {
+                if nba {
+                    return unsup("non-blocking write to a local");
+                }
+                let s = self.store_qla_src(&l, &quad::QSrc::Val(value))?;
+                self.out.push_str(&s);
+                return Ok(());
+            }
+            if matches!(l.root, Root::WLocal(..)) {
+                if nba {
+                    return unsup("non-blocking write to a local");
+                }
+                let s = self.store_wql_src(&l, &quad::QSrc::Val(value))?;
                 self.out.push_str(&s);
                 return Ok(());
             }
@@ -6344,6 +6519,12 @@ impl<'a> Fast<'a> {
         let q_w = |t: carc_ir::TypeId| -> Res<u32> {
             match d.types.bits_info(t) {
                 Some(i) if (1..=quad::QMAX).contains(&i.width) => Ok(i.width),
+                // wider than the typed limit: a `BitVec` (`CARC_NO_WQ_ARG=1` refuses it)
+                Some(i)
+                    if i.width <= max_wide() && std::env::var_os("CARC_NO_WQ_ARG").is_none() =>
+                {
+                    Ok(i.width)
+                }
                 _ => unsup(
                     "four-state parameter or result wider than the typed limit in the four-state body",
                 ),
@@ -6369,7 +6550,13 @@ impl<'a> Fast<'a> {
                 if dir != ArgDir::Input {
                     return unsup("unpacked array output argument in the static path");
                 }
-                local_array(d, l.ty)?;
+                // (four-state elements: the four-state variant of the function takes the two-plane elements,
+                // `CARC_NO_QLARR_ARG=1` refuses them)
+                if qm && std::env::var_os("CARC_NO_QLARR_ARG").is_none() {
+                    local_array_elem(d, l.ty)?;
+                } else {
+                    local_array(d, l.ty)?;
+                }
                 params.push((p.index(), dir, 0));
                 pq.push(false);
                 continue;
@@ -6522,7 +6709,28 @@ impl<'a> Fast<'a> {
                     // an array argument: the array in place (`emit_agg`), copied by the callee
                     if let Some(lits) = self.aggc.get(v) {
                         // a constant array (a parameter folded to its value)
-                        let (ew, n) = local_array(self.d, self.body.values[*v].ty)?;
+                        let vt = self.body.values[*v].ty;
+                        let (ew, n, four) = local_array_elem(self.d, vt)?;
+                        if four {
+                            // four-state elements: the two-plane literals (a known value, zero unknown plane)
+                            let q = self.aggq.get(v).cloned().unwrap_or_default();
+                            if q.len() != n || !self.quad || xfast() {
+                                return unsup("constant array argument of another shape");
+                            }
+                            let pt = ty(qf_phys(ew));
+                            let q: Vec<String> = q
+                                .into_iter()
+                                .map(|x| {
+                                    if x.starts_with('[') {
+                                        x
+                                    } else {
+                                        format!("({x} as {pt})")
+                                    }
+                                })
+                                .collect();
+                            call_args.push(format!("&[{}]", q.join(", ")));
+                            continue;
+                        }
                         if lits.len() != n
                             || (ew <= 128 && lits.iter().any(|x| !x.ends_with(ty(ew))))
                         {
@@ -6540,14 +6748,26 @@ impl<'a> Fast<'a> {
                     // a copy: the array may be a field of the state the callee takes `&mut`
                     let base = a.base();
                     let t = format!("ca{}_{k}", vid.index());
+                    // (the storage of a four-state element is the two-plane field)
+                    let four = a.four
+                        || (a.local.is_none()
+                            && nat_array(self.d, a.owner, VarId::new(a.v))
+                                .is_some_and(|i| i.qw.is_some()));
+                    let sw = if four { qf_phys(a.ew) } else { a.ew };
+                    if four && (!self.quad || xfast()) {
+                        return unsup("four-state array argument outside the four-state body");
+                    }
                     let _ = writeln!(
                         self.out,
                         "let {t}: [{}; {}] = ({base}[{s0}..{s0} + {}]).try_into().unwrap();",
-                        tyd(a.ew),
+                        tyd(sw),
                         a.n,
                         a.n
                     );
                     call_args.push(format!("&{t}"));
+                }
+                (Arg::Val(v), ArgDir::Input) if pq[k] && pw > quad::QMAX => {
+                    call_args.push(format!("ops::fit({}.clone(), {pw}, true)", self.bvx(*v)?))
                 }
                 (Arg::Val(v), ArgDir::Input) if pq[k] => call_args.push(self.qx_fit(*v, pw)?),
                 (Arg::Val(v), ArgDir::Input) if self.is_q(*v) || self.is_wq(*v) => {
@@ -6564,6 +6784,18 @@ impl<'a> Fast<'a> {
                 (Arg::Val(v), ArgDir::Input) => {
                     let (wv, _) = self.vwd(*v)?;
                     call_args.push(conv(&self.vn(*v), wv, pw));
+                }
+                (Arg::Place(p), ArgDir::Output | ArgDir::Inout) if pq[k] && pw > quad::QMAX => {
+                    let t = format!("ct{}_{k}", vid.index());
+                    let init = if dir == ArgDir::Inout {
+                        let l = self.resolve(p)?;
+                        self.place_wbv(&l, pw, true)?
+                    } else {
+                        format!("BitVec::all_x({pw})")
+                    };
+                    let _ = writeln!(self.out, "let mut {t}: BitVec = {init};");
+                    call_args.push(format!("&mut {t}"));
+                    copy_out.push((p.clone(), t, pw, true));
                 }
                 (Arg::Place(p), ArgDir::Output | ArgDir::Inout) if pq[k] => {
                     let t = format!("ct{}_{k}", vid.index());
@@ -6608,7 +6840,7 @@ impl<'a> Fast<'a> {
         );
         for (p, t, pw, is_q) in copy_out {
             let stmt = if is_q {
-                self.store_q_place(&p, &t)?
+                self.store_q_place(&p, &t, pw > quad::QMAX)?
             } else if pw > 128 || self.place_wide(&p) {
                 self.store_w(&p, &t, pw, false)?
             } else {
@@ -6617,7 +6849,14 @@ impl<'a> Fast<'a> {
             self.out.push_str(&stmt);
         }
         if let Some(rw) = ret_w {
-            if ret_q && self.is_q(vid) {
+            if ret_q && self.is_q(vid) && rw > quad::QMAX {
+                return unsup("wide four-state result read as a typed value");
+            } else if ret_q && self.is_wq(vid) {
+                self.setbv(
+                    vid,
+                    &format!("ops::fit({r}.clone(), {}, true)", self.binfo(vid)?.0),
+                )?;
+            } else if ret_q && self.is_q(vid) {
                 let (w, _, _) = self.qinfo(vid)?;
                 self.setq(vid, &format!("{r}.ext{}()", quad::targs(w)))?;
             } else if ret_q {
@@ -7770,7 +8009,12 @@ impl<'a> Fast<'a> {
                     let ret = sig.ret;
                     let sig_ret_q = sig.ret_q;
                     for l in outs {
-                        let _ = writeln!(self.out, "*o{l} = l{l};");
+                        let lt = self.body.locals[carc_ir::LocalId::new(l)].ty;
+                        if self.wqloc(lt) {
+                            let _ = writeln!(self.out, "*o{l} = l{l}.clone();");
+                        } else {
+                            let _ = writeln!(self.out, "*o{l} = l{l};");
+                        }
                     }
                     let fid = self.fid_of_name().to_string();
                     for l in self.persist.clone() {
@@ -7778,9 +8022,16 @@ impl<'a> Fast<'a> {
                     }
                     let ret_q = sig_ret_q;
                     match (ret, v) {
+                        (Some(rw), Some(v)) if ret_q && rw > quad::QMAX => {
+                            let e = format!("ops::fit({}.clone(), {rw}, true)", self.bvx(*v)?);
+                            let _ = writeln!(self.out, "return {e};");
+                        }
                         (Some(rw), Some(v)) if ret_q => {
                             let e = self.qx_fit(*v, rw)?;
                             let _ = writeln!(self.out, "return {e};");
+                        }
+                        (Some(rw), None) if ret_q && rw > quad::QMAX => {
+                            let _ = writeln!(self.out, "return BitVec::all_x({rw});");
                         }
                         (Some(rw), Some(v)) if self.is_q(*v) => {
                             // a four-state value returned as a two-state result: the value plane
@@ -7917,7 +8168,9 @@ impl<'a> Fast<'a> {
         let mut text = String::new();
         let ret_q = self.fsig.as_ref().is_some_and(|f| f.ret_q);
         let rty = ret_w.map_or(String::new(), |w| {
-            if ret_q {
+            if ret_q && w > quad::QMAX {
+                " -> BitVec".to_string()
+            } else if ret_q {
                 format!(" -> {}", quad::qty(w))
             } else {
                 format!(" -> {}", tyd(w))
@@ -7929,12 +8182,15 @@ impl<'a> Fast<'a> {
                 let lt = body.locals[carc_ir::LocalId::new(*l)].ty;
                 let pt = if self.qloc(lt) {
                     quad::qty(*w)
+                } else if self.wqloc(lt) {
+                    "BitVec".to_string()
                 } else {
                     tyd(*w)
                 };
                 if *w == 0 {
-                    let (ew, n) = local_array(self.d, lt)?;
-                    let _ = write!(extra, ", a{l}: &[{}; {n}]", tyd(ew));
+                    let (ew, n, four) = local_array_elem(self.d, lt)?;
+                    let sw = if four { qf_phys(ew) } else { ew };
+                    let _ = write!(extra, ", a{l}: &[{}; {n}]", tyd(sw));
                 } else if *dir == ArgDir::Input {
                     let _ = write!(extra, ", a{l}: {pt}");
                 } else {
@@ -7985,6 +8241,19 @@ impl<'a> Fast<'a> {
                     id.index(),
                     tyd(sw),
                     zero(sw)
+                );
+                continue;
+            }
+            if self.wqloc(l.ty) {
+                // a four-state local wider than the typed limit: a `BitVec`, X until assigned (LRM 6.8)
+                if self.persist.contains(&id.index()) {
+                    return unsup("a static function keeping a four-state local");
+                }
+                let w = self.d.types.bits_info(l.ty).map_or(1, |i| i.width);
+                let _ = writeln!(
+                    text,
+                    "let mut l{}: BitVec = BitVec::all_x({w});",
+                    id.index()
                 );
                 continue;
             }

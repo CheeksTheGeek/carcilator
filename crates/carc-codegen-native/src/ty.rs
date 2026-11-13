@@ -35,10 +35,10 @@ pub(crate) fn x_init() -> bool {
 /// Report a construct the native generator does not emit yet.
 pub(crate) fn unsup<T>(msg: impl Into<String>) -> Res<T> {
     let msg = msg.into();
-    // `CARC_UNSUP_BT=<text>`: print the call stack of every refusal whose message holds the text
+    // `CARC_UNSUP_BT=<text>[|<text>..]`: print the call stack of every refusal whose message holds one of the texts
     // (a debugging aid: which emitter path refused a construct)
     if let Some(pat) = std::env::var_os("CARC_UNSUP_BT")
-        && msg.contains(&*pat.to_string_lossy())
+        && pat.to_string_lossy().split('|').any(|p| msg.contains(p))
     {
         eprintln!(
             "unsupported: {msg}\n{}",

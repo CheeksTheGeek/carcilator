@@ -103,3 +103,13 @@ Hypotheses, in the order to test them (none verified; each needs a probe build, 
 
 Probe to add (testbench copy, no engine change): `always @(negedge u_dut.top_earlgrey.u_pwrmgr_aon.u_slow_fsm.rst_ni)` / `posedge ...clk_i` displays with `$time`, the same on `u_rstmgr_aon.rst_ni`, and a
 `$display` of `u_dut.cnt` at 0, 50, 500 ticks.
+## 6. Verification, builds, what is kept
+
+* `cargo fmt --all --check`, `cargo clippy --workspace --exclude carc-passes --exclude carc-ast --exclude carc-emit --exclude carc-sched --all-targets --release -- -D warnings`: clean.
+* `CARC_XB_CHECK=1 cargo test --release -p carc-codegen-native` in full (75 test binaries): all pass but one, `wide_constant_arguments_are_bound_into_a_copy_of_the_function` (v9-opx): its premise (the 6434-bit
+  `ariane_cfg_t` argument is only static with the constant-argument copies) is now false, because a wide four-state parameter is a `BitVec` parameter; the test now also asserts that without the copies
+  alone the unit stays static and keeps the old red state with both switches (`CARC_NO_CONSTARG=1 CARC_NO_WQ_ARG=1`); passes. `-p carc-schedule` in full: 12 binaries ok.
+* OpenTitan harness builds: four (b1 census only, b2 probes + census, b3 probes with the counter fix, b4 the same with census and rom/kmac probes) against the budget of two: b1 was a wasted build
+  (no probes, killed by the 120 s bound before the census dumps), b4 was spent on the stall census. The model dir kept: `/mnt/bulk/carc-bench/v9-xarrf/b3/OpenTitan/default/nat/Vsim` (both testbench
+  copies, LRM default, no census; `+probe +bound=<clocks>` for the boot probes, stock behaviour without them).
+* The 4 AST ADC `real` units are the only forced-dynamic units left in OpenTitan; the next generator item there is `real` values in the static path (not four-state arrays).

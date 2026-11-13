@@ -137,6 +137,18 @@ impl Fast<'_> {
                 .is_some_and(|i| i.four_state && (1..=QMAX).contains(&i.width))
     }
 
+    /// Is a local of type `t` held as a `BitVec` (a four-state local wider than [`QMAX`] bits in the four-state body)?
+    pub(super) fn wqloc(&self, t: carc_ir::TypeId) -> bool {
+        self.quad
+            && !xfast()
+            && std::env::var_os("CARC_NO_WQ_ARG").is_none()
+            && self
+                .d
+                .types
+                .bits_info(t)
+                .is_some_and(|i| i.four_state && i.width > QMAX && i.width <= max_wide())
+    }
+
     /// Is `v` held as a `Qn` (a four-state value of 1..=[`QMAX`] bits in quad mode)?
     pub(super) fn is_q(&self, v: ValueId) -> bool {
         self.quad
@@ -638,7 +650,7 @@ impl Fast<'_> {
 
     /// Store the `BitVec` expression `e` as the value of `vid`, in the representation of its type: a
     /// `BitVec` (wide four-state), a `Qn`, or the value plane of a two-state result.
-    fn setbv(&mut self, vid: ValueId, e: &str) -> Res<()> {
+    pub(super) fn setbv(&mut self, vid: ValueId, e: &str) -> Res<()> {
         let (w, _, four) = self.binfo(vid)?;
         if self.is_wq(vid) {
             if self.multi {
@@ -797,6 +809,9 @@ impl Fast<'_> {
     pub(super) fn place_wbv(&mut self, l: &Loc, w: u32, four: bool) -> Res<String> {
         if let Root::Arr(pre, v, o, lin) = &l.root {
             return self.place_wbv_arr(l, (pre, *v, *o, lin), w, four);
+        }
+        if let Root::WQL(n) = &l.root {
+            return Ok(self.wql_bv(l, n, w, four));
         }
         if let Root::QLA(name, lin, qw) = &l.root {
             if *qw <= MAX_QUAD {
@@ -1189,6 +1204,11 @@ impl Fast<'_> {
                     Ok(ext(e))
                 }
             }
+            Root::WQL(n) => Ok(format!(
+                "{}::from_bv(&{})",
+                qpath(w),
+                self.wql_bv(l, n, w, four)
+            )),
             Root::QLA(name, lin, qw) => {
                 // an element of a four-state local array: the same planes, read in place
                 let e = self.elem_q(name, *qw, lin, l, w)?;
@@ -1223,10 +1243,15 @@ impl Fast<'_> {
     }
 
     /// Statement storing the `Qn` expression `t` into the place `p` (copy-out of an output argument of a call).
-    pub(super) fn store_q_place(&mut self, p: &Place, t: &str) -> Res<String> {
+    pub(super) fn store_q_place(&mut self, p: &Place, t: &str, wide: bool) -> Res<String> {
         let l = self.resolve(p)?;
-        let src = QSrc::Q(t.to_string());
+        let src = if wide {
+            QSrc::Bv(t.to_string())
+        } else {
+            QSrc::Q(t.to_string())
+        };
         match &l.root {
+            Root::WQL(_) => self.store_wql_src(&l, &src),
             Root::QL(_) => self.store_ql_src(&l, &src),
             Root::QF(..) => self.store_qf_src(&l, &src, false),
             Root::QLA(..) => self.store_qla_src(&l, &src),
@@ -1789,6 +1814,37 @@ impl Fast<'_> {
             Off::Never => String::new(),
             Off::Const(c) => at(&format!("{c}i64")),
             Off::Dyn(e) => format!("if let Some(lbo) = {e} {{ {} }}\n", at("lbo")),
+        })
+    }
+
+    /// The `BitVec` of the bits `l.off`, `l.w` of the four-state wide local `n` (a `BitVec`), fitted to `w`; a select
+    /// outside the local reads X (LRM 11.5.1).
+    fn wql_bv(&self, l: &Loc, n: &str, w: u32, four: bool) -> String {
+        let e = match &l.off {
+            Off::Never => format!("BitVec::all_x({})", l.w),
+            Off::Const(0) if l.w == l.root_w => format!("{n}.clone()"),
+            Off::Const(c) => format!("ops::extract(&{n}, Some({c}i64), {}, {}, true)", l.w, l.w),
+            Off::Dyn(e) => format!("ops::extract(&{n}, {e}, {}, {}, true)", l.w, l.w),
+        };
+        if l.w == w && four {
+            e
+        } else {
+            format!("ops::fit({e}, {w}, {four})")
+        }
+    }
+
+    /// Statement storing `value` into the four-state wide local `l` (a `BitVec`), whole or by part (a select outside the
+    /// local drops the write, LRM 11.5.1; blocking only).
+    pub(super) fn store_wql_src(&mut self, l: &Loc, value: &QSrc) -> Res<String> {
+        let Root::WQL(n) = &l.root else {
+            return unsup("not a wide four-state local");
+        };
+        let bv = format!("ops::fit({}.clone(), {}, true)", self.sbv(value)?, l.w);
+        Ok(match &l.off {
+            Off::Never => String::new(),
+            Off::Const(0) if l.w == l.root_w => format!("{n} = {bv};\n"),
+            Off::Const(c) => format!("{n}.set_slice({c}i64, &{bv});\n"),
+            Off::Dyn(e) => format!("if let Some(lb) = {e} {{ {n}.set_slice(lb, &{bv}); }}\n"),
         })
     }
 

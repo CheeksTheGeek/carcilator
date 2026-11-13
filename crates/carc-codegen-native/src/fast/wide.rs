@@ -59,13 +59,21 @@ impl Fast<'_> {
         match &vd.op {
             // the four-state body handles a two-plane variable itself (`quad.rs`)
             Op::Read(p) => {
-                if self.quad && !xfast() && (self.qf_place(p) || self.wide_qf_place(p)) {
+                if self.quad
+                    && !xfast()
+                    && (self.qf_place(p) || self.wide_qf_place(p) || self.wide_ql_place(p))
+                {
                     return false;
                 }
                 res || self.place_wide(p)
             }
             Op::Write { place, value, .. } => {
-                if self.quad && !xfast() && (self.qf_place(place) || self.wide_qf_place(place)) {
+                if self.quad
+                    && !xfast()
+                    && (self.qf_place(place)
+                        || self.wide_qf_place(place)
+                        || self.wide_ql_place(place))
+                {
                     return false;
                 }
                 self.is_wide_val(*value) || self.place_wide(place)

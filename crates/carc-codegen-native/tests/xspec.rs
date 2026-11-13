@@ -302,6 +302,11 @@ fn xarr_parameter_arrays_of_four_state_elements() {
 }
 
 #[test]
+fn xarr_wide_four_state_locals_and_function_values() {
+    reducer("xarr_widelocal", true);
+}
+
+#[test]
 fn xarr_wide_element_arrays_in_static_units() {
     reducer("xarr_wide", true);
 }

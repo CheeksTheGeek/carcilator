@@ -63,12 +63,14 @@
 //! # Latches
 //!
 //! A combinational unit that does not write on every path and has control reads (the clock-gate
-//! `if (!clk) en = x;`) follows its control cells only when the output changes because the latch
-//! opens, not because its data changes while it is open: that holds when the latch is open at a
-//! level of a single one-bit control `c` (found by evaluating the body for `c = 0` and `c = 1`),
-//! `c` changes in one round of a step, and every data cell of the latch changes only in the steps
-//! in which `c` takes the closed level (its domain is the edge of `c` that leaves the latch
-//! closed). Otherwise it follows all its inputs, as any combinational logic does.
+//! `if (!clk) en = x;`) changes its output because its control changes (the latch opens) or because
+//! its data changes while it is open. It is taken to follow its control cells only when the second
+//! kind of change cannot reach anything: the latch has a single one-bit control `c` and is open at a
+//! level of it (found by evaluating the body for `c = 0` and `c = 1`), and every reader of its
+//! output is a combinational unit whose results are known values when `c` is at the open level
+//! whatever the output is (evaluated: `clk & enb` is 0 while `clk` is 0). Then the readers change
+//! only when `c` changes or when their other inputs do, which is how the fixpoint treats them.
+//! Otherwise the latch follows all its inputs, as any combinational logic does.
 //!
 //! Anything the analysis cannot see disqualifies: a unit with an incomplete footprint or a DPI call
 //! with unbounded reach anywhere in the design (it may write any variable), a unit touching package,
@@ -148,22 +150,58 @@ const CAP: u16 = 64;
 /// `lo` of a cell nothing changes in the round loop.
 const INF: u16 = u16::MAX;
 
-/// What changes a cell.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Dom {
-    /// Nothing in the round loop.
-    None,
-    /// Only the event with this signature (and combinational logic of such cells).
-    Sig(u32),
-    /// Anything else.
-    Mixed,
+/// What changes a cell: an interned set of event signatures (`DOM_NONE`: nothing in the round
+/// loop), or anything (`DOM_MIXED`).
+type Dom = u32;
+const DOM_NONE: Dom = 0;
+const DOM_MIXED: Dom = u32::MAX;
+
+/// Interned sets of signatures.
+struct DomTab {
+    sets: Vec<Vec<u32>>,
+    ids: HashMap<Vec<u32>, u32>,
 }
 
-fn join(a: Dom, b: Dom) -> Dom {
-    match (a, b) {
-        (Dom::None, x) | (x, Dom::None) => x,
-        (Dom::Sig(p), Dom::Sig(q)) if p == q => Dom::Sig(p),
-        _ => Dom::Mixed,
+impl DomTab {
+    fn new() -> Self {
+        DomTab {
+            sets: vec![Vec::new()],
+            ids: HashMap::from([(Vec::new(), 0)]),
+        }
+    }
+    fn intern(&mut self, v: Vec<u32>) -> Dom {
+        if v.len() > 24 {
+            return DOM_MIXED;
+        }
+        if let Some(&i) = self.ids.get(&v) {
+            return i;
+        }
+        let i = self.sets.len() as u32;
+        self.sets.push(v.clone());
+        self.ids.insert(v, i);
+        i
+    }
+    fn single(&mut self, sig: u32) -> Dom {
+        self.intern(vec![sig])
+    }
+    fn join(&mut self, a: Dom, b: Dom) -> Dom {
+        if a == b || b == DOM_NONE {
+            return a;
+        }
+        if a == DOM_NONE {
+            return b;
+        }
+        if a == DOM_MIXED || b == DOM_MIXED {
+            return DOM_MIXED;
+        }
+        let mut v = self.sets[a as usize].clone();
+        v.extend_from_slice(&self.sets[b as usize]);
+        v.sort_unstable();
+        v.dedup();
+        self.intern(v)
+    }
+    fn get(&self, d: Dom) -> Option<&[u32]> {
+        (d != DOM_MIXED).then(|| self.sets[d as usize].as_slice())
     }
 }
 
@@ -432,18 +470,20 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
             }
         }
     }
+    let tab = std::cell::RefCell::new(DomTab::new());
     let mut hi;
     let mut lo;
-    let mut dom;
+    let mut dom: Vec<Dom>;
     loop {
+        tab.replace(DomTab::new());
         hi = vec![0u16; nc];
         lo = vec![INF; nc];
-        dom = vec![Dom::None; nc];
+        dom = vec![DOM_NONE; nc];
         for c in 0..nc {
             if capped[c] {
                 hi[c] = CAP;
                 lo[c] = CAP;
-                dom[c] = Dom::Mixed;
+                dom[c] = DOM_MIXED;
             }
         }
         let mut queue: Vec<u32> = (0..nu as u32).collect();
@@ -460,7 +500,8 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
             let maxof = |s: &AccessSet| cells(s).map(|c| hi[c.index()]).max().unwrap_or(0);
             let minof = |s: &AccessSet| cells(s).map(|c| lo[c.index()]).min().unwrap_or(INF);
             let domof = |s: &AccessSet| {
-                cells(s).fold(Dom::None, |acc, c| join(acc, dom[c.index()]))
+                let mut t = tab.borrow_mut();
+                cells(s).fold(DOM_NONE, |acc, c| t.join(acc, dom[c.index()]))
             };
             // (hi blocking, hi non-blocking, lo blocking, lo non-blocking, domain)
             let (hb, hn, lb, ln, dm): (u16, u16, u16, u16, Dom);
@@ -475,7 +516,7 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
                 let r_hi = (mh + 1).min(CAP);
                 let r_lo = bump(ml);
                 (hb, hn, lb, ln) = (r_hi, r_hi, r_lo, r_lo);
-                dm = Dom::Sig(unit_sig[gi].unwrap());
+                dm = tab.borrow_mut().single(unit_sig[gi].unwrap());
             } else if comb_like[gi] {
                 let (rh, rl, dd) = match latch_control(u).filter(|_| latch_safe[gi]) {
                     Some(ctl) => (maxof(ctl), minof(ctl), domof(ctl)),
@@ -486,7 +527,7 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
                         for w in &u.watches {
                             mh = mh.max(maxof(&w.acc)).max(maxof(&w.iff_reads));
                             ml = ml.min(minof(&w.acc)).min(minof(&w.iff_reads));
-                            dd = join(dd, domof(&w.acc));
+                            dd = tab.borrow_mut().join(dd, domof(&w.acc));
                         }
                         (mh, ml, dd)
                     }
@@ -498,7 +539,7 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
                 // than what it writes itself) bounds the latest round
                 let rd = u.reads.subtract(&u.writes);
                 let mh = maxof(&rd);
-                (hb, hn, lb, ln, dm) = (mh, (mh + 1).min(CAP), 0, 1, Dom::Mixed);
+                (hb, hn, lb, ln, dm) = (mh, (mh + 1).min(CAP), 0, 1, DOM_MIXED);
             }
             let (do_blk, do_nba) = if time0[gi] { (false, true) } else { (true, true) };
             let mut changed: Vec<usize> = Vec::new();
@@ -513,7 +554,7 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
                     lo[i] = l;
                     ch = true;
                 }
-                let nd = join(dom[i], dm);
+                let nd = tab.borrow_mut().join(dom[i], dm);
                 if nd != dom[i] {
                     dom[i] = nd;
                     ch = true;
@@ -551,9 +592,17 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
             }
             let u = &g.units[UnitId::new(gi)];
             let Some(ctl) = latch_control(u) else { continue };
-            if prove_latch(d, g, gi, u, ctl, &hi, &lo, &dom, &sig_cells, &rep) {
-                latch_safe[gi] = true;
-                grew = true;
+            match prove_latch(d, g, gi, u, ctl, &comb_like, &readers, &read_count) {
+                Ok(()) => {
+                    latch_safe[gi] = true;
+                    grew = true;
+                }
+                Err(e) => {
+                    if std::env::var_os("CARC_SVA_DEBUG_LATCH").is_some() {
+                        let r = g.unit_ref(UnitId::new(gi));
+                        eprintln!("sva-latch: unit {gi} of {} unsafe: {e}", d.insts[r.inst].name.as_str());
+                    }
+                }
             }
         }
         if !grew {
@@ -648,6 +697,7 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
         hi: &hi,
         lo: &lo,
         dom: &dom,
+        tab: &tab,
         unstable: &unstable,
         eq0: &eq0,
         rise0: &rise0,
@@ -660,7 +710,8 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
     };
     let mut out = Vec::new();
     for s in sites {
-        let mut reasons: Vec<String> = Vec::new();
+        // (kind, count, first example)
+        let mut reasons: Vec<(&'static str, usize, String)> = Vec::new();
         let mut n = 0;
         for &inst in &by_def[s.def.index()] {
             let why = if unknown_writer {
@@ -674,23 +725,35 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
             if let Some(w) = why {
                 out.push((inst, s.item));
                 n += 1;
-                if debug && !reasons.contains(&w) && reasons.len() < 6 {
-                    reasons.push(w);
+                if debug {
+                    let kind = if w.contains("written after the first round") {
+                        "clock at the cap"
+                    } else if w.contains("time 0") {
+                        "time 0"
+                    } else if w.starts_with("unstable") {
+                        "unstable data"
+                    } else if w.contains("may change before the clock edge") {
+                        "data changes before the edge"
+                    } else {
+                        "other"
+                    };
+                    match reasons.iter_mut().find(|r| r.0 == kind) {
+                        Some(r) => r.1 += 1,
+                        None => reasons.push((kind, 1, w)),
+                    }
                 }
             }
         }
         if debug {
             eprintln!(
-                "sva: def {} item {}: {n} of {} instances refused{}",
+                "sva: def {} item {}: {n} of {} instances refused",
                 d.defs[s.def].name.as_str(),
                 s.item,
                 by_def[s.def.index()].len(),
-                if reasons.is_empty() {
-                    String::new()
-                } else {
-                    format!(", e.g. {reasons:?}")
-                }
             );
+            for (k, c, e) in &reasons {
+                eprintln!("sva:   {c} x {k}, e.g. {e}");
+            }
         }
     }
     out
@@ -773,8 +836,8 @@ fn var_width(d: &Design, def: &Definition, v: VarId) -> Option<u32> {
     }
 }
 
-/// Is the latch `u` (control cells `ctl`) open at a level of one control cell, with every data
-/// cell changing only in steps in which the control takes the closed level (module docs)?
+/// Is the latch `u` (control cells `ctl`) open at a level of one control cell, with every reader of
+/// its output unaffected by the output while the latch is open (module docs)?
 #[allow(clippy::too_many_arguments)]
 fn prove_latch(
     d: &Design,
@@ -782,27 +845,27 @@ fn prove_latch(
     gi: usize,
     u: &crate::units::Unit,
     ctl: &AccessSet,
-    hi: &[u16],
-    lo: &[u16],
-    dom: &[Dom],
-    sig_cells: &[Vec<(CellId, Edge)>],
-    rep: &[u32],
-) -> bool {
+    comb_like: &[bool],
+    readers: &[u32],
+    read_count: &[u32],
+) -> Result<(), String> {
     let mut cc: Vec<CellId> = cells(ctl).collect();
     cc.dedup();
-    let [c] = cc.as_slice() else { return false };
+    let [c] = cc.as_slice() else {
+        return Err("control cells".to_string());
+    };
     let c = *c;
     let UnitOrigin::Proc(p) = u.origin else {
-        return false;
+        return Err("not a process".to_string());
     };
     let r = g.unit_ref(UnitId::new(gi));
     let def = &d.defs[d.insts[r.inst].def];
     let body = &def.bodies[def.procs[p].body];
     let Some(vc) = var_of_cell(g, r.inst, c, d) else {
-        return false;
+        return Err("control variable".to_string());
     };
     if var_width(d, def, vc) != Some(1) {
-        return false;
+        return Err("control width".to_string());
     }
     // the level at which the latch writes
     let mut open = [false; 2];
@@ -816,40 +879,61 @@ fn prove_latch(
             })
         };
         let Some(run) = svaeval::run(d, body, &read) else {
-            return false;
+            return Err("body".to_string());
         };
         *o = !run.writes.is_empty();
     }
     let open_level = match open {
-        [true, false] => 0,
+        [true, false] => 0u64,
         [false, true] => 1,
-        _ => return false,
+        _ => return Err("polarity".to_string()),
     };
-    // the control changes in one round of a step
-    if lo[c.index()] == INF || lo[c.index()] != hi[c.index()] {
-        return false;
-    }
-    // every data cell changes only in the steps that leave the latch closed
-    for x in cells(&u.reads) {
-        if x == c || lo[x.index()] == INF {
-            continue;
+    // every reader of the output computes a value that does not depend on it while the latch is
+    // open (`clk & enb`: 0 whatever `enb` is while `clk` is 0)
+    let outs: Vec<CellId> = cells(&u.writes).collect();
+    for q in &outs {
+        let qi = q.index();
+        for &x in &readers[read_count[qi] as usize..read_count[qi + 1] as usize] {
+            let x = x as usize;
+            if x == gi {
+                continue;
+            }
+            let ru = &g.units[UnitId::new(x)];
+            let UnitOrigin::Proc(rp) = ru.origin else {
+                return Err("reader is a port connection".to_string());
+            };
+            if !comb_like[x] || ru.incomplete {
+                return Err("reader is not combinational".to_string());
+            }
+            let rr = g.unit_ref(UnitId::new(x));
+            let rdef = &d.defs[d.insts[rr.inst].def];
+            let rbody = &rdef.bodies[rdef.procs[rp].body];
+            let read = |v: VarId| {
+                let w = var_width(d, rdef, v)?;
+                let cell = g.var_cell(rr.inst, v);
+                Some(if cell == c && w == 1 {
+                    Av::known(1, open_level)
+                } else {
+                    Av::any(w)
+                })
+            };
+            let Some(run) = svaeval::run(d, rbody, &read) else {
+                return Err("reader body".to_string());
+            };
+            // everything it writes is a known value while the latch is open
+            let known = cells(&ru.writes).all(|w| {
+                run.writes
+                    .iter()
+                    .rev()
+                    .find(|(v, _)| g.var_cell(rr.inst, *v) == w)
+                    .is_some_and(|(_, a)| a.a == 0 && a.x == 0)
+            });
+            if !known {
+                return Err("a reader depends on the latch output while it is open".to_string());
+            }
         }
-        let Dom::Sig(s) = dom[x.index()] else {
-            return false;
-        };
-        let rc = rep[c.index()] as usize;
-        let ok = matches!(
-            sig_cells[s as usize].as_slice(),
-            [(k, Edge::Pos)] if k.index() == rc && open_level == 0
-        ) || matches!(
-            sig_cells[s as usize].as_slice(),
-            [(k, Edge::Neg)] if k.index() == rc && open_level == 1
-        );
-        if !ok {
-            return false;
-        }
     }
-    true
+    Ok(())
 }
 
 /// How bit 0 of an abstract value can be seen by an edge detector.
@@ -892,6 +976,13 @@ fn directions(i: &Av, s: &Av) -> (bool, bool) {
 /// Time 0. Returns, per cell: whether the value the first evaluation reads (after the combinational
 /// settle, before the first commit) equals its initial value (`eq0`); and whether it may rise /
 /// fall (`rise0`, `fall0`) in the first time step.
+///
+/// The first time step is modelled as: the initial values; what event-driven code writes
+/// blockingly before it first suspends; the combinational settle (`val0`); then the units that fire
+/// at time 0 (a flop whose clock may have an edge, a process that reads a cell that may change)
+/// change what they write after the settle (`late`: unknown values), and the combinational logic
+/// downstream of those settles again (`val_late`). A clock cell may rise or fall wherever one of
+/// these steps may take it from one value to the next.
 #[allow(clippy::too_many_arguments)]
 fn time0_facts(
     d: &Design,
@@ -936,50 +1027,49 @@ fn time0_facts(
             _ => None,
         };
     }
-    // --- val0: what the first evaluation reads (a sound over-approximation) ---
-    let mut val0: Vec<Option<Av>> = init0.clone();
-    let mut comb_writers: Vec<Vec<usize>> = vec![Vec::new(); nc];
-    let mut t0_written = vec![false; nc];
+    // per cell: the joined constants written blockingly / by non-blocking assignment before the
+    // first suspension (`Some(None)`: some write is not a constant)
+    let mut blk0: Vec<Option<Option<Av>>> = vec![None; nc];
+    let mut nba0: Vec<Option<Option<Av>>> = vec![None; nc];
+    let add = |slot: &mut Option<Option<Av>>, k: Option<Av>| {
+        *slot = Some(match (slot.take(), k) {
+            (None, k) => k,
+            (Some(Some(a)), Some(b)) => Some(a.join(&b)),
+            _ => None,
+        });
+    };
     for gi in 0..nu {
+        if !dynamic[gi] {
+            continue;
+        }
         let u = &g.units[UnitId::new(gi)];
-        if time0[gi] {
-            for c in cells(&u.writes_blk) {
-                t0_written[c.index()] = true;
+        let inst = g.unit_ref(UnitId::new(gi)).inst;
+        match &pre_writes[gi] {
+            Some(ws) => {
+                for (v, k, nba) in ws {
+                    let c = g.var_cell(inst, *v).index();
+                    add(if *nba { &mut nba0[c] } else { &mut blk0[c] }, *k);
+                }
+            }
+            None => {
+                for c in cells(&u.writes) {
+                    add(&mut blk0[c.index()], None);
+                    add(&mut nba0[c.index()], None);
+                }
             }
         }
+    }
+    let mut comb_writers: Vec<Vec<usize>> = vec![Vec::new(); nc];
+    for gi in 0..nu {
+        let u = &g.units[UnitId::new(gi)];
         if comb_like[gi] || (u.class.is_comb_like() && !fixed[gi]) {
             for c in cells(&u.writes) {
                 comb_writers[c.index()].push(gi);
             }
         }
     }
-    // a cell event-driven code writes at time 0 before the settle is unknown to it
-    for gi in 0..nu {
-        if !dynamic[gi] {
-            continue;
-        }
-        let u = &g.units[UnitId::new(gi)];
-        match &pre_writes[gi] {
-            Some(ws) => {
-                let inst = g.unit_ref(UnitId::new(gi)).inst;
-                for (v, _, _) in ws {
-                    t0_written[g.var_cell(inst, *v).index()] = true;
-                }
-            }
-            None => {
-                for c in cells(&u.writes) {
-                    t0_written[c.index()] = true;
-                }
-            }
-        }
-    }
-    for c in 0..nc {
-        if t0_written[c] || !comb_writers[c].is_empty() {
-            val0[c] = any_of(c, &init0);
-        }
-    }
     // the settled value a comb unit computes, per written cell (`None`: unknown)
-    let eval_unit = |gi: usize, val0: &[Option<Av>]| -> Option<Vec<(CellId, Av)>> {
+    let eval_unit = |gi: usize, vals: &[Option<Av>], init0: &[Option<Av>]| -> Option<Vec<(CellId, Av)>> {
         let u = &g.units[UnitId::new(gi)];
         if u.incomplete {
             return None;
@@ -992,7 +1082,7 @@ fn time0_facts(
                 let read = |v: VarId| -> Option<Av> {
                     let c = g.var_cell(r.inst, v);
                     let w = var_width(d, def, v)?;
-                    val0[c.index()].filter(|a| a.w == w)
+                    vals[c.index()].filter(|a| a.w == w)
                 };
                 let run = svaeval::run(d, body, &read)?;
                 let mut last: HashMap<usize, Av> = HashMap::new();
@@ -1022,7 +1112,7 @@ fn time0_facts(
                         == 1;
                 match (reads.as_slice(), writes.as_slice()) {
                     ([rc], [wc]) if shape => {
-                        let (a, w) = (val0[rc.index()]?, init0[wc.index()]?);
+                        let (a, w) = (vals[rc.index()]?, init0[wc.index()]?);
                         (a.w == w.w).then(|| vec![(*wc, a)])
                     }
                     _ => None,
@@ -1030,43 +1120,57 @@ fn time0_facts(
             }
         }
     };
-    let mut queue: Vec<usize> = (0..nu).filter(|gi| comb_like[*gi]).collect();
-    let mut queued: Vec<bool> = (0..nu).map(|gi| comb_like[gi]).collect();
-    let mut budget = 40 * nu + 1000;
-    while let Some(gi) = queue.pop() {
-        queued[gi] = false;
-        if budget == 0 {
-            // no fixpoint in reasonable time: everything a comb unit writes is unknown
-            for c in 0..nc {
-                if !comb_writers[c].is_empty() {
-                    val0[c] = any_of(c, &init0);
+    // settle the combinational logic from `vals`: cells in `frozen` keep their value
+    let settle = |mut vals: Vec<Option<Av>>, frozen: &[bool]| -> Vec<Option<Av>> {
+        let mut queue: Vec<usize> = (0..nu).filter(|gi| comb_like[*gi]).collect();
+        let mut queued: Vec<bool> = (0..nu).map(|gi| comb_like[gi]).collect();
+        let mut budget = 40 * nu + 1000;
+        while let Some(gi) = queue.pop() {
+            queued[gi] = false;
+            if budget == 0 {
+                for c in 0..nc {
+                    if !comb_writers[c].is_empty() && !frozen[c] {
+                        vals[c] = any_of(c, &init0);
+                    }
+                }
+                break;
+            }
+            budget -= 1;
+            let Some(out) = eval_unit(gi, &vals, &init0) else { continue };
+            for (c, a) in out {
+                let i = c.index();
+                // a cell with several writers stays unknown
+                if frozen[i] || comb_writers[i].len() != 1 || vals[i] == Some(a) {
+                    continue;
+                }
+                vals[i] = Some(a);
+                for &x in readers_of(i) {
+                    let x = x as usize;
+                    if comb_like[x] && !std::mem::replace(&mut queued[x], true) {
+                        queue.push(x);
+                    }
                 }
             }
-            break;
         }
-        budget -= 1;
-        let Some(vals) = eval_unit(gi, &val0) else {
-            if std::env::var_os("CARC_SVA_DEBUG_T0").is_some() {
-                let u = &g.units[UnitId::new(gi)];
-                eprintln!("sva-t0: comb unit {gi} {:?} not evaluable, writes {:?}", u.origin, cells(&u.writes).map(|c| c.index()).collect::<Vec<_>>());
-            }
-            continue;
-        };
-        for (c, a) in vals {
-            let i = c.index();
-            // a cell with several writers or a time-0 blocking writer stays unknown
-            if t0_written[i] || comb_writers[i].len() != 1 || val0[i] == Some(a) {
-                continue;
-            }
-            val0[i] = Some(a);
-            for &x in readers_of(i) {
-                let x = x as usize;
-                if comb_like[x] && !std::mem::replace(&mut queued[x], true) {
-                    queue.push(x);
-                }
-            }
+        vals
+    };
+    // --- val0: what the first evaluation reads (a sound over-approximation) ---
+    let mut start: Vec<Option<Av>> = init0.clone();
+    let mut frozen0 = vec![false; nc];
+    for c in 0..nc {
+        if let Some(w) = blk0[c] {
+            // written at time 0 by event-driven code before the settle
+            start[c] = match (init0[c], w) {
+                (Some(i), Some(k)) => Some(i.join(&k)),
+                _ => any_of(c, &init0),
+            };
+            frozen0[c] = true;
+        } else if !comb_writers[c].is_empty() {
+            start[c] = any_of(c, &init0);
+            frozen0[c] = comb_writers[c].len() != 1;
         }
     }
+    let val0 = settle(start, &frozen0);
     let eq0: Vec<bool> = (0..nc)
         .map(|c| match (init0[c], val0[c]) {
             (Some(i), Some(v)) => v.a == 0 && v == i,
@@ -1074,99 +1178,85 @@ fn time0_facts(
         })
         .collect();
 
-    // --- rise0 / fall0 ---
-    // A change is *settled* when the value the first evaluation reads already shows it (a
-    // combinational output computed at the settle, `val0`; a write of event-driven code before it
-    // suspends): its readers are covered by their own entries. A *late* change comes from a unit
-    // that fires in the first time step (a flop, a woken process) and lands after the settle.
+    // --- the units that fire at time 0, and what they change ---
+    let mut late = vec![false; nc];
     let mut rise0 = vec![false; nc];
     let mut fall0 = vec![false; nc];
-    let mut late = vec![false; nc];
-    let mut work: Vec<usize> = Vec::new();
-    let mark = |c: usize,
-                r: bool,
-                f: bool,
-                l: bool,
-                rise0: &mut Vec<bool>,
-                fall0: &mut Vec<bool>,
-                late: &mut Vec<bool>,
-                work: &mut Vec<usize>| {
-        if (r && !rise0[c]) || (f && !fall0[c]) || (l && !late[c]) {
+    // directions of the settle and of the non-blocking commits of event-driven code
+    for c in 0..nc {
+        if let (Some(i), Some(v)) = (init0[c], val0[c]) {
+            let (r, f) = directions(&i, &v);
             rise0[c] |= r;
             fall0[c] |= f;
-            late[c] |= l;
-            work.push(c);
         }
-    };
-    for gi in 0..nu {
-        if !dynamic[gi] {
-            continue;
-        }
-        let u = &g.units[UnitId::new(gi)];
-        let inst = g.unit_ref(UnitId::new(gi)).inst;
-        match &pre_writes[gi] {
-            Some(ws) => {
-                for (v, k, nba) in ws {
-                    let c = g.var_cell(inst, *v).index();
-                    let (rr, ff) = match (init0[c], k) {
-                        (Some(i), Some(k)) => directions(&i, k),
-                        _ => (true, true),
-                    };
-                    // a non-blocking write commits after the settle
-                    mark(c, rr, ff, *nba, &mut rise0, &mut fall0, &mut late, &mut work);
-                }
-            }
-            None => {
-                for c in cells(&u.writes) {
-                    mark(c.index(), true, true, true, &mut rise0, &mut fall0, &mut late, &mut work);
-                }
-            }
-        }
-    }
-    // combinational outputs that change when the logic first settles
-    for gi in 0..nu {
-        if !comb_like[gi] {
-            continue;
-        }
-        for c in cells(&g.units[UnitId::new(gi)].writes) {
-            let i = c.index();
-            if eq0[i] {
-                continue;
-            }
-            let (r, f) = match (init0[i], val0[i]) {
-                (Some(a), Some(b)) => directions(&a, &b),
+        if let Some(k) = nba0[c] {
+            late[c] = true;
+            let (r, f) = match (val0[c], k) {
+                (Some(i), Some(k)) => directions(&i, &k),
                 _ => (true, true),
             };
-            mark(i, r, f, false, &mut rise0, &mut fall0, &mut late, &mut work);
+            rise0[c] |= r;
+            fall0[c] |= f;
         }
     }
-    while let Some(c) = work.pop() {
-        for &x in readers_of(c) {
-            let x = x as usize;
-            let u = &g.units[UnitId::new(x)];
-            let fires = if comb_like[x] {
-                // a settled change is in the readers' own entries
-                late[c]
-            } else if edge_unit[x] {
+    loop {
+        // the combinational logic downstream of what changed late settles again
+        let mut start_l: Vec<Option<Av>> = val0.clone();
+        let mut frozen_l = frozen0.clone();
+        for c in 0..nc {
+            if late[c] {
+                start_l[c] = any_of(c, &init0);
+                frozen_l[c] = true;
+            } else if !comb_writers[c].is_empty() && !frozen0[c] {
+                start_l[c] = any_of(c, &init0);
+            }
+        }
+        let val_l = settle(start_l, &frozen_l);
+        for c in 0..nc {
+            if let (Some(a), Some(b)) = (val0[c], val_l[c])
+                && a != b
+            {
+                let (r, f) = directions(&a, &b);
+                rise0[c] |= r;
+                fall0[c] |= f;
+            } else if val0[c].is_some() != val_l[c].is_some() {
+                rise0[c] = true;
+                fall0[c] = true;
+            }
+        }
+        // the units that fire
+        let mut grew = false;
+        for gi in 0..nu {
+            let u = &g.units[UnitId::new(gi)];
+            let fires = if edge_unit[gi] {
                 u.watches.iter().any(|w| {
-                    cells(&w.acc).any(|k| k.index() == c)
-                        && match w.edge {
-                            Edge::Pos => rise0[c],
-                            Edge::Neg => fall0[c],
-                            _ => true,
-                        }
+                    cells(&w.acc).any(|k| match w.edge {
+                        Edge::Pos => rise0[k.index()],
+                        Edge::Neg => fall0[k.index()],
+                        _ => rise0[k.index()] || fall0[k.index()],
+                    })
                 })
+            } else if dynamic[gi] && !time0[gi] {
+                cells(&u.reads)
+                    .chain(u.watches.iter().flat_map(|w| cells(&w.acc)))
+                    .any(|k| rise0[k.index()] || fall0[k.index()])
             } else {
-                !fixed[x]
-                    && !time0[x]
-                    && u.class != UnitClass::Final
-                    && u.kind != Some(ProcKind::Preponed)
+                false
             };
             if fires {
                 for w in cells(&u.writes) {
-                    mark(w.index(), true, true, true, &mut rise0, &mut fall0, &mut late, &mut work);
+                    if !late[w.index()] {
+                        late[w.index()] = true;
+                        // the unit writes something unknown after the settle
+                        rise0[w.index()] = true;
+                        fall0[w.index()] = true;
+                        grew = true;
+                    }
                 }
             }
+        }
+        if !grew {
+            break;
         }
     }
     (eq0, rise0, fall0)
@@ -1178,6 +1268,7 @@ struct Ctx<'a> {
     hi: &'a [u16],
     lo: &'a [u16],
     dom: &'a [Dom],
+    tab: &'a std::cell::RefCell<DomTab>,
     unstable: &'a [bool],
     eq0: &'a [bool],
     rise0: &'a [bool],
@@ -1224,7 +1315,46 @@ fn why_unsound(cx: &Ctx<'_>, s: &StaticSite, inst: InstId) -> Option<String> {
         let kr = ks.iter().map(|c| cx.hi[c.index()]).max().unwrap_or(0);
         if kr >= CAP {
             let c = ks.iter().find(|c| cx.hi[c.index()] >= CAP).copied()?;
-            return Some(format!("clock {} is written after the first round", (cx.name)(c)));
+            let mut why = String::new();
+            if cx.debug {
+                // follow the cap back to what raised it
+                let mut cur = c;
+                for hop in 0..12 {
+                    let mut found = None;
+                    for (gi, u) in g.units.iter_enumerated() {
+                        if u.writes.touches(cur) {
+                            let ins: Vec<(String, u16, u16)> = cells(&u.reads)
+                                .chain(cells(&u.trigger))
+                                .chain(u.watches.iter().flat_map(|w| cells(&w.acc)))
+                                .map(|x| ((cx.name)(x), cx.lo[x.index()], cx.hi[x.index()]))
+                                .collect();
+                            let capped = ins.iter().position(|(_, _, h)| *h >= CAP);
+                            why += &format!(
+                                " <-[{hop}] {} unit {} {:?} (inputs {})",
+                                (cx.name)(cur),
+                                gi.index(),
+                                u.class,
+                                ins.len()
+                            );
+                            if let Some(i) = capped {
+                                let name = ins[i].0.clone();
+                                found = cells(&u.reads)
+                                    .chain(cells(&u.trigger))
+                                    .chain(u.watches.iter().flat_map(|w| cells(&w.acc)))
+                                    .find(|x| (cx.name)(*x) == name);
+                            }
+                            if found.is_some() {
+                                break;
+                            }
+                        }
+                    }
+                    match found {
+                        Some(n) if n != cur => cur = n,
+                        _ => break,
+                    }
+                }
+            }
+            return Some(format!("clock {} is written after the first round{why}", (cx.name)(c)));
         }
         let round = kr + 1;
         // an edge in the first time step: one of its terms may see the rise or fall of its cell
@@ -1282,7 +1412,14 @@ fn why_unsound(cx: &Ctx<'_>, s: &StaticSite, inst: InstId) -> Option<String> {
             if l == INF || l >= round {
                 return None;
             }
-            if once && sig.is_some_and(|sg| cx.dom[c.index()] == Dom::Sig(sg)) {
+            if once
+                && sig.is_some_and(|sg| {
+                    cx.tab
+                        .borrow()
+                        .get(cx.dom[c.index()])
+                        .is_some_and(|set| set.iter().all(|x| *x == sg))
+                })
+            {
                 return None;
             }
             Some(format!(
@@ -1292,7 +1429,7 @@ fn why_unsound(cx: &Ctx<'_>, s: &StaticSite, inst: InstId) -> Option<String> {
                 if cx.debug {
                     format!(
                         " [dom {:?}, hi {h}, sig {:?} {:?}, once {once}, clock lo/hi {:?}]",
-                        cx.dom[c.index()],
+                        cx.tab.borrow().get(cx.dom[c.index()]).map(|v| v.to_vec()),
                         sig,
                         sig.map(|sg| cx.sig_cells[sg as usize].iter().map(|(c, e)| ((cx.name)(*c), *e)).collect::<Vec<_>>()),
                         ks.iter().map(|k| (cx.lo[k.index()], cx.hi[k.index()])).collect::<Vec<_>>()

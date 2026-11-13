@@ -83,6 +83,19 @@ impl Av {
             a: unk & any_src & m,
         }
     }
+    /// The value of a cell that holds `self` or `o`: bits that agree stay, the others are unknown.
+    pub fn join(&self, o: &Av) -> Av {
+        if self.w != o.w {
+            return Av::any(self.w);
+        }
+        let same = !(self.v ^ o.v) & !(self.x ^ o.x) & !(self.a ^ o.a) & self.m();
+        Av {
+            w: self.w,
+            v: self.v & same,
+            x: self.x & same,
+            a: (self.a & same) | (!same & self.m()),
+        }
+    }
     /// Is a 1-bit true / false for certain.
     pub fn truth(&self) -> Option<bool> {
         let r = self.redor();

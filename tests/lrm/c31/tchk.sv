@@ -18,6 +18,7 @@ module t;
   initial begin
     #10 d = 1;         // 2 ns before the clk edge at 12: setup(3) violated
     #2 clk = 1;
+    #0.001;            // the violation is reported in the time step of the edge; let it propagate
     `CHK("31.3.setup-violation-notifier-toggles", s === 1'b1)
     #1 d = 0;          // 1 ns after the edge: hold(2) violated
     #0.1;

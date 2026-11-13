@@ -3,7 +3,7 @@
 //! variables of the path processes.
 
 use super::*;
-use crate::specify::{Leg, SpecDest, SpecPath, Src, const_delay};
+use crate::specify::{Leg, SpecDest, SpecPath, Src, TcCheck, TcEv, const_delay, edge_mask};
 use carc_ir::Const;
 use sv_lang::EdgeKind;
 use sv_lang_kinds::ExpressionKind as EK;
@@ -260,11 +260,145 @@ impl<'d> P1<'d> {
             }
         }
         let _ = EdgeKind::None;
+        self.spec_checks(di, did, body);
         for d in dests {
             let k = self.infos[di].pdests.len();
             self.infos[di].pdests.push(d);
             self.infos[di].items.push(Item::PathSched(k));
             self.infos[di].items.push(Item::PathLand(k));
+        }
+    }
+}
+
+impl<'d> P1<'d> {
+    /// The system timing checks of the specify blocks of `body`.
+    fn spec_checks(&mut self, di: usize, did: DefId, body: SSym<'d>) {
+        use sv_lang::SystemTimingCheckKind as K;
+        let real = self.out.types.real();
+        let four = self.mode.keep4(true);
+        let mut n = 0usize;
+        for blk in body.members() {
+            if blk.kind() != YK::SpecifyBlock {
+                continue;
+            }
+            for c in blk.members() {
+                if c.kind() != YK::SystemTimingCheck {
+                    continue;
+                }
+                let kind = c.system_timing_check_kind();
+                let args: Vec<sv_lang::SystemTimingCheckArg<'d>> =
+                    c.system_timing_check_arguments().collect();
+                // positions of (reference, data, limits, notifier) per kind
+                let (ev_idx, lim_idx, ntf_idx, name): (&[usize], &[usize], usize, &str) = match kind {
+                    K::Setup => (&[1, 0], &[2], 3, "$setup"),
+                    K::Hold => (&[0, 1], &[2], 3, "$hold"),
+                    K::SetupHold => (&[0, 1], &[2, 3], 4, "$setuphold"),
+                    K::Removal => (&[0, 1], &[2], 3, "$removal"),
+                    K::Recovery => (&[0, 1], &[2], 3, "$recovery"),
+                    K::RecRem => (&[0, 1], &[2, 3], 4, "$recrem"),
+                    K::Skew => (&[0, 1], &[2], 3, "$skew"),
+                    K::TimeSkew => (&[0, 1], &[2], 3, "$timeskew"),
+                    K::FullSkew => (&[0, 1], &[2, 3], 4, "$fullskew"),
+                    K::Width => (&[0], &[1, 2], 3, "$width"),
+                    K::Period => (&[0], &[1], 2, "$period"),
+                    K::NoChange => (&[0, 1], &[2, 3], 4, "$nochange"),
+                    K::Unknown => continue,
+                };
+                let mut evs = Vec::new();
+                let mut text = Vec::new();
+                let mut bad = false;
+                for (j, &i) in ev_idx.iter().enumerate() {
+                    let Some(a) = args.get(i) else {
+                        bad = true;
+                        break;
+                    };
+                    let Some(e) = a.expr else {
+                        bad = true;
+                        break;
+                    };
+                    let w = e.expr_type().map_or(1, |t| t.bit_width().max(1)) as u32;
+                    let pty = self.out.types.bits(w, false, four);
+                    let tag = format!("__Vtc{n}.e{j}");
+                    let prev = self.spec_var(di, did, format!("{tag}.prev"), pty, None);
+                    let ts = self.spec_var(
+                        di,
+                        did,
+                        format!("{tag}.ts"),
+                        real,
+                        Some(Const::Real(-1.0)),
+                    );
+                    let (mask, any) = edge_mask(a.edge, &a.edge_descriptors);
+                    let nm = e
+                        .referenced_symbol()
+                        .map_or("?".to_string(), |s| s.name().to_string());
+                    let pre = match (a.edge, a.edge_descriptors.is_empty()) {
+                        (EdgeKind::PosEdge, _) => "posedge ".to_string(),
+                        (EdgeKind::NegEdge, _) => "negedge ".to_string(),
+                        (_, false) => format!("edge[{}] ", a.edge_descriptors.join(",")),
+                        (EdgeKind::BothEdges, _) => "edge ".to_string(),
+                        _ => String::new(),
+                    };
+                    text.push(format!("{pre}{nm}"));
+                    evs.push(TcEv {
+                        expr: e,
+                        cond: a.condition,
+                        mask,
+                        any,
+                        prev,
+                        pty,
+                        ts,
+                    });
+                }
+                if bad {
+                    self.note(format!(
+                        "Unsupported in carcilator: {name} with an elided event argument"
+                    ));
+                    continue;
+                }
+                let mut lims = Vec::new();
+                for (j, &i) in lim_idx.iter().enumerate() {
+                    let v = match args.get(i).and_then(|a| a.expr) {
+                        Some(e) => const_delay(e).unwrap_or_else(|| {
+                            self.note(format!(
+                                "Unsupported in carcilator: {name} limit that is not a constant"
+                            ));
+                            0.0
+                        }),
+                        // an absent $width threshold is zero
+                        None => 0.0,
+                    };
+                    lims.push(self.spec_var(
+                        di,
+                        did,
+                        format!("__Vtc{n}.l{j}"),
+                        real,
+                        Some(Const::Real(v)),
+                    ));
+                }
+                let ntf = args.get(ntf_idx).and_then(|a| a.expr);
+                let mut extra = Vec::new();
+                if kind == K::NoChange {
+                    extra.push(self.spec_var(
+                        di,
+                        did,
+                        format!("__Vtc{n}.trail"),
+                        real,
+                        Some(Const::Real(-1.0)),
+                    ));
+                }
+                let ktext = format!("{name}({})", text.join(", "));
+                let k = self.infos[di].tchecks.len();
+                self.infos[di].tchecks.push(TcCheck {
+                    kind,
+                    evs,
+                    lims,
+                    ntf,
+                    text: ktext,
+                    extra,
+                });
+                self.infos[di].items.push(Item::TimingCheck(k));
+                n += 1;
+            }
         }
     }
 }

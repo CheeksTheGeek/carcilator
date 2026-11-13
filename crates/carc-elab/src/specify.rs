@@ -72,6 +72,31 @@ pub(crate) struct SpecDest<'d> {
     pub pend: VarId,
 }
 
+/// One event of a system timing check: a terminal, the transitions that count, a condition.
+pub(crate) struct TcEv<'d> {
+    pub expr: Expression<'d>,
+    pub cond: Option<Expression<'d>>,
+    /// Transitions that count (bit `from * 3 + to` over the classes 0, 1, x/z), or any value
+    /// change when `any`.
+    pub mask: u16,
+    pub any: bool,
+    pub prev: VarId,
+    pub pty: TypeId,
+    pub ts: VarId,
+}
+
+/// A system timing check (clause 31).
+pub(crate) struct TcCheck<'d> {
+    pub kind: sv_lang::SystemTimingCheckKind,
+    pub evs: Vec<TcEv<'d>>,
+    /// Limits as real variables (reals, the module's time unit).
+    pub lims: Vec<VarId>,
+    pub ntf: Option<Expression<'d>>,
+    pub text: String,
+    /// `$nochange`: time of the last trailing edge of the reference.
+    pub extra: Vec<VarId>,
+}
+
 /// The transitions of Table 30-2, in the order of the twelve-value form.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tr {
@@ -583,4 +608,381 @@ pub(crate) fn lower_path_land<'d>(
     });
     lw.b.ret(None);
     (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
+}
+
+/// The transitions an edge specification selects, as a set over the classes 0, 1, x/z
+/// (`from * 3 + to`), and whether it is no edge at all (any value change).
+pub(crate) fn edge_mask(edge: EdgeKind, desc: &[String]) -> (u16, bool) {
+    let bit = |a: usize, b: usize| 1u16 << (a * 3 + b);
+    let class = |c: char| match c {
+        '0' => 0,
+        '1' => 1,
+        _ => 2,
+    };
+    if !desc.is_empty() {
+        let mut m = 0;
+        for d in desc {
+            let cs: Vec<char> = d.chars().collect();
+            if cs.len() == 2 {
+                m |= bit(class(cs[0]), class(cs[1]));
+            }
+        }
+        return (m, false);
+    }
+    let pos = bit(0, 1) | bit(0, 2) | bit(2, 1);
+    let neg = bit(1, 0) | bit(1, 2) | bit(2, 0);
+    match edge {
+        EdgeKind::PosEdge => (pos, false),
+        EdgeKind::NegEdge => (neg, false),
+        EdgeKind::BothEdges => (pos | neg, false),
+        EdgeKind::None => (0, true),
+    }
+}
+
+/// The class of the least significant bit of `v`: 0, 1, or 2 for x/z.
+fn bit_class(lw: &mut Lw<'_, '_, '_, '_>, v: ValueId) -> ValueId {
+    let z = lw.b.uint(32, 0);
+    let b0 = lw.b.extract(v, z, 1);
+    let c0 = lw.b.lit("1'b0");
+    let c1 = lw.b.lit("1'b1");
+    let e0 = lw.b.bin(BinOp::CaseEq, b0, c0);
+    let e1 = lw.b.bin(BinOp::CaseEq, b0, c1);
+    let (k0, k1, k2) = (lw.b.uint(2, 0), lw.b.uint(2, 1), lw.b.uint(2, 2));
+    let m1 = lw.b.mux(e1, k1, k2);
+    lw.b.mux(e0, k0, m1)
+}
+
+/// Did the event `ev` occur between `prev` and `cur` (edge and condition, 31.5, 31.7)?
+fn tc_fired<'d>(
+    lw: &mut Lw<'_, '_, 'd, '_>,
+    ev: &TcEv<'d>,
+    prev: ValueId,
+    cur: ValueId,
+) -> ValueId {
+    tc_fired_mask(lw, ev.any, ev.mask, ev.cond, prev, cur)
+}
+
+fn tc_fired_mask<'d>(
+    lw: &mut Lw<'_, '_, 'd, '_>,
+    any: bool,
+    mask: u16,
+    cond: Option<Expression<'d>>,
+    prev: ValueId,
+    cur: ValueId,
+) -> ValueId {
+    let mut fired = if any {
+        lw.b.bin(BinOp::CaseNe, cur, prev)
+    } else {
+        let (pc, cc) = (bit_class(lw, prev), bit_class(lw, cur));
+        let mut any = lw.b.uint(1, 0);
+        for a in 0..3u64 {
+            for b in 0..3u64 {
+                if a != b && mask & (1 << (a * 3 + b)) != 0 {
+                    let ka = lw.b.uint(2, a);
+                    let kb = lw.b.uint(2, b);
+                    let ea = lw.b.bin(BinOp::Eq, pc, ka);
+                    let eb = lw.b.bin(BinOp::Eq, cc, kb);
+                    let both = lw.b.bin(BinOp::LogAnd, ea, eb);
+                    any = lw.b.bin(BinOp::LogOr, any, both);
+                }
+            }
+        }
+        any
+    };
+    if let Some(c) = cond {
+        let v = lw.expr(c);
+        // `==` and `!=` are nondeterministic: an x condition enables the check (31.7)
+        let nondet = matches!(
+            c.binary_op(),
+            Some(sv_lang::BinaryOp::Equality | sv_lang::BinaryOp::Inequality)
+        );
+        let en = lw.cond_bit(v);
+        let en = if nondet {
+            let z = lw.b.uint(32, 0);
+            let b0 = lw.b.extract(v, z, 1);
+            let x = lw.b.lit("1'bx");
+            let isx = lw.b.bin(BinOp::CaseEq, b0, x);
+            lw.b.bin(BinOp::LogOr, en, isx)
+        } else {
+            en
+        };
+        fired = lw.b.bin(BinOp::LogAnd, fired, en);
+    }
+    fired
+}
+
+/// A timing violation: toggle the notifier (31.6) and report it.
+fn tc_violation<'d>(lw: &mut Lw<'_, '_, 'd, '_>, c: &TcCheck<'d>) {
+    if let Some(n) = c.ntf
+        && let Some((p, ty)) = lw.place(n)
+    {
+        let cur = lw.b.read(p.clone(), ty);
+        let one = lw.b.lit("1'b1");
+        let zero = lw.b.lit("1'b0");
+        let zz = lw.b.lit("1'bz");
+        let w = lw.b.info(cur).width;
+        let z0 = lw.b.uint(32, 0);
+        let b0 = lw.b.extract(cur, z0, 1);
+        let is1 = lw.b.bin(BinOp::CaseEq, b0, one);
+        let is0 = lw.b.bin(BinOp::CaseEq, b0, zero);
+        let isz = lw.b.bin(BinOp::CaseEq, b0, zz);
+        let m2 = lw.b.mux(isz, zz, zero);
+        let m1 = lw.b.mux(is0, one, m2);
+        let nv = lw.b.mux(is1, zero, m1);
+        let _ = w;
+        let nv = lw.fit(nv, ty);
+        lw.b.write(p, nv, WriteKind::Blocking);
+    }
+    let void = lw.b.types().void();
+    let fmt = format!("Warning: timing violation in %m at %0t: {}", c.text);
+    let t = lw.b.types().real();
+    let now = lw.sys_emit(t, SysFn::RealTime, vec![]);
+    lw.sys_emit(
+        void,
+        SysFn::Display {
+            kind: carc_ir::DisplayKind::Display,
+            fmt,
+            fd: false,
+        },
+        vec![carc_ir::Arg::Val(now)],
+    );
+}
+
+/// `lo (<|<=) dt (<|<=) hi`
+fn in_window(
+    lw: &mut Lw<'_, '_, '_, '_>,
+    dt: ValueId,
+    lo: ValueId,
+    lo_incl: bool,
+    hi: ValueId,
+    hi_incl: bool,
+) -> ValueId {
+    let a = rbin(lw, if lo_incl { RealBinOp::Ge } else { RealBinOp::Gt }, dt, lo);
+    let b = rbin(lw, if hi_incl { RealBinOp::Le } else { RealBinOp::Lt }, dt, hi);
+    lw.b.bin(BinOp::LogAnd, a, b)
+}
+
+/// The process of system timing check `k` (`Item::TimingCheck`).
+pub(crate) fn lower_timing_check<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    k: usize,
+) -> (ProcKind, Sensitivity, Body) {
+    use sv_lang::SystemTimingCheckKind as K;
+    let info = cx.info();
+    let c = &info.tchecks[k];
+    let b = BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    let real = lw.b.types().real();
+    let now = lw.sys_emit(real, SysFn::RealTime, vec![]);
+    let mut terms = Vec::new();
+    let mut fired = Vec::new();
+    let mut opp_fired = None;
+    let t0 = rconst(&mut lw, 0.0);
+    let started = rbin(&mut lw, RealBinOp::Gt, now, t0);
+    // what each event of this check did
+    for (i, ev) in c.evs.iter().enumerate() {
+        let Some((place, _)) = lw.place(ev.expr) else {
+            lw.b.ret(None);
+            return (ProcKind::Always, Sensitivity::None, lw.b.finish());
+        };
+        if !terms.iter().any(|t: &EventTerm| t.place == place) {
+            terms.push(EventTerm {
+                edge: Edge::Change,
+                place,
+                iff: None,
+            });
+        }
+        let cur = lw.expr(ev.expr);
+        let cur = lw.fit(cur, ev.pty);
+        let prev = rd(&mut lw, ev.prev, ev.pty);
+        let f = tc_fired(&mut lw, ev, prev, cur);
+        // Values set at time 0 (declaration initializers, the first port transfers) are the
+        // initial state, not events.
+        let f = lw.b.bin(BinOp::LogAnd, f, started);
+        let bit1 = lw.b.types().bits(1, false, false);
+        let loc = lw.b.local(&format!("$fired{i}"), bit1);
+        lw.b.assign(Place::Local(loc), f);
+        fired.push(loc);
+        // the opposite edge of a reference: `$width`'s timecheck event, `$nochange`'s trailing edge
+        if i == 0 && matches!(c.kind, K::Width | K::NoChange) {
+            let mut opp = 0u16;
+            for a in 0..3 {
+                for bb in 0..3 {
+                    if ev.mask & (1 << (a * 3 + bb)) != 0 {
+                        opp |= 1 << (bb * 3 + a);
+                    }
+                }
+            }
+            let f = tc_fired_mask(&mut lw, false, opp, None, prev, cur);
+            let f = lw.b.bin(BinOp::LogAnd, f, started);
+            let loc = lw.b.local("$firedo", bit1);
+            lw.b.assign(Place::Local(loc), f);
+            opp_fired = Some(loc);
+        }
+        lw.b.assign(Place::Var(ev.prev), cur);
+    }
+    let bit = lw.b.types().bits(1, false, false);
+    let fl = |lw: &mut Lw<'_, '_, 'd, '_>, i: usize| lw.b.read(Place::Local(fired[i]), bit);
+    let zero = rconst(&mut lw, 0.0);
+    // `$width` and `$period` take their second event from the first terminal
+    let lim = |lw: &mut Lw<'_, '_, 'd, '_>, i: usize| rd(lw, c.lims[i], real);
+    match c.kind {
+        K::Setup | K::Hold | K::SetupHold | K::Removal | K::Recovery | K::RecRem => {
+            // dt = (data time) - (reference time); a violation when it lies in the window
+            let (r, d) = (0usize, 1usize);
+            let (tr, td) = (c.evs[r].ts, c.evs[d].ts);
+            let window = |lw: &mut Lw<'_, '_, 'd, '_>, dt: ValueId| -> ValueId {
+                let l0 = lim(lw, 0);
+                match c.kind {
+                    K::Setup | K::Removal => {
+                        let lo = rbin(lw, RealBinOp::Sub, zero, l0);
+                        in_window(lw, dt, lo, false, zero, false)
+                    }
+                    K::Hold | K::Recovery => in_window(lw, dt, zero, true, l0, false),
+                    K::SetupHold => {
+                        let l1 = lim(lw, 1);
+                        let lo = rbin(lw, RealBinOp::Sub, zero, l0);
+                        in_window(lw, dt, lo, false, l1, false)
+                    }
+                    _ => {
+                        // $recrem(ref, data, recovery, removal)
+                        let l1 = lim(lw, 1);
+                        let lo = rbin(lw, RealBinOp::Sub, zero, l1);
+                        in_window(lw, dt, lo, false, l0, false)
+                    }
+                }
+            };
+            // the reference event: look back at the data
+            let f = fl(&mut lw, r);
+            if_then(&mut lw, f, |lw| {
+                let t = rd(lw, td, real);
+                let seen = rbin(lw, RealBinOp::Ge, t, zero);
+                if_then(lw, seen, |lw| {
+                    let dt = rbin(lw, RealBinOp::Sub, t, now);
+                    let w = window(lw, dt);
+                    if_then(lw, w, |lw| tc_violation(lw, c));
+                });
+                lw.b.assign(Place::Var(tr), now);
+            });
+            // the data event: look back at the reference
+            let f = fl(&mut lw, d);
+            if_then(&mut lw, f, |lw| {
+                let t = rd(lw, tr, real);
+                let seen = rbin(lw, RealBinOp::Ge, t, zero);
+                if_then(lw, seen, |lw| {
+                    let dt = rbin(lw, RealBinOp::Sub, now, t);
+                    let w = window(lw, dt);
+                    if_then(lw, w, |lw| tc_violation(lw, c));
+                });
+                lw.b.assign(Place::Var(td), now);
+            });
+        }
+        K::Skew | K::TimeSkew | K::FullSkew => {
+            let (tr, td) = (c.evs[0].ts, c.evs[1].ts);
+            let f = fl(&mut lw, 0);
+            if_then(&mut lw, f, |lw| {
+                lw.b.assign(Place::Var(tr), now);
+            });
+            let f = fl(&mut lw, 1);
+            if_then(&mut lw, f, |lw| {
+                let t = rd(lw, tr, real);
+                let seen = rbin(lw, RealBinOp::Ge, t, zero);
+                if_then(lw, seen, |lw| {
+                    let dt = rbin(lw, RealBinOp::Sub, now, t);
+                    let l0 = lim(lw, 0);
+                    let late = rbin(lw, RealBinOp::Gt, dt, l0);
+                    if_then(lw, late, |lw| tc_violation(lw, c));
+                });
+                lw.b.assign(Place::Var(td), now);
+            });
+        }
+        K::Period => {
+            let tr = c.evs[0].ts;
+            let f = fl(&mut lw, 0);
+            if_then(&mut lw, f, |lw| {
+                let t = rd(lw, tr, real);
+                let seen = rbin(lw, RealBinOp::Ge, t, zero);
+                if_then(lw, seen, |lw| {
+                    let dt = rbin(lw, RealBinOp::Sub, now, t);
+                    let l0 = lim(lw, 0);
+                    let short = rbin(lw, RealBinOp::Lt, dt, l0);
+                    if_then(lw, short, |lw| tc_violation(lw, c));
+                });
+                lw.b.assign(Place::Var(tr), now);
+            });
+        }
+        K::Width => {
+            // $width(edge, limit, threshold): the pulse that starts at the reference edge and
+            // ends at the opposite edge must not be shorter than the limit, unless it is a
+            // glitch not longer than the threshold (31.4.4)
+            let tr = c.evs[0].ts;
+            let f = fl(&mut lw, 0);
+            if_then(&mut lw, f, |lw| {
+                lw.b.assign(Place::Var(tr), now);
+            });
+            let fo = lw.b.read(Place::Local(opp_fired.expect("opposite edge")), bit);
+            if_then(&mut lw, fo, |lw| {
+                let t = rd(lw, tr, real);
+                let seen = rbin(lw, RealBinOp::Ge, t, zero);
+                if_then(lw, seen, |lw| {
+                    let dt = rbin(lw, RealBinOp::Sub, now, t);
+                    let (l0, thr) = (lim(lw, 0), lim(lw, 1));
+                    let w = in_window(lw, dt, thr, false, l0, false);
+                    if_then(lw, w, |lw| tc_violation(lw, c));
+                });
+            });
+        }
+        K::NoChange => {
+            // $nochange(edge, data, start_offset, end_offset): a data event between the leading
+            // edge (less the start offset) and the trailing edge (plus the end offset) of the
+            // reference violates (31.4.6).
+            let (tl, td, tt) = (c.evs[0].ts, c.evs[1].ts, c.extra[0]);
+            let (so, eo) = (lim(&mut lw, 0), lim(&mut lw, 1));
+            // the leading edge: a data event up to `so` earlier violates
+            let f = fl(&mut lw, 0);
+            if_then(&mut lw, f, |lw| {
+                let t = rd(lw, td, real);
+                let seen = rbin(lw, RealBinOp::Ge, t, zero);
+                if_then(lw, seen, |lw| {
+                    let dt = rbin(lw, RealBinOp::Sub, now, t);
+                    let w = in_window(lw, dt, zero, false, so, false);
+                    if_then(lw, w, |lw| tc_violation(lw, c));
+                });
+                lw.b.assign(Place::Var(tl), now);
+            });
+            let fo = lw.b.read(Place::Local(opp_fired.expect("trailing edge")), bit);
+            if_then(&mut lw, fo, |lw| {
+                lw.b.assign(Place::Var(tt), now);
+            });
+            // a data event: while the reference is active, or within `eo` after it ended
+            let f = fl(&mut lw, 1);
+            if_then(&mut lw, f, |lw| {
+                let lead = rd(lw, tl, real);
+                let trail = rd(lw, tt, real);
+                let started = rbin(lw, RealBinOp::Ge, lead, zero);
+                let active = rbin(lw, RealBinOp::Gt, lead, trail);
+                let later = rbin(lw, RealBinOp::Gt, now, lead);
+                let a = lw.b.bin(BinOp::LogAnd, started, active);
+                let a = lw.b.bin(BinOp::LogAnd, a, later);
+                // after the trailing edge, within the end offset
+                let ended = rbin(lw, RealBinOp::Ge, trail, zero);
+                let inactive = rbin(lw, RealBinOp::Ge, trail, lead);
+                let since = rbin(lw, RealBinOp::Sub, now, trail);
+                let within = rbin(lw, RealBinOp::Lt, since, eo);
+                let e = lw.b.bin(BinOp::LogAnd, ended, inactive);
+                let e = lw.b.bin(BinOp::LogAnd, e, within);
+                let v = lw.b.bin(BinOp::LogOr, a, e);
+                if_then(lw, v, |lw| tc_violation(lw, c));
+                lw.b.assign(Place::Var(td), now);
+            });
+        }
+        K::Unknown => {}
+    }
+    let _ = (&terms, &zero);
+    let done = lw.b.new_block();
+    lw.b.wait(EventExpr { terms }, done);
+    lw.b.switch_to(done);
+    lw.b.ret(None);
+    (ProcKind::Always, Sensitivity::None, lw.b.finish())
 }

@@ -54,6 +54,8 @@ pub(crate) enum Item<'d> {
     PathSched(usize),
     /// The process that lands the scheduled updates of module path destination `.0`.
     PathLand(usize),
+    /// System timing check `.0` (`specify.rs`).
+    TimingCheck(usize),
 }
 
 /// A clocking block of a definition (`clocking.rs`).
@@ -214,6 +216,8 @@ pub(crate) struct DefInfo<'d> {
     pub spec_unsupported: HashSet<SymbolId>,
     /// Module path destinations with their scheduler state.
     pub pdests: Vec<crate::specify::SpecDest<'d>>,
+    /// System timing checks (`specify.rs`).
+    pub tchecks: Vec<crate::specify::TcCheck<'d>>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -957,6 +961,7 @@ impl<'d> P1<'d> {
                     spec_split: HashMap::new(),
                     spec_unsupported: HashSet::new(),
                     pdests: Vec::new(),
+                    tchecks: Vec::new(),
                 });
                 (i, true)
             }
@@ -3317,6 +3322,7 @@ fn lower_item<'d>(
         }
         Item::PathSched(k) => crate::specify::lower_path_sched(cx, types, k),
         Item::PathLand(k) => crate::specify::lower_path_land(cx, types, k),
+        Item::TimingCheck(k) => crate::specify::lower_timing_check(cx, types, k),
         Item::UdpOut(i, q) => {
             let mut lw = Lower::new(cx, BodyBuilder::new(types));
             lw.lower_udp_out(i, q);

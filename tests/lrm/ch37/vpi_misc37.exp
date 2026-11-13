@@ -19,6 +19,8 @@ PASS 37.49.cover-type-name
 PASS 37.49.assume-type
 PASS 37.49.assertion-not-a-scope
 PASS 37.12.named-block-around-immediate-assert
+PASS 37.32.class-typespec
+PASS 37.30.interface-typespec
 PASS 37.46.net-driver-cont-assign
 PASS 37.47.cont-assign-lhs
 PASS 37.47.cont-assign-parent

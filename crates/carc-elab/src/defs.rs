@@ -3750,6 +3750,10 @@ fn lower_proc<'d>(
         lw.cov_site(crate::codecov::SiteKind::ProcEnd, whole.source_range(), 0);
         lw.b.ret(None);
     }
+    // An assertion that built nothing is an empty clocked process, which the static schedule drops.
+    if lw.sva_dropped && kind == ProcKind::Reactive {
+        kind = ProcKind::Always;
+    }
     let body = lw.b.finish();
     // A concurrent assertion lowered as a static clocked unit (`assertion.rs`): the unit is an
     // ordinary clocked process, and the fail action runs in a Reactive process of its own, woken

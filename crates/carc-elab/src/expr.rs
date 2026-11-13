@@ -470,6 +470,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// The process being lowered is a module-level concurrent assertion (`lower_proc`): the only
     /// shape that may become a static clocked unit with a Reactive reporting process.
     pub sva_site: bool,
+    /// `concurrent_assert` built nothing (a `restrict`, an X check on two-state storage): the
+    /// process is an empty clocked one, not a Reactive process the kernel wakes at every tick.
+    pub sva_dropped: bool,
     /// Values of the assertion local variables a sequence boolean reads (`sva.rs` binds them for
     /// the tick distance since their assignment).
     pub assert_locals: HashMap<SymbolId, ValueId>,
@@ -566,6 +569,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             live_sampled: false,
             no_static_sva: false,
             sva_site: false,
+            sva_dropped: false,
             assert_locals: HashMap::new(),
             cur_assert: None,
             defuture: None,

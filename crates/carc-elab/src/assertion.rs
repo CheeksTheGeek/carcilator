@@ -1032,6 +1032,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         }
         if kind == Some(sv_lang::AssertionKind::Restrict) {
             // `restrict property` constrains formal tools only.
+            self.sva_dropped = true;
             return;
         }
         let dir = match kind {
@@ -1123,6 +1124,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             && let crate::sva_ast::Prop::Seq(crate::sva_ast::Seq::Bool(e)) = &root.prop
             && self.never_x_check(*e)
         {
+            self.sva_dropped = true;
             return;
         }
         let bt: TypeId = self.b.types().bits(1, false, false);

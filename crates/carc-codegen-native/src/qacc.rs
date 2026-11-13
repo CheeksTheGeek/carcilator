@@ -269,9 +269,7 @@ fn window(body: &str, v: &Var) -> Option<(u32, u32)> {
     while let Some(i) = body[at..].find(pre).map(|i| at + i) {
         let a = i + pre.len();
         at = a;
-        let Some((tw, rest)) = body[a..].split_once(">(") else {
-            return None;
-        };
+        let (tw, rest) = body[a..].split_once(">(")?;
         if let Some(r) = rest.strip_prefix(&head) {
             let (off, _) = r.split_once("i64)")?;
             let w: u32 = tw.rsplit_once(", ")?.1.parse().ok()?;
@@ -522,9 +520,7 @@ mod tests {
     /// The same two-part body on a 2272-bit variable whose parts all lie in 284 bits: the local is the 284-bit window.
     #[test]
     fn a_narrow_window_of_a_wide_variable_is_the_local() {
-        let t = sample()
-            .replace("284, ", "2272, ")
-            .replace("Qn<L<5>, 284>", "Qn<L<5>, 284>");
+        let t = sample().replace("284, ", "2272, ");
         // the whole store of the sample (`to_planes`) is a part store here
         let t = t.replace(
             "{ let nz = v1.to_planes(&mut s.g7.qv31272, &mut s.g18.qx31272); xbp(s, 14975, nz); }",

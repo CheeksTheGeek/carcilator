@@ -164,13 +164,14 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
     let mut t0c_by = vec![u32::MAX; nc];
     let mut unst_by = vec![u32::MAX; nc];
     let mut t0_by = vec![u32::MAX; nc];
-    let mark_unst = |v: &mut Vec<bool>, q: &mut Vec<usize>, by_arr: &mut Vec<u32>, c: CellId, by: usize| {
-        if !v[c.index()] {
-            v[c.index()] = true;
-            by_arr[c.index()] = by as u32;
-            q.push(c.index());
-        }
-    };
+    let mark_unst =
+        |v: &mut Vec<bool>, q: &mut Vec<usize>, by_arr: &mut Vec<u32>, c: CellId, by: usize| {
+            if !v[c.index()] {
+                v[c.index()] = true;
+                by_arr[c.index()] = by as u32;
+                q.push(c.index());
+            }
+        };
     // `fixed[u]`: the unit's outputs are at the cap whatever its inputs are.
     let mut fixed = vec![false; nu];
     let mut comb_like = vec![false; nu];
@@ -201,7 +202,9 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
         };
         let outside_window = matches!(
             kind,
-            Some(ProcKind::Preponed | ProcKind::Reactive | ProcKind::Observed | ProcKind::Postponed)
+            Some(
+                ProcKind::Preponed | ProcKind::Reactive | ProcKind::Observed | ProcKind::Postponed
+            )
         ) || u.class == UnitClass::Final;
         let late_kind = matches!(
             kind,
@@ -409,19 +412,29 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
                 UnitOrigin::Proc(p) => format!("{:?}", d.defs[def].procs[p].kind),
                 UnitOrigin::Conn { .. } => "Conn".to_string(),
             };
-            let seed = !comb_like[by as usize] || !inputs[by as usize].iter().any(|c| flag[c.index()] && *c != cur);
+            let seed = !comb_like[by as usize]
+                || !inputs[by as usize]
+                    .iter()
+                    .any(|c| flag[c.index()] && *c != cur);
             if seed || !matches!(kind.as_str(), "Conn" | "ContAssign") {
                 out += &format!(
                     " <-[{hop}] {}:{:?}/{kind}{}",
                     d.insts[r.inst].name.as_str(),
                     u.class,
-                    if seed { format!(" (seed {})", name(cur)) } else { String::new() }
+                    if seed {
+                        format!(" (seed {})", name(cur))
+                    } else {
+                        String::new()
+                    }
                 );
             }
             if seed {
                 break;
             }
-            match inputs[by as usize].iter().find(|c| flag[c.index()] && **c != cur) {
+            match inputs[by as usize]
+                .iter()
+                .find(|c| flag[c.index()] && **c != cur)
+            {
                 Some(n) => cur = *n,
                 None => break,
             }
@@ -447,7 +460,10 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
         let mut n = 0;
         for &inst in &by_def[s.def.index()] {
             let why = if unknown_writer {
-                Some("a unit with an incomplete footprint or an unbounded DPI call exists".to_string())
+                Some(
+                    "a unit with an incomplete footprint or an unbounded DPI call exists"
+                        .to_string(),
+                )
             } else {
                 why_unsound(&ctx, s, inst)
             };

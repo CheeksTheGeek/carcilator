@@ -278,7 +278,11 @@ fn soundness_case(name: &str, src: &str, golden: &[&str]) {
     let want = interp_x(&d);
     let got = run_generated(&d, name);
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    assert_eq!(reports(&want), golden, "{name}: default lowering vs the LRM golden");
+    assert_eq!(
+        reports(&want),
+        golden,
+        "{name}: default lowering vs the LRM golden"
+    );
     let off = elaborate_env(name, src, &["CARC_NO_SVA_STATIC"]);
     assert_eq!(
         reports(&interp_x(&off)),
@@ -406,7 +410,11 @@ fn soundness_case_race(name: &str, src: &str, golden: &[&str]) {
     let want = interp_x(&d);
     let got = run_generated(&d, name);
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    assert_eq!(reports(&want), golden, "{name}: default lowering vs the LRM golden");
+    assert_eq!(
+        reports(&want),
+        golden,
+        "{name}: default lowering vs the LRM golden"
+    );
     let unsafe_d = elaborate_env(name, src, &["CARC_SVA_UNSAFE_NO_CHECK"]);
     let ui = interp_x(&unsafe_d);
     assert!(
@@ -485,7 +493,12 @@ endmodule
         "{}",
         on.0.1
     );
-    assert!(on.1 > off.1, "the gated assertion did not stay static ({} vs {})", on.1, off.1);
+    assert!(
+        on.1 > off.1,
+        "the gated assertion did not stay static ({} vs {})",
+        on.1,
+        off.1
+    );
 }
 
 /// Pass actions and `cover` directives are static units too (lane v9-svast2 part 3): the clocked
@@ -550,6 +563,14 @@ endmodule
         assert!(on.0.1.contains(want), "missing {want:?} in\n{}", on.0.1);
     }
     assert!(!on.0.1.contains("C4 never"));
-    eprintln!("static {} dynamic {} | off: static {} dynamic {}", on.1, on.2, off.1, off.2);
-    assert!(on.2 < off.2, "{} dynamic units, {} with the event-kernel lowering", on.2, off.2);
+    eprintln!(
+        "static {} dynamic {} | off: static {} dynamic {}",
+        on.1, on.2, off.1, off.2
+    );
+    assert!(
+        on.2 < off.2,
+        "{} dynamic units, {} with the event-kernel lowering",
+        on.2,
+        off.2
+    );
 }

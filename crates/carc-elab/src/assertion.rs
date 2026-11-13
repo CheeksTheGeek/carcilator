@@ -825,7 +825,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                             && (sym.kind() == YK::ClockVar || blk.contains(&sym.id()))
                         {
                             if std::env::var_os("CARC_SVA_DEBUG").is_some() {
-                                eprintln!("sva-dbg: blocking-written or clocking variable {}", sym.name());
+                                eprintln!(
+                                    "sva-dbg: blocking-written or clocking variable {}",
+                                    sym.name()
+                                );
                             }
                             return self.static_no(5);
                         }
@@ -860,7 +863,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// the NBA region) and `wake` counts the ticks that need a report: a failing attempt, and with a
     /// pass action (or a cover directive) a passing one.
     fn sva_handoff(&mut self, a: &Actions<'d>) {
-        let passes = a.pass.is_some() || (a.is_cover && self.cx.mode.cover_actions && a.user.is_some());
+        let passes =
+            a.pass.is_some() || (a.is_cover && self.cx.mode.cover_actions && a.user.is_some());
         let mut trig = a.reject;
         if passes {
             for v in std::iter::once(a.matched).chain(a.vacuous) {

@@ -144,6 +144,23 @@ impl<'d> P1<'d> {
                 continue;
             }
             for p in blk.members() {
+                // Pulse control (30.7.1, 30.7.4) is not modelled: every path is fully inertial
+                // with on-event, noshowcancelled filtering.
+                let pulse = match p.kind() {
+                    YK::PulseStyle => Some("pulsestyle/showcancelled declaration"),
+                    YK::Specparam if p.name().starts_with("PATHPULSE$") => {
+                        Some("PATHPULSE$ pulse limit")
+                    }
+                    _ => None,
+                };
+                if let Some(what) = pulse
+                    && self.infos[di].spec_unsupported.insert(p.id())
+                {
+                    eprintln!(
+                        "%Warning-SPECPULSE: {what} in '{}' ignored: module path pulses are rejected at the delay (default inertial model)",
+                        body.name()
+                    );
+                }
                 if p.kind() != YK::TimingPath {
                     continue;
                 }
@@ -530,6 +547,14 @@ impl<'d> P1<'d> {
                         }
                     }
                 }
+                let tsccond = if matches!(kind, K::SetupHold | K::RecRem) {
+                    [
+                        args.get(5).and_then(|a| a.expr),
+                        args.get(6).and_then(|a| a.expr),
+                    ]
+                } else {
+                    [None, None]
+                };
                 let ktext = format!("{name}({})", text.join(", "));
                 let k = self.infos[di].tchecks.len();
                 self.infos[di].tchecks.push(TcCheck {
@@ -541,6 +566,7 @@ impl<'d> P1<'d> {
                     text: ktext,
                     extra,
                     copies: copies.clone(),
+                    tsccond,
                 });
                 self.infos[di].items.push(Item::TimingCheck(k));
                 for j in 0..copies.len() {

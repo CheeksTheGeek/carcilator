@@ -110,6 +110,8 @@ pub(crate) struct TcCheck<'d> {
     /// Delayed reference and data signals of `$setuphold`/`$recrem` (31.9): `(delayed, original)`.
     /// Without the negative-limit option they are copies of the original signals.
     pub copies: Vec<(Expression<'d>, Expression<'d>)>,
+    /// `$setuphold`/`$recrem` timestamp and timecheck conditions (31.9.2).
+    pub tsccond: [Option<Expression<'d>>; 2],
 }
 
 /// The transitions of Table 30-2, in the order of the twelve-value form.
@@ -713,25 +715,30 @@ fn tc_fired_mask<'d>(
         any
     };
     if let Some(c) = cond {
-        let v = lw.expr(c);
-        // `==` and `!=` are nondeterministic: an x condition enables the check (31.7)
-        let nondet = matches!(
-            c.binary_op(),
-            Some(sv_lang::BinaryOp::Equality | sv_lang::BinaryOp::Inequality)
-        );
-        let en = lw.cond_bit(v);
-        let en = if nondet {
-            let z = lw.b.uint(32, 0);
-            let b0 = lw.b.extract(v, z, 1);
-            let x = lw.b.lit("1'bx");
-            let isx = lw.b.bin(BinOp::CaseEq, b0, x);
-            lw.b.bin(BinOp::LogOr, en, isx)
-        } else {
-            en
-        };
+        let en = cond_enabled(lw, c);
         fired = lw.b.bin(BinOp::LogAnd, fired, en);
     }
     fired
+}
+
+/// Is the condition `c` enabling (31.7)? `==` and `!=` are nondeterministic: an x condition
+/// enables the check.
+fn cond_enabled<'d>(lw: &mut Lw<'_, '_, 'd, '_>, c: Expression<'d>) -> ValueId {
+    let v = lw.expr(c);
+    let nondet = matches!(
+        c.binary_op(),
+        Some(sv_lang::BinaryOp::Equality | sv_lang::BinaryOp::Inequality)
+    );
+    let en = lw.cond_bit(v);
+    if nondet {
+        let z = lw.b.uint(32, 0);
+        let b0 = lw.b.extract(v, z, 1);
+        let x = lw.b.lit("1'bx");
+        let isx = lw.b.bin(BinOp::CaseEq, b0, x);
+        lw.b.bin(BinOp::LogOr, en, isx)
+    } else {
+        en
+    }
 }
 
 /// A timing violation: toggle the notifier (31.6) and report it.
@@ -783,6 +790,16 @@ fn in_window(
     let a = rbin(lw, if lo_incl { RealBinOp::Ge } else { RealBinOp::Gt }, dt, lo);
     let b = rbin(lw, if hi_incl { RealBinOp::Le } else { RealBinOp::Lt }, dt, hi);
     lw.b.bin(BinOp::LogAnd, a, b)
+}
+
+/// `w` and the check's timestamp and timecheck conditions, when it has them.
+fn with_conds<'d>(lw: &mut Lw<'_, '_, 'd, '_>, c: &TcCheck<'d>, w: ValueId) -> ValueId {
+    let mut w = w;
+    for e in c.tsccond.iter().flatten() {
+        let en = cond_enabled(lw, *e);
+        w = lw.b.bin(BinOp::LogAnd, w, en);
+    }
+    w
 }
 
 /// The process of system timing check `k` (`Item::TimingCheck`).
@@ -884,6 +901,7 @@ pub(crate) fn lower_timing_check<'d>(
                 if_then(lw, seen, |lw| {
                     let dt = rbin(lw, RealBinOp::Sub, t, now);
                     let w = window(lw, dt);
+                    let w = with_conds(lw, c, w);
                     if_then(lw, w, |lw| tc_violation(lw, c));
                 });
                 lw.b.assign(Place::Var(tr), now);
@@ -896,6 +914,7 @@ pub(crate) fn lower_timing_check<'d>(
                 if_then(lw, seen, |lw| {
                     let dt = rbin(lw, RealBinOp::Sub, now, t);
                     let w = window(lw, dt);
+                    let w = with_conds(lw, c, w);
                     if_then(lw, w, |lw| tc_violation(lw, c));
                 });
                 lw.b.assign(Place::Var(td), now);

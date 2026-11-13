@@ -540,13 +540,23 @@ fn eval_body(
     ev
 }
 
-/// Does `edge` fire when a watched variable goes from `from` to `to`? Both known.
+/// Does `edge` fire when a watched variable goes from `from` to `to`? Bit 0 decides `posedge`/`negedge` with the
+/// four-state rules of LRM 9.4.2 (Table 9-2): `posedge` is 0 -> 1/x/z and x/z -> 1, `negedge` is 1 -> 0/x/z and x/z -> 0.
+/// `from` may hold X or Z bits (a variable that starts at X, lane v9-xconst).
 fn edge_fires(edge: Edge, from: &Cv, to: &Cv) -> bool {
-    let b0 = |c: &Cv| c.value.first().copied().unwrap_or(0) & 1;
+    // 0, 1 or 2 (x or z)
+    let st = |c: &Cv| -> u8 {
+        let (v, u) = (
+            c.value.first().copied().unwrap_or(0) & 1,
+            c.unknown.first().copied().unwrap_or(0) & 1,
+        );
+        if u != 0 { 2 } else { v as u8 }
+    };
+    let (f, t) = (st(from), st(to));
     match edge {
         Edge::Change => from.value != to.value || from.unknown != to.unknown,
-        Edge::Pos => b0(from) == 0 && b0(to) == 1,
-        Edge::Neg => b0(from) == 1 && b0(to) == 0,
+        Edge::Pos => (f == 0 && t != 0) || (f == 2 && t == 1),
+        Edge::Neg => (f == 1 && t != 1) || (f == 2 && t == 0),
         Edge::Event => true,
     }
 }
@@ -750,12 +760,7 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
         }
         let kind_ok = match &v.kind {
             VarKind::Param { .. } => false,
-            VarKind::Port { dir } => {
-                // An input of a child (flattened) is driven by exactly one connection; a top input is written
-                // from outside the IR (no write here), so it never reaches `nwrites == 1`.
-                (*dir == PortDir::Output || (*dir == PortDir::Input && !xconst_off()))
-                    && sc.nwrites[i] == 1
-            }
+            VarKind::Port { dir } => *dir == PortDir::Output && sc.nwrites[i] == 1,
             VarKind::Net { resolution, .. } => {
                 *resolution == Resolution::Wire
                     && ((sc.nwrites[i] == 1 && sc.writers[i].len() == 1)
@@ -785,7 +790,8 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
             continue;
         }
         let c = match v.init {
-            None if undriven_net(d, v, sc.nwrites[i], sc.writers[i].len()) => {
+            // a four-state net starts at z (the interpreter's cell), driven or not (LRM 6.6)
+            None if matches!(v.kind, VarKind::Net { resolution: Resolution::Wire, .. }) && bi.four_state => {
                 let mut z = Cv::zero(bi.width);
                 z.value.iter_mut().for_each(|x| *x = u64::MAX);
                 z.unknown.iter_mut().for_each(|x| *x = u64::MAX);

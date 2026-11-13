@@ -2447,10 +2447,10 @@ fn constant_x_cones_fold_exactly() {
             .unwrap_or_default()
     };
     let on = got(&d);
-    for v in ["w", "one_bit", "a", "m", "d", "xs"] {
+    for v in ["w", "one_bit", "a", "m", "d", "xs", "tp"] {
         assert!(on.iter().any(|n| n == v), "`{v}` must fold: {on:?}");
     }
-    for v in ["b", "c", "cnt"] {
+    for v in ["b", "c", "cnt", "tn", "tc"] {
         assert!(!on.iter().any(|n| n == v), "`{v}` is written, must not fold: {on:?}");
     }
     let want = interp_x(&d);

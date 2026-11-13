@@ -12,6 +12,14 @@ module tb;
   reg [7:0] d;                       // written from a constant-X cone only through a hold: constant X
   reg [2:0] cnt = 0;
   integer pos = 0, neg = 0, chg = 0;
+  wire tn, tp, tc;                   // driven by constants: settle at 0 / 1 / 0 at time 0 from z
+  assign tn = 1'b0;
+  assign tp = 1'b0;
+  assign tc = 1'b1;
+  integer nneg = 0, npos = 0, nchg = 0;
+  always @(negedge tn) nneg = nneg + 1;     // z -> 0 is a negedge: must keep firing
+  always @(posedge tp) npos = npos + 1;     // z -> 0 is no posedge: may fold
+  always @(tc) nchg = nchg + 1;             // z -> 1 is a change
   reg [7:0] xs;                      // X forever (never written): its edges never fire
   always @(posedge clk) begin
     cnt <= cnt + 3'd1;
@@ -33,6 +41,7 @@ module tb;
     $display("b=%b c=%b d=%b", b, c, d);
     $display("one=%b %b", one_bit, one_bit ? 2'b10 : 2'b01);
     $display("ev %0d %0d %0d", pos, neg, chg);
+    $display("tz %b %b %b: %0d %0d %0d", tn, tp, tc, nneg, npos, nchg);
     if (a === 8'hxx) $display("a is x");
     $finish;
   end

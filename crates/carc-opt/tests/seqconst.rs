@@ -489,9 +489,14 @@ fn four_state(x_initial: bool) -> Design {
 
 #[test]
 fn four_state_values_fold_only_when_the_initial_value_is_known() {
-    // X initial: nothing is constant (an X is not the 0 the wire is written with)
+    // X initial (lane v9-xconst, LRM 6.8): `clk` toggles X forever (x ^ 1 = x), so it is the constant X; the tied-off
+    // wire settles at 0 (K, a settled value), and `q`, written only under that wire, never leaves X. `d` is written.
     let d = four_state(true);
-    assert!(seqconst(&d, &Options::default()).is_none());
+    let o = seqconst(&d, &Options::default()).expect("constant X variables");
+    let mut names: Vec<_> = o.report.names.iter().map(|n| n.0.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["clk", "q", "tie"]);
+    assert_eq!(run(&d, XInitial::X), run(&o.design, XInitial::X));
     // 0 initial: the wire and the flop are, and the rewritten design behaves the same
     let d = four_state(false);
     let o = seqconst(&d, &Options::default()).expect("constant under a zero initial value");

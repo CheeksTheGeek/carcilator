@@ -60,6 +60,8 @@ struct Must<'s, 'a> {
 #[derive(Default)]
 struct Col {
     bad: AccessBuf,
+    /// `bad` with reads narrowed through chains of constant extracts (`Unit::covered` uses it)
+    bad_deep: AccessBuf,
     wrote: AccessBuf,
     used: AccessBuf,
 }
@@ -603,6 +605,7 @@ pub(super) fn temps(sc: &Scan<'_>, start: BlockId) -> (AccessSet, AccessSet) {
     let w = col.wrote.finish();
     let u = col.used.finish();
     let bad = col.bad.finish();
+    let bad_deep = col.bad_deep.finish();
     if std::env::var_os("CARC_TEMPS_DEBUG").is_some() {
         eprintln!("TEMPS wrote {:?}\n used {:?}\n bad {:?}", w, u, bad);
     }
@@ -611,7 +614,7 @@ pub(super) fn temps(sc: &Scan<'_>, start: BlockId) -> (AccessSet, AccessSet) {
     let covered = if std::env::var_os("CARC_NO_COVERED").is_some() {
         temps.clone()
     } else {
-        w.subtract(&bad)
+        w.subtract(&bad_deep)
     };
     (temps, covered)
 }
@@ -628,6 +631,11 @@ impl Must<'_, '_> {
                     let open = acc.subtract(&cur);
                     for a in open.iter() {
                         col.bad.push(*a);
+                    }
+                    let deep =
+                        super::needed_bits_deep(self.sc, &self.users, *v, self.sc.place_set(p));
+                    for a in deep.subtract(&cur).iter() {
+                        col.bad_deep.push(*a);
                     }
                     for a in acc.subtract(&open).iter() {
                         col.used.push(*a);
@@ -651,12 +659,14 @@ impl Must<'_, '_> {
                     for a in set.iter().filter(|a| !a.exact) {
                         for r in AccessSet::from_raw(vec![*a]).subtract(&cur).iter() {
                             col.bad.push(*r);
+                            col.bad_deep.push(*r);
                         }
                     }
                 }
                 Op::Write { place, .. } => {
                     for a in self.sc.place_set(place).iter() {
                         col.bad.push(*a);
+                        col.bad_deep.push(*a);
                     }
                 }
                 _ => {}

@@ -1075,3 +1075,11 @@ EL2 dhry -1.9 % (0.986x Verilator), E902 and C906 unchanged in instructions with
 Full account: `docs/spikes/v9-xfree.md`. `carc_schedule::xfree` proves a four-state variable X-free by structure (known declaration initialiser, X-free stores to the whole variable; `CARC_XFREE_CENSUS=1` prints the
 tiers). On E902, C906, EH1, EL2 and BlackParrot it proves 4, 4, 0, 0 and 137 cells of 7 744-30 723 and no clocked unit, so the per-unit two-state wrapper has nothing to apply to; the item stops. Plane-direct trigger
 sampling is closed too: after v9-xsched `static_eval` is 11.7 % of EH1 asic (1.52 G of 13.03 G; two-state 1.09 G) and 2.84 % of C906 (24 % before), the probe's remaining gap is `crun`. No generator change.
+
+## Non-idempotent comb units and the per-instance fold (lane v9-heldwk)
+
+Full account: `docs/spikes/v9-heldwk.md`. A static combinational process whose body keeps state (`n = n + 1`, an accumulator, a `static` variable of a called function) re-ran whenever a mark of something it read was set: its cluster ran (members run together), or an array store marked it
+without comparing the element (102 runs against the interpreter's 1 / 27; LRM 9.4.2: only a value change resumes an event control). Such a unit (`reads - covered` overlaps `writes`, `__V*` bookkeeping excepted) is now event-driven (`DynReason::NonIdempotent`, off switch
+`CARC_NO_NONIDEM=1`); `Unit::covered` follows chains of constant extracts so a 2-D packed `f[i][j]` read after its write is not mistaken for one (`CARC_NO_DEEP_NEEDED=1`). No benchmark design changes (generated crates byte-identical on E902, C906, EL2, EH1, BlackParrot, OpenPiton).
+Part 2: the premise was wrong, every benchmark design is flattened before `seqconst` runs, so the fold is already per instance (OpenPiton 1x1: 1 130 constants). Finding: that fold costs OpenPiton dhry +2.5 % instructions (5.973 G -> 6.122 G, `CARC_NO_XCONST=1` is the old rule).
+

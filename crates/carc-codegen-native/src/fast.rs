@@ -6894,6 +6894,11 @@ impl<'a> Fast<'a> {
         if self.proc.is_some() || self.st != "s" {
             return unsup("DPI call outside a static unit");
         }
+        if self.pure_state {
+            // A function called typed from event-driven code (`pf::`) has no wrapper `dpis<i>`
+            // and no model state: the call goes through the kernel's own DPI path.
+            return unsup("DPI call in a function emitted for typed event-driven calls");
+        }
         let d = self.d;
         let Some(imp) = d.imports.get(import) else {
             return unsup("unknown DPI import");

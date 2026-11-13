@@ -2661,7 +2661,8 @@ fn level_events_on_array_elements_run_once_per_change() {
 /// wakes on any element change (native == interpreter: 102), a store of the held value is no event (27), and a constant
 /// element is watched alone natively (16; the interpreter watches the whole variable and counts 102, both within the LRM
 /// text). v9-arrwk had reported 1002 native runs against 501: not reproducible on this base (the notify skip and the
-/// element report landed since). Static comb units still run on a held-value store (only a non-idempotent body can see it).
+/// element report landed since). Static comb units whose body counts its runs ran on a held-value store (102 against 27,
+/// 101 against 102 for an initial store of the held value): fixed by v9-heldwk (`non_idempotent_comb_units_...`).
 #[test]
 fn implicit_events_on_whole_arrays_wake_on_the_element_read() {
     let _env = env_lock();
@@ -2683,6 +2684,125 @@ fn implicit_events_on_whole_arrays_wake_on_the_element_read() {
         assert_eq!(dn, format!("dyn {a} {a} {c} {a} {e}"), "four {four}");
         let dw = line(&want.1, "dyn");
         assert_eq!(dw, format!("dyn {a} {a} {a} {a} {e}"), "four {four}");
+        // the static section (v9-heldwk: a unit that counts its runs is event-driven now, so a store of the held value
+        // no longer runs it): native equals the interpreter except the constant index (one element against the variable)
+        let (n32, nsame) = if four { (101, 27) } else { (101, 26) };
+        assert_eq!(
+            line(&got.1, "runs"),
+            format!("runs {a} {a} {n32} {c} {a} {nsame} {a}"),
+            "four {four}"
+        );
+        assert_eq!(
+            line(&want.1, "runs"),
+            format!("runs {a} {a} {n32} {a} {a} {nsame} {a}"),
+            "four {four}"
+        );
+    }
+}
+
+/// Lane v9-heldwk: a combinational process whose body is not idempotent (`n = n + 1`, an accumulator, the static variable
+/// of a called function) runs once per *value change* of its event expressions (LRM 9.4.2, 9.4.2.2), never on a store of
+/// the held value. The static schedule used to run it whenever a mark of something it reads was set (an array store marks
+/// its readers without comparing the element; the members of a cluster run together): 102 runs against the interpreter's
+/// 1 and 27. Such a unit is now event-driven (`DynReason::NonIdempotent`); `CARC_NO_NONIDEM=1` is the off switch and must go red.
+#[test]
+fn non_idempotent_comb_units_do_not_see_held_value_stores() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xheldwk.sv");
+    for four in [true, false] {
+        let d = elaborate_with(&path, four, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, if four { "xheldwk4" } else { "xheldwk2" });
+        assert_eq!(got, want, "four {four}");
+        let runs = if four {
+            "runs 1 1 1 27 26 26 1 1 1\nmore 2 6 acc 0 seen 100\n"
+        } else {
+            "runs 1 1 1 26 26 26 1 1 1\nmore 1 6 acc 0 seen 100\n"
+        };
+        assert!(got.1.contains(runs), "four {four}: {}", got.1);
+        // the old rule: the counters run once per clock
+        unsafe { std::env::set_var("CARC_NO_NONIDEM", "1") };
+        let old = run_generated(&d, if four { "xheldwk4_old" } else { "xheldwk2_old" });
+        unsafe { std::env::remove_var("CARC_NO_NONIDEM") };
+        assert!(
+            old.1.contains("runs 102 102 10") && old.1.contains("seen 0"),
+            "the switch no longer restores the old rule (four {four}): {}",
+            old.1
+        );
+    }
+}
+
+/// Lane v9-heldwk: `fh[i][j] = ..; ph[j] |= fh[i][j]` over a two-dimensional packed vector reads nothing it did not write
+/// first (`Unit::covered` follows the chain of constant extracts), so the unit stays static; `g[1][j]` read before it is
+/// written does read what it writes and is event-driven (`DynReason::NonIdempotent`). Native equals the interpreter.
+#[test]
+fn two_dimensional_packed_reads_after_writes_stay_static() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xidem2d.sv");
+    for four in [true, false] {
+        let d = elaborate_with(&path, four, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, if four { "xidem2d4" } else { "xidem2d2" });
+        assert_eq!(got, want, "four {four}");
+        let dynamic = last_dynamic_units();
+        unsafe { std::env::set_var("CARC_NO_DEEP_NEEDED", "1") };
+        let _ = run_generated(&d, if four { "xidem2d4_old" } else { "xidem2d2_old" });
+        let old = last_dynamic_units();
+        unsafe { std::env::remove_var("CARC_NO_DEEP_NEEDED") };
+        assert_eq!(
+            old,
+            dynamic + 1,
+            "the single-level rule moves the `GenLdFwd`-shaped unit to the event kernel (four {four})"
+        );
+    }
+}
+
+/// Lane v9-heldwk: the sequential constant pass is per instance wherever it runs. Every hierarchy the planner cannot take
+/// per Definition (all the benchmark designs: aliased ports) is flattened first and the pass runs on the flat design, where
+/// each instance has variables of its own: `a.q` (enable tied off) folds, `b.q` (same Definition, live enable) does not.
+/// v9-xconst's note that multi-instance designs get no fold was about the hierarchical design (`insts.len() != 1`), which
+/// the pass still refuses; the flattened one it is given is a single instance.
+#[test]
+fn constants_are_proved_per_instance_on_the_flattened_design() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xinstconst.sv");
+    for four in [true, false] {
+        let d = elaborate_with(&path, four, false);
+        assert!(d.insts.len() > 1, "the design keeps its instances");
+        assert!(
+            carc_opt::seqconst::run(&d, &carc_opt::seqconst::Options::default()).is_none(),
+            "the hierarchical design is not folded"
+        );
+        let f = carc_schedule::flatten::flatten(&d).expect("flattens");
+        let names: Vec<String> = carc_opt::seqconst::run(
+            &f.design,
+            &carc_opt::seqconst::Options {
+                log: std::env::var_os("CARC_SEQCONST_LOG").is_some(),
+                ..Default::default()
+            },
+        )
+        .map(|o| o.report.names.into_iter().map(|n| n.0).collect())
+        .unwrap_or_default();
+        // A tie-off reaches the child through a port connection, a settled value that a four-state variable (X until the
+        // settle) only reaches as a K fact (`CARC_XCONST_K`: measured slower), so the fold is checked in the two-state model.
+        if !four {
+            assert!(
+                names.iter().any(|n| n.ends_with("a.q") || n == "qa"),
+                "a.q must fold: {names:?}"
+            );
+            assert!(
+                !names.iter().any(|n| n.ends_with("b.q") || n == "qb"),
+                "b.q follows the data: {names:?}"
+            );
+        }
+        // the route the benchmark designs take (`CARCILATOR_FORCE_FLATTEN=1` flattens a design the per-Definition plan takes)
+        unsafe { std::env::set_var("CARCILATOR_FORCE_FLATTEN", "1") };
+        let got = run_generated(&d, if four { "xinstconst4" } else { "xinstconst2" });
+        unsafe { std::env::remove_var("CARCILATOR_FORCE_FLATTEN") };
+        assert_eq!(got, interp_x(&d), "four {four}");
     }
 }
 

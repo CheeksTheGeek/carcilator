@@ -685,6 +685,26 @@ impl<'a> Sched<'a> {
         a.slot
     }
 
+    /// Does the unit keep state a re-run on unchanged inputs would change, state a user can see
+    /// (`n = n + 1`, an accumulator, a static variable of a called function)? Not
+    /// [`Self::idempotent`], and what it reads before writing is not only the elaborator's own
+    /// bookkeeping (`__V*`: the epoch and pending counters of a deferred assertion in a
+    /// combinational process, whose extra activations only flush the queue earlier).
+    fn counts_its_runs(&self, i: usize) -> bool {
+        if self.idempotent(i) {
+            return false;
+        }
+        let u = self.unit(i);
+        let exposed = u.reads.subtract(&u.covered);
+        exposed
+            .iter()
+            .filter(|a| u.writes.overlaps_access(a))
+            .any(|a| {
+                let n = self.cell_name(a.slot);
+                !n.rsplit('.').next().is_some_and(|l| l.starts_with("__V"))
+            })
+    }
+
     /// Does evaluating the unit again on the inputs it last saw leave its outputs as they are?
     /// A unit whose stores are functions of what it reads (its temporaries aside) does, whether
     /// or not it keeps state on some path: a latch `if (en) q = d` stores `d` again, or nothing.
@@ -2074,6 +2094,49 @@ impl<'a> Sched<'a> {
                     rd.len(),
                     self.why[i]
                 );
+            }
+        }
+
+        // ---- non-idempotent combinational processes ---------------------------------------
+        // A static unit runs when a mark of something it reads is set, and the marks are only
+        // as exact as the writers' compares: an array store cannot tell which element changed,
+        // the members of a cluster run together, a re-evaluation after a glitch settles. For a
+        // body that is a function of what it reads that is harmless (the same stores again); a
+        // body that reads what it writes (`n = n + 1`, an accumulator, a static variable of a
+        // called function) counts the extra runs. LRM 9.4.2: an event control resumes on a
+        // *value change* of an event expression, so a store of the held value must not run the
+        // process, and only the event kernel (which compares the old and the new value at each
+        // store) is exact for it. A side effect in a combinational process goes the same way
+        // (`SideEffectsInComb`). `CARC_NO_NONIDEM=1` keeps such a unit static (A/B, reducers).
+        if std::env::var_os("CARC_NO_NONIDEM").is_none() {
+            for (uid, u) in units.iter_enumerated() {
+                let i = uid.index();
+                if matches!(u.class, UnitClass::Comb | UnitClass::Latch)
+                    && matches!(
+                        u.kind,
+                        Some(
+                            ProcKind::Always
+                                | ProcKind::AlwaysComb
+                                | ProcKind::AlwaysLatch
+                                | ProcKind::AlwaysFF
+                        )
+                    )
+                    && self.counts_its_runs(i)
+                {
+                    if std::env::var_os("CARC_SCHED_DEBUG").is_some() {
+                        let w: Vec<String> = u
+                            .writes
+                            .iter()
+                            .take(3)
+                            .map(|a| self.cell_name(a.slot))
+                            .collect();
+                        eprintln!(
+                            "SCHED-NONIDEM unit {i} {:?} writes {w:?} already {:?}",
+                            u.kind, self.why[i]
+                        );
+                    }
+                    self.add(i, DynReason::NonIdempotent);
+                }
             }
         }
 

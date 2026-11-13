@@ -107,6 +107,8 @@ pub struct LrmVar {
     pub width: u32,
     /// `[msb:lsb]` of a vector declaration; `None` for a scalar (dumped without a `b`).
     pub range: Option<(i32, i32)>,
+    /// The direction of a port (0 input, 1 output, 2 inout) for `$dumpports` (21.7.3).
+    pub port: Option<u8>,
 }
 
 /// One element of the depth-first design walk.
@@ -716,6 +718,7 @@ mod dump_tests {
             kind: ValKind::Bits,
             width: w,
             range: range.then_some((w as i32 - 1, 0)),
+            port: None,
         })
     }
 

@@ -6,6 +6,7 @@
 
 use crate::context::Context;
 use carcilator_trace::lrm::{LrmItem, LrmVcd, Req, Sampled, date_text};
+use carcilator_trace::ports::{PReq, PortsVcd};
 
 pub use carcilator_trace::lrm;
 
@@ -116,6 +117,102 @@ impl LrmCtl {
 impl Drop for LrmCtl {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+/// A control task of 21.7.3.2 to 21.7.3.5 (`$dumpportsoff` ... `$dumpportsflush`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortsOp {
+    Off,
+    On,
+    All,
+    Flush,
+    Limit(u64),
+}
+
+struct PortsFile {
+    name: String,
+    vcd: PortsVcd,
+}
+
+/// The extended VCD files of one run, one per `$dumpports` call (21.7.3).
+#[derive(Default)]
+pub struct PortsCtl {
+    files: Vec<PortsFile>,
+}
+
+impl PortsCtl {
+    /// Whether the next [`step`](Self::step) has anything to do.
+    #[inline]
+    pub fn active(&self) -> bool {
+        !self.files.is_empty()
+    }
+
+    /// `$dumpports(targets, file)` (`file` empty: `dumpports.vcd`). A file name that an earlier
+    /// call opened is not opened twice (21.7.3.1).
+    pub fn ports(
+        &mut self,
+        ctx: &mut Context,
+        items: &[LrmItem],
+        targets: &[String],
+        file: &str,
+    ) {
+        let name = if file.is_empty() { "dumpports.vcd" } else { file };
+        if self.files.iter().any(|f| f.name == name) {
+            return;
+        }
+        match std::fs::File::create(name) {
+            Ok(f) => {
+                let call = format!("$dumpports({}, \"{name}\")", targets.join(", "));
+                let vcd = PortsVcd::new(
+                    Box::new(std::io::BufWriter::new(f)),
+                    items,
+                    targets,
+                    &timescale_text(ctx.time_precision),
+                    &call,
+                );
+                self.files.push(PortsFile {
+                    name: name.to_string(),
+                    vcd,
+                });
+            }
+            Err(e) => eprintln!("%Error: Cannot open {name}: {e}"),
+        }
+    }
+
+    /// `$dumpportsoff`, `$dumpportson`, `$dumpportsall`, `$dumpportsflush`, `$dumpportslimit` on
+    /// the file `file` (`None`: every file); a name that no `$dumpports` opened is ignored
+    /// (21.7.3.7).
+    pub fn ctl(&mut self, op: PortsOp, file: Option<&str>) {
+        for f in &mut self.files {
+            if file.is_some_and(|n| n != f.name) {
+                continue;
+            }
+            match op {
+                PortsOp::Off => f.vcd.request(PReq::Off),
+                PortsOp::On => f.vcd.request(PReq::On),
+                PortsOp::All => f.vcd.request(PReq::All),
+                PortsOp::Limit(n) => f.vcd.request(PReq::Limit(n)),
+                // 21.7.3.5: what was dumped so far is in the file when the task returns.
+                PortsOp::Flush => f.vcd.flush(),
+            }
+        }
+    }
+
+    /// The end of the time step at `time`.
+    pub fn step(&mut self, time: u64, sample: &mut dyn FnMut(usize, &mut Sampled)) {
+        for f in &mut self.files {
+            f.vcd.end_step(time, &date_text(), sample);
+        }
+    }
+
+    /// Write `$vcdclose` at `time` and close the files.
+    pub fn close(&mut self, time: u64) {
+        for mut f in self.files.drain(..) {
+            if let Err(e) = f.vcd.close(time) {
+                eprintln!("%Error: waveform write failed: {e}");
+            }
+        }
     }
 }
 

@@ -1008,6 +1008,74 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let paren = self.cx.mode.lrm_sysio;
                 self.sys_emit(void, SysFn::PrintTimescale(paren), vec![])
             }
+            // 21.7.3.1: `$dumpports(scope_list, filename)` writes the extended VCD of the ports of
+            // the named instances (default: the instance of the call) to `filename`.
+            "$dumpports" if self.cx.mode.dump_lrm => {
+                self.set_loc(sp);
+                let st = self.b.types().string();
+                let mut targets = Vec::new();
+                let mut file = None;
+                for (i, a) in args.iter().enumerate() {
+                    let sym = a.arbitrary_symbol().or_else(|| a.referenced_symbol());
+                    match sym {
+                        Some(s) if matches!(s.kind(), sv_lang_kinds::SymbolKind::Instance) => {
+                            targets.push(s.hierarchical_path());
+                        }
+                        _ if i + 1 == args.len() && a.kind() != EK::EmptyArgument => {
+                            file = Some(*a);
+                        }
+                        _ => {}
+                    }
+                }
+                let here = self.sys_emit(st, SysFn::SFormatF { fmt: "%m".into() }, vec![]);
+                let mut a = vec![Arg::Val(here)];
+                if let Some(x) = file {
+                    let v = self.expr(x);
+                    a.push(Arg::Val(self.as_string_value(v)));
+                }
+                self.sys_emit(
+                    void,
+                    SysFn::DumpPorts {
+                        targets,
+                        file: file.is_some(),
+                    },
+                    a,
+                )
+            }
+            // 21.7.3.2 to 21.7.3.5: `$dumpportsoff|on|all|flush[(file)]`, `$dumpportslimit(size[, file])`
+            "$dumpportsoff" | "$dumpportson" | "$dumpportsall" | "$dumpportsflush"
+            | "$dumpportslimit"
+                if self.cx.mode.dump_lrm =>
+            {
+                self.set_loc(sp);
+                let op = match name.as_str() {
+                    "$dumpportsoff" => DumpOp::Off,
+                    "$dumpportson" => DumpOp::On,
+                    "$dumpportsall" => DumpOp::All,
+                    "$dumpportslimit" => DumpOp::Limit,
+                    _ => DumpOp::Flush,
+                };
+                let mut a: Vec<Arg> = Vec::new();
+                let mut rest = args.iter();
+                if op == DumpOp::Limit
+                    && let Some(x) = rest.next()
+                {
+                    a.push(Arg::Val(self.expr(*x)));
+                }
+                let file = rest.next().filter(|x| x.kind() != EK::EmptyArgument);
+                if let Some(x) = file {
+                    let v = self.expr(*x);
+                    a.push(Arg::Val(self.as_string_value(v)));
+                }
+                self.sys_emit(
+                    void,
+                    SysFn::DumpPortsCtl {
+                        op,
+                        file: file.is_some(),
+                    },
+                    a,
+                )
+            }
             // `$dumpfile(name)` and `$dumpports(scope, name)` name the dump file; `$dumpvars` and
             // `$dumpports` open the dumper. The level and scope arguments are ignored.
             "$dumpfile" | "$dumpvars" | "$dumpports" => {

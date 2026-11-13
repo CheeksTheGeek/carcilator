@@ -749,6 +749,21 @@ pub enum SysFn {
     /// `$dumpoff`, `$dumpon`, `$dumpall`, `$dumplimit(n)`, `$dumpflush` in LRM mode (21.7.1.3 to
     /// 21.7.1.6): the operand of `Limit` is the size in bytes.
     DumpCtl(DumpOp),
+    /// `$dumpports(scope_list, filename)` (21.7.3.1): the extended VCD of the ports of the
+    /// instances `targets` (dotted hierarchical paths; none: the instance of the call). The
+    /// operands are the instance path of the call (`%m`) and, when `file` is set, the file name
+    /// (else `dumpports.vcd`). The file is written from the end of the current time step.
+    DumpPorts {
+        targets: Vec<String>,
+        file: bool,
+    },
+    /// `$dumpportsoff`, `$dumpportson`, `$dumpportsall`, `$dumpportslimit(size, file)`,
+    /// `$dumpportsflush` (21.7.3.2 to 21.7.3.5): the operands are the size (`Limit` only) and the
+    /// file name when `file` is set (else every file opened by `$dumpports`).
+    DumpPortsCtl {
+        op: DumpOp,
+        file: bool,
+    },
     /// Accepted and ignored (`$dumpon`, `$dumpoff`, `$dumpall`, `$dumpflush`, `$dumplimit` with
     /// `--trace*`, where Verilator ignores them).
     Ignored(String),

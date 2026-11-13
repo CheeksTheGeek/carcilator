@@ -273,8 +273,16 @@ impl<W> LrmTable<W> {
             },
             width,
             range,
+            port: None,
         }));
         self.get.push(get);
+    }
+
+    /// Mark the variable declared last as a port (`dir`: 0 input, 1 output, 2 inout).
+    pub fn port(&mut self, dir: u8) {
+        if let Some(carcilator_trace::lrm::LrmItem::Var(v)) = self.items.last_mut() {
+            v.port = Some(dir);
+        }
     }
 }
 

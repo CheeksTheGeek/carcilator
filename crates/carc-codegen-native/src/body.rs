@@ -5878,6 +5878,49 @@ for (ma{n}, mv{n}) in fa{n} {{",
                     ts.join(", ")
                 );
             }
+            SysFn::DumpPorts { targets, file } => {
+                if self.cx.trace_fmt.is_none() {
+                    return unsup("$dumpports in a model built without a trace table");
+                }
+                let scope = match vals.first() {
+                    Some(c) => self.str_bytes(*c)?,
+                    None => "b\"\".to_vec()".to_string(),
+                };
+                let fname = match vals.get(1).filter(|_| *file) {
+                    Some(c) => self.str_bytes(*c)?,
+                    None => "b\"\".to_vec()".to_string(),
+                };
+                let ts: Vec<String> = targets.iter().map(|t| rust_str(t)).collect();
+                let _ = writeln!(
+                    self.out,
+                    "k.ports_open(lrm_table(), &[{}], &String::from_utf8_lossy(&{scope}), &String::from_utf8_lossy(&{fname}));",
+                    ts.join(", ")
+                );
+            }
+            SysFn::DumpPortsCtl { op, file } => {
+                let o = match op {
+                    DumpOp::Off => "Off".to_string(),
+                    DumpOp::On => "On".to_string(),
+                    DumpOp::All => "All".to_string(),
+                    DumpOp::Flush => "Flush".to_string(),
+                    DumpOp::Limit => match vals.first() {
+                        Some(v) => format!("Limit({}.low_u64())", self.vn(*v)),
+                        None => "Limit(0)".to_string(),
+                    },
+                };
+                let first = usize::from(*op == DumpOp::Limit);
+                let f = match vals.get(first).filter(|_| *file) {
+                    Some(c) => format!(
+                        "Some(String::from_utf8_lossy(&{}).into_owned())",
+                        self.str_bytes(*c)?
+                    ),
+                    None => "None::<String>".to_string(),
+                };
+                let _ = writeln!(
+                    self.out,
+                    "k.ports_ctl(carcilator_rt::lrm_dump::PortsOp::{o}, ({f}).as_deref());"
+                );
+            }
             SysFn::DumpCtl(op) => {
                 let r = match op {
                     DumpOp::Off => "Off".to_string(),

@@ -60,6 +60,7 @@ pub fn items_of(walk: &[LrmWalk]) -> (Vec<LrmItem>, Vec<LrmWalkVar>) {
                     },
                     width: v.width,
                     range: v.range,
+                    port: v.port,
                 }));
                 vars.push(v.clone());
             }
@@ -80,39 +81,55 @@ impl Interp<'_> {
         self.lrm.vars(&mut self.ctx, move || items, levels, targets);
     }
 
+    /// `$dumpports(targets, file)` (21.7.3.1): the first call of the run or of `$dumpvars`
+    /// declares the walk of the design; the call opens its own file.
+    pub(crate) fn lrm_ports(&mut self, targets: &[String], file: &str) {
+        let (items, vars) = items_of(&lrm_walk(self.d));
+        if self.lrm_vars.is_empty() {
+            self.lrm_vars = vars;
+        }
+        self.ports.ports(&mut self.ctx, &items, targets, file);
+    }
+
+    /// The value of variable `i` of the walk `vars`.
+    fn lrm_sample(&self, vars: &[LrmWalkVar], i: usize, s: &mut Sampled) {
+        let v = &vars[i];
+        let c = self.inst_cells[v.inst.index()][v.var.index()];
+        match &self.cells[c].value {
+            Value::Bits(b) => {
+                let b = match self.inst_views.get(&(v.inst.index(), v.var.index())) {
+                    Some(&(lsb, w)) => b.sel(lsb, w),
+                    None => b.resize(v.width),
+                };
+                s.val.clear();
+                s.val.extend_from_slice(b.val_plane());
+                s.unk.clear();
+                s.unk.extend_from_slice(b.unk_plane());
+            }
+            Value::Real(r) => s.real = *r,
+            Value::Event { count, .. } => s.count = *count,
+            _ => {
+                s.val.clear();
+                s.unk.clear();
+                s.unk.resize((v.width as usize).div_ceil(64), !0);
+            }
+        }
+    }
+
     /// The end of a time step: write what the dump tasks asked for and what changed.
     #[inline]
     pub(crate) fn lrm_step(&mut self) {
-        if !self.lrm.active() {
+        if !self.lrm.active() && !self.ports.active() {
             return;
         }
         let time = self.ctx.time;
         let vars = std::mem::take(&mut self.lrm_vars);
         let mut ctl = std::mem::take(&mut self.lrm);
-        ctl.step(time, &mut |i, s: &mut Sampled| {
-            let v = &vars[i];
-            let c = self.inst_cells[v.inst.index()][v.var.index()];
-            match &self.cells[c].value {
-                Value::Bits(b) => {
-                    let b = match self.inst_views.get(&(v.inst.index(), v.var.index())) {
-                        Some(&(lsb, w)) => b.sel(lsb, w),
-                        None => b.resize(v.width),
-                    };
-                    s.val.clear();
-                    s.val.extend_from_slice(b.val_plane());
-                    s.unk.clear();
-                    s.unk.extend_from_slice(b.unk_plane());
-                }
-                Value::Real(r) => s.real = *r,
-                Value::Event { count, .. } => s.count = *count,
-                _ => {
-                    s.val.clear();
-                    s.unk.clear();
-                    s.unk.resize((v.width as usize).div_ceil(64), !0);
-                }
-            }
-        });
+        let mut ports = std::mem::take(&mut self.ports);
+        ctl.step(time, &mut |i, s: &mut Sampled| self.lrm_sample(&vars, i, s));
+        ports.step(time, &mut |i, s: &mut Sampled| self.lrm_sample(&vars, i, s));
         self.lrm_vars = vars;
         self.lrm = ctl;
+        self.ports = ports;
     }
 }

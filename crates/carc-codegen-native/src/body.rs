@@ -4665,7 +4665,13 @@ impl<'a, 'b> Em<'a, 'b> {
         if pr.lsb.is_some() || pr.val {
             return unsup("net strength of a select or a composite");
         }
-        let base = pr.base();
+        let mut base = format!("{}", pr.base());
+        // a third argument is the value a `trireg` holds (a switch network's)
+        let base_owned;
+        if let Some(Arg::Val(h)) = args.get(2) {
+            base_owned = format!("{}.clone()", self.vn(*h));
+            base = base_owned;
+        }
         let e = match &pr.net {
             Some((df, res, _, _)) => {
                 format!("net::net_strength_bits({res}, &w.{df}, &w.strn, &{base}, {charge})")

@@ -226,8 +226,12 @@ impl<'d> Interp<'d> {
                         Bit::Z => strength::BZ,
                     };
                     let cell = &self.cells[c];
-                    let cur: Vec<u8> = match &cell.value {
-                        Value::Bits(b) => (0..w).map(|i| code(b.bit(i))).collect(),
+                    // a third argument is the value a `trireg` holds (a switch network's)
+                    let held = ids.get(1).and_then(|v| fr.vals[v.index()].bits().ok());
+                    let cur: Vec<u8> = match (held, &cell.value) {
+                        (Some(b), _) | (None, Value::Bits(b)) => {
+                            (0..w).map(|i| code(b.bit(i))).collect()
+                        }
                         _ => vec![strength::BZ; w as usize],
                     };
                     let sigs: Vec<u8> = match &cell.net {

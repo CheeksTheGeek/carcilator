@@ -1,0 +1,7 @@
+PASS 6.6.4.1.driven-separately
+PASS 6.6.4.1.isolated-hold-their-charge
+PASS 28.15.2.isolated-charge-strengths
+PASS 6.6.4.1.larger-capacitor-wins
+PASS 6.6.4.1.shared-at-large
+PASS 6.6.4.1.small-keeps-shared-value
+PASS 28.15.2.small-back-to-its-size

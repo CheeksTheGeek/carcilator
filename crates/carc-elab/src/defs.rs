@@ -615,8 +615,9 @@ pub(crate) struct SwPrim<'d> {
 /// a hidden variable for its own drivers (`DefInfo::net_ext`); one process per member computes
 /// the member's value from every member's own signal and the switches' controls.
 pub(crate) struct SwGroup<'d> {
-    /// `(visible net variable, hidden driver variable, type, width)`.
-    pub members: Vec<(VarId, VarId, TypeId, u32)>,
+    /// `(visible net variable, hidden driver variable, type, width, charge level)`; the charge
+    /// level is that of a `trireg` (small 1, medium 2, large 4) and 0 for any other net.
+    pub members: Vec<(VarId, VarId, TypeId, u32, u8)>,
     /// `(a, b, sense, resistive, control index)` over member indices.
     pub edges: Vec<(u8, u8, u8, bool, u8)>,
     /// The distinct control expressions.

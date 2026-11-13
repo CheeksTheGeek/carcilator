@@ -126,7 +126,7 @@ impl<'d> P1<'d> {
                 continue;
             }
             let gi = self.infos[di].sw_groups.len();
-            let mut mem: Vec<(VarId, VarId, TypeId, u32)> = Vec::new();
+            let mut mem: Vec<(VarId, VarId, TypeId, u32, u8)> = Vec::new();
             for &v in &vars {
                 let ty = self.infos[di].var_ty[v.index()];
                 let w = self.out.types.bits_info(ty).map_or(1, |i| i.width);
@@ -156,7 +156,24 @@ impl<'d> P1<'d> {
                 info.var_by_name.insert(hn, ext);
                 info.net_ext.insert(v, ext);
                 info.sw_member.insert(v, (gi, mem.len()));
-                mem.push((v, ext, ty, w));
+                let charge = match self.out.defs[did].vars[ext].kind {
+                    VarKind::Net {
+                        resolution: Resolution::Trireg,
+                        ..
+                    } => match self.infos[di]
+                        .var_syms
+                        .get(v.index())
+                        .copied()
+                        .flatten()
+                        .and_then(|s| s.net_charge_strength())
+                    {
+                        Some(sv_lang::ChargeStrength::Small) => 1,
+                        Some(sv_lang::ChargeStrength::Large) => 4,
+                        _ => 2,
+                    },
+                    _ => 0,
+                };
+                mem.push((v, ext, ty, w, charge));
             }
             let mut edges = Vec::new();
             let mut ctls = Vec::new();
@@ -198,15 +215,18 @@ impl<'x, 'a, 'd, 't> crate::expr::Lower<'x, 'a, 'd, 't> {
             (g.members.clone(), g.edges.clone(), g.ctls.clone())
         };
         let mut args = Vec::new();
-        for (_, ext, ety, w) in &members {
+        for (vis, ext, ety, w, charge) in &members {
             let sty = self.b.types().bits(w * 8, false, false);
             // the value read (not used by the runtime) makes the process sensitive to the member
             let held = self.b.read(Place::Var(*ext), *ety);
-            let sv = self.sys_emit(
-                sty,
-                SysFn::NetStrength { charge: 2 },
-                vec![Arg::Place(Place::Var(*ext)), Arg::Val(held)],
-            );
+            let mut a = vec![Arg::Place(Place::Var(*ext)), Arg::Val(held)];
+            if *charge != 0 {
+                // a `trireg` keeps the charge of the whole network: its held value is the
+                // visible one (6.6.4.1)
+                let cur = self.b.read(Place::Var(*vis), *ety);
+                a.push(Arg::Val(cur));
+            }
+            let sv = self.sys_emit(sty, SysFn::NetStrength { charge: *charge }, a);
             args.push(Arg::Val(sv));
         }
         for c in ctls {

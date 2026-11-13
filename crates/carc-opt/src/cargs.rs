@@ -18,11 +18,11 @@
 //! output) are copied. `CARC_NO_CONSTARG=1` turns the pass off. Not applied to tasks, methods, hierarchical
 //! calls or `ref` arguments.
 
-use carc_ir::{
-    Arg, ArgDir, BodyId, Callee, Const, ConstBits, Design, FuncId, FuncKind, Lifetime, LocalId,
-    Op, PkgId, Place, ValueId,
-};
 use carc_ir::Idx;
+use carc_ir::{
+    Arg, ArgDir, BodyId, Callee, Const, ConstBits, Design, FuncId, FuncKind, Lifetime, LocalId, Op,
+    PkgId, Place, ValueId,
+};
 use std::collections::HashMap;
 
 /// A parameter of at least this many four-state bits is specialised (the typed four-state bodies hold
@@ -137,7 +137,10 @@ fn find_jobs(d: &Design, from: &[(Owner, usize)]) -> Vec<Job> {
                     .types
                     .bits_info(local.ty)
                     .is_some_and(|i| i.four_state && i.width >= WIDE);
-                if wide && bits.width == d.types.bits_info(local.ty).map_or(0, |i| i.width) && only_whole_reads(cb, l) {
+                if wide
+                    && bits.width == d.types.bits_info(local.ty).map_or(0, |i| i.width)
+                    && only_whole_reads(cb, l)
+                {
                     jobs.push(Job {
                         owner: o,
                         body: bi,

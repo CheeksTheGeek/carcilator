@@ -660,7 +660,16 @@ fn plane_selects_and_stores_equal_the_bitvec_ones() {
 /// widths and result widths (all of 0, 1, X, Z in every position, signed and unsigned, negative exponents, a zero base).
 #[test]
 fn known_operands_of_the_bitvec_operators_take_the_machine_word_path() {
-    fn one<T: Pl, const W: u32, U: Pl, const W2: u32, X: Pl, const W3: u32, R: Pl, const WR: u32>(
+    fn one<
+        T: Pl,
+        const W: u32,
+        U: Pl,
+        const W2: u32,
+        X: Pl,
+        const W3: u32,
+        R: Pl,
+        const WR: u32,
+    >(
         r: &mut Rng,
     ) {
         for _ in 0..4000u32 {
@@ -693,7 +702,11 @@ fn known_operands_of_the_bitvec_operators_take_the_machine_word_path() {
                 Uop::LogNot,
             ] {
                 let got: Qn<R, WR> = Qn::<T, W>::un_bv::<R, WR>(op, a, four);
-                assert_eq!(got.to_bv(), ops::un(op, &ba, WR, four), "{op:?} W={W} a={ba}");
+                assert_eq!(
+                    got.to_bv(),
+                    ops::un(op, &ba, WR, four),
+                    "{op:?} W={W} a={ba}"
+                );
             }
             let signed = r.next() & 1 == 1;
             assert_eq!(

@@ -400,7 +400,16 @@ fn bin_known(
 /// value fitted to `w` bits (truncated; the high bits of a narrower natural width are zero), or `None` for the cases
 /// the general path owns (division by zero, a negative signed exponent).
 #[inline]
-pub fn bin_known_fit(op: Bop, x: u128, wa: u32, sa: bool, y: u128, wb: u32, sb: bool, w: u32) -> Option<u128> {
+pub fn bin_known_fit(
+    op: Bop,
+    x: u128,
+    wa: u32,
+    sa: bool,
+    y: u128,
+    wb: u32,
+    sb: bool,
+    w: u32,
+) -> Option<u128> {
     let (r, rw) = bin_known(op, x, wa, sa, y, wb, sb)?;
     Some(r & mask128(rw.min(w).min(128)))
 }

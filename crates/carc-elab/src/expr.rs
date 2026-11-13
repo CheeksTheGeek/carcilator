@@ -1449,6 +1449,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return r;
         }
         match sym.kind() {
+            // An upward name (23.8: a nested module or program naming a variable of an enclosing
+            // module): the variable of another instance, reached like a hierarchical name.
+            YK::Variable | YK::Net if !self.cx.in_class && self.is_other_instance_var(sym) => {
+                self.hier_place(sym, span)
+            }
             YK::Variable | YK::FormalArgument | YK::Net | YK::Iterator => {
                 let Some(dt) = sym.declared_type().or_else(|| sym.value_type()) else {
                     self.unsup(span, "symbol without a type");
@@ -1487,6 +1492,21 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 None
             }
         }
+    }
+
+    /// Is `sym` declared in the body of an instance other than the one being lowered?
+    fn is_other_instance_var(&self, sym: Symbol<'d>) -> bool {
+        let mut cur = sym.parent();
+        while let Some(s) = cur {
+            if s.kind() == YK::InstanceBody {
+                let t = s
+                    .instance_body_parent_instance()
+                    .and_then(|i| self.cx.tree.by_sym.get(&i.id()).copied());
+                return t.is_some_and(|t| t != self.cx.info().rep_inst);
+            }
+            cur = s.parent();
+        }
+        false
     }
 
     /// A variable of module definition `d` used by a class declared in that module: the one

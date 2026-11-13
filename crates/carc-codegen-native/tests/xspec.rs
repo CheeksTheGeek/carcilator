@@ -2421,7 +2421,12 @@ fn implicit_events_on_whole_arrays_wake_on_the_element_read() {
         let d = elaborate_with(&path, four, false);
         let want = interp_x(&d);
         let got = run_generated(&d, if four { "xarrstar4" } else { "xarrstar2" });
-        let line = |o: &str, k: &str| o.lines().find(|l| l.starts_with(k)).unwrap_or("").to_string();
+        let line = |o: &str, k: &str| {
+            o.lines()
+                .find(|l| l.starts_with(k))
+                .unwrap_or("")
+                .to_string()
+        };
         assert_eq!(line(&want.1, "vals"), line(&got.1, "vals"), "four {four}");
         let dn = line(&got.1, "dyn");
         let (a, c, e) = if four { (102, 16, 27) } else { (101, 15, 26) };
@@ -2447,18 +2452,44 @@ fn constant_x_cones_fold_exactly() {
             .unwrap_or_default()
     };
     let on = got(&d);
-    for v in ["w", "one_bit", "a", "m", "d", "xs", "tp"] {
+    for v in ["w", "one_bit", "a", "m", "d", "xs"] {
         assert!(on.iter().any(|n| n == v), "`{v}` must fold: {on:?}");
     }
     for v in ["b", "c", "cnt", "tn", "tc"] {
-        assert!(!on.iter().any(|n| n == v), "`{v}` is written, must not fold: {on:?}");
+        assert!(
+            !on.iter().any(|n| n == v),
+            "`{v}` is written, must not fold: {on:?}"
+        );
+    }
+    // K facts that start at z (`CARC_XCONST_K=1`): `tp` settles z -> 0 and nothing sees a posedge, so it folds; `tn` (negedge) and
+    // `tc` (change) are events at the settle and stay
+    unsafe { std::env::set_var("CARC_XCONST_K", "1") };
+    let with_k = got(&d);
+    unsafe { std::env::remove_var("CARC_XCONST_K") };
+    assert!(with_k.iter().any(|n| n == "tp"), "{with_k:?}");
+    for v in ["tn", "tc"] {
+        assert!(
+            !with_k.iter().any(|n| n == v),
+            "`{v}` fires at the settle: {with_k:?}"
+        );
     }
     let want = interp_x(&d);
     assert!(want.1.contains("a is x"), "{}", want.1);
     let native = run_generated(&d, "xconstfold_on");
     assert_eq!(want, native, "fold on: native differs from the interpreter");
+    unsafe { std::env::set_var("CARC_XCONST_K", "1") };
+    let native_k = run_generated(&d, "xconstfold_k");
+    unsafe { std::env::remove_var("CARC_XCONST_K") };
+    assert_eq!(
+        want, native_k,
+        "fold with K facts: native differs from the interpreter"
+    );
     unsafe { std::env::set_var("CARC_NO_XCONST", "1") };
-    assert!(got(&d).is_empty(), "the switch must restore the old rule: {:?}", got(&d));
+    assert!(
+        got(&d).is_empty(),
+        "the switch must restore the old rule: {:?}",
+        got(&d)
+    );
     let off = run_generated(&d, "xconstfold_off");
     unsafe { std::env::remove_var("CARC_NO_XCONST") };
     assert_eq!(want, off, "fold off: native differs from the interpreter");
@@ -2466,7 +2497,10 @@ fn constant_x_cones_fold_exactly() {
     unsafe { std::env::set_var("CARC_XCONST_UNSAFE", "1") };
     let bad = run_generated(&d, "xconstfold_unsafe");
     unsafe { std::env::remove_var("CARC_XCONST_UNSAFE") };
-    assert_ne!(want, bad, "the unsafe fold of written variables went unnoticed");
+    assert_ne!(
+        want, bad,
+        "the unsafe fold of written variables went unnoticed"
+    );
 }
 
 /// Lane v9-arrwk: `always @(mem[k])` over unpacked arrays of 8, 32, 64, 100 and 200-bit elements, two- and four-state,

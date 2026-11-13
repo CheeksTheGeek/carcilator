@@ -76,6 +76,12 @@ fn xconst_unsafe() -> bool {
     std::env::var_os("CARC_XCONST_UNSAFE").is_some()
 }
 
+/// `CARC_XCONST_K=1` (generation time): also derive settled (K) constants for variables that start at X/z. Off by default:
+/// measured +1.1 % instructions on E902 cmark and +2.1 % on EL2 dhry with it on (F facts alone: -0.04 %, branch misses -9 %).
+fn xconst_k() -> bool {
+    std::env::var_os("CARC_XCONST_K").is_some()
+}
+
 /// Options.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
@@ -425,6 +431,17 @@ fn scan(def: &Definition) -> Scan {
 
 /// Replace the reads of constant variables in the placed ops of `body`; the number replaced.
 fn subst_reads(body: &mut Body, types: &TypeTable, def: &Definition, val: &[Option<Cv>]) -> usize {
+    subst_reads_k(body, types, def, val, false)
+}
+
+/// [`subst_reads`]; with `keep_x` the reads of constants with an X/Z bit stay reads (the rewrite only).
+fn subst_reads_k(
+    body: &mut Body,
+    types: &TypeTable,
+    def: &Definition,
+    val: &[Option<Cv>],
+    keep_x: bool,
+) -> usize {
     let mut n = 0;
     let Body { blocks, values, .. } = body;
     for blk in blocks.iter() {
@@ -433,6 +450,7 @@ fn subst_reads(body: &mut Body, types: &TypeTable, def: &Definition, val: &[Opti
             if let Op::Read(Place::Index(base, _)) = &vd.op
                 && let Place::Var(x) = &**base
                 && let Some(c) = &val[x.index()]
+                && !(keep_x && c.has_unknown())
                 && elem_bits(types, def.vars[*x].ty).is_some_and(|i| i.width == c.width)
                 && types.bits_info(vd.ty).is_some_and(|i| i.width == c.width)
             {
@@ -442,6 +460,7 @@ fn subst_reads(body: &mut Body, types: &TypeTable, def: &Definition, val: &[Opti
             }
             if let Op::Read(Place::Var(x)) = &vd.op
                 && let Some(c) = &val[x.index()]
+                && !(keep_x && c.has_unknown())
                 && types.bits_info(vd.ty).is_some_and(|i| i.width == c.width)
                 && types
                     .bits_info(def.vars[*x].ty)
@@ -777,7 +796,9 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
                     VarKind::Param { .. } => "param".into(),
                     VarKind::Variable { .. } => "var".into(),
                 };
-                *kind_hist.entry((k, sc.nwrites[i].min(3) as usize)).or_insert(0usize) += 1;
+                *kind_hist
+                    .entry((k, sc.nwrites[i].min(3) as usize))
+                    .or_insert(0usize) += 1;
             }
             rep.skipped_kind += 1;
             continue;
@@ -791,7 +812,14 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
         }
         let c = match v.init {
             // a four-state net starts at z (the interpreter's cell), driven or not (LRM 6.6)
-            None if matches!(v.kind, VarKind::Net { resolution: Resolution::Wire, .. }) && bi.four_state => {
+            None if matches!(
+                v.kind,
+                VarKind::Net {
+                    resolution: Resolution::Wire,
+                    ..
+                }
+            ) && bi.four_state =>
+            {
                 let mut z = Cv::zero(bi.width);
                 z.value.iter_mut().for_each(|x| *x = u64::MAX);
                 z.unknown.iter_mut().for_each(|x| *x = u64::MAX);
@@ -926,7 +954,8 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
             let ini = init[v].as_ref().unwrap();
             let mut all_init = true;
             let mut kc: Option<Cv> = None;
-            let mut k_ok = k_elig[v] && !sc.writers[v].is_empty();
+            let mut k_ok =
+                k_elig[v] && !sc.writers[v].is_empty() && !(ini.has_unknown() && !xconst_k());
             for &b in &sc.writers[v] {
                 let ev = contrib[b]
                     .as_ref()
@@ -1014,7 +1043,11 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
             shown += 1;
             let mut why = Vec::new();
             for &b in &sc.writers[v] {
-                for w in contrib[b].as_ref().into_iter().flat_map(|e| e.writes.iter()) {
+                for w in contrib[b]
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|e| e.writes.iter())
+                {
                     if w.var == v {
                         why.push(format!(
                             "body{b}:{}{}",
@@ -1048,9 +1081,18 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
                                 ),
                                 o => format!("{o:?}"),
                             };
-                            eprintln!("carc-seqconst-body b{b} blk{} v{}: {}", bi.index(), vid.index(), &txt[..txt.len().min(200)]);
+                            eprintln!(
+                                "carc-seqconst-body b{b} blk{} v{}: {}",
+                                bi.index(),
+                                vid.index(),
+                                &txt[..txt.len().min(200)]
+                            );
                         }
-                        eprintln!("carc-seqconst-body b{b} blk{} term {:?}", bi.index(), blk.term);
+                        eprintln!(
+                            "carc-seqconst-body b{b} blk{} term {:?}",
+                            bi.index(),
+                            blk.term
+                        );
                     }
                 }
             }
@@ -1140,6 +1182,7 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
     }
 
     // -- rewrite --------------------------------------------------------------------------------
+    let keep_x = std::env::var_os("CARC_XCONST_KEEP_READS").is_some();
     let mut d2 = d.clone();
     let is_const: Vec<bool> = (0..nv).map(|i| val[i].is_some()).collect();
     let mut removed_writes = 0usize;
@@ -1177,7 +1220,7 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
                     let mut k = 0;
                     if !pinned[bi] {
                         let mut trial = body.clone();
-                        let n = subst_reads(&mut trial, types, def, &val);
+                        let n = subst_reads_k(&mut trial, types, def, &val, keep_x);
                         if n > 0 {
                             let o = OptOptions {
                                 parallel: false,
@@ -1193,7 +1236,7 @@ pub fn run(d: &Design, opts: &Options) -> Option<Out> {
                     }
                     k
                 } else {
-                    subst_reads(body, types, def, &val)
+                    subst_reads_k(body, types, def, &val, keep_x)
                 };
                 let changed = rm > 0 || n > 0;
                 if changed && !pinned[bi] {

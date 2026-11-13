@@ -36,6 +36,9 @@ changes), 440 K thread activations (about a quarter from the four cache RAM thre
 | 2 | an element store of event-driven code to a waited-on array that no static unit writes reports that element (`arr_sync_e<v>`), not a scan of the array | `fast.rs arr_sync_call`, `stat.rs`, `body.rs`, `body/dynq.rs` | `CARC_NO_ELEM_SYNC=1` | `event_driven_element_stores_report_their_element` (`xarrelem.sv`) |
 | 3 | arrays of wide four-state elements that an `initial` loop zeroes stay native fields: OpenPiton's `l15.dtag/dcache`, `l2_tag/l2_data` RAMs become static units | `stat.rs quad_native_set` | `CARC_NO_WIDE_ARR_EVENTS=1` | `wide_four_state_arrays_touched_by_an_initial_loop_stay_native` (`xwidearr.sv`: 5 static / 2 dynamic units with the rule, 2 / 5 without) |
 
+Change 3 exposed two latent defects of wide two-plane array elements that no event-driven code had reached before (found by the full `xspec` run, `psel_unpacked_array_elements` and `level_events_on_array_elements_of_every_width` red): the fast body's store of a part select
+partly outside a 200-bit element dropped the whole write instead of the bits outside (`fast.rs store_kw`: the guard now tests for any overlap, `w_ins` clips; LRM 11.5.1), and the waiters' sample / notification of a wide two-plane element cast the limb array to `u128` (`bvq(qw, x as u128)`; now `qf_bv`).
+
 Left dynamic: `l2_state` (two clocked ports write one array: Conflict, as in two-state), the testbench monitors, DPI, clock generators.
 
 ## 3. Measurements (OpenPiton 1x1, harness flags, native only)
@@ -65,3 +68,5 @@ Harness runs (`NATIVE_ONLY=1`, full tests, CPU seconds user+sys beside the refer
 
 The target (below Verilator two-state) is not met: per iteration 71.2 M against 54.3 M; boot is now below Verilator (0.81 G against 0.99 G). What is left, per the profile: `static_eval` (another lane), the X slow sequences (`dc_x` + `_s`, 15 % of the instructions, 338 symbols, none above 0.6 %), the fast path's own four-state machinery
 (entry tests, output compares and snapshots), and IPC.
+
+Gates (after the last edit): `cargo fmt --all --check`, `cargo clippy --workspace --exclude carc-passes --exclude carc-ast --exclude carc-emit --exclude carc-sched --all-targets --release -- -D warnings` clean, `CARC_XB_CHECK=1 cargo test --release --no-fail-fast -p carc-codegen-native`: every test binary ok (xspec 139 passed).

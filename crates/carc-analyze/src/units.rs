@@ -98,6 +98,11 @@ pub struct Unit {
     pub writes: AccessSet,
     /// The non-blocking subset.
     pub writes_nba: AccessSet,
+    /// The blocking subset (`writes` minus `writes_nba` cannot tell bits written both ways apart).
+    pub writes_blk: AccessSet,
+    /// What the unit reads as data: `reads` without the cells it only waits on (the event
+    /// controls and wait conditions of its body).
+    pub reads_data: AccessSet,
     /// The bits a combinational process assigns (blocking) on every path of its body; empty for
     /// other units. A unit that writes more than this may keep state (a latch).
     pub must_writes: AccessSet,
@@ -147,6 +152,8 @@ impl Unit {
             trigger: self.trigger.map_slots(f),
             writes: self.writes.map_slots(f),
             writes_nba: self.writes_nba.map_slots(f),
+            writes_blk: self.writes_blk.map_slots(f),
+            reads_data: self.reads_data.map_slots(f),
             must_writes: self.must_writes.map_slots(f),
             temps: self.temps.map_slots(f),
             covered: self.covered.map_slots(f),
@@ -221,7 +228,22 @@ pub(crate) fn entry_wait(body: &Body) -> Option<(&EventExpr, BlockId)> {
 /// Analyse one process.
 pub fn analyze_proc(env: Env<'_>, sums: &Summaries, p: &Process, id: ProcId) -> Unit {
     let body = &env.d.defs[env.def].bodies[p.body];
-    let fp = scan_body(env, Ctx::Def, body, sums);
+    let mut fp = scan_body(env, Ctx::Def, body, sums);
+    // A Preponed/Observed/Reactive/Postponed process wakes on its explicit event, which is not a
+    // wait of its body: the footprint does not see it. It observes the event cells all the same
+    // (dead-logic elimination must keep the combinational step that drives a gated clock a
+    // Reactive assertion waits on; the old lowering of an assertion on a latch-gated clock
+    // reported nothing natively, lane v9-svast3). Only `reads` grows: not the data reads.
+    if matches!(
+        p.kind,
+        ProcKind::Preponed | ProcKind::Observed | ProcKind::Reactive | ProcKind::Postponed
+    ) && let Sensitivity::Explicit(ev) = &p.sens
+    {
+        for w in event_watches(env, Ctx::Def, body, ev, sums) {
+            fp.reads_direct = fp.reads_direct.union(&w.acc).union(&w.iff_reads);
+            fp.reads_nd = fp.reads_nd.union(&w.acc).union(&w.iff_reads);
+        }
+    }
     let mut watches: Vec<Watch> = Vec::new();
     let class = match p.kind {
         ProcKind::ContAssign => UnitClass::Comb,
@@ -410,6 +432,8 @@ fn finish_unit(
         trigger,
         writes,
         writes_nba: fp.writes_n.clone(),
+        writes_blk: fp.writes_b.clone(),
+        reads_data: fp.reads_trig.union(&fp.reads_fn).union(&fp.reads_task),
         must_writes: AccessSet::new(),
         temps: AccessSet::new(),
         covered: AccessSet::new(),

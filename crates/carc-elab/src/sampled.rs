@@ -25,6 +25,11 @@ pub(crate) struct PastReq<'d> {
     /// The gating expression of `$past(e, n, gate)`: the chain advances only at ticks where it is
     /// true (IEEE 1800-2023 16.9.3).
     pub gate: Option<Expression<'d>>,
+    /// The chain belongs to a static concurrent assertion (`Lower::live_sampled`): it reads `expr`
+    /// itself and advances in the clocked group of its clock, with the pre-edge values.
+    pub live: bool,
+    /// The module item that requested the chain (the static assertion it belongs to).
+    pub owner: usize,
 }
 
 /// Per-definition state of the sampled-value lowering.
@@ -210,6 +215,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             vars,
             ty,
             gate,
+            live: self.live_sampled,
+            owner: self.cx.item_idx,
         });
         Some(self.b.read(Place::Var(last), ty))
     }
@@ -432,13 +439,22 @@ pub(crate) fn finish_samples<'d>(
     let mut done = 0;
     // Lowering a chain can ask for more helpers (a nested `$past`), so loop until stable.
     while done < cx.samp.pasts.len() {
-        let (expr, clock, vars, ty, gate) = {
+        let (expr, clock, vars, ty, gate, live, owner) = {
             let r = &cx.samp.pasts[done];
-            (r.expr, r.clock.clone(), r.vars.clone(), r.ty, r.gate)
+            (
+                r.expr,
+                r.clock.clone(),
+                r.vars.clone(),
+                r.ty,
+                r.gate,
+                r.live,
+                r.owner,
+            )
         };
         done += 1;
         let b = BodyBuilder::new(types);
         let mut lw = Lower::new(cx, b);
+        lw.live_sampled = live;
         let mut prev = lw.sampled_expr(expr);
         prev = lw.fit(prev, ty);
         // With a gating expression the chain advances only at the ticks where the gate (sampled)
@@ -462,11 +478,14 @@ pub(crate) fn finish_samples<'d>(
         let body = lw.b.finish();
         // Assertions evaluate in the Reactive region (after Active and NBA), so the chain advances
         // there too: its non-blocking writes land after the assertions of this tick have read it.
-        let kind = if cx.lrm_assertions() {
+        let kind = if cx.lrm_assertions() && !live {
             ProcKind::Reactive
         } else {
             ProcKind::Always
         };
+        if live {
+            cx.sva_chains.push((owner, carc_ir::id(out.procs.len())));
+        }
         push_proc(out, kind, Sensitivity::Explicit(clock), body);
     }
     // Clocked covergroups: one process per type samples the instances this module instance built.

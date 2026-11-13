@@ -26,7 +26,13 @@ fn elaborate_src(name: &str, src: &str) -> carc_ir::Design {
     let mut diag = carc_util::Diag::new_buffered();
     let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
+    // The batch is the event-kernel lowering of assertions (one Reactive waiter per clock); a static
+    // assertion (`disable iff` included since v9-svast3) reports from a process of its own that
+    // the clocked unit wakes, which the LRM orders freely against the batch (4.4.2.5). This test is
+    // about the batch.
+    unsafe { std::env::set_var("CARC_NO_SVA_STATIC", "1") };
     let mut d = carc_elab::elaborate(&sd, &mut diag);
+    unsafe { std::env::remove_var("CARC_NO_SVA_STATIC") };
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
     carc_opt::optimize(&mut d, &carc_opt::Options::default());
     carc_ir::verify(&d).expect("verifies");

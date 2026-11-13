@@ -7,6 +7,7 @@
 //! elaboration (see `expr.rs`), which keeps the interpreter's packed-view logic out of the path.
 
 use carc_ir::{Const, ConstBits, Range, TypeId, TypeTable};
+use std::collections::HashMap;
 use sv_lang::{ConstantValue, SVInt, Type};
 
 /// The value domain a design is elaborated in (design-v2 section 3.2).
@@ -74,6 +75,12 @@ pub(crate) struct Mode {
     /// With `nets4`: the nets and processes that can carry Z (`crate::zset`). `None` keeps every
     /// net four-state.
     pub z: Option<&'static crate::zset::ZSet>,
+    /// Static concurrent assertions the whole-design check refused: the module items, per instance
+    /// (`carc_analyze::svastatic`); the instance gets a definition that lowers them with the
+    /// Preponed shadows.
+    pub sva_deny: Option<&'static HashMap<usize, Vec<usize>>>,
+    /// The static lowering is off for the whole design (VPI can write any variable in any region).
+    pub sva_off: bool,
 }
 
 impl Mode {

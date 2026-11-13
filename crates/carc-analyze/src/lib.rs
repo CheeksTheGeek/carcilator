@@ -30,6 +30,8 @@ pub mod global;
 pub mod graph;
 pub mod layout;
 pub mod slots;
+pub mod svaeval;
+pub mod svastatic;
 pub mod units;
 pub mod xfree;
 

@@ -259,6 +259,9 @@ pub(crate) struct DefInfo<'d> {
     pub neg_warn: Option<VarId>,
     /// Input ports with a module input port delay: `(name, port variable, delayed copy, type)`.
     pub spec_in: Vec<(String, VarId, VarId, TypeId)>,
+    /// Items whose concurrent assertion keeps the Preponed shadows: the whole-design check refused
+    /// the static lowering in the instances of this definition (`svastatic`).
+    pub sva_deny: Vec<usize>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -308,6 +311,8 @@ struct DefOut {
     /// Variables a procedural assignment drives with Z, by path from the definition (`zset`).
     ptv: Vec<(Option<carc_ir::HierPath>, VarId)>,
     pkg_calls: Vec<(PkgId, FuncId)>,
+    /// The static concurrent assertions of the definition: item and family processes.
+    sva_sites: Vec<(usize, Vec<carc_ir::ProcId>, Option<VarId>)>,
 }
 
 pub(crate) fn time_exp(u: sv_lang::TimeUnit, magnitude: u8) -> i8 {
@@ -1075,7 +1080,18 @@ impl<'d> P1<'d> {
             .instance_definition()
             .map(|d| d.name().to_string())
             .unwrap_or_else(|| sym.name().to_string());
-        let sig = hier_sig(sym, body);
+        let mut sig = hier_sig(sym, body);
+        // An instance whose static assertions the whole-design check refused gets a definition of
+        // its own (the same body, lowered with the Preponed shadows for those assertions).
+        let denied: Vec<usize> = self
+            .mode
+            .sva_deny
+            .and_then(|m| m.get(&self.out.insts.len()))
+            .cloned()
+            .unwrap_or_default();
+        if !denied.is_empty() {
+            sig.push(format!("\u{1}svadeny{denied:?}"));
+        }
         let found = self
             .buckets
             .get(&defname)
@@ -1149,6 +1165,7 @@ impl<'d> P1<'d> {
                     negc: Vec::new(),
                     neg_warn: None,
                     spec_in: Vec::new(),
+                    sva_deny: denied.clone(),
                 });
                 (i, true)
             }
@@ -2360,8 +2377,10 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
         time_override: opts.time_override,
         nets4: false,
         z: None,
+        sva_deny: None,
+        sva_off: opts.vpi,
     };
-    let (d, mut msgs, tristate, seeds) = elaborate_in(design, opts, mode);
+    let (d, mut msgs, tristate, seeds, sites) = elaborate_in(design, opts, mode);
     let _ = tristate;
     let tri_msgs = crate::tricheck::check(design, opts.lrm_strength);
     if tristate && !mode.four_state {
@@ -2381,12 +2400,93 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
             z: Some(z),
             ..mode
         };
-        let (d, mut m2, ..) = elaborate_in(design, opts, m);
-        m2.extend(tri_msgs);
-        return (d, m2);
+        let (d, mut m2, _, _, sites) = elaborate_in(design, opts, m);
+        m2.extend(tri_msgs.iter().cloned());
+        return sva_whole_design_check(design, opts, m, d, m2, sites, &tri_msgs);
     }
-    msgs.extend(tri_msgs);
-    (d, msgs)
+    msgs.extend(tri_msgs.iter().cloned());
+    sva_whole_design_check(design, opts, mode, d, msgs, sites, &tri_msgs)
+}
+
+/// The static concurrent assertions (`assertion.rs`, `docs/spikes/v9-svast2.md`) read the
+/// variables themselves at the clock edge, which is the Preponed value (16.5.1) only if no writer
+/// can change them earlier in the time step. That depends on every instance's writers, so it is
+/// decided here, on the elaborated design (`carc_analyze::svastatic`); the assertions it refuses are
+/// elaborated again with the shadow lowering.
+fn sva_whole_design_check(
+    design: &sv_lang::Design,
+    opts: ElabOptions,
+    mode: Mode,
+    d: Design,
+    msgs: Vec<Msg>,
+    sites: Vec<carc_analyze::svastatic::StaticSite>,
+    tri_msgs: &[Msg],
+) -> (Design, Vec<Msg>) {
+    // CARC_SVA_UNSAFE_NO_CHECK: the check is skipped (the reducers of `svastatic.rs` prove they
+    // turn red without it).
+    if sites.is_empty()
+        || msgs.iter().any(|m| m.diag.is_none())
+        || std::env::var_os("CARC_SVA_UNSAFE_NO_CHECK").is_some()
+    {
+        return (d, msgs);
+    }
+    let ao = carc_analyze::AnalysisOptions {
+        arcs: false,
+        ..Default::default()
+    };
+    let a = carc_analyze::analyze_design(&d, ao);
+    // Never silently wrong: if the analysis itself fails, every static assertion keeps the shadows.
+    let bad = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        carc_analyze::svastatic::unsound_sites(&d, &a, &sites)
+    }))
+    .unwrap_or_else(|_| {
+        eprintln!("sva: the whole-design check failed internally; every static assertion keeps the Preponed shadows");
+        let mut all = Vec::new();
+        for s in &sites {
+            for (iid, inst) in d.insts.iter_enumerated() {
+                if inst.def == s.def {
+                    all.push((iid, s.item));
+                }
+            }
+        }
+        all
+    });
+    drop(a);
+    if std::env::var_os("CARC_SVA_DEBUG").is_some() {
+        eprintln!(
+            "sva: {} static assertions, {} refused by the whole-design check",
+            sites.len(),
+            bad.len()
+        );
+    }
+    if bad.is_empty() {
+        return (d, msgs);
+    }
+    drop(d);
+    let m = if mode.z.is_some() {
+        // The Z sets are keyed by the definition numbers of the pass that computed them, which a
+        // split of definitions would change: no static assertion at all.
+        Mode {
+            sva_off: true,
+            ..mode
+        }
+    } else {
+        let mut deny: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (inst, item) in bad {
+            deny.entry(inst.index()).or_default().push(item);
+        }
+        for v in deny.values_mut() {
+            v.sort_unstable();
+            v.dedup();
+        }
+        Mode {
+            sva_deny: Some(Box::leak(Box::new(deny))),
+            ..mode
+        }
+    };
+    let (d2, mut m2, ..) = elaborate_in(design, opts, m);
+    m2.extend(tri_msgs.iter().cloned());
+    (d2, m2)
 }
 
 /// One elaboration in `mode`; the flag is true when the design has tri-state constructs, and the
@@ -2395,7 +2495,13 @@ fn elaborate_in(
     design: &sv_lang::Design,
     opts: ElabOptions,
     mode: Mode,
-) -> (Design, Vec<Msg>, bool, crate::zset::ZSeeds) {
+) -> (
+    Design,
+    Vec<Msg>,
+    bool,
+    crate::zset::ZSeeds,
+    Vec<carc_analyze::svastatic::StaticSite>,
+) {
     let mut p = P1 {
         mode,
         tristate: false,
@@ -2536,6 +2642,7 @@ fn elaborate_in(
     let mut conns: Vec<Vec<Vec<PortBinding>>> = Vec::new();
     let mut pkg_calls: Vec<(PkgId, FuncId)> = Vec::new();
     let mut newdefs = carc_ir::IndexVec::new();
+    let mut sva: Vec<carc_analyze::svastatic::StaticSite> = Vec::new();
     let mut zseeds = crate::zset::ZSeeds {
         decl: std::mem::take(&mut p.z_decl),
         procs: std::mem::take(&mut p.z_items),
@@ -2544,6 +2651,14 @@ fn elaborate_in(
         ptv_raw: Vec::new(),
     };
     for (di, o) in outs.into_iter().enumerate() {
+        sva.extend(o.sva_sites.iter().map(|(item, procs, dis)| {
+            carc_analyze::svastatic::StaticSite {
+                def: carc_ir::id(di),
+                item: *item,
+                procs: procs.clone(),
+                dis: *dis,
+            }
+        }));
         zseeds.procs.extend(o.z_lit.iter().map(|i| (di, *i)));
         zseeds
             .ptv_raw
@@ -2662,7 +2777,7 @@ fn elaborate_in(
     }
     p.out.files.files = files;
     p.out.assert_scoped = p.out.scan_assert_scoped();
-    (p.out, msgs, saw_z, zseeds)
+    (p.out, msgs, saw_z, zseeds, sva)
 }
 
 /// A `tri0`/`tri1` net declared on a child's `inout` port pulls the net the port shares storage
@@ -2823,6 +2938,14 @@ fn build_def<'d>(
         dis_clears: Vec::new(),
         async_aborts: Vec::new(),
         hoisted: Vec::new(),
+        sva_p2: Vec::new(),
+        sva_pend: None,
+        sva_phase2: None,
+        blk_written: None,
+        item_idx: 0,
+        sva_cur_static: false,
+        sva_cur_dis: None,
+        sva_chains: Vec::new(),
         deferred: Vec::new(),
         deferred_labels: Default::default(),
         cyc_applied: Default::default(),
@@ -2967,13 +3090,25 @@ fn build_def<'d>(
     }
     // Processes.
     let mut z_lit = Vec::new();
+    // Static concurrent assertions: item and the processes of the family (`svastatic`).
+    let mut sva_sites: Vec<(usize, Vec<carc_ir::ProcId>, Option<VarId>)> = Vec::new();
     for (idx, it) in info.items.iter().enumerate() {
         cx.item_z = mode.z.is_none_or(|z| z.procs.contains(&(me, idx)));
         cx.proc_item = matches!(it, Item::Proc(_));
         let saw_before = std::mem::replace(&mut cx.saw_z, false);
         cx.drv_redirect = info.user_drv.get(&idx).cloned();
+        cx.item_idx = idx;
+        cx.sva_cur_static = false;
+        cx.sva_cur_dis = None;
         let (kind, mut sens, mut body) = lower_item(&mut cx, &mut types, it);
         cx.drv_redirect = None;
+        if std::mem::take(&mut cx.sva_cur_static) {
+            sva_sites.push((
+                idx,
+                vec![carc_ir::id::<carc_ir::ProcId>(def.procs.len())],
+                cx.sva_cur_dis.take(),
+            ));
+        }
         if kind == ProcKind::Always
             && matches!(sens, Sensitivity::Implicit)
             && cx.mode.lrm_strict
@@ -3014,6 +3149,15 @@ fn build_def<'d>(
             body: bid,
             loc: SrcLoc::NONE,
         });
+        for (ev, body2) in std::mem::take(&mut cx.sva_p2) {
+            let bid2 = def.bodies.push(body2);
+            def.procs.push(Process {
+                kind: ProcKind::Reactive,
+                sens: Sensitivity::Explicit(ev),
+                body: bid2,
+                loc: SrcLoc::NONE,
+            });
+        }
     }
     lower_seq_events(&mut cx, &mut types, &mut def);
     // Expressions used as events: a process that keeps a hidden variable equal to each.
@@ -3239,9 +3383,15 @@ fn build_def<'d>(
     );
     lower_seq_events(&mut cx, &mut types, &mut def);
     crate::sampled::finish_samples(&mut cx, &mut types, &mut def);
+    for (owner, p) in std::mem::take(&mut cx.sva_chains) {
+        if let Some(s) = sva_sites.iter_mut().find(|s| s.0 == owner) {
+            s.1.push(p);
+        }
+    }
     crate::codecov::finish(&mut cx, &mut types, &mut def, me, tree);
     let ptv = std::mem::take(&mut cx.ptv);
     DefOut {
+        sva_sites,
         def,
         types,
         conns,
@@ -3439,6 +3589,14 @@ fn build_pkg<'d>(
         dis_clears: Vec::new(),
         async_aborts: Vec::new(),
         hoisted: Vec::new(),
+        sva_p2: Vec::new(),
+        sva_pend: None,
+        sva_phase2: None,
+        blk_written: None,
+        item_idx: 0,
+        sva_cur_static: false,
+        sva_cur_dis: None,
+        sva_chains: Vec::new(),
         deferred: Vec::new(),
         deferred_labels: Default::default(),
         cyc_applied: Default::default(),
@@ -4053,6 +4211,7 @@ fn lower_proc<'d>(
         // IEEE 1800-2023 16.14.1: the action blocks run in the Reactive region, with current values.
         if kind == ProcKind::Always && lw.cx.lrm_assertions() {
             kind = ProcKind::Reactive;
+            lw.sva_site = true;
         }
     } else if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion
         && lw.clock.is_none()
@@ -4064,6 +4223,7 @@ fn lower_proc<'d>(
         sens = Sensitivity::Explicit(lw.assertion_union_clock(asrt, &ev, false).unwrap_or(ev));
         if kind == ProcKind::Always && lw.cx.lrm_assertions() {
             kind = ProcKind::Reactive;
+            lw.sva_site = true;
         }
     }
     // A module-level deferred immediate assertion (`assert #0 (c);`) arrives as an `always`
@@ -4079,6 +4239,7 @@ fn lower_proc<'d>(
     // `@(posedge clk iff en)`: the body runs only when the guard holds as the event fires. An
     // assertion reads the guard as the preponed (sampled) value.
     if let Some(g) = lw.event_guard.take() {
+        lw.no_static_sva = true;
         let at_event = asrt.kind() != sv_lang_kinds::StatementKind::ConcurrentAssertion
             && std::env::var_os("CARC_NO_IFF_AT_EVENT").is_none()
             && matches!(sens, Sensitivity::Explicit(_));
@@ -4116,7 +4277,54 @@ fn lower_proc<'d>(
         lw.cov_site(crate::codecov::SiteKind::ProcEnd, whole.source_range(), 0);
         lw.b.ret(None);
     }
-    (kind, sens, lw.b.finish())
+    // An assertion that built nothing is an empty clocked process, which the static schedule drops.
+    if lw.sva_dropped && kind == ProcKind::Reactive {
+        kind = ProcKind::Always;
+    }
+    let body = lw.b.finish();
+    // A concurrent assertion lowered as a static clocked unit (`assertion.rs`): the unit is an
+    // ordinary clocked process, and the fail action runs in a Reactive process of its own, woken
+    // by the unit when an attempt fails (16.14.1).
+    if let Some(p) = lw.cx.sva_pend.take() {
+        let clock = lw.clock.clone();
+        let wake = p.wake;
+        let dis_var = p.dis.as_ref().map(|d| d.var);
+        let mut lw2 = Lower::new(cx, BodyBuilder::new(types));
+        lw2.expr4 = lw2.cx.expr4_item();
+        lw2.clock = clock;
+        lw2.cx.sva_phase2 = Some(p);
+        lw2.start_epoch(st);
+        lw2.stmt(st);
+        if lw2.cx.sva_phase2.is_some() {
+            // Never silently: the unit would run and no failure would be reported.
+            lw2.unsup(
+                st.source_range(),
+                "internal: the reporting process of a static assertion was not built",
+            );
+        }
+        if !lw2.terminated {
+            lw2.b.ret(None);
+        }
+        let body2 = lw2.b.finish();
+        cx.sva_phase2 = None;
+        let mut terms = vec![carc_ir::EventTerm {
+            edge: carc_ir::Edge::Change,
+            place: Place::Var(wake),
+            iff: None,
+        }];
+        // `disable iff`: the condition rising also wakes it, to clear the attempts (16.12.14)
+        if let Some(dv) = dis_var {
+            terms.push(carc_ir::EventTerm {
+                edge: carc_ir::Edge::Pos,
+                place: Place::Var(dv),
+                iff: None,
+            });
+        }
+        let ev = carc_ir::EventExpr { terms };
+        cx.sva_p2.push((ev, body2));
+        kind = ProcKind::Always;
+    }
+    (kind, sens, body)
 }
 
 /// The alias variable of `info`'s own interface port that stands for member `member` of the

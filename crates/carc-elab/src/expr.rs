@@ -77,6 +77,26 @@ pub(crate) struct Cx<'a, 'd> {
     pub async_aborts: Vec<AsyncAbort<'d>>,
     /// Procedural concurrent assertions to lower as processes of their own (`concurrent_assert`).
     pub hoisted: Vec<Hoisted<'d>>,
+    /// The pending-report variables of the concurrent assertion that was just lowered as a static
+    /// clocked unit (`assertion.rs`, `docs/spikes/v9-svast.md`); `lower_proc` then builds the
+    /// Reactive reporting process from it.
+    pub sva_pend: Option<SvaPend<'d>>,
+    /// Reporting processes of static assertions, built while a process was lowered.
+    pub sva_p2: Vec<(carc_ir::EventExpr, carc_ir::Body)>,
+    /// Set while the reporting process of such an assertion is lowered.
+    pub sva_phase2: Option<SvaPend<'d>>,
+    /// Symbols that some procedural block of this definition assigns with a blocking assignment
+    /// (computed on first use): an assertion reading one of them keeps the Preponed shadow.
+    pub blk_written: Option<HashSet<SymbolId>>,
+    /// The module item being lowered (the elaborator's key of a static assertion, with `me`).
+    pub item_idx: usize,
+    /// The item just lowered became a static clocked unit (`lower_proc`).
+    pub sva_cur_static: bool,
+    /// The hidden `disable iff` variable of the static assertion just lowered (`SvaDis`).
+    pub sva_cur_dis: Option<carc_ir::VarId>,
+    /// Processes of static assertion families that are not the item's own process: the live
+    /// sampled-value chains, by the item that requested them.
+    pub sva_chains: Vec<(usize, carc_ir::ProcId)>,
     /// Deferred assertions (`assert #0`, `assert final`) lowered so far: `defs` builds the process
     /// that runs their reports in the Reactive (or Postponed) region.
     pub deferred: Vec<DeferredSite<'d>>,
@@ -237,6 +257,54 @@ pub(crate) struct ForceSite<'d> {
     pub assign: bool,
 }
 
+/// A pending-report variable and its type.
+pub(crate) type PendVar = (carc_ir::VarId, TypeId);
+
+/// The hand-off of a static concurrent assertion to its Reactive reporting process: the clocked
+/// unit stores what went wrong at a tick here (non-blocking, only when an attempt fails) and bumps
+/// `wake`; the Reactive process runs the fail action block per failing attempt (16.14.1).
+#[derive(Clone)]
+pub(crate) struct SvaPend<'d> {
+    pub wake: carc_ir::VarId,
+    pub implication: bool,
+    pub attempt_bads: bool,
+    pub bads: Vec<PendVar>,
+    pub fail_vec: Option<(PendVar, u32)>,
+    pub bad_n: Option<PendVar>,
+    pub bad_mult: Option<Vec<PendVar>>,
+    pub replay: Option<Vec<PendVar>>,
+    pub fail: Option<sv_lang::Statement<'d>>,
+    pub sp: SourceSpan,
+    pub dir: u8,
+    /// The pass action and what decides it (the outcome of the engine at the tick): only when the
+    /// assertion has a pass action or is a cover directive.
+    pub pass: Option<sv_lang::Statement<'d>>,
+    pub kind: Option<sv_lang::AssertionKind>,
+    pub is_cover: bool,
+    pub user: Option<u64>,
+    pub matched: Option<PendVar>,
+    pub vacuous: Option<PendVar>,
+    pub matched_vec: Option<(PendVar, u32)>,
+    pub matched_n: Option<PendVar>,
+    pub pass_n: Option<PendVar>,
+    /// `disable iff`: the reporting process also clears the attempts when the condition holds.
+    pub dis: Option<SvaDis>,
+}
+
+/// What the reporting process of a static assertion with `disable iff` needs (IEEE 1800-2023 16.12:
+/// the condition reads current values, so it is evaluated in the Reactive region, not by the clocked
+/// unit).
+#[derive(Clone)]
+pub(crate) struct SvaDis {
+    /// The hidden variable that follows the condition (a combinational process).
+    pub var: carc_ir::VarId,
+    /// The attempt state, cleared while the condition holds.
+    pub state: Vec<(carc_ir::VarId, u32)>,
+    /// The value of the wake counter this process last acted on: a wake caused by the condition
+    /// alone must not report the previous tick's outcome again.
+    pub seen: carc_ir::VarId,
+}
+
 /// A procedural concurrent assertion run by a clocked process of its own.
 pub(crate) struct Hoisted<'d> {
     pub stmt: sv_lang::Statement<'d>,
@@ -259,6 +327,9 @@ pub(crate) struct DisClear<'d> {
     /// The `default disable iff` condition of the scope.
     pub default: Option<crate::defdis::DisExpr<'d>>,
     pub state: Vec<(carc_ir::VarId, u32)>,
+    /// A static assertion (`SvaDis`): the process only keeps this variable equal to the condition;
+    /// the reporting process clears the attempts.
+    pub dis_var: Option<carc_ir::VarId>,
 }
 
 impl Cx<'_, '_> {
@@ -433,6 +504,17 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub vif_dispatch: Option<(ValueId, usize)>,
     /// Variables read through their sampled shadow (`$sampled`, the value side of `$past`).
     pub sampled: bool,
+    /// Sampled reads (`sampled`) read the variable itself, not its Preponed shadow: the assertion
+    /// is a static clocked unit that runs with the pre-edge values (`assertion.rs`).
+    pub live_sampled: bool,
+    /// A guarded clocking event (`@(posedge clk iff en)`) was lowered before the assertion.
+    pub no_static_sva: bool,
+    /// The process being lowered is a module-level concurrent assertion (`lower_proc`): the only
+    /// shape that may become a static clocked unit with a Reactive reporting process.
+    pub sva_site: bool,
+    /// `concurrent_assert` built nothing (a `restrict`, an X check on two-state storage): the
+    /// process is an empty clocked one, not a Reactive process the kernel wakes at every tick.
+    pub sva_dropped: bool,
     /// Values of the assertion local variables a sequence boolean reads (`sva.rs` binds them for
     /// the tick distance since their assignment).
     pub assert_locals: HashMap<SymbolId, ValueId>,
@@ -527,6 +609,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             pattern_wild: false,
             vif_dispatch: None,
             sampled: false,
+            live_sampled: false,
+            no_static_sva: false,
+            sva_site: false,
+            sva_dropped: false,
             assert_locals: HashMap::new(),
             cur_assert: None,
             defuture: None,
@@ -1440,7 +1526,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         } else if let Some(&v) = self.cx.info().var_of.get(&id) {
             let ty = self.var_ty(v);
-            if self.sampled {
+            if self.sampled && !self.live_sampled {
                 return Some((Place::Var(self.cx.shadow_of(v)), ty));
             }
             return Some((Place::Var(v), ty));
@@ -2486,11 +2572,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 match self.hier_place(sym, sp) {
                     // Sampled reads (assertions, IEEE 1800-2023 16.5.1) of another instance's
                     // variable go through a Preponed shadow, as those of a local one do.
-                    Some((Place::Hier(path, v), pty)) if self.sampled && self.cx.samp.enabled => {
+                    Some((Place::Hier(path, v), pty))
+                        if self.sampled && !self.live_sampled && self.cx.samp.enabled =>
+                    {
                         let sh = self.cx.hier_shadow_of(&path, v, pty);
                         self.b.read(Place::Var(sh), pty)
                     }
-                    Some((Place::Var(v), pty)) if self.sampled && self.cx.samp.enabled => {
+                    Some((Place::Var(v), pty))
+                        if self.sampled && !self.live_sampled && self.cx.samp.enabled =>
+                    {
                         let sh = self.cx.shadow_of(v);
                         self.b.read(Place::Var(sh), pty)
                     }

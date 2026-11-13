@@ -755,6 +755,47 @@ pub(crate) const XMARK: &str = "/*XS";
 /// End of a store's X-present check (a comment).
 pub(crate) const XEND: &str = "/*XE*/";
 
+/// Start of the shadow-X check of a non-blocking store into a split shadow in a fast body: `/*XN<var>*/` up to [`NBEND`].
+pub(crate) const NBMARK: &str = "/*XN";
+/// End of a shadow-X check (a comment).
+pub(crate) const NBEND: &str = "/*XNE*/";
+
+/// The variables whose shadow-X checks `text` holds (see [`NBMARK`]).
+pub(crate) fn nbmarked(text: &str) -> BTreeSet<usize> {
+    let mut r = BTreeSet::new();
+    let mut rest = text;
+    while let Some(p) = rest.find(NBMARK) {
+        rest = &rest[p + NBMARK.len()..];
+        let n: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(v) = n.parse::<usize>() {
+            r.insert(v);
+        }
+    }
+    r
+}
+
+/// `text` with the shadow-X checks of the variables in `drop` cut out (the caller tests their `nb` bits); the marks of the others
+/// are removed and their checks stay.
+pub(crate) fn strip_nbmarks(text: &str, drop: &BTreeSet<usize>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(p) = rest.find(NBMARK) {
+        out.push_str(&rest[..p]);
+        let tail = &rest[p + NBMARK.len()..];
+        let n: String = tail.chars().take_while(char::is_ascii_digit).collect();
+        let (Some(close), Some(e)) = (tail.find("*/"), tail.find(NBEND)) else {
+            out.push_str(&rest[p..]);
+            return out;
+        };
+        if !n.parse::<usize>().is_ok_and(|v| drop.contains(&v)) {
+            out.push_str(&tail[close + 2..e]);
+        }
+        rest = &tail[e + NBEND.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The variables whose store checks `text` holds (see [`xb_known_store`]).
 pub(crate) fn xmarked(text: &str) -> BTreeSet<usize> {
     let mut r = BTreeSet::new();
@@ -5249,16 +5290,18 @@ impl<'a> Fast<'a> {
         let sync = nb_sync(pre, v);
         let nv = conv(val, vw, w);
         let t = ty(qw);
+        // (the shadow-X check is marked so that a clocked arm whose guard tests the `nb` bit of `v` can drop it: `strip_nbmarks`)
+        let (xs, xe) = (format!("{NBMARK}{v}*/"), NBEND);
         match off {
             Off::Const(0) if w == qw => {
-                format!("{vf} = ({nv}) as {t}; if {g} {{ {xf} = 0; {sync} }}\n")
+                format!("{vf} = ({nv}) as {t}; {xs}if {g} {{ {xf} = 0; {sync} }}{xe}\n")
             }
             Off::Never => String::new(),
             Off::Const(c) if *c < 0 || (*c as u64) + u64::from(w) > u64::from(qw) => String::new(),
             Off::Const(c) => {
                 let m = lit(mask_u128(!0, w) << c, qw);
                 format!(
-                    "{vf} = ({vf} & !{m}) | (({nv} as {t}) << {c}); if {g} {{ {xf} &= !{m}; {sync} }}\n"
+                    "{vf} = ({vf} & !{m}) | (({nv} as {t}) << {c}); {xs}if {g} {{ {xf} &= !{m}; {sync} }}{xe}\n"
                 )
             }
             Off::Dyn(e) => {

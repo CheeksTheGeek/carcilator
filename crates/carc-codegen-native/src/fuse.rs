@@ -1240,6 +1240,21 @@ pub(crate) fn unit_body(text: &str, name: &str, def: usize) -> Option<UnitBody> 
     })
 }
 
+/// [`unit_body`] without the scan of the state accesses: the text between the braces of the plain single-function unit `name` (a
+/// clocked unit's arm inlines it whole, so it may name any field of the state: shadows, bitmaps, queues).
+pub(crate) fn unit_body_text(text: &str, name: &str, def: usize) -> Option<String> {
+    let head = format!("pub fn {name}(s: &mut D{def}) {{\n");
+    let at = text.find(&head)?;
+    if text.matches("fn ").count() != 1 || !text.ends_with("}\n\n") {
+        return None;
+    }
+    let body = &text[at + head.len()..text.len() - "}\n\n".len()];
+    if body.matches("return").count() != body.matches("return;").count() {
+        return None;
+    }
+    Some(body.to_string())
+}
+
 /// `text` with every `s.v<N>` of `locals` replaced by its local, `return;` by `break '<label>;`.
 pub(crate) fn rewrite(text: &str, locals: &HashMap<usize, String>, label: &str) -> String {
     let t = text.replace("return;", &format!("break '{label};"));

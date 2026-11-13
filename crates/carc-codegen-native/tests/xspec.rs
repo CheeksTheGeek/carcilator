@@ -3601,6 +3601,25 @@ fn four_state_bit_lanes_are_merged_and_keep_x_and_z() {
     );
 }
 
+/// Lane v9-vortex: a four-state wire wider than the native planes (128 bits) is not folded into its reader (the folded reader runs
+/// over heap `BitVec`s: +15 % instructions on Vortex mini). Native equals the interpreter with X and Z in the data and an X select
+/// position either way; the counter is red with `CARC_BITLANE_WIDE_X=1` (the limit lifted).
+#[test]
+fn a_wide_four_state_wire_is_not_folded_into_its_reader() {
+    let _env = env_lock();
+    let (on, _) = run_bit_lanes("xspec_bitlane_wide", "blw_on", &[]);
+    assert_eq!(on.wires, 0, "a 256-bit four-state wire was folded: {on:?}");
+    let (lifted, _) = run_bit_lanes(
+        "xspec_bitlane_wide",
+        "blw_lifted",
+        &[("CARC_BITLANE_WIDE_X", "1")],
+    );
+    assert!(
+        lifted.wires >= 1,
+        "the switch did not lift the limit: {lifted:?}"
+    );
+}
+
 /// The guard against a reducer that cannot fail: with the merged lane words typed two-state (`CARC_BITLANE_UNSAFE=twostate`: the
 /// unknown plane is lost) or with lanes merged whose constants have unknown bits (`CARC_BITLANE_UNSAFE=xconst`: the merged constant
 /// keeps the value plane only), the run differs from the interpreter (or the rewritten design no longer verifies).

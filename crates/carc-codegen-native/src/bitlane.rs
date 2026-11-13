@@ -74,6 +74,10 @@ const MIN_WIDE_LANES: usize = 8;
 /// Largest merged lane word (bits).
 const MAX_WORD: u32 = 4096;
 
+/// Widest four-state wire (bits) that pass A folds into its reader: the width of the native four-state planes. `CARC_BITLANE_WIDE_X=1`
+/// (generation time) lifts the limit (the v9-dcfast behaviour).
+const MAX_FOUR_WIRE: u32 = 128;
+
 /// Counters of one run.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Stats {
@@ -631,6 +635,12 @@ fn fold_wires(
         };
         if gfour && (!four_state_ok() || !plain_kind(&var.kind)) {
             no!("four-state kind")
+        }
+        // a four-state wire wider than the native planes (`MAX_FOUR_WIRE`) is read through heap `BitVec`s once it is folded into
+        // its reader (a concatenation of wide parts and an indexed select of it: Vortex's `u0_1972_s`, +15 % instructions); kept as a
+        // wire its parts are plane stores and the reader selects from the planes
+        if gfour && gw > MAX_FOUR_WIRE && std::env::var_os("CARC_BITLANE_WIDE_X").is_none() {
+            no!("wide four-state wire")
         }
         let (reader, read) = u.reads[i][0];
         if reader == usize::MAX || removed[reader] {

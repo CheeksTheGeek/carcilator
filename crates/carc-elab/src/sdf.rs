@@ -745,12 +745,7 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                         lw.cx.tree.name[t]
                     ));
                 }
-                Entry::PathPulse {
-                    src,
-                    dst,
-                    rej,
-                    err,
-                } => {
+                Entry::PathPulse { src, dst, rej, err } => {
                     let r = rej.as_ref().and_then(|t| ctx.mtm.pick(t)).map(|x| x * tf);
                     let e = err
                         .as_ref()
@@ -765,7 +760,19 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                     };
                     let mut hit = false;
                     for d in info.pdests.iter().filter(|d| !d.mipd && d.name == *dst) {
-                        apply_paths(lw, ctx, t, d, Some(src), None, false, &[], &pl, *inc, &mut hit);
+                        apply_paths(
+                            lw,
+                            ctx,
+                            t,
+                            d,
+                            Some(src),
+                            None,
+                            false,
+                            &[],
+                            &pl,
+                            *inc,
+                            &mut hit,
+                        );
                     }
                     if !hit {
                         ctx.warned.push(format!(

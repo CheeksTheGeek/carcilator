@@ -683,7 +683,8 @@ pub(crate) fn lower_path_sched<'d>(
                     let tok2 = lw.b.bin(BinOp::Add, tok, one);
                     lw.b.assign(Place::Var(d.ctr), tok2);
                     lw.b.assign(Place::Local(tokn), tok2);
-                    let xs = lw.b.lit(&format!("{}'b{}", d.width, "x".repeat(d.width as usize)));
+                    let xs =
+                        lw.b.lit(&format!("{}'b{}", d.width, "x".repeat(d.width as usize)));
                     let xp = lw.b.concat(&[tok, xs]);
                     let xp = lw.fit(xp, qty);
                     // a negative pulse (the trailing edge is due first): x from the trailing

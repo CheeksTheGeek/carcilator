@@ -1101,7 +1101,8 @@ impl<'d> P1<'d> {
             crate::specify::debug_dump(body);
         }
         // `--no-timing` ignores delays: specify blocks have no effect then
-        let has_specify = !self.mode.no_timing && body.members().any(|m| m.kind() == YK::SpecifyBlock);
+        let has_specify =
+            !self.mode.no_timing && body.members().any(|m| m.kind() == YK::SpecifyBlock);
         let spec_dests = if has_specify {
             Self::spec_dest_set(body)
         } else {

@@ -255,8 +255,12 @@ impl<'d> P1<'d> {
                     &format!("__Vspec{npath}.lim"),
                     pulse_limits(
                         &pathpulse,
-                        ins.first().and_then(|e| e.referenced_symbol()).map(|s| s.name().to_string()),
-                        outs.first().and_then(|e| e.referenced_symbol()).map(|s| s.name().to_string()),
+                        ins.first()
+                            .and_then(|e| e.referenced_symbol())
+                            .map(|s| s.name().to_string()),
+                        outs.first()
+                            .and_then(|e| e.referenced_symbol())
+                            .map(|s| s.name().to_string()),
                     ),
                 );
                 npath += 1;
@@ -670,13 +674,10 @@ impl<'d> P1<'d> {
         lim: Option<(f64, f64)>,
     ) -> VarId {
         let rt = self.out.types.real();
-        let ty = self.out.types.unpacked(
-            rt,
-            carc_ir::Range {
-                left: 0,
-                right: 23,
-            },
-        );
+        let ty = self
+            .out
+            .types
+            .unpacked(rt, carc_ir::Range { left: 0, right: 23 });
         let (r, e) = lim.unwrap_or((-1.0, -1.0));
         let mut v = vec![Const::Real(r); 12];
         v.extend(vec![Const::Real(e); 12]);
@@ -715,7 +716,9 @@ impl<'d> P1<'d> {
             }
             let second = t[at? + 1..].trim();
             // `min:typ:max` takes the typical value
-            let v = second.split(':').nth(if second.contains(':') { 1 } else { 0 })?;
+            let v = second
+                .split(':')
+                .nth(if second.contains(':') { 1 } else { 0 })?;
             v.trim().parse::<f64>().ok()
         });
         match err {

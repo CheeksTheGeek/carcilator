@@ -77,6 +77,17 @@ pub(crate) struct Cx<'a, 'd> {
     pub async_aborts: Vec<AsyncAbort<'d>>,
     /// Procedural concurrent assertions to lower as processes of their own (`concurrent_assert`).
     pub hoisted: Vec<Hoisted<'d>>,
+    /// The pending-report variables of the concurrent assertion that was just lowered as a static
+    /// clocked unit (`assertion.rs`, `docs/spikes/v9-svast.md`); `lower_proc` then builds the
+    /// Reactive reporting process from it.
+    pub sva_pend: Option<SvaPend<'d>>,
+    /// Reporting processes of static assertions, built while a process was lowered.
+    pub sva_p2: Vec<(carc_ir::EventExpr, carc_ir::Body)>,
+    /// Set while the reporting process of such an assertion is lowered.
+    pub sva_phase2: Option<SvaPend<'d>>,
+    /// Symbols that some procedural block of this definition assigns with a blocking assignment
+    /// (computed on first use): an assertion reading one of them keeps the Preponed shadow.
+    pub blk_written: Option<HashSet<SymbolId>>,
     /// Deferred assertions (`assert #0`, `assert final`) lowered so far: `defs` builds the process
     /// that runs their reports in the Reactive (or Postponed) region.
     pub deferred: Vec<DeferredSite<'d>>,
@@ -235,6 +246,27 @@ pub(crate) struct ForceSite<'d> {
     pub rhs: Expression<'d>,
     /// `assign`/`deassign` (10.6.1) instead of `force`/`release` (10.6.2).
     pub assign: bool,
+}
+
+/// A pending-report variable and its type.
+pub(crate) type PendVar = (carc_ir::VarId, TypeId);
+
+/// The hand-off of a static concurrent assertion to its Reactive reporting process: the clocked
+/// unit stores what went wrong at a tick here (non-blocking, only when an attempt fails) and bumps
+/// `wake`; the Reactive process runs the fail action block per failing attempt (16.14.1).
+#[derive(Clone)]
+pub(crate) struct SvaPend<'d> {
+    pub wake: carc_ir::VarId,
+    pub implication: bool,
+    pub attempt_bads: bool,
+    pub bads: Vec<PendVar>,
+    pub fail_vec: Option<(PendVar, u32)>,
+    pub bad_n: Option<PendVar>,
+    pub bad_mult: Option<Vec<PendVar>>,
+    pub replay: Option<Vec<PendVar>>,
+    pub fail: Option<sv_lang::Statement<'d>>,
+    pub sp: SourceSpan,
+    pub dir: u8,
 }
 
 /// A procedural concurrent assertion run by a clocked process of its own.
@@ -430,6 +462,14 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub vif_dispatch: Option<(ValueId, usize)>,
     /// Variables read through their sampled shadow (`$sampled`, the value side of `$past`).
     pub sampled: bool,
+    /// Sampled reads (`sampled`) read the variable itself, not its Preponed shadow: the assertion
+    /// is a static clocked unit that runs with the pre-edge values (`assertion.rs`).
+    pub live_sampled: bool,
+    /// A guarded clocking event (`@(posedge clk iff en)`) was lowered before the assertion.
+    pub no_static_sva: bool,
+    /// The process being lowered is a module-level concurrent assertion (`lower_proc`): the only
+    /// shape that may become a static clocked unit with a Reactive reporting process.
+    pub sva_site: bool,
     /// Values of the assertion local variables a sequence boolean reads (`sva.rs` binds them for
     /// the tick distance since their assignment).
     pub assert_locals: HashMap<SymbolId, ValueId>,
@@ -523,6 +563,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             pattern_wild: false,
             vif_dispatch: None,
             sampled: false,
+            live_sampled: false,
+            no_static_sva: false,
+            sva_site: false,
             assert_locals: HashMap::new(),
             cur_assert: None,
             defuture: None,
@@ -1436,7 +1479,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
         } else if let Some(&v) = self.cx.info().var_of.get(&id) {
             let ty = self.var_ty(v);
-            if self.sampled {
+            if self.sampled && !self.live_sampled {
                 return Some((Place::Var(self.cx.shadow_of(v)), ty));
             }
             return Some((Place::Var(v), ty));
@@ -2444,11 +2487,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 match self.hier_place(sym, sp) {
                     // Sampled reads (assertions, IEEE 1800-2023 16.5.1) of another instance's
                     // variable go through a Preponed shadow, as those of a local one do.
-                    Some((Place::Hier(path, v), pty)) if self.sampled && self.cx.samp.enabled => {
+                    Some((Place::Hier(path, v), pty))
+                        if self.sampled && !self.live_sampled && self.cx.samp.enabled => {
                         let sh = self.cx.hier_shadow_of(&path, v, pty);
                         self.b.read(Place::Var(sh), pty)
                     }
-                    Some((Place::Var(v), pty)) if self.sampled && self.cx.samp.enabled => {
+                    Some((Place::Var(v), pty))
+                        if self.sampled && !self.live_sampled && self.cx.samp.enabled => {
                         let sh = self.cx.shadow_of(v);
                         self.b.read(Place::Var(sh), pty)
                     }

@@ -2471,6 +2471,10 @@ fn build_def<'d>(
         dis_clears: Vec::new(),
         async_aborts: Vec::new(),
         hoisted: Vec::new(),
+        sva_p2: Vec::new(),
+        sva_pend: None,
+        sva_phase2: None,
+        blk_written: None,
         deferred: Vec::new(),
         deferred_labels: Default::default(),
         cyc_applied: Default::default(),
@@ -2646,6 +2650,15 @@ fn build_def<'d>(
             body: bid,
             loc: SrcLoc::NONE,
         });
+        for (ev, body2) in std::mem::take(&mut cx.sva_p2) {
+            let bid2 = def.bodies.push(body2);
+            def.procs.push(Process {
+                kind: ProcKind::Reactive,
+                sens: Sensitivity::Explicit(ev),
+                body: bid2,
+                loc: SrcLoc::NONE,
+            });
+        }
     }
     lower_seq_events(&mut cx, &mut types, &mut def);
     // Expressions used as events: a process that keeps a hidden variable equal to each.
@@ -3071,6 +3084,10 @@ fn build_pkg<'d>(
         dis_clears: Vec::new(),
         async_aborts: Vec::new(),
         hoisted: Vec::new(),
+        sva_p2: Vec::new(),
+        sva_pend: None,
+        sva_phase2: None,
+        blk_written: None,
         deferred: Vec::new(),
         deferred_labels: Default::default(),
         cyc_applied: Default::default(),
@@ -3667,6 +3684,7 @@ fn lower_proc<'d>(
         // IEEE 1800-2023 16.14.1: the action blocks run in the Reactive region, with current values.
         if kind == ProcKind::Always && lw.cx.lrm_assertions() {
             kind = ProcKind::Reactive;
+            lw.sva_site = true;
         }
     } else if asrt.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion
         && lw.clock.is_none()
@@ -3678,6 +3696,7 @@ fn lower_proc<'d>(
         sens = Sensitivity::Explicit(lw.assertion_union_clock(asrt, &ev, false).unwrap_or(ev));
         if kind == ProcKind::Always && lw.cx.lrm_assertions() {
             kind = ProcKind::Reactive;
+            lw.sva_site = true;
         }
     }
     // A module-level deferred immediate assertion (`assert #0 (c);`) arrives as an `always`
@@ -3693,6 +3712,7 @@ fn lower_proc<'d>(
     // `@(posedge clk iff en)`: the body runs only when the guard holds as the event fires. An
     // assertion reads the guard as the preponed (sampled) value.
     if let Some(g) = lw.event_guard.take() {
+        lw.no_static_sva = true;
         let at_event = asrt.kind() != sv_lang_kinds::StatementKind::ConcurrentAssertion
             && std::env::var_os("CARC_NO_IFF_AT_EVENT").is_none()
             && matches!(sens, Sensitivity::Explicit(_));
@@ -3730,7 +3750,35 @@ fn lower_proc<'d>(
         lw.cov_site(crate::codecov::SiteKind::ProcEnd, whole.source_range(), 0);
         lw.b.ret(None);
     }
-    (kind, sens, lw.b.finish())
+    let body = lw.b.finish();
+    // A concurrent assertion lowered as a static clocked unit (`assertion.rs`): the unit is an
+    // ordinary clocked process, and the fail action runs in a Reactive process of its own, woken
+    // by the unit when an attempt fails (16.14.1).
+    if let Some(p) = lw.cx.sva_pend.take() {
+        let clock = lw.clock.clone();
+        let wake = p.wake;
+        let mut lw2 = Lower::new(cx, BodyBuilder::new(types));
+        lw2.expr4 = lw2.cx.expr4_item();
+        lw2.clock = clock;
+        lw2.cx.sva_phase2 = Some(p);
+        lw2.start_epoch(st);
+        lw2.stmt(st);
+        if !lw2.terminated {
+            lw2.b.ret(None);
+        }
+        let body2 = lw2.b.finish();
+        cx.sva_phase2 = None;
+        let ev = carc_ir::EventExpr {
+            terms: vec![carc_ir::EventTerm {
+                edge: carc_ir::Edge::Change,
+                place: Place::Var(wake),
+                iff: None,
+            }],
+        };
+        cx.sva_p2.push((ev, body2));
+        kind = ProcKind::Always;
+    }
+    (kind, sens, body)
 }
 
 /// The alias variable of `info`'s own interface port that stands for member `member` of the

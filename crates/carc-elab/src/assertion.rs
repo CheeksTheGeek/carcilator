@@ -675,6 +675,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             }
             (if eng.failed { None } else { o }, eng.state.clone())
         };
+        self.live_sampled = false;
         self.clock = saved_clock;
         let Some(out) = outcome else {
             self.b.ret(None);
@@ -751,9 +752,268 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.switch_to(join);
     }
 
+    /// May the concurrent assertion `s` run as a static clocked unit that reads the variables
+    /// themselves instead of Preponed shadows (`docs/spikes/v9-svast.md`)? The unit sees the values
+    /// the static schedule has at the edge, which are the Preponed values unless a process writes a
+    /// variable of the property with a blocking assignment in the same time step: those assertions,
+    /// the sampled-value functions (their chains advance in the Reactive region) and `.triggered` /
+    /// `.matched` keep the event-kernel lowering.
+    fn static_sva_ok(&mut self, s: Statement<'d>, top: sv_lang::SemNode<'d>) -> bool {
+        use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
+        if std::env::var_os("CARC_NO_SVA_STATIC").is_some()
+            || !self.cx.lrm_assertions()
+            || self.no_static_sva
+            || !self.sva_site
+            || self.cx.arm.is_some()
+            || self.cx.checker_reach.is_some()
+            || self.cx.checker_inst.is_some()
+            || self.cx.in_class
+        {
+            return false;
+        }
+        let _ = s;
+        if self.cx.blk_written.is_none() {
+            let set = blocking_written(self.cx.info());
+            self.cx.blk_written = Some(set);
+        }
+        let blk = self.cx.blk_written.as_ref().unwrap();
+        let mut stack = vec![top];
+        while let Some(n) = stack.pop() {
+            if let Some(e) = n.as_expression() {
+                match e.kind() {
+                    EK::Call => {
+                        let name = e.call_subroutine_name().unwrap_or_default();
+                        if name.starts_with("$")
+                            && (matches!(
+                                name.as_str(),
+                                "$sampled"
+                                    | "$past"
+                                    | "$rose"
+                                    | "$fell"
+                                    | "$stable"
+                                    | "$changed"
+                                    | "$global_clock"
+                                    | "$inferred_clock"
+                            ) || name.ends_with("_gclk"))
+                            || matches!(name.as_str(), "triggered" | "matched")
+                        {
+                            return false;
+                        }
+                    }
+                    EK::NamedValue | EK::HierarchicalValue => {
+                        if let Some(sym) = e.referenced_symbol()
+                            && (sym.kind() == YK::ClockVar || blk.contains(&sym.id()))
+                        {
+                            return false;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            stack.extend(n.children());
+        }
+        true
+    }
+
+    /// The clocked unit of a static assertion hands the failures of this tick to the Reactive
+    /// reporting process: the pending values are stored non-blocking (the process reads them after
+    /// the NBA region) and `wake` counts the ticks that reported.
+    #[allow(clippy::too_many_arguments)]
+    fn sva_handoff(
+        &mut self,
+        sp: sv_lang::SourceSpan,
+        dir: u8,
+        fail: Option<Statement<'d>>,
+        implication: bool,
+        bads: &[ValueId],
+        fail_vec: Option<(ValueId, u32)>,
+        extra: &crate::sva_prop::Extra,
+        replay: &Option<Vec<ValueId>>,
+        reject: Option<ValueId>,
+    ) {
+        let Some(r) = reject else { return };
+        let n = self.cx.samp.vars.len();
+        let mut stores: Vec<(carc_ir::VarId, ValueId)> = Vec::new();
+        let mut pv = |lw: &mut Self, tag: &str, v: ValueId| -> crate::expr::PendVar {
+            let ty = lw.b.ty(v);
+            let var = lw.cx.samp.alloc(format!("__Vsva{n}_{tag}"), ty, None);
+            stores.push((var, v));
+            (var, ty)
+        };
+        let p_bads: Vec<_> = bads.iter().map(|&b| pv(self, "bad", b)).collect();
+        let p_fv = fail_vec.map(|(v, w)| (pv(self, "fv", v), w));
+        let p_bn = extra.bad_n.map(|v| pv(self, "bn", v));
+        let p_bm = extra
+            .bad_mult
+            .as_ref()
+            .map(|vs| vs.iter().map(|&v| pv(self, "bm", v)).collect::<Vec<_>>());
+        let p_rp = replay
+            .as_ref()
+            .map(|vs| vs.iter().map(|&v| pv(self, "rp", v)).collect::<Vec<_>>());
+        let u32t: TypeId = self.b.types().bits(32, false, false);
+        let wake = self.cx.samp.alloc(format!("__Vsva{n}_wake"), u32t, None);
+        let (wr, done) = (self.b.new_block(), self.b.new_block());
+        self.b.branch(r, wr, done);
+        self.b.switch_to(wr);
+        for (var, v) in stores {
+            self.b.nba(Place::Var(var), v);
+        }
+        let w0 = self.b.read(Place::Var(wake), u32t);
+        let one = self.b.uint(32, 1);
+        let w1 = self.b.bin(BinOp::Add, w0, one);
+        self.b.nba(Place::Var(wake), w1);
+        self.b.jump(done);
+        self.b.switch_to(done);
+        self.cx.sva_pend = Some(crate::expr::SvaPend {
+            wake,
+            implication,
+            attempt_bads: extra.attempt_bads,
+            bads: p_bads,
+            fail_vec: p_fv,
+            bad_n: p_bn,
+            bad_mult: p_bm,
+            replay: p_rp,
+            fail,
+            sp,
+            dir,
+        });
+    }
+
+    /// The Reactive reporting process of a static assertion: the fail action per failing attempt of
+    /// the tick that woke it (16.14.1), with the values of the Reactive region.
+    fn sva_report(&mut self, p: &crate::expr::SvaPend<'d>) {
+        use crate::assertctl::CONCURRENT;
+        use carc_ir::AssertQuery;
+        let rd = |lw: &mut Self, v: &crate::expr::PendVar| lw.b.read(Place::Var(v.0), v.1);
+        let bads: Vec<ValueId> = p.bads.iter().map(|v| rd(self, v)).collect();
+        let fail_vec = p.fail_vec.as_ref().map(|(v, w)| (rd(self, v), *w));
+        let extra = crate::sva_prop::Extra {
+            attempt_bads: p.attempt_bads,
+            bad_n: p.bad_n.as_ref().map(|v| rd(self, v)),
+            bad_mult: p
+                .bad_mult
+                .as_ref()
+                .map(|vs| vs.iter().map(|v| rd(self, v)).collect()),
+            ..Default::default()
+        };
+        let replay: Option<Vec<ValueId>> = p
+            .replay
+            .as_ref()
+            .map(|vs| vs.iter().map(|v| rd(self, v)).collect());
+        let (act, done) = (self.b.new_block(), self.b.new_block());
+        let on_now = self.assert_ctl_get(AssertQuery::On, CONCURRENT, p.dir);
+        self.b.branch(on_now, act, done);
+        self.b.switch_to(act);
+        let fail_on = self.assert_ctl_get(AssertQuery::FailOn, CONCURRENT, p.dir);
+        let zero = self.b.uint(1, 0);
+        self.report_failures(
+            p.sp,
+            None,
+            p.fail,
+            false,
+            zero,
+            p.implication,
+            fail_on,
+            fail_vec,
+            &bads,
+            &extra,
+            &replay,
+        );
+        self.b.jump(done);
+        self.b.switch_to(done);
+    }
+
+    /// The fail action of an assertion (16.14.1): one run per failing attempt, or one per tick
+    /// for an implication. Emitted into the current block (`rj` of the inline lowering, the
+    /// reporting process of a static assertion).
+    #[allow(clippy::too_many_arguments)]
+    fn report_failures(
+        &mut self,
+        sp: sv_lang::SourceSpan,
+        pass: Option<Statement<'d>>,
+        fail: Option<Statement<'d>>,
+        paired: bool,
+        matched: ValueId,
+        implication: bool,
+        fail_on: ValueId,
+        fail_vec: Option<(ValueId, u32)>,
+        bads: &[ValueId],
+        extra: &crate::sva_prop::Extra,
+        replay: &Option<Vec<ValueId>>,
+    ) {
+        let fail_action = |lw: &mut Self| match (pass, fail) {
+            (_, Some(f)) => {
+                if paired && let Some(p) = pass {
+                    lw.when(matched, |lw| lw.stmt(p));
+                }
+                lw.stmt(f)
+            }
+            (None, None) => {
+                lw.fire_assert_message(sp, "'assert' failed.");
+            }
+            _ => {}
+        };
+        // Each failing attempt is reported (16.14.1), also when several fail at one tick.
+        let per_attempt = (extra.attempt_bads || extra.bad_n.is_some() || extra.bad_mult.is_some())
+            && self.cx.lrm_assertions();
+        if (implication || fail.is_none()) && !per_attempt {
+            self.when(fail_on, |lw| fail_action(lw));
+        } else {
+            // One fail action per failed attempt (IEEE 1800-2023 16.12).
+            if let Some((fv, fw)) = fail_vec {
+                let m = self.b.replicate(fail_on, fw);
+                let fv = self.b.bin(BinOp::And, fv, m);
+                self.per_set_bit(fv, fw, &mut |lw| fail_action(lw));
+            }
+            for (bi, &bad) in bads
+                .iter()
+                .take(if fail_vec.is_some() { 0 } else { bads.len() })
+                .enumerate()
+            {
+                let b = self.b.bin(BinOp::LogAnd, bad, fail_on);
+                let mult = extra
+                    .bad_mult
+                    .as_ref()
+                    .filter(|v| v.len() == bads.len())
+                    .map(|v| v[bi]);
+                if let (Some(n), 1) = (extra.bad_n, bads.len()) {
+                    let m = self.b.replicate(fail_on, CNT_W);
+                    let n = self.b.bin(BinOp::And, n, m);
+                    self.repeat_n(n, &mut |lw| fail_action(lw));
+                } else if let Some(n) = mult {
+                    let m = self.b.replicate(b, CNT_W);
+                    let n = self.b.bin(BinOp::And, n, m);
+                    self.repeat_n(n, &mut |lw| fail_action(lw));
+                } else {
+                    self.when(b, |lw| fail_action(lw));
+                }
+                // A negation runs the handler once per failing attempt of its operand: one run
+                // for the first, a replay for each further one.
+                if let (Some(bits), 1) = (replay, bads.len()) {
+                    let mut seen: Option<ValueId> = None;
+                    for &r in bits {
+                        if let Some(sn) = seen {
+                            let c = self.b.bin(BinOp::LogAnd, b, r);
+                            let c = self.b.bin(BinOp::LogAnd, c, sn);
+                            self.when(c, |lw| fail_action(lw));
+                        }
+                        seen = Some(match seen {
+                            Some(sn) => self.b.bin(BinOp::LogOr, sn, r),
+                            None => r,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     /// Lower one concurrent assertion at a clock tick (the enclosing process is `always @(clock)`).
     pub(crate) fn concurrent_assert(&mut self, s: Statement<'d>) {
         self.cur_assert = Some(s);
+        if let Some(p) = self.cx.sva_phase2.take() {
+            self.sva_report(&p);
+            return;
+        }
         let sp = s.source_range();
         let kind = s.assertion_kind();
         if kind == Some(sv_lang::AssertionKind::Expect) {
@@ -860,6 +1120,17 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let zero = self.b.uint(1, 0);
         // A multiclocked assertion: one tick bit per clock (docs/sva-multiclock.md).
         let mc = root.clocks.len() > 1;
+        // Static clocked unit (docs/spikes/v9-svast.md): the attempts advance in the clocked group
+        // of the clock with the pre-edge values; only a failure wakes the Reactive reporting process.
+        let use_static = !mc
+            && !is_cover
+            && pass.is_none()
+            && root.disable.is_empty()
+            && self.default_disable(s).is_none()
+            && self.static_sva_ok(s, top);
+        if use_static {
+            self.live_sampled = true;
+        }
         let ticks = if mc {
             match self.clock_ticks(&root.clocks, n, sp) {
                 Some(t) => t,
@@ -1030,6 +1301,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let vacuous = out.vacuous;
         let bads = out.bads;
         let _ = bt;
+        if use_static {
+            self.sva_handoff(sp, dir, fail, implication, &bads, fail_vec, &extra, &replay, reject);
+            self.b.jump(join);
+            self.b.switch_to(join);
+            return;
+        }
         let (rj, ok, done) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
         let act = self.b.new_block();
         let on_now = self.assert_ctl_get(AssertQuery::On, CONCURRENT, dir);
@@ -1109,70 +1386,19 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 extra.pass_n,
             );
         }
-        let fail_action = |lw: &mut Self| match (pass, fail) {
-            (_, Some(f)) => {
-                if paired && let Some(p) = pass {
-                    lw.when(matched, |lw| lw.stmt(p));
-                }
-                lw.stmt(f)
-            }
-            (None, None) => {
-                lw.fire_assert_message(sp, "'assert' failed.");
-            }
-            _ => {}
-        };
-        // Each failing attempt is reported (16.14.1), also when several fail at one tick.
-        let per_attempt = (extra.attempt_bads || extra.bad_n.is_some() || extra.bad_mult.is_some())
-            && self.cx.lrm_assertions();
-        if (implication || fail.is_none()) && !per_attempt {
-            self.when(fail_on, |lw| fail_action(lw));
-        } else {
-            // One fail action per failed attempt (IEEE 1800-2023 16.12).
-            if let Some((fv, fw)) = fail_vec {
-                let m = self.b.replicate(fail_on, fw);
-                let fv = self.b.bin(BinOp::And, fv, m);
-                self.per_set_bit(fv, fw, &mut |lw| fail_action(lw));
-            }
-            for (bi, &bad) in bads
-                .iter()
-                .take(if fail_vec.is_some() { 0 } else { bads.len() })
-                .enumerate()
-            {
-                let b = self.b.bin(BinOp::LogAnd, bad, fail_on);
-                let mult = extra
-                    .bad_mult
-                    .as_ref()
-                    .filter(|v| v.len() == bads.len())
-                    .map(|v| v[bi]);
-                if let (Some(n), 1) = (extra.bad_n, bads.len()) {
-                    let m = self.b.replicate(fail_on, CNT_W);
-                    let n = self.b.bin(BinOp::And, n, m);
-                    self.repeat_n(n, &mut |lw| fail_action(lw));
-                } else if let Some(n) = mult {
-                    let m = self.b.replicate(b, CNT_W);
-                    let n = self.b.bin(BinOp::And, n, m);
-                    self.repeat_n(n, &mut |lw| fail_action(lw));
-                } else {
-                    self.when(b, |lw| fail_action(lw));
-                }
-                // A negation runs the handler once per failing attempt of its operand: one run
-                // for the first, a replay for each further one.
-                if let (Some(bits), 1) = (&replay, bads.len()) {
-                    let mut seen: Option<ValueId> = None;
-                    for &r in bits {
-                        if let Some(sn) = seen {
-                            let c = self.b.bin(BinOp::LogAnd, b, r);
-                            let c = self.b.bin(BinOp::LogAnd, c, sn);
-                            self.when(c, |lw| fail_action(lw));
-                        }
-                        seen = Some(match seen {
-                            Some(sn) => self.b.bin(BinOp::LogOr, sn, r),
-                            None => r,
-                        });
-                    }
-                }
-            }
-        }
+        self.report_failures(
+            sp,
+            pass,
+            fail,
+            paired,
+            matched,
+            implication,
+            fail_on,
+            fail_vec,
+            &bads,
+            &extra,
+            &replay,
+        );
         self.b.jump(done);
         self.b.switch_to(ok);
         if let Some(p) = pass {
@@ -1208,4 +1434,53 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         self.b.switch_to(join);
         let _ = (UnOp::Not, zero);
     }
+}
+
+/// The symbols that a procedural block of the definition assigns with a blocking assignment (or an
+/// increment/decrement): the left-hand side's base names and its index expressions, an
+/// over-approximation.
+fn blocking_written(info: &crate::defs::DefInfo<'_>) -> std::collections::HashSet<sv_lang::SymbolId> {
+    use sv_lang_kinds::ExpressionKind as EK;
+    let mut out = std::collections::HashSet::new();
+    for it in &info.items {
+        let crate::defs::Item::Proc(p) = it else {
+            continue;
+        };
+        let Some(body) = p.body() else { continue };
+        let mut stack = vec![body.as_sem_node()];
+        while let Some(n) = stack.pop() {
+            if let Some(e) = n.as_expression() {
+                let lhs = match e.kind() {
+                    EK::Assignment if e.is_nonblocking() != Some(true) => e.operands().first().copied(),
+                    EK::UnaryOp
+                        if matches!(
+                            e.unary_op(),
+                            Some(
+                                sv_lang::UnaryOp::Preincrement
+                                    | sv_lang::UnaryOp::Predecrement
+                                    | sv_lang::UnaryOp::Postincrement
+                                    | sv_lang::UnaryOp::Postdecrement
+                            )
+                        ) =>
+                    {
+                        e.operands().first().copied()
+                    }
+                    _ => None,
+                };
+                if let Some(l) = lhs {
+                    let mut st = vec![l.as_sem_node()];
+                    while let Some(x) = st.pop() {
+                        if let Some(xe) = x.as_expression()
+                            && let Some(sym) = xe.referenced_symbol()
+                        {
+                            out.insert(sym.id());
+                        }
+                        st.extend(x.children());
+                    }
+                }
+            }
+            stack.extend(n.children());
+        }
+    }
+    out
 }

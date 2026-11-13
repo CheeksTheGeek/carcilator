@@ -620,6 +620,19 @@ pub enum SysFn {
         /// Strength level of the charge a `trireg` holds (28.15.2): small 1, medium 2, large 4.
         charge: u8,
     },
+    /// The strength of every bit of member `member` of a bidirectional switch network (LRM 28.8,
+    /// 28.13, 28.14; `carcilator_rt::native::strength::switch_solve`). The arguments are the
+    /// strength vectors (`NetStrength` of the hidden variable holding the member's own drivers)
+    /// of the `n` members, then one control value per distinct control. `edges` are the switches:
+    /// `(a, b, sense, resistive, control index)`, sense 0 always on, 1 on at control 1, 2 on at 0.
+    SwitchSolve {
+        n: u8,
+        member: u8,
+        edges: Vec<(u8, u8, u8, bool, u8)>,
+    },
+    /// The four-state value of a strength vector (a `NetStrength` or `SwitchSolve` result); an
+    /// ambiguous bit reads as `x`.
+    StrValue,
     /// `$countones`, `$onehot`, `$onehot0`, `$isunknown`.
     CountOnes,
     OneHot,

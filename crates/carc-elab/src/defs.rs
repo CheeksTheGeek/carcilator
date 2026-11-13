@@ -16,6 +16,7 @@ use carc_ir::{
 };
 mod dpi_import;
 mod specify1;
+mod switch;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use sv_lang::{Expression, Symbol as SSym, SymbolId};
@@ -43,6 +44,8 @@ pub(crate) enum Item<'d> {
     CheckerOut(SSym<'d>, usize, SSym<'d>),
     /// A built-in gate instance (`prim.rs`).
     Gate(SSym<'d>, &'static str),
+    /// Member `.1` of switch network `.0`: drives the member net with what the network gives it.
+    SwNet(usize, usize),
     /// A combinational UDP instance: instance, primitive.
     Udp(SSym<'d>, SSym<'d>),
     /// State process of a sequential UDP: instance, primitive, state variable, first of the
@@ -218,6 +221,12 @@ pub(crate) struct DefInfo<'d> {
     pub free_vars: HashMap<VarId, crate::checker::FreeVar<'d>>,
     /// Module path destination symbol to `(port variable, hidden variable, type)` (`specify.rs`).
     pub spec_split: HashMap<SymbolId, (VarId, VarId, TypeId)>,
+    /// Bidirectional switch networks solved at run time (28.8): see [`SwGroup`].
+    pub sw_groups: Vec<SwGroup<'d>>,
+    /// Member net variable to the hidden variable its own drivers write.
+    pub net_ext: HashMap<VarId, VarId>,
+    /// Member net variable to `(group, member index)`.
+    pub sw_member: HashMap<VarId, (usize, usize)>,
     /// Destinations a path names that cannot take a delay (reported once).
     pub spec_unsupported: HashSet<SymbolId>,
     /// Module path destinations with their scheduler state.
@@ -588,6 +597,86 @@ fn block_statics<'d>(scope: SSym<'d>, ret: &Option<SymbolId>, out: &mut Vec<SSym
             _ => {}
         }
     }
+}
+
+/// A bidirectional switch whose conduction is decided at run time or that reduces strength
+/// (28.8, 28.14): both terminals are whole nets of the body.
+pub(crate) struct SwPrim<'d> {
+    pub id: SymbolId,
+    pub a: SSym<'d>,
+    pub b: SSym<'d>,
+    /// 0 always on, 1 on at control 1, 2 on at control 0.
+    pub sense: u8,
+    pub resistive: bool,
+    pub ctl: Option<sv_lang::Expression<'d>>,
+}
+
+/// A bidirectional switch network: nets joined by `tran`-family switches (28.8). Each member keeps
+/// a hidden variable for its own drivers (`DefInfo::net_ext`); one process per member computes
+/// the member's value from every member's own signal and the switches' controls.
+pub(crate) struct SwGroup<'d> {
+    /// `(visible net variable, hidden driver variable, type, width)`.
+    pub members: Vec<(VarId, VarId, TypeId, u32)>,
+    /// `(a, b, sense, resistive, control index)` over member indices.
+    pub edges: Vec<(u8, u8, u8, bool, u8)>,
+    /// The distinct control expressions.
+    pub ctls: Vec<sv_lang::Expression<'d>>,
+}
+
+/// The `tran`-family switches that [`net_alias_groups`] leaves alone and whose terminals are whole
+/// nets.
+fn switch_prims<'d>(
+    members: &[(SSym<'d>, String)],
+    trees: &[sv_lang::SyntaxTree],
+    alias_ok: &HashSet<SymbolId>,
+) -> Vec<SwPrim<'d>> {
+    let mut out = Vec::new();
+    for (m, _) in members {
+        if m.kind() != YK::PrimitiveInstance || alias_ok.contains(&m.id()) {
+            continue;
+        }
+        let kw = crate::prim::keyword(trees, *m).unwrap_or_default();
+        let (sense, resistive, n) = match kw.as_str() {
+            "tran" => (0, false, 2),
+            "rtran" => (0, true, 2),
+            "tranif1" => (1, false, 3),
+            "tranif0" => (2, false, 3),
+            "rtranif1" => (1, true, 3),
+            "rtranif0" => (2, true, 3),
+            _ => continue,
+        };
+        let conns: Vec<_> = m
+            .primitive_instance_port_connections()
+            .map(|c| {
+                if c.kind() == sv_lang_kinds::ExpressionKind::Assignment {
+                    c.operands().first().copied().unwrap_or(c)
+                } else {
+                    c
+                }
+            })
+            .collect();
+        if conns.len() != n {
+            continue;
+        }
+        let net = |e: &sv_lang::Expression<'d>| {
+            (e.kind() == sv_lang_kinds::ExpressionKind::NamedValue)
+                .then(|| e.referenced_symbol())
+                .flatten()
+                .filter(|s| s.kind() == YK::Net)
+        };
+        let (Some(a), Some(b)) = (net(&conns[0]), net(&conns[1])) else {
+            continue;
+        };
+        out.push(SwPrim {
+            id: m.id(),
+            a,
+            b,
+            sense,
+            resistive,
+            ctl: conns.get(2).copied(),
+        });
+    }
+    out
 }
 
 /// The nets that `alias` declarations of a body join into one: net symbol -> group (the first
@@ -981,6 +1070,9 @@ impl<'d> P1<'d> {
                     checker_clock: HashMap::new(),
                     free_vars: HashMap::new(),
                     spec_split: HashMap::new(),
+                    sw_groups: Vec::new(),
+                    net_ext: HashMap::new(),
+                    sw_member: HashMap::new(),
                     spec_unsupported: HashSet::new(),
                     pdests: Vec::new(),
                     ppass: Vec::new(),
@@ -1131,6 +1223,11 @@ impl<'d> P1<'d> {
             HashSet::new()
         };
         let (alias_group, alias_ok) = net_alias_groups(members, &self.trees);
+        let sw_prims = if self.mode.four_state && self.mode.z.is_none() {
+            switch_prims(members, &self.trees, &alias_ok)
+        } else {
+            Vec::new()
+        };
         let mut alias_var: HashMap<SymbolId, carc_ir::VarId> = HashMap::new();
         self.infos[di].ev_dyn = crate::events::dynamic_events(members);
         let has_checkers = members.iter().any(|(m, _)| m.kind() == YK::CheckerInstance);
@@ -1468,6 +1565,7 @@ impl<'d> P1<'d> {
                     self.infos[di].items.push(Item::Cont(*m));
                 }
                 YK::PrimitiveInstance if alias_ok.contains(&m.id()) => {}
+                YK::PrimitiveInstance if sw_prims.iter().any(|p| p.id == m.id()) => {}
                 YK::PrimitiveInstance => self.add_primitive(di, *m),
                 YK::NetAlias if alias_ok.contains(&m.id()) => {}
                 YK::ProceduralBlock => {
@@ -1545,6 +1643,7 @@ impl<'d> P1<'d> {
                 )),
             }
         }
+        self.sw_build(di, did, members, sw_prims);
         self.spec_params(di, did, body);
         self.spec_build(di, did, body);
         // The pool of event objects the dynamic events of this definition refer to.
@@ -2651,7 +2750,13 @@ fn build_def<'d>(
         cx.item_z = mode.z.is_none_or(|z| z.procs.contains(&(me, idx)));
         cx.proc_item = matches!(it, Item::Proc(_));
         let saw_before = std::mem::replace(&mut cx.saw_z, false);
-        let (kind, sens, body) = lower_item(&mut cx, &mut types, it);
+        let (kind, sens, mut body) = lower_item(&mut cx, &mut types, it);
+        if kind == ProcKind::ContAssign
+            && !matches!(it, Item::SwNet(..))
+            && !cx.info().net_ext.is_empty()
+        {
+            switch::redirect_writes(&mut body, &cx.info().net_ext);
+        }
         if cx.saw_z
             && matches!(
                 it,
@@ -3414,6 +3519,12 @@ fn lower_item<'d>(
         Item::Gate(i, g) => {
             let mut lw = Lower::new(cx, BodyBuilder::new(types));
             lw.lower_gate(i, g);
+            lw.b.ret(None);
+            (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
+        }
+        Item::SwNet(gi, mi) => {
+            let mut lw = Lower::new(cx, BodyBuilder::new(types));
+            lw.lower_sw_net(gi, mi);
             lw.b.ret(None);
             (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
         }

@@ -5117,6 +5117,30 @@ for (ma{n}, mv{n}) in fa{n} {{",
         if let SysFn::ValuePlusargs { fmt } = f {
             return self.emit_value_plusargs(vid, fmt, args);
         }
+        if let SysFn::SwitchSolve { n, member, edges } = f {
+            let vals = Self::val_args(args)?;
+            let list: Vec<String> = vals.iter().map(|v| format!("&{}", self.vn(*v))).collect();
+            let es: Vec<String> = edges
+                .iter()
+                .map(|e| format!("({}u8, {}u8, {}u8, {}, {}u8)", e.0, e.1, e.2, e.3, e.4))
+                .collect();
+            let e = format!(
+                "net::switch_solve_bits({n}, {member}, &[{}], &[{}])",
+                es.join(", "),
+                list.join(", ")
+            );
+            self.assign(vid, &e);
+            return Ok(());
+        }
+        if let SysFn::StrValue = f {
+            let vals = Self::val_args(args)?;
+            let Some(v) = vals.first() else {
+                return unsup("strength value without an argument");
+            };
+            let e = format!("net::str_value_bits(&{})", self.vn(*v));
+            self.assign(vid, &e);
+            return Ok(());
+        }
         if let SysFn::NetStrength { charge } = f {
             return self.emit_net_strength(vid, args, *charge);
         }

@@ -149,6 +149,60 @@ impl<'d> Interp<'d> {
         let (file, line) = self.fileline(vd.loc);
         let out_w = types.bits_info(vd.ty).map_or(32, |i| i.width);
         Ok(match f {
+            SysFn::SwitchSolve { n, member, edges } => {
+                let n = usize::from(*n);
+                let bytes = |v: &BitVec| -> Vec<u8> {
+                    (0..v.width() / 8)
+                        .map(|i| (0..8).fold(0u8, |a, k| a | (u8::from(v.bit(i * 8 + k) == Bit::One) << k)))
+                        .collect()
+                };
+                let val = |k: usize| -> BitVec {
+                    ids.get(k)
+                        .and_then(|v| fr.vals[v.index()].bits().ok().cloned())
+                        .unwrap_or_else(|| BitVec::zero(8))
+                };
+                let ext: Vec<Vec<u8>> = (0..n).map(|k| bytes(&val(k))).collect();
+                let ctl: Vec<u8> = (n..ids.len())
+                    .map(|k| match val(k).bit(0) {
+                        Bit::Zero => strength::B0,
+                        Bit::One => strength::B1,
+                        Bit::X => strength::BX,
+                        Bit::Z => strength::BZ,
+                    })
+                    .collect();
+                let es: Vec<strength::SwEdge> = edges
+                    .iter()
+                    .map(|&(a, b, sense, resistive, c)| strength::SwEdge { a, b, sense, resistive, ctl: c })
+                    .collect();
+                let sigs = strength::switch_solve(&ext, &es, &ctl, usize::from(*member));
+                let mut out = BitVec::zero(out_w);
+                for (i, sg) in sigs.iter().enumerate() {
+                    for k in 0..8u32 {
+                        if sg >> k & 1 == 1 {
+                            out.set_bit(i as u32 * 8 + k, Bit::One);
+                        }
+                    }
+                }
+                Value::Bits(out)
+            }
+            SysFn::StrValue => {
+                let mut out = BitVec::zero(out_w);
+                if let Some(v) = ids.first().and_then(|v| fr.vals[v.index()].bits().ok()) {
+                    for i in 0..out_w.min(v.width() / 8) {
+                        let sg = (0..8).fold(0u8, |a, k| a | (u8::from(v.bit(i * 8 + k) == Bit::One) << k));
+                        out.set_bit(
+                            i,
+                            match strength::value(sg) {
+                                strength::B0 => Bit::Zero,
+                                strength::B1 => Bit::One,
+                                strength::BX => Bit::X,
+                                _ => Bit::Z,
+                            },
+                        );
+                    }
+                }
+                Value::Bits(out)
+            }
             SysFn::NetStrength { charge } => {
                 let level = |s: Strength| match s {
                     Strength::HighZ => 0u8,

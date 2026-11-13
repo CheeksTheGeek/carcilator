@@ -272,6 +272,74 @@ pub fn format_vector(bytes: &[u8]) -> String {
     bytes.iter().rev().map(|b| format_v(*b)).collect::<Vec<_>>().join(" ")
 }
 
+/// One bidirectional switch of a network: `a` and `b` are member indices, `sense` is 0 for a switch
+/// that always conducts (`tran`, `rtran`), 1 when control 1 turns it on (`tranif1`), 2 when
+/// control 0 does (`tranif0`); `resistive` marks `rtran*`; `ctl` indexes the control values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SwEdge {
+    /// First terminal.
+    pub a: u8,
+    /// Second terminal.
+    pub b: u8,
+    /// Conduction sense.
+    pub sense: u8,
+    /// Resistive device (28.14).
+    pub resistive: bool,
+    /// Index of the control value; ignored for sense 0.
+    pub ctl: u8,
+}
+
+/// The signals of one bit of every member of a switch network (28.8, 28.13, 28.14): `ext` are the
+/// signals the members' own drivers give, `ctl` the control values (`B*` codes). Every member
+/// sees its own signal combined with what reaches it through the conducting switches, each hop
+/// reducing the strength; a switch whose control is unknown passes the signal or high impedance
+/// (the hull of the signal and `z`). Solved by relaxation (the combination of signals is
+/// monotone), so a network with loops settles.
+pub fn switch_solve_bit(ext: &[Sig], edges: &[SwEdge], ctl: &[u8]) -> Vec<Sig> {
+    let n = ext.len();
+    let mut v: Vec<Sig> = ext.to_vec();
+    for _ in 0..(8 * n + 8) {
+        let mut next: Vec<Sig> = ext.to_vec();
+        for e in edges {
+            let state = match e.sense {
+                0 => 1,
+                s => match ctl.get(e.ctl as usize).copied().unwrap_or(BX) {
+                    B1 => u8::from(s == 1),
+                    B0 => u8::from(s == 2),
+                    _ => 2,
+                },
+            };
+            if state == 0 {
+                continue;
+            }
+            for (from, to) in [(e.a as usize, e.b as usize), (e.b as usize, e.a as usize)] {
+                let mut c = reduce(v[from], e.resistive);
+                if state == 2 {
+                    c = mk(lo(c).min(0), hi(c).max(0));
+                }
+                next[to] = combine(next[to], c, Wired::None);
+            }
+        }
+        if next == v {
+            break;
+        }
+        v = next;
+    }
+    v
+}
+
+/// [`switch_solve_bit`] for whole vectors: `ext[i]` are the signal bytes of member `i`, bit by bit;
+/// the result is the signal bytes of `member`.
+pub fn switch_solve(ext: &[Vec<u8>], edges: &[SwEdge], ctl: &[u8], member: usize) -> Vec<Sig> {
+    let w = ext.first().map_or(0, Vec::len);
+    (0..w)
+        .map(|j| {
+            let e: Vec<Sig> = ext.iter().map(|m| m.get(j).copied().unwrap_or(Z)).collect();
+            switch_solve_bit(&e, edges, ctl)[member]
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,6 +407,34 @@ mod tests {
         assert_eq!(f(reduce(driver_sig(B1, 2, 2), true)), "Sm1");
         assert_eq!(f(reduce(driver_sig(B1, 1, 1), true)), "Sm1");
         assert_eq!(f(reduce(Z, true)), "HiZ");
+    }
+
+    #[test]
+    fn switch_networks() {
+        let e = |a, b, sense, resistive, ctl| SwEdge { a, b, sense, resistive, ctl };
+        // tranif1 on: a strong 1 reaches the floating side; off: it does not
+        let ext = [driver_sig(B1, 6, 6), Z];
+        let on = switch_solve_bit(&ext, &[e(0, 1, 1, false, 0)], &[B1]);
+        assert_eq!(f(on[1]), "St1");
+        let off = switch_solve_bit(&ext, &[e(0, 1, 1, false, 0)], &[B0]);
+        assert_eq!(f(off[1]), "HiZ");
+        // supply passes as strong; a resistive device gives pull
+        let sup = [driver_sig(B0, 7, 7), Z];
+        assert_eq!(f(switch_solve_bit(&sup, &[e(0, 1, 0, false, 0)], &[])[1]), "St0");
+        assert_eq!(f(switch_solve_bit(&sup, &[e(0, 1, 0, true, 0)], &[])[1]), "Pu0");
+        // contention across a conducting tran: both sides unknown; the strong side wins over a weak one
+        let c = [driver_sig(B1, 6, 6), driver_sig(B0, 6, 6)];
+        assert_eq!(f(switch_solve_bit(&c, &[e(0, 1, 0, false, 0)], &[])[0]), "StX");
+        let w = [driver_sig(B1, 6, 6), driver_sig(B0, 3, 3)];
+        assert_eq!(f(switch_solve_bit(&w, &[e(0, 1, 0, false, 0)], &[])[1]), "St1");
+        // an unknown control passes the signal or high impedance: strong 1 becomes StH
+        let u = switch_solve_bit(&ext, &[e(0, 1, 1, false, 0)], &[BX]);
+        assert_eq!(f(u[1]), "StH");
+        // a chain of two resistive hops: strong, pull, weak
+        let ch = [driver_sig(B1, 6, 6), Z, Z];
+        let r = switch_solve_bit(&ch, &[e(0, 1, 0, true, 0), e(1, 2, 0, true, 0)], &[]);
+        assert_eq!(f(r[1]), "Pu1");
+        assert_eq!(f(r[2]), "We1");
     }
 
     #[test]

@@ -102,7 +102,7 @@ fn strength_level(s: Strength) -> u8 {
     }
 }
 
-fn mentions(e: Expression<'_>, id: &sv_lang::SymbolId) -> bool {
+pub(crate) fn mentions(e: Expression<'_>, id: &sv_lang::SymbolId) -> bool {
     if e.referenced_symbol().is_some_and(|s| s.id() == *id) {
         return true;
     }
@@ -331,7 +331,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
     }
 
     /// One-bit value of a primitive input connection.
-    fn pin(&mut self, e: Expression<'d>) -> ValueId {
+    pub(crate) fn pin(&mut self, e: Expression<'d>) -> ValueId {
         self.expr4 = self.cx.expr4_item();
         let v = self.expr(e);
         self.expr4 = false;

@@ -210,6 +210,16 @@ fn split_radix(name: &str) -> (&str, char) {
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// The switch network and member index of the net `e` names (`defs::switch`).
+    fn sw_member_of(&self, e: Expression<'d>) -> Option<(usize, usize)> {
+        let mut n = e;
+        while n.kind() == EK::Conversion {
+            n = n.conversion_operand()?;
+        }
+        let v = *self.cx.info().var_of.get(&n.referenced_symbol()?.id())?;
+        self.cx.info().sw_member.get(&v).copied()
+    }
+
     /// The declared charge strength of the net `e` names, if any.
     fn net_charge(&self, e: Expression<'d>) -> Option<sv_lang::ChargeStrength> {
         let mut n = e;
@@ -301,6 +311,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             // `%v` of a net with several or unknown drivers: the runtime computes the strength of
             // every bit from the net's drivers (28.12) and the renderer prints that vector.
+            if st.is_none()
+                && dyn_net
+                && let Some((gi, mi)) = self.sw_member_of(a)
+            {
+                let sv = self.sw_solve_value(gi, mi);
+                strengths.pop();
+                strengths.push(Some((9, 9)));
+                vals.push(Arg::Val(sv));
+                continue;
+            }
             if st.is_none()
                 && dyn_net
                 && let Some((p, ty)) = self.place(a)

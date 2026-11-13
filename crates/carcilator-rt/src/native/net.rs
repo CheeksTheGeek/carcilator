@@ -195,6 +195,67 @@ pub fn net_strength_bits(
     out
 }
 
+/// The bytes of a strength vector (byte `i` is the signal of bit `i`).
+fn sig_bytes(v: &BitVec) -> Vec<u8> {
+    (0..v.width() / 8)
+        .map(|i| (0..8).fold(0u8, |a, k| a | (u8::from(v.bit(i * 8 + k) == Bit::One) << k)))
+        .collect()
+}
+
+/// `SysFn::SwitchSolve`: `args` are the strength vectors of the `n` members, then the controls.
+pub fn switch_solve_bits(
+    n: usize,
+    member: usize,
+    edges: &[(u8, u8, u8, bool, u8)],
+    args: &[&BitVec],
+) -> BitVec {
+    use super::strength as st;
+    let ext: Vec<Vec<u8>> = args.iter().take(n).map(|v| sig_bytes(v)).collect();
+    let ctl: Vec<u8> = args
+        .iter()
+        .skip(n)
+        .map(|v| match v.bit(0) {
+            Bit::Zero => st::B0,
+            Bit::One => st::B1,
+            Bit::X => st::BX,
+            Bit::Z => st::BZ,
+        })
+        .collect();
+    let es: Vec<st::SwEdge> = edges
+        .iter()
+        .map(|&(a, b, sense, resistive, c)| st::SwEdge { a, b, sense, resistive, ctl: c })
+        .collect();
+    let sigs = st::switch_solve(&ext, &es, &ctl, member);
+    let mut out = BitVec::zero(sigs.len() as u32 * 8);
+    for (i, sg) in sigs.iter().enumerate() {
+        for k in 0..8u32 {
+            if sg >> k & 1 == 1 {
+                out.set_bit(i as u32 * 8 + k, Bit::One);
+            }
+        }
+    }
+    out
+}
+
+/// `SysFn::StrValue`: the four-state value of a strength vector.
+pub fn str_value_bits(v: &BitVec) -> BitVec {
+    use super::strength as st;
+    let sv = sig_bytes(v);
+    let mut out = BitVec::zero(sv.len() as u32);
+    for (i, sg) in sv.iter().enumerate() {
+        out.set_bit(
+            i as u32,
+            match st::value(*sg) {
+                st::B0 => Bit::Zero,
+                st::B1 => Bit::One,
+                st::BX => Bit::X,
+                _ => Bit::Z,
+            },
+        );
+    }
+    out
+}
+
 /// Resolve the drivers of a net bit by bit; `prev` is the net's current value (the width, and
 /// the held value of a `trireg`). `strengths` lists the drivers with a non-default strength.
 pub fn resolve_net(

@@ -9758,6 +9758,7 @@ fn plan_with(
                             &|n| dual_info.get(&(tdef, n)).and_then(|r| r.xq),
                             &|us| xq_guard(&dual_info, tdef, us),
                             &|v| xchg.contains(&v),
+                            &crate::fast::plane_x,
                         )
                     )
                 } else {
@@ -10149,6 +10150,7 @@ fn plan_with(
                             &|n| dual_info.get(&(tdef, n)).and_then(|r| r.xq),
                             &|us| xq_guard(&dual_info, tdef, us),
                             &|_| false,
+                            &|_| None,
                         )
                     } else {
                         seq

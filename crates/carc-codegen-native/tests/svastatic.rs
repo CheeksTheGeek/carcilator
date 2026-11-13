@@ -834,7 +834,7 @@ endmodule
 // ---------------------------------------------------------------------------------------------
 
 const DIS_SRC: &str = r#"
-module chk(input logic clk, input logic rst1, input logic rst2, input logic [7:0] d);
+module chk(input logic clk, input logic rst1, input logic rst2, input logic rst3, input logic [7:0] d);
   A1: assert property (@(posedge clk) disable iff (rst1) d != 8'd2) else $display("%0t A1 d=%0d", $time, d);
   A2: assert property (@(posedge clk) disable iff (rst1) d != 8'd4) else $display("%0t A2 d=%0d", $time, d);
   A3: assert property (@(posedge clk) disable iff (rst1) d != 8'd3) else $display("%0t A3 d=%0d", $time, d);
@@ -842,14 +842,16 @@ module chk(input logic clk, input logic rst1, input logic rst2, input logic [7:0
   B1: assert property (@(posedge clk) disable iff (rst1) (d == 8'd3) |-> ##1 (d == 8'd99)) else $display("%0t B1 d=%0d", $time, d);
   B2: assert property (@(posedge clk) disable iff (rst2) (d == 8'd2) |-> ##1 (d == 8'd99)) else $display("%0t B2 d=%0d", $time, d);
   B3: assert property (@(posedge clk) disable iff (rst2) (d == 8'd5) |-> ##1 (d == 8'd99)) else $display("%0t B3 d=%0d", $time, d);
+  B4: assert property (@(posedge clk) disable iff (rst3) (d == 8'd7) |-> ##1 (d == 8'd99)) else $display("%0t B4 d=%0d", $time, d);
 endmodule
 module t;
   logic clk = 0; always #5 clk = ~clk;
   logic [7:0] cnt = 0; logic [7:0] d = 0;
-  logic rst1 = 0; logic rst2 = 0;
+  logic rst1 = 0; logic rst2 = 0; logic rst3 = 0;
   always @(posedge clk) begin cnt <= cnt + 8'd1; d <= cnt; rst1 <= (cnt == 8'd3 || cnt == 8'd4); end
   initial begin #42 rst2 = 1; #1 rst2 = 0; end
-  chk c (.clk(clk), .rst1(rst1), .rst2(rst2), .d(d));
+  initial begin #80 rst3 = 1; #8 rst3 = 0; end
+  chk c (.clk(clk), .rst1(rst1), .rst2(rst2), .rst3(rst3), .d(d));
   initial #120 $finish;
 endmodule
 "#;
@@ -869,6 +871,8 @@ endmodule
 ///   so edge 5 does not fail it.
 /// * B3: the antecedent holds at edge 7 (65); the pulse is long over, the attempt fails at edge 8
 ///   (75), the action block sees `d` = 7.
+/// * B4: `rst3` holds from 80 to 88, across edge 9 (85), where the antecedent holds: no attempt
+///   starts, and the condition falls before edge 10 (95), where it would have failed.
 #[test]
 fn disable_iff_assert_release_and_pulse_between_ticks() {
     soundness_case_with(

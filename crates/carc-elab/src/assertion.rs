@@ -768,7 +768,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         false
     }
 
-    fn static_sva_ok(&mut self, s: Statement<'d>, top: sv_lang::SemNode<'d>) -> bool {
+    fn static_sva_ok(
+        &mut self,
+        s: Statement<'d>,
+        top: sv_lang::SemNode<'d>,
+        has_dis: bool,
+    ) -> bool {
         use sv_lang_kinds::{ExpressionKind as EK, SymbolKind as YK};
         if std::env::var_os("CARC_NO_SVA_STATIC").is_some()
             || !self.cx.lrm_assertions()
@@ -781,7 +786,6 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         {
             return self.static_no(1);
         }
-        let _ = s;
         if self.cx.mode.sva_off || self.cx.info().sva_deny.contains(&self.cx.item_idx) {
             return self.static_no(2);
         }
@@ -857,6 +861,30 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 continue;
             }
             stack.extend(n.children());
+        }
+        // The order in which the reporting processes of different assertions run in one time step is
+        // open (4.4.2.5); an action that ends the simulation makes it observable. With `disable iff`
+        // (static since v9-svast3) such an assertion keeps the event-kernel lowering, whose order is
+        // the interpreter's (`tests/assertbatch.rs`).
+        if has_dis {
+            let mut stack: Vec<sv_lang::SemNode<'d>> =
+                [s.assertion_if_true(), s.assertion_if_false()]
+                    .into_iter()
+                    .flatten()
+                    .map(|a| a.as_sem_node())
+                    .collect();
+            while let Some(n) = stack.pop() {
+                if let Some(e) = n.as_expression()
+                    && e.kind() == EK::Call
+                    && matches!(
+                        e.call_subroutine_name().unwrap_or_default().as_str(),
+                        "$finish" | "$stop" | "$fatal"
+                    )
+                {
+                    return self.static_no(6);
+                }
+                stack.extend(n.children());
+            }
         }
         true
     }
@@ -1251,7 +1279,7 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         // and the Reactive reporting process, which sees the condition after the NBA region of the
         // edge, clears the attempts and drops the report while it holds (`SvaDis`).
         let has_dis = !root.disable.is_empty() || self.default_disable(s).is_some();
-        let use_static = !mc && self.static_sva_ok(s, top);
+        let use_static = !mc && self.static_sva_ok(s, top, has_dis);
         // CARC_SVA_UNSAFE_DIS_PRE: the clocked unit reads the condition itself (its pre-edge value),
         // the design the reducers of `tests/svastatic.rs` prove wrong.
         let static_dis =

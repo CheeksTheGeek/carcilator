@@ -53,6 +53,10 @@ pub(crate) struct SpecPath<'d> {
     pub dexprs: Vec<Expression<'d>>,
 }
 
+/// A port with select path destinations: the port, its hidden variable, its type and the runs
+/// `(lsb, width)` of bits no select covers.
+pub(crate) type PassRuns = (VarId, VarId, TypeId, Vec<(u32, u32)>);
+
 /// A specparam that SDF `LABEL` can annotate (32.4.3).
 pub(crate) struct Sparam {
     pub name: String,
@@ -314,7 +318,10 @@ pub(crate) fn select_target<'d>(e: Expression<'d>) -> Option<(SSym<'d>, u32, u32
         EK::ElementSelect => (pos(Lower::const_i64(e.selector()?)?), ew),
         _ => {
             let kind = e.range_selection_kind().unwrap_or(0);
-            let (a, b) = (Lower::const_i64(e.range_left()?)?, Lower::const_i64(e.range_right()?)?);
+            let (a, b) = (
+                Lower::const_i64(e.range_left()?)?,
+                Lower::const_i64(e.range_right()?)?,
+            );
             if kind == 0 {
                 (pos(a).min(pos(b)), e.expr_type()?.bit_width() as u32)
             } else {
@@ -365,7 +372,7 @@ pub(crate) fn eval_with(e: Expression<'_>, ov: &dyn Fn(&str) -> Option<f64>) -> 
         return const_delay(e);
     }
     match e.kind() {
-        EK::NamedValue => ov(e.referenced_symbol()?.name().as_ref()),
+        EK::NamedValue => ov(e.referenced_symbol()?.name()),
         EK::Conversion => eval_with(e.conversion_operand()?, ov),
         EK::MinTypMax if e.operands().len() == 3 => eval_with(e.operands()[1], ov),
         EK::UnaryOp => {
@@ -394,7 +401,11 @@ pub(crate) fn eval_with(e: Expression<'_>, ov: &dyn Fn(&str) -> Option<f64>) -> 
 /// The stored form of a pulse limit that is a percentage of the delay (30.7.2): `-1` is 100%,
 /// `-(2 + p)` is `p` percent, a non-negative value is an absolute limit.
 pub(crate) fn pct_marker(p: i64) -> f64 {
-    if p >= 100 { -1.0 } else { -(2.0 + p.max(0) as f64) }
+    if p >= 100 {
+        -1.0
+    } else {
+        -(2.0 + p.max(0) as f64)
+    }
 }
 
 /// The terminals of every path declaration naming an output: `(path, destination symbol)`.
@@ -1677,8 +1688,8 @@ fn zero_negatives(lw: &mut Lw<'_, '_, '_, '_>, sol: &Solved, all: bool) {
             let less = rbin(lw, RealBinOp::Lt, mag, b0);
             let both = lw.b.bin(BinOp::LogAnd, neg, less);
             if_then(lw, both, |lw| {
-            lw.b.assign(Place::Local(best), mag);
-        });
+                lw.b.assign(Place::Local(best), mag);
+            });
         }
     }
     for &l in &lims {
@@ -1819,7 +1830,12 @@ pub(crate) fn lower_tc_delay<'d>(
 
 /// A limit of check `c` as adjusted for the delayed signals (31.9.1): the setup side grows by
 /// the delay of the reference less that of the data, the hold side by the reverse; below 0 it is 0.
-fn adj_lim(lw: &mut Lw<'_, '_, '_, '_>, c: &TcCheck<'_>, sol: &Option<Solved>, i: usize) -> ValueId {
+fn adj_lim(
+    lw: &mut Lw<'_, '_, '_, '_>,
+    c: &TcCheck<'_>,
+    sol: &Option<Solved>,
+    i: usize,
+) -> ValueId {
     use sv_lang::SystemTimingCheckKind as K;
     let real = lw.b.types().real();
     let raw = rd(lw, c.lims[i], real);
@@ -1834,7 +1850,10 @@ fn adj_lim(lw: &mut Lw<'_, '_, '_, '_>, c: &TcCheck<'_>, sol: &Option<Solved>, i
         _ => false,
     };
     let base = match c.ci {
-        Some(ci) => lw.b.read(Place::Local(if setup_side { sol.s[ci] } else { sol.h[ci] }), real),
+        Some(ci) => lw.b.read(
+            Place::Local(if setup_side { sol.s[ci] } else { sol.h[ci] }),
+            real,
+        ),
         None => raw,
     };
     let (da, db) = (
@@ -1852,7 +1871,7 @@ fn adj_lim(lw: &mut Lw<'_, '_, '_, '_>, c: &TcCheck<'_>, sol: &Option<Solved>, i
     let z = rconst(lw, 0.0);
     let neg = rbin(lw, RealBinOp::Lt, v, z);
     if_then(lw, neg, |lw| {
-            lw.b.assign(Place::Local(r), z);
-        });
+        lw.b.assign(Place::Local(r), z);
+    });
     lw.b.read(Place::Local(r), real)
 }

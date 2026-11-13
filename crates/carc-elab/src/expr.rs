@@ -2304,11 +2304,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         let mut names = Vec::new();
         crate::specify::specparams_of(e, &mut names);
-        !names.is_empty()
-            && info
-                .sparam_list
-                .iter()
-                .any(|p| names.iter().any(|n| *n == p.name))
+        !names.is_empty() && info.sparam_list.iter().any(|p| names.contains(&p.name))
     }
 
     /// `$` in the index of a queue select: the index of the last element (`size() - 1`).

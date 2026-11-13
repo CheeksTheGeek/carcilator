@@ -223,7 +223,7 @@ pub(crate) struct DefInfo<'d> {
     /// Module path destinations with their scheduler state.
     pub pdests: Vec<crate::specify::SpecDest<'d>>,
     /// Ports with select path destinations: `(port, hidden variable, type, uncovered (lsb, width) runs)`.
-    pub ppass: Vec<(VarId, VarId, TypeId, Vec<(u32, u32)>)>,
+    pub ppass: Vec<crate::specify::PassRuns>,
     /// Specparams that SDF `LABEL` can annotate (32.4.3), by symbol: the real variable that holds
     /// the current value; references to them are not folded to constants.
     pub sparams: HashMap<SymbolId, VarId>,

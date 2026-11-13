@@ -4,11 +4,16 @@
 
 use super::*;
 use crate::specify::{
-    DlySig, Leg, NegCons, SpecDest, SpecPath, Src, TcCheck, TcEv, cond_key, const_delay, edge_mask, expand_delays,
+    DlySig, Leg, NegCons, SpecDest, SpecPath, Src, TcCheck, TcEv, cond_key, const_delay, edge_mask,
+    expand_delays,
 };
 use carc_ir::Const;
 use sv_lang::EdgeKind;
 use sv_lang_kinds::ExpressionKind as EK;
+
+/// A module path destination: its position among the declared outputs, the port symbol and the
+/// bit range of a select.
+type PathTarget<'d> = (usize, SSym<'d>, Option<(u32, u32)>);
 
 impl<'d> P1<'d> {
     /// The symbols named as module path destinations in the specify blocks of `body`.
@@ -244,7 +249,7 @@ impl<'d> P1<'d> {
                 let outs: Vec<Expression<'d>> = p.timing_path_outputs().collect();
                 let ins: Vec<Expression<'d>> = p.timing_path_inputs().collect();
                 // the destinations this module hides; others are left without a delay
-                let mut targets: Vec<(usize, SSym<'d>, Option<(u32, u32)>)> = Vec::new();
+                let mut targets: Vec<PathTarget<'d>> = Vec::new();
                 for (oidx, o) in outs.iter().enumerate() {
                     let sel = crate::specify::select_target(*o);
                     match o.referenced_symbol() {
@@ -263,9 +268,7 @@ impl<'d> P1<'d> {
                             }
                         }
                         _ => match sel {
-                            Some((s, lo, w))
-                                if self.infos[di].spec_split.contains_key(&s.id()) =>
-                            {
+                            Some((s, lo, w)) if self.infos[di].spec_split.contains_key(&s.id()) => {
                                 targets.push((oidx, s, Some((lo, w))));
                             }
                             _ => eprintln!(
@@ -343,11 +346,9 @@ impl<'d> P1<'d> {
                                 .bits_info(full_ty)
                                 .is_some_and(|b| b.four_state);
                             let (width, ty, slice) = match sel {
-                                Some((lo, w)) => (
-                                    w,
-                                    self.out.types.bits(w, false, dfour),
-                                    Some((lo, full_ty)),
-                                ),
+                                Some((lo, w)) => {
+                                    (w, self.out.types.bits(w, false, dfour), Some((lo, full_ty)))
+                                }
                                 None => (whole_w, full_ty, None),
                             };
                             let nm = match sel {
@@ -673,8 +674,10 @@ impl<'d> P1<'d> {
                     continue;
                 }
                 let mut lims = Vec::new();
-                let lim_exprs: Vec<Option<Expression<'d>>> =
-                    lim_idx.iter().map(|&i| args.get(i).and_then(|a| a.expr)).collect();
+                let lim_exprs: Vec<Option<Expression<'d>>> = lim_idx
+                    .iter()
+                    .map(|&i| args.get(i).and_then(|a| a.expr))
+                    .collect();
                 for (j, &i) in lim_idx.iter().enumerate() {
                     let v = match args.get(i).and_then(|a| a.expr) {
                         Some(e) => const_delay(e).unwrap_or_else(|| {
@@ -836,13 +839,7 @@ impl<'d> P1<'d> {
             let creator = matches!(kind, K::SetupHold | K::RecRem);
             let uses = matches!(
                 kind,
-                K::Setup
-                    | K::Hold
-                    | K::Removal
-                    | K::Recovery
-                    | K::Width
-                    | K::Period
-                    | K::NoChange
+                K::Setup | K::Hold | K::Removal | K::Recovery | K::Width | K::Period | K::NoChange
             );
             if !creator && !uses {
                 continue;

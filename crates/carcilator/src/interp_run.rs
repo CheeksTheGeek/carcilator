@@ -54,7 +54,9 @@ pub fn elaborate(
         lrm_strength: opts.flag("lrm-strength"),
         neg_tchk: opts.flag("neg-tchk"),
         pulse_r: opts.int("pulse-reject-percent"),
-        pulse_e: opts.int("pulse-error-percent").max(opts.int("pulse-reject-percent")),
+        pulse_e: opts
+            .int("pulse-error-percent")
+            .max(opts.int("pulse-reject-percent")),
         pulse_ondetect: if opts.flag("pulse-on-detect") {
             Some(true)
         } else if opts.flag("pulse-on-event") {

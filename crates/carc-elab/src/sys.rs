@@ -240,7 +240,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             } else {
                 None
             };
-            if st.is_none() && k < needed && spec_of(&fmt, k) == Some('v') && self.cx.mode.lrm_sysio {
+            if st.is_none() && k < needed && spec_of(&fmt, k) == Some('v') && self.cx.mode.lrm_sysio
+            {
                 let mut n = *a;
                 while n.kind() == EK::Conversion {
                     match n.conversion_operand() {

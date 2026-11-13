@@ -472,9 +472,10 @@ fn parse_sdf(text: &str) -> Result<Sdf, String> {
                                 let inc = b.head().as_deref() == Some("INCREMENT");
                                 let mut es = Vec::new();
                                 for l in b.items().iter().skip(1) {
-                                    let (Some(name), Some(v)) =
-                                        (l.items().first().and_then(|x| x.atom()), l.items().get(1))
-                                    else {
+                                    let (Some(name), Some(v)) = (
+                                        l.items().first().and_then(|x| x.atom()),
+                                        l.items().get(1),
+                                    ) else {
                                         continue;
                                     };
                                     let val = match v.atom() {
@@ -930,7 +931,11 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                     let Some(v) = ctx.mtm.pick(val).map(|x| x * tf) else {
                         continue;
                     };
-                    let cur = ctx.labels.get(&(t, name.clone())).copied().unwrap_or(sp.init);
+                    let cur = ctx
+                        .labels
+                        .get(&(t, name.clone()))
+                        .copied()
+                        .unwrap_or(sp.init);
                     let nv = if *inc { cur + v } else { v };
                     ctx.labels.insert((t, name.clone()), nv);
                     if let Some(pl) = place_of(lw, ctx, t, sp.var) {
@@ -938,10 +943,12 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                     }
                     // every delay or limit expression that names it is evaluated again (32.4.3)
                     let ov = |n: &str| -> Option<f64> {
-                        ctx.labels
-                            .get(&(t, n.to_string()))
-                            .copied()
-                            .or_else(|| info.sparam_list.iter().find(|p| p.name == n).map(|p| p.init))
+                        ctx.labels.get(&(t, n.to_string())).copied().or_else(|| {
+                            info.sparam_list
+                                .iter()
+                                .find(|p| p.name == n)
+                                .map(|p| p.init)
+                        })
                     };
                     let mut upd: Vec<(VarId, Vec<f64>)> = Vec::new();
                     for d in info.pdests.iter().filter(|d| !d.mipd) {
@@ -1092,7 +1099,13 @@ fn apply_paths(
             let i = lw.b.sint(32, idx as i64);
             let pp = Place::Index(Box::new(lbase.clone()), i);
             if pl.percent {
-                set_real(lw, pp, crate::specify::pct_marker(v.clamp(0.0, 100.0) as i64), false, false);
+                set_real(
+                    lw,
+                    pp,
+                    crate::specify::pct_marker(v.clamp(0.0, 100.0) as i64),
+                    false,
+                    false,
+                );
             } else if inc {
                 // INCREMENT mode: the limit moves by the value, never below 0 (32.7); a limit still at its
                 // default is its percentage of the delay
@@ -1110,16 +1123,21 @@ fn apply_paths(
                 lw.b.branch(neg, t1, j1);
                 lw.b.switch_to(t1);
                 lw.b.assign(Place::Local(l), delay);
-                let pct = lw.b.emit(bit, carc_ir::Op::RealBin(RealBinOp::Le, cur, m15));
+                let pct =
+                    lw.b.emit(bit, carc_ir::Op::RealBin(RealBinOp::Le, cur, m15));
                 let (t2, j2) = (lw.b.new_block(), lw.b.new_block());
                 lw.b.branch(pct, t2, j2);
                 lw.b.switch_to(t2);
                 let two = lw.b.konst(real, Const::Real(2.0));
                 let hundred = lw.b.konst(real, Const::Real(100.0));
-                let nc = lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Sub, z, cur));
-                let p = lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Sub, nc, two));
-                let f = lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Mul, p, delay));
-                let dv = lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Div, f, hundred));
+                let nc =
+                    lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Sub, z, cur));
+                let p =
+                    lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Sub, nc, two));
+                let f =
+                    lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Mul, p, delay));
+                let dv =
+                    lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Div, f, hundred));
                 lw.b.assign(Place::Local(l), dv);
                 lw.b.jump(j2);
                 lw.b.switch_to(j2);
@@ -1127,7 +1145,8 @@ fn apply_paths(
                 lw.b.switch_to(j1);
                 let base_v = lw.b.read(Place::Local(l), real);
                 let add = lw.b.konst(real, Const::Real(v));
-                let sum = lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Add, base_v, add));
+                let sum =
+                    lw.b.emit(real, carc_ir::Op::RealBin(RealBinOp::Add, base_v, add));
                 let neg2 = lw.b.emit(bit, carc_ir::Op::RealBin(RealBinOp::Lt, sum, z));
                 let l2 = lw.b.local("$sdfl2", real);
                 lw.b.assign(Place::Local(l2), sum);

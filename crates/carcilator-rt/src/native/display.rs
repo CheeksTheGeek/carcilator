@@ -310,7 +310,10 @@ pub fn render(
                 for _ in 0..3 {
                     new_fmt.pop();
                 }
-                let (s0, s1) = (bytes[start - 2].wrapping_sub(b'0'), bytes[start - 1].wrapping_sub(b'0'));
+                let (s0, s1) = (
+                    bytes[start - 2].wrapping_sub(b'0'),
+                    bytes[start - 1].wrapping_sub(b'0'),
+                );
                 let idx = subst.len();
                 match args.get(idx).and_then(|a| match &a.value {
                     FmtVal::Bits(b) => Some(*b),

@@ -144,8 +144,16 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let nkind = crate::defs::net_keyword_of(&trees, &sym);
         match nkind {
             NK::Supply0 | NK::Supply1 => return Some((7, 7)),
-            NK::Wire | NK::Tri | NK::Tri0 | NK::Tri1 | NK::WAnd | NK::WOr | NK::TriAnd
-            | NK::TriOr | NK::TriReg | NK::UWire => {}
+            NK::Wire
+            | NK::Tri
+            | NK::Tri0
+            | NK::Tri1
+            | NK::WAnd
+            | NK::WOr
+            | NK::TriAnd
+            | NK::TriOr
+            | NK::TriReg
+            | NK::UWire => {}
             _ => return None,
         }
         let mut drivers: Vec<DriveStrength> = Vec::new();
@@ -184,7 +192,8 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     });
                 }
                 YK::PrimitiveInstance => {
-                    let conns: Vec<Expression<'d>> = m.primitive_instance_port_connections().collect();
+                    let conns: Vec<Expression<'d>> =
+                        m.primitive_instance_port_connections().collect();
                     if !conns.iter().any(|c| mentions(*c, &id)) {
                         continue;
                     }

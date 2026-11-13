@@ -1,0 +1,8 @@
+(DELAYFILE
+ (SDFVERSION "3.0")
+ (TIMESCALE 1ns)
+ (CELL (CELLTYPE "t") (INSTANCE)
+   (DELAY (ABSOLUTE
+     (INTERCONNECT u1.y u2.a (3:3:3) (4:4:4))
+     (PORT u3.a (5)))))
+)

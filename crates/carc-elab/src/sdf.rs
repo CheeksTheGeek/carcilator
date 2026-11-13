@@ -213,8 +213,8 @@ enum Entry {
     },
     /// `PORT`, `NETDELAY`, `INTERCONNECT`: the delay to a load port.
     Interconnect {
-        src: Option<String>,
-        dst: String,
+        src: Option<Vec<String>>,
+        dst: Vec<String>,
         vals: Vec<Option<Triple>>,
     },
     Check {
@@ -238,6 +238,10 @@ struct Sdf {
     cells: Vec<Cell>,
 }
 
+fn split_path(p: &str, div: char) -> Vec<String> {
+    p.split(div).filter(|x| !x.is_empty()).map(str::to_string).collect()
+}
+
 fn parse_timescale(n: &N) -> i32 {
     let txt: String = n.items().iter().skip(1).filter_map(|x| x.atom()).collect();
     let digits: String = txt.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -257,13 +261,13 @@ fn parse_timescale(n: &N) -> i32 {
     }
 }
 
-fn entries_of(block: &N, out: &mut Vec<Entry>) {
+fn entries_of(block: &N, div: char, out: &mut Vec<Entry>) {
     for e in block.items().iter().skip(1) {
-        entry_of(e, None, false, out);
+        entry_of(e, div, None, false, out);
     }
 }
 
-fn entry_of(e: &N, cond: Option<String>, condelse: bool, out: &mut Vec<Entry>) {
+fn entry_of(e: &N, div: char, cond: Option<String>, condelse: bool, out: &mut Vec<Entry>) {
     let items = e.items();
     match e.head().as_deref() {
         Some("COND") if items.len() >= 3 => {
@@ -273,12 +277,15 @@ fn entry_of(e: &N, cond: Option<String>, condelse: bool, out: &mut Vec<Entry>) {
                 .collect();
             entry_of(
                 &items[items.len() - 1],
+                div,
                 Some(canon_cond(&parts.join(""))),
                 false,
                 out,
             );
         }
-        Some("CONDELSE") if items.len() >= 2 => entry_of(&items[items.len() - 1], None, true, out),
+        Some("CONDELSE") if items.len() >= 2 => {
+            entry_of(&items[items.len() - 1], div, None, true, out)
+        }
         Some("IOPATH") if items.len() >= 4 => {
             let src = sport(&items[1]);
             let dst = items[2].atom().map(base_name).unwrap_or_default();
@@ -308,12 +315,12 @@ fn entry_of(e: &N, cond: Option<String>, condelse: bool, out: &mut Vec<Entry>) {
         }
         Some("PORT") | Some("NETDELAY") if items.len() >= 3 => out.push(Entry::Interconnect {
             src: None,
-            dst: items[1].atom().map(base_name).unwrap_or_default(),
+            dst: split_path(items[1].atom().unwrap_or(""), div),
             vals: items[2..].iter().map(deval).collect(),
         }),
         Some("INTERCONNECT") if items.len() >= 4 => out.push(Entry::Interconnect {
-            src: items[1].atom().map(base_name),
-            dst: items[2].atom().map(base_name).unwrap_or_default(),
+            src: items[1].atom().map(|a| split_path(a, div)),
+            dst: split_path(items[2].atom().unwrap_or(""), div),
             vals: items[3..].iter().map(deval).collect(),
         }),
         Some(k)
@@ -405,9 +412,9 @@ fn parse_sdf(text: &str) -> Result<Sdf, String> {
                                 let inc = b.head().as_deref() == Some("INCREMENT");
                                 let mut es = Vec::new();
                                 if matches!(b.head().as_deref(), Some("ABSOLUTE") | Some("INCREMENT")) {
-                                    entries_of(b, &mut es);
+                                    entries_of(b, div, &mut es);
                                 } else {
-                                    entry_of(b, None, false, &mut es);
+                                    entry_of(b, div, None, false, &mut es);
                                 }
                                 cell.blocks.push((inc, es));
                             }
@@ -686,7 +693,7 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                         .map(|v| v.as_ref().and_then(|t| ctx.mtm.pick(t)).map(|x| x * tf))
                         .collect();
                     let mut hit = false;
-                    for d in info.pdests.iter().filter(|d| d.name == *dst) {
+                    for d in info.pdests.iter().filter(|d| !d.mipd && d.name == *dst) {
                         apply_paths(lw, ctx, t, d, Some(src), cond.as_deref(), *condelse, &vs, *inc, &mut hit);
                     }
                     if !hit {
@@ -702,7 +709,11 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                         .map(|v| v.as_ref().and_then(|t| ctx.mtm.pick(t)).map(|x| x * tf))
                         .collect();
                     let mut hit = false;
-                    for d in info.pdests.iter().filter(|d| port.as_ref().is_none_or(|p| d.name == *p)) {
+                    for d in info
+                        .pdests
+                        .iter()
+                        .filter(|d| !d.mipd && port.as_ref().is_none_or(|p| d.name == *p))
+                    {
                         apply_paths(lw, ctx, t, d, None, None, false, &vs, *inc, &mut hit);
                     }
                     if !hit {
@@ -712,11 +723,12 @@ fn apply_cell(lw: &mut Lower<'_, '_, '_, '_>, ctx: &mut Ctx, t: usize, cell: &Ce
                         ));
                     }
                 }
-                Entry::Interconnect { dst, .. } => {
-                    ctx.warned.push(format!(
-                        "interconnect delay to {dst} in instance {} is not annotated (not supported)",
-                        lw.cx.tree.name[t]
-                    ));
+                Entry::Interconnect { dst, vals, .. } => {
+                    let vs: Vec<Option<f64>> = vals
+                        .iter()
+                        .map(|v| v.as_ref().and_then(|t| ctx.mtm.pick(t)).map(|x| x * tf))
+                        .collect();
+                    apply_interconnect(lw, ctx, t, dst, &vs, *inc);
                 }
                 Entry::Check { kind, ports, vals } => {
                     let vs: Vec<Option<f64>> = vals
@@ -886,3 +898,53 @@ fn apply_check(
 
 #[allow(dead_code)]
 fn _t(_: Tr) {}
+
+/// An interconnect delay (`PORT`, `NETDELAY`, `INTERCONNECT`): the delay of the load port, the
+/// input port delay of the instance that owns it (32.4.4).
+fn apply_interconnect(
+    lw: &mut Lower<'_, '_, '_, '_>,
+    ctx: &mut Ctx,
+    t: usize,
+    dst: &[String],
+    vs: &[Option<f64>],
+    inc: bool,
+) {
+    let Some((port, inst)) = dst.split_last() else {
+        return;
+    };
+    let tree = &lw.cx.tree;
+    let mut cur = t;
+    for c in inst {
+        let found = tree.children[cur]
+            .iter()
+            .copied()
+            .find(|&x| tree.name[x] == *c || tree.name[x].replace(['\\', ' '], "") == *c);
+        match found {
+            Some(n) => cur = n,
+            None => {
+                ctx.warned.push(format!("interconnect load {} not found", dst.join(".")));
+                return;
+            }
+        }
+    }
+    let all = lw.cx.all;
+    let info = &all[lw.cx.tree.def[cur]];
+    let Some(d) = info.pdests.iter().find(|d| d.mipd && d.name == *port) else {
+        ctx.warned.push(format!(
+            "interconnect delay to {} is not annotated (the port of a module without a specify block, or not a plain input)",
+            dst.join(".")
+        ));
+        return;
+    };
+    let tr = sdf_transitions(vs);
+    let Some(base) = place_of(lw, ctx, cur, d.paths[0].arr) else {
+        return;
+    };
+    for (k, v) in tr.iter().enumerate() {
+        if let Some(v) = v {
+            let i = lw.b.sint(32, k as i64);
+            let pl = Place::Index(Box::new(base.clone()), i);
+            set_real(lw, pl, *v, inc, true);
+        }
+    }
+}

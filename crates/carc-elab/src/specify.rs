@@ -56,6 +56,9 @@ pub(crate) struct Leg {
 
 /// A module path destination.
 pub(crate) struct SpecDest<'d> {
+    /// A module input port delay (SDF interconnect, 32.4.4): `int` is the port, `port` the
+    /// delayed copy the module's logic reads; the one path has the port itself as its source.
+    pub mipd: bool,
     pub name: String,
     pub port: VarId,
     pub int: VarId,
@@ -104,6 +107,9 @@ pub(crate) struct TcCheck<'d> {
     pub text: String,
     /// `$nochange`: time of the last trailing edge of the reference.
     pub extra: Vec<VarId>,
+    /// Delayed reference and data signals of `$setuphold`/`$recrem` (31.9): `(delayed, original)`.
+    /// Without the negative-limit option they are copies of the original signals.
+    pub copies: Vec<(Expression<'d>, Expression<'d>)>,
 }
 
 /// The transitions of Table 30-2, in the order of the twelve-value form.
@@ -504,7 +510,11 @@ pub(crate) fn lower_path_sched<'d>(
         let m1 = rconst(lw, -1.0);
         lw.b.assign(Place::Local(tmax), m1);
         for (li, leg) in d.legs.iter().enumerate() {
-            let ts = rd(lw, d.srcs[leg.src].ts, real);
+            let ts = if d.mipd {
+                now
+            } else {
+                rd(lw, d.srcs[leg.src].ts, real)
+            };
             let cur = lw.b.read(Place::Local(tmax), real);
             let gt = rbin(lw, RealBinOp::Gt, ts, cur);
             let c = lw.b.bin(BinOp::LogAnd, condv[li], gt);
@@ -518,7 +528,11 @@ pub(crate) fn lower_path_sched<'d>(
         lw.b.assign(Place::Local(dsel), big);
         for (li, leg) in d.legs.iter().enumerate() {
             let p = &d.paths[leg.path];
-            let ts = rd(lw, d.srcs[leg.src].ts, real);
+            let ts = if d.mipd {
+                now
+            } else {
+                rd(lw, d.srcs[leg.src].ts, real)
+            };
             let same = rbin(lw, RealBinOp::Eq, ts, tm);
             let c = lw.b.bin(BinOp::LogAnd, condv[li], same);
             if_then(lw, c, |lw| {
@@ -1042,4 +1056,24 @@ pub(crate) fn cond_key(e: Expression<'_>) -> String {
             .map_or("?".to_string(), |v| v.to_string()),
         _ => "?".to_string(),
     }
+}
+
+/// A delayed signal of a negative timing check, driven as a copy of the original (31.9.4).
+pub(crate) fn lower_tc_copy<'d>(
+    cx: &mut Cx<'_, 'd>,
+    types: &mut TypeTable,
+    k: usize,
+    j: usize,
+) -> (ProcKind, Sensitivity, Body) {
+    let info = cx.info();
+    let (dst, src) = info.tchecks[k].copies[j];
+    let b = BodyBuilder::new(types);
+    let mut lw = Lower::new(cx, b);
+    if let Some((p, ty)) = lw.place(dst) {
+        let v = lw.expr(src);
+        let v = lw.fit(v, ty);
+        lw.b.write(p, v, WriteKind::Blocking);
+    }
+    lw.b.ret(None);
+    (ProcKind::ContAssign, Sensitivity::Implicit, lw.b.finish())
 }

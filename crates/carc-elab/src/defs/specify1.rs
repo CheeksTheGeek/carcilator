@@ -52,6 +52,54 @@ impl<'d> P1<'d> {
         info.spec_split.insert(m.id(), (port, vi, ty));
     }
 
+    /// Does any source file of the design call `$sdf_annotate`?
+    pub(super) fn sdf_in_design(&mut self) -> bool {
+        if self.sdf_used.is_none() {
+            let used = self
+                .design
+                .syntax_trees()
+                .iter()
+                .any(|t| t.root().text().contains("$sdf_annotate"));
+            self.sdf_used = Some(used);
+        }
+        self.sdf_used == Some(true)
+    }
+
+    /// An input port of a cell (`m`, port variable `port`): the module's logic reads a delayed
+    /// copy (`specify.rs`, `SpecDest::mipd`).
+    pub(super) fn spec_hide_in(
+        &mut self,
+        di: usize,
+        did: DefId,
+        m: SSym<'d>,
+        name: &str,
+        ty: TypeId,
+        port: VarId,
+        net: Option<(NetKind, Resolution)>,
+    ) {
+        let kind = match net {
+            Some((kind, resolution)) => VarKind::Net { kind, resolution },
+            None => VarKind::Variable {
+                lifetime: Lifetime::Static,
+            },
+        };
+        let hn = format!("{name}.__Vmipd");
+        let vi = self.out.defs[did].vars.push(Var {
+            name: Symbol::new(&hn),
+            ty,
+            kind,
+            init: None,
+            attrs: VarAttrs::default(),
+            loc: SrcLoc::NONE,
+        });
+        let info = &mut self.infos[di];
+        info.var_ty.push(ty);
+        info.var_syms.push(None);
+        info.var_by_name.insert(hn, vi);
+        info.var_of.insert(m.id(), vi);
+        info.spec_in.push((m.name().to_string(), port, vi, ty));
+    }
+
     fn spec_var(
         &mut self,
         di: usize,
@@ -212,6 +260,7 @@ impl<'d> P1<'d> {
                                 Some(Const::Real(-1.0)),
                             );
                             dests.push(SpecDest {
+                                mipd: false,
                                 name: osym.name().to_string(),
                                 port,
                                 int,
@@ -284,6 +333,55 @@ impl<'d> P1<'d> {
             }
         }
         let _ = EdgeKind::None;
+        // input port delays
+        let ins = self.infos[di].spec_in.clone();
+        for (name, port, hidden, ty) in ins {
+            let bi = self.out.types.bits_info(ty);
+            let width = bi.map_or(1, |b| b.width);
+            let dfour = bi.is_some_and(|b| b.four_state);
+            let nm = format!("{name}.__Vmipd");
+            let arr_ty = self.out.types.unpacked(
+                real,
+                carc_ir::Range {
+                    left: 0,
+                    right: 11,
+                },
+            );
+            let arr = self.spec_var(
+                di,
+                did,
+                format!("{nm}.d"),
+                arr_ty,
+                Some(Const::Aggregate(vec![Const::Real(0.0); 12])),
+            );
+            let yprev = self.spec_var(di, did, format!("{nm}.prev"), ty, None);
+            let yqt = self.out.types.bits(32 + width, false, dfour);
+            let yq = self.spec_var(di, did, format!("{nm}.q"), yqt, None);
+            let ctr = self.spec_var(di, did, format!("{nm}.ctr"), u32t, Some(Const::uint(32, 0)));
+            let live = self.spec_var(di, did, format!("{nm}.live"), u32t, Some(Const::uint(32, 0)));
+            let pend = self.spec_var(di, did, format!("{nm}.pend"), real, Some(Const::Real(-1.0)));
+            dests.push(SpecDest {
+                mipd: true,
+                name,
+                port: hidden,
+                int: port,
+                ty,
+                width,
+                srcs: Vec::new(),
+                paths: vec![SpecPath {
+                    cond_key: None,
+                    arr,
+                    cond: None,
+                    ifnone: false,
+                }],
+                legs: vec![Leg { path: 0, src: 0 }],
+                yprev,
+                yq,
+                ctr,
+                live,
+                pend,
+            });
+        }
         self.spec_checks(di, did, body);
         for d in dests {
             let k = self.infos[di].pdests.len();
@@ -420,6 +518,18 @@ impl<'d> P1<'d> {
                         Some(Const::Real(-1.0)),
                     ));
                 }
+                // `$setuphold(ref, data, s, h, ntf, tscond, tccond, delayed_ref, delayed_data)`
+                // (the same positions in `$recrem`): the delayed signals follow the originals
+                let mut copies = Vec::new();
+                if matches!(kind, K::SetupHold | K::RecRem) {
+                    for (ai, ei) in [(7usize, 0usize), (8, 1)] {
+                        if let Some(dst) = args.get(ai).and_then(|a| a.expr)
+                            && let Some(ev) = evs.get(ei)
+                        {
+                            copies.push((dst, ev.expr));
+                        }
+                    }
+                }
                 let ktext = format!("{name}({})", text.join(", "));
                 let k = self.infos[di].tchecks.len();
                 self.infos[di].tchecks.push(TcCheck {
@@ -430,8 +540,12 @@ impl<'d> P1<'d> {
                     ntf,
                     text: ktext,
                     extra,
+                    copies: copies.clone(),
                 });
                 self.infos[di].items.push(Item::TimingCheck(k));
+                for j in 0..copies.len() {
+                    self.infos[di].items.push(Item::TcCopy(k, j));
+                }
                 n += 1;
             }
         }

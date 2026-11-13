@@ -56,6 +56,8 @@ pub(crate) enum Item<'d> {
     PathLand(usize),
     /// System timing check `.0` (`specify.rs`).
     TimingCheck(usize),
+    /// Delayed signal `.1` of timing check `.0`, driven as a copy of the original.
+    TcCopy(usize, usize),
 }
 
 /// A clocking block of a definition (`clocking.rs`).
@@ -218,6 +220,8 @@ pub(crate) struct DefInfo<'d> {
     pub pdests: Vec<crate::specify::SpecDest<'d>>,
     /// System timing checks (`specify.rs`).
     pub tchecks: Vec<crate::specify::TcCheck<'d>>,
+    /// Input ports with a module input port delay: `(name, port variable, delayed copy, type)`.
+    pub spec_in: Vec<(String, VarId, VarId, TypeId)>,
 }
 
 /// Package-scope variables and subroutines (packages and `$unit`), by slang symbol.
@@ -854,6 +858,8 @@ struct P1<'d> {
     classes: ClassSet<'d>,
     /// Block-local statics named by a hierarchical reference somewhere ([`hier_block_vars`]).
     hier_block_vars: HashSet<(String, String)>,
+    /// Does any source file call `$sdf_annotate`? (decided on first use, `specify1.rs`)
+    sdf_used: Option<bool>,
 }
 
 impl<'d> P1<'d> {
@@ -962,6 +968,7 @@ impl<'d> P1<'d> {
                     spec_unsupported: HashSet::new(),
                     pdests: Vec::new(),
                     tchecks: Vec::new(),
+                    spec_in: Vec::new(),
                 });
                 (i, true)
             }
@@ -1094,6 +1101,7 @@ impl<'d> P1<'d> {
             crate::specify::debug_dump(body);
         }
         let spec_dests = Self::spec_dest_set(body);
+        let has_specify = body.members().any(|m| m.kind() == YK::SpecifyBlock);
         let (alias_group, alias_ok) = net_alias_groups(members, &self.trees);
         let mut alias_var: HashMap<SymbolId, carc_ir::VarId> = HashMap::new();
         self.infos[di].ev_dyn = crate::events::dynamic_events(members);
@@ -1339,6 +1347,19 @@ impl<'d> P1<'d> {
                     {
                         let net = is_net.then(|| net_kinds(nk));
                         self.spec_hide(di, did, *m, &name, ty, v, net);
+                    }
+                    // With SDF annotation in the design, a cell's input ports carry an input
+                    // port delay (32.4.4): its logic reads a delayed copy.
+                    if port == Some(PortDir::Input)
+                        && has_specify
+                        && m.initializer().is_none()
+                        && self.out.types.bits_info(ty).is_some()
+                        && ev_objs.is_none()
+                        && !matches!(nk, sv_lang::NetKind::Tri0 | sv_lang::NetKind::Tri1)
+                        && self.sdf_in_design()
+                    {
+                        let net = is_net.then(|| net_kinds(nk));
+                        self.spec_hide_in(di, did, *m, &name, ty, v, net);
                     }
                 }
                 YK::Parameter => {
@@ -2045,6 +2066,7 @@ fn elaborate_in(
         pkg_infos: Vec::new(),
         classes: ClassSet::default(),
         hier_block_vars: hier_block_vars(design),
+        sdf_used: None,
         design,
         out: Design::new(),
         infos: Vec::new(),
@@ -3323,6 +3345,7 @@ fn lower_item<'d>(
         Item::PathSched(k) => crate::specify::lower_path_sched(cx, types, k),
         Item::PathLand(k) => crate::specify::lower_path_land(cx, types, k),
         Item::TimingCheck(k) => crate::specify::lower_timing_check(cx, types, k),
+        Item::TcCopy(k, j) => crate::specify::lower_tc_copy(cx, types, k, j),
         Item::UdpOut(i, q) => {
             let mut lw = Lower::new(cx, BodyBuilder::new(types));
             lw.lower_udp_out(i, q);

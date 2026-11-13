@@ -1923,6 +1923,47 @@ fn a_wide_variable_filled_in_parts_is_accumulated_in_a_local() {
     );
 }
 
+/// lane v9-cyc: the accumulator local of a wide variable is the window the body touches, not the whole variable: one way of a 2272-bit
+/// `pre[8][284]` (VeeR-EH2's I-cache read mux; the 36-limb local was 4 200 instructions of spills per unit run, 18 % of EH2 asic's
+/// instructions) is a 284-bit local loaded with `qsel_pl` and stored with `qput_pl`. Native equals the interpreter with X and Z in the
+/// pieces and X in the other ways; `CARC_NO_QACC_WIN=1` (generation time) keeps the whole variable in the local.
+#[test]
+fn a_wide_variable_filled_in_one_window_accumulates_the_window() {
+    let _env = env_lock();
+    let name = "xbody_qwin";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source();
+    unsafe { std::env::set_var("CARC_NO_QACC_WIN", "1") };
+    let got_off = run_generated(&d, "xbody_qwin_off");
+    let off = last_source();
+    unsafe {
+        std::env::remove_var("CARC_NO_QACC_WIN");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(got.1.contains('x') && got.1.contains("n=9"), "{}", got.1);
+    assert!(
+        on.contains("let mut qa")
+            && on.contains("qp::qsel_pl::<L<3>, 142>(")
+            && !on.contains("Qn<L<36>, 2272> = Qn::<L<36>, 2272>::from_planes"),
+        "no window local in the generated four-state body"
+    );
+    assert!(
+        off.contains("let mut qa")
+            && off.contains("Qn<L<36>, 2272> = Qn::<L<36>, 2272>::from_planes"),
+        "the switch did not restore the whole-variable local"
+    );
+}
+
 /// lane v8-xlayout: a cluster function has one call site, its dirty-walk word, and is `#[inline(always)]` into it when its text is at most
 /// `DC_INLINE_MAX` bytes (EL2 at the LRM default: taken branches 202 M -> 176 M, decoder redirects 6.4 M -> 3.2 M, instructions -3.1 %; the
 /// call, the return, the callee-saved pushes and the fetch restart of every cluster run are gone). Bigger clusters keep the call, and so does a
@@ -2689,14 +2730,19 @@ fn a_narrow_split_plane_is_compared_inside_its_own_bytes() {
     let mut n = 0;
     for pat in ["track::ne_at(&s.", "track::snap_at(&s."] {
         for part in src.split(pat).skip(1) {
-            let Some(rest) = part.split_once(", ").map(|x| x.1) else { continue };
+            let Some(rest) = part.split_once(", ").map(|x| x.1) else {
+                continue;
+            };
             let off: usize = rest
                 .chars()
                 .take_while(char::is_ascii_digit)
                 .collect::<String>()
                 .parse()
                 .unwrap_or(0);
-            assert!(off < 16, "{name}: a ranged access at byte {off} of a 16-byte plane");
+            assert!(
+                off < 16,
+                "{name}: a ranged access at byte {off} of a 16-byte plane"
+            );
             n += 1;
         }
     }

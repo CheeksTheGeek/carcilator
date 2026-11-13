@@ -17,7 +17,7 @@
 //! * the body calls nothing with the state but the bitmap helpers (`xbp`, `xbc`, `xaa`, `xat`, `xau`), has no closure, and
 //!   every `return` is a statement of its own on a line: the flush goes in front of each of them (and at the end of the body).
 
-use crate::fast::quad::{qpath, qty};
+use crate::fast::quad::{qpath, qty, targs};
 
 /// `text` with the four-state body of unit `name` (`fn <name>_s(s: ..) {..}`) accumulating its wide variables in locals
 /// where the conditions above hold; `text` itself when none does.
@@ -240,10 +240,88 @@ fn mentions(body: &str, name: &str) -> bool {
     false
 }
 
+/// The bit window `[lo, hi)` of a wide variable that every access of the body stays inside, when the body only selects and stores
+/// parts at constant offsets and the window is at most half the variable (`CARC_NO_QACC_WIN=1` keeps the whole variable in the
+/// local): the I-cache read mux accumulates 284-bit parts of one 2272-bit variable, and a 36-limb local with its by-value copies
+/// was 4 200 instructions of spills per unit run. The parts are `sel`/`set_slice` on a local of the window's width, loaded and
+/// stored once at the window's offset.
+fn window(body: &str, v: &Var) -> Option<(u32, u32)> {
+    if std::env::var_os("CARC_NO_QACC_WIN").is_some() || v.qw <= 256 {
+        return None;
+    }
+    let (p, x) = (&v.p, &v.x);
+    if body.contains(&format!("from_planes(&{p}, &{x})"))
+        || body.contains(&format!(".to_planes(&mut {p}, &mut {x})"))
+    {
+        return None;
+    }
+    let (mut lo, mut hi) = (u32::MAX, 0u32);
+    let mut note = |off: &str, w: u32| -> Option<()> {
+        let off: u32 = off.parse().ok()?;
+        lo = lo.min(off);
+        hi = hi.max(off.checked_add(w)?);
+        Some(())
+    };
+    // reads: `qsel_pl::<T, W>(&P, &X, QW, OFFi64)`
+    let pre = "carcilator_rt::native::qp::qsel_pl::<";
+    let head = format!("&{p}, &{x}, {}, ", v.qw);
+    let mut at = 0;
+    while let Some(i) = body[at..].find(pre).map(|i| at + i) {
+        let a = i + pre.len();
+        at = a;
+        let Some((tw, rest)) = body[a..].split_once(">(") else {
+            return None;
+        };
+        if let Some(r) = rest.strip_prefix(&head) {
+            let (off, _) = r.split_once("i64)")?;
+            let w: u32 = tw.rsplit_once(", ")?.1.parse().ok()?;
+            note(off, w)?;
+        }
+    }
+    // part stores: `{ let qq = IDENT; let unk = ..qput_pl(&mut P, &mut X, QW, OFFi64, qq); ..`
+    let mid = format!(
+        "; let unk = carcilator_rt::native::qp::qput_pl(&mut {p}, &mut {x}, {}, ",
+        v.qw
+    );
+    let mut at = 0;
+    while let Some(m) = body[at..].find(&mid).map(|i| at + i) {
+        at = m + mid.len();
+        let line_start = body[..m].rfind('\n').map_or(0, |i| i + 1);
+        let q = body[line_start..m]
+            .rfind("{ let qq = ")
+            .map(|i| line_start + i)?;
+        let ident = &body[q + "{ let qq = ".len()..m];
+        if ident.is_empty()
+            || !ident
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        {
+            return None;
+        }
+        // (declared `let vN: Qn<..> =` or, in a body with loops, `let mut vN: Qn<..> =`)
+        let (decl, decl_mut) = (format!("let {ident}: Qn<"), format!("let mut {ident}: Qn<"));
+        let d = body[..m]
+            .rfind(&decl)
+            .map(|i| i + decl.len())
+            .or_else(|| body[..m].rfind(&decl_mut).map(|i| i + decl_mut.len()))?;
+        let (ty, _) = body[d..].split_once("> =")?;
+        let w: u32 = ty.rsplit_once(", ")?.1.parse().ok()?;
+        let (off, _) = body[at..].split_once("i64, ")?;
+        note(off, w)?;
+    }
+    (lo < hi && hi <= v.qw && 2 * (hi - lo) <= v.qw).then_some((lo, hi))
+}
+
 /// `body` with the variable `v` held in a local, or `None` when some use of it is not one of the recognised forms.
 fn rewrite_var(body: &str, v: &Var) -> Option<String> {
     let acc = format!("qa{}", v.n);
     let (p, x, b) = (&v.p, &v.x, v.b);
+    let win = window(body, v);
+    let base = win.map_or(0, |w| w.0);
+    // an offset of the variable as an offset of the local
+    let rebase =
+        |off: &str| -> Option<String> { Some(format!("{}", off.parse::<u32>().ok()? - base)) };
+    let mut cond = String::new();
     let mut t = body.to_string();
     // reads of a part: `qsel_pl::<T, W>(&P, &X, QW, OFFi64)`
     let pre = "carcilator_rt::native::qp::qsel_pl::<";
@@ -259,6 +337,10 @@ fn rewrite_var(body: &str, v: &Var) -> Option<String> {
             && off.bytes().all(|c| c.is_ascii_digit())
         {
             let end = a + tw.len() + 2 + head.len() + off.len() + "i64)".len();
+            let Some(off) = rebase(off) else {
+                at = a;
+                continue;
+            };
             let new = format!("{acc}.sel::<{tw}>({off}i64)");
             t.replace_range(i..end, &new);
             at = i + new.len();
@@ -268,7 +350,9 @@ fn rewrite_var(body: &str, v: &Var) -> Option<String> {
     }
     // a whole read
     let whole = format!("{}::from_planes(&{p}, &{x})", qpath(v.qw));
-    t = t.replace(&whole, &acc);
+    if win.is_none() {
+        t = t.replace(&whole, &acc);
+    }
     // part stores: `{ let qq = E; let unk = ..qput_pl(&mut P, &mut X, QW, OFFi64, qq); if unk { xbp(s, B, true); } else if C { let nz =
     // ..plane_nz(&X); xbp(s, B, nz); } }`
     let mid = format!(
@@ -307,7 +391,14 @@ fn rewrite_var(body: &str, v: &Var) -> Option<String> {
             continue;
         }
         let stmt_end = m + mid.len() + off.len() + "i64, ".len() + tail.len() + e + end_pat.len();
-        let new = format!("{{ let qq = {expr}; {acc} = {acc}.set_slice({off}i64, qq); }}");
+        if cond.is_empty() {
+            cond = rest3[..e].to_string();
+        }
+        let Some(roff) = rebase(off) else {
+            at = m + mid.len();
+            continue;
+        };
+        let new = format!("{{ let qq = {expr}; {acc} = {acc}.set_slice({roff}i64, qq); }}");
         t.replace_range(q..stmt_end, &new);
         at = q + new.len();
     }
@@ -347,12 +438,32 @@ fn rewrite_var(body: &str, v: &Var) -> Option<String> {
         return None;
     }
     // the local: loaded at the start, stored (planes and bit) in front of every return and at the end
-    let flush = format!("{{ let nz = {acc}.to_planes(&mut {p}, &mut {x}); xbp(s, {b}, nz); }}\n");
-    let decl = format!(
-        "let mut {acc}: {} = {}::from_planes(&{p}, &{x});\n",
-        qty(v.qw),
-        qpath(v.qw)
-    );
+    let (flush, decl) = match win {
+        // the window alone: loaded with a select, stored with a part store and the bit update of a part store
+        Some((lo, hi)) => (
+            format!(
+                "{{ let unk = carcilator_rt::native::qp::qput_pl(&mut {p}, &mut {x}, {qw}, {lo}i64, {acc}); if unk {{ xbp(s, {b}, true); }} else if {cond} {{ let nz = carcilator_rt::native::quad::plane_nz(&{x}); xbp(s, {b}, nz); }} }}\n",
+                qw = v.qw
+            ),
+            format!(
+                "let mut {acc}: {} = carcilator_rt::native::qp::qsel_pl{}(&{p}, &{x}, {}, {lo}i64);\n",
+                qty(hi - lo),
+                targs(hi - lo),
+                v.qw
+            ),
+        ),
+        None => (
+            format!("{{ let nz = {acc}.to_planes(&mut {p}, &mut {x}); xbp(s, {b}, nz); }}\n"),
+            format!(
+                "let mut {acc}: {} = {}::from_planes(&{p}, &{x});\n",
+                qty(v.qw),
+                qpath(v.qw)
+            ),
+        ),
+    };
+    if win.is_some() && cond.is_empty() {
+        return None;
+    }
     let first = t.find('\n').map_or(0, |i| i + 1);
     t.insert_str(first, &decl);
     t = t.replace("\nreturn;\n", &format!("\n{flush}return;\n"));
@@ -406,6 +517,33 @@ mod tests {
         );
         let flush = r.find("qa31272.to_planes").unwrap();
         assert!(flush < r.find("return;").unwrap());
+    }
+
+    /// The same two-part body on a 2272-bit variable whose parts all lie in 284 bits: the local is the 284-bit window.
+    #[test]
+    fn a_narrow_window_of_a_wide_variable_is_the_local() {
+        let t = sample()
+            .replace("284, ", "2272, ")
+            .replace("Qn<L<5>, 284>", "Qn<L<5>, 284>");
+        // the whole store of the sample (`to_planes`) is a part store here
+        let t = t.replace(
+            "{ let nz = v1.to_planes(&mut s.g7.qv31272, &mut s.g18.qx31272); xbp(s, 14975, nz); }",
+            "{ let qq = v1; let unk = carcilator_rt::native::qp::qput_pl(&mut s.g7.qv31272, &mut s.g18.qx31272, 2272, 568i64, qq); if unk { xbp(s, 14975, true); } else if ((s.xb[1871] & 0x80) as u64) != 0 { let nz = carcilator_rt::native::quad::plane_nz(&s.g18.qx31272); xbp(s, 14975, nz); } }",
+        );
+        let t = t.replace("0i64", "568i64").replace("71i64", "639i64");
+        let r = accumulate(&t, "u0_5");
+        assert_ne!(r, t);
+        assert!(r.contains("let mut qa31272: Qn<L<5>, 284> = "), "{r}");
+        assert!(
+            r.contains("qsel_pl::<L<5>, 284>(&s.g7.qv31272, &s.g18.qx31272, 2272, 568i64)"),
+            "{r}"
+        );
+        assert!(r.contains("qa31272.set_slice(71i64, qq)"), "{r}");
+        assert!(r.contains("qa31272.sel::<u128, 71>(0i64)"), "{r}");
+        assert_eq!(r.matches("qput_pl").count(), 1);
+        assert_eq!(r.matches("xbp(s, 14975").count(), 2);
+        let off = r.find("let mut qa31272").unwrap();
+        assert!(r.find("qput_pl").unwrap() > off);
     }
 
     #[test]

@@ -3382,3 +3382,154 @@ fn an_x_free_branch_that_ignores_its_outputs_fails_the_arm_reducer() {
     unsafe { std::env::remove_var("CARC_XARM_UNSAFE") };
     assert_ne!(want, got, "{name}: the unsafe branch changed nothing");
 }
+
+/// Lane v9-bp4s: a unit whose four-state body is a straight line of plane-closed operations (selects, concatenations, replications,
+/// bitwise operators, reductions) runs inline in the guarded slow sequence of its cluster, without the entry test (`xq.rs`).
+/// `CARC_NO_XQ=1` leaves the rule out (the check of the generated source is then red), and native equals the interpreter with the
+/// X and Z bits of the reducer (the `CARC_XB_CHECK` bitmap check runs after every evaluation).
+#[test]
+fn plane_closed_units_run_inline_in_the_slow_sequence() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_plane_units", "xq_on", &[]);
+    // a run of units keeps the planes in registers (`_qn`) and maintains each bitmap bit once at its end (`_qx`)
+    assert!(
+        on.contains("_qn(s);") && on.contains("_qx(s);") && on.contains("_qn(s: &mut D0)"),
+        "no plane-closed unit has an inline four-state body in its cluster's slow sequence"
+    );
+    let off = run_with_switches("xspec_plane_units", "xq_off", &[("CARC_NO_XQ", "1")]);
+    assert!(
+        !off.contains("_qn(s);") && !off.contains("_q(s);") && !off.contains("_q(s: &mut D0)"),
+        "CARC_NO_XQ=1 still emits the inline bodies"
+    );
+    // without the runs every unit maintains its own bit (`_q`)
+    let single = run_with_switches(
+        "xspec_plane_units",
+        "xq_single",
+        &[("CARC_NO_XQ_RUNS", "1")],
+    );
+    assert!(
+        single.contains("_q(s);") && !single.contains("_qn(s);"),
+        "CARC_NO_XQ_RUNS=1 still splits the bitmap maintenance"
+    );
+}
+
+/// The guard against a reducer that cannot fail: with the fast body run in the slow sequence of an eligible unit instead
+/// (`CARC_XQ_UNSAFE=1`, unsound) the unknown and high-impedance bits are lost, and with the bitmap maintenance left out at the end
+/// of a run (`CARC_XQ_UNSAFE=notail`) the X-present bits go stale (the bitmap check, or the readers that trust the bit, see it); the
+/// run differs from the interpreter either way.
+#[test]
+fn the_unsound_variants_fail_the_plane_closed_reducer() {
+    let _env = env_lock();
+    let name = "xspec_plane_units";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    for (tag, what) in [("1", "the fast body"), ("notail", "the bitmap maintenance")] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            // (the bitmap check is what sees a stale bit: the printed values come from the planes)
+            std::env::set_var("CARC_XB_CHECK", "1");
+            std::env::set_var("CARC_XQ_UNSAFE", tag);
+        }
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_generated(&d, &format!("xspec_plane_units_unsafe_{tag}"))
+        }));
+        unsafe {
+            std::env::remove_var("CARC_XQ_UNSAFE");
+            std::env::remove_var("CARC_XB_CHECK");
+        }
+        // (a stale bit makes the checked program stop: that is the reducer seeing it too)
+        if let Ok(got) = got {
+            assert_ne!(want, got, "{name}: leaving out {what} changed nothing");
+        }
+    }
+}
+
+/// Elaborate `name` four-state, run the bit-lane passes under the switches `set` (the native flow of the `carcilator` binary does it
+/// before emission; the test harness does not), and return the counters and the generated source; native must equal the interpreter,
+/// which runs the design as written.
+fn run_bit_lanes(
+    name: &str,
+    tag: &str,
+    set: &[(&str, &str)],
+) -> (carc_codegen_native::BitLaneStats, String) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        for (k, v) in set {
+            std::env::set_var(k, v);
+        }
+    }
+    let mut d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let st = carc_codegen_native::fold_bit_lanes_with(
+        &mut d,
+        false,
+        carc_codegen_native::BitLaneWires::On,
+    );
+    let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        carc_ir::verify(&d).expect("rewritten design verifies");
+        run_generated(&d, &format!("{name}_{tag}"))
+    }));
+    let src = last_source();
+    unsafe {
+        for (k, _) in set {
+            std::env::remove_var(k);
+        }
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    match got {
+        Ok(got) => assert_eq!(
+            want, got,
+            "{name} ({tag}): native differs from the interpreter"
+        ),
+        Err(e) => std::panic::resume_unwind(e),
+    }
+    (st, src)
+}
+
+/// Lane v9-dcfast: the continuous assignments of a generate loop that copy, combine and reduce single bits (BlackParrot's
+/// `bsg_mux_one_hot`) are merged into word operations in a four-state design as in a two-state one (`bitlane.rs`), and native equals
+/// the interpreter with X and Z in the data, an X condition and a `tri0` net. `CARC_NO_BITLANE_X=1` returns to two-state values
+/// only (the check on the counters is then red).
+#[test]
+fn four_state_bit_lanes_are_merged_and_keep_x_and_z() {
+    let _env = env_lock();
+    let (on, _) = run_bit_lanes("xspec_bitlane", "bl_on", &[]);
+    assert!(
+        on.groups >= 4 && on.wires >= 30,
+        "four-state lanes not merged: {on:?}"
+    );
+    let (off, _) = run_bit_lanes("xspec_bitlane", "bl_off", &[("CARC_NO_BITLANE_X", "1")]);
+    assert_eq!(
+        off.groups + off.wires,
+        0,
+        "the switch left lanes merged: {off:?}"
+    );
+}
+
+/// The guard against a reducer that cannot fail: with the merged lane words typed two-state (`CARC_BITLANE_UNSAFE=twostate`: the
+/// unknown plane is lost) or with lanes merged whose constants have unknown bits (`CARC_BITLANE_UNSAFE=xconst`: the merged constant
+/// keeps the value plane only), the run differs from the interpreter (or the rewritten design no longer verifies).
+#[test]
+fn the_unsound_variants_fail_the_bit_lane_reducer() {
+    let _env = env_lock();
+    for (tag, what) in [
+        ("twostate", "two-state lane words"),
+        ("xconst", "constants with unknown bits"),
+    ] {
+        let r = std::panic::catch_unwind(|| {
+            run_bit_lanes(
+                "xspec_bitlane",
+                &format!("bl_unsafe_{tag}"),
+                &[("CARC_BITLANE_UNSAFE", tag)],
+            )
+        });
+        unsafe {
+            std::env::remove_var("CARC_BITLANE_UNSAFE");
+            std::env::remove_var("CARC_XB_CHECK");
+        }
+        assert!(r.is_err(), "{what}: the reducer did not notice");
+    }
+}

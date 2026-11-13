@@ -13,8 +13,13 @@ for l in txt.splitlines():
         try: ips[int(l.strip(),16)]+=1
         except: pass
 TOT=sum(ips.values())
-VB=0x1000  # vaddr - fileoffset of the text segment
-lo,hi=start,start+0x1000000
+# vaddr - fileoffset of the text segment (0x1000 for the default link, 0x200000 with `-C relro-level=partial`): read from the program headers
+VB=0x1000
+for l in subprocess.run(['readelf','-lW',binp],capture_output=True,text=True).stdout.splitlines():
+    f=l.split()
+    if len(f)>=8 and f[0]=='LOAD' and ' R E' in l:
+        VB=int(f[2],16)-int(f[1],16); break
+lo,hi=start,start+0x4000000
 addrs={}
 for ip,c in ips.items():
     if lo<=ip<hi: addrs[ip-start+pgoff+VB]=c
@@ -26,7 +31,7 @@ for (a,c),b in zip(addrs.items(),blocks):
     ls=b.strip().split('\n'); frames=[]
     for i in range(0,len(ls)-1,2):
         fn=ls[i]; loc=ls[i+1]; m=re.match(r'(.*):(\d+):(\d+)$',loc)
-        frames.append((fn,int(m.group(2)) if m else 0,int(m.group(3)) if m else 0))
+        frames.append((fn,int(m.group(2)) if m else 0,int(m.group(3)) if m else 0,m.group(1) if m else ''))
     res.append([c,frames])
 json.dump({'total':TOT,'inbin':sum(addrs.values()),'rows':res},open(out,'w'))
 print('total samples',TOT,'in binary',sum(addrs.values()),'unique',len(addrs))

@@ -3203,10 +3203,13 @@ fn plan_with(
                     .iter()
                     .filter(|x| quad_w(d, top_def, carc_ir::VarId::new(**x)).is_some())
                     .count();
+                // (an element type of an unpacked array counts: `wire [3:0] gc [1:0]` is a link of a chain)
                 let all_two = r.vars.iter().all(|x| {
-                    d.types
-                        .bits_info(tdef.vars[carc_ir::VarId::new(*x)].ty)
-                        .is_some_and(|i| !i.four_state)
+                    let mut ty = tdef.vars[carc_ir::VarId::new(*x)].ty;
+                    while let carc_ir::Type::Unpacked { elem, .. } = d.types.get(ty) {
+                        ty = *elem;
+                    }
+                    d.types.bits_info(ty).is_some_and(|i| !i.four_state)
                 });
                 let chain_ok = (nq == 0 && all_two)
                     || (nq == r.vars.len() && carc_schedule::bitfwd::four_state_enabled());

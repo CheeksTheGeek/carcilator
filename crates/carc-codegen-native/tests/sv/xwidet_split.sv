@@ -18,9 +18,12 @@ module tb;
       end
     end
   endgenerate
-  wire [31:0] rd = big[((cnt % 480) * 2) +: 32];
-  wire [23:0] rd2 = big[1000 +: 24];
-  wire [7:0] rd3 = big[0 +: 8];
+  // constant selects: a reader wakes only when a piece it reads changes (an index from `cnt` would wake it every cycle)
+  wire [31:0] rd = (big[64 +: 32] * 32'd3) ^ {big[1000 +: 16], big[0 +: 16]};
+  wire [23:0] rd2 = big[1000 +: 24] + big[600 +: 24];
+  wire [7:0] rd3 = big[0 +: 8] ^ big[300 +: 8];
+  wire [15:0] rd4 = big[600 +: 16] - big[800 +: 16];
+  wire [1:0] rd5 = big[1022 +: 2] + big[2 +: 2];
   always @(posedge clk) begin
     cnt <= cnt + 16'd1;
     src <= {src[254:0], src[255] ^ cnt[0] ^ src[100]};
@@ -30,7 +33,7 @@ module tb;
       2'd2: xin <= 1'b1;
       default: xin <= 1'bz;
     endcase
-    if (cnt < 300) $display("%0d %b %b %b", cnt, rd, rd2, rd3);
+    if (cnt < 300) $display("%0d %b %b %b %b %b", cnt, rd, rd2, rd3, rd4, rd5);
   end
   initial begin
     #700;

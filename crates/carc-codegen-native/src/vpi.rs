@@ -345,6 +345,11 @@ fn meta_code(d: &Design, scope_names: &[(usize, String)], s: &mut String) {
             o.ranges
         );
     }
+    for c in &d.vpi.conns {
+        if let Some((_, name)) = scope_names.iter().find(|(ii, _)| *ii == c.inst as usize) {
+            let _ = writeln!(s, "    t.conns.push(({name:?}.to_string(), {:?}.to_string(), {:?}.to_string()));", c.port, c.var);
+        }
+    }
     for it in &d.vpi.items {
         for (ii, name) in scope_names {
             if d.insts[carc_ir::InstId::new(*ii)].def.index() != it.def as usize {
@@ -354,7 +359,9 @@ fn meta_code(d: &Design, scope_names: &[(usize, String)], s: &mut String) {
                 "" => name.clone(),
                 p => format!("{name}.{p}"),
             };
-            if it.iter == -1 {
+            if it.iter == -5 {
+                let _ = writeln!(s, "    t.drivers.push(({:?}.to_string(), {}));", format!("{name}.{}", it.scope), it.obj);
+            } else if it.iter == -1 || it.iter == -4 {
                 let _ = writeln!(s, "    t.scope_ty.push(({full:?}.to_string(), {}));", it.obj);
             } else {
                 let _ = writeln!(s, "    t.items.push(({full:?}.to_string(), {}, {}));", it.iter, it.obj);

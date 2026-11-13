@@ -141,6 +141,10 @@ pub struct Table {
     /// `(full scope name, vpiType)` of the scopes that are named blocks, tasks, functions and
     /// clocking blocks (clause 37.12); [`register_table`] makes them [`ScopeKind::Block`] scopes.
     pub scope_ty: Vec<(String, i32)>,
+    /// `(full variable name, continuous assignment object)`: what drives a variable (`vpiDriver`).
+    pub drivers: Vec<(String, u32)>,
+    /// `(child scope name, port, parent variable)`: ports connected to a whole variable (`vpiHighConn`).
+    pub conns: Vec<(String, String, String)>,
     /// Parameters that are `localparam` (`vpiLocalParam`), by variable index.
     pub local_params: Vec<usize>,
 }
@@ -297,7 +301,11 @@ fn split_generate_scopes(t: &mut Table) {
 fn apply_scope_markers(t: &mut Table) {
     let mut marks = t.scope_ty.clone();
     marks.sort_by_key(|(n, _)| n.matches('.').count());
-    for (full, _) in marks {
+    for (full, ty) in marks {
+        // A program stays an instance scope (`vpiProgram` is only its class).
+        if ty == 602 {
+            continue;
+        }
         if let Some(i) = t.scopes.iter().position(|s| s.name == full) {
             t.scopes[i].kind = ScopeKind::Block;
             continue;

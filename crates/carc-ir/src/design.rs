@@ -145,6 +145,19 @@ pub struct VpiMeta {
     pub objs: Vec<VpiObj>,
     /// Which scope lists which object.
     pub items: Vec<VpiItem>,
+    /// Port connections that are a whole variable or net of the parent (`vpiHighConn`).
+    pub conns: Vec<VpiConn>,
+}
+
+/// An instance port connected to a plain variable or net of the parent scope.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default, PartialEq, Eq, Debug)]
+pub struct VpiConn {
+    /// The child instance.
+    pub inst: u32,
+    /// The port of the child.
+    pub port: String,
+    /// The variable, as the parent's table names it (`g[0].v` inside a generate block).
+    pub var: String,
 }
 
 /// Seeds of the static processes and initializer objects of a design whose hierarchy was merged

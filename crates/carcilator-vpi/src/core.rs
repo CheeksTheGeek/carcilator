@@ -509,6 +509,11 @@ pub fn scope_vpi_type(k: ScopeKind) -> i32 {
 /// clocking block (37.12, from the scope markers), or a generate scope.
 pub fn scope_type(t: &vpi::Table, s: usize) -> i32 {
     let sc = &t.scopes[s];
+    if sc.kind == ScopeKind::Module
+        && t.scope_ty.iter().any(|(n, ty)| *n == sc.name && *ty == vpiProgram)
+    {
+        return vpiProgram;
+    }
     if sc.kind == ScopeKind::Block {
         return t
             .scope_ty
@@ -1338,6 +1343,7 @@ pub enum Found {
     Scope(usize),
     /// A generate scope array `(parent scope, base name)`.
     GenArr(usize, String),
+    Obj(u32, usize),
     /// A variable, possibly indexed or part-selected.
     Var(VarH),
 }
@@ -1402,10 +1408,14 @@ pub fn lookup(name: &str, within: Within<'_>) -> Option<Found> {
     }
     let (si, mut basename) = found?;
     let parsed = parse_indices(&mut basename);
-    let vi = t
+    let Some(vi) = t
         .vars
         .iter()
-        .position(|v| v.scope == si && v.name == basename)?;
+        .position(|v| v.scope == si && v.name == basename)
+    else {
+        // A class or virtual interface variable, a named event, ...: a static object.
+        return crate::meta::by_name(&t, si, &basename).map(|o| Found::Obj(o, si));
+    };
     let mut h = var_h(vi)?;
     if let Some((idx, range)) = parsed {
         if !idx.is_empty() {

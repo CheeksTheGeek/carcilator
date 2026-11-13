@@ -925,6 +925,9 @@ impl<'d> P1<'d> {
             let nm = inst_name(m, &prefix);
             let child = self.visit(m, nm, Some(iid));
             if let Some(c) = child {
+                if self.mode.vpi {
+                    self.vpi_conns(m, c, body);
+                }
                 let ci = self.out.insts[c].def.index();
                 self.out.insts[iid].children.push(c);
                 if is_new {

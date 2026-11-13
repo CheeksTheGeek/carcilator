@@ -25,6 +25,23 @@ pub(super) const VPI_NETTYPE_DECL: i32 = 523;
 pub(super) const VPI_CLASS_DEFN: i32 = 652;
 pub(super) const VPI_CONT_ASSIGN: i32 = 8;
 pub(super) const VPI_GATE: i32 = 21;
+pub(super) const VPI_PRIM_TERM: i32 = 46;
+pub(super) const VPI_TERM_INDEX: i32 = 30;
+pub(super) const VPI_UDP: i32 = 65;
+pub(super) const VPI_PRIM_TYPE: i32 = 33;
+pub(super) const VPI_DEF_NAME: i32 = 9;
+pub(super) const VPI_CLASS_VAR: i32 = 615;
+pub(super) const VPI_VIRTUAL_INTERFACE_VAR: i32 = 728;
+pub(super) const VPI_PROGRAM: i32 = 602;
+pub(super) const VPI_ASSERT: i32 = 686;
+pub(super) const VPI_ASSUME: i32 = 687;
+pub(super) const VPI_COVER: i32 = 688;
+pub(super) const VPI_RESTRICT: i32 = 901;
+pub(super) const VPI_IMMEDIATE_ASSERT: i32 = 665;
+pub(super) const VPI_IMMEDIATE_ASSUME: i32 = 694;
+pub(super) const VPI_IMMEDIATE_COVER: i32 = 695;
+pub(super) const VPI_IS_COVER_SEQUENCE: i32 = 659;
+pub(super) const VPI_ASSERTION: i32 = 744;
 pub(super) const VPI_INTERFACE_TF_DECL: i32 = 607;
 pub(super) const VPI_ACCESS_TYPE: i32 = 604;
 pub(super) const VPI_FORK_JOIN_ACC: i32 = 1;
@@ -65,6 +82,8 @@ pub(super) const VPI_SIGNED: i32 = 65;
 pub(super) const VPI_SIZE: i32 = 4;
 /// Private string property: the decimal value of an enum constant.
 pub(super) const K_VALUE: i32 = 0x1_0000;
+/// Private string property of a continuous assignment: the variable it assigns (a whole variable).
+pub(super) const K_LHS: i32 = 0x1_0001;
 /// The empty range of a dynamic dimension.
 pub(super) const EMPTY: (i32, i32) = (i32::MIN, i32::MIN);
 
@@ -300,6 +319,101 @@ impl<'d> P1<'d> {
         }
     }
 
+    /// An assertion object (37.49): `assert`/`assume`/`cover`/`restrict` property or the immediate forms.
+    fn vpi_assertion(&mut self, di: usize, prefix: &str, name: Option<String>, st: &sv_lang::Statement<'d>) {
+        use sv_lang::AssertionKind as A;
+        let concurrent = st.kind() == sv_lang_kinds::StatementKind::ConcurrentAssertion;
+        let Some(kind) = st.assertion_kind() else {
+            return;
+        };
+        let ty = match (concurrent, kind) {
+            (true, A::Assert | A::Expect) => VPI_ASSERT,
+            (true, A::Assume) => VPI_ASSUME,
+            (true, A::CoverProperty | A::CoverSequence) => VPI_COVER,
+            (true, A::Restrict) => VPI_RESTRICT,
+            (false, A::Assume) => VPI_IMMEDIATE_ASSUME,
+            (false, A::CoverProperty | A::CoverSequence) => VPI_IMMEDIATE_COVER,
+            (false, _) => VPI_IMMEDIATE_ASSERT,
+        };
+        let mut o = VpiObj {
+            ty,
+            name,
+            ..VpiObj::default()
+        };
+        if kind == A::CoverSequence {
+            o.ints.push((VPI_IS_COVER_SEQUENCE, 1));
+        }
+        let o = self.vpi_push(o);
+        self.vpi_item(di, prefix, VPI_ASSERTION, o);
+    }
+
+    /// Is the statement block `m` the label of an assertion statement (`name: assert property ...`)?
+    fn vpi_label_of_assertion(&self, m: &SSym<'d>) -> bool {
+        self.trees.iter().find_map(|t| m.syntax(t)).is_some_and(|n| {
+            let k = format!("{:?}", n.kind());
+            k.ends_with("Statement")
+                && ["Assert", "Assume", "Cover", "Restrict", "Expect", "Immediate"]
+                    .iter()
+                    .any(|p| k.starts_with(p))
+        })
+    }
+
+    /// The ports of instance `inst` (now `child`) that connect to a whole variable or net of `body`:
+    /// `vpiHighConn` (37.14 detail 3) reaches it.
+    pub(super) fn vpi_conns(&mut self, inst: SSym<'d>, child: carc_ir::InstId, body: SSym<'d>) {
+        use carc_ir::Idx;
+        for pc in inst.instance_port_connections() {
+            let Some(mut e) = pc.expression() else {
+                continue;
+            };
+            while let Some(o) = e.conversion_operand() {
+                e = o;
+            }
+            // A constant connection is the constant itself.
+            if let Some(sv_lang::ConstantValue::Integer(i)) = e.constant_value()
+                && let Some(v) = i.as_i64()
+                && let Ok(v) = i32::try_from(v)
+            {
+                self.out.vpi.conns.push(carc_ir::VpiConn {
+                    inst: child.index() as u32,
+                    port: pc.port().name().to_string(),
+                    var: format!("={v}"),
+                });
+                continue;
+            }
+            // `v[3]`: a constant bit or element select of a whole variable.
+            let (base, sel) = if e.kind() == sv_lang_kinds::ExpressionKind::ElementSelect {
+                let sel = e
+                    .selector()
+                    .and_then(|x| x.constant_value())
+                    .and_then(|c| match c {
+                        sv_lang::ConstantValue::Integer(i) => i.as_i64(),
+                        _ => None,
+                    });
+                match (e.select_value(), sel) {
+                    (Some(b), Some(i)) => (b, format!("[{i}]")),
+                    _ => continue,
+                }
+            } else {
+                (e, String::new())
+            };
+            let Some(sym) = base.symbol_reference(false) else {
+                continue;
+            };
+            if !matches!(sym.kind(), YK::Variable | YK::Net) {
+                continue;
+            }
+            let Some(var) = super::scope_key(sym, body) else {
+                continue;
+            };
+            self.out.vpi.conns.push(carc_ir::VpiConn {
+                inst: child.index() as u32,
+                port: pc.port().name().to_string(),
+                var: format!("{var}{sel}"),
+            });
+        }
+    }
+
     fn vpi_item(&mut self, di: usize, scope: &str, iter: i32, obj: u32) {
         self.out.vpi.items.push(VpiItem {
             def: di as u32,
@@ -320,14 +434,52 @@ impl<'d> P1<'d> {
             D::InOut => 3,
             D::Ref => 6,
         };
+        // A program is an instance of a different class (37.9): marker `-4` on its definition.
+        if body
+            .instance_body_definition()
+            .and_then(|d| d.definition_kind())
+            == Some(sv_lang::DefinitionKind::Program)
+        {
+            self.vpi_item(di, "", -4, VPI_PROGRAM as u32);
+        }
+        let dump = std::env::var_os("CARC_VPI_DUMP").is_some();
+        let mut label: Option<String> = None;
         for (m, prefix) in members {
             let name = m.name().to_string();
+            if dump {
+                eprintln!(
+                    "vpi-dump def{di} {:?} {name:?} prefix={prefix:?} syntax={:?}",
+                    m.kind(),
+                    self.trees.iter().find_map(|t| m.syntax(t)).map(|n| n.kind())
+                );
+            }
             match m.kind() {
                 YK::TypeAlias => {
                     if let Some(t) = m.as_type() {
                         let o = self.vpi_ts(t);
                         self.vpi_item(di, prefix, VPI_TYPEDEF, o);
                     }
+                }
+                // A label on an assertion is a `StatementBlock` named like it, followed by the
+                // procedural block with the assertion itself (a member-level assertion).
+                YK::StatementBlock if !name.is_empty() && self.vpi_label_of_assertion(m) => {
+                    label = Some(name);
+                }
+                YK::ProceduralBlock => {
+                    let member = self
+                        .trees
+                        .iter()
+                        .find_map(|t| m.syntax(t))
+                        .is_some_and(|n| {
+                            matches!(
+                                format!("{:?}", n.kind()).as_str(),
+                                "ConcurrentAssertionMember" | "ImmediateAssertionMember"
+                            )
+                        });
+                    if member && let Some(a) = m.body().and_then(|b| find_assertion(&b)) {
+                        self.vpi_assertion(di, prefix, label.take(), &a);
+                    }
+                    label = None;
                 }
                 YK::StatementBlock if !name.is_empty() => {
                     if let Some(key) = super::scope_key(*m, body) {
@@ -391,7 +543,18 @@ impl<'d> P1<'d> {
                             None => break,
                         }
                     }
-                    if leaf.canonical().is_event() {
+                    let canon = leaf.canonical();
+                    if dims.is_empty() && (canon.is_class() || canon.is_virtual_interface()) {
+                        let ty = if canon.is_class() { VPI_CLASS_VAR } else { VPI_VIRTUAL_INTERFACE_VAR };
+                        let ts = self.vpi_ts(t);
+                        let o = self.vpi_push(VpiObj {
+                            ty,
+                            name: Some(name),
+                            rels: vec![(VPI_TYPESPEC, ts)],
+                            ..VpiObj::default()
+                        });
+                        self.vpi_item(di, prefix, ty, o);
+                    } else if canon.is_event() {
                         let ts = self.vpi_ts(t);
                         let o = self.vpi_push(VpiObj {
                             ty: if dims.is_empty() { VPI_NAMED_EVENT } else { VPI_NAMED_EVENT_ARRAY },
@@ -428,7 +591,7 @@ impl<'d> P1<'d> {
                     });
                     self.vpi_item(di, prefix, VPI_MODPORT, o);
                 }
-                YK::Property | YK::Sequence | YK::LetDecl | YK::NetType | YK::ClassType
+                YK::Property | YK::Sequence | YK::LetDecl | YK::NetType | YK::ClassType | YK::GenericClassDef
                     if !name.is_empty() =>
                 {
                     let ty = match m.kind() {
@@ -446,22 +609,78 @@ impl<'d> P1<'d> {
                     self.vpi_item(di, prefix, ty, o);
                 }
                 YK::ContinuousAssign => {
+                    // The assigned variable, when the left side is a whole variable or net.
+                    let lhs = m
+                        .continuous_assign_assignment()
+                        .and_then(|a| a.left())
+                        .and_then(|l| l.symbol_reference(false))
+                        .filter(|s| matches!(s.kind(), YK::Variable | YK::Net))
+                        .and_then(|s| super::scope_key(s, body));
                     let o = self.vpi_push(VpiObj {
                         ty: VPI_CONT_ASSIGN,
+                        strs: lhs.iter().map(|k| (K_LHS, k.clone())).collect(),
                         ..VpiObj::default()
                     });
                     self.vpi_item(di, prefix, VPI_CONT_ASSIGN, o);
+                    // The assignment drives that variable (`vpiDriver`, 37.21/37.46): marker `-5`.
+                    if let Some(k) = lhs {
+                        self.vpi_item(di, &k, -5, o);
+                    }
                 }
                 YK::PrimitiveInstance => {
-                    let o = self.vpi_push(VpiObj {
-                        ty: VPI_GATE,
+                    // A gate (`vpiGate`) or a user-defined primitive (`vpiUdp`), told by the keyword.
+                    let kw = crate::prim::keyword(&self.trees, *m).unwrap_or_default();
+                    const PRIMS: [&str; 26] = [
+                        "and", "nand", "nor", "or", "xor", "xnor", "buf", "not", "bufif0", "bufif1",
+                        "notif0", "notif1", "nmos", "pmos", "cmos", "rnmos", "rpmos", "rcmos",
+                        "rtran", "rtranif0", "rtranif1", "tran", "tranif0", "tranif1", "pullup",
+                        "pulldown",
+                    ];
+                    let mut o = VpiObj {
                         name: (!name.is_empty()).then_some(name),
                         ..VpiObj::default()
-                    });
+                    };
+                    if let Some(i) = PRIMS.iter().position(|g| *g == kw) {
+                        o.ty = VPI_GATE;
+                        o.ints.push((VPI_PRIM_TYPE, i as i32 + 1));
+                    } else {
+                        o.ty = VPI_UDP;
+                        let seq = crate::prim::find_udp(self.design, &kw)
+                            .is_some_and(|u| u.primitive_is_sequential());
+                        o.ints.push((VPI_PRIM_TYPE, if seq { 27 } else { 28 }));
+                        o.strs.push((VPI_DEF_NAME, kw));
+                    }
+                    let o = self.vpi_push(o);
                     self.vpi_item(di, prefix, VPI_PRIMITIVE, o);
+                    // Its output terminal drives the net it connects to (`vpiDriver`, 37.46).
+                    let out = m
+                        .primitive_instance_port_connections()
+                        .next()
+                        .and_then(|e| e.symbol_reference(false))
+                        .filter(|s| matches!(s.kind(), YK::Variable | YK::Net))
+                        .and_then(|s| super::scope_key(s, body));
+                    if let Some(k) = out {
+                        let t = self.vpi_push(VpiObj {
+                            ty: VPI_PRIM_TERM,
+                            ints: vec![(VPI_DIRECTION, 2), (VPI_TERM_INDEX, 0)],
+                            ..VpiObj::default()
+                        });
+                        self.vpi_item(di, &k, -5, t);
+                    }
                 }
                 _ => {}
             }
         }
     }
+}
+
+/// The first assertion statement at or under `st`.
+fn find_assertion<'d>(st: &sv_lang::Statement<'d>) -> Option<sv_lang::Statement<'d>> {
+    if matches!(
+        st.kind(),
+        sv_lang_kinds::StatementKind::ImmediateAssertion | sv_lang_kinds::StatementKind::ConcurrentAssertion
+    ) {
+        return Some(*st);
+    }
+    st.statements().iter().find_map(find_assertion)
 }

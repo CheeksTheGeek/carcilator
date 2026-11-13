@@ -11,6 +11,7 @@ use carcilator_rt::native::vpi::{self, ObjInfo, VarKind};
 
 /// Private string property of an enum constant: its decimal value (see `carc-elab` `K_VALUE`).
 const K_VALUE: i32 = 0x1_0000;
+const K_LHS: i32 = 0x1_0001;
 const EMPTY: i32 = i32::MIN;
 
 fn null() -> vpiHandle {
@@ -80,6 +81,15 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
             if matches!(ty, vpiScope | vpiParent | vpiModule) && !is_typespec(o.ty) {
                 return Some(new_handle(Kind::Scope(*scope)));
             }
+            if ty == vpiLhs
+                && let Some(key) = o.strs.iter().find(|s| s.0 == K_LHS).map(|s| &s.1)
+            {
+                let full = format!("{}.{}", t.scopes.get(*scope)?.name, key);
+                return Some(match crate::core::lookup(&full, crate::core::Within::Root) {
+                    Some(Found::Var(vh)) => new_handle(Kind::Var(Box::new(vh))),
+                    _ => null(),
+                });
+            }
             if ty == vpiLeftRange || ty == vpiRightRange {
                 return Some(match o.ranges.first() {
                     Some(&(l, r)) if l != EMPTY => {
@@ -118,6 +128,20 @@ pub fn iterate(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
                 .find(|i| i.0 == ty)
                 .map(|i| i.1.iter().map(|&x| (x, *scope)).collect())
                 .unwrap_or_default();
+            Some(if items.is_empty() {
+                null()
+            } else {
+                new_handle(Kind::ObjIter { items, pos: 0 })
+            })
+        }
+        Kind::Var(v) if ty == vpiDriver => {
+            let full = crate::core::var_fullname(v);
+            let items: Vec<(u32, usize)> = t
+                .drivers
+                .iter()
+                .filter(|(n, _)| *n == full)
+                .map(|(_, o)| (*o, t.vars[v.var].scope))
+                .collect();
             Some(if items.is_empty() {
                 null()
             } else {
@@ -183,4 +207,15 @@ pub fn value(kind: &Kind, fmt: Format) -> Option<value::Value> {
     let v: i128 = txt.parse().ok()?;
     let bits = BitVec::from_u64(w.max(1), v as u64);
     Some(value::bits_to_value_w(w.max(1), VarKind::Bits, &bits, fmt))
+}
+
+/// An object of scope `scope` called `name` that the variable table does not hold (a class or
+/// virtual interface variable, a named event): `vpi_handle_by_name`.
+pub fn by_name(t: &vpi::Table, scope: usize, name: &str) -> Option<u32> {
+    let sname = &t.scopes.get(scope)?.name;
+    t.items
+        .iter()
+        .filter(|(n, i, _)| n == sname && matches!(*i, vpiClassVar | vpiVirtualInterfaceVar | vpiNamedEvent | vpiNamedEventArray))
+        .map(|(_, _, o)| *o)
+        .find(|&o| t.objs[o as usize].name.as_deref() == Some(name))
 }

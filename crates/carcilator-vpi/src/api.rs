@@ -202,6 +202,7 @@ pub extern "C" fn vpi_handle_by_name(namep: *mut c_char, scope: vpiHandle) -> vp
     match lookup(&name, within) {
         Some(Found::Scope(si)) => scope_handle(si),
         Some(Found::GenArr(parent, base)) => new_handle(Kind::GenArr { parent, base }),
+        Some(Found::Obj(obj, scope)) => new_handle(Kind::Obj { obj, scope }),
         Some(Found::Var(vh)) => new_handle(Kind::Var(Box::new(vh))),
         None => std::ptr::null_mut(),
     }
@@ -302,6 +303,24 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
             };
             crate::systf::scope(*site).map_or(std::ptr::null_mut(), scope_handle)
         }
+        vpiHighConn if lrm() => match kind {
+            Some(Kind::Port(vi)) => vpi::table()
+                .and_then(|t| {
+                    let v = &t.vars[*vi];
+                    let child = &t.scopes[v.scope].name;
+                    let key = &t.conns.iter().find(|(n, p, _)| n == child && *p == v.name)?.2;
+                    if let Some(c) = key.strip_prefix('=') {
+                        return Some(new_handle(Kind::Const(c.parse().ok()?)));
+                    }
+                    let parent = scope_parent(v.scope)?;
+                    match lookup(key, Within::Scope(parent))? {
+                        Found::Var(vh) => Some(new_handle(Kind::Var(Box::new(vh)))),
+                        _ => None,
+                    }
+                })
+                .unwrap_or(std::ptr::null_mut()),
+            _ => std::ptr::null_mut(),
+        },
         vpiLowConn => match kind {
             Some(Kind::Port(vi)) => var_handle(*vi).unwrap_or(std::ptr::null_mut()),
             _ => std::ptr::null_mut(),
@@ -328,6 +347,9 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
                 .map_or(std::ptr::null_mut(), scope_handle)
         }
         vpiParent => match kind {
+            Some(Kind::Port(vi)) if lrm() => {
+                vpi::table().map_or(std::ptr::null_mut(), |t| scope_handle(t.vars[*vi].scope))
+            }
             Some(Kind::Var(v)) => var_handle(v.var).unwrap_or(std::ptr::null_mut()),
             Some(Kind::Scope(s)) => {
                 let t = vpi::table();
@@ -497,6 +519,19 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
             }
             new_handle(Kind::ScopeIter { items, pos: 0 })
         }
+        vpiProgram if lrm() && matches!(kind, Some(Kind::Scope(_))) => {
+            let Some(Kind::Scope(s)) = kind else {
+                return std::ptr::null_mut();
+            };
+            let items: Vec<usize> = scope_children(Some(*s))
+                .into_iter()
+                .filter(|&c| scope_type(&t, c) == vpiProgram)
+                .collect();
+            if items.is_empty() {
+                return std::ptr::null_mut();
+            }
+            new_handle(Kind::ScopeIter { items, pos: 0 })
+        }
         vpiModuleArray | vpiInterfaceArray | vpiInstanceArray if lrm() => {
             let Some(Kind::Scope(s)) = kind else {
                 return std::ptr::null_mut();
@@ -585,7 +620,7 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
                     matches!(
                         (ty, t.scopes[i].kind),
                         (vpiModule, Module) | (vpiInterface, Interface) | (vpiInternalScope, _)
-                    )
+                    ) && !(lrm() && ty == vpiModule && scope_type(&t, i) == vpiProgram)
                 })
                 .collect();
             if items.is_empty() && ty != vpiInternalScope {

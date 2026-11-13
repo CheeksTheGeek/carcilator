@@ -115,5 +115,5 @@ the two-state function the same without the guard, `xf`, the epilogue test and t
 ## 5. Gates
 
 `cargo fmt --all` clean; `cargo clippy --workspace --exclude carc-passes --exclude carc-ast --exclude carc-emit --exclude carc-sched --all-targets --release -- -D warnings` clean (after the final edit);
-`CARC_XB_CHECK=1 cargo test --release --no-fail-fast -p carc-codegen-native -p carcilator-rt`: see the hand-back. Builds: 0 harness builds of E902, EL2, C906, EH1 and BlackParrot (every model is a free rebuild of a generator output; generator runs of the five other
+`CARC_XB_CHECK=1 cargo test --release --no-fail-fast -p carc-codegen-native -p carcilator-rt`, run once on the final tree: **842 passed, 0 failed, 5 ignored** (89 test binaries; `tests/xspec.rs` 142 passed, 2 ignored, 1 377 s). Builds: 0 harness builds of E902, EL2, C906, EH1 and BlackParrot (every model is a free rebuild of a generator output; generator runs of the five other
 designs only to read their bit-lane counters and unit counts).

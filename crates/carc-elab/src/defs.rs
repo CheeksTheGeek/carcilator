@@ -15,6 +15,7 @@ use carc_ir::{
     VarAttrs, VarId, VarKind, WriteKind,
 };
 mod dpi_import;
+mod vpimeta;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use sv_lang::{Expression, Symbol as SSym, SymbolId};
@@ -793,6 +794,8 @@ struct P1<'d> {
     classes: ClassSet<'d>,
     /// Block-local statics named by a hierarchical reference somewhere ([`hier_block_vars`]).
     hier_block_vars: HashSet<(String, String)>,
+    /// Typespec objects already built, by typedef symbol (`--vpi`).
+    vpi_memo: HashMap<String, u32>,
 }
 
 impl<'d> P1<'d> {
@@ -986,6 +989,9 @@ impl<'d> P1<'d> {
     }
 
     fn collect_def(&mut self, di: usize, body: SSym<'d>, members: &[(SSym<'d>, String)]) {
+        if self.mode.vpi {
+            self.vpi_collect(di, members);
+        }
         let mut dirs: HashMap<String, PortDir> = HashMap::new();
         let mut port_order: Vec<String> = Vec::new();
         let mut port_inits: HashMap<String, Expression<'d>> = HashMap::new();
@@ -1160,7 +1166,15 @@ impl<'d> P1<'d> {
                             lifetime: Lifetime::Static,
                         },
                     };
+                    let vpi_ts = if self.mode.vpi {
+                        m.declared_type()
+                            .or_else(|| m.value_type())
+                            .map(|t| self.vpi_ts(t))
+                    } else {
+                        None
+                    };
                     let attrs = VarAttrs {
+                        vpi_ts,
                         vcd_range: m
                             .declared_type()
                             .or_else(|| m.value_type())
@@ -1275,13 +1289,17 @@ impl<'d> P1<'d> {
                     let Some(value) = m.constant_value().and_then(|c| const_of(&c, &t)) else {
                         continue;
                     };
+                    let pts = if self.mode.vpi { Some(self.vpi_ts(t)) } else { None };
                     let def = &mut self.out.defs[did];
                     let v = def.vars.push(Var {
                         name: Symbol::new(&name),
                         ty,
                         kind: VarKind::Param { value },
                         init: None,
-                        attrs: VarAttrs::default(),
+                        attrs: VarAttrs {
+                            vpi_ts: pts,
+                            ..VarAttrs::default()
+                        },
                         loc: SrcLoc::NONE,
                     });
                     let info = &mut self.infos[di];
@@ -1961,6 +1979,7 @@ fn elaborate_in(
         pkg_infos: Vec::new(),
         classes: ClassSet::default(),
         hier_block_vars: hier_block_vars(design),
+        vpi_memo: HashMap::new(),
         design,
         out: Design::new(),
         infos: Vec::new(),

@@ -129,6 +129,31 @@ pub struct Table {
     pub vars: Vec<VarInfo>,
     /// Call sites of user system tasks and functions (IEEE 1800-2023 36.5).
     pub systf: Vec<SystfSite>,
+    /// Static objects of clause 37 the variables and scopes do not cover (typespecs, typedefs, ...).
+    pub objs: Vec<ObjInfo>,
+    /// `(scope name, vpi_iterate type, object)`: which scope returns which object.
+    pub items: Vec<(String, i32, u32)>,
+    /// `(variable index, typespec object)`: the `vpiTypespec` of a variable or parameter.
+    pub var_ts: Vec<(usize, u32)>,
+}
+
+/// One static object of clause 37 (see `carc_ir::VpiObj`).
+#[derive(Clone, Default, Debug)]
+pub struct ObjInfo {
+    /// `vpiType`.
+    pub ty: i32,
+    /// `vpiName` (`None`: NULL).
+    pub name: Option<String>,
+    /// Integer properties.
+    pub ints: Vec<(i32, i32)>,
+    /// String properties.
+    pub strs: Vec<(i32, String)>,
+    /// One-to-one relations.
+    pub rels: Vec<(i32, u32)>,
+    /// One-to-many relations.
+    pub iters: Vec<(i32, Vec<u32>)>,
+    /// Declared ranges; `(i32::MIN, i32::MIN)` is an empty range.
+    pub ranges: Vec<(i32, i32)>,
 }
 
 /// One call of a user system task or function in the source.
@@ -440,6 +465,7 @@ mod tests {
             scopes: vec![scope("top.sub"), scope("top"), scope("TOP")],
             vars: vec![var(1, "port_o"), var(1, "PARAM"), var(0, "x"), var(2, "p")],
             systf: Vec::new(),
+            ..Table::default()
         });
         let text = scopes_dump_text();
         let norm: String = text

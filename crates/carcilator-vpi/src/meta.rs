@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: LGPL-3.0-only OR Artistic-2.0
+#![allow(non_upper_case_globals)]
+//! Static objects of clause 37 that the variable and scope tables do not cover: typespecs (37.25),
+//! typedefs, enum constants and the like. They come from `carc_ir::VpiMeta` through
+//! `Table::objs`; a handle is `Kind::Obj`.
+use crate::core::*;
+use crate::ffi::*;
+use crate::value::{self, Format};
+use carcilator_rt::native::bitvec::BitVec;
+use carcilator_rt::native::vpi::{self, ObjInfo, VarKind};
+
+/// Private string property of an enum constant: its decimal value (see `carc-elab` `K_VALUE`).
+const K_VALUE: i32 = 0x1_0000;
+const EMPTY: i32 = i32::MIN;
+
+fn null() -> vpiHandle {
+    std::ptr::null_mut()
+}
+
+/// The object behind a `Kind::Obj`.
+pub fn info<'t>(t: &'t vpi::Table, k: &Kind) -> Option<&'t ObjInfo> {
+    match k {
+        Kind::Obj { obj, .. } => t.objs.get(*obj as usize),
+        _ => None,
+    }
+}
+
+/// The typespec of a variable handle: the declared type of the variable, then one
+/// `vpiElemTypespec` per index applied (clause 37.25 detail 8).
+fn var_typespec(t: &vpi::Table, v: &VarH) -> vpiHandle {
+    let Some(&(_, mut o)) = t.var_ts.iter().find(|(vi, _)| *vi == v.var) else {
+        return null();
+    };
+    let scope = t.vars[v.var].scope;
+    for _ in 0..v.n_idx {
+        match t.objs[o as usize].rels.iter().find(|r| r.0 == vpiElemTypespec) {
+            Some(r) => o = r.1,
+            None => return null(),
+        }
+    }
+    new_handle(Kind::Obj { obj: o, scope })
+}
+
+/// `vpi_handle(ty, object)` for the objects of this module; `None`: not one of ours.
+pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
+    let t = vpi::table()?;
+    match kind? {
+        Kind::Var(v) if ty == vpiTypespec => Some(var_typespec(&t, v)),
+        k @ Kind::Obj { scope, .. } => {
+            let o = info(&t, k)?;
+            if ty == vpiLeftRange || ty == vpiRightRange {
+                return Some(match o.ranges.first() {
+                    Some(&(l, r)) if l != EMPTY => {
+                        new_handle(Kind::Const(if ty == vpiLeftRange { l } else { r }))
+                    }
+                    _ => null(),
+                });
+            }
+            Some(
+                o.rels
+                    .iter()
+                    .find(|r| r.0 == ty)
+                    .map_or_else(null, |r| new_handle(Kind::Obj { obj: r.1, scope: *scope })),
+            )
+        }
+        _ => None,
+    }
+}
+
+/// `vpi_iterate(ty, object)` for the objects of this module; `None`: not one of ours.
+pub fn iterate(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
+    let t = vpi::table()?;
+    match kind? {
+        k @ Kind::Obj { scope, .. } => {
+            let o = info(&t, k)?;
+            if ty == vpiRange {
+                return Some(if o.ranges.is_empty() {
+                    null()
+                } else {
+                    new_handle(Kind::RangeIter { dims: o.ranges.clone(), pos: 0 })
+                });
+            }
+            let items: Vec<(u32, usize)> = o
+                .iters
+                .iter()
+                .find(|i| i.0 == ty)
+                .map(|i| i.1.iter().map(|&x| (x, *scope)).collect())
+                .unwrap_or_default();
+            Some(if items.is_empty() {
+                null()
+            } else {
+                new_handle(Kind::ObjIter { items, pos: 0 })
+            })
+        }
+        Kind::Scope(s) => {
+            let name = &t.scopes[*s].name;
+            let items: Vec<(u32, usize)> = t
+                .items
+                .iter()
+                .filter(|(n, i, _)| *i == ty && n == name)
+                .map(|(_, _, o)| (*o, *s))
+                .collect();
+            if items.is_empty() {
+                None
+            } else {
+                Some(new_handle(Kind::ObjIter { items, pos: 0 }))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `vpi_scan` of an `ObjIter`.
+pub fn scan(items: &[(u32, usize)], pos: &mut usize) -> Option<vpiHandle> {
+    let &(obj, scope) = items.get(*pos)?;
+    *pos += 1;
+    Some(new_handle(Kind::Obj { obj, scope }))
+}
+
+/// `vpi_get(prop, object)` of an object of this module.
+pub fn get(prop: i32, kind: &Kind) -> Option<i32> {
+    let t = vpi::table()?;
+    let o = info(&t, kind)?;
+    if prop == vpiType {
+        return Some(o.ty);
+    }
+    o.ints.iter().find(|i| i.0 == prop).map(|i| i.1)
+}
+
+/// `vpi_get_str(prop, object)`: `Some(None)` is a NULL result.
+pub fn get_str(prop: i32, kind: &Kind) -> Option<Option<String>> {
+    let t = vpi::table()?;
+    let o = info(&t, kind)?;
+    match prop {
+        vpiName => Some(o.name.clone()),
+        _ => o.strs.iter().find(|s| s.0 == prop).map(|s| Some(s.1.clone())),
+    }
+}
+
+/// The value of an enum constant in `fmt`.
+pub fn value(kind: &Kind, fmt: Format) -> Option<value::Value> {
+    let t = vpi::table()?;
+    let o = info(&t, kind)?;
+    let txt = &o.strs.iter().find(|s| s.0 == K_VALUE)?.1;
+    let w = o.ints.iter().find(|i| i.0 == vpiSize).map_or(32, |i| i.1) as u32;
+    let v: i128 = txt.parse().ok()?;
+    let bits = BitVec::from_u64(w.max(1), v as u64);
+    Some(value::bits_to_value_w(w.max(1), VarKind::Bits, &bits, fmt))
+}

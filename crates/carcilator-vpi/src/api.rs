@@ -248,6 +248,11 @@ pub extern "C" fn vpi_handle(ty: i32, object: vpiHandle) -> vpiHandle {
     trace("vpi_handle", i64::from(ty), object);
     // SAFETY: user handle.
     let kind = unsafe { cast(object) }.map(|h| &mut h.kind);
+    if lrm()
+        && let Some(r) = crate::meta::handle(ty, kind.as_deref())
+    {
+        return r;
+    }
     let warn = |m: &str| {
         vpi_warning(format!(
             "vpi_handle: Unsupported vpiHandle '{object:p}' for type '{m}', nothing will be returned"
@@ -355,6 +360,11 @@ pub extern "C" fn vpi_iterate(ty: i32, object: vpiHandle) -> vpiHandle {
     };
     // SAFETY: user handle.
     let kind = unsafe { cast(object) }.map(|h| &mut h.kind);
+    if lrm()
+        && let Some(r) = crate::meta::iterate(ty, kind.as_deref())
+    {
+        return r;
+    }
     match ty {
         vpiRange if matches!(kind, Some(Kind::GenArr { .. })) => {
             let Some(Kind::GenArr { parent, base }) = kind else {
@@ -644,6 +654,7 @@ pub extern "C" fn vpi_scan(object: vpiHandle) -> vpiHandle {
                 idx: *pos - 1,
             })
         }),
+        Kind::ObjIter { items, pos } => crate::meta::scan(items, pos),
         Kind::MixIter { items, pos } => items.get(*pos).cloned().map(|m| {
             *pos += 1;
             match m {
@@ -676,6 +687,11 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
     }
     // SAFETY: user handle.
     let kind = unsafe { cast(object) }.map(|h| &mut h.kind);
+    if let Some(k) = kind.as_deref()
+        && matches!(k, Kind::Obj { .. })
+    {
+        return crate::meta::get(property, k).unwrap_or_else(|| unsupported_prop(property));
+    }
     match property {
         vpiTimePrecision => return with_ctx(|c| c.time_precision).unwrap_or(0),
         vpiTimeUnit => {
@@ -738,11 +754,7 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
             {
                 return 1;
             }
-            vpi_error(format!(
-                "vpi_get: Unsupported property '{}', nothing will be returned",
-                prop_name(property)
-            ));
-            return vpiUndefined;
+            return unsupported_prop(property);
         }
         vpiPortIndex => {
             if let Some(Kind::Port(vi)) = &kind
@@ -804,10 +816,18 @@ pub extern "C" fn vpi_get(property: i32, object: vpiHandle) -> i32 {
         }
         _ => {}
     }
-    vpi_error(format!(
-        "vpi_get: Unsupported property '{}', nothing will be returned",
-        prop_name(property)
-    ));
+    unsupported_prop(property)
+}
+
+/// A property the object does not have: clause 38.6 (`vpi_get`) returns `vpiUndefined`; Verilator
+/// (`--verilator-compat`) reports a `vpiError`, which aborts unless `fatalOnVpiError(false)`.
+fn unsupported_prop(property: i32) -> i32 {
+    if !lrm() {
+        vpi_error(format!(
+            "vpi_get: Unsupported property '{}', nothing will be returned",
+            prop_name(property)
+        ));
+    }
     vpiUndefined
 }
 
@@ -856,6 +876,12 @@ pub extern "C" fn vpi_get_str(property: i32, object: vpiHandle) -> *mut c_char {
     let Some(h) = (unsafe { cast(object) }) else {
         return std::ptr::null_mut();
     };
+    if matches!(h.kind, Kind::Obj { .. }) {
+        return match crate::meta::get_str(property, &h.kind) {
+            Some(Some(s)) => intern(&s).cast_mut(),
+            _ => std::ptr::null_mut(),
+        };
+    }
     let t = vpi::table();
     let s: Option<String> = match (property, &h.kind) {
         (vpiName | vpiFullName, Kind::SysTf(s)) => Some(crate::systf::name(*s)),
@@ -1050,6 +1076,22 @@ pub extern "C" fn vpi_get_value(object: vpiHandle, valuep: *mut SVpiValue) {
             match value::get(v, fmt) {
                 Ok(val) => store_value(val, vp),
                 Err(e) => e.emit(),
+            }
+        }
+        Kind::Obj { .. } => {
+            let fmt = if vp.format == vpiObjTypeVal {
+                Some(Format::Int)
+            } else {
+                Format::from_vpi(vp.format)
+            };
+            match fmt.and_then(|f| crate::meta::value(&h.kind, f)) {
+                Some(val) => {
+                    if vp.format == vpiObjTypeVal {
+                        vp.format = vpiIntVal;
+                    }
+                    store_value(val, vp);
+                }
+                None => vpi_error(format!("vpi_get_value: Unsupported vpiHandle ({object:p})")),
             }
         }
         Kind::Const(n) => {

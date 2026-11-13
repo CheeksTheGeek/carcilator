@@ -100,6 +100,16 @@ pub enum Kind {
         items: Vec<MixItem>,
         pos: usize,
     },
+    /// A static clause-37 object (`Table::objs`); `scope` is the table scope it was reached from.
+    Obj {
+        obj: u32,
+        scope: usize,
+    },
+    /// An iteration over static objects.
+    ObjIter {
+        items: Vec<(u32, usize)>,
+        pos: usize,
+    },
     /// A call of a user system task or function (`vpiSysFuncCall`/`vpiSysTaskCall`): the call
     /// site's index in the table (clause 38.37).
     SysTf(usize),
@@ -1371,10 +1381,15 @@ pub fn scope_vars(s: usize) -> Vec<usize> {
         return Vec::new();
     };
     let mut items: Vec<usize> = (0..t.vars.len())
-        .filter(|&i| t.vars[i].scope == s && !t.vars[i].name.contains('.'))
+                .filter(|&i| t.vars[i].scope == s && !t.vars[i].name.contains('.') && !internal(&t, i))
         .collect();
     items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));
     items
+}
+
+/// Compiler-generated variables (`__Vassert1_kill`, `__Vsampled3`) are not objects of the design (`--lrm-vpi`).
+fn internal(t: &vpi::Table, i: usize) -> bool {
+    t.lrm && t.vars[i].name.starts_with("__V")
 }
 
 /// Indices of the variables of scope `s` that `vpi_iterate(ty, scope)` lists, by name.
@@ -1384,7 +1399,10 @@ pub fn scope_vars_of(s: usize, ty: i32) -> Vec<usize> {
     };
     let mut items: Vec<usize> = (0..t.vars.len())
         .filter(|&i| {
-            t.vars[i].scope == s && !t.vars[i].name.contains('.') && iterates_as(ty, &t.vars[i])
+            t.vars[i].scope == s
+                && !t.vars[i].name.contains('.')
+                && !internal(&t, i)
+                && iterates_as(ty, &t.vars[i])
         })
         .collect();
     items.sort_by(|&a, &b| t.vars[a].name.cmp(&t.vars[b].name));

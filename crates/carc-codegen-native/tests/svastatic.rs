@@ -479,11 +479,7 @@ endmodule
         let d = elaborate_src("svsound_icg", SRC, off);
         let want = interp_x(&d);
         let got = run_generated(&d, "svsound_icg");
-        // (the event-kernel lowering is checked in the interpreter only: its native run of a gated
-        // clock differs from the interpreter, independently of this lane)
-        if !off {
-            assert_eq!(want, got, "native differs from the interpreter");
-        }
+        assert_eq!(want, got, "native differs from the interpreter (off={off})");
         res.push((want, last_static_units(), last_dynamic_units()));
     }
     let (on, off) = (&res[0], &res[1]);
@@ -573,4 +569,35 @@ endmodule
         on.2,
         off.2
     );
+}
+
+/// The event-kernel lowering (`CARC_NO_SVA_STATIC`) of an assertion on a latch-gated clock: the
+/// native code must report what the interpreter does (v9-svast2 found it silent).
+#[test]
+fn old_lowering_on_a_latch_gated_clock_native_equals_interpreter() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    const SRC: &str = r#"
+module icg(input logic clk_in, input logic clock_en, output logic clk_out);
+  logic enb;
+  always @(*) if (!clk_in) enb = clock_en;
+  assign clk_out = enb & clk_in;
+endmodule
+module chk(input logic clk, input logic [7:0] d);
+  G: assert property (@(posedge clk) d != 8'd7) else $display("%0t G d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [7:0] q = 0; logic en = 0;
+  always @(posedge clk) begin q <= q + 8'd1; en <= (q != 8'd30); end
+  logic gclk;
+  icg u (.clk_in(clk), .clock_en(en), .clk_out(gclk));
+  chk c (.clk(gclk), .d(q));
+  initial #200 $finish;
+endmodule
+"#;
+    let d = elaborate_src("svlatch_old", SRC, true);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "svlatch_old");
+    assert!(reports(&want).iter().any(|l| l.contains("G d=")), "{}", want.1);
+    assert_eq!(want, got, "native differs from the interpreter");
 }

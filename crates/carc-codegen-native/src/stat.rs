@@ -1962,7 +1962,7 @@ fn plan_with(
                     }
                     _ => String::new(),
                 };
-                let dn = format!("{:?} {}{at}", un.kind, w0);
+                let dn = format!("{:?} {}{at} (u{})", un.kind, w0, u.unit.index());
                 *by_def.entry((r, dn)).or_default() += 1;
             }
             for ((r, dn), n) in &by_def {
@@ -9062,8 +9062,15 @@ fn plan_with(
                 .map(|v| (*v, format!("fv{v}")))
                 .collect();
             for v in &fuse_locals[c] {
-                let w = nat_top[v];
-                let _ = write!(a, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
+                // a split two-plane variable keeps its unknown plane in the struct: its local is the value plane, typed
+                // like the plane (not like the packed field `nat_top` sizes: u16 against u8 for 8 bits)
+                match crate::fast::qplane_local(*v) {
+                    Some(t) => a.push_str(&t),
+                    None => {
+                        let w = nat_top[v];
+                        let _ = write!(a, "let mut fv{v}: {} = {}; ", tyd(w), zero(w));
+                    }
+                }
             }
             let seq_start = a.len();
             // the text of each step's body as the slow sequence holds it (the guarded fast branch reuses the calls)
@@ -9397,8 +9404,14 @@ fn plan_with(
                             .map(|f| format!("let mut {f} = false; "))
                             .collect();
                         for n in free.iter().filter_map(|n| fvar(n)) {
-                            let w = nat_top[&n];
-                            let _ = write!(decl, "let mut fv{n}: {} = {}; ", tyd(w), zero(w));
+                            match crate::fast::qplane_local(n) {
+                                Some(t) => decl.push_str(&t),
+                                None => {
+                                    let w = nat_top[&n];
+                                    let _ =
+                                        write!(decl, "let mut fv{n}: {} = {}; ", tyd(w), zero(w));
+                                }
+                            }
                         }
                         // (`CARC_XFLAGS_U32=1`, generation time: the old `u32` of the flags, for the test that proves the reducer
                         // needs the wide one)
@@ -11882,11 +11895,26 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         } else {
             format!("k.notify_elem({v}, e as u32, {}, x as u128);", a.ew)
         };
-        let _ = write!(
-            code,
-            "#[inline(never)]\nfn arr_sync{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for e in 0..{len}usize {{\n        let x = s.v{v}[e];\n        if x != s.np{v}[e] {{\n            s.np{v}[e] = x;\n            if k.watched({v}) {{ {notify} }}\n        }}\n    }}\n}}\n\n",
-            len = a.len
-        );
+        // eight elements at a time are compared as one slice (a vector compare): a store marks the array, the
+        // scan then finds the one element of 256 that changed without visiting the others one by one
+        // (`CARC_NO_ARRSYNC_CHUNK=1` scans element by element)
+        let chunk = std::env::var_os("CARC_NO_ARRSYNC_CHUNK").is_none() && a.len >= 16;
+        if chunk {
+            let full = a.len / 8 * 8;
+            let cmp = format!("s.v{v}[b..b + 8] != s.np{v}[b..b + 8]");
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn arr_sync{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for c in 0..{nc}usize {{\n        let b = c * 8;\n        if {cmp} {{\n            for e in b..b + 8 {{\n                let x = s.v{v}[e];\n                if x != s.np{v}[e] {{\n                    s.np{v}[e] = x;\n                    if k.watched({v}) {{ {notify} }}\n                }}\n            }}\n        }}\n    }}\n    for e in {full}usize..{len}usize {{\n        let x = s.v{v}[e];\n        if x != s.np{v}[e] {{\n            s.np{v}[e] = x;\n            if k.watched({v}) {{ {notify} }}\n        }}\n    }}\n}}\n\n",
+                nc = a.len / 8,
+                len = a.len
+            );
+        } else {
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn arr_sync{v}(s: &mut D{tdi}, k: &mut Kernel<World>) {{\n    for e in 0..{len}usize {{\n        let x = s.v{v}[e];\n        if x != s.np{v}[e] {{\n            s.np{v}[e] = x;\n            if k.watched({v}) {{ {notify} }}\n        }}\n    }}\n}}\n\n",
+                len = a.len
+            );
+        }
         functions += 1;
         let _ = writeln!(np_init, "        s.np{v}.copy_from_slice(&s.v{v});");
     }

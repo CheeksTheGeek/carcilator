@@ -58,6 +58,7 @@
 //! bodies and functions derive sensitivity from the reads they contain, so a read of non-local
 //! storage in such a *anchored* body is never deleted ([`BodyInfo::anchors_reads`]).
 
+pub mod cargs;
 pub mod cfg;
 pub mod dce;
 pub mod deadstore;
@@ -358,6 +359,7 @@ fn body_infos(def: &Definition, dead: Arc<[bool]>, dead_storage: bool) -> Vec<Bo
 /// `opts.parallel` or the thread count.
 pub fn optimize(d: &mut Design, opts: &Options) -> Stats {
     let mut total = Stats::default();
+    cargs::specialise_wide_const_args(d);
     follower::drop_inert(d);
     let rounds = if opts.dead_storage { 2 } else { 1 };
     for _ in 0..rounds {

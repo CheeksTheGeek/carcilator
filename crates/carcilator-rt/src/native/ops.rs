@@ -396,6 +396,40 @@ fn bin_known(
     }
 }
 
+/// [`bin`] of fully known operands of at most 128 bits, for the typed four-state code (`qp::Qn::bin_bv`): the
+/// value fitted to `w` bits (truncated; the high bits of a narrower natural width are zero), or `None` for the cases
+/// the general path owns (division by zero, a negative signed exponent).
+#[inline]
+pub fn bin_known_fit(
+    op: Bop,
+    (x, wa, sa): (u128, u32, bool),
+    (y, wb, sb): (u128, u32, bool),
+    w: u32,
+) -> Option<u128> {
+    let (r, rw) = bin_known(op, x, wa, sa, y, wb, sb)?;
+    Some(r & mask128(rw.min(w).min(128)))
+}
+
+/// [`un`] of a known operand of at most 128 bits, fitted to `w` bits (`qp::Qn::un_bv`).
+#[inline]
+pub fn un_known_fit(op: Uop, x: u128, wa: u32, w: u32) -> u128 {
+    let (r, rw) = un_known(op, x, wa);
+    r & mask128(rw.min(w).min(128))
+}
+
+/// A case range item `lo <= v <= hi` on known operands of at most 128 bits: each comparison is made at the
+/// width of its pair of operands, signed when `signed` (what `case_range` does on the vectors).
+#[inline]
+pub fn range_known(v: u128, wv: u32, lo: u128, wl: u32, hi: u128, wh: u32, signed: bool) -> bool {
+    if signed {
+        // sign-extended to a common width: an `i128` holds every operand
+        let x = sx128(v, wv);
+        sx128(lo, wl) <= x && x <= sx128(hi, wh)
+    } else {
+        lo <= v && v <= hi
+    }
+}
+
 /// `Op::Bin`; `sa`/`sb` are the operand signedness, `w`/`four` the result type.
 ///
 /// Fully known operands of at most 128 bits (a testbench counter, an address) are computed in machine words and

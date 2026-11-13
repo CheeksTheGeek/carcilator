@@ -2227,6 +2227,34 @@ fn the_cold_functions_of_a_big_design_get_a_section_of_their_own() {
     assert!(!small.contains(attr), "a small design is marked");
 }
 
+/// Lane v9-xbfix: native equals the interpreter (with the X-present bitmap check) on a design that holds X/Z, without the
+/// census comparison of [`reducer`] (a unit count is not what these reducers prove).
+fn equal_to_interp(name: &str) -> String {
+    let _env = env_lock();
+    equal_to_interp_locked(name)
+}
+
+/// [`equal_to_interp`] for a test that holds `env_lock` itself.
+fn equal_to_interp_locked(name: &str) -> String {
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    got.1
+}
+
+/// Lane v9-xbfix: the variable of an unconnected input port (OpenPiton 1x1 `system.sw`, driven with 'z by a unit of its
+/// own) is a local of its cluster function; the local has the type of the value plane, not of the packed two-plane
+/// field (`u16` against the `u8` plane: E0308 at the LRM default).
+#[test]
+fn an_unconnected_port_local_has_the_type_of_its_value_plane() {
+    let out = equal_to_interp("xbfix_local_qplane");
+    assert!(out.contains("sw "), "{out}");
+}
+
 /// Lane v9-chgst: a four-state edge sample whose unknown bit is clear reads one plane (`let xg` in the generated trigger
 /// code; `CARC_NO_TRIGFAST=1` keeps the table 9-2 terms for every sample). Native equals the interpreter through every
 /// transition between 0, 1, X and Z.
@@ -2306,4 +2334,104 @@ fn cluster_affinity_leaves_fewer_values_at_cluster_boundaries() {
         flags[0],
         flags[1]
     );
+}
+
+/// Lane v9-opx: powers and case ranges over run-time-known operands are computed in machine words by the typed
+/// four-state bodies (`qp::Qn::bin_bv`, `case_range`: no `BitVec`; OpenPiton 1x1 spent 37 % of its instructions in the
+/// `BitVec` forms), and an X or Z operand is still never a range match and a power of it is X. Native equals the
+/// interpreter; `CARC_NO_QKNOWN=1` emits the `_general` forms (the `BitVec` path), which must give the same output.
+#[test]
+fn powers_and_case_ranges_of_known_operands_skip_the_bitvec_path() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::remove_var("CARC_NO_QKNOWN") };
+    let fast = reducer_locked("xqknown", true);
+    let src = last_source();
+    let (pow, rng) = (
+        src.matches("::bin_bv::<").count(),
+        src.matches(".case_range::<").count(),
+    );
+    unsafe { std::env::set_var("CARC_NO_QKNOWN", "1") };
+    let slow = reducer_locked("xqknown", true);
+    let old = last_source();
+    unsafe { std::env::remove_var("CARC_NO_QKNOWN") };
+    assert_eq!(
+        fast, slow,
+        "the BitVec forms and the machine-word forms differ"
+    );
+    assert!(
+        pow + rng > 0
+            && old.matches("::bin_bv::<").count() + old.matches(".case_range::<").count() == 0,
+        "{pow} bin_bv and {rng} case_range with the rule, none expected without it: {}",
+        old.matches("_general").count()
+    );
+    assert!(
+        old.matches("_general").count() > 0,
+        "the switch emitted no general form"
+    );
+}
+
+/// Lane v9-opx: a call that passes a wide elaboration constant (CVA6's `ariane_cfg_t`, 6434 bits) binds it into a copy of the
+/// function (`carc_opt::cargs`), so the unit is static at the LRM default as it is in two-state; without the pass (`CARC_NO_CONSTARG=1`)
+/// the four-state body cannot hold the parameter and the unit and everything that feeds from it run on the event kernel.
+/// Native equals the interpreter; the output carries the X of the address.
+#[test]
+fn wide_constant_arguments_are_bound_into_a_copy_of_the_function() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::remove_var("CARC_NO_CONSTARG") };
+    let out = reducer_locked("xconstarg", true);
+    assert!(out.contains("addr=0000000000001000"), "{out}");
+    let (stat, dynamic) = (last_static_units(), last_dynamic_units());
+    unsafe { std::env::set_var("CARC_NO_CONSTARG", "1") };
+    let out_off = reducer_locked("xconstarg", true);
+    assert_eq!(out, out_off, "the copies change the output");
+    let (stat_off, dyn_off) = (last_static_units(), last_dynamic_units());
+    unsafe { std::env::remove_var("CARC_NO_CONSTARG") };
+    assert!(
+        dynamic < dyn_off && stat > stat_off,
+        "with the pass {stat} static / {dynamic} dynamic units, without it {stat_off} / {dyn_off}"
+    );
+}
+
+/// Lane v9-opx: the element-wise report of a waited-on array (`arr_sync<v>`) compares eight elements at a time
+/// (`CARC_NO_ARRSYNC_CHUNK=1` visits them one by one): the waiters of an element in a chunk and in the tail past the last
+/// full chunk are woken exactly as often, with the same values, as by the interpreter and by the element-wise scan.
+#[test]
+fn array_reports_compare_eight_elements_at_a_time() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::remove_var("CARC_NO_ARRSYNC_CHUNK") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xarrsync.sv");
+    let d = elaborate_with(&path, true, false);
+    let chunked = run_generated(&d, "xarrsync").1;
+    let src = last_source();
+    assert!(
+        src.contains("fn arr_sync"),
+        "no arr_sync function in the generated code"
+    );
+    assert!(
+        src.contains("let b = c * 8;"),
+        "no chunked scan with the rule on"
+    );
+    unsafe { std::env::set_var("CARC_NO_ARRSYNC_CHUNK", "1") };
+    let plain = run_generated(&d, "xarrsync_plain").1;
+    let old = last_source();
+    unsafe { std::env::remove_var("CARC_NO_ARRSYNC_CHUNK") };
+    assert!(
+        !old.contains("let b = c * 8;"),
+        "the switch left the chunked scan in"
+    );
+    // every store to the array (100 clock edges, elements in every chunk and in the tail) is reported: a store the scan
+    // missed would lower a count; the element-wise scan is the reference
+    assert_eq!(chunked, plain);
+    assert!(chunked.contains("wakes "), "{chunked}");
+    for line in [
+        "mem[32] >= 2",
+        "mem[36] >= 37",
+        "mem[31] >= 33",
+        "mem[7]  >= 9",
+    ] {
+        assert!(chunked.contains(line), "no resume of `{line}`: {chunked}");
+    }
 }

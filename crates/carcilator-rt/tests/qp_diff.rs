@@ -654,3 +654,80 @@ fn plane_selects_and_stores_equal_the_bitvec_ones() {
     nested::<u128, u16, 100, 12, 200>(&mut r);
     nested::<L<3>, u64, 130, 64, 200>(&mut r);
 }
+
+/// Lane v9-opx: `bin_bv` (power), `un_bv` and `case_range` compute known operands of at most 128 bits in machine words;
+/// the result is what `ops::bin` / `ops::un` / `ops::case_range` give on the vectors, over operands of different
+/// widths and result widths (all of 0, 1, X, Z in every position, signed and unsigned, negative exponents, a zero base).
+#[test]
+fn known_operands_of_the_bitvec_operators_take_the_machine_word_path() {
+    fn one<
+        T: Pl,
+        const W: u32,
+        U: Pl,
+        const W2: u32,
+        X: Pl,
+        const W3: u32,
+        R: Pl,
+        const WR: u32,
+    >(
+        r: &mut Rng,
+    ) {
+        for _ in 0..4000u32 {
+            let (ba, bb, bc) = (rand_bv(r, W), rand_bv(r, W2), rand_bv(r, W3));
+            let (a, b, c) = (
+                Qn::<T, W>::from_bv(&ba),
+                Qn::<U, W2>::from_bv(&bb),
+                Qn::<X, W3>::from_bv(&bc),
+            );
+            let (sa, sb) = (r.next() & 1 == 1, r.next() & 1 == 1);
+            let four = r.next() & 1 == 1;
+            for op in [Bop::Pow, Bop::Div, Bop::Mod, Bop::Mul, Bop::Sub] {
+                let got: Qn<R, WR> = Qn::<T, W>::bin_bv::<U, W2, R, WR>(op, a, sa, b, sb, four);
+                let want = ops::bin(op, &ba, sa, &bb, sb, WR, four);
+                assert_eq!(
+                    got.to_bv(),
+                    want,
+                    "{op:?} W={W} W2={W2} WR={WR} a={ba} b={bb} sa={sa} sb={sb} four={four}"
+                );
+            }
+            for op in [
+                Uop::Neg,
+                Uop::Not,
+                Uop::RedAnd,
+                Uop::RedOr,
+                Uop::RedXor,
+                Uop::RedNand,
+                Uop::RedNor,
+                Uop::RedXnor,
+                Uop::LogNot,
+            ] {
+                let got: Qn<R, WR> = Qn::<T, W>::un_bv::<R, WR>(op, a, four);
+                assert_eq!(
+                    got.to_bv(),
+                    ops::un(op, &ba, WR, four),
+                    "{op:?} W={W} a={ba}"
+                );
+            }
+            let signed = r.next() & 1 == 1;
+            assert_eq!(
+                a.case_range::<U, W2, X, W3>(b, c, signed),
+                ops::case_range(&ba, &bb, &bc, signed),
+                "case_range W={W},{W2},{W3} v={ba} lo={bb} hi={bc} signed={signed}"
+            );
+            assert_eq!(
+                a.case_range_general::<U, W2, X, W3>(b, c, signed),
+                ops::case_range(&ba, &bb, &bc, signed)
+            );
+        }
+    }
+    let mut r = Rng(0x2545_f491_4f6c_dd1d);
+    one::<u8, 3, u8, 3, u8, 3, u8, 3>(&mut r);
+    one::<u8, 8, u8, 5, u8, 8, u32, 32>(&mut r);
+    one::<u32, 32, u32, 32, u32, 32, u32, 32>(&mut r);
+    one::<u32, 32, u8, 4, u64, 40, u64, 64>(&mut r);
+    one::<u64, 64, u64, 64, u64, 64, u8, 1>(&mut r);
+    one::<u128, 65, u32, 31, u128, 100, u128, 128>(&mut r);
+    one::<u128, 128, u128, 128, u128, 128, u128, 100>(&mut r);
+    // wider than 128 bits: the vector path
+    one::<L<3>, 129, u8, 8, L<3>, 130, L<3>, 129>(&mut r);
+}

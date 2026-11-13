@@ -31,6 +31,20 @@ pub trait Pl: Copy + PartialEq + Eq + core::fmt::Debug {
     fn limb(self, i: usize) -> u64;
     /// The plane whose limb `i` is `f(i)` (limbs beyond the storage are dropped).
     fn from_limbs(f: impl Fn(usize) -> u64) -> Self;
+    /// The plane whose limbs 0 and 1 are `a` and `b` (the rest zero, limbs beyond the storage dropped): [`Pl::from_limbs`] for a
+    /// caller that has both limbs at hand, without a closure (a closure that the optimiser leaves out of line costs a call per limb).
+    #[inline(always)]
+    fn from_two(a: u64, b: u64) -> Self {
+        Self::from_limbs(move |i| {
+            if i == 0 {
+                a
+            } else if i == 1 {
+                b
+            } else {
+                0
+            }
+        })
+    }
     fn and(self, o: Self) -> Self;
     fn or(self, o: Self) -> Self;
     fn xor(self, o: Self) -> Self;
@@ -66,7 +80,11 @@ pub trait Pl: Copy + PartialEq + Eq + core::fmt::Debug {
     /// Convert to another plane type: zero-extended or truncated.
     #[inline(always)]
     fn cvt<U: Pl>(self) -> U {
-        U::from_limbs(|i| self.limb(i))
+        if U::LIMBS <= 2 {
+            U::from_two(self.limb(0), self.limb(1))
+        } else {
+            U::from_limbs(|i| self.limb(i))
+        }
     }
 }
 
@@ -95,6 +113,16 @@ macro_rules! pl_int {
                 if <$t>::BITS > 64 {
                     lo | (((f(1) as u128) << 64) as $t)
                 } else {
+                    lo
+                }
+            }
+            #[inline(always)]
+            fn from_two(a: u64, b: u64) -> Self {
+                let lo = a as $t;
+                if <$t>::BITS > 64 {
+                    lo | (((b as u128) << 64) as $t)
+                } else {
+                    let _ = b;
                     lo
                 }
             }
@@ -1272,6 +1300,23 @@ fn qput_slow<P: Pl, const WP: u32>(f: &mut [u64], qw: u32, lsb: i64, q: Qn<P, WP
     }
 }
 
+/// Limb `i` of the select that starts at bit `sh` of limb `l` of the plane `p` (`k` limbs; limbs past the end read zero).
+#[inline(always)]
+fn qsel_limb(p: &[u64], l: usize, sh: u32, k: usize, i: usize) -> u64 {
+    // SAFETY: `l + i < k` and `l + i + 1 < k` are tested before each read, and `p.len() == k` (the caller asserts it).
+    let lo = if l + i < k {
+        (unsafe { *p.get_unchecked(l + i) }) >> sh
+    } else {
+        0
+    };
+    let hi = if sh > 0 && l + i + 1 < k {
+        (unsafe { *p.get_unchecked(l + i + 1) }) << (64 - sh)
+    } else {
+        0
+    };
+    lo | hi
+}
+
 /// [`qsel`] on the two planes of a split wide variable (`v`: the value limbs, `u`: the unknown limbs, `K` each): no
 /// packed copy of the variable is made, only the limbs the select covers are read (lane v8-xslow).
 #[inline(always)]
@@ -1281,21 +1326,25 @@ pub fn qsel_pl<U: Pl, const W2: u32>(v: &[u64], u: &[u64], qw: u32, lsb: i64) ->
         // (the planes hold the `qw` bits: every limb index below is `< k`, checked here once instead of per limb)
         assert!(u.len() == k && k * 64 >= qw as usize);
         let (l, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
-        let get = |p: &[u64], i: usize| -> u64 {
-            // SAFETY: `l + i < k` and `l + i + 1 < k` are tested before each read, and `p.len() == k`.
-            let lo = if l + i < k {
-                (unsafe { *p.get_unchecked(l + i) }) >> sh
-            } else {
-                0
-            };
-            let hi = if sh > 0 && l + i + 1 < k {
-                (unsafe { *p.get_unchecked(l + i + 1) }) << (64 - sh)
-            } else {
-                0
-            };
-            lo | hi
-        };
-        Qn::<U, W2>::new(U::from_limbs(|i| get(v, i)), U::from_limbs(|i| get(u, i)))
+        if U::LIMBS <= 2 {
+            // one or two limbs: no closure (an out-of-line closure was 26 % of BlackParrot's instructions once a slow sequence
+            // held two copies of its units)
+            let b = if U::LIMBS > 1 { 1 } else { 0 };
+            return Qn::<U, W2>::new(
+                U::from_two(
+                    qsel_limb(v, l, sh, k, 0),
+                    if b == 1 { qsel_limb(v, l, sh, k, 1) } else { 0 },
+                ),
+                U::from_two(
+                    qsel_limb(u, l, sh, k, 0),
+                    if b == 1 { qsel_limb(u, l, sh, k, 1) } else { 0 },
+                ),
+            );
+        }
+        Qn::<U, W2>::new(
+            U::from_limbs(|i| qsel_limb(v, l, sh, k, i)),
+            U::from_limbs(|i| qsel_limb(u, l, sh, k, i)),
+        )
     } else {
         qsel_pl_slow::<U, W2>(v, u, qw, lsb)
     }

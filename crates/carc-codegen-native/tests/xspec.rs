@@ -2880,3 +2880,65 @@ fn an_x_free_branch_that_ignores_its_outputs_fails_the_arm_reducer() {
     unsafe { std::env::remove_var("CARC_XARM_UNSAFE") };
     assert_ne!(want, got, "{name}: the unsafe branch changed nothing");
 }
+
+/// Lane v9-bp4s: a unit whose four-state body is a straight line of plane-closed operations (selects, concatenations, replications,
+/// bitwise operators, reductions) runs inline in the guarded slow sequence of its cluster, without the entry test (`xq.rs`).
+/// `CARC_NO_XQ=1` leaves the rule out (the check of the generated source is then red), and native equals the interpreter with the
+/// X and Z bits of the reducer (the `CARC_XB_CHECK` bitmap check runs after every evaluation).
+#[test]
+fn plane_closed_units_run_inline_in_the_slow_sequence() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_plane_units", "xq_on", &[]);
+    // a run of units keeps the planes in registers (`_qn`) and maintains each bitmap bit once at its end (`_qx`)
+    assert!(
+        on.contains("_qn(s);") && on.contains("_qx(s);") && on.contains("_qn(s: &mut D0)"),
+        "no plane-closed unit has an inline four-state body in its cluster's slow sequence"
+    );
+    let off = run_with_switches("xspec_plane_units", "xq_off", &[("CARC_NO_XQ", "1")]);
+    assert!(
+        !off.contains("_qn(s);") && !off.contains("_q(s);") && !off.contains("_q(s: &mut D0)"),
+        "CARC_NO_XQ=1 still emits the inline bodies"
+    );
+    // without the runs every unit maintains its own bit (`_q`)
+    let single = run_with_switches(
+        "xspec_plane_units",
+        "xq_single",
+        &[("CARC_NO_XQ_RUNS", "1")],
+    );
+    assert!(
+        single.contains("_q(s);") && !single.contains("_qn(s);"),
+        "CARC_NO_XQ_RUNS=1 still splits the bitmap maintenance"
+    );
+}
+
+/// The guard against a reducer that cannot fail: with the fast body run in the slow sequence of an eligible unit instead
+/// (`CARC_XQ_UNSAFE=1`, unsound) the unknown and high-impedance bits are lost, and with the bitmap maintenance left out at the end
+/// of a run (`CARC_XQ_UNSAFE=notail`) the X-present bits go stale (the bitmap check, or the readers that trust the bit, see it); the
+/// run differs from the interpreter either way.
+#[test]
+fn the_unsound_variants_fail_the_plane_closed_reducer() {
+    let _env = env_lock();
+    let name = "xspec_plane_units";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    for (tag, what) in [("1", "the fast body"), ("notail", "the bitmap maintenance")] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            // (the bitmap check is what sees a stale bit: the printed values come from the planes)
+            std::env::set_var("CARC_XB_CHECK", "1");
+            std::env::set_var("CARC_XQ_UNSAFE", tag);
+        }
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_generated(&d, &format!("xspec_plane_units_unsafe_{tag}"))
+        }));
+        unsafe {
+            std::env::remove_var("CARC_XQ_UNSAFE");
+            std::env::remove_var("CARC_XB_CHECK");
+        }
+        // (a stale bit makes the checked program stop: that is the reducer seeing it too)
+        if let Ok(got) = got {
+            assert_ne!(want, got, "{name}: leaving out {what} changed nothing");
+        }
+    }
+}

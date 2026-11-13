@@ -1474,6 +1474,26 @@ impl<'d> P1<'d> {
                         let net = is_net.then(|| net_kinds(nk));
                         self.spec_hide(di, did, *m, &name, ty, v, net);
                     }
+                    // An inout destination: the module's own drivers write a hidden net that the
+                    // path processes copy to the port with the path delay (30.4: the delay is on
+                    // the driver side, a value driven from outside arrives undelayed).
+                    if port == Some(PortDir::Inout)
+                        && spec_dests.contains(&m.id())
+                        && m.initializer().is_none()
+                        && !port_inits.contains_key(m.name())
+                        && self.out.types.bits_info(ty).is_some_and(|i| i.four_state)
+                        && ev_objs.is_none()
+                        && self.mode.z.is_none()
+                        && !members.iter().any(|(x, _)| {
+                            x.kind() == YK::Instance
+                                && x.instance_port_connections().any(|c| {
+                                    c.expression()
+                                        .is_some_and(|e| crate::prim::mentions(e, &m.id()))
+                                })
+                        })
+                    {
+                        self.spec_hide_inout(di, did, *m, &name, ty, v, net_kinds(nk));
+                    }
                     // With SDF annotation in the design, a cell's input ports carry an input
                     // port delay (32.4.4): its logic reads a delayed copy.
                     if port == Some(PortDir::Input)
@@ -2752,9 +2772,15 @@ fn build_def<'d>(
         cx.proc_item = matches!(it, Item::Proc(_));
         let saw_before = std::mem::replace(&mut cx.saw_z, false);
         let (kind, sens, mut body) = lower_item(&mut cx, &mut types, it);
-        if kind == ProcKind::ContAssign
-            && !matches!(it, Item::SwNet(..))
-            && !cx.info().net_ext.is_empty()
+        if matches!(
+            it,
+            Item::Cont(_)
+                | Item::NetInit(..)
+                | Item::Gate(..)
+                | Item::Udp(..)
+                | Item::UdpOut(..)
+                | Item::CheckerOut(..)
+        ) && !cx.info().net_ext.is_empty()
         {
             switch::redirect_writes(&mut body, &cx.info().net_ext);
         }

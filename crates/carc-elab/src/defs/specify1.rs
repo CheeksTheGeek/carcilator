@@ -66,6 +66,42 @@ impl<'d> P1<'d> {
         info.spec_split.insert(m.id(), (port, vi, ty));
     }
 
+    /// The inout destination `m` (port variable `port`): the module's own drivers write a hidden
+    /// net (`DefInfo::net_ext`) and the path processes drive the port from it.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn spec_hide_inout(
+        &mut self,
+        di: usize,
+        did: DefId,
+        m: SSym<'d>,
+        name: &str,
+        ty: TypeId,
+        port: VarId,
+        net: (NetKind, Resolution),
+    ) {
+        let hn = format!("{name}.__Vpd");
+        let vi = self.out.defs[did].vars.push(Var {
+            name: Symbol::new(&hn),
+            ty,
+            kind: VarKind::Net {
+                kind: net.0,
+                resolution: net.1,
+            },
+            init: None,
+            attrs: VarAttrs {
+                no_trace: true,
+                ..VarAttrs::default()
+            },
+            loc: SrcLoc::NONE,
+        });
+        let info = &mut self.infos[di];
+        info.var_ty.push(ty);
+        info.var_syms.push(None);
+        info.var_by_name.insert(hn, vi);
+        info.net_ext.insert(port, vi);
+        info.spec_split.insert(m.id(), (port, vi, ty));
+    }
+
     /// With `$sdf_annotate` in the design, every specparam of the module becomes a variable that
     /// an SDF `LABEL` can annotate (32.4.3).
     pub(super) fn spec_params(&mut self, di: usize, did: DefId, body: SSym<'d>) {

@@ -112,6 +112,8 @@ pub(crate) struct TcCheck<'d> {
     pub copies: Vec<(Expression<'d>, Expression<'d>)>,
     /// `$setuphold`/`$recrem` timestamp and timecheck conditions (31.9.2).
     pub tsccond: [Option<Expression<'d>>; 2],
+    /// `$timeskew`/`$fullskew`: `[event_based_flag, remain_active_flag]`.
+    pub flags: [bool; 2],
 }
 
 /// The transitions of Table 30-2, in the order of the twelve-value form.
@@ -818,6 +820,7 @@ pub(crate) fn lower_timing_check<'d>(
     let mut terms = Vec::new();
     let mut fired = Vec::new();
     let mut opp_fired = None;
+    let mut raw_fired = Vec::new();
     let t0 = rconst(&mut lw, 0.0);
     let started = rbin(&mut lw, RealBinOp::Gt, now, t0);
     // what each event of this check did
@@ -859,6 +862,14 @@ pub(crate) fn lower_timing_check<'d>(
             let loc = lw.b.local("$firedo", bit1);
             lw.b.assign(Place::Local(loc), f);
             opp_fired = Some(loc);
+        }
+        if matches!(c.kind, K::TimeSkew | K::FullSkew) {
+            // the event without its condition: a false condition still ends or ignores a window
+            let r = tc_fired_mask(&mut lw, ev.any, ev.mask, None, prev, cur);
+            let r = lw.b.bin(BinOp::LogAnd, r, started);
+            let loc = lw.b.local(&format!("$raw{i}"), bit1);
+            lw.b.assign(Place::Local(loc), r);
+            raw_fired.push(loc);
         }
         lw.b.assign(Place::Var(ev.prev), cur);
     }
@@ -920,7 +931,7 @@ pub(crate) fn lower_timing_check<'d>(
                 lw.b.assign(Place::Var(td), now);
             });
         }
-        K::Skew | K::TimeSkew | K::FullSkew => {
+        K::Skew => {
             let (tr, td) = (c.evs[0].ts, c.evs[1].ts);
             let f = fl(&mut lw, 0);
             if_then(&mut lw, f, |lw| {
@@ -938,6 +949,132 @@ pub(crate) fn lower_timing_check<'d>(
                 });
                 lw.b.assign(Place::Var(td), now);
             });
+        }
+        K::TimeSkew | K::FullSkew => {
+            // 31.4.2, 31.4.3: a window starts at a timestamp event; it ends in a violation when
+            // the limit elapses (timer-based) or when a timecheck event comes too late
+            // (event-based), and ends silently when a timecheck event comes within the limit
+            let full = c.kind == K::FullSkew;
+            let [event_based, remain] = c.flags;
+            let u32t = lw.b.types().bits(32, false, false);
+            let (act, tsev, tok, tmq) = (c.extra[0], c.extra[1], c.extra[2], c.extra[3]);
+            let ts = c.evs[0].ts;
+            let one32 = lw.b.uint(32, 1);
+            let zero32 = lw.b.uint(32, 0);
+            terms.push(EventTerm {
+                edge: Edge::Change,
+                place: Place::Var(tmq),
+                iff: None,
+            });
+            // the timer of the open window ran out
+            let a = rd(&mut lw, act, u32t);
+            let tm = rd(&mut lw, tmq, u32t);
+            let tk = rd(&mut lw, tok, u32t);
+            let same = lw.b.bin(BinOp::Eq, tm, tk);
+            let open = lw.b.bin(BinOp::Ne, a, zero32);
+            let exp = lw.b.bin(BinOp::LogAnd, same, open);
+            if_then(&mut lw, exp, |lw| {
+                tc_violation(lw, c);
+                lw.b.assign(Place::Var(act), zero32);
+            });
+            let _ = ts;
+            for e in 0..2usize {
+                // timeskew: the reference starts windows, the data event checks them
+                let can_start = full || e == 0;
+                let can_check = full || e == 1;
+                let raw = lw.b.read(Place::Local(raw_fired[e]), bit);
+                let f = fl(&mut lw, e);
+                let ev_idx = lw.b.uint(32, e as u64);
+                if_then(&mut lw, raw, |lw| {
+                    let (done, noc) = (lw.b.new_block(), lw.b.new_block());
+                    let (yes, no) = (lw.b.new_block(), lw.b.new_block());
+                    lw.b.branch(f, yes, no);
+                    // the condition holds
+                    lw.b.switch_to(yes);
+                    let started_here = lw.b.local("$stw", bit);
+                    let f0 = lw.b.uint(1, 0);
+                    lw.b.assign(Place::Local(started_here), f0);
+                    if can_check {
+                        let a = rd(lw, act, u32t);
+                        let isopen = lw.b.bin(BinOp::Ne, a, zero32);
+                        let tse = rd(lw, tsev, u32t);
+                        let other = if full {
+                            lw.b.bin(BinOp::Ne, tse, ev_idx)
+                        } else {
+                            lw.b.uint(1, 1)
+                        };
+                        let chk = lw.b.bin(BinOp::LogAnd, isopen, other);
+                        if_then(lw, chk, |lw| {
+                            let t = rd(lw, ts, real);
+                            let dt = rbin(lw, RealBinOp::Sub, now, t);
+                            let l0 = lim(lw, 0);
+                            let l = if full {
+                                let l1 = lim(lw, 1);
+                                // the limit of the window the timestamp event started
+                                let z = lw.b.uint(32, 0);
+                                let ref_first = lw.b.bin(BinOp::Eq, tse, z);
+                                let r = lw.b.local("$lm", real);
+                                lw.b.assign(Place::Local(r), l1);
+                                if_then(lw, ref_first, |lw| {
+                                    lw.b.assign(Place::Local(r), l0);
+                                });
+                                lw.b.read(Place::Local(r), real)
+                            } else {
+                                l0
+                            };
+                            let late = rbin(lw, RealBinOp::Gt, dt, l);
+                            let clear = !(event_based && remain && !full);
+                            if_then(lw, late, |lw| {
+                                // only an event-based check sees a late event: the timer
+                                // has already ended the window otherwise
+                                tc_violation(lw, c);
+                                if !(event_based && remain && !full) {
+                                    lw.b.assign(Place::Var(act), zero32);
+                                }
+                            });
+                            let ontime = lw.b.un(carc_ir::UnOp::LogNot, late);
+                            if_then(lw, ontime, |lw| {
+                                if clear {
+                                    lw.b.assign(Place::Var(act), zero32);
+                                }
+                                let one = lw.b.uint(1, 1);
+                                lw.b.assign(Place::Local(started_here), one);
+                            });
+                        });
+                    }
+                    if can_start {
+                        // a timecheck event within the limit does not open a new window
+                        let sw = lw.b.read(Place::Local(started_here), bit);
+                        let fresh = lw.b.un(carc_ir::UnOp::LogNot, sw);
+                        if_then(lw, fresh, |lw| {
+                            let tkv = rd(lw, tok, u32t);
+                            let nt = lw.b.bin(BinOp::Add, tkv, one32);
+                            lw.b.assign(Place::Var(tok), nt);
+                            lw.b.assign(Place::Var(act), one32);
+                            lw.b.assign(Place::Var(tsev), ev_idx);
+                            lw.b.assign(Place::Var(ts), now);
+                            if !event_based {
+                                let l = lim(lw, if full { e } else { 0 });
+                                lw.b.write(
+                                    Place::Var(tmq),
+                                    nt,
+                                    WriteKind::NonBlocking { delay: Some(l) },
+                                );
+                            }
+                        });
+                    }
+                    lw.b.jump(done);
+                    // the condition is false: the event is ignored, or it ends the window
+                    lw.b.switch_to(no);
+                    if can_start && !remain {
+                        lw.b.assign(Place::Var(act), zero32);
+                    }
+                    lw.b.jump(done);
+                    lw.b.switch_to(noc);
+                    lw.b.jump(done);
+                    lw.b.switch_to(done);
+                });
+            }
         }
         K::Period => {
             let tr = c.evs[0].ts;

@@ -444,7 +444,7 @@ impl<'d> P1<'d> {
                     K::Unknown => continue,
                 };
                 let mut evs = Vec::new();
-                let mut text = Vec::new();
+                let mut text: Vec<(usize, String)> = Vec::new();
                 let mut bad = false;
                 for (j, &i) in ev_idx.iter().enumerate() {
                     let Some(a) = args.get(i) else {
@@ -477,7 +477,7 @@ impl<'d> P1<'d> {
                         (EdgeKind::BothEdges, _) => "edge ".to_string(),
                         _ => String::new(),
                     };
-                    text.push(format!("{pre}{nm}"));
+                    text.push((i, format!("{pre}{nm}")));
                     let edge_txt = match (a.edge, a.edge_descriptors.is_empty()) {
                         (EdgeKind::PosEdge, _) => "posedge".to_string(),
                         (EdgeKind::NegEdge, _) => "negedge".to_string(),
@@ -535,6 +535,30 @@ impl<'d> P1<'d> {
                         Some(Const::Real(-1.0)),
                     ));
                 }
+                // `$timeskew`/`$fullskew`: active flag, which event started the window, the token
+                // of the window and the timer that expires it
+                let mut flags = [false; 2];
+                if matches!(kind, K::TimeSkew | K::FullSkew) {
+                    let u32t = self.out.types.bits(32, false, false);
+                    for (j, nm) in ["act", "tsev", "tok", "tmq"].iter().enumerate() {
+                        let _ = j;
+                        extra.push(self.spec_var(
+                            di,
+                            did,
+                            format!("__Vtc{n}.{nm}"),
+                            u32t,
+                            Some(Const::uint(32, 0)),
+                        ));
+                    }
+                    let fi = if kind == K::TimeSkew { 4 } else { 5 };
+                    for (j, fl) in flags.iter_mut().enumerate() {
+                        *fl = args
+                            .get(fi + j)
+                            .and_then(|a| a.expr)
+                            .and_then(const_delay)
+                            .is_some_and(|v| v != 0.0);
+                    }
+                }
                 // `$setuphold(ref, data, s, h, ntf, tscond, tccond, delayed_ref, delayed_data)`
                 // (the same positions in `$recrem`): the delayed signals follow the originals
                 let mut copies = Vec::new();
@@ -555,6 +579,8 @@ impl<'d> P1<'d> {
                 } else {
                     [None, None]
                 };
+                text.sort();
+                let text: Vec<String> = text.into_iter().map(|(_, t)| t).collect();
                 let ktext = format!("{name}({})", text.join(", "));
                 let k = self.infos[di].tchecks.len();
                 self.infos[di].tchecks.push(TcCheck {
@@ -567,6 +593,7 @@ impl<'d> P1<'d> {
                     extra,
                     copies: copies.clone(),
                     tsccond,
+                    flags,
                 });
                 self.infos[di].items.push(Item::TimingCheck(k));
                 for j in 0..copies.len() {

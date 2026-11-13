@@ -1055,3 +1055,13 @@ Full account: `docs/spikes/v9-opx.md`. v9-xbfix's OpenPiton 1x1 default was 4.3-
 function (`carc_opt::cargs`), `arr_sync` comparing eight elements per step. dhry per iteration 272 M -> 73.5 M instructions (two-state 48 M, Verilator 54 M); full tests, CPU seconds against Verilator in the same run:
 hello 2.3x -> 1.4x, dhry 7.0x -> 2.5x, token 4.3x -> 1.54x, fib 4.8x -> 1.51x, stdout identical; `--two-state` 4.26 -> 4.17 G, x0 11.89 -> 5.96 G (dhry 60). E902 and EL2 generate byte-identical crates. The target (below 1.0x) is
 not met: IPC (1.6 against Verilator's 2.7: 163 M L1d and 25 M L1i misses, 47 M branch misses) and the X slow path remain.
+
+## XuanTie-C906 at the LRM default: boot, footprint (lane v9-c906)
+
+Full account: `docs/spikes/v9-c906.md`. At this base C906 memcpy is 1.26x Verilator's instructions per iteration (52.5 M against 41.5 M; cmark 1.09x), no longer the 1.75x of v9-bench; the persistent X (8 284 variables
+never reset: VPU, LSU, JTAG DTM) costs 3 % of it (x0 is 50.8 M), the four-state machinery the rest (x0 against two-state: 1.9x), in classes none of which is above 14 %. IPC 1.2 against 2.1 comes from the executed
+footprint (1 378 KB of 64-byte lines against two-state's 645 KB, over the 1 MB L2: 560 M fills from beyond L2 per 101 iterations against 5 M). Two default-on rules remove the **boot** (5.47 G against Verilator's 2.06 G, two-state
+0.66 G): a blocking part-select store of a typed value into one element of a four-state array by an event-driven process writes the element's planes in place (the testbench program loader `mem[i][7:0] = x` went through
+`BitVec` reads, merges and conversions; `CARC_NO_DYNQ_ELEMBITS=1`), and a large four-state array starts as X through a zeroed allocation and a vectorised fill (`filled_vec`; `vec![0xff00u16; N]` is `Vec::extend_with`,
+33.5 M elements at 24 instructions; `CARC_NO_FILLED_VEC=1`). C906 boot 5.47 G -> 1.72 G, memcpy 700 iterations 41.8 G -> 38.1 G (-9.0 %, cycles -12.7 %), cmark +1 -9.1 %, E902 cmark boot -2.6 %, EL2 and EH1 asic neutral,
+stdout identical. Measured and dropped: wire folding (`CARC_GATE=big`) on C906's 477 KB state (units -20 %, instructions +5 %). The steady-state target (default below Verilator) is not met.

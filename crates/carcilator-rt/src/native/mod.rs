@@ -36,4 +36,3 @@ pub fn filled_vec<T: Copy + Default + PartialEq>(x: T, n: usize) -> Vec<T> {
     }
     v
 }
-

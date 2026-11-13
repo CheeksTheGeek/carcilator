@@ -2765,7 +2765,11 @@ fn large_four_state_arrays_start_as_x_through_a_zeroed_allocation_and_a_fill() {
     let want = interp_x(&d);
     let got = run_generated(&d, "xfillvec_on");
     assert_eq!(want, got, "{name}: native differs from the interpreter");
-    assert!(got.1.contains('x'), "{name}: no X in the output:\n{}", got.1);
+    assert!(
+        got.1.contains('x'),
+        "{name}: no X in the output:\n{}",
+        got.1
+    );
     let fast = last_source().matches("filled_vec(").count();
     unsafe { std::env::set_var("CARC_NO_FILLED_VEC", "1") };
     let d = elaborate_with(&path, true, false);
@@ -2794,5 +2798,8 @@ fn an_array_that_starts_as_zero_fails_the_x_initialisation_reducer() {
     let want = interp_x(&d);
     let got = run_generated(&d, "xfillvec_unsafe");
     unsafe { std::env::remove_var("CARC_FILLED_VEC_UNSAFE") };
-    assert_ne!(want, got, "{name}: zero-initialised elements changed nothing");
+    assert_ne!(
+        want, got,
+        "{name}: zero-initialised elements changed nothing"
+    );
 }

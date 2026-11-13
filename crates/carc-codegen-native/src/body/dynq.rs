@@ -438,7 +438,8 @@ impl<'a, 'b> Em<'a, 'b> {
         // queued for the NBA region takes the generic store (`CARC_NO_DYNQ_ELEMBITS=1`: the generic store for both)
         if pr.narr
             && (pr.elems.len() != 1
-                || (pr.lsb.is_some() && (nba || std::env::var_os("CARC_NO_DYNQ_ELEMBITS").is_some())))
+                || (pr.lsb.is_some()
+                    && (nba || std::env::var_os("CARC_NO_DYNQ_ELEMBITS").is_some())))
         {
             return Ok(false);
         }

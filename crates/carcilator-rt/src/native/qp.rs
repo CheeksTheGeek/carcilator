@@ -1438,6 +1438,71 @@ pub fn qput_pl<P: Pl, const WP: u32>(
     }
 }
 
+/// [`qput_pl`] that also returns whether the store changed the unknown plane `u` (a limb of it differs from what it held before): the
+/// change flag of a plane-closed unit of a slow sequence (lane v9-xslow). A write that is dropped changes nothing.
+#[inline(always)]
+pub fn qput_plc<P: Pl, const WP: u32>(
+    v: &mut [u64],
+    u: &mut [u64],
+    qw: u32,
+    lsb: i64,
+    q: Qn<P, WP>,
+) -> (bool, bool) {
+    if WP > 0 && lsb >= 0 && lsb as u64 + u64::from(WP) <= u64::from(qw) {
+        let (l0, sh) = ((lsb as usize) / 64, (lsb as usize % 64) as u32);
+        assert!(v.len() == u.len() && v.len() * 64 >= qw as usize);
+        let mut chg = 0u64;
+        for plane in 0..2 {
+            let f = if plane == 0 { &mut *v } else { &mut *u };
+            let src = if plane == 0 { q.v } else { q.u };
+            for i in 0..(WP as usize).div_ceil(64) {
+                let width = (WP - 64 * i as u32).min(64);
+                let m = if width == 64 {
+                    !0u64
+                } else {
+                    (1u64 << width) - 1
+                };
+                let x = src.limb(i) & m;
+                let l = l0 + i;
+                // SAFETY: as in `qput_pl`.
+                unsafe {
+                    let e = f.get_unchecked_mut(l);
+                    let n = (*e & !(m << sh)) | (x << sh);
+                    if plane == 1 {
+                        chg |= n ^ *e;
+                    }
+                    *e = n;
+                    if sh > 0 && width + sh > 64 {
+                        let e = f.get_unchecked_mut(l + 1);
+                        let n = (*e & !(m >> (64 - sh))) | (x >> (64 - sh));
+                        if plane == 1 {
+                            chg |= n ^ *e;
+                        }
+                        *e = n;
+                    }
+                }
+            }
+        }
+        (!q.u.is_zero(), chg != 0)
+    } else {
+        qput_plc_slow::<P, WP>(v, u, qw, lsb, q)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn qput_plc_slow<P: Pl, const WP: u32>(
+    v: &mut [u64],
+    u: &mut [u64],
+    qw: u32,
+    lsb: i64,
+    q: Qn<P, WP>,
+) -> (bool, bool) {
+    let before = u.to_vec();
+    let r = qput_pl_slow::<P, WP>(v, u, qw, lsb, q);
+    (r, before.as_slice() != &*u)
+}
+
 #[cold]
 #[inline(never)]
 fn qput_pl_slow<P: Pl, const WP: u32>(

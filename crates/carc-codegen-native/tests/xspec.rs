@@ -3445,6 +3445,55 @@ fn the_unsound_variants_fail_the_plane_closed_reducer() {
     }
 }
 
+/// Lane v9-xslow: the units of a run in the slow sequence flag the change of the unknown plane they store (`_qc`), which replaces the
+/// snapshot of the output's unknown plane at the entry and the compare at the exit; the fast arm of a run flags a variable whose X-present
+/// bit is set when it starts (it clears the plane). Native equals the interpreter with the bitmap check; `CARC_NO_XCHG=1` returns to the
+/// snapshots.
+#[test]
+fn units_of_a_slow_run_flag_the_change_of_the_unknown_plane_they_store() {
+    let _env = env_lock();
+    let on = run_with_switches("xspec_xchg", "xchg_on", &[]);
+    assert!(
+        on.contains("_qc(s);") && on.contains("_qc(s: &mut D0) -> bool") && on.contains("cu"),
+        "no unit of a slow run has a change flag"
+    );
+    let off = run_with_switches("xspec_xchg", "xchg_off", &[("CARC_NO_XCHG", "1")]);
+    assert!(
+        !off.contains("_qc(s)"),
+        "CARC_NO_XCHG=1 still emits the change flags"
+    );
+}
+
+/// The guard against a reducer that cannot fail: without the flag of the planes-only bodies (`CARC_XCHG_UNSAFE=nochg`) a change of an
+/// unknown plane that leaves every value plane alone wakes nobody, and the run differs from the interpreter. (The flag of the fast arm
+/// of a run, `nof`, is reached only when the cluster is slow for another reason, no input of the run holds X and the variable the run
+/// stores still holds X from the run before: `xq::tests` checks its text; no design this small gets the cluster shape.)
+#[test]
+fn the_unsound_variants_fail_the_change_flag_reducer() {
+    let _env = env_lock();
+    let name = "xspec_xchg";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    for (tag, what) in [("nochg", "the flag of the planes-only bodies")] {
+        // SAFETY: the tests of this binary hold `env_lock`.
+        unsafe {
+            std::env::set_var("CARC_XB_CHECK", "1");
+            std::env::set_var("CARC_XCHG_UNSAFE", tag);
+        }
+        let d = elaborate_with(&path, true, false);
+        let want = interp_x(&d);
+        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_generated(&d, &format!("xspec_xchg_{tag}"))
+        }));
+        unsafe {
+            std::env::remove_var("CARC_XCHG_UNSAFE");
+            std::env::remove_var("CARC_XB_CHECK");
+        }
+        if let Ok(got) = got {
+            assert_ne!(want, got, "{name}: leaving out {what} changed nothing");
+        }
+    }
+}
+
 /// Elaborate `name` four-state, run the bit-lane passes under the switches `set` (the native flow of the `carcilator` binary does it
 /// before emission; the test harness does not), and return the counters and the generated source; native must equal the interpreter,
 /// which runs the design as written.

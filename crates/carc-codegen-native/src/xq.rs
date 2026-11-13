@@ -34,6 +34,86 @@ fn no_tail() -> bool {
     std::env::var("CARC_XQ_UNSAFE").is_ok_and(|v| v == "notail")
 }
 
+/// Is the change-flag copy of the planes-only bodies on (lane v9-xslow)? `CARC_NO_XCHG=1` (generation time) leaves it out.
+pub(crate) fn xchg_enabled() -> bool {
+    enabled() && std::env::var_os("CARC_NO_XCHG").is_none()
+}
+
+/// The unsound variants of the change flags (the reducer's proof that it sees the defect): `nochg` drops the flag of the planes-only
+/// bodies, `nof` leaves out the flag of the fast arm (an unknown plane that goes to zero is a change).
+fn xchg_unsafe(kind: &str) -> bool {
+    std::env::var("CARC_XCHG_UNSAFE").is_ok_and(|v| v == kind)
+}
+
+/// `(position of ".qx", variable, position after " = ")` of every store `s.g<N>.qx<V> = ..` of an unknown plane in `body`.
+fn plane_stores(body: &str) -> Vec<(usize, usize, usize)> {
+    let b = body.as_bytes();
+    let mut out = Vec::new();
+    let mut from = 0usize;
+    while let Some(k) = body[from..].find(".qx") {
+        let at = from + k;
+        let d0 = at + 3;
+        let mut d1 = d0;
+        while d1 < b.len() && b[d1].is_ascii_digit() {
+            d1 += 1;
+        }
+        if d1 > d0 && body[d1..].starts_with(" = ") {
+            if let Ok(v) = body[d0..d1].parse::<usize>() {
+                out.push((at, v, d1 + 3));
+            }
+        }
+        from = d0;
+    }
+    out
+}
+
+/// The body of a plane-closed unit (`core`: the four-state body without its bitmap maintenance) as `<name>_qc`: the same operations, which
+/// return whether the store into the unknown plane of the one variable the unit writes changed that plane (compared with what the plane
+/// held before the store). `None` unless the body stores a part of a wide plane through one `qput_pl` (a whole or `set_slice` store is
+/// left to the snapshot: measured dearer on BlackParrot). The planes-only body of a unit is a pure function of its inputs, so across a run of units the flags are a superset of
+/// the change of the plane (a later store of a unit may restore what an earlier one changed: a flag for a change that is not one only
+/// wakes readers that recompute what they computed).
+fn change_copy(core: &str, name: &str) -> Option<(String, usize)> {
+    let head = format!("pub fn {name}(");
+    let hi = core.find(&head)?;
+    let stores = plane_stores(core);
+    let puts = core.matches("qput_pl(").count();
+    let (mut text, var) = match (stores.as_slice(), puts) {
+        // a whole store `s.qx<V> = <path>;` or a `set_slice` store is not flagged: measured on BlackParrot, the compare at the store costs
+        // more than the snapshot and the compare of a narrow plane (+0.6 % instructions with it, v9-xslow); the part stores of a wide
+        // plane (`qput_pl`), written by many units of a run, win (-0.9 %)
+        ([], 1) => {
+            let call = core.find("qput_pl(")?;
+            let end = core[call..].find(");")? + call;
+            let qx = core[call..end].find(".qx")? + call + 3;
+            let digits: String = core[qx..].chars().take_while(char::is_ascii_digit).collect();
+            let v: usize = digits.parse().ok()?;
+            let let_at = core[..call].rfind("let unk = ")?;
+            if core[let_at..call].contains(';') {
+                return None;
+            }
+            let mut t = core.to_string();
+            t.insert_str(end + 2, " chg |= ch;");
+            t.replace_range(call..call + "qput_pl".len(), "qput_plc");
+            t.replace_range(let_at..let_at + "let unk".len(), "let (unk, ch)");
+            (t, v)
+        }
+        _ => return None,
+    };
+    if core.contains("chg") {
+        return None;
+    }
+    let close = text[hi..].find(") {")? + hi;
+    text.replace_range(close..close + 3, ") -> bool {");
+    text = text.replacen(&head, &format!("pub fn {name}_qc("), 1);
+    let open = text[hi..].find("{\n")? + hi + 2;
+    text.insert_str(open, "let mut chg = false;\n");
+    let ret = text.rfind("return;")?;
+    text.replace_range(ret..ret + 7, "return chg;");
+    let attrs = "#[allow(unused_variables, unused_assignments, unused_mut)]\n#[inline(always)]\n";
+    Some((format!("{attrs}{text}\n"), var))
+}
+
 /// Most characters of a four-state body that is inlined once more into every slow sequence that holds the unit.
 const MAX_BODY: usize = 1200;
 
@@ -176,6 +256,9 @@ fn split_tail(slow: &str) -> Option<(String, String, usize)> {
 pub(crate) struct Info {
     /// The bitmap bit its tail maintains (`None`: the body has no separate tail).
     pub tail: Option<usize>,
+    /// The variable whose unknown plane the unit stores, when `<name>_qc` (the planes-only body that returns whether that store
+    /// changed the unknown plane, lane v9-xslow) exists.
+    pub qc: Option<usize>,
 }
 
 /// The inline copies of the four-state body of `name`: `<name>_q` (the whole body) and, when its bitmap maintenance can be split off,
@@ -194,8 +277,16 @@ pub(crate) fn inline_copy(slow: &str, name: &str) -> Option<String> {
     match split {
         Some((core, tail, id)) => {
             let qn = core.replacen(&head, &format!("pub fn {name}_qn("), 1);
+            let (qc_text, qc_var) = match xchg_enabled()
+                .then(|| change_copy(&core, name))
+                .flatten()
+                .filter(|(_, v)| tail.contains(&format!("qx{v}")))
+            {
+                Some((t, v)) => (t, format!(" qc={v}")),
+                None => (String::new(), String::new()),
+            };
             Some(format!(
-                "//XQ tail={id}\n{attrs}{qn}\n{attrs}pub fn {name}_qx(s: &mut D0) {{\n{tail}\n}}\n{attrs}pub fn {name}_q(s: &mut D0) {{\n{name}_qn(s);\n{name}_qx(s);\n}}\n"
+                "//XQ tail={id}{qc_var}\n{attrs}{qn}\n{qc_text}{attrs}pub fn {name}_qx(s: &mut D0) {{\n{tail}\n}}\n{attrs}pub fn {name}_q(s: &mut D0) {{\n{name}_qn(s);\n{name}_qx(s);\n}}\n"
             ))
         }
         None => Some(format!(
@@ -214,11 +305,16 @@ pub(crate) fn info_of(text: &str, name: &str) -> Option<Info> {
     let at = text.find(&format!("pub fn {name}_q("))?;
     let c = text[..at].rfind("//XQ ")?;
     let line = text[c..].lines().next()?;
-    let tail = line
-        .split("tail=")
-        .nth(1)
-        .and_then(|t| t.trim().parse::<usize>().ok());
-    Some(Info { tail })
+    let num = |key: &str| -> Option<usize> {
+        line.split(key)
+            .nth(1)
+            .and_then(|t| t.split_whitespace().next())
+            .and_then(|t| t.parse::<usize>().ok())
+    };
+    Some(Info {
+        tail: num("tail="),
+        qc: num("qc="),
+    })
 }
 
 /// The slow sequence `seq` with the calls `u<tdef>_<n>(s);` of the units that `info` knows replaced by their inline bodies. A run of
@@ -233,6 +329,7 @@ pub(crate) fn rewrite_seq(
     tdef: usize,
     info: &dyn Fn(usize) -> Option<Info>,
     guard: &dyn Fn(&[usize]) -> String,
+    cvt: &dyn Fn(usize) -> bool,
 ) -> String {
     let b = seq.as_bytes();
     let prefix = format!("u{tdef}_");
@@ -289,10 +386,36 @@ pub(crate) fn rewrite_seq(
             out.push_str(&fast);
         } else {
             let mut q = String::new();
+            // the variables of the run whose unknown-plane change is flagged by the units (`cu<var>`) and the bitmap bit of each: the fast
+            // arm flags a variable whose bit is set when it starts (its unknown plane is cleared there, which is a change)
+            let mut cflags: Vec<(usize, usize)> = Vec::new();
             let mut tails: Vec<(usize, usize)> = Vec::new(); // (bitmap bit, unit) in order of first appearance, last unit wins
             for (m, inf) in &run {
                 if let Some(id) = inf.tail {
-                    let _ = std::fmt::Write::write_fmt(&mut q, format_args!("{prefix}{m}_qn(s); "));
+                    match inf.qc.filter(|v| cvt(*v)) {
+                        Some(v) if xchg_unsafe("nochg") => {
+                            let _ = std::fmt::Write::write_fmt(
+                                &mut q,
+                                format_args!("{prefix}{m}_qn(s); "),
+                            );
+                            let _ = v;
+                        }
+                        Some(v) => {
+                            let _ = std::fmt::Write::write_fmt(
+                                &mut q,
+                                format_args!("cu{v} |= {prefix}{m}_qc(s); "),
+                            );
+                            if !cflags.iter().any(|c| c.0 == v) {
+                                cflags.push((v, id));
+                            }
+                        }
+                        None => {
+                            let _ = std::fmt::Write::write_fmt(
+                                &mut q,
+                                format_args!("{prefix}{m}_qn(s); "),
+                            );
+                        }
+                    }
                     match tails.iter_mut().find(|t| t.0 == id) {
                         Some(t) => t.1 = *m,
                         None => tails.push((id, *m)),
@@ -316,9 +439,23 @@ pub(crate) fn rewrite_seq(
             if g.is_empty() {
                 out.push_str(&q);
             } else {
+                let fpre: String = if xchg_unsafe("nof") {
+                    String::new()
+                } else {
+                    cflags
+                        .iter()
+                        .map(|(v, id)| {
+                            format!(
+                                "cu{v} |= (s.xb[{}] & {}u8) != 0; ",
+                                id >> 3,
+                                1u32 << (id & 7)
+                            )
+                        })
+                        .collect()
+                };
                 let _ = std::fmt::Write::write_fmt(
                     &mut out,
-                    format_args!("if {g} {{ {q}}} else {{ {fast}}} "),
+                    format_args!("if {g} {{ {q}}} else {{ {fpre}{fast}}} "),
                 );
             }
         }
@@ -344,6 +481,36 @@ mod tests {
     }
 
     #[test]
+    fn a_part_store_of_a_wide_plane_gets_a_change_flag_copy_and_a_whole_store_does_not() {
+        let sel = "pub fn u0_1(s: &mut D0) {\nuse carcilator_rt::native::qp::{L, Qn};\nlet v0: Qn<u32, 32> = Qn::<u32, 32>::raw(s.g7.qv18580, s.g20.qx18580);\nlet v3: Qn<u8, 2> = v0.sel::<u8, 2>(2i64);\n{ let q = v3; s.g7.qv18588 = q.v; s.g20.qx18588 = q.u; { let nz = s.g20.qx18588 != 0; xbp(s, 4262, nz); } }\nreturn;\n}\n";
+        let text = inline_copy(sel, "u0_1").expect("inline copy");
+        assert!(text.starts_with("//XQ tail=4262\n") && !text.contains("_qc("), "{text}");
+        let put = "pub fn u0_2(s: &mut D0) {\nlet v9 = 1;\n{ let qq = v9; let unk = carcilator_rt::native::qp::qput_pl(&mut s.g11.qv1, &mut s.g21.qx1, 1024, 544i64, qq); if unk { xbp(s, 6575, true); } else if ((s.xb[821] & 0x80) as u64) != 0 { let nz = plane_nz(&s.g21.qx1); xbp(s, 6575, nz); } }\nreturn;\n}\n";
+        let text = inline_copy(put, "u0_2").expect("inline copy");
+        assert!(text.starts_with("//XQ tail=6575 qc=1"), "{text}");
+        assert!(text.contains("let (unk, ch) = carcilator_rt::native::qp::qput_plc(") && text.contains("chg |= ch;") && text.contains("return chg;"), "{text}");
+        let info = info_of(&text, "u0_2").expect("info");
+        assert_eq!((info.tail, info.qc), (Some(6575), Some(1)));
+    }
+
+    #[test]
+    fn the_fast_arm_of_a_run_flags_a_variable_whose_bit_is_set() {
+        let info = |n: usize| {
+            (n == 5 || n == 6).then_some(Info {
+                tail: Some(if n == 5 { 2 } else { 13 }),
+                qc: Some(if n == 5 { 70 } else { 71 }),
+            })
+        };
+        let g = |u: &[usize]| format!("T{}", u.len());
+        let out = rewrite_seq("u0_5(s); u0_6(s);", 0, &info, &g, &|v| v == 70);
+        // only the converted variable: its unit returns the flag, the arm of known inputs reads the bit it will clear
+        assert_eq!(
+            out,
+            "if T2 { cu70 |= u0_5_qc(s); u0_6_qn(s); u0_5_qx(s); u0_6_qx(s); } else { cu70 |= (s.xb[0] & 4u8) != 0; u0_5_f(s); u0_6_f(s); } "
+        );
+    }
+
+    #[test]
     fn the_bitmap_maintenance_is_split_off_and_a_run_maintains_each_bit_once() {
         let sel = "pub fn u0_1(s: &mut D0) {\nuse carcilator_rt::native::qp::{L, Qn};\nlet v0: Qn<u32, 32> = Qn::<u32, 32>::raw(s.g7.qv18580, s.g20.qx18580);\nlet v3: Qn<u8, 2> = v0.sel::<u8, 2>(2i64);\n{ let q = v3; s.g7.qv18588 = q.v; s.g20.qx18588 = q.u; { let nz = s.g20.qx18588 != 0; xbp(s, 4262, nz); } }\nreturn;\n}\n";
         let (core, tail, id) = split_tail(sel).expect("a plain store splits");
@@ -359,6 +526,7 @@ mod tests {
         let info = |n: usize| {
             (n == 5 || n == 6 || n == 7).then_some(Info {
                 tail: Some(if n == 7 { 9 } else { 4 }),
+                qc: None,
             })
         };
         let g = |u: &[usize]| format!("T{}", u.len());
@@ -367,12 +535,13 @@ mod tests {
             0,
             &info,
             &g,
+            &|_| false,
         );
         assert_eq!(
             out,
             "a(s); if T3 { u0_5_qn(s); u0_6_qn(s); u0_7_qn(s); u0_6_qx(s); u0_7_qx(s); } else { u0_5_f(s); u0_6_f(s); u0_7_f(s); }  u0_8(s); u0_9(s);"
         );
         // a boundary: `xu0_5(s);` is not a call of unit 5
-        assert_eq!(rewrite_seq("xu0_5(s);", 0, &info, &g), "xu0_5(s);");
+        assert_eq!(rewrite_seq("xu0_5(s);", 0, &info, &g, &|_| false), "xu0_5(s);");
     }
 }

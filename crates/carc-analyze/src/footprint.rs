@@ -1461,7 +1461,9 @@ pub fn scan_body(env: Env<'_>, ctx: Ctx, body: &Body, sums: &Summaries) -> Footp
                 // else is opaque and keeps the unit on the kernel (`Flags::dpi`).
                 fp.flags.dpi_call = true;
                 let imp = env.d.imports.get(*import);
-                let pure = imp.is_some_and(|i| i.pure_fn && !i.context);
+                // (`CARC_NO_DPI_SIDEFX=1`: every import a pure call, the old rule; A/B, reducers)
+                let pure = imp.is_some_and(|i| i.pure_fn && !i.context)
+                    || std::env::var_os("CARC_NO_DPI_SIDEFX").is_some();
                 fp.flags.side_effects |= !pure;
                 // A `$c` with Rust text (`--inline-rust`) gets the scoped model handle and may
                 // touch any public variable: it runs on the kernel, never in static code.

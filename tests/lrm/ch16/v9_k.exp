@@ -1,0 +1,35 @@
+# probe mult_fail
+PASS 16.14.hand-off-overlap-three-failing-attempts
+PASS 16.14.hand-off-overlap-pass-count-only-vacuous
+PASS 16.14.hand-off-nonoverlap-three-failing-attempts
+PASS 16.14.hand-off-seq-failing-attempts
+# probe mult_pass
+PASS 16.14.hand-off-three-passing-attempts
+PASS 16.14.hand-off-cover-three-matches
+# probe mult_lane
+PASS 16.14.hand-off-delayed-stage-three-failing-attempts
+# probe mult_two_windows
+PASS 16.14.hand-off-windows-fail-count
+PASS 16.14.hand-off-windows-pass-count
+# probe until_seq
+PASS 16.12.12.until-seq-lhs-q-ends-it
+PASS 16.12.12.until-seq-lhs-fails-before-q
+PASS 16.12.12.until-seq-two-attempts-each-reported
+PASS 16.12.12.until_with-seq-overlap-passes
+PASS 16.12.12.until_with-seq-lhs-fails-first
+PASS 16.12.12.until_with-seq-lhs-must-hold-with-q
+PASS 16.12.12.until-seq-lhs-not-required-with-q
+# probe rec_until
+PASS 16.12.17.weak-until-recursion-fails-when-p-fails
+PASS 16.12.17.weak-until-recursion-q-ends-it
+PASS 16.12.17.weak-until-recursion-two-attempts
+PASS 16.12.17.always-recursion-attempts-fail-together
+# probe mc_local_carry
+PASS 16.13.7.carried-value-not-the-current-signal
+PASS 16.13.7.carried-value-read-at-a-later-age-of-the-stage
+PASS 16.13.7.overlap-hand-off-carries-the-value
+# probe and_locals
+PASS 16.10.and-same-variable-each-operand-reads-its-own
+PASS 16.10.intersect-same-variable-each-operand-reads-its-own
+PASS 16.10.and-operands-keep-their-own-locals
+PASS 16.10.and-operand-with-false-local-does-not-match

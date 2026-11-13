@@ -106,6 +106,78 @@ fn at_most_one(s: &Seq<'_>) -> bool {
     }
 }
 
+/// Does the sequence assign an assertion local variable in a match item?
+fn assigns_local(s: &Seq<'_>) -> bool {
+    match s {
+        Seq::Bool(_) => false,
+        Seq::Match(inner, items) => items.iter().any(|i| i.var.is_some()) || assigns_local(inner),
+        Seq::Clocked(_, s) | Seq::FirstMatch(s) | Seq::Throughout(_, s) | Seq::Rep { s, .. } => {
+            assigns_local(s)
+        }
+        Seq::Cat { lhs, rhs, .. } => {
+            lhs.as_ref().is_some_and(|l| assigns_local(l)) || assigns_local(rhs)
+        }
+        Seq::And(a, b) | Seq::Or(a, b) | Seq::Intersect(a, b) | Seq::Within(a, b) => {
+            assigns_local(a) || assigns_local(b)
+        }
+    }
+}
+
+fn ends_in_local_or(s: &Seq<'_>) -> bool {
+    match s {
+        Seq::Or(a, b) => assigns_local(a) || assigns_local(b),
+        Seq::Cat { rhs, .. } => ends_in_local_or(rhs),
+        _ => false,
+    }
+}
+
+/// `lhs ##[min:max] rhs`. Where `lhs` ends in an `or` whose branches assign local variables, the
+/// continuation is copied into each branch: `(A or B) ##1 C` is `(A ##1 C) or (B ##1 C)`, so every
+/// thread reads its own branch's values (IEEE 1800-2023 16.10: each thread keeps its own copy).
+fn cat_into<'d>(lhs: Seq<'d>, min: u32, max: Bound, rhs: Seq<'d>) -> Seq<'d> {
+    match lhs {
+        Seq::Or(a, b) if assigns_local(&a) || assigns_local(&b) => Seq::Or(
+            Box::new(cat_into(*a, min, max, rhs.clone())),
+            Box::new(cat_into(*b, min, max, rhs)),
+        ),
+        Seq::Cat {
+            lhs: l2,
+            min: m2,
+            max: x2,
+            rhs: r2,
+        } if ends_in_local_or(&r2) => Seq::Cat {
+            lhs: l2,
+            min: m2,
+            max: x2,
+            rhs: Box::new(cat_into(*r2, min, max, rhs)),
+        },
+        l => Seq::Cat {
+            lhs: Some(Box::new(l)),
+            min,
+            max,
+            rhs: Box::new(rhs),
+        },
+    }
+}
+
+/// Does the sequence contain a clock change?
+pub(crate) fn has_clocked(s: &Seq<'_>) -> bool {
+    match s {
+        Seq::Bool(_) => false,
+        Seq::Clocked(..) => true,
+        Seq::Cat { lhs, rhs, .. } => {
+            lhs.as_ref().is_some_and(|l| has_clocked(l)) || has_clocked(rhs)
+        }
+        Seq::Rep { s, .. } | Seq::FirstMatch(s) | Seq::Match(s, _) | Seq::Throughout(_, s) => {
+            has_clocked(s)
+        }
+        Seq::And(a, b) | Seq::Or(a, b) | Seq::Intersect(a, b) | Seq::Within(a, b) => {
+            has_clocked(a) || has_clocked(b)
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(crate) enum Seq<'d> {
     /// A boolean at one tick.
     Bool(Expression<'d>),
@@ -130,10 +202,15 @@ pub(crate) enum Seq<'d> {
     FirstMatch(Box<Seq<'d>>),
     /// `(s, x = e, ...)`: the match items run at each match of `s` (IEEE 1800-2023 16.10).
     Match(Box<Seq<'d>>, Vec<MatchItem<'d>>),
+    /// `@(c) s`: the sequence runs on clock `c` (an index into `Root::clocks`, IEEE 1800-2023
+    /// 16.13.1). Only meaningful as the right operand of a delay, where `mc_split` turns it into
+    /// a hand-off between stages.
+    Clocked(usize, Box<Seq<'d>>),
 }
 
 /// A sequence match item: an assertion local variable assignment `var = rhs`, or (`var` is `None`)
 /// a subroutine call `rhs` that runs at each match (IEEE 1800-2023 16.11).
+#[derive(Clone)]
 pub(crate) struct MatchItem<'d> {
     pub var: Option<sv_lang::Symbol<'d>>,
     pub rhs: Expression<'d>,
@@ -194,6 +271,20 @@ pub(crate) enum Prop<'d> {
     },
     /// `strong(s)` / `weak(s)`.
     Strength(Seq<'d>),
+    /// `strong(s)`: a match is required; an attempt still open at the end of the simulation fails
+    /// (16.12.2).
+    Strong(Seq<'d>),
+    /// `@(c) p`: the property is evaluated on clock `c`, started at the nearest tick of `c` at or
+    /// after the point the enclosing operator reaches it (16.13.2-16.13.3).
+    Clocked(usize, Box<Prop<'d>>),
+    /// A multiclocked sequence used as a property: `head ##d @(clock) tail` (`overlap`: `##0`).
+    /// `tail` is a `Seq` or another `McSeq` (16.13.1).
+    McSeq {
+        head: Seq<'d>,
+        overlap: bool,
+        clock: usize,
+        tail: Box<Prop<'d>>,
+    },
 }
 
 /// What a property was wrapped in: clock, `disable iff`.
@@ -202,6 +293,8 @@ pub(crate) struct Root<'d> {
     pub prop: Prop<'d>,
     /// Local variables with a declaration initializer, set at the start of every attempt.
     pub local_inits: Vec<(sv_lang::Symbol<'d>, Expression<'d>)>,
+    /// The distinct clocking events of the assertion; clock 0 is the leading clock.
+    pub clocks: Vec<carc_ir::EventExpr>,
 }
 
 pub(crate) struct Parser<'x, 'a, 'b, 'd, 't, 's> {
@@ -210,8 +303,14 @@ pub(crate) struct Parser<'x, 'a, 'b, 'd, 't, 's> {
     pub span: SourceSpan,
     /// Frames of actual arguments of the enclosing named sequence/property instances.
     frames: Vec<HashMap<String, Expression<'d>>>,
+    /// The formal ports of the enclosing instances (parallel to `frames`): a call whose ports are
+    /// these is a recursive call of the property being expanded (16.12.17).
+    port_ids: Vec<Vec<sv_lang::SymbolId>>,
     pub failed: bool,
     local_inits: Vec<(sv_lang::Symbol<'d>, Expression<'d>)>,
+    clocks: Vec<carc_ir::EventExpr>,
+    /// The clock in scope at the node being parsed (clock flow, 16.13.3).
+    cur_clock: usize,
 }
 
 fn tok_text(n: Node<'_>) -> String {
@@ -224,14 +323,42 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
         trees: &'s [sv_lang::SyntaxTree],
         span: SourceSpan,
     ) -> Self {
+        let clocks = lw.clock.iter().cloned().collect();
         Parser {
             lw,
             trees,
             span,
             frames: Vec::new(),
+            port_ids: Vec::new(),
             failed: false,
             local_inits: Vec::new(),
+            clocks,
+            cur_clock: 0,
         }
+    }
+
+    /// The id of the clocking event `tc` among the assertion's clocks.
+    fn clock_id(&mut self, tc: sv_lang::TimingControl<'d>) -> Option<usize> {
+        let ev = self.lw.event_expr(tc, self.span)?;
+        if let Some(i) = self.clocks.iter().position(|c| *c == ev) {
+            return Some(i);
+        }
+        self.clocks.push(ev);
+        Some(self.clocks.len() - 1)
+    }
+
+    /// `@(c) x` inside a sequence or property: parse `x` with `c` as the current clock.
+    fn under_clock<T>(
+        &mut self,
+        kids: &[SemNode<'d>],
+        f: impl FnOnce(&mut Self, SemNode<'d>) -> Option<T>,
+    ) -> Option<(usize, T)> {
+        let tc = kids.first()?.as_timing_control()?;
+        let c = self.clock_id(tc)?;
+        let saved = std::mem::replace(&mut self.cur_clock, c);
+        let r = f(self, *kids.get(1)?);
+        self.cur_clock = saved;
+        Some((c, r?))
     }
 
     pub(crate) fn fail(&mut self, what: &str) {
@@ -506,11 +633,14 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                             self.fail("sequence delay that is not a constant");
                             return None;
                         };
-                        acc = Some(Seq::Cat {
-                            lhs: acc.map(Box::new),
-                            min,
-                            max,
-                            rhs: Box::new(sub),
+                        acc = Some(match acc {
+                            Some(l) => cat_into(l, min, max, sub),
+                            None => Seq::Cat {
+                                lhs: None,
+                                min,
+                                max,
+                                rhs: Box::new(sub),
+                            },
                         });
                     } else if acc.is_none() {
                         acc = Some(sub);
@@ -539,6 +669,14 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                         self.fail("binary sequence operator");
                         None
                     }
+                }
+            }
+            AK::Clocking if kids.len() == 2 => {
+                let (c, s) = self.under_clock(&kids, |p, n| p.seq(n))?;
+                if c == self.cur_clock {
+                    Some(s)
+                } else {
+                    Some(Seq::Clocked(c, Box::new(s)))
                 }
             }
             AK::FirstMatch => {
@@ -616,6 +754,12 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             }
         }
         self.frames.push(f);
+        self.port_ids.push(
+            e.assertion_arguments()
+                .iter()
+                .map(|a| a.port.id())
+                .collect(),
+        );
     }
 
     fn instance_seq(&mut self, e: Expression<'d>) -> Option<Seq<'d>> {
@@ -627,6 +771,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
         self.instance_frame(e);
         let r = self.seq(body);
         self.frames.pop();
+        self.port_ids.pop();
         r
     }
 
@@ -655,11 +800,96 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
         }
     }
 
+    /// The tail recursions of 16.12.17 are rewritten to the operator they define: `p and (1 |=> self)`
+    /// is `always p`, `q or (p and (1 |=> self))` is `p until q`. Finite unrolling is impossible, so
+    /// any other recursion is reported unsupported where the recursive call is reached.
+    fn recursive_tail(&mut self, op: i32, kids: &[SemNode<'d>]) -> Option<Option<Prop<'d>>> {
+        if op == 0 && self.is_next_self(kids[1]) {
+            let p = self.prop(kids[0]);
+            return Some(p.map(|p| Prop::Temporal {
+                op: 3,
+                min: 0,
+                max: None,
+                p: Box::new(p),
+            }));
+        }
+        if op == 1
+            && let Some(ra) = kids[1].as_assertion_expr()
+        {
+            let rk = ra.children();
+            if ra.kind() == AK::Binary
+                && ra.op() == Some(0)
+                && rk.len() == 2
+                && self.is_next_self(rk[1])
+            {
+                let p = self.prop(rk[0]);
+                let q = self.prop(kids[0]);
+                return Some(match (p, q) {
+                    (Some(p), Some(q)) => Some(Prop::Until {
+                        kind: UntilKind::Until,
+                        l: Box::new(p),
+                        r: Box::new(q),
+                    }),
+                    _ => None,
+                });
+            }
+        }
+        None
+    }
+
+    /// `1 |=> self(args)`: the recursive call is made at the next tick with the arguments the property
+    /// was called with.
+    fn is_next_self(&mut self, n: SemNode<'d>) -> bool {
+        let Some(a) = n.as_assertion_expr() else {
+            return false;
+        };
+        let kids = a.children();
+        if a.kind() != AK::Binary || a.op() != Some(12) || kids.len() != 2 {
+            return false;
+        }
+        let one =
+            matches!(self.seq(kids[0]), Some(Seq::Bool(b)) if Self::actual_value(b) == Some(1));
+        let Some(call) = kids[1]
+            .as_assertion_expr()
+            .and_then(|c| c.children().first().copied())
+            .and_then(|k| k.as_expression())
+        else {
+            return false;
+        };
+        let ports = self.port_ids.last().cloned().unwrap_or_default();
+        let outer = self.frames.last();
+        // The call passes each formal on unchanged: its actual is the formal itself (deeper levels)
+        // or the very symbol the enclosing instance was given for that formal.
+        let same_args = call.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance
+            && !ports.is_empty()
+            && call.assertion_arguments().iter().all(|arg| {
+                let Some(sym) = arg
+                    .actual
+                    .as_expression()
+                    .and_then(|x| x.referenced_symbol())
+                else {
+                    return false;
+                };
+                ports.contains(&arg.port.id())
+                    && (sym.name() == arg.port.name()
+                        || outer
+                            .and_then(|f| f.get(&arg.port.name().to_string()))
+                            .and_then(|x| x.referenced_symbol())
+                            .is_some_and(|o| o.id() == sym.id()))
+            });
+        one && same_args
+    }
+
     pub(crate) fn prop(&mut self, n: SemNode<'d>) -> Option<Prop<'d>> {
         let a = n.as_assertion_expr()?;
         let kids = a.children();
         if self.is_seq_node(n) {
-            return Some(Prop::Seq(self.seq(n)?));
+            let s = self.seq(n)?;
+            return if has_clocked(&s) {
+                self.mc_split(s)
+            } else {
+                Some(Prop::Seq(s))
+            };
         }
         match a.kind() {
             AK::Simple => {
@@ -669,13 +899,16 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                     return Some(Prop::Seq(self.seq(n)?));
                 }
                 if e.is_recursive_property() == Some(true) {
-                    self.fail("recursive property");
+                    self.fail(
+                        "recursive property other than `p and (1 |=> self)` / `q or (p and (1 |=> self))` with the arguments unchanged (16.12.17)",
+                    );
                     return None;
                 }
                 let body = *e.children().first()?;
                 self.instance_frame(e);
                 let r = self.prop(body);
                 self.frames.pop();
+                self.port_ids.pop();
                 r
             }
             AK::Binary => {
@@ -692,6 +925,11 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                         })
                     }
                     0 | 1 | 5 | 10 => {
+                        if kids.len() == 2
+                            && let Some(r) = self.recursive_tail(op, &kids)
+                        {
+                            return r;
+                        }
                         let l = Box::new(self.prop(*kids.first()?)?);
                         let r = Box::new(self.prop(*kids.get(1)?)?);
                         Some(match op {
@@ -727,7 +965,18 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 let (min, max) = self.temporal_range(n, op)?;
                 Some(Prop::Temporal { op, min, max, p })
             }
-            AK::StrongWeak => Some(Prop::Strength(self.seq(*kids.first()?)?)),
+            AK::StrongWeak => {
+                let strong = self
+                    .op_syntax(n)
+                    .and_then(|s| s.first_token())
+                    .is_some_and(|t| t.text() == "strong");
+                let s = self.seq(*kids.first()?)?;
+                Some(if strong {
+                    Prop::Strong(s)
+                } else {
+                    Prop::Strength(s)
+                })
+            }
             AK::Abort => {
                 let cond = kids.first()?.as_expression()?;
                 let p = Box::new(self.prop(*kids.get(1)?)?);
@@ -755,10 +1004,13 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                 Some(Prop::If { cond, then, els })
             }
             AK::Clocking if kids.len() == 2 => {
-                // A nested clocking event is the assertion's own clock when it is the first one;
-                // others (multiclocked properties) are not supported.
-                self.fail("multiclocked property");
-                None
+                // Clock flow (16.13.3): an event equal to the clock in scope changes nothing.
+                let (c, p) = self.under_clock(&kids, |p, n| p.prop(n))?;
+                if c == self.cur_clock {
+                    Some(p)
+                } else {
+                    Some(Prop::Clocked(c, Box::new(p)))
+                }
             }
             AK::DisableIff => {
                 // `disable iff ($inferred_disable)`: the condition slang could not bind is the
@@ -821,6 +1073,40 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
     }
 
     /// The `[m:n]` of `nexttime[n]`, `always[m:n]`, `s_eventually[m:n]` (and the unranged forms).
+    /// A sequence with clock changes as a property: `head ##d @(c) tail` becomes an `McSeq`
+    /// chain (16.13.1). A clock change is legal only as the right operand of `##0` / `##1`.
+    fn mc_split(&mut self, s: Seq<'d>) -> Option<Prop<'d>> {
+        if !has_clocked(&s) {
+            return Some(Prop::Seq(s));
+        }
+        match s {
+            Seq::Clocked(c, r) => Some(Prop::Clocked(c, Box::new(self.mc_split(*r)?))),
+            Seq::Cat {
+                lhs: Some(l),
+                min,
+                max,
+                rhs,
+            } if max == Some(min) && min <= 1 && !has_clocked(&l) => match *rhs {
+                Seq::Clocked(c, r) => Some(Prop::McSeq {
+                    head: *l,
+                    overlap: min == 0,
+                    clock: c,
+                    tail: Box::new(self.mc_split(*r)?),
+                }),
+                _ => {
+                    self.fail("multiclocked sequence shape");
+                    None
+                }
+            },
+            _ => {
+                self.fail(
+                    "multiclocked sequence shape (differently clocked operands combine only with ##0 and ##1)",
+                );
+                None
+            }
+        }
+    }
+
     fn temporal_range(&mut self, n: SemNode<'d>, op: i32) -> Option<(u32, Bound)> {
         let syn = self.op_syntax(n);
         let sel = syn.and_then(|s| {
@@ -887,6 +1173,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             disable,
             prop,
             local_inits,
+            clocks: std::mem::take(&mut self.clocks),
         })
     }
 }

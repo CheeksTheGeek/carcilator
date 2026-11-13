@@ -67,7 +67,9 @@ pub(crate) fn latency(s: &Seq<'_>) -> Bound {
         },
         Seq::And(a, b) | Seq::Or(a, b) | Seq::Intersect(a, b) => Some(latency(a)?.max(latency(b)?)),
         Seq::Within(_, r) => latency(r),
-        Seq::Throughout(_, s) | Seq::FirstMatch(s) | Seq::Match(s, _) => latency(s),
+        Seq::Throughout(_, s) | Seq::FirstMatch(s) | Seq::Match(s, _) | Seq::Clocked(_, s) => {
+            latency(s)
+        }
     }
 }
 
@@ -85,7 +87,9 @@ fn can_empty(s: &Seq<'_>) -> bool {
         Seq::And(a, b) | Seq::Intersect(a, b) => can_empty(a) && can_empty(b),
         Seq::Or(a, b) => can_empty(a) || can_empty(b),
         Seq::Within(l, r) => can_empty(l) && can_empty(r),
-        Seq::Throughout(_, s) | Seq::FirstMatch(s) | Seq::Match(s, _) => can_empty(s),
+        Seq::Throughout(_, s) | Seq::FirstMatch(s) | Seq::Match(s, _) | Seq::Clocked(_, s) => {
+            can_empty(s)
+        }
     }
 }
 
@@ -101,7 +105,9 @@ pub(crate) struct MOut {
 }
 
 enum BoxKind<'q, 'd> {
-    Composite(&'q Seq<'d>),
+    /// The sequence and the age every thread has where it is entered, if fixed (the operands read
+    /// local variables at ages counted from there).
+    Composite(&'q Seq<'d>, Option<u32>),
     /// `b[->lo:hi]` / `b[=lo:hi]` over many levels: a matrix of `hi` levels of `w` ages, so the
     /// graph does not grow with the count.
     Goto {
@@ -212,12 +218,30 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
     /// Ages of the attempts whose threads a `throughout` guard killed at this tick.
     pub guard_kills: Vec<ValueId>,
     /// Assertion local variables bound so far (IEEE 1800-2023 16.10).
-    locals: HashMap<SymbolId, LocalBinding>,
+    pub(crate) locals: HashMap<SymbolId, LocalBinding>,
     /// Age, counted from the start of the attempt, at which the sequence being built starts (the
     /// consequent of an implication starts after its antecedent).
     pub age_base: Option<u32>,
     /// The age of every thread at the end of the top fragment of the last matcher, if fixed.
     pub top_exit_age: Option<u32>,
+    /// The clocks of a multiclocked assertion and their tick bits for this activation
+    /// (`docs/sva-multiclock.md`); empty for a singly clocked one.
+    pub clocks: Vec<carc_ir::EventExpr>,
+    pub ticks: Vec<ValueId>,
+    /// Indices into `writes` already gated by the stage that queued them.
+    pub(crate) gated_idx: std::collections::HashSet<usize>,
+    /// The tick bit of the clock of the stage being built (a multiclocked assertion).
+    pub cur_tick: Option<ValueId>,
+    /// The number of attempts the `start` of the stage being built stands for (a hand-off count,
+    /// `CNT_W` bits, already masked by the stage's tick); `None` outside a stage.
+    pub(crate) cur_mult: Option<ValueId>,
+    /// Conditions under which attempts with different local-variable values were merged at a clock
+    /// hand-off (16.13.7 is carried per hand-off, not per attempt): a run-time warning each.
+    pub(crate) mc_warn: Vec<ValueId>,
+    /// Stages (clock changes) built so far.
+    pub(crate) nstages: u32,
+    /// The next sequence built is the operand of `strong(...)`.
+    pub(crate) strong_open: bool,
 }
 
 /// An assertion local variable. A match item or initializer assigns it at one fixed age of the
@@ -225,7 +249,7 @@ pub(crate) struct Eng<'x, 'a, 'b, 'd, 't> {
 /// Verilator's `$past(rhs, K)` substitution (V3AssertNfa.cpp `substituteMatchItemRef`). The
 /// per-tick chain of past values is kept in the assertion's state, so the right-hand side is
 /// evaluated once per tick however often the variable is read.
-struct LocalBinding {
+pub(crate) struct LocalBinding {
     /// The right-hand side sampled at this tick, in the variable's type.
     now: ValueId,
     ty: TypeId,
@@ -262,6 +286,14 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             locals: HashMap::new(),
             age_base: Some(0),
             top_exit_age: None,
+            clocks: Vec::new(),
+            ticks: Vec::new(),
+            gated_idx: Default::default(),
+            cur_tick: None,
+            cur_mult: None,
+            mc_warn: Vec::new(),
+            nstages: 0,
+            strong_open: false,
         }
     }
 
@@ -288,7 +320,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     }
 
     /// A 1-bit value replicated to every position.
-    fn mask(&mut self, bit: ValueId, w: u32) -> ValueId {
+    pub(crate) fn mask(&mut self, bit: ValueId, w: u32) -> ValueId {
         if w == 1 {
             bit
         } else if w <= 64 {
@@ -401,7 +433,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     }
 
     /// A new state variable of type `ty` (a `bits` type), zero at start.
-    fn state_var_ty(&mut self, tag: &str, ty: TypeId) -> Option<(VarId, ValueId)> {
+    pub(crate) fn state_var_ty(&mut self, tag: &str, ty: TypeId) -> Option<(VarId, ValueId)> {
         let w = self.lw.b.types().bits_info(ty)?.width;
         self.ctr += 1;
         let v = self
@@ -546,6 +578,46 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
         for (sym, init) in inits {
             self.bind_local(*sym, None, *init, Some(0));
         }
+    }
+
+    /// The local variables assigned so far, with their value at the end of the sequence that just
+    /// matched (a clock hand-off carries them to the next stage, 16.13.7): `(variable, value, type)`.
+    pub(crate) fn carry_locals(&mut self) -> Vec<(SymbolId, ValueId, TypeId)> {
+        let at = if self.merged {
+            None
+        } else if self.cur_w == 1 {
+            Some(0)
+        } else {
+            self.top_exit_age
+        }
+        .zip(self.age_base)
+        .map(|(a, b)| a + b);
+        let ids: Vec<SymbolId> = self.locals.keys().cloned().collect();
+        let mut out = Vec::new();
+        for id in ids {
+            let ty = self.locals[&id].ty;
+            if self.locals[&id].age.is_none() {
+                continue;
+            }
+            if let Some(v) = self.local_value(id.clone(), at, self.span) {
+                out.push((id, v, ty));
+            }
+        }
+        out
+    }
+
+    /// A local variable a clock hand-off carried into this stage: bound at the start of the stage.
+    pub(crate) fn bind_carried(&mut self, id: SymbolId, now: ValueId, ty: TypeId) {
+        self.locals.insert(
+            id,
+            LocalBinding {
+                now,
+                ty,
+                age: Some(0),
+                chain: Vec::new(),
+                vars: Vec::new(),
+            },
+        );
     }
 
     pub(crate) fn flush(&mut self) {
@@ -984,15 +1056,30 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     })
                 }
             },
+            Seq::Clocked(..) => {
+                self.fail(
+                    "a clocking event inside this sequence operator (IEEE 1800-2023 16.13.1)",
+                );
+                None
+            }
             Seq::Or(a, b) => {
+                // Both branches are entered at the age the `or` is entered at.
                 let mut parts = Vec::new();
-                if let Some(f) = self.build(g, a) {
+                self.entry_age = ea;
+                let fa = self.build(g, a);
+                let xa = self.exit_age;
+                if let Some(f) = fa {
                     parts.push(f);
                 }
-                if let Some(f) = self.build(g, b) {
+                self.entry_age = ea;
+                let fb = self.build(g, b);
+                let xb = self.exit_age;
+                if let Some(f) = fb {
                     parts.push(f);
                 }
-                self.alt(g, parts)
+                let f = self.alt(g, parts);
+                self.exit_age = if xa == xb { xa } else { None };
+                f
             }
             Seq::Match(inner, items) => {
                 self.entry_age = ea;
@@ -1016,7 +1103,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             | Seq::FirstMatch(..)
             | Seq::Within(..) => {
                 let (e, x) = (g.node(), g.node());
-                g.boxes.push((e, x, BoxKind::Composite(s)));
+                g.boxes.push((e, x, BoxKind::Composite(s, ea)));
                 Some(Frag { entry: e, exit: x })
             }
         }
@@ -1229,7 +1316,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
             act[v as usize] = Some(a);
             if let Some(bi) = box_at[v as usize] {
                 let out = match &g.boxes[bi].2 {
-                    BoxKind::Composite(sq) => self.composite(sq, w, a, guard)?,
+                    BoxKind::Composite(sq, ea) => self.composite(sq, *ea, w, a, guard)?,
                     BoxKind::Goto {
                         expr,
                         nonconsec,
@@ -1427,12 +1514,16 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     fn composite(
         &mut self,
         s: &Seq<'d>,
+        ea: Option<u32>,
         w: u32,
         seed: ValueId,
         outer_guard: Option<ValueId>,
     ) -> Option<MOut> {
         match s {
-            Seq::FirstMatch(inner) => self.matcher(inner, w, seed, true, outer_guard),
+            Seq::FirstMatch(inner) => {
+                self.entry_age_next = ea;
+                self.matcher(inner, w, seed, true, outer_guard)
+            }
             Seq::Throughout(g, inner) => {
                 let gb = self.lw.sampled_bit(*g);
                 let gg = match outer_guard {
@@ -1441,10 +1532,13 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 };
                 // The guard also holds at the first tick, before any thread exists: the matcher
                 // masks the seed, and an attempt it kills there fails at once.
+                self.entry_age_next = ea;
                 self.matcher(inner, w, seed, false, Some(gg))
             }
             Seq::Intersect(a, b) => {
+                self.entry_age_next = ea;
                 let oa = self.matcher(a, w, seed, false, outer_guard)?;
+                self.entry_age_next = ea;
                 let ob = self.matcher(b, w, seed, false, outer_guard)?;
                 let m = self.and(oa.m, ob.m);
                 let alive = self.or(oa.alive, ob.alive);
@@ -1452,7 +1546,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 Some(MOut { m, alive, cont })
             }
             Seq::And(a, b) => {
+                self.entry_age_next = ea;
                 let oa = self.matcher(a, w, seed, false, outer_guard)?;
+                self.entry_age_next = ea;
                 let ob = self.matcher(b, w, seed, false, outer_guard)?;
                 let (ma, mb) = (oa.m, ob.m);
                 let (lv, lr) = self.state_var("andL", w);

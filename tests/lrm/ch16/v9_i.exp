@@ -1,0 +1,31 @@
+# probe mc_next_strict
+PASS 16.13.1.concat-1-strictly-later-tick
+PASS 16.13.1.concat-1-not-the-same-tick
+PASS 16.13.1.concat-0-same-tick
+# probe mc_chain3
+PASS 16.13.4.three-stage-cover-match-count
+PASS 16.13.2.multiclock-implication-chain-fail-count
+PASS 16.13.2.multiclock-implication-chain-pass-count
+# probe mc_impl
+PASS 16.13.2.overlap-impl-same-tick-no-fail
+PASS 16.13.2.overlap-impl-same-tick-pass
+PASS 16.13.2.nonoverlap-impl-strictly-later-fails
+PASS 16.13.3.clock-flows-across-nonoverlap-impl
+PASS 16.13.2.overlap-impl-next-tick-of-other-clock
+# probe mc_flow_pass
+PASS 16.13.3.flow-then-clock-change-no-fail
+PASS 16.13.3.flow-then-clock-change-pass
+# probe mc_if_else
+PASS 16.13.2.if-branch-other-clock-checked-at-next-tick
+# probe mc_sampled_clocked
+PASS 16.13.3.rose-uses-stage-clock-no-fail
+PASS 16.13.3.rose-uses-stage-clock-pass
+# probe mc_negedge_disable
+PASS 16.13.2.negedge-clock-strictly-later-than-coincident-tick
+PASS 16.12.14.disable-iff-aborts-multiclock-attempt
+PASS 16.13.2.negedge-clock-pass
+# probe mc_named
+PASS 16.13.4.named-multiclock-sequence-cover
+PASS 16.13.4.named-multiclock-property-in-implication
+# probe mc_local
+PASS 16.13.7.local-variable-flows-across-clock-change

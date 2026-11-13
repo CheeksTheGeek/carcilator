@@ -94,6 +94,9 @@ pub(crate) struct Cx<'a, 'd> {
     /// While lowering a driver of a user-nettype net with a resolution function: the net's symbol
     /// and the hidden variable the driver writes instead.
     pub drv_redirect: Option<(SymbolId, carc_ir::VarId)>,
+    /// `seq.matched` (16.13.6): the flag the matching process of sequence event `.0` sets at each
+    /// match; the assertion that reads it clears it at its next tick.
+    pub seq_flags: Vec<(carc_ir::VarId, carc_ir::VarId)>,
     /// Scope numbers of the named blocks of this definition (`Target::Scope`).
     pub scope_ids: HashMap<SymbolId, u32>,
     /// Named blocks of this definition that some `disable` outside the block names (another
@@ -442,6 +445,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub default_mode: bool,
     /// The clocking event of the enclosing `always @(...)`, for inferred clocks.
     pub clock: Option<carc_ir::EventExpr>,
+    /// `seq.matched` flags read so far, with the clock they were read at.
+    pub matched_reads: Vec<(carc_ir::VarId, Option<carc_ir::EventExpr>)>,
     /// `iff` guard of the event control being read (`allow_event_guard`), applied by the caller.
     pub event_guard: Option<Expression<'d>>,
     /// The caller of `event_expr` applies a guard left in `event_guard`.
@@ -524,6 +529,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             in_future: false,
             default_mode: false,
             clock: None,
+            matched_reads: Vec::new(),
             event_guard: None,
             allow_event_guard: false,
             signal_events: 0,

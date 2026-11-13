@@ -931,16 +931,24 @@ fn lane_w(types: &TypeTable, body: &Body, v: ValueId) -> Option<(u32, bool)> {
     (!i.four_state || four_state_ok()).then_some((i.width, i.four_state))
 }
 
+/// What `ser` expects of a value: the lane width, whether it is the one-bit condition of a multiplexer, and the kind of values
+/// (all two-state or all four-state) of the whole expression.
+#[derive(Clone, Copy)]
+struct Shape {
+    w: u32,
+    cond: bool,
+    four: bool,
+}
+
 fn ser(
     types: &TypeTable,
     body: &Body,
     v: ValueId,
-    w: u32,
-    cond: bool,
-    four: bool,
+    sh: Shape,
     l: &mut (String, Vec<u64>, Vec<bool>, Vec<VarId>),
     depth: u32,
 ) -> Option<()> {
+    let Shape { w, cond, four } = sh;
     use std::fmt::Write as _;
     if depth > 24 {
         return None;
@@ -979,25 +987,25 @@ fn ser(
         }
         Op::Un(UnOp::Not, a) if !cond => {
             l.0.push_str("N(");
-            ser(types, body, *a, w, false, four, l, depth + 1)?;
+            ser(types, body, *a, Shape { cond: false, ..sh }, l, depth + 1)?;
             l.0.push(')');
             Some(())
         }
         Op::Bin(op @ (BinOp::And | BinOp::Or | BinOp::Xor | BinOp::Xnor), a, b) if !cond => {
             let _ = write!(l.0, "B{}(", op.name());
-            ser(types, body, *a, w, false, four, l, depth + 1)?;
+            ser(types, body, *a, Shape { cond: false, ..sh }, l, depth + 1)?;
             l.0.push(',');
-            ser(types, body, *b, w, false, four, l, depth + 1)?;
+            ser(types, body, *b, Shape { cond: false, ..sh }, l, depth + 1)?;
             l.0.push(')');
             Some(())
         }
         Op::Mux(c, a, b) if !cond => {
             l.0.push_str("M(");
-            ser(types, body, *c, w, true, four, l, depth + 1)?;
+            ser(types, body, *c, Shape { cond: true, ..sh }, l, depth + 1)?;
             l.0.push(',');
-            ser(types, body, *a, w, false, four, l, depth + 1)?;
+            ser(types, body, *a, Shape { cond: false, ..sh }, l, depth + 1)?;
             l.0.push(',');
-            ser(types, body, *b, w, false, four, l, depth + 1)?;
+            ser(types, body, *b, Shape { cond: false, ..sh }, l, depth + 1)?;
             l.0.push(')');
             Some(())
         }
@@ -1026,7 +1034,18 @@ fn lane_of(
     let mut l = (String::new(), Vec::new(), Vec::new(), Vec::new());
     let (_, four) = lane_w(types, body, *value)?;
     l.0.push(if four { 'F' } else { 'T' });
-    ser(types, body, *value, w, false, four, &mut l, 0)?;
+    ser(
+        types,
+        body,
+        *value,
+        Shape {
+            w,
+            cond: false,
+            four,
+        },
+        &mut l,
+        0,
+    )?;
     if l.3.contains(dst) || l.1.is_empty() {
         return None;
     }

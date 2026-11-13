@@ -2296,3 +2296,25 @@ fn powers_and_case_ranges_of_known_operands_skip_the_bitvec_path() {
     );
     assert!(old.matches("_general").count() > 0, "the switch emitted no general form");
 }
+
+/// Lane v9-opx: a call that passes a wide elaboration constant (CVA6's `ariane_cfg_t`, 6434 bits) binds it into a copy of the
+/// function (`carc_opt::cargs`), so the unit is static at the LRM default as it is in two-state; without the pass (`CARC_NO_CONSTARG=1`)
+/// the four-state body cannot hold the parameter and the unit and everything that feeds from it run on the event kernel.
+/// Native equals the interpreter; the output carries the X of the address.
+#[test]
+fn wide_constant_arguments_are_bound_into_a_copy_of_the_function() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe { std::env::remove_var("CARC_NO_CONSTARG") };
+    let out = reducer_locked("xconstarg", true);
+    assert!(out.contains("addr=0000000000001000"), "{out}");
+    let (stat, dynamic) = (last_static_units(), last_dynamic_units());
+    unsafe { std::env::set_var("CARC_NO_CONSTARG", "1") };
+    let _ = reducer_locked("xconstarg", true);
+    let (stat_off, dyn_off) = (last_static_units(), last_dynamic_units());
+    unsafe { std::env::remove_var("CARC_NO_CONSTARG") };
+    assert!(
+        dynamic < dyn_off && stat > stat_off,
+        "with the pass {stat} static / {dynamic} dynamic units, without it {stat_off} / {dyn_off}"
+    );
+}

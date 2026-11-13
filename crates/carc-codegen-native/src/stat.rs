@@ -1962,7 +1962,7 @@ fn plan_with(
                     }
                     _ => String::new(),
                 };
-                let dn = format!("{:?} {}{at}", un.kind, w0);
+                let dn = format!("{:?} {}{at} (u{})", un.kind, w0, u.unit.index());
                 *by_def.entry((r, dn)).or_default() += 1;
             }
             for ((r, dn), n) in &by_def {

@@ -7,7 +7,7 @@ module wide (
     input [15:0] d,
     output [15:0] y
 );
-  reg [1023:0] w1, w2, w3, w4, w5, w6, w7, w8;
+  reg [255:0] w1, w2, w3, w4, w5, w6, w7, w8;
   genvar i;
   for (i = 0; i < 8; i = i + 1) begin : g1
     always @* w1[128+i] = d[i] ^ d[i+8];

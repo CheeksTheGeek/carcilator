@@ -388,36 +388,35 @@ pub(crate) fn rewrite_seq(
         if unsafe_variant() {
             out.push_str(&fast);
         } else {
-            // `q`: the arm for a run whose converted variables hold X when it starts (the units return the change of the unknown plane
-            // they store, `cu<var>`); `qp`: the arm for a run whose converted variables are known when it starts (their unknown planes
-            // are zero: the change is whether the plane is not zero afterwards, read from the bit). One snapshot compare of the old
-            // scheme paid nothing in that regime, so the per-store flag must not either (E902: +0.13 % instructions without the arm).
             let mut q = String::new();
-            let mut qp = String::new();
             // the variables of the run whose unknown-plane change is flagged by the units (`cu<var>`) and the bitmap bit of each: the fast
             // arm flags a variable whose bit is set when it starts (its unknown plane is cleared there, which is a change)
             let mut cflags: Vec<(usize, usize)> = Vec::new();
             let mut tails: Vec<(usize, usize)> = Vec::new(); // (bitmap bit, unit) in order of first appearance, last unit wins
-            let w = |t: &mut String, f: std::fmt::Arguments| {
-                let _ = std::fmt::Write::write_fmt(t, f);
-            };
             for (m, inf) in &run {
                 if let Some(id) = inf.tail {
                     match inf.qc.filter(|v| cvt(*v)) {
-                        Some(_) if xchg_unsafe("nochg") => {
-                            w(&mut q, format_args!("{prefix}{m}_qn(s); "));
-                            w(&mut qp, format_args!("{prefix}{m}_qn(s); "));
+                        Some(v) if xchg_unsafe("nochg") => {
+                            let _ = std::fmt::Write::write_fmt(
+                                &mut q,
+                                format_args!("{prefix}{m}_qn(s); "),
+                            );
+                            let _ = v;
                         }
                         Some(v) => {
-                            w(&mut q, format_args!("cu{v} |= {prefix}{m}_qc(s); "));
-                            w(&mut qp, format_args!("{prefix}{m}_qn(s); "));
+                            let _ = std::fmt::Write::write_fmt(
+                                &mut q,
+                                format_args!("cu{v} |= {prefix}{m}_qc(s); "),
+                            );
                             if !cflags.iter().any(|c| c.0 == v) {
                                 cflags.push((v, id));
                             }
                         }
                         None => {
-                            w(&mut q, format_args!("{prefix}{m}_qn(s); "));
-                            w(&mut qp, format_args!("{prefix}{m}_qn(s); "));
+                            let _ = std::fmt::Write::write_fmt(
+                                &mut q,
+                                format_args!("{prefix}{m}_qn(s); "),
+                            );
                         }
                     }
                     match tails.iter_mut().find(|t| t.0 == id) {
@@ -428,45 +427,38 @@ pub(crate) fn rewrite_seq(
                     // no separate tail: the whole body, which maintains its bit itself (any earlier deferred bit of the run is
                     // maintained first: the body may read it)
                     for (_, u) in tails.drain(..) {
-                        w(&mut q, format_args!("{prefix}{u}_qx(s); "));
-                        w(&mut qp, format_args!("{prefix}{u}_qx(s); "));
+                        let _ =
+                            std::fmt::Write::write_fmt(&mut q, format_args!("{prefix}{u}_qx(s); "));
                     }
-                    w(&mut q, format_args!("{prefix}{m}_q(s); "));
-                    w(&mut qp, format_args!("{prefix}{m}_q(s); "));
+                    let _ = std::fmt::Write::write_fmt(&mut q, format_args!("{prefix}{m}_q(s); "));
                 }
             }
             for (_, u) in tails {
                 if !no_tail() {
-                    w(&mut q, format_args!("{prefix}{u}_qx(s); "));
-                    w(&mut qp, format_args!("{prefix}{u}_qx(s); "));
+                    let _ = std::fmt::Write::write_fmt(&mut q, format_args!("{prefix}{u}_qx(s); "));
                 }
             }
-            let bit = |id: usize| format!("(s.xb[{}] & {}u8) != 0", id >> 3, 1u32 << (id & 7));
-            let arm = if cflags.is_empty() || xchg_unsafe("nochg") {
-                q.clone()
-            } else {
-                let held: Vec<String> = cflags.iter().map(|(_, id)| bit(*id)).collect();
-                let after: String = cflags
-                    .iter()
-                    .map(|(v, id)| format!("cu{v} |= {}; ", bit(*id)))
-                    .collect();
-                format!("if {} {{ {q}}} else {{ {qp}{after}}} ", held.join(" || "))
-            };
             let g = guard(&units);
             if g.is_empty() {
-                out.push_str(&arm);
+                out.push_str(&q);
             } else {
                 let fpre: String = if xchg_unsafe("nof") {
                     String::new()
                 } else {
                     cflags
                         .iter()
-                        .map(|(v, id)| format!("cu{v} |= {}; ", bit(*id)))
+                        .map(|(v, id)| {
+                            format!(
+                                "cu{v} |= (s.xb[{}] & {}u8) != 0; ",
+                                id >> 3,
+                                1u32 << (id & 7)
+                            )
+                        })
                         .collect()
                 };
                 let _ = std::fmt::Write::write_fmt(
                     &mut out,
-                    format_args!("if {g} {{ {arm}}} else {{ {fpre}{fast}}} "),
+                    format_args!("if {g} {{ {q}}} else {{ {fpre}{fast}}} "),
                 );
             }
         }
@@ -525,7 +517,7 @@ mod tests {
         // only the converted variable: its unit returns the flag, the arm of known inputs reads the bit it will clear
         assert_eq!(
             out,
-            "if T2 { if (s.xb[0] & 4u8) != 0 { cu70 |= u0_5_qc(s); u0_6_qn(s); u0_5_qx(s); u0_6_qx(s); } else { u0_5_qn(s); u0_6_qn(s); u0_5_qx(s); u0_6_qx(s); cu70 |= (s.xb[0] & 4u8) != 0; } } else { cu70 |= (s.xb[0] & 4u8) != 0; u0_5_f(s); u0_6_f(s); } "
+            "if T2 { cu70 |= u0_5_qc(s); u0_6_qn(s); u0_5_qx(s); u0_6_qx(s); } else { cu70 |= (s.xb[0] & 4u8) != 0; u0_5_f(s); u0_6_f(s); } "
         );
     }
 

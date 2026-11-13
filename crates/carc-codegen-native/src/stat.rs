@@ -9336,7 +9336,6 @@ fn plan_with(
             // the sequence is flagged; the fast arm of a run flags a variable whose bitmap bit is set (it clears the plane).
             let tdef_x = top_def.index();
             let xchg: BTreeSet<usize> = if crate::xq::xchg_enabled()
-                && std::env::var_os("CARC_XCHG_NOCONV").is_none()
                 && !crate::xq::unsafe_variant()
                 && fast_plans[c].is_some()
                 && !prof_step
@@ -9345,9 +9344,6 @@ fn plan_with(
                     .iter()
                     .map(|(_, _, v)| *v)
                     .filter(|v| epi_vars.contains(v) || clean_vars.contains(v))
-                    // (a plane of 16 limbs or more: the snapshot and the compare of a narrow plane cost less than a flag per store;
-                    // measured on BlackParrot and XuanTie-E902, v9-xslow)
-                    .filter(|v| crate::fast::qsplit_w(*v).is_some_and(|w| w >= 1024))
                     .filter(|v| {
                         let key = format!("s.v{v}");
                         let mut writers = 0usize;
@@ -9361,8 +9357,7 @@ fn plan_with(
                                     .and_then(|r| r.xq)
                                     .is_some_and(|q| q.qc == Some(*v) && q.tail.is_some())
                         });
-                        // (at least 8 writers: the flag is paid once per store, the snapshot once per run)
-                        ok && writers >= 8
+                        ok && writers > 0
                     })
                     .collect()
             } else {

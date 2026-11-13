@@ -151,6 +151,7 @@ pub mod dead;
 pub mod flatten;
 pub mod fwd;
 mod model;
+pub mod xfree;
 pub mod zfree;
 pub use model::*;
 

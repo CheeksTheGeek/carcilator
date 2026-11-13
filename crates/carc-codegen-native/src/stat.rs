@@ -1741,6 +1741,7 @@ fn plan_with(
     crate::memlog("plan_with: analysis start");
     let an = analysis_for(d);
     crate::memlog("plan_with: analysis done");
+    carc_schedule::xfree::census(d, &an);
     #[allow(unused_mut)]
     // `CARC_RELAXED=1` (read by `SchedOptions::default`) selects `Strictness::Relaxed`.
     // The event-driven side reads and writes the native fields of the top state directly

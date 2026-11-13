@@ -115,7 +115,7 @@ pub fn handle(ty: i32, kind: Option<&Kind>) -> Option<vpiHandle> {
                         .iter()
                         .find(|s| s.0 == K_VALUE)
                         .and_then(|s| s.1.parse::<i128>().ok())
-                        .and_then(|v| i32::try_from(v as u32 as i32).ok().filter(|_| v < 1 << 31))
+                        .and_then(|v| i32::try_from(v).ok())
                     {
                         Some(c) => new_handle(Kind::Const(c)),
                         None => null(),

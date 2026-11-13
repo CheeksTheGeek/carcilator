@@ -754,7 +754,8 @@ fn xq_guard(
     if g.is_empty() {
         String::new()
     } else {
-        format!("carcilator_rt::native::quad::xl(({}) != 0)", g.join(" | "))
+        // (no `xl` hint: inside a slow sequence an unknown bit is present somewhere, the layout is left to the compiler)
+        format!("(({}) != 0)", g.join(" | "))
     }
 }
 

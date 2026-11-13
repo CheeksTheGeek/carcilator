@@ -1,0 +1,6 @@
+# probe inferred_clock_formal
+PASS 16.14.7.inferred-clock-and-disable-from-defaults
+PASS 16.14.7.explicit-actuals-replace-inferred-defaults
+# probe sampled_fn_proc_clock
+PASS 16.9.3.rose-in-procedure-uses-procedure-clock
+PASS 16.9.3.fell-in-procedure-uses-procedure-clock

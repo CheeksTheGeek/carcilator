@@ -2478,11 +2478,14 @@ fn build_def<'d>(
         eos: Vec::new(),
         cyc_drives: Vec::new(),
         dis_clears: Vec::new(),
+        async_aborts: Vec::new(),
+        hoisted: Vec::new(),
         deferred: Vec::new(),
         deferred_labels: Default::default(),
         cyc_applied: Default::default(),
         cyc_seq: None,
         seq_events: Vec::new(),
+        seq_flags: Vec::new(),
         allow_clones: true,
         clone_reqs: Vec::new(),
         ext_disables: None,
@@ -2500,6 +2503,7 @@ fn build_def<'d>(
         item_z: false,
         proc_item: false,
         checker_reach: None,
+        arm: None,
         checker_inst: None,
         defdis_cache: Default::default(),
         ptv: Vec::new(),
@@ -2737,6 +2741,46 @@ fn build_def<'d>(
         let b = BodyBuilder::new(&mut types);
         let mut lw = Lower::new(&mut cx, b);
         lw.lower_disable_clear(dc);
+        let body = lw.b.finish();
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: ProcKind::Always,
+            sens: Sensitivity::Implicit,
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // Concurrent assertions in procedural code that has no clock (an `initial` block, an
+    // `always` with delays): a clocked process of their own starts one attempt at the first tick
+    // after the statement was reached (16.14.6).
+    for h in std::mem::take(&mut cx.hoisted) {
+        cx.arm = Some(h.arm);
+        cx.checker_reach = None;
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        lw.expr4 = lw.cx.expr4_item();
+        lw.clock = Some(h.clock.clone());
+        lw.concurrent_assert(h.stmt);
+        lw.b.ret(None);
+        let body = lw.b.finish();
+        cx.arm = None;
+        let bid = def.bodies.push(body);
+        def.procs.push(Process {
+            kind: if cx.lrm_assertions() {
+                ProcKind::Reactive
+            } else {
+                ProcKind::Always
+            },
+            sens: Sensitivity::Explicit(h.clock),
+            body: bid,
+            loc: SrcLoc::NONE,
+        });
+    }
+    // Asynchronous `accept_on` / `reject_on`: a process per condition drops the live attempts.
+    for ab in std::mem::take(&mut cx.async_aborts) {
+        let b = BodyBuilder::new(&mut types);
+        let mut lw = Lower::new(&mut cx, b);
+        lw.lower_async_abort(ab);
         let body = lw.b.finish();
         let bid = def.bodies.push(body);
         def.procs.push(Process {
@@ -3012,11 +3056,14 @@ fn build_pkg<'d>(
         eos: Vec::new(),
         cyc_drives: Vec::new(),
         dis_clears: Vec::new(),
+        async_aborts: Vec::new(),
+        hoisted: Vec::new(),
         deferred: Vec::new(),
         deferred_labels: Default::default(),
         cyc_applied: Default::default(),
         cyc_seq: None,
         seq_events: Vec::new(),
+        seq_flags: Vec::new(),
         allow_clones: false,
         clone_reqs: Vec::new(),
         ext_disables: None,
@@ -3027,6 +3074,7 @@ fn build_pkg<'d>(
         item_z: false,
         proc_item: false,
         checker_reach: None,
+        arm: None,
         checker_inst: None,
         defdis_cache: Default::default(),
         ptv: Vec::new(),
@@ -3377,6 +3425,7 @@ fn lower_proc<'d>(
         P::AlwaysFF => ProcKind::AlwaysFF,
     };
     cx.checker_reach = None;
+    cx.arm = None;
     cx.checker_inst = crate::checker::enclosing_instance(s);
     let b = BodyBuilder::new(types);
     let mut lw = Lower::new(cx, b);
@@ -3442,7 +3491,7 @@ fn lower_proc<'d>(
         && let Some(ev) = lw.assertion_clock(asrt)
     {
         lw.clock = Some(ev.clone());
-        sens = Sensitivity::Explicit(ev);
+        sens = Sensitivity::Explicit(lw.assertion_union_clock(asrt, &ev, true).unwrap_or(ev));
         // IEEE 1800-2023 16.14.1: the action blocks run in the Reactive region, with current values.
         if kind == ProcKind::Always && lw.cx.lrm_assertions() {
             kind = ProcKind::Reactive;
@@ -3454,7 +3503,7 @@ fn lower_proc<'d>(
     {
         // IEEE 1800-2023 16.14.6: the default clocking is the inferred clock.
         lw.clock = Some(ev.clone());
-        sens = Sensitivity::Explicit(ev);
+        sens = Sensitivity::Explicit(lw.assertion_union_clock(asrt, &ev, false).unwrap_or(ev));
         if kind == ProcKind::Always && lw.cx.lrm_assertions() {
             kind = ProcKind::Reactive;
         }

@@ -1,0 +1,6 @@
+# probe deferred_flush
+PASS 16.4.1.glitch-pass-report-flushed
+PASS 16.4.1.glitch-fail-reported-once
+# probe immediate_cover
+PASS 16.3.immediate-cover-pass-statement
+PASS 16.4.deferred-cover-pass-statement

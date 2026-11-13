@@ -208,8 +208,8 @@ module t;
   property prop_always(p); p and (1'b1 |=> prop_always(p)); endproperty
   assert property (@(posedge clk) prop_always(a)) else f++;
   initial begin
-    #42 a = 0;                    // sampled 0 at edge 45 (tick 4)
-    #1 a = 1;
+    #42 a = 0;                    // low [42,48): sampled 0 at the edge 45 (tick 4; edges at 5, 15, ...)
+    #6 a = 1;
     #20;
     chk("16.12.17.recursive-property", f == 5);   // attempts started at ticks 0..4 all fail at tick 4
     $finish;

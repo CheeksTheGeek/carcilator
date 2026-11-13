@@ -980,6 +980,27 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     None => self.poison(ty),
                 }
             }
+            // `seq.matched` (16.13.6): set by the matching process of the sequence, kept until the
+            // reading assertion's next tick.
+            "matched"
+                if args.first().is_some_and(|a| {
+                    a.kind() == EK::AssertionInstance
+                        || a.expr_type().is_some_and(|t| t.is_sequence_type())
+                }) =>
+            {
+                let Some(ev) = self.seq_event_var(args[0]) else {
+                    return self.poison(ty);
+                };
+                let bt = self.b.types().bits(1, false, false);
+                let flag =
+                    self.cx
+                        .samp
+                        .alloc(format!("__Vseqm{}", self.cx.seq_flags.len()), bt, None);
+                self.cx.seq_flags.push((ev, flag));
+                self.matched_reads.push((flag, self.clock.clone()));
+                let v = self.b.read(carc_ir::Place::Var(flag), bt);
+                self.fit(v, ty)
+            }
             "triggered" => match args.first().and_then(|r| self.ev_object(*r)) {
                 Some((p, _, _)) => self.b.emit(ty, Op::Triggered(p)),
                 None => self.poison(ty),

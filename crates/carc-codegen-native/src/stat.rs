@@ -340,6 +340,9 @@ struct DualRec {
     /// Length of the unit's four-state body text (a size class for the writer-set marks, `umark`).
     slen: usize,
     bail: bool,
+    /// The unit has an inline copy of its four-state body, `<name>_q` (`xq.rs`): the slow sequence of a cluster runs it
+    /// without the entry test.
+    xq: Option<crate::xq::Info>,
     tests: Vec<(Option<usize>, String, bool)>,
     /// The fast body as text between the braces (`fuse::unit_body`), for a cluster that inlines it.
     fbody: Option<crate::fuse::UnitBody>,
@@ -558,6 +561,11 @@ fn dual_unit(
     // measured on VeeR-EL2: 55 instructions per entry against 14 for the two-state model); the four-state
     // body is rare and stays out of line (`CARC_NO_XINLINE=1` keeps the old attributes).
     let inline_fast = std::env::var_os("CARC_NO_XINLINE").is_none();
+    let q_text = if crate::xq::eligible(&slow, name) {
+        crate::xq::inline_copy(&slow, name)
+    } else {
+        None
+    };
     let slow = slow.replacen(&head, &format!("fn {name}_s("), 1);
     // wide variables filled piece by piece are held in a local and stored once (`CARC_NO_QACC=1` off)
     let slow = crate::qacc::accumulate(&slow, name);
@@ -696,7 +704,13 @@ fn dual_unit(
     } else {
         "#[inline]"
     };
-    format!("{slow}\n{ftext}\n{wrap_attr}\npub fn {name}({params}) {{\n{sel}\n}}\n")
+    // plane-closed unit (`xq.rs`): the inline copy of the four-state body that a guarded slow sequence runs without the entry test
+    let qcopy = if tests.is_empty() {
+        String::new()
+    } else {
+        q_text.map(|(t, _)| t).unwrap_or_default()
+    };
+    format!("{slow}\n{qcopy}\n{ftext}\n{wrap_attr}\npub fn {name}({params}) {{\n{sel}\n}}\n")
 }
 
 /// The condition that sends a unit or a cluster to its four-state body: the tests that read the X-present bitmap
@@ -2301,6 +2315,7 @@ fn plan_with(
                             (di, ui),
                             DualRec {
                                 slen,
+                                xq: crate::xq::info_of(&text, &name),
                                 // the fast body leaves for the four-state body (`Fast::bail`): it can write
                                 // an unknown value although every input is known
                                 bail: ftext.contains(&format!("{name}_s(s); return;")),
@@ -3625,6 +3640,7 @@ fn plan_with(
                         (di, ui),
                         DualRec {
                             slen: 0,
+                            xq: crate::xq::info_of(&t, &uname),
                             bail,
                             tests: recs,
                             fbody: crate::fuse::unit_body(
@@ -9255,6 +9271,14 @@ fn plan_with(
                     um_plan.borrow().word.get(&c).copied(),
                 );
                 let tdef = top_def.index();
+                // plane-closed units (`xq.rs`) run their four-state body inline, without the entry test, in the slow sequence
+                let seq = if crate::xq::enabled() {
+                    crate::xq::rewrite_seq(&seq, tdef, &|n| {
+                        dual_info.get(&(tdef, n)).and_then(|r| r.xq)
+                    })
+                } else {
+                    seq
+                };
                 // The fast branch: its locals, the steps (the fast bodies and the plain units inlined with the
                 // branch's own locals; a body that cannot be inlined stays a call of its `_f` function), and the
                 // epilogue: the store checks of the `epi` variables were cut out of the bodies, so their unknown
@@ -9627,6 +9651,14 @@ fn plan_with(
                 if eligible && !duals.is_empty() {
                     let seq = um_strip(&a[seq_start..]);
                     let mut fast = seq.clone();
+                    let seq = if crate::xq::enabled() {
+                        let tdef = top_def.index();
+                        crate::xq::rewrite_seq(&seq, tdef, &|n| {
+                            dual_info.get(&(tdef, n)).and_then(|r| r.xq)
+                        })
+                    } else {
+                        seq
+                    };
                     for n in &duals {
                         fast = fast.replace(
                             &format!("u{tdef}_{n}(s);", tdef = top_def.index()),

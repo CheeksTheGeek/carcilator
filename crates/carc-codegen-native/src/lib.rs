@@ -61,6 +61,7 @@ mod trace;
 mod ty;
 mod vpi;
 mod widechg;
+mod xq;
 
 pub use trace::{TraceFormat, TraceOpts};
 

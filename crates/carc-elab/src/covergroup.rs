@@ -2712,6 +2712,20 @@ pub(crate) fn inst_sampler(cg: Symbol<'_>) -> bool {
     if cg.kind() != YK::CovergroupType || body_of(cg).is_none() {
         return false;
     }
+    // A constructor argument read through the actual the constructor was given (a `ref` formal, a
+    // handle or a wide value, see `cov_bind_ctor_args`) is only known where `new` is lowered:
+    // such a covergroup is sampled in place.
+    if let Some(t) = cg.as_type() {
+        for f in t.covergroup_arguments() {
+            let stored = f
+                .declared_type()
+                .or_else(|| f.value_type())
+                .is_some_and(|t| t.is_integral() && t.bit_width() <= 64);
+            if f.formal_argument_direction() == sv_lang::ArgumentDirection::Ref || !stored {
+                return false;
+            }
+        }
+    }
     let mut cur = cg.parent();
     while let Some(s) = cur {
         match s.kind() {

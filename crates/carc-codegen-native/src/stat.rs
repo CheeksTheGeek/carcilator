@@ -11663,8 +11663,14 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             let xarm = xarm_fast(&ukey, u.inst == top, gd && inner == plain_inner).map(
                 |(tests, nbv, body)| {
                     let (fpre, fpost) = mk_wrap(true);
+                    // (`CARC_XSPEC_STATS`: the runs of the X-free branch count as fast runs of the unit, the wrapper counts the others)
+                    let hit = if std::env::var_os("CARC_XSPEC_STATS").is_some() {
+                        format!("carcilator_rt::native::quad::xs_hit({}, false); ", ukey.1)
+                    } else {
+                        String::new()
+                    };
                     let fast_inner = format!(
-                        "{{ {fpre}'ux{}_{}: {{\n{body}}} {fpost} }}",
+                        "{{ {hit}{fpre}'ux{}_{}: {{\n{body}}} {fpost} }}",
                         ukey.0, ukey.1
                     );
                     (tests, nbv, fast_inner)
@@ -11895,8 +11901,19 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                         }
                     }
                     let guard = merged_guard(&tests);
+                    // the guard has already seen the unit's inputs: its four-state body is called directly (the wrapper would test
+                    // them again and inline the fast body a second time) (`CARC_NO_XARM_S=1` keeps the wrapper)
+                    let slow = if std::env::var_os("CARC_NO_XARM_S").is_none() {
+                        inner.replacen(
+                            &format!("u{}_{}(s);", ukey.0, ukey.1),
+                            &format!("u{}_{}_s(s);", ukey.0, ukey.1),
+                            1,
+                        )
+                    } else {
+                        inner.clone()
+                    };
                     Some(format!(
-                        "if {guard} {{ {ucopy}{inner}{uinline} }} else {{ {ucopy_f}{fast_inner}{uinline} }}"
+                        "if {guard} {{ {ucopy}{slow}{uinline} }} else {{ {ucopy_f}{fast_inner}{uinline} }}"
                     ))
                 });
                 match xtext {

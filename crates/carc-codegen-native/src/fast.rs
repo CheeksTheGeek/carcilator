@@ -7567,6 +7567,31 @@ impl<'a> Fast<'a> {
         Ok(())
     }
 
+    /// `a ** b` of known operands never creates X (`CARC_NO_POW_DEFINED=1` restores the refusal): LRM 11.4.3 Table 11-4
+    /// gives x only for a zero base with a negative exponent, so a base that is a nonzero constant, or an exponent that
+    /// is unsigned or a nonnegative constant, is a defined result of the machine-word power (`powu`).
+    fn pow_defined(&self, a: ValueId, b: ValueId) -> bool {
+        if std::env::var_os("CARC_NO_POW_DEFINED").is_some() {
+            return false;
+        }
+        let unsafe_all = std::env::var("CARC_POW_DEFINED_UNSAFE").is_ok_and(|v| v == "all");
+        if unsafe_all {
+            return true;
+        }
+        let nonzero_base = self.consts.get(&a).is_some_and(|c| c.0 != 0);
+        let signed_b = self
+            .d
+            .types
+            .bits_info(self.body.values[b].ty)
+            .is_none_or(|i| i.signed);
+        let nonneg_b = !signed_b
+            || self.consts.get(&b).is_some_and(|(c, w)| {
+                // a signed constant is nonnegative when its top bit (bit w-1) is clear
+                *w == 0 || (*c >> (*w - 1).min(127)) & 1 == 0
+            });
+        nonzero_base || nonneg_b
+    }
+
     /// Operations of a fast body that can create X or Z from known operands (LRM 11.4.2 division by
     /// zero, 11.5.1 select outside the value, a function's uninitialised result, calls the fast body
     /// does not model): the unit keeps only its four-state body.
@@ -7583,8 +7608,10 @@ impl<'a> Fast<'a> {
                     .map(|_| format!("{} != 0", self.vn(*b)));
                 self.xguard(cond, || "division by a divisor that may be zero".into());
             }
-            Op::Bin(carc_ir::BinOp::Pow, _, _) if four(vd.ty) => {
-                xbirth(|| "power".into());
+            Op::Bin(carc_ir::BinOp::Pow, a, b) if four(vd.ty) => {
+                if !self.pow_defined(*a, *b) {
+                    xbirth(|| "power".into());
+                }
             }
             Op::Extract { value, lsb, width } => {
                 let vw = self

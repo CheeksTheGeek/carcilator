@@ -111,3 +111,26 @@ module t;
     chk("16.12.12.until-seq-lhs-not-required-with-q", fg == 0);
     $finish; end
 endmodule
+//// PROBE rec_until
+// 16.12.17: recursive properties unroll per attempt, so all attempts alive at the failing tick fail together and each is
+// reported (16.14). Edges at 5, 15, 25, ...; x is low [38,52): sampled 0 at 45.
+module t;
+  bit clk = 0; always #5 clk = ~clk;
+  bit a1 = 0, a2 = 0, x = 1, y = 0, y2 = 0;
+  initial begin a1 = 1; a2 = 1; #8 a1 = 0; #10 a2 = 0; end    // a1 sampled at 5; a2 sampled at 5 and 15
+  initial begin #22 y2 = 1; #6 y2 = 0; end                    // y2 sampled 1 at 25
+  initial begin #38 x = 0; #14 x = 1; end
+  int f1 = 0, f2 = 0, f3 = 0, f4 = 0;
+  property weak_until(p, q); q or (p and (1'b1 |=> weak_until(p, q))); endproperty
+  property always_p(p); p and (1'b1 |=> always_p(p)); endproperty
+  assert property (@(posedge clk) a1 |-> weak_until(x, y)) else f1++;
+  assert property (@(posedge clk) a1 |-> weak_until(x, y2)) else f2++;
+  assert property (@(posedge clk) a2 |-> weak_until(x, y)) else f3++;
+  assert property (@(posedge clk) always_p(x)) else f4++;
+  initial begin #100;
+    chk("16.12.17.weak-until-recursion-fails-when-p-fails", f1 == 1);
+    chk("16.12.17.weak-until-recursion-q-ends-it", f2 == 0);
+    chk("16.12.17.weak-until-recursion-two-attempts", f3 == 2);
+    chk("16.12.17.always-recursion-attempts-fail-together", f4 == 5);   // the attempts from the edges 5, 15, 25, 35, 45 are all alive at 45
+    $finish; end
+endmodule

@@ -303,6 +303,9 @@ pub(crate) struct Parser<'x, 'a, 'b, 'd, 't, 's> {
     pub span: SourceSpan,
     /// Frames of actual arguments of the enclosing named sequence/property instances.
     frames: Vec<HashMap<String, Expression<'d>>>,
+    /// The formal ports of the enclosing instances (parallel to `frames`): a call whose ports are
+    /// these is a recursive call of the property being expanded (16.12.17).
+    port_ids: Vec<Vec<sv_lang::SymbolId>>,
     pub failed: bool,
     local_inits: Vec<(sv_lang::Symbol<'d>, Expression<'d>)>,
     clocks: Vec<carc_ir::EventExpr>,
@@ -326,6 +329,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             trees,
             span,
             frames: Vec::new(),
+            port_ids: Vec::new(),
             failed: false,
             local_inits: Vec::new(),
             clocks,
@@ -750,6 +754,12 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
             }
         }
         self.frames.push(f);
+        self.port_ids.push(
+            e.assertion_arguments()
+                .iter()
+                .map(|a| a.port.id())
+                .collect(),
+        );
     }
 
     fn instance_seq(&mut self, e: Expression<'d>) -> Option<Seq<'d>> {
@@ -761,6 +771,7 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
         self.instance_frame(e);
         let r = self.seq(body);
         self.frames.pop();
+        self.port_ids.pop();
         r
     }
 
@@ -789,6 +800,86 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
         }
     }
 
+    /// The tail recursions of 16.12.17 are rewritten to the operator they define: `p and (1 |=> self)`
+    /// is `always p`, `q or (p and (1 |=> self))` is `p until q`. Finite unrolling is impossible, so
+    /// any other recursion is reported unsupported where the recursive call is reached.
+    fn recursive_tail(&mut self, op: i32, kids: &[SemNode<'d>]) -> Option<Option<Prop<'d>>> {
+        if op == 0 && self.is_next_self(kids[1]) {
+            let p = self.prop(kids[0]);
+            return Some(p.map(|p| Prop::Temporal {
+                op: 3,
+                min: 0,
+                max: None,
+                p: Box::new(p),
+            }));
+        }
+        if op == 1
+            && let Some(ra) = kids[1].as_assertion_expr()
+        {
+            let rk = ra.children();
+            if ra.kind() == AK::Binary
+                && ra.op() == Some(0)
+                && rk.len() == 2
+                && self.is_next_self(rk[1])
+            {
+                let p = self.prop(rk[0]);
+                let q = self.prop(kids[0]);
+                return Some(match (p, q) {
+                    (Some(p), Some(q)) => Some(Prop::Until {
+                        kind: UntilKind::Until,
+                        l: Box::new(p),
+                        r: Box::new(q),
+                    }),
+                    _ => None,
+                });
+            }
+        }
+        None
+    }
+
+    /// `1 |=> self(args)`: the recursive call is made at the next tick with the arguments the property
+    /// was called with.
+    fn is_next_self(&mut self, n: SemNode<'d>) -> bool {
+        let Some(a) = n.as_assertion_expr() else {
+            return false;
+        };
+        let kids = a.children();
+        if a.kind() != AK::Binary || a.op() != Some(12) || kids.len() != 2 {
+            return false;
+        }
+        let one =
+            matches!(self.seq(kids[0]), Some(Seq::Bool(b)) if Self::actual_value(b) == Some(1));
+        let Some(call) = kids[1]
+            .as_assertion_expr()
+            .and_then(|c| c.children().first().copied())
+            .and_then(|k| k.as_expression())
+        else {
+            return false;
+        };
+        let ports = self.port_ids.last().cloned().unwrap_or_default();
+        let outer = self.frames.last();
+        // The call passes each formal on unchanged: its actual is the formal itself (deeper levels)
+        // or the very symbol the enclosing instance was given for that formal.
+        let same_args = call.kind() == sv_lang_kinds::ExpressionKind::AssertionInstance
+            && !ports.is_empty()
+            && call.assertion_arguments().iter().all(|arg| {
+                let Some(sym) = arg
+                    .actual
+                    .as_expression()
+                    .and_then(|x| x.referenced_symbol())
+                else {
+                    return false;
+                };
+                ports.contains(&arg.port.id())
+                    && (sym.name() == arg.port.name()
+                        || outer
+                            .and_then(|f| f.get(&arg.port.name().to_string()))
+                            .and_then(|x| x.referenced_symbol())
+                            .is_some_and(|o| o.id() == sym.id()))
+            });
+        one && same_args
+    }
+
     pub(crate) fn prop(&mut self, n: SemNode<'d>) -> Option<Prop<'d>> {
         let a = n.as_assertion_expr()?;
         let kids = a.children();
@@ -808,13 +899,16 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                     return Some(Prop::Seq(self.seq(n)?));
                 }
                 if e.is_recursive_property() == Some(true) {
-                    self.fail("recursive property");
+                    self.fail(
+                        "recursive property other than `p and (1 |=> self)` / `q or (p and (1 |=> self))` with the arguments unchanged (16.12.17)",
+                    );
                     return None;
                 }
                 let body = *e.children().first()?;
                 self.instance_frame(e);
                 let r = self.prop(body);
                 self.frames.pop();
+                self.port_ids.pop();
                 r
             }
             AK::Binary => {
@@ -831,6 +925,11 @@ impl<'x, 'a, 'b, 'd, 't, 's> Parser<'x, 'a, 'b, 'd, 't, 's> {
                         })
                     }
                     0 | 1 | 5 | 10 => {
+                        if kids.len() == 2
+                            && let Some(r) = self.recursive_tail(op, &kids)
+                        {
+                            return r;
+                        }
                         let l = Box::new(self.prop(*kids.first()?)?);
                         let r = Box::new(self.prop(*kids.get(1)?)?);
                         Some(match op {

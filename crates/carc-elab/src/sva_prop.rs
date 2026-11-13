@@ -255,7 +255,9 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
     /// report per tick.
     fn scale_mult(&mut self, s: &Seq<'d>, o: &mut Outcome, n: ValueId) {
         let s = crate::sva_ast::unwrap_first(s);
-        let Some(w) = width_of(latency(s)) else { return };
+        let Some(w) = width_of(latency(s)) else {
+            return;
+        };
         if latency(s).is_none() || w > 16 || o.bads.len() != w as usize {
             return;
         }
@@ -543,11 +545,7 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                 let seed = self.lift(start, wa);
                 let oa = self.matcher_top(ante, wa, seed, false)?;
                 let any_a = self.any(oa.m);
-                let hn = self
-                    .lw
-                    .cx
-                    .lrm_assertions()
-                    .then(|| self.popcount(oa.m, wa));
+                let hn = self.lw.cx.lrm_assertions().then(|| self.popcount(oa.m, wa));
                 let inner = self.stage(*c, q, any_a, hn, !*overlap)?;
                 let vacuous = (wa == 1).then(|| {
                     let nv = self.lw.b.un(UnOp::LogNot, any_a);
@@ -1138,11 +1136,18 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                     None => {
                         let d = self.delayed(start, min);
                         let pb = self.lw.sampled_bit(e);
-                        let (av, ar) = self.state_var("always", 1);
-                        let live = self.lw.b.bin(BinOp::Or, ar, d);
+                        // The live attempts are counted (one starts at every enabled tick): they all
+                        // fail at the first tick `p` is false, and each is reported (16.14.1).
+                        let (av, ar) = self.state_var("always", CNT_W);
+                        let dn = self.lw.b.zext(d, CNT_W);
+                        let live_n = self.lw.b.bin(BinOp::Add, ar, dn);
+                        let live = self.lw.b.un(UnOp::RedOr, live_n);
                         let npb = self.lw.b.un(UnOp::LogNot, pb);
                         let fail = self.lw.b.bin(BinOp::LogAnd, live, npb);
-                        let nxt = self.lw.b.bin(BinOp::LogAnd, live, pb);
+                        let fail_mask = self.lw.b.replicate(fail, CNT_W);
+                        let bad_n = self.lw.b.bin(BinOp::And, live_n, fail_mask);
+                        let keep = self.lw.b.replicate(pb, CNT_W);
+                        let nxt = self.lw.b.bin(BinOp::And, live_n, keep);
                         self.writes.push((av, nxt));
                         let z = self.lw.b.uint(1, 0);
                         Some(Outcome {
@@ -1152,7 +1157,10 @@ impl<'x, 'a, 'b, 'd, 't> Eng<'x, 'a, 'b, 'd, 't> {
                             implication: false,
                             matched_vec: None,
                             fail_vec: None,
-                            extra: Extra::default(),
+                            extra: Extra {
+                                bad_n: self.lw.cx.lrm_assertions().then_some(bad_n),
+                                ..Extra::default()
+                            },
                             replay: None,
                         })
                     }

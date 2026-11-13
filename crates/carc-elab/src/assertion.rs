@@ -1088,7 +1088,15 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             && !paired
             && let Some(p) = pass
         {
-            self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, extra.pass_n);
+            self.pass_each(
+                matched_vec,
+                matched,
+                pass_on,
+                Some(p),
+                None,
+                false,
+                extra.pass_n,
+            );
         }
         let fail_action = |lw: &mut Self| match (pass, fail) {
             (_, Some(f)) => {
@@ -1161,12 +1169,26 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 (true, Some(v)) => {
                     let v = self.b.bin(BinOp::LogAnd, v, vac_on);
                     self.when(v, |lw| lw.stmt(p));
-                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, extra.pass_n);
+                    self.pass_each(
+                        matched_vec,
+                        matched,
+                        pass_on,
+                        Some(p),
+                        None,
+                        false,
+                        extra.pass_n,
+                    );
                 }
                 (true, None) => self.when(pass_on, |lw| lw.stmt(p)),
-                (false, _) => {
-                    self.pass_each(matched_vec, matched, pass_on, Some(p), None, false, extra.pass_n)
-                }
+                (false, _) => self.pass_each(
+                    matched_vec,
+                    matched,
+                    pass_on,
+                    Some(p),
+                    None,
+                    false,
+                    extra.pass_n,
+                ),
             }
         }
         self.b.jump(done);

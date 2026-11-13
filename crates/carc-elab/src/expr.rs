@@ -2607,6 +2607,12 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 self.b.extract(v, lsb, w)
             }
             EK::Conversion => self.conversion(e, t, ty),
+            // `min:typ:max` (LRM 11.11): the typical value unless +mindelays/+maxdelays says
+            // otherwise, which this simulator has no switch for.
+            EK::MinTypMax if e.operands().len() == 3 => {
+                let typ = e.operands()[1];
+                self.expr(typ)
+            }
             EK::NullLiteral => self.null_literal(ty),
             EK::RealLiteral if e.real_literal_value().is_some() => self
                 .b

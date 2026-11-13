@@ -338,6 +338,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 let mut v = self.pin(inp);
                 if gate == "not" {
                     v = self.b.un(UnOp::Not, v);
+                } else if self.bi(v).is_some_and(|i| i.four_state) {
+                    // LRM 28.5: a `z` input is an unknown value, so `buf` drives x (`not` does).
+                    let zero = self.pconst('0', true);
+                    v = self.b.bin(BinOp::Or, v, zero);
                 }
                 for &o in outs {
                     self.pout(o, v, delay);

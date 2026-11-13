@@ -238,10 +238,14 @@ fn place_vars(p: &Place, out: &mut Vec<VarId>) -> bool {
     }
 }
 
+/// The variable, constant value (if known) and kind (non-blocking) of each write a body does before it
+/// first suspends.
+type PreWrites = Vec<(VarId, Option<Av>, bool)>;
+
 /// What an event-driven body may write before it first suspends (at the time its process is first
 /// run): the variable and, for a whole-variable store of a constant, the value; `None` when that
 /// cannot be told (a call, a fork, a place of another kind).
-fn pre_wait_writes(body: &Body) -> Option<Vec<(VarId, Option<Av>, bool)>> {
+fn pre_wait_writes(body: &Body) -> Option<PreWrites> {
     let mut seen = vec![false; body.blocks.len()];
     let mut stack = vec![body.entry];
     let mut out = Vec::new();
@@ -472,10 +476,8 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
     // --- hi / lo / domain: a monotone fixpoint, repeated while latches are proven ---
     let mut latch_safe = vec![false; nu];
     if old_latch {
-        for gi in 0..nu {
-            if latch_control(&g.units[UnitId::new(gi)]).is_some() {
-                latch_safe[gi] = true;
-            }
+        for (gi, safe) in latch_safe.iter_mut().enumerate() {
+            *safe = latch_control(&g.units[UnitId::new(gi)]).is_some();
         }
     }
     let tab = std::cell::RefCell::new(DomTab::new());
@@ -807,10 +809,7 @@ fn copy_classes(d: &Design, g: &GlobalView, comb_like: &[bool]) -> Vec<u32> {
         }
         x
     }
-    for gi in 0..g.units.len() {
-        if !comb_like[gi] {
-            continue;
-        }
+    for (gi, _) in comb_like.iter().enumerate().filter(|(_, c)| **c) {
         let u = &g.units[UnitId::new(gi)];
         if u.incomplete {
             continue;
@@ -1052,7 +1051,7 @@ fn time0_facts(
     let any_of = |c: usize, init0: &[Option<Av>]| init0[c].map(|a| Av::any(a.w));
     // what event-driven code writes before it first suspends (and everything the `initial` that
     // never suspends writes): `None` per unit when it cannot be told
-    let mut pre_writes: Vec<Option<Vec<(VarId, Option<Av>, bool)>>> = vec![None; nu];
+    let mut pre_writes: Vec<Option<PreWrites>> = vec![None; nu];
     let mut dynamic = vec![false; nu];
     for gi in 0..nu {
         let u = &g.units[UnitId::new(gi)];

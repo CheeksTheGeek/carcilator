@@ -1,0 +1,11 @@
+# probe rseq_recurse_break
+PASS 18.17.1.recursive-production-break
+# probe rseq_recurse_if
+PASS 18.17.1.recursion-ends-by-if-production
+# probe rseq_mutual
+PASS 18.17.1.mutual-recursion
+# probe rseq_recurse_weighted
+PASS 18.17.1.recursive-weighted-list-terminates
+# probe rseq_recurse_args
+PASS 18.17.6.recursive-production-arguments-pre
+PASS 18.17.6.recursive-production-arguments-restored

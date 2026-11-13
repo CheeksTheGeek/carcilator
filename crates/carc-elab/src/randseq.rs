@@ -12,17 +12,227 @@
 //!   at random, keeping each production's order, with Verilator's repick algorithm: before each
 //!   step the list picked last is kept with probability `w` (default 0.5) while it has steps left.
 //!
-//! Productions are inlined at their call site, so a production that (directly or through
-//! others) calls itself is reported as unsupported rather than expanded without end. The task
-//! per production of Verilator is not needed because nothing here needs a separate frame: a
-//! production's arguments are locals that the call site writes before the body.
+//! Productions are inlined at their call site. A production that (directly or through others)
+//! calls itself cannot be: it is lowered once as shared blocks of the enclosing body (a code block
+//! reads and writes the surrounding variables, so it cannot become a separate function), a call
+//! pushes a return id on a stack and jumps to the entry, and the production's exit pops the id and
+//! switches to the block after the call (`RecState`). Each activation keeps its own arguments: a
+//! call saves the formals on a per-formal stack and the return restores them (18.17.1, 18.17.6).
 
 use crate::expr::{Lower, RandSeqRuleVars};
-use carc_ir::{BinOp, CaseItem, CaseLabel, CaseMode, Const, Place, SysFn, Terminator};
-use carc_ir::{UniqPrio, ValueId, WriteKind};
+use carc_ir::{AggOp, BinOp, BlockId, CaseItem, CaseLabel, CaseMode, Const, LocalId, Op, Place};
+use carc_ir::{SysFn, Terminator, Type, TypeId, UniqPrio, ValueId, WriteKind};
+use std::collections::HashMap;
 use sv_lang::{Expression, RandSeqProd, RandSeqProdKind, SourceSpan, Statement, Symbol, SymbolId};
 
+/// One recursive production lowered once as shared blocks.
+pub(crate) struct RecProd<'d> {
+    sym: Symbol<'d>,
+    entry: BlockId,
+    ret_blk: BlockId,
+    ret: Option<(LocalId, TypeId)>,
+    /// The formals: place, type and the queue that keeps the caller's value across a call.
+    formals: Vec<(Place, TypeId, LocalId)>,
+    /// `(return id, block after the call)` of every call site.
+    rets: Vec<(u64, BlockId)>,
+}
+
+/// The recursive productions of the `randsequence` statement being lowered.
+#[derive(Default)]
+pub(crate) struct RecState<'d> {
+    prods: HashMap<SymbolId, RecProd<'d>>,
+    /// Creation order (deterministic output).
+    order: Vec<SymbolId>,
+    /// Productions whose body is still to be emitted.
+    pending: Vec<SymbolId>,
+    /// The return-id stack (a queue of `u32`).
+    stack: Option<LocalId>,
+    next_id: u64,
+}
+
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// Does production `p` reach itself through the productions its rules name?
+    fn is_recursive(p: Symbol<'d>) -> bool {
+        let mut seen: Vec<SymbolId> = Vec::new();
+        let mut work = vec![p];
+        while let Some(q) = work.pop() {
+            let mut named: Vec<(Symbol<'d>, u32)> = Vec::new();
+            for i in 0..q.randseq_rule_count() {
+                for item in q.randseq_rule_prods(i) {
+                    count_named(item, &mut named);
+                }
+            }
+            for (t, _) in named {
+                if t.id() == p.id() {
+                    return true;
+                }
+                if !seen.contains(&t.id()) {
+                    seen.push(t.id());
+                    work.push(t);
+                }
+            }
+        }
+        false
+    }
+
+    fn rec_agg(&mut self, op: AggOp, q: LocalId, ty: carc_ir::TypeId, args: Vec<ValueId>) -> ValueId {
+        self.b.emit(
+            ty,
+            Op::Agg {
+                op,
+                target: Place::Local(q),
+                args,
+                with: None,
+            },
+        )
+    }
+
+    fn queue_of(&mut self, elem: TypeId) -> TypeId {
+        self.b.types().intern(Type::Queue { elem, bound: None })
+    }
+
+    /// A call of the recursive production `p`: save the caller's formals, bind the arguments, push a
+    /// return id and jump to the shared body.
+    fn call_recursive(
+        &mut self,
+        p: Symbol<'d>,
+        args: &[Expression<'d>],
+        sp: SourceSpan,
+    ) -> Option<ValueId> {
+        let id = p.id();
+        let u32t = self.b.types().bits(32, false, false);
+        let void = self.b.types().void();
+        if !self.randseq_rec.prods.contains_key(&id) {
+            let mut formals = Vec::new();
+            for f in p.randseq_arguments() {
+                let (place, ty) = self.sym_place(f, sp)?;
+                let qty = self.queue_of(ty);
+                let q = self.b.local("$prod_save", qty);
+                formals.push((place, ty, q));
+            }
+            let ret_ty = p
+                .randseq_return_type()
+                .filter(|t| !t.is_void())
+                .and_then(|t| self.lty(&t).ok());
+            let ret = ret_ty.map(|t| (self.b.local("$prod_ret", t), t));
+            let (entry, ret_blk) = (self.b.new_block(), self.b.new_block());
+            self.randseq_rec.prods.insert(
+                id.clone(),
+                RecProd {
+                    sym: p,
+                    entry,
+                    ret_blk,
+                    ret,
+                    formals,
+                    rets: Vec::new(),
+                },
+            );
+            self.randseq_rec.order.push(id.clone());
+            self.randseq_rec.pending.push(id.clone());
+        }
+        if self.randseq_rec.stack.is_none() {
+            let qty = self.queue_of(u32t);
+            self.randseq_rec.stack = Some(self.b.local("$prod_rets", qty));
+        }
+        let stack = self.randseq_rec.stack?;
+        let (formals, entry, ret) = {
+            let r = &self.randseq_rec.prods[&id];
+            (r.formals.clone(), r.entry, r.ret)
+        };
+        // the actuals are read before any formal changes (they may name the caller's formals)
+        let mut vals = Vec::new();
+        for ((_, ty, _), actual) in formals.iter().zip(args) {
+            let v = self.expr(*actual);
+            vals.push(self.fit(v, *ty));
+        }
+        for (place, ty, q) in &formals {
+            let cur = self.b.read(place.clone(), *ty);
+            self.rec_agg(AggOp::PushBack, *q, void, vec![cur]);
+        }
+        for ((place, _, _), v) in formals.iter().zip(vals) {
+            self.b.write(place.clone(), v, WriteKind::Blocking);
+        }
+        let rid = self.randseq_rec.next_id;
+        self.randseq_rec.next_id += 1;
+        let idv = self.b.uint(32, rid);
+        self.rec_agg(AggOp::PushBack, stack, void, vec![idv]);
+        let after = self.b.new_block();
+        self.randseq_rec
+            .prods
+            .get_mut(&id)?
+            .rets
+            .push((rid, after));
+        self.b.jump(entry);
+        self.b.switch_to(after);
+        ret.map(|(l, t)| self.b.read(Place::Local(l), t))
+    }
+
+    /// Emit the shared bodies of the recursive productions and their return dispatch. The current
+    /// block is the sequence's end (already terminated); `exit` is the block `break` leaves to.
+    fn finish_recursive(&mut self, exit: BlockId, sp: SourceSpan) {
+        while let Some(id) = self.randseq_rec.pending.pop() {
+            let (p, entry, ret_blk, ret) = {
+                let r = &self.randseq_rec.prods[&id];
+                (r.sym, r.entry, r.ret_blk, r.ret)
+            };
+            self.b.switch_to(entry);
+            let (saved_exit, saved_ret) = (self.exit_blk, self.ret);
+            self.exit_blk = Some(ret_blk);
+            self.ret = ret;
+            let saved_active = std::mem::take(&mut self.randseq_active);
+            self.prod_body(p, sp);
+            self.randseq_active = saved_active;
+            self.exit_blk = saved_exit;
+            self.ret = saved_ret;
+            self.b.jump(ret_blk);
+        }
+        let u32t = self.b.types().bits(32, false, false);
+        let order = self.randseq_rec.order.clone();
+        let stack = self.randseq_rec.stack;
+        for id in &order {
+            let (ret_blk, formals, rets) = {
+                let r = &self.randseq_rec.prods[id];
+                (r.ret_blk, r.formals.clone(), r.rets.clone())
+            };
+            self.b.switch_to(ret_blk);
+            for (place, ty, q) in &formals {
+                let old = self.rec_agg(AggOp::PopBack, *q, *ty, vec![]);
+                self.b.write(place.clone(), old, WriteKind::Blocking);
+            }
+            let Some(stack) = stack else { continue };
+            let rid = self.rec_agg(AggOp::PopBack, stack, u32t, vec![]);
+            let mut cases = Vec::new();
+            for (n, blk) in &rets {
+                let c = self.b.uint(32, *n);
+                cases.push((
+                    CaseLabel {
+                        items: vec![CaseItem::Value(c)],
+                    },
+                    *blk,
+                ));
+            }
+            self.b.terminate(Terminator::Switch {
+                value: rid,
+                cases,
+                default: exit,
+                mode: CaseMode::Case,
+                check: UniqPrio::None,
+            });
+        }
+    }
+
+    /// At the sequence's exit (also reached by `break`): empty the stacks of the recursive calls.
+    fn clear_recursive(&mut self) {
+        let void = self.b.types().void();
+        let mut qs: Vec<LocalId> = self.randseq_rec.stack.into_iter().collect();
+        for id in &self.randseq_rec.order {
+            qs.extend(self.randseq_rec.prods[id].formals.iter().map(|f| f.2));
+        }
+        for q in qs {
+            self.rec_agg(AggOp::DeleteAll, q, void, vec![]);
+        }
+    }
+
     /// A `randsequence (start) ... endsequence` statement.
     pub(crate) fn randsequence(&mut self, s: Statement<'d>) {
         let sp = s.source_range();
@@ -35,11 +245,15 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.loops.push((exit, exit));
         let saved = self.randseq_active.clone();
         self.randseq_active.clear();
+        let saved_rec = std::mem::take(&mut self.randseq_rec);
         let _ = self.run_production(first, &[], sp);
         self.randseq_active = saved;
-        self.loops.pop();
         self.b.jump(exit);
+        self.finish_recursive(exit, sp);
+        self.loops.pop();
         self.b.switch_to(exit);
+        self.clear_recursive();
+        self.randseq_rec = saved_rec;
     }
 
     /// Inline production `p` called with `args`.
@@ -50,6 +264,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         sp: SourceSpan,
     ) -> Option<ValueId> {
         let id: SymbolId = p.id();
+        if Self::is_recursive(p) {
+            return self.call_recursive(p, args, sp);
+        }
         if self.randseq_active.contains(&id) {
             self.unsup(
                 sp,
@@ -77,6 +294,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         self.ret = ret_ty.map(|t| (self.b.local("$prod_ret", t), t));
         let ret_here = self.ret;
 
+        self.prod_body(p, sp);
+
+        self.b.jump(exit);
+        self.b.switch_to(exit);
+        self.exit_blk = saved_exit;
+        self.ret = saved_ret;
+        self.randseq_active.pop();
+        ret_here.map(|(l, t)| self.b.read(Place::Local(l), t))
+    }
+
+    /// The rules of production `p`: one rule runs unless its weight is 0, several are a weighted pick.
+    fn prod_body(&mut self, p: Symbol<'d>, sp: SourceSpan) {
         let n = p.randseq_rule_count();
         if n == 1 && p.randseq_rule_is_rand_join(0) {
             self.rand_join(p, sp);
@@ -90,13 +319,6 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             }
             self.weighted_pick(sp, &ws, &mut |l, i| l.rule(p, i as u32, sp));
         }
-
-        self.b.jump(exit);
-        self.b.switch_to(exit);
-        self.exit_blk = saved_exit;
-        self.ret = saved_ret;
-        self.randseq_active.pop();
-        ret_here.map(|(l, t)| self.b.read(Place::Local(l), t))
     }
 
     /// The weight of rule `i` as a `u32` (1 when it has none).

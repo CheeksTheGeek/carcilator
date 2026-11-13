@@ -357,6 +357,8 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub randseq_active: Vec<SymbolId>,
     /// The rule variables (18.17.7) of the rules being lowered, innermost last.
     pub randseq_rules: Vec<RandSeqRuleVars<'d>>,
+    /// The recursive productions of the `randsequence` being lowered (18.17.1), see `randseq.rs`.
+    pub randseq_rec: crate::randseq::RecState<'d>,
     /// Inside a subroutine clone: the formals bound to places of the caller's world.
     pub ref_alias: HashMap<SymbolId, (Place, TypeId)>,
     /// Enclosing named sequential blocks of this thread and their exit blocks (`disable name`).
@@ -493,6 +495,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             exit_blk: None,
             randseq_active: Vec::new(),
             randseq_rules: Vec::new(),
+            randseq_rec: Default::default(),
             ref_alias: HashMap::new(),
             named_blocks: Vec::new(),
             proc_epoch: None,

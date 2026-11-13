@@ -411,6 +411,11 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     /// While the inline constraints of `obj.randomize() with {...}` are translated: the
     /// receiver, and the classes whose properties name its members.
     pub rand_recv: Option<(ValueId, HashSet<SymbolId>)>,
+    /// The `with ()` (restricted, empty list, 18.7.1) of the inline constraints being translated:
+    /// every name resolves in the caller's scope, never into the randomized object.
+    pub rand_empty_with: bool,
+    /// The subroutine being lowered (the start of the caller-scope lookup of `with ()`).
+    pub func_symbol: Option<Symbol<'d>>,
     /// A constructor starting with `super.new`: the property initialisers to run after it.
     pub pending_inits: Option<Vec<Symbol<'d>>>,
     /// Delay of the continuous assignment being lowered (`assign #d x = y;`): the write
@@ -518,6 +523,8 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             cur_class_sym: None,
             this_override: None,
             rand_recv: None,
+            rand_empty_with: false,
+            func_symbol: None,
             pending_inits: None,
             cont_delay: None,
             cont_delays: None,
@@ -1463,6 +1470,23 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 &format!("package variable '{}' of this type", sym.name()),
             );
             return None;
+        }
+        if sym.kind() == YK::ClassProperty
+            && self.rand_empty_with
+            && self
+                .rand_recv
+                .as_ref()
+                .is_some_and(|(_, chain)| sym.parent().is_some_and(|p| chain.contains(&p.id())))
+            && !self.span_is_local_qualified(span)
+            && let Some(found) = self.caller_scope_lookup(sym.name())
+            && found.id() != id
+        {
+            // 18.7.1: a name of a `with ()` block is the caller's, even when the object has a
+            // member of that name
+            let saved = self.rand_recv.take();
+            let r = self.sym_place(found, span);
+            self.rand_recv = saved;
+            return r;
         }
         if sym.kind() == YK::ClassProperty || self.cx.classes.stat.contains_key(&id) {
             let recv = self
@@ -5825,6 +5849,49 @@ fn inside_items<'d>(e: Expression<'d>) -> Vec<Expression<'d>> {
 }
 
 impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
+    /// The declaration of `name` in the scopes enclosing the subroutine being lowered (its formals
+    /// and top-level locals, then the class or instance and what encloses it).
+    pub(crate) fn caller_scope_lookup(&self, name: &str) -> Option<Symbol<'d>> {
+        let mut cur = self.func_symbol;
+        while let Some(s) = cur {
+            if let Some(f) = s.find(name)
+                && matches!(
+                    f.kind(),
+                    YK::FormalArgument | YK::Variable | YK::Parameter | YK::ClassProperty
+                )
+            {
+                return Some(f);
+            }
+            cur = s.parent();
+        }
+        None
+    }
+
+    /// Is the `with` list of the randomize call at `span` the empty `with ()` (18.7)?
+    pub(crate) fn with_list_is_empty(&self, span: SourceSpan) -> bool {
+        let Some(l) = self.cx.design.session().resolve_location(span.start) else {
+            return false;
+        };
+        let Ok(src) = std::fs::read_to_string(&l.file) else {
+            return false;
+        };
+        // the call's span may stop before its `with` clause: look on from the start of the call
+        let s = span.start.offset as usize;
+        let Some(t) = src.get(s..) else {
+            return false;
+        };
+        let Some(brace) = t.find('{') else {
+            return false;
+        };
+        t[..brace]
+            .trim_end()
+            .strip_suffix(')')
+            .map(str::trim_end)
+            .and_then(|b| b.strip_suffix('('))
+            .map(str::trim_end)
+            .is_some_and(|b| b.ends_with("with"))
+    }
+
     /// Does the source text at `span` begin with the qualifier `local::` (18.7.1)?
     pub(crate) fn span_is_local_qualified(&self, span: SourceSpan) -> bool {
         let Some(l) = self.cx.design.session().resolve_location(span.start) else {

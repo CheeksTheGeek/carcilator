@@ -1526,8 +1526,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 if pb.locals.contains_key(&vec![s.id()]) {
                     return Some(vec![s.id()]);
                 }
-                // `local::name` of an inline constraint is the caller's, never a random member
-                if self.rand_recv.is_some() && self.span_is_local_qualified(e.source_range()) {
+                // `local::name` of an inline constraint is the caller's, never a random member; and
+                // no bare name of a `with ()` block is the object's
+                if self.rand_recv.is_some()
+                    && (self.rand_empty_with || self.span_is_local_qualified(e.source_range()))
+                {
                     return None;
                 }
                 let mut k = pb.prefix.clone();
@@ -4845,7 +4848,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         if let Some(inline) = e.randomize_inline_constraints() {
             let chain_ids: HashSet<SymbolId> = chain(sym).iter().map(|c| c.id()).collect();
             let saved = self.rand_recv.replace((h, chain_ids));
+            let empty = self.with_list_is_empty(sp);
+            let saved_empty = std::mem::replace(&mut self.rand_empty_with, empty);
             self.rcon(&mut pb, inline, &None, &mut cons);
+            self.rand_empty_with = saved_empty;
             self.rand_recv = saved;
         }
         if pb.bad {

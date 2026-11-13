@@ -1,0 +1,5 @@
+# probe with_empty
+PASS 18.7.restricted-empty-list-names-are-the-callers
+PASS 18.7.unrestricted-block-binds-into-the-object
+# probe with_list
+PASS 18.7.non-empty-list-restricts-to-listed-names

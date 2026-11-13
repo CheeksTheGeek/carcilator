@@ -1,0 +1,5 @@
+# probe assoc_objects
+PASS assoc-objects.element-constraints
+PASS assoc-objects.keys-kept
+# probe assoc_objects_nested
+PASS assoc-objects.nested-handle-members

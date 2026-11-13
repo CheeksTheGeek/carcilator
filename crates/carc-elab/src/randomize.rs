@@ -181,6 +181,8 @@ pub(crate) struct RGroup<'d> {
     pub cols: Vec<u32>,
     pub fixed: bool,
     pub queue: bool,
+    /// An associative array: its elements are solved in key order and its size is fixed.
+    pub assoc: bool,
     /// The element class when the elements are class handles: its constraints apply to every
     /// element (18.5.8).
     pub cls: Option<SSym<'d>>,
@@ -1015,15 +1017,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         stack: &mut Vec<SymbolId>,
     ) -> bool {
         let tc = t.canonical();
-        if tc.is_associative_array() {
-            return false;
-        }
+        let assoc = tc.is_associative_array();
         let queue = tc.is_queue();
-        let (el, fixed) = if queue || tc.is_dynamically_sized_array() {
+        let (el, fixed) = if queue || tc.is_dynamically_sized_array() || assoc {
             let Some(el) = tc.element_type() else {
                 return false;
             };
-            (el.canonical(), false)
+            // an associative array keeps its keys: its size is never random
+            (el.canonical(), assoc)
         } else {
             match fixed_dims(t) {
                 Some((dims, el)) if dims.len() == 1 => {
@@ -1056,11 +1057,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             stack.pop();
             cls = Some(h);
             for (i, v) in inner.vars.iter().enumerate() {
-                if v.size_of.is_some()
-                    || !v.via.is_empty()
-                    || !v.path.is_empty()
-                    || inner.reals.contains(&i)
-                {
+                if v.size_of.is_some() || !v.path.is_empty() || inner.reals.contains(&i) {
                     continue;
                 }
                 let Some(ik) = inner
@@ -1076,7 +1073,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 };
                 let mut key = vec![m.id()];
                 key.extend(ik.iter().cloned());
-                let mut steps = vec![Step::Prop(v.prop)];
+                // a member of an object the element holds by a `rand` handle: through the handles
+                let mut steps: Vec<Step<'d>> = v.via.iter().map(|h| Step::Prop(*h)).collect();
+                steps.push(Step::Prop(v.prop));
                 steps.extend(v.fpath.iter().map(|f| Step::Field(*f)));
                 leaves.push(Leaf {
                     key,
@@ -1087,13 +1086,18 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     enums: inner.enums.get(&v.ekey).cloned(),
                 });
             }
-            for k in &inner.structs {
+            for k in inner.structs.iter().chain(inner.handles.keys()) {
                 let mut full = vec![m.id()];
                 full.extend(k.iter().cloned());
                 tab.structs.insert(full);
             }
+            // the constraints of an object the element holds by a handle are not applied
+            let nested_constrained = inner
+                .nested
+                .iter()
+                .any(|n| !self.class_blocks(n.class).0.is_empty());
             if !inner.arrays.is_empty()
-                || !inner.nested.is_empty()
+                || nested_constrained
                 || !inner.subs.is_empty()
                 || !inner.unsupported.is_empty()
             {
@@ -1136,7 +1140,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                 w: leaf.w,
                 signed: leaf.signed,
                 size_var,
-                assoc: false,
+                assoc,
                 steps: leaf.steps.clone(),
                 fixed,
                 ekey: leaf.ekey.clone(),
@@ -1175,6 +1179,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             cols,
             fixed,
             queue,
+            assoc,
             cls,
         });
         true
@@ -2217,12 +2222,16 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
                     cur = cur.operands().first().copied().or_else(|| cur.operand())?;
                 }
                 EK::Conversion => cur = cur.conversion_operand()?,
-                EK::ElementSelect => break Some(cur.selector()?),
+                EK::ElementSelect => break Some((cur.selector()?, cur.select_value()?)),
                 _ => break None,
             }
         };
         let idx = match sel {
-            Some(sel) => self.rtr(pb, sel)?,
+            // an associative array: the position of the key in key order
+            Some((sel, base)) if pb.tab.arrays[k as usize].assoc => {
+                self.assoc_position(pb, base, sel)?
+            }
+            Some((sel, _)) => self.rtr(pb, sel)?,
             None => Node::new(32, true, K::Loop(pb.cur_elem?)),
         };
         Some(Node::new(w, s, K::Elem(k, Box::new(idx))))
@@ -2557,9 +2566,38 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         match self.b.types().get(aty) {
             carc_ir::Type::Unpacked { elem, .. }
             | carc_ir::Type::Dynamic { elem }
+            | carc_ir::Type::Assoc { elem, .. }
             | carc_ir::Type::Queue { elem, .. } => Some(*elem),
             _ => None,
         }
+    }
+
+    /// Emit a loop over the elements of the array at `arr` (type `aty`): `body(index or key,
+    /// position)`; an associative array is walked in key order.
+    fn each_elem(
+        &mut self,
+        arr: &Place,
+        aty: TypeId,
+        assoc: bool,
+        mut body: impl FnMut(&mut Self, ValueId, ValueId),
+    ) {
+        if assoc {
+            if let Some((_, key, _)) = self.assoc_types(aty) {
+                self.assoc_each(arr, key, body);
+            }
+            return;
+        }
+        let int_t = self.b.types().bits(32, true, false);
+        let n = self.b.emit(
+            int_t,
+            Op::Agg {
+                op: carc_ir::AggOp::Size,
+                target: arr.clone(),
+                args: Vec::new(),
+                with: None,
+            },
+        );
+        self.for_n(n, |lw, i| body(lw, i, i));
     }
 
     /// The type of the leaf the `steps` reach from a value of type `ty`.
@@ -2644,7 +2682,14 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// The values of the column that `steps` select from the array at `arr` (of type `aty`) as a
     /// queue, one per element (0 where a handle on the way is null).
-    fn col_gather(&mut self, arr: &Place, aty: TypeId, steps: &[Step<'d>], w: u32) -> ValueId {
+    fn col_gather(
+        &mut self,
+        arr: &Place,
+        aty: TypeId,
+        steps: &[Step<'d>],
+        w: u32,
+        assoc: bool,
+    ) -> ValueId {
         let Some(elem) = self.arr_elem(aty) else {
             return self.b.konst(aty, Const::Null);
         };
@@ -2659,18 +2704,10 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         let int_t = self.b.types().bits(32, true, false);
         let q = self.b.local("$cq", qt);
         let gv = self.b.local("$gv", leaf);
-        let n = self.b.emit(
-            int_t,
-            Op::Agg {
-                op: carc_ir::AggOp::Size,
-                target: arr.clone(),
-                args: Vec::new(),
-                with: None,
-            },
-        );
+        let _ = int_t;
         let arr2 = arr.clone();
         let steps2 = steps.to_vec();
-        self.for_n(n, |lw, i| {
+        self.each_elem(arr, aty, assoc, |lw, i, _| {
             let z = lw.b.uint(w.max(1), 0);
             let z = lw.convert(z, leaf);
             lw.b.write(Place::Local(gv), z, WriteKind::Blocking);
@@ -2776,7 +2813,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             return;
         };
         let cols = pb.tab.groups[g].cols.clone();
-        let (fixed, queue) = (pb.tab.groups[g].fixed, pb.tab.groups[g].queue);
+        let (fixed, queue, assoc) = (
+            pb.tab.groups[g].fixed,
+            pb.tab.groups[g].queue,
+            pb.tab.groups[g].assoc,
+        );
         let mut qs = Vec::new();
         for &k in &cols {
             let (steps, w) = {
@@ -2831,9 +2872,9 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
         }
         for (sq, _, leaf, steps) in qs {
             let p2 = p.clone();
-            self.for_n(n, |lw, i| {
+            self.each_elem(p, aty, assoc, |lw, k, i| {
                 let e = lw.b.read(BodyBuilder::index(Place::Local(sq), i), leaf);
-                let ep = BodyBuilder::index(p2.clone(), i);
+                let ep = BodyBuilder::index(p2.clone(), k);
                 lw.at_leaf(ep, elem, &steps, |lw, place, _| {
                     lw.b.write(place, e, WriteKind::Blocking);
                 });
@@ -4262,23 +4303,13 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
 
     /// Call the hook `name` of the class of every non-null element of the array of handles at
     /// `arr` (type `aty`).
-    fn elem_hooks(&mut self, arr: &Place, aty: TypeId, cls: ClassId, name: &str) {
+    fn elem_hooks(&mut self, arr: &Place, aty: TypeId, cls: ClassId, name: &str, assoc: bool) {
         let Some(elem) = self.arr_elem(aty) else {
             return;
         };
-        let int_t = self.b.types().bits(32, true, false);
         let bt = self.b.types().bits(1, false, false);
-        let n = self.b.emit(
-            int_t,
-            Op::Agg {
-                op: carc_ir::AggOp::Size,
-                target: arr.clone(),
-                args: Vec::new(),
-                with: None,
-            },
-        );
         let arr2 = arr.clone();
-        self.for_n(n, |lw, i| {
+        self.each_elem(arr, aty, assoc, |lw, i, _| {
             let h = lw.b.read(BodyBuilder::index(arr2.clone(), i), elem);
             let null = lw.b.konst(elem, Const::Null);
             let isnull = lw.handle_compare(h, null, false, bt);
@@ -4446,19 +4477,25 @@ pub(crate) fn rand_method<'d>(
         });
     }
     // the objects in arrays of handles are randomized with this one (18.4): their hooks run too
-    let elem_hook_arrays: Vec<(carc_ir::FieldId, TypeId, ClassId)> = tab
+    let elem_hook_arrays: Vec<(carc_ir::FieldId, TypeId, ClassId, bool)> = tab
         .groups
         .iter()
         .filter_map(|g| {
             let cls = g.cls?;
             let cid = *lw.cx.classes.id.get(&cls.id())?;
             let &(_, fid, fty) = lw.cx.classes.field.get(&g.prop.id())?;
-            Some((fid, fty, cid))
+            Some((fid, fty, cid, g.assoc))
         })
         .collect();
-    for &(fid, fty, cid) in &elem_hook_arrays {
+    for &(fid, fty, cid, assoc) in &elem_hook_arrays {
         if lw.has_hook(cid, "pre_randomize") {
-            lw.elem_hooks(&Place::ClassField(this, fid), fty, cid, "pre_randomize");
+            lw.elem_hooks(
+                &Place::ClassField(this, fid),
+                fty,
+                cid,
+                "pre_randomize",
+                assoc,
+            );
         }
     }
     let mut pb = Pb::new(tab);
@@ -4668,11 +4705,12 @@ pub(crate) fn rand_method<'d>(
             }
         } else if pb.tab.arrays[k].inner.is_some() {
             lw.assoc2_gather(&aplace, fty)
-        } else if pb.tab.arrays[k].assoc {
-            lw.assoc_gather(&aplace, fty)
         } else if !pb.tab.arrays[k].steps.is_empty() {
             let steps = pb.tab.arrays[k].steps.clone();
-            lw.col_gather(&aplace, fty, &steps, w)
+            let assoc = pb.tab.arrays[k].assoc;
+            lw.col_gather(&aplace, fty, &steps, w, assoc)
+        } else if pb.tab.arrays[k].assoc {
+            lw.assoc_gather(&aplace, fty)
         } else if !fp.is_empty() {
             lw.b.read(aplace.clone(), fty)
         } else {
@@ -5289,9 +5327,15 @@ pub(crate) fn rand_method<'d>(
             lw.b.uint(1, 0)
         });
     }
-    for &(fid, fty, cid) in &elem_hook_arrays {
+    for &(fid, fty, cid, assoc) in &elem_hook_arrays {
         if lw.has_hook(cid, "post_randomize") {
-            lw.elem_hooks(&Place::ClassField(this, fid), fty, cid, "post_randomize");
+            lw.elem_hooks(
+                &Place::ClassField(this, fid),
+                fty,
+                cid,
+                "post_randomize",
+                assoc,
+            );
         }
     }
     lw.rand_hook(ci.id, "post_randomize", this);

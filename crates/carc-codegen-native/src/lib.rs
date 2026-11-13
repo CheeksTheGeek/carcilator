@@ -582,6 +582,9 @@ pub fn generate(design: &Design, opts: &GenOptions, out_dir: &Path) -> Result<Ge
                         );
                     }
                 }
+                if total_src <= SPLIT_ALIGN_MAX_BYTES {
+                    t.insert_str(0, ALIGN_MARK);
+                }
                 t
             }
             .as_bytes(),
@@ -755,6 +758,12 @@ fn marked(workspace: &Path) -> bool {
     std::fs::read_to_string(workspace.join("Cargo.toml")).is_ok_and(|t| t.starts_with(UNROLL_MARK))
 }
 
+/// Does the manifest of `workspace` ask for the function alignment ([`UNROLL_MARK`] or [`ALIGN_MARK`])?
+fn align_marked(workspace: &Path) -> bool {
+    std::fs::read_to_string(workspace.join("Cargo.toml"))
+        .is_ok_and(|t| t.starts_with(UNROLL_MARK) || t.starts_with(ALIGN_MARK))
+}
+
 /// The `-C llvm-args=-unroll-threshold=<n>` flag of the generated workspace at `workspace`: `Some` when its manifest
 /// carries the marker ([`UNROLL_MARK`]), the threshold is not switched off and `existing` does not set one itself.
 #[must_use]
@@ -775,10 +784,18 @@ pub fn unroll_flag(workspace: &Path, existing: &str) -> Option<String> {
 /// The hot code is a few thousand cluster functions of 1 to 4 KB. Starting each at 128 bytes took BlackParrot dhry
 /// from 9.65 to 9.44 G cycles (-2.2 %, min of 11 interleaved runs) at the same instruction count: branch misses
 /// 26 M -> 20 M (32 bytes -0.8 %, 64 bytes -0.8 %, 256 bytes -1.9 %). The text grows by 2.5 % (5.42 -> 5.56 MB);
-/// VeeR-EL2 two-state and XuanTie-E902 are 0.8 % and 1.1 % faster. Only the designs that stay one crate (the marker of
-/// the unroll threshold) take it: a split design has tens of thousands of small unit functions, and the padding of
-/// each would add megabytes of text that nothing measured.
+/// VeeR-EL2 two-state and XuanTie-E902 are 0.8 % and 1.1 % faster. A design that stays one crate (the marker of
+/// the unroll threshold) takes it, and so does a split design of at most [`SPLIT_ALIGN_MAX_BYTES`] of source
+/// ([`ALIGN_MARK`]): VeeR-EL2 dhry (four-state, LRM default) -1.0 % cycles at 128 bytes, E902 cmark -3.3 %, EH1 asic
+/// dhry -1.1 % (min of 15 interleaved runs, instructions identical; text +9 %), `docs/spikes/v9-front.md`. A larger
+/// split design has tens of thousands of small unit functions that nothing measured.
 const ALIGN_FN_LOG2: u32 = 7;
+
+/// Marker line of a split manifest whose crates get [`ALIGN_FN_LOG2`] (read back by [`rustflags_for`]).
+const ALIGN_MARK: &str = "# carc: align\n";
+
+/// Largest total source of a split design that is built with the function alignment.
+const SPLIT_ALIGN_MAX_BYTES: usize = 128 << 20;
 
 /// The `-C llvm-args=-align-all-functions=<log2>` flag of the generated workspace at `workspace` (see [`ALIGN_FN_LOG2`]):
 /// `Some` when its manifest carries the marker, it is not switched off and `existing` does not set one itself.
@@ -788,7 +805,7 @@ pub fn align_flag(workspace: &Path, existing: &str) -> Option<String> {
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(ALIGN_FN_LOG2);
-    if !marked(workspace)
+    if !align_marked(workspace)
         || n == 0
         || std::env::var_os("CARC_NO_ALIGN_FN").is_some()
         || existing.contains("align-all-functions")
@@ -1032,6 +1049,11 @@ mod unroll_tests {
         std::fs::write(dir.join("Cargo.toml"), workspace_base()).unwrap();
         assert!(!rustflags_for(&dir, "").contains("unroll"));
         assert!(!rustflags_for(&dir, "").contains("align-all-functions"));
+        // a split design within the size limit marks itself for the alignment only (no unroll threshold)
+        std::fs::write(dir.join("Cargo.toml"), format!("{ALIGN_MARK}{}", workspace_base())).unwrap();
+        let split = rustflags_for(&dir, "");
+        assert!(split.contains("-C llvm-args=-align-all-functions=7"), "{split}");
+        assert!(!split.contains("unroll"), "{split}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

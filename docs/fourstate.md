@@ -1055,3 +1055,14 @@ Full account: `docs/spikes/v9-opx.md`. v9-xbfix's OpenPiton 1x1 default was 4.3-
 function (`carc_opt::cargs`), `arr_sync` comparing eight elements per step. dhry per iteration 272 M -> 73.5 M instructions (two-state 48 M, Verilator 54 M); full tests, CPU seconds against Verilator in the same run:
 hello 2.3x -> 1.4x, dhry 7.0x -> 2.5x, token 4.3x -> 1.54x, fib 4.8x -> 1.51x, stdout identical; `--two-state` 4.26 -> 4.17 G, x0 11.89 -> 5.96 G (dhry 60). E902 and EL2 generate byte-identical crates. The target (below 1.0x) is
 not met: IPC (1.6 against Verilator's 2.7: 163 M L1d and 25 M L1i misses, 47 M branch misses) and the X slow path remain.
+
+## BlackParrot at the LRM default: plane-closed runs in the slow sequence (lane v9-bp4s)
+
+Full account: `docs/spikes/v9-bp4s.md`. Attribution (cmark +iterations=1): the LRM default is 2.61x Verilator's instructions (106.1 G; x0 1.93x, `--two-state` 1.06x) and 26x its branch misses; 32 % of the 280 M cluster
+runs are slow and the slow clusters are bit plumbing (selects, copies, bitwise operators of `bsg_encode_one_hot`/clz/mux trees in the FP and integer pipes: 95 % of `dc<N>_x` and 89 % of the four-state bodies are plane-closed).
+The 9 124 persistent X variables are X from the first evaluation (unwritten register files and memories, `BSG_UNDEFINED_IN_SIM`, unreset flops) and are genuine LRM behaviour. One default-on rule (`xq.rs`, `CARC_NO_XQ=1`
+off, `CARC_NO_XQ_RUNS=1` without the bitmap split): a run of consecutive plane-closed units of a guarded slow sequence is one test of the unknown planes of its inputs and two arms, the planes-only inline bodies back to back
+(planes stay in registers, one bitmap maintenance per variable at the end) or the fast bodies. BlackParrot cmark 105.8 -> 98.4 G instructions (-7.0 %; 2.61x -> 2.42x Verilator), dhry 41.5 -> 39.0 G (-6.1 %; 2.40x -> 2.26x),
+branch misses about halved, x0 -2.0 %, `--two-state` source byte-identical, E902 cmark -0.20 %, EL2 dhry -0.99 %; the target (below 1.0x) is not met: `dc<N>` is 44.8 G against 29.3 G in the two-state build.
+Two traps: unconditional bodies (no test) regress E902 (+0.34 %) and EL2 (+0.71 %), and a test per unit breaks the run and costs +8.5 %; `qsel_pl`'s closures were left out of line once the slow sequence held two copies of its
+units (+38 %), now closure-free.

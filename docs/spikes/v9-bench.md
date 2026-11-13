@@ -38,7 +38,7 @@ L1i fills = `ic_cache_fill_sys` (fills from beyond L2) of the counter test, ours
 | Caliptra:default | hmac | none | 0/0 of 5 | - | 1.052 | - | - | 0.66 | -/1.50/0.94 | -/0.55 | None/9142824709 |
 | Example:kind | hello | def | 3/3 of 3 | 1.289 | 1.289 | 1.000 | 1.67 | 1.16 | 2.20/3.18/2.85 | 0.07/0.00 | None/None |
 | HammerBlade:2x1 | amoadd | def | 0/2 of 2 | 1.824 | 0.837 | 2.178 | 2.53 | 0.69 | 1.49/2.51/2.06 | 0.67/0.86 | 13060235682/156074089 |
-| HummingbirdV2-E203:nodelay | cmark | none | 1/1 of 3 | - | 8.739 | - | - | 6.47 | -/3.28/2.43 | -/0.72 | None/22947057 |
+| HummingbirdV2-E203:nodelay | cmark | none | 1/2 of 3 | - | 15.726 | - | - | 10.44 | -/2.74/1.82 | -/0.74 | None/84520691 |
 | NVDLA:default | gnet | none | 0/3 of 3 | - | 0.277 | - | - | 0.29 | -/0.53/0.56 | -/0.84 | None/12828002860 |
 | OpenPiton:1x1 | dhry | none | 0/4 of 4 | - | 0.888 | - | - | 0.87 | -/2.55/2.49 | -/0.93 | None/357992577 |
 | OpenPiton:2x2 | dhry | none | 0/4 of 4 | - | 1.162 | - | - | 0.91 | -/1.37/1.07 | -/0.91 | None/9108952462 |
@@ -49,7 +49,7 @@ L1i fills = `ic_cache_fill_sys` (fills from beyond L2) of the counter test, ours
 | VeeR-EH1:default | dhry | trst | 3/4 of 4 | 1.943 | 1.258 | 1.545 | 3.31 | 1.27 | 1.54/2.60/2.63 | 0.91/0.93 | 19141515896/146021007 |
 | VeeR-EH1:hiperf | cmark_iccm | trst | 4/4 of 4 | 1.931 | 0.824 | 2.344 | 3.95 | 1.21 | 1.38/1.93/2.83 | 0.84/0.93 | 48345820884/2886084979 |
 | VeeR-EH2:asic | cmark_iccm | trst | 7/7 of 7 | 0.540 | 0.391 | 1.380 | 1.09 | 0.41 | 0.87/1.67/1.76 | 0.79/0.96 | 10404498694/4593978083 |
-| VeeR-EH2:default | hello | trst | 1/1 of 1 | 2.193 | 1.205 | 1.821 | 2.91 | 1.02 | 0.91/1.41/1.20 | 0.79/0.89 | None/None |
+| VeeR-EH2:default | cmark_iccm_mt | trst | 2/2 of 2 | 1.656 | 1.076 | 1.540 | 1.35 | 0.58 | 1.71/2.59/1.40 | 0.83/0.90 | 25871974891/6333040489 |
 | VeeR-EH2:hiperf | dhry | trst | 7/7 of 7 | 1.574 | 0.851 | 1.850 | 1.45 | 0.53 | 1.08/1.61/1.00 | 0.80/0.92 | 28679049651/19451512066 |
 | VeeR-EL2:asic | cmark | trst | 4/4 of 4 | 0.795 | 0.913 | 0.871 | 1.04 | 0.58 | 1.42/2.95/1.86 | 0.88/0.95 | 4594462097/332703215 |
 | VeeR-EL2:default | cmark | trst | 4/4 of 4 | 0.874 | 0.705 | 1.241 | 1.14 | 0.41 | 1.45/3.29/1.90 | 0.92/0.86 | 5263044401/306079741 |
@@ -65,7 +65,7 @@ L1i fills = `ic_cache_fill_sys` (fills from beyond L2) of the counter test, ours
 
 **E203 row.** The ts figure (8.74x) is a lower bound: the cmark run was killed at 8x Verilator's elapsed having executed 4.46e12 instructions (Verilator: 5.1e11 for the whole test); the 30x rerun had not finished when the lane closed. The completed `hello` test gives 5.6x (3.04e8 vs 5.4e7). Same for the def columns of E203, BlackParrot dhry, OpenTitan, Caliptra: a test killed by the bound has truncated counts and is marked `DIFF` + `timeout: Killed` in the tsv and is not used in a def ratio (the E203 ts figure above is the one deliberate exception, as a lower bound).
 
-**Reading the table.** The two-state column is the codegen gap: below 1.0 on 19 of 26 configs; above it on E203 (>= 8.74, assertions, section 4.4), Example (1.29, startup/kernel timers), EH1 default (1.26),
+**Reading the table.** The two-state column is the codegen gap: below 1.0 on 19 of 27 configs; above it on E203 (>= 8.74, assertions, section 4.4), Example (1.29, startup/kernel timers), EH1 default (1.26), EH2 default (1.08),
 OpenPiton 2x2 (1.16), XiangShan mini-chisel3 (1.13), BlackParrot (1.09) and Caliptra (1.05). The four-state tax is the whole story elsewhere: 1.24-2.6x on instructions (counter tests), and where the front end
 collapses (C906, BlackParrot, Vortex, EH1) the cycle loss is 2-4x worse than the instruction loss.
 
@@ -74,7 +74,7 @@ collapses (C906, BlackParrot, Vortex, EH1) the cycle loss is 2-4x worse than the
 | class | configs (instr def/Ver, ts/Ver, tax) |
 |---|---|
 | **X-dominated** (two-state already wins, tax is the loss) | E902 (1.12 / 0.80 / 1.40), E906 (1.51 / 0.80 / 1.88), C906 (1.75 / 0.66 / 2.65), Vortex mini (1.69 / 0.70 / 2.42), HammerBlade 2x1 (1.82 / 0.84 / 2.18), Servant serv (1.60 / 0.93 / 1.72), Servant qerv (1.86 / 1.00 / 1.87), EH1 asic (1.76 / 0.96 / 1.84), EH1 hiperf (1.93 / 0.82 / 2.34), EH2 hiperf (1.57 / 0.85 / 1.85), BlackParrot (2.83 / 1.09 / 2.59, also codegen), XiangShan mini-chisel6 x0 (1.30 / 0.73 / 1.77, cycles 1.84x) |
-| **codegen-dominated** (two-state already loses) | E203 nodelay (ts >= 8.7x: 481 `Timed` assertion units in the event kernel, section 4.4), EH1 default (1.26 ts, then 1.55 tax: mixed), OpenPiton 2x2 (ts 1.16, def not buildable), XiangShan mini-chisel3 (ts 1.13), Caliptra (ts 1.05, def unfinished), Example kind (1.29 both: startup + kernel timer queue) |
+| **codegen-dominated** (two-state already loses) | E203 nodelay (ts >= 8.7x: 481 `Timed` assertion units in the event kernel, section 4.4), EH1 default (1.26 ts, then 1.55 tax: mixed), EH2 default (1.66 / 1.08 / 1.54: mixed), OpenPiton 2x2 (ts 1.16, def not buildable), XiangShan mini-chisel3 (ts 1.13), Caliptra (ts 1.05, def unfinished), Example kind (1.29 both: startup + kernel timer queue) |
 | **front-end-dominated** (instructions <= Verilator, cycles lose) | EL2 default/asic/hiperf (def 0.87/0.80/0.89 instr, cycles ~1.04-1.14, work2 1.143x), EH2 asic (0.54 instr, cycles 1.09). Also the cycle excess of every X-dominated config with IPC < 1.7 |
 | unmeasurable at the LRM default | OpenTitan (hello: no output in 1651 s), Vortex sane, OpenPiton 1x1/2x2, NVDLA (builds fail or are killed, section 3) |
 
@@ -148,6 +148,7 @@ helpers, crun = clocked wrappers, seval = `static_eval` (trigger sampling and th
 | VeeR-EH1:default | trst | 728.6/654.7 | 99.0/87.0 | 353.7/57.7 | 47.5/5.2 | 18.1/16.5 | 26.0/2.6 | 1272.7/823.6/654.8 |
 | VeeR-EH1:hiperf | trst | 397.6/272.0 | 41.5/71.5 | 292.5/124.9 | 23.4/4.4 | 362.7/8.4 | 13.8/1.5 | 1131.4/482.7/586.0 |
 | VeeR-EH2:asic | trst | 102.1/83.0 | 35.0/21.9 | 6.9/4.5 | 0.1/0.2 | 9.4/2.6 | 24.5/16.8 | 178.0/129.0/329.6 |
+| VeeR-EH2:default | trst | 279.4/223.9 | 86.1/61.5 | 109.0/43.9 | 6.0/1.1 | 27.5/7.5 | 14.6/1.5 | 522.5/339.3/315.5 |
 | VeeR-EH2:hiperf | trst | 173.4/116.4 | 72.3/31.0 | 130.5/71.2 | 2.9/0.8 | 18.2/3.4 | 16.5/0.9 | 413.7/223.7/262.9 |
 | VeeR-EL2:asic | trst | 219.0/200.4 | 38.4/26.1 | 7.8/5.7 | 1.3/107.0 | 5.3/5.4 | 43.8/17.6 | 315.5/362.2/396.9 |
 | VeeR-EL2:default | trst | 241.1/240.2 | 78.7/38.0 | 30.2/13.5 | 12.1/8.0 | 10.4/9.3 | 12.9/1.7 | 385.4/310.6/440.8 |
@@ -195,7 +196,7 @@ body +595, xslow +986, crun +890, static_eval +386 (+492 without EL2 asic, whose
 | XuanTie-E906:default | memcpy | Vsim___024root___nba_sequent__TOP__25 17.0%; Vsim___024root___nba_sequent__TOP__12 11.7%; Vsim___024root___nba_comb__TOP__0 11.6%; Vsim___024root___nba_sequent__TOP__13 7.5%; Vsim___024root___nba_comb__TOP__5 6.6% |
 
 Verilator's profile is flat per module function (`nba_sequent`, `nba_comb`, `act`), 80-97% in generated functions; there is nothing in its profile
-that Carcilator cannot match on instructions in two-state (ts/Ver < 1 on 19 of 26 configs).
+that Carcilator cannot match on instructions in two-state (ts/Ver < 1 on 19 of 27 configs).
 
 ## 2. Census (persistent X), configs with tax > 1.15
 

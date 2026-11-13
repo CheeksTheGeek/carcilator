@@ -84,8 +84,11 @@ fn reducer_locked(name: &str, expect_x: bool) -> String {
     eprintln!(
         "CENSUS {name}: two-state {units2} static / {dyn2} dynamic; four-state {units4} / {dyn4}"
     );
+    // the constant-X fold (lane v9-xconst) removes the units that only touch never-written X variables, which the two-state
+    // design (zero there) keeps: the partition then differs by construction, and the equality above is the check
+    let folded = carc_opt::seqconst::run(&d, &carc_opt::seqconst::Options::default()).is_some();
     assert!(
-        units4 >= units2 && dyn4 <= dyn2,
+        folded || (units4 >= units2 && dyn4 <= dyn2),
         "{name}: four-state has {units4} static / {dyn4} dynamic units, two-state {units2} / {dyn2}"
     );
     got.1
@@ -2557,6 +2560,103 @@ fn level_events_on_array_elements_run_once_per_change() {
     let got = run_generated(&two, "xarrsync_2s");
     assert_eq!(got, interp_x(&two));
     assert!(got.1.contains("wakes 5 6 3 4 2 2\n"), "{}", got.1);
+}
+
+/// Lane v9-xconst: event-driven `always @*` blocks over unpacked arrays (run-time index, constant index, element of a
+/// packed array, a store of the held value). LRM 9.4.2.2 adds the identifiers read to the event list, so a run-time index
+/// wakes on any element change (native == interpreter: 102), a store of the held value is no event (27), and a constant
+/// element is watched alone natively (16; the interpreter watches the whole variable and counts 102, both within the LRM
+/// text). v9-arrwk had reported 1002 native runs against 501: not reproducible on this base (the notify skip and the
+/// element report landed since). Static comb units still run on a held-value store (only a non-idempotent body can see it).
+#[test]
+fn implicit_events_on_whole_arrays_wake_on_the_element_read() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xarrstar.sv");
+    for four in [true, false] {
+        let d = elaborate_with(&path, four, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, if four { "xarrstar4" } else { "xarrstar2" });
+        let line = |o: &str, k: &str| {
+            o.lines()
+                .find(|l| l.starts_with(k))
+                .unwrap_or("")
+                .to_string()
+        };
+        assert_eq!(line(&want.1, "vals"), line(&got.1, "vals"), "four {four}");
+        let dn = line(&got.1, "dyn");
+        let (a, c, e) = if four { (102, 16, 27) } else { (101, 15, 26) };
+        assert_eq!(dn, format!("dyn {a} {a} {c} {a} {e}"), "four {four}");
+        let dw = line(&want.1, "dyn");
+        assert_eq!(dw, format!("dyn {a} {a} {a} {a} {e}"), "four {four}");
+    }
+}
+
+/// Lane v9-xconst: constant-X folding (`carc_opt::seqconst`: a variable that starts at X and is only ever written X, an
+/// undriven net (z), an array whose elements are only ever written X) keeps the interpreter's result. The reducer checks
+/// which variables fold (and that the written ones do not), that native equals the interpreter with the fold on, with it
+/// off (`CARC_NO_XCONST=1`), and that the unsound variant (`CARC_XCONST_UNSAFE=1`, folds a variable that is written) is red.
+#[test]
+fn constant_x_cones_fold_exactly() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xconstfold.sv");
+    let d = elaborate_with(&path, true, false);
+    let got = |d: &carc_ir::Design| -> Vec<String> {
+        carc_opt::seqconst::run(d, &carc_opt::seqconst::Options::default())
+            .map(|o| o.report.names.into_iter().map(|n| n.0).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    let on = got(&d);
+    for v in ["w", "one_bit", "a", "m", "d", "xs"] {
+        assert!(on.iter().any(|n| n == v), "`{v}` must fold: {on:?}");
+    }
+    for v in ["b", "c", "cnt", "tn", "tc"] {
+        assert!(
+            !on.iter().any(|n| n == v),
+            "`{v}` is written, must not fold: {on:?}"
+        );
+    }
+    // K facts that start at z (`CARC_XCONST_K=1`): `tp` settles z -> 0 and nothing sees a posedge, so it folds; `tn` (negedge) and
+    // `tc` (change) are events at the settle and stay
+    unsafe { std::env::set_var("CARC_XCONST_K", "1") };
+    let with_k = got(&d);
+    unsafe { std::env::remove_var("CARC_XCONST_K") };
+    assert!(with_k.iter().any(|n| n == "tp"), "{with_k:?}");
+    for v in ["tn", "tc"] {
+        assert!(
+            !with_k.iter().any(|n| n == v),
+            "`{v}` fires at the settle: {with_k:?}"
+        );
+    }
+    let want = interp_x(&d);
+    assert!(want.1.contains("a is x"), "{}", want.1);
+    let native = run_generated(&d, "xconstfold_on");
+    assert_eq!(want, native, "fold on: native differs from the interpreter");
+    unsafe { std::env::set_var("CARC_XCONST_K", "1") };
+    let native_k = run_generated(&d, "xconstfold_k");
+    unsafe { std::env::remove_var("CARC_XCONST_K") };
+    assert_eq!(
+        want, native_k,
+        "fold with K facts: native differs from the interpreter"
+    );
+    unsafe { std::env::set_var("CARC_NO_XCONST", "1") };
+    assert!(
+        got(&d).is_empty(),
+        "the switch must restore the old rule: {:?}",
+        got(&d)
+    );
+    let off = run_generated(&d, "xconstfold_off");
+    unsafe { std::env::remove_var("CARC_NO_XCONST") };
+    assert_eq!(want, off, "fold off: native differs from the interpreter");
+    // unsound rule: folds `b` and `c` although they are written
+    unsafe { std::env::set_var("CARC_XCONST_UNSAFE", "1") };
+    let bad = run_generated(&d, "xconstfold_unsafe");
+    unsafe { std::env::remove_var("CARC_XCONST_UNSAFE") };
+    assert_ne!(
+        want, bad,
+        "the unsafe fold of written variables went unnoticed"
+    );
 }
 
 /// Lane v9-arrwk: `always @(mem[k])` over unpacked arrays of 8, 32, 64, 100 and 200-bit elements, two- and four-state,

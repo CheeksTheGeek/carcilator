@@ -1063,3 +1063,9 @@ wrapper that compares the event terms (101 wakes against the LRM's 5-6; `CARC_NO
 changes cut OpenPiton's kernel boundary (`CARC_NO_NOTIFY_SKIP`, `CARC_NO_ELEM_SYNC`, `CARC_NO_WIDE_ARR_EVENTS`: the four cache RAM arrays become static units): dhry per iteration 73.5 M -> 71.2 M instructions, boot 1.081 G -> 0.812 G (Verilator 0.991 G), full-test CPU seconds
 against Verilator hello 1.4x -> 1.2x, dhry 2.5x -> 2.43x, token 1.54x -> 1.43x, fib 1.51x -> 1.44x; E902 cmark and EL2 dhry instructions unchanged. Target not met (Verilator 54 M per iteration).
 
+
+## Constant-X folding and `@*` over arrays (lane v9-xconst)
+
+Full account: `docs/spikes/v9-xconst.md`. `carc_opt::seqconst` now proves **F facts with an X/z initial value** (a variable that starts at X, LRM 6.8, and is only ever written X; undriven nets are the constant z, LRM 6.6; arrays of
+four-state elements only written X), with the four-state edge table of LRM 9.4.2 for the settle; K facts of X/z-initial variables exist behind `CARC_XCONST_K=1` (they cost +1.1 % on E902, +2.1 % on EL2). Default result: probe 3.64 G -> 2.58 G,
+EL2 dhry -1.9 % (0.986x Verilator), E902 and C906 unchanged in instructions with 5-9 % fewer branch misses; `CARC_NO_XCONST=1` is the old rule. Part 1: v9-arrwk's 1002-vs-501 `@*` over-wake does not reproduce on this base; 9.4.2.2 adds identifiers, so waking on any element of a run-time-indexed array is the specified behaviour.

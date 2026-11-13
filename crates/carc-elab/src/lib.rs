@@ -95,6 +95,8 @@ pub struct ElabOptions {
     /// `--legacy-packed-inout` (Verilator issue #4925): the connection of an `inout` port of packed
     /// struct type is dropped. Off: the port is connected (LRM 23.3.3).
     pub legacy_packed_inout: bool,
+    /// LRM drive strengths (6.3.2.2, 28.11): the V3Tristate "unequal strength specifier" rejection is off.
+    pub lrm_strength: bool,
     /// The model's instance name and a dot (`top.`) when the run gives the model a name: `%m` of
     /// a subroutine that no instance prefixes (package function, class method) starts with it.
     pub model_prefix: &'static str,
@@ -162,6 +164,7 @@ impl Default for ElabOptions {
             coverage_user: false,
             cover_actions: false,
             legacy_packed_inout: true,
+            lrm_strength: false,
             coverage_max_bins: 1024,
             coverage_merge_instances: false,
             code_cov: CodeCov::default(),
@@ -246,9 +249,9 @@ fn emit_located(diag: &mut Diag, m: &Msg, i: &DiagInfo) {
 /// The V3Tristate restrictions of a lint run (`carc_elab::tricheck`) without elaborating the
 /// design: a lint run reports what Verilator's front end reports, and an elaboration gap of
 /// Carcilator's own is not one of those (t_display mentions `'bx` and must still lint clean).
-pub fn lint_tristate(design: &sv_lang::Design, diag: &mut Diag) {
+pub fn lint_tristate(design: &sv_lang::Design, diag: &mut Diag, lrm_strength: bool) {
     let mut located = false;
-    for m in tricheck::check(design) {
+    for m in tricheck::check(design, lrm_strength) {
         if let Some(i) = &m.diag {
             emit_located(diag, &m, i);
             located = true;

@@ -1916,7 +1916,7 @@ pub(crate) fn elaborate(design: &sv_lang::Design, opts: ElabOptions) -> (Design,
     };
     let (d, mut msgs, tristate, seeds) = elaborate_in(design, opts, mode);
     let _ = tristate;
-    let tri_msgs = crate::tricheck::check(design);
+    let tri_msgs = crate::tricheck::check(design, opts.lrm_strength);
     if tristate && !mode.four_state {
         // Z must survive net resolution: elaborate again with four-state types for the nets that
         // can carry Z (`zset`), found on the IR of this pass.

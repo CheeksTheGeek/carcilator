@@ -835,7 +835,7 @@ fn collect_paths<'d>(sym: SSym<'d>, path: &str, out: &mut HashMap<SymbolId, Stri
 }
 
 /// The `%Error-UNSUPPORTED` diagnostics of the pull checks over the whole design.
-pub(crate) fn check(design: &Design) -> Vec<Msg> {
+pub(crate) fn check(design: &Design, lrm_strength: bool) -> Vec<Msg> {
     let trees = design.syntax_trees();
     let texts: Vec<String> = trees.iter().map(|t| t.text()).collect();
     if !texts.iter().any(|t| text_mentions_tristate(t)) {
@@ -858,6 +858,11 @@ pub(crate) fn check(design: &Design) -> Vec<Msg> {
     for t in design.top_instances() {
         let nm = t.name().to_string();
         c.visit(t, &nm);
+    }
+    if lrm_strength {
+        // LRM 28.12 resolves every unequal-strength pair per bit; only Verilator rejects them
+        c.msgs
+            .retain(|m| !m.text.contains("Unable to resolve unequal strength specifier"));
     }
     c.msgs
 }

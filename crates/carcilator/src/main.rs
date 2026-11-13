@@ -119,7 +119,7 @@ fn main() {
             if opts.flag("coverage-fsm") {
                 let _ = carcilator::interp_run::elaborate(design, &mut diag, &opts);
             } else {
-                carc_elab::lint_tristate(design, &mut diag);
+                carc_elab::lint_tristate(design, &mut diag, opts.flag("lrm-strength"));
             }
             diag.abort_if_warnings();
         }

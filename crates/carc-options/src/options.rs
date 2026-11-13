@@ -927,6 +927,8 @@ impl Options {
             // VPI object classes/iteration and routines per clauses 37-38 (Verilator: `vpiReg` for every
             // integral variable, one flat variable iteration, several routines unimplemented)
             ("lrm-vpi", false, true),
+            // drive strengths: highz0/highz1 and unequal-strength assigns accepted (6.3.2.2, 28.11)
+            ("lrm-strength", false, true),
         ] {
             if !self.flags.contains_key(k) {
                 self.flags

@@ -109,7 +109,9 @@ pub fn scan(src: &str) -> Vec<Unsup> {
 /// Verilator, which stops before linking, so the caller drops the later (link/width) diagnostics.
 pub fn run(opts: &Options, files: &[String], diag: &mut Diag) -> bool {
     let mut any = false;
-    if opts.flag("bbox-unsup") {
+    // LRM 6.3.2.2 / 28.10: `highz0`/`highz1` and pullup/pulldown strengths are legal; only the
+    // Verilator-compatible mode (`--no-lrm-strength`) rejects them.
+    if opts.flag("bbox-unsup") || opts.flag("lrm-strength") {
         return false;
     }
     for path in files {

@@ -450,6 +450,7 @@ fn lrm_defaults_and_verilator_compat() {
         ("lrm-sysio", true, false),
         ("legacy-assertions", false, true),
         ("lrm-strict", true, false),
+        ("lrm-strength", true, false),
     ];
     for (k, lrm, compat) in table {
         assert_eq!(parse("t.v").flag(k), lrm, "default of {k}");

@@ -390,6 +390,9 @@ pub(crate) struct Lower<'x, 'a, 'd, 't> {
     pub net_delays: Option<Vec<ValueId>>,
     /// As `cont_delays`, for the gate instance being lowered (`prim.rs`).
     pub gate_delays: Option<Vec<ValueId>>,
+    /// The `highz0`/`highz1` side of the drive strength of the gate being lowered: the bits it
+    /// would drive with that value drive nothing instead (LRM 28.11; see `mask_highz`).
+    pub gate_highz: Option<carc_ir::DriveStrength>,
     /// Lowering the patterns of a `casez`/`casex ... matches`: constant patterns match with
     /// their x/z bits as wildcards.
     pub pattern_wild: bool,
@@ -483,6 +486,7 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             cont_delays: None,
             net_delays: None,
             gate_delays: None,
+            gate_highz: None,
             pattern_wild: false,
             vif_dispatch: None,
             sampled: false,
@@ -4570,6 +4574,11 @@ impl<'x, 'a, 'd, 't> Lower<'x, 'a, 'd, 't> {
             self.record_ptv(&p);
         }
         val = self.fit(val, pty);
+        if !self.cx.proc_item
+            && let Some(ds) = self.cx.drive
+        {
+            val = self.mask_highz(val, ds);
+        }
         self.set_loc(sp);
         let nb = e.is_nonblocking() == Some(true);
         let timing = e.assignment_timing().filter(|_| !self.cx.mode.no_timing);

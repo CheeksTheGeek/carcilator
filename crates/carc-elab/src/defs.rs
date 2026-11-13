@@ -1100,8 +1100,13 @@ impl<'d> P1<'d> {
         if std::env::var_os("CARC_SPEC_DEBUG").is_some() {
             crate::specify::debug_dump(body);
         }
-        let spec_dests = Self::spec_dest_set(body);
-        let has_specify = body.members().any(|m| m.kind() == YK::SpecifyBlock);
+        // `--no-timing` ignores delays: specify blocks have no effect then
+        let has_specify = !self.mode.no_timing && body.members().any(|m| m.kind() == YK::SpecifyBlock);
+        let spec_dests = if has_specify {
+            Self::spec_dest_set(body)
+        } else {
+            HashSet::new()
+        };
         let (alias_group, alias_ok) = net_alias_groups(members, &self.trees);
         let mut alias_var: HashMap<SymbolId, carc_ir::VarId> = HashMap::new();
         self.infos[di].ev_dyn = crate::events::dynamic_events(members);

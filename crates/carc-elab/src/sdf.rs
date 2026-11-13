@@ -539,6 +539,10 @@ pub(crate) fn sdf_annotate<'d>(
 ) -> ValueId {
     let sp = e.source_range();
     let args = e.operands();
+    if lw.cx.mode.no_timing {
+        let void = lw.b.types().void();
+        return lw.b.konst(void, Const::Aggregate(vec![]));
+    }
     let Some(file) = num_args(lw, e, 0) else {
         lw.unsup(
             sp,

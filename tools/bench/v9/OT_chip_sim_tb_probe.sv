@@ -261,6 +261,14 @@ module chip_sim_tb;
   `MON(otp_done,   `TOP.u_otp_ctrl.pwr_otp_o, 60)
   `MON(otp_pwr_i,  `TOP.u_otp_ctrl.pwr_otp_i, 60)
   `MON(otp_clk,    `TOP.u_otp_ctrl.clk_i, 8)
+
+  `define SCR `TOP.u_otp_ctrl.u_otp_ctrl_scrmbl
+  `MON(scr_state,  `SCR.state_q, 80)
+  `MON(scr_cnt,    `SCR.cnt, 80)
+  `MON(scr_valid,  `SCR.valid_q, 80)
+  `MON(scr_cmd,    `SCR.cmd_i, 80)
+  `MON(scr_vin,    `SCR.valid_i, 80)
+  `MON(scr_ready,  `SCR.ready_o, 80)
   initial if (p2) begin
     $display("SNAP0 t=%0t cnt=%b clk_aon=%b", $time, u_dut.cnt, u_dut.clk_aon);
     #50  $display("SNAP50 t=%0t cnt=%b clk_aon=%b", $time, u_dut.cnt, u_dut.clk_aon);

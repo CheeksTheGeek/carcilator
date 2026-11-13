@@ -41,3 +41,37 @@ Reducers (`crates/carc-codegen-native/tests/xspec.rs`, `tests/sv/xarr_*.sv`; `CA
 
 ## 3. OpenTitan (gen-only, LRM default)
 
+`CARC_GEN_ONLY=1` of OpenTitan, LRM default, same harness config as v9-bench (`OpenTitan:default`), final plan (the plan the model is built from):
+
+| | static units | dynamic units | forced dynamic | forced by |
+|---|---:|---:|---:|---|
+| base (fd89a547) | 181 009 | 7 921 | 383 | 120 array args, 59 local-array elements, 34 wide-element selects, 28 wide locals, 18 wide function values, 6 parameter arrays, + 113 TL-UL arrays |
+| this lane | 188 866 | 10 | 4 | the AST ADC model's `real` values (`unit_failed`: "real value in the static path"; a different class) |
+
+The OpenTitan harness build (testbench copies, LRM default): 188 866 static / 10 dynamic units; build 1 030 s wall (4 CPUs), 4.8 GB peak.
+The designs of the brief's check list generate **byte-identical crates** with the base binary and with this one (E902 default, BlackParrot 1x1, EL2 default with the
+TRST-pulse testbench, EH1 hiperf with the TRST-pulse testbench; same static/dynamic counts: 13 501/6, 55 371/20, 17 164/4, 16 883/2): none of the new forms occurs in them, so
+E902 cmark and EL2 dhry run the same machine code and there is nothing to measure (an identical binary has identical instructions). No unit count there improves either:
+the shapes only occur in OpenTitan among the benches (aes, kmac, keymgr, otbn, TL-UL crossbars).
+
+## 4. The next boot X trap (after the aon divider of v9-otdyn)
+
+Method: a second testbench copy `tools/bench/v9/OT_chip_sim_tb_probe.sv` with `$display` probes of the boot path (`+probe`, `+bound=N`), a model built with
+`CARC_XCENSUS=1` (the X-present bitmap sampled after every evaluation; the model dumps every variable's samples at exit), bounded at 125 000 clocks (hello ends at 102 709 under
+Verilator). Probes from the first sample after the reset pulse (clock 2000) to the last: `clk_aon=0`, `rst_por_aon_n=00` (rstmgr's power-on reset never released),
+`rst_sys_n=00`, `clk_main=0`, `pwr_state=000000110111` (pwrmgr stuck in its first state), `rom_done=1001 1001` (mubi4 False: rom_ctrl never done), `pc_if=0`. 53 699 variables
+are X for the whole run; their roots are the AST's `vcc_pok`, `vcc_pok_h`, `vcaon_pok`, `vcaon_pok_h` (and with them every `rst_*_clk_n`, `clk_*_en`, `usb_ref_val`) and, one level up,
+`u_dut.vcc_supp` and **`u_dut.cnt`**.
+
+Cause (genuine LRM behaviour of the testbench RTL, not an engine bug): `chip_earlgrey_verilator.sv` has
+
+```
+  logic [3:0] cnt;
+  always_ff @(posedge clk_aon) if (cnt < 4'hf) cnt <= cnt + 1'b1;     // no reset, no initial value
+  assign vcc_supp = cnt < 4'h4 ? 1'b0 : cnt < 4'h8 ? 1'b1 : cnt < 4'hc ? 1'b0 : 1'b1;   // fake POR
+```
+
+`cnt` starts X (LRM 6.8), `cnt < 4'hf` is X and the `if` takes its else branch (12.4), so `cnt` is never written, `vcc_supp` is X for ever and the AST never reports its supplies
+good. Verilator's two-state start (zero) makes the counter count. Same class as the divider of v9-otdyn and the VeeR TRST wire: the testbench copy
+(`OT_chip_earlgrey_verilator.sv`, FILE_SUBST) declares `logic [3:0] cnt = 4'h0;`, which is Verilator's start value written down. RTLMeter sources are untouched.
+

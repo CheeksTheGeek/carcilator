@@ -27,6 +27,7 @@ use sv_lang::{EdgeKind, Expression, SymbolId};
 
 /// One distinct path source: an input terminal and the edge its paths are sensitive to.
 pub(crate) struct Src<'d> {
+    pub name: String,
     pub expr: Expression<'d>,
     pub sym: Option<SymbolId>,
     pub edge: EdgeKind,
@@ -39,6 +40,8 @@ pub(crate) struct Src<'d> {
 
 /// One module path declaration as seen by one destination.
 pub(crate) struct SpecPath<'d> {
+    /// Canonical text of the condition (`cond_key`), for SDF matching.
+    pub cond_key: Option<String>,
     /// The twelve transition delays of Table 30-2 (`Tr` order), a real array.
     pub arr: VarId,
     pub cond: Option<Expression<'d>>,
@@ -53,6 +56,7 @@ pub(crate) struct Leg {
 
 /// A module path destination.
 pub(crate) struct SpecDest<'d> {
+    pub name: String,
     pub port: VarId,
     pub int: VarId,
     pub ty: TypeId,
@@ -74,6 +78,10 @@ pub(crate) struct SpecDest<'d> {
 
 /// One event of a system timing check: a terminal, the transitions that count, a condition.
 pub(crate) struct TcEv<'d> {
+    pub name: String,
+    /// `posedge`, `negedge`, `edge`, `01,10`..., or empty (no edge): for SDF matching.
+    pub edge_txt: String,
+    pub cond_key: Option<String>,
     pub expr: Expression<'d>,
     pub cond: Option<Expression<'d>>,
     /// Transitions that count (bit `from * 3 + to` over the classes 0, 1, x/z), or any value
@@ -87,6 +95,7 @@ pub(crate) struct TcEv<'d> {
 
 /// A system timing check (clause 31).
 pub(crate) struct TcCheck<'d> {
+    pub cname: String,
     pub kind: sv_lang::SystemTimingCheckKind,
     pub evs: Vec<TcEv<'d>>,
     /// Limits as real variables (reals, the module's time unit).
@@ -99,7 +108,7 @@ pub(crate) struct TcCheck<'d> {
 
 /// The transitions of Table 30-2, in the order of the twelve-value form.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Tr {
+pub(crate) enum Tr {
     T01,
     T10,
     T0z,
@@ -114,7 +123,7 @@ enum Tr {
     Tzx,
 }
 
-const ALL_TR: [Tr; 12] = [
+pub(crate) const ALL_TR: [Tr; 12] = [
     Tr::T01,
     Tr::T10,
     Tr::T0z,
@@ -176,6 +185,16 @@ fn tr_expr(n: usize, t: Tr) -> DExpr {
         Tx0 => Max(base(Tz0), base(T10)),
         Tx1 => Max(base(Tz1), base(T01)),
         Txz => Max(base(T1z), base(T0z)),
+    }
+}
+
+/// The value of transition `t` for a list of `m` given values, `None` when a value it needs is
+/// missing.
+pub(crate) fn tr_pick(m: usize, t: Tr, get: impl Fn(usize) -> Option<f64>) -> Option<f64> {
+    match tr_expr(m, t) {
+        DExpr::Slot(k) => get(k),
+        DExpr::Min(a, b) => Some(get(a)?.min(get(b)?)),
+        DExpr::Max(a, b) => Some(get(a)?.max(get(b)?)),
     }
 }
 
@@ -975,4 +994,52 @@ pub(crate) fn lower_timing_check<'d>(
     lw.b.switch_to(done);
     lw.b.ret(None);
     (ProcKind::Always, Sensitivity::None, lw.b.finish())
+}
+
+fn strip_conv<'d>(mut e: Expression<'d>) -> Expression<'d> {
+    while e.kind() == sv_lang_kinds::ExpressionKind::Conversion {
+        match e.operands().first() {
+            Some(c) => e = *c,
+            None => break,
+        }
+    }
+    e
+}
+
+/// A canonical text of a path or timing-check condition (`mode`, `!mode`, `a==1`), the form the
+/// SDF side is reduced to as well (32.4).
+pub(crate) fn cond_key(e: Expression<'_>) -> String {
+    use sv_lang::{BinaryOp, UnaryOp};
+    use sv_lang_kinds::ExpressionKind as EK;
+    let e = strip_conv(e);
+    match e.kind() {
+        EK::NamedValue => e
+            .referenced_symbol()
+            .map_or("?".to_string(), |s| s.name().to_string()),
+        EK::UnaryOp => {
+            let inner = e.operands().first().map_or("?".to_string(), |x| cond_key(*x));
+            match e.unary_op() {
+                Some(UnaryOp::LogicalNot | UnaryOp::BitwiseNot) => format!("!{inner}"),
+                _ => format!("?{inner}"),
+            }
+        }
+        EK::BinaryOp => {
+            let ops = e.operands();
+            if ops.len() == 2 {
+                let (a, b) = (cond_key(ops[0]), cond_key(ops[1]));
+                match e.binary_op() {
+                    Some(BinaryOp::Equality | BinaryOp::CaseEquality) => format!("{a}=={b}"),
+                    Some(BinaryOp::Inequality | BinaryOp::CaseInequality) => format!("{a}!={b}"),
+                    _ => "?".to_string(),
+                }
+            } else {
+                "?".to_string()
+            }
+        }
+        EK::IntegerLiteral => e
+            .constant_value()
+            .and_then(|c| c.as_integer().and_then(|i| i.as_i64()))
+            .map_or("?".to_string(), |v| v.to_string()),
+        _ => "?".to_string(),
+    }
 }

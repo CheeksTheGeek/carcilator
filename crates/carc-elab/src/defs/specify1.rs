@@ -3,7 +3,7 @@
 //! variables of the path processes.
 
 use super::*;
-use crate::specify::{expand_delays, Leg, SpecDest, SpecPath, Src, TcCheck, TcEv, const_delay, edge_mask};
+use crate::specify::{cond_key, expand_delays, Leg, SpecDest, SpecPath, Src, TcCheck, TcEv, const_delay, edge_mask};
 use carc_ir::Const;
 use sv_lang::EdgeKind;
 use sv_lang_kinds::ExpressionKind as EK;
@@ -212,6 +212,7 @@ impl<'d> P1<'d> {
                                 Some(Const::Real(-1.0)),
                             );
                             dests.push(SpecDest {
+                                name: osym.name().to_string(),
                                 port,
                                 int,
                                 ty,
@@ -231,6 +232,7 @@ impl<'d> P1<'d> {
                     };
                     let pi = dests[k].paths.len();
                     dests[k].paths.push(SpecPath {
+                        cond_key: cond.map(cond_key),
                         arr,
                         cond,
                         ifnone,
@@ -263,6 +265,9 @@ impl<'d> P1<'d> {
                                     Some(Const::Real(-1.0)),
                                 );
                                 dests[k].srcs.push(Src {
+                                    name: inp
+                                        .referenced_symbol()
+                                        .map_or("?".to_string(), |s| s.name().to_string()),
                                     expr: *inp,
                                     sym,
                                     edge,
@@ -358,7 +363,17 @@ impl<'d> P1<'d> {
                         _ => String::new(),
                     };
                     text.push(format!("{pre}{nm}"));
+                    let edge_txt = match (a.edge, a.edge_descriptors.is_empty()) {
+                        (EdgeKind::PosEdge, _) => "posedge".to_string(),
+                        (EdgeKind::NegEdge, _) => "negedge".to_string(),
+                        (_, false) => a.edge_descriptors.join(","),
+                        (EdgeKind::BothEdges, _) => "edge".to_string(),
+                        _ => String::new(),
+                    };
                     evs.push(TcEv {
+                        name: nm,
+                        edge_txt,
+                        cond_key: a.condition.map(cond_key),
                         expr: e,
                         cond: a.condition,
                         mask,
@@ -408,6 +423,7 @@ impl<'d> P1<'d> {
                 let ktext = format!("{name}({})", text.join(", "));
                 let k = self.infos[di].tchecks.len();
                 self.infos[di].tchecks.push(TcCheck {
+                    cname: name.to_string(),
                     kind,
                     evs,
                     lims,

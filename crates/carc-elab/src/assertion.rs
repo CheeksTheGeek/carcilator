@@ -972,6 +972,14 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     None => v,
                 });
             }
+            // An implication whose antecedent spans several ticks has no single-tick vacuity
+            // value (`vacuous` is None): every tick without a failure is a success of the
+            // attempts in flight or a vacuous one (16.14.1: a vacuous success executes the pass
+            // action), and `emit_actions` runs the pass action on all of them. The reporting
+            // process must therefore run at every such tick.
+            if a.implication && a.vacuous.is_none() && !a.is_cover && a.pass.is_some() {
+                trig = Some(self.b.uint(1, 1));
+            }
         }
         // with `disable iff` the reporting process also runs while attempts are live, to clear them
         // when the condition holds at the tick

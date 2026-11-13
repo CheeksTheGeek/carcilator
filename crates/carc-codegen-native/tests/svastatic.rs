@@ -608,6 +608,74 @@ endmodule
     );
 }
 
+/// IEEE 1800-2023 16.14.1: a vacuous success runs the pass action (default `$assertcontrol`). An
+/// implication whose antecedent is a sequence with a delay (`c ##1 a |-> b`, `c ##[1:2] a |-> b`)
+/// has no single-tick vacuity value, so every tick without a failure runs the pass action. The
+/// static lowering woke its reporting process only for a failure or a match and ran no pass action
+/// on those ticks (v9-vacfix).
+#[test]
+fn sequence_antecedent_implications_run_the_pass_action_on_vacuous_successes() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    const SRC: &str = r#"
+module top;
+  logic clk = 0; always #5 clk = ~clk;
+  int cyc = 0; logic a = 0, b = 0, c = 0;
+  int p1, f1, p2, f2, p3, f3, p4, f4;
+  always @(posedge clk) begin
+    cyc <= cyc + 1;
+    a <= (cyc % 3) == 0; b <= (cyc % 3) == 2; c <= (cyc % 4) == 1;
+  end
+  A1: assert property (@(posedge clk) c ##1 a |-> b) p1++; else f1++;
+  A2: assert property (@(posedge clk) c ##[1:2] a |-> b) p2++; else f2++;
+  A3: assert property (@(posedge clk) c ##1 a |=> b) p3++; else f3++;
+  A4: assert property (@(posedge clk) c ##1 a |-> b) $display("%0t A4 pass", $time); else $display("%0t A4 fail", $time);
+  always @(negedge clk) if (cyc == 12) begin
+    $display("cnt p1=%0d f1=%0d p2=%0d f2=%0d p3=%0d f3=%0d", p1, f1, p2, f2, p3, f3);
+    $finish;
+  end
+endmodule
+"#;
+    let sorted = |s: &str| {
+        let mut v: Vec<&str> = s.lines().filter(|l| !l.starts_with("- ")).collect();
+        v.sort();
+        v.join("\n")
+    };
+    let mut outs = Vec::new();
+    for off in [false, true] {
+        let d = elaborate_src("svvacseq", SRC, off);
+        let want = interp_x(&d);
+        let got = run_generated(&d, "svvacseq");
+        assert_eq!(want.0, got.0);
+        assert_eq!(
+            sorted(&want.1),
+            sorted(&got.1),
+            "native differs from the interpreter (event-kernel lowering: {off})\n{}",
+            want.1
+        );
+        outs.push(want.1);
+    }
+    assert_eq!(
+        sorted(&outs[0]),
+        sorted(&outs[1]),
+        "the static lowering reports differently from the event-kernel lowering"
+    );
+    // every tick is a pass or a fail (the attempts that have not started pass vacuously)
+    let line = outs[0]
+        .lines()
+        .find(|l| l.starts_with("cnt "))
+        .expect("counts");
+    let n = |k: &str| -> u32 {
+        let i = line.find(k).unwrap() + k.len();
+        line[i..].split(' ').next().unwrap().parse().unwrap()
+    };
+    for (p, f) in [("p1=", "f1="), ("p2=", "f2="), ("p3=", "f3=")] {
+        assert!(n(p) > 0, "no pass action ran: {line}");
+        assert_eq!(n(p) + n(f), 12, "a tick ran neither action: {line}");
+    }
+    let a4 = outs[0].lines().filter(|l| l.contains("A4 pass")).count();
+    assert!(a4 > 0, "A4 never passed\n{}", outs[0]);
+}
+
 /// The event-kernel lowering (`CARC_NO_SVA_STATIC`) of an assertion on a latch-gated clock: the
 /// native code must report what the interpreter does (v9-svast2 found it silent).
 #[test]

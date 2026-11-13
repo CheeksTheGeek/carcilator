@@ -1083,3 +1083,23 @@ without comparing the element (102 runs against the interpreter's 1 / 27; LRM 9.
 `CARC_NO_NONIDEM=1`); `Unit::covered` follows chains of constant extracts so a 2-D packed `f[i][j]` read after its write is not mistaken for one (`CARC_NO_DEEP_NEEDED=1`). No benchmark design changes (generated crates byte-identical on E902, C906, EL2, EH1, BlackParrot, OpenPiton).
 Part 2: the premise was wrong, every benchmark design is flattened before `seqconst` runs, so the fold is already per instance (OpenPiton 1x1: 1 130 constants). Finding: that fold costs OpenPiton dhry +2.5 % instructions (5.973 G -> 6.122 G, `CARC_NO_XCONST=1` is the old rule).
 
+
+## XuanTie-C906 at the LRM default: boot, footprint (lane v9-c906)
+
+Full account: `docs/spikes/v9-c906.md`. At this base C906 memcpy is 1.26x Verilator's instructions per iteration (52.5 M against 41.5 M; cmark 1.09x), no longer the 1.75x of v9-bench; the persistent X (8 284 variables
+never reset: VPU, LSU, JTAG DTM) costs 3 % of it (x0 is 50.8 M), the four-state machinery the rest (x0 against two-state: 1.9x), in classes none of which is above 14 %. IPC 1.2 against 2.1 comes from the executed
+footprint (1 378 KB of 64-byte lines against two-state's 645 KB, over the 1 MB L2: 560 M fills from beyond L2 per 101 iterations against 5 M). Two default-on rules remove the **boot** (5.47 G against Verilator's 2.06 G, two-state
+0.66 G): a blocking part-select store of a typed value into one element of a four-state array by an event-driven process writes the element's planes in place (the testbench program loader `mem[i][7:0] = x` went through
+`BitVec` reads, merges and conversions; `CARC_NO_DYNQ_ELEMBITS=1`), and a large four-state array starts as X through a zeroed allocation and a vectorised fill (`filled_vec`; `vec![0xff00u16; N]` is `Vec::extend_with`,
+33.5 M elements at 24 instructions; `CARC_NO_FILLED_VEC=1`). C906 boot 5.47 G -> 1.72 G, memcpy 700 iterations 41.8 G -> 38.1 G (-9.0 %, cycles -12.7 %), cmark +1 -9.1 %, E902 cmark boot -2.6 %, EL2 and EH1 asic neutral,
+stdout identical. Measured and dropped: wire folding (`CARC_GATE=big`) on C906's 477 KB state (units -20 %, instructions +5 %). The steady-state target (default below Verilator) is not met.
+
+## The X-free branch of a clocked unit's arm (lane v9-crun)
+
+Full account: `docs/spikes/v9-crun.md`. At the LRM default every output of every clocked unit paid the four-state wrapper even when nothing the unit touches holds an X (the `crun`/`ccm` arms: per output a snapshot, an
+X-present test and an unknown-plane load before the call, the test again and a plane compare after it, a store check in the fast body, a shadow with `nb`/`xb` tests for a target read after a store). Three default-on rules
+(`CARC_NO_XARM=1`, `CARC_NO_XARM_S=1`, `CARC_NO_XARM_BIT=1`): one test of the X-present bits of the unit's inputs, its stored variables and its NBA shadows; when clear the arm is the two-state arm (fast body inlined with no
+store check, value planes snapshotted and compared, no unknown plane read) and the commit of an arm whose targets are all clean copies the value planes alone; a dispatch bit whose units all have such a branch gets one guard
+over all of them. Probe `v9b_crun_x.sv` 9.76 G -> 6.73 G (two-state 3.86 G). C906 memcpy slope 52.1 -> 48.4 M per iteration (-7.0 %, 1.27x -> 1.18x Verilator at 700 iterations), cmark slope 31.5 -> 29.3 G (**1.01x** Verilator),
+branch misses -27 %, executed footprint 1 346 -> 1 288 KB (arms 562 -> 479 KB); EH1 asic -3.0 % instructions (cycles -6.5 %, noisy), E902 cmark -3.4 %, EL2 -2.1 %; stdout identical. Reducer `xarm` (native == interpreter
+with `CARC_XB_CHECK=1`, off switches, `CARC_XARM_UNSAFE=noguard`). Left: the NBA shadow + `ccm` of units that read a target after storing it (two-state stores through a local).

@@ -343,6 +343,9 @@ struct DualRec {
     tests: Vec<(Option<usize>, String, bool)>,
     /// The fast body as text between the braces (`fuse::unit_body`), for a cluster that inlines it.
     fbody: Option<crate::fuse::UnitBody>,
+    /// The fast body as text between the braces with no scan of the state fields (`fuse::unit_body_text`), for a clocked arm that
+    /// inlines it (lane v9-crun).
+    abody: Option<String>,
 }
 
 /// Writer-set unit marks (lane v9-xram, opt-in: `CARC_UMARK=1`, `CARC_NO_UMARK=1` off): a dual unit step of a cluster with a guarded slow
@@ -710,6 +713,89 @@ fn guard_text(tests: &[String], bit_tests: &BTreeSet<String>) -> String {
         (false, false) => format!("((({}) != 0) || ({}) != 0)", join(&b), join(&o)),
     };
     format!("carcilator_rt::native::quad::xl({c})")
+}
+
+/// The commits of one bit of `ccm` behind one test of the bitmap bits of their targets and shadows (lane v9-crun): when none of the
+/// variables or their shadows may hold an unknown bit every commit copies the value plane alone. `t` is the merged text (one commit
+/// per line); a line that is not a commit of a split target leaves it as it is.
+fn xcommit_guard(t: &str, fast: &HashMap<String, (String, usize)>) -> String {
+    let mut ft = String::new();
+    let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
+    let mut any = false;
+    for l in t.split_inclusive('\n') {
+        if l.trim().is_empty() {
+            continue;
+        }
+        match fast.get(l.trim()) {
+            Some((f, v)) => {
+                let Some((byte, mask)) = crate::fast::xb_byte_mask(*v) else {
+                    return t.to_string();
+                };
+                *bits.entry(byte).or_default() |= mask;
+                ft.push_str(f);
+                any = true;
+            }
+            None => return t.to_string(),
+        }
+    }
+    if !any {
+        return t.to_string();
+    }
+    let g = format!(
+        "carcilator_rt::native::quad::xl((({}) | ({})) != 0)",
+        crate::fast::bm_any("s", "nb", &bits),
+        crate::fast::xb_any("s", &bits)
+    );
+    format!("    if {g} {{\n{t}    }} else {{\n{ft}    }}\n")
+}
+
+/// The arm of dispatch bit `gb` behind one guard over everything its units test, when every one of its (two or more) units has an
+/// X-free branch: the X-free branches run in order when it passes, else the per-unit arms (each with its own guard).
+#[allow(clippy::type_complexity)]
+fn arm_bit_guard(
+    fast: &HashMap<usize, (bool, usize, Vec<(Option<usize>, String, bool)>, String)>,
+    on: bool,
+    gb: usize,
+    t: String,
+) -> String {
+    match fast.get(&gb) {
+        Some((true, n, tests, ft)) if on && *n >= 2 => {
+            format!("if {} {{ {t} }} else {{ {ft} }}", merged_guard(tests))
+        }
+        _ => t,
+    }
+}
+
+/// [`guard_text`] with the bitmap-bit tests of top variables merged by 8-byte word of the bitmap: one masked `u64` load per word.
+fn merged_guard(tests: &[(Option<usize>, String, bool)]) -> String {
+    let mut bits: BTreeMap<usize, u8> = BTreeMap::new();
+    let mut rest: Vec<String> = Vec::new();
+    let mut bit_tests: BTreeSet<String> = BTreeSet::new();
+    for (v, t, isbit) in tests {
+        if let Some(v) = v
+            && *isbit
+            && crate::fast::xb_test("s", *v).as_ref() == Some(t)
+            && let Some((byte, mask)) = crate::fast::xb_byte_mask(*v)
+        {
+            *bits.entry(byte).or_default() |= mask;
+        } else {
+            if !rest.contains(t) {
+                rest.push(t.clone());
+            }
+            if *isbit {
+                bit_tests.insert(t.clone());
+            }
+        }
+    }
+    if !bits.is_empty() {
+        let merged = crate::fast::xb_any("s", &bits);
+        bit_tests.insert(merged.clone());
+        rest.insert(0, merged);
+    }
+    if rest.is_empty() {
+        return "false".to_string();
+    }
+    guard_text(&rest, &bit_tests)
 }
 
 /// `CARC_XSPEC_STATS=2`: a unit with only a four-state body counts its entries (`xs_hit(id, true)`,
@@ -2308,6 +2394,15 @@ fn plan_with(
                                 // an unknown value although every input is known
                                 bail: ftext.contains(&format!("{name}_s(s); return;")),
                                 tests: recs,
+                                abody: (!ftext.contains("pend_warn("))
+                                    .then(|| {
+                                        crate::fuse::unit_body_text(
+                                            &ftext,
+                                            &format!("{name}_f"),
+                                            di,
+                                        )
+                                    })
+                                    .flatten(),
                                 // (the call of the four-state body that a fast body that can leave makes becomes the
                                 // abandonment of the cluster's fast branch where the body is inlined)
                                 // A body inlined into a cluster runs instead of the `{name}_f` function, so it
@@ -3689,6 +3784,11 @@ fn plan_with(
                             slen: 0,
                             bail,
                             tests: recs,
+                            abody: (!ftext.contains("pend_warn("))
+                                .then(|| {
+                                    crate::fuse::unit_body_text(&ftext, &format!("{uname}_f"), di)
+                                })
+                                .flatten(),
                             fbody: crate::fuse::unit_body(
                                 &ftext.replace(
                                     &format!("{uname}_s(s); return;"),
@@ -4403,7 +4503,28 @@ fn plan_with(
                     let _ = writeln!(inits, "            v{i}: [{einit}; {}],", a.len);
                 } else {
                     let _ = writeln!(fields, "    pub v{i}: Vec<{}>,", tyd(a.ew));
-                    let _ = writeln!(inits, "            v{i}: vec![{einit}; {}],", a.len);
+                    // a non-zero integer fill (a four-state array starts as X): zeroed allocation and a vectorised fill
+                    // (`carcilator_rt::native::filled_vec`), not `Vec::extend_with` element by element
+                    let int_fill = einit.starts_with("0x")
+                        && !einit.starts_with("0x0u")
+                        && ["u8", "u16", "u32", "u64", "u128"]
+                            .iter()
+                            .any(|t| einit.ends_with(t));
+                    if int_fill && std::env::var_os("CARC_NO_FILLED_VEC").is_none() {
+                        // reducer instrument (`tests/xspec.rs`): the fill is dropped, the elements start as zero
+                        let fill = if std::env::var_os("CARC_FILLED_VEC_UNSAFE").is_some() {
+                            "Default::default()".to_string()
+                        } else {
+                            einit.clone()
+                        };
+                        let _ = writeln!(
+                            inits,
+                            "            v{i}: carcilator_rt::native::filled_vec({fill}, {}),",
+                            a.len
+                        );
+                    } else {
+                        let _ = writeln!(inits, "            v{i}: vec![{einit}; {}],", a.len);
+                    }
                 }
                 if nba_vars.get(&di).is_some_and(|s| s.contains(&i)) {
                     // wide elements queue (position, value, mask) as limb arrays
@@ -6419,8 +6540,10 @@ fn plan_with(
             && crate::fast::qsplit_w(v).is_some_and(|w| w <= crate::fast::MAX_QUAD)
             && crate::fast::xb_gate("s", v).is_some()
     };
+    // (set while the arm's X-free text is built: the outputs are known to be X-free, so the two-state snapshot and compare)
+    let wrap_fast = std::cell::Cell::new(false);
     let wrap_snap = |v: usize| -> String {
-        if wrap_q(v) && probe_floor("nowrapx") {
+        if wrap_q(v) && (probe_floor("nowrapx") || wrap_fast.get()) {
             format!("let bq{v} = s.qv{v}; ")
         } else if wrap_q(v) {
             let g = crate::fast::xb_gate("s", v).unwrap_or_default();
@@ -6432,7 +6555,7 @@ fn plan_with(
         }
     };
     let wrap_ne = |v: usize| -> String {
-        if wrap_q(v) && probe_floor("nowrapx") {
+        if wrap_q(v) && (probe_floor("nowrapx") || wrap_fast.get()) {
             format!("(s.qv{v} != bq{v})")
         } else if wrap_q(v) {
             let g = crate::fast::xb_gate("s", v).unwrap_or_default();
@@ -11200,6 +11323,16 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     let clk_words_n = clk_words;
     let mut arm_run: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
     let mut arm_commit: Vec<Vec<(usize, String)>> = vec![Vec::new(); clk_words_n];
+    // lane v9-crun: per dispatch bit, whether every unit of the arm has an X-free branch, how many, the union of their guard tests and
+    // the X-free branches in order (`CARC_NO_XARM_BIT=1` leaves the per-unit guards alone)
+    #[allow(clippy::type_complexity)]
+    let mut arm_fast: HashMap<
+        usize,
+        (bool, usize, Vec<(Option<usize>, String, bool)>, String),
+    > = HashMap::new();
+    let xarm_bit = std::env::var_os("CARC_NO_XARM_BIT").is_none();
+    // lane v9-crun: the commit line of a split two-plane target (trimmed) -> its value-plane-only line and the variable
+    let mut commit_fast: HashMap<String, (String, usize)> = HashMap::new();
     // Array targets committed by the end of their writer's own dispatch arm instead of the second
     // pass (`ccm`): the array has one writer unit, which is the only clocked unit reading it, and
     // no event-driven code writes it. The queue still holds the writes until the unit returns, so
@@ -11274,6 +11407,57 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         };
         &d.defs[dfn].bodies[bid]
     };
+    let xarm_on = std::env::var_os("CARC_NO_XARM").is_none();
+    let xarm_ops: usize = std::env::var("CARC_XARM_OPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(150);
+    // `CARC_XARM_UNSAFE=noguard` (generation time, UNSOUND, for the reducer that proves it sees the defect): the store checks are
+    // cut but the stored variables do not join the guard
+    let xarm_noguard = std::env::var("CARC_XARM_UNSAFE").is_ok_and(|x| x == "noguard");
+    // (tests of the guard, the shadows whose `nb` bit joins it, fast body) of the arm of unit `ukey`, when it has an X-free branch
+    #[allow(clippy::type_complexity)]
+    let xarm_fast = |ukey: &(usize, usize),
+                     in_top: bool,
+                     plain: bool|
+     -> Option<(Vec<(Option<usize>, String, bool)>, BTreeSet<usize>, String)> {
+        if !xarm_on || !in_top || !plain || split_units.contains_key(ukey) {
+            return None;
+        }
+        let r = dual_info.get(ukey)?;
+        let fb = r.abody.as_ref().filter(|_| !r.bail)?;
+        if unit_text.get(ukey).is_none_or(|(_, n)| *n > xarm_ops) {
+            return None;
+        }
+        let marks = crate::fast::xmarked(fb);
+        // every stored variable needs a bit of the bitmap
+        if !marks
+            .iter()
+            .all(|v| crate::fast::xb_byte_mask(*v).is_some())
+        {
+            return None;
+        }
+        let nbv: BTreeSet<usize> = crate::fast::nbmarked(fb)
+            .into_iter()
+            .filter(|v| crate::fast::xb_byte_mask(*v).is_some())
+            .collect();
+        let mut tests = r.tests.clone();
+        if !xarm_noguard {
+            for v in &marks {
+                if let Some(t) = crate::fast::xb_test("s", *v)
+                    && !tests.iter().any(|x| x.1 == t)
+                {
+                    tests.push((Some(*v), t, true));
+                }
+            }
+        }
+        let body = crate::fuse::rewrite(
+            &crate::fast::strip_nbmarks(&crate::fast::strip_xmarks(fb, &marks), &nbv),
+            &HashMap::new(),
+            &format!("ux{}_{}", ukey.0, ukey.1),
+        );
+        Some((tests, nbv, body))
+    };
     let mut gp = crate::sparse::Groups::new(mgroups.len());
     for (gi, (gtrigs, gunits)) in mgroups.iter().enumerate() {
         let mut cond: Vec<String> = gtrigs
@@ -11335,151 +11519,159 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         let mut gbits: Vec<usize> = Vec::new();
         for u in gunits {
             let i = &insts[&u.inst];
-            // Blocking (and direct) stores of the unit that comb steps read set their dirty bits.
-            let mut wrap_pre = String::new();
-            let mut wrap_post = String::new();
-            // the scalar outputs of the unit with their marks (branch-free case), for `wrap_any`
-            let mut wrap_vars: Vec<(usize, MarkParts)> = Vec::new();
-            if dirty_readers.is_some()
-                && let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index()))
-            {
-                let mut seen = BTreeSet::new();
-                for (_, v, _, nba, _) in wr {
-                    let m = marks_for(*v, None);
-                    if *nba || m.is_empty() || !seen.insert(*v) {
-                        continue;
-                    }
-                    if is_arr(*v) {
-                        let _ = write!(wrap_post, " {m}");
-                    } else if cl_bf {
-                        // an output in one of the unit's blocks is compared with its block
-                        let blocked = !wrap_q(*v)
-                            && var_block.get(v).is_some_and(|(k, _)| {
-                                unit_blocks
-                                    .get(&(i.def.index(), u.unit.index()))
-                                    .is_some_and(|ks| ks.contains(k))
-                            });
-                        if !blocked {
-                            wrap_pre.push_str(&wrap_snap(*v));
+            // Blocking (and direct) stores of the unit that comb steps read set their dirty bits. Built twice for a unit whose
+            // arm has an X-free branch (`fastv`: the snapshots and compares of the two-state arm, lane v9-crun).
+            let mk_wrap = |fastv: bool| -> (String, String) {
+                wrap_fast.set(fastv);
+                let mut wrap_pre = String::new();
+                let mut wrap_post = String::new();
+                // the scalar outputs of the unit with their marks (branch-free case), for `wrap_any`
+                let mut wrap_vars: Vec<(usize, MarkParts)> = Vec::new();
+                if dirty_readers.is_some()
+                    && let Some((_, wr)) = fn_io.get(&(i.def.index(), u.unit.index()))
+                {
+                    let mut seen = BTreeSet::new();
+                    for (_, v, _, nba, _) in wr {
+                        let m = marks_for(*v, None);
+                        if *nba || m.is_empty() || !seen.insert(*v) {
+                            continue;
                         }
-                        wrap_vars.push((*v, marks_parts(*v, None)));
-                    } else {
-                        wrap_pre.push_str(&wrap_snap(*v));
-                        let ne = wrap_ne(*v);
-                        let _ = write!(wrap_post, " if {ne} {{ {m} }}");
+                        if is_arr(*v) {
+                            let _ = write!(wrap_post, " {m}");
+                        } else if cl_bf {
+                            // an output in one of the unit's blocks is compared with its block
+                            let blocked = !wrap_q(*v)
+                                && var_block.get(v).is_some_and(|(k, _)| {
+                                    unit_blocks
+                                        .get(&(i.def.index(), u.unit.index()))
+                                        .is_some_and(|ks| ks.contains(k))
+                                });
+                            if !blocked {
+                                wrap_pre.push_str(&wrap_snap(*v));
+                            }
+                            wrap_vars.push((*v, marks_parts(*v, None)));
+                        } else {
+                            wrap_pre.push_str(&wrap_snap(*v));
+                            let ne = wrap_ne(*v);
+                            let _ = write!(wrap_post, " if {ne} {{ {m} }}");
+                        }
                     }
                 }
-            }
-            if !wrap_vars.is_empty() {
-                if wrap_any && wrap_vars.len() >= 2 {
-                    // One changed flag per set of outputs with the same marks, one test of
-                    // "anything changed" (the mask arithmetic is skipped when nothing did), and
-                    // one OR per dirty word instead of one per output.
-                    let mut grp: BTreeMap<&BTreeMap<(&'static str, usize), u64>, Vec<usize>> =
-                        BTreeMap::new();
-                    for (v, parts) in &wrap_vars {
-                        grp.entry(parts).or_default().push(*v);
-                    }
-                    let mut flags = String::new();
-                    let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
-                    // the unit's blocks: one snapshot before the call, one compare after it
-                    let ukey = (i.def.index(), u.unit.index());
-                    let in_block = |v: &usize| -> Option<(usize, u32)> {
-                        if wrap_q(*v) {
-                            return None;
+                if !wrap_vars.is_empty() {
+                    if wrap_any && wrap_vars.len() >= 2 {
+                        // One changed flag per set of outputs with the same marks, one test of
+                        // "anything changed" (the mask arithmetic is skipped when nothing did), and
+                        // one OR per dirty word instead of one per output.
+                        let mut grp: BTreeMap<&BTreeMap<(&'static str, usize), u64>, Vec<usize>> =
+                            BTreeMap::new();
+                        for (v, parts) in &wrap_vars {
+                            grp.entry(parts).or_default().push(*v);
                         }
-                        var_block.get(v).copied().filter(|(k, _)| {
-                            unit_blocks.get(&ukey).is_some_and(|ks| ks.contains(k))
-                        })
-                    };
-                    let mut used_blocks: BTreeSet<usize> = BTreeSet::new();
-                    for vs in grp.values() {
-                        for v in vs {
-                            if let Some((k, _)) = in_block(v) {
-                                used_blocks.insert(k);
+                        let mut flags = String::new();
+                        let mut terms: BTreeMap<(&str, usize), Vec<String>> = BTreeMap::new();
+                        // the unit's blocks: one snapshot before the call, one compare after it
+                        let ukey = (i.def.index(), u.unit.index());
+                        let in_block = |v: &usize| -> Option<(usize, u32)> {
+                            if wrap_q(*v) {
+                                return None;
                             }
-                        }
-                    }
-                    for &k in &used_blocks {
-                        let b = &blocks[k];
-                        let first = b.vars[0].0;
-                        let n = b.size();
-                        let _ = write!(
-                            wrap_pre,
-                            "let ub{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); "
-                        );
-                        let _ = write!(
-                            flags,
-                            "let ua{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); let um{k} = carcilator_rt::native::track::diff(&ub{k}, &ua{k}); "
-                        );
-                    }
-                    for (gi, (parts, vs)) in grp.iter().enumerate() {
-                        let mut cmp: Vec<String> = Vec::new();
-                        let mut bits: BTreeMap<usize, u64> = BTreeMap::new();
-                        for v in vs {
-                            match in_block(v) {
-                                Some((k, off)) => {
-                                    let n = u64::from(crate::fast::tbits(nat_top[v]) / 8);
-                                    *bits.entry(k).or_default() |= ((1u64 << n) - 1) << off;
+                            var_block.get(v).copied().filter(|(k, _)| {
+                                unit_blocks.get(&ukey).is_some_and(|ks| ks.contains(k))
+                            })
+                        };
+                        let mut used_blocks: BTreeSet<usize> = BTreeSet::new();
+                        for vs in grp.values() {
+                            for v in vs {
+                                if let Some((k, _)) = in_block(v) {
+                                    used_blocks.insert(k);
                                 }
-                                None => cmp.push(format!("({})", wrap_ne(*v))),
                             }
                         }
-                        for (k, m) in &bits {
-                            cmp.push(format!("((um{k} & {m:#x}u64) != 0)"));
+                        for &k in &used_blocks {
+                            let b = &blocks[k];
+                            let first = b.vars[0].0;
+                            let n = b.size();
+                            let _ = write!(
+                                wrap_pre,
+                                "let ub{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); "
+                            );
+                            let _ = write!(
+                                flags,
+                                "let ua{k}: [u8; {n}] = carcilator_rt::native::track::snap(&s.v{first}); let um{k} = carcilator_rt::native::track::diff(&ub{k}, &ua{k}); "
+                            );
                         }
-                        let _ = write!(flags, "let uf{gi} = {}; ", cmp.join(" | "));
-                        for ((k, w), m) in parts.iter() {
-                            terms
-                                .entry((*k, *w))
-                                .or_default()
-                                .push(format!("(uc{gi} & {m:#x}u64)"));
+                        for (gi, (parts, vs)) in grp.iter().enumerate() {
+                            let mut cmp: Vec<String> = Vec::new();
+                            let mut bits: BTreeMap<usize, u64> = BTreeMap::new();
+                            for v in vs {
+                                match in_block(v) {
+                                    Some((k, off)) => {
+                                        let n = u64::from(crate::fast::tbits(nat_top[v]) / 8);
+                                        *bits.entry(k).or_default() |= ((1u64 << n) - 1) << off;
+                                    }
+                                    None => cmp.push(format!("({})", wrap_ne(*v))),
+                                }
+                            }
+                            for (k, m) in &bits {
+                                cmp.push(format!("((um{k} & {m:#x}u64) != 0)"));
+                            }
+                            let _ = write!(flags, "let uf{gi} = {}; ", cmp.join(" | "));
+                            for ((k, w), m) in parts.iter() {
+                                terms
+                                    .entry((*k, *w))
+                                    .or_default()
+                                    .push(format!("(uc{gi} & {m:#x}u64)"));
+                            }
                         }
-                    }
-                    let any: Vec<String> = (0..grp.len()).map(|g| format!("uf{g}")).collect();
-                    let mut body = String::new();
-                    for gi in 0..grp.len() {
-                        let _ = write!(body, "let uc{gi} = (uf{gi} as u64).wrapping_neg(); ");
-                    }
-                    for kind in ["dm", "um", "lm", "cm", "om", "tg"] {
-                        for ((k, w), t) in terms.iter().filter(|((k, _), _)| *k == kind) {
-                            let _ = write!(body, "s.{k}[{w}] |= {}; ", t.join(" | "));
+                        let any: Vec<String> = (0..grp.len()).map(|g| format!("uf{g}")).collect();
+                        let mut body = String::new();
+                        for gi in 0..grp.len() {
+                            let _ = write!(body, "let uc{gi} = (uf{gi} as u64).wrapping_neg(); ");
                         }
-                    }
-                    // `CARC_PROF_UNITS=1`: runs of this unit in which an output changed (`UCHG`)
-                    let uchg = match clk_bit.get(&ukey) {
-                        Some(b) if std::env::var_os("CARC_PROF_UNITS").is_some() => {
-                            format!("uchg({b}); ")
+                        for kind in ["dm", "um", "lm", "cm", "om", "tg"] {
+                            for ((k, w), t) in terms.iter().filter(|((k, _), _)| *k == kind) {
+                                let _ = write!(body, "s.{k}[{w}] |= {}; ", t.join(" | "));
+                            }
                         }
-                        _ => String::new(),
-                    };
-                    let _ = write!(
-                        wrap_post,
-                        " {{ {flags}if {} {{ {uchg}{body}}} }}",
-                        any.join(" | ")
-                    );
-                } else {
-                    let uchg1 = match clk_bit.get(&(i.def.index(), u.unit.index())) {
-                        Some(b) if std::env::var_os("CARC_PROF_UNITS").is_some() => {
-                            format!(" if ch != 0 {{ uchg({b}); }}")
-                        }
-                        _ => String::new(),
-                    };
-                    for (v, parts) in &wrap_vars {
+                        // `CARC_PROF_UNITS=1`: runs of this unit in which an output changed (`UCHG`)
+                        let uchg = match clk_bit.get(&ukey) {
+                            Some(b) if std::env::var_os("CARC_PROF_UNITS").is_some() => {
+                                format!("uchg({b}); ")
+                            }
+                            _ => String::new(),
+                        };
                         let _ = write!(
                             wrap_post,
-                            " {{ let ch = (({}) as u64).wrapping_neg();{}{uchg1} }}",
-                            wrap_ne(*v),
-                            bf_marks(parts)
+                            " {{ {flags}if {} {{ {uchg}{body}}} }}",
+                            any.join(" | ")
                         );
+                    } else {
+                        let uchg1 = match clk_bit.get(&(i.def.index(), u.unit.index())) {
+                            Some(b) if std::env::var_os("CARC_PROF_UNITS").is_some() => {
+                                format!(" if ch != 0 {{ uchg({b}); }}")
+                            }
+                            _ => String::new(),
+                        };
+                        for (v, parts) in &wrap_vars {
+                            let _ = write!(
+                                wrap_post,
+                                " {{ let ch = (({}) as u64).wrapping_neg();{}{uchg1} }}",
+                                wrap_ne(*v),
+                                bf_marks(parts)
+                            );
+                        }
                     }
                 }
-            }
+                wrap_fast.set(false);
+                (wrap_pre, wrap_post)
+            };
+            let (wrap_pre, wrap_post) = mk_wrap(false);
             let inner = if wrap_pre.is_empty() && wrap_post.is_empty() {
                 call(u)
             } else {
                 format!("{{ {wrap_pre}{}{wrap_post} }}", call(u))
             };
+            let plain_inner = inner.clone();
             let prof_gen = std::env::var_os("CARC_PROF_GEN").is_some();
             let ukey = (i.def.index(), u.unit.index());
             // `CARC_PROF_UNITS=1`: a change at the commit of one of the unit's targets counts the run once
@@ -11548,7 +11740,29 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             } else {
                 inner
             };
-            let mut pending_arm: Option<(usize, String, String)> = None;
+            // The X-free branch of the arm (lane v9-crun, `CARC_NO_XARM=1` off): one test of the X-present bits of everything the
+            // unit reads and every variable it stores; when they are all clear every store of the fast body stores known bits into
+            // a zero unknown plane, so the branch is the two-state arm (the unit's fast body inlined with no store check, the
+            // value planes snapshotted and compared, no unknown plane read). Otherwise the arm runs as before.
+            let xarm = xarm_fast(&ukey, u.inst == top, gd && inner == plain_inner).map(
+                |(tests, nbv, body)| {
+                    let (fpre, fpost) = mk_wrap(true);
+                    // (`CARC_XSPEC_STATS`: the runs of the X-free branch count as fast runs of the unit, the wrapper counts the others)
+                    let hit = if std::env::var_os("CARC_XSPEC_STATS").is_some() {
+                        format!("carcilator_rt::native::quad::xs_hit({}, false); ", ukey.1)
+                    } else {
+                        String::new()
+                    };
+                    let fast_inner = format!(
+                        "{{ {hit}{fpre}'ux{}_{}: {{\n{body}}} {fpost} }}",
+                        ukey.0, ukey.1
+                    );
+                    (tests, nbv, fast_inner)
+                },
+            );
+            type XArm = (Vec<(Option<usize>, String, bool)>, BTreeSet<usize>, String);
+            let mut pending_arm: Option<(usize, String, String, Option<XArm>)> = None;
+            let mut ucopy_vs: Vec<(String, usize)> = Vec::new();
             if gd {
                 // run from the dispatch of the unit's `cm` word; the unit's bit is cleared there
                 let b = clk_bit[&ukey];
@@ -11571,7 +11785,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 } else {
                     String::new()
                 };
-                pending_arm = Some((b, format!("{cdecl}{cnt}{ucnt}"), inner.clone()));
+                pending_arm = Some((b, format!("{cdecl}{cnt}{ucnt}"), inner.clone(), xarm));
                 gbits.push(b);
             } else {
                 match clk_bit.get(&ukey) {
@@ -11670,9 +11884,8 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                     )
                                 );
                             } else if cl_bf {
-                                let _ = writeln!(
-                                    out,
-                                    "            {{ let ch = (({}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{}{} }}",
+                                let line = format!(
+                                    "            {{ let ch = (({}) as u64).wrapping_neg(); {full}.v{v} = {full}.n{v};{}{} }}\n",
                                     ne_txt(
                                         wide_v,
                                         &format!("{full}.v{v}"),
@@ -11681,6 +11894,26 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                     bf_marks_g(&marks_parts(*v, None), *v),
                                     uchg_stmt(ukey, "ch != 0")
                                 );
+                                // The commit of a split two-plane target when neither the variable nor its shadow holds an unknown
+                                // bit (lane v9-crun): the value planes alone. `ccm` runs it behind one test of the bitmap bits of
+                                // the arm's targets (`xcommit_guard`).
+                                if gd
+                                    && xarm_on
+                                    && full == "s"
+                                    && !wide_v
+                                    && crate::fast::qsplit_w(*v).is_some_and(|w| {
+                                        w <= crate::fast::MAX_QUAD && crate::fast::nshadow_split(w)
+                                    })
+                                    && crate::fast::xb_byte_mask(*v).is_some()
+                                {
+                                    let fast = format!(
+                                        "            {{ let ch = ((s.qv{v} != s.nv{v}) as u64).wrapping_neg(); s.qv{v} = s.nv{v};{}{} }}\n",
+                                        bf_marks_g(&marks_parts(*v, None), *v),
+                                        uchg_stmt(ukey, "ch != 0")
+                                    );
+                                    commit_fast.insert(line.trim().to_string(), (fast, *v));
+                                }
+                                out.push_str(&line);
                             } else {
                                 let _ = writeln!(
                                     out,
@@ -11705,6 +11938,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                                 && std::env::var_os("CARC_OLD_COPYIN").is_none()
                             {
                                 let _ = write!(ucopy, "{full}.n{v} = {full}.v{v}; ");
+                                ucopy_vs.push((full.clone(), *v));
                             } else {
                                 let _ = writeln!(gcopy, "            {full}.n{v} = {full}.v{v};");
                             }
@@ -11712,8 +11946,85 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                     }
                 }
             }
-            if let Some((b, pre, inner)) = pending_arm.take() {
-                arm_run[b / 64].push((b % 64, format!("{{ {pre}{ucopy}{inner}{uinline} }}")));
+            if let Some((b, pre, inner, xarm)) = pending_arm.take() {
+                // the X-free branch: the guard also tests the bitmap bits of the shadows the unit copies in and stores into (`nb`,
+                // `xb`), so the copy-in is the value plane alone and the shadow-X check of a store is gone
+                let xtext = xarm.and_then(|(mut tests, nbv, fast_inner)| {
+                    let mut nbits: BTreeMap<usize, u8> = BTreeMap::new();
+                    let mut nb_vars: BTreeSet<usize> = nbv.clone();
+                    let mut ucopy_f = String::new();
+                    for (full, v) in &ucopy_vs {
+                        let split = full == "s"
+                            && crate::fast::qsplit_w(*v)
+                                .is_some_and(|w| w <= crate::fast::MAX_QUAD && crate::fast::nshadow_split(w))
+                            && crate::fast::xb_byte_mask(*v).is_some();
+                        if !split {
+                            return None;
+                        }
+                        if let Some((byte, mask)) = crate::fast::xb_byte_mask(*v) {
+                            *nbits.entry(byte).or_default() |= mask;
+                        }
+                        nb_vars.insert(*v);
+                        let _ = write!(ucopy_f, "s.nv{v} = s.qv{v}; ");
+                    }
+                    for v in &nbv {
+                        if let Some((byte, mask)) = crate::fast::xb_byte_mask(*v) {
+                            *nbits.entry(byte).or_default() |= mask;
+                        }
+                    }
+                    if !nbits.is_empty() && !xarm_noguard {
+                        let t = crate::fast::bm_any("s", "nb", &nbits);
+                        tests.push((None, t, true));
+                        // (the same bits of `xb`, for a copy-in that moves the unknown plane)
+                        for v in nb_vars {
+                            if let Some(t) = crate::fast::xb_test("s", v)
+                                && !tests.iter().any(|x| x.1 == t)
+                            {
+                                tests.push((Some(v), t, true));
+                            }
+                        }
+                    }
+                    let guard = merged_guard(&tests);
+                    // the guard has already seen the unit's inputs: its four-state body is called directly (the wrapper would test
+                    // them again and inline the fast body a second time) (`CARC_NO_XARM_S=1` keeps the wrapper)
+                    let slow = if std::env::var_os("CARC_NO_XARM_S").is_none() {
+                        inner.replacen(
+                            &format!("u{}_{}(s);", ukey.0, ukey.1),
+                            &format!("u{}_{}_s(s);", ukey.0, ukey.1),
+                            1,
+                        )
+                    } else {
+                        inner.clone()
+                    };
+                    Some((
+                        format!(
+                            "if {guard} {{ {ucopy}{slow}{uinline} }} else {{ {ucopy_f}{fast_inner}{uinline} }}"
+                        ),
+                        tests,
+                        format!("{ucopy_f}{fast_inner}{uinline}"),
+                    ))
+                });
+                // (the arm of the whole bit has its own guard when every unit of the bit has an X-free branch: `arm_bit_guard`)
+                let ent = arm_fast
+                    .entry(b)
+                    .or_insert((true, 0, Vec::new(), String::new()));
+                match xtext {
+                    Some((t, tests, fast_only)) => {
+                        arm_run[b / 64].push((b % 64, format!("{{ {pre}{t} }}")));
+                        ent.1 += 1;
+                        for x in tests {
+                            if !ent.2.iter().any(|y| y.1 == x.1) {
+                                ent.2.push(x);
+                            }
+                        }
+                        let _ = write!(ent.3, "{{ {pre}{fast_only} }}");
+                    }
+                    None => {
+                        ent.0 = false;
+                        arm_run[b / 64]
+                            .push((b % 64, format!("{{ {pre}{ucopy}{inner}{uinline} }}")));
+                    }
+                }
             }
             if gd && !ucommit.is_empty() {
                 let b = clk_bit[&ukey];
@@ -11851,6 +12162,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             // the instructions, at -O0). `CARC_NO_CRUN_OUTLINE=1` keeps the arms in the dispatch.
             let mut arms = String::new();
             for (b, t) in merge_arms(&arm_run[w]) {
+                let t = arm_bit_guard(&arm_fast, xarm_bit, w * 64 + b, t);
                 if outline_arms && t.len() > outline_bytes {
                     let _ = write!(
                         code,
@@ -11883,6 +12195,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 let mut merged = merge_arms(&arm_run[w]);
                 merged.sort_by_key(|(b, _)| *b);
                 for (b, t) in merged {
+                    let t = arm_bit_guard(&arm_fast, xarm_bit, w * 64 + b, t);
                     let bit = 1u64 << b;
                     armed |= bit;
                     let rn = if rn_mask & bit != 0 {
@@ -11917,6 +12230,7 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
                 let mut merged = merge_commit_arms(&arm_commit[w]);
                 merged.sort_by_key(|(b, _)| *b);
                 for (b, t) in merged {
+                    let t = xcommit_guard(&t, &commit_fast);
                     let _ = writeln!(body, "    if m & {:#x}u64 != 0 {{\n{t}    }}", 1u64 << b);
                 }
                 let _ = write!(
@@ -11926,7 +12240,12 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             } else {
                 let arms: String = merge_commit_arms(&arm_commit[w])
                     .iter()
-                    .map(|(b, t)| format!("            {b} => {{\n{t}            }}\n"))
+                    .map(|(b, t)| {
+                        format!(
+                            "            {b} => {{\n{}            }}\n",
+                            xcommit_guard(t, &commit_fast)
+                        )
+                    })
                     .collect();
                 let _ = write!(
                     code,

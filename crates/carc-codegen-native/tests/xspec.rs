@@ -2360,6 +2360,64 @@ fn four_state_edge_samples_read_one_plane_while_the_unknown_bit_is_clear() {
     );
 }
 
+
+/// lane v9-xsched: a trigger on a bit that is a copy of a four-state bit (a gate output copied through a bus, a port) samples the
+/// source, so the clocked groups of the copies merge with the source's and the copy units leave the schedule when nothing else reads
+/// them (`carc_schedule::bitfwd` followed two-state chains only). A two-state copy of the clock (X and Z become 0) is not a copy: it keeps
+/// its own edges, and the data reader of the copies keeps its copy units. `CARC_NO_BITFWD_X=1` (generation time) keeps one trigger per copy.
+#[test]
+fn triggers_on_copies_of_four_state_bits_sample_the_source() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::remove_var("CARC_NO_BITFWD_X");
+    }
+    let name = "xbitfwd";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source().matches("let xg = ").count();
+    unsafe { std::env::set_var("CARC_NO_BITFWD_X", "1") };
+    let got_off = run_generated(&d, "xoff_bitfwd");
+    let off = last_source().matches("let xg = ").count();
+    unsafe { std::env::remove_var("CARC_NO_BITFWD_X") };
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: the output has no X and Z:\n{}",
+        got.1
+    );
+    assert!(
+        on > 0 && on + 3 <= off,
+        "four-state copies still sampled: {on} samples with the rule, {off} without"
+    );
+}
+
+/// Without the readers of the copy tested (`CARC_BITFWD_X_UNSAFE=dropall`, unsound: the copy units of four-state bits leave the schedule
+/// although the data reader still reads them) the reader sees a stale copy: the reducer must see it.
+#[test]
+fn dropping_four_state_bit_copies_that_are_read_fails_the_bit_copy_reducer() {
+    let _env = env_lock();
+    let name = "xbitfwd";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_BITFWD_X_UNSAFE", "dropall");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xdrop_bitfwd");
+    unsafe { std::env::remove_var("CARC_BITFWD_X_UNSAFE") };
+    assert_ne!(want, got, "{name}: dropping the copies changed nothing");
+}
+
 /// Number of `f<k> |= ..` statements of the generated source: the change flags the comb clusters test at their boundaries.
 fn change_flag_tests(src: &str) -> usize {
     let toks: Vec<&str> = src.split_whitespace().collect();
@@ -2538,63 +2596,6 @@ fn array_reports_compare_eight_elements_at_a_time() {
     ] {
         assert!(chunked.contains(line), "no resume of `{line}`: {chunked}");
     }
-}
-
-/// lane v9-xsched: a trigger on a bit that is a copy of a four-state bit (a gate output copied through a bus, a port) samples the
-/// source, so the clocked groups of the copies merge with the source's and the copy units leave the schedule when nothing else reads
-/// them (`carc_schedule::bitfwd` followed two-state chains only). A two-state copy of the clock (X and Z become 0) is not a copy: it keeps
-/// its own edges, and the data reader of the copies keeps its copy units. `CARC_NO_BITFWD_X=1` (generation time) keeps one trigger per copy.
-#[test]
-fn triggers_on_copies_of_four_state_bits_sample_the_source() {
-    let _env = env_lock();
-    // SAFETY: the tests of this binary hold `env_lock`.
-    unsafe {
-        std::env::set_var("CARC_XB_CHECK", "1");
-        std::env::remove_var("CARC_NO_BITFWD_X");
-    }
-    let name = "xbitfwd";
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
-    let d = elaborate_with(&path, true, false);
-    let want = interp_x(&d);
-    let got = run_generated(&d, name);
-    let on = last_source().matches("let xg = ").count();
-    unsafe { std::env::set_var("CARC_NO_BITFWD_X", "1") };
-    let got_off = run_generated(&d, "xoff_bitfwd");
-    let off = last_source().matches("let xg = ").count();
-    unsafe { std::env::remove_var("CARC_NO_BITFWD_X") };
-    assert_eq!(want, got, "{name}: native differs from the interpreter");
-    assert_eq!(
-        want, got_off,
-        "{name}: native (switch off) differs from the interpreter"
-    );
-    assert!(
-        got.1.contains('x') && got.1.contains('z'),
-        "{name}: the output has no X and Z:\n{}",
-        got.1
-    );
-    assert!(
-        on > 0 && on + 3 <= off,
-        "four-state copies still sampled: {on} samples with the rule, {off} without"
-    );
-}
-
-/// Without the readers of the copy tested (`CARC_BITFWD_X_UNSAFE=dropall`, unsound: the copy units of four-state bits leave the schedule
-/// although the data reader still reads them) the reader sees a stale copy: the reducer must see it.
-#[test]
-fn dropping_four_state_bit_copies_that_are_read_fails_the_bit_copy_reducer() {
-    let _env = env_lock();
-    let name = "xbitfwd";
-    // SAFETY: the tests of this binary hold `env_lock`.
-    unsafe {
-        std::env::remove_var("CARC_XB_CHECK");
-        std::env::set_var("CARC_BITFWD_X_UNSAFE", "dropall");
-    }
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
-    let d = elaborate_with(&path, true, false);
-    let want = interp_x(&d);
-    let got = run_generated(&d, "xdrop_bitfwd");
-    unsafe { std::env::remove_var("CARC_BITFWD_X_UNSAFE") };
-    assert_ne!(want, got, "{name}: dropping the copies changed nothing");
 }
 
 /// A dense round samples the triggers by the bare edge terms (`s.tpN = c` with no `dfr`/`xie` terms) and keeps the
@@ -3001,6 +3002,7 @@ fn wide_four_state_arrays_touched_by_an_initial_loop_stay_native() {
     );
 }
 
+
 /// lane v9-xsched2: an identity copy of a variable that can never be z (`a | 0`, `a ^ 0`, `a & 1..1`) is a copy that readers can
 /// bypass in four-state too (`carc_schedule::zfree` proves the source z-free; the copies of a source that can hold z keep their
 /// z -> x conversion). Opt-in (`CARC_ZFREE=1`). Native equals the interpreter with and without it; the rule leaves fewer unit calls.
@@ -3188,4 +3190,195 @@ fn structural_x_freedom_needs_a_known_first_value_and_x_free_stores() {
         .map(|s| (*s).to_string())
         .collect();
     assert_eq!(ok, want, "proven X-free cells");
+}
+
+/// Lane v9-c906: a part-select store of a typed value into one element of a four-state array by an event-driven process (the
+/// testbench loader `mem[i][7:0] = x`) writes the selected bits of the element's planes in place instead of reading the element
+/// into a `BitVec`, merging and converting it back (`CARC_NO_DYNQ_ELEMBITS=1` is the `BitVec` store). Native equals the
+/// interpreter; the two stores give the same output (whole-element, nibble, bit, run-time offset, X/Z values, index out of
+/// range or unknown, a select reaching outside the element).
+#[test]
+fn part_select_stores_into_array_elements_write_the_planes_in_place() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_NO_DYNQ_ELEMBITS");
+        std::env::remove_var("CARC_DYNQ_ELEMBITS_UNSAFE");
+        std::env::set_var("CARC_XB_CHECK", "1");
+    }
+    let name = "xelembits";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(
+        got.1.contains('x') && got.1.contains('z'),
+        "{name}: no X or Z in the output:\n{}",
+        got.1
+    );
+    let fast = last_source().matches(".set_slice(lb, &nv)").count();
+    unsafe { std::env::set_var("CARC_NO_DYNQ_ELEMBITS", "1") };
+    let d = elaborate_with(&path, true, false);
+    let off = run_generated(&d, "xelembits_off");
+    let old = last_source().matches(".set_slice(lb, &nv)").count();
+    unsafe { std::env::remove_var("CARC_NO_DYNQ_ELEMBITS") };
+    assert_eq!(got, off, "{name}: the BitVec store gives another output");
+    assert!(
+        fast < old,
+        "{fast} BitVec element stores with the rule, {old} without it: the rule changed nothing"
+    );
+}
+
+/// With the selected bits always landing at bit 0 (`CARC_DYNQ_ELEMBITS_UNSAFE=1`, unsound) the store of a nibble or a bit into
+/// an element is wrong: the reducer must see it.
+#[test]
+fn a_part_select_store_that_ignores_the_offset_fails_the_element_reducer() {
+    let _env = env_lock();
+    let name = "xelembits";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_DYNQ_ELEMBITS_UNSAFE", "1");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xelembits_unsafe");
+    unsafe { std::env::remove_var("CARC_DYNQ_ELEMBITS_UNSAFE") };
+    assert_ne!(want, got, "{name}: ignoring the offset changed nothing");
+}
+
+/// Lane v9-c906: a large four-state array starts as X through `carcilator_rt::native::filled_vec` (a zeroed allocation and a slice
+/// fill), not `vec![0xff00u16; N]` (`Vec::extend_with` one element at a time: 0.8 G instructions of XuanTie-C906's start-up).
+/// Native equals the interpreter, the elements never written read X, and `CARC_NO_FILLED_VEC=1` emits the old form.
+#[test]
+fn large_four_state_arrays_start_as_x_through_a_zeroed_allocation_and_a_fill() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_NO_FILLED_VEC");
+        std::env::remove_var("CARC_FILLED_VEC_UNSAFE");
+        std::env::set_var("CARC_XB_CHECK", "1");
+    }
+    let name = "xfillvec";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xfillvec_on");
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert!(
+        got.1.contains('x'),
+        "{name}: no X in the output:\n{}",
+        got.1
+    );
+    let fast = last_source().matches("filled_vec(").count();
+    unsafe { std::env::set_var("CARC_NO_FILLED_VEC", "1") };
+    let d = elaborate_with(&path, true, false);
+    let off = run_generated(&d, "xfillvec_off");
+    let old = last_source().matches("filled_vec(").count();
+    unsafe { std::env::remove_var("CARC_NO_FILLED_VEC") };
+    assert_eq!(got, off, "the two initialisations give different output");
+    assert!(
+        fast > 0 && old == 0,
+        "{fast} filled_vec with the rule, {old} without it"
+    );
+}
+
+/// With the fill dropped (`CARC_FILLED_VEC_UNSAFE=1`, unsound) the elements start as 0 instead of X: the reducer must see it.
+#[test]
+fn an_array_that_starts_as_zero_fails_the_x_initialisation_reducer() {
+    let _env = env_lock();
+    let name = "xfillvec";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::set_var("CARC_FILLED_VEC_UNSAFE", "1");
+    }
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xfillvec_unsafe");
+    unsafe { std::env::remove_var("CARC_FILLED_VEC_UNSAFE") };
+    assert_ne!(
+        want, got,
+        "{name}: zero-initialised elements changed nothing"
+    );
+}
+
+/// lane v9-crun: the arm of a clocked unit has an X-free branch behind one test of the X-present bits of what the unit reads and every
+/// variable it stores (and the `nb`/`xb` bits of the shadows it copies in and stores into); the branch is the two-state arm (the fast
+/// body inlined with no store check, the value planes compared, no unknown plane read), and the commit of the non-blocking targets of
+/// an arm whose targets are all X-free copies the value planes alone. Native equals the interpreter with the X-present bitmap verified
+/// after every evaluation (`CARC_XB_CHECK`), with X in the unit's inputs and in its outputs; `CARC_NO_XARM=1` (generation time) removes
+/// the branches (no `'ux` block in the source) and the output stays the same.
+#[test]
+fn clocked_unit_arms_have_an_x_free_branch_behind_one_guard() {
+    let _env = env_lock();
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::set_var("CARC_XB_CHECK", "1");
+        std::env::remove_var("CARC_NO_XARM");
+        std::env::remove_var("CARC_XARM_UNSAFE");
+    }
+    let name = "xarm";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, name);
+    let on = last_source().matches("'ux").count();
+    // the guard of a whole dispatch bit repeats the X-free branches of its units in front of the per-unit arms
+    unsafe { std::env::set_var("CARC_NO_XARM_BIT", "1") };
+    let got_nobit = run_generated(&d, "xnobit_arm");
+    let nobit = last_source().matches("'ux").count();
+    unsafe { std::env::remove_var("CARC_NO_XARM_BIT") };
+    unsafe { std::env::set_var("CARC_NO_XARM", "1") };
+    let got_off = run_generated(&d, "xoff_arm");
+    let off = last_source().matches("'ux").count();
+    unsafe {
+        std::env::remove_var("CARC_NO_XARM");
+        std::env::remove_var("CARC_XB_CHECK");
+    }
+    assert_eq!(
+        want, got_nobit,
+        "{name}: native (per-unit guards only) differs from the interpreter"
+    );
+    assert!(
+        on > nobit,
+        "no guard over a whole bit: {on} branches with it, {nobit} without"
+    );
+    assert_eq!(want, got, "{name}: native differs from the interpreter");
+    assert_eq!(
+        want, got_off,
+        "{name}: native (switch off) differs from the interpreter"
+    );
+    assert!(
+        got.1.contains('x') && got.1.contains("q=00000101"),
+        "{name}: the output has no X, or `q` never gets its known value:\n{}",
+        got.1
+    );
+    assert!(
+        on >= 3 && off == 0,
+        "no X-free branch: {on} with the rule, {off} without"
+    );
+}
+
+/// Cutting the store checks of the X-free branch without putting the stored variables in its guard (`CARC_XARM_UNSAFE=noguard`,
+/// unsound) leaves the unknown plane of `q` set when its unit stores the known value: the reducer must see it.
+#[test]
+fn an_x_free_branch_that_ignores_its_outputs_fails_the_arm_reducer() {
+    let _env = env_lock();
+    let name = "xarm";
+    // SAFETY: the tests of this binary hold `env_lock`.
+    unsafe {
+        std::env::remove_var("CARC_XB_CHECK");
+        std::env::remove_var("CARC_NO_XARM");
+        std::env::set_var("CARC_XARM_UNSAFE", "noguard");
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/sv/{name}.sv"));
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xdrop_arm");
+    unsafe { std::env::remove_var("CARC_XARM_UNSAFE") };
+    assert_ne!(want, got, "{name}: the unsafe branch changed nothing");
 }

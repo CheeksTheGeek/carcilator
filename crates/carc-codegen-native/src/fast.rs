@@ -1744,6 +1744,29 @@ pub(crate) fn np_synced(def: usize, v: usize) -> bool {
         && NP_SYNC.with(|c| c.borrow().contains(&(def, v)))
 }
 
+thread_local! {
+    /// The waited-on native arrays no static unit writes (`stat.rs`): an element store of event-driven code is the only
+    /// way an element differs from the copy the waiters were told, so the store reports that element (`arr_sync_e<var>`)
+    /// instead of scanning the whole array.
+    static ELEM_SYNC_ARR: std::cell::RefCell<std::collections::HashSet<(usize, usize)>> =
+        std::cell::RefCell::new(Default::default());
+}
+
+pub(crate) fn set_elem_sync_arrays(s: std::collections::HashSet<(usize, usize)>) {
+    ELEM_SYNC_ARR.with(|c| *c.borrow_mut() = s);
+}
+
+/// The call that tells the waiters of the waited-on array `(def, v)` of the state `st` about a store: of the element
+/// `elem` (a `usize` expression) when it is the only change possible, else the whole-array scan.
+pub(crate) fn arr_sync_call(def: usize, v: usize, st: &str, elem: Option<&str>) -> String {
+    match elem {
+        Some(e) if ELEM_SYNC_ARR.with(|c| c.borrow().contains(&(def, v))) => {
+            format!("arr_sync_e{v}(&mut {st}, k, {e});")
+        }
+        _ => format!("arr_sync{v}(&mut {st}, k);"),
+    }
+}
+
 /// Replace the set of waited-on native arrays; returns the previous set.
 pub(crate) fn set_sync_arrays(
     s: std::collections::HashSet<(usize, usize)>,
@@ -5756,7 +5779,7 @@ impl<'a> Fast<'a> {
     /// The fast body stores the known value `val` (`vw` bits) into an element, or bits of one, of an array of wide
     /// two-plane elements (`[u64; 2K]`: `K` value limbs, then `K` unknown limbs): the bits written take the value and a
     /// zero unknown plane, the rest of the element is kept; a non-blocking store is queued with a mask over both planes.
-    /// A select outside the element, or a position outside the array, drops the write (as `store_qa_wide`). The value is
+    /// A select with no bit inside the element, or a position outside the array, drops the write; one partly outside writes the bits inside (LRM 11.5.1). The value is
     /// known (the entry of the unit proved its inputs known), so the array's bit of the X-present bitmap is not touched.
     fn store_kw(&mut self, l: &Loc, val: &str, vw: u32, nba: bool, qw: u32) -> Res<String> {
         let Root::Arr(pre, v, o, lin) = &l.root else {
@@ -5796,7 +5819,11 @@ impl<'a> Fast<'a> {
                     "let nvl = {arr}; let ex = &mut {pre}.v{v}[{p}]; w_ins(&mut ex[..{k}], {qw}, lb, {w}, &nvl); w_ins(&mut ex[{k}..], {qw}, lb, {w}, &[0u64; {kv}]);"
                 )
             };
-            format!("{{ let lb: i64 = {lb}; if lb >= 0 && lb + {w}i64 <= {qw}i64 {{ {body} }} }}\n")
+            // `w_ins` keeps the bits of the select that lie inside the element and drops the rest (LRM 11.5.1); a select
+            // with no bit inside writes nothing
+            format!(
+                "{{ let lb: i64 = {lb}; if lb < {qw}i64 && lb.saturating_add({w}i64) > 0 {{ {body} }} }}\n"
+            )
         };
         let at = |lb: &str| match lin {
             Off::Never => String::new(),
@@ -8713,6 +8740,18 @@ impl<'a> Fast<'a> {
                 return unsup("trigger on a part of a four-state variable");
             }
             return Ok((format!("{pre}.v{v}"), qf_phys(l.root_w)));
+        }
+        // An element of a four-state array held as two planes is stored packed (value below, unknown above, `qf_phys`
+        // bits): a change of either plane is a change of the element (LRM 9.4.2), so the sample is the packed element
+        // and has the physical width, not the logical one. A part of an element is not sampled.
+        if let Root::Arr(_, v, owner, _) = &l.root
+            && !self.whole_array(&l)
+            && let Some(qw) = quad_arr(self.d, *owner, VarId::new(*v))
+        {
+            if matches!(l.off, Off::Const(0)) && l.w == l.root_w {
+                return Ok((self.root_expr(&l.root, false), qf_phys(qw)));
+            }
+            return unsup("trigger on a part of a four-state array element");
         }
         let base = match &l.root {
             Root::Const(_) => return unsup("trigger on a parameter"),

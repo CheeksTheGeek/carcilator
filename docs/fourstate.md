@@ -1055,3 +1055,11 @@ Full account: `docs/spikes/v9-opx.md`. v9-xbfix's OpenPiton 1x1 default was 4.3-
 function (`carc_opt::cargs`), `arr_sync` comparing eight elements per step. dhry per iteration 272 M -> 73.5 M instructions (two-state 48 M, Verilator 54 M); full tests, CPU seconds against Verilator in the same run:
 hello 2.3x -> 1.4x, dhry 7.0x -> 2.5x, token 4.3x -> 1.54x, fib 4.8x -> 1.51x, stdout identical; `--two-state` 4.26 -> 4.17 G, x0 11.89 -> 5.96 G (dhry 60). E902 and EL2 generate byte-identical crates. The target (below 1.0x) is
 not met: IPC (1.6 against Verilator's 2.7: 163 M L1d and 25 M L1i misses, 47 M branch misses) and the X slow path remain.
+
+## Array event controls and OpenPiton cache RAMs (lane v9-arrwk)
+
+Full account: `docs/spikes/v9-arrwk.md`. Two native bugs fixed: `always @(mem[k])` (any level-sensitive unit that is not a function of its event terms) ran on every pass of its four-state dual cluster because the cluster's fast branch inlined the unit's `_f` body past the
+wrapper that compares the event terms (101 wakes against the LRM's 5-6; `CARC_NO_LEVEL_GUARD=1`), and a level term over a two-plane array element was typed with the logical instead of the packed width (rustc E0308 for 32-bit and four-state 64-bit elements). Three default-on
+changes cut OpenPiton's kernel boundary (`CARC_NO_NOTIFY_SKIP`, `CARC_NO_ELEM_SYNC`, `CARC_NO_WIDE_ARR_EVENTS`: the four cache RAM arrays become static units): dhry per iteration 73.5 M -> 71.2 M instructions, boot 1.081 G -> 0.812 G (Verilator 0.991 G), full-test CPU seconds
+against Verilator hello 1.4x -> 1.2x, dhry 2.5x -> 2.43x, token 1.54x -> 1.43x, fib 1.51x -> 1.44x; E902 cmark and EL2 dhry instructions unchanged. Target not met (Verilator 54 M per iteration).
+

@@ -2425,7 +2425,14 @@ fn array_reports_compare_eight_elements_at_a_time() {
     // every store to the array (100 clock edges, elements in every chunk and in the tail) is reported: a store the scan
     // missed would lower a count; the element-wise scan is the reference
     assert_eq!(chunked, plain);
-    assert!(chunked.contains("wakes "), "{chunked}");
+    // lane v9-arrwk: `always @(mem[k])` waits for a change of the value of `mem[k]` (LRM 9.4.2), not for a store to the
+    // array: 5 to 6 wakes in 100 clocks (the base woke every one of them on every clock: 101), as the interpreter
+    assert_eq!(
+        chunked,
+        interp_x(&d).1,
+        "native differs from the interpreter"
+    );
+    assert!(chunked.contains("wakes 5 6 3 4 2 2\n"), "{chunked}");
     for line in [
         "mem[32] >= 2",
         "mem[36] >= 37",
@@ -2524,5 +2531,158 @@ fn dense_round_splits_the_general_sample_and_fuses_the_dispatch_words() {
     assert!(
         fuse > 0 && ofuse == 0,
         "fused words: {fuse} with the rule, {ofuse} without"
+    );
+}
+
+/// Lane v9-arrwk: a level-sensitive unit (`always @(mem[k])`) runs once per change of the value of its event expression
+/// (LRM 9.4.2). Its wrapper compares the terms with the values of the last run; a cluster of dual (fast and four-state)
+/// units used to call the `_f` body without that wrapper, so the unit ran every time its cluster did (101 runs where
+/// the LRM and the interpreter give 5). `CARC_NO_LEVEL_GUARD=1` (generation time) restores the old cluster.
+#[test]
+fn level_events_on_array_elements_run_once_per_change() {
+    let _env = env_lock();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xarrsync.sv");
+    let d = elaborate_with(&path, true, false);
+    unsafe { std::env::set_var("CARC_NO_LEVEL_GUARD", "1") };
+    let old = run_generated(&d, "xarrsync_noguard").1;
+    unsafe { std::env::remove_var("CARC_NO_LEVEL_GUARD") };
+    assert!(
+        old.contains("wakes 101 101 101 101 101 101"),
+        "the switch no longer restores the unguarded cluster: {old}"
+    );
+    let new = run_generated(&d, "xarrsync_guard").1;
+    assert!(new.contains("wakes 5 6 3 4 2 2\n"), "{new}");
+    // the same design in the two-state model (`--two-state`)
+    let two = elaborate_with(&path, false, false);
+    let got = run_generated(&two, "xarrsync_2s");
+    assert_eq!(got, interp_x(&two));
+    assert!(got.1.contains("wakes 5 6 3 4 2 2\n"), "{}", got.1);
+}
+
+/// Lane v9-arrwk: `always @(mem[k])` over unpacked arrays of 8, 32, 64, 100 and 200-bit elements, two- and four-state,
+/// with constant and run-time indexes, and over an element of a packed array. A four-state element is stored as two
+/// planes in one packed word (`qf_phys` bits wide): the level term's sample used to be typed with the logical width, so
+/// 32-bit and 64-bit four-state elements failed `rustc` (E0308, `lp<N>_0 = c0` with `u32`/`u64`/`u128`).
+#[test]
+fn level_events_on_array_elements_of_every_width() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xarrlevel.sv");
+    for four in [true, false] {
+        let d = elaborate_with(&path, four, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, if four { "xarrlevel4" } else { "xarrlevel2" });
+        assert_eq!(
+            want, got,
+            "four_state {four}: native differs from the interpreter"
+        );
+        // four-state: X to 0 by the `initial` loop is one more change of each `logic` element
+        let lines = if four {
+            ["m 17 17 17 17\n", "l 1 18 18 18 18\n", "pk 18 "]
+        } else {
+            ["m 17 17 17 17\n", "l 0 17 17 17 17\n", "pk 17 "]
+        };
+        for line in lines {
+            assert!(
+                got.1.contains(line),
+                "four_state {four}: no `{line}` in {}",
+                got.1
+            );
+        }
+    }
+}
+
+/// Lane v9-arrwk: an event-driven store of the value a four-state variable already holds does not notify its waiters (it
+/// is not a change, LRM 9.4.2): the old value is read only while something waits, and the notification (a `BitVec` built from
+/// the planes, a walk over the waiters) is made when the planes differ. `CARC_NO_NOTIFY_SKIP=1` (generation time) notifies
+/// every store. The wake counts of the waiters on 1, 8, 100 and 200-bit variables, a bit and `posedge` are the interpreter's
+/// with the rule and without it.
+#[test]
+fn stores_of_the_held_value_do_not_notify() {
+    let _env = env_lock();
+    unsafe { std::env::remove_var("CARC_NO_NOTIFY_SKIP") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xnotify.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xnotify");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        got.1
+            .contains("changes a 49 b 49 posb 29 w 25 v 84 a3 49\n"),
+        "{}",
+        got.1
+    );
+    assert!(
+        last_source().contains("ob != nb"),
+        "no same-value check in the generated stores"
+    );
+    unsafe { std::env::set_var("CARC_NO_NOTIFY_SKIP", "1") };
+    let off = run_generated(&d, "xnotify_off");
+    let src = last_source();
+    unsafe { std::env::remove_var("CARC_NO_NOTIFY_SKIP") };
+    assert!(!src.contains("ob != nb"), "the switch left the check in");
+    assert_eq!(off, got, "the check changes the output");
+}
+
+/// Lane v9-arrwk: a store of event-driven code to an element of a waited-on array that no static unit writes reports that
+/// element alone (`arr_sync_e<v>`): no other element can differ from the copy the waiters were told, so the scan of all of them
+/// (`arr_sync<v>`, 300 elements here) finds nothing else. `CARC_NO_ELEM_SYNC=1` (generation time) scans the array on every
+/// store. Wake counts of waiters on elements, a `wait`, blocking and non-blocking stores, two- and four-state arrays, X stores.
+#[test]
+fn event_driven_element_stores_report_their_element() {
+    let _env = env_lock();
+    unsafe { std::env::remove_var("CARC_NO_ELEM_SYNC") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xarrelem.sv");
+    for four in [true, false] {
+        let d = elaborate_with(&path, four, false);
+        let want = interp_x(&d);
+        let got = run_generated(&d, "xarrelem");
+        assert_eq!(
+            want, got,
+            "four_state {four}: native differs from the interpreter"
+        );
+        // an X store is a change in the four-state model and a store of 0 in the two-state one
+        let head = if four {
+            "c 3 1 d 2 wh "
+        } else {
+            "c 2 0 d 2 wh "
+        };
+        assert!(got.1.contains(head), "{}", got.1);
+        assert!(
+            last_source().contains("fn arr_sync_e"),
+            "four_state {four}: no per-element report"
+        );
+        unsafe { std::env::set_var("CARC_NO_ELEM_SYNC", "1") };
+        let off = run_generated(&d, "xarrelem_off");
+        let src = last_source();
+        unsafe { std::env::remove_var("CARC_NO_ELEM_SYNC") };
+        assert!(!src.contains("fn arr_sync_e"), "the switch left it in");
+        assert_eq!(off, got, "the per-element report changes the output");
+    }
+}
+
+/// Lane v9-arrwk: arrays of wide (65 to 300 bit) four-state elements that an `initial` loop zeroes stay native fields, and the
+/// clocked units that read and write them with a run-time index are static units (OpenPiton's cache RAMs were event-kernel
+/// threads: 4 of its 27 dynamic units, woken on every clock edge). `CARC_NO_WIDE_ARR_EVENTS=1` (generation time) keeps them out.
+#[test]
+fn wide_four_state_arrays_touched_by_an_initial_loop_stay_native() {
+    let _env = env_lock();
+    unsafe { std::env::set_var("CARC_XB_CHECK", "1") };
+    unsafe { std::env::remove_var("CARC_NO_WIDE_ARR_EVENTS") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xwidearr.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xwidearr");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(got.1.contains("final d3="), "{}", got.1);
+    let (stat, dynamic) = (last_static_units(), last_dynamic_units());
+    unsafe { std::env::set_var("CARC_NO_WIDE_ARR_EVENTS", "1") };
+    let off = run_generated(&d, "xwidearr_off");
+    let (stat_off, dyn_off) = (last_static_units(), last_dynamic_units());
+    unsafe { std::env::remove_var("CARC_NO_WIDE_ARR_EVENTS") };
+    assert_eq!(off, got, "the rule changes the output");
+    assert!(
+        stat >= stat_off + 3 && dynamic < dyn_off,
+        "with the rule {stat} static / {dynamic} dynamic units, without it {stat_off} / {dyn_off}"
     );
 }

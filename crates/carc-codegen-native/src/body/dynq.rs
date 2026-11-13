@@ -478,10 +478,18 @@ impl<'a, 'b> Em<'a, 'b> {
             String::new()
         };
         let sync = if pr.narr && crate::fast::arr_synced(def, i) {
-            format!(" arr_sync{i}(&mut w.sd, k);")
+            format!(
+                " {}",
+                crate::fast::arr_sync_call(def, i, "w.sd", Some("e0 as usize"))
+            )
         } else {
             String::new()
         };
+        // A store of the value the variable already holds is not a change: the waiters are told nothing and the notification
+        // (a `BitVec` built from the planes, a walk over the waiters) is not made. The old value is read only while something
+        // waits. `CARC_NO_NOTIFY_SKIP=1` (generation time) notifies every store.
+        let skip = std::env::var_os("CARC_NO_NOTIFY_SKIP").is_none();
+        let mut pre_old = String::new();
         let tail = if pr.narr {
             // the element may hold X now (the array's bit of the X-present bitmap)
             let xa = crate::fast::xarr_set_elem_ev("w.sd", i, "e0 as usize");
@@ -496,10 +504,21 @@ impl<'a, 'b> Em<'a, 'b> {
             } else {
                 qfield::read_limbs(&cell, qw, &Off::Const(0), qw)
             };
-            format!("if k.watched({c}) {{ k.notify({c}, &{back}.to_bv()); }}{dirty}")
+            if skip {
+                pre_old =
+                    format!("let ob = if k.watched({c}) {{ Some({back}) }} else {{ None }}; ");
+                format!(
+                    "if let Some(ob) = ob {{ let nb = {back}; if ob != nb {{ k.notify({c}, &nb.to_bv()); }} }}{dirty}"
+                )
+            } else {
+                format!("if k.watched({c}) {{ k.notify({c}, &{back}.to_bv()); }}{dirty}")
+            }
         };
         if !nba {
-            let _ = writeln!(self.out, "'{l}: {{ {lines} let q = {q}; {store} {tail} }}");
+            let _ = writeln!(
+                self.out,
+                "'{l}: {{ {lines} let q = {q}; {pre_old}{store} {tail} }}"
+            );
         } else if packed && !pr.narr {
             // a typed queue entry (no box): the planes packed into one `u128`
             let t = tyn(2 * sw);
@@ -507,13 +526,13 @@ impl<'a, 'b> Em<'a, 'b> {
             let lbv = if pr.lsb.is_some() { "lb" } else { "0i64" };
             let _ = writeln!(
                 self.out,
-                "'{l}: {{ {lines} let q = {q}; k.nba_t(|w: &mut World, k: &mut Kernel<World>, nv: u128, lb: i64| {{ let q = {}::from_packed(nv); {store} {tail} }}, (q.v as u128) | ((q.u as u128) << {sw}), {lbv}); }}",
+                "'{l}: {{ {lines} let q = {q}; k.nba_t(|w: &mut World, k: &mut Kernel<World>, nv: u128, lb: i64| {{ let q = {}::from_packed(nv); {pre_old}{store} {tail} }}, (q.v as u128) | ((q.u as u128) << {sw}), {lbv}); }}",
                 qpath(sw)
             );
         } else {
             let _ = writeln!(
                 self.out,
-                "'{l}: {{ {lines} let q = {q}; k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {store} {tail} }})); }}"
+                "'{l}: {{ {lines} let q = {q}; k.nba(Box::new(move |w: &mut World, k: &mut Kernel<World>| {{ {pre_old}{store} {tail} }})); }}"
             );
         }
         Ok(true)

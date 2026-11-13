@@ -2090,6 +2090,8 @@ fn plan_with(
     // the event terms of every Level unit: (expression, width, root variable)
     #[allow(clippy::type_complexity)]
     let mut level_info: BTreeMap<(usize, usize), Vec<(String, u32, usize)>> = BTreeMap::new();
+    // the level-sensitive units whose body is not a function of their event terms alone (it reads something else, stores with `<=`, prints...): they must run once per change, not on every pass of their cluster
+    let mut level_guard: BTreeSet<(usize, usize)> = BTreeSet::new();
     // functions called by the units, generated once each
     let fsink: Funcs = Funcs::default();
     let mut failed_units = false;
@@ -2493,6 +2495,9 @@ fn plan_with(
                     _ => true,
                 })
             });
+            if !comb0 {
+                level_guard.insert((di, ui));
+            }
             let cond = if diff.is_empty() {
                 "false".to_string()
             } else {
@@ -2971,6 +2976,25 @@ fn plan_with(
             }
         }
     }
+    // the waited-on arrays no static unit writes: an event-driven element store reports that element alone
+    // (`CARC_NO_ELEM_SYNC=1`, generation time, scans the whole array on every store)
+    let mut elem_set: std::collections::HashSet<(usize, usize)> = Default::default();
+    if std::env::var_os("CARC_NO_ELEM_SYNC").is_none() {
+        let mut stat_written: BTreeSet<usize> = BTreeSet::new();
+        for (_, wr) in fn_io.values() {
+            for x in wr {
+                if x.2 == top_def {
+                    stat_written.insert(x.1);
+                }
+            }
+        }
+        for v in sync_arrs.keys() {
+            if !stat_written.contains(v) {
+                elem_set.insert((top_def.index(), *v));
+            }
+        }
+    }
+    crate::fast::set_elem_sync_arrays(elem_set.clone());
     crate::fast::set_sync_arrays(sync_set);
     if NATIVE_CHANGED.with(|c| c.get()) {
         return unsup("arrays reached by the general emitter leave the native fields (replanned)");
@@ -7149,6 +7173,16 @@ fn plan_with(
                     }
                     return None;
                 }
+                // A level-sensitive unit (`always @(mem[k])`) runs once per change of its event terms (LRM 9.4.2): its
+                // wrapper compares the terms with the values of the last run and then runs its own dual body, so in the
+                // fast branch it stays a call of the wrapper (the inlined `_f` body would run on every pass of the
+                // cluster). It adds no test and defines nothing the later tests may skip. A unit whose body is a function
+                // of its event terms alone (`carc_ir::runs_at_time0`: Verilator makes it combinational) gives the same
+                // result on every pass, so it is inlined as before.
+                // `CARC_NO_LEVEL_GUARD=1` (generation time) restores the unguarded fast branch for an A/B run.
+                if level_guard.contains(&key) && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none() {
+                    continue;
+                }
                 match dual_info.get(&key) {
                     Some(r) if !r.bail || r.fbody.is_some() => {
                         any_bail |= r.bail;
@@ -7446,6 +7480,10 @@ fn plan_with(
                     continue;
                 };
                 let key = (insts[&u.inst].def.index(), u.unit.index());
+                // a level-sensitive unit is called through its guarded wrapper (see `dual_plan`)
+                if level_guard.contains(&key) && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none() {
+                    continue;
+                }
                 let Some(b) = dual_info.get(&key).and_then(|r| r.fbody.as_ref()) else {
                     continue;
                 };
@@ -9568,6 +9606,12 @@ fn plan_with(
                     if u.inst != top {
                         eligible = false;
                         break;
+                    }
+                    // a level-sensitive unit stays a call of its guarded wrapper (see `dual_plan`)
+                    if level_guard.contains(&key)
+                        && std::env::var_os("CARC_NO_LEVEL_GUARD").is_none()
+                    {
+                        continue;
                     }
                     match dual_info.get(&key) {
                         Some(r) if !r.bail => {
@@ -12008,7 +12052,10 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
         // code): the waiters are told what changed against the copy they were last told
         // (an element above 128 bits is a `[u64; K]`: the waiters get it as a `BitVec`)
         let notify = if let Some(qw) = a.qw {
-            format!("k.notify_elem_big({v}, e as u32, &bvq({qw}, x as u128));")
+            format!(
+                "k.notify_elem_big({v}, e as u32, &{});",
+                crate::fast::qf_bv(qw, "x")
+            )
         } else if a.ew > 128 {
             format!("k.notify_elem_big({v}, e as u32, &bvw({}, &x));", a.ew)
         } else {
@@ -12035,6 +12082,13 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
             );
         }
         functions += 1;
+        if elem_set.contains(&(top_def.index(), *v)) {
+            let _ = write!(
+                code,
+                "#[inline(never)]\nfn arr_sync_e{v}(s: &mut D{tdi}, k: &mut Kernel<World>, e: usize) {{\n    let x = s.v{v}[e];\n    if x != s.np{v}[e] {{\n        s.np{v}[e] = x;\n        if k.watched({v}) {{ {notify} }}\n    }}\n}}\n\n"
+            );
+            functions += 1;
+        }
         let _ = writeln!(np_init, "        s.np{v}.copy_from_slice(&s.v{v});");
     }
     if dirty_ok {
@@ -13732,6 +13786,10 @@ fn quad_native_set(
     // plain store (no driver resolution): `CARC_NO_QNET_DYN=1` keeps such nets in the kernel
     let no_dyn_nets = std::env::var_os("CARC_NO_QNET_DYN").is_some();
     let xspec_arr = xspec && std::env::var_os("CARC_NO_QARR_EVENTS").is_none();
+    // arrays of wide four-state elements that event-driven code touches (the cache RAMs of OpenPiton: an `initial` loop zeroes
+    // them): the elements are reached as limb fields; a shape the thread emitters cannot express replans the array out
+    // (`CARC_NO_WIDE_ARR_EVENTS=1` keeps them out of the native fields)
+    let wide_arr_events = xspec_arr && std::env::var_os("CARC_NO_WIDE_ARR_EVENTS").is_none();
     // arrays: a variable initialiser keeps it a kernel value (`CARC_NO_QARR_EVENTS=1`: event-driven
     // code cannot reach one either)
     for v in arr_cand {
@@ -13743,7 +13801,7 @@ fn quad_native_set(
         let wide_el = crate::fast::quad_arr_candidate(d, top_def, carc_ir::VarId::new(v))
             .is_some_and(|(w, _)| w > crate::fast::MAX_QUAD);
         if (xspec_arr || !touched.contains(&v))
-            && (!wide_el || !touched.contains(&v))
+            && (!wide_el || !touched.contains(&v) || wide_arr_events)
             && dd.vars[carc_ir::VarId::new(v)].init.is_none()
             && (!net || (!touched.contains(&v) && !zdriven.contains(&v)))
         {

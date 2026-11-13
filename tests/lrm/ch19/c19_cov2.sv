@@ -514,6 +514,29 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE cg_class_extends_levels
+module t;
+  class B; bit [3:0] v;
+    covergroup cg; cp: coverpoint v { bins a = {1}; } endgroup
+    function new(); cg = new; endfunction
+    function void s(); cg.sample(); endfunction endclass
+  class D extends B;
+    covergroup extends cg; cp2: coverpoint v { bins b = {2}; } endgroup endclass
+  class E extends D;
+    covergroup extends cg; cp3: coverpoint v { bins c = {3}; } endgroup endclass
+  B ob = new; D od = new; E oe = new; B ox;
+  initial begin
+    ob.v = 1; ob.s(); od.v = 1; od.s(); oe.v = 1; oe.s();
+    chk("19.4.1.base-object-keeps-base-covergroup", near(ob.cg.get_inst_coverage(), 100.0));
+    chk("19.4.1.derived-object-has-extended-covergroup", near(od.cg.get_inst_coverage(), 50.0));
+    chk("19.4.1.second-level-extension", near(oe.cg.get_inst_coverage(), 100.0 / 3.0));
+    oe.v = 3; oe.s(); od.v = 2; od.s();
+    ox = oe; ox.v = 2; ox.s();
+    chk("19.4.1.sample-through-base-handle-uses-extension", near(oe.cg.get_inst_coverage(), 100.0));
+    chk("19.4.1.extension-adds-bins-to-inherited", near(od.cg.get_inst_coverage(), 100.0));
+    $finish;
+  end
+endmodule
 //// PROBE real_coverpoint
 module t;
   real r;

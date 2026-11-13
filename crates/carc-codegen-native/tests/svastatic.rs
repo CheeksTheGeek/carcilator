@@ -814,3 +814,108 @@ endmodule
         &["10 T d=6"],
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// v9-svast3: `disable iff` under the static lowering (IEEE 1800-2023 16.12, 16.15).
+//
+// The condition reads current values, so it is looked at in the Reactive region (after the NBA
+// region of the edge) and aborts the attempts whenever it holds, between ticks too. The clocked
+// unit runs the engine without it; the Reactive reporting process clears the attempts and drops the
+// report while the condition holds; a rise of the condition wakes it. The variant that reads the
+// condition in the clocked unit (the pre-edge value, `CARC_SVA_UNSAFE_DIS_PRE`) is wrong exactly on
+// the edges that assert or release the condition and between ticks.
+// ---------------------------------------------------------------------------------------------
+
+const DIS_SRC: &str = r#"
+module chk(input logic clk, input logic rst1, input logic rst2, input logic [7:0] d);
+  A1: assert property (@(posedge clk) disable iff (rst1) d != 8'd2) else $display("%0t A1 d=%0d", $time, d);
+  A2: assert property (@(posedge clk) disable iff (rst1) d != 8'd4) else $display("%0t A2 d=%0d", $time, d);
+  A3: assert property (@(posedge clk) disable iff (rst1) d != 8'd3) else $display("%0t A3 d=%0d", $time, d);
+  A4: assert property (@(posedge clk) disable iff (rst1) d != 8'd8) else $display("%0t A4 d=%0d", $time, d);
+  B1: assert property (@(posedge clk) disable iff (rst1) (d == 8'd3) |-> ##1 (d == 8'd99)) else $display("%0t B1 d=%0d", $time, d);
+  B2: assert property (@(posedge clk) disable iff (rst2) (d == 8'd2) |-> ##1 (d == 8'd99)) else $display("%0t B2 d=%0d", $time, d);
+  B3: assert property (@(posedge clk) disable iff (rst2) (d == 8'd5) |-> ##1 (d == 8'd99)) else $display("%0t B3 d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; always #5 clk = ~clk;
+  logic [7:0] cnt = 0; logic [7:0] d = 0;
+  logic rst1 = 0; logic rst2 = 0;
+  always @(posedge clk) begin cnt <= cnt + 8'd1; d <= cnt; rst1 <= (cnt == 8'd3 || cnt == 8'd4); end
+  initial begin #42 rst2 = 1; #1 rst2 = 0; end
+  chk c (.clk(clk), .rst1(rst1), .rst2(rst2), .d(d));
+  initial #120 $finish;
+endmodule
+"#;
+
+/// Edge k is at 5 + 10 (k - 1); `d` before it is k - 2, after it k - 1; `rst1` is high after edges 4
+/// and 5 (it is set by the edges at which `cnt` was 3 or 4); `rst2` is a pulse from 42 to 43.
+///
+/// * A1 (`d != 2`): fails at edge 4 (35), where `rst1` rises: the condition holds in the Reactive
+///   region of the edge, no failure is reported.
+/// * A2 (`d != 4`): fails at edge 6 (55), where `rst1` falls: the condition does not hold any more
+///   in the Reactive region, the failure is reported (the action block sees `d` = 5).
+/// * A3 (`d != 3`): fails at edge 5 (45), with `rst1` high before and after: not reported.
+/// * A4 (`d != 8`): fails at edge 10 (95), `rst1` low: reported.
+/// * B1: the antecedent holds at edge 5 (45) while `rst1` is high after the edge: no attempt
+///   starts; at edge 6 nothing fails.
+/// * B2: the antecedent holds at edge 4 (35), an attempt starts; `rst2` pulses at 42 and aborts it,
+///   so edge 5 does not fail it.
+/// * B3: the antecedent holds at edge 7 (65); the pulse is long over, the attempt fails at edge 8
+///   (75), the action block sees `d` = 7.
+#[test]
+fn disable_iff_assert_release_and_pulse_between_ticks() {
+    soundness_case_with(
+        "svdis",
+        DIS_SRC,
+        &["55 A2 d=5", "75 B3 d=7", "95 A4 d=9"],
+        "CARC_SVA_UNSAFE_DIS_PRE",
+    );
+    stays_static_case(
+        "svdis_static",
+        DIS_SRC,
+        &["55 A2 d=5", "75 B3 d=7", "95 A4 d=9"],
+    );
+}
+
+/// A condition that rises and falls in one time step (round 0: `rstS`, set by a process woken by
+/// edge 4 as the event arrives; round 1: `rstF`, a flop that edge sets) aborts the
+/// attempt that was live at the edge in the Active region, before the Reactive region sees it low
+/// again. The reporting process of a static assertion would not see the pulse, so the assertion
+/// keeps the event-kernel lowering (the whole-design check refuses it): the reference here is that
+/// lowering. The attempt started at edge 3 (25, `d == 1`) would fail at edge 4 (35) if it survived.
+#[test]
+fn a_disable_condition_that_pulses_within_a_step_keeps_the_event_kernel_lowering() {
+    const SRC: &str = r#"
+module chk(input logic clk, input logic rst, input logic [7:0] d);
+  B: assert property (@(posedge clk) disable iff (rst) (d == 8'd1) |-> ##1 (d == 8'd99)) else $display("%0t B d=%0d", $time, d);
+endmodule
+module t;
+  logic clk = 0; logic rstS = 0; logic rstF = 0;
+  logic [7:0] cnt = 0; logic [7:0] d = 0;
+  always #5 clk = ~clk;
+  always @(posedge clk) begin if (cnt == 8'd3) rstS = 1; #1 rstS = 0; end
+  always @(posedge clk) begin cnt <= cnt + 8'd1; d <= cnt; rstF <= (cnt == 8'd3); end
+  wire rst = rstS & ~rstF;
+  chk c (.clk(clk), .rst(rst), .d(d));
+  initial #80 $finish;
+endmodule
+"#;
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let mut res = Vec::new();
+    for sw in [&[][..], &["CARC_NO_SVA_STATIC"][..], &["CARC_SVA_UNSAFE_DIS_ROUNDS"][..]] {
+        let d = elaborate_env("svdis_pulse", SRC, sw);
+        let want = interp_x(&d);
+        let got = run_generated(&d, "svdis_pulse");
+        assert_eq!(want, got, "native differs from the interpreter ({sw:?})");
+        res.push((reports(&want), last_static_units()));
+    }
+    // default == reference, both without the failure the aborted attempt would report; the same
+    // number of static units as the event-kernel lowering (the assertion was refused)
+    assert_eq!(res[0].0, res[1].0, "default differs from the event-kernel lowering");
+    assert!(res[0].0.is_empty(), "{:?}", res[0].0);
+    assert_eq!(res[0].1, res[1].1, "the assertion stayed static");
+    assert_ne!(
+        res[0].0, res[2].0,
+        "without the rounds rule the pulse is still seen: the reducer proves nothing"
+    );
+}

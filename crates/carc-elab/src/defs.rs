@@ -264,7 +264,7 @@ struct DefOut {
     ptv: Vec<(Option<carc_ir::HierPath>, VarId)>,
     pkg_calls: Vec<(PkgId, FuncId)>,
     /// The static concurrent assertions of the definition: item and family processes.
-    sva_sites: Vec<(usize, Vec<carc_ir::ProcId>)>,
+    sva_sites: Vec<(usize, Vec<carc_ir::ProcId>, Option<VarId>)>,
 }
 
 pub(crate) fn time_exp(u: sv_lang::TimeUnit, magnitude: u8) -> i8 {
@@ -2287,10 +2287,11 @@ fn elaborate_in(
         sva.extend(
             o.sva_sites
                 .iter()
-                .map(|(item, procs)| carc_analyze::svastatic::StaticSite {
+                .map(|(item, procs, dis)| carc_analyze::svastatic::StaticSite {
                     def: carc_ir::id(di),
                     item: *item,
                     procs: procs.clone(),
+                    dis: *dis,
                 }),
         );
         zseeds.procs.extend(o.z_lit.iter().map(|i| (di, *i)));
@@ -2578,6 +2579,7 @@ fn build_def<'d>(
         blk_written: None,
         item_idx: 0,
         sva_cur_static: false,
+        sva_cur_dis: None,
         sva_chains: Vec::new(),
         deferred: Vec::new(),
         deferred_labels: Default::default(),
@@ -2720,7 +2722,7 @@ fn build_def<'d>(
     // Processes.
     let mut z_lit = Vec::new();
     // Static concurrent assertions: item and the processes of the family (`svastatic`).
-    let mut sva_sites: Vec<(usize, Vec<carc_ir::ProcId>)> = Vec::new();
+    let mut sva_sites: Vec<(usize, Vec<carc_ir::ProcId>, Option<VarId>)> = Vec::new();
     for (idx, it) in info.items.iter().enumerate() {
         cx.item_z = mode.z.is_none_or(|z| z.procs.contains(&(me, idx)));
         cx.proc_item = matches!(it, Item::Proc(_));
@@ -2728,10 +2730,15 @@ fn build_def<'d>(
         cx.drv_redirect = info.user_drv.get(&idx).cloned();
         cx.item_idx = idx;
         cx.sva_cur_static = false;
+        cx.sva_cur_dis = None;
         let (kind, mut sens, mut body) = lower_item(&mut cx, &mut types, it);
         cx.drv_redirect = None;
         if std::mem::take(&mut cx.sva_cur_static) {
-            sva_sites.push((idx, vec![carc_ir::id::<carc_ir::ProcId>(def.procs.len())]));
+            sva_sites.push((
+                idx,
+                vec![carc_ir::id::<carc_ir::ProcId>(def.procs.len())],
+                cx.sva_cur_dis.take(),
+            ));
         }
         if kind == ProcKind::Always
             && matches!(sens, Sensitivity::Implicit)
@@ -3207,6 +3214,7 @@ fn build_pkg<'d>(
         blk_written: None,
         item_idx: 0,
         sva_cur_static: false,
+        sva_cur_dis: None,
         sva_chains: Vec::new(),
         deferred: Vec::new(),
         deferred_labels: Default::default(),
@@ -3881,6 +3889,7 @@ fn lower_proc<'d>(
     if let Some(p) = lw.cx.sva_pend.take() {
         let clock = lw.clock.clone();
         let wake = p.wake;
+        let dis_var = p.dis.as_ref().map(|d| d.var);
         let mut lw2 = Lower::new(cx, BodyBuilder::new(types));
         lw2.expr4 = lw2.cx.expr4_item();
         lw2.clock = clock;
@@ -3899,13 +3908,20 @@ fn lower_proc<'d>(
         }
         let body2 = lw2.b.finish();
         cx.sva_phase2 = None;
-        let ev = carc_ir::EventExpr {
-            terms: vec![carc_ir::EventTerm {
-                edge: carc_ir::Edge::Change,
-                place: Place::Var(wake),
+        let mut terms = vec![carc_ir::EventTerm {
+            edge: carc_ir::Edge::Change,
+            place: Place::Var(wake),
+            iff: None,
+        }];
+        // `disable iff`: the condition rising also wakes it, to clear the attempts (16.12.14)
+        if let Some(dv) = dis_var {
+            terms.push(carc_ir::EventTerm {
+                edge: carc_ir::Edge::Pos,
+                place: Place::Var(dv),
                 iff: None,
-            }],
-        };
+            });
+        }
+        let ev = carc_ir::EventExpr { terms };
         cx.sva_p2.push((ev, body2));
         kind = ProcKind::Always;
     }

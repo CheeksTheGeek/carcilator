@@ -407,7 +407,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                 None => c,
             });
         }
-        if let Some(d) = dis {
+        if let (Some(d), Some(dv)) = (dis, dc.dis_var) {
+            // a static assertion: the reporting process clears the attempts
+            self.b.write(Place::Var(dv), d, WriteKind::Blocking);
+        } else if let Some(d) = dis {
             let state = dc.state;
             self.when(d, |lw| {
                 for (p, w) in state {
@@ -862,7 +865,12 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// reporting process: the pending values are stored non-blocking (the process reads them after
     /// the NBA region) and `wake` counts the ticks that need a report: a failing attempt, and with a
     /// pass action (or a cover directive) a passing one.
-    fn sva_handoff(&mut self, a: &Actions<'d>) {
+    fn sva_handoff(
+        &mut self,
+        a: &Actions<'d>,
+        live: Option<ValueId>,
+        dis: Option<(carc_ir::VarId, Vec<(carc_ir::VarId, u32)>)>,
+    ) {
         let passes =
             a.pass.is_some() || (a.is_cover && self.cx.mode.cover_actions && a.user.is_some());
         let mut trig = a.reject;
@@ -873,6 +881,16 @@ impl<'d> Lower<'_, '_, 'd, '_> {
                     None => v,
                 });
             }
+        }
+        // with `disable iff` the reporting process also runs while attempts are live, to clear them
+        // when the condition holds at the tick
+        if dis.is_some()
+            && let Some(l) = live
+        {
+            trig = Some(match trig {
+                Some(t) => self.b.bin(BinOp::LogOr, t, l),
+                None => l,
+            });
         }
         let Some(r) = trig else { return };
         let n = self.cx.samp.vars.len();
@@ -941,6 +959,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             matched_vec: p_mv,
             matched_n: p_mn,
             pass_n: p_pn,
+            dis: dis.map(|(var, state)| {
+                let seen = self.cx.samp.alloc(format!("__Vsva{n}_seen"), u32t, None);
+                crate::expr::SvaDis { var, state, seen }
+            }),
         });
     }
 
@@ -948,6 +970,29 @@ impl<'d> Lower<'_, '_, 'd, '_> {
     /// (16.14.1), with the values of the Reactive region and the outcome the clocked unit handed over.
     fn sva_report(&mut self, p: &crate::expr::SvaPend<'d>) {
         let rd = |lw: &mut Self, v: &crate::expr::PendVar| lw.b.read(Place::Var(v.0), v.1);
+        // `disable iff`: the condition's current value decides, in the Reactive region (16.12). A
+        // wake that is not a new tick (the condition rising) must not report the last tick again.
+        let fin = self.b.new_block();
+        if let Some(d) = &p.dis {
+            let bt: TypeId = self.b.types().bits(1, false, false);
+            let u32t: TypeId = self.b.types().bits(32, false, false);
+            let wake = self.b.read(Place::Var(p.wake), u32t);
+            let seen = self.b.read(Place::Var(d.seen), u32t);
+            let fresh = self.b.bin(BinOp::Ne, wake, seen);
+            self.b.write(Place::Var(d.seen), wake, WriteKind::Blocking);
+            let dv = self.b.read(Place::Var(d.var), bt);
+            let (clr, chk, rep) = (self.b.new_block(), self.b.new_block(), self.b.new_block());
+            self.b.branch(dv, clr, chk);
+            self.b.switch_to(clr);
+            for &(sv, w) in &d.state {
+                let z = self.b.uint(w, 0);
+                self.b.write(Place::Var(sv), z, WriteKind::Blocking);
+            }
+            self.b.jump(fin);
+            self.b.switch_to(chk);
+            self.b.branch(fresh, rep, fin);
+            self.b.switch_to(rep);
+        }
         let bads: Vec<ValueId> = p.bads.iter().map(|v| rd(self, v)).collect();
         let reject = bads
             .iter()
@@ -996,6 +1041,10 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let join = self.b.new_block();
         self.emit_actions(acts, join);
         self.b.switch_to(join);
+        if p.dis.is_some() {
+            self.b.jump(fin);
+            self.b.switch_to(fin);
+        }
     }
 
     /// The fail action of an assertion (16.14.1): one run per failing attempt, or one per tick
@@ -1198,10 +1247,14 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         let mc = root.clocks.len() > 1;
         // Static clocked unit (docs/spikes/v9-svast.md): the attempts advance in the clocked group
         // of the clock with the pre-edge values; only a failure wakes the Reactive reporting process.
-        let use_static = !mc
-            && root.disable.is_empty()
-            && self.default_disable(s).is_none()
-            && self.static_sva_ok(s, top);
+        // `disable iff` (16.12) reads current values: the clocked unit runs the engine without it
+        // and the Reactive reporting process, which sees the condition after the NBA region of the
+        // edge, clears the attempts and drops the report while it holds (`SvaDis`).
+        let has_dis = !root.disable.is_empty() || self.default_disable(s).is_some();
+        let use_static = !mc && self.static_sva_ok(s, top);
+        // CARC_SVA_UNSAFE_DIS_PRE: the clocked unit reads the condition itself (its pre-edge value),
+        // the design the reducers of `tests/svastatic.rs` prove wrong.
+        let static_dis = use_static && has_dis && std::env::var_os("CARC_SVA_UNSAFE_DIS_PRE").is_none();
         if std::env::var_os("CARC_SVA_DEBUG").is_some() {
             eprintln!(
                 "sva-dbg: assertion at {sp:?}: static={use_static} mc={mc} disable={} default_disable={}",
@@ -1235,26 +1288,36 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             .write(Place::Var(kill_ack), kill_now, WriteKind::Blocking);
         // IEEE 1800-2023 16.12: the `disable iff` condition reads current (unsampled) values.
         let mut dis: Option<ValueId> = None;
-        for &d in &root.disable {
-            let v = self.expr(d);
-            let c = self.cond_bit(v);
-            dis = Some(match dis {
-                Some(x) => self.b.bin(BinOp::LogOr, x, c),
-                None => c,
-            });
+        if !static_dis {
+            for &d in &root.disable {
+                let v = self.expr(d);
+                let c = self.cond_bit(v);
+                dis = Some(match dis {
+                    Some(x) => self.b.bin(BinOp::LogOr, x, c),
+                    None => c,
+                });
+            }
         }
         let default_dis = if root.disable.is_empty() {
             self.default_disable(s)
         } else {
             None
         };
-        if let Some(d) = &default_dis {
+        if !static_dis && let Some(d) = &default_dis {
             let c = self.default_disable_value(d);
             dis = Some(match dis {
                 Some(x) => self.b.bin(BinOp::LogOr, x, c),
                 None => c,
             });
         }
+        let dis_var = if static_dis {
+            let nv = self.cx.samp.vars.len();
+            let v = self.cx.samp.alloc(format!("__Vsvadis{nv}"), bt, None);
+            self.cx.sva_cur_dis = Some(v);
+            Some(v)
+        } else {
+            None
+        };
         let dis = Some(match dis {
             Some(d) => self.b.bin(BinOp::LogOr, d, killed),
             None => killed,
@@ -1351,17 +1414,19 @@ impl<'d> Lower<'_, '_, 'd, '_> {
             return;
         };
         // Between ticks the condition also aborts the attempts (a process of its own).
-        if (!root.disable.is_empty() || default_dis.is_some()) && !state.is_empty() {
+        if static_dis || ((!root.disable.is_empty() || default_dis.is_some()) && !state.is_empty())
+        {
             self.cx.dis_clears.push(crate::expr::DisClear {
                 disable: root.disable.clone(),
                 default: default_dis.clone(),
                 state: state.clone(),
+                dis_var,
             });
         }
         // Disabled: every live attempt is dropped without an action.
         let cur = self.b.cur();
         self.b.switch_to(off);
-        for (p, w) in state {
+        for &(p, w) in &state {
             let z = self.b.uint(w, 0);
             self.b.write(Place::Var(p), z, WriteKind::Blocking);
         }
@@ -1394,7 +1459,25 @@ impl<'d> Lower<'_, '_, 'd, '_> {
         };
         let _ = bt;
         if use_static {
-            self.sva_handoff(&acts);
+            // `disable iff`: the attempts live after this tick (`live`) are what the reporting
+            // process may have to clear
+            let dis = dis_var.map(|v| (v, state.clone()));
+            let live = if static_dis {
+                let mut live: Option<ValueId> = None;
+                for &(p, w) in &state {
+                    let ty = self.b.types().bits(w, false, false);
+                    let r = self.b.read(Place::Var(p), ty);
+                    let nz = self.b.un(UnOp::RedOr, r);
+                    live = Some(match live {
+                        Some(l) => self.b.bin(BinOp::LogOr, l, nz),
+                        None => nz,
+                    });
+                }
+                live
+            } else {
+                None
+            };
+            self.sva_handoff(&acts, live, dis);
             self.b.jump(join);
             self.b.switch_to(join);
             return;

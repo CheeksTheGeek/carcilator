@@ -1031,6 +1031,7 @@ pub(crate) fn build_class<'d>(
         blk_written: None,
         item_idx: 0,
         sva_cur_static: false,
+        sva_cur_dis: None,
         sva_chains: Vec::new(),
         deferred: Vec::new(),
         deferred_labels: Default::default(),

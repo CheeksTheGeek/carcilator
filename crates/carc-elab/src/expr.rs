@@ -92,6 +92,8 @@ pub(crate) struct Cx<'a, 'd> {
     pub item_idx: usize,
     /// The item just lowered became a static clocked unit (`lower_proc`).
     pub sva_cur_static: bool,
+    /// The hidden `disable iff` variable of the static assertion just lowered (`SvaDis`).
+    pub sva_cur_dis: Option<carc_ir::VarId>,
     /// Processes of static assertion families that are not the item's own process: the live
     /// sampled-value chains, by the item that requested them.
     pub sva_chains: Vec<(usize, carc_ir::ProcId)>,
@@ -285,6 +287,22 @@ pub(crate) struct SvaPend<'d> {
     pub matched_vec: Option<(PendVar, u32)>,
     pub matched_n: Option<PendVar>,
     pub pass_n: Option<PendVar>,
+    /// `disable iff`: the reporting process also clears the attempts when the condition holds.
+    pub dis: Option<SvaDis>,
+}
+
+/// What the reporting process of a static assertion with `disable iff` needs (IEEE 1800-2023 16.12:
+/// the condition reads current values, so it is evaluated in the Reactive region, not by the clocked
+/// unit).
+#[derive(Clone)]
+pub(crate) struct SvaDis {
+    /// The hidden variable that follows the condition (a combinational process).
+    pub var: carc_ir::VarId,
+    /// The attempt state, cleared while the condition holds.
+    pub state: Vec<(carc_ir::VarId, u32)>,
+    /// The value of the wake counter this process last acted on: a wake caused by the condition
+    /// alone must not report the previous tick's outcome again.
+    pub seen: carc_ir::VarId,
 }
 
 /// A procedural concurrent assertion run by a clocked process of its own.
@@ -309,6 +327,9 @@ pub(crate) struct DisClear<'d> {
     /// The `default disable iff` condition of the scope.
     pub default: Option<crate::defdis::DisExpr<'d>>,
     pub state: Vec<(carc_ir::VarId, u32)>,
+    /// A static assertion (`SvaDis`): the process only keeps this variable equal to the condition;
+    /// the reporting process clears the attempts.
+    pub dis_var: Option<carc_ir::VarId>,
 }
 
 impl Cx<'_, '_> {

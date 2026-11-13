@@ -94,6 +94,9 @@ pub struct StaticSite {
     pub item: usize,
     /// The family's processes.
     pub procs: Vec<ProcId>,
+    /// `disable iff`: the variable that follows the condition (read by the Reactive reporting
+    /// process, which clears the attempts).
+    pub dis: Option<VarId>,
 }
 
 /// Per Definition facts that need the IR bodies.
@@ -310,6 +313,7 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
     let old_rank = std::env::var_os("CARC_SVA_UNSAFE_OLD_RANK").is_some();
     let old_t0 = std::env::var_os("CARC_SVA_UNSAFE_OLD_T0").is_some();
     let old_latch = std::env::var_os("CARC_SVA_UNSAFE_OLD_LATCH").is_some();
+    let old_dis = std::env::var_os("CARC_SVA_UNSAFE_DIS_ROUNDS").is_some();
     let g: &GlobalView = &a.global;
     let nu = g.units.len();
     let nc = g.ncells();
@@ -515,7 +519,10 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
                 }
                 let r_hi = (mh + 1).min(CAP);
                 let r_lo = bump(ml);
-                (hb, hn, lb, ln) = (r_hi, r_hi, r_lo, r_lo);
+                // a blocking write of an edge unit happens when it runs: in its round if it is
+                // static, as soon as its clock changes (round 0) if the scheduler left it event
+                // driven, which the analysis cannot tell
+                (hb, hn, lb, ln) = (r_hi, r_hi, 0, r_lo);
                 dm = tab.borrow_mut().single(unit_sig[gi].unwrap());
             } else if comb_like[gi] {
                 let (rh, rl, dd) = match latch_control(u).filter(|_| latch_safe[gi]) {
@@ -707,6 +714,7 @@ pub fn unsound_sites(d: &Design, a: &Analysis, sites: &[StaticSite]) -> Vec<(Ins
         name: &name,
         debug,
         old_rank,
+        old_dis,
     };
     let mut out = Vec::new();
     for s in sites {
@@ -1278,6 +1286,7 @@ struct Ctx<'a> {
     name: &'a dyn Fn(CellId) -> String,
     debug: bool,
     old_rank: bool,
+    old_dis: bool,
 }
 
 /// Why the family of `s` in `inst` is not sound, if it is not.
@@ -1299,6 +1308,25 @@ fn why_unsound(cx: &Ctx<'_>, s: &StaticSite, inst: InstId) -> Option<String> {
     }
     own.sort_unstable();
     own.dedup();
+    // `disable iff`: the reporting process looks at the condition in the Reactive region and a rise
+    // wakes it; both must see one change per time step (a pulse that rises and falls in different
+    // rounds of the step would be gone when the Reactive region runs), and none after the first
+    // rounds (a condition a Reactive process writes).
+    if let Some(dv) = s.dis.filter(|_| !cx.old_dis) {
+        let c = g.var_cell(inst, dv);
+        let (l, h) = (cx.lo[c.index()], cx.hi[c.index()]);
+        if cx.debug {
+            eprintln!("sva-dbg: disable condition {} lo {l} hi {h}", (cx.name)(c));
+        }
+        if h >= CAP {
+            return Some("the disable condition is written after the first round".to_string());
+        }
+        if l != INF && l != h {
+            return Some(format!(
+                "the disable condition changes in several rounds of a step ({l} to {h})"
+            ));
+        }
+    }
     fam.iter().find_map(|&f| {
         let u = &g.units[f];
         if u.incomplete || g.is_nonlocal(f) {

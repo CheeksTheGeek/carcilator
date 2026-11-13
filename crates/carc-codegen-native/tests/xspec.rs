@@ -2431,3 +2431,34 @@ fn level_events_on_array_elements_of_every_width() {
         }
     }
 }
+
+/// Lane v9-arrwk: an event-driven store of the value a four-state variable already holds does not notify its waiters (it
+/// is not a change, LRM 9.4.2): the old value is read only while something waits, and the notification (a `BitVec` built from
+/// the planes, a walk over the waiters) is made when the planes differ. `CARC_NO_NOTIFY_SKIP=1` (generation time) notifies
+/// every store. The wake counts of the waiters on 1, 8, 100 and 200-bit variables, a bit and `posedge` are the interpreter's
+/// with the rule and without it.
+#[test]
+fn stores_of_the_held_value_do_not_notify() {
+    let _env = env_lock();
+    unsafe { std::env::remove_var("CARC_NO_NOTIFY_SKIP") };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sv/xnotify.sv");
+    let d = elaborate_with(&path, true, false);
+    let want = interp_x(&d);
+    let got = run_generated(&d, "xnotify");
+    assert_eq!(want, got, "native differs from the interpreter");
+    assert!(
+        got.1.contains("changes a 49 b 49 posb 29 w 25 v 84 a3 49\n"),
+        "{}",
+        got.1
+    );
+    assert!(
+        last_source().contains("ob != nb"),
+        "no same-value check in the generated stores"
+    );
+    unsafe { std::env::set_var("CARC_NO_NOTIFY_SKIP", "1") };
+    let off = run_generated(&d, "xnotify_off");
+    let src = last_source();
+    unsafe { std::env::remove_var("CARC_NO_NOTIFY_SKIP") };
+    assert!(!src.contains("ob != nb"), "the switch left the check in");
+    assert_eq!(off, got, "the check changes the output");
+}

@@ -4,3 +4,7 @@ PASS 18.12.assoc-keys-unchanged
 PASS 18.12.assoc-string-keys
 PASS 18.12.assoc-values-are-random
 PASS 18.12.assoc-wide-element-uses-all-bits
+# probe dist_random_item
+PASS 18.5.4.dist-item-random-variable-is-a-member
+PASS 18.5.4.dist-item-random-variable-weight-90
+PASS 18.5.4.dist-constant-item-weight-10

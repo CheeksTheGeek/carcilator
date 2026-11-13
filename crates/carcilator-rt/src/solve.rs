@@ -2150,6 +2150,8 @@ struct DistInfo {
     guard: Option<Node>,
     /// `(lo, hi, weight per value)`.
     items: Vec<(Val, Val, f64)>,
+    /// The items that hold a random expression (`x dist { y :/ 90 }`, 18.5.4) with their weights.
+    dyn_items: Vec<(Item, f64)>,
 }
 
 struct Prob {
@@ -2595,18 +2597,41 @@ impl Cons {
                 let guard = guard.as_ref().map(|g| self.node(g, args, ex, loops));
                 let mut ditems: Vec<(Val, Val, f64)> = Vec::new();
                 let mut inside: Vec<Item> = Vec::new();
+                let mut dyn_items: Vec<(Item, f64)> = Vec::new();
                 for it in items {
                     let lo = self.node(&it.lo, args, ex, loops);
                     let hi = it.hi.as_ref().map(|h| self.node(h, args, ex, loops));
                     let w = self.node(&it.weight, args, ex, loops);
-                    let K::Const(lov) = &lo.k else {
-                        continue;
-                    };
                     // a weight that is itself random is taken as 1
                     let wv = match &w.k {
                         K::Const(v) => *v,
                         _ => 1,
                     };
+                    let konst_hi = match &hi {
+                        Some(h) => matches!(h.k, K::Const(_)),
+                        None => true,
+                    };
+                    let K::Const(lov) = &lo.k else {
+                        // an item that mentions a random variable: a member of the set, and a
+                        // choice the weight applies to as a whole
+                        if wv > 0 {
+                            let item = match hi {
+                                Some(h) => Item::Range(lo, h),
+                                None => Item::Val(lo),
+                            };
+                            inside.push(item.clone());
+                            dyn_items.push((item, wv as f64));
+                        }
+                        continue;
+                    };
+                    if !konst_hi {
+                        if wv > 0 {
+                            let item = Item::Range(lo.clone(), hi.clone().expect("a range"));
+                            inside.push(item.clone());
+                            dyn_items.push((item, wv as f64));
+                        }
+                        continue;
+                    }
                     let hiv = match &hi {
                         Some(h) => match h.k {
                             K::Const(v) => v,
@@ -2630,7 +2655,7 @@ impl Cons {
                     ));
                 }
                 // no positive weight at all: the dist leaves the variable unconstrained
-                if ditems.is_empty() && !items.is_empty() {
+                if ditems.is_empty() && dyn_items.is_empty() && !items.is_empty() {
                     return Ok(());
                 }
                 let member = Node::new(1, false, K::Inside(Box::new(x.clone()), inside));
@@ -2644,6 +2669,7 @@ impl Cons {
                         var: v,
                         guard,
                         items: ditems,
+                        dyn_items,
                     });
                 }
                 Ok(())
@@ -3126,6 +3152,25 @@ impl Search<'_> {
                 let wgt = pw * x.size() as f64;
                 total += wgt;
                 parts.push((x, wgt));
+            }
+            // an item that holds a random expression: the values its expression can still take
+            // now (`x dist { y :/ 90, ... }` with `y` not yet drawn), weighed as a whole
+            for (item, w) in &di.dyn_items {
+                let (lo, hi) = match item {
+                    Item::Val(n) => {
+                        let iv = fwd(n, doms);
+                        (iv.0, iv.1)
+                    }
+                    Item::Range(l, h) => (fwd(l, doms).0, fwd(h, doms).1),
+                    Item::Arr(_) => continue,
+                };
+                let mut x = d.clone();
+                x.intersect(lo, hi);
+                if x.is_empty() {
+                    continue;
+                }
+                total += *w;
+                parts.push((x, *w));
             }
             if total > 0.0 {
                 let r = (self.rng.next64() >> 11) as f64 / (1u64 << 53) as f64 * total;

@@ -22,3 +22,21 @@ module t;
     $finish;
   end
 endmodule
+//// PROBE dist_random_item
+module t;
+  class R; rand bit [3:0] x; rand bit [3:0] y;
+    constraint cy { y inside {[1:2]}; }
+    constraint c { x dist { y :/ 90, 9 :/ 10 }; }
+  endclass
+  R r = new; int ny, n9, no, ok = 1;
+  initial begin
+    for (int i = 0; i < 1000; i++) begin
+      ok &= r.randomize();
+      if (r.x == 9) n9++; else if (r.x == r.y) ny++; else no++;
+    end
+    chk("18.5.4.dist-item-random-variable-is-a-member", ok == 1 && no == 0);
+    chk("18.5.4.dist-item-random-variable-weight-90", ny > 840 && ny < 960);
+    chk("18.5.4.dist-constant-item-weight-10", n9 > 40 && n9 < 160);
+    $finish;
+  end
+endmodule

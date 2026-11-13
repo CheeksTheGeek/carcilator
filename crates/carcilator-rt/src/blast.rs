@@ -952,42 +952,45 @@ pub(super) fn solve_exact_w(
     let mut rand = Rand(rng);
     // dist: pick an item by weight (among those that keep the system satisfiable)
     for di in dists {
-        if !vars.get(di.var).is_some_and(|v| v.active && !v.wide) || di.items.is_empty() {
+        if !vars.get(di.var).is_some_and(|v| v.active && !v.wide)
+            || (di.items.is_empty() && di.dyn_items.is_empty())
+        {
             continue;
         }
         let v = &vars[di.var];
-        let mut items: Vec<(Val, Val, f64)> = di.items.clone();
+        // `(membership item, total weight)`: a constant item weighs `per value * values`; an item
+        // that holds a random expression (`x dist { y :/ 90 }`) weighs its own weight
+        let mut items: Vec<(Item, f64)> = di
+            .items
+            .iter()
+            .map(|&(lo, hi, pw)| {
+                (
+                    Item::Range(Node::konst(v.w, v.s, lo), Node::konst(v.w, v.s, hi)),
+                    pw * ((hi - lo) as f64 + 1.0),
+                )
+            })
+            .chain(di.dyn_items.iter().cloned())
+            .collect();
         let x = Node::new(v.w, v.s, K::Var(di.var as u32));
         while !items.is_empty() {
-            let weights: Vec<f64> = items
-                .iter()
-                .map(|&(lo, hi, pw)| pw * ((hi - lo) as f64 + 1.0))
-                .collect();
-            let total: f64 = weights.iter().sum();
+            let total: f64 = items.iter().map(|i| i.1).sum();
             if total <= 0.0 {
                 break;
             }
             let r = (rand.0.next64() >> 11) as f64 / (1u64 << 53) as f64 * total;
             let mut acc = 0.0;
             let mut pick = items.len() - 1;
-            for (k, wgt) in weights.iter().enumerate() {
-                acc += wgt;
+            for (k, it) in items.iter().enumerate() {
+                acc += it.1;
                 if r < acc {
                     pick = k;
                     break;
                 }
             }
-            let (lo, hi, _) = items[pick];
             let member = Node::new(
                 1,
                 false,
-                K::Inside(
-                    Box::new(x.clone()),
-                    vec![Item::Range(
-                        Node::konst(v.w, v.s, lo),
-                        Node::konst(v.w, v.s, hi),
-                    )],
-                ),
+                K::Inside(Box::new(x.clone()), vec![items[pick].0.clone()]),
             );
             let cons = match &di.guard {
                 Some(g) => Node::bin(Bin::Impl, 1, false, g.clone(), member),
